@@ -490,6 +490,9 @@ start, lets go after it, and the console decides who wins.
   in); let go, the ring glows blue and the column blue at 20 % (secured). A
   device that does not hold at the start stays dark. A device that restarts
   in the round shows `"v":2` again from the bridge's echo.
+- While the round is announced or open, holding buzz and the centre key
+  does not leave the session; the 3 s of the leave combination count from
+  the close on.
 - On the radio: `roundType` 5.
 
 ## Device states (Buzzerboard, outside a game session)

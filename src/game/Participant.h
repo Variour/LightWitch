@@ -120,6 +120,7 @@ class Participant {
                uint8_t storedChannel, Naming storedNaming, uint32_t now) {
         _io = io;
         memcpy(_mac, mac, 6);
+        _comboFrom = now;
         _number = (number >= 1 && number <= kMaxNumber) ? number : 0;
         if (wantsQuietBoot(storedSession, storedChannel)) {
             _session = storedSession;
@@ -253,6 +254,9 @@ class Participant {
             case State::Member:
                 break;
         }
+        // A letgo round (announced or open) holds the buzzer for long: the
+        // leave combination counts from its close on.
+        if (letgoRound() && _round.phase != Phase::Closed) _comboFrom = now;
         if (_comboHeld(now) || now - _lastGatewayMs >= kAutoReleaseMs) {
             _leave(now);
             return;
@@ -499,6 +503,7 @@ class Participant {
     uint32_t _downAt[11] = {};
     Key _repeatKey = Key::None;  // the last key pressed, for the scale repeat
     uint32_t _repeatAt = 0;
+    uint32_t _comboFrom = 0;  // the leave combination counts from here on
 
     uint32_t _rand(uint32_t lo, uint32_t hi) {
         return _io.randomRange ? _io.randomRange(lo, hi) : lo;
@@ -1030,6 +1035,7 @@ class Participant {
         const uint8_t b = (uint8_t)Key::Buzz, e = (uint8_t)Key::Enter;
         if (!_down[b] || !_down[e]) return false;
         uint32_t since = (int32_t)(_downAt[b] - _downAt[e]) > 0 ? _downAt[b] : _downAt[e];
+        if ((int32_t)(_comboFrom - since) > 0) since = _comboFrom;
         return (int32_t)(now - since) >= (int32_t)kLeaveComboMs;
     }
 
