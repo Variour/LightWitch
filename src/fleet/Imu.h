@@ -12,6 +12,8 @@
 //   session (firmware spec "Lage v0"): accelerometer at 26 Hz, 6D event
 //   latched on INT1 (GPIO25), position in D6D_SRC. readD6d() reads the
 //   position and clears the latch.
+// - readAccel(): the latest accelerometer output while the orientation
+//   detection runs, without touching its settings (tilt rounds).
 namespace fleet {
 
 struct ImuReading {
@@ -72,6 +74,16 @@ class Imu {
         _write(w, REG_CTRL8_XL, 0);
         _write(w, REG_TAP_THS_6D, 0);
         _write(w, REG_CTRL1_XL, 0);
+    }
+
+    // The latest accelerometer output (g) at the rate that runs; for a tilt
+    // round while orientationOn() is active.
+    static bool readAccel(float* g, TwoWire& w = Wire) {
+        uint8_t b[6];
+        if (!_read(w, REG_OUTX_L_XL, b, sizeof(b))) return false;
+        for (uint8_t i = 0; i < 3; i++)
+            g[i] = (int16_t)(b[2 * i] | (b[2 * i + 1] << 8)) * MG_PER_LSB / 1000.0f;
+        return true;
     }
 
     // D6D_SRC: position bits (game::kD6d*) and D6D_IA; reading it clears the

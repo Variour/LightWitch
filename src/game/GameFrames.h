@@ -31,7 +31,7 @@ struct __attribute__((packed)) QuizHeader {
     uint8_t hops;     // always 0 in v0
     uint8_t dist;     // 0 bridge, 1 device
     uint8_t flags;    // QuizState: kStateFirstOnly | kStateWinnerWrong | kStateRainbow |
-                      // kStateReview; else 0
+                      // kStateReview | kStateTilt; else 0
 };
 static_assert(sizeof(QuizHeader) == 12, "QuizHeader layout");
 
@@ -47,6 +47,9 @@ static constexpr uint8_t kStateRainbow = 1 << 2;
 // QuizState header flag: the quizmaster released the answer review (link
 // `game review`); it belongs to the session, not to the round.
 static constexpr uint8_t kStateReview = 1 << 3;
+// QuizState header flag: a scale whose value comes from the device's tilt
+// (link `game round` field via "tilt"); keyMask is then 0.
+static constexpr uint8_t kStateTilt = 1 << 4;
 
 struct __attribute__((packed)) QuizInviteMsg {
     QuizHeader h;

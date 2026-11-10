@@ -163,6 +163,7 @@ class GameManager {
             _bridge.onFrame(f.data, f.len, f.rssi, now);
         }
         _tickOrientation(now);
+        _tickTilt(now);
         _participant.tick(now);
         if (_participant.lage() != _lageLogged) {
             _lageLogged = _participant.lage();
@@ -265,6 +266,7 @@ class GameManager {
     int8_t _imuIntPin = -1;  // -1: no orientation sensor
     bool _imuOn = false;
     bool _imuFailed = false;
+    uint32_t _tiltReadMs = 0;
     game::Lage _lageLogged = game::Lage::Unknown;
     uint16_t _number = 0;
     uint16_t _storedSession = 0;
@@ -300,6 +302,15 @@ class GameManager {
         if (!fleet::Imu::readD6d(src)) return;
         Logger::d("[game] 6D position %02x", src);
         _participant.onRawLage(game::lageFromD6d(src), now);
+    }
+
+    // An open tilt round: the accelerometer every kTiltReadMs, from the
+    // sensor the orientation detection already runs.
+    void _tickTilt(uint32_t now) {
+        if (!_imuOn || now - _tiltReadMs < game::kTiltReadMs || !_participant.tiltOpen(now)) return;
+        _tiltReadMs = now;
+        float g[3];
+        if (fleet::Imu::readAccel(g)) _participant.onTilt(g[0], g[1], now);
     }
 
     void _allocRx(uint8_t capacity) {

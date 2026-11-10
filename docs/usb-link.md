@@ -297,6 +297,45 @@ brightness, the console's screen and the slides use them as they are):
 | 23 | 118, 0, 255 | `#7600ff` |
 | 24 | 170, 0, 255 | `#aa00ff` |
 
+### Tilt as the source of a scale (`via` in `game round`)
+
+`{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":24,"display":"rainbow"}`
+
+`{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10,"redMax":3,"greenMin":7}`
+
+| `via` | Value |
+|---|---|
+| `keys` (default, may be left out) | Up and Down, as in every scale |
+| `tilt` | the device's tilt; Up and Down do nothing, on every device |
+
+- Only for `scale` (`bad_field`, "only for scale"; "via must be keys or
+  tilt"). With `tilt`, `keys` is the empty object `{}` (`bad_field`,
+  "scale with via tilt takes no keys"), without `confirm` (`bad_field`,
+  "only for scale with keys") and without `"firstOnly":true` (`bad_field`,
+  "not with via tilt"). Zones and rainbow work as in every scale. Fixed for
+  a running round like the other scale fields (`round_fixed`).
+- Hold the device upright in front of you and turn it in its own plane
+  like a steering wheel: fully left (-90 degrees) is `min`, fully right
+  (+90 degrees) is `max`, upright is the middle. The steps are spread
+  evenly over the 180 degrees.
+- The device reads its accelerometer 25 times per second while the round
+  is open, smooths over 150 ms and changes a step once the angle passes the
+  step's border by a quarter of a step. Held flat, or turned past 90
+  degrees, the step stays.
+- A new step goes out at once, then at most 3 times per second (the newest
+  each time), as a `value` line like every scale value; `t` is the moment of
+  the step. The value the bridge holds at the close counts, as in every
+  round.
+- The orientation at the open stays for the round, as with `hold` `fest`:
+  no change animation, the column keeps its reading direction.
+- Display, open: the whole column glows at 20 % in the colour of the own
+  value (its rainbow step, or its zone colour), a white LED marks the
+  value's place (the rainbow step, or the top of the zone scale's fill), and
+  the ring takes the colour once the bridge confirmed the value. Closed: as
+  in every scale.
+- Devices without an orientation sensor take no part.
+- On the radio: bit 4 of the `QuizState` header `flags`, `keyMask` 0.
+
 ### Named or anonymous (`named`)
 
 After the admission, while login is open and no round other than `idle`
@@ -349,7 +388,7 @@ The colours are scaled to the device's brightness like every display.
 | `choice` with `correct` (quiz, true or false) | once `correct` comes | the own answer is `correct`; no answer: not answered |
 | `race` | once it has a `winner` or is closed | the winner as rated (`verdict`); a device keeps the last rating it had as the winner; every other device: not answered |
 | `scale` with `"display":"rainbow"` and `correct` | once `correct` comes | the own step is at most 2 steps off `correct` (the steps that score points: 3 exact, 2 one off, 1 two off); no step: not answered |
-| `choice` without `correct` (poll), zone `scale`, `move`, `idle` | never | |
+| `choice` without `correct` (poll), zone `scale`, `move`, `letgo`, `idle` | never | |
 
 - Every device keeps its review in RAM from its join on, named and anonymous
   players alike; each join starts it empty. Nothing goes over the radio per
@@ -416,6 +455,42 @@ Every level is scaled to the device's brightness (at least one LED step).
 - The game logic (positions, winner) stays in the console.
 - Device display (provisional): the four direction keys glow dimmed in the
   round's key colour while open; a press pulses its key until acknowledged.
+
+### Letgo rounds (`"type":"letgo"`)
+
+For "who holds out longest": every player holds the buzzer before the
+start, lets go after it, and the console decides who wins.
+
+`{"ns":"game","cmd":"round","round":23440,"type":"letgo","phase":"announced","keys":{"buzz":"white"}}`
+`{"ns":"game","cmd":"round","round":23440,"type":"letgo","phase":"open","keys":{"buzz":"white"},"openInMs":200}`
+`{"ns":"game","cmd":"round","round":23440,"type":"letgo","phase":"closed","keys":{"buzz":"white"}}`
+
+- `keys`: exactly `buzz` (`bad_field`, "letgo takes exactly buzz"). Phases
+  as for other rounds; the start is the open plus `openInMs`, on the round
+  clock as in a race. Send the open when the console starts its rising
+  value.
+- Device: before the start (announced, or open before `openInMs` has
+  passed) holding the buzzer reports `"v":1`, letting go reports `"v":0`.
+  A device that holds at the start is in; letting go after the start
+  reports `"v":2` once, with `t` = the moment it let go (ms since the
+  start). Presses after the start, and every edge after `"v":2` or after the
+  close, do nothing. A device still holding at the close keeps `"v":1`.
+
+`{"ns":"game","ev":"value","n":7,"round":23440,"v":2,"vseq":3,"t":5230,"arr":2,"late":false,"rssi":-51,"bat":80}`
+
+| `v` | Meaning |
+|---|---|
+| no value | never held |
+| 0 | held and let go before the start: not in |
+| 1 | holding (at the close: held to the end) |
+| 2 | let go after the start, at `t` |
+
+- Display: before the start the ring glows white at 40 %; held, steady
+  white. After the start a held buzzer pulses white once per second (still
+  in); let go, the ring glows blue and the column blue at 20 % (secured). A
+  device that does not hold at the start stays dark. A device that restarts
+  in the round shows `"v":2` again from the bridge's echo.
+- On the radio: `roundType` 5.
 
 ## Device states (Buzzerboard, outside a game session)
 

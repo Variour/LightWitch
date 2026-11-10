@@ -274,6 +274,56 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     if (p.confirmed()) fillRing(px, kRainbow[own]);
 }
 
+// Proposal 4: the zone colour of scale value v.
+inline Color zoneColor(const Participant::Round& r, uint8_t v) {
+    return v <= r.redMax ? Color::Red : v >= r.greenMin ? Color::Green : Color::Yellow;
+}
+
+// A scale with tilt as the source, open (owner, 2026-11-10): the whole
+// column glows dimmed in the colour of the own value (its rainbow step, or
+// its zone colour), a white pointer marks the value's place, and the ring
+// takes the colour once the bridge confirmed the value. Dark until the
+// first reading.
+inline void renderTilt(const Participant& p, Rgb* px) {
+    const Participant::Round& r = p.round();
+    uint8_t val = p.value();
+    if (val == kNoValue || r.max < r.min || val < r.min || val > r.max) return;
+    bool rev = columnReversed(p.inputLage());
+    Rgb c;
+    uint8_t at;
+    if (r.rainbow && val >= 1 && val <= kRainbowSteps) {
+        c = kRainbow[val - 1];
+        at = (uint8_t)(val - 1);
+    } else {
+        c = colorRgb(zoneColor(r, val));
+        uint8_t per = (uint8_t)(kScoreCount / (r.max - r.min + 1));
+        at = (uint8_t)(per * (val - r.min + 1) - 1);
+    }
+    fillScore(px, kScoreCount, scaleRgb(c, kLevelDimmed), rev);
+    px[scoreLed(at, rev)] = colorRgb(Color::White);
+    if (p.confirmed()) fillRing(px, c);
+}
+
+// A letgo round (owner, 2026-11-10): before the start the ring glows white
+// at kLevelFree, held steady white; after the start a held buzzer pulses
+// white once per kPulsePeriodMs (still in), and once let go the ring and
+// the dimmed column show blue (secured). A device that does not hold at the
+// start stays dark.
+inline void renderLetgo(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    bool started = p.started(now);
+    Rgb white = colorRgb(Color::White);
+    Rgb blue = colorRgb(Color::Blue);
+    if (p.value() == kLetgoReleased) {
+        fillRing(px, blue);
+        fillScore(px, kScoreCount, scaleRgb(blue, kLevelDimmed));
+    } else if (p.value() == kLetgoHolding) {
+        fillRing(px, started && r.phase == Phase::Open ? scaleRgb(white, pulseLevel(now)) : white);
+    } else if (!started) {
+        fillRing(px, freeKeyRgb());
+    }
+}
+
 // Named or anonymous, after the admission while login is open (owner,
 // 2026-11-10): Up (with the animal name) and Down (anonymous) glow white at
 // kLevelFree; the chosen one pulses like a chosen answer, Up toward green,
@@ -364,10 +414,16 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         // Provisional (owner to confirm): key LEDs and column off.
     } else if (p.namingOpen(now)) {
         renderNaming(p, now, px);
+    } else if (r.known && r.type == RoundType::Letgo) {
+        renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
         if (p.countdownMe()) renderCountdown(p, now, px);
         switch (r.type) {
             case RoundType::Scale: {
+                if (r.tilt && r.phase == Phase::Open) {
+                    renderTilt(p, px);
+                    break;
+                }
                 if (r.rainbow) {
                     renderRainbow(p, now, px);
                     break;
@@ -382,9 +438,7 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
                 if (val != kNoValue && r.max >= r.min && val >= r.min) {
                     uint8_t steps = (uint8_t)(r.max - r.min + 1);
                     uint8_t per = (uint8_t)(kScoreCount / steps);  // proposal 3
-                    Color zone = val <= r.redMax     ? Color::Red  // proposal 4
-                                 : val >= r.greenMin ? Color::Green
-                                                     : Color::Yellow;
+                    Color zone = zoneColor(r, val);
                     fillScore(px, (uint8_t)(per * (val - r.min + 1)),
                               scaleRgb(colorRgb(zone), inputLevel), rev);
                     if (p.confirmed()) fillRing(px, colorRgb(zone));

@@ -671,11 +671,27 @@ class Link : public Bridge::Listener {
         int type = indexOfName(o["type"].is<const char*>() ? o["type"].as<const char*>() : nullptr,
                                kRoundTypeNames, kRoundTypeCount);
         if (type < 0) {
-            _badField(id, cmd, "type", "type must be idle, race, scale, choice or move");
+            _badField(id, cmd, "type", "type must be idle, race, scale, choice, move or letgo");
             return false;
         }
         c.type = (RoundType)type;
         bool idle = c.type == RoundType::Idle;
+
+        // via (scale; absent = keys): "tilt" takes the value from the
+        // device's tilt instead of Up and Down
+        JsonVariantConst via = o["via"];
+        if (!via.isUnbound()) {
+            const char* vs = via.is<const char*>() ? via.as<const char*>() : nullptr;
+            if (c.type != RoundType::Scale) {
+                _badField(id, cmd, "via", "only for scale");
+                return false;
+            }
+            if (!vs || (strcmp(vs, "keys") != 0 && strcmp(vs, "tilt") != 0)) {
+                _badField(id, cmd, "via", "via must be keys or tilt");
+                return false;
+            }
+            c.tilt = strcmp(vs, "tilt") == 0;
+        }
 
         // phase
         JsonVariantConst ph = o["phase"];
@@ -746,9 +762,15 @@ class Link : public Bridge::Listener {
                 uint16_t answers = c.keyMask & (uint16_t)~keyBit(Key::Buzz);
                 ok = (c.keyMask & keyBit(Key::Buzz)) && (answers == 0 || answerSet(answers));
                 rule = "race takes buzz, optionally with 2-5 of up, right, down, left, enter";
+            } else if (c.type == RoundType::Scale && c.tilt) {
+                ok = c.keyMask == 0;
+                rule = "scale with via tilt takes no keys";
             } else if (c.type == RoundType::Scale) {
                 ok = c.keyMask == (keyBit(Key::Up) | keyBit(Key::Down));
                 rule = "scale takes exactly up and down";
+            } else if (c.type == RoundType::Letgo) {
+                ok = c.keyMask == keyBit(Key::Buzz);
+                rule = "letgo takes exactly buzz";
             } else if (c.type == RoundType::Move) {
                 ok = c.keyMask ==
                      (keyBit(Key::Up) | keyBit(Key::Right) | keyBit(Key::Down) | keyBit(Key::Left));
@@ -834,8 +856,8 @@ class Link : public Bridge::Listener {
         JsonVariantConst confirm = o["confirm"];
         if (!confirm.isUnbound()) {
             const char* cs = confirm.is<const char*>() ? confirm.as<const char*>() : nullptr;
-            if (c.type != RoundType::Scale) {
-                _badField(id, cmd, "confirm", "only for scale");
+            if (c.type != RoundType::Scale || c.tilt) {
+                _badField(id, cmd, "confirm", "only for scale with keys");
                 return false;
             }
             if (!cs || strcmp(cs, "enter") != 0) {
@@ -875,6 +897,10 @@ class Link : public Bridge::Listener {
                 return false;
             }
             c.firstOnly = firstOnly.as<bool>();
+            if (c.firstOnly && c.tilt) {
+                _badField(id, cmd, "firstOnly", "not with via tilt");
+                return false;
+            }
         }
 
         // openInMs
@@ -1033,8 +1059,9 @@ class Link : public Bridge::Listener {
             case Bridge::Err::None:
                 return _sendState(id, changed, now);
             case Bridge::Err::RoundFixed:
-                return _error(id, "round_fixed", "game", "round", nullptr,
-                              "type, keys, hold, firstOnly and scale of a running round are fixed");
+                return _error(
+                    id, "round_fixed", "game", "round", nullptr,
+                    "type, keys, hold, firstOnly, via and scale of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

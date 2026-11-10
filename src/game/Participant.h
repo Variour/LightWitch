@@ -8,6 +8,7 @@
 #include "GameFrames.h"
 #include "GameTypes.h"
 #include "Lage.h"
+#include "Tilt.h"
 
 namespace game {
 
@@ -16,7 +17,9 @@ namespace game {
 // the bridge's echo matches. Leaving the session always ends in a restart
 // into normal operation (round format v0, "Zurück in den Normalbetrieb").
 // In a round with firstOnly (owner, 2026-11-10) the first answer that goes
-// out stays; a scale value goes out kScaleCommitMs after the last tap.
+// out stays; a scale value goes out kScaleCommitMs after the last tap. A
+// scale with tilt takes its value from the accelerometer (onTilt, Tilt.h);
+// a letgo round reports holding and letting go of the buzzer.
 //
 // Orientation (firmware spec "Lage v0"): the sensor's position goes through
 // LageFilter; keys are read as logical inputs in the orientation whose
@@ -73,6 +76,7 @@ class Participant {
         bool firstOnly = false;    // only the first answer counts (kStateFirstOnly)
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
         bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
+        bool tilt = false;         // a scale whose value comes from the tilt (kStateTilt)
         bool review = false;       // the answer review is released (kStateReview)
         bool reviewNoted = false;  // the newest review entry is this round's
         uint16_t answering = 0;    // race: the number answering now, 0 = none
@@ -206,6 +210,10 @@ class Participant {
         if ((uint8_t)k >= (uint8_t)Key::Power) return;
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
+        if (_state == State::Member && k == Key::Buzz && letgoRound()) {
+            _letgoKey(pressed, ms, now);
+            return;
+        }
         if (!pressed) return;
         if (_state == State::Normal) {
             if (k == Key::Buzz && inviteVisible(now)) _joinFromInvite(now);
@@ -364,6 +372,36 @@ class Participant {
         return _round.startKnown && (int32_t)(ms - _round.startMs) >= 0;
     }
 
+    // A scale with tilt as the source, open and started: the device feeds
+    // the accelerometer through onTilt.
+    bool tiltOpen(uint32_t now) const {
+        return _state == State::Member && _round.known && _round.type == RoundType::Scale &&
+               _round.tilt && _round.phase == Phase::Open && _round.startKnown &&
+               (int32_t)(now - _round.startMs) >= 0 && !locked();
+    }
+
+    // One accelerometer reading (g) while tiltOpen(): a new step goes out at
+    // once, then at most once per kTiltReportMs, always the newest.
+    void onTilt(float x, float y, uint32_t now) {
+        if (!tiltOpen(now) || _round.max < _round.min) return;
+        int step = _tilt.feed(x, y, now, (uint8_t)(_round.max - _round.min + 1));
+        if (step < 0) return;
+        uint8_t v = (uint8_t)(_round.min + step);
+        if (v == _val) return;
+        uint32_t since = now - _lastSendMs;
+        _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
+    }
+
+    // A letgo round (owner, 2026-11-10): before the start the buzzer held
+    // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
+    // reports kLetgoReleased with the moment it lets go, once.
+    bool letgoRound() const { return _round.known && _round.type == RoundType::Letgo; }
+    // The start of the round has come at moment ms (closed counts as started).
+    bool started(uint32_t ms) const {
+        return _round.phase == Phase::Closed || (_round.phase == Phase::Open && _round.startKnown &&
+                                                 (int32_t)(ms - _round.startMs) >= 0);
+    }
+
     // Before the announced race start: open, start known, start in the future.
     bool beforeStart(uint32_t now) const {
         return _round.known && _round.phase == Phase::Open && _round.startKnown &&
@@ -439,6 +477,8 @@ class Participant {
     bool _answerGiven = false;  // race: this device answered with an answer key
     bool _sendArmed = false;
     uint32_t _nextSendAt = 0;
+    uint32_t _lastSendMs = 0;  // the last report sent
+    TiltFilter _tilt;
     uint32_t _retryMs = 0;
 
     uint8_t _valLage = 0;  // Lage of the last input
@@ -597,6 +637,7 @@ class Participant {
             _round.hold = (Hold)m.hold;
             _round.firstOnly = (m.h.flags & kStateFirstOnly) != 0;
             _round.rainbow = (m.h.flags & kStateRainbow) != 0;
+            _round.tilt = (m.h.flags & kStateTilt) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -606,7 +647,7 @@ class Participant {
                 _answerGiven = false;
             }
             // Fest: the orientation at the moment the round opens stays.
-            if (_round.hold == Hold::Fest && !_round.fixedKnown && _round.type != RoundType::Idle &&
+            if (_fixesLage() && !_round.fixedKnown && _round.type != RoundType::Idle &&
                 _round.phase == Phase::Open) {
                 _round.fixed = _lage.accepted();
                 _round.fixedKnown = true;
@@ -630,6 +671,8 @@ class Participant {
                 _round.deadlineKnown = true;
             }
         }
+        // A buzzer already held when a letgo round comes holds.
+        if (newRound && letgoRound() && _down[(uint8_t)Key::Buzz]) _letgoKey(true, now, now);
         _applyEcho(m, now);
         _noteOutcome();
     }
@@ -654,6 +697,15 @@ class Participant {
         if (echoAnswer && !_answerGiven) {
             _answerGiven = true;
             _val = (uint8_t)(echo & ~kEchoAnswer);
+            _confirmed = true;
+            _confirmedMs = now;
+            _reported = true;
+            _sendArmed = false;
+            return;
+        }
+        // Letgo: a let go the bridge holds stays (after a restart in the round).
+        if (letgoRound() && echo == kLetgoReleased && _val != kLetgoReleased) {
+            _val = echo;
             _confirmed = true;
             _confirmedMs = now;
             _reported = true;
@@ -738,7 +790,8 @@ class Participant {
                ((m.h.flags & kStateFirstOnly) != 0) == r.firstOnly &&
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
-               ((m.h.flags & kStateReview) != 0) == r.review && m.turn == r.answering &&
+               ((m.h.flags & kStateReview) != 0) == r.review &&
+               ((m.h.flags & kStateTilt) != 0) == r.tilt && m.turn == r.answering &&
                m.turnMs == r.answerMs;
     }
 
@@ -757,6 +810,24 @@ class Participant {
         _logCount = 0;
         _kseq = 0;
         _keysRetryMs = 0;
+        _tilt.reset();
+    }
+
+    // Hold fest, and every tilt round: the orientation at the open stays
+    // (keys, display and reading direction; no change animation).
+    bool _fixesLage() const { return _round.hold == Hold::Fest || _round.tilt; }
+
+    // The buzzer's edges in a letgo round.
+    void _letgoKey(bool pressed, uint32_t ms, uint32_t now) {
+        if (locked() || _round.phase == Phase::Closed || _val == kLetgoReleased) return;
+        uint8_t v;
+        if (!started(ms))
+            v = pressed ? kLetgoHolding : kLetgoOff;
+        else if (!pressed && _val == kLetgoHolding)
+            v = kLetgoReleased;
+        else
+            return;
+        if (v != _val) _setValue(v, ms, now, 0);
     }
 
     // phys: the physical key; k: its logical input as a round key slot.
@@ -883,7 +954,7 @@ class Participant {
     }
 
     Lage _targetLage() const {
-        if (_round.known && _round.hold == Hold::Fest && _round.fixedKnown) return _round.fixed;
+        if (_round.known && _fixesLage() && _round.fixedKnown) return _round.fixed;
         return _lage.accepted();
     }
 
@@ -931,6 +1002,7 @@ class Participant {
         m.lage = _valLage;
         _send(&m, sizeof(m));
         _reported = true;
+        _lastSendMs = now;
         _retryMs = _retryMs == 0 ? _rand(kRetryMinMs, kRetryMaxMs)
                                  : (_retryMs * 2 > kRetryCapMs ? kRetryCapMs : _retryMs * 2);
         _nextSendAt = now + _retryMs;

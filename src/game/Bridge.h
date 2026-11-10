@@ -105,6 +105,7 @@ class Bridge {
         bool firstOnly = false;    // only each device's first answer counts
         bool winnerWrong = false;  // the quizmaster rated the winner's answer wrong
         bool rainbow = false;      // scale of 24 steps shown as the rainbow
+        bool tilt = false;         // scale whose value comes from the device's tilt
     };
 
     struct StateInfo {
@@ -264,6 +265,7 @@ class Bridge {
             r.firstOnly = c.firstOnly;
             r.winnerWrong = c.winnerWrong;
             r.rainbow = c.rainbow;
+            r.tilt = c.tilt;
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
             for (uint16_t n = 1; n <= _maxNumber; n++) _clearValue(n);
             _arrivals = 0;
@@ -274,7 +276,8 @@ class Bridge {
         if (c.type != r.type || c.keyMask != r.keyMask ||
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
-            c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow)
+            c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
+            c.tilt != r.tilt)
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -498,6 +501,7 @@ class Bridge {
         bool firstOnly = false;
         bool winnerWrong = false;
         bool rainbow = false;
+        bool tilt = false;
         uint16_t answering = 0;  // race: the number answering now
         uint16_t answerMs = 0;
         uint32_t answerAt = 0;  // bridge time its answer time began
@@ -600,7 +604,8 @@ class Bridge {
         _fillHeader(m.h, kMsgQuizState);
         m.h.flags = (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
                               (_round.winnerWrong ? kStateWinnerWrong : 0) |
-                              (_round.rainbow ? kStateRainbow : 0) | (_review ? kStateReview : 0));
+                              (_round.rainbow ? kStateRainbow : 0) | (_review ? kStateReview : 0) |
+                              (_round.tilt ? kStateTilt : 0));
         m.session = _session;
         m.roundId = _round.id;
         m.stateSeq = _round.seq;
