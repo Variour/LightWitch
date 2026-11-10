@@ -144,7 +144,7 @@ static_assert(sizeof(QuizChannelMsg) == 17, "QuizChannelMsg layout");
 // One key press of a move round.
 struct __attribute__((packed)) QuizKey {
     uint8_t kseq;  // press counter, per device and round: 1-255, after 255 comes 1
-    uint8_t key;   // Key Up, Down, Left or Right: logical with lage, else physical
+    uint8_t key;   // a Key of the round's keyMask; directions logical with lage, else physical
     uint8_t lage;  // Lage the press was read in, 0 = unknown
 };
 static_assert(sizeof(QuizKey) == 3, "QuizKey layout");

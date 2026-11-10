@@ -772,9 +772,12 @@ class Link : public Bridge::Listener {
                 ok = c.keyMask == keyBit(Key::Buzz);
                 rule = "letgo takes exactly buzz";
             } else if (c.type == RoundType::Move) {
-                ok = c.keyMask ==
-                     (keyBit(Key::Up) | keyBit(Key::Right) | keyBit(Key::Down) | keyBit(Key::Left));
-                rule = "move takes exactly up, right, down and left";
+                // The four directions, optionally with enter and buzz.
+                uint16_t dirs =
+                    keyBit(Key::Up) | keyBit(Key::Right) | keyBit(Key::Down) | keyBit(Key::Left);
+                ok = (c.keyMask & dirs) == dirs &&
+                     (c.keyMask & (uint16_t) ~(dirs | keyBit(Key::Enter) | keyBit(Key::Buzz))) == 0;
+                rule = "move takes up, right, down and left, optionally with enter and buzz";
             } else {
                 ok = answerSet(c.keyMask);
                 rule = "choice takes 2-5 of up, right, down, left, enter";

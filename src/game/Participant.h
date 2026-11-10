@@ -254,9 +254,14 @@ class Participant {
             case State::Member:
                 break;
         }
-        // A letgo round (announced or open) holds the buzzer for long: the
-        // leave combination counts from its close on.
-        if (letgoRound() && _round.phase != Phase::Closed) _comboFrom = now;
+        // A letgo round holds the buzzer for long, a move round can take both
+        // keys of the leave combination: while announced or open, it counts
+        // from the close on.
+        const uint16_t combo = (1u << (uint8_t)Key::Buzz) | (1u << (uint8_t)Key::Enter);
+        if ((letgoRound() || (_round.known && _round.type == RoundType::Move &&
+                              (_round.keyMask & combo) == combo)) &&
+            _round.phase != Phase::Closed)
+            _comboFrom = now;
         if (_comboHeld(now) || now - _lastGatewayMs >= kAutoReleaseMs) {
             _leave(now);
             return;
@@ -874,8 +879,9 @@ class Participant {
                     _scaleTap(k, ms, now);
                 break;
             case RoundType::Move:
-                // One press, one event: only press edges reach this point.
-                if (choiceAnswer(k) >= 1 && choiceAnswer(k) <= 4) _pressKey(k, phys, now);
+                // One press, one event: only press edges of free keys (the
+                // directions, enter and buzz in the round) reach this point.
+                _pressKey(k, phys, now);
                 break;
             default:
                 break;

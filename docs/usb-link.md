@@ -429,9 +429,12 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 `{"ns":"game","cmd":"round","round":23417,"type":"move","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white"},"hold":"quer"}`
 
-- `keys`: exactly `up`, `right`, `down` and `left`. Phases as for other rounds.
-- While open, each press of a direction key is one key event (no
-  auto-repeat); buzz and enter do nothing. The device numbers its presses
+- `keys`: `up`, `right`, `down` and `left`, optionally with `enter` and
+  `buzz` (`bad_field`, "move takes up, right, down and left, optionally
+  with enter and buzz"). Phases as for other rounds.
+  `{"ns":"game","cmd":"round","round":23418,"type":"move","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white","enter":"white","buzz":"white"}}`
+- While open, each press of a key of the round is one key event (no
+  auto-repeat); enter and buzz only when they are in `keys`. The device numbers its presses
   with `kseq`: 8 bit, per device and round, 1-255, after 255 comes 1 (0
   never occurs); a new join starts again at 1. It keeps up to 8
   unacknowledged presses and sends them again until the bridge's echo
@@ -445,7 +448,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 |---|---|
 | `n` | device number |
 | `round` | the round the press belongs to |
-| `key` | `up`, `right`, `down`, `left`: logical with `lage`, the physical key without it |
+| `key` | `up`, `right`, `down`, `left`: logical with `lage`, the physical key without it; `enter`, `buzz` |
 | `kseq` | the device's press counter |
 | `lage` | the orientation the press was read in; left out when unknown |
 
@@ -453,8 +456,12 @@ Every level is scaled to the device's brightness (at least one LED step).
   (64 presses); the device repeats the others. Key lines come before
   `device` and `value` lines.
 - The game logic (positions, winner) stays in the console.
-- Device display (provisional): the four direction keys glow dimmed in the
-  round's key colour while open; a press pulses its key until acknowledged.
+- Device display (provisional): the keys of the round glow dimmed in the
+  round's key colour while open, buzz on the ring; a press pulses its key
+  (buzz: the ring) until acknowledged.
+- With both `enter` and `buzz` in `keys`, holding them does not leave the
+  session while the round is announced or open; the 3 s of the leave
+  combination count from the close on.
 
 ### Letgo rounds (`"type":"letgo"`)
 

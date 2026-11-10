@@ -770,8 +770,8 @@ class Bridge {
         if (n < 1 || n > kMaxNumber) return;
         if (m.roundId != _round.id || _round.type != RoundType::Move) return;
         for (uint8_t i = 0; i < m.count; i++)
-            if (m.keys[i].kseq == kNoKeySeq || !_isDirection((Key)m.keys[i].key) ||
-                m.keys[i].lage >= kLageCount)
+            if (m.keys[i].kseq == kNoKeySeq || m.keys[i].key >= kKeySlots ||
+                !(_round.keyMask & (1u << m.keys[i].key)) || m.keys[i].lage >= kLageCount)
                 return;
         _noteNumber(n);
         Device& dv = _devs[n];
@@ -784,10 +784,6 @@ class Bridge {
             _keyCount++;
             dv.keySeq = p.kseq;
         }
-    }
-
-    static bool _isDirection(Key k) {
-        return k == Key::Up || k == Key::Right || k == Key::Down || k == Key::Left;
     }
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {

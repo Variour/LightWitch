@@ -363,17 +363,24 @@ inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     if (r.phase != Phase::Open) return;
     Lage l = p.inputLage();
-    for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left}) {
+    auto keyRgb = [&](Key k, uint8_t level) {
+        return scaleRgb(colorRgb((Color)getKeyColor(r.keyColor, (uint8_t)k)), level);
+    };
+    for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left, Key::Enter}) {
         if (!(r.keyMask & (1u << (uint8_t)k))) continue;
-        px[logicalLed(l, k)] =
-            scaleRgb(colorRgb((Color)getKeyColor(r.keyColor, (uint8_t)k)), kLevelDimmed);
+        px[logicalLed(l, k)] = keyRgb(k, kLevelDimmed);
     }
+    // The buzzer shows on the ring.
+    if (r.keyMask & (1u << (uint8_t)Key::Buzz)) fillRing(px, keyRgb(Key::Buzz, kLevelDimmed));
     for (uint8_t i = 0; i < p.pressCount(); i++) {
         const Participant::Press& pr = p.press(i);
+        if (pr.physical == Key::Buzz) {
+            fillRing(px, keyRgb(pr.key, pulseLevel(now)));
+            continue;
+        }
         uint8_t led = keyLed(pr.physical);
         if (led == 0xFF) continue;
-        Color c = (Color)getKeyColor(r.keyColor, (uint8_t)pr.key);
-        px[led] = scaleRgb(colorRgb(c), pulseLevel(now));
+        px[led] = keyRgb(pr.key, pulseLevel(now));
     }
 }
 
