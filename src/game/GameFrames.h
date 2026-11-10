@@ -50,6 +50,10 @@ static constexpr uint8_t kStateReview = 1 << 3;
 // QuizState header flag: a scale whose value comes from the device's tilt
 // (link `game round` field via "tilt"); keyMask is then 0.
 static constexpr uint8_t kStateTilt = 1 << 4;
+// QuizState header flag: a zone scale with keys whose value stands at its
+// start before the first tap (link `game round` field start); `correct`
+// carries the start value.
+static constexpr uint8_t kStateStart = 1 << 5;
 
 struct __attribute__((packed)) QuizInviteMsg {
     QuizHeader h;
@@ -74,7 +78,8 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t greenMin;
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
-    uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none
+    uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none;
+                           // with kStateStart the zone scale's start value
     uint8_t hold;          // Hold (Lage.h)
     // The number that has the turn, 0 = none: only its keys take input
     // (race: the device that answers, link `game answering`).

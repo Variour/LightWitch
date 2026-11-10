@@ -234,6 +234,26 @@ orientation, and leave it out otherwise:
   radio the scale's `keyMask` holds Enter as well.
   `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"confirm":"enter"}`
 
+### Start value of a scale (`start` in `game round`)
+
+`{"ns":"game","cmd":"round","round":23424,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"start":0}`
+
+| `start` | First tap |
+|---|---|
+| left out | the first tap sets the middle, as before |
+| `min`-`max` | Up sets `start` + 1, Down `start` - 1; at `max` Up and at `min` Down set `start` itself |
+
+- Only for a zone scale with keys (`bad_field`, "only for scale with keys
+  and zones"), within `min`-`max` (`bad_field`, "start must be min-max").
+  Fixed for a running round like the other scale fields (`round_fixed`).
+- Before the first tap the column shows `start` steadily in its zone
+  colour; the device reports nothing until a tap. Count a device without a
+  value as `start`.
+- With `"confirm":"enter"`, Enter glows from the open on and logs in the
+  value shown, also `start` itself.
+- On the radio: bit 5 of the `QuizState` header `flags`; `correct` carries
+  the start value.
+
 ### Rainbow scale (`display` in `game round`)
 
 `{"ns":"game","cmd":"round","round":23420,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":1,"max":24,"display":"rainbow"}`

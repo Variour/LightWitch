@@ -855,6 +855,22 @@ class Link : public Bridge::Listener {
             c.greenMin = (uint8_t)gm;
         }
 
+        // start (scale with keys and zones; absent = the first tap sets the
+        // middle): the value before the first tap
+        Field fs = _int(o, "start", 0, 99, v);
+        if (fs != Field::Missing) {
+            if (c.type != RoundType::Scale || c.tilt || c.rainbow) {
+                _badField(id, cmd, "start", "only for scale with keys and zones");
+                return false;
+            }
+            if (fs != Field::Ok || v < c.min || v > c.max) {
+                _badField(id, cmd, "start", "start must be min-max");
+                return false;
+            }
+            c.hasStart = true;
+            c.start = (uint8_t)v;
+        }
+
         // confirm (scale; absent = none): "enter" logs the value in with Enter
         JsonVariantConst confirm = o["confirm"];
         if (!confirm.isUnbound()) {

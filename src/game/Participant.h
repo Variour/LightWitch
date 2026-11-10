@@ -77,6 +77,7 @@ class Participant {
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
         bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
         bool tilt = false;         // a scale whose value comes from the tilt (kStateTilt)
+        bool hasStart = false;     // a zone scale starting at `correct` (kStateStart)
         bool review = false;       // the answer review is released (kStateReview)
         bool reviewNoted = false;  // the newest review entry is this round's
         uint16_t answering = 0;    // race: the number answering now, 0 = none
@@ -301,6 +302,8 @@ class Participant {
     bool confirmEnter() const {
         return _round.type == RoundType::Scale && (_round.keyMask & (1u << (uint8_t)Key::Enter));
     }
+    // A zone scale's value before the first tap (link `start`), else kNoValue.
+    uint8_t scaleStart() const { return _round.hasStart ? _round.correct : kNoValue; }
     uint32_t gatewayAgeMs(uint32_t now) const { return now - _lastGatewayMs; }
     uint32_t admittedAgeMs(uint32_t now) const { return now - _admittedAt; }
     bool searching() const { return _searching; }
@@ -648,6 +651,7 @@ class Participant {
             _round.firstOnly = (m.h.flags & kStateFirstOnly) != 0;
             _round.rainbow = (m.h.flags & kStateRainbow) != 0;
             _round.tilt = (m.h.flags & kStateTilt) != 0;
+            _round.hasStart = (m.h.flags & kStateStart) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -801,7 +805,8 @@ class Participant {
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
                ((m.h.flags & kStateReview) != 0) == r.review &&
-               ((m.h.flags & kStateTilt) != 0) == r.tilt && m.turn == r.answering &&
+               ((m.h.flags & kStateTilt) != 0) == r.tilt &&
+               ((m.h.flags & kStateStart) != 0) == r.hasStart && m.turn == r.answering &&
                m.turnMs == r.answerMs;
     }
 
@@ -893,7 +898,12 @@ class Participant {
         if ((k != Key::Up && k != Key::Down) || _round.max < _round.min || answerLocked()) return;
         uint8_t steps = (uint8_t)(_round.max - _round.min + 1);
         uint8_t v;
-        if (_val == kNoValue) {
+        if (_val == kNoValue && _round.hasStart) {
+            // The first tap steps from the start value (link `start`).
+            uint8_t s = scaleStart();
+            v = k == Key::Up ? (s < _round.max ? (uint8_t)(s + 1) : s)
+                             : (s > _round.min ? (uint8_t)(s - 1) : s);
+        } else if (_val == kNoValue) {
             // Proposal 2: the first tap sets the middle.
             v = k == Key::Up ? (uint8_t)(_round.min + steps / 2)
                              : (uint8_t)(_round.min + (steps - 1) / 2);
@@ -917,8 +927,9 @@ class Participant {
 
     // Enter in a scale with confirm: sends the value set, which then stays.
     void _scaleEnter(uint32_t ms, uint32_t now) {
-        if (!confirmEnter() || _val == kNoValue || answerLocked()) return;
-        _setValue(_val, ms, now, 0);
+        uint8_t v = _val != kNoValue ? _val : scaleStart();
+        if (!confirmEnter() || v == kNoValue || answerLocked()) return;
+        _setValue(v, ms, now, 0);
     }
 
     // The last key pressed, still held in a scale round: one more step per

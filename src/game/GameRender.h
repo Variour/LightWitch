@@ -439,15 +439,18 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
                     for (Key k : {Key::Up, Key::Down})
                         if (inMask(k)) px[logicalLed(l, k)] = freeKeyRgb();
                     // Enter logs a value in (confirm).
-                    if (p.confirmEnter() && val != kNoValue)
+                    if (p.confirmEnter() && (val != kNoValue || p.scaleStart() != kNoValue))
                         px[logicalLed(l, Key::Enter)] = freeKeyRgb();
                 }
-                if (val != kNoValue && r.max >= r.min && val >= r.min) {
+                // Before the first tap a start value shows steadily (link `start`).
+                uint8_t shown = val != kNoValue ? val : p.scaleStart();
+                if (shown != kNoValue && r.max >= r.min && shown >= r.min) {
                     uint8_t steps = (uint8_t)(r.max - r.min + 1);
                     uint8_t per = (uint8_t)(kScoreCount / steps);  // proposal 3
-                    Color zone = zoneColor(r, val);
-                    fillScore(px, (uint8_t)(per * (val - r.min + 1)),
-                              scaleRgb(colorRgb(zone), inputLevel), rev);
+                    Color zone = zoneColor(r, shown);
+                    fillScore(px, (uint8_t)(per * (shown - r.min + 1)),
+                              scaleRgb(colorRgb(zone), val != kNoValue ? inputLevel : kLevelBright),
+                              rev);
                     if (p.confirmed()) fillRing(px, colorRgb(zone));
                 }
                 break;
