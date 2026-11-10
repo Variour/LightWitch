@@ -571,8 +571,10 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "number") == 0) return _cmdNumber(o, id);
         if (strcmp(cmd, "answering") == 0) return _cmdAnswering(o, id, now);
         if (strcmp(cmd, "countdown") == 0) return _cmdCountdown(o, id, now);
+        if (strcmp(cmd, "review") == 0) return _cmdReview(o, id, now);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
-               "game commands: session, end, admit, release, round, number, answering, countdown");
+               "game commands: session, end, admit, release, round, number, answering, countdown, "
+               "review");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -994,6 +996,19 @@ class Link : public Bridge::Listener {
             default:
                 return _error(id, "no_session", "game", "countdown", nullptr, "no active session");
         }
+    }
+
+    // The answer review for every device (owner, 2026-11-10): on releases
+    // it, off ends it.
+    void _cmdReview(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        JsonVariantConst on = o["on"];
+        if (!on.is<bool>()) return _badField(id, "review", "on", "on must be a boolean");
+        if (_bridge->review(on.as<bool>(), now) != Bridge::Err::None)
+            return _error(id, "no_session", "game", "review", nullptr, "no active session");
+        JsonDocument d;
+        _head(d, "game", "review", id);
+        d["on"] = on.as<bool>();
+        _enqueue(d);
     }
 
     void _cmdRound(JsonObjectConst o, const ReqId& id, uint32_t now) {

@@ -292,6 +292,21 @@ inline void renderNaming(const Participant& p, uint32_t now, Rgb* px) {
     fillRing(px, named ? colorRgb(Color::Green) : freeKeyRgb());
 }
 
+// The answer review (owner, 2026-11-10): the column shows one LED per
+// question, the oldest where it starts in reading direction: green right,
+// kWrongRgb wrong, white at kLevelFaint not answered; the rest stays dark.
+inline void renderReview(const Participant& p, Rgb* px) {
+    bool rev = columnReversed(p.inputLage());
+    for (uint8_t n = 0; n < kScoreCount; n++) px[scoreLed(n, rev)] = Rgb{};
+    for (uint8_t i = 0; i < p.reviewCount() && i < kScoreCount; i++) {
+        Participant::Outcome o = p.reviewOutcome(i);
+        Rgb c = scaleRgb(colorRgb(Color::White), kLevelFaint);
+        if (o == Participant::Outcome::Right) c = colorRgb(Color::Green);
+        if (o == Participant::Outcome::Wrong) c = kWrongRgb;
+        px[scoreLed(i, rev)] = c;
+    }
+}
+
 // Move round (provisional display): the direction keys glow dimmed in the
 // round's colour while open; each unacknowledged press pulses its key.
 inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
@@ -430,6 +445,9 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
                 break;
         }
     }
+
+    // Held centre key: the column shows the answer review instead.
+    if (p.reviewShown()) renderReview(p, px);
 
     // Admitted: ring green for 2 s.
     if (p.admittedAgeMs(now) < kAdmittedShowMs) fillRing(px, colorRgb(Color::Green));

@@ -73,6 +73,8 @@ class Participant {
         bool firstOnly = false;    // only the first answer counts (kStateFirstOnly)
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
         bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
+        bool review = false;       // the answer review is released (kStateReview)
+        bool reviewNoted = false;  // the newest review entry is this round's
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
         bool deadlineKnown = false;
@@ -92,6 +94,9 @@ class Participant {
         Key physical;  // the key that was pressed
         Lage lage;     // the orientation it was read in
     };
+
+    // A question in the answer review.
+    enum class Outcome : uint8_t { Unanswered, Right, Wrong };
 
     // Change animation toward a new orientation.
     struct LageAnim {
@@ -319,6 +324,18 @@ class Participant {
                !(_round.known && _round.type != RoundType::Idle);
     }
 
+    // The answer review shows (owner, 2026-11-10): the console released it
+    // (link `game review`), the centre key is held, and the device takes no
+    // input: no round is open and it has no answer turn.
+    bool reviewShown() const {
+        return _state == State::Member && _round.review && _down[(uint8_t)Key::Enter] &&
+               !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
+    }
+    // The questions in the review since the join, the newest kScoreCount;
+    // i = 0 is the oldest.
+    uint8_t reviewCount() const { return _reviewCount; }
+    Outcome reviewOutcome(uint8_t i) const { return _reviewLog[i]; }
+
     // The accepted orientation (reported in status frames), Unknown until one is.
     Lage lage() const { return _lage.accepted(); }
     // The orientation whose key mapping and display apply now.
@@ -407,6 +424,10 @@ class Participant {
     Naming _naming = Naming::None;
     uint32_t _namingMs = 0;
 
+    // Answer review, oldest first; RAM only.
+    Outcome _reviewLog[kScoreCount] = {};
+    uint8_t _reviewCount = 0;
+
     // Round and own value.
     Round _round;
     uint8_t _val = kNoValue;
@@ -470,6 +491,7 @@ class Participant {
         _session = _inviteSession;
         _sessionChannel = _inviteChannel;
         _naming = Naming::None;
+        _reviewCount = 0;
         _tune(_inviteChannel);
         _lastGatewayMs = now;
         _startJoin(/*pressed=*/true, /*rejoin=*/false, now);
@@ -575,6 +597,7 @@ class Participant {
             _round.hold = (Hold)m.hold;
             _round.firstOnly = (m.h.flags & kStateFirstOnly) != 0;
             _round.rainbow = (m.h.flags & kStateRainbow) != 0;
+            _round.review = (m.h.flags & kStateReview) != 0;
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
                 _round.answerMs = m.turnMs;
@@ -607,6 +630,12 @@ class Participant {
                 _round.deadlineKnown = true;
             }
         }
+        _applyEcho(m, now);
+        _noteOutcome();
+    }
+
+    // This device's entry of the bridge's echo.
+    void _applyEcho(const QuizStateMsg& m, uint32_t now) {
         if (_number == 0 || _number < m.echoFirst || _number >= m.echoFirst + m.echoCount) return;
         uint8_t echo = m.echo[_number - m.echoFirst];
         if (_round.type == RoundType::Move) {
@@ -656,6 +685,49 @@ class Participant {
         }
     }
 
+    // The current round's entry in the answer review, once it counts: a
+    // choice with `correct` and a rainbow scale with `correct` (own value
+    // against it), a race once it has a winner or is closed (a winner right
+    // or wrong as rated, the others unanswered; each device keeps the last
+    // rating it had). The entry follows later changes of the round. Polls,
+    // zone scales and move rounds do not count.
+    void _noteOutcome() {
+        const Round& r = _round;
+        Outcome o = Outcome::Unanswered;
+        switch (r.type) {
+            case RoundType::Choice:
+                if (r.phase != Phase::Closed || r.correct == 0) return;
+                if (_val != kNoValue) o = _val == r.correct ? Outcome::Right : Outcome::Wrong;
+                break;
+            case RoundType::Scale:
+                if (!r.rainbow || r.phase != Phase::Closed || r.correct == 0) return;
+                if (_val != kNoValue) {
+                    int off = (int)_val - (int)r.correct;
+                    o = (off < 0 ? -off : off) <= kReviewScaleSteps ? Outcome::Right
+                                                                    : Outcome::Wrong;
+                }
+                break;
+            case RoundType::Race:
+                if (r.phase != Phase::Closed && r.winner == 0) return;
+                if (r.winner != 0 && r.winner == _number)
+                    o = r.winnerWrong ? Outcome::Wrong : Outcome::Right;
+                else if (r.reviewNoted)
+                    return;
+                break;
+            default:
+                return;
+        }
+        if (!r.reviewNoted) {
+            if (_reviewCount == kScoreCount) {
+                for (uint8_t i = 1; i < kScoreCount; i++) _reviewLog[i - 1] = _reviewLog[i];
+                _reviewCount--;
+            }
+            _reviewCount++;
+            _round.reviewNoted = true;
+        }
+        _reviewLog[_reviewCount - 1] = o;
+    }
+
     bool _sameState(const QuizStateMsg& m) const {
         const Round& r = _round;
         return m.stateSeq == r.seq && m.roundType == (uint8_t)r.type &&
@@ -665,7 +737,8 @@ class Participant {
                m.winner == r.winner && m.correct == r.correct && m.hold == (uint8_t)r.hold &&
                ((m.h.flags & kStateFirstOnly) != 0) == r.firstOnly &&
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
-               ((m.h.flags & kStateRainbow) != 0) == r.rainbow && m.turn == r.answering &&
+               ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
+               ((m.h.flags & kStateReview) != 0) == r.review && m.turn == r.answering &&
                m.turnMs == r.answerMs;
     }
 

@@ -314,6 +314,48 @@ restart in the session.
   (named) or white at 40 % (anonymous). The green ring after the admission
   shows first, for 2 s.
 
+### Answer review (`game review`)
+
+`{"ns":"game","cmd":"review","id":21,"on":true}` →
+`{"ns":"game","ev":"review","id":21,"on":true}`
+
+`{"ns":"game","cmd":"review","id":22,"on":false}` →
+`{"ns":"game","ev":"review","id":22,"on":false}`
+
+- `"on":true` releases the review for every device, `"on":false` ends it
+  (`bad_field`, "on must be a boolean"; `no_session`). It stays released
+  across rounds until `"on":false` or the end of the session; the same value
+  again changes nothing. Send it again after a bridge restart. Release it
+  where the players should look, e.g. on the standings slide.
+- Device: while released and no round is open, holding the centre key shows
+  the device's last questions on its column, one LED per question: the
+  oldest where the column starts in reading direction (LED1 in `hochkant`),
+  the newest on top. Letting go shows the normal display again. With more
+  questions than the 24 LEDs of the column it shows the newest 24. In an
+  open round, and on the race device that answers, the centre key works as
+  before.
+
+| LED | Question |
+|---|---|
+| green, RGB 0, 255, 0 | right |
+| orange red, RGB 128, 40, 0 | wrong |
+| faint white, RGB 13, 13, 13 | not answered |
+| dark | no question |
+
+The colours are scaled to the device's brightness like every display.
+
+| Round | Counts | Right |
+|---|---|---|
+| `choice` with `correct` (quiz, true or false) | once `correct` comes | the own answer is `correct`; no answer: not answered |
+| `race` | once it has a `winner` or is closed | the winner as rated (`verdict`); a device keeps the last rating it had as the winner; every other device: not answered |
+| `scale` with `"display":"rainbow"` and `correct` | once `correct` comes | the own step is at most 2 steps off `correct` (the steps that score points: 3 exact, 2 one off, 1 two off); no step: not answered |
+| `choice` without `correct` (poll), zone `scale`, `move`, `idle` | never | |
+
+- Every device keeps its review in RAM from its join on, named and anonymous
+  players alike; each join starts it empty. Nothing goes over the radio per
+  device.
+- On the radio: bit 3 of the `QuizState` header `flags`.
+
 ### Display in rounds (Buzzerboard)
 
 Every level is scaled to the device's brightness (at least one LED step).

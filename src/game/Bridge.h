@@ -164,6 +164,7 @@ class Bridge {
             _admitCount = 0;
             _releaseCount = 0;
             _offChannel = false;
+            _review = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -319,6 +320,17 @@ class Bridge {
         r.answerMs = ms;
         r.answerAt = now;
         r.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+
+    // The answer review for every device (owner, 2026-11-10): released
+    // until switched off or the session ends, across rounds.
+    Err review(bool on, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (on == _review) return Err::None;
+        _review = on;
+        _round.seq++;
         _markStateChanged(now);
         return Err::None;
     }
@@ -517,6 +529,7 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
+    bool _review = false;  // the answer review is released (kStateReview)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -587,7 +600,7 @@ class Bridge {
         _fillHeader(m.h, kMsgQuizState);
         m.h.flags = (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
                               (_round.winnerWrong ? kStateWinnerWrong : 0) |
-                              (_round.rainbow ? kStateRainbow : 0));
+                              (_round.rainbow ? kStateRainbow : 0) | (_review ? kStateReview : 0));
         m.session = _session;
         m.roundId = _round.id;
         m.stateSeq = _round.seq;
