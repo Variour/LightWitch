@@ -5,6 +5,7 @@
 
 #include <functional>
 
+#include "../config/BoardProfile.h"
 #include "../config/Config.h"
 #include "../logging/Logger.h"
 #include "../scenes/SceneManager.h"
@@ -190,8 +191,9 @@ class ActionExecutor {
                 int base = l.brightnessOverrideEnabled ? l.brightnessOverride
                            : g                         ? g->light.brightness
                                                        : 255;
-                l.brightnessOverride =
-                    (uint8_t)constrain(base + (int)action.params.numberValue, 0, 255);
+                int step = (int)action.params.numberValue;
+                int next = boardBrightnessStep((uint8_t)base, step);
+                l.brightnessOverride = (uint8_t)constrain(next >= 0 ? next : base + step, 0, 255);
                 l.brightnessOverrideEnabled = true;
                 break;
             }

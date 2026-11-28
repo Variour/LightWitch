@@ -27,6 +27,12 @@ uint16_t boardLedRefreshMs();
 // Buzzerboard on esp32c5 builds; false on every other build).
 bool boardDetected();
 
+// The brightness a LightBrightnessOverrideStep moves to from `current` on a
+// detected board with its own steps: the next step up (direction > 0) or
+// down (direction < 0), 0 below the lowest. -1 on every other board, which
+// adds the action's numberValue instead.
+int boardBrightnessStep(uint8_t current, int direction);
+
 // The GPIO of the orientation sensor's interrupt line (LSM6DS3TR-C INT1) on
 // a detected board that has one, else -1.
 int8_t boardImuIntPin();
