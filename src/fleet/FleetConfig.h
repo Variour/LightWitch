@@ -150,10 +150,13 @@ static constexpr uint32_t kFullColumnMs = 60UL * 60UL * 1000UL;
 static constexpr uint32_t kTipPulseMs = 2000;  // firmware: slow pulse of the column tip
 // owner (2026-11-10): every level on the column runs red at LED1 to green
 // at the USB-C end, as with the LEDs switched off. While the battery
-// charges, the level shows at kChargeFillPercent of lvl (at least
-// kOffLevel), and only its last kChargeGlowLeds LEDs glow up together per
-// kTipGlowMs to kChargeGlowPercent of lvl (at least kOffTipLevel). A full
-// column shows at the fill level.
+// charges, the level shows at kChargeFillPercent of lvl, and only its last
+// kChargeGlowLeds LEDs glow up together per kTipGlowMs to kChargeGlowPercent
+// of lvl. A full column shows at the fill level.
+// Timo (2026-11-28): the level shows at kLevelBarPercent of lvl, as bright as
+// the free answer keys (game::kLevelFree). Every share is at least one LED
+// step, the glow one step above the fill.
+static constexpr uint8_t kLevelBarPercent = 40;
 static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from this current
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
