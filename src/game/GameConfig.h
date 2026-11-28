@@ -99,9 +99,24 @@ static constexpr bool kPulseUntilConfirmed = true;
 
 // ── Orientation and move rounds (firmware spec "Lage v0") ────────────────────
 static constexpr uint32_t kLageSettleMs = 2000;  // decided: a new orientation counts after 2 s
-static constexpr uint8_t kKeyLogDepth = 8;       // decided: unacknowledged presses a device keeps
+// owner (2026-11-28): the orientation comes from the accelerometer, read every
+// kLagePollMs in a session (Lage.h lageFromAccel). It counts only when clear:
+// at least kLageTiltMinG of gravity in the front's plane (30 degrees out of
+// flat) within 30 degrees of one edge's axis (cos 30 = kLageAxisCos); flat
+// front up is |z| above kLageFlatG.
+static constexpr uint32_t kLagePollMs = 100;
+static constexpr float kLageTiltMinG = 0.5f;
+static constexpr float kLageAxisCos = 0.866f;
+static constexpr float kLageFlatG = 0.8f;
+// owner (2026-11-28): with hold frei a new orientation does not switch by
+// itself: one white light runs around the ring once per kLageOfferRunMs
+// (toward the turn) and Enter pulses; Enter takes it.
+static constexpr uint32_t kLageOfferRunMs = 1400;
+static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a device keeps
 // firmware: accepted presses the bridge holds until their USB line is written.
 static constexpr uint8_t kKeyQueueBridge = 64;
+// firmware: live views (QuizLive) the bridge holds until their USB line is written.
+static constexpr uint8_t kLiveQueueBridge = 32;
 // firmware: change animation. The direction colours move one key per step,
 // below 3 changes per second; then one LED runs through the column.
 static constexpr uint32_t kLageAnimStepMs = 350;
@@ -170,18 +185,21 @@ static constexpr uint8_t kLevelTurnLow = 128;
 static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks at 1 Hz
 
 // Choice rounds (owner, 2026-11-18, gestaltung-buzzer/SYSTEM.md "Entscheidungen
-// v7"): one press gives the answer, Enter releases it. Free answer keys white
-// at kLevelFree; the given key yellow at kLevelGiven, the other keys off,
-// Enter white at kLevelRelease while it can release. The ring is the round's
-// clock: lit corners = ceil(4 * left / duration) while the console's
-// countdown runs, else all four; white before the answer, yellow after. Closed:
-// the given key yellow at kLevelDimmed, the ring warm white for kClosedShowMs.
-// Resolution: the right key steady green at kLevelRight, the own key pulses
-// green (right, with the celebration) or kWrongRgb (a wave runs around the
-// ring for kWrongWaveMs); no answer: ring kNotGivenRgb. Anonymous round
-// after the resolution: no result colours, the given key yellow at
-// kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white
-// and shows the result for kPeekMs when pressed.
+// v7"; colours owner 2026-11-28): one press gives the answer, Enter releases
+// it. Every answer key shows its direction colour (directionRgb): free at
+// kLevelFree, the given key at kLevelGiven, the other keys off, Enter white
+// at kLevelRelease while it can release. The ring is the round's clock: lit
+// corners = ceil(4 * left / duration) while the console's countdown runs,
+// else all four; white before the answer, in the answer's colour after.
+// Closed: the given key at kLevelDimmed, the ring warm white for
+// kClosedShowMs. Resolution: the right key steady at kLevelRight, the own key
+// pulses in its colour. Right or wrong shows on the ring and the column, never
+// on the keys (green and red are answer colours there): right celebrates,
+// then the ring stays green; wrong runs a wave around the ring for
+// kWrongWaveMs, then the ring stays kWrongRgb; no answer: ring kNotGivenRgb.
+// Anonymous round after the resolution: no result colours, the given key at
+// kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
+// shows the result for kPeekMs when pressed.
 // Teacher device (owner, 2026-11-18): a key held kTeacherHoldMs sends a
 // hold, else its release a short press; each command kTeacherRepeats times,
 // kTeacherRepeatMs apart. Its status dot is white at kLevelFree while the

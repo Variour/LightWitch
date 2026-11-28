@@ -58,8 +58,8 @@ gateway protocol.
 ### Orientation (`lage`)
 
 A Buzzerboard in a game session reads its orientation sensor
-(LSM6DS3TR-C, 6D detection). Directions are as seen by the person holding
-the device:
+(LSM6DS3TR-C accelerometer, every 100 ms). Directions are as seen by the
+person holding the device:
 
 | `lage` | Held | up | right | down | left | trigger left / right |
 |---|---|---|---|---|---|---|
@@ -68,12 +68,21 @@ the device:
 | `quer-links` | landscape, buzzer left, LED column at the bottom | RIGHT | DOWN | LEFT | UP | R1 / R2 |
 | `liegend` | flat on a table, front up | UP | RIGHT | DOWN | LEFT | - |
 
-- A new orientation counts after 2 s of stable holding. Upside down
-  (USB-C at the bottom) and front down are no orientation: the last one stays.
-- The device shows a new orientation once: the direction colours (up light
-  orange, right blue, down purple, left light blue) run once around the D-pad
-  and on to their keys, then one LED runs through the column in its new
-  reading direction. Then the new key mapping applies.
+- Owner, 2026-11-28: only a clear tilt counts. The device stands on an edge
+  when at least half of gravity lies in the front's plane (30 degrees out of
+  flat, also held at a slant toward the face) and that part lies within
+  30 degrees of the edge's axis. Flat, front up: `liegend`. A new orientation
+  counts after 2 s of stable holding. Upside down (USB-C at the bottom),
+  front down and anything in between are no orientation: the last one stays.
+- With `hold` `frei` a new orientation does not switch by itself (owner,
+  2026-11-28): one white light runs around the ring toward the turn and
+  Enter pulses white. Enter takes the new orientation; while the offer shows,
+  Enter does nothing else (no release, no anonymous result). `liegend` keeps
+  the key mapping in use and offers nothing.
+- The device shows the switch once: the direction colours (up green, right
+  blue, down red, left yellow) run once around the D-pad and on to their
+  keys, then one LED runs through the column in its new reading direction.
+  Then the new key mapping applies.
 - Until an orientation is known the device reads its keys as in
   `hochkant`. Devices other than the Buzzerboard have no sensor and never
   report one.
@@ -81,9 +90,12 @@ the device:
   lights the key that is up as the device is held (in `hochkant` and
   `liegend` the UP key, as before).
 - Choice rounds: answers 1-4 stay up, right, down, left, and their keys
-  light in the direction colours above, by logical direction. The console
+  light in the direction colours above, by logical direction: free dimmed,
+  the given one bright, the others off. Right and wrong show on the ring and
+  the column, never on a key: the right key keeps its colour. The console
   may keep sending colour names in `keys`; for choice the device ignores
-  them and takes only the key names.
+  them and takes only the key names. Up and Down of a scale light green and
+  red.
 - The LED column fills in reading direction: from the bottom in `hochkant`
   and `liegend`, from the left in `quer` and in `quer-links` (as held).
 
@@ -96,14 +108,33 @@ orientation, and leave it out otherwise:
 
 `{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":false,"lage":"quer"}`
 
+### `live`: keys and orientation during login
+
+Owner, 2026-11-28: while login is open and no round runs, an admitted
+device reports the keys it holds and its orientation on every change, for a
+live view of the devices on the login screen. Never during a round (idle
+only), so no answer leaves a device this way. Best effort: a lost frame is
+corrected by the next change. The teacher device sends none.
+
+`{"ns":"game","ev":"live","n":7,"keys":["up","buzz"],"lage":"quer","pose":"quer"}`
+
+| Field | Meaning |
+|---|---|
+| `keys` | the physical keys held now (`buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`), `[]` for none |
+| `lage` | the orientation whose key mapping applies; left out for none yet (reads as `hochkant`) |
+| `pose` | the orientation the device stands in; left out for none. Differs from `lage` while a new orientation waits for Enter (and for `liegend`) |
+
 ### `hold` in `game round`
 
 | `hold` | Devices |
 |---|---|
-| `frei` (default, may be left out) | follow their orientation |
-| `hochkant`, `quer`, `liegend` | in any other orientation the device is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer`. |
-| `fest` | the orientation at the moment the round opens stays for the whole round |
+| `frei` (default, may be left out) | offer a new orientation, Enter takes it (see above) |
+| `auto` | follow their orientation by themselves after 2 s; `liegend` keeps the mapping |
+| `hochkant`, `quer`, `liegend` | in any other orientation the device is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer`. The device takes the orientation by itself. |
+| `fest` | the key mapping in use when the round opens stays for the whole round |
 
+- `auto` is new on 2026-11-28: a device with older firmware drops a round
+  state that carries it. Flash every device before sending `auto`.
 - Not with `idle` (`bad_field`, "omit hold for idle"). Like type, keys and
   scale, `hold` is fixed for a running round (`round_fixed`).
 - A locked device, while the round is announced or open: key LEDs, ring
@@ -169,7 +200,7 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
 - For `choice` and `scale` (`bad_field`, "only for scale and choice"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
-- Devices show the round as usual while it is open. After the resolution they show no result colours: the given key yellow dimmed, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
+- Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round. In its place one `tally` line per value whose count changed: `{"ns":"game","ev":"tally","round":23425,"v":2,"count":4,"answered":9}`. `v` is the slot of the key (`choice`, 1-5) or the scale value, `count` the devices holding it now, `answered` the devices with a value in total. Late values and releases do not count. After a new round and after `link hello` every value of the round's range comes once, also with `count` 0.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.

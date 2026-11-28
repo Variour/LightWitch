@@ -23,6 +23,7 @@ static constexpr uint8_t kMsgQuizChannel = 43;
 static constexpr uint8_t kMsgQuizKeys = 46;
 static constexpr uint8_t kMsgQuizRules = 47;
 static constexpr uint8_t kMsgQuizTeacher = 48;
+static constexpr uint8_t kMsgQuizLive = 49;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -198,13 +199,25 @@ struct __attribute__((packed)) QuizTeacherMsg {
 };
 static_assert(sizeof(QuizTeacherMsg) == 17, "QuizTeacherMsg layout");
 
+// Device to bridge while login is open and no round runs (owner, 2026-11-28):
+// the keys held now and the orientation, sent on every change, for the
+// console's live view of the devices. Never during a round.
+struct __attribute__((packed)) QuizLiveMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t keys;  // physical keys held now, bit = (uint8_t)Key
+    uint8_t lage;   // Lage whose key mapping applies now, 0 = unknown (hochkant)
+    uint8_t pose;   // Lage the device stands in (accepted), 0 = none
+};
+static_assert(sizeof(QuizLiveMsg) == 18, "QuizLiveMsg layout");
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
-           type == kMsgQuizRules || type == kMsgQuizTeacher;
+           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
@@ -234,6 +247,8 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             return len == sizeof(QuizRulesMsg);
         case kMsgQuizTeacher:
             return len == sizeof(QuizTeacherMsg);
+        case kMsgQuizLive:
+            return len == sizeof(QuizLiveMsg);
         case kMsgQuizKeys: {
             if (len < kQuizKeysHeadLen) return false;
             uint8_t count = d[offsetof(QuizKeysMsg, count)];

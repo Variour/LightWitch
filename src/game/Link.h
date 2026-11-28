@@ -310,6 +310,7 @@ class Link : public Bridge::Listener {
         }
         if (_closing || !_helloDone) return;
         if (!_flushKeys()) return;
+        if (!_flushLive()) return;
         if (!_flushBridgeTable()) return;
         if (_ext) _ext->flushTable(*this, _now);
     }
@@ -326,6 +327,37 @@ class Link : public Bridge::Listener {
                                e.n, e.round, kKeyNames[e.key], e.kseq, lage);
             if (!_write(line, len)) return false;
             _bridge->popKey();
+        }
+        return true;
+    }
+
+    // One `live` line per QuizLive the bridge passed on (owner, 2026-11-28):
+    // the physical keys a device holds now, the orientation of its key
+    // mapping (`lage`, absent = hochkant) and the one it stands in (`pose`,
+    // absent = none); only while no round runs.
+    bool _flushLive() {
+        char line[kEventLineMax], keys[96], lage[24], pose[24];
+        while (_bridge->liveCount() > 0) {
+            const Bridge::LiveEvent& e = _bridge->liveFront();
+            size_t k = 0;
+            keys[k++] = '[';
+            for (uint8_t i = 0; i < (uint8_t)Key::Power; i++) {
+                if (!(e.keys & (1u << i))) continue;
+                k += (size_t)snprintf(keys + k, sizeof(keys) - k, "%s\"%s\"", k > 1 ? "," : "",
+                                      kKeyNames[i]);
+            }
+            snprintf(keys + k, sizeof(keys) - k, "]");
+            _lagePart(lage, e.lage);
+            const char* p = lageName(e.pose);
+            if (p)
+                snprintf(pose, sizeof(pose), ",\"pose\":\"%s\"", p);
+            else
+                pose[0] = 0;
+            int len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"live\",\"n\":%u,\"keys\":%s%s%s}\n", e.n,
+                               keys, lage, pose);
+            if (!_write(line, len)) return false;
+            _bridge->popLive();
         }
         return true;
     }
@@ -931,7 +963,8 @@ class Link : public Bridge::Listener {
             int h = indexOfName(hold.is<const char*>() ? hold.as<const char*>() : nullptr,
                                 kHoldNames, kHoldCount);
             if (h < 0) {
-                _badField(id, cmd, "hold", "hold must be frei, hochkant, quer, liegend or fest");
+                _badField(id, cmd, "hold",
+                          "hold must be frei, auto, hochkant, quer, liegend or fest");
                 return false;
             }
             c.hold = (Hold)h;

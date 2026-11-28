@@ -21,9 +21,14 @@ namespace game {
 //
 // Orientation (firmware spec "Lage v0"): the sensor's position goes through
 // LageFilter; keys are read as logical inputs in the orientation whose
-// mapping applies (inputLage()), which follows a newly accepted orientation
-// after its change animation. In a move round each press is a key event with
-// its own counter, repeated until the bridge's echo shows it.
+// mapping applies (inputLage()). With hold frei (owner, 2026-11-28) a newly
+// accepted orientation with another mapping waits for Enter (lageOffer());
+// hold auto takes it by itself, a required hold switches to it on its own,
+// fest keeps the mapping of the open. The mapping changes after the change
+// animation. Liegend keeps the mapping in use. In a move round each press is
+// a key event with its own counter, repeated until the bridge's echo shows it.
+// While login is open and no round runs, the device reports the keys it holds
+// and its orientation on every change (QuizLive), for the console's live view.
 //
 // Plain C++: time, randomness, radio, storage and restart come in through Io,
 // so this builds and runs on the host.
@@ -203,8 +208,7 @@ class Participant {
         }
     }
 
-    // The orientation sensor's current 6D position (lageFromD6d), on every
-    // change it reports.
+    // The orientation sensor's current position (lageFromAccel), every poll.
     void onRawLage(Lage raw, uint32_t now) {
         if (_state != State::Normal && _state != State::Leaving) _lage.onRaw(raw, now);
     }
@@ -215,6 +219,7 @@ class Participant {
         if ((uint8_t)k >= (uint8_t)Key::Power) return;
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
+        _serviceLive(now);
         if (!pressed) {
             if (_teacher && k == _teacherDown) {
                 if (!_teacherHeld && _state == State::Member) _teacherSend(k, false, now);
@@ -274,6 +279,7 @@ class Participant {
         _serviceSend(now);
         _serviceKeys(now);
         _serviceRepeat(now);
+        _serviceLive(now);
         if ((int32_t)(now - _nextStatusAt) >= 0) {
             _sendStatus(0);
             _nextStatusAt = now + _statusInterval();
@@ -363,6 +369,18 @@ class Participant {
 
     // The accepted orientation (reported in status frames), Unknown until one is.
     Lage lage() const { return _lage.accepted(); }
+    // The orientation that waits for Enter (hold frei, owner 2026-11-28), else
+    // Unknown: the device stands in an orientation whose key mapping differs
+    // from the one in use. Liegend keeps the mapping in use; another hold,
+    // the change animation and the teacher device offer nothing.
+    Lage lageOffer() const {
+        if (_state != State::Member || _teacher || _anim.on) return Lage::Unknown;
+        if (_round.known && _round.hold != Hold::Frei) return Lage::Unknown;
+        Lage a = _lage.accepted();
+        if (a == Lage::Unknown || a == Lage::Liegend) return Lage::Unknown;
+        if (lageRotation(a) == lageRotation(_shown)) return Lage::Unknown;
+        return a;
+    }
     // The orientation whose key mapping and display apply now.
     Lage inputLage() const { return _shown; }
     const LageAnim& lageAnim() const { return _anim; }
@@ -486,7 +504,12 @@ class Participant {
     // Orientation.
     LageFilter _lage;
     Lage _shown = Lage::Unknown;
+    Lage _chosen = Lage::Unknown;  // the mapping to show: Enter, hold auto or a required hold
     LageAnim _anim;
+    // Live view (QuizLive): what went out last.
+    bool _liveSent = false;
+    uint16_t _liveKeys = 0;
+    uint8_t _liveLage = 0, _livePose = 0;
 
     // Key state for the leave combination.
     bool _down[11] = {};
@@ -645,7 +668,7 @@ class Participant {
             // Fest: the orientation at the moment the round opens stays.
             if (_round.hold == Hold::Fest && !_round.fixedKnown && _round.type != RoundType::Idle &&
                 _round.phase == Phase::Open) {
-                _round.fixed = _lage.accepted();
+                _round.fixed = _chosen;
                 _round.fixedKnown = true;
             }
         }
@@ -786,6 +809,11 @@ class Participant {
 
     // phys: the physical key; k: its logical input as a round key slot.
     void _onMemberPress(Key phys, uint32_t ms, uint32_t now) {
+        // Enter takes an orientation that waits for it, and does nothing else.
+        if (phys == Key::Enter && lageOffer() != Lage::Unknown) {
+            _chosen = lageOffer();
+            return;
+        }
         if (locked()) return;
         Key k = roundKey(logicalInput(_shown, phys));
         if (namingOpen(now) && (k == Key::Up || k == Key::Down)) {
@@ -923,13 +951,19 @@ class Participant {
 
     Lage _targetLage() const {
         if (_round.known && _round.hold == Hold::Fest && _round.fixedKnown) return _round.fixed;
-        return _lage.accepted();
+        return _chosen;
     }
 
     // A newly accepted orientation goes out at once; its key mapping applies
-    // once its change animation has run.
+    // once its change animation has run. Hold auto and a required hold take
+    // it by themselves (auto keeps the mapping when the device lies flat).
     void _tickLage(uint32_t now) {
         if (_lage.tick(now) && _state == State::Member) _sendStatus(0);
+        Lage a = _lage.accepted();
+        if (_round.known && a != Lage::Unknown &&
+            ((_round.hold == Hold::Auto && a != Lage::Liegend) ||
+             requiredLage(_round.hold) != Lage::Unknown))
+            _chosen = a;
         if (_anim.on && now - _anim.start >= lageAnimMs(_anim.from, _anim.to)) {
             _shown = _anim.to;
             _anim.on = false;
@@ -1020,6 +1054,34 @@ class Participant {
     }
 
     Health _health() { return _io.health ? _io.health() : Health{}; }
+
+    // While login is open and no round runs: the held keys and the
+    // orientation go out on every change (owner, 2026-11-28). Never in a
+    // round, so no press of an answer leaves the device this way.
+    void _serviceLive(uint32_t now) {
+        if (_state != State::Member || _teacher || !loginOpen(now) ||
+            (_round.known && _round.type != RoundType::Idle)) {
+            _liveSent = false;
+            return;
+        }
+        uint16_t keys = 0;
+        for (uint8_t i = 0; i < (uint8_t)Key::Power; i++)
+            if (_down[i]) keys |= (uint16_t)(1u << i);
+        uint8_t lage = (uint8_t)(_anim.on ? _anim.to : _shown);
+        uint8_t pose = (uint8_t)_lage.accepted();
+        if (_liveSent && keys == _liveKeys && lage == _liveLage && pose == _livePose) return;
+        _liveSent = true;
+        _liveKeys = keys;
+        _liveLage = lage;
+        _livePose = pose;
+        QuizLiveMsg m{};
+        _fillHeader(m.h, kMsgQuizLive);
+        m.session = _session;
+        m.keys = keys;
+        m.lage = lage;
+        m.pose = pose;
+        _send(&m, sizeof(m));
+    }
 
     void _fillHeader(QuizHeader& h, uint8_t type) {
         h.type = type;

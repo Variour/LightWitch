@@ -97,6 +97,15 @@ class Bridge {
         uint8_t lage;  // Lage, 0 = unknown: key is the physical one
     };
 
+    // Keys held and orientation of a device during login (QuizLive), waiting
+    // for its USB line.
+    struct LiveEvent {
+        uint16_t n;
+        uint16_t keys;  // physical, bit = (uint8_t)Key
+        uint8_t lage;   // Lage of the key mapping, 0 = unknown (hochkant)
+        uint8_t pose;   // Lage the device stands in, 0 = none
+    };
+
     struct RoundCmd {
         uint16_t round = 0;
         RoundType type = RoundType::Idle;
@@ -142,6 +151,7 @@ class Bridge {
         delete[] _devs;
         delete[] _admits;
         delete[] _keys;
+        delete[] _live;
     }
 
     void begin(const Io& io, Listener* listener) {
@@ -157,7 +167,8 @@ class Bridge {
             if (!_devs) _devs = new (std::nothrow) Device[kMaxNumber + 1]();
             if (!_admits) _admits = new (std::nothrow) PendingAdmit[kMaxPendingAdmits]();
             if (!_keys) _keys = new (std::nothrow) KeyEvent[kKeyQueueBridge]();
-            if (!_devs || !_admits || !_keys) return Err::NoMemory;
+            if (!_live) _live = new (std::nothrow) LiveEvent[kLiveQueueBridge]();
+            if (!_devs || !_admits || !_keys || !_live) return Err::NoMemory;
             if (!_quiet) {
                 _quiet = true;
                 if (_io.enterQuiet) _io.enterQuiet();
@@ -165,6 +176,8 @@ class Bridge {
             _clearTable();
             _keyHead = 0;
             _keyCount = 0;
+            _liveHead = 0;
+            _liveCount = 0;
             _active = true;
             _session = id;
             _channel = channel;
@@ -365,6 +378,10 @@ class Bridge {
             QuizTeacherMsg m;
             decodeFrame(d, len, kMsgQuizTeacher, m);
             _onTeacher(m);
+        } else if (h.type == kMsgQuizLive && h.proto == kProto) {
+            QuizLiveMsg m;
+            decodeFrame(d, len, kMsgQuizLive, m);
+            _onLive(m);
         }
     }
 
@@ -487,6 +504,12 @@ class Bridge {
     }
 
     // Key presses waiting for their USB line, oldest first.
+    uint8_t liveCount() const { return _liveCount; }
+    const LiveEvent& liveFront() const { return _live[_liveHead]; }
+    void popLive() {
+        _liveHead = (uint8_t)((_liveHead + 1) % kLiveQueueBridge);
+        _liveCount--;
+    }
     uint8_t keyCount() const { return _keyCount; }
     const KeyEvent& keyFront() const { return _keys[_keyHead]; }
     void popKey() {
@@ -577,7 +600,10 @@ class Bridge {
 
     PendingAdmit* _admits = nullptr;  // kMaxPendingAdmits, allocated with the device table
     uint16_t _admitCount = 0;
-    KeyEvent* _keys = nullptr;  // kKeyQueueBridge, allocated with the device table
+    KeyEvent* _keys = nullptr;   // kKeyQueueBridge, allocated with the device table
+    LiveEvent* _live = nullptr;  // kLiveQueueBridge, allocated with the device table
+    uint8_t _liveHead = 0;
+    uint8_t _liveCount = 0;
     uint8_t _keyHead = 0;
     uint8_t _keyCount = 0;
     PendingRelease _releases[kMaxPendingReleases];
@@ -809,6 +835,17 @@ class Bridge {
             _keyCount++;
             dv.keySeq = p.kseq;
         }
+    }
+
+    // Only an admitted device, only while no round runs (owner, 2026-11-28:
+    // nothing of a round's presses goes out this way); the newest when full.
+    void _onLive(const QuizLiveMsg& m) {
+        uint16_t n = m.h.origin;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown || _round.type != RoundType::Idle) return;
+        if (m.lage >= kLageCount || m.pose >= kLageCount) return;
+        if (_liveCount >= kLiveQueueBridge) popLive();
+        _live[(_liveHead + _liveCount) % kLiveQueueBridge] = LiveEvent{n, m.keys, m.lage, m.pose};
+        _liveCount++;
     }
 
     // Only an admitted teacher device; each seq once.
