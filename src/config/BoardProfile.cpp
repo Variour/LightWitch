@@ -139,7 +139,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     idle.pattern = PatternId::Breathing;
     idle.color = Color{140, 0, 255};
     idle.brightness = 10;  // 4 %, the third brightness step
-    idle.speed = 1.0f;  // 4 s per breath, fleet::kIdlePulseMs
+    idle.speed = 1.0f;     // 4 s per breath, fleet::kIdlePulseMs
 
     uint8_t i = 0;
     for (const KeyPin& k : kKeys) {

@@ -193,8 +193,7 @@ class ActionExecutor {
                                                        : 255;
                 int step = (int)action.params.numberValue;
                 int next = boardBrightnessStep((uint8_t)base, step);
-                l.brightnessOverride =
-                    (uint8_t)constrain(next >= 0 ? next : base + step, 0, 255);
+                l.brightnessOverride = (uint8_t)constrain(next >= 0 ? next : base + step, 0, 255);
                 l.brightnessOverrideEnabled = true;
                 break;
             }
