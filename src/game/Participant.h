@@ -510,6 +510,8 @@ class Participant {
     bool _liveSent = false;
     uint16_t _liveKeys = 0;
     uint8_t _liveLage = 0, _livePose = 0;
+    uint8_t _liveRepeats = 0;  // repeats of the last live view still to send
+    uint32_t _liveRepeatAt = 0;
 
     // Key state for the leave combination.
     bool _down[11] = {};
@@ -1069,11 +1071,18 @@ class Participant {
             if (_down[i]) keys |= (uint16_t)(1u << i);
         uint8_t lage = (uint8_t)(_anim.on ? _anim.to : _shown);
         uint8_t pose = (uint8_t)_lage.accepted();
-        if (_liveSent && keys == _liveKeys && lage == _liveLage && pose == _livePose) return;
-        _liveSent = true;
-        _liveKeys = keys;
-        _liveLage = lage;
-        _livePose = pose;
+        if (_liveSent && keys == _liveKeys && lage == _liveLage && pose == _livePose) {
+            if (_liveRepeats == 0 || (int32_t)(now - _liveRepeatAt) < 0) return;
+            _liveRepeats--;
+            _liveRepeatAt = now + kLiveRepeatGapMs * (uint32_t)(kLiveRepeats + 1 - _liveRepeats);
+        } else {
+            _liveSent = true;
+            _liveKeys = keys;
+            _liveLage = lage;
+            _livePose = pose;
+            _liveRepeats = kLiveRepeats;
+            _liveRepeatAt = now + kLiveRepeatGapMs;
+        }
         QuizLiveMsg m{};
         _fillHeader(m.h, kMsgQuizLive);
         m.session = _session;

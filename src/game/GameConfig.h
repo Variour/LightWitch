@@ -117,6 +117,11 @@ static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a
 static constexpr uint8_t kKeyQueueBridge = 64;
 // firmware: live views (QuizLive) the bridge holds until their USB line is written.
 static constexpr uint8_t kLiveQueueBridge = 32;
+// firmware: a device sends each new live view kLiveRepeats more times, the
+// first kLiveRepeatGapMs later, each next one a gap longer (0, 150, 450 ms):
+// one of them misses the bridge's invite hop (kInviteHopDwellMs).
+static constexpr uint8_t kLiveRepeats = 2;
+static constexpr uint32_t kLiveRepeatGapMs = 150;
 // firmware: change animation. The direction colours move one key per step,
 // below 3 changes per second; then one LED runs through the column.
 static constexpr uint32_t kLageAnimStepMs = 350;

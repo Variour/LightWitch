@@ -113,8 +113,10 @@ orientation, and leave it out otherwise:
 Owner, 2026-11-28: while login is open and no round runs, an admitted
 device reports the keys it holds and its orientation on every change, for a
 live view of the devices on the login screen. Never during a round (idle
-only), so no answer leaves a device this way. Best effort: a lost frame is
-corrected by the next change. The teacher device sends none.
+only), so no answer leaves a device this way. The device sends each new
+state three times (at 0, 150 and 450 ms), so one of them misses the
+bridge's invite hop; the same line may come up to three times. The teacher
+device sends none.
 
 `{"ns":"game","ev":"live","n":7,"keys":["up","buzz"],"lage":"quer","pose":"quer"}`
 
