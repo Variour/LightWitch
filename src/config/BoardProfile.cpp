@@ -70,8 +70,10 @@ constexpr uint16_t kLedCount = 34;
 // the LEDs dark and at the cap on a 500 mA USB port.
 constexpr uint16_t kLedCurrentLimitMa = 300;
 
-// Up / Down brightness step, about 3 % of 255.
-constexpr int kBrightnessStep = 8;
+// Up / Down brightness steps (Timo, 2026-11-28): 1, 2, 4, 8, 15, 25, 40, 50,
+// 75 and 100 % of 255. Down from the lowest step switches the LEDs off.
+constexpr uint8_t kBrightnessSteps[] = {3, 5, 10, 20, 38, 64, 102, 128, 191, 255};
+constexpr int kBrightnessStep = 1;  // the direction, Up +1 / Down -1
 
 bool sDetected = false;
 
@@ -128,7 +130,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     l.currentLimitMa = kLedCurrentLimitMa;
     l.exists = true;
 
-    // Idle look of the default group: violet breathing at about 3 %
+    // Idle look of the default group: violet breathing at about 4 %
     // brightness instead of full white (Timo, 2026-11-09). Violet is not one
     // of the game colours (blue invites, green joined, yellow race, red
     // wrong).
@@ -136,7 +138,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     idle.mode = GroupMode::Pattern;
     idle.pattern = PatternId::Breathing;
     idle.color = Color{140, 0, 255};
-    idle.brightness = 8;
+    idle.brightness = 10;  // 4 %, the third brightness step
     idle.speed = 1.0f;  // 4 s per breath, fleet::kIdlePulseMs
 
     uint8_t i = 0;
@@ -150,7 +152,8 @@ bool applyBoardProfile(DeviceConfig& cfg) {
         b.viaExpander = false;
         b.exists = true;
         // Timo, 2026-11-09, outside a game session: Up / Down step the
-        // brightness by about 3 %, down to 0 switches the LEDs off. The fleet
+        // brightness through kBrightnessSteps, below the lowest step the LEDs
+        // switch off. The fleet
         // runs this step on the press, in every device state (2026-11-10,
         // src/fleet/FleetConfig.h). R2 shows the battery level
         // (FleetManager); its long press brings back the configured
@@ -169,6 +172,18 @@ bool applyBoardProfile(DeviceConfig& cfg) {
 }
 
 bool boardDetected() { return sDetected; }
+
+int boardBrightnessStep(uint8_t current, int direction) {
+    if (!sDetected || direction == 0) return -1;
+    if (direction > 0) {
+        for (uint8_t v : kBrightnessSteps)
+            if (v > current) return v;
+        return kBrightnessSteps[sizeof(kBrightnessSteps) - 1];
+    }
+    for (int i = (int)sizeof(kBrightnessSteps) - 1; i >= 0; i--)
+        if (kBrightnessSteps[i] < current) return kBrightnessSteps[i];
+    return 0;
+}
 bool boardHasFallbackAp() { return !sDetected; }
 int8_t boardImuIntPin() { return sDetected ? (int8_t)kImuIntPin : -1; }
 
@@ -236,6 +251,8 @@ bool applyBoardProfile(DeviceConfig& cfg) {
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) { return configuredMa; }
 uint16_t boardLedRefreshMs() { return 0; }
 bool boardDetected() { return sDetected; }
+
+int boardBrightnessStep(uint8_t, int) { return -1; }
 bool boardHasFallbackAp() { return true; }
 int8_t boardImuIntPin() { return -1; }
 
@@ -246,6 +263,7 @@ bool applyBoardProfile(DeviceConfig&) { return false; }
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) { return configuredMa; }
 uint16_t boardLedRefreshMs() { return 0; }
 bool boardDetected() { return false; }
+int boardBrightnessStep(uint8_t, int) { return -1; }
 bool boardHasFallbackAp() { return true; }
 int8_t boardImuIntPin() { return -1; }
 
