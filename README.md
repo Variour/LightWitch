@@ -130,7 +130,7 @@ For the web UI, hold L1 + R1 for 3 s: a maintenance access point opens for 10 mi
 
 **Charging and storage:** on USB without a laptop the buzzer only charges. On battery it goes to standby after 8 hours unused and later to sleep, and it switches itself off below 3.3 V. The charge target is 80 % for storage or 100 % before an event. Details in [docs/usb-link.md](docs/usb-link.md#device-states-buzzerboard-outside-a-game-session).
 
-**Run a quiz:** plug one buzzer into the laptop as the bridge and start the game console, see [tools/game-console/README.md](tools/game-console/README.md). `npx game-console --simulate 20` rehearses a session without hardware. The skill in `tools/game-console/skill/` turns rounds described in plain language into round files for the console.
+**Build a game:** plug the hub or one buzzer into the computer and start the buzzer bridge, see [tools/buzzer-bridge/README.md](tools/buzzer-bridge/README.md). Games talk to it over the [Buzzer API v1](docs/buzzer-api/README.md) (WebSocket or HTTP, JSON). `node bin/buzzer-bridge.js --simulate 12` runs a session without hardware, with a playground page in the browser. The quiz console lives in the BuzzerQuiz repository.
 
 ---
 

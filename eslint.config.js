@@ -3,7 +3,7 @@ import globals from 'globals';
 import html from 'eslint-plugin-html';
 
 export default [
-  { ignores: ['scripts/**'] },
+  { ignores: ['scripts/**', 'tools/buzzer-bridge/site/**'] },
   js.configs.recommended,
   {
     files: ['server/**/*.js'],
@@ -19,8 +19,8 @@ export default [
     },
   },
   {
-    files: ['tools/game-console/**/*.js'],
-    ignores: ['tools/game-console/public/**'],
+    files: ['tools/buzzer-bridge/**/*.{js,mjs}'],
+    ignores: ['tools/buzzer-bridge/web/**', 'tools/buzzer-bridge/site/**'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
@@ -33,10 +33,10 @@ export default [
     },
   },
   {
-    files: ['tools/game-console/public/**/*.js'],
+    files: ['tools/buzzer-bridge/web/**/*.js'],
     languageOptions: {
       ecmaVersion: 2022,
-      sourceType: 'script',
+      sourceType: 'module',
       globals: globals.browser,
     },
     rules: {
