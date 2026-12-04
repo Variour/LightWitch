@@ -125,6 +125,9 @@ class Bridge {
         bool ended = false;        // idle: a block of the quiz ended (kStateEnded)
         bool hasInput = false;     // link field `input`: sent as QuizRules
         InputRule input;
+        bool tilt = false;      // scale whose value comes from the device's tilt
+        bool hasStart = false;  // zone scale: the value before the first tap
+        uint8_t start = 0;
     };
 
     struct StateInfo {
@@ -188,6 +191,7 @@ class Bridge {
             _admitCount = 0;
             _releaseCount = 0;
             _offChannel = false;
+            _review = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -291,6 +295,9 @@ class Bridge {
             r.ended = c.ended;
             r.hasInput = c.hasInput;
             if (c.hasInput) ruleToFrame(c.input, r.rules);
+            r.tilt = c.tilt;
+            r.hasStart = c.hasStart;
+            r.start = c.start;
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
             for (uint16_t n = 1; n <= _maxNumber; n++) _clearValue(n);
             _arrivals = 0;
@@ -302,7 +309,8 @@ class Bridge {
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
             c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
-            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r))
+            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
+            c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -348,6 +356,17 @@ class Bridge {
         r.answerMs = ms;
         r.answerAt = now;
         r.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+
+    // The answer review for every device (owner, 2026-11-10): released
+    // until switched off or the session ends, across rounds.
+    Err review(bool on, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (on == _review) return Err::None;
+        _review = on;
+        _round.seq++;
         _markStateChanged(now);
         return Err::None;
     }
@@ -482,7 +501,10 @@ class Bridge {
         bool anonymous = false;
         bool ended = false;
         bool hasInput = false;
-        QuizRulesMsg rules{};    // its frame, header filled at send
+        QuizRulesMsg rules{};  // its frame, header filled at send
+        bool tilt = false;
+        bool hasStart = false;
+        uint8_t start = 0;
         uint16_t answering = 0;  // race: the number answering now
         uint16_t answerMs = 0;
         uint32_t answerAt = 0;  // bridge time its answer time began
@@ -568,6 +590,7 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
+    bool _review = false;  // the answer review is released (kStateReview)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -649,11 +672,12 @@ class Bridge {
     void _sendState(uint32_t now) {
         QuizStateMsg m{};
         _fillHeader(m.h, kMsgQuizState);
-        m.h.flags =
-            (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
-                      (_round.winnerWrong ? kStateWinnerWrong : 0) |
-                      (_round.rainbow ? kStateRainbow : 0) |
-                      (_round.anonymous ? kStateAnonymous : 0) | (_round.ended ? kStateEnded : 0));
+        m.h.flags = (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
+                              (_round.winnerWrong ? kStateWinnerWrong : 0) |
+                              (_round.rainbow ? kStateRainbow : 0) |
+                              (_round.anonymous ? kStateAnonymous : 0) |
+                              (_round.ended ? kStateEnded : 0) | (_review ? kStateReview : 0) |
+                              (_round.tilt ? kStateTilt : 0) | (_round.hasStart ? kStateStart : 0));
         m.session = _session;
         m.roundId = _round.id;
         m.stateSeq = _round.seq;
@@ -666,7 +690,7 @@ class Bridge {
         m.redMax = _round.redMax;
         m.greenMin = _round.greenMin;
         m.winner = _round.winner;
-        m.correct = _round.correct;
+        m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = (uint8_t)_round.hold;
         m.turn = _round.answering;
         m.turnMs = _round.answerMs;
@@ -825,8 +849,8 @@ class Bridge {
         if (n < 1 || n > kMaxNumber) return;
         if (m.roundId != _round.id || _round.type != RoundType::Move) return;
         for (uint8_t i = 0; i < m.count; i++)
-            if (m.keys[i].kseq == kNoKeySeq || !_isDirection((Key)m.keys[i].key) ||
-                m.keys[i].lage >= kLageCount)
+            if (m.keys[i].kseq == kNoKeySeq || m.keys[i].key >= kKeySlots ||
+                !(_round.keyMask & (1u << m.keys[i].key)) || m.keys[i].lage >= kLageCount)
                 return;
         _noteNumber(n);
         Device& dv = _devs[n];
@@ -860,10 +884,6 @@ class Bridge {
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
         if (_listener) _listener->onTeacher(n, dv.mac, m.key, m.hold != 0);
-    }
-
-    static bool _isDirection(Key k) {
-        return k == Key::Up || k == Key::Right || k == Key::Down || k == Key::Left;
     }
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {

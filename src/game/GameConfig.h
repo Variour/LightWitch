@@ -191,6 +191,30 @@ static constexpr uint32_t kAnswerOverMs = 600;
 // owner (2026-11-10): the first half of the answer time warns instead of
 // running down: the green pulses softly down to kLevelTurnLow and back.
 static constexpr uint8_t kLevelTurnLow = 128;
+// owner (2026-11-10): the answer review. Once the console releases it (link
+// `game review`), a participant that holds the centre key while no round is
+// open sees on its column its last questions with a right answer, one LED
+// each, the oldest where the column starts in reading direction: green
+// right, kWrongRgb wrong, white at kLevelFaint not answered. A rainbow
+// estimate counts as right up to kReviewScaleSteps steps off (it scores
+// points there: 3 exact, 2 one step off, 1 two steps off). The device keeps
+// the newest kScoreCount in RAM, from the join on.
+static constexpr uint8_t kReviewScaleSteps = 2;
+// owner (2026-11-10): tilt as the source of a scale value (link `via`
+// "tilt", Tilt.h). In an open tilt round the device reads the accelerometer
+// every kTiltReadMs (the orientation detection runs it at 26 Hz anyway),
+// smooths over kTiltSmoothMs, maps -kTiltRangeDeg (left) .. +kTiltRangeDeg
+// (right) onto the round's steps, changes the step once the angle passes
+// its border by kTiltDetent of a step, keeps the step while less than
+// kTiltMinG lies in the device's plane (flat) or it is turned past 90
+// degrees, and reports a new step at most once per kTiltReportMs: 3 per
+// second, so 50 devices stay at 150 reports per second together.
+static constexpr uint32_t kTiltReadMs = 40;
+static constexpr uint32_t kTiltSmoothMs = 150;
+static constexpr float kTiltRangeDeg = 90.0f;
+static constexpr float kTiltDetent = 0.25f;
+static constexpr float kTiltMinG = 0.5f;
+static constexpr uint32_t kTiltReportMs = 333;
 static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks at 1 Hz
 
 // Choice rounds (owner, 2026-11-18, gestaltung-buzzer/SYSTEM.md "Entscheidungen
