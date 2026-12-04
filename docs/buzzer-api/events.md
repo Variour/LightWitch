@@ -8,9 +8,10 @@ nav_order: 5
 Every client gets every event after its `hello`:
 `{"ev": "<name>", "t": <ms since the bridge started>, "data": {…}}`.
 
-Fields that are unknown stay `null`. Anonymous inputs carry
-`"anonymous": true` and a pseudonym as `player` (mode `strict`), or the
-number and `"hidden": true` (mode `hidden`), see [Anonymity](anonymity.md).
+Fields that are unknown stay `null`. Inputs of anonymous players carry the
+number and `"hidden": true` (mode `hidden`, level 2), or `"anonymous": true`
+and a pseudonym as `player` (mode `secret`, level 3), see
+[Anonymity](anonymity.md).
 
 ## Bridge and session
 
@@ -25,19 +26,22 @@ The gateway connection changed: `{connected, simulated, port, firmware, detail}`
 
 ### `session.state`
 
-`{active, login, channel, anonymity}` whenever one of them changes.
-`anonymity`: `strict` or `hidden`, null without a session.
+`{active, login, channel, anonymity, ask}` whenever one of them changes.
+`anonymity`: `hidden` or `secret`, null without a session. `ask`: true
+while the players are asked to choose name or anonymous
+([`session.ask`](commands.md#sessionask)).
 
 ## Players
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, named, lead, battery, charging, rssi, orientation, firmware}`.
+A buzzer was admitted: `{number, named, chosen, lead, battery, charging, rssi, orientation, firmware}`.
 
 | Field | Meaning |
 |---|---|
 | `number` | 1-999 |
-| `named` | true: plays with the device's name; false: anonymously |
+| `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode) |
+| `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
 | `battery` | percent, or null |
 | `charging` | boolean |
@@ -49,7 +53,7 @@ A buzzer was admitted: `{number, named, lead, battery, charging, rssi, orientati
 
 `{number, …}` with the fields that changed, e.g. `{"number": 4, "named": true}`.
 In the mode `hidden`, `"named": true` lifts the hiding of all that player's
-answers of the session.
+answers of the session, and `"named": false` hides them again.
 
 ### `player.left`
 
@@ -93,9 +97,9 @@ The counts of a `choice` or `scale` round, whenever they change:
 | `players` | players in the session (without the lead device) |
 | `counts` | answer (1-5) or scale value to the number of players holding it |
 | `complete` | true once the round is closed: `counts` then includes the anonymous answers |
-| `anonymous` | null, or `{scope, answered}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously); `answered` how many of them answered |
+| `anonymous` | null, or `{scope, answered}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously, hidden or secret); `answered` how many of them answered |
 
-While the round is open, `counts` holds only the answers of named players;
+While the round is open, `counts` holds only the answers of visible players;
 anonymous answers count in `answered` only. Late answers do not count.
 
 ## Inputs
@@ -106,37 +110,37 @@ of the press in ms since the round opened, measured on the buzzer) and
 
 ### `input.choice`
 
-`{round, player, answer, key, ms, late}`: a named player answered a `choice`
+`{round, player, answer, key, ms, late}` (plus `hidden`): a player answered a `choice`
 (answer 1-5, `key` its position) or changed the answer.
 
 ### `input.release`
 
-`{round, player}`: the player took the answer back with the center key.
+`{round, player}` (plus `hidden`): the player took the answer back with the center key.
 
 ### `input.value`
 
-`{round, player, value, ms, late}`: a named player's value in a `scale`.
+`{round, player, value, ms, late}` (plus `hidden`): a player's value in a `scale`.
 
 ### `input.buzz`
 
-`{round, player, rank, ms, late}` (plus `anonymous`): a player pressed in a
+`{round, player, rank, ms, late}` (plus `hidden` or `anonymous`): a player pressed in a
 `buzz` round. `rank` is the order of arrival at the gateway; `ms` decides
 who was first.
 
 ### `input.answer`
 
-`{round, player, answer, key, ms, late}` (plus `anonymous`): the answering
+`{round, player, answer, key, ms, late}` (plus `hidden` or `anonymous`): the answering
 player's answer in a `buzz` round with `answers`.
 
 ### `input.hold`
 
-`{round, player, state, rank, ms, late}` (plus `anonymous`): a `letgo` round.
+`{round, player, state, rank, ms, late}` (plus `hidden` or `anonymous`): a `letgo` round.
 `state` is `holding`, `released` (let go after the start, at `ms`) or `out`
 (let go before the start).
 
 ### `input.key`
 
-`{round, player, key, orientation}` (plus `anonymous`, then without
+`{round, player, key, orientation}` (plus `hidden`, or `anonymous` and then without
 `orientation`): one key press in a `move` round, in order per player. `key`
 is as the player sees it (after the orientation).
 

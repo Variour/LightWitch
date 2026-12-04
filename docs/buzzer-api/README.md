@@ -29,7 +29,7 @@ is internal and may change with the firmware. Build on the Buzzer API.
 | [Commands](commands.md) | every command with its arguments, reply and errors |
 | [Events](events.md) | every event with its fields |
 | [Rounds](rounds.md) | the round presets, what the buzzers show, custom input rules |
-| [Anonymity](anonymity.md) | what the API never tells, and why |
+| [Anonymity](anonymity.md) | the three levels visible, hidden and secret, and how players choose |
 | [Simulator](simulator.md) | virtual buzzers, the playground page, testing without hardware |
 | [asyncapi.yaml](asyncapi.yaml) | the machine-readable contract (AsyncAPI 3.0 with JSON Schema) |
 
@@ -39,10 +39,12 @@ is internal and may change with the firmware. Build on the Buzzer API.
   bridge admits every buzzer that joins while login is open.
 - **Lead device**: a buzzer with the teacher role. Its keys arrive as
   `input.action` events and never count as answers.
-- **Named or anonymous**: after joining, each player chooses with Up (play
-  with the device's name) or Down (play anonymously). Without a choice a
-  player plays anonymously. The API never ties an answer of an anonymous
-  player to its number, see [Anonymity](anonymity.md).
+- **Visible or anonymous**: every player plays visibly unless they choose
+  otherwise. While the presenter asks (`session.ask`), each player chooses
+  with Up (play with the device's name) or Down (play anonymously). The
+  session's anonymity mode decides whether the computer keeps anonymous
+  answers hidden (`hidden`, the default) or never learns who gave them
+  (`secret`), see [Anonymity](anonymity.md).
 - **Session**: the set of players of one game. Login open means new buzzers
   may join.
 - **Round**: one question or game step. A round has a preset (`choice`,

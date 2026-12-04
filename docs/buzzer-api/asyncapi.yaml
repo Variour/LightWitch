@@ -72,7 +72,7 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         cmd:
           type: string
-          enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.end, player.release,
+          enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
             round.end, review.set, sim.add, sim.press, sim.crowd, sim.list]
         args: { type: object }
@@ -164,21 +164,23 @@ components:
 
     SessionData:
       type: object
-      required: [active, login, channel, anonymity]
+      required: [active, login, channel, anonymity, ask]
       properties:
         active: { type: boolean }
         login: { type: boolean }
         channel: { type: [integer, 'null'] }
         anonymity:
-          description: strict - the computer never learns who pressed what; hidden - it knows and does not show it
-          oneOf: [{ type: string, enum: [strict, hidden] }, { type: 'null' }]
+          description: hidden (level 2, default) - the computer knows who pressed what and does not show it; secret (level 3) - it never learns it
+          oneOf: [{ type: string, enum: [hidden, secret] }, { type: 'null' }]
+        ask: { type: boolean, description: 'the players are asked to choose name or anonymous (session.ask)' }
 
     PlayerData:
       type: object
       required: [number, named, lead]
       properties:
         number: { type: integer, minimum: 1, maximum: 999 }
-        named: { type: boolean }
+        named: { type: boolean, description: 'true - plays visibly; false - anonymously' }
+        chosen: { type: boolean, description: 'the player chose name or anonymous; false - no choice, plays visibly' }
         lead: { type: boolean }
         battery: { type: [integer, 'null'] }
         charging: { type: boolean }
@@ -235,7 +237,7 @@ components:
       properties:
         round: { type: integer }
         player: { type: integer, minimum: 1, maximum: 999 }
-        hidden: { const: true, description: 'mode hidden: the player plays anonymously; show nothing of it tied to the player' }
+        hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         answer: { type: integer }
         key: { oneOf: [{ $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }] }
         ms: { type: integer }
@@ -247,8 +249,8 @@ components:
       properties:
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
-        anonymous: { const: true }
-        hidden: { const: true, description: 'mode hidden: the player plays anonymously; show nothing of it tied to the player' }
+        anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
+        hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         rank: { type: integer }
         ms: { type: integer }
         late: { type: boolean }
@@ -259,7 +261,7 @@ components:
       properties:
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
-        anonymous: { const: true }
-        hidden: { const: true, description: 'mode hidden: the player plays anonymously; show nothing of it tied to the player' }
+        anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
+        hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }

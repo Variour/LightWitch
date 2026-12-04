@@ -30,7 +30,7 @@ Reply: `{api, bridge, gateway, session, players, round, tally, control, simulato
 | `api` | 1 |
 | `bridge` | the bridge's version |
 | `gateway` | `{connected, simulated, port, firmware, detail}` |
-| `session` | `{active, login, channel}` |
+| `session` | `{active, login, channel, anonymity, ask}`, as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
 | `round` | round data, or null |
 | `tally` | the running round's counts, as in [`round.tally`](events.md#roundtally), or null |
@@ -45,24 +45,34 @@ Reply: `{api, bridge, gateway, session, players, round, tally, control, simulato
 
 ### `session.open`
 
-`{channel, anonymity}`: radio channel 1-13 for a new session (default 6),
-anonymity mode `strict` or `hidden` (default: as before, else `strict`, see
-[Anonymity](anonymity.md#two-modes)). Starts a session if none runs and
-opens login: buzzers in reach join when their player presses the big button,
-and the bridge admits each one with a number (its stored number if free,
-else the lowest free one). Players choose name or anonymous while login is
-open. Reply: `{active, login, channel, anonymity}`.
+`{channel, anonymity, ask}`: radio channel 1-13 for a new session (default
+6), anonymity mode `hidden` or `secret` (default: as before, else `hidden`,
+see [Anonymity](anonymity.md#the-anonymity-mode)), `ask` boolean (default
+false, see `session.ask`). Starts a session if none runs and opens login:
+buzzers in reach join when their player presses the big button, and the
+bridge admits each one with a number (its stored number if free, else the
+lowest free one). Every player plays visibly until they choose otherwise.
+Reply: `{active, login, channel, anonymity, ask}`.
 
 ### `session.close`
 
-Closes login. Admitted players stay; a player whose buzzer restarts joins
-again by itself. Reply: `{active, login, channel, anonymity}`.
+Closes login and ends the asking. Admitted players stay; a player whose
+buzzer restarts joins again by itself. Reply: `{active, login, channel,
+anonymity, ask}`.
 
 ### `session.anonymity`
 
-`{mode}`: `strict` or `hidden`. Changes the anonymity mode from the next
-round on; the running round keeps its mode. Login stays as it is. Reply:
-`{active, login, channel, anonymity}`.
+`{mode}`: `hidden` or `secret`. Changes the anonymity mode from the next
+round on; the running round keeps its mode. Login and the asking stay as
+they are. Reply: `{active, login, channel, anonymity, ask}`.
+
+### `session.ask`
+
+`{on}`: boolean. `true` asks every player to choose name (Up) or anonymous
+(Down) now and opens login; `false` ends the asking and leaves login as it
+is. Players choose while no round runs. See
+[Anonymity](anonymity.md#choosing). Reply: `{active, login, channel,
+anonymity, ask}`.
 
 ### `session.end`
 
@@ -146,10 +156,10 @@ Only when the bridge runs the simulator (`--simulate`); see
 
 | Command | Arguments | Reply |
 |---|---|---|
-| `sim.add` | `count` 1-200, `named` (boolean or share 0-1), `lead` (boolean) | `{added}` |
+| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
 | `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
-| `sim.list` | | `{buzzers: [{mac, number, admitted, named, lead}]}` |
+| `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead}]}` |
 
 ## Errors
 

@@ -15,15 +15,15 @@ that works with it works with hardware.
 node bin/buzzer-bridge.js --simulate 20 --named 0.5
 ```
 
-`--named` is the share of players who play with their name. The virtual
-buzzers join by themselves while login is open.
+`--named` is the share of players who play visibly; the others chose
+anonymous. The virtual buzzers join by themselves while login is open.
 
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `sim.add` `{count, named, lead}` | more virtual buzzers; `lead: true` adds a lead device |
-| `sim.press` `{player, key}` | presses a key of player `player` (or of `mac`); during login Up and Down choose named or anonymous; `buzz` on a buzzer that has not joined lets it join |
+| `sim.add` `{count, named, lead}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device |
+| `sim.press` `{player, key}` | presses a key of player `player` (or of `mac`); while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
 | `sim.list` | the virtual buzzers |
 

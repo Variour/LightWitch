@@ -92,4 +92,6 @@ another with `--port /dev/cu.usbmodem1101` (macOS), `--port COM5` (Windows)
 or `--port /dev/ttyACM0` (Linux). Your game does not change.
 
 A real buzzer joins when login is open and its player presses the big
-button. Then the player chooses Up (play with name) or Down (anonymously).
+button and plays visibly. To let players choose Up (play with name) or Down
+(anonymously), send `session.ask` with `{"on": true}`, see
+[Anonymity](anonymity.md#choosing).
