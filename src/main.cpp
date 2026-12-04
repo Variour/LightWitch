@@ -84,7 +84,9 @@ static EventLog eventLog;
 static BatteryMonitor battery;
 static PowerManager power;
 #if FEATURE_GAME
-static GameManager gameSession;
+// Heap-allocated once at startup, like sceneSync, to keep it out of the
+// ESP32's (esp32dev) static DRAM segment.
+static GameManager& gameSession = *new GameManager();
 static FleetManager fleetManager;
 // Multi-hop forwarding, transmit power and the mesh test (src/mesh/MeshRoute.h).
 static meshnet::Router meshRouter;
