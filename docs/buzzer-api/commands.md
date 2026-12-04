@@ -45,15 +45,24 @@ Reply: `{api, bridge, gateway, session, players, round, tally, control, simulato
 
 ### `session.open`
 
-`{channel}`: radio channel 1-13 for a new session (default 6). Starts a
-session if none runs and opens login: buzzers in reach join when their player
-presses the big button, and the bridge admits each one with a number (its
-stored number if free, else the lowest free one). Reply: `{active, login, channel}`.
+`{channel, anonymity}`: radio channel 1-13 for a new session (default 6),
+anonymity mode `strict` or `hidden` (default: as before, else `strict`, see
+[Anonymity](anonymity.md#two-modes)). Starts a session if none runs and
+opens login: buzzers in reach join when their player presses the big button,
+and the bridge admits each one with a number (its stored number if free,
+else the lowest free one). Players choose name or anonymous while login is
+open. Reply: `{active, login, channel, anonymity}`.
 
 ### `session.close`
 
 Closes login. Admitted players stay; a player whose buzzer restarts joins
-again by itself. Reply: `{active, login, channel}`.
+again by itself. Reply: `{active, login, channel, anonymity}`.
+
+### `session.anonymity`
+
+`{mode}`: `strict` or `hidden`. Changes the anonymity mode from the next
+round on; the running round keeps its mode. Login stays as it is. Reply:
+`{active, login, channel, anonymity}`.
 
 ### `session.end`
 

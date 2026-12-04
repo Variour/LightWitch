@@ -72,7 +72,7 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         cmd:
           type: string
-          enum: [hello, state.get, control.take, session.open, session.close, session.end, player.release,
+          enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
             round.end, review.set, sim.add, sim.press, sim.crowd, sim.list]
         args: { type: object }
@@ -147,6 +147,8 @@ components:
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
+        - if: { properties: { ev: { const: session.state } } }
+          then: { properties: { data: { $ref: '#/components/schemas/SessionData' } } }
         - if: { properties: { ev: { const: player.joined } } }
           then: { properties: { data: { $ref: '#/components/schemas/PlayerData' } } }
         - if: { properties: { ev: { const: round.state } } }
@@ -159,6 +161,17 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/InputBuzz' } } }
         - if: { properties: { ev: { const: input.key } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputKey' } } }
+
+    SessionData:
+      type: object
+      required: [active, login, channel, anonymity]
+      properties:
+        active: { type: boolean }
+        login: { type: boolean }
+        channel: { type: [integer, 'null'] }
+        anonymity:
+          description: strict - the computer never learns who pressed what; hidden - it knows and does not show it
+          oneOf: [{ type: string, enum: [strict, hidden] }, { type: 'null' }]
 
     PlayerData:
       type: object
@@ -222,6 +235,7 @@ components:
       properties:
         round: { type: integer }
         player: { type: integer, minimum: 1, maximum: 999 }
+        hidden: { const: true, description: 'mode hidden: the player plays anonymously; show nothing of it tied to the player' }
         answer: { type: integer }
         key: { oneOf: [{ $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }] }
         ms: { type: integer }
@@ -234,6 +248,7 @@ components:
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
         anonymous: { const: true }
+        hidden: { const: true, description: 'mode hidden: the player plays anonymously; show nothing of it tied to the player' }
         rank: { type: integer }
         ms: { type: integer }
         late: { type: boolean }
@@ -245,5 +260,6 @@ components:
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
         anonymous: { const: true }
+        hidden: { const: true, description: 'mode hidden: the player plays anonymously; show nothing of it tied to the player' }
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }

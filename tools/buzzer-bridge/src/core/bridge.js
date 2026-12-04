@@ -3,9 +3,11 @@
 //
 // It keeps the state every client may see: the gateway, the session, the
 // players and the running round. It admits every buzzer that joins while
-// login is open. Values of players who play anonymously never reach it with
-// a number: the gateway sends their sums, or a pseudonym in buzz and move
-// rounds (docs/usb-link.md, "Players who play anonymously").
+// login is open. In the anonymity mode strict, values of players who play
+// anonymously never reach it with a number: the gateway sends their sums,
+// or a pseudonym in buzz and move rounds (docs/usb-link.md, "Players who
+// play anonymously"). In the mode hidden they come with the number and
+// `hidden`; the bridge passes that on (docs/buzzer-api/anonymity.md).
 import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad } from './errors.js';
@@ -15,6 +17,7 @@ import { ANSWER_KEYS, keyFromGateway, orientationFromGateway } from './names.js'
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
 const HOLD_STATES = ['out', 'holding', 'released'];
+const ANONYMITY = ['strict', 'hidden'];
 
 const isInt = (v) => Number.isInteger(v);
 
@@ -67,7 +70,9 @@ export class BridgeCore extends Emitter {
 
   _sessionData() {
     const s = this.session;
-    return s ? { active: true, login: s.login, channel: s.channel } : { active: false, login: false, channel: null };
+    return s
+      ? { active: true, login: s.login, channel: s.channel, anonymity: s.anonymity }
+      : { active: false, login: false, channel: null, anonymity: null };
   }
 
   _playerData(p) {
@@ -125,8 +130,10 @@ export class BridgeCore extends Emitter {
   async sessionOpen(args = {}) {
     const channel = args.channel ?? this.session?.channel ?? this.defaultChannel;
     if (!isInt(channel) || channel < 1 || channel > 13) throw bad('channel must be 1-13');
+    const anonymity = args.anonymity ?? this.session?.anonymity ?? 'strict';
+    if (!ANONYMITY.includes(anonymity)) throw bad('anonymity must be strict or hidden');
     const id = this.session?.id ?? 1 + Math.floor(this.random() * 65535);
-    const ev = await this._gw({ ns: 'game', cmd: 'session', session: id, channel, login: true });
+    const ev = await this._gw({ ns: 'game', cmd: 'session', session: id, channel, login: true, anonymity });
     this._onSession(ev);
     return this._sessionData();
   }
@@ -134,7 +141,17 @@ export class BridgeCore extends Emitter {
   async sessionClose() {
     this._needSession();
     const s = this.session;
-    const ev = await this._gw({ ns: 'game', cmd: 'session', session: s.id, channel: s.channel, login: false });
+    const ev = await this._gw({ ns: 'game', cmd: 'session', session: s.id, channel: s.channel, login: false, anonymity: s.anonymity });
+    this._onSession(ev);
+    return this._sessionData();
+  }
+
+  // The anonymity mode, from the next round on; login stays as it is.
+  async sessionAnonymity({ mode } = {}) {
+    this._needSession();
+    if (!ANONYMITY.includes(mode)) throw bad('mode must be strict or hidden');
+    const s = this.session;
+    const ev = await this._gw({ ns: 'game', cmd: 'session', session: s.id, channel: s.channel, login: s.login, anonymity: mode });
     this._onSession(ev);
     return this._sessionData();
   }
@@ -344,7 +361,9 @@ export class BridgeCore extends Emitter {
   _onSession(ev) {
     const was = JSON.stringify(this._sessionData());
     if (ev.active) {
-      this.session = { id: ev.session, channel: ev.channel, login: !!ev.login };
+      // A gateway without the field sends self-anonymous players' values
+      // with their number: hidden is the honest name for that.
+      this.session = { id: ev.session, channel: ev.channel, login: !!ev.login, anonymity: ANONYMITY.includes(ev.anonymity) ? ev.anonymity : 'hidden' };
     } else {
       this.session = null;
       for (const n of [...this.players.keys()]) this._removePlayer(n);
@@ -449,7 +468,7 @@ export class BridgeCore extends Emitter {
     const prev = r.values.get(player);
     if (prev && prev.v === ev.v && prev.vseq === ev.vseq && prev.late === !!ev.late && prev.answer === !!ev.answer) return;
     r.values.set(player, { v: ev.v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer });
-    const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ms: ev.t, late: !!ev.late };
+    const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ...(ev.hidden === true ? { hidden: true } : {}), ms: ev.t, late: !!ev.late };
     if (r.type === 'race') {
       if (ev.answer) {
         this._event('input.answer', { ...base, answer: ev.v, key: ANSWER_KEYS[ev.v - 1] ?? null });
@@ -464,7 +483,7 @@ export class BridgeCore extends Emitter {
       return;
     }
     if (ev.v === null) {
-      if (prev && prev.v !== null) this._event('input.release', { round: r.id, player });
+      if (prev && prev.v !== null) this._event('input.release', { round: r.id, player, ...(ev.hidden === true ? { hidden: true } : {}) });
     } else if (r.type === 'choice') {
       this._event('input.choice', { ...base, answer: ev.v, key: r.preset === 'choice' ? ANSWER_KEYS[ev.v - 1] : this._keyOfValue(r, ev.v) });
     } else {
@@ -487,6 +506,7 @@ export class BridgeCore extends Emitter {
       round: r.id,
       player: ev.n,
       ...(ev.anon === true ? { anonymous: true } : {}),
+      ...(ev.hidden === true ? { hidden: true } : {}),
       key: keyFromGateway(ev.key),
       ...(ev.lage ? { orientation: orientationFromGateway(ev.lage) } : {}),
     });

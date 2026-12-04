@@ -99,7 +99,7 @@ function render() {
   const s = state.snapshot;
   if (!s) return;
   const g = s.gateway;
-  setStatus(`${state.conn?.label}: gateway ${g.connected ? 'linked' : 'not linked'}${g.simulated ? ' (simulated)' : ''}, session ${s.session.active ? (s.session.login ? 'open for login' : 'running') : 'none'}, ${s.players.length} players`, g.connected);
+  setStatus(`${state.conn?.label}: gateway ${g.connected ? 'linked' : 'not linked'}${g.simulated ? ' (simulated)' : ''}, session ${s.session.active ? `${s.session.login ? 'open for login' : 'running'}, anonymity ${s.session.anonymity}` : 'none'}, ${s.players.length} players`, g.connected);
   const r = s.round;
   $('round').textContent = r ? `${r.preset} ${r.round}: ${r.phase}${r.anonymous ? ', anonymous' : ''}${r.correct ? `, correct ${r.correct}` : ''}${r.winner ? `, winner ${r.winner} (${r.verdict})` : ''}` : 'no round';
   renderTally();
@@ -175,7 +175,8 @@ const run = (cmd, args) => request(cmd, args).catch(() => {});
 
 document.addEventListener('click', (e) => {
   const t = e.target;
-  if (t.dataset?.cmd) run(t.dataset.cmd);
+  if (t.dataset?.cmd === 'session.open') run('session.open', { anonymity: $('anonymity').value });
+  else if (t.dataset?.cmd) run(t.dataset.cmd);
   if (t.dataset?.start) {
     const anonymous = $('anonymous').checked;
     const answers = Number($('answers').value);
@@ -198,6 +199,9 @@ $('add').onclick = () =>
     state.buzzersDirty = true;
     render();
   });
+$('anonymity').onchange = (e) => {
+  if (state.snapshot?.session.active) run('session.anonymity', { mode: e.target.value });
+};
 $('crowd').onchange = (e) => run('sim.crowd', { on: e.target.checked, minMs: 500, maxMs: 4000 });
 $('send').onclick = () => {
   try {

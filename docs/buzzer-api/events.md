@@ -9,7 +9,8 @@ Every client gets every event after its `hello`:
 `{"ev": "<name>", "t": <ms since the bridge started>, "data": {…}}`.
 
 Fields that are unknown stay `null`. Anonymous inputs carry
-`"anonymous": true` and a pseudonym as `player`, see [Anonymity](anonymity.md).
+`"anonymous": true` and a pseudonym as `player` (mode `strict`), or the
+number and `"hidden": true` (mode `hidden`), see [Anonymity](anonymity.md).
 
 ## Bridge and session
 
@@ -24,7 +25,8 @@ The gateway connection changed: `{connected, simulated, port, firmware, detail}`
 
 ### `session.state`
 
-`{active, login, channel}` whenever one of them changes.
+`{active, login, channel, anonymity}` whenever one of them changes.
+`anonymity`: `strict` or `hidden`, null without a session.
 
 ## Players
 
@@ -46,6 +48,8 @@ A buzzer was admitted: `{number, named, lead, battery, charging, rssi, orientati
 ### `player.changed`
 
 `{number, …}` with the fields that changed, e.g. `{"number": 4, "named": true}`.
+In the mode `hidden`, `"named": true` lifts the hiding of all that player's
+answers of the session.
 
 ### `player.left`
 

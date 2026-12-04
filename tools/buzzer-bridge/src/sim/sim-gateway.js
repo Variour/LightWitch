@@ -241,6 +241,7 @@ export class SimGateway extends Emitter {
       fleet: 0,
       login: active && s.login,
       active,
+      anonymity: s?.hidden ? 'hidden' : 'strict',
     });
   }
 
@@ -248,16 +249,19 @@ export class SimGateway extends Emitter {
     if (!Number.isInteger(c.session) || c.session < 1 || c.session > 65535) return this._error(c, 'bad_field', 'session must be 1-65535', 'session');
     if (!Number.isInteger(c.channel) || c.channel < 1 || c.channel > 13) return this._error(c, 'bad_field', 'channel must be 1-13', 'channel');
     if (typeof c.login !== 'boolean') return this._error(c, 'bad_field', 'login must be a boolean', 'login');
+    if (c.anonymity !== undefined && c.anonymity !== 'strict' && c.anonymity !== 'hidden') return this._error(c, 'bad_field', 'anonymity must be strict or hidden', 'anonymity');
+    const hidden = c.anonymity === 'hidden';
     const s = this.session;
     if (s?.ending) return this._error(c, 'no_session', 'session is ending');
     if (s && s.id !== c.session) return this._error(c, 'session_active', 'another session is running; end it first');
     const opening = c.login && !s?.login;
     if (!s) {
-      this.session = { id: c.session, channel: c.channel, login: c.login, ending: false };
+      this.session = { id: c.session, channel: c.channel, login: c.login, ending: false, hidden };
       this.round = null;
     } else {
       s.login = c.login;
       s.channel = c.channel;
+      s.hidden = hidden; // the running round keeps its mode
     }
     this._sessionLine(c);
     if (opening) for (const d of this.devices) if (!d.admitted) this._scheduleJoin(d);
@@ -359,7 +363,7 @@ export class SimGateway extends Emitter {
         firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, confirm: c.confirm === 'enter', input: c.input ?? null,
         tilt: c.via === 'tilt', start: c.start ?? null,
         winner, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
-        openAt: null, closedAtMs: null,
+        openAt: null, closedAtMs: null, hidden: !!this.session.hidden,
       };
       this.arrivals = 0;
       for (const d of this.devices) this._clearValue(d);
@@ -565,8 +569,13 @@ export class SimGateway extends Emitter {
     return t === 'choice' || t === 'scale';
   }
 
+  // Hidden anonymity (session `anonymity`): the running round's mode.
+  _hidden() {
+    return !!this.round?.hidden;
+  }
+
   _summed(d) {
-    return this._summedType() && (this.round.anonymous || this._selfAnon(d));
+    return this._summedType() && (this.round.anonymous || (!this._hidden() && this._selfAnon(d)));
   }
 
   _pseudonym(d) {
@@ -584,7 +593,7 @@ export class SimGateway extends Emitter {
       if (!replay) this._flushTally();
       return;
     }
-    if (this._selfAnon(d)) {
+    if (this._selfAnon(d) && !this._hidden()) {
       const o = { ns: 'game', ev: 'value', n: this._pseudonym(d), anon: true, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late };
       if (d.answerTaken) o.answer = true;
       this._out(o);
@@ -592,13 +601,14 @@ export class SimGateway extends Emitter {
     }
     const o = { ns: 'game', ev: 'value', n: d.n, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late, rssi: d.rssi, bat: d.bat, lage: d.lage };
     if (d.answerTaken) o.answer = true;
+    if (this._selfAnon(d)) o.hidden = true;
     this._out(o);
   }
 
   _keyLine(d, r, key) {
     d.kseq = (d.kseq % 255) + 1;
-    if (this._selfAnon(d)) this._out({ ns: 'game', ev: 'key', n: this._pseudonym(d), anon: true, round: r.id, key, kseq: d.kseq });
-    else this._out({ ns: 'game', ev: 'key', n: d.n, round: r.id, key, kseq: d.kseq, lage: d.lage });
+    if (this._selfAnon(d) && !this._hidden()) this._out({ ns: 'game', ev: 'key', n: this._pseudonym(d), anon: true, round: r.id, key, kseq: d.kseq });
+    else this._out({ ns: 'game', ev: 'key', n: d.n, round: r.id, key, kseq: d.kseq, lage: d.lage, ...(this._selfAnon(d) ? { hidden: true } : {}) });
   }
 
   // Sums of the summed devices, as the firmware sends them (Link::_flushTally).
@@ -607,7 +617,7 @@ export class SimGateway extends Emitter {
     if (!r || !this._summedType()) return;
     if (this.tally.round !== r.id) this.tally = { round: r.id, sent: {}, answered: null };
     const selfCount = this.devices.filter((d) => d.admitted && this._selfAnon(d)).length;
-    if (!r.anonymous && selfCount < SELF_ANON_MIN) return;
+    if (!r.anonymous && (this._hidden() || selfCount < SELF_ANON_MIN)) return;
     const scope = r.anonymous ? 'round' : 'self';
     const lo = r.type === 'choice' ? 1 : r.min;
     const hi = r.type === 'choice' ? 5 : r.max;
