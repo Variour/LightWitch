@@ -22,6 +22,11 @@ namespace game {
 // per-device `device`/`value` lines straight from the bridge's table, each
 // only once a whole line fits the writer's free space.
 //
+// No line ties a value or a press to the number of a device that plays
+// anonymously (owner, 2026-11-22 and 2026-12-04): in choice and scale its
+// values go out only as sums (`answered`, `tally`), in race and move under a
+// pseudonym drawn anew for every round.
+//
 // More namespaces come from an Extension (src/fleet/: `config`, `fleet`,
 // `test`, see docs/usb-link.md). A device-scope namespace opens the link
 // without `link hello`, so a device answers on USB without becoming the
@@ -233,11 +238,14 @@ class Link : public Bridge::Listener {
     uint8_t _qHead = 0;
     uint8_t _qCount = 0;
     uint16_t _cursor = 1;
-    // Anonymous round: the counts the console has (kTallyUnsent: not yet sent).
+    // Sums of a choice or scale: the counts the console has (kTallyUnsent:
+    // not yet sent).
     static constexpr uint8_t kTallyValues = 100;  // scale values 0-99, choice slots 1-5
     static constexpr uint16_t kTallyUnsent = 0xFFFF;
     uint16_t _tallySent[kTallyValues] = {};
+    uint16_t _answeredSent = kTallyUnsent;
     uint16_t _tallyRound = 0;
+    Phase _tallyPhase = Phase::Announced;
     bool _tallyPending = false;
 
     bool _deferred = false;
@@ -315,17 +323,28 @@ class Link : public Bridge::Listener {
         if (_ext) _ext->flushTable(*this, _now);
     }
 
-    // One `key` line per press the bridge passed on; false while the writer is full.
+    // One `key` line per press the bridge passed on; false while the writer
+    // is full. A device that plays anonymously by its own choice appears
+    // under its pseudonym, without `lage`; its presses of an earlier round
+    // stay out.
     bool _flushKeys() {
         char line[kEventLineMax], lage[24];
         while (_bridge->keyCount() > 0) {
             const Bridge::KeyEvent& e = _bridge->keyFront();
-            _lagePart(lage, e.lage);
-            int len = snprintf(line, sizeof(line),
+            int len = 0;
+            if (!_bridge->selfAnonymous(e.n)) {
+                _lagePart(lage, e.lage);
+                len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"round\":%u,"
                                "\"key\":\"%s\",\"kseq\":%u%s}\n",
                                e.n, e.round, kKeyNames[e.key], e.kseq, lage);
-            if (!_write(line, len)) return false;
+            } else if (e.round == _bridge->roundModel().id) {
+                len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"anon\":true,"
+                               "\"round\":%u,\"key\":\"%s\",\"kseq\":%u}\n",
+                               _bridge->pseudonym(e.n), e.round, kKeyNames[e.key], e.kseq);
+            }
+            if (len > 0 && !_write(line, len)) return false;
             _bridge->popKey();
         }
         return true;
@@ -362,15 +381,23 @@ class Link : public Bridge::Listener {
         return true;
     }
 
-    // An anonymous choice or scale: the link reports how many devices hold
-    // each value (`tally`), never a value per number (owner, 2026-11-22).
-    bool _anonymousRound() const {
+    static bool _summedType(RoundType t) { return t == RoundType::Choice || t == RoundType::Scale; }
+
+    // A device whose values of this round go out only as sums: in an
+    // anonymous choice or scale every device (owner, 2026-11-22), in any
+    // other choice or scale each device that plays anonymously by its own
+    // choice (owner, 2026-12-04).
+    bool _summed(uint16_t n) const {
         const Bridge::RoundModel& r = _bridge->roundModel();
-        return r.anonymous && (r.type == RoundType::Choice || r.type == RoundType::Scale);
+        return _summedType(r.type) && (r.anonymous || _bridge->selfAnonymous(n));
     }
 
-    // One `tally` line per value whose count changed since the last one;
-    // false while the writer is full. Then no value line of this round is due.
+    // The sums of the summed devices: an `answered` line whenever their
+    // number of answers changes, and once the round is closed one `tally`
+    // line per value whose count changed. The devices that play anonymously
+    // by their own choice get sums only while at least kSelfAnonMin of them
+    // take part. False while the writer is full; then no value line of a
+    // summed device is due.
     bool _flushTally() {
         const Bridge::RoundModel& r = _bridge->roundModel();
         if (r.id != _tallyRound) {
@@ -379,42 +406,59 @@ class Link : public Bridge::Listener {
         }
         if (_tallyPending) {
             for (uint8_t v = 0; v < kTallyValues; v++) _tallySent[v] = kTallyUnsent;
+            _answeredSent = kTallyUnsent;
             _tallyPending = false;
         }
-        uint8_t lo = r.type == RoundType::Choice ? 1 : r.min;
-        uint8_t hi = r.type == RoundType::Choice ? 5 : r.max;
-        if (hi >= kTallyValues) hi = kTallyValues - 1;
-        uint16_t counts[kTallyValues] = {};
-        uint16_t answered = 0;
         uint16_t maxN = _bridge->maxNumber();
-        for (uint16_t n = 1; n <= maxN; n++) {
-            const Bridge::Device* dv = _bridge->device(n);
-            if (!dv->hasValue || dv->late || dv->value == kNoValue || dv->value < lo ||
-                dv->value > hi)
-                continue;
-            counts[dv->value]++;
-            answered++;
+        if (r.anonymous || _bridge->selfAnonymousCount() >= kSelfAnonMin) {
+            const char* scope = r.anonymous ? "round" : "self";
+            uint8_t lo = r.type == RoundType::Choice ? 1 : r.min;
+            uint8_t hi = r.type == RoundType::Choice ? 5 : r.max;
+            if (hi >= kTallyValues) hi = kTallyValues - 1;
+            uint16_t counts[kTallyValues] = {};
+            uint16_t answered = 0;
+            for (uint16_t n = 1; n <= maxN; n++) {
+                const Bridge::Device* dv = _bridge->device(n);
+                if (!_summed(n) || !dv->hasValue || dv->late || dv->value == kNoValue ||
+                    dv->value < lo || dv->value > hi)
+                    continue;
+                counts[dv->value]++;
+                answered++;
+            }
+            char line[kEventLineMax];
+            if (answered != _answeredSent) {
+                int len = snprintf(line, sizeof(line),
+                                   "{\"ns\":\"game\",\"ev\":\"answered\",\"round\":%u,"
+                                   "\"scope\":\"%s\",\"count\":%u}\n",
+                                   r.id, scope, answered);
+                if (!_write(line, len)) return false;
+                _answeredSent = answered;
+            }
+            if (r.phase == Phase::Closed) {
+                for (uint8_t v = lo; v <= hi; v++) {
+                    if (counts[v] == _tallySent[v]) continue;
+                    int len = snprintf(line, sizeof(line),
+                                       "{\"ns\":\"game\",\"ev\":\"tally\",\"round\":%u,"
+                                       "\"scope\":\"%s\",\"v\":%u,\"count\":%u,"
+                                       "\"answered\":%u}\n",
+                                       r.id, scope, v, counts[v], answered);
+                    if (!_write(line, len)) return false;
+                    _tallySent[v] = counts[v];
+                }
+            }
         }
-        char line[kEventLineMax];
-        for (uint8_t v = lo; v <= hi; v++) {
-            if (counts[v] == _tallySent[v]) continue;
-            int len = snprintf(line, sizeof(line),
-                               "{\"ns\":\"game\",\"ev\":\"tally\",\"round\":%u,\"v\":%u,"
-                               "\"count\":%u,\"answered\":%u}\n",
-                               r.id, v, counts[v], answered);
-            if (!_write(line, len)) return false;
-            _tallySent[v] = counts[v];
-        }
+        _tallyPhase = r.phase;
         for (uint16_t n = 1; n <= maxN && _bridge->dirtyValueCount() > 0; n++)
-            _bridge->clearDirtyValue(n);
+            if (_summed(n)) _bridge->clearDirtyValue(n);
         return true;
     }
 
     // The bridge's per-device lines; false while the writer is full.
     bool _flushBridgeTable() {
         uint16_t maxN = _bridge->maxNumber();
-        if (_anonymousRound() && (_tallyPending || _bridge->dirtyValueCount() > 0 ||
-                                  _bridge->roundModel().id != _tallyRound)) {
+        const Bridge::RoundModel& r = _bridge->roundModel();
+        if (_summedType(r.type) && (_tallyPending || r.id != _tallyRound ||
+                                    r.phase != _tallyPhase || _bridge->dirtyCount() > 0)) {
             if (!_flushTally()) return false;
         }
         if (_bridge->dirtyCount() == 0 || maxN == 0) return true;
@@ -438,19 +482,32 @@ class Link : public Bridge::Listener {
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
-            if (dv->dirtyValue) {
+            if (dv->dirtyValue && _summed(n)) {
+                _bridge->clearDirtyValue(n);  // goes out with the sums
+            } else if (dv->dirtyValue) {
                 char bat[8], lage[24], val[8];
-                _numOrNull(bat, dv->valueBattery != kNoBattery, dv->valueBattery);
                 // null: the device released its answer (InputRule::release).
                 _numOrNull(val, dv->value != kNoValue, dv->value);
-                _lagePart(lage, dv->valueLage);
-                int len = snprintf(line, sizeof(line),
+                int len;
+                if (_bridge->selfAnonymous(n)) {
+                    // Race: under its pseudonym, without rssi, bat and lage.
+                    len = snprintf(line, sizeof(line),
+                                   "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"anon\":true,"
+                                   "\"round\":%u,\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,"
+                                   "\"late\":%s%s}\n",
+                                   _bridge->pseudonym(n), r.id, val, dv->vseq, (long)dv->t, dv->arr,
+                                   _b(dv->late), dv->answerTaken ? ",\"answer\":true" : "");
+                } else {
+                    _numOrNull(bat, dv->valueBattery != kNoBattery, dv->valueBattery);
+                    _lagePart(lage, dv->valueLage);
+                    len = snprintf(line, sizeof(line),
                                    "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"round\":%u,"
                                    "\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
                                    "\"rssi\":%d,\"bat\":%s%s%s}\n",
-                                   n, _bridge->stateInfo(0).round, val, dv->vseq, (long)dv->t,
-                                   dv->arr, _b(dv->late), dv->valueRssi, bat, lage,
+                                   n, r.id, val, dv->vseq, (long)dv->t, dv->arr, _b(dv->late),
+                                   dv->valueRssi, bat, lage,
                                    dv->answerTaken ? ",\"answer\":true" : "");
+                }
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyValue(n);
             }
@@ -1014,18 +1071,19 @@ class Link : public Bridge::Listener {
             c.openInMs = (uint16_t)v;
         }
 
-        // winner
-        f = _int(o, "winner", 0, kMaxNumber, v);
+        // winner: a number, or a pseudonym of this round
+        f = _int(o, "winner", 0, kPseudonymMax, v);
         if (f != Field::Missing) {
             if (c.type != RoundType::Race) {
                 _badField(id, cmd, "winner", "only for race");
                 return false;
             }
-            if (f != Field::Ok) {
-                _badField(id, cmd, "winner", "winner must be 0-999");
+            uint16_t n = f == Field::Ok ? _number(c.round, (uint16_t)v) : 0;
+            if (f != Field::Ok || (v != 0 && n == 0)) {
+                _badField(id, cmd, "winner", "winner must be 0-999 or a pseudonym of this round");
                 return false;
             }
-            c.winner = (uint16_t)v;
+            c.winner = n;
         }
 
         // verdict (race with a winner): the quizmaster's rating of the
@@ -1193,19 +1251,30 @@ class Link : public Bridge::Listener {
         return true;
     }
 
+    // The device number behind `n` of round `round`: n itself up to
+    // kMaxNumber, a pseudonym only for the running round; 0 = none.
+    uint16_t _number(uint16_t round, uint16_t n) const {
+        if (n <= kMaxNumber) return n;
+        if (round != _bridge->roundModel().id) return 0;
+        return _bridge->numberOfPseudonym(n);
+    }
+
     // The race device that answers now and its answer time (owner,
     // 2026-11-10); n 0 or null: nobody; ms 0 or absent: no time limit.
+    // n may be a pseudonym of the running round.
     void _cmdAnswering(JsonObjectConst o, const ReqId& id, uint32_t now) {
         long long n = 0, ms = 0;
-        Field fn = _int(o, "n", 0, kMaxNumber, n);
-        if (fn != Field::Ok && fn != Field::Null)
-            return _badField(id, "answering", "n", "n must be 0-999 or null");
+        Field fn = _int(o, "n", 0, kPseudonymMax, n);
         if (fn == Field::Null) n = 0;
+        uint16_t number = _number(_bridge->roundModel().id, (uint16_t)n);
+        if ((fn != Field::Ok && fn != Field::Null) || (n != 0 && number == 0))
+            return _badField(id, "answering", "n",
+                             "n must be 0-999, a pseudonym of this round, or null");
         Field fm = _int(o, "ms", 0, 60000, ms);
         if (fm == Field::Missing) ms = 0;
         if (n != 0 && ((fm != Field::Ok && fm != Field::Missing) || (ms != 0 && ms < 1000)))
             return _badField(id, "answering", "ms", "ms must be 0 or 1000-60000");
-        switch (_bridge->answering((uint16_t)n, (uint16_t)ms, now)) {
+        switch (_bridge->answering(number, (uint16_t)ms, now)) {
             case Bridge::Err::None: {
                 JsonDocument d;
                 _head(d, "game", "answering", id);

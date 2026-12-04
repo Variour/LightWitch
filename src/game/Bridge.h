@@ -27,6 +27,7 @@ class Bridge {
         std::function<void(const uint8_t*, size_t)> send;
         std::function<void(uint8_t)> setChannel;
         std::function<void()> enterQuiet;  // first session: radio belongs to the game
+        std::function<uint32_t(uint32_t, uint32_t)> randomRange;  // inclusive
     };
 
     struct JoinInfo {
@@ -83,6 +84,7 @@ class Bridge {
         uint8_t valueLage;   // the value's input orientation, 0 = unknown
         uint8_t keySeq;      // move round: last kseq passed on, kNoKeySeq = none
         bool answerTaken;    // race: the value is the answering device's answer
+        uint16_t pseudonym;  // its number in this round's lines, 0 = none yet
         bool dirtyValue;
         bool dirtyDevice;
         uint32_t seenAt;  // bridge time of its last frame (hub display)
@@ -462,6 +464,42 @@ class Bridge {
         return (_devs && n >= 1 && n <= kMaxNumber) ? &_devs[n] : nullptr;
     }
 
+    // Plays anonymously by its own choice (owner, 2026-11-10: without a
+    // choice a device plays anonymously). The teacher device and a device
+    // that chose its name do not; a device without a status yet does.
+    bool selfAnonymous(uint16_t n) const {
+        const Device& d = _devs[n];
+        return !(d.hasStatus && (d.named || d.teacher));
+    }
+
+    // Admitted devices that play anonymously by their own choice.
+    uint16_t selfAnonymousCount() const {
+        uint16_t count = 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].macKnown && selfAnonymous(n)) count++;
+        return count;
+    }
+
+    // The number device n goes by in this round's lines (owner, 2026-12-04):
+    // drawn at random from kPseudonymMin-kPseudonymMax on first use, unique
+    // in the round, gone with the next round.
+    uint16_t pseudonym(uint16_t n) {
+        Device& d = _devs[n];
+        while (d.pseudonym == 0) {
+            uint16_t p = (uint16_t)_random(kPseudonymMin, kPseudonymMax);
+            if (numberOfPseudonym(p) == 0) d.pseudonym = p;
+        }
+        return d.pseudonym;
+    }
+
+    // The device behind a pseudonym of this round, 0 = none.
+    uint16_t numberOfPseudonym(uint16_t p) const {
+        if (!_devs || p < kPseudonymMin) return 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].pseudonym == p) return n;
+        return 0;
+    }
+
     // The running round as the bridge repeats it (hub display).
     struct RoundModel {
         uint16_t id = 0;
@@ -608,9 +646,16 @@ class Bridge {
     uint8_t _keyCount = 0;
     PendingRelease _releases[kMaxPendingReleases];
     uint8_t _releaseCount = 0;
+    uint32_t _seed = 1;
 
     void _tune(uint8_t ch) {
         if (_io.setChannel) _io.setChannel(ch);
+    }
+
+    uint32_t _random(uint32_t lo, uint32_t hi) {
+        if (_io.randomRange) return _io.randomRange(lo, hi);
+        _seed = _seed * 1103515245u + 12345u;  // host builds without a random source
+        return lo + (_seed >> 8) % (hi - lo + 1);
     }
 
     void _enterPhase(Phase phase, const RoundCmd& c, uint32_t now) {
@@ -959,6 +1004,7 @@ class Bridge {
         dv.valueLage = 0;
         dv.keySeq = kNoKeySeq;
         dv.answerTaken = false;
+        dv.pseudonym = 0;
     }
 
     void _clearDevice(uint16_t n) {
