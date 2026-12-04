@@ -52,11 +52,17 @@ static constexpr uint8_t kStatusJoin = 1 << 1;
 static constexpr uint8_t kStatusPressed = 1 << 2;
 static constexpr uint8_t kStatusRejoin = 1 << 3;
 // The player chose to play with the device's animal name (owner,
-// 2026-11-10); without it the device plays anonymously.
+// 2026-11-10).
 static constexpr uint8_t kStatusNamed = 1 << 4;
 // Owner (2026-11-18): the teacher device, a remote for the console; it
 // plays in no round and counts in no result.
 static constexpr uint8_t kStatusTeacher = 1 << 5;
+// The player chose to play anonymously (owner, 2026-12-04).
+static constexpr uint8_t kStatusAnonymous = 1 << 6;
+// The device plays visibly without a choice and offers the choice only when
+// the console asks (owner, 2026-12-04). A device without this bit plays
+// anonymously unless kStatusNamed is set.
+static constexpr uint8_t kStatusVisibleDefault = 1 << 7;
 
 static constexpr uint8_t kNoValue = 0xFF;  // echo / report: no value
 // Values of a letgo round: not holding (let go before the start), holding,

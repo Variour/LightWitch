@@ -25,9 +25,10 @@ namespace game {
 // No line ties a value or a press to the number of a device that plays
 // anonymously (owner, 2026-11-22 and 2026-12-04): in choice and scale its
 // values go out only as sums (`answered`, `tally`), in race and move under a
-// pseudonym drawn anew for every round. A session with `"anonymity":"hidden"`
-// sends them with the number and `"hidden":true` instead: the console keeps
-// them and shows them only once the device plays with its name.
+// pseudonym drawn anew for every round. That is the anonymity mode secret
+// (`"anonymity":"secret"`); in the mode hidden (the default) their lines carry
+// the number and `"hidden":true`: the console keeps them and shows them only
+// once the device plays with its name.
 //
 // More namespaces come from an Extension (src/fleet/: `config`, `fleet`,
 // `test`, see docs/usb-link.md). A device-scope namespace opens the link
@@ -172,13 +173,14 @@ class Link : public Bridge::Listener {
         _numOrNull(bat, j.battery != kNoBattery, j.battery);
         _lagePart(lage, j.lage);
         char line[kEventLineMax];
-        int len = snprintf(
-            line, sizeof(line),
-            "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
-            "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
-            "\"pressed\":%s,\"rejoin\":%s,\"named\":%s%s%s}\n",
-            mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
-            _b(j.pressed), _b(j.rejoin), _b(j.named), lage, j.teacher ? ",\"teacher\":true" : "");
+        int len =
+            snprintf(line, sizeof(line),
+                     "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
+                     "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
+                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s}\n",
+                     mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
+                     _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage,
+                     j.teacher ? ",\"teacher\":true" : "");
         _enqueueRaw(line, len);
     }
 
@@ -251,8 +253,8 @@ class Link : public Bridge::Listener {
     bool _tallyPending = false;
     // Anonymity mode: as the session asks (`anonymity`), and as the running
     // round has it.
-    bool _hiddenWanted = false;
-    bool _hidden = false;
+    bool _hiddenWanted = true;
+    bool _hidden = true;
     uint16_t _modeRound = 0;
 
     bool _deferred = false;
@@ -497,10 +499,11 @@ class Link : public Bridge::Listener {
                 int len = snprintf(line, sizeof(line),
                                    "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                                    "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
-                                   "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s%s%s}\n",
+                                   "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
+                                   "\"chosen\":%s%s%s}\n",
                                    n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
-                                   dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), lage,
-                                   dv->teacher ? ",\"teacher\":true" : "");
+                                   dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named),
+                                   _b(dv->chosen), lage, dv->teacher ? ",\"teacher\":true" : "");
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -567,7 +570,8 @@ class Link : public Bridge::Listener {
         d["fleet"] = active || forceInactive ? _bridge->fleet() : 0;
         d["login"] = active && _bridge->login();
         d["active"] = active;
-        d["anonymity"] = _hiddenWanted ? "hidden" : "strict";
+        d["anonymity"] = _hiddenWanted ? "hidden" : "secret";
+        d["ask"] = active && _bridge->asking();
         _enqueue(d);
     }
 
@@ -778,16 +782,21 @@ class Link : public Bridge::Listener {
             return _badField(id, "session", "fleet", "fleet must be 0-65535");
         JsonVariantConst login = o["login"];
         if (!login.is<bool>()) return _badField(id, "session", "login", "login must be a boolean");
-        // anonymity (absent = strict): hidden sends the values of devices
-        // that play anonymously with their number and "hidden":true.
+        // anonymity (absent = hidden): hidden sends the values of devices
+        // that play anonymously with their number and "hidden":true, secret
+        // only as sums and pseudonyms.
         JsonVariantConst anonymity = o["anonymity"];
-        bool hidden = false;
+        bool hidden = true;
         if (!anonymity.isUnbound()) {
             const char* a = anonymity.is<const char*>() ? anonymity.as<const char*>() : "";
             hidden = strcmp(a, "hidden") == 0;
-            if (!hidden && strcmp(a, "strict") != 0)
-                return _badField(id, "session", "anonymity", "anonymity must be strict or hidden");
+            if (!hidden && strcmp(a, "secret") != 0)
+                return _badField(id, "session", "anonymity", "anonymity must be hidden or secret");
         }
+        // ask (absent = false): every player chooses name or anonymous now.
+        JsonVariantConst ask = o["ask"];
+        if (!ask.isUnbound() && !ask.is<bool>())
+            return _badField(id, "session", "ask", "ask must be a boolean");
         if (_io.participantBusy && _io.participantBusy())
             return _error(id, "session_active", "game", "session", nullptr,
                           "this device is a participant in a session");
@@ -796,6 +805,7 @@ class Link : public Bridge::Listener {
             case Bridge::Err::None:
                 _hiddenMode();  // the running round keeps its mode
                 _hiddenWanted = hidden;
+                _bridge->setAsk(login.as<bool>() && ask.is<bool>() && ask.as<bool>());
                 return _sendSession(id, false);
             case Bridge::Err::SessionActive:
                 return _error(id, "session_active", "game", "session", nullptr,

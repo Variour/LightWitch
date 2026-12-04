@@ -106,7 +106,7 @@ orientation, and leave it out otherwise:
   once when it takes a new orientation, so a `device` line follows right away.
 - `value`: the orientation the input was read in.
 
-`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":false,"lage":"quer"}`
+`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer"}`
 
 ### `live`: keys and orientation during login
 
@@ -207,13 +207,26 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
 
+### Three levels of anonymity (owner, 2026-12-04)
+
+| Level | Who | What the link sends |
+|---|---|---|
+| 1 visible | every player who made no choice (the default) and every player who chose the name | lines with the number |
+| 2 hidden | a player who chose anonymous, in the anonymity mode `hidden` (the default) | lines with the number and `"hidden":true` |
+| 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous question (`anonymous` in `game round`) | sums and pseudonyms, never the number |
+
+Level 2 is the regular anonymity of a quiz: the console keeps everything and
+only hides it, and the player or the presenter can lift it at any time, also
+for the answers given before. Level 3 is for secret votes and stays out of
+the regular game; nothing ties an answer to a device there.
+
 ### Players who play anonymously (owner, 2026-12-04)
 
-A device plays anonymously by its own choice when it did not choose its
-name at login (`"named":false`, see "Named or anonymous" below). The
-teacher device never counts as such, a device whose status has not arrived
-yet always. In the anonymity mode `strict` (the default, see "Anonymity
-mode") no line ties a value or a key press of such a device to its number:
+A device plays anonymously by its own choice when its player chose
+anonymous (`"named":false`, see "Named or anonymous" below). The teacher
+device never counts as such, a device whose status has not arrived yet
+always. In the anonymity mode `secret` (see "Anonymity mode") no line ties
+a value or a key press of such a device to its number:
 
 | Round | What the link sends for it |
 |---|---|
@@ -235,23 +248,23 @@ mode") no line ties a value or a key press of such a device to its number:
 
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
 
-`game session` takes `"anonymity":"strict"` (absent: strict) or
-`"anonymity":"hidden"`; the `session` event says which mode applies:
+`game session` takes `"anonymity":"hidden"` (absent: hidden) or
+`"anonymity":"secret"`; the `session` event says which mode applies:
 
 `{"ns":"game","cmd":"session","session":4711,"channel":6,"login":true,"anonymity":"hidden"}`
-`{"ns":"game","ev":"session","session":4711,"channel":6,"fleet":0,"login":true,"active":true,"anonymity":"hidden"}`
+`{"ns":"game","ev":"session","session":4711,"channel":6,"fleet":0,"login":true,"active":true,"anonymity":"hidden","ask":false}`
 
 | Mode | Devices that play anonymously by their own choice |
 |---|---|
-| `strict` | as in "Players who play anonymously": sums, pseudonyms, nothing with their number |
 | `hidden` | every `value` and `key` line with the number, as for named devices, plus `"hidden":true`; no sums and no pseudonyms for them |
+| `secret` | as in "Players who play anonymously": sums, pseudonyms, nothing with their number |
 
 - Show nothing of a `hidden` line with the player. Once the device plays
-  with its name (`"named":true` in its next `device` line), show all of it,
-  also its earlier answers of the session. Back to anonymous hides it all
-  again.
-- A device chooses again whenever login is open and no round runs, in both
-  modes.
+  visibly (`"named":true` in its next `device` line), show all of it, also
+  its earlier answers of the session. Back to anonymous hides it all again.
+- The presenter can lift the hiding for one player or all of them at any
+  time; that is a matter of the console, the link keeps sending
+  `"hidden":true`.
 - An anonymous question (`anonymous` in `game round`) stays summed in both
   modes.
 - A changed mode applies from the next round; the running round keeps its
@@ -260,6 +273,24 @@ mode") no line ties a value or a key press of such a device to its number:
   console keeps who pressed what.
 
 `{"ns":"game","ev":"value","n":7,"round":23419,"v":1,"vseq":1,"t":412,"arr":2,"late":false,"rssi":-48,"bat":81,"hidden":true}`
+
+### Asking for the choice (`ask` in `game session`, owner, 2026-12-04)
+
+`"ask":true` in `game session` (absent: false) asks every player to choose
+name or anonymous now. Only with `"login":true`; the bridge drops it when
+login closes or with the next `game session` without it.
+
+`{"ns":"game","cmd":"session","session":4711,"channel":6,"login":true,"anonymity":"hidden","ask":true}`
+
+- The devices offer the choice only while the console asks. Without it
+  Up and Down do nothing at login, and a device plays visibly.
+- Show the players what the choice means while asking: the console shows
+  a slide that explains the level and lists who has chosen
+  (`"chosen":true` in `join` and `device`).
+- Ask only when the presenter wants it; a regular quiz does not ask.
+- `"ask":"yes"` gives `bad_field` ("ask must be a boolean").
+- On the radio: bit 0 of `inviteFlags` in `QuizInvite`; a device keeps the
+  choice open for as long as it keeps the login open after an invite.
 
 ### Sums (`answered`, `tally`)
 
@@ -516,24 +547,35 @@ brightness, the console's screen and the slides use them as they are):
   offers no new orientation (hold `frei`) while it runs.
 - On the radio: bit 6 of the `QuizState` header `flags`, `keyMask` 0.
 
-### Named or anonymous (`named`)
+### Named or anonymous (`named`, `chosen`)
 
-After the admission, while login is open and no round other than `idle`
-runs, a participant chooses: Up plays with the device's animal name, Down
-anonymously. Without a choice it plays anonymously. It can choose again
-until login closes; the choice stays with the session entry, also across a
-restart in the session.
+While the console asks for it (`ask` in `game session`) and no round other
+than `idle` runs, a participant chooses: Up plays with the device's animal
+name, Down anonymously. Without a choice it plays visibly. It can choose
+again for as long as the console asks; the choice stays with the session
+entry, also across a restart in the session, and a new session starts
+without a choice.
 
-- Anonymous devices reach the console only as sums or under a pseudonym,
-  see "Players who play anonymously".
-- `join` and `device` lines carry `"named":true` or `"named":false`:
-  `{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":0,"seq":1,"named":true}`
+- `join` and `device` lines carry `"named"` and `"chosen"`:
+  `{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":0,"seq":1,"named":true,"chosen":false}`
+
+| `named` | `chosen` | Meaning |
+|---|---|---|
+| `true` | `false` | no choice, plays visibly (level 1) |
+| `true` | `true` | chose the name (level 1) |
+| `false` | `true` | chose anonymous (level 2 or 3, after the anonymity mode) |
+| `false` | `false` | firmware before 2026-12-04 without a choice: plays anonymously |
+
+- Anonymous devices reach the console with `"hidden":true`, or as sums or
+  under a pseudonym, see "Anonymity mode".
 - A choice sends a status at once, so a `device` line follows right away.
-- On the radio: bit 4 of the `QuizStatus` `flags`.
-- Display: Up and Down white at 40 %; the chosen key pulses once per second
-  between white and green (Up) or dimmed white (Down); the ring glows green
-  (named) or white at 40 % (anonymous). The green ring after the admission
-  shows first, for 2 s.
+- On the radio: `QuizStatus` `flags` bit 4 (name chosen), bit 6 (anonymous
+  chosen), bit 7 (plays visibly without a choice). A device without bit 7
+  runs firmware before 2026-12-04 and plays anonymously unless bit 4 is set.
+- Display while the console asks: Up and Down white at 40 %; the chosen
+  key pulses once per second between white and green (Up) or dimmed white
+  (Down); the ring glows green (named) or white at 40 % (anonymous). The
+  green ring after the admission shows first, for 2 s.
 
 ### Answer review (`game review`)
 

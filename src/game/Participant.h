@@ -50,8 +50,9 @@ class Participant {
         bool charging = false;
     };
 
-    // Named or anonymous (owner, 2026-11-10): chosen with Up / Down after
-    // the admission while login is open; without a choice anonymous.
+    // Named or anonymous (owner, 2026-11-10 and 2026-12-04): chosen with
+    // Up / Down while the console asks for it; without a choice the device
+    // plays visibly.
     enum class Naming : uint8_t { None = 0, Anonymous = 1, Named = 2 };
 
     struct Io {
@@ -174,6 +175,7 @@ class Participant {
                 decodeFrame(d, len, kMsgQuizInvite, m);
                 _followChannel(m.channel);
                 _loginOpenUntil = now + kLoginOpenHoldMs;
+                if (m.inviteFlags & kInviteAskChoice) _askUntil = now + kLoginOpenHoldMs;
                 break;
             }
             case kMsgQuizRelease: {
@@ -359,12 +361,16 @@ class Participant {
     uint32_t admittedAgeMs(uint32_t now) const { return now - _admittedAt; }
     bool searching() const { return _searching; }
     bool loginOpen(uint32_t now) const { return (int32_t)(_loginOpenUntil - now) > 0; }
+    // The console asks every player to choose name or anonymous (invite flag
+    // kInviteAskChoice, owner, 2026-12-04).
+    bool askOpen(uint32_t now) const { return (int32_t)(_askUntil - now) > 0; }
 
     Naming naming() const { return _naming; }
     bool named() const { return _naming == Naming::Named; }
     uint32_t namingMs() const { return _namingMs; }  // the last choice (millis())
-    // Up / Down choose named or anonymous: a member while login is open and
-    // no round other than idle runs.
+    // Up / Down choose named or anonymous: a member while the console asks
+    // for it (login open, kInviteAskChoice) and no round other than idle
+    // runs. Without a choice the device plays visibly.
     // This device answers in the race now (link `game answering`).
     bool answeringMe() const {
         return _round.known && _round.type == RoundType::Race && _round.answering != 0 &&
@@ -391,7 +397,7 @@ class Participant {
     }
 
     bool namingOpen(uint32_t now) const {
-        return !_teacher && _state == State::Member && loginOpen(now) &&
+        return !_teacher && _state == State::Member && loginOpen(now) && askOpen(now) &&
                !(_round.known && _round.type != RoundType::Idle);
     }
 
@@ -532,6 +538,7 @@ class Participant {
     uint32_t _lastGatewayMs = 0;
     int8_t _lastRssi = 0;
     uint32_t _loginOpenUntil = 0;
+    uint32_t _askUntil = 0;
     uint32_t _nextStatusAt = 0;
     uint8_t _pendingChannel = 0;
     uint32_t _switchAt = 0;
@@ -1325,8 +1332,10 @@ class Participant {
         m.fwBuild = _io.fwBuild ? _io.fwBuild() : 0;
         Health hl = _health();
         m.battery = hl.battery;
-        m.flags = (uint8_t)(flags | (hl.charging ? kStatusCharging : 0) |
-                            (named() ? kStatusNamed : 0) | (_teacher ? kStatusTeacher : 0));
+        m.flags =
+            (uint8_t)(flags | (hl.charging ? kStatusCharging : 0) | (named() ? kStatusNamed : 0) |
+                      (_teacher ? kStatusTeacher : 0) | kStatusVisibleDefault |
+                      (_naming == Naming::Anonymous ? kStatusAnonymous : 0));
         m.rssi = _lastRssi;
         m.lastRoundId = _round.known ? _round.id : 0;
         m.lastStateSeq = _round.known ? _round.seq : 0;

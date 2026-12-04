@@ -41,7 +41,8 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;    // plays with the animal name (kStatusNamed)
+        bool named;    // plays visibly (playsVisibly)
+        bool chosen;   // the player chose name or anonymous
         bool teacher;  // the teacher device (kStatusTeacher)
         uint8_t lage;  // Lage, 0 = unknown
     };
@@ -78,7 +79,8 @@ class Bridge {
         uint16_t lastRound;
         uint16_t lastSeq;
         uint8_t lage;        // from the last status, 0 = unknown
-        bool named;          // from the last status (kStatusNamed)
+        bool named;          // from the last status: plays visibly (playsVisibly)
+        bool chosen;         // from the last status: the player chose
         bool teacher;        // from the last status (kStatusTeacher)
         uint8_t teacherSeq;  // last QuizTeacher seq passed on, 0 = none
         uint8_t valueLage;   // the value's input orientation, 0 = unknown
@@ -193,6 +195,7 @@ class Bridge {
             _releaseCount = 0;
             _offChannel = false;
             _review = false;
+            _ask = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -483,9 +486,25 @@ class Bridge {
         return (_devs && n >= 1 && n <= kMaxNumber) ? &_devs[n] : nullptr;
     }
 
-    // Plays anonymously by its own choice (owner, 2026-11-10: without a
-    // choice a device plays anonymously). The teacher device and a device
-    // that chose its name do not; a device without a status yet does.
+    // A status's flags: the device plays visibly (owner, 2026-12-04: visible
+    // is the default). A device with kStatusVisibleDefault plays visibly
+    // unless its player chose anonymous; an older one only with the name
+    // chosen.
+    static bool playsVisibly(uint8_t flags) {
+        if (flags & kStatusVisibleDefault) return !(flags & kStatusAnonymous);
+        return (flags & kStatusNamed) != 0;
+    }
+    static bool choseNaming(uint8_t flags) {
+        return (flags & (kStatusNamed | kStatusAnonymous)) != 0;
+    }
+
+    // The console asks every player to choose name or anonymous (link
+    // `game session` field ask); the invites carry it while login is open.
+    void setAsk(bool on) { _ask = on; }
+    bool asking() const { return _ask; }
+
+    // Plays anonymously by its own choice. The teacher device and a device
+    // that plays visibly do not; a device without a status yet does.
     bool selfAnonymous(uint16_t n) const {
         const Device& d = _devs[n];
         return !(d.hasStatus && (d.named || d.teacher));
@@ -626,6 +645,7 @@ class Bridge {
     uint16_t _fleet = 0;
     bool _login = false;
     bool _review = false;  // the answer review is released (kStateReview)
+    bool _ask = false;     // the console asks for the choice (kInviteAskChoice)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -794,6 +814,7 @@ class Bridge {
         _fillHeader(m.h, kMsgQuizInvite);
         m.session = _session;
         m.channel = _channel;
+        m.inviteFlags = _ask ? kInviteAskChoice : 0;
         _send(&m, sizeof(m));
     }
 
@@ -953,7 +974,8 @@ class Bridge {
             j.rssi = rssi;
             j.pressed = (m.flags & kStatusPressed) != 0;
             j.rejoin = (m.flags & kStatusRejoin) != 0;
-            j.named = (m.flags & kStatusNamed) != 0;
+            j.named = playsVisibly(m.flags);
+            j.chosen = choseNaming(m.flags);
             j.teacher = (m.flags & kStatusTeacher) != 0;
             j.lage = lage;
             _listener->onJoin(j);
@@ -978,7 +1000,8 @@ class Bridge {
         dv.lastRound = m.lastRoundId;
         dv.lastSeq = m.lastStateSeq;
         dv.lage = lage;
-        dv.named = (m.flags & kStatusNamed) != 0;
+        dv.named = playsVisibly(m.flags);
+        dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
         _setDirtyDevice(n);
         for (uint16_t i = 0; i < _admitCount; i++) {
