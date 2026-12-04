@@ -56,10 +56,18 @@
 #endif
 #include "display/HubUi.h"
 #include "display/HubView.h"
+#include "update/SdUpdate.h"
 static display::HubUi hubUi;
 static display::HubView hubView;
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
+#endif
+#include "storage/UsbDrive.h"
+#if FEATURE_USB_DRIVE
+#if !FEATURE_DISPLAY
+#error "FEATURE_USB_DRIVE needs FEATURE_DISPLAY=1 (the hub board reports USB power)"
+#endif
+static UsbDrive usbDrive;
 #endif
 
 static Ws2812bDriver _ws2812bPool[MAX_LIGHTS];
@@ -141,6 +149,19 @@ static uint32_t _lastSlowTickMs = 0;
 static Updater::State _lastUpdateState = Updater::State::Idle;
 static int _lastUpdateProgress = -1;
 static bool _startupUpdateCheckPending = false;
+
+#if FEATURE_DISPLAY
+// Firmware file on the hub's SD card (src/update/SdUpdate.h): at boot, and on
+// the S3 hub when the computer gives the card back. Not while this hub runs a
+// game session; the file waits for the next boot or the next time.
+static void installFromSdCard() {
+    if (gameSession.isBridge() && gameSession.bridge().active()) {
+        Logger::i("[upd] game session running, SD card not checked for an update");
+        return;
+    }
+    sdupdate::installFromCard(_sdCard, [](int percent) { hubUi.showSdUpdate(percent); });
+}
+#endif
 
 // Reassembly buffer for incoming config push chunks
 static String _cfgSyncBuf;
@@ -549,7 +570,9 @@ void setup() {
     fleet::DeepSleep::handleWake();
     // Sized for the game bridge's NDJSON link (gateway protocol v0: ~4 KB send buffer).
     Serial.setRxBufferSize(game::kUsbRxBufferBytes);
-    Serial.setTxBufferSize(game::kUsbTxBufferBytes);
+#if ARDUINO_USB_MODE || !ARDUINO_USB_CDC_ON_BOOT
+    Serial.setTxBufferSize(game::kUsbTxBufferBytes);  // TinyUSB: game::UsbCdcTx instead
+#endif
 #endif
     Serial.begin(115200);
     Logger::addSink(serialSink);
@@ -615,9 +638,12 @@ void setup() {
 #endif
     power.begin(Config::get().chargerEnabled);
 
+#if !FEATURE_DISPLAY
     // Auto-probe the onboard SD card reader, if this build targets a board
     // that has one (see SdCardManager) — no-op/harmless on boards without it.
+    // The hubs start it after their display, below.
     _sdCard.begin();
+#endif
 
     if (Config::get().chargerEnabled)
         battery.setChargerSource([]() { return power.batteryReading(); });
@@ -859,6 +885,14 @@ void setup() {
 #if FEATURE_DISPLAY
     hubUi.begin();
     hubUi.setMesh(&meshRouter);
+    // The SD card after the display: on the C5 hub both share the SPI bus,
+    // and the display's chip select is high from here on. Then a firmware
+    // file on the card, with its progress on the display.
+    _sdCard.begin();
+    installFromSdCard();
+#if FEATURE_USB_DRIVE
+    usbDrive.begin(&_sdCard, []() { return hubUi.usbPowerLost(); }, []() { installFromSdCard(); });
+#endif
 #endif
 
     // Wire SceneSyncManager → MeshManager
@@ -1319,6 +1353,9 @@ void loop() {
         hubView.fill(b, gameSession.isBridge(), gameSession.gatewayActive(), now - hubSessionAt,
                      now);
         hubUi.tick(hubView, now);
+#if FEATURE_USB_DRIVE
+        usbDrive.tick(now);
+#endif
     }
 #endif
     // Device states, fleet frames, update all, factory test (src/fleet/).

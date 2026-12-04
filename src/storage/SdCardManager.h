@@ -9,52 +9,75 @@
 #if defined(SD_CARD_CLK_PIN) && defined(SD_CARD_CMD_PIN) && defined(SD_CARD_D0_PIN)
 #include <SD_MMC.h>
 #define BL_SD_CARD_HW 1
+#define BL_SD_FS SD_MMC
+#elif defined(SD_CARD_SPI_SCK_PIN) && defined(SD_CARD_SPI_MISO_PIN) && \
+    defined(SD_CARD_SPI_MOSI_PIN) && defined(SD_CARD_SPI_CS_PIN)
+#include <SD.h>
+#include <SPI.h>
+#define BL_SD_CARD_HW 2
+#define BL_SD_FS SD
 #else
 #define BL_SD_CARD_HW 0
 #endif
 
-// Wraps the onboard microSD reader on the Waveshare ESP32-S3-AUDIO-Board (see
-// docs/boards/waveshare-esp32-s3-audio.md). Unlike lights/sound/buttons, this
-// is a fixed onboard peripheral wired to fixed pins — there's nothing for a
-// user to configure, so it's auto-probed at boot instead of added via
-// Settings (see SD_CARD_CLK_PIN/SD_CARD_CMD_PIN/SD_CARD_D0_PIN in
-// platformio.ini's env:esp32s3, and src/storage/README.md for where those
-// pin numbers came from).
+// Wraps the onboard microSD reader of the boards that have one. Unlike
+// lights/sound/buttons, this is a fixed onboard peripheral wired to fixed
+// pins — there's nothing for a user to configure, so it's auto-probed at boot
+// instead of added via Settings (see src/storage/README.md for where the pin
+// numbers came from). Two ways to reach the card, picked by the env's
+// build_flags in platformio.ini:
+//
+// - SDMMC 1-bit (SD_CARD_CLK_PIN/SD_CARD_CMD_PIN/SD_CARD_D0_PIN): the
+//   Waveshare ESP32-S3-AUDIO-Board (env:esp32s3) and the
+//   ESP32-S3-Touch-LCD-3.5 hub (env:esp32s3-hub). Only this way has raw
+//   sector access, for the hub's USB drive (src/storage/UsbDrive.h).
+// - SPI (SD_CARD_SPI_SCK_PIN/_MISO_PIN/_MOSI_PIN/_CS_PIN): the
+//   ESP32-C5-Touch-LCD-3.5 hub (env:esp32c5-hub). The ESP32-C5 has no SDMMC
+//   host. The card shares the global SPI bus with the hub display; start the
+//   display first (src/main.cpp), so its chip select is high while the card
+//   starts.
 //
 // <SD_MMC.h> itself is only meaningful on chips with an SDMMC host peripheral
 // (it's guarded upstream by SOC_SDMMC_HOST_SUPPORTED and compiles to nothing
 // on e.g. ESP32-C3) — every method below is guarded the same way as begin()
 // so this header stays includable, and every method a harmless no-op, on
-// builds that don't define the SD_CARD_*_PIN macros.
+// builds that define neither pin set.
 //
-// The board also exposes a card-detect line (SD_CD_PIN) on TCA9555 EXIO3,
-// but its polarity isn't documented and this class deliberately doesn't use
-// it — SD_MMC.begin() failing is just as reliable a "no card" signal and
-// doesn't risk misreading an unverified pin.
+// While a computer has the card as a USB drive (setHostOwned(true), S3 hub
+// only), the firmware leaves it alone: present() is false and every file
+// method fails. setHostOwned(false) mounts the card again, so the firmware
+// sees what the computer wrote.
 //
-// Storage only for now: mount, list, upload, delete. Playing a file back
-// through the speaker is a separate, later step (mirrors how Es8311Driver
-// split hardware bring-up from an actual playback pipeline — see
-// SoundDriver.h).
+// The ESP32-S3-AUDIO-Board also exposes a card-detect line (SD_CD_PIN) on
+// TCA9555 EXIO3, but its polarity isn't documented and this class
+// deliberately doesn't use it — begin() failing is just as reliable a
+// "no card" signal and doesn't risk misreading an unverified pin.
 class SdCardManager {
    public:
-    static constexpr bool kHwSupported = BL_SD_CARD_HW;
+    static constexpr bool kHwSupported = BL_SD_CARD_HW != 0;
+    // Raw sectors (readSector/writeSector) are there.
+    static constexpr bool kRawAccess = BL_SD_CARD_HW == 1;
 
     // Attempts to mount the card. Safe to call unconditionally: a no-op
     // returning false when kHwSupported is false, and a quick, harmless
     // failure (not a crash/hang) when the pins are right but no card is
     // inserted.
     bool begin() {
-#if BL_SD_CARD_HW
+#if BL_SD_CARD_HW == 1
         SD_MMC.setPins(SD_CARD_CLK_PIN, SD_CARD_CMD_PIN, SD_CARD_D0_PIN);
-        _mounted = SD_MMC.begin("/sdcard", /*mode1bit=*/true, /*format_if_mount_failed=*/false);
+        _mounted = SD_MMC.begin(kMountPoint, /*mode1bit=*/true, /*format_if_mount_failed=*/false);
+#elif BL_SD_CARD_HW == 2
+        SPI.begin(SD_CARD_SPI_SCK_PIN, SD_CARD_SPI_MISO_PIN, SD_CARD_SPI_MOSI_PIN, -1);
+        _mounted = SD.begin(SD_CARD_SPI_CS_PIN, SPI, kSpiHz, kMountPoint, /*max_files=*/5,
+                            /*format_if_empty=*/false);
+#endif
+#if BL_SD_CARD_HW
         if (_mounted) {
             Logger::i("[sd] card mounted: %llu MB total, %llu MB used",
-                      (unsigned long long)(SD_MMC.totalBytes() / (1024 * 1024)),
-                      (unsigned long long)(SD_MMC.usedBytes() / (1024 * 1024)));
+                      (unsigned long long)(BL_SD_FS.totalBytes() / (1024 * 1024)),
+                      (unsigned long long)(BL_SD_FS.usedBytes() / (1024 * 1024)));
         } else {
-            Logger::i("[sd] no card detected on CLK=%d CMD=%d D0=%d", SD_CARD_CLK_PIN,
-                      SD_CARD_CMD_PIN, SD_CARD_D0_PIN);
+            Logger::i("[sd] no card detected");
         }
         return _mounted;
 #else
@@ -62,11 +85,33 @@ class SdCardManager {
 #endif
     }
 
-    bool present() const { return _mounted; }
+    // The card is mounted and the firmware may use it.
+    bool present() const { return _mounted && !_hostOwned; }
+
+    // The card is mounted, whoever has it.
+    bool mounted() const { return _mounted; }
+
+    bool hostOwned() const { return _hostOwned; }
+
+    // true: a computer has the card as a USB drive. false: back to the
+    // firmware; mounts the card again.
+    void setHostOwned(bool owned) {
+        if (owned == _hostOwned) return;
+        _hostOwned = owned;
+        if (owned) {
+            Logger::i("[sd] card handed to the USB host");
+            return;
+        }
+#if BL_SD_CARD_HW
+        BL_SD_FS.end();
+#endif
+        _mounted = false;
+        begin();
+    }
 
     uint64_t totalBytes() const {
 #if BL_SD_CARD_HW
-        return _mounted ? SD_MMC.totalBytes() : 0;
+        return present() ? BL_SD_FS.totalBytes() : 0;
 #else
         return 0;
 #endif
@@ -74,7 +119,7 @@ class SdCardManager {
 
     uint64_t usedBytes() const {
 #if BL_SD_CARD_HW
-        return _mounted ? SD_MMC.usedBytes() : 0;
+        return present() ? BL_SD_FS.usedBytes() : 0;
 #else
         return 0;
 #endif
@@ -84,8 +129,8 @@ class SdCardManager {
     // directory. Flat layout only — no subdirectories are created or walked.
     void forEachFile(const std::function<void(const String&, size_t)>& fn) const {
 #if BL_SD_CARD_HW
-        if (!_mounted) return;
-        File root = SD_MMC.open("/");
+        if (!present()) return;
+        File root = BL_SD_FS.open("/");
         if (!root) return;
         for (File f = root.openNextFile(); f; f = root.openNextFile()) {
             if (f.isDirectory()) continue;
@@ -98,13 +143,23 @@ class SdCardManager {
 #endif
     }
 
+    // Whether `name` (a bare filename, no path separators) is at the SD root.
+    bool exists(const String& name) {
+#if BL_SD_CARD_HW
+        return present() && BL_SD_FS.exists("/" + name);
+#else
+        (void)name;
+        return false;
+#endif
+    }
+
     // Opens `name` (a bare filename, no path separators) at the SD root for
     // writing, creating/truncating it. Returns an invalid File on failure or
     // if no card is mounted.
     File openForWrite(const String& name) {
 #if BL_SD_CARD_HW
-        if (!_mounted) return File();
-        return SD_MMC.open("/" + name, FILE_WRITE);
+        if (!present()) return File();
+        return BL_SD_FS.open("/" + name, FILE_WRITE);
 #else
         (void)name;
         return File();
@@ -115,8 +170,8 @@ class SdCardManager {
     // reading. Returns an invalid File on failure or if no card is mounted.
     File openForRead(const String& name) {
 #if BL_SD_CARD_HW
-        if (!_mounted) return File();
-        return SD_MMC.open("/" + name, FILE_READ);
+        if (!present()) return File();
+        return BL_SD_FS.open("/" + name, FILE_READ);
 #else
         (void)name;
         return File();
@@ -125,16 +180,72 @@ class SdCardManager {
 
     bool deleteFile(const String& name) {
 #if BL_SD_CARD_HW
-        if (!_mounted) return false;
-        return SD_MMC.remove("/" + name);
+        if (!present()) return false;
+        return BL_SD_FS.remove("/" + name);
 #else
         (void)name;
         return false;
 #endif
     }
 
+    // Renames `from` to `to` (bare filenames) at the SD root; replaces `to`.
+    bool renameFile(const String& from, const String& to) {
+#if BL_SD_CARD_HW
+        if (!present()) return false;
+        if (BL_SD_FS.exists("/" + to)) BL_SD_FS.remove("/" + to);
+        return BL_SD_FS.rename("/" + from, "/" + to);
+#else
+        (void)from;
+        (void)to;
+        return false;
+#endif
+    }
+
+    // Raw sectors of the mounted card (kRawAccess only), for the USB drive.
+    uint32_t sectorCount() const {
+#if BL_SD_CARD_HW == 1
+        return _mounted ? (uint32_t)SD_MMC.numSectors() : 0;
+#else
+        return 0;
+#endif
+    }
+
+    uint16_t sectorSize() const {
+#if BL_SD_CARD_HW == 1
+        return _mounted ? (uint16_t)SD_MMC.sectorSize() : 0;
+#else
+        return 0;
+#endif
+    }
+
+    bool readSector(uint32_t sector, uint8_t* buf) {
+#if BL_SD_CARD_HW == 1
+        return _mounted && SD_MMC.readRAW(buf, sector);
+#else
+        (void)sector;
+        (void)buf;
+        return false;
+#endif
+    }
+
+    bool writeSector(uint32_t sector, uint8_t* buf) {
+#if BL_SD_CARD_HW == 1
+        return _mounted && SD_MMC.writeRAW(buf, sector);
+#else
+        (void)sector;
+        (void)buf;
+        return false;
+#endif
+    }
+
    private:
+    static constexpr const char* kMountPoint = "/sdcard";
+#if BL_SD_CARD_HW == 2
+    static constexpr uint32_t kSpiHz = 20000000;
+#endif
     bool _mounted = false;
+    bool _hostOwned = false;
 };
 
 #undef BL_SD_CARD_HW
+#undef BL_SD_FS

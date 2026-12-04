@@ -188,15 +188,18 @@ uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) {
     return configuredMa;
 }
 
-#elif defined(BOARD_HUB_C5_LCD35)
+#elif defined(BOARD_HUB_C5_LCD35) || defined(BOARD_HUB_S3_LCD35)
 
-// Hub board: Waveshare ESP32-C5-Touch-LCD-3.5. Pins from Waveshare's board
-// support package (waveshareteam/ESP32-C5-Touch-LCD-3.5 @ ef03a84,
-// examples/esp-idf/*/components/waveshare__esp32_c5_touch_lcd_3_5/include/
-// bsp/esp32_c5_touch_lcd_3_5.h). SDA and SCL sit the other way round than on
-// the Buzzerboard. Display (ST7796 on SPI2: SCLK 6, MOSI 7, DC 5, CS 8; reset
-// and backlight on the CH32V003 IO expander), touch interrupt (GPIO3), BOOT
-// key (GPIO28) and audio follow with the display module.
+// Hub boards, found by their FT6336 touch controller on the board's I2C bus.
+// Display, touch, BOOT key, PMU and SD card: src/display/HubBoard.h,
+// src/storage/SdCardManager.h.
+// - Waveshare ESP32-C5-Touch-LCD-3.5: pins from Waveshare's board support
+//   package (waveshareteam/ESP32-C5-Touch-LCD-3.5 @ ef03a84,
+//   examples/esp-idf/*/components/waveshare__esp32_c5_touch_lcd_3_5/include/
+//   bsp/esp32_c5_touch_lcd_3_5.h). SDA and SCL sit the other way round than
+//   on the Buzzerboard.
+// - Waveshare ESP32-S3-Touch-LCD-3.5: pins from its V2 schematic
+//   (waveshareteam/ESP32-S3-Touch-LCD-3.5, hardware/schematic/).
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -205,8 +208,13 @@ uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) {
 
 namespace {
 
+#if defined(BOARD_HUB_S3_LCD35)
+constexpr uint8_t kI2cSdaPin = 8;
+constexpr uint8_t kI2cSclPin = 7;
+#else
 constexpr uint8_t kI2cSdaPin = 27;
 constexpr uint8_t kI2cSclPin = 26;
+#endif
 constexpr uint8_t kTouchAddress = 0x38;  // FT6336
 
 bool sDetected = false;

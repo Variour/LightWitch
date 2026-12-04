@@ -62,8 +62,32 @@ class Updater {
     using StartGuard = const char* (*)();
     static void setStartGuard(StartGuard guard) { _startGuard = guard; }
 
+    // This build's firmware file: the release asset name the CI gives it
+    // (firmware-<env>.bin, .github/workflows/firmware.yml), also the file
+    // the hub installs from its SD card (src/update/SdUpdate.h). The hubs
+    // share their chip with a buzzer build and get their own file.
+    static const char* firmwareAssetName() {
+#if defined(BOARD_HUB_C5_LCD35)
+        return "firmware-esp32c5-hub.bin";
+#elif defined(BOARD_HUB_S3_LCD35)
+        return "firmware-esp32s3-hub.bin";
+#elif defined(CONFIG_IDF_TARGET_ESP32C3)
+        return "firmware-esp32c3.bin";
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+        return "firmware-esp32s3.bin";
+#elif defined(CONFIG_IDF_TARGET_ESP32C5)
+        return "firmware-esp32c5.bin";
+#else
+        return "firmware-esp32dev.bin";
+#endif
+    }
+
+    // Why an update must not start now (low battery, see main.cpp), or nullptr.
+    static const char* startBlockReason() { return _startGuard ? _startGuard() : nullptr; }
+
     // True for the board families CI publishes PR prerelease builds for
-    // (esp32dev, esp32s3, esp32c5 — see .github/workflows/firmware.yml).
+    // (esp32dev, esp32s3, esp32c5 and both hubs — see
+    // .github/workflows/firmware.yml).
     // esp32c3 PR builds are only checked, not published, so it stays excluded.
     static constexpr bool supportsPrOta() {
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
@@ -296,7 +320,11 @@ class Updater {
         if (!tracking) {
             // Strip leading 'v'
             _status.latestVersion = (tagName[0] == 'v') ? tagName.substring(1) : tagName;
-            _status.hasUpdate = _status.latestVersion != FW_VERSION;
+            // Only with this build's firmware in the release: a release
+            // without it is not for this device.
+            _status.hasUpdate = _status.latestVersion != FW_VERSION && _firmwareAssetId != 0;
+            if (_status.latestVersion != FW_VERSION && !_firmwareAssetId)
+                Logger::w("[upd] release %s has no %s", tagName.c_str(), firmwareAssetName());
         } else {
             // Prerelease tags are stable ("pr-<n>") across pushes to the
             // same PR, so the tag itself can't signal "is there a newer
@@ -309,25 +337,15 @@ class Updater {
         Logger::i("[upd] current=%s latest=%s hasUpdate=%d", FW_VERSION,
                   _status.latestVersion.c_str(), _status.hasUpdate);
 
-        if (_status.hasUpdate) {
-            if (!_firmwareAssetId) Logger::w("[upd] no firmware asset found in release");
-            if (!tracking && !_fsAssetId) Logger::w("[upd] no littlefs asset found in release");
-        }
+        if (_status.hasUpdate && !tracking && !_fsAssetId)
+            Logger::w("[upd] no littlefs asset found in release");
 
         return true;
     }
 
     // Returns true if the asset name matches this device's firmware binary.
     static bool _isFirmwareAsset(const char* name) {
-#ifdef CONFIG_IDF_TARGET_ESP32C3
-        return strcmp(name, "firmware-esp32c3.bin") == 0;
-#elif defined(CONFIG_IDF_TARGET_ESP32S3)
-        return strcmp(name, "firmware-esp32s3.bin") == 0;
-#elif defined(CONFIG_IDF_TARGET_ESP32C5)
-        return strcmp(name, "firmware-esp32c5.bin") == 0;
-#else
-        return strcmp(name, "firmware-esp32dev.bin") == 0;
-#endif
+        return strcmp(name, firmwareAssetName()) == 0;
     }
 
     // Download a release asset by ID and feed it to the Update library.
