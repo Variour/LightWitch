@@ -26,7 +26,8 @@
       <button data-cmd="session.end">End</button>
     </div>
     <div class="row">
-      <label>Anonymity <select id="anonymity"><option value="strict">strict</option><option value="hidden">hidden</option></select></label>
+      <label>Anonymity <select id="anonymity"><option value="hidden">hidden</option><option value="secret">secret</option></select></label>
+      <label><input type="checkbox" id="ask"> ask for the choice</label>
     </div>
     <h2>New round</h2>
     <div class="row">
@@ -62,7 +63,7 @@
     <h2>Virtual buzzers</h2>
     <div class="row sim-only">
       <button id="add">Add 4</button>
-      <label><input type="checkbox" id="addNamed" checked> with name</label>
+      <label><input type="checkbox" id="addNamed" checked> visible (else: chose anonymous)</label>
       <label><input type="checkbox" id="crowd"> crowd answers by itself</label>
     </div>
     <p class="hint sim-only">A buzzer joins while login is open. Up or down during login: play with name or anonymously.</p>

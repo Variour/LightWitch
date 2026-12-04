@@ -57,6 +57,7 @@ main{max-width:860px;padding:24px 40px 80px;line-height:1.55}
 h1{font-size:30px}h2{margin-top:36px;border-bottom:1px solid var(--line);padding-bottom:4px}h3{margin-top:28px}
 code{font-family:ui-monospace,Menlo,monospace;font-size:.9em;background:#f1f3f6;padding:1px 4px;border-radius:4px}
 pre{background:#f1f3f6;padding:12px 14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}
+img{max-width:100%;height:auto}
 table{border-collapse:collapse;margin:12px 0;font-size:14px}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:#f6f7f9}
 @media(max-width:800px){body{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line)}main{padding:16px}}`;
 
@@ -98,6 +99,7 @@ for (const p of pages) {
 }
 await fs.writeFile(path.join(OUT, 'docs.css'), CSS);
 await fs.copyFile(path.join(DOCS, 'asyncapi.yaml'), path.join(OUT, 'asyncapi.yaml'));
+for (const f of (await fs.readdir(DOCS)).filter((n) => n.endsWith('.svg'))) await fs.copyFile(path.join(DOCS, f), path.join(OUT, f));
 // The playground keeps its relative imports: playground/web -> playground/src.
 await copyDir(path.join(TOOL, 'web'), path.join(OUT, 'playground/web'));
 await copyDir(path.join(TOOL, 'src/core'), path.join(OUT, 'playground/src/core'), (n) => n.endsWith('.js'));

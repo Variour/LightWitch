@@ -127,6 +127,7 @@ export class ApiHost {
       'session.open': c((a) => core.sessionOpen(a)),
       'session.close': c(() => core.sessionClose()),
       'session.anonymity': c((a) => core.sessionAnonymity(a)),
+      'session.ask': c((a) => core.sessionAsk(a)),
       'session.end': c(() => core.sessionEnd()),
       'player.release': c((a) => core.playerRelease(a)),
       'round.start': c((a) => core.roundStart(a)),

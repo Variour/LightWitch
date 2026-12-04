@@ -72,7 +72,13 @@ function apply({ ev, data }) {
   const s = state.snapshot;
   if (!s) return;
   if (ev === 'bridge.status') s.gateway = data;
-  if (ev === 'session.state') s.session = data;
+  if (ev === 'session.state') {
+    s.session = data;
+    if (data.active) {
+      $('anonymity').value = data.anonymity;
+      $('ask').checked = data.ask;
+    }
+  }
   if (ev === 'player.joined') s.players = [...s.players.filter((p) => p.number !== data.number), data].sort((a, b) => a.number - b.number);
   if (ev === 'player.changed') s.players = s.players.map((p) => (p.number === data.number ? { ...p, ...data } : p));
   if (ev === 'player.left') s.players = s.players.filter((p) => p.number !== data.number);
@@ -99,7 +105,7 @@ function render() {
   const s = state.snapshot;
   if (!s) return;
   const g = s.gateway;
-  setStatus(`${state.conn?.label}: gateway ${g.connected ? 'linked' : 'not linked'}${g.simulated ? ' (simulated)' : ''}, session ${s.session.active ? `${s.session.login ? 'open for login' : 'running'}, anonymity ${s.session.anonymity}` : 'none'}, ${s.players.length} players`, g.connected);
+  setStatus(`${state.conn?.label}: gateway ${g.connected ? 'linked' : 'not linked'}${g.simulated ? ' (simulated)' : ''}, session ${s.session.active ? `${s.session.login ? 'open for login' : 'running'}, anonymity ${s.session.anonymity}${s.session.ask ? ', asking for the choice' : ''}` : 'none'}, ${s.players.length} players`, g.connected);
   const r = s.round;
   $('round').textContent = r ? `${r.preset} ${r.round}: ${r.phase}${r.anonymous ? ', anonymous' : ''}${r.correct ? `, correct ${r.correct}` : ''}${r.winner ? `, winner ${r.winner} (${r.verdict})` : ''}` : 'no round';
   renderTally();
@@ -147,7 +153,7 @@ async function renderBuzzers() {
       const card = document.createElement('div');
       card.className = `buzzer${b.admitted ? '' : ' out'}`;
       const who = b.number ? `<b>${b.number}</b>` : '<b>–</b>';
-      const tag = b.lead ? 'lead' : b.named ? 'named' : 'anonymous';
+      const tag = b.lead ? 'lead' : !b.named ? 'anonymous' : b.chosen ? 'named' : 'visible';
       card.innerHTML = `${who} <span class="tag">${tag}</span><div class="pad">${['up', 'left', 'center', 'right', 'down']
         .map((k) => `<button class="${k}" data-key="${k}" title="${k}">${{ up: '▲', left: '◀', center: '●', right: '▶', down: '▼' }[k]}</button>`)
         .join('')}</div><button class="buzz" data-key="buzz">buzz</button>`;
@@ -175,7 +181,7 @@ const run = (cmd, args) => request(cmd, args).catch(() => {});
 
 document.addEventListener('click', (e) => {
   const t = e.target;
-  if (t.dataset?.cmd === 'session.open') run('session.open', { anonymity: $('anonymity').value });
+  if (t.dataset?.cmd === 'session.open') run('session.open', { anonymity: $('anonymity').value, ask: $('ask').checked });
   else if (t.dataset?.cmd) run(t.dataset.cmd);
   if (t.dataset?.start) {
     const anonymous = $('anonymous').checked;
@@ -201,6 +207,9 @@ $('add').onclick = () =>
   });
 $('anonymity').onchange = (e) => {
   if (state.snapshot?.session.active) run('session.anonymity', { mode: e.target.value });
+};
+$('ask').onchange = (e) => {
+  if (state.snapshot?.session.active) run('session.ask', { on: e.target.checked });
 };
 $('crowd').onchange = (e) => run('sim.crowd', { on: e.target.checked, minMs: 500, maxMs: 4000 });
 $('send').onclick = () => {

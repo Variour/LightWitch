@@ -1,7 +1,8 @@
 // Simulated gateway with virtual buzzers. It is a transport for GatewayLink
 // and speaks the gateway's line protocol like the firmware (src/game/Link.h,
-// Bridge.h), including the anonymity rules: sums for anonymous rounds and
-// for players who play anonymously, pseudonyms in race and move rounds.
+// Bridge.h), including the anonymity rules: sums for anonymous rounds; for
+// players who chose anonymous the number with `hidden` (mode hidden) or sums
+// and pseudonyms (mode secret).
 //
 // The buzzers follow the round presets of docs/usb-link.md in a simplified
 // form; there is no radio, no loss and no LED output. Runs in Node and in
@@ -83,7 +84,8 @@ export class SimGateway extends Emitter {
   }
 
   // ── Simulator controls ───────────────────────────────────────────────────
-  // Adds buzzers. named: true, false or the share (0-1) of named players.
+  // Adds buzzers. named: true (plays visibly, no choice made), false (chose
+  // anonymous) or the share (0-1) of visible players.
   add({ count = 1, named = false, lead = false } = {}) {
     const added = [];
     for (let i = 0; i < count; i++) {
@@ -94,6 +96,7 @@ export class SimGateway extends Emitter {
         n: 0,
         storedN: 0,
         named: !lead && isNamed,
+        chosen: !lead && !isNamed,
         lead: !!lead,
         lage: 'hochkant',
         bat: 60 + Math.floor(this.random() * 40),
@@ -129,6 +132,7 @@ export class SimGateway extends Emitter {
       number: d.n || null,
       admitted: d.admitted,
       named: d.named,
+      chosen: d.chosen,
       lead: d.lead,
     }));
   }
@@ -150,9 +154,11 @@ export class SimGateway extends Emitter {
     }
     const r = this.round;
     if (!r || r.type === 'idle') {
-      // Up plays with the animal name, Down anonymously (during login).
-      if (s.login && (key === 'up' || key === 'down')) {
+      // Up plays with the animal name, Down anonymously, while the console
+      // asks for the choice.
+      if (s.login && s.ask && (key === 'up' || key === 'down')) {
         d.named = key === 'up';
+        d.chosen = true;
         this._deviceLine(d);
       }
       return true;
@@ -241,7 +247,8 @@ export class SimGateway extends Emitter {
       fleet: 0,
       login: active && s.login,
       active,
-      anonymity: s?.hidden ? 'hidden' : 'strict',
+      anonymity: s && !s.hidden ? 'secret' : 'hidden',
+      ask: active && !!s.ask,
     });
   }
 
@@ -249,19 +256,22 @@ export class SimGateway extends Emitter {
     if (!Number.isInteger(c.session) || c.session < 1 || c.session > 65535) return this._error(c, 'bad_field', 'session must be 1-65535', 'session');
     if (!Number.isInteger(c.channel) || c.channel < 1 || c.channel > 13) return this._error(c, 'bad_field', 'channel must be 1-13', 'channel');
     if (typeof c.login !== 'boolean') return this._error(c, 'bad_field', 'login must be a boolean', 'login');
-    if (c.anonymity !== undefined && c.anonymity !== 'strict' && c.anonymity !== 'hidden') return this._error(c, 'bad_field', 'anonymity must be strict or hidden', 'anonymity');
-    const hidden = c.anonymity === 'hidden';
+    if (c.anonymity !== undefined && c.anonymity !== 'hidden' && c.anonymity !== 'secret') return this._error(c, 'bad_field', 'anonymity must be hidden or secret', 'anonymity');
+    if (c.ask !== undefined && typeof c.ask !== 'boolean') return this._error(c, 'bad_field', 'ask must be a boolean', 'ask');
+    const hidden = c.anonymity !== 'secret';
+    const ask = c.login && c.ask === true;
     const s = this.session;
     if (s?.ending) return this._error(c, 'no_session', 'session is ending');
     if (s && s.id !== c.session) return this._error(c, 'session_active', 'another session is running; end it first');
     const opening = c.login && !s?.login;
     if (!s) {
-      this.session = { id: c.session, channel: c.channel, login: c.login, ending: false, hidden };
+      this.session = { id: c.session, channel: c.channel, login: c.login, ending: false, hidden, ask };
       this.round = null;
     } else {
       s.login = c.login;
       s.channel = c.channel;
       s.hidden = hidden; // the running round keeps its mode
+      s.ask = ask;
     }
     this._sessionLine(c);
     if (opening) for (const d of this.devices) if (!d.admitted) this._scheduleJoin(d);
@@ -298,7 +308,7 @@ export class SimGateway extends Emitter {
     if (!this.session || d.admitted) return;
     const line = {
       ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
-      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, lage: d.lage,
+      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage,
     };
     if (d.lead) line.teacher = true;
     this._out(line);
@@ -334,7 +344,7 @@ export class SimGateway extends Emitter {
   _deviceLine(d) {
     const line = {
       ns: 'game', ev: 'device', n: d.n, mac: d.mac, fw: FW, proto: 2, bat: d.bat, chg: false, rssi: d.rssi,
-      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, lage: d.lage,
+      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage,
     };
     if (d.lead) line.teacher = true;
     this._out(line);

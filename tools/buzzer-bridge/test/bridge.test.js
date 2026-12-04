@@ -7,7 +7,7 @@ test('login admits every buzzer with its own number', async () => {
   assert.equal(t.players().length, 5);
   assert.deepEqual(t.players().map((p) => p.number).sort(), [1, 2, 3, 4, 5]);
   assert.equal(t.events('player.joined').length, 5);
-  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'strict' });
+  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'secret', ask: false });
 });
 
 test('choice: named players by number, anonymous players only as sums after closing', async () => {
@@ -142,7 +142,7 @@ test('session.end releases everybody', async () => {
   await t.tick(5200);
   assert.equal(t.players().length, 0);
   assert.equal(t.events('player.left').length, 2);
-  assert.deepEqual(t.events('session.state').at(-1), { active: false, login: false, channel: null, anonymity: null });
+  assert.deepEqual(t.events('session.state').at(-1), { active: false, login: false, channel: null, anonymity: null, ask: false });
 });
 
 test('api: hello, roles and the one controlling client', async () => {
@@ -206,23 +206,57 @@ test('hidden anonymity: anonymous players by number with hidden, from the next r
   assert.equal(mode.data.anonymity, 'hidden');
   t.bridge.sim.press(anon, 'buzz');
   await t.tick(50);
-  assert.ok(t.events('input.buzz').at(-1).player >= 1000, 'the running round keeps strict');
+  assert.ok(t.events('input.buzz').at(-1).player >= 1000, 'the running round keeps secret');
 
   await t.run('round.start', { preset: 'choice', answers: 4 });
   t.bridge.sim.press(anon, 'down');
   await t.tick(50);
   const choice = t.events('input.choice').at(-1);
   assert.deepEqual([choice.player, choice.hidden, choice.answer], [anon, true, 3]);
-  const tally = t.events('round.tally').at(-1);
-  assert.equal(tally.anonymous, null, 'no sums in hidden mode');
-  assert.deepEqual(tally.counts, { 3: 1 });
+  let tally = t.events('round.tally').at(-1);
+  assert.deepEqual(tally.counts, {}, 'a hidden answer counts only in answered while open');
+  assert.deepEqual([tally.answered, tally.anonymous], [1, { scope: 'players', answered: 1 }]);
+  await t.run('round.close');
+  await t.tick(50);
+  tally = t.events('round.tally').at(-1);
+  assert.deepEqual([tally.counts, tally.complete], [{ 3: 1 }, true]);
 
   await t.run('round.start', { preset: 'scale', min: 1, max: 5, anonymous: true });
   t.bridge.sim.press(anon, 'up');
   await t.tick(50);
   assert.equal(t.events('input.value').length, 0, 'an anonymous question stays summed');
 
-  const bad = await t.run('session.anonymity', { mode: 'open' });
+  const bad = await t.run('session.anonymity', { mode: 'strict' });
   assert.equal(bad.error.code, 'bad_args');
   assert.equal(t.events('session.state').at(-1).anonymity, 'hidden');
+});
+
+test('visible by default; players choose only while the session asks', async () => {
+  const t = await ready({ named: 3, anonymous: 0, anonymity: null });
+  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'hidden', ask: false });
+  assert.ok(t.players().every((p) => p.named && !p.chosen), 'everybody plays visibly without a choice');
+  const [a, b] = t.players().map((p) => p.number);
+  t.bridge.sim.press(a, 'down');
+  await t.tick(50);
+  assert.equal(t.events('player.changed').length, 0, 'no choice without asking');
+
+  await t.run('session.close');
+  const ask = await t.run('session.ask', { on: true });
+  assert.deepEqual(ask.data, { active: true, login: true, channel: 6, anonymity: 'hidden', ask: true }, 'asking opens login');
+  t.bridge.sim.press(a, 'down');
+  t.bridge.sim.press(b, 'up');
+  await t.tick(50);
+  const changed = t.events('player.changed');
+  assert.deepEqual(changed.find((c) => c.number === a), { number: a, named: false, chosen: true });
+  assert.deepEqual(changed.find((c) => c.number === b), { number: b, chosen: true });
+
+  await t.run('round.start', { preset: 'choice', answers: 4 });
+  t.bridge.sim.press(a, 'left');
+  await t.tick(50);
+  assert.equal(t.events('input.choice').at(-1).hidden, true);
+
+  assert.equal((await t.run('session.ask', { on: false })).data.ask, false);
+  assert.equal((await t.run('session.ask', { on: 'yes' })).error.code, 'bad_args');
+  await t.run('session.ask', { on: true });
+  assert.equal((await t.run('session.close')).data.ask, false, 'closing login stops asking');
 });

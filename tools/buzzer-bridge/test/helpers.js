@@ -40,12 +40,14 @@ export function setup({ named = 2, anonymous = 4, lead = 0 } = {}) {
   return { clock, bridge, client, got, tick, run, events, players, numberOf };
 }
 
-// hello as controller, session open, everybody admitted.
-export async function ready(opts) {
+// hello as controller, session open, everybody admitted. Most tests check
+// the strictest level (anonymity secret); anonymity null opens the session
+// without the argument.
+export async function ready({ anonymity = 'secret', ...opts } = {}) {
   const t = setup(opts);
   await t.tick(50);
   await t.run('hello', { api: 1, client: 'test', role: 'control' });
-  await t.run('session.open');
+  await t.run('session.open', anonymity ? { anonymity } : {});
   await t.tick(2000);
   return t;
 }

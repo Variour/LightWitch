@@ -24,7 +24,7 @@ if (opt.help) {
   console.log(`buzzer-bridge ${pkg.version}
 
   --simulate N        no hardware: a simulated gateway with N buzzers
-  --named SHARE       share of simulated players who play with their name (0-1, default 0.5)
+  --named SHARE       share of simulated players who play visibly; the others chose anonymous (0-1, default 0.5)
   --port PATH         serial port of the gateway (default: the only Espressif port)
   --listen HOST:PORT  where the API listens (default 127.0.0.1:8737)
   --token TOKEN       require this token (needed for a HOST other than 127.0.0.1)
