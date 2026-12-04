@@ -1281,9 +1281,10 @@ class Link : public Bridge::Listener {
             case Bridge::Err::None:
                 return _sendState(id, changed, now);
             case Bridge::Err::RoundFixed:
-                return _error(id, "round_fixed", "game", "round", nullptr,
-                              "type, keys, hold, firstOnly, anonymous, ended and scale of a running "
-                              "round are fixed");
+                return _error(
+                    id, "round_fixed", "game", "round", nullptr,
+                    "type, keys, hold, firstOnly, anonymous, ended and scale of a running "
+                    "round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

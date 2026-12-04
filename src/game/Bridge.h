@@ -649,11 +649,11 @@ class Bridge {
     void _sendState(uint32_t now) {
         QuizStateMsg m{};
         _fillHeader(m.h, kMsgQuizState);
-        m.h.flags = (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
-                              (_round.winnerWrong ? kStateWinnerWrong : 0) |
-                              (_round.rainbow ? kStateRainbow : 0) |
-                              (_round.anonymous ? kStateAnonymous : 0) |
-                              (_round.ended ? kStateEnded : 0));
+        m.h.flags =
+            (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
+                      (_round.winnerWrong ? kStateWinnerWrong : 0) |
+                      (_round.rainbow ? kStateRainbow : 0) |
+                      (_round.anonymous ? kStateAnonymous : 0) | (_round.ended ? kStateEnded : 0));
         m.session = _session;
         m.roundId = _round.id;
         m.stateSeq = _round.seq;
