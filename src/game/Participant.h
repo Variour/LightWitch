@@ -9,6 +9,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "Tilt.h"
 
 namespace game {
 
@@ -17,7 +18,9 @@ namespace game {
 // the bridge's echo matches. Leaving the session always ends in a restart
 // into normal operation (round format v0, "Zurück in den Normalbetrieb").
 // In a round with firstOnly (owner, 2026-11-10) the first answer that goes
-// out stays; a scale value goes out kScaleCommitMs after the last tap.
+// out stays; a scale value goes out kScaleCommitMs after the last tap. A
+// scale with tilt takes its value from the accelerometer (onTilt, Tilt.h);
+// a letgo round reports holding and letting go of the buzzer.
 //
 // Orientation (firmware spec "Lage v0"): the sensor's position goes through
 // LageFilter; keys are read as logical inputs in the orientation whose
@@ -80,6 +83,10 @@ class Participant {
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
         bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
         bool anonymous = false;    // no result colours after the resolution (kStateAnonymous)
+        bool tilt = false;         // a scale whose value comes from the tilt (kStateTilt)
+        bool hasStart = false;     // a zone scale starting at `correct` (kStateStart)
+        bool review = false;       // the answer review is released (kStateReview)
+        bool reviewNoted = false;  // the newest review entry is this round's
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
         bool deadlineKnown = false;
@@ -101,6 +108,9 @@ class Participant {
         Lage lage;     // the orientation it was read in
     };
 
+    // A question in the answer review.
+    enum class Outcome : uint8_t { Unanswered, Right, Wrong };
+
     // Change animation toward a new orientation.
     struct LageAnim {
         bool on = false;
@@ -119,6 +129,7 @@ class Participant {
                uint8_t storedChannel, Naming storedNaming, uint32_t now) {
         _io = io;
         memcpy(_mac, mac, 6);
+        _comboFrom = now;
         _number = (number >= 1 && number <= kMaxNumber) ? number : 0;
         if (wantsQuietBoot(storedSession, storedChannel)) {
             _session = storedSession;
@@ -220,6 +231,11 @@ class Participant {
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
         _serviceLive(now);
+        if (!pressed && k == Key::Enter) _enterTookLage = false;
+        if (_state == State::Member && !_teacher && k == Key::Buzz && letgoRound()) {
+            _letgoKey(pressed, ms, now);
+            return;
+        }
         if (!pressed) {
             if (_teacher && k == _teacherDown) {
                 if (!_teacherHeld && _state == State::Member) _teacherSend(k, false, now);
@@ -269,6 +285,14 @@ class Participant {
             case State::Member:
                 break;
         }
+        // A letgo round holds the buzzer for long, a move round can take both
+        // keys of the leave combination: while announced or open, it counts
+        // from the close on.
+        const uint16_t combo = (1u << (uint8_t)Key::Buzz) | (1u << (uint8_t)Key::Enter);
+        if ((letgoRound() || (_round.known && _round.type == RoundType::Move &&
+                              (_round.keyMask & combo) == combo)) &&
+            _round.phase != Phase::Closed)
+            _comboFrom = now;
         if (_comboHeld(now) || now - _lastGatewayMs >= kAutoReleaseMs) {
             _leave(now);
             return;
@@ -327,6 +351,10 @@ class Participant {
     // A scale that Enter logs in (link `confirm`): Up and Down set the value,
     // Enter sends it, then it stays.
     bool confirmEnter() const { return _rule.mode == InputMode::Counter && _rule.confirmed(); }
+    // A zone scale's value before the first tap (link `start`), else kNoValue.
+    uint8_t scaleStart() const {
+        return _round.hasStart && _rule.mode == InputMode::Counter ? _round.correct : kNoValue;
+    }
     uint32_t gatewayAgeMs(uint32_t now) const { return now - _lastGatewayMs; }
     uint32_t admittedAgeMs(uint32_t now) const { return now - _admittedAt; }
     bool searching() const { return _searching; }
@@ -367,15 +395,30 @@ class Participant {
                !(_round.known && _round.type != RoundType::Idle);
     }
 
+    // The answer review shows (owner, 2026-11-10): the console released it
+    // (link `game review`), the centre key is held, and the device takes no
+    // input: no round is open and it has no answer turn.
+    // Not on the teacher device, and not while Enter takes an orientation
+    // (owner, 2026-11-28: then the centre key does nothing else).
+    bool reviewShown() const {
+        return _state == State::Member && !_teacher && _round.review &&
+               _down[(uint8_t)Key::Enter] && !_enterTookLage && lageOffer() == Lage::Unknown &&
+               !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
+    }
+    // The questions in the review since the join, the newest kScoreCount;
+    // i = 0 is the oldest.
+    uint8_t reviewCount() const { return _reviewCount; }
+    Outcome reviewOutcome(uint8_t i) const { return _reviewLog[i]; }
+
     // The accepted orientation (reported in status frames), Unknown until one is.
     Lage lage() const { return _lage.accepted(); }
     // The orientation that waits for Enter (hold frei, owner 2026-11-28), else
     // Unknown: the device stands in an orientation whose key mapping differs
     // from the one in use. Liegend keeps the mapping in use; another hold,
-    // the change animation and the teacher device offer nothing.
+    // the change animation, a tilt round and the teacher device offer nothing.
     Lage lageOffer() const {
         if (_state != State::Member || _teacher || _anim.on) return Lage::Unknown;
-        if (_round.known && _round.hold != Hold::Frei) return Lage::Unknown;
+        if (_round.known && (_round.hold != Hold::Frei || _round.tilt)) return Lage::Unknown;
         Lage a = _lage.accepted();
         if (a == Lage::Unknown || a == Lage::Liegend) return Lage::Unknown;
         if (lageRotation(a) == lageRotation(_shown)) return Lage::Unknown;
@@ -405,6 +448,36 @@ class Participant {
             return false;
         if ((uint8_t)k >= kKeySlots || !(_round.keyMask & (1u << (uint8_t)k))) return false;
         return _round.startKnown && (int32_t)(ms - _round.startMs) >= 0;
+    }
+
+    // A scale with tilt as the source, open and started: the device feeds
+    // the accelerometer through onTilt.
+    bool tiltOpen(uint32_t now) const {
+        return _state == State::Member && _round.known && _round.type == RoundType::Scale &&
+               _round.tilt && _round.phase == Phase::Open && _round.startKnown &&
+               (int32_t)(now - _round.startMs) >= 0 && !locked();
+    }
+
+    // One accelerometer reading (g) while tiltOpen(): a new step goes out at
+    // once, then at most once per kTiltReportMs, always the newest.
+    void onTilt(float x, float y, uint32_t now) {
+        if (!tiltOpen(now) || _round.max < _round.min) return;
+        int step = _tilt.feed(x, y, now, (uint8_t)(_round.max - _round.min + 1));
+        if (step < 0) return;
+        uint8_t v = (uint8_t)(_round.min + step);
+        if (v == _val) return;
+        uint32_t since = now - _lastSendMs;
+        _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
+    }
+
+    // A letgo round (owner, 2026-11-10): before the start the buzzer held
+    // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
+    // reports kLetgoReleased with the moment it lets go, once.
+    bool letgoRound() const { return _round.known && _round.type == RoundType::Letgo; }
+    // The start of the round has come at moment ms (closed counts as started).
+    bool started(uint32_t ms) const {
+        return _round.phase == Phase::Closed || (_round.phase == Phase::Open && _round.startKnown &&
+                                                 (int32_t)(ms - _round.startMs) >= 0);
     }
 
     // Before the announced race start: open, start known, start in the future.
@@ -467,6 +540,10 @@ class Participant {
     Naming _naming = Naming::None;
     uint32_t _namingMs = 0;
 
+    // Answer review, oldest first; RAM only.
+    Outcome _reviewLog[kScoreCount] = {};
+    uint8_t _reviewCount = 0;
+
     // Round and own value.
     Round _round;
     InputRule _rule;        // from the round: its QuizRules frame, else presetRule of its type
@@ -491,6 +568,8 @@ class Participant {
     uint32_t _peekMs = 0;
     bool _sendArmed = false;
     uint32_t _nextSendAt = 0;
+    uint32_t _lastSendMs = 0;  // the last report sent
+    TiltFilter _tilt;
     uint32_t _retryMs = 0;
 
     uint8_t _valLage = 0;  // Lage of the last input
@@ -518,6 +597,8 @@ class Participant {
     uint32_t _downAt[11] = {};
     Key _repeatKey = Key::None;  // the last key pressed, for the scale repeat
     uint32_t _repeatAt = 0;
+    uint32_t _comboFrom = 0;      // the leave combination counts from here on
+    bool _enterTookLage = false;  // the Enter held now took an orientation
 
     uint32_t _rand(uint32_t lo, uint32_t hi) {
         return _io.randomRange ? _io.randomRange(lo, hi) : lo;
@@ -551,6 +632,7 @@ class Participant {
         _session = _inviteSession;
         _sessionChannel = _inviteChannel;
         _naming = Naming::None;
+        _reviewCount = 0;
         _tune(_inviteChannel);
         _lastGatewayMs = now;
         _startJoin(/*pressed=*/true, /*rejoin=*/false, now);
@@ -659,6 +741,9 @@ class Participant {
             _round.firstOnly = (m.h.flags & kStateFirstOnly) != 0;
             _round.rainbow = (m.h.flags & kStateRainbow) != 0;
             _round.anonymous = (m.h.flags & kStateAnonymous) != 0;
+            _round.tilt = (m.h.flags & kStateTilt) != 0;
+            _round.hasStart = (m.h.flags & kStateStart) != 0;
+            _round.review = (m.h.flags & kStateReview) != 0;
             _applyRule();
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -668,7 +753,7 @@ class Participant {
                 _answerGiven = false;
             }
             // Fest: the orientation at the moment the round opens stays.
-            if (_round.hold == Hold::Fest && !_round.fixedKnown && _round.type != RoundType::Idle &&
+            if (_fixesLage() && !_round.fixedKnown && _round.type != RoundType::Idle &&
                 _round.phase == Phase::Open) {
                 _round.fixed = _chosen;
                 _round.fixedKnown = true;
@@ -703,6 +788,14 @@ class Participant {
             }
             return;
         }
+        // A buzzer already held when a letgo round comes holds.
+        if (newRound && letgoRound() && _down[(uint8_t)Key::Buzz]) _letgoKey(true, now, now);
+        _applyEcho(m, now);
+        _noteOutcome();
+    }
+
+    // This device's entry of the bridge's echo.
+    void _applyEcho(const QuizStateMsg& m, uint32_t now) {
         if (_number == 0 || _number < m.echoFirst || _number >= m.echoFirst + m.echoCount) return;
         uint8_t echo = m.echo[_number - m.echoFirst];
         if (_rule.mode == InputMode::Log) {
@@ -721,6 +814,15 @@ class Participant {
         if (echoAnswer && !_answerGiven) {
             _answerGiven = true;
             _val = (uint8_t)(echo & ~kEchoAnswer);
+            _confirmed = true;
+            _confirmedMs = now;
+            _reported = true;
+            _sendArmed = false;
+            return;
+        }
+        // Letgo: a let go the bridge holds stays (after a restart in the round).
+        if (letgoRound() && echo == kLetgoReleased && _val != kLetgoReleased) {
+            _val = echo;
             _confirmed = true;
             _confirmedMs = now;
             _reported = true;
@@ -759,10 +861,22 @@ class Participant {
     // The round's rule: from its QuizRules frame if one came, else the
     // preset of its type.
     void _applyRule() {
+        // A tilt scale takes no keys: its value comes from onTilt.
+        if (_round.type == RoundType::Scale && _round.tilt) {
+            _rule = InputRule{};
+            return;
+        }
         if (_rulesKnown && _rules.roundId == _round.id &&
             ruleFromFrame(_rules, _round.keyMask, _rule))
             return;
         _rule = presetRule(_round.type, _round.keyMask, _round.min, _round.max, _round.firstOnly);
+        // A zone scale with a start value (link `start`, carried in correct):
+        // the first tap steps from it.
+        if (_rule.mode == InputMode::Counter && _round.hasStart) {
+            uint8_t s = _round.correct;
+            _rule.firstUp = s < _rule.max ? (uint8_t)(s + 1) : s;
+            _rule.firstDown = s > _rule.min ? (uint8_t)(s - 1) : s;
+        }
     }
 
     void _onRules(const uint8_t* d, size_t len) {
@@ -777,6 +891,50 @@ class Participant {
         if (_round.known && m.roundId == _round.id) _applyRule();
     }
 
+    // The current round's entry in the answer review, once it counts: a
+    // choice with `correct` and a rainbow scale with `correct` (own value
+    // against it), a race once it has a winner or is closed (a winner right
+    // or wrong as rated, the others unanswered; each device keeps the last
+    // rating it had). The entry follows later changes of the round. Polls,
+    // zone scales, move rounds and anonymous rounds do not count.
+    void _noteOutcome() {
+        const Round& r = _round;
+        if (r.anonymous) return;
+        Outcome o = Outcome::Unanswered;
+        switch (r.type) {
+            case RoundType::Choice:
+                if (r.phase != Phase::Closed || r.correct == 0) return;
+                if (_val != kNoValue) o = _val == r.correct ? Outcome::Right : Outcome::Wrong;
+                break;
+            case RoundType::Scale:
+                if (!r.rainbow || r.phase != Phase::Closed || r.correct == 0) return;
+                if (_val != kNoValue) {
+                    int off = (int)_val - (int)r.correct;
+                    o = (off < 0 ? -off : off) <= kReviewScaleSteps ? Outcome::Right
+                                                                    : Outcome::Wrong;
+                }
+                break;
+            case RoundType::Race:
+                if (r.phase != Phase::Closed && r.winner == 0) return;
+                if (r.winner != 0 && r.winner == _number)
+                    o = r.winnerWrong ? Outcome::Wrong : Outcome::Right;
+                else if (r.reviewNoted)
+                    return;
+                break;
+            default:
+                return;
+        }
+        if (!r.reviewNoted) {
+            if (_reviewCount == kScoreCount) {
+                for (uint8_t i = 1; i < kScoreCount; i++) _reviewLog[i - 1] = _reviewLog[i];
+                _reviewCount--;
+            }
+            _reviewCount++;
+            _round.reviewNoted = true;
+        }
+        _reviewLog[_reviewCount - 1] = o;
+    }
+
     bool _sameState(const QuizStateMsg& m) const {
         const Round& r = _round;
         return m.stateSeq == r.seq && m.roundType == (uint8_t)r.type &&
@@ -787,7 +945,10 @@ class Participant {
                ((m.h.flags & kStateFirstOnly) != 0) == r.firstOnly &&
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
-               ((m.h.flags & kStateAnonymous) != 0) == r.anonymous && m.turn == r.answering &&
+               ((m.h.flags & kStateAnonymous) != 0) == r.anonymous &&
+               ((m.h.flags & kStateReview) != 0) == r.review &&
+               ((m.h.flags & kStateTilt) != 0) == r.tilt &&
+               ((m.h.flags & kStateStart) != 0) == r.hasStart && m.turn == r.answering &&
                m.turnMs == r.answerMs;
     }
 
@@ -807,6 +968,24 @@ class Participant {
         _logCount = 0;
         _kseq = 0;
         _keysRetryMs = 0;
+        _tilt.reset();
+    }
+
+    // Hold fest, and every tilt round: the orientation at the open stays
+    // (keys, display and reading direction; no change animation).
+    bool _fixesLage() const { return _round.hold == Hold::Fest || _round.tilt; }
+
+    // The buzzer's edges in a letgo round.
+    void _letgoKey(bool pressed, uint32_t ms, uint32_t now) {
+        if (locked() || _round.phase == Phase::Closed || _val == kLetgoReleased) return;
+        uint8_t v;
+        if (!started(ms))
+            v = pressed ? kLetgoHolding : kLetgoOff;
+        else if (!pressed && _val == kLetgoHolding)
+            v = kLetgoReleased;
+        else
+            return;
+        if (v != _val) _setValue(v, ms, now, 0);
     }
 
     // phys: the physical key; k: its logical input as a round key slot.
@@ -814,6 +993,7 @@ class Participant {
         // Enter takes an orientation that waits for it, and does nothing else.
         if (phys == Key::Enter && lageOffer() != Lage::Unknown) {
             _chosen = lageOffer();
+            _enterTookLage = true;
             return;
         }
         if (locked()) return;
@@ -866,7 +1046,8 @@ class Participant {
                     _counterStep(k, ms, now);
                 break;
             case InputMode::Log:
-                // One press, one event: only press edges reach this point.
+                // One press, one event: only press edges of free keys (the
+                // directions, and enter and buzz when the round has them).
                 _pressKey(k, phys, now);
                 break;
             default:
@@ -901,10 +1082,12 @@ class Participant {
         _setValue(v, ms, now, r.sendDelayMs);
     }
 
-    // The confirm key of a counter: sends the value set, which then stays.
+    // The confirm key of a counter: sends the value set, or the start value
+    // before the first tap (link `start`), which then stays.
     void _counterConfirm(uint32_t ms, uint32_t now) {
-        if (!_rule.confirmed() || _val == kNoValue || answerLocked()) return;
-        _setValue(_val, ms, now, 0);
+        uint8_t v = _val != kNoValue ? _val : scaleStart();
+        if (!_rule.confirmed() || v == kNoValue || answerLocked()) return;
+        _setValue(v, ms, now, 0);
     }
 
     // The last key pressed, still held in a scale round: one more step per
@@ -952,7 +1135,7 @@ class Participant {
     }
 
     Lage _targetLage() const {
-        if (_round.known && _round.hold == Hold::Fest && _round.fixedKnown) return _round.fixed;
+        if (_round.known && _fixesLage() && _round.fixedKnown) return _round.fixed;
         return _chosen;
     }
 
@@ -1006,6 +1189,7 @@ class Participant {
         m.lage = _valLage;
         _send(&m, sizeof(m));
         _reported = true;
+        _lastSendMs = now;
         _retryMs = _retryMs == 0 ? _rand(kRetryMinMs, kRetryMaxMs)
                                  : (_retryMs * 2 > kRetryCapMs ? kRetryCapMs : _retryMs * 2);
         _nextSendAt = now + _retryMs;
@@ -1033,6 +1217,7 @@ class Participant {
         const uint8_t b = (uint8_t)Key::Buzz, e = (uint8_t)Key::Enter;
         if (!_down[b] || !_down[e]) return false;
         uint32_t since = (int32_t)(_downAt[b] - _downAt[e]) > 0 ? _downAt[b] : _downAt[e];
+        if ((int32_t)(_comboFrom - since) > 0) since = _comboFrom;
         return (int32_t)(now - since) >= (int32_t)kLeaveComboMs;
     }
 
