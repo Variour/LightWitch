@@ -29,9 +29,10 @@
 // and restarts. Bridge: any device becomes the bridge with the first
 // `link hello` on its serial port and stays it until the next restart.
 //
-// Orientation: on a detected Buzzerboard the LSM6DS3TR-C's 6D detection runs
-// while the device is in a session as participant; each 6D event on INT1
-// gives the participant the sensor's position (src/game/Lage.h).
+// Orientation: on a detected Buzzerboard the LSM6DS3TR-C's accelerometer is
+// read every kLagePollMs while the device is in a session as participant and
+// turned into an orientation (src/game/Lage.h); an open tilt round also reads
+// it every kTiltReadMs for its value (src/game/Tilt.h).
 class GameManager {
    public:
     using SendFn = std::function<void(const uint8_t*, size_t)>;
@@ -127,11 +128,8 @@ class GameManager {
         };
         lio.rxOverflow = [this]() { return _rx.overflow(); };
         _link.begin(&_bridge, &_writer, lio, _mac);
-        _imuIntPin = boardImuIntPin();
-        if (_imuIntPin >= 0) {
-            pinMode(_imuIntPin, INPUT);
-            if (!quietBoot()) fleet::Imu::orientationOff();  // only on in a session
-        }
+        _hasImu = boardImuIntPin() >= 0;
+        if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
         if (quietBoot())
             Logger::i("[game] session %u entry found, listening on ch %u", _storedSession,
                       _storedChannel);
@@ -165,6 +163,7 @@ class GameManager {
             _bridge.onFrame(f.data, f.len, f.rssi, now);
         }
         _tickOrientation(now);
+        _tickTilt(now);
         _participant.tick(now);
         if (_participant.lage() != _lageLogged) {
             _lageLogged = _participant.lage();
@@ -281,9 +280,12 @@ class GameManager {
     bool _isBridge = false;
     bool _teacher = false;
     bool _overlayOn = false;
-    int8_t _imuIntPin = -1;  // -1: no orientation sensor
+    bool _hasImu = false;  // the board has the orientation sensor
     bool _imuOn = false;
     bool _imuFailed = false;
+    uint32_t _lagePollAt = 0;
+    game::Lage _lageRaw = game::Lage::Unknown;
+    uint32_t _tiltReadMs = 0;
     game::Lage _lageLogged = game::Lage::Unknown;
     uint16_t _number = 0;
     uint16_t _storedSession = 0;
@@ -297,10 +299,10 @@ class GameManager {
 
     static constexpr uint32_t kChannelCheckMs = 200;
 
-    // Sensor on while in a session as participant (until leaving). INT1 is
-    // latched: high until D6D_SRC is read.
+    // Sensor on while in a session as participant (until leaving), read
+    // every kLagePollMs.
     void _tickOrientation(uint32_t now) {
-        if (_imuIntPin < 0 || _imuFailed) return;
+        if (!_hasImu || _imuFailed) return;
         bool want =
             _participant.inSession() && _participant.state() != game::Participant::State::Leaving;
         if (want && !_imuOn) {
@@ -314,11 +316,27 @@ class GameManager {
             fleet::Imu::orientationOff();
             _imuOn = false;
         }
-        if (!_imuOn || digitalRead(_imuIntPin) != HIGH) return;
-        uint8_t src;
-        if (!fleet::Imu::readD6d(src)) return;
-        Logger::d("[game] 6D position %02x", src);
-        _participant.onRawLage(game::lageFromD6d(src), now);
+        if (!_imuOn || now - _lagePollAt < game::kLagePollMs) return;
+        _lagePollAt = now;
+        float g[3];
+        if (!fleet::Imu::readAccel(g)) return;
+        game::Lage raw = game::lageFromAccel(g[0], g[1], g[2]);
+        if (raw != _lageRaw) {
+            _lageRaw = raw;
+            Logger::d("[game] tilt x %d y %d z %d mg: %s", (int)(g[0] * 1000), (int)(g[1] * 1000),
+                      (int)(g[2] * 1000),
+                      raw == game::Lage::Unknown ? "none" : game::lageName((uint8_t)raw));
+        }
+        _participant.onRawLage(raw, now);
+    }
+
+    // An open tilt round: the accelerometer every kTiltReadMs, from the
+    // sensor the orientation detection already runs.
+    void _tickTilt(uint32_t now) {
+        if (!_imuOn || now - _tiltReadMs < game::kTiltReadMs || !_participant.tiltOpen(now)) return;
+        _tiltReadMs = now;
+        float g[3];
+        if (fleet::Imu::readAccel(g)) _participant.onTilt(g[0], g[1], now);
     }
 
     void _allocRx(uint8_t capacity) {

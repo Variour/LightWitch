@@ -66,7 +66,8 @@ enum class MsgType : uint8_t {
     QuizRules = 47,
     // Game session: a key of the teacher device (src/game/GameFrames.h).
     QuizTeacher = 48,
-    // 49: game session, see src/game/GameFrames.h.
+    // Game session: keys held and orientation during login (src/game/GameFrames.h).
+    QuizLive = 49,
     // Mesh routing (src/mesh/MeshRoute.h): beacon, topology report, trace.
     // 52 and 54 are kept free for the mesh.
     MeshBeacon = 50,
@@ -82,7 +83,8 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizChannel == game::kMsgQuizChannel &&
                   (uint8_t)MsgType::QuizKeys == game::kMsgQuizKeys &&
                   (uint8_t)MsgType::QuizRules == game::kMsgQuizRules &&
-                  (uint8_t)MsgType::QuizTeacher == game::kMsgQuizTeacher,
+                  (uint8_t)MsgType::QuizTeacher == game::kMsgQuizTeacher &&
+                  (uint8_t)MsgType::QuizLive == game::kMsgQuizLive,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

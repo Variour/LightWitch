@@ -97,6 +97,15 @@ class Bridge {
         uint8_t lage;  // Lage, 0 = unknown: key is the physical one
     };
 
+    // Keys held and orientation of a device during login (QuizLive), waiting
+    // for its USB line.
+    struct LiveEvent {
+        uint16_t n;
+        uint16_t keys;  // physical, bit = (uint8_t)Key
+        uint8_t lage;   // Lage of the key mapping, 0 = unknown (hochkant)
+        uint8_t pose;   // Lage the device stands in, 0 = none
+    };
+
     struct RoundCmd {
         uint16_t round = 0;
         RoundType type = RoundType::Idle;
@@ -115,6 +124,9 @@ class Bridge {
         bool anonymous = false;    // no result colours on the devices
         bool hasInput = false;     // link field `input`: sent as QuizRules
         InputRule input;
+        bool tilt = false;      // scale whose value comes from the device's tilt
+        bool hasStart = false;  // zone scale: the value before the first tap
+        uint8_t start = 0;
     };
 
     struct StateInfo {
@@ -142,6 +154,7 @@ class Bridge {
         delete[] _devs;
         delete[] _admits;
         delete[] _keys;
+        delete[] _live;
     }
 
     void begin(const Io& io, Listener* listener) {
@@ -157,7 +170,8 @@ class Bridge {
             if (!_devs) _devs = new (std::nothrow) Device[kMaxNumber + 1]();
             if (!_admits) _admits = new (std::nothrow) PendingAdmit[kMaxPendingAdmits]();
             if (!_keys) _keys = new (std::nothrow) KeyEvent[kKeyQueueBridge]();
-            if (!_devs || !_admits || !_keys) return Err::NoMemory;
+            if (!_live) _live = new (std::nothrow) LiveEvent[kLiveQueueBridge]();
+            if (!_devs || !_admits || !_keys || !_live) return Err::NoMemory;
             if (!_quiet) {
                 _quiet = true;
                 if (_io.enterQuiet) _io.enterQuiet();
@@ -165,6 +179,8 @@ class Bridge {
             _clearTable();
             _keyHead = 0;
             _keyCount = 0;
+            _liveHead = 0;
+            _liveCount = 0;
             _active = true;
             _session = id;
             _channel = channel;
@@ -174,6 +190,7 @@ class Bridge {
             _admitCount = 0;
             _releaseCount = 0;
             _offChannel = false;
+            _review = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -276,6 +293,9 @@ class Bridge {
             r.anonymous = c.anonymous;
             r.hasInput = c.hasInput;
             if (c.hasInput) ruleToFrame(c.input, r.rules);
+            r.tilt = c.tilt;
+            r.hasStart = c.hasStart;
+            r.start = c.start;
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
             for (uint16_t n = 1; n <= _maxNumber; n++) _clearValue(n);
             _arrivals = 0;
@@ -287,7 +307,8 @@ class Bridge {
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
             c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
-            c.anonymous != r.anonymous || !_sameInput(c, r))
+            c.anonymous != r.anonymous || !_sameInput(c, r) || c.tilt != r.tilt ||
+            c.hasStart != r.hasStart || c.start != r.start)
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -337,6 +358,17 @@ class Bridge {
         return Err::None;
     }
 
+    // The answer review for every device (owner, 2026-11-10): released
+    // until switched off or the session ends, across rounds.
+    Err review(bool on, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (on == _review) return Err::None;
+        _review = on;
+        _round.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+
     // ── Radio ────────────────────────────────────────────────────────────────
     void onFrame(const uint8_t* d, size_t len, int8_t rssi, uint32_t now) {
         if (!quizFrameLenOk(d, len)) return;
@@ -365,6 +397,10 @@ class Bridge {
             QuizTeacherMsg m;
             decodeFrame(d, len, kMsgQuizTeacher, m);
             _onTeacher(m);
+        } else if (h.type == kMsgQuizLive && h.proto == kProto) {
+            QuizLiveMsg m;
+            decodeFrame(d, len, kMsgQuizLive, m);
+            _onLive(m);
         }
     }
 
@@ -462,7 +498,10 @@ class Bridge {
         bool rainbow = false;
         bool anonymous = false;
         bool hasInput = false;
-        QuizRulesMsg rules{};    // its frame, header filled at send
+        QuizRulesMsg rules{};  // its frame, header filled at send
+        bool tilt = false;
+        bool hasStart = false;
+        uint8_t start = 0;
         uint16_t answering = 0;  // race: the number answering now
         uint16_t answerMs = 0;
         uint32_t answerAt = 0;  // bridge time its answer time began
@@ -487,6 +526,12 @@ class Bridge {
     }
 
     // Key presses waiting for their USB line, oldest first.
+    uint8_t liveCount() const { return _liveCount; }
+    const LiveEvent& liveFront() const { return _live[_liveHead]; }
+    void popLive() {
+        _liveHead = (uint8_t)((_liveHead + 1) % kLiveQueueBridge);
+        _liveCount--;
+    }
     uint8_t keyCount() const { return _keyCount; }
     const KeyEvent& keyFront() const { return _keys[_keyHead]; }
     void popKey() {
@@ -542,6 +587,7 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
+    bool _review = false;  // the answer review is released (kStateReview)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -577,7 +623,10 @@ class Bridge {
 
     PendingAdmit* _admits = nullptr;  // kMaxPendingAdmits, allocated with the device table
     uint16_t _admitCount = 0;
-    KeyEvent* _keys = nullptr;  // kKeyQueueBridge, allocated with the device table
+    KeyEvent* _keys = nullptr;   // kKeyQueueBridge, allocated with the device table
+    LiveEvent* _live = nullptr;  // kLiveQueueBridge, allocated with the device table
+    uint8_t _liveHead = 0;
+    uint8_t _liveCount = 0;
     uint8_t _keyHead = 0;
     uint8_t _keyCount = 0;
     PendingRelease _releases[kMaxPendingReleases];
@@ -620,10 +669,12 @@ class Bridge {
     void _sendState(uint32_t now) {
         QuizStateMsg m{};
         _fillHeader(m.h, kMsgQuizState);
-        m.h.flags = (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
-                              (_round.winnerWrong ? kStateWinnerWrong : 0) |
-                              (_round.rainbow ? kStateRainbow : 0) |
-                              (_round.anonymous ? kStateAnonymous : 0));
+        m.h.flags =
+            (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
+                      (_round.winnerWrong ? kStateWinnerWrong : 0) |
+                      (_round.rainbow ? kStateRainbow : 0) |
+                      (_round.anonymous ? kStateAnonymous : 0) | (_review ? kStateReview : 0) |
+                      (_round.tilt ? kStateTilt : 0) | (_round.hasStart ? kStateStart : 0));
         m.session = _session;
         m.roundId = _round.id;
         m.stateSeq = _round.seq;
@@ -636,7 +687,7 @@ class Bridge {
         m.redMax = _round.redMax;
         m.greenMin = _round.greenMin;
         m.winner = _round.winner;
-        m.correct = _round.correct;
+        m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = (uint8_t)_round.hold;
         m.turn = _round.answering;
         m.turnMs = _round.answerMs;
@@ -795,8 +846,8 @@ class Bridge {
         if (n < 1 || n > kMaxNumber) return;
         if (m.roundId != _round.id || _round.type != RoundType::Move) return;
         for (uint8_t i = 0; i < m.count; i++)
-            if (m.keys[i].kseq == kNoKeySeq || !_isDirection((Key)m.keys[i].key) ||
-                m.keys[i].lage >= kLageCount)
+            if (m.keys[i].kseq == kNoKeySeq || m.keys[i].key >= kKeySlots ||
+                !(_round.keyMask & (1u << m.keys[i].key)) || m.keys[i].lage >= kLageCount)
                 return;
         _noteNumber(n);
         Device& dv = _devs[n];
@@ -811,6 +862,17 @@ class Bridge {
         }
     }
 
+    // Only an admitted device, only while no round runs (owner, 2026-11-28:
+    // nothing of a round's presses goes out this way); the newest when full.
+    void _onLive(const QuizLiveMsg& m) {
+        uint16_t n = m.h.origin;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown || _round.type != RoundType::Idle) return;
+        if (m.lage >= kLageCount || m.pose >= kLageCount) return;
+        if (_liveCount >= kLiveQueueBridge) popLive();
+        _live[(_liveHead + _liveCount) % kLiveQueueBridge] = LiveEvent{n, m.keys, m.lage, m.pose};
+        _liveCount++;
+    }
+
     // Only an admitted teacher device; each seq once.
     void _onTeacher(const QuizTeacherMsg& m) {
         uint16_t n = m.h.origin;
@@ -819,10 +881,6 @@ class Bridge {
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
         if (_listener) _listener->onTeacher(n, dv.mac, m.key, m.hold != 0);
-    }
-
-    static bool _isDirection(Key k) {
-        return k == Key::Up || k == Key::Right || k == Key::Down || k == Key::Left;
     }
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
