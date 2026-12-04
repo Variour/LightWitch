@@ -216,8 +216,8 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 | 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous question (`anonymous` in `game round`) | sums and pseudonyms, never the number |
 
 Level 2 is the regular anonymity of a quiz: the console keeps everything and
-only hides it, and the player or the presenter can lift it at any time, also
-for the answers given before. Level 3 is for secret votes and stays out of
+only hides it, and the player can lift it at any time by choosing the name,
+also for the answers given before. Level 3 is for secret votes and stays out of
 the regular game; nothing ties an answer to a device there.
 
 ### Players who play anonymously (owner, 2026-12-04)
@@ -262,9 +262,6 @@ a value or a key press of such a device to its number:
 - Show nothing of a `hidden` line with the player. Once the device plays
   visibly (`"named":true` in its next `device` line), show all of it, also
   its earlier answers of the session. Back to anonymous hides it all again.
-- The presenter can lift the hiding for one player or all of them at any
-  time; that is a matter of the console, the link keeps sending
-  `"hidden":true`.
 - An anonymous question (`anonymous` in `game round`) stays summed in both
   modes.
 - A changed mode applies from the next round; the running round keeps its

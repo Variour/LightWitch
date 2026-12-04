@@ -21,8 +21,8 @@ computer itself (level 3).
 | 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous round | sums, and pseudonyms in buzz, letgo and move |
 
 - Level 2 is the regular anonymity of a game. The computer knows who
-  pressed what and does not show it. The player or the presenter can lift
-  it at any time, also for the answers given before.
+  pressed what and does not show it. The player can lift it at any time by
+  choosing the name, also for the answers given before.
 - Level 3 is for secret votes and stays out of the regular game. The
   gateway enforces it before any data reaches the computer, so no program
   on the computer, the bridge included, can learn who pressed what.
@@ -65,7 +65,6 @@ always says which mode applies.
 | Who knows an anonymous player's answers | the bridge and every client, with `"hidden": true` | nobody; the computer gets sums or pseudonyms |
 | What a game shows | sums: nothing tied to the player | sums, pseudonyms |
 | The player switches to their name | everything of the session, earlier answers and points included | from then on with the name |
-| The presenter lifts the hiding | at any time, for one player or everybody | not possible |
 | Data kept after the game | whatever the game stores | none tied to the player |
 
 - An anonymous round stays summed in both modes.
@@ -94,9 +93,6 @@ Every input event of an anonymous player carries the player's number and
   When [`player.changed`](events.md#playerchanged) reports `"named": true`,
   show everything of that player, also the earlier rounds of the session.
   Back to `"named": false` hides it again.
-- The presenter can lift the hiding in the game, for one player or for
-  everybody, without the player's buzzer: it is the game's decision what
-  to show.
 
 ## What the API sends at level 3 (`secret`)
 
