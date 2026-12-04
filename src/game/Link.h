@@ -490,7 +490,7 @@ class Link : public Bridge::Listener {
                 _numOrNull(val, dv->value != kNoValue, dv->value);
                 int len;
                 if (_bridge->selfAnonymous(n)) {
-                    // Race: under its pseudonym, without rssi, bat and lage.
+                    // Race, letgo: under its pseudonym, without rssi, bat and lage.
                     len = snprintf(line, sizeof(line),
                                    "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"anon\":true,"
                                    "\"round\":%u,\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,"

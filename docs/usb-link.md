@@ -219,6 +219,7 @@ number:
 |---|---|
 | `choice`, `scale` | no `value` line; its values go into the sums with `"scope":"self"`, and only while at least 3 admitted devices play anonymously by their own choice. Below that its values do not leave the bridge. |
 | `race` | `value` lines under a pseudonym: `{"ns":"game","ev":"value","n":4711,"anon":true,"round":23419,"v":1,"vseq":1,"t":412,"arr":2,"late":false}`, without `rssi`, `bat` and `lage` |
+| `letgo` | `value` lines under the pseudonym, without `rssi`, `bat` and `lage`, as in `race` |
 | `move` | `key` lines under the pseudonym, without `lage`: `{"ns":"game","ev":"key","n":4711,"anon":true,"round":23417,"key":"up","kseq":3}`. `key` is the key as the device read it. Presses of an earlier round stay out. |
 
 - The pseudonym is a number of 1000-9999, drawn by the bridge at random the
