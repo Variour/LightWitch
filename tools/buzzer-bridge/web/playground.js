@@ -213,12 +213,10 @@ $('connect').onsubmit = (e) => {
 };
 $('local').onclick = () => connectLocal();
 
-// Served by a bridge: use it. Anywhere else: the simulator in this page.
+// Served by a bridge (at /web/): use it. Anywhere else, such as the
+// website: the simulator in this page. ?bridge=ws://… picks a bridge.
 const params = new URLSearchParams(location.search);
 if (params.get('bridge')) connectWs(params.get('bridge'));
-else if (location.protocol.startsWith('http'))
-  fetch('/v1/state')
-    .then((r) => (r.ok ? r.json() : Promise.reject()))
-    .then(() => connectWs(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1`))
-    .catch(() => connectLocal());
+else if (location.protocol.startsWith('http') && location.pathname === '/web/')
+  connectWs(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1`);
 else connectLocal();

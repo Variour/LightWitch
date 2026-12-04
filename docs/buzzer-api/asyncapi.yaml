@@ -1,0 +1,249 @@
+asyncapi: 3.0.0
+info:
+  title: Buzzer API
+  version: 1.0.0
+  description: |
+    Local API of the buzzer bridge for the LightWitch quiz buzzers. Commands
+    and events over a WebSocket; every command also as HTTP POST
+    /v1/cmd/<name> with the args as body. See docs/buzzer-api/.
+  license:
+    name: GPL-3.0-or-later
+defaultContentType: application/json
+
+servers:
+  local:
+    host: 127.0.0.1:8737
+    pathname: /v1
+    protocol: ws
+    description: The bridge on this computer.
+
+channels:
+  api:
+    address: /v1
+    messages:
+      command: { $ref: '#/components/messages/Command' }
+      reply: { $ref: '#/components/messages/Reply' }
+      event: { $ref: '#/components/messages/Event' }
+
+operations:
+  sendCommand:
+    action: send
+    channel: { $ref: '#/channels/api' }
+    messages: [{ $ref: '#/channels/api/messages/command' }]
+    reply:
+      channel: { $ref: '#/channels/api' }
+      messages: [{ $ref: '#/channels/api/messages/reply' }]
+  receiveEvent:
+    action: receive
+    channel: { $ref: '#/channels/api' }
+    messages: [{ $ref: '#/channels/api/messages/event' }]
+
+components:
+  messages:
+    Command:
+      payload: { $ref: '#/components/schemas/Command' }
+    Reply:
+      payload: { $ref: '#/components/schemas/Reply' }
+    Event:
+      payload: { $ref: '#/components/schemas/Event' }
+
+  schemas:
+    Id:
+      oneOf: [{ type: number }, { type: string }]
+    Player:
+      description: number 1-999, or a pseudonym 1000-9999 of the running round
+      type: integer
+      minimum: 1
+      maximum: 9999
+    Key:
+      type: string
+      enum: [buzz, up, right, down, left, center]
+    AnswerKey:
+      type: string
+      enum: [up, right, down, left, center]
+    Orientation:
+      type: [string, 'null']
+      enum: [upright, sideways, sideways-left, flat, null]
+
+    Command:
+      type: object
+      required: [cmd]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        cmd:
+          type: string
+          enum: [hello, state.get, control.take, session.open, session.close, session.end, player.release,
+            round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
+            round.end, review.set, sim.add, sim.press, sim.crowd, sim.list]
+        args: { type: object }
+      allOf:
+        - if: { properties: { cmd: { const: hello } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HelloArgs' } } }
+        - if: { properties: { cmd: { const: round.start } } }
+          then: { properties: { args: { $ref: '#/components/schemas/RoundStartArgs' } } }
+
+    HelloArgs:
+      type: object
+      properties:
+        api: { const: 1 }
+        client: { type: string, maxLength: 64 }
+        role: { type: string, enum: [view, control], default: view }
+        force: { type: boolean }
+
+    RoundStartArgs:
+      type: object
+      required: [preset]
+      properties:
+        preset: { type: string, enum: [choice, scale, buzz, letgo, move, pause, custom] }
+        answers:
+          oneOf:
+            - { type: integer, minimum: 2, maximum: 5 }
+            - { type: array, items: { $ref: '#/components/schemas/AnswerKey' }, minItems: 2, maxItems: 5, uniqueItems: true }
+        anonymous: { type: boolean }
+        firstOnly: { type: boolean }
+        min: { type: integer, minimum: 0, maximum: 98 }
+        max: { type: integer, minimum: 1, maximum: 99 }
+        red: { type: integer }
+        green: { type: integer }
+        display: { type: string, enum: [zones, rainbow] }
+        via: { type: string, enum: [keys, tilt] }
+        start: { type: integer, minimum: 0, maximum: 99 }
+        confirm: { type: boolean }
+        type: { type: string, enum: [choice, scale, buzz, letgo, move], description: custom only }
+        keys: { type: array, items: { $ref: '#/components/schemas/Key' }, description: custom only }
+        input: { type: object, description: custom only; see docs/game-building-blocks.md }
+        hold: { type: string, enum: [free, auto, upright, sideways, flat, fixed] }
+        announce: { type: boolean }
+        startInMs: { type: integer, minimum: 0, maximum: 5000 }
+        meta: {}
+
+    Reply:
+      type: object
+      required: [re, ok]
+      properties:
+        re: { oneOf: [{ $ref: '#/components/schemas/Id' }, { type: 'null' }] }
+        ok: { type: boolean }
+        data: {}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [bad_json, bad_request, unknown_cmd, no_hello, version, bad_args, not_allowed, control_taken,
+                no_session, no_round, bad_round, bad_phase, bad_field, round_fixed, gateway, no_simulator,
+                unknown_player, unauthorized, internal]
+            message: { type: string }
+
+    Event:
+      type: object
+      required: [ev, t, data]
+      properties:
+        ev:
+          type: string
+          enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
+            player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
+            input.answer, input.hold, input.key, input.action]
+        t: { type: integer, description: ms since the bridge started }
+        data: { type: object }
+      allOf:
+        - if: { properties: { ev: { const: player.joined } } }
+          then: { properties: { data: { $ref: '#/components/schemas/PlayerData' } } }
+        - if: { properties: { ev: { const: round.state } } }
+          then: { properties: { data: { $ref: '#/components/schemas/RoundData' } } }
+        - if: { properties: { ev: { const: round.tally } } }
+          then: { properties: { data: { $ref: '#/components/schemas/TallyData' } } }
+        - if: { properties: { ev: { const: input.choice } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputChoice' } } }
+        - if: { properties: { ev: { const: input.buzz } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputBuzz' } } }
+        - if: { properties: { ev: { const: input.key } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputKey' } } }
+
+    PlayerData:
+      type: object
+      required: [number, named, lead]
+      properties:
+        number: { type: integer, minimum: 1, maximum: 999 }
+        named: { type: boolean }
+        lead: { type: boolean }
+        battery: { type: [integer, 'null'] }
+        charging: { type: boolean }
+        rssi: { type: [integer, 'null'] }
+        orientation: { $ref: '#/components/schemas/Orientation' }
+        firmware: { type: [string, 'null'] }
+
+    RoundData:
+      type: object
+      required: [round, preset, phase, anonymous, players]
+      properties:
+        round: { type: integer }
+        preset: { type: string }
+        phase: { type: string, enum: [announced, open, closed, ended] }
+        anonymous: { type: boolean }
+        answers: { type: [array, 'null'], items: { $ref: '#/components/schemas/AnswerKey' } }
+        scale:
+          type: object
+          properties:
+            min: { type: integer }
+            max: { type: integer }
+            red: { type: integer }
+            green: { type: integer }
+            rainbow: { type: boolean }
+            via: { type: string }
+        players: { type: integer }
+        correct: { type: integer }
+        winner: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
+        verdict: { type: string, enum: [right, wrong] }
+        answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
+        meta: {}
+        adopted: { type: boolean }
+
+    TallyData:
+      type: object
+      required: [round, answered, players, counts, complete]
+      properties:
+        round: { type: integer }
+        answered: { type: integer }
+        players: { type: integer }
+        counts: { type: object, additionalProperties: { type: integer } }
+        complete: { type: boolean }
+        anonymous:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                scope: { type: string, enum: [round, players] }
+                answered: { type: integer }
+
+    InputChoice:
+      type: object
+      required: [round, player, answer]
+      properties:
+        round: { type: integer }
+        player: { type: integer, minimum: 1, maximum: 999 }
+        answer: { type: integer }
+        key: { oneOf: [{ $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }] }
+        ms: { type: integer }
+        late: { type: boolean }
+
+    InputBuzz:
+      type: object
+      required: [round, player, rank]
+      properties:
+        round: { type: integer }
+        player: { $ref: '#/components/schemas/Player' }
+        anonymous: { const: true }
+        rank: { type: integer }
+        ms: { type: integer }
+        late: { type: boolean }
+
+    InputKey:
+      type: object
+      required: [round, player, key]
+      properties:
+        round: { type: integer }
+        player: { $ref: '#/components/schemas/Player' }
+        anonymous: { const: true }
+        key: { $ref: '#/components/schemas/Key' }
+        orientation: { $ref: '#/components/schemas/Orientation' }

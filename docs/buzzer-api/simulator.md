@@ -1,0 +1,65 @@
+---
+title: Simulator
+nav_order: 8
+---
+
+# Simulator
+
+The simulator stands in for the gateway and any number of buzzers. It speaks
+the gateway's line protocol and follows the same anonymity rules, so a game
+that works with it works with hardware.
+
+## Starting it
+
+```
+node bin/buzzer-bridge.js --simulate 20 --named 0.5
+```
+
+`--named` is the share of players who play with their name. The virtual
+buzzers join by themselves while login is open.
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `sim.add` `{count, named, lead}` | more virtual buzzers; `lead: true` adds a lead device |
+| `sim.press` `{player, key}` | presses a key of player `player` (or of `mac`); during login Up and Down choose named or anonymous; `buzz` on a buzzer that has not joined lets it join |
+| `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
+| `sim.list` | the virtual buzzers |
+
+In `letgo` rounds `sim.press` with `buzz` switches between holding and
+letting go.
+
+## Simplifications
+
+No radio loss or delay, no LED output, no batteries running down, no
+orientation changes. Scale values via tilt come only from the crowd.
+
+## Playground
+
+`http://127.0.0.1:8737/` (the bridge) or the page on the project website
+runs the playground: session and round buttons, virtual buzzers to press,
+the counts, a field for any command, and every event. Opened from the
+website it runs the bridge and the simulator inside the page. It can also
+connect to a bridge on this computer: start the bridge with
+`--allow-origin <the website's origin>` and press Connect.
+
+## Using it in tests
+
+The bridge core and the simulator are plain JavaScript modules without
+Node-only APIs. Tests can run them on a manual clock:
+
+```js
+import { createBridge, ManualClock } from './tools/buzzer-bridge/src/core/index.js';
+
+const clock = new ManualClock();
+const bridge = createBridge({ clock });
+bridge.sim.add({ count: 6, named: true });
+const client = { name: 'test', send: (m) => console.log(m) };
+bridge.host.attach(client);
+bridge.start();
+clock.advance(100);
+await bridge.host.run(client, 'hello', { role: 'control' });
+```
+
+See `tools/buzzer-bridge/test/` for complete examples.
