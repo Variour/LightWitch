@@ -12,7 +12,11 @@
 #define BL_SD_FS SD_MMC
 #elif defined(SD_CARD_SPI_SCK_PIN) && defined(SD_CARD_SPI_MISO_PIN) && \
     defined(SD_CARD_SPI_MOSI_PIN) && defined(SD_CARD_SPI_CS_PIN)
-#include <SD.h>
+// The SD library is in the lib_deps of the env that sets these pins. The
+// include goes through a macro so PlatformIO's dependency finder does not add
+// the library to every other env (esp32dev has no static RAM to spare).
+#define BL_SD_SPI_HEADER <SD.h>
+#include BL_SD_SPI_HEADER
 #include <SPI.h>
 #define BL_SD_CARD_HW 2
 #define BL_SD_FS SD
