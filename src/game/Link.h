@@ -679,8 +679,10 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "number") == 0) return _cmdNumber(o, id);
         if (strcmp(cmd, "answering") == 0) return _cmdAnswering(o, id, now);
         if (strcmp(cmd, "countdown") == 0) return _cmdCountdown(o, id, now);
+        if (strcmp(cmd, "review") == 0) return _cmdReview(o, id, now);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
-               "game commands: session, end, admit, release, round, number, answering, countdown");
+               "game commands: session, end, admit, release, round, number, answering, countdown, "
+               "review");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -777,11 +779,27 @@ class Link : public Bridge::Listener {
         int type = indexOfName(o["type"].is<const char*>() ? o["type"].as<const char*>() : nullptr,
                                kRoundTypeNames, kRoundTypeCount);
         if (type < 0) {
-            _badField(id, cmd, "type", "type must be idle, race, scale, choice or move");
+            _badField(id, cmd, "type", "type must be idle, race, scale, choice, move or letgo");
             return false;
         }
         c.type = (RoundType)type;
         bool idle = c.type == RoundType::Idle;
+
+        // via (scale; absent = keys): "tilt" takes the value from the
+        // device's tilt instead of Up and Down
+        JsonVariantConst via = o["via"];
+        if (!via.isUnbound()) {
+            const char* vs = via.is<const char*>() ? via.as<const char*>() : nullptr;
+            if (c.type != RoundType::Scale) {
+                _badField(id, cmd, "via", "only for scale");
+                return false;
+            }
+            if (!vs || (strcmp(vs, "keys") != 0 && strcmp(vs, "tilt") != 0)) {
+                _badField(id, cmd, "via", "via must be keys or tilt");
+                return false;
+            }
+            c.tilt = strcmp(vs, "tilt") == 0;
+        }
 
         // phase
         JsonVariantConst ph = o["phase"];
@@ -852,13 +870,22 @@ class Link : public Bridge::Listener {
                 uint16_t answers = c.keyMask & (uint16_t)~keyBit(Key::Buzz);
                 ok = (c.keyMask & keyBit(Key::Buzz)) && (answers == 0 || answerSet(answers));
                 rule = "race takes buzz, optionally with 2-5 of up, right, down, left, enter";
+            } else if (c.type == RoundType::Scale && c.tilt) {
+                ok = c.keyMask == 0;
+                rule = "scale with via tilt takes no keys";
             } else if (c.type == RoundType::Scale) {
                 ok = c.keyMask == (keyBit(Key::Up) | keyBit(Key::Down));
                 rule = "scale takes exactly up and down";
+            } else if (c.type == RoundType::Letgo) {
+                ok = c.keyMask == keyBit(Key::Buzz);
+                rule = "letgo takes exactly buzz";
             } else if (c.type == RoundType::Move) {
-                ok = c.keyMask ==
-                     (keyBit(Key::Up) | keyBit(Key::Right) | keyBit(Key::Down) | keyBit(Key::Left));
-                rule = "move takes exactly up, right, down and left";
+                // The four directions, optionally with enter and buzz.
+                uint16_t dirs =
+                    keyBit(Key::Up) | keyBit(Key::Right) | keyBit(Key::Down) | keyBit(Key::Left);
+                ok = (c.keyMask & dirs) == dirs &&
+                     (c.keyMask & (uint16_t) ~(dirs | keyBit(Key::Enter) | keyBit(Key::Buzz))) == 0;
+                rule = "move takes up, right, down and left, optionally with enter and buzz";
             } else {
                 ok = answerSet(c.keyMask);
                 rule = "choice takes 2-5 of up, right, down, left, enter";
@@ -937,12 +964,28 @@ class Link : public Bridge::Listener {
             c.greenMin = (uint8_t)gm;
         }
 
+        // start (scale with keys and zones; absent = the first tap sets the
+        // middle): the value before the first tap
+        Field fs = _int(o, "start", 0, 99, v);
+        if (fs != Field::Missing) {
+            if (c.type != RoundType::Scale || c.tilt || c.rainbow) {
+                _badField(id, cmd, "start", "only for scale with keys and zones");
+                return false;
+            }
+            if (fs != Field::Ok || v < c.min || v > c.max) {
+                _badField(id, cmd, "start", "start must be min-max");
+                return false;
+            }
+            c.hasStart = true;
+            c.start = (uint8_t)v;
+        }
+
         // confirm (scale; absent = none): "enter" logs the value in with Enter
         JsonVariantConst confirm = o["confirm"];
         if (!confirm.isUnbound()) {
             const char* cs = confirm.is<const char*>() ? confirm.as<const char*>() : nullptr;
-            if (c.type != RoundType::Scale) {
-                _badField(id, cmd, "confirm", "only for scale");
+            if (c.type != RoundType::Scale || c.tilt) {
+                _badField(id, cmd, "confirm", "only for scale with keys");
                 return false;
             }
             if (!cs || strcmp(cs, "enter") != 0) {
@@ -983,6 +1026,10 @@ class Link : public Bridge::Listener {
                 return false;
             }
             c.firstOnly = firstOnly.as<bool>();
+            if (c.firstOnly && c.tilt) {
+                _badField(id, cmd, "firstOnly", "not with via tilt");
+                return false;
+            }
         }
 
         // anonymous (absent = false): no result colours on the devices
@@ -1244,6 +1291,19 @@ class Link : public Bridge::Listener {
         }
     }
 
+    // The answer review for every device (owner, 2026-11-10): on releases
+    // it, off ends it.
+    void _cmdReview(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        JsonVariantConst on = o["on"];
+        if (!on.is<bool>()) return _badField(id, "review", "on", "on must be a boolean");
+        if (_bridge->review(on.as<bool>(), now) != Bridge::Err::None)
+            return _error(id, "no_session", "game", "review", nullptr, "no active session");
+        JsonDocument d;
+        _head(d, "game", "review", id);
+        d["on"] = on.as<bool>();
+        _enqueue(d);
+    }
+
     void _cmdRound(JsonObjectConst o, const ReqId& id, uint32_t now) {
         if (!_bridge->active() || _bridge->ending())
             return _error(id, "no_session", "game", "round", nullptr, "no active session");
@@ -1267,8 +1327,8 @@ class Link : public Bridge::Listener {
                 return _sendState(id, changed, now);
             case Bridge::Err::RoundFixed:
                 return _error(id, "round_fixed", "game", "round", nullptr,
-                              "type, keys, hold, firstOnly, anonymous and scale of a running round "
-                              "are fixed");
+                              "type, keys, hold, firstOnly, anonymous, via, start, input and scale "
+                              "of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

@@ -11,7 +11,8 @@
 // - orientationOn()/Off(): the accelerometer at 26 Hz for a game session
 //   (firmware spec "Lage v0"); readAccel() reads it, game::lageFromAccel()
 //   turns it into the orientation (owner, 2026-11-28: a clear tilt counts,
-//   the built-in 6D detection took a slanted hold for no position).
+//   the built-in 6D detection took a slanted hold for no position). Tilt
+//   rounds read the same output.
 namespace fleet {
 
 struct ImuReading {

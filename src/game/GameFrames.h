@@ -35,7 +35,7 @@ struct __attribute__((packed)) QuizHeader {
     uint8_t hops;     // always 0 in v0
     uint8_t dist;     // 0 bridge, 1 device
     uint8_t flags;    // QuizState: kStateFirstOnly | kStateWinnerWrong | kStateRainbow |
-                      // kStateAnonymous; else 0
+                      // kStateAnonymous | kStateReview | kStateTilt | kStateStart; else 0
 };
 static_assert(sizeof(QuizHeader) == 12, "QuizHeader layout");
 
@@ -51,6 +51,17 @@ static constexpr uint8_t kStateRainbow = 1 << 2;
 // QuizState header flag: an anonymous round (link `game round` field
 // anonymous): devices show no result colours after the resolution.
 static constexpr uint8_t kStateAnonymous = 1 << 3;
+// Bit 4 is kStateEnded (LightWitch #518, the end of a quiz block).
+// QuizState header flag: the quizmaster released the answer review (link
+// `game review`); it belongs to the session, not to the round.
+static constexpr uint8_t kStateReview = 1 << 5;
+// QuizState header flag: a scale whose value comes from the device's tilt
+// (link `game round` field via "tilt"); keyMask is then 0.
+static constexpr uint8_t kStateTilt = 1 << 6;
+// QuizState header flag: a zone scale with keys whose value stands at its
+// start before the first tap (link `game round` field start); `correct`
+// carries the start value.
+static constexpr uint8_t kStateStart = 1 << 7;
 
 struct __attribute__((packed)) QuizInviteMsg {
     QuizHeader h;
@@ -75,7 +86,8 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t greenMin;
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
-    uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none
+    uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none;
+                           // with kStateStart the zone scale's start value
     uint8_t hold;          // Hold (Lage.h)
     // The number that has the turn, 0 = none: only its keys take input
     // (race: the device that answers, link `game answering`).
@@ -146,7 +158,7 @@ static_assert(sizeof(QuizChannelMsg) == 17, "QuizChannelMsg layout");
 // One key press of a move round.
 struct __attribute__((packed)) QuizKey {
     uint8_t kseq;  // press counter, per device and round: 1-255, after 255 comes 1
-    uint8_t key;   // Key Up, Down, Left or Right: logical with lage, else physical
+    uint8_t key;   // a Key of the round's keyMask; directions logical with lage, else physical
     uint8_t lage;  // Lage the press was read in, 0 = unknown
 };
 static_assert(sizeof(QuizKey) == 3, "QuizKey layout");

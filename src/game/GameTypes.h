@@ -39,8 +39,10 @@ enum class Color : uint8_t {
 };
 static constexpr uint8_t kColorCount = 9;
 
-enum class RoundType : uint8_t { Idle = 0, Race = 1, Scale = 2, Choice = 3, Move = 4 };
-static constexpr uint8_t kRoundTypeCount = 5;
+// Letgo (owner, 2026-11-10, "Wer traut sich am längsten"): hold the buzzer
+// before the start, let go after it; see kLetgoOff.
+enum class RoundType : uint8_t { Idle = 0, Race = 1, Scale = 2, Choice = 3, Move = 4, Letgo = 5 };
+static constexpr uint8_t kRoundTypeCount = 6;
 enum class Phase : uint8_t { Announced = 0, Open = 1, Closed = 2 };
 static constexpr uint8_t kPhaseCount = 3;
 
@@ -57,6 +59,11 @@ static constexpr uint8_t kStatusNamed = 1 << 4;
 static constexpr uint8_t kStatusTeacher = 1 << 5;
 
 static constexpr uint8_t kNoValue = 0xFF;  // echo / report: no value
+// Values of a letgo round: not holding (let go before the start), holding,
+// let go after the start (once; its moment is the value's time).
+static constexpr uint8_t kLetgoOff = 0;
+static constexpr uint8_t kLetgoHolding = 1;
+static constexpr uint8_t kLetgoReleased = 2;
 // Echo bit 7: the value is the answer of the race device with the turn (its
 // answer key), told apart from its buzz value 1.
 static constexpr uint8_t kEchoAnswer = 0x80;
@@ -122,7 +129,8 @@ static constexpr const char* kKeyNames[] = {"buzz", "up", "down", "left", "right
                                             "l1",   "l2", "r1",   "r2",   "power"};
 static constexpr const char* kColorNames[] = {"off",  "white",   "red",  "green", "yellow",
                                               "blue", "magenta", "cyan", "orange"};
-static constexpr const char* kRoundTypeNames[] = {"idle", "race", "scale", "choice", "move"};
+static constexpr const char* kRoundTypeNames[] = {"idle",   "race", "scale",
+                                                  "choice", "move", "letgo"};
 static constexpr const char* kPhaseNames[] = {"announced", "open", "closed"};
 
 // Maps a key role name ("buzz", "up", ..., "power") to a Key; Key::None if unknown.

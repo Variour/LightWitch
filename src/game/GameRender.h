@@ -208,6 +208,57 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     if (p.confirmed()) fillRing(kZones, px, kRainbow[own]);
 }
 
+// Proposal 4: the zone colour of scale value v.
+inline Color zoneColor(const Participant::Round& r, uint8_t v) {
+    return v <= r.redMax ? Color::Red : v >= r.greenMin ? Color::Green : Color::Yellow;
+}
+
+// A scale with tilt as the source, open (owner, 2026-11-10): the whole
+// column glows dimmed in the colour of the own value (its rainbow step, or
+// its zone colour), a white pointer marks the value's place, and the ring
+// takes the colour once the bridge confirmed the value. Dark until the
+// first reading.
+inline void renderTilt(const Participant& p, Rgb* px) {
+    const Participant::Round& r = p.round();
+    uint8_t val = p.value();
+    if (val == kNoValue || r.max < r.min || val < r.min || val > r.max) return;
+    bool rev = columnReversed(p.inputLage());
+    Rgb c;
+    uint8_t at;
+    if (r.rainbow && val >= 1 && val <= kRainbowSteps) {
+        c = kRainbow[val - 1];
+        at = (uint8_t)(val - 1);
+    } else {
+        c = colorRgb(zoneColor(r, val));
+        uint8_t per = (uint8_t)(kZones.columnCount / (r.max - r.min + 1));
+        at = (uint8_t)(per * (val - r.min + 1) - 1);
+    }
+    fillColumn(kZones, px, kZones.columnCount, scaleRgb(c, kLevelDimmed), rev);
+    px[kZones.columnLed(at, rev)] = colorRgb(Color::White);
+    if (p.confirmed()) fillRing(kZones, px, c);
+}
+
+// A letgo round (owner, 2026-11-10): before the start the ring glows white
+// at kLevelFree, held steady white; after the start a held buzzer pulses
+// white once per kPulsePeriodMs (still in), and once let go the ring and
+// the dimmed column show blue (secured). A device that does not hold at the
+// start stays dark.
+inline void renderLetgo(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    bool started = p.started(now);
+    Rgb white = colorRgb(Color::White);
+    Rgb blue = colorRgb(Color::Blue);
+    if (p.value() == kLetgoReleased) {
+        fillRing(kZones, px, blue);
+        fillColumn(kZones, px, kZones.columnCount, scaleRgb(blue, kLevelDimmed));
+    } else if (p.value() == kLetgoHolding) {
+        fillRing(kZones, px,
+                 started && r.phase == Phase::Open ? scaleRgb(white, pulseLevel(now)) : white);
+    } else if (!started) {
+        fillRing(kZones, px, freeKeyRgb());
+    }
+}
+
 // Named or anonymous, after the admission while login is open (owner,
 // 2026-11-10): Up (with the animal name) and Down (anonymous) glow white at
 // kLevelFree; the chosen one pulses like a chosen answer, Up toward green,
@@ -226,23 +277,46 @@ inline void renderNaming(const Participant& p, uint32_t now, Rgb* px) {
     fillRing(kZones, px, named ? colorRgb(Color::Green) : freeKeyRgb());
 }
 
+// The answer review (owner, 2026-11-10): the column shows one LED per
+// question, the oldest where it starts in reading direction: green right,
+// kWrongRgb wrong, white at kLevelFaint not answered; the rest stays dark.
+inline void renderReview(const Participant& p, Rgb* px) {
+    bool rev = columnReversed(p.inputLage());
+    for (uint8_t n = 0; n < kZones.columnCount; n++) px[kZones.columnLed(n, rev)] = Rgb{};
+    for (uint8_t i = 0; i < p.reviewCount() && i < kZones.columnCount; i++) {
+        Participant::Outcome o = p.reviewOutcome(i);
+        Rgb c = scaleRgb(colorRgb(Color::White), kLevelFaint);
+        if (o == Participant::Outcome::Right) c = colorRgb(Color::Green);
+        if (o == Participant::Outcome::Wrong) c = kWrongRgb;
+        px[kZones.columnLed(i, rev)] = c;
+    }
+}
+
 // Move round (provisional display): the direction keys glow dimmed in the
 // round's colour while open; each unacknowledged press pulses its key.
 inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     if (r.phase != Phase::Open) return;
     Lage l = p.inputLage();
-    for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left}) {
+    auto keyRgb = [&](Key k, uint8_t level) {
+        return scaleRgb(colorRgb((Color)getKeyColor(r.keyColor, (uint8_t)k)), level);
+    };
+    for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left, Key::Enter}) {
         if (!(r.keyMask & (1u << (uint8_t)k))) continue;
-        px[logicalLed(l, k)] =
-            scaleRgb(colorRgb((Color)getKeyColor(r.keyColor, (uint8_t)k)), kLevelDimmed);
+        px[logicalLed(l, k)] = keyRgb(k, kLevelDimmed);
     }
+    // The buzzer shows on the ring.
+    if (r.keyMask & (1u << (uint8_t)Key::Buzz))
+        fillRing(kZones, px, keyRgb(Key::Buzz, kLevelDimmed));
     for (uint8_t i = 0; i < p.pressCount(); i++) {
         const Participant::Press& pr = p.press(i);
+        if (pr.physical == Key::Buzz) {
+            fillRing(kZones, px, keyRgb(pr.key, pulseLevel(now)));
+            continue;
+        }
         uint8_t led = kZones.keyLed(pr.physical);
         if (led == kNoLed) continue;
-        Color c = (Color)getKeyColor(r.keyColor, (uint8_t)pr.key);
-        px[led] = scaleRgb(colorRgb(c), pulseLevel(now));
+        px[led] = keyRgb(pr.key, pulseLevel(now));
     }
 }
 
@@ -416,10 +490,16 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         // Provisional (owner to confirm): key LEDs and column off.
     } else if (p.namingOpen(now)) {
         renderNaming(p, now, px);
+    } else if (r.known && r.type == RoundType::Letgo) {
+        renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
         if (p.countdownMe() && r.type != RoundType::Choice) renderCountdown(p, now, px);
         switch (r.type) {
             case RoundType::Scale: {
+                if (r.tilt && r.phase == Phase::Open) {
+                    renderTilt(p, px);
+                    break;
+                }
                 if (r.rainbow) {
                     renderRainbow(p, now, px);
                     break;
@@ -428,17 +508,18 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
                     for (Key k : {Key::Up, Key::Down})
                         if (inMask(k)) px[logicalLed(l, k)] = freeAnswerRgb(k);
                     // Enter logs a value in (confirm).
-                    if (p.confirmEnter() && val != kNoValue)
+                    if (p.confirmEnter() && (val != kNoValue || p.scaleStart() != kNoValue))
                         px[logicalLed(l, Key::Enter)] = freeKeyRgb();
                 }
-                if (val != kNoValue && r.max >= r.min && val >= r.min) {
+                // Before the first tap a start value shows steadily (link `start`).
+                uint8_t shown = val != kNoValue ? val : p.scaleStart();
+                if (shown != kNoValue && r.max >= r.min && shown >= r.min) {
                     uint8_t steps = (uint8_t)(r.max - r.min + 1);
                     uint8_t per = (uint8_t)(kZones.columnCount / steps);  // proposal 3
-                    Color zone = val <= r.redMax     ? Color::Red         // proposal 4
-                                 : val >= r.greenMin ? Color::Green
-                                                     : Color::Yellow;
-                    fillColumn(kZones, px, (uint8_t)(per * (val - r.min + 1)),
-                               scaleRgb(colorRgb(zone), inputLevel), rev);
+                    Color zone = zoneColor(r, shown);                     // proposal 4
+                    fillColumn(
+                        kZones, px, (uint8_t)(per * (shown - r.min + 1)),
+                        scaleRgb(colorRgb(zone), val != kNoValue ? inputLevel : kLevelBright), rev);
                     if (p.confirmed()) fillRing(kZones, px, colorRgb(zone));
                 }
                 break;
@@ -480,6 +561,9 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         Lage offer = p.lageOffer();
         if (offer != Lage::Unknown) renderLageOffer(p, offer, now, px);
     }
+
+    // Held centre key: the column shows the answer review instead.
+    if (p.reviewShown()) renderReview(p, px);
 
     // Admitted: ring green for 2 s.
     if (p.admittedAgeMs(now) < kAdmittedShowMs) fillRing(kZones, px, colorRgb(Color::Green));
