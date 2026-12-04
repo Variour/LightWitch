@@ -212,8 +212,8 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 A device plays anonymously by its own choice when it did not choose its
 name at login (`"named":false`, see "Named or anonymous" below). The
 teacher device never counts as such, a device whose status has not arrived
-yet always. No line ties a value or a key press of such a device to its
-number:
+yet always. In the anonymity mode `strict` (the default, see "Anonymity
+mode") no line ties a value or a key press of such a device to its number:
 
 | Round | What the link sends for it |
 |---|---|
@@ -232,6 +232,34 @@ number:
 - `join`, `device`, `live` and `teacher` lines keep the number: the console
   sees who takes part, never what the device answered.
 - A device chooses during login only, so its choice holds for a whole round.
+
+### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
+
+`game session` takes `"anonymity":"strict"` (absent: strict) or
+`"anonymity":"hidden"`; the `session` event says which mode applies:
+
+`{"ns":"game","cmd":"session","session":4711,"channel":6,"login":true,"anonymity":"hidden"}`
+`{"ns":"game","ev":"session","session":4711,"channel":6,"fleet":0,"login":true,"active":true,"anonymity":"hidden"}`
+
+| Mode | Devices that play anonymously by their own choice |
+|---|---|
+| `strict` | as in "Players who play anonymously": sums, pseudonyms, nothing with their number |
+| `hidden` | every `value` and `key` line with the number, as for named devices, plus `"hidden":true`; no sums and no pseudonyms for them |
+
+- Show nothing of a `hidden` line with the player. Once the device plays
+  with its name (`"named":true` in its next `device` line), show all of it,
+  also its earlier answers of the session. Back to anonymous hides it all
+  again.
+- A device chooses again whenever login is open and no round runs, in both
+  modes.
+- An anonymous question (`anonymous` in `game round`) stays summed in both
+  modes.
+- A changed mode applies from the next round; the running round keeps its
+  mode. Send `anonymity` with every `game session` of the session.
+- Tell the players which mode applies before they choose: in `hidden` the
+  console keeps who pressed what.
+
+`{"ns":"game","ev":"value","n":7,"round":23419,"v":1,"vseq":1,"t":412,"arr":2,"late":false,"rssi":-48,"bat":81,"hidden":true}`
 
 ### Sums (`answered`, `tally`)
 

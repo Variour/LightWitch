@@ -25,7 +25,9 @@ namespace game {
 // No line ties a value or a press to the number of a device that plays
 // anonymously (owner, 2026-11-22 and 2026-12-04): in choice and scale its
 // values go out only as sums (`answered`, `tally`), in race and move under a
-// pseudonym drawn anew for every round.
+// pseudonym drawn anew for every round. A session with `"anonymity":"hidden"`
+// sends them with the number and `"hidden":true` instead: the console keeps
+// them and shows them only once the device plays with its name.
 //
 // More namespaces come from an Extension (src/fleet/: `config`, `fleet`,
 // `test`, see docs/usb-link.md). A device-scope namespace opens the link
@@ -247,6 +249,11 @@ class Link : public Bridge::Listener {
     uint16_t _tallyRound = 0;
     Phase _tallyPhase = Phase::Announced;
     bool _tallyPending = false;
+    // Anonymity mode: as the session asks (`anonymity`), and as the running
+    // round has it.
+    bool _hiddenWanted = false;
+    bool _hidden = false;
+    uint16_t _modeRound = 0;
 
     bool _deferred = false;
     uint32_t _deferredSince = 0;
@@ -332,12 +339,14 @@ class Link : public Bridge::Listener {
         while (_bridge->keyCount() > 0) {
             const Bridge::KeyEvent& e = _bridge->keyFront();
             int len = 0;
-            if (!_bridge->selfAnonymous(e.n)) {
+            bool self = _bridge->selfAnonymous(e.n);
+            if (!self || _hiddenMode()) {
                 _lagePart(lage, e.lage);
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"round\":%u,"
-                               "\"key\":\"%s\",\"kseq\":%u%s}\n",
-                               e.n, e.round, kKeyNames[e.key], e.kseq, lage);
+                               "\"key\":\"%s\",\"kseq\":%u%s%s}\n",
+                               e.n, e.round, kKeyNames[e.key], e.kseq, lage,
+                               self ? ",\"hidden\":true" : "");
             } else if (e.round == _bridge->roundModel().id) {
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"anon\":true,"
@@ -383,13 +392,26 @@ class Link : public Bridge::Listener {
 
     static bool _summedType(RoundType t) { return t == RoundType::Choice || t == RoundType::Scale; }
 
+    // Hidden anonymity in the running round (owner, 2026-12-04). A change of
+    // the session's mode applies from the next round, so no round shows a
+    // device both under a pseudonym and under its number.
+    bool _hiddenMode() {
+        const Bridge::RoundModel& r = _bridge->roundModel();
+        if (r.id != _modeRound || r.type == RoundType::Idle) {
+            _modeRound = r.id;
+            _hidden = _hiddenWanted;
+        }
+        return _hidden;
+    }
+
     // A device whose values of this round go out only as sums: in an
     // anonymous choice or scale every device (owner, 2026-11-22), in any
     // other choice or scale each device that plays anonymously by its own
-    // choice (owner, 2026-12-04).
-    bool _summed(uint16_t n) const {
+    // choice (owner, 2026-12-04), unless the anonymity is hidden.
+    bool _summed(uint16_t n) {
         const Bridge::RoundModel& r = _bridge->roundModel();
-        return _summedType(r.type) && (r.anonymous || _bridge->selfAnonymous(n));
+        return _summedType(r.type) &&
+               (r.anonymous || (!_hiddenMode() && _bridge->selfAnonymous(n)));
     }
 
     // The sums of the summed devices: an `answered` line whenever their
@@ -410,7 +432,7 @@ class Link : public Bridge::Listener {
             _tallyPending = false;
         }
         uint16_t maxN = _bridge->maxNumber();
-        if (r.anonymous || _bridge->selfAnonymousCount() >= kSelfAnonMin) {
+        if (r.anonymous || (!_hiddenMode() && _bridge->selfAnonymousCount() >= kSelfAnonMin)) {
             const char* scope = r.anonymous ? "round" : "self";
             uint8_t lo = r.type == RoundType::Choice ? 1 : r.min;
             uint8_t hi = r.type == RoundType::Choice ? 5 : r.max;
@@ -489,7 +511,8 @@ class Link : public Bridge::Listener {
                 // null: the device released its answer (InputRule::release).
                 _numOrNull(val, dv->value != kNoValue, dv->value);
                 int len;
-                if (_bridge->selfAnonymous(n)) {
+                bool self = _bridge->selfAnonymous(n);
+                if (self && !_hiddenMode()) {
                     // Race, letgo: under its pseudonym, without rssi, bat and lage.
                     len = snprintf(line, sizeof(line),
                                    "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"anon\":true,"
@@ -503,10 +526,11 @@ class Link : public Bridge::Listener {
                     len = snprintf(line, sizeof(line),
                                    "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"round\":%u,"
                                    "\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
-                                   "\"rssi\":%d,\"bat\":%s%s%s}\n",
+                                   "\"rssi\":%d,\"bat\":%s%s%s%s}\n",
                                    n, r.id, val, dv->vseq, (long)dv->t, dv->arr, _b(dv->late),
                                    dv->valueRssi, bat, lage,
-                                   dv->answerTaken ? ",\"answer\":true" : "");
+                                   dv->answerTaken ? ",\"answer\":true" : "",
+                                   self ? ",\"hidden\":true" : "");
                 }
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyValue(n);
@@ -543,6 +567,7 @@ class Link : public Bridge::Listener {
         d["fleet"] = active || forceInactive ? _bridge->fleet() : 0;
         d["login"] = active && _bridge->login();
         d["active"] = active;
+        d["anonymity"] = _hiddenWanted ? "hidden" : "strict";
         _enqueue(d);
     }
 
@@ -753,12 +778,24 @@ class Link : public Bridge::Listener {
             return _badField(id, "session", "fleet", "fleet must be 0-65535");
         JsonVariantConst login = o["login"];
         if (!login.is<bool>()) return _badField(id, "session", "login", "login must be a boolean");
+        // anonymity (absent = strict): hidden sends the values of devices
+        // that play anonymously with their number and "hidden":true.
+        JsonVariantConst anonymity = o["anonymity"];
+        bool hidden = false;
+        if (!anonymity.isUnbound()) {
+            const char* a = anonymity.is<const char*>() ? anonymity.as<const char*>() : "";
+            hidden = strcmp(a, "hidden") == 0;
+            if (!hidden && strcmp(a, "strict") != 0)
+                return _badField(id, "session", "anonymity", "anonymity must be strict or hidden");
+        }
         if (_io.participantBusy && _io.participantBusy())
             return _error(id, "session_active", "game", "session", nullptr,
                           "this device is a participant in a session");
         switch (_bridge->session((uint16_t)session, (uint8_t)channel, (uint16_t)fleet,
                                  login.as<bool>(), now)) {
             case Bridge::Err::None:
+                _hiddenMode();  // the running round keeps its mode
+                _hiddenWanted = hidden;
                 return _sendSession(id, false);
             case Bridge::Err::SessionActive:
                 return _error(id, "session_active", "game", "session", nullptr,
