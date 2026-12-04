@@ -1,0 +1,56 @@
+---
+title: Waveshare ESP32-C5-Touch-LCD-3.5 (hub)
+description: Pins, peripherals and build of the ESP32-C5 hub board.
+audience: developer
+---
+
+# Waveshare ESP32-C5-Touch-LCD-3.5 (hub)
+
+Build: `pio run -e esp32c5-hub`. Release asset: `firmware-esp32c5-hub.bin`.
+Module ESP32-C5-WROOM-1U-N32R8 (32 MB flash, 8 MB PSRAM); the env uses the
+8 MB layout of `partitions-esp32c5.csv`. User guide: [Hub](../hub.md).
+
+Sources: Waveshare's board support package and Arduino examples
+([waveshareteam/ESP32-C5-Touch-LCD-3.5](https://github.com/waveshareteam/ESP32-C5-Touch-LCD-3.5):
+`examples/esp-idf/*/components/waveshare__esp32_c5_touch_lcd_3_5`,
+`examples/arduino/examples/03_SD_Card`, `06_axp2101_example`, `07_lvgl_demo`).
+
+## Pins
+
+| Function | GPIO | Notes |
+|---|---|---|
+| I2C SDA / SCL | 27 / 26 | touch, IO expander, AXP2101 |
+| SPI SCLK / MOSI / MISO | 6 / 7 / 2 | display and microSD share the bus |
+| Display CS / DC | 8 / 5 | ST7796, 320 × 480 |
+| microSD CS | 9 | SPI mode; the ESP32-C5 has no SDMMC host |
+| Touch interrupt | 3 | FT6336 at 0x38 |
+| BOOT key | 28 | page key of the hub display |
+
+The CH32V003 IO expander (0x24) drives the panel and touch resets, a power
+switch and the backlight PWM (`src/display/HubBoard.h`).
+
+## SD card
+
+`SdCardManager` runs the card through the Arduino `SD` library at 20 MHz on
+the global `SPI` bus, set by `SD_CARD_SPI_*` in `env:esp32c5-hub`. The
+display starts first, so its chip select is high while the card starts. Both
+use SPI transactions, so web uploads from the async web server task and the
+display in `loop()` take turns on the bus.
+
+## Power
+
+AXP2101 at 0x34 on the I2C bus. `src/power/Axp2101.h` sets at every start:
+
+| Register | Setting |
+|---|---|
+| 0x24 VOFF | 3.0 V |
+| 0x62 charge current | 1000 mA (code 16) |
+| 0x64 charge voltage | 4.2 V (code 3) |
+| 0x50, 0x30 bit 1 | TS pin as external input, TS measurement off (as in `06_axp2101_example`) |
+
+The log shows the values read back: `[pmu] AXP2101 set: power-off 3000 mV, …`.
+
+## Flash
+
+Over USB: `pio run -e esp32c5-hub -t upload`. Afterwards the hub updates
+from its SD card or over the internet ([Hub](../hub.md)).
