@@ -35,7 +35,8 @@ struct __attribute__((packed)) QuizHeader {
     uint8_t hops;     // always 0 in v0
     uint8_t dist;     // 0 bridge, 1 device
     uint8_t flags;    // QuizState: kStateFirstOnly | kStateWinnerWrong | kStateRainbow |
-                      // kStateAnonymous | kStateReview | kStateTilt | kStateStart; else 0
+                      // kStateAnonymous | kStateEnded | kStateReview | kStateTilt |
+                      // kStateStart; else 0
 };
 static_assert(sizeof(QuizHeader) == 12, "QuizHeader layout");
 
@@ -51,7 +52,9 @@ static constexpr uint8_t kStateRainbow = 1 << 2;
 // QuizState header flag: an anonymous round (link `game round` field
 // anonymous): devices show no result colours after the resolution.
 static constexpr uint8_t kStateAnonymous = 1 << 3;
-// Bit 4 is kStateEnded (LightWitch #518, the end of a quiz block).
+// QuizState header flag: an idle state after a block of the quiz ended (link
+// `game round` field ended): the devices show "Runde beendet".
+static constexpr uint8_t kStateEnded = 1 << 4;
 // QuizState header flag: the quizmaster released the answer review (link
 // `game review`); it belongs to the session, not to the round.
 static constexpr uint8_t kStateReview = 1 << 5;

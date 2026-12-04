@@ -1046,6 +1046,21 @@ class Link : public Bridge::Listener {
             c.anonymous = anon.as<bool>();
         }
 
+        // ended (absent = false): idle after a block of the quiz ended; the
+        // devices show "Runde beendet"
+        JsonVariantConst ended = o["ended"];
+        if (!ended.isUnbound()) {
+            if (!idle) {
+                _badField(id, cmd, "ended", "only for idle");
+                return false;
+            }
+            if (!ended.is<bool>()) {
+                _badField(id, cmd, "ended", "ended must be a boolean");
+                return false;
+            }
+            c.ended = ended.as<bool>();
+        }
+
         // openInMs
         Field f = _int(o, "openInMs", 0, 5000, v);
         if (f != Field::Missing) {
@@ -1326,9 +1341,10 @@ class Link : public Bridge::Listener {
             case Bridge::Err::None:
                 return _sendState(id, changed, now);
             case Bridge::Err::RoundFixed:
-                return _error(id, "round_fixed", "game", "round", nullptr,
-                              "type, keys, hold, firstOnly, anonymous, via, start, input and scale "
-                              "of a running round are fixed");
+                return _error(
+                    id, "round_fixed", "game", "round", nullptr,
+                    "type, keys, hold, firstOnly, anonymous, ended, via, start, input and "
+                    "scale of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

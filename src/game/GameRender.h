@@ -208,6 +208,17 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     if (p.confirmed()) fillRing(kZones, px, kRainbow[own]);
 }
 
+// A block of the quiz ended (owner, 2026-11-28; idle with kStateEnded): the
+// column fills once in white in reading direction over kEndedFillMs, then
+// goes dark; the ring glows steady white at kLevelDimmed until the next state.
+inline void renderEnded(const Participant& p, uint32_t now, Rgb* px) {
+    uint32_t t = now - p.round().endedMs;
+    if (t < kEndedFillMs)
+        columnLevel(kZones, px, (float)t * kZones.columnCount / (float)kEndedFillMs, freeKeyRgb(),
+                    columnReversed(p.inputLage()));
+    fillRing(kZones, px, scaleRgb(colorRgb(Color::White), kLevelDimmed));
+}
+
 // Proposal 4: the zone colour of scale value v.
 inline Color zoneColor(const Participant::Round& r, uint8_t v) {
     return v <= r.redMax ? Color::Red : v >= r.greenMin ? Color::Green : Color::Yellow;
@@ -490,6 +501,8 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         // Provisional (owner to confirm): key LEDs and column off.
     } else if (p.namingOpen(now)) {
         renderNaming(p, now, px);
+    } else if (r.known && r.type == RoundType::Idle && r.ended) {
+        renderEnded(p, now, px);
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
