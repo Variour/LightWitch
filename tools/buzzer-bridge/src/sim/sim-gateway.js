@@ -1,0 +1,656 @@
+// Simulated gateway with virtual buzzers. It is a transport for GatewayLink
+// and speaks the gateway's line protocol like the firmware (src/game/Link.h,
+// Bridge.h), including the anonymity rules: sums for anonymous rounds and
+// for players who play anonymously, pseudonyms in race and move rounds.
+//
+// The buzzers follow the round presets of docs/usb-link.md in a simplified
+// form; there is no radio, no loss and no LED output. Runs in Node and in
+// the browser.
+import { Emitter } from '../core/emitter.js';
+import { systemClock } from '../core/clock.js';
+import { LineSplitter, parseLine, serialize } from '../core/lines.js';
+
+const FW = 'b51d0001';
+const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
+const KEY_OF_SLOT = ['', 'up', 'right', 'down', 'left', 'enter'];
+const DIRS = ['up', 'right', 'down', 'left'];
+const TYPES = ['idle', 'race', 'scale', 'choice', 'move'];
+const PHASES = ['announced', 'open', 'closed'];
+const SELF_ANON_MIN = 3;
+const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
+
+const hex2 = (n) => n.toString(16).padStart(2, '0');
+
+export class SimGateway extends Emitter {
+  constructor({ clock = systemClock, random = Math.random, endMs = 5000 } = {}) {
+    super();
+    this.clock = clock;
+    this.random = random;
+    this.endMs = endMs;
+    this.bootAt = clock.now();
+    this.splitter = new LineSplitter();
+    this.out = [];
+    this.flushTimer = null;
+    this.running = false;
+    this.linked = false;
+    this.session = null; // { id, channel, login, ending }
+    this.devices = [];
+    this.round = null;
+    this.arrivals = 0;
+    this.nextMac = 1;
+    this.crowdCfg = { on: false, minMs: 800, maxMs: 6000 };
+    this.crowdTimers = [];
+    this.tally = { round: 0, sent: {}, answered: null };
+  }
+
+  // ── Transport ────────────────────────────────────────────────────────────
+  start() {
+    this.running = true;
+    this.clock.setTimeout(() => {
+      this.emit('status', 'simulator');
+      this.emit('open', { path: 'simulator', simulated: true });
+    }, 0);
+  }
+
+  async stop() {
+    this.running = false;
+    this.linked = false;
+    this._cancelCrowd();
+    this.emit('close');
+  }
+
+  write(text) {
+    for (const line of this.splitter.push(text)) {
+      const cmd = parseLine(line);
+      if (cmd) this._command(cmd);
+    }
+  }
+
+  _out(obj) {
+    if (!this.linked && !(obj.ns === 'link')) return;
+    this.out.push(serialize(obj));
+    if (this.flushTimer === null)
+      this.flushTimer = this.clock.setTimeout(() => {
+        this.flushTimer = null;
+        const text = this.out.join('');
+        this.out = [];
+        if (this.running) this.emit('data', text);
+      }, 0);
+  }
+
+  _now() {
+    return this.clock.now();
+  }
+
+  // ── Simulator controls ───────────────────────────────────────────────────
+  // Adds buzzers. named: true, false or the share (0-1) of named players.
+  add({ count = 1, named = false, lead = false } = {}) {
+    const added = [];
+    for (let i = 0; i < count; i++) {
+      const k = this.nextMac++;
+      const isNamed = typeof named === 'number' ? this.random() < named : !!named;
+      const d = {
+        mac: `02:5a:00:00:${hex2((k >> 8) & 255)}:${hex2(k & 255)}`,
+        n: 0,
+        storedN: 0,
+        named: !lead && isNamed,
+        lead: !!lead,
+        lage: 'hochkant',
+        bat: 60 + Math.floor(this.random() * 40),
+        rssi: -40 - Math.floor(this.random() * 35),
+        admitted: false,
+        asked: false,
+      };
+      this._clearValue(d);
+      this.devices.push(d);
+      added.push(d.mac);
+      if (this.session?.login && !this.session.ending) this._scheduleJoin(d);
+    }
+    return added;
+  }
+
+  remove(n) {
+    const d = this._dev(n);
+    if (!d) return false;
+    this.devices.splice(this.devices.indexOf(d), 1);
+    return true;
+  }
+
+  crowd({ on = true, minMs = 800, maxMs = 6000 } = {}) {
+    this.crowdCfg = { on: !!on, minMs, maxMs: Math.max(minMs, maxMs) };
+    this._cancelCrowd();
+    if (on && this.round?.phase === 'open') this._crowdRound();
+    return { ...this.crowdCfg };
+  }
+
+  list() {
+    return this.devices.map((d) => ({
+      mac: d.mac,
+      number: d.n || null,
+      admitted: d.admitted,
+      named: d.named,
+      lead: d.lead,
+    }));
+  }
+
+  // A key of buzzer n (or the buzzer with that mac). Keys: buzz, up, right,
+  // down, left, enter.
+  press(who, key) {
+    const d = typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
+    if (!d || !KEY_NAMES.includes(key)) return false;
+    const s = this.session;
+    if (!s || s.ending) return false;
+    if (!d.admitted) {
+      if (s.login && (key === 'buzz' || d.lead)) this._join(d);
+      return true;
+    }
+    if (d.lead) {
+      this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: false });
+      return true;
+    }
+    const r = this.round;
+    if (!r || r.type === 'idle') {
+      // Up plays with the animal name, Down anonymously (during login).
+      if (s.login && (key === 'up' || key === 'down')) {
+        d.named = key === 'up';
+        this._deviceLine(d);
+      }
+      return true;
+    }
+    this._input(d, r, key);
+    return true;
+  }
+
+  _dev(n) {
+    return this.devices.find((d) => d.admitted && d.n === n);
+  }
+
+  // ── Commands ─────────────────────────────────────────────────────────────
+  _reply(cmd, ev, fields = {}) {
+    const o = { ns: cmd.ns, ev };
+    if (cmd.id !== undefined) o.id = cmd.id;
+    this._out({ ...o, ...fields });
+  }
+
+  _error(cmd, code, msg, field) {
+    const o = { ns: 'link', ev: 'error' };
+    if (cmd.id !== undefined) o.id = cmd.id;
+    Object.assign(o, { code, refNs: cmd.ns, refCmd: cmd.cmd });
+    if (field) o.field = field;
+    o.msg = msg;
+    this._out(o);
+  }
+
+  _command(c) {
+    if (c.ns === 'link') {
+      if (c.cmd === 'hello') return this._hello(c);
+      if (!this.linked) return;
+      if (c.cmd === 'ping') return this._reply(c, 'pong', { uptimeMs: this._now() - this.bootAt, rxFrames: 0, txFrames: 0, rxOverflow: 0, dropped: 0 });
+      if (c.cmd === 'bye') {
+        this._reply(c, 'bye');
+        this.linked = false;
+        return;
+      }
+      return this._error(c, 'unknown_cmd', 'link commands: hello, ping, bye');
+    }
+    if (!this.linked) return;
+    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game');
+    const fn = {
+      session: () => this._cmdSession(c),
+      end: () => this._cmdEnd(c),
+      admit: () => this._cmdAdmit(c),
+      release: () => this._cmdRelease(c),
+      round: () => this._cmdRound(c),
+      answering: () => this._cmdAnswering(c),
+      countdown: () => this._cmdCountdown(c),
+      number: () => this._reply(c, 'number', { n: null }),
+    }[c.cmd];
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown');
+    fn();
+  }
+
+  _hello(c) {
+    this.linked = true;
+    this._reply(c, 'hello', {
+      link: 0,
+      spaces: { link: 0, game: 0 },
+      fw: FW,
+      mac: '02:5a:00:00:00:00',
+      proto: 2,
+      uptimeMs: this._now() - this.bootAt,
+    });
+    this._sessionLine({});
+    if (this.session && this.round) this._stateLine({}, false);
+    for (const d of this.devices) if (d.admitted) this._deviceLine(d);
+    this.tally.round = 0;
+    for (const d of this.devices) if (d.admitted && d.hasValue) this._valueLine(d, true);
+    this._flushTally();
+  }
+
+  _sessionLine(c) {
+    const s = this.session;
+    const active = !!s && !s.ending;
+    this._reply({ ns: 'game', id: c.id }, 'session', {
+      session: s ? s.id : 0,
+      channel: s ? s.channel : 0,
+      fleet: 0,
+      login: active && s.login,
+      active,
+    });
+  }
+
+  _cmdSession(c) {
+    if (!Number.isInteger(c.session) || c.session < 1 || c.session > 65535) return this._error(c, 'bad_field', 'session must be 1-65535', 'session');
+    if (!Number.isInteger(c.channel) || c.channel < 1 || c.channel > 13) return this._error(c, 'bad_field', 'channel must be 1-13', 'channel');
+    if (typeof c.login !== 'boolean') return this._error(c, 'bad_field', 'login must be a boolean', 'login');
+    const s = this.session;
+    if (s?.ending) return this._error(c, 'no_session', 'session is ending');
+    if (s && s.id !== c.session) return this._error(c, 'session_active', 'another session is running; end it first');
+    const opening = c.login && !s?.login;
+    if (!s) {
+      this.session = { id: c.session, channel: c.channel, login: c.login, ending: false };
+      this.round = null;
+    } else {
+      s.login = c.login;
+      s.channel = c.channel;
+    }
+    this._sessionLine(c);
+    if (opening) for (const d of this.devices) if (!d.admitted) this._scheduleJoin(d);
+  }
+
+  _cmdEnd(c) {
+    const s = this.session;
+    if (!s || s.ending) return this._error(c, 'no_session', 'no active session');
+    s.ending = true;
+    s.login = false;
+    this._cancelCrowd();
+    this.clock.setTimeout(() => {
+      this.session = null;
+      this.round = null;
+      for (const d of this.devices) {
+        d.admitted = false;
+        d.asked = false;
+        this._clearValue(d);
+      }
+      this._out({ ns: 'game', ev: 'session', ...(c.id !== undefined ? { id: c.id } : {}), session: s.id, channel: s.channel, fleet: 0, login: false, active: false });
+    }, this.endMs);
+  }
+
+  _scheduleJoin(d) {
+    if (d.asked) return;
+    d.asked = true;
+    this.clock.setTimeout(() => {
+      d.asked = false;
+      if (this.session?.login && !this.session.ending && !d.admitted) this._join(d);
+    }, 150 + Math.floor(this.random() * 1200));
+  }
+
+  _join(d) {
+    if (!this.session || d.admitted) return;
+    const line = {
+      ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
+      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, lage: d.lage,
+    };
+    if (d.lead) line.teacher = true;
+    this._out(line);
+  }
+
+  _cmdAdmit(c) {
+    if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
+    if (!Number.isInteger(c.n) || c.n < 1 || c.n > 999) return this._error(c, 'bad_field', 'n must be 1-999', 'n');
+    const d = this.devices.find((x) => x.mac === c.mac);
+    if (!d) {
+      this.clock.setTimeout(() => this._error(c, 'admit_timeout', 'device did not confirm the admission within 5 s'), 5000);
+      return;
+    }
+    for (const o of this.devices) if (o !== d && o.admitted && o.n === c.n) o.admitted = false;
+    d.n = c.n;
+    d.storedN = c.n;
+    d.admitted = true;
+    this._clearValue(d);
+    this._reply(c, 'admitted', { mac: d.mac, n: d.n });
+    this._deviceLine(d);
+  }
+
+  _cmdRelease(c) {
+    if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
+    const d = this.devices.find((x) => x.mac === c.mac);
+    if (d) {
+      d.admitted = false;
+      this._clearValue(d);
+    }
+    this._reply(c, 'released', { mac: c.mac });
+  }
+
+  _deviceLine(d) {
+    const line = {
+      ns: 'game', ev: 'device', n: d.n, mac: d.mac, fw: FW, proto: 2, bat: d.bat, chg: false, rssi: d.rssi,
+      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, lage: d.lage,
+    };
+    if (d.lead) line.teacher = true;
+    this._out(line);
+  }
+
+  _cmdRound(c) {
+    if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
+    if (!Number.isInteger(c.round) || c.round < 1 || c.round > 65535) return this._error(c, 'bad_field', 'round must be 1-65535', 'round');
+    if (!TYPES.includes(c.type)) return this._error(c, 'bad_field', 'type must be idle, race, scale, choice or move', 'type');
+    const idle = c.type === 'idle';
+    if (!idle && !PHASES.includes(c.phase)) return this._error(c, 'bad_field', 'phase must be announced, open or closed', 'phase');
+    const phase = idle ? 'closed' : c.phase;
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm });
+    let winner = 0;
+    if (c.winner !== undefined) {
+      if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
+      winner = this._number(c.round, c.winner);
+      if (winner === null) return this._error(c, 'bad_field', 'winner must be 0-999 or a pseudonym of this round', 'winner');
+    }
+    const r = this.round;
+    let changed = false;
+    if (!r || r.id !== c.round) {
+      this._cancelCrowd();
+      this.round = {
+        id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.keys ?? {}, min: c.min, max: c.max,
+        firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, confirm: c.confirm === 'enter', input: c.input ?? null,
+        winner, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
+        openAt: null, closedAtMs: null,
+      };
+      this.arrivals = 0;
+      for (const d of this.devices) this._clearValue(d);
+      this.tally = { round: 0, sent: {}, answered: null };
+      changed = true;
+      this._enterPhase(this.round, phase, c.openInMs ?? 0);
+    } else {
+      if (fixed !== r.fixed) return this._error(c, 'round_fixed', 'type, keys, hold, firstOnly, anonymous and scale of a running round are fixed');
+      if (PHASES.indexOf(phase) < PHASES.indexOf(r.phase)) return this._error(c, 'bad_phase', 'phases only move forward');
+      if (phase !== r.phase || winner !== r.winner || (c.correct ?? 0) !== r.correct) {
+        const was = r.phase;
+        r.phase = phase;
+        r.winner = winner;
+        r.correct = c.correct ?? 0;
+        r.seq++;
+        changed = true;
+        if (was !== phase) this._enterPhase(r, phase, c.openInMs ?? 0);
+      }
+    }
+    this._stateLine(c, changed);
+    if (this._summedType()) this._flushTally();
+  }
+
+  _enterPhase(r, phase, openInMs) {
+    if (phase === 'open' && r.openAt === null) {
+      r.openAt = this._now() + openInMs;
+      if (this.crowdCfg.on) this._crowdRound();
+    }
+    if (phase === 'closed') {
+      this._cancelCrowd();
+      if (r.openAt !== null && r.closedAtMs === null) r.closedAtMs = this._now() - r.openAt;
+    }
+  }
+
+  _stateLine(c, changed) {
+    const r = this.round;
+    if (!r) return;
+    const o = { ns: 'game', ev: 'state' };
+    if (c.id !== undefined) o.id = c.id;
+    Object.assign(o, {
+      round: r.id, seq: r.seq, type: r.type, phase: r.type === 'idle' ? null : r.phase, changed,
+      sinceOpenMs: r.openAt !== null ? this._now() - r.openAt : null, closedAtMs: r.closedAtMs,
+    });
+    this._out(o);
+  }
+
+  // The device number behind n: n itself up to 999, a pseudonym only for the
+  // running round; null = none.
+  _number(roundId, n) {
+    if (!Number.isInteger(n) || n < 0 || n > 9999) return null;
+    if (n <= 999) return n;
+    if (this.round?.id !== roundId) return null;
+    const d = this.devices.find((x) => x.admitted && x.pseudo === n);
+    return d ? d.n : null;
+  }
+
+  _cmdAnswering(c) {
+    const r = this.round;
+    if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
+    if (!r || r.type !== 'race') return this._error(c, 'bad_phase', 'answering only in a race round');
+    const raw = c.n === null ? 0 : c.n;
+    const n = this._number(r.id, raw);
+    if (n === null) return this._error(c, 'bad_field', 'n must be 0-999, a pseudonym of this round, or null', 'n');
+    const ms = c.ms ?? 0;
+    if (n !== 0 && (!Number.isInteger(ms) || (ms !== 0 && (ms < 1000 || ms > 60000))))
+      return this._error(c, 'bad_field', 'ms must be 0 or 1000-60000', 'ms');
+    r.answering = n;
+    r.answerMs = n ? ms : 0;
+    r.answerAt = this._now();
+    r.seq++;
+    this._reply(c, 'answering', { n: raw, ms: n ? ms : 0 });
+  }
+
+  _cmdCountdown(c) {
+    const r = this.round;
+    if (!r || (r.type !== 'choice' && r.type !== 'scale') || r.phase !== 'open') return this._error(c, 'bad_phase', 'countdown only in an open choice or scale');
+    if (!Number.isInteger(c.ms) || (c.ms !== 0 && (c.ms < 1000 || c.ms > 60000))) return this._error(c, 'bad_field', 'ms must be 0 or 1000-60000', 'ms');
+    this._reply(c, 'countdown', { ms: c.ms });
+  }
+
+  // ── Buzzer input ─────────────────────────────────────────────────────────
+  _clearValue(d) {
+    d.hasValue = false;
+    d.value = null;
+    d.vseq = 0;
+    d.t = 0;
+    d.arr = 0;
+    d.late = false;
+    d.answerTaken = false;
+    d.kseq = 0;
+    d.pending = null; // scale value not yet given (confirm enter)
+    d.pseudo = 0;
+  }
+
+  _openFor(d, r) {
+    if (r.phase === 'open' && r.openAt !== null && this._now() >= r.openAt) return true;
+    return r.type === 'race' && r.answering === d.n; // the answering device's answer keys
+  }
+
+  _input(d, r, key) {
+    if (!this._openFor(d, r)) return;
+    if (!(key in r.keys) && !(key === 'enter' && r.confirm)) return;
+    if (r.input) return this._inputRule(d, r, key, r.input);
+    if (r.type === 'choice') {
+      const enterAnswers = 'enter' in r.keys;
+      if (!d.hasValue || d.value === null) {
+        if (SLOT_OF_KEY[key]) this._report(d, r, SLOT_OF_KEY[key]);
+      } else if (key === 'enter' && !enterAnswers && !r.firstOnly) {
+        this._report(d, r, null);
+      }
+      return;
+    }
+    if (r.type === 'scale') {
+      const lo = r.min ?? 1;
+      const hi = r.max ?? 10;
+      if (key === 'up' || key === 'down') {
+        if (r.firstOnly && d.hasValue) return;
+        const cur = r.confirm ? d.pending ?? d.value : d.value;
+        const mid = (lo + hi) / 2;
+        const next = cur === null ? (key === 'up' ? Math.ceil(mid) : Math.floor(mid)) : Math.min(hi, Math.max(lo, cur + (key === 'up' ? 1 : -1)));
+        if (r.confirm) d.pending = next;
+        else this._report(d, r, next);
+      } else if (key === 'enter' && r.confirm) {
+        if (d.hasValue && d.value !== null && !r.firstOnly) this._report(d, r, null);
+        else if (d.pending !== null) this._report(d, r, d.pending);
+      }
+      return;
+    }
+    if (r.type === 'race') {
+      if (key === 'buzz') {
+        if (!d.hasValue && r.phase === 'open') this._report(d, r, 1);
+      } else if (r.answering === d.n && !d.answerTaken && SLOT_OF_KEY[key] && d.hasValue) {
+        d.answerTaken = true;
+        const used = this._now() - r.answerAt;
+        this._report(d, r, SLOT_OF_KEY[key], { late: r.answerMs !== 0 && used > r.answerMs });
+      }
+      return;
+    }
+    if (r.type === 'move' && DIRS.includes(key)) this._keyLine(d, r, key);
+  }
+
+  // The link field `input` (docs/game-building-blocks.md), simplified.
+  _inputRule(d, r, key, rule) {
+    const values = rule.values ?? {};
+    if (rule.mode === 'log') {
+      if (values[key]) this._keyLine(d, r, key);
+      return;
+    }
+    if (rule.mode === 'once' || rule.mode === 'pick') {
+      if (rule.release && key === 'enter' && d.hasValue && d.value !== null) return this._report(d, r, null);
+      if (!values[key]) return;
+      if (d.hasValue && d.value !== null && (rule.mode === 'once' || r.firstOnly)) return;
+      return this._report(d, r, values[key]);
+    }
+    if (rule.mode === 'counter') {
+      if (key === rule.up || key === rule.down) {
+        const cur = rule.confirm ? d.pending ?? d.value : d.value;
+        const next = cur === null ? (key === rule.up ? rule.firstUp : rule.firstDown) : Math.min(rule.max, Math.max(rule.min, cur + (key === rule.up ? 1 : -1)));
+        if (rule.confirm) d.pending = next;
+        else this._report(d, r, next);
+      } else if (key === rule.confirm) {
+        if (rule.release && d.hasValue && d.value !== null) this._report(d, r, null);
+        else if (d.pending !== null) this._report(d, r, d.pending);
+      }
+    }
+  }
+
+  _report(d, r, v, { late = false } = {}) {
+    if (!d.hasValue) d.arr = ++this.arrivals;
+    d.hasValue = true;
+    d.value = v;
+    d.vseq = (d.vseq % 255) + 1;
+    d.t = this._now() - (r.openAt ?? this._now());
+    d.late = late;
+    if (v !== null && d.pending !== null) d.pending = null;
+    this._valueLine(d, false);
+  }
+
+  _selfAnon(d) {
+    return !d.named && !d.lead;
+  }
+
+  _summedType() {
+    const t = this.round?.type;
+    return t === 'choice' || t === 'scale';
+  }
+
+  _summed(d) {
+    return this._summedType() && (this.round.anonymous || this._selfAnon(d));
+  }
+
+  _pseudonym(d) {
+    while (!d.pseudo) {
+      const p = 1000 + Math.floor(this.random() * 9000);
+      if (!this.devices.some((x) => x.pseudo === p)) d.pseudo = p;
+    }
+    return d.pseudo;
+  }
+
+  _valueLine(d, replay) {
+    const r = this.round;
+    if (!r) return;
+    if (this._summed(d)) {
+      if (!replay) this._flushTally();
+      return;
+    }
+    if (this._selfAnon(d)) {
+      const o = { ns: 'game', ev: 'value', n: this._pseudonym(d), anon: true, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late };
+      if (d.answerTaken) o.answer = true;
+      this._out(o);
+      return;
+    }
+    const o = { ns: 'game', ev: 'value', n: d.n, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late, rssi: d.rssi, bat: d.bat, lage: d.lage };
+    if (d.answerTaken) o.answer = true;
+    this._out(o);
+  }
+
+  _keyLine(d, r, key) {
+    d.kseq = (d.kseq % 255) + 1;
+    if (this._selfAnon(d)) this._out({ ns: 'game', ev: 'key', n: this._pseudonym(d), anon: true, round: r.id, key, kseq: d.kseq });
+    else this._out({ ns: 'game', ev: 'key', n: d.n, round: r.id, key, kseq: d.kseq, lage: d.lage });
+  }
+
+  // Sums of the summed devices, as the firmware sends them (Link::_flushTally).
+  _flushTally() {
+    const r = this.round;
+    if (!r || !this._summedType()) return;
+    if (this.tally.round !== r.id) this.tally = { round: r.id, sent: {}, answered: null };
+    const selfCount = this.devices.filter((d) => d.admitted && this._selfAnon(d)).length;
+    if (!r.anonymous && selfCount < SELF_ANON_MIN) return;
+    const scope = r.anonymous ? 'round' : 'self';
+    const lo = r.type === 'choice' ? 1 : r.min;
+    const hi = r.type === 'choice' ? 5 : r.max;
+    const counts = {};
+    let answered = 0;
+    for (const d of this.devices) {
+      if (!d.admitted || !this._summed(d) || !d.hasValue || d.late || d.value === null || d.value < lo || d.value > hi) continue;
+      counts[d.value] = (counts[d.value] ?? 0) + 1;
+      answered++;
+    }
+    if (answered !== this.tally.answered) {
+      this._out({ ns: 'game', ev: 'answered', round: r.id, scope, count: answered });
+      this.tally.answered = answered;
+    }
+    if (r.phase !== 'closed') return;
+    for (let v = lo; v <= hi; v++) {
+      const c = counts[v] ?? 0;
+      if (this.tally.sent[v] === c) continue;
+      this._out({ ns: 'game', ev: 'tally', round: r.id, scope, v, count: c, answered });
+      this.tally.sent[v] = c;
+    }
+  }
+
+  // ── Crowd ────────────────────────────────────────────────────────────────
+  _cancelCrowd() {
+    for (const t of this.crowdTimers) this.clock.clearTimeout(t);
+    this.crowdTimers = [];
+  }
+
+  _later(fn, ms) {
+    this.crowdTimers.push(this.clock.setTimeout(fn, ms));
+  }
+
+  _delay() {
+    const { minMs, maxMs } = this.crowdCfg;
+    return minMs + Math.floor(this.random() * (maxMs - minMs + 1));
+  }
+
+  // Every player acts once at a random moment of the open round.
+  _crowdRound() {
+    const r = this.round;
+    if (!r || r.type === 'idle') return;
+    const start = Math.max(0, (r.openAt ?? this._now()) - this._now());
+    for (const d of this.devices) {
+      if (!d.admitted || d.lead) continue;
+      const press = (key) => this._input(d, r, key);
+      if (r.type === 'choice' || (r.input && r.type !== 'move')) {
+        const keys = Object.keys(r.input?.values ?? r.keys).filter((k) => r.input || SLOT_OF_KEY[k]);
+        if (keys.length) this._later(() => press(keys[Math.floor(this.random() * keys.length)]), start + this._delay());
+      } else if (r.type === 'scale') {
+        const steps = 1 + Math.floor(this.random() * 6);
+        const dir = this.random() < 0.5 ? 'up' : 'down';
+        const at = start + this._delay();
+        for (let i = 0; i < steps; i++) this._later(() => press(dir), at + i * 120);
+        if (r.confirm) this._later(() => press('enter'), at + steps * 120 + 300);
+      } else if (r.type === 'race') {
+        if (this.random() < 0.8) this._later(() => press('buzz'), start + this._delay());
+      } else if (r.type === 'move') {
+        let at = start + this._delay() / 4;
+        for (let i = 0; i < 6; i++) {
+          const key = DIRS[Math.floor(this.random() * 4)];
+          this._later(() => press(key), at);
+          at += 300 + Math.floor(this.random() * 1200);
+        }
+      }
+    }
+  }
+}
+
+export { KEY_OF_SLOT };

@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Buzzer bridge: the Buzzer API v1 on this computer, in front of a gateway on
+// USB or the simulator. docs/buzzer-api/ describes the API.
+import { parseArgs } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { createBridge } from '../src/core/index.js';
+import { createServer } from '../src/node/server.js';
+
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const { values: opt } = parseArgs({
+  options: {
+    simulate: { type: 'string' },
+    named: { type: 'string', default: '0.5' },
+    port: { type: 'string' },
+    listen: { type: 'string', default: '127.0.0.1:8737' },
+    token: { type: 'string' },
+    'allow-origin': { type: 'string', multiple: true, default: [] },
+    channel: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+  },
+});
+
+if (opt.help) {
+  console.log(`buzzer-bridge ${pkg.version}
+
+  --simulate N        no hardware: a simulated gateway with N buzzers
+  --named SHARE       share of simulated players who play with their name (0-1, default 0.5)
+  --port PATH         serial port of the gateway (default: the only Espressif port)
+  --listen HOST:PORT  where the API listens (default 127.0.0.1:8737)
+  --token TOKEN       require this token (needed for a HOST other than 127.0.0.1)
+  --allow-origin URL  a web page origin that may use the API (repeatable, * for any)
+  --channel N         radio channel for new sessions (1-13, default 6)`);
+  process.exit(0);
+}
+
+const [host, portText] = opt.listen.includes(':') ? opt.listen.split(/:(?=\d+$)/) : ['127.0.0.1', opt.listen];
+let transport = null;
+if (opt.simulate === undefined) {
+  const { SerialTransport } = await import('../src/node/serial.js');
+  transport = new SerialTransport({ path: opt.port ?? null });
+}
+const bridge = createBridge({
+  transport,
+  simulate: opt.simulate === undefined ? 0 : Number(opt.simulate),
+  named: Number(opt.named),
+  version: pkg.version,
+});
+if (opt.channel) bridge.core.defaultChannel = Number(opt.channel);
+bridge.link.on('status', (text) => console.log(`gateway: ${text}`));
+bridge.link.on('hello', (h) => console.log(`gateway: linked, firmware ${h.fw}`));
+
+const srv = createServer(bridge, { host, port: Number(portText), token: opt.token ?? null, allowOrigins: opt['allow-origin'] });
+const addr = await srv.listen();
+bridge.start();
+const base = `${host.includes(':') ? `[${host}]` : host}:${addr.port}`;
+console.log(`Buzzer API v1 on ws://${base}/v1 and http://${base}/v1/cmd/<name>`);
+console.log(`Playground: http://${base}/`);
+
+const shutdown = async () => {
+  await bridge.stop();
+  await srv.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

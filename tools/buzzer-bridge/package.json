@@ -1,0 +1,29 @@
+{
+  "name": "lightwitch-buzzer-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Buzzer API v1: a local WebSocket and HTTP API for the LightWitch quiz buzzers, with a simulator that also runs in the browser",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "bin": {
+    "buzzer-bridge": "bin/buzzer-bridge.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node bin/buzzer-bridge.js",
+    "sim": "node bin/buzzer-bridge.js --simulate 12",
+    "test": "node --test test/*.test.js",
+    "site": "node scripts/build-site.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "optionalDependencies": {
+    "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "marked": "^18.4.0"
+  }
+}

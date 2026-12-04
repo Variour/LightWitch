@@ -1,0 +1,224 @@
+// Playground for the Buzzer API v1. Talks to a bridge over WebSocket, or runs
+// the bridge and its simulator inside this page (no hardware, no install).
+import { createBridge } from '../src/core/index.js';
+
+const $ = (id) => document.getElementById(id);
+const state = { snapshot: null, tally: null, simulator: false, nextId: 1, pending: new Map(), conn: null };
+
+// ── Connections ──────────────────────────────────────────────────────────
+// Both kinds offer send(message) and deliver replies and events to onMessage.
+function connectLocal() {
+  close();
+  const bridge = createBridge({ simulate: 0 });
+  const client = { name: 'playground', send: (m) => onMessage(m) };
+  bridge.host.attach(client);
+  bridge.sim.add({ count: 6, named: true });
+  bridge.sim.add({ count: 4, named: false });
+  bridge.start();
+  state.conn = { send: (m) => bridge.host.handle(client, m), close: () => bridge.stop(), label: 'simulator in this page' };
+  hello();
+}
+
+function connectWs(url) {
+  close();
+  const ws = new WebSocket(url);
+  state.conn = { send: (m) => ws.send(JSON.stringify(m)), close: () => ws.close(), label: url };
+  ws.onopen = () => hello();
+  ws.onmessage = (e) => onMessage(JSON.parse(e.data));
+  ws.onclose = () => setStatus(`not connected to ${url}`, false);
+}
+
+function close() {
+  state.conn?.close();
+  state.conn = null;
+}
+
+function request(cmd, args = {}, { quiet = false } = {}) {
+  const id = state.nextId++;
+  if (!quiet) log({ cmd, args }, 'tx');
+  return new Promise((resolve, reject) => {
+    state.pending.set(id, { resolve, reject, quiet });
+    state.conn?.send({ id, cmd, args });
+  });
+}
+
+async function hello() {
+  try {
+    const data = await request('hello', { api: 1, client: 'playground', role: 'control', force: true });
+    state.snapshot = data;
+    state.simulator = data.simulator;
+    state.tally = data.tally;
+    state.buzzersDirty = true;
+    render();
+  } catch {
+    // shown in the log
+  }
+}
+
+function onMessage(m) {
+  if ('re' in m) {
+    const p = state.pending.get(m.re);
+    state.pending.delete(m.re);
+    if (!p?.quiet || !m.ok) log(m, m.ok ? 'reply' : 'err');
+    if (p) (m.ok ? p.resolve(m.data) : p.reject(m.error));
+    return;
+  }
+  if (!($('quiet').checked && m.ev === 'player.changed')) log(m, 'event');
+  apply(m);
+}
+
+// ── State from events ────────────────────────────────────────────────────
+function apply({ ev, data }) {
+  const s = state.snapshot;
+  if (!s) return;
+  if (ev === 'bridge.status') s.gateway = data;
+  if (ev === 'session.state') s.session = data;
+  if (ev === 'player.joined') s.players = [...s.players.filter((p) => p.number !== data.number), data].sort((a, b) => a.number - b.number);
+  if (ev === 'player.changed') s.players = s.players.map((p) => (p.number === data.number ? { ...p, ...data } : p));
+  if (ev === 'player.left') s.players = s.players.filter((p) => p.number !== data.number);
+  if (ev === 'round.state') {
+    if (data.phase === 'ended') {
+      if (s.round?.round === data.round) s.round = null;
+    } else {
+      if (s.round?.round !== data.round) state.tally = null;
+      s.round = data;
+    }
+  }
+  if (ev === 'round.tally' && data.round === s.round?.round) state.tally = data;
+  if (ev.startsWith('player.') || ev === 'session.state') state.buzzersDirty = true;
+  render();
+}
+
+// ── View ─────────────────────────────────────────────────────────────────
+function setStatus(text, ok) {
+  $('status').textContent = text;
+  $('status').className = `status${ok ? ' ok' : ''}`;
+}
+
+function render() {
+  const s = state.snapshot;
+  if (!s) return;
+  const g = s.gateway;
+  setStatus(`${state.conn?.label}: gateway ${g.connected ? 'linked' : 'not linked'}${g.simulated ? ' (simulated)' : ''}, session ${s.session.active ? (s.session.login ? 'open for login' : 'running') : 'none'}, ${s.players.length} players`, g.connected);
+  const r = s.round;
+  $('round').textContent = r ? `${r.preset} ${r.round}: ${r.phase}${r.anonymous ? ', anonymous' : ''}${r.correct ? `, correct ${r.correct}` : ''}${r.winner ? `, winner ${r.winner} (${r.verdict})` : ''}` : 'no round';
+  renderTally();
+  for (const el of document.querySelectorAll('.sim-only')) el.hidden = !state.simulator;
+  document.querySelector('.no-sim').hidden = state.simulator;
+  renderBuzzers();
+}
+
+function renderTally() {
+  const t = state.tally;
+  const box = $('tally');
+  box.replaceChildren();
+  if (!t) return;
+  const max = Math.max(1, ...Object.values(t.counts));
+  for (const [v, c] of Object.entries(t.counts)) {
+    const row = document.createElement('div');
+    row.className = 'bar';
+    const bar = document.createElement('i');
+    bar.style.width = `${(100 * c) / max}%`;
+    const wrap = document.createElement('span');
+    wrap.append(bar);
+    row.append(Object.assign(document.createElement('span'), { textContent: `answer ${v}` }), wrap, Object.assign(document.createElement('span'), { textContent: c }));
+    box.append(row);
+  }
+  const anon = t.anonymous ? `, ${t.anonymous.answered} of them anonymous${t.complete ? '' : ' (counted after closing)'}` : '';
+  box.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: `${t.answered} of ${t.players} answered${anon}` }));
+}
+
+async function renderBuzzers() {
+  const box = $('buzzers');
+  if (!state.simulator) {
+    box.replaceChildren();
+    return;
+  }
+  if (!state.buzzersDirty) return;
+  state.buzzersDirty = false;
+  let list;
+  try {
+    ({ buzzers: list } = await request('sim.list', {}, { quiet: true }));
+  } catch {
+    return;
+  }
+  box.replaceChildren(
+    ...list.map((b) => {
+      const card = document.createElement('div');
+      card.className = `buzzer${b.admitted ? '' : ' out'}`;
+      const who = b.number ? `<b>${b.number}</b>` : '<b>–</b>';
+      const tag = b.lead ? 'lead' : b.named ? 'named' : 'anonymous';
+      card.innerHTML = `${who} <span class="tag">${tag}</span><div class="pad">${['up', 'left', 'center', 'right', 'down']
+        .map((k) => `<button class="${k}" data-key="${k}" title="${k}">${{ up: '▲', left: '◀', center: '●', right: '▶', down: '▼' }[k]}</button>`)
+        .join('')}</div><button class="buzz" data-key="buzz">buzz</button>`;
+      card.addEventListener('click', (e) => {
+        const key = e.target.dataset?.key;
+        if (key) request('sim.press', { mac: b.mac, key }).catch(() => {});
+      });
+      return card;
+    }),
+  );
+}
+
+// ── Log ──────────────────────────────────────────────────────────────────
+function log(obj, kind) {
+  const li = document.createElement('li');
+  li.className = kind;
+  li.textContent = `${kind === 'tx' ? '→ ' : kind === 'event' ? '' : '← '}${JSON.stringify(obj)}`;
+  const ol = $('log');
+  ol.prepend(li);
+  while (ol.children.length > 300) ol.lastChild.remove();
+}
+
+// ── Controls ─────────────────────────────────────────────────────────────
+const run = (cmd, args) => request(cmd, args).catch(() => {});
+
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.dataset?.cmd) run(t.dataset.cmd);
+  if (t.dataset?.start) {
+    const anonymous = $('anonymous').checked;
+    const answers = Number($('answers').value);
+    const args = {
+      choice: { preset: 'choice', answers, anonymous },
+      scale: { preset: 'scale', min: 1, max: 10, anonymous },
+      rainbow: { preset: 'scale', display: 'rainbow', anonymous },
+      buzz: { preset: 'buzz' },
+      move: { preset: 'move' },
+      pause: { preset: 'pause' },
+    }[t.dataset.start];
+    run('round.start', args);
+  }
+});
+$('reveal').onclick = () => run('round.reveal', { correct: $('correct').value });
+$('winner').onclick = () => run('round.winner', { player: Number($('player').value) });
+$('answering').onclick = () => run('round.answering', { player: Number($('player').value), seconds: 10 });
+$('add').onclick = () =>
+  run('sim.add', { count: 4, named: $('addNamed').checked }).then(() => {
+    state.buzzersDirty = true;
+    render();
+  });
+$('crowd').onchange = (e) => run('sim.crowd', { on: e.target.checked, minMs: 500, maxMs: 4000 });
+$('send').onclick = () => {
+  try {
+    const m = JSON.parse($('raw').value);
+    run(m.cmd, m.args ?? {});
+  } catch (err) {
+    log({ error: err.message }, 'err');
+  }
+};
+$('connect').onsubmit = (e) => {
+  e.preventDefault();
+  connectWs($('url').value);
+};
+$('local').onclick = () => connectLocal();
+
+// Served by a bridge: use it. Anywhere else: the simulator in this page.
+const params = new URLSearchParams(location.search);
+if (params.get('bridge')) connectWs(params.get('bridge'));
+else if (location.protocol.startsWith('http'))
+  fetch('/v1/state')
+    .then((r) => (r.ok ? r.json() : Promise.reject()))
+    .then(() => connectWs(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1`))
+    .catch(() => connectLocal());
+else connectLocal();
