@@ -207,6 +207,14 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round. In its place one `tally` line per value whose count changed: `{"ns":"game","ev":"tally","round":23425,"v":2,"count":4,"answered":9}`. `v` is the slot of the key (`choice`, 1-5) or the scale value, `count` the devices holding it now, `answered` the devices with a value in total. Late values and releases do not count. After a new round and after `link hello` every value of the round's range comes once, also with `count` 0.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
 
+### `ended` in `game round`
+
+`{"ns":"game","cmd":"round","round":23431,"type":"idle","ended":true}`
+
+- Only for `idle` (`bad_field`, "only for idle"), a boolean (`bad_field`, "ended must be a boolean"); absent false. Fixed for a running round like `anonymous` (`round_fixed`).
+- Owner, 2026-11-28: a block of the quiz ended ("Runde beendet"). The console sends it with the final standings of each block. The devices fill the column once in white in reading direction (1.5 s), then the column goes dark and the ring glows steady white at the dimmed level until the next state. While login is open, the naming display takes precedence.
+- On the radio bit 4 of the `QuizState` header `flags`. Devices before this flag ignore it and stay dark as in every idle round.
+
 ### Teacher device (`game` event `teacher`)
 
 Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is a remote for the console and gives no answers.
