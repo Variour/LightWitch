@@ -940,8 +940,8 @@ class Link : public Bridge::Listener {
                 // The four directions, optionally with enter and buzz.
                 uint16_t dirs =
                     keyBit(Key::Up) | keyBit(Key::Right) | keyBit(Key::Down) | keyBit(Key::Left);
-                ok = (c.keyMask & dirs) == dirs &&
-                     (c.keyMask & (uint16_t) ~(dirs | keyBit(Key::Enter) | keyBit(Key::Buzz))) == 0;
+                uint16_t allowed = dirs | keyBit(Key::Enter) | keyBit(Key::Buzz);
+                ok = (c.keyMask & dirs) == dirs && (c.keyMask & (uint16_t)~allowed) == 0;
                 rule = "move takes up, right, down and left, optionally with enter and buzz";
             } else {
                 ok = answerSet(c.keyMask);
