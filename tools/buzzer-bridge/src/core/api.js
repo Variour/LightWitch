@@ -136,6 +136,7 @@ export class ApiHost {
       'round.answering': c((a) => core.roundAnswering(a)),
       'round.countdown': c((a) => core.roundCountdown(a)),
       'round.end': c(() => core.roundEnd()),
+      'review.set': c((a) => core.reviewSet(a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');

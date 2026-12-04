@@ -13,7 +13,7 @@ export const keyFromGateway = (k) => KEY_FROM_GATEWAY[k] ?? k;
 
 // How a device is held (gateway: lage).
 const ORIENTATION = { hochkant: 'upright', quer: 'sideways', 'quer-links': 'sideways-left', liegend: 'flat' };
-export const orientationFromGateway = (l) => (l == null ? null : ORIENTATION[l] ?? null);
+export const orientationFromGateway = (l) => (ORIENTATION[l] ?? null);
 
 // Round field hold: which orientation the key mapping follows.
 const HOLD = { free: 'frei', auto: 'auto', upright: 'hochkant', sideways: 'quer', flat: 'liegend', fixed: 'fest' };

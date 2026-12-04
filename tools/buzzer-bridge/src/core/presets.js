@@ -3,9 +3,9 @@
 import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, keyToGateway, holdToGateway } from './names.js';
 import { bad } from './errors.js';
 
-export const PRESETS = ['choice', 'scale', 'buzz', 'move', 'pause', 'custom'];
-const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', move: 'move', pause: 'idle' };
-const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move' };
+export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom'];
+const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', letgo: 'letgo', move: 'move', pause: 'idle' };
+const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo' };
 
 const isInt = (v) => Number.isInteger(v);
 const isBool = (v) => typeof v === 'boolean';
@@ -29,8 +29,9 @@ export function answerKeys(answers, { min = 2 } = {}) {
 
 const allowed = {
   choice: ['answers', 'anonymous', 'firstOnly'],
-  scale: ['min', 'max', 'red', 'green', 'display', 'confirm', 'anonymous', 'firstOnly'],
+  scale: ['min', 'max', 'red', 'green', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
   buzz: ['answers', 'firstOnly'],
+  letgo: [],
   move: [],
   pause: [],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
@@ -54,7 +55,19 @@ export function buildRound(args) {
     fields.keys = Object.fromEntries(info.answers.map((k) => [keyToGateway(k), 'white']));
   } else if (preset === 'scale') {
     Object.assign(fields, scaleFields(args, info));
-    fields.keys = { up: 'white', down: 'white' };
+    if (args.via !== undefined && args.via !== 'keys' && args.via !== 'tilt') throw bad('via must be keys or tilt');
+    const tilt = args.via === 'tilt';
+    fields.keys = tilt ? {} : { up: 'white', down: 'white' };
+    if (tilt) {
+      fields.via = 'tilt';
+      info.scale.via = 'tilt';
+      for (const k of ['confirm', 'start', 'firstOnly']) if (args[k] !== undefined) throw bad(`${k} does not go with via tilt`);
+    }
+    if (args.start !== undefined) {
+      if (info.scale.rainbow) throw bad('start does not go with display rainbow');
+      if (!isInt(args.start) || args.start < info.scale.min || args.start > info.scale.max) throw bad('start must be min-max');
+      fields.start = args.start;
+    }
     if (args.confirm !== undefined) {
       if (!isBool(args.confirm)) throw bad('confirm must be a boolean');
       if (args.confirm) fields.confirm = 'enter';
@@ -65,6 +78,8 @@ export function buildRound(args) {
       info.answers = answerKeys(args.answers);
       for (const k of info.answers) fields.keys[keyToGateway(k)] = 'white';
     }
+  } else if (preset === 'letgo') {
+    fields.keys = { buzz: 'white' };
   } else if (preset === 'move') {
     fields.keys = Object.fromEntries(DIRECTIONS.map((k) => [k, 'white']));
   } else if (preset === 'custom') {

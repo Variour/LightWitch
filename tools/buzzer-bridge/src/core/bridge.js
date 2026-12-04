@@ -13,7 +13,8 @@ import { buildRound } from './presets.js';
 import { ANSWER_KEYS, keyFromGateway, orientationFromGateway } from './names.js';
 
 export const API_VERSION = 1;
-const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', idle: 'pause' };
+const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
+const HOLD_STATES = ['out', 'holding', 'released'];
 
 const isInt = (v) => Number.isInteger(v);
 
@@ -287,6 +288,15 @@ export class BridgeCore extends Emitter {
     return { seconds };
   }
 
+  // The answer review on the devices (centre key held between rounds).
+  async reviewSet({ on } = {}) {
+    this._needSession();
+    if (typeof on !== 'boolean') throw bad('on must be a boolean');
+    await this._gw({ ns: 'game', cmd: 'review', on });
+    this.review = on;
+    return { on };
+  }
+
   async roundEnd() {
     this._needSession();
     return this.roundStart({ preset: 'pause' });
@@ -447,6 +457,10 @@ export class BridgeCore extends Emitter {
         r.buzzed.add(player);
         this._event('input.buzz', { ...base, rank: ev.arr });
       }
+      return;
+    }
+    if (r.type === 'letgo') {
+      if (HOLD_STATES[ev.v]) this._event('input.hold', { ...base, state: HOLD_STATES[ev.v], rank: ev.arr });
       return;
     }
     if (ev.v === null) {

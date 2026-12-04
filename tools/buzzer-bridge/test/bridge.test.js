@@ -165,3 +165,35 @@ test('api: hello, roles and the one controlling client', async () => {
   assert.equal((await t.run('control.take')).data.control, 'game');
   assert.equal((await t.run('round.start', { preset: 'choice' })).error.code, 'no_session');
 });
+
+test('letgo: holding, letting go after the start, under a pseudonym when anonymous', async () => {
+  const t = await ready({ named: 1, anonymous: 3 });
+  await t.run('round.start', { preset: 'letgo', announce: true });
+  const named = t.numberOf(true);
+  const anon = t.numberOf(false);
+  t.bridge.sim.press(named, 'buzz');
+  t.bridge.sim.press(anon, 'buzz');
+  await t.tick(50);
+  await t.run('round.open');
+  await t.tick(300);
+  t.bridge.sim.press(named, 'buzz');
+  await t.tick(50);
+  const holds = t.events('input.hold');
+  assert.deepEqual(holds.filter((h) => h.player === named).map((h) => h.state), ['holding', 'released']);
+  const a = holds.find((h) => h.anonymous);
+  assert.ok(a.player >= 1000);
+  assert.equal(a.state, 'holding');
+  assert.ok(holds.at(-1).ms >= 300);
+});
+
+test('scale options: tilt and start value', async () => {
+  const t = await ready({ named: 1, anonymous: 0 });
+  assert.equal((await t.run('round.start', { preset: 'scale', via: 'tilt', start: 3 })).error.code, 'bad_args');
+  await t.run('round.start', { preset: 'scale', min: 0, max: 10, start: 0 });
+  t.bridge.sim.press(t.numberOf(true), 'up');
+  await t.tick(50);
+  assert.equal(t.events('input.value').at(-1).value, 1);
+  const tilt = await t.run('round.start', { preset: 'scale', via: 'tilt', display: 'rainbow' });
+  assert.equal(tilt.data.scale.via, 'tilt');
+  assert.deepEqual((await t.run('review.set', { on: true })).data, { on: true });
+});
