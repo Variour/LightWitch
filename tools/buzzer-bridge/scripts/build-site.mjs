@@ -34,6 +34,19 @@ function fixLinks(html) {
   });
 }
 
+// Headings get the ids GitHub gives them, so links like events.html#sessionstate
+// work on the site as they do in the repository.
+function headingIds(html) {
+  const seen = new Map();
+  return html.replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (all, level, inner) => {
+    const text = inner.replace(/<[^>]+>/g, '').replace(/&[a-z]+;|&#\d+;/g, '');
+    const base = text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `<h${level} id="${n ? `${base}-${n}` : base}">${inner}</h${level}>`;
+  });
+}
+
 const layout = ({ title, nav, body }) => `<!doctype html>
 <html lang="en">
 <head>
@@ -94,7 +107,7 @@ for (const file of files) {
 pages.sort((a, b) => a.order - b.order);
 const nav = pages.map((p) => `<a href="${pageName(p.file)}">${p.title}</a>`).join('');
 for (const p of pages) {
-  const html = fixLinks(marked.parse(p.body));
+  const html = headingIds(fixLinks(marked.parse(p.body)));
   await fs.writeFile(path.join(OUT, pageName(p.file)), layout({ title: p.title, nav, body: html }));
 }
 await fs.writeFile(path.join(OUT, 'docs.css'), CSS);
