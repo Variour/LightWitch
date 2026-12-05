@@ -1,0 +1,126 @@
+---
+title: Rounds
+nav_order: 6
+---
+
+# Rounds
+
+`round.start` takes a preset and its options. The buzzers handle input and
+display on their own: a press shows at once, the gateway confirms it, and
+the bridge reports it.
+
+## `choice`: multiple choice, polls, moods
+
+`{"preset": "choice", "answers": 4}`
+
+| Option | Values | Default |
+|---|---|---|
+| `answers` | 2-5, or a list of keys such as `["up","down"]` | 4 |
+| `anonymous` | boolean | false |
+| `firstOnly` | boolean: the first answer stays | false |
+
+- A count takes the keys in answer order: 2 → up, down (yes / no);
+  3 → up, right, down; 4 → up, right, down, left; 5 → plus center.
+- One press gives the answer at once. The center key takes it back, then
+  every answer key is free again (not with `firstOnly`, and not when center
+  is an answer).
+- The keys light in the direction colours; the given one bright, the others
+  off. Right and wrong show on the ring and column after `round.reveal`.
+- Events: `input.choice`, `input.release`, `round.tally`.
+
+## `scale`: rate, estimate, agree
+
+`{"preset": "scale", "min": 1, "max": 10}`
+
+| Option | Values | Default |
+|---|---|---|
+| `min`, `max` | 0-99, at most 24 steps | 1, 10 |
+| `red`, `green` | the red zone ends at `red`, the green zone starts at `green` | thirds |
+| `display` | `zones` or `rainbow` (24 steps, min 1, max 24) | `zones` |
+| `via` | `keys` (Up and Down) or `tilt` (the buzzer's tilt) | `keys` |
+| `start` | the value the column shows before the first tap (`min`-`max`, zones and keys only) | the middle |
+| `confirm` | boolean: Up and Down set, center gives the value, center again takes it back | false |
+| `anonymous`, `firstOnly` | boolean | false |
+
+- Events: `input.value`, `input.release`, `round.tally`.
+- With `start`, a player who never taps reports nothing: count them as
+  `start` if the game wants that.
+
+## `buzz`: who is first
+
+`{"preset": "buzz"}` or, with answers for the player who answers,
+`{"preset": "buzz", "answers": 4}`
+
+- Everybody presses the big button; `input.buzz` comes per player with
+  `rank` and `ms`.
+- Pick who answers with `round.answering` (optionally with a time limit),
+  then rate with `round.winner` and `verdict`. With `answers`, the answering
+  player answers on the cross: `input.answer`.
+
+## `letgo`: who holds out longest
+
+`{"preset": "letgo", "announce": true}`, then `round.open` (optionally with
+`startInMs` on `round.start` instead of `announce`).
+
+- Players hold the big button before the start. Letting go after the start
+  reports `input.hold` with `state: "released"` and the moment `ms`.
+  Letting go before the start is `out`. A player still holding at
+  `round.close` stays `holding`.
+- The game decides who wins.
+
+## `move`: steering and racing games
+
+`{"preset": "move"}`
+
+- Every press of a direction key is one `input.key` event, in order per
+  player, with no auto-repeat. The game logic (positions, collisions,
+  winner) stays in your program.
+
+## `pause`
+
+`{"preset": "pause"}`: no round; the buzzers rest. Same as `round.end`.
+
+## `custom`: your own input rule
+
+For game ideas the presets do not cover, give the type, the keys and an
+input rule. The buzzer runs the rule by itself, so input stays fast with
+hundreds of players.
+
+```json
+{"preset": "custom", "type": "choice", "keys": ["buzz", "center"],
+ "input": {"mode": "pick", "values": {"buzz": 1, "center": 2}}}
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | `choice`, `scale`, `buzz`, `letgo`, `move`: decides which events come (`input.choice`, `input.value`, `input.buzz`, `input.hold`, `input.key`) |
+| `keys` | the keys that take part: `buzz`, `up`, `right`, `down`, `left`, `center` |
+| `input.mode` | `once` (the first key with a value gives it), `pick` (any key with a value, may change), `counter` (Up/Down count), `log` (every press, with type `move` only) |
+| `input.values` | key to value 1-254 (`once`, `pick`, `log`) |
+| `input.up`, `input.down`, `input.confirm` | keys of a `counter` |
+| `input.min`, `input.max`, `input.firstDown`, `input.firstUp` | counter range and first values, 0-254 |
+| `input.repeat` | holding Up or Down steps on (counter) |
+| `input.release` | the center key takes the value back (`pick`, or `counter` with confirm center) |
+| `input.sendDelayMs` | 0-5000: send after this pause (counter: after the last tap) |
+
+The rule's details are in [game-building-blocks.md](../game-building-blocks.md).
+
+## Orientation (`hold`)
+
+Buzzers can be held upright or sideways; the directions always count as the
+player sees them. `hold` sets how a round deals with turning:
+
+| `hold` | Meaning |
+|---|---|
+| `free` (default) | a clear new orientation is offered on the buzzer; the center key takes it |
+| `auto` | a clear new orientation switches by itself |
+| `upright`, `sideways`, `flat` | the round expects this orientation |
+| `fixed` | the mapping stays as it is |
+
+## What the buzzers show
+
+The look follows the house style of the firmware and is the same for every
+game: a ring for the clock and status, the column for values and results,
+the keys in their direction colours. A game picks presets and options, not
+LED patterns. Free LED scenes per game are planned for a later version of
+the API.

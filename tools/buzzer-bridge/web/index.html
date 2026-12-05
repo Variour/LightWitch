@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buzzer API playground</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="playground.js"></script>
+</head>
+<body>
+<header>
+  <h1>Buzzer API playground</h1>
+  <p id="status" class="status">starting</p>
+  <form id="connect" class="connect">
+    <label>Bridge <input id="url" value="ws://127.0.0.1:8737/v1" size="26"></label>
+    <button type="submit">Connect</button>
+    <button type="button" id="local">Simulator in this page</button>
+  </form>
+</header>
+<main>
+  <section class="panel controls" aria-label="Commands">
+    <h2>Session</h2>
+    <div class="row">
+      <button data-cmd="session.open">Open login</button>
+      <button data-cmd="session.close">Close login</button>
+      <button data-cmd="session.end">End</button>
+    </div>
+    <div class="row">
+      <label>Anonymity <select id="anonymity"><option value="hidden">hidden</option><option value="secret">secret</option></select></label>
+      <label><input type="checkbox" id="ask"> ask for the choice</label>
+    </div>
+    <h2>New round</h2>
+    <div class="row">
+      <label>Answers <select id="answers"><option>2</option><option>3</option><option selected>4</option><option>5</option></select></label>
+      <label><input type="checkbox" id="anonymous"> anonymous</label>
+    </div>
+    <div class="row">
+      <button data-start="choice">Choice</button>
+      <button data-start="scale">Scale 1-10</button>
+      <button data-start="rainbow">Rainbow</button>
+      <button data-start="buzz">Buzz</button>
+      <button data-start="move">Move</button>
+      <button data-start="pause">Pause</button>
+    </div>
+    <h2>Running round</h2>
+    <p id="round" class="round">no round</p>
+    <div class="row">
+      <button data-cmd="round.close">Close</button>
+      <label>Correct <select id="correct"><option value="up">1 up</option><option value="right">2 right</option><option value="down">3 down</option><option value="left">4 left</option><option value="center">5 center</option></select></label>
+      <button id="reveal">Reveal</button>
+    </div>
+    <div class="row">
+      <label>Player <input id="player" type="number" min="1" max="9999" size="5"></label>
+      <button id="winner">Winner</button>
+      <button id="answering">Answers now (10 s)</button>
+    </div>
+    <div id="tally" class="tally" aria-label="Answers"></div>
+    <h2>Any command</h2>
+    <textarea id="raw" rows="4" spellcheck="false">{"cmd":"round.start","args":{"preset":"choice","answers":4}}</textarea>
+    <button id="send">Send</button>
+  </section>
+  <section class="panel" aria-label="Virtual buzzers">
+    <h2>Virtual buzzers</h2>
+    <div class="row sim-only">
+      <button id="add">Add 4</button>
+      <label><input type="checkbox" id="addNamed" checked> visible (else: chose anonymous)</label>
+      <label><input type="checkbox" id="crowd"> crowd answers by itself</label>
+    </div>
+    <p class="hint sim-only">A buzzer joins while login is open. Up or down during login: play with name or anonymously.</p>
+    <div id="buzzers" class="buzzers"></div>
+    <p class="hint no-sim" hidden>The bridge runs on real hardware: press the buzzers themselves.</p>
+  </section>
+  <section class="panel log" aria-label="Events">
+    <h2>Events <label class="filter"><input type="checkbox" id="quiet" checked> hide player.changed</label></h2>
+    <ol id="log"></ol>
+  </section>
+</main>
+</body>
+</html>

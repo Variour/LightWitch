@@ -259,11 +259,12 @@ inline void renderLetgo(const Participant& p, uint32_t now, Rgb* px) {
     }
 }
 
-// Named or anonymous, after the admission while login is open (owner,
-// 2026-11-10): Up (with the animal name) and Down (anonymous) glow white at
+// Named or anonymous, while the console asks for it (owner, 2026-11-10 and
+// 2026-12-04): Up (with the animal name) and Down (anonymous) glow white at
 // kLevelFree; the chosen one pulses like a chosen answer, Up toward green,
 // Down toward dimmed white, and the ring glows green (named) or white at
-// kLevelFree (anonymous). Without a choice the device plays anonymously.
+// kLevelFree (anonymous). Without a choice the ring stays dark and the
+// device plays visibly.
 inline void renderNaming(const Participant& p, uint32_t now, Rgb* px) {
     using N = Participant::Naming;
     Lage l = p.inputLage();

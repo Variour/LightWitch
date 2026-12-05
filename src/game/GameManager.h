@@ -112,6 +112,7 @@ class GameManager {
             _allocRx(game::kRxQueueBridge);
             if (_enterQuiet) _enterQuiet(false);
         };
+        bio.randomRange = pio.randomRange;
         _bridge.begin(bio, &_link);
 
         game::Link::Io lio;

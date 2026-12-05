@@ -1,0 +1,127 @@
+---
+title: Anonymity
+nav_order: 7
+---
+
+# Anonymity
+
+Every player plays visibly unless they choose otherwise. A player can choose
+to play anonymously while the presenter asks for it, and the session decides
+how far that goes: hidden from the screen (level 2) or kept secret from the
+computer itself (level 3).
+
+![Anonymity in three levels: what the buzzer, the gateway and the computer pass on for each level](anonymity.svg)
+
+## Three levels
+
+| Level | Who | What a client gets |
+|---|---|---|
+| 1 visible | every player without a choice (the default) and every player who chose the name | input events with the number |
+| 2 hidden | a player who chose anonymous, in the anonymity mode `hidden` (the default) | input events with the number and `"hidden": true` |
+| 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous round | sums, and pseudonyms in buzz, letgo and move |
+
+- Level 2 is the regular anonymity of a game. The computer knows who
+  pressed what and does not show it. The player can lift it at any time by
+  choosing the name, also for the answers given before.
+- Level 3 is for secret votes and stays out of the regular game. The
+  gateway enforces it before any data reaches the computer, so no program
+  on the computer, the bridge included, can learn who pressed what.
+
+## Choosing
+
+- Without a choice a player plays visibly. The buzzers offer no choice
+  until the presenter asks.
+- [`session.ask`](commands.md#sessionask) `{"on": true}` asks every player
+  to choose now: Up plays with the device's name, Down anonymously. It
+  opens login, since the buzzers learn it from the login invites. Players
+  choose while no round runs; ask between rounds.
+- Show what the choice means while asking, for example on a slide that
+  explains the level in use and lists who has chosen
+  ([`player.joined`](events.md#playerjoined) and
+  [`player.changed`](events.md#playerchanged) carry `chosen`). Ask everybody
+  to decide actively.
+- Ask again whenever players may change their choice; `session.ask`
+  `{"on": false}` or [`session.close`](commands.md#sessionclose) ends the
+  asking. A new session starts without choices.
+- Ask only when the presenter wants it. A regular game does not ask, and
+  everybody plays visibly.
+
+Example texts for the slide:
+
+- level 2: "Anonym heißt: dein Name wird nicht gezeigt. Gespeichert wird es
+  trotzdem, und du kannst ihn jederzeit freigeben, auch rückwirkend."
+- level 3: "Anonym heißt: niemand speichert, wer was gedrückt hat."
+
+## The anonymity mode
+
+The session has one anonymity mode. Set it with
+[`session.open`](commands.md#sessionopen) (`"anonymity"`, default `hidden`)
+or change it with [`session.anonymity`](commands.md#sessionanonymity); a
+change applies from the next round. [`session.state`](events.md#sessionstate)
+always says which mode applies.
+
+| | `hidden` (level 2) | `secret` (level 3) |
+|---|---|---|
+| Who knows an anonymous player's answers | the bridge and every client, with `"hidden": true` | nobody; the computer gets sums or pseudonyms |
+| What a game shows | sums: nothing tied to the player | sums, pseudonyms |
+| The player switches to their name | everything of the session, earlier answers and points included | from then on with the name |
+| Data kept after the game | whatever the game stores | none tied to the player |
+
+- An anonymous round stays summed in both modes.
+- A gateway that does not report a mode (firmware before this API) sends
+  anonymous players' answers with their number: the bridge reports
+  `hidden` for it.
+
+## Two ways to be anonymous
+
+- **Anonymous round**: `round.start` with `"anonymous": true` (`choice` and
+  `scale`). It holds for every player of that round, always at level 3.
+- **Anonymous player**: a player who chose Down while the presenter asked.
+  It holds for the session until the player chooses again.
+
+## What the API sends at level 2 (`hidden`)
+
+Every input event of an anonymous player carries the player's number and
+`"hidden": true`, in every preset.
+
+- [`round.tally`](events.md#roundtally) counts a hidden answer in
+  `answered` (and in `anonymous.answered`) while the round is open, and in
+  `counts` once it is closed.
+- Show nothing of a `hidden` event tied to the player: leave it out of
+  names, rankings and points shown.
+- Keep the player's answers, so that lifting the hiding can show them.
+  When [`player.changed`](events.md#playerchanged) reports `"named": true`,
+  show everything of that player, also the earlier rounds of the session.
+  Back to `"named": false` hides it again.
+
+## What the API sends at level 3 (`secret`)
+
+| Round | Visible player | Anonymous player or anonymous round |
+|---|---|---|
+| `choice`, `scale` | `input.choice` / `input.value` with the number | no input event; the answer counts in `round.tally`: in `answered` while open, in `counts` once closed |
+| `buzz`, `letgo`, `move` | input events with the number | input events with a **pseudonym**: a random number 1000-9999, new in every round, with `"anonymous": true` and without orientation, signal or battery |
+
+- Sums of anonymous players need at least 3 anonymous players in the
+  session. With fewer, their answers stay on the buzzers (each player still
+  sees their own answer and result).
+- `round.winner` and `round.answering` take the pseudonym; the gateway puts
+  the right buzzer on the radio.
+- Keep no score for a pseudonym beyond its round: a new round draws new
+  pseudonyms.
+- `player.joined` shows that a player plays anonymously (`"named": false`),
+  so a screen can count them, but no event ties such a player's answer to the
+  number.
+
+## Why counts come only after closing
+
+If a bar grows the moment a person visibly presses, everybody in the room
+knows what that person chose. So while a round is open, anonymous answers
+show only in the number of answers, at level 2 and at level 3.
+
+## Limits
+
+- What a player shows on their own buzzer, anybody looking at it can see.
+- The gateway keeps each buzzer's current answer in memory during the round,
+  to confirm it to the buzzer and to handle changes. At level 3 it sends no
+  such assignment over USB and forgets it with the next round.
+- The radio frames between buzzer and gateway carry the buzzer's number.

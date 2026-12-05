@@ -27,6 +27,7 @@ class Bridge {
         std::function<void(const uint8_t*, size_t)> send;
         std::function<void(uint8_t)> setChannel;
         std::function<void()> enterQuiet;  // first session: radio belongs to the game
+        std::function<uint32_t(uint32_t, uint32_t)> randomRange;  // inclusive
     };
 
     struct JoinInfo {
@@ -40,7 +41,8 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;    // plays with the animal name (kStatusNamed)
+        bool named;    // plays visibly (playsVisibly)
+        bool chosen;   // the player chose name or anonymous
         bool teacher;  // the teacher device (kStatusTeacher)
         uint8_t lage;  // Lage, 0 = unknown
     };
@@ -77,12 +79,14 @@ class Bridge {
         uint16_t lastRound;
         uint16_t lastSeq;
         uint8_t lage;        // from the last status, 0 = unknown
-        bool named;          // from the last status (kStatusNamed)
+        bool named;          // from the last status: plays visibly (playsVisibly)
+        bool chosen;         // from the last status: the player chose
         bool teacher;        // from the last status (kStatusTeacher)
         uint8_t teacherSeq;  // last QuizTeacher seq passed on, 0 = none
         uint8_t valueLage;   // the value's input orientation, 0 = unknown
         uint8_t keySeq;      // move round: last kseq passed on, kNoKeySeq = none
         bool answerTaken;    // race: the value is the answering device's answer
+        uint16_t pseudonym;  // its number in this round's lines, 0 = none yet
         bool dirtyValue;
         bool dirtyDevice;
         uint32_t seenAt;  // bridge time of its last frame (hub display)
@@ -191,6 +195,7 @@ class Bridge {
             _releaseCount = 0;
             _offChannel = false;
             _review = false;
+            _ask = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -481,6 +486,58 @@ class Bridge {
         return (_devs && n >= 1 && n <= kMaxNumber) ? &_devs[n] : nullptr;
     }
 
+    // A status's flags: the device plays visibly (owner, 2026-12-04: visible
+    // is the default). A device with kStatusVisibleDefault plays visibly
+    // unless its player chose anonymous; an older one only with the name
+    // chosen.
+    static bool playsVisibly(uint8_t flags) {
+        if (flags & kStatusVisibleDefault) return !(flags & kStatusAnonymous);
+        return (flags & kStatusNamed) != 0;
+    }
+    static bool choseNaming(uint8_t flags) {
+        return (flags & (kStatusNamed | kStatusAnonymous)) != 0;
+    }
+
+    // The console asks every player to choose name or anonymous (link
+    // `game session` field ask); the invites carry it while login is open.
+    void setAsk(bool on) { _ask = on; }
+    bool asking() const { return _ask; }
+
+    // Plays anonymously by its own choice. The teacher device and a device
+    // that plays visibly do not; a device without a status yet does.
+    bool selfAnonymous(uint16_t n) const {
+        const Device& d = _devs[n];
+        return !(d.hasStatus && (d.named || d.teacher));
+    }
+
+    // Admitted devices that play anonymously by their own choice.
+    uint16_t selfAnonymousCount() const {
+        uint16_t count = 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].macKnown && selfAnonymous(n)) count++;
+        return count;
+    }
+
+    // The number device n goes by in this round's lines (owner, 2026-12-04):
+    // drawn at random from kPseudonymMin-kPseudonymMax on first use, unique
+    // in the round, gone with the next round.
+    uint16_t pseudonym(uint16_t n) {
+        Device& d = _devs[n];
+        while (d.pseudonym == 0) {
+            uint16_t p = (uint16_t)_random(kPseudonymMin, kPseudonymMax);
+            if (numberOfPseudonym(p) == 0) d.pseudonym = p;
+        }
+        return d.pseudonym;
+    }
+
+    // The device behind a pseudonym of this round, 0 = none.
+    uint16_t numberOfPseudonym(uint16_t p) const {
+        if (!_devs || p < kPseudonymMin) return 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].pseudonym == p) return n;
+        return 0;
+    }
+
     // The running round as the bridge repeats it (hub display).
     struct RoundModel {
         uint16_t id = 0;
@@ -588,6 +645,7 @@ class Bridge {
     uint16_t _fleet = 0;
     bool _login = false;
     bool _review = false;  // the answer review is released (kStateReview)
+    bool _ask = false;     // the console asks for the choice (kInviteAskChoice)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -631,9 +689,16 @@ class Bridge {
     uint8_t _keyCount = 0;
     PendingRelease _releases[kMaxPendingReleases];
     uint8_t _releaseCount = 0;
+    uint32_t _seed = 1;
 
     void _tune(uint8_t ch) {
         if (_io.setChannel) _io.setChannel(ch);
+    }
+
+    uint32_t _random(uint32_t lo, uint32_t hi) {
+        if (_io.randomRange) return _io.randomRange(lo, hi);
+        _seed = _seed * 1103515245u + 12345u;  // host builds without a random source
+        return lo + (_seed >> 8) % (hi - lo + 1);
     }
 
     void _enterPhase(Phase phase, const RoundCmd& c, uint32_t now) {
@@ -749,6 +814,7 @@ class Bridge {
         _fillHeader(m.h, kMsgQuizInvite);
         m.session = _session;
         m.channel = _channel;
+        m.inviteFlags = _ask ? kInviteAskChoice : 0;
         _send(&m, sizeof(m));
     }
 
@@ -908,7 +974,8 @@ class Bridge {
             j.rssi = rssi;
             j.pressed = (m.flags & kStatusPressed) != 0;
             j.rejoin = (m.flags & kStatusRejoin) != 0;
-            j.named = (m.flags & kStatusNamed) != 0;
+            j.named = playsVisibly(m.flags);
+            j.chosen = choseNaming(m.flags);
             j.teacher = (m.flags & kStatusTeacher) != 0;
             j.lage = lage;
             _listener->onJoin(j);
@@ -933,7 +1000,8 @@ class Bridge {
         dv.lastRound = m.lastRoundId;
         dv.lastSeq = m.lastStateSeq;
         dv.lage = lage;
-        dv.named = (m.flags & kStatusNamed) != 0;
+        dv.named = playsVisibly(m.flags);
+        dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
         _setDirtyDevice(n);
         for (uint16_t i = 0; i < _admitCount; i++) {
@@ -980,6 +1048,7 @@ class Bridge {
         dv.valueLage = 0;
         dv.keySeq = kNoKeySeq;
         dv.answerTaken = false;
+        dv.pseudonym = 0;
     }
 
     void _clearDevice(uint16_t n) {

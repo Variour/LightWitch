@@ -1,0 +1,169 @@
+// The message layer of the Buzzer API v1: envelopes, client roles, the one
+// controlling client, and the command table. Transport-free: the Node server
+// (src/node/server.js) and the browser playground attach clients to it.
+//
+// Client: { send(message), name, role } — send gets plain objects.
+import { ApiError, bad } from './errors.js';
+import { API_VERSION } from './bridge.js';
+import { keyToGateway, KEYS } from './names.js';
+
+const ROLES = ['view', 'control'];
+
+export class ApiHost {
+  constructor(core, { sim = null } = {}) {
+    this.core = core;
+    this.sim = sim;
+    this.clients = new Set();
+    this.controller = null;
+    core.on('event', (e) => this.broadcast(e));
+    this.commands = this._commands();
+  }
+
+  attach(client) {
+    client.hello = false;
+    client.role = null;
+    this.clients.add(client);
+  }
+
+  detach(client) {
+    this.clients.delete(client);
+    if (this.controller === client) {
+      this.controller = null;
+      this.broadcast(this._controlEvent());
+    }
+  }
+
+  broadcast(event) {
+    for (const c of this.clients) if (c.hello) c.send(event);
+  }
+
+  _controlEvent() {
+    return { ev: 'control.changed', t: this.core.clock.now() - this.core.startedAt, data: { client: this.controller?.name ?? null } };
+  }
+
+  // One message from a client: { id, cmd, args }. Answers with { re, ok, data | error }.
+  async handle(client, message) {
+    let msg = message;
+    if (typeof msg === 'string') {
+      try {
+        msg = JSON.parse(msg);
+      } catch {
+        client.send({ re: null, ok: false, error: { code: 'bad_json', message: 'not JSON' } });
+        return;
+      }
+    }
+    const re = msg && (typeof msg.id === 'number' || typeof msg.id === 'string') ? msg.id : null;
+    try {
+      if (!msg || typeof msg !== 'object' || typeof msg.cmd !== 'string') throw new ApiError('bad_request', 'a command is { "id": 1, "cmd": "…", "args": {…} }');
+      const data = await this.run(client, msg.cmd, msg.args);
+      client.send({ re, ok: true, data });
+    } catch (err) {
+      client.send({ re, ok: false, error: errorData(err) });
+    }
+  }
+
+  // Runs a command for a client; resolves with its data, throws ApiError.
+  async run(client, cmd, args = {}) {
+    if (args === null || typeof args !== 'object' || Array.isArray(args)) throw bad('args must be an object');
+    const spec = this.commands[cmd];
+    if (!spec) throw new ApiError('unknown_cmd', `unknown command ${cmd}`);
+    if (cmd !== 'hello' && !client.hello && !client.http) throw new ApiError('no_hello', 'send hello first');
+    if (spec.role === 'control') this._needControl(client);
+    if (spec.sim && !this.sim) throw new ApiError('no_simulator', 'the bridge runs without the simulator');
+    return spec.fn(args, client);
+  }
+
+  _needControl(client) {
+    if (client.http) {
+      if (this.controller) throw new ApiError('control_taken', `${this.controller.name} controls the bridge`);
+      return;
+    }
+    if (client.role !== 'control') throw new ApiError('not_allowed', 'this client has the role view');
+    if (this.controller !== client) throw new ApiError('control_taken', `${this.controller?.name ?? 'another client'} controls the bridge; send control.take`);
+  }
+
+  _take(client, force) {
+    if (this.controller && this.controller !== client && !force)
+      throw new ApiError('control_taken', `${this.controller.name} controls the bridge; send control.take with force true`);
+    if (this.controller !== client) {
+      this.controller = client;
+      this.broadcast(this._controlEvent());
+    }
+  }
+
+  _commands() {
+    const core = this.core;
+    const c = (fn) => ({ role: 'control', fn });
+    const simCmd = (fn) => ({ role: 'control', sim: true, fn });
+    return {
+      hello: {
+        role: null,
+        fn: (args, client) => {
+          if (args.api !== undefined && args.api !== API_VERSION) throw new ApiError('version', `this bridge speaks API ${API_VERSION}`);
+          const role = args.role ?? 'view';
+          if (!ROLES.includes(role)) throw bad('role must be view or control');
+          if (args.client !== undefined && (typeof args.client !== 'string' || args.client.length > 64)) throw bad('client must be a name of up to 64 characters');
+          client.name = args.client || client.name || 'client';
+          if (role === 'control') this._take(client, args.force === true);
+          else if (this.controller === client) {
+            this.controller = null;
+            this.broadcast(this._controlEvent());
+          }
+          client.role = role;
+          client.hello = true;
+          return { ...core.snapshot(), role, control: this.controller?.name ?? null, simulator: !!this.sim };
+        },
+      },
+      'state.get': { role: 'view', fn: () => ({ ...core.snapshot(), control: this.controller?.name ?? null, simulator: !!this.sim }) },
+      'control.take': {
+        role: 'view',
+        fn: (args, client) => {
+          if (client.http) throw new ApiError('not_allowed', 'control.take needs a WebSocket client');
+          client.role = 'control';
+          this._take(client, args.force === true);
+          return { control: client.name };
+        },
+      },
+      'session.open': c((a) => core.sessionOpen(a)),
+      'session.close': c(() => core.sessionClose()),
+      'session.anonymity': c((a) => core.sessionAnonymity(a)),
+      'session.ask': c((a) => core.sessionAsk(a)),
+      'session.end': c(() => core.sessionEnd()),
+      'player.release': c((a) => core.playerRelease(a)),
+      'round.start': c((a) => core.roundStart(a)),
+      'round.open': c(() => core.roundOpen()),
+      'round.close': c(() => core.roundClose()),
+      'round.reveal': c((a) => core.roundReveal(a)),
+      'round.winner': c((a) => core.roundWinner(a)),
+      'round.answering': c((a) => core.roundAnswering(a)),
+      'round.countdown': c((a) => core.roundCountdown(a)),
+      'round.end': c(() => core.roundEnd()),
+      'review.set': c((a) => core.reviewSet(a)),
+      'sim.add': simCmd((a) => {
+        const count = a.count ?? 1;
+        if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
+        const named = a.named ?? false;
+        if (typeof named !== 'boolean' && !(typeof named === 'number' && named >= 0 && named <= 1)) throw bad('named must be a boolean or a share 0-1');
+        return { added: this.sim.add({ count, named, lead: a.lead === true }).length };
+      }),
+      'sim.press': simCmd((a) => {
+        if (!KEYS.includes(a.key)) throw bad(`key must be one of ${KEYS.join(', ')}`);
+        const who = a.player ?? a.mac;
+        if (!this.sim.press(who, keyToGateway(a.key))) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
+      }),
+      'sim.crowd': simCmd((a) => {
+        const minMs = a.minMs ?? 800;
+        const maxMs = a.maxMs ?? 6000;
+        if (!Number.isInteger(minMs) || !Number.isInteger(maxMs) || minMs < 0 || maxMs < minMs || maxMs > 120000) throw bad('0 <= minMs <= maxMs <= 120000');
+        return this.sim.crowd({ on: a.on !== false, minMs, maxMs });
+      }),
+      'sim.list': { role: 'view', sim: true, fn: () => ({ buzzers: this.sim.list() }) },
+    };
+  }
+}
+
+export function errorData(err) {
+  if (err instanceof ApiError) return { code: err.code, message: err.message };
+  return { code: 'internal', message: String(err?.message ?? err) };
+}

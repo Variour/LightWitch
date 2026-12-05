@@ -63,11 +63,15 @@ static constexpr uint8_t kStateTilt = 1 << 6;
 // carries the start value.
 static constexpr uint8_t kStateStart = 1 << 7;
 
+// QuizInvite flag: the console asks every player to choose name or
+// anonymous now (owner, 2026-12-04); a member offers the choice only then.
+static constexpr uint8_t kInviteAskChoice = 1 << 0;
+
 struct __attribute__((packed)) QuizInviteMsg {
     QuizHeader h;
     uint16_t session;
     uint8_t channel;
-    uint8_t inviteFlags;  // reserved, 0
+    uint8_t inviteFlags;  // kInviteAskChoice, else 0
 };
 static_assert(sizeof(QuizInviteMsg) == 16, "QuizInviteMsg layout");
 

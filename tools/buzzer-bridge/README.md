@@ -1,0 +1,25 @@
+# Buzzer bridge
+
+The buzzer bridge serves the [Buzzer API v1](../../docs/buzzer-api/README.md)
+on this computer and talks to the gateway (the hub, or one buzzer on a USB
+cable). Build games against the API; the line protocol to the gateway stays
+internal.
+
+```
+npm install
+node bin/buzzer-bridge.js --simulate 12   # virtual gateway and 12 buzzers
+node bin/buzzer-bridge.js                 # the gateway on USB
+```
+
+Open `http://127.0.0.1:8737/` for the playground. Options:
+`node bin/buzzer-bridge.js --help`.
+
+| Command | What it does |
+|---|---|
+| `npm test` | bridge, simulator and server tests |
+| `npm run site` | builds the API docs and the playground as a static site into `site/` |
+
+`src/core` and `src/sim` run in Node and in the browser; `src/node` holds the
+serial port and the HTTP/WebSocket server.
+
+The quiz (rounds, slides, scoring) lives in the BuzzerQuiz repository.

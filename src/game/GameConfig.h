@@ -57,6 +57,14 @@ static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffe
 static constexpr uint16_t kUsbRxBufferBytes = 1024;
 // firmware: longest queued event line (hello, join and error lines stay well below).
 static constexpr uint16_t kEventLineMax = 320;
+// owner (2026-12-04): a device that plays anonymously by its own choice gives
+// no value under its number. In choice and scale the link reports the sums of
+// these devices, and only while at least this many take part.
+static constexpr uint16_t kSelfAnonMin = 3;
+// owner (2026-12-04): in race and move such a device appears under a number of
+// this range, drawn anew for every round.
+static constexpr uint16_t kPseudonymMin = 1000;
+static constexpr uint16_t kPseudonymMax = 9999;
 
 // ── Radio receive queue ──────────────────────────────────────────────────────
 static constexpr uint8_t kRxQueueBridge = 64;       // fixed v0: 64 frames on the bridge
