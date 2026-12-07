@@ -1054,6 +1054,10 @@ class Link : public Bridge::Listener {
                               "allow takes hochkant, quer, quer-links and liegend");
                     return false;
                 }
+                if (mask & lageBit((Lage)l)) {
+                    _badField(id, cmd, "allow", "allow names an orientation twice");
+                    return false;
+                }
                 mask |= lageBit((Lage)l);
             }
             Lage need = requiredLage(c.hold);
