@@ -89,6 +89,13 @@ export class GatewayLink extends Emitter {
     });
   }
 
+  // Sends a command that takes no reply (game leds); false while not connected.
+  send(command) {
+    if (this.state !== 'connected') return false;
+    this._write(command);
+    return true;
+  }
+
   _write(obj) {
     this.lastTx = this.clock.now();
     this.emit('tx', obj);

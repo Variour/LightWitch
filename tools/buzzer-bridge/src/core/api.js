@@ -6,6 +6,7 @@
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
 import { keyToGateway, KEYS } from './names.js';
+import { ORIENTATIONS, orientationToGateway } from './direct.js';
 
 const ROLES = ['view', 'control'];
 
@@ -139,6 +140,12 @@ export class ApiHost {
       'round.countdown': c((a) => core.roundCountdown(a)),
       'round.end': c(() => core.roundEnd()),
       'review.set': c((a) => core.reviewSet(a)),
+      'scene.set': c((a) => core.scenes.set(a)),
+      'scene.clear': c((a) => core.scenes.clear(a)),
+      'effect.play': c((a) => core.scenes.flash(a)),
+      'direct.begin': c((a) => core.direct.begin(a)),
+      'direct.leds': c((a) => core.direct.leds(a)),
+      'direct.end': c((a) => core.direct.end(a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
@@ -157,6 +164,12 @@ export class ApiHost {
         const maxMs = a.maxMs ?? 6000;
         if (!Number.isInteger(minMs) || !Number.isInteger(maxMs) || minMs < 0 || maxMs < minMs || maxMs > 120000) throw bad('0 <= minMs <= maxMs <= 120000');
         return this.sim.crowd({ on: a.on !== false, minMs, maxMs });
+      }),
+      'sim.orient': simCmd((a) => {
+        const lage = orientationToGateway(a.orientation);
+        if (!lage) throw bad(`orientation must be one of ${ORIENTATIONS.join(', ')}`);
+        if (!this.sim.orient(a.player, lage)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
       }),
       'sim.list': { role: 'view', sim: true, fn: () => ({ buzzers: this.sim.list() }) },
     };
