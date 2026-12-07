@@ -402,12 +402,20 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     // Given: its colour, pulsing until the bridge confirms it.
     uint8_t lvl = p.confirmed() ? kLevelGiven : pulseLevel(now);
     px[logicalLed(l, answers[val - 1])] = scaleRgb(own, lvl);
-    if (p.rule().release) enterLed = scaleRgb(colorRgb(Color::White), kLevelRelease);
+    // The centre key can take it back: white at kLevelRelease, brightening
+    // while it is held toward kReleaseHoldMs.
+    if (p.rule().release) {
+        uint32_t held = p.enterHeldMs(now);
+        if (held > kReleaseHoldMs) held = kReleaseHoldMs;
+        uint8_t lvl =
+            (uint8_t)(kLevelRelease + (kLevelBright - kLevelRelease) * held / kReleaseHoldMs);
+        enterLed = scaleRgb(colorRgb(Color::White), lvl);
+    }
     px[logicalLed(l, Key::Enter)] = enterLed;
     renderRingClock(p, now, scaleRgb(own, kLevelGiven), px);
 }
 
-// An orientation that waits for Enter (owner, 2026-11-28, hold frei): one
+// An orientation that waits for Enter (owner, 2026-11-28; hold waehlen): one
 // white light runs around the ring toward the turn the change animation
 // will take, once per kLageOfferRunMs; Enter pulses white.
 inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb* px) {
@@ -461,11 +469,13 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     }
     if (p.state() != S::Member) return;
 
-    // Status dot; locked by the round's hold it pulses slowly white.
+    // Status dot; while the device does not meet a required hold (owner,
+    // 2026-12-07: also between rounds) it pulses slowly white.
     bool locked = p.locked();
+    bool missing = p.lageRequested() && !p.lageFulfilled();
     if (p.gatewayAgeMs(now) >= kNoGatewayWarnMs) {
         if (blinkOn(now)) px[kZones.dot] = scaleRgb(colorRgb(Color::Orange), kLevelDimmed);
-    } else if (locked) {
+    } else if (missing) {
         px[kZones.dot] = scaleRgb(colorRgb(Color::White),
                                   softPulse(now, kLockPulseMs, kLevelFaint, kLevelBright));
     } else {
@@ -565,8 +575,11 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     // Held centre key: the column shows the answer review instead.
     if (p.reviewShown()) renderReview(p, px);
 
-    // Admitted: ring green for 2 s.
-    if (p.admittedAgeMs(now) < kAdmittedShowMs) fillRing(kZones, px, colorRgb(Color::Green));
+    // Admitted: ring green for 2 s. A required hold met: green for
+    // kLageFulfilledShowMs.
+    if (p.admittedAgeMs(now) < kAdmittedShowMs ||
+        (p.fulfilledSeen() && p.lageFulfilled() && now - p.fulfilledMs() < kLageFulfilledShowMs))
+        fillRing(kZones, px, colorRgb(Color::Green));
 }
 
 }  // namespace game

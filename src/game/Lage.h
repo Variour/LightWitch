@@ -28,17 +28,33 @@ inline const char* lageName(uint8_t l) {
     return l >= 1 && l < kLageCount ? kLageNames[l] : nullptr;
 }
 
-// Round field `hold`.
+// Round field `hold`. Owner (2026-12-07): a device turns only when the
+// console asks for it, never by itself, and the console can set one
+// orientation for everyone without each player turning and confirming.
 enum class Hold : uint8_t {
-    Frei = 0,      // owner (2026-11-28): a new orientation waits for Enter (lageOffer)
-    Hochkant = 1,  // required orientation; locked in any other
-    Quer = 2,      // required; quer-links counts as quer
+    Frei = 0,      // the key mapping in use stays; the device offers nothing
+    Hochkant = 1,  // required: the mapping switches at once; locked until the device fits
+    Quer = 2,      // required; quer-links fits as well unless `allow` leaves it out
     Liegend = 3,   // required
     Fest = 4,      // the orientation at the open stays for the whole round
     Auto = 5,      // the device follows its orientation by itself
+    Waehlen = 6,   // a new orientation waits for Enter (lageOffer)
 };
-static constexpr uint8_t kHoldCount = 6;
-static constexpr const char* kHoldNames[] = {"frei", "hochkant", "quer", "liegend", "fest", "auto"};
+static constexpr uint8_t kHoldCount = 7;
+static constexpr const char* kHoldNames[] = {"frei", "hochkant", "quer",   "liegend",
+                                             "fest", "auto",     "waehlen"};
+
+// Allowed orientations (link `allow`): one bit per Lage, hochkant bit 0 to
+// liegend bit 3. 0 means all. They travel in the high nibble of
+// QuizState.hold, the Hold in its low nibble.
+static constexpr uint8_t kLageAll = 0x0F;
+static constexpr uint8_t kHoldModeMask = 0x0F;
+
+inline uint8_t lageBit(Lage l) {
+    return (uint8_t)l >= 1 && (uint8_t)l < kLageCount ? (uint8_t)(1u << ((uint8_t)l - 1)) : 0;
+}
+
+inline uint8_t holdByte(Hold h, uint8_t allow) { return (uint8_t)((uint8_t)h | allow << 4); }
 
 // The orientation a hold requires, Unknown for frei and fest.
 inline Lage requiredLage(Hold h) {
@@ -57,9 +73,14 @@ inline Lage requiredLage(Hold h) {
 // Unknown behaves as Hochkant.
 inline Lage effectiveLage(Lage l) { return l == Lage::Unknown ? Lage::Hochkant : l; }
 
-// Whether a device in orientation l meets the required one; quer-links counts as quer.
-inline bool lageFits(Lage l, Lage required) {
-    return l == required || (required == Lage::Quer && l == Lage::QuerLinks);
+// The orientations that meet a required hold: `allow` when given, else the
+// required one (quer with quer-links). 0 for the other holds.
+inline uint8_t fitMask(Hold h, uint8_t allow) {
+    Lage need = requiredLage(h);
+    if (need == Lage::Unknown) return 0;
+    if (allow != 0) return allow;
+    return need == Lage::Quer ? (uint8_t)(lageBit(Lage::Quer) | lageBit(Lage::QuerLinks))
+                              : lageBit(need);
 }
 
 // Logical inputs. Up, right, down and left are the round's direction keys
@@ -205,8 +226,8 @@ inline uint32_t lageAnimMs(Lage from, Lage to) {
 // rest it reads about +1 g on the axis that points up.
 //
 // Axes derived from the routed board (buzzerboard hardware/buzzerboard.kicad_pcb)
-// and the datasheet (ST DocID030071 Rev 3). UNVERIFIED: check on the first
-// boards (bring-up), one position at a time. U5 sits on B.Cu at
+// and the datasheet (ST DocID030071 Rev 3), confirmed on the boards by the
+// owner (2026-12-07). U5 sits on B.Cu at
 // (47.403, 104.144), rotation 180; pad 1 (SDO/SA0, +3V3) at (48.566, 103.394),
 // pads 2-4 below it in +y, pad 14 (SDA) to its left at x 47.903 (board
 // coordinates seen from the front, x right, y down toward the bottom edge,

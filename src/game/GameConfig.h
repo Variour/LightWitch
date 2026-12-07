@@ -108,10 +108,16 @@ static constexpr uint32_t kLagePollMs = 100;
 static constexpr float kLageTiltMinG = 0.5f;
 static constexpr float kLageAxisCos = 0.866f;
 static constexpr float kLageFlatG = 0.8f;
-// owner (2026-11-28): with hold frei a new orientation does not switch by
-// itself: one white light runs around the ring once per kLageOfferRunMs
-// (toward the turn) and Enter pulses; Enter takes it.
+// owner (2026-11-28, since 2026-12-07 only with hold waehlen): a new
+// orientation does not switch by itself: one white light runs around the ring
+// once per kLageOfferRunMs (toward the turn) and Enter pulses; Enter takes it.
 static constexpr uint32_t kLageOfferRunMs = 1400;
+// firmware: a device that comes to meet a required hold shows a green ring
+// this long.
+static constexpr uint32_t kLageFulfilledShowMs = 1000;
+// owner (2026-12-07): the centre key takes an answer back only when held this
+// long; a tap does nothing to it.
+static constexpr uint32_t kReleaseHoldMs = 1000;
 static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a device keeps
 // firmware: accepted presses the bridge holds until their USB line is written.
 static constexpr uint8_t kKeyQueueBridge = 64;
@@ -126,7 +132,8 @@ static constexpr uint32_t kLiveRepeatGapMs = 150;
 // below 3 changes per second; then one LED runs through the column.
 static constexpr uint32_t kLageAnimStepMs = 350;
 static constexpr uint32_t kLageAnimColumnMs = 720;
-// firmware: status dot pulse while the round's hold locks the device (0.5 Hz).
+// firmware: status dot pulse while the device does not meet a required hold
+// (0.5 Hz).
 static constexpr uint32_t kLockPulseMs = 2000;
 
 // ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────

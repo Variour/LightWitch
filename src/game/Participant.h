@@ -24,12 +24,19 @@ namespace game {
 //
 // Orientation (firmware spec "Lage v0"): the sensor's position goes through
 // LageFilter; keys are read as logical inputs in the orientation whose
-// mapping applies (inputLage()). With hold frei (owner, 2026-11-28) a newly
-// accepted orientation with another mapping waits for Enter (lageOffer());
-// hold auto takes it by itself, a required hold switches to it on its own,
-// fest keeps the mapping of the open. The mapping changes after the change
-// animation. Liegend keeps the mapping in use. In a move round each press is
-// a key event with its own counter, repeated until the bridge's echo shows it.
+// mapping applies (inputLage()). Owner (2026-12-07): the device turns only
+// when the console asks. Hold frei keeps the mapping in use; with waehlen a
+// newly accepted, allowed orientation with another mapping waits for Enter
+// (lageOffer()); auto takes it by itself; a required hold switches every
+// device to its mapping at once and locks the keys until the device fits;
+// fest keeps the mapping of the open. Keys take a new mapping at once, its
+// change animation runs on top. Liegend keeps the mapping in use. In a move
+// round each press is a key event with its own counter, repeated until the
+// bridge's echo shows it.
+//
+// The centre key (owner, 2026-12-07: much more robust against misuse) counts
+// on its release, and only when no direction key was held during the press.
+// It takes an answer back only when held for kReleaseHoldMs.
 // While login is open and no round runs, the device reports the keys it holds
 // and its orientation on every change (QuizLive), for the console's live view.
 //
@@ -79,6 +86,7 @@ class Participant {
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
+        uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only the first answer counts (kStateFirstOnly)
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
         bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
@@ -231,11 +239,16 @@ class Participant {
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
         _serviceLive(now);
-        if (!pressed && k == Key::Enter) _enterTookLage = false;
-        if (_state == State::Member && !_teacher && k == Key::Buzz && letgoRound()) {
+        bool player = _state == State::Member && !_teacher;
+        if (player && k == Key::Buzz && letgoRound()) {
             _letgoKey(pressed, ms, now);
             return;
         }
+        if (player && k == Key::Enter) {
+            _enterEdge(pressed, ms, now);
+            return;
+        }
+        if (player && pressed && _isDirection(k)) _enterClean = false;
         if (!pressed) {
             if (_teacher && k == _teacherDown) {
                 if (!_teacherHeld && _state == State::Member) _teacherSend(k, false, now);
@@ -303,6 +316,7 @@ class Participant {
         _serviceSend(now);
         _serviceKeys(now);
         _serviceRepeat(now);
+        _serviceEnterHold(now);
         _serviceLive(now);
         if ((int32_t)(now - _nextStatusAt) >= 0) {
             _sendStatus(0);
@@ -340,7 +354,8 @@ class Participant {
     // The anonymous result shown on Enter: since when, or false.
     bool peeking(uint32_t now) const { return _peeked && now - _peekMs < kPeekMs; }
     uint32_t peekMs() const { return _peekMs; }
-    // Enter releases the answer given now (InputRule::release).
+    // The centre key held for kReleaseHoldMs takes back the answer given now
+    // (InputRule::release).
     bool releasable(uint32_t ms) const {
         // A counter's value set but not logged in yet goes in with Enter.
         if (_rule.mode == InputMode::Counter && !answerLocked()) return false;
@@ -398,11 +413,11 @@ class Participant {
     // The answer review shows (owner, 2026-11-10): the console released it
     // (link `game review`), the centre key is held, and the device takes no
     // input: no round is open and it has no answer turn.
-    // Not on the teacher device, and not while Enter takes an orientation
-    // (owner, 2026-11-28: then the centre key does nothing else).
+    // Not on the teacher device, and not while an orientation waits for
+    // Enter (owner, 2026-11-28: then the centre key does nothing else).
     bool reviewShown() const {
         return _state == State::Member && !_teacher && _round.review &&
-               _down[(uint8_t)Key::Enter] && !_enterTookLage && lageOffer() == Lage::Unknown &&
+               _down[(uint8_t)Key::Enter] && lageOffer() == Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
     }
     // The questions in the review since the join, the newest kScoreCount;
@@ -412,20 +427,46 @@ class Participant {
 
     // The accepted orientation (reported in status frames), Unknown until one is.
     Lage lage() const { return _lage.accepted(); }
-    // The orientation that waits for Enter (hold frei, owner 2026-11-28), else
-    // Unknown: the device stands in an orientation whose key mapping differs
-    // from the one in use. Liegend keeps the mapping in use; another hold,
-    // the change animation, a tilt round and the teacher device offer nothing.
+    // The orientation that waits for Enter, else Unknown: only while the
+    // console asks for a choice (hold waehlen, owner 2026-12-07), the device
+    // stands in an allowed orientation whose key mapping differs from the one
+    // in use. Liegend keeps the mapping in use; the change animation, a tilt
+    // round and the teacher device offer nothing.
     Lage lageOffer() const {
         if (_state != State::Member || _teacher || _anim.on) return Lage::Unknown;
-        if (_round.known && (_round.hold != Hold::Frei || _round.tilt)) return Lage::Unknown;
+        if (!_round.known || _round.hold != Hold::Waehlen || _round.tilt) return Lage::Unknown;
         Lage a = _lage.accepted();
-        if (a == Lage::Unknown || a == Lage::Liegend) return Lage::Unknown;
+        if (a == Lage::Unknown || a == Lage::Liegend || !_allowed(a)) return Lage::Unknown;
         if (lageRotation(a) == lageRotation(_shown)) return Lage::Unknown;
         return a;
     }
-    // The orientation whose key mapping and display apply now.
-    Lage inputLage() const { return _shown; }
+    // The orientation whose key mapping applies now: during the change
+    // animation already the new one.
+    Lage inputLage() const { return _anim.on ? _anim.to : _shown; }
+
+    // The console asks for an orientation (a required hold), also between
+    // rounds; not in a closed round, which shows its result.
+    bool lageRequested() const {
+        return _state == State::Member && !_teacher && _round.known &&
+               requiredLage(_round.hold) != Lage::Unknown &&
+               !(_round.type != RoundType::Idle && _round.phase == Phase::Closed);
+    }
+    // The device stands in an orientation that meets the request.
+    bool lageFulfilled() const {
+        Lage a = _lage.accepted();
+        return lageRequested() && a != Lage::Unknown &&
+               (fitMask(_round.hold, _round.allow) & lageBit(a)) != 0;
+    }
+    // When the device last came to meet a request it did not meet before.
+    uint32_t fulfilledMs() const { return _fulfilledMs; }
+    bool fulfilledSeen() const { return _fulfilledSeen; }
+
+    // How long the centre key has been held toward taking an answer back, 0
+    // when it is not held cleanly.
+    uint32_t enterHeldMs(uint32_t now) const {
+        if (!_down[(uint8_t)Key::Enter] || !_enterClean || _enterHoldDone) return 0;
+        return now - _enterAt;
+    }
     const LageAnim& lageAnim() const { return _anim; }
     uint8_t pressCount() const { return _logCount; }
     const Press& press(uint8_t i) const { return _log[i]; }
@@ -434,11 +475,10 @@ class Participant {
     // reported (announced and open; a closed round shows its result). An
     // unknown orientation never locks.
     bool locked() const {
-        if (!_round.known || _round.type == RoundType::Idle || _round.phase == Phase::Closed ||
-            _shown == Lage::Unknown)
+        if (!_round.known || _round.type == RoundType::Idle || _round.phase == Phase::Closed)
             return false;
-        Lage need = requiredLage(_round.hold);
-        return need != Lage::Unknown && !lageFits(_shown, need);
+        Lage a = _lage.accepted();
+        return lageRequested() && a != Lage::Unknown && !lageFulfilled();
     }
 
     // Whether key k accepts input at moment ms (round format v0: free keys in
@@ -585,6 +625,9 @@ class Participant {
     Lage _shown = Lage::Unknown;
     Lage _chosen = Lage::Unknown;  // the mapping to show: Enter, hold auto or a required hold
     LageAnim _anim;
+    bool _lageMissed = false;     // a request was open and not met
+    bool _fulfilledSeen = false;  // _fulfilledMs is set
+    uint32_t _fulfilledMs = 0;
     // Live view (QuizLive): what went out last.
     bool _liveSent = false;
     uint16_t _liveKeys = 0;
@@ -597,8 +640,12 @@ class Participant {
     uint32_t _downAt[11] = {};
     Key _repeatKey = Key::None;  // the last key pressed, for the scale repeat
     uint32_t _repeatAt = 0;
-    uint32_t _comboFrom = 0;      // the leave combination counts from here on
-    bool _enterTookLage = false;  // the Enter held now took an orientation
+    uint32_t _comboFrom = 0;  // the leave combination counts from here on
+    // The centre key: pressed at, no direction key held during the press,
+    // its hold took an answer back.
+    uint32_t _enterAt = 0;
+    bool _enterClean = false;
+    bool _enterHoldDone = false;
 
     uint32_t _rand(uint32_t lo, uint32_t hi) {
         return _io.randomRange ? _io.randomRange(lo, hi) : lo;
@@ -689,7 +736,8 @@ class Participant {
     void _onState(const uint8_t* d, size_t len, uint32_t now) {
         QuizStateMsg m;
         if (!decodeFrame(d, len, kMsgQuizState, m)) return;
-        if (m.roundType >= kRoundTypeCount || m.phase >= kPhaseCount || m.hold >= kHoldCount)
+        if (m.roundType >= kRoundTypeCount || m.phase >= kPhaseCount ||
+            (m.hold & kHoldModeMask) >= kHoldCount)
             return;
         // The bridge sends only its current state, in order over one hop, so
         // any frame that differs from the applied state is the newer one. A
@@ -737,7 +785,8 @@ class Participant {
             _round.winner = m.winner;
             _round.correct = m.correct;
             _round.winnerWrong = winnerWrong;
-            _round.hold = (Hold)m.hold;
+            _round.hold = (Hold)(m.hold & kHoldModeMask);
+            _round.allow = (uint8_t)(m.hold >> 4);
             _round.firstOnly = (m.h.flags & kStateFirstOnly) != 0;
             _round.rainbow = (m.h.flags & kStateRainbow) != 0;
             _round.anonymous = (m.h.flags & kStateAnonymous) != 0;
@@ -941,7 +990,8 @@ class Participant {
                m.phase == (uint8_t)r.phase && m.keyMask == r.keyMask &&
                memcmp(m.keyColor, r.keyColor, sizeof(r.keyColor)) == 0 && m.scaleMin == r.min &&
                m.scaleMax == r.max && m.redMax == r.redMax && m.greenMin == r.greenMin &&
-               m.winner == r.winner && m.correct == r.correct && m.hold == (uint8_t)r.hold &&
+               m.winner == r.winner && m.correct == r.correct &&
+               m.hold == holdByte(r.hold, r.allow) &&
                ((m.h.flags & kStateFirstOnly) != 0) == r.firstOnly &&
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
@@ -993,11 +1043,10 @@ class Participant {
         // Enter takes an orientation that waits for it, and does nothing else.
         if (phys == Key::Enter && lageOffer() != Lage::Unknown) {
             _chosen = lageOffer();
-            _enterTookLage = true;
             return;
         }
         if (locked()) return;
-        Key k = roundKey(logicalInput(_shown, phys));
+        Key k = roundKey(logicalInput(inputLage(), phys));
         if (namingOpen(now) && (k == Key::Up || k == Key::Down)) {
             _setNaming(k == Key::Up ? Naming::Named : Naming::Anonymous, now);
             return;
@@ -1016,10 +1065,6 @@ class Participant {
         if (k == Key::Enter && anonymousResolved()) {
             _peeked = true;
             _peekMs = now;
-            return;
-        }
-        if (k == Key::Enter && releasable(ms)) {
-            _setValue(kNoValue, ms, now, 0);  // the bridge holds no value again
             return;
         }
         if (!keyFree(k, ms)) {
@@ -1074,7 +1119,7 @@ class Participant {
             _val = v;
             _reported = false;
             _inputMs = ms;
-            _valLage = (uint8_t)_shown;
+            _valLage = (uint8_t)inputLage();
             _confirmed = false;
             _sendArmed = false;
             return;
@@ -1102,7 +1147,7 @@ class Participant {
         if ((int32_t)(now - _repeatAt) < 0) return;
         _repeatAt = now + kScaleRepeatMs;
         if (locked()) return;
-        Key k = roundKey(logicalInput(_shown, _repeatKey));
+        Key k = roundKey(logicalInput(inputLage(), _repeatKey));
         if (keyFree(k, now)) _counterStep(k, now, now);
     }
 
@@ -1112,7 +1157,7 @@ class Participant {
             for (uint8_t i = 1; i < _logCount; i++) _log[i - 1] = _log[i];
             _logCount--;
         }
-        _log[_logCount++] = Press{_kseq, k, phys, _shown};
+        _log[_logCount++] = Press{_kseq, k, phys, inputLage()};
         _keysRetryMs = 0;
         _nextKeysAt = now;
         _serviceKeys(now);
@@ -1139,34 +1184,94 @@ class Participant {
         return _chosen;
     }
 
-    // A newly accepted orientation goes out at once; its key mapping applies
-    // once its change animation has run. Hold auto and a required hold take
-    // it by themselves (auto keeps the mapping when the device lies flat).
+    bool _allowed(Lage l) const { return _round.allow == 0 || (_round.allow & lageBit(l)) != 0; }
+
+    // A newly accepted orientation goes out at once. Hold auto takes it by
+    // itself; a required hold sets its mapping at once (owner, 2026-12-07:
+    // the console sets the orientation for everyone), or the one the device
+    // stands in when that fits as well (quer-links for quer). Keys follow a
+    // new mapping at once; the change animation shows it. A mapping with the
+    // same keys and display (hochkant and liegend) switches without one.
     void _tickLage(uint32_t now) {
         if (_lage.tick(now) && _state == State::Member) _sendStatus(0);
         Lage a = _lage.accepted();
-        if (_round.known && a != Lage::Unknown &&
-            ((_round.hold == Hold::Auto && a != Lage::Liegend) ||
-             requiredLage(_round.hold) != Lage::Unknown))
-            _chosen = a;
-        if (_anim.on && now - _anim.start >= lageAnimMs(_anim.from, _anim.to)) {
+        if (_round.known) {
+            Lage need = requiredLage(_round.hold);
+            if (need != Lage::Unknown)
+                _chosen = a != Lage::Unknown && a != Lage::Liegend &&
+                                  (fitMask(_round.hold, _round.allow) & lageBit(a))
+                              ? a
+                              : need;
+            else if (_round.hold == Hold::Auto && a != Lage::Unknown && a != Lage::Liegend &&
+                     _allowed(a))
+                _chosen = a;
+        }
+        // A new target during the animation starts the next one at once.
+        Lage target = _targetLage();
+        if (_anim.on &&
+            (now - _anim.start >= lageAnimMs(_anim.from, _anim.to) || target != _anim.to)) {
             _shown = _anim.to;
             _anim.on = false;
         }
-        Lage target = _targetLage();
         if (!_anim.on && target != _shown) {
-            _anim.on = true;
-            _anim.from = _shown;
-            _anim.to = target;
-            _anim.start = now;
+            if (lageRotation(target) == lageRotation(_shown)) {
+                _shown = target;
+            } else {
+                _anim.on = true;
+                _anim.from = _shown;
+                _anim.to = target;
+                _anim.start = now;
+                if (_state == State::Member) _sendStatus(0);
+            }
         }
+        // A request met after it was not: shown once (kLageFulfilledShowMs).
+        bool requested = lageRequested();
+        bool met = lageFulfilled();
+        if (requested && !met) {
+            _lageMissed = true;
+        } else if (met && _lageMissed) {
+            _lageMissed = false;
+            _fulfilledMs = now;
+            _fulfilledSeen = true;
+        } else if (!requested) {
+            _lageMissed = false;
+        }
+    }
+
+    static bool _isDirection(Key k) {
+        return k == Key::Up || k == Key::Right || k == Key::Down || k == Key::Left;
+    }
+
+    // The centre key of a player (owner, 2026-12-07): it counts on its
+    // release, and only when no direction key was held during the press, so
+    // rolling over the D-pad or pressing the centre "to confirm" right after a
+    // direction does nothing. Held for kReleaseHoldMs it takes the answer
+    // back (_serviceEnterHold); that press then counts for nothing else.
+    void _enterEdge(bool pressed, uint32_t ms, uint32_t now) {
+        if (pressed) {
+            _enterAt = ms;
+            _enterHoldDone = false;
+            _enterClean = !(_down[(uint8_t)Key::Up] || _down[(uint8_t)Key::Right] ||
+                            _down[(uint8_t)Key::Down] || _down[(uint8_t)Key::Left]);
+            return;
+        }
+        bool tap = _enterClean && !_enterHoldDone;
+        _enterClean = false;
+        if (tap) _onMemberPress(Key::Enter, _enterAt, now);
+    }
+
+    void _serviceEnterHold(uint32_t now) {
+        if (_teacher || enterHeldMs(now) < kReleaseHoldMs) return;
+        if (locked() || !releasable(_enterAt)) return;
+        _enterHoldDone = true;
+        _setValue(kNoValue, now, now, 0);  // the bridge holds no value again
     }
 
     void _setValue(uint8_t v, uint32_t ms, uint32_t now, uint32_t delayMs) {
         _val = v;
         _vseq++;
         _inputMs = ms;
-        _valLage = (uint8_t)_shown;
+        _valLage = (uint8_t)inputLage();
         _confirmed = false;
         _sendArmed = true;
         _retryMs = 0;
@@ -1330,7 +1435,9 @@ class Participant {
         m.rssi = _lastRssi;
         m.lastRoundId = _round.known ? _round.id : 0;
         m.lastStateSeq = _round.known ? _round.seq : 0;
-        m.lage = (uint8_t)_lage.accepted();
+        // Low nibble: the orientation the device stands in; high nibble: the
+        // key mapping in use (hochkant until one is chosen).
+        m.lage = (uint8_t)((uint8_t)_lage.accepted() | (uint8_t)effectiveLage(inputLage()) << 4);
         _send(&m, sizeof(m));
     }
 
