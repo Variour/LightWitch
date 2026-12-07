@@ -336,15 +336,15 @@ components:
     Layers:
       type: array
       items: { $ref: '#/components/schemas/Layer' }
-      minItems: 1
+      minItems: 0
       maxItems: 4
+      description: '[] keeps the buzzer dark'
 
     Binding:
       type: object
       required: [do]
       properties:
         do: { type: string, enum: [choose, release, buzz, adjust, confirm, action, none] }
-        value: { type: integer, minimum: 1, maximum: 254, description: choose }
         by: { type: integer, enum: [1, -1], description: adjust }
         name: { type: string, pattern: '^[a-z0-9_-]{1,24}$', description: action }
 
@@ -377,7 +377,7 @@ components:
         - type: object
           required: [players]
           properties:
-            players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, uniqueItems: true }
+            players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, maxItems: 60, uniqueItems: true }
 
     SceneSetArgs:
       type: object

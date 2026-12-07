@@ -30,7 +30,11 @@ this release, and the [simulator](simulator.md) has it.
   `direct.leds` they are dark.
 - `direct.end {players}`: back to the running round or scene; without
   `players` everybody. Reply `{players}`: who is still in direct mode.
-- The end of the session ends direct mode.
+- The end of the session ends direct mode. When the gateway links again
+  (after a restart, or a new USB connection), the bridge sends direct mode
+  and each player's last picture once more.
+- [`effect.play`](scenes.md#flash-effectplay) leaves buzzers in direct mode
+  out.
 - [`direct.state`](events.md#directstate) `{players}` comes on every change;
   [`state.get`](commands.md#stateget) has `direct`.
 
@@ -64,6 +68,8 @@ do not turn with the orientation:
 - The bridge sends at most 20 updates per second per player. An update that
   comes faster replaces the one still waiting, so the latest picture always
   arrives. Reply `{}`.
+- Let nothing blink faster than three times a second, as the buzzers' own
+  display keeps it.
 
 ## Keys and orientation
 
@@ -73,7 +79,8 @@ do not turn with the orientation:
   `l1`, `l2`, `r1`, `r2` of boards that have them), not turned with the
   orientation.
 - [`input.sensor`](events.md#inputsensor) `{player, orientation}` whenever
-  the orientation changes: `upright`, `sideways`, `sideways-left`, `flat`.
+  the buzzer takes a new orientation (held steady for 2 s): `upright`,
+  `sideways`, `sideways-left`, `flat`.
 
 ## Anonymity
 

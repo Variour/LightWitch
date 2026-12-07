@@ -2,7 +2,8 @@
 
 A LightWitch device speaks NDJSON on its USB serial port (USB-Serial-JTAG on
 the ESP32-C5/S3, the UART bridge on the ESP32). One JSON object per line, at
-most 512 bytes per line in both directions. Commands carry `"ns"` and
+most 512 bytes per line in both directions (2048 to a gateway with `caps`,
+see "Scenes and direct mode"). Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
@@ -733,10 +734,11 @@ start, lets go after it, and the console decides who wins.
 
 ## Scenes and direct mode (`caps`)
 
-A gateway lists what it offers beyond the rounds above in its reply to
-`link hello`, as `caps`; the bridge reports it as `gateway.features`
-(docs/buzzer-api/). A gateway that sends no `caps` has none of the lines in
-this section.
+Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
+in its reply to `link hello` as `caps`; the bridge reports them as
+`gateway.features` (docs/buzzer-api/). A gateway that sends no `caps` has
+none of the lines in this section. Gateway and buzzers need the same
+firmware for them.
 
 `{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0},"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"uptimeMs":5120,"caps":["direct","scene"]}`
 
@@ -745,48 +747,57 @@ this section.
 | `scene` | `show` in `game round`, `game scene`, `game effect` |
 | `direct` | `game direct`, `game leds`, the events `raw` and `sensor` |
 
-Every line stays within the 512 bytes of the link; the bridge keeps a
-round's `show` and the target lists that small.
+A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
+with `show` fits; its lines to the computer stay below 320 bytes. A longer
+line gets `line_too_long`, "line longer than 2048 bytes".
+
+The radio frames behind these lines (message types 54-59) are in
+docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59".
 
 ### Layers
 
-`show` in `game round` and in `game scene` is made of layers, drawn bottom
-to top, 1-4 per list:
+`show` in `game round` and in `game scene` is made of layers, 0-4 per list,
+drawn bottom to top over a dark device (`[]` keeps every LED dark):
 
 `{"zone":"ring","pattern":"fill","color":"#ffaa00"}`
 
 | Field | Values |
 |---|---|
-| `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys (`up`, `right`, `down`, `left`, `enter`), all five in `game scene`. `all`: column, ring, dot and those keys |
-| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (soft, about 1 s), `blink` (1 Hz), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction), `timer` (column or ring: runs down over the countdown of `game countdown`, full without one) |
-| `color` | `#rrggbb`. In `game round` also `$choice` (states `chosen`, `closed`, `right`, `wrong`: the direction colour of the key whose value the device holds, white for `buzz`, dark without a value) and `$key` (zone `keys`: each key in its direction colour, see "Answer keys") |
-| `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: the device's value within the input rule's `min`-`max` (the round's `min`-`max` without a counter), the value set before the confirm key included |
+| `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys among `up`, `right`, `down`, `left`, `enter`; all five in `game scene`. `all`: column, ring, dot and those keys |
+| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring corners clockwise from the upper right: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
+| `color` | `#rrggbb` (either case). In `game round` also `$choice` (the direction colour of the own answer's key; nothing without an own answer) and `$key` (zone `keys` only: each key in its direction colour, see "Answer keys") |
+| `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: (value - min + 1) / (max - min + 1) for the device's value, before the first tap its start value |
 
-`bad_field` with `field` `show` names what is wrong, e.g. "show.open: color
-must be #rrggbb, $choice or $key".
+The status dot's gateway warning and hold lock, the orientation offer, the
+name choice and the change animation stay over the layers.
 
 ### `show` in `game round` (cap `scene`)
 
 `{"ns":"game","cmd":"round","round":23450,"type":"choice","phase":"open","keys":{"left":"white","right":"white","enter":"white"},"input":{"mode":"pick","values":{"left":4,"right":2},"release":true},"show":{"open":[{"zone":"keys","pattern":"fill","color":"$key"}],"chosen":[{"zone":"ring","pattern":"fill","color":"$choice"}],"right":[{"zone":"all","pattern":"blink","color":"#00ff00"}]}}`
 
-- `show`: state to layers. A device draws the layers of its state instead
-  of its own display; a state left out shows the display of the round type
-  as before.
-- States, first match wins:
+- `show`: device state to layers. A device draws the layers of its state;
+  a state left out shows the display of the round type as before.
+- States, the first that applies:
 
 | State | Device |
 |---|---|
 | `announced` | phase `announced` |
-| `right`, `wrong` | `race`: the device is the `winner`, by `verdict`. `choice` with `correct`: the device holds `correct` (right) or another value (wrong) |
+| `right`, `wrong` | `race`: the device is the `winner`, by `verdict`. A closed `choice` with `correct`, not anonymous: whether the key of the own answer is the key of `correct` (answer slots up 1, right 2, down 3, left 4, enter 5) |
 | `turn` | `race`: the device answers now (`game answering`) |
-| `closed` | phase `closed`, otherwise |
-| `chosen` | the device holds a value (not in `move`) |
+| `closed` | phase `closed` |
+| `chosen` | an own answer, value or buzz (with a confirm key: once given); not in `move` |
 | `open` | otherwise |
 
-- Not with `idle` (`bad_field`, "omit show for idle"). Like `keys`, a round
-  keeps its `show` while it runs (`round_fixed`).
+- An anonymous round with its resolution shows the house style.
+- Not with `idle` (`bad_field`, "omit show for idle"). A round keeps its
+  `show` like its `keys` (`round_fixed`). The reply is the usual `state`
+  event.
+- Errors: `bad_field` with `field` `show`; `msg` names the state and what
+  is wrong, e.g. "open: color must be #rrggbb, $choice or $key".
 
 ### `game scene` (cap `scene`)
+
+A look for devices while no round runs.
 
 `{"ns":"game","cmd":"scene","id":5,"targets":[3,7],"show":[{"zone":"column","pattern":"bar","color":"#00ffff","level":0.5}]}` →
 `{"ns":"game","ev":"scene","id":5,"targets":[3,7]}`
@@ -794,54 +805,92 @@ must be #rrggbb, $choice or $key".
 `{"ns":"game","cmd":"scene","id":6,"targets":null,"show":null}` →
 `{"ns":"game","ev":"scene","id":6,"targets":null}`
 
-- `targets`: `null` for every admitted device but the teacher, also devices
-  admitted while it stands; or a list of numbers 1-999 (`bad_field`,
-  `targets`).
-- `show`: 1-4 layers without the tokens, shown while no round other than
-  `idle` runs, until `show` `null` for the same devices or the next `game
-  round` with a type other than `idle`. `null` clears it.
-- A `show` other than `null` only while no round other than `idle` runs
-  (`bad_phase`, "scene only while no round runs"); `no_session`.
+| Field | Values |
+|---|---|
+| `targets` | required: `null` (every admitted device but the teacher device, also devices admitted later) or a list of 1-60 numbers 1-999 |
+| `show` | required: 0-4 layers without `$choice`, `$key` and `$value`, or `null` (back to rest) |
+
+- Each device shows the newest `game scene` that names it, until the next
+  `game round` with a type other than `idle`. A `null` target list replaces
+  every earlier look. A teacher device shows a look only when `targets`
+  lists it.
+- Layers only while the round is `idle` (`bad_phase`, "scene only while no
+  round runs (type idle)"); `show` `null` works any time.
+- At most 8 different looks at once (`busy`, "at most 8 different scenes at
+  once"); the same layers for more devices count once.
+- A gateway restart ends every look; the bridge sends them again after
+  `link hello`.
+- Errors: `bad_field` `targets`; `bad_field` `show`; `no_session`. The reply
+  echoes `targets`.
 
 ### `game effect` (cap `scene`)
+
+A flash of the whole device over whatever it shows, also during a round.
 
 `{"ns":"game","cmd":"effect","id":7,"targets":null,"effect":"flash","color":"#ffffff","ms":300}` →
 `{"ns":"game","ev":"effect","id":7,"targets":null}`
 
-- A flash of the whole device for `ms` (100-2000) in `color` (`#rrggbb`)
-  over whatever it shows, in rounds and in direct mode too. `effect`:
-  `flash`. `targets` as in `game scene`. `bad_field` with `effect`,
-  `color`, `ms`, `targets`; `no_session`.
+| Field | Values |
+|---|---|
+| `targets` | required, as in `game scene` |
+| `effect` | required: `flash` |
+| `color` | required: `#rrggbb` |
+| `ms` | required: 100-2000 |
+
+- A device in direct mode shows no flash. A device starts at most one flash
+  per 333 ms and leaves out one that comes sooner.
+- Errors: `bad_field` with `targets`, `effect`, `color` or `ms`;
+  `no_session`. The reply echoes `targets`.
 
 ### `game direct` (cap `direct`)
 
 `{"ns":"game","cmd":"direct","id":8,"n":3,"on":true}` →
 `{"ns":"game","ev":"direct","id":8,"n":3,"on":true,"layout":{"column":24,"ring":4,"dot":1,"keys":["up","right","down","left","enter"]}}`
 
-- `n`: an admitted device (`bad_field`, `n`); `on`: a boolean (`bad_field`,
-  `on`). A device that plays anonymously by its own choice does not go into
-  direct mode (`bad_field`, `n`, "the device plays anonymously"); the
-  teacher does. Every reply carries `layout`; the same `on` again changes
-  nothing.
-- `"on":true`: the device leaves its round and its scene: it reports no
-  value and no key press, its keys go out as `raw` and a new orientation as
-  `sensor`. It is dark until the first `game leds`.
-- `"on":false`: back to the running round or scene. The end of the
-  session, a release and a new admission end direct mode too.
+| Field | Values |
+|---|---|
+| `n` | required: an admitted device 1-999 |
+| `on` | required: boolean |
+
+- `"on":true`: the device leaves its round and any look, shows only what
+  `game leds` sends (dark until the first), and reports its key edges as
+  `raw` and every orientation it takes as `sensor`. The value it held in the
+  round goes out as `value` `null`; its reports count again only after
+  `"on":false`, as a new answer. The same `on` again changes nothing.
+- Only a device that plays visibly, or the teacher device: one that plays
+  anonymously, or has sent no status yet, gets `anonymous`, "n plays
+  anonymously and takes no part in direct mode".
+- At most 10 devices at once (`busy`, "at most 10 devices in direct mode
+  at once").
+- `"on":false`: back to the running round or the look. The end of the
+  session, a release and a gateway restart end direct mode too (a device
+  leaves it 5 s after the gateway last named it); the bridge sends it again
+  after `link hello`.
+- `layout`: the zones of the device, `keys` in the order of `game leds`.
 
 ### `game leds` (cap `direct`)
 
+The whole picture of a device in direct mode.
+
 `{"ns":"game","cmd":"leds","n":3,"fill":"#000000","column":["#ff0000","#00ff00"],"ring":"#ffffff","dot":"#ff2896","keys":{"enter":"#ffaa00"}}`
 
-- The whole picture of device `n` in direct mode (`bad_phase`, "the device
-  is not in direct mode"): every LED dark, then `fill`, then the zones.
-- `fill`, `dot`: `#rrggbb`. `column`: `#rrggbb` or a list of 1-24, index 0
-  = LED1 at the bottom. `ring`: `#rrggbb` or a list of 1-4: lower left,
-  upper left, upper right, lower right. `keys`: `up`, `right`, `down`,
-  `left`, `enter` to `#rrggbb`. Positions as built, not turned with the
-  orientation. `bad_field` names the field.
-- No reply; a line with an `id` gets `{"ns":"game","ev":"leds","id":9,"n":3}`.
-  The bridge sends no `id` and at most 20 lines per second per device.
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode (`bad_phase`, "n is not in direct mode") |
+| `fill` | `#rrggbb` for every LED |
+| `column` | `#rrggbb`, or a list of 1-24 from LED1 at the bottom |
+| `ring` | `#rrggbb`, or a list of 1-4: lower left, upper left, upper right, lower right |
+| `dot` | `#rrggbb` |
+| `keys` | object `up`, `right`, `down`, `left`, `enter` → `#rrggbb` |
+
+- Every LED starts dark, then `fill`, then the zones; a list sets its first
+  LEDs and leaves the rest. Positions as built (upright: USB-C at the top),
+  not turned with the orientation.
+- `bad_field` names the field. Reply only to a line with `id`:
+  `{"ns":"game","ev":"leds","id":9,"n":3}`.
+- The gateway sends each line at once and repeats the newest picture after
+  every `QuizState`. Send at most 20 lines per second per device (the bridge
+  does).
 
 ### Events `raw` and `sensor` (cap `direct`)
 
@@ -851,9 +900,11 @@ must be #rrggbb, $choice or $key".
 
 - `raw`: a key of a device in direct mode went `down` or `up`. `key`: the
   physical key (`buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`,
-  `r1`, `r2`), not turned with the orientation.
-- `sensor`: a device in direct mode takes a new orientation (`lage` as in
-  "Orientation"); its `device` line comes as for every device.
+  `r1`, `r2`; never `power`), not turned with the orientation. The leave
+  combination (buzz and enter held) still leaves the session.
+- `sensor`: a device in direct mode takes a new orientation (held 2 s;
+  `lage` as in "Orientation").
+- In order, each once.
 
 ## Device states (Buzzerboard, outside a game session)
 

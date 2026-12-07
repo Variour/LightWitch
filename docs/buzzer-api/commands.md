@@ -160,11 +160,11 @@ in `gateway.features`.
 
 ### `scene.set`
 
-`{target, show}`: the targeted buzzers show `show` (1-4 layers) until
+`{target, show}`: the targeted buzzers show `show` (0-4 layers) until
 `scene.clear` or the next round other than `pause`. Only while no round
 runs. `target`: `"all"` (default: every player but the lead device) or
-`{"players": [numbers]}`. Reply `{players, show}`, as in
-[`scene.state`](events.md#scenestate).
+`{"players": [numbers]}` (up to 60). Up to 8 different looks stand at once.
+Reply `{players, show}`, as in [`scene.state`](events.md#scenestate).
 
 ### `scene.clear`
 
@@ -235,3 +235,4 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `unknown_player` | no such player or virtual buzzer |
 | `unsupported` | the gateway firmware lacks the feature (`gateway.features`) |
 | `anonymous` | the player plays anonymously and takes no part in direct mode |
+| `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 10 buzzers in direct mode |

@@ -33,6 +33,8 @@ is internal and may change with the firmware. Build on the Buzzer API.
 | [Simulator](simulator.md) | virtual buzzers, the playground page, testing without hardware |
 | [Scenes](scenes.md) | rounds with their own key bindings and display rules, looks between rounds, flashes |
 | [Direct mode](direct.md) | single buzzers as free LED panels with raw keys and orientation |
+| [JavaScript client](javascript.md) | the client library for browsers and Node |
+| [Python client](python.md) | the client library for Python scripts |
 | [asyncapi.yaml](asyncapi.yaml) | the machine-readable contract (AsyncAPI 3.0 with JSON Schema) |
 
 ## Terms
@@ -50,7 +52,7 @@ is internal and may change with the firmware. Build on the Buzzer API.
 - **Session**: the set of players of one game. Login open means new buzzers
   may join.
 - **Round**: one question or game step. A round has a preset (`choice`,
-  `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`) and goes through the
+  `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene`) and goes through the
   phases `announced` (optional), `open`, `closed`, and finally `ended` when
   the next round starts.
 - **Answers** sit on the cross: 1 up, 2 right, 3 down, 4 left, 5 center.
