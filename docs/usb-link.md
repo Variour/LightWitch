@@ -812,7 +812,8 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 - `wifi` replaces the whole list: 0-5 networks, `ssid` 1-32 bytes, `pass` `""`
   (open network) or 8-63 bytes. Passwords are never echoed or logged. Five
   long entries do not fit one 512-byte line. The list takes effect at the
-  next connection (an update, a restart).
+  next connection (an update, a restart). The devices use 2.4 GHz only:
+  enter networks that offer 2.4 GHz.
 - `token`: the GitHub token the device sends with release and PR downloads
   (0-127 bytes, `""` clears it), the same setting as **Personal access
   token** in the web UI. Set it on every device before a fleet `update`:
@@ -864,8 +865,11 @@ commands, and in a game session only on `brightness`.
   3.5 V. It connects WiFi for the update (also from charging mode), shows the
   update on its LEDs, installs and restarts. A device that runs the requested
   build already stays as it is. The fleet command does not need the device's
-  "PR installs" setting. A Buzzerboard bridge updates itself too, after its
-  three repeats are out; the console reconnects after the bridge's restart.
+  "PR installs" setting. A Buzzerboard bridge or a hub bridge updates itself
+  too, after its three repeats are out, the hub with its own firmware file;
+  the console reconnects after the bridge's restart. Without a GitHub token
+  each device makes one GitHub API call per update and downloads the files
+  from the release's public download URLs.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.

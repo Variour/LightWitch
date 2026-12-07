@@ -46,7 +46,12 @@ come with the internet update.
 
 The update in the hub's web interface downloads `firmware-esp32c5-hub.bin`
 or `firmware-esp32s3-hub.bin` from the release. It needs a WiFi network with
-internet access.
+internet access on 2.4 GHz.
+
+The console's update for all devices updates the hub too when the hub is
+the bridge: the hub sends the update to the buzzers, then installs its own
+file and restarts. Enter the hub's WiFi over USB with `config wifi`
+([usb-link.md](usb-link.md)), the same as on a buzzer.
 
 ## USB drive (ESP32-S3 hub)
 
