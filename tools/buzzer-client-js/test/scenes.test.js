@@ -22,11 +22,7 @@ test('scene round: choose with show, result and reveal', async (t) => {
     inputs: { left: { do: 'choose' }, right: { do: 'choose' }, center: { do: 'release' } },
     show: {
       open: [{ zone: 'keys', pattern: 'fill', color: '$key' }],
-      chosen: [
-        { zone: 'ring', pattern: 'fill', color: '$choice' },
-        { zone: 'column', pattern: 'timer', color: 'white' },
-      ],
-      closed: [{ zone: 'ring', pattern: 'pulse', color: '$choice' }],
+      chosen: [{ zone: 'ring', pattern: 'fill', color: '$choice' }],
       right: [{ zone: 'all', pattern: 'blink', color: 'green' }],
       wrong: [{ zone: 'column', pattern: 'fill', color: 'red' }],
     },

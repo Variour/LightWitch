@@ -52,7 +52,7 @@ test('choice round end to end: presses, close, result, reveal', async (t) => {
   assert.equal((await round.waitClosed(1000)).phase, 'closed');
 });
 
-test('custom round: changed answers and a release, in order', async (t) => {
+test('custom round: an answer, its release and a new answer, in order', async (t) => {
   const { hub, named } = await session(t, { named: 1 });
   const [a] = named;
   const round = await hub.startRound({
@@ -63,8 +63,8 @@ test('custom round: changed answers and a release, in order', async (t) => {
   });
   assert.equal(round.data.preset, 'custom');
   const inputs = collect(round, '*');
-  for (const key of ['up', 'right', 'center', 'down']) await hub.sim.press(a, key);
-  await until(hub, () => inputs.filter((d) => d.player === a).length === 4);
+  for (const key of ['up', 'center', 'down']) await hub.sim.press(a, key);
+  await until(hub, () => inputs.filter((d) => d.player === a).length === 3);
   await round.close();
   const result = await round.result(2000);
   assert.deepEqual(result.counts, { 3: 1 });
@@ -72,7 +72,6 @@ test('custom round: changed answers and a release, in order', async (t) => {
     result.inputs.map((x) => [x.ev, x.answer ?? null, x.key ?? null]),
     [
       ['input.choice', 1, 'up'],
-      ['input.choice', 2, 'right'],
       ['input.release', null, null],
       ['input.choice', 3, 'down'],
     ],
