@@ -33,9 +33,11 @@
 // update" UI, without needing to reopen the PR picker each time.
 //
 // Every GitHub request gets kGetAttempts tries while the connection fails
-// or GitHub answers 5xx. Each failed try is logged with the HTTPClient and
-// TLS error and the free internal RAM. main.cpp puts mbedTLS's memory in
-// PSRAM where the board has it.
+// or GitHub answers 5xx, and a download that breaks off gets as many. Each
+// failed try is logged with the HTTPClient and TLS error and the free
+// internal RAM. Before a retry, and before a fleet update's first request,
+// WiFi has to be up for kWifiSettleMs (_waitForWifi()). main.cpp puts
+// mbedTLS's memory in PSRAM where the board has it.
 
 class Updater {
    public:
@@ -306,7 +308,37 @@ class Updater {
             if (attempt >= kGetAttempts) return code;
             http.end();
             delay(kGetRetryMs);
+            _waitForWifi();
         }
+    }
+
+    // Returns once WiFi has been connected for kWifiSettleMs, or after
+    // kWifiWaitMs; while it is down, asks the driver every kWifiKickMs to
+    // connect again (the same network). True if connected at the end.
+    static bool _waitForWifi() {
+        uint32_t start = millis();
+        uint32_t lastKick = start;
+        uint32_t upSince = start;
+        bool up = false;
+        while (millis() - start < kWifiWaitMs) {
+            uint32_t now = millis();
+            if (WiFi.status() == WL_CONNECTED) {
+                if (!up) upSince = now;
+                up = true;
+                if (now - upSince >= kWifiSettleMs) return true;
+            } else {
+                up = false;
+                if (now - lastKick >= kWifiKickMs) {
+                    lastKick = now;
+                    Logger::w("[upd] WiFi down, connecting again");
+                    WiFi.reconnect();
+                }
+            }
+            delay(100);
+        }
+        Logger::w("[upd] WiFi %s after %lu s", up ? "not settled" : "still down",
+                  (unsigned long)(kWifiWaitMs / 1000));
+        return WiFi.status() == WL_CONNECTED;
     }
 
     // A request of the update failed with `code` from _httpGet(): the error
@@ -432,9 +464,11 @@ class Updater {
     // file `name` of release `tag` ("" = the latest release) from the
     // public download URL (see class comment). type is U_FLASH or U_SPIFFS.
     // Only a complete file is installed: a download that stalls for
-    // kStallMs or ends short of its announced size is dropped.
+    // kStallMs or ends short of its announced size is dropped and sets
+    // broke, so the caller can try again.
     static bool _downloadAndFlash(uint32_t assetId, const String& tag, const char* name, int type,
-                                  const char* label) {
+                                  const char* label, bool& broke) {
+        broke = false;
         auto& c = Config::get();
         bool api = strlen(c.githubToken) > 0;
         String url = api ? "https://api.github.com/repos/" : "https://github.com/";
@@ -483,6 +517,7 @@ class Updater {
             if (!avail) {
                 if (millis() - lastDataMs > kStallMs) {
                     Logger::e("[upd] %s download stalled at %d bytes", label, written);
+                    broke = true;
                     _status.error = "download stalled";
                     _status.fail = Fail::Download;
                     Update.abort();
@@ -510,6 +545,7 @@ class Updater {
 
         if (total > 0 && written != total) {
             Logger::e("[upd] %s download incomplete: %d of %d bytes", label, written, total);
+            broke = true;
             _status.error = "download incomplete";
             _status.fail = Fail::Download;
             Update.abort();
@@ -615,19 +651,32 @@ class Updater {
         Logger::i("[upd] restored %u/%u playlist(s)", restored, (unsigned)playlists.size());
     }
 
+    // _downloadAndFlash() with kGetAttempts tries while the download breaks off.
+    static bool _download(uint32_t assetId, const String& tag, const char* name, int type,
+                          const char* label) {
+        for (uint8_t attempt = 1;; attempt++) {
+            bool broke = false;
+            if (_downloadAndFlash(assetId, tag, name, type, label, broke)) return true;
+            if (!broke || attempt >= kGetAttempts) return false;
+            Logger::w("[upd] %s download, try %u/%u broke off", label, attempt, kGetAttempts);
+            _status.progress = 0;
+            _waitForWifi();
+        }
+    }
+
     // Flashes whatever _firmwareAssetId/_fsAssetId currently point at, from
     // release `tag` ("" = the latest release). Shared by the normal apply
     // flow and explicit PR installs.
     static bool _flashAndMaybeReboot(const String& tag) {
         bool ok = true;
         if (_firmwareAssetId) {
-            ok = _downloadAndFlash(_firmwareAssetId, tag, firmwareAssetName(), U_FLASH, "firmware");
+            ok = _download(_firmwareAssetId, tag, firmwareAssetName(), U_FLASH, "firmware");
         }
         if (ok && _fsAssetId) {
             _status.progress = 0;
             std::vector<String> scenes = _backupScenes();
             std::vector<String> playlists = _backupPlaylists();
-            ok = _downloadAndFlash(_fsAssetId, tag, kFsAssetName, U_SPIFFS, "filesystem");
+            ok = _download(_fsAssetId, tag, kFsAssetName, U_SPIFFS, "filesystem");
             if (ok && (!scenes.empty() || !playlists.empty()) && _remountLittleFsAfterFlash()) {
                 if (!scenes.empty()) _restoreScenes(scenes);
                 if (!playlists.empty()) _restorePlaylists(playlists);
@@ -697,6 +746,9 @@ class Updater {
     }
 
     static void _installSourceRun() {
+        // A fleet update starts as soon as WiFi connects, on the bridge right
+        // after the channel sweep: let the connection settle first.
+        _waitForWifi();
         String tag = _pendingTag;
         String tagName;
         if (!_fetchRelease(tag, tagName)) {
@@ -856,6 +908,11 @@ class Updater {
     // 5xx, kGetRetryMs apart.
     static constexpr uint8_t kGetAttempts = 3;
     static constexpr uint32_t kGetRetryMs = 2000;
+    // _waitForWifi(): connected this long counts as settled; wait at most
+    // kWifiWaitMs, reconnect every kWifiKickMs while down.
+    static constexpr uint32_t kWifiSettleMs = 3000;
+    static constexpr uint32_t kWifiWaitMs = 25000;
+    static constexpr uint32_t kWifiKickMs = 8000;
     static constexpr uint32_t kTaskStack = 8192;
 
     static constexpr const char* kFsAssetName = "littlefs.bin";

@@ -866,13 +866,16 @@ fleet commands, and in a game session only on `brightness`.
   about 15 s), so devices that stay on another channel get it too. For that
   it leaves its WiFi connection and connects again afterwards. A device
   needs a WiFi network and, on battery, VBAT of at least 3.5 V. It connects
-  WiFi for the update (also from charging mode), installs and restarts. A
-  device that runs the requested build already stays as it is. Every request
-  to GitHub gets up to three tries, 2 s apart, while the connection fails or
-  GitHub answers 5xx. The fleet command does not need the device's "PR
-  installs" setting. A Buzzerboard bridge or a hub bridge updates itself
-  too, after the repeats and the channel sweep, the hub with its own
-  firmware file; the console reconnects after the bridge's restart. Without
+  WiFi for the update (also from charging mode), waits until the connection
+  has held for 3 s, installs and restarts. A device that runs the requested
+  build already stays as it is. Every request to GitHub gets up to three
+  tries, 2 s apart, while the connection fails or GitHub answers 5xx, and a
+  download that breaks off starts again, up to three times; before each new
+  try WiFi has to hold for 3 s again. The fleet command does not need the
+  device's "PR installs" setting. A Buzzerboard bridge or a hub bridge
+  updates itself too, once the repeats and the channel sweep are out and it
+  is back on its WiFi, the hub with its own firmware file; the console
+  reconnects after the bridge's restart. Without
   a GitHub token each device makes one GitHub API call per update and
   downloads the files from the release's public download URLs. A new
   firmware counts as installed once it has run for 20 s: leave the devices
