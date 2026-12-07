@@ -164,6 +164,6 @@ export class ApiHost {
 }
 
 export function errorData(err) {
-  if (err instanceof ApiError) return { code: err.code, message: err.message };
+  if (err instanceof ApiError) return { code: err.code, message: err.message, ...(err.field ? { field: err.field } : {}) };
   return { code: 'internal', message: String(err?.message ?? err) };
 }

@@ -23,6 +23,11 @@ const ANONYMITY = ['hidden', 'secret'];
 
 const isInt = (v) => Number.isInteger(v);
 
+// A refusal of the gateway as the API reports it: its code and field; a
+// gateway that is away or silent as `gateway`.
+export const gatewayError = (err) =>
+  new ApiError(err.code === 'offline' || err.code === 'timeout' ? 'gateway' : err.code || 'gateway', err.message, err.field);
+
 export class BridgeCore extends Emitter {
   constructor(link, { clock = systemClock, random = Math.random, channel = 6, version = '0.0.0' } = {}) {
     super();
@@ -122,7 +127,7 @@ export class BridgeCore extends Emitter {
   // ── Commands ─────────────────────────────────────────────────────────────
   _gw(command, opts) {
     return this.link.request(command, opts).catch((err) => {
-      throw new ApiError(err.code === 'offline' || err.code === 'timeout' ? 'gateway' : err.code || 'gateway', err.message);
+      throw gatewayError(err);
     });
   }
 

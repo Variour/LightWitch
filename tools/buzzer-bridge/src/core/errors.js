@@ -1,8 +1,10 @@
-// An error a command answers with: { code, message }.
+// An error a command answers with: { code, message }, plus `field` when the
+// gateway named the field it refused.
 export class ApiError extends Error {
-  constructor(code, message) {
+  constructor(code, message, field) {
     super(message);
     this.code = code;
+    if (field) this.field = field;
   }
 }
 
