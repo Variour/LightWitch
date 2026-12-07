@@ -36,7 +36,8 @@ insert it before switching the hub on: the hub looks for the card at start.
    drive (or unplug the cable). The hub also installs it when it starts
    with the file on the card.
 4. The display shows "Update von der SD-Karte" with the progress. Leave the
-   hub on until it restarts. The hub deletes the file afterwards.
+   hub on until it restarts and for 20 s after that. The hub deletes the
+   file afterwards.
 
 Eject the drive outside a quiz session: during a session the file waits for
 the next start. The hub installs the firmware only; its web interface files

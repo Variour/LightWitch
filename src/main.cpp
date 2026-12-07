@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <Wire.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 #include <esp_wifi.h>
 #include <soc/soc_caps.h>
 
@@ -564,6 +565,46 @@ static void setupOta() {
     Logger::i("[ota] ready at %s:%u", c.deviceName, c.otaPort);
 }
 
+// ── Update trial ──────────────────────────────────────────────────────────────
+// A firmware written by an update (GitHub, SD card, ArduinoOTA) runs on trial
+// until it has run for UPDATE_TRIAL_MS; the bootloader starts the previous
+// firmware again after a restart during the trial (rollback, enabled in the
+// Arduino core's sdkconfig). The core would otherwise confirm the new
+// firmware before setup(); verifyRollbackLater() leaves that to
+// tickUpdateTrial().
+static constexpr uint32_t UPDATE_TRIAL_MS = 20000;
+static bool _updateOnTrial = false;
+
+extern "C" bool verifyRollbackLater() { return true; }
+
+// After Config::load().
+static void beginUpdateTrial() {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state;
+    _updateOnTrial = running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+                     state == ESP_OTA_IMG_PENDING_VERIFY;
+    if (_updateOnTrial)
+        Logger::i("[upd] new firmware on trial for %lu s", (unsigned long)(UPDATE_TRIAL_MS / 1000));
+    // The PR build that was rolled back counts as not installed, so the next
+    // update of that PR installs it again (Updater::installSourceAsync()).
+    auto& c = Config::get();
+    if (esp_ota_get_last_invalid_partition() && c.prTrackAssetId != 0) {
+        Logger::w("[upd] the last update was rolled back; %s counts as not installed", c.prTrack);
+        c.prTrackAssetId = 0;
+        Config::save();
+    }
+}
+
+static void tickUpdateTrial(uint32_t now) {
+    if (!_updateOnTrial || now < UPDATE_TRIAL_MS) return;
+    _updateOnTrial = false;
+    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err == ESP_OK)
+        Logger::i("[upd] new firmware confirmed");
+    else
+        Logger::e("[upd] confirming the new firmware failed: %s", esp_err_to_name(err));
+}
+
 // ── Setup ─────────────────────────────────────────────────────────────────────
 void setup() {
 #if FEATURE_GAME
@@ -592,6 +633,7 @@ void setup() {
     Config::load();
     Logger::setLevel((LogLevel)Config::get().logLevel);
     Logger::i("[sys] firmware %s  device: %s", FW_VERSION, Config::get().deviceName);
+    beginUpdateTrial();
 
     // Bring up the device-wide I2C bus, if configured — shared by the sound
     // codec's control interface and any TCA9555-backed button (see
@@ -1318,6 +1360,7 @@ void setup() {
 // ── Loop ──────────────────────────────────────────────────────────────────────
 void loop() {
     uint32_t now = millis();
+    tickUpdateTrial(now);
     bool backgroundTick = now - _lastBackgroundTickMs >= BACKGROUND_TICK_INTERVAL_MS;
     if (backgroundTick) _lastBackgroundTickMs = now;
     bool slowTick = now - _lastSlowTickMs >= SLOW_TICK_INTERVAL_MS;
