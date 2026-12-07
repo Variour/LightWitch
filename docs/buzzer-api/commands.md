@@ -101,8 +101,9 @@ later.
 ### Admission
 
 The bridge admits at any time, login open or closed, a buzzer that is a
-player of the session, a buzzer that restarted and lost its admission, and
-the lead device. While login is open it admits every other buzzer that
+player of the session, a buzzer that restarted and lost its admission, the
+lead device, and a buzzer the hub took into the session from its own menu.
+While login is open it admits every other buzzer that
 joins (admission `auto`), or lets it wait for `player.admit` (`manual`,
 event [`buzzer.waiting`](events.md#buzzerwaiting)). A new player gets its
 stored number if free, else the lowest free one. Each admitted buzzer

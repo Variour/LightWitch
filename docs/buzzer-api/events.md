@@ -126,7 +126,8 @@ The round started or changed:
 | `winner`, `verdict`, `answering` | `buzz` rounds |
 | `ended` | true for a `pause` that shows the end of a block |
 | `meta` | as given to `round.start` |
-| `adopted` | true for a round the bridge found running on the gateway after a restart |
+| `adopted` | true for a round the bridge found running on the gateway after a restart, or one the hub started |
+| `hub` | true for a round the hub started from its own menu; the hub closes and resolves it |
 
 ### `round.tally`
 
@@ -221,6 +222,29 @@ review if it was on. Treat a buzz ranking of that round as invalid.
 
 `{code, message, field}`: an error of the gateway that answers no command.
 `field` is null when the gateway named none.
+
+## Hub
+
+### `hub.action`
+
+The hub (a gateway with a display) acts from its own menu, also while a
+client is connected. `done: true`: the hub did it; the bridge has taken
+the new state, and `session.state`, `round.state` or `player.left` follow
+as usual. `done: false`: a wish for the client's next step.
+
+| `action` | `done` | Fields |
+|---|---|---|
+| `close` | true | `round`: the hub closed the open round |
+| `correct` | true | `round`, `correct` (answer number): the hub marked it and resolved |
+| `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round |
+| `release` | true | `player`, `buzzer`: the hub released the player |
+| `login` | true | `on`: the hub opened or closed login |
+| `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
+| `end` | true | the hub ended the session after its own confirmation |
+| `start` | true | `round`, `preset` (`choice`, `buzz`, `scale` 1-10), `answers` (choice): the hub started a round of its templates |
+| `next`, `back` | false | the next or previous step of the client (slide, question) |
+
+A `did` for a round the bridge does not run is dropped.
 
 ## Fleet
 

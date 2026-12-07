@@ -223,7 +223,7 @@ components:
           type: string
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
-            input.answer, input.hold, input.key, input.action,
+            input.answer, input.hold, input.key, input.action, hub.action,
             buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key, gateway.error, fleet.status]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
@@ -256,6 +256,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/GatewayError' } } }
         - if: { properties: { ev: { const: fleet.status } } }
           then: { properties: { data: { $ref: '#/components/schemas/FleetStatus' } } }
+        - if: { properties: { ev: { const: hub.action } } }
+          then: { properties: { data: { $ref: '#/components/schemas/HubAction' } } }
 
     GatewayStatus:
       type: object
@@ -344,6 +346,7 @@ components:
         allow: { type: array, items: { type: string, enum: [upright, sideways, sideways-left, flat] } }
         meta: {}
         adopted: { type: boolean }
+        hub: { const: true, description: 'a round the hub started from its own menu' }
 
     TallyData:
       type: object
@@ -404,6 +407,22 @@ components:
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }
         lead: { const: true, description: 'the lead device: counts nowhere' }
+
+    HubAction:
+      type: object
+      required: [action, done]
+      properties:
+        action: { type: string, enum: [close, correct, verdict, release, login, mode, end, start, next, back] }
+        done: { type: boolean, description: 'true: the hub did it; false: a wish for the client' }
+        round: { type: integer }
+        correct: { type: integer }
+        player: { $ref: '#/components/schemas/Player' }
+        verdict: { type: string, enum: [right, wrong] }
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        on: { type: boolean }
+        anonymity: { type: string, enum: [hidden, secret] }
+        preset: { type: string, enum: [choice, buzz, scale] }
+        answers: { type: array, items: { $ref: '#/components/schemas/AnswerKey' } }
 
     BuzzerWaiting:
       type: object

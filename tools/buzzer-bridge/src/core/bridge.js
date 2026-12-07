@@ -14,7 +14,7 @@
 import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad, gatewayError } from './errors.js';
-import { buildRound } from './presets.js';
+import { answerKeys, buildRound } from './presets.js';
 import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { fleetStatus } from './fleet.js';
@@ -178,6 +178,7 @@ export class BridgeCore extends Emitter {
     if (r.allow) d.allow = r.allow;
     if (r.meta !== undefined) d.meta = r.meta;
     if (r.adopted) d.adopted = true;
+    if (r.hub) d.hub = true;
     return d;
   }
 
@@ -590,6 +591,8 @@ export class BridgeCore extends Emitter {
         return this._onTally(ev);
       case 'teacher':
         return this._onTeacher(ev);
+      case 'hub':
+        return this._onHub(ev);
       case 'live':
         return this._onLive(ev);
       case 'remote':
@@ -692,7 +695,8 @@ export class BridgeCore extends Emitter {
     if (ev.pressed === true) this._event('buzzer.pressed', { buzzer: mac, player: known ?? null });
     if (this.admitting.has(mac) || this.ending) return;
     const s = this.session;
-    if (known !== undefined || ev.rejoin === true || data.lead || (s.login && s.admission === 'auto')) {
+    // `hub`: the hub's own menu took the buzzer into the session.
+    if (known !== undefined || ev.rejoin === true || ev.hub === true || data.lead || (s.login && s.admission === 'auto')) {
       this._admit(mac);
     } else if (s.login && !this.waiting.has(mac)) {
       const waiting = { buzzer: mac, number: stored, lead: data.lead, battery: data.battery, charging: data.charging, firmware: data.firmware };
@@ -1020,6 +1024,90 @@ export class BridgeCore extends Emitter {
   _onTeacher(ev) {
     this._heard(this.players.get(ev.n));
     this._event('input.action', { player: ev.n, key: keyFromGateway(ev.key), hold: !!ev.hold });
+  }
+
+  // The hub did something itself from its own menu (`did`), or wishes the
+  // next or previous step of the client (`do`). `did` comes before the
+  // session or state line it causes; the bridge takes the new state so it
+  // keeps the gateway's round. A `did` for another round is dropped.
+  _onHub(ev) {
+    if (!this.session || this.ending) return;
+    if (ev.do === 'next' || ev.do === 'back') {
+      this._event('hub.action', { action: ev.do, done: false });
+      return;
+    }
+    const r = ev.round === undefined ? null : this._roundOf(ev.round);
+    const out = { action: ev.did, done: true };
+    switch (ev.did) {
+      case 'close':
+        if (!r) return;
+        this._hubPhase(r, 'closed');
+        out.round = r.id;
+        break;
+      case 'correct':
+        if (!r || !isInt(ev.correct)) return;
+        r.correct = ev.correct;
+        this._hubPhase(r, 'closed', true);
+        Object.assign(out, { round: r.id, correct: ev.correct });
+        break;
+      case 'verdict':
+        if (!r || r.type !== 'race' || !isInt(ev.n) || (ev.verdict !== 'right' && ev.verdict !== 'wrong')) return;
+        r.winner = ev.n;
+        r.verdict = ev.verdict;
+        this._hubPhase(r, r.phase, true);
+        Object.assign(out, { round: r.id, player: ev.n, verdict: ev.verdict });
+        break;
+      case 'release': {
+        const n = this.macs.get(ev.mac) ?? (isInt(ev.n) ? ev.n : undefined);
+        const p = n === undefined ? null : this.players.get(n);
+        if (!p) return;
+        this.released.set(p.mac, this.clock.now());
+        this._removePlayer(p.number);
+        Object.assign(out, { player: p.number, buzzer: p.mac });
+        break;
+      }
+      case 'login':
+        if (typeof ev.on !== 'boolean') return;
+        out.on = ev.on;
+        break;
+      case 'mode':
+        if (ev.anonymity !== 'hidden' && ev.anonymity !== 'secret') return;
+        out.anonymity = ev.anonymity;
+        break;
+      case 'end':
+        break;
+      case 'start': {
+        const type = { choice: 'choice', buzz: 'race', scale: 'scale' }[ev.preset];
+        if (!type || !isInt(ev.round)) return;
+        let answers;
+        try {
+          answers = ev.preset === 'choice' ? answerKeys(ev.answers) : null;
+        } catch {
+          return;
+        }
+        if (this.round && this.round.id !== ev.round) this.prevRound = this.round;
+        this.round = {
+          id: ev.round, preset: ev.preset, type, phase: 'open', fields: {}, answers,
+          scale: ev.preset === 'scale' ? { min: 1, max: 10, rainbow: false, start: null } : null,
+          correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
+          summed: { scope: null, answered: 0, counts: {} }, adopted: true, hub: true,
+        };
+        this._event('round.state', this._roundData());
+        this._refreshMeets();
+        Object.assign(out, { round: ev.round, preset: ev.preset, ...(answers ? { answers } : {}) });
+        break;
+      }
+      default:
+        return;
+    }
+    this._event('hub.action', out);
+  }
+
+  // A round the hub changed: its new phase, round.state for the running one.
+  _hubPhase(r, phase, changed = false) {
+    if (r.phase === phase && !changed) return;
+    r.phase = phase;
+    if (r === this.round) this._event('round.state', this._roundData());
   }
 
   _onLive(ev) {
