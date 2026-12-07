@@ -194,7 +194,7 @@ One sound output per device. For known board-specific pin values, see [docs/boar
 
 ## Storage (SD card)
 
-**Supported hardware:** only the [Waveshare ESP32-S3-AUDIO-Board](docs/boards/waveshare-esp32-s3-audio.md) has an SD card reader — its firmware detects the card automatically at boot, with nothing to configure in Settings. Other boards (plain ESP32, ESP32-C3, generic ESP32-S3 devkits) don't have this reader and won't show a Storage section at all.
+**Supported hardware:** the [Waveshare ESP32-S3-AUDIO-Board](docs/boards/waveshare-esp32-s3-audio.md) and the two [hub](docs/hub.md) boards have an SD card reader — their firmware detects the card automatically at boot, with nothing to configure in Settings. Other boards (plain ESP32, ESP32-C3, generic ESP32-S3 devkits) don't have this reader and won't show a Storage section at all.
 
 **Preparing the card:**
 
@@ -296,4 +296,6 @@ See [docs/known-issues.md](docs/known-issues.md).
 - [docs/development.md](docs/development.md) — building from source, OTA via PlatformIO, running the web UI locally
 - [docs/hosting.md](docs/hosting.md) — deploying the web UI to Azure Container Apps
 - [docs/mesh-compatibility.md](docs/mesh-compatibility.md) — mesh wire-protocol compatibility policy and message inventory
-- [docs/boards/](docs/boards/) — per-board pin values for hardware that needs more than "pick a GPIO" (e.g. sound codecs behind an I2C GPIO expander)
+- [docs/boards/](docs/boards/) — per-board pin values for hardware that needs more than "pick a GPIO" (e.g. sound codecs behind an I2C GPIO expander), and the two hub boards
+- [docs/hub.md](docs/hub.md) — the display hub: SD card, firmware update from the card, USB drive, battery
+- [docs/README.md](docs/README.md) — index of the docs and how to write them for the planned website
