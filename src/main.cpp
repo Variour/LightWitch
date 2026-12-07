@@ -195,6 +195,30 @@ static LightConfig withBrightnessOverride(const LightConfig& cfg, const LightHar
     return c;
 }
 
+// PowerManager blanked the LEDs (setOnLedBlank).
+static bool _ledsBlanked = false;
+#if FEATURE_GAME
+// The fleet's dimmed mode (src/fleet/FleetConfig.h kDimMs).
+static bool _ledsDimmed = false;
+#endif
+
+// A light's hardware brightness clamp (LightHardwareConfig::brightnessLimit/
+// brightnessScale): 0 while PowerManager blanks the LEDs, the limit at most
+// fleet::kDimLevel in the dimmed mode.
+static void applyLedClamp(uint8_t i) {
+    if (i >= MAX_LIGHTS || !_leds[i]) return;
+    if (_ledsBlanked) {
+        _leds[i]->setBrightnessClamp(0, 0);
+        return;
+    }
+    const LightHardwareConfig& l = Config::get().lights[i];
+    uint8_t limit = l.brightnessLimit;
+#if FEATURE_GAME
+    if (_ledsDimmed && limit > fleet::kDimLevel) limit = fleet::kDimLevel;
+#endif
+    _leds[i]->setBrightnessClamp(limit, l.brightnessScale);
+}
+
 // Apply each light's group config to its runner
 static void applyAllLights() {
     Config::forEachLight([](uint8_t i, LightHardwareConfig& l) {
@@ -652,14 +676,11 @@ void setup() {
     // Blanking goes through the brightness clamp so running patterns stay
     // dark too.
     power.setOnLedBlank([](bool blank) {
-        Config::forEachLight([&](uint8_t i, LightHardwareConfig& l) {
+        _ledsBlanked = blank;
+        Config::forEachLight([blank](uint8_t i, LightHardwareConfig&) {
             if (!_leds[i]) return;
-            if (blank) {
-                _leds[i]->setBrightnessClamp(0, 0);
-                _leds[i]->off();
-            } else {
-                _leds[i]->setBrightnessClamp(l.brightnessLimit, l.brightnessScale);
-            }
+            applyLedClamp(i);
+            if (blank) _leds[i]->off();
         });
         if (!blank) applyAllLights();
     });
@@ -871,6 +892,13 @@ void setup() {
         a.params.numberValue = level;
         actionExecutor.execute(a);
     };
+    fio.setDimmed = [](bool dimmed) {
+        _ledsDimmed = dimmed;
+        for (uint8_t i = 0; i < MAX_LIGHTS; i++) applyLedClamp(i);
+        // Patterns that draw only on a new config (a static colour) draw again.
+        applyAllLights();
+    };
+    fio.displayBusy = []() { return meshRouter.testActive(); };
     fio.updateBusy = []() {
         Updater::State s = Updater::status().state;
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
@@ -1272,7 +1300,7 @@ void setup() {
     webServer.setOnLightClampChange([](uint8_t idx) {
         if (idx < MAX_LIGHTS && _leds[idx]) {
             auto& l = Config::get().lights[idx];
-            _leds[idx]->setBrightnessClamp(l.brightnessLimit, l.brightnessScale);
+            applyLedClamp(idx);
             _leds[idx]->setCurrentLimitMa(boardLedCurrentLimitMa(l.currentLimitMa));
         }
     });

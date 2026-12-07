@@ -20,6 +20,9 @@
 // factory test, a fleet `ap`) restarts the timeout without ending the short
 // one. Every state ends in Active while a game session owns the device or
 // no charger answers (no USB or battery reading to act on).
+//
+// Before standby the LEDs dim (Dimmer below): no state of its own, the device
+// stays Active (or in its game session) and reports that.
 namespace fleet {
 
 class PowerState {
@@ -85,6 +88,37 @@ class PowerState {
     State _state = State::Active;
     uint32_t _lastActivity = 0;
     bool _short = false;
+};
+
+// The dimmed mode before standby (owner, 2026-12-07; FleetConfig.h kDimMs).
+// Plain C++: the caller calls wake() on a key press, a movement or a new
+// round state, and tick() on every loop() pass with whether something holds
+// the brightness now (USB, an update, an invite, an open round).
+class Dimmer {
+   public:
+    void begin(uint32_t now) {
+        _last = now;
+        _dimmed = false;
+    }
+
+    // Back to the brightness; the kDimMs start again.
+    void wake(uint32_t now) { _last = now; }
+
+    // True when dimmed() changed.
+    bool tick(bool holdLit, uint32_t now) {
+        if (holdLit) _last = now;
+        // Signed: a wake() with a later millis() than this pass's now counts as 0.
+        bool d = (int32_t)(now - _last) >= (int32_t)kDimMs;
+        if (d == _dimmed) return false;
+        _dimmed = d;
+        return true;
+    }
+
+    bool dimmed() const { return _dimmed; }
+
+   private:
+    uint32_t _last = 0;
+    bool _dimmed = false;
 };
 
 // The USB supply in charging mode. weak(): power good, but the battery has

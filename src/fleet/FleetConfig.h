@@ -9,11 +9,15 @@
 // "decided" a project decision, "firmware" one chosen here.
 //
 // Build flags for a bring-up image with short times (defaults below):
+//   -DFLEET_DIM_MS=...            kDimMs
 //   -DFLEET_INACTIVE_MS=...       kInactiveMs
 //   -DFLEET_WAKE_INACTIVE_MS=...  kWakeInactiveMs
 //   -DFLEET_SLEEP_TO_SHIP_S=...   kSleepToShipS
 //   -DFLEET_STORAGE_PERCENT=...   kStoragePercent
 //   -DFLEET_STORAGE_MV=...        kStorageMv
+#ifndef FLEET_DIM_MS
+#define FLEET_DIM_MS (10UL * 60UL * 1000UL)
+#endif
 #ifndef FLEET_INACTIVE_MS
 #define FLEET_INACTIVE_MS (8UL * 60UL * 60UL * 1000UL)
 #endif
@@ -33,6 +37,19 @@
 namespace fleet {
 
 // ── Device states ────────────────────────────────────────────────────────────
+// owner (2026-12-07): the dimmed mode before standby. On battery, active or
+// in a game session, kDimMs without a key press, a movement or a round: the
+// LEDs show at kDimLevel until one of those comes (Dimmer, PowerState.h).
+static constexpr uint32_t kDimMs = FLEET_DIM_MS;
+static_assert(kDimMs > 0 && kDimMs <= 0x7FFFFFFFUL, "kDimMs fits the signed millis() difference");
+// owner (2026-12-07): the lowest level the LEDs can show. Every channel of
+// every LED at most 1/255 (the hardware clamp of LedDriver), so what is lit
+// stays lit at the smallest LED step.
+static constexpr uint8_t kDimLevel = 1;
+// firmware: a movement for the dimmed mode. The acceleration moved this far
+// (vector length) from the reading at the last movement. The accelerometer
+// runs as in a game session (game::kLagePollMs). Not checked on hardware.
+static constexpr uint16_t kMotionMg = 100;
 // owner: on battery without key, session, USB or host link for 8 h -> standby.
 // 8 h covers the breaks between talks on an event day.
 static constexpr uint32_t kInactiveMs = FLEET_INACTIVE_MS;
