@@ -161,7 +161,8 @@ export class ApiHost {
       'sim.press': simCmd((a) => {
         if (!KEYS.includes(a.key)) throw bad(`key must be one of ${KEYS.join(', ')}`);
         const who = a.player ?? a.mac;
-        if (!this.sim.press(who, keyToGateway(a.key))) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        if (a.hold !== undefined && typeof a.hold !== 'boolean') throw bad('hold must be a boolean');
+        if (!this.sim.press(who, keyToGateway(a.key), { hold: a.hold === true })) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
         return {};
       }),
       'sim.turn': simCmd((a) => {

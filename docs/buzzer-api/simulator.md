@@ -23,7 +23,7 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | Command | Effect |
 |---|---|
 | `sim.add` `{count, named, lead}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device |
-| `sim.press` `{player, key}` | presses a key of player `player` (or of `mac`); while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join |
+| `sim.press` `{player, key, hold}` | presses a key of player `player` (or of `mac`); while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join; `hold: true` on the lead device sends its command (`input.action`) |
 | `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
 | `sim.list` | the virtual buzzers |

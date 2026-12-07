@@ -251,7 +251,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 | Command | Arguments | Reply |
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
-| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`) | `{}` |
+| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`), `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead}]}` |

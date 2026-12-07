@@ -879,13 +879,19 @@ export class BridgeCore extends Emitter {
     if (!r || !isInt(ev.n)) return;
     const player = ev.n;
     const anon = ev.anon === true;
-    const prev = r.values.get(player);
+    // The lead device plays to show the round and counts nowhere: its value
+    // lines carry `teacher`, under a pseudonym (race, letgo) only `arr` 0.
+    const lead = ev.teacher === true || this.players.get(player)?.lead === true || (anon && ev.arr === 0);
+    const values = lead ? (r.leadValues ??= new Map()) : r.values;
+    const prev = values.get(player);
     if (prev && prev.v === ev.v && prev.vseq === ev.vseq && prev.late === !!ev.late && prev.answer === !!ev.answer) return;
-    r.values.set(player, { v: ev.v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer, hidden: ev.hidden === true });
-    const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ...(ev.hidden === true ? { hidden: true } : {}), ms: ev.t, late: !!ev.late };
+    values.set(player, { v: ev.v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer, hidden: ev.hidden === true });
+    const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ...(ev.hidden === true ? { hidden: true } : {}), ...(lead ? { lead: true } : {}), ms: ev.t, late: !!ev.late };
     if (ev.lage && !anon) base.orientation = orientationFromGateway(ev.lage);
     if (r.type === 'race') {
-      if (ev.answer) {
+      if (lead) {
+        if (ev.v !== null && !ev.answer) this._event('input.buzz', { ...base, rank: null });
+      } else if (ev.answer) {
         this._event('input.answer', { ...base, answer: ev.v, key: ANSWER_KEYS[ev.v - 1] ?? null });
       } else if (ev.v !== null && !r.buzzed.has(player)) {
         r.buzzed.add(player);
@@ -894,17 +900,17 @@ export class BridgeCore extends Emitter {
       return;
     }
     if (r.type === 'letgo') {
-      if (HOLD_STATES[ev.v]) this._event('input.hold', { ...base, state: HOLD_STATES[ev.v], rank: ev.arr });
+      if (HOLD_STATES[ev.v]) this._event('input.hold', { ...base, state: HOLD_STATES[ev.v], rank: lead ? null : ev.arr });
       return;
     }
     if (ev.v === null) {
-      if (prev && prev.v !== null) this._event('input.release', { round: r.id, player, ...(ev.hidden === true ? { hidden: true } : {}) });
+      if (prev && prev.v !== null) this._event('input.release', { round: r.id, player, ...(ev.hidden === true ? { hidden: true } : {}), ...(lead ? { lead: true } : {}) });
     } else if (r.type === 'choice') {
       this._event('input.choice', { ...base, answer: ev.v, key: r.preset === 'choice' ? ANSWER_KEYS[ev.v - 1] : this._keyOfValue(r, ev.v) });
     } else {
       this._event('input.value', { ...base, value: ev.v });
     }
-    this._queueTally(r);
+    if (!lead) this._queueTally(r);
   }
 
   _keyOfValue(r, v) {
@@ -931,6 +937,7 @@ export class BridgeCore extends Emitter {
       player: ev.n,
       ...(ev.anon === true ? { anonymous: true } : {}),
       ...(ev.hidden === true ? { hidden: true } : {}),
+      ...(ev.teacher === true || this.players.get(ev.n)?.lead === true ? { lead: true } : {}),
       key: keyFromGateway(ev.key),
       ...(ev.lage ? { orientation: orientationFromGateway(ev.lage) } : {}),
     });

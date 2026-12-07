@@ -155,6 +155,10 @@ of the press in ms since the round opened, measured on the buzzer) and
 `input.hold` carry `orientation` (as in `player.joined`) when the gateway
 reports how the buzzer was held, never with `anonymous`.
 
+The lead device plays in rounds like every buzzer, so the presenter can
+show them. Its inputs carry `"lead": true`; leave them out of every count,
+score, race and result. `round.tally` leaves them out, `rank` is null.
+
 ### `input.choice`
 
 `{round, player, answer, key, ms, late}` (plus `hidden`): a player answered a `choice`
@@ -193,9 +197,12 @@ press once. `key` is as the player sees it (after the orientation).
 
 ### `input.action`
 
-`{player, key, hold}`: a key of the lead device. `hold` is true for a key
-held for 0.8 s. Suggested meaning: right next, left back, buzz closes the
-open round, a direction held in a closed `choice` reveals that answer.
+`{player, key, hold}`: a key of the lead device held for 0.8 s (`hold` is
+true; a short press is an input with `lead`). The center key sends none, nor
+does a key the running round uses: buzz in a `letgo`, the round's keys in a
+`move`, the directions in a stepping `scale`. Suggested meaning: right next,
+left back, buzz closes the open round, a direction held in a closed `choice`
+marks that answer correct and reveals it.
 
 ## Gateway
 

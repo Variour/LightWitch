@@ -187,7 +187,7 @@ export class SimGateway extends Emitter {
 
   // A key of buzzer n (or the buzzer with that mac). Keys: buzz, up, right,
   // down, left, enter.
-  press(who, key) {
+  press(who, key, { hold = false } = {}) {
     const d = typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
     if (!d || !KEY_NAMES.includes(key)) return false;
     const s = this.session;
@@ -196,8 +196,11 @@ export class SimGateway extends Emitter {
       if (s.login && (key === 'buzz' || d.lead)) this._join(d);
       return true;
     }
-    if (d.lead) {
-      this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: false });
+    // The lead device: a key held 0.8 s is a command, never the centre key
+    // nor a key the running round uses held; a short press plays like any
+    // device (its value lines carry teacher and arr 0, it counts nowhere).
+    if (d.lead && hold) {
+      if (key !== 'enter' && !this._heldInRound(key)) this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: true });
       return true;
     }
     // An open offer: enter takes the orientation and does nothing else.
@@ -734,8 +737,20 @@ export class SimGateway extends Emitter {
     }
   }
 
+  // A key the running round uses held: buzz in a letgo, the round's keys in
+  // a move, the directions in a stepping scale.
+  _heldInRound(key) {
+    const r = this.round;
+    if (!r || r.type === 'idle') return false;
+    if (r.type === 'letgo') return key === 'buzz';
+    if (r.type === 'move') return key in r.keys;
+    if (r.type === 'scale') return !r.tilt && DIRS.includes(key);
+    return false;
+  }
+
   _report(d, r, v, { late = false } = {}) {
-    if (!d.hasValue || (r.type === 'letgo' && v === 2)) d.arr = ++this.arrivals;
+    if (d.lead) d.arr = 0;
+    else if (!d.hasValue || (r.type === 'letgo' && v === 2)) d.arr = ++this.arrivals;
     d.hasValue = true;
     d.value = v;
     d.vseq = (d.vseq % 255) + 1;
@@ -760,7 +775,7 @@ export class SimGateway extends Emitter {
   }
 
   _summed(d) {
-    return this._summedType() && (this.round.anonymous || (!this._hidden() && this._selfAnon(d)));
+    return !d.lead && this._summedType() && (this.round.anonymous || (!this._hidden() && this._selfAnon(d)));
   }
 
   _pseudonym(d) {
@@ -787,6 +802,7 @@ export class SimGateway extends Emitter {
     const o = { ns: 'game', ev: 'value', n: d.n, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late, rssi: d.rssi, bat: d.bat, lage: d.lage };
     if (d.answerTaken) o.answer = true;
     if (this._selfAnon(d)) o.hidden = true;
+    if (d.lead) o.teacher = true;
     this._out(o);
   }
 

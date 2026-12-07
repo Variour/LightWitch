@@ -373,6 +373,7 @@ components:
         player: { type: integer, minimum: 1, maximum: 999 }
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         answer: { type: integer }
+        lead: { const: true, description: 'the lead device: counts nowhere' }
         key: { oneOf: [{ $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }] }
         ms: { type: integer }
         late: { type: boolean }
@@ -386,7 +387,8 @@ components:
         player: { $ref: '#/components/schemas/Player' }
         anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
-        rank: { type: integer }
+        rank: { type: [integer, 'null'], description: 'null for the lead device' }
+        lead: { const: true, description: 'the lead device: counts nowhere' }
         ms: { type: integer }
         late: { type: boolean }
         orientation: { $ref: '#/components/schemas/Orientation', description: 'not with anonymous' }
@@ -401,6 +403,7 @@ components:
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }
+        lead: { const: true, description: 'the lead device: counts nowhere' }
 
     BuzzerWaiting:
       type: object

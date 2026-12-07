@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ready, setup } from './helpers.js';
+import { ready, scriptedReady, setup } from './helpers.js';
 
 test('login admits every buzzer with its own number', async () => {
   const t = await ready({ named: 2, anonymous: 3 });
@@ -113,13 +113,60 @@ test('move: key presses, anonymous ones under a pseudonym', async () => {
   assert.equal(anon.orientation, undefined);
 });
 
-test('lead device keys arrive as actions', async () => {
+test('lead device: held keys arrive as actions, never the centre key', async () => {
   const t = await ready({ named: 1, anonymous: 0, lead: 1 });
   const lead = t.players().find((p) => p.lead);
   assert.ok(lead);
-  t.bridge.sim.press(lead.number, 'right');
+  t.bridge.sim.press(lead.number, 'right', { hold: true });
+  t.bridge.sim.press(lead.number, 'enter', { hold: true });
   await t.tick(50);
-  assert.deepEqual(t.events('input.action').at(-1), { player: lead.number, key: 'right', hold: false });
+  assert.deepEqual(t.events('input.action'), [{ player: lead.number, key: 'right', hold: true }]);
+  // A key the running round uses held stays the round's: buzz in a letgo.
+  await t.run('round.start', { preset: 'letgo' });
+  t.bridge.sim.press(lead.number, 'buzz', { hold: true });
+  await t.tick(50);
+  assert.equal(t.events('input.action').length, 1);
+});
+
+test('lead device plays in rounds and counts nowhere', async () => {
+  const t = await ready({ named: 2, anonymous: 0, lead: 1 });
+  const lead = t.players().find((p) => p.lead).number;
+  const [a, b] = t.players().filter((p) => !p.lead).map((p) => p.number);
+  await t.run('round.start', { preset: 'choice', answers: 4 });
+  t.bridge.sim.press(lead, 'up');
+  t.bridge.sim.press(a, 'right');
+  await t.tick(50);
+  assert.equal(t.events('input.action').length, 0, 'a short press is an answer');
+  const shown = t.events('input.choice').find((c) => c.player === lead);
+  assert.equal(shown.lead, true);
+  assert.equal(t.events('input.choice').find((c) => c.player === a).lead, undefined);
+  let tally = t.events('round.tally').at(-1);
+  assert.deepEqual([tally.answered, tally.players, tally.counts], [1, 2, { 2: 1 }]);
+  await t.run('round.close');
+  await t.tick(50);
+  tally = t.events('round.tally').at(-1);
+  assert.deepEqual([tally.answered, tally.counts, tally.complete], [1, { 2: 1 }, true]);
+  // A race: the lead device buzzes without a place, the players keep theirs.
+  await t.run('round.start', { preset: 'buzz' });
+  t.bridge.sim.press(lead, 'buzz');
+  t.bridge.sim.press(b, 'buzz');
+  await t.tick(50);
+  const buzzes = t.events('input.buzz');
+  assert.deepEqual(buzzes.map((x) => [x.player, x.rank, x.lead]), [[lead, null, true], [b, 1, undefined]]);
+});
+
+test('lead device under a pseudonym: arr 0 marks it', async () => {
+  const t = await scriptedReady();
+  await t.run('session.open');
+  const r = await t.run('round.start', { preset: 'buzz' });
+  const round = t.sent('game', 'round').at(-1).round;
+  t.push(
+    { ns: 'game', ev: 'value', n: 4711, anon: true, round, v: 1, vseq: 1, t: 300, arr: 0, late: false },
+    { ns: 'game', ev: 'value', n: 4712, anon: true, round, v: 1, vseq: 1, t: 350, arr: 1, late: false },
+  );
+  await t.tick(50);
+  assert.equal(r.data.preset, 'buzz');
+  assert.deepEqual(t.events('input.buzz').map((x) => [x.player, x.rank, x.lead]), [[4711, null, true], [4712, 1, undefined]]);
 });
 
 test('round.start checks its arguments', async () => {
