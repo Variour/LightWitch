@@ -187,6 +187,7 @@ class HubDevices {
             if (k && k->infoKnown) {
                 const fleet::FleetInfoMsg& m = k->info;
                 _displayName(m.name, h.name, sizeof(h.name));
+                h.nameNo = _nameNumber(m.name);
                 if (!h.inSession) h.teacher = m.flags & fleet::kInfoTeacher;
                 h.dark = m.flags & fleet::kInfoDark;
                 if ((m.flags & fleet::kInfoParked) && h.state == HubDev::State::Nearby)
@@ -378,6 +379,26 @@ class HubDevices {
         const char* part = last && last[1] ? last + 1 : name;
         strlcpy(out, part, size);
         if (part != name && out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 'a' + 'A');
+    }
+
+    // "buzzer-12-koi" -> 12: the part of the name made of digits only, 0 = none.
+    static uint16_t _nameNumber(const char* raw) {
+        uint32_t n = 0;
+        uint8_t digits = 0;
+        for (uint8_t i = 0; i <= 16; i++) {
+            char c = i < 16 ? raw[i] : 0;
+            if (c >= '0' && c <= '9') {
+                n = n * 10 + (uint32_t)(c - '0');
+                digits++;
+                continue;
+            }
+            bool end = c == 0 || c == '-';
+            if (end && digits && digits <= 4) return (uint16_t)n;
+            if (c == 0) break;
+            n = 0;
+            digits = c == '-' ? 0 : 5;  // digits inside a word do not count
+        }
+        return 0;
     }
 
     // Session numbers first, then the others by number, gone ones last.

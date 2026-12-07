@@ -162,6 +162,15 @@ class HubUi {
     static constexpr uint16_t kInk = hex565(0x2b2c36);
     static constexpr uint16_t kRight = hex565(0x2f6e4f);
     static constexpr uint16_t kWrong = hex565(0xb8693d);
+    static constexpr uint16_t kRightHi = hex565(0x4fb07c);  // "richtig" on the dark surface
+    // Device colours (cap colours, buzzer-icons/namensliste.csv) by the last
+    // digit of the device's number: 1 Blau ... 9 Violett, 0 Weiß.
+    static constexpr uint16_t kCap[10] = {
+        hex565(0x848da4), hex565(0x0068ff), hex565(0xff7000), hex565(0x00d450),
+        hex565(0xff20b0), hex565(0xffcb00), hex565(0x00dcc8), hex565(0xff0420),
+        hex565(0x98ff00), hex565(0x8520ff)};
+    // Light caps (Gelb, Türkis, Lime): the number in dark ink.
+    static constexpr uint16_t kCapLight = 1u << 5 | 1u << 6 | 1u << 8;
     // The keys' LED colours (Timo, 2026-11-28): up green, right blue, down
     // red, left yellow, as on the devices and the console.
     static constexpr uint16_t kKeyCol[4] = {hex565(0x35d07f), hex565(0x4aa8ff), hex565(0xff5a52),
@@ -864,20 +873,45 @@ class HubUi {
         return t;
     }
 
-    // Number in a circle (position number of a technical drawing); a
-    // teacher gets a second circle.
-    void _badge(int16_t cx, int16_t cy, int16_t r, const HubDev& d) {
-        bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
-        uint16_t edge = reach ? kText2 : kGrey;
-        _ring(cx, cy, r, r - 1, edge);
-        if (d.teacher) _ring(cx, cy, r + 4, r + 3, edge);
+    // A device's colour from the number in its name, else its number; none
+    // for an anonymous device (its colour would name it).
+    static bool _capColour(const HubDev& d, uint16_t& c, bool& light) {
+        uint16_t no = d.nameNo ? d.nameNo : d.n;
+        if (d.anonymous || !no) return false;
+        c = kCap[no % 10];
+        light = kCapLight & (1u << (no % 10));
+        return true;
+    }
+
+    // The device's mark (owner, 2026-12-07: the participating buzzers in
+    // their colours, as on the screen): a disc in its colour with its number,
+    // which stands in for its pictogram. Faded when it is out of reach;
+    // anonymous devices stay neutral.
+    void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach,
+                  const AaFont& f) {
+        uint16_t c, ink;
+        bool light;
+        if (_capColour(d, c, light)) {
+            _disc(cx, cy, r, reach ? c : AaText::blend(kBg, c, 5));
+            ink = !reach ? kText2 : light ? kBg : kText;
+        } else {
+            _disc(cx, cy, r, reach ? kPanel : kBg);
+            _ring(cx, cy, r, r - 1, reach ? kLine2 : kGrey);
+            ink = reach ? kText : kMuted;
+        }
         char num[8];
         if (d.n)
             snprintf(num, sizeof(num), "%u", d.n);
         else
             snprintf(num, sizeof(num), "–");
-        const AaFont& f = r >= 14 ? kOzHead : kOzLabel;
-        _textC(f, cx, cy + AaText::capHeight(f) / 2, num, reach ? kText : kMuted);
+        _textC(f, cx, cy + AaText::capHeight(f) / 2, num, ink);
+    }
+
+    // The device's mark in a list or card; a teacher gets a second circle.
+    void _badge(int16_t cx, int16_t cy, int16_t r, const HubDev& d) {
+        bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
+        _devMark(cx, cy, r, d, reach, r >= 14 ? kOzHead : kOzLabel);
+        if (d.teacher) _ring(cx, cy, r + 4, r + 3, reach ? kText2 : kGrey);
     }
 
     // Battery: outline, fill by percent, amber when low.
@@ -1040,43 +1074,24 @@ class HubUi {
         for (uint8_t k = 0; k < shown; k++) {
             const HubDev& d = v.dev[idx[k]];
             int16_t x = kPad + k * (t + gap);
+            int16_t cx = x + t / 2, cy = y + t / 2, r = t / 2;
             bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
-            uint16_t fill = kBg, edge = kLine2, ink = kText;
+            // Inside the ring: the mark; the ring around it: answered or result.
+            _devMark(cx, cy, r - 3, d, reach, t >= 22 && d.n < 100 ? kOzLabel : kOzSmall);
             if (d.outcome == 1)
-                fill = kRight, edge = kRight;
+                _ring(cx, cy, r, r - 2, kRightHi);
             else if (d.outcome == 2)
-                fill = kWrong, edge = kWrong;
+                _ring(cx, cy, r, r - 2, kWrong);
             else if (roundOpen && d.answered)
-                fill = kText2, edge = kText2, ink = kInk;
-            else if (reach)
-                fill = kPanel;
-            if (!reach) ink = kMuted;
-            _fill(x, y, t, t, fill);
-            if (!reach) {
-                // Dashed frame.
-                for (int16_t i = 0; i < t; i += 4) {
-                    _hline(x + i, y, 2, kLine2);
-                    _hline(x + i, y + t - 1, 2, kLine2);
-                    _vline(x, y + i, 2, kLine2);
-                    _vline(x + t - 1, y + i, 2, kLine2);
-                }
-            } else {
-                _rect(x, y, t, t, edge);
-            }
-            if (d.teacher) {
-                _rect(x - 2, y - 2, t + 4, t + 4, kText2);
-            }
+                _ring(cx, cy, r, r - 2, kText);
+            else if (!reach)
+                for (uint8_t i = 0; i < 12; i += 2)
+                    _segment(cx, cy, r, r - 1, i * 30.0f, i * 30.0f + 15, kGrey);
+            if (d.teacher) _ring(cx, cy, r + 2, r + 1, kText2);
             if (d.state == HubDev::State::Parked) {
-                for (int16_t i = 2; i < t - 2; i++) _blend(x + i, y + t - 1 - i, kMuted, 10);
+                for (int16_t i = 3; i < t - 3; i++) _blend(x + i, y + t - 1 - i, kText2, 10);
             }
-            if (_low(d)) _fill(x + 2, y + t - 4, t - 4, 2, kAmber);
-            char num[6];
-            if (d.n)
-                snprintf(num, sizeof(num), "%u", d.n);
-            else
-                snprintf(num, sizeof(num), "·");
-            const AaFont& f = t >= 22 && d.n < 100 ? kOzHead : kOzLabel;
-            _textC(f, x + t / 2, y + (t + AaText::capHeight(f)) / 2, num, ink);
+            if (_low(d)) _fill(x + 4, y + t + 1, t - 8, 2, kAmber);
             Hit* h = _hit(x - 1, kStripY, t + gap, kStripH, Act::Card, idx[k]);
             (void)h;
         }
