@@ -899,7 +899,9 @@ class Bridge {
         // firstOnly: the first value stays, with its time.
         if (_round.firstOnly && dv.hasValue) return;
         if (dv.hasValue && !dv.vseqReset && !seq8Newer(m.valueSeq, dv.vseq)) return;
-        if (!dv.hasValue) dv.arr = ++_arrivals;
+        // The teacher device answers to show the round; it takes no place in
+        // the arrival order (owner, 2026-12-07).
+        if (!dv.hasValue) dv.arr = dv.teacher ? 0 : ++_arrivals;
         dv.hasValue = true;
         dv.vseqReset = false;
         dv.value = m.value;
@@ -947,10 +949,11 @@ class Bridge {
         _liveCount++;
     }
 
-    // Only an admitted teacher device; each seq once.
+    // Only an admitted teacher device, only held keys (since 2026-12-07 a
+    // short press is an answer); each seq once.
     void _onTeacher(const QuizTeacherMsg& m) {
         uint16_t n = m.h.origin;
-        if (n < 1 || n > _maxNumber || m.seq == 0 || m.key >= kKeySlots) return;
+        if (n < 1 || n > _maxNumber || m.seq == 0 || m.key >= kKeySlots || m.hold == 0) return;
         Device& dv = _devs[n];
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
