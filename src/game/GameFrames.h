@@ -371,7 +371,7 @@ static_assert(sizeof(QuizLedsMsg) == 118, "QuizLedsMsg layout");
 static constexpr uint8_t kRawLage = 0xFE;  // QuizRawEvent.key of an orientation change
 
 struct __attribute__((packed)) QuizRawEvent {
-    uint8_t seq;    // per device and direct mode: 1-255, after 255 comes 1
+    uint8_t seq;    // per device, on across direct modes: 1-255, after 255 comes 1
     uint8_t key;    // Key (physical), or kRawLage
     uint8_t value;  // 1 down, 0 up; with kRawLage the accepted Lage
 };

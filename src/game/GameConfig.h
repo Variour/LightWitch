@@ -167,6 +167,8 @@ static constexpr uint8_t kRawRepeats = 3;
 static constexpr uint32_t kRawRepeatMs = 40;
 // firmware: raw events (QuizRaw) the bridge holds until their USB line is written.
 static constexpr uint8_t kRawQueueBridge = 32;
+// firmware: layer pattern run, one run up the column per kShowRunMs.
+static constexpr uint32_t kShowRunMs = 1000;
 
 // ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────
 // One chain of 34 SK6812MINI-E. Verified against the routed board

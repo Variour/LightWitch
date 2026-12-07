@@ -1276,8 +1276,12 @@ class Bridge {
         if (m.flags & kStatusJoin) {
             if (hasNumber && n <= _maxNumber && _devs[n].macKnown &&
                 memcmp(_devs[n].mac, m.mac, 6) == 0) {
-                // A device rejoining after a reboot restarts its valueSeq.
-                if (m.flags & kStatusRejoin) _devs[n].vseqReset = true;
+                // A device rejoining after a reboot restarts its valueSeq
+                // and its raw events.
+                if (m.flags & kStatusRejoin) {
+                    _devs[n].vseqReset = true;
+                    if (Direct* d = _findDirect(n)) d->rawSeq = 0;
+                }
                 // A joining device (it holds no round) restarts its press
                 // counter; a member's own report during login does not.
                 if (m.lastRoundId != _round.id) _devs[n].keySeq = kNoKeySeq;

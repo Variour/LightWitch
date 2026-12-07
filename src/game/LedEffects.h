@@ -64,22 +64,33 @@ inline void columnLevel(const LedZones& z, Rgb* px, float lit, Rgb c, bool rever
     }
 }
 
-// Run: a head in colour head runs up the column in reading direction once
-// per runMs, from 2 LEDs before the column to 2 past its end in 80 % of a
-// run; behind it the column takes trail. t is the time since the effect
-// began; after the first run the whole column holds trail.
+// Head of a run: a head in colour head runs up the column in reading
+// direction once per runMs, from 2 LEDs before the column to 2 past its end
+// in 80 % of a run, over what the column shows. t is the time since the
+// effect began.
+inline void columnHead(const LedZones& z, Rgb* px, uint32_t t, uint32_t runMs, Rgb head,
+                       bool reversed) {
+    uint32_t run = t % runMs;
+    uint32_t sweep = runMs * 4 / 5;
+    if (run >= sweep) return;
+    float pos = (float)run * (z.columnCount + 4) / (float)sweep - 2.0f;
+    for (uint8_t n = 0; n < z.columnCount; n++) {
+        float a = fabsf(pos - (float)n);
+        Rgb& c = px[z.columnLed(n, reversed)];
+        if (a < 2.5f) c = blendRgb(c, head, (uint8_t)(255.0f * (1.0f - a / 2.5f)));
+    }
+}
+
+// Run: columnHead; behind the head the column takes trail. After the first
+// run the whole column holds trail.
 inline void columnRun(const LedZones& z, Rgb* px, uint32_t t, uint32_t runMs, Rgb trail, Rgb head,
                       bool reversed) {
     uint32_t run = t % runMs;
     uint32_t sweep = runMs * 4 / 5;
     float pos = run < sweep ? (float)run * (z.columnCount + 4) / (float)sweep - 2.0f : 100.0f;
-    for (uint8_t n = 0; n < z.columnCount; n++) {
-        float d = pos - (float)n;
-        Rgb c = d >= 0.0f || t >= runMs ? trail : Rgb{};
-        float a = fabsf(d);
-        if (a < 2.5f) c = blendRgb(c, head, (uint8_t)(255.0f * (1.0f - a / 2.5f)));
-        px[z.columnLed(n, reversed)] = c;
-    }
+    for (uint8_t n = 0; n < z.columnCount; n++)
+        px[z.columnLed(n, reversed)] = pos - (float)n >= 0.0f || t >= runMs ? trail : Rgb{};
+    columnHead(z, px, t, runMs, head, reversed);
 }
 
 }  // namespace game
