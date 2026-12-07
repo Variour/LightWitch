@@ -1038,23 +1038,25 @@ export class BridgeCore extends Emitter {
     }
     const r = ev.round === undefined ? null : this._roundOf(ev.round);
     const out = { action: ev.did, done: true };
+    // The state the hub changed: taken now, its events after hub.action.
+    let then = () => {};
     switch (ev.did) {
       case 'close':
         if (!r) return;
-        this._hubPhase(r, 'closed');
+        then = this._hubPhase(r, 'closed');
         out.round = r.id;
         break;
       case 'correct':
         if (!r || !isInt(ev.correct)) return;
         r.correct = ev.correct;
-        this._hubPhase(r, 'closed', true);
+        then = this._hubPhase(r, 'closed', true);
         Object.assign(out, { round: r.id, correct: ev.correct });
         break;
       case 'verdict':
         if (!r || r.type !== 'race' || !isInt(ev.n) || (ev.verdict !== 'right' && ev.verdict !== 'wrong')) return;
         r.winner = ev.n;
         r.verdict = ev.verdict;
-        this._hubPhase(r, r.phase, true);
+        then = this._hubPhase(r, r.phase, true);
         Object.assign(out, { round: r.id, player: ev.n, verdict: ev.verdict });
         break;
       case 'release': {
@@ -1062,24 +1064,24 @@ export class BridgeCore extends Emitter {
         const p = n === undefined ? null : this.players.get(n);
         if (!p) return;
         this.released.set(p.mac, this.clock.now());
-        this._removePlayer(p.number);
+        then = () => this._removePlayer(p.number);
         Object.assign(out, { player: p.number, buzzer: p.mac });
         break;
       }
       case 'login':
         if (typeof ev.on !== 'boolean') return;
-        this._hubSession({ login: ev.on });
+        then = this._hubSession({ login: ev.on });
         out.on = ev.on;
         break;
       case 'ask':
         if (typeof ev.on !== 'boolean') return;
         // Asking opens login on the hub.
-        this._hubSession(ev.on ? { ask: true, login: true } : { ask: false });
+        then = this._hubSession(ev.on ? { ask: true, login: true } : { ask: false });
         out.on = ev.on;
         break;
       case 'mode':
         if (ev.anonymity !== 'hidden' && ev.anonymity !== 'secret') return;
-        this._hubSession({ anonymity: ev.anonymity });
+        then = this._hubSession({ anonymity: ev.anonymity });
         out.anonymity = ev.anonymity;
         break;
       case 'end':
@@ -1103,8 +1105,10 @@ export class BridgeCore extends Emitter {
           correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
           summed: { scope: null, answered: 0, counts: {} }, adopted: true, hub: true,
         };
-        this._event('round.state', this._roundData());
-        this._refreshMeets();
+        then = () => {
+          this._event('round.state', this._roundData());
+          this._refreshMeets();
+        };
         Object.assign(out, {
           round: ev.round,
           preset: ev.preset,
@@ -1118,20 +1122,26 @@ export class BridgeCore extends Emitter {
         return;
     }
     this._event('hub.action', out);
+    then();
   }
 
   // The session as the hub changed it, before its session line arrives.
+  // Returns what sends session.state, if it changed.
   _hubSession(fields) {
     const was = JSON.stringify(this._sessionData());
     Object.assign(this.session, fields);
-    if (JSON.stringify(this._sessionData()) !== was) this._event('session.state', this._sessionData());
+    if (JSON.stringify(this._sessionData()) === was) return () => {};
+    return () => this._event('session.state', this._sessionData());
   }
 
-  // A round the hub changed: its new phase, round.state for the running one.
+  // A round the hub changed: its new phase. Returns what sends round.state
+  // for the running round.
   _hubPhase(r, phase, changed = false) {
-    if (r.phase === phase && !changed) return;
+    if (r.phase === phase && !changed) return () => {};
     r.phase = phase;
-    if (r === this.round) this._event('round.state', this._roundData());
+    return () => {
+      if (r === this.round) this._event('round.state', this._roundData());
+    };
   }
 
   _onLive(ev) {

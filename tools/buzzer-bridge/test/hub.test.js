@@ -39,6 +39,18 @@ test('hub did close and correct: the bridge takes them and sends no round again'
   assert.equal(t.events('hub.action').length, 2);
 });
 
+test('hub did: the client hears the action before the state it changed', async () => {
+  const t = await withPlayers();
+  const start = await t.run('round.start', { preset: 'choice', answers: 4 });
+  const from = t.got.length;
+  t.push(hub({ did: 'correct', round: start.data.round, correct: 2 }), hub({ did: 'login', on: false }), hub({ did: 'release', n: 2, mac: MAC(2) }), hub({ did: 'start', round: 7002, preset: 'buzz' }));
+  await t.tick(50);
+  const order = t.got.slice(from)
+    .filter((m) => ['hub.action', 'round.state', 'session.state', 'player.left'].includes(m.ev))
+    .map((m) => (m.ev === 'hub.action' ? m.data.action : m.ev));
+  assert.deepEqual(order, ['correct', 'round.state', 'login', 'session.state', 'release', 'player.left', 'start', 'round.state']);
+});
+
 test('hub did verdict, release, login, mode, end; do next and back', async () => {
   const t = await withPlayers();
   const start = await t.run('round.start', { preset: 'buzz' });
