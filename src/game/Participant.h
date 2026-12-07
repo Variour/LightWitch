@@ -436,7 +436,12 @@ class Participant {
 
     // The hub sets the key mapping of this device (fleet op `lage`), above
     // every round's hold; Unknown hands it back to the rounds.
-    void setLageOverride(Lage l) { _lageOverride = l; }
+    void setLageOverride(Lage l) {
+        if (l == _lageOverride) return;
+        _lageOverride = l;
+        // The reported orientation changes also when the key mapping stays.
+        if (_state == State::Member) _sendStatus(0);
+    }
     Lage lageOverride() const { return _lageOverride; }
 
     // The answer review shows (owner, 2026-11-10): the console released it
