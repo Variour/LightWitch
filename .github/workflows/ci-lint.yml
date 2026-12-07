@@ -110,11 +110,14 @@ jobs:
         working-directory: tools/buzzer-client-js
 
   buzzer-client-python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       matrix:
-        python: ['3.9', '3.13']
+        include:
+          # macOS ships Python 3.9 as python3; ubuntu-24.04 still offers it.
+          - { python: '3.9', os: ubuntu-24.04 }
+          - { python: '3.13', os: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
 
