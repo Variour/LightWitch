@@ -167,19 +167,20 @@ class Link : public Bridge::Listener {
     // ── Bridge::Listener ─────────────────────────────────────────────────────
     void onJoin(const Bridge::JoinInfo& j) override {
         if (!_helloDone) return;
-        char mac[18], n[8], bat[8], lage[24];
+        char mac[18], n[8], bat[8], lage[24], keymap[32];
         formatMac(j.mac, mac);
         _numOrNull(n, j.n != 0, j.n);
         _numOrNull(bat, j.battery != kNoBattery, j.battery);
         _lagePart(lage, j.lage);
+        _keymapPart(keymap, j.keymap);
         char line[kEventLineMax];
         int len =
             snprintf(line, sizeof(line),
                      "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
                      "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
-                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s}\n",
+                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s}\n",
                      mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
-                     _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage,
+                     _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage, keymap,
                      j.teacher ? ",\"teacher\":true" : "");
         _enqueueRaw(line, len);
     }
@@ -269,6 +270,16 @@ class Link : public Bridge::Listener {
             snprintf(out, 8, "%ld", v);
         else
             strcpy(out, "null");
+    }
+
+    // `,"belegung":"quer-links"`: the key mapping a device reports (firmware
+    // from 2026-12-07), else empty. out: 32 bytes.
+    static void _keymapPart(char* out, uint8_t keymap) {
+        const char* name = lageName(keymap);
+        if (name)
+            snprintf(out, 32, ",\"belegung\":\"%s\"", name);
+        else
+            out[0] = 0;
     }
 
     // `,"lage":"quer-links"` when the orientation is known, else empty. out: 24 bytes.
@@ -492,18 +503,20 @@ class Link : public Bridge::Listener {
             uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24];
+                char mac[18], bat[8], lage[24], keymap[32];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
-                int len = snprintf(line, sizeof(line),
-                                   "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
-                                   "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
-                                   "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                                   "\"chosen\":%s%s%s}\n",
-                                   n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
-                                   dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named),
-                                   _b(dv->chosen), lage, dv->teacher ? ",\"teacher\":true" : "");
+                _keymapPart(keymap, dv->keymap);
+                int len =
+                    snprintf(line, sizeof(line),
+                             "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
+                             "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
+                             "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
+                             "\"chosen\":%s%s%s%s}\n",
+                             n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
+                             dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
+                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "");
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -1100,21 +1113,57 @@ class Link : public Bridge::Listener {
             setKeyColor(c.keyColor, (uint8_t)Key::Enter, (uint8_t)Color::White);
         }
 
-        // hold (absent = frei)
+        // hold (absent = frei); also for idle (owner, 2026-12-07: the console
+        // asks between rounds, e.g. to choose at the start or to lay down)
         JsonVariantConst hold = o["hold"];
         if (!hold.isUnbound()) {
-            if (idle) {
-                _badField(id, cmd, "hold", "omit hold for idle");
-                return false;
-            }
             int h = indexOfName(hold.is<const char*>() ? hold.as<const char*>() : nullptr,
                                 kHoldNames, kHoldCount);
             if (h < 0) {
                 _badField(id, cmd, "hold",
-                          "hold must be frei, auto, hochkant, quer, liegend or fest");
+                          "hold must be frei, waehlen, auto, hochkant, quer, liegend or fest");
+                return false;
+            }
+            if (idle && (Hold)h == Hold::Fest) {
+                _badField(id, cmd, "hold", "fest is only for a round");
                 return false;
             }
             c.hold = (Hold)h;
+        }
+
+        // allow (absent = all): the orientations hold waehlen offers, hold auto
+        // follows and a required hold accepts
+        JsonVariantConst allow = o["allow"];
+        if (!allow.isUnbound()) {
+            if (c.hold != Hold::Waehlen && c.hold != Hold::Auto &&
+                requiredLage(c.hold) == Lage::Unknown) {
+                _badField(id, cmd, "allow",
+                          "only with hold waehlen, auto, hochkant, quer or liegend");
+                return false;
+            }
+            JsonArrayConst list = allow.as<JsonArrayConst>();
+            if (list.isNull() || list.size() == 0) {
+                _badField(id, cmd, "allow", "allow must be a non-empty array");
+                return false;
+            }
+            uint8_t mask = 0;
+            for (JsonVariantConst e : list) {
+                int l = indexOfName(e.is<const char*>() ? e.as<const char*>() : nullptr, kLageNames,
+                                    kLageCount);
+                if (l < 1) {
+                    _badField(id, cmd, "allow",
+                              "allow takes hochkant, quer, quer-links and liegend");
+                    return false;
+                }
+                mask |= lageBit((Lage)l);
+            }
+            Lage need = requiredLage(c.hold);
+            if (need != Lage::Unknown &&
+                !(mask & (lageBit(need) | (need == Lage::Quer ? lageBit(Lage::QuerLinks) : 0)))) {
+                _badField(id, cmd, "allow", "allow must hold the orientation of hold");
+                return false;
+            }
+            c.allow = mask == kLageAll ? 0 : mask;
         }
 
         // firstOnly (absent = false): only each device's first answer counts
@@ -1459,8 +1508,8 @@ class Link : public Bridge::Listener {
             case Bridge::Err::RoundFixed:
                 return _error(
                     id, "round_fixed", "game", "round", nullptr,
-                    "type, keys, hold, firstOnly, anonymous, ended, via, start, input and "
-                    "scale of a running round are fixed");
+                    "type, keys, hold, allow, firstOnly, anonymous, ended, via, start, input "
+                    "and scale of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

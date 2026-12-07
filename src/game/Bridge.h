@@ -41,10 +41,11 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;    // plays visibly (playsVisibly)
-        bool chosen;   // the player chose name or anonymous
-        bool teacher;  // the teacher device (kStatusTeacher)
-        uint8_t lage;  // Lage, 0 = unknown
+        bool named;      // plays visibly (playsVisibly)
+        bool chosen;     // the player chose name or anonymous
+        bool teacher;    // the teacher device (kStatusTeacher)
+        uint8_t lage;    // Lage it stands in, 0 = unknown
+        uint8_t keymap;  // Lage of its key mapping, 0 = not reported (older firmware)
     };
 
     struct Listener {
@@ -79,6 +80,7 @@ class Bridge {
         uint16_t lastRound;
         uint16_t lastSeq;
         uint8_t lage;        // from the last status, 0 = unknown
+        uint8_t keymap;      // key mapping from the last status, 0 = not reported
         bool named;          // from the last status: plays visibly (playsVisibly)
         bool chosen;         // from the last status: the player chose
         bool teacher;        // from the last status (kStatusTeacher)
@@ -122,6 +124,7 @@ class Bridge {
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
+        uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only each device's first answer counts
         bool winnerWrong = false;  // the quizmaster rated the winner's answer wrong
         bool rainbow = false;      // scale of 24 steps shown as the rainbow
@@ -293,6 +296,7 @@ class Bridge {
             r.winner = c.winner;
             r.correct = c.correct;
             r.hold = c.hold;
+            r.allow = c.allow;
             r.firstOnly = c.firstOnly;
             r.winnerWrong = c.winnerWrong;
             r.rainbow = c.rainbow;
@@ -313,9 +317,9 @@ class Bridge {
         if (c.type != r.type || c.keyMask != r.keyMask ||
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
-            c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
-            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
-            c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
+            c.hold != r.hold || c.allow != r.allow || c.firstOnly != r.firstOnly ||
+            c.rainbow != r.rainbow || c.anonymous != r.anonymous || c.ended != r.ended ||
+            !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -552,6 +556,7 @@ class Bridge {
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
+        uint8_t allow = 0;
         bool firstOnly = false;
         bool winnerWrong = false;
         bool rainbow = false;
@@ -756,7 +761,7 @@ class Bridge {
         m.greenMin = _round.greenMin;
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
-        m.hold = (uint8_t)_round.hold;
+        m.hold = holdByte(_round.hold, _round.allow);
         m.turn = _round.answering;
         m.turnMs = _round.answerMs;
         bool move = _round.type == RoundType::Move;
@@ -955,7 +960,10 @@ class Bridge {
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
         uint16_t n = m.h.origin;
         bool hasNumber = n >= 1 && n <= kMaxNumber;
-        uint8_t lage = m.lage < kLageCount ? m.lage : 0;
+        // Low nibble: the orientation it stands in; high nibble: its key
+        // mapping (firmware from 2026-12-07; 0 before).
+        uint8_t lage = (m.lage & 0x0F) < kLageCount ? (m.lage & 0x0F) : 0;
+        uint8_t keymap = (m.lage >> 4) < kLageCount ? (m.lage >> 4) : 0;
         if (m.flags & kStatusJoin) {
             if (hasNumber && n <= _maxNumber && _devs[n].macKnown &&
                 memcmp(_devs[n].mac, m.mac, 6) == 0) {
@@ -981,6 +989,7 @@ class Bridge {
             j.chosen = choseNaming(m.flags);
             j.teacher = (m.flags & kStatusTeacher) != 0;
             j.lage = lage;
+            j.keymap = keymap;
             _listener->onJoin(j);
             return;
         }
@@ -1003,6 +1012,7 @@ class Bridge {
         dv.lastRound = m.lastRoundId;
         dv.lastSeq = m.lastStateSeq;
         dv.lage = lage;
+        dv.keymap = keymap;
         dv.named = playsVisibly(m.flags);
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;

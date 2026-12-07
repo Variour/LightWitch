@@ -75,15 +75,21 @@ person holding the device:
   30 degrees of the edge's axis. Flat, front up: `liegend`. A new orientation
   counts after 2 s of stable holding. Upside down (USB-C at the bottom),
   front down and anything in between are no orientation: the last one stays.
-- With `hold` `frei` a new orientation does not switch by itself (owner,
-  2026-11-28): one white light runs around the ring toward the turn and
-  Enter pulses white. Enter takes the new orientation; while the offer shows,
-  Enter does nothing else (no release, no anonymous result). `liegend` keeps
-  the key mapping in use and offers nothing.
-- The device shows the switch once: the direction colours (up green, right
+- Owner, 2026-12-07: a device turns only when the console asks for it, never
+  by itself. With `hold` `frei` the key mapping in use stays, whatever the
+  device does. The console asks with `hold` `waehlen` (players choose) or
+  sets one orientation for everyone with `hochkant`, `quer` or `liegend`
+  (see "`hold` in `game round`").
+- With `hold` `waehlen` (owner, 2026-11-28): one white light runs around the
+  ring toward the turn and Enter pulses white. Enter takes the new
+  orientation; while the offer shows, Enter does nothing else (no release,
+  no anonymous result). `liegend` keeps the key mapping in use and offers
+  nothing.
+- The device shows a switch once: the direction colours (up green, right
   blue, down red, left yellow) run once around the D-pad and on to their
   keys, then one LED runs through the column in its new reading direction.
-  Then the new key mapping applies.
+  The keys take the new mapping at once. `hochkant` and `liegend` share a
+  mapping and switch without it.
 - Until an orientation is known the device reads its keys as in
   `hochkant`. Devices other than the Buzzerboard have no sensor and never
   report one.
@@ -103,11 +109,14 @@ person holding the device:
 `join`, `device` and `value` lines carry `"lage"` when the device knows its
 orientation, and leave it out otherwise:
 
-- `join`, `device`: the device's orientation. A device sends its status at
-  once when it takes a new orientation, so a `device` line follows right away.
-- `value`: the orientation the input was read in.
+- `join`, `device`: `lage` is the orientation the device stands in.
+  `belegung` is its key mapping in use (`hochkant` until one is chosen); a
+  device with firmware before 2026-12-07 sends none. A device sends its
+  status at once when it takes a new orientation and when its key mapping
+  changes, so a `device` line follows right away.
+- `value`: `lage` is the key mapping the input was read in.
 
-`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer"}`
+`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer","belegung":"quer"}`
 
 ### `live`: keys and orientation during login
 
@@ -125,24 +134,38 @@ device sends none.
 |---|---|
 | `keys` | the physical keys held now (`buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`), `[]` for none |
 | `lage` | the orientation whose key mapping applies; left out for none yet (reads as `hochkant`) |
-| `pose` | the orientation the device stands in; left out for none. Differs from `lage` while a new orientation waits for Enter (and for `liegend`) |
+| `pose` | the orientation the device stands in; left out for none. Differs from `lage` while the key mapping stays (`frei`, `fest`), a new orientation waits for Enter, and for `liegend` |
 
 ### `hold` in `game round`
 
 | `hold` | Devices |
 |---|---|
-| `frei` (default, may be left out) | offer a new orientation, Enter takes it (see above) |
+| `frei` (default, may be left out) | keep the key mapping in use; they never offer or switch by themselves |
+| `waehlen` | offer a new orientation, Enter takes it (see above) |
 | `auto` | follow their orientation by themselves after 2 s; `liegend` keeps the mapping |
-| `hochkant`, `quer`, `liegend` | in any other orientation the device is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer`. The device takes the orientation by itself. |
+| `hochkant`, `quer`, `liegend` | every device takes this orientation's key mapping at once, without turning or Enter (owner, 2026-12-07: the console sets it for everyone, e.g. "lay down" or "take it in your hand"). Until a device stands in it, it is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer` and takes its own mapping. |
 | `fest` | the key mapping in use when the round opens stays for the whole round |
 
-- `auto` is new on 2026-11-28: a device with older firmware drops a round
-  state that carries it. Flash every device before sending `auto`.
-- Not with `idle` (`bad_field`, "omit hold for idle"). Like type, keys and
-  scale, `hold` is fixed for a running round (`round_fixed`).
-- A locked device, while the round is announced or open: key LEDs, ring
-  and column off, the status dot pulses slowly white (provisional). A closed
-  round shows its result in any orientation.
+- `allow` (optional, absent = all): the orientations that count, a list of
+  `hochkant`, `quer`, `quer-links` and `liegend`. With `waehlen` only these
+  are offered, with `auto` only these are followed. With `hochkant`, `quer`
+  or `liegend` these meet the request; the list must hold the hold's
+  orientation (for `quer`: `quer` or `quer-links`). Not with `frei` and
+  `fest` (`bad_field`). On the radio in the high nibble of the `QuizState`
+  `hold` byte (bit 4 hochkant to bit 7 liegend, 0 = all).
+- `waehlen` and `allow` are new on 2026-12-07, like `auto` on 2026-11-28: a
+  device with older firmware drops a round state that carries them. Update
+  every device and the gateway before sending them.
+- Also with `idle` (since 2026-12-07), all but `fest`: the console asks
+  between rounds, e.g. `waehlen` at the start or `liegend` to lay the
+  devices down. Like type, keys and scale, `hold` and `allow` are fixed for a
+  running round (`round_fixed`); a new request takes a new round id.
+- A device that does not stand in the requested orientation, also between
+  rounds: the status dot pulses slowly white. While a round is announced or
+  open it is locked as well: key LEDs, ring and column off (provisional). A
+  closed round shows its result in any orientation. The moment it comes to
+  stand in it, the ring glows green for 1 s. The console sees who meets the
+  request from `lage` in the `device` lines.
 - Only a known orientation that does not match locks a device. A device
   without a known orientation (no sensor, or none accepted yet) is never
   locked; its inputs carry no `lage`.
@@ -187,15 +210,16 @@ run the preset.
 - `min`, `max`, `firstDown`, `firstUp` (counter): `min <= firstDown <= firstUp <= max`, 0-254.
 - `repeat` (counter): holding `up` or `down` steps on.
 - `sendDelayMs`: 0-5000, absent 0.
-- `release` (pick, and counter with `"confirm":"enter"`): Enter releases the value given; not with `firstOnly`, and in `pick` Enter takes no value (`bad_field`, "release: pick without a value on enter or counter with confirm enter, not with firstOnly"). Absent false. On the radio bit 2 of the `QuizRules` `flags`.
+- `release` (pick, and counter with `"confirm":"enter"`): Enter held for 1 s releases the value given; not with `firstOnly`, and in `pick` Enter takes no value (`bad_field`, "release: pick without a value on enter or counter with confirm enter, not with firstOnly"). Absent false. On the radio bit 2 of the `QuizRules` `flags`.
 - The rule takes `firstOnly` from the round. A round keeps its `input` like its `keys`.
 
 ### One press gives the answer, Enter releases it
 
 Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The presets of `choice` and of `scale` with `"confirm":"enter"` use `release` unless the round has `firstOnly`.
 
-- `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
-- `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter again releases it.
+- `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter held for 1 s releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
+- `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter held for 1 s releases it.
+- The centre key (owner, 2026-12-07): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once, and Enter brightens from 25 % toward full while held. This keeps a press of the centre "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
 - A release goes out as a report with value 255 and a new `valueSeq`. The bridge then holds no value for the device and its `value` line carries `"v":null`: count the device as not answered. The device keeps resending the release until the echo shows no value.
 
 ### `anonymous` in `game round`
@@ -602,9 +626,9 @@ without a choice.
   the newest on top. Letting go shows the normal display again. With more
   questions than the 24 LEDs of the column it shows the newest 24. In an
   open round, and on the race device that answers, the centre key works as
-  before. While the device offers a new orientation, the centre key only
-  takes it (hold `frei`), also while it is held on. The teacher device shows
-  no review.
+  before. While the device offers a new orientation (hold `waehlen`), the
+  centre key only takes it when let go, and the review does not show. The
+  teacher device shows no review.
 
 | LED | Question |
 |---|---|
@@ -634,7 +658,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release |
+| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
 | `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
