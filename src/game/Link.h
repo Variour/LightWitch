@@ -1596,6 +1596,9 @@ class Link : public Bridge::Listener {
             case Bridge::Err::Full:
                 return _error(id, "busy", "game", "direct", nullptr,
                               "at most 10 devices in direct mode at once");
+            case Bridge::Err::Anonymous:
+                return _error(id, "anonymous", "game", "direct", nullptr,
+                              "n plays anonymously and takes no part in direct mode");
             default:
                 return _error(id, "no_session", "game", "direct", nullptr, "no active session");
         }

@@ -170,7 +170,8 @@ class Bridge {
         RoundFixed,
         BadPhase,
         NoMemory,
-        Full
+        Full,
+        Anonymous
     };
 
     ~Bridge() {
@@ -485,12 +486,14 @@ class Bridge {
         return Err::None;
     }
 
-    // Direct mode on or off for device n (Buzzer API level 3). Its round
-    // input stops counting: a value it holds goes out as released.
+    // Direct mode on or off for device n (Buzzer API level 3): only a device
+    // that plays visibly, or the teacher device. Its round input stops
+    // counting: a value it holds goes out as released.
     Err direct(uint16_t n, bool on, uint32_t now) {
         if (!_active || _ending) return Err::NoSession;
         Direct* d = _findDirect(n);
         if (on && !d) {
+            if (selfAnonymous(n)) return Err::Anonymous;
             if (_directCount >= kDirectMax) return Err::Full;
             d = &_directs[_directCount++];
             *d = Direct{};
