@@ -45,6 +45,10 @@ the bridge reports it.
 - Events: `input.value`, `input.release`, `round.tally`.
 - With `start`, a player who never taps reports nothing: count them as
   `start` if the game wants that.
+- `start` goes only to a gateway that knows it. The bridge asks the gateway
+  once per firmware build, with the running round, so start a scale with
+  `start` after another round. The round data's `scale.start` shows the
+  start value in force (null: the first tap sets the middle).
 
 ## `buzz`: who is first
 
@@ -60,7 +64,8 @@ the bridge reports it.
 ## `letgo`: who holds out longest
 
 `{"preset": "letgo", "announce": true}`, then `round.open` (optionally with
-`startInMs` on `round.start` instead of `announce`).
+`startInMs` for a shared start after the open; or `startInMs` on
+`round.start` instead of `announce`).
 
 - Players hold the big button before the start. Letting go after the start
   reports `input.hold` with `state: "released"` and the moment `ms`.
@@ -79,6 +84,7 @@ the bridge reports it.
 ## `pause`
 
 `{"preset": "pause"}`: no round; the buzzers rest. Same as `round.end`.
+With `"ended": true` they show that a block of the game ended.
 
 ## `custom`: your own input rule
 

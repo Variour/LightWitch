@@ -17,8 +17,27 @@ and a pseudonym as `player` (mode `secret`, level 3), see
 
 ### `bridge.status`
 
-The gateway connection changed: `{connected, simulated, port, firmware, detail}`.
-`detail` is a human-readable line such as "connected to /dev/cu.usbmodem1101".
+The gateway connection changed: `{connected, simulated, port, firmware, mac, features, detail}`.
+
+| Field | Meaning |
+|---|---|
+| `connected` | true once the bridge knows the gateway's session state: right after the gateway's hello and its session replay. Then `state.get` shows whether a session runs on the gateway, and a client opens a new one or takes over the running one. |
+| `simulated` | true for the simulator |
+| `port` | the serial port, or null |
+| `firmware` | the gateway's build, or null |
+| `mac` | the gateway's address, or null |
+| `features` | sorted list of what the gateway can do, see below |
+| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
+
+| Feature | The gateway |
+|---|---|
+| `verdict` | rates buzz answers right or wrong on the buzzers (`round.winner` with `verdict`) |
+| `countdown` | counts down on the buzzers (`round.countdown`) |
+| `fleet` | takes the [fleet commands](commands.md#fleet) |
+| `config` | takes `gateway.wifi` and `gateway.config` |
+
+Later firmware may name more features; a client ignores names it does not
+know.
 
 ### `control.changed`
 
@@ -26,20 +45,24 @@ The gateway connection changed: `{connected, simulated, port, firmware, detail}`
 
 ### `session.state`
 
-`{active, login, channel, anonymity, ask}` whenever one of them changes.
-`anonymity`: `hidden` or `secret`, null without a session. `ask`: true
-while the players are asked to choose name or anonymous
-([`session.ask`](commands.md#sessionask)).
+`{active, login, channel, anonymity, ask, admission, fleet}` whenever one
+of them changes. `anonymity`: `hidden` or `secret`, null without a session.
+`ask`: true while the players are asked to choose name or anonymous
+([`session.ask`](commands.md#sessionask)). `admission`: `auto` or `manual`
+([Admission](commands.md#admission)), null without a session. `fleet`: the
+fleet the session invites (0: every buzzer), null without a session.
 
 ## Players
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, named, chosen, lead, battery, charging, rssi, orientation, firmware}`.
+A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, firmware}`.
 
 | Field | Meaning |
 |---|---|
 | `number` | 1-999 |
+| `buzzer` | the buzzer's address: stays the same when numbers change |
+| `online` | true: heard from within the last 40 s |
 | `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode) |
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
@@ -51,13 +74,29 @@ A buzzer was admitted: `{number, named, chosen, lead, battery, charging, rssi, o
 
 ### `player.changed`
 
-`{number, …}` with the fields that changed, e.g. `{"number": 4, "named": true}`.
+`{number, …}` with the fields that changed, e.g. `{"number": 4, "named": true}`
+or `{"number": 4, "online": false}`.
 In the mode `hidden`, `"named": true` lifts the hiding of all that player's
 answers of the session, and `"named": false` hides them again.
 
 ### `player.left`
 
-`{number}`: released, or the session ended.
+`{number}`: released, renumbered (the new number follows as
+`player.joined`), or the session ended.
+
+### `buzzer.waiting`
+
+A buzzer asks to join while the admission is `manual`:
+`{buzzer, number, lead, battery, charging, firmware}`. `buzzer`: its
+address; `number`: its stored number, or null. Admit it with
+[`player.admit`](commands.md#playeradmit). It stops waiting with the
+`player.joined` of the same `buzzer`, or when the session ends.
+
+### `buzzer.pressed`
+
+`{buzzer, player}`: someone pressed the big button of a buzzer while login
+is open, to join or to say "here". `player`: its number when it is a
+player, else null.
 
 ### `player.live`
 
@@ -79,10 +118,11 @@ The round started or changed:
 | `phase` | `announced`, `open`, `closed`, or `ended` (the next round started, or the session ended) |
 | `anonymous` | true for an anonymous round |
 | `answers` | answer keys of a `choice` or `buzz` round, e.g. `["up","right","down","left"]` |
-| `scale` | `{min, max, red, green, rainbow, via}` for a scale |
+| `scale` | `{min, max, red, green, rainbow, via, start}` for a scale; `start`: the start value in force, or null |
 | `players` | number of players (without the lead device) |
 | `correct` | the revealed answer, if any |
 | `winner`, `verdict`, `answering` | `buzz` rounds |
+| `ended` | true for a `pause` that shows the end of a block |
 | `meta` | as given to `round.start` |
 | `adopted` | true for a round the bridge found running on the gateway after a restart |
 
@@ -97,16 +137,21 @@ The counts of a `choice` or `scale` round, whenever they change:
 | `players` | players in the session (without the lead device) |
 | `counts` | answer (1-5) or scale value to the number of players holding it |
 | `complete` | true once the round is closed: `counts` then includes the anonymous answers |
-| `anonymous` | null, or `{scope, answered}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously, hidden or secret); `answered` how many of them answered |
+| `anonymous` | null, or `{scope, answered, counts}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously, hidden or secret); `answered` how many of them answered; `counts`, once `complete`, the counts of the answers that reached the bridge only as sums (mode `secret`, or an anonymous round), null while open |
 
 While the round is open, `counts` holds only the answers of visible players;
 anonymous answers count in `answered` only. Late answers do not count.
+Hidden answers (mode `hidden`) are not in `anonymous.counts`: they came as
+input events.
 
 ## Inputs
 
 All inputs carry `round`, `player`, and, where it applies, `ms` (the moment
 of the press in ms since the round opened, measured on the buzzer) and
 `late` (the press came after the round closed or the answer time ran out).
+`input.choice`, `input.value`, `input.buzz`, `input.answer` and
+`input.hold` carry `orientation` (as in `player.joined`) when the gateway
+reports how the buzzer was held, never with `anonymous`.
 
 ### `input.choice`
 
@@ -149,3 +194,47 @@ is as the player sees it (after the orientation).
 `{player, key, hold}`: a key of the lead device. `hold` is true for a key
 held for 0.8 s. Suggested meaning: right next, left back, buzz closes the
 open round, a direction held in a closed `choice` reveals that answer.
+
+## Gateway
+
+### `gateway.restarted`
+
+`{round}`: the gateway restarted and lost the session. The bridge has sent
+the session and the running round again (`round`: its id, or null) and the
+review if it was on. Treat a buzz ranking of that round as invalid.
+
+### `gateway.key`
+
+`{key}`: a key of the device on the USB cable (`buzz`, `up`, `right`,
+`down`, `left`, `center`). Use it as the presenter's remote.
+
+### `gateway.error`
+
+`{code, message, field}`: an error of the gateway that answers no command.
+`field` is null when the gateway named none.
+
+## Fleet
+
+### `fleet.status`
+
+The latest status of one buzzer outside a game session, after every new
+report and all of them again after the gateway's hello:
+
+| Field | Meaning |
+|---|---|
+| `buzzer` | its address |
+| `number` | its stored number, or null |
+| `state` | `active`, `charging` or `standby` |
+| `battery` | percent, or null |
+| `voltage` | battery voltage in mV, or null |
+| `charging` | `charging`, `full`, `discharging`, `fault`, or `none` (no charger) |
+| `target` | charge target, `store` or `event` |
+| `usb` | USB power present |
+| `wifi` | at least one WiFi network stored |
+| `firmware` | build id |
+| `update` | last fleet update: `idle`, `checking`, `downloading`, `installing`, `failed` |
+| `progress` | update progress 0-100 |
+| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`), or null |
+| `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
+| `rssi` | signal of its last report at the gateway in dBm |
+| `age` | seconds since that report |

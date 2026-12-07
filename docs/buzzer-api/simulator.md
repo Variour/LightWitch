@@ -28,12 +28,21 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | `sim.list` | the virtual buzzers |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and
-letting go.
+letting go. Outside a round `sim.press` with `buzz` during login says
+"here" ([`buzzer.pressed`](events.md#buzzerpressed)).
+
+Every admitted virtual buzzer reports its status every 10 s, so players stay
+`online`. The simulated gateway names the
+features `fleet` and `config` and answers the [Gateway](commands.md#gateway)
+and [Fleet](commands.md#fleet) commands like the firmware. Outside a session
+it reports the fleet status of every virtual buzzer.
 
 ## Simplifications
 
 No radio loss or delay, no LED output, no batteries running down, no
-orientation changes. Scale values via tilt come only from the crowd.
+orientation changes. Scale values via tilt come only from the crowd. The
+virtual buzzers do not act on fleet commands except the charge target, and
+the simulated gateway keeps no WiFi passwords.
 
 ## Playground
 
