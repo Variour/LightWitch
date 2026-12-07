@@ -53,6 +53,7 @@ struct HubDev {
 // it: answers numbered 1-count, correct the catalog's answer number.
 struct QuizQuestion {
     uint8_t cat;
+    char id[48];  // round.id
     char category[32];
     char question[204];
     char answers[4][84];
@@ -101,6 +102,7 @@ struct HubView {
     game::RoundType type = game::RoundType::Idle;
     game::Phase phase = game::Phase::Closed;
     uint16_t round = 0;
+    uint16_t roundNo = 0;  // shown: the hub counts its own rounds, else the id
     bool opened = false;
     uint32_t countdownMs = 0;  // round or answer time, 0 = no limit
     uint32_t remainingMs = 0;
@@ -171,6 +173,7 @@ struct HubView {
         type = game::RoundType::Idle;
         phase = game::Phase::Closed;
         round = 0;
+        roundNo = 0;
         opened = false;
         countdownMs = remainingMs = 0;
         answered = answering = winner = 0;
@@ -195,6 +198,7 @@ struct HubView {
         type = r.type;
         phase = r.phase;
         round = r.id;
+        roundNo = r.id;
         opened = s.sinceOpenValid;
         answering = r.answering;
         keyMask = r.keyMask;

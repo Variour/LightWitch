@@ -468,6 +468,7 @@ class HubQuiz {
         Question& q = *_q;
         memset(&q, 0, sizeof(q));
         q.cat = x.cat;
+        strlcpy(q.id, id, sizeof(q.id));
         strlcpy(q.category, e["category"] | "", sizeof(q.category));
         strlcpy(q.question, r["question"] | "", sizeof(q.question));
         strlcpy(q.solution, e["solution"] | "", sizeof(q.solution));

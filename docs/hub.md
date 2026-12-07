@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, firmware updates and battery.
+description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery.
 audience: user
 ---
 
@@ -38,25 +38,58 @@ The screen has four tabs:
 | Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness |
 
 The strip under the header shows the devices of the session (outside a
-session the devices in reach) as circles in their device colour with their
-number. The circle gets a white ring when the device has answered, a green
-or copper ring for a right or wrong answer, a dashed ring when it is out of
-reach, and a second ring for a teacher device. Anonymous devices stay
-neutral blue. The pictograms of the device names replace the numbers once
-they are done.
+session the devices in reach) as circles in their device colour with the
+pictogram of their name, as on the cap (the number where there is no
+pictogram yet, and in the smallest strip). The circle gets a white ring when
+the device has answered, a green or copper ring for a right or wrong answer,
+a dashed ring when it is out of reach, and a second ring for a teacher
+device. Anonymous devices stay neutral blue with their number.
 
 1. "Sitzung starten", then "Anmeldung auf". Each player presses a direction
    key on their buzzer and is in.
 2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
    Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
-   Anonym if wanted.
+   Anonym if wanted. "Frage aus dem Katalog" asks a question from the SD
+   card ([Quiz at the hub](#quiz-at-the-hub)).
 3. "Runde schließen" ends the round, or the time limit does. In an
-   Auswahl tap the right answer; in a Schnellrunde answer "Ist Wal (7)
-   richtig?" with Ja or Nein, and Nein moves to the next fastest.
-4. "Nächste Runde" starts the next one.
+   Auswahl tap the right answer, or go on without one for a vote; in a
+   Schnellrunde answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein
+   moves to the next fastest.
+4. "Nächste Runde" picks the next one, of any kind.
 
-The hub stores the session: after a restart it continues the same session
-and the devices come back with their numbers.
+The hub counts its rounds 1, 2, 3 in the session. It stores the session:
+after a restart it continues the same session, the devices come back with
+their numbers and the rounds go on counting.
+
+For a spontaneous session without prepared questions, ask the question
+aloud or write the answers on the board and pick the matching round: Ja /
+Nein for a vote, Schnellrunde for buzzing, 3 or 4 answers for a question with
+options. The answers sit on the cross in the answer colours: up green, right
+blue, down red, left yellow.
+
+## Session log
+
+The hub writes every session to the SD card, one file per session in the
+folder `protokoll`, named by date, kind and content:
+
+```
+protokoll/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden.csv
+```
+
+The name grows with the session (participants, minutes, rounds) and says
+"Konsolen-Sitzung" once a console led it. The date comes from the clock the
+hub gets over WLAN or from a buzzer that has the time; without one the name
+starts with "Ohne Datum" and a running number instead of the date.
+
+Each round is one row (semicolon-separated, opens in Excel or Numbers): time,
+minute in the session, round, kind, anonymous, present, answered, the result
+(the count per direction, the scale's average, or who buzzed and the
+verdict), the right answer and how many had it. A question from the catalog
+adds its id, category, question, answers by direction and solution. A round
+appears twice when its right answer is set more than a minute after it
+closed: the lower row counts. Anonymous devices appear as "anonym"; the log
+holds sums, never who answered what. On the ESP32-S3 hub eject the drive on
+the laptop before the session, so the hub can write to the card.
 
 ## Quiz at the hub
 
@@ -68,7 +101,8 @@ runs its quizzes, and the hub hides the quiz mode.
    SD card (`/fragen` with its `.json` files) and switch the hub on. On the
    ESP32-S3 hub copy it to the USB drive and eject the drive.
 2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
-   rounds), pick the level and a category. "Alle Kategorien" mixes every
+   rounds) or "Frage aus dem Katalog" in the round picker, pick the level
+   and a category. "Alle Kategorien" mixes every
    category except the IT specialist ones and skips the last three
    categories asked.
 3. A new session first opens the login: players press a key, then "Erste
@@ -77,9 +111,10 @@ runs its quizzes, and the hub hides the quiz mode.
    directions and colours (up green, right blue, down red, left yellow), to
    read out or to draw on the board. The centre counts who has answered.
 5. "Auflösen" closes the question and shows the right answer and the
-   solution, "Nächste Frage" asks the next one, "Stopp" ends the quiz mode
-   and keeps the session. Held on the teacher device: buzz = Auflösen,
-   Right = Nächste Frage.
+   solution, "Nächste Frage" asks the next one, "Andere Runde" picks a round
+   of another kind (and ends the quiz mode), "Stopp" ends the quiz mode and
+   keeps the session. Held on the teacher device: buzz = Auflösen, Right =
+   Nächste Frage.
 
 | Level | Questions |
 |---|---|

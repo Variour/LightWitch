@@ -54,6 +54,7 @@ class HubGame : public game::Bridge::Listener {
         v.secret = _game->link()->secret();
         v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
         v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
+        if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         _fillQuiz(v);
     }
 
@@ -70,6 +71,8 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::Login:
                 return _setLogin(c.a != 0, now);
             case HubCmd::Kind::RoundStart:
+                // Another kind of round ends the quiz mode.
+                _quizStop(now);
                 return _queueRound((HubPreset)(c.a & ~kHubAnonymous), c.a & kHubAnonymous,
                                    (uint8_t)c.b, now);
             case HubCmd::Kind::RoundClose:
@@ -199,6 +202,23 @@ class HubGame : public game::Bridge::Listener {
     uint16_t _quizRound = 0;  // round id of the asked question, 0 = none
     bool _quizEmpty = false;
 
+    // The hub's own rounds are counted 1, 2, 3 in the session (their ids are
+    // random); stored with the session.
+    uint16_t _roundNo = 0;
+    uint16_t _roundId = 0;
+
+    void _countRound(uint16_t id) {
+        if (id == _roundId) return;
+        _roundNo++;
+        _roundId = id;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putUShort("rno", _roundNo);
+            p.putUShort("rid", _roundId);
+            p.end();
+        }
+    }
+
     // Stored session (NVS): picked up again after a restart.
     bool _restore = false;
     uint16_t _storedSession = 0;
@@ -258,6 +278,14 @@ class HubGame : public game::Bridge::Listener {
         }
         _game->link()->setSecret(_secret);
         Logger::i("[hub] session %u on ch %u, login open", id, ch);
+        _roundNo = 0;
+        _roundId = 0;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putUShort("rno", 0);
+            p.putUShort("rid", 0);
+            p.end();
+        }
         _saveSession();
         _game->link()->sendSession();
     }
@@ -459,6 +487,7 @@ class HubGame : public game::Bridge::Listener {
         _pending = false;
         game::Bridge::RoundCmd& c = _pendingCmd;
         if (!_apply(c, now)) return;
+        _countRound(c.round);
         char extra[48] = "";
         size_t len = 0;
         if (uint8_t a = _answers(_pendingPreset))
@@ -724,6 +753,8 @@ class HubGame : public game::Bridge::Listener {
         _storedSession = p.getUShort("sess", 0);
         _storedChannel = p.getUChar("ch", 0);
         _storedLogin = p.getBool("login", false);
+        _roundNo = p.getUShort("rno", 0);
+        _roundId = p.getUShort("rid", 0);
         _secret = p.getBool("secret", false);
         p.end();
         _restore = _storedSession != 0 && _storedChannel >= game::kMinChannel &&
@@ -755,8 +786,11 @@ class HubGame : public game::Bridge::Listener {
             p.remove("sess");
             p.remove("ch");
             p.remove("login");
+            p.remove("rno");
+            p.remove("rid");
             p.end();
         }
+        _roundNo = _roundId = 0;
         _storedSession = 0;
         _storedChannel = 0;
         _storedLogin = false;

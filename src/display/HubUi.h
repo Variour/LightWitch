@@ -14,6 +14,7 @@
 #include "HubBoard.h"
 #include "HubView.h"
 #include "fonts/OzFonts.h"
+#include "fonts/OzIcons.h"
 #include "fonts/OzLogo.h"
 
 namespace display {
@@ -916,14 +917,25 @@ class HubUi {
     }
 
     // The device's mark (owner, 2026-12-07: the participating buzzers in
-    // their colours, as on the screen): a disc in its colour with its number,
-    // which stands in for its pictogram. Faded when it is out of reach;
-    // anonymous devices stay neutral.
+    // their colours and pictograms, as on the screen): a disc in its colour
+    // with the pictogram of its name number (fonts/OzIcons.h), white as on
+    // the cap; the number where there is no pictogram or the circle is too
+    // small. Faded when it is out of reach; anonymous devices stay neutral.
     void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach, const AaFont& f) {
         uint16_t c, ink;
         bool light;
         if (_capColour(d, c, light)) {
-            _disc(cx, cy, r, reach ? c : AaText::blend(kBg, c, 5));
+            uint16_t disc = reach ? c : AaText::blend(kBg, c, 5);
+            _disc(cx, cy, r, disc);
+            const uint8_t* icon = d.nameNo ? fonts::ozIcon(d.nameNo, (uint8_t)(2 * r)) : nullptr;
+            if (icon) {
+                uint16_t white = reach ? kText : AaText::blend(disc, kText, 8);
+                for (int16_t y = 0; y < 2 * r; y++)
+                    for (int16_t x = 0; x < 2 * r; x++)
+                        if (uint8_t a = icon[y * 2 * r + x])
+                            _blend(cx - r + x, cy - r + y, white, (uint8_t)(a * 16 / 15));
+                return;
+            }
             ink = !reach ? kText2 : light ? kBg : kText;
         } else {
             _disc(cx, cy, r, reach ? kPanel : kBg);
@@ -1250,7 +1262,7 @@ class HubUi {
             _label(kPad + 14, y, "ANMELDUNG OFFEN");
         } else {
             snprintf(buf, sizeof(buf),
-                     v.round ? "PAUSE NACH RUNDE %u" : "BEREIT FÜR DIE ERSTE RUNDE", v.round);
+                     v.round ? "PAUSE NACH RUNDE %u" : "BEREIT FÜR DIE ERSTE RUNDE", v.roundNo);
             _label(kPad, y, buf);
         }
         // Big count of who is in.
@@ -1376,7 +1388,7 @@ class HubUi {
         const bool closed = v.phase == game::Phase::Closed;
         const bool choice = v.type == game::RoundType::Choice;
         const bool resolved = closed && choice && v.correct >= 1 && v.correct <= 5;
-        snprintf(buf, sizeof(buf), "%s · RUNDE %u", _typeName(v.type, v.keyMask), v.round);
+        snprintf(buf, sizeof(buf), "%s · RUNDE %u", _typeName(v.type, v.keyMask), v.roundNo);
         _label(kPad, kBodyY + 26, buf);
         if (v.phase == game::Phase::Announced) {
             _textC(kOzTitle, W / 2, kBodyY + 170, "Gleich geht es los", kText);
@@ -1781,13 +1793,18 @@ class HubUi {
         snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.present);
         _textC(kOzLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, kText2);
 
-        _cmdButton(kPad, by, 88, 48, "Stopp", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
-        if (!closed)
+        if (!closed) {
+            _cmdButton(kPad, by, 88, 48, "Stopp", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
             _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Auflösen", Btn::Primary,
                        _cmd(HubCmd::Kind::RoundClose));
-        else
-            _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Nächste Frage", Btn::Primary,
+        } else {
+            // Another kind of round in between: the picker; starting one
+            // there ends the quiz mode.
+            _button(kPad, by, 132, 48, "Andere Runde", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::RoundPick);
+            _cmdButton(kPad + 140, by, W - 2 * kPad - 140, 48, "Nächste Frage", Btn::Primary,
                        _cmd(HubCmd::Kind::QuizNext));
+        }
     }
 
     // Quizmodus: level, then a category; it starts at once.
@@ -1913,43 +1930,50 @@ class HubUi {
                                                       "Schnellrunde", "Skala 1–10"};
         static const char* kTimeNames[4] = {"ohne", "15 s", "30 s", "60 s"};
         char buf[24];
-        snprintf(buf, sizeof(buf), "Runde %u", v.round + 1);
+        snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
         _title(buf, true);
-        _label(kPad, kBodyY + 64, "ART");
-        int16_t half = (W - 2 * kPad - 8) / 2;
+        _label(kPad, kBodyY + 56, "ART");
+        const int16_t half = (W - 2 * kPad - 8) / 2, cellH = 38, rowStep = 44, top = kBodyY + 62;
         for (uint8_t i = 0; i < kHubPresetCount; i++) {
-            int16_t x = kPad + (i % 2) * (half + 8), y = kBodyY + 74 + (i / 2) * 52;
+            int16_t x = kPad + (i % 2) * (half + 8), y = top + (i / 2) * rowStep;
             bool sel = _pickPreset == i;
-            _button(x, y, half, 44, kNames[i], Btn::Secondary, Act::PickType, i);
+            _button(x, y, half, cellH, kNames[i], Btn::Secondary, Act::PickType, i);
             if (sel) {
-                _rect(x, y, half, 44, kAmber);
-                _rect(x + 1, y + 1, half - 2, 42, kAmber);
+                _rect(x, y, half, cellH, kAmber);
+                _rect(x + 1, y + 1, half - 2, cellH - 2, kAmber);
             }
         }
         {
             // Sixth cell: anonymous round (choice and scale only).
-            int16_t x = kPad + half + 8, y = kBodyY + 74 + 2 * 52;
+            int16_t x = kPad + half + 8, y = top + 2 * rowStep;
             bool ok = _anonOk();
-            _button(x, y, half, 44, "Anonym", ok ? Btn::Secondary : Btn::Off, Act::PickAnon);
-            int16_t bx = x + 14, by = y + 14;
+            _button(x, y, half, cellH, "Anonym", ok ? Btn::Secondary : Btn::Off, Act::PickAnon);
+            int16_t bx = x + 14, by = y + (cellH - 16) / 2;
             _rect(bx, by, 16, 16, ok ? kText2 : kGrey);
             if (ok && _pickAnon) {
                 _fill(bx + 2, by + 2, 12, 12, kAmber);
-                _rect(x, y, half, 44, kAmber);
-                _rect(x + 1, y + 1, half - 2, 42, kAmber);
+                _rect(x, y, half, cellH, kAmber);
+                _rect(x + 1, y + 1, half - 2, cellH - 2, kAmber);
             }
         }
-        _label(kPad, kBodyY + 238, "ZEIT");
+        if (!v.console) {
+            // A question from the catalog: the quiz mode's own picker.
+            int16_t y = top + 3 * rowStep;
+            _button(kPad, y, W - 2 * kPad, cellH, "Frage aus dem Katalog", Btn::Secondary,
+                    Act::Sheet, (uint8_t)Sheet::Quiz);
+            _tri(W - kPad - 18, y + cellH / 2, 1, 10, kText2);
+        }
+        _label(kPad, kBodyY + 248, "ZEIT");
         int16_t q = (W - 2 * kPad - 3 * 6) / 4;
         for (uint8_t i = 0; i < 4; i++) {
-            int16_t x = kPad + i * (q + 6), y = kBodyY + 246;
-            _button(x, y, q, 36, kTimeNames[i], Btn::Secondary, Act::PickTime, i);
+            int16_t x = kPad + i * (q + 6), y = kBodyY + 254;
+            _button(x, y, q, 34, kTimeNames[i], Btn::Secondary, Act::PickTime, i);
             if (_pickTime == i) {
-                _rect(x, y, q, 36, kAmber);
-                _rect(x + 1, y + 1, q - 2, 34, kAmber);
+                _rect(x, y, q, 34, kAmber);
+                _rect(x + 1, y + 1, q - 2, 32, kAmber);
             }
         }
-        _button(kPad, kTabY - 56, W - 2 * kPad, 48, "Starten", Btn::Primary, Act::PickStart);
+        _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Starten", Btn::Primary, Act::PickStart);
     }
 
     bool _anonOk() const { return _pickPreset != (uint8_t)HubPreset::Race; }

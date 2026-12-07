@@ -1,0 +1,541 @@
+#pragma once
+#include <Arduino.h>
+#include <FS.h>
+#include <Preferences.h>
+#include <time.h>
+
+#include "../logging/Logger.h"
+#include "../timesync/TimeSync.h"
+#include "HubView.h"
+
+namespace display {
+
+// The session log on the SD card (owner, 2026-12-07): every session gets its
+// own file in /protokoll with one row per round, the result and, for a
+// question from the catalog, the question, its answers and the solution.
+// The file is named by date and content, for example
+// "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden.csv",
+// and renamed as the session grows. Without a clock (no WLAN, no peer with
+// the time) the name starts with "Ohne Datum" and a running number.
+// Anonymous devices appear as "anonym"; the log holds sums, never who
+// answered what.
+class HubLog {
+   public:
+    using FsFn = fs::FS* (*)();
+
+    void begin(FsFn fs) {
+        _fs = fs;
+        Preferences p;
+        if (!p.begin(kNvs, true)) return;
+        _seq = p.getUShort("seq", 0);
+        _storedSession = p.getUShort("sess", 0);
+        if (_storedSession) {
+            _startEpoch = p.getUInt("epoch", 0);
+            _baseS = p.getUInt("dur", 0);
+            _members = p.getUShort("memb", 0);
+            _rounds = p.getUShort("rnds", 0);
+            _console = p.getBool("cons", false);
+            _no = p.getUShort("no", 0);
+            _lastId = p.getUShort("last", 0);
+            _lastSig = p.getUInt("lsig", 0);
+            p.getString("name", _name, sizeof(_name));
+        }
+        p.end();
+    }
+
+    // Every loop, after the view is filled.
+    void tick(const HubView& v, uint32_t now) {
+        if (!v.session) {
+            if (_on) _endSession(now);
+            return;
+        }
+        if (!_on || v.sessionId != _sessionId) {
+            if (_on) _endSession(now);
+            _startSession(v, now);
+        }
+        if (v.members > _members) _members = v.members;
+        if (v.console) _console = true;
+        if (!_startEpoch && now - _clockCheckAt >= 1000) {
+            _clockCheckAt = now;
+            if (_clockKnown()) {
+                _startEpoch = (uint32_t)time(nullptr) - _elapsedS(now);
+                _rename();
+                _save(now);
+            }
+        }
+        _trackRound(v, now);
+    }
+
+   private:
+    static constexpr const char* kNvs = "hublog";
+    static constexpr const char* kDir = "/protokoll";
+    static constexpr uint32_t kSettleMs = 60000;  // closed without a result: write
+    static constexpr uint8_t kRace = 4;
+
+    struct Rec {
+        uint16_t id;  // round id, 0 = none
+        uint16_t no;
+        game::RoundType type;
+        uint16_t keyMask;
+        bool anonymous;
+        uint8_t min, max;
+        uint16_t present, answered;
+        uint16_t counts[HubView::kMaxValue + 1];
+        uint32_t valueSum;
+        uint16_t valueCount;
+        uint8_t correct;
+        bool closed;
+        uint32_t closedAt;
+        uint32_t atS;   // seconds into the session when it opened
+        char clock[9];  // "HH:MM:SS" when it opened, "" = no clock
+        // Race: the candidates in turn, with their verdict (0 open, 1 right,
+        // 2 wrong); the arrivals for a race without verdicts.
+        char raceName[kRace][28];
+        uint16_t raceNo[kRace];
+        uint8_t raceVerdict[kRace];
+        uint8_t raceCount;
+        char firstNames[3][28];
+        uint8_t firstCount;
+        bool decided;
+        bool written;
+        uint32_t writtenSig;
+        bool hasQ;
+        QuizQuestion q;
+    };
+
+    FsFn _fs = nullptr;
+    bool _on = false;
+    uint16_t _sessionId = 0;
+    uint16_t _storedSession = 0;
+    uint16_t _seq = 0;  // running number for names without a date
+    uint16_t _no = 0;   // this session's running number
+    uint32_t _startEpoch = 0;
+    uint32_t _baseS = 0;  // seconds before this boot (resumed session)
+    uint32_t _startMs = 0;
+    uint32_t _clockCheckAt = 0;
+    uint16_t _members = 0;
+    uint16_t _rounds = 0;
+    bool _console = false;
+    uint16_t _lastId = 0;  // last written round, with its signature
+    uint32_t _lastSig = 0;
+    char _name[160] = "";  // file name in kDir, "" = not written yet
+    Rec _rec = {};
+    char _line[1600];
+
+    static bool _clockKnown() {
+        struct tm t;
+        return TimeSync::getLocalTime(t);
+    }
+
+    uint32_t _elapsedS(uint32_t now) const { return _baseS + (now - _startMs) / 1000; }
+
+    void _startSession(const HubView& v, uint32_t now) {
+        _on = true;
+        _sessionId = v.sessionId;
+        _startMs = now;
+        _clockCheckAt = now;
+        _rec = {};
+        if (v.sessionId == _storedSession) {
+            // The same session after a restart: same file, counts go on.
+            Logger::i("[log] session %u continues in %s", v.sessionId, _name);
+            return;
+        }
+        _baseS = 0;
+        _members = v.members;
+        _rounds = 0;
+        _console = v.console;
+        _name[0] = 0;
+        _lastId = 0;
+        _lastSig = 0;
+        _no = ++_seq;
+        _startEpoch = _clockKnown() ? (uint32_t)time(nullptr) : 0;
+        _storedSession = v.sessionId;
+        _save(now);
+    }
+
+    void _endSession(uint32_t now) {
+        _finishRound(now);
+        _rename();
+        _on = false;
+        _storedSession = 0;
+        Preferences p;
+        if (p.begin(kNvs, false)) {
+            p.remove("sess");
+            p.end();
+        }
+        Logger::i("[log] session %u ended: %s", _sessionId, _name[0] ? _name : "no rounds");
+    }
+
+    void _save(uint32_t now) {
+        Preferences p;
+        if (!p.begin(kNvs, false)) return;
+        p.putUShort("seq", _seq);
+        p.putUShort("sess", _storedSession);
+        p.putUInt("epoch", _startEpoch);
+        p.putUInt("dur", _elapsedS(now));
+        p.putUShort("memb", _members);
+        p.putUShort("rnds", _rounds);
+        p.putBool("cons", _console);
+        p.putUShort("no", _no);
+        p.putUShort("last", _lastId);
+        p.putUInt("lsig", _lastSig);
+        p.putString("name", _name);
+        p.end();
+    }
+
+    // ── Rounds ───────────────────────────────────────────────────────────────
+    void _trackRound(const HubView& v, uint32_t now) {
+        bool live = v.type != game::RoundType::Idle && v.round != 0;
+        if (!live || v.round != _rec.id) {
+            _finishRound(now);
+            if (!live) return;
+            _openRound(v, now);
+        }
+        Rec& r = _rec;
+        r.present = v.present;
+        r.answered = v.answered;
+        memcpy(r.counts, v.counts, sizeof(r.counts));
+        r.valueSum = v.valueSum;
+        r.valueCount = v.valueCount;
+        r.correct = v.correct;
+        r.keyMask = v.keyMask;
+        r.anonymous = r.anonymous || v.anonymous;
+        if (!r.hasQ && v.quizAsking && v.quizQ) {
+            r.q = *v.quizQ;
+            r.hasQ = true;
+        }
+        bool closed = v.phase == game::Phase::Closed;
+        if (closed && !r.closed) {
+            r.closed = true;
+            r.closedAt = now;
+        }
+        if (!closed) return;
+        if (r.type == game::RoundType::Race) _trackRace(v);
+        bool result = (r.type == game::RoundType::Choice && r.correct) ||
+                      (r.type == game::RoundType::Race && r.decided) ||
+                      r.type == game::RoundType::Scale;
+        if (result || (!r.written && now - r.closedAt >= kSettleMs)) _writeIfChanged(now);
+    }
+
+    void _openRound(const HubView& v, uint32_t now) {
+        _rec = {};
+        Rec& r = _rec;
+        r.id = v.round;
+        r.no = v.roundNo;
+        r.type = v.type;
+        r.min = v.min;
+        r.max = v.max;
+        r.atS = _elapsedS(now);
+        struct tm t;
+        if (TimeSync::getLocalTime(t)) strftime(r.clock, sizeof(r.clock), "%H:%M:%S", &t);
+        if (r.id == _lastId) {
+            // Written before a restart: only a change writes it again.
+            r.written = true;
+            r.writtenSig = _lastSig;
+        }
+    }
+
+    // The round is over (next round, pause or end): write what it has.
+    void _finishRound(uint32_t now) {
+        if (_rec.id && (_rec.answered || _rec.closed)) _writeIfChanged(now);
+        _rec = {};
+    }
+
+    static void _who(const HubDev* d, uint16_t n, char* out, size_t len) {
+        if (d && d->anonymous)
+            snprintf(out, len, "anonym");
+        else if (d && d->name[0])
+            snprintf(out, len, "%s (%u)", d->name, n);
+        else
+            snprintf(out, len, "Gerät %u", n);
+    }
+
+    void _trackRace(const HubView& v) {
+        Rec& r = _rec;
+        for (uint8_t i = r.firstCount; i < v.orderCount && r.firstCount < 3; i++)
+            _who(v.byNumber(v.order[i]), v.order[i], r.firstNames[r.firstCount++],
+                 sizeof(r.firstNames[0]));
+        uint8_t last = r.raceCount ? (uint8_t)(r.raceCount - 1) : 0xFF;
+        if (v.winner && (last == 0xFF || r.raceNo[last] != v.winner)) {
+            // A new candidate: the one before was rated wrong.
+            if (last != 0xFF && !r.raceVerdict[last]) r.raceVerdict[last] = 2;
+            if (r.raceCount < kRace) {
+                uint8_t k = r.raceCount++;
+                r.raceNo[k] = v.winner;
+                _who(v.byNumber(v.winner), v.winner, r.raceName[k], sizeof(r.raceName[0]));
+                last = k;
+            }
+        }
+        if (v.verdictKnown && last != 0xFF && r.raceNo[last] == v.winner) {
+            r.raceVerdict[last] = 1;
+            r.decided = true;
+        }
+        if (!v.winner && v.orderCount && last != 0xFF) {
+            // Every candidate rated wrong.
+            if (!r.raceVerdict[last]) r.raceVerdict[last] = 2;
+            r.decided = true;
+        }
+        if (!v.orderCount) r.decided = true;  // nobody pressed
+    }
+
+    uint32_t _sig() const {
+        const Rec& r = _rec;
+        uint32_t s = r.correct | (uint32_t)r.answered << 8 | (uint32_t)r.decided << 24;
+        for (uint8_t i = 0; i < r.raceCount; i++) s = s * 31 + r.raceVerdict[i] + 1;
+        return s;
+    }
+
+    void _writeIfChanged(uint32_t now) {
+        if (_rec.written && _rec.writtenSig == _sig()) return;
+        bool first = !_rec.written;
+        if (!_writeRow(now)) return;
+        _rec.written = true;
+        _rec.writtenSig = _sig();
+        _lastId = _rec.id;
+        _lastSig = _rec.writtenSig;
+        if (first) _rounds++;
+        _rename();
+        _save(now);
+    }
+
+    // ── CSV ──────────────────────────────────────────────────────────────────
+    size_t _len = 0;
+
+    void _raw(const char* s) {
+        size_t n = strlen(s);
+        if (_len + n >= sizeof(_line)) n = sizeof(_line) - 1 - _len;
+        memcpy(_line + _len, s, n);
+        _len += n;
+        _line[_len] = 0;
+    }
+
+    // One field: quoted when it holds the separator, a quote or a line break.
+    void _field(const char* s, bool last = false) {
+        bool quote = strpbrk(s, ";\"\r\n") != nullptr;
+        if (quote) _raw("\"");
+        for (const char* p = s; *p && _len < sizeof(_line) - 4; p++) {
+            if (*p == '"') _raw("\"");
+            char c[2] = {*p == '\r' || *p == '\n' ? ' ' : *p, 0};
+            _raw(c);
+        }
+        if (quote) _raw("\"");
+        _raw(last ? "\r\n" : ";");
+    }
+
+    static const char* _dirName(uint8_t value) {
+        static const char* const kNames[6] = {"", "Hoch", "Rechts", "Runter", "Links", "Mitte"};
+        return value <= 5 ? kNames[value] : "";
+    }
+
+    static uint8_t _keys(uint16_t keyMask, uint8_t* values) {
+        static const game::Key kKeys[5] = {game::Key::Up, game::Key::Right, game::Key::Down,
+                                           game::Key::Left, game::Key::Enter};
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < 5; i++)
+            if (keyMask & (1u << (uint8_t)kKeys[i])) values[n++] = (uint8_t)(i + 1);
+        return n;
+    }
+
+    void _kind(char* out, size_t len) const {
+        const Rec& r = _rec;
+        uint8_t values[5];
+        uint8_t n = _keys(r.keyMask, values);
+        switch (r.type) {
+            case game::RoundType::Race:
+                snprintf(out, len, "Schnellrunde");
+                return;
+            case game::RoundType::Scale:
+                snprintf(out, len, "Skala %u-%u", r.min, r.max);
+                return;
+            case game::RoundType::Choice:
+                if (n == 2 && values[0] == 1 && values[1] == 3)
+                    snprintf(out, len, "%s", r.hasQ ? "Auswahl (2)" : "Ja / Nein");
+                else
+                    snprintf(out, len, "Auswahl (%u)", n);
+                return;
+            case game::RoundType::Letgo:
+                snprintf(out, len, "Loslassen");
+                return;
+            default:
+                snprintf(out, len, "Runde");
+                return;
+        }
+    }
+
+    void _result(char* out, size_t len) const {
+        const Rec& r = _rec;
+        size_t at = 0;
+        out[0] = 0;
+        auto add = [&](const char* fmt, auto... a) {
+            if (at < len) at += snprintf(out + at, len - at, fmt, a...);
+        };
+        switch (r.type) {
+            case game::RoundType::Choice: {
+                uint8_t values[5];
+                uint8_t n = _keys(r.keyMask, values);
+                for (uint8_t i = 0; i < n; i++)
+                    add("%s%s %u", i ? " | " : "", _dirName(values[i]), r.counts[values[i]]);
+                return;
+            }
+            case game::RoundType::Scale: {
+                if (r.valueCount) {
+                    uint32_t avg10 = (r.valueSum * 10 + r.valueCount / 2) / r.valueCount;
+                    add("Ø %lu,%lu", (unsigned long)(avg10 / 10), (unsigned long)(avg10 % 10));
+                }
+                bool any = false;
+                for (uint8_t k = r.min; k <= r.max && k <= HubView::kMaxValue; k++) {
+                    if (!r.counts[k]) continue;
+                    add("%s%u: %u", any ? " | " : " (", k, r.counts[k]);
+                    any = true;
+                }
+                if (any) add("%s", ")");
+                return;
+            }
+            case game::RoundType::Race: {
+                if (!r.firstCount && !r.raceCount) {
+                    add("%s", "niemand gedrückt");
+                    return;
+                }
+                bool rated = false;
+                for (uint8_t i = 0; i < r.raceCount; i++)
+                    if (r.raceVerdict[i]) rated = true;
+                if (rated) {
+                    for (uint8_t i = 0; i < r.raceCount; i++) {
+                        if (!r.raceVerdict[i]) continue;
+                        add("%s%s %s", i ? ", " : "", r.raceName[i],
+                            r.raceVerdict[i] == 1 ? "richtig" : "falsch");
+                    }
+                    if (r.decided && r.raceVerdict[r.raceCount - 1] == 2)
+                        add("%s", ", keiner richtig");
+                    return;
+                }
+                add("Schnellste: %s", r.firstCount ? r.firstNames[0] : r.raceName[0]);
+                for (uint8_t i = 1; i < r.firstCount; i++)
+                    add("%s%s", i == 1 ? ", dann " : ", ", r.firstNames[i]);
+                return;
+            }
+            default:
+                add("%u abgegeben", r.answered);
+                return;
+        }
+    }
+
+    bool _writeRow(uint32_t now) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs) return false;
+        if (!_name[0]) _makeName(now, _name, sizeof(_name));
+        if (!fs->exists(kDir)) fs->mkdir(kDir);
+        char path[sizeof(_name) + 16];
+        snprintf(path, sizeof(path), "%s/%s", kDir, _name);
+        bool fresh = !fs->exists(path);
+        File f = fs->open(path, FILE_APPEND);
+        if (!f) {
+            Logger::w("[log] %s not writable", path);
+            return false;
+        }
+        _len = 0;
+        _line[0] = 0;
+        if (fresh) {
+            _raw("\xEF\xBB\xBF");  // UTF-8 mark for spreadsheet programs
+            _raw(
+                "Uhrzeit;Minute;Runde;Art;Anonym;Anwesend;Abgegeben;Ergebnis;Richtig;"
+                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung\r\n");
+        }
+        const Rec& r = _rec;
+        char buf[400];
+        _field(r.clock);
+        snprintf(buf, sizeof(buf), "%lu:%02lu", (unsigned long)(r.atS / 60),
+                 (unsigned long)(r.atS % 60));
+        _field(buf);
+        snprintf(buf, sizeof(buf), "%u", r.no);
+        _field(buf);
+        _kind(buf, sizeof(buf));
+        _field(buf);
+        _field(r.anonymous ? "ja" : "");
+        snprintf(buf, sizeof(buf), "%u", r.present);
+        _field(buf);
+        snprintf(buf, sizeof(buf), "%u", r.answered);
+        _field(buf);
+        _result(buf, sizeof(buf));
+        _field(buf);
+        // Right answer: the direction, with the catalog's text.
+        bool right = r.type == game::RoundType::Choice && r.correct >= 1 && r.correct <= 5;
+        buf[0] = 0;
+        if (right) {
+            const char* text = "";
+            if (r.hasQ)
+                for (uint8_t k = 1; k <= r.q.count; k++)
+                    if (quizSlot(r.q.count, k) == r.correct) text = r.q.answers[k - 1];
+            if (text[0])
+                snprintf(buf, sizeof(buf), "%s: %s", _dirName(r.correct), text);
+            else
+                snprintf(buf, sizeof(buf), "%s", _dirName(r.correct));
+        }
+        _field(buf);
+        if (right)
+            snprintf(buf, sizeof(buf), "%u", r.counts[r.correct]);
+        else
+            buf[0] = 0;
+        _field(buf);
+        if (r.hasQ) {
+            _field(r.q.id);
+            _field(r.q.category);
+            _field(r.q.question);
+            size_t at = 0;
+            buf[0] = 0;
+            for (uint8_t k = 1; k <= r.q.count && at < sizeof(buf); k++)
+                at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
+                               _dirName(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
+            _field(buf);
+            _field(r.q.solution, true);
+        } else {
+            _raw(";;;;\r\n");
+        }
+        size_t wrote = f.write((const uint8_t*)_line, _len);
+        f.close();
+        if (wrote != _len) {
+            Logger::w("[log] %s: short write", path);
+            return false;
+        }
+        return true;
+    }
+
+    // "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden.csv"
+    void _makeName(uint32_t now, char* out, size_t len) const {
+        char head[40];
+        if (_startEpoch) {
+            time_t t = (time_t)_startEpoch;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            strftime(head, sizeof(head), "%Y-%m-%d %H%M", &tm);
+        } else {
+            snprintf(head, sizeof(head), "Ohne Datum %04u", _no);
+        }
+        char people[24];
+        if (_members == 1)
+            snprintf(people, sizeof(people), "1 Person");
+        else
+            snprintf(people, sizeof(people), "%u Teilnehmende", _members);
+        uint32_t min = (_elapsedS(now) + 30) / 60;
+        snprintf(out, len, "%s %s, %s, %lu min, %u %s.csv", head,
+                 _console ? "Konsolen-Sitzung" : "Standalone-Sitzung", people, (unsigned long)min,
+                 _rounds, _rounds == 1 ? "Runde" : "Runden");
+    }
+
+    // The file's name follows the session: date, people, length, rounds.
+    void _rename() {
+        if (!_name[0]) return;
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs) return;
+        char name[sizeof(_name)];
+        _makeName(millis(), name, sizeof(name));
+        if (strcmp(name, _name) == 0) return;
+        char from[sizeof(_name) + 16], to[sizeof(_name) + 16];
+        snprintf(from, sizeof(from), "%s/%s", kDir, _name);
+        snprintf(to, sizeof(to), "%s/%s", kDir, name);
+        if (fs->exists(to) || !fs->exists(from) || !fs->rename(from, to)) return;
+        strlcpy(_name, name, sizeof(_name));
+    }
+};
+
+}  // namespace display

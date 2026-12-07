@@ -58,6 +58,7 @@
 #endif
 #include "display/HubDevices.h"
 #include "display/HubGame.h"
+#include "display/HubLog.h"
 #include "display/HubQuiz.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
@@ -67,6 +68,7 @@ static display::HubView hubView;
 static display::HubDevices hubDevices;
 static display::HubGame hubGame;
 static display::HubQuiz* hubQuiz = nullptr;  // makeLarge()
+static display::HubLog* hubLog = nullptr;    // makeLarge()
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 #endif
@@ -1016,6 +1018,8 @@ void setup() {
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); });
         hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz);
+        hubLog = makeLarge<display::HubLog>();
+        hubLog->begin([]() { return _sdCard.fs(); });
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
@@ -1495,6 +1499,7 @@ void loop() {
                             now - hubSessionAt, now);
         hubDevices.fill(hubView, b, now);
         hubGame.fillView(hubView);
+        hubLog->tick(hubView, now);
         hubDevices.tick(now);
         hubGame.tick(now);
         hubUi.tick(hubView, now);
