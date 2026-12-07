@@ -871,8 +871,7 @@ commands, and in a game session only on `brightness`.
   each device makes one GitHub API call per update and downloads the files
   from the release's public download URLs. A new firmware counts as
   installed once it has run for 20 s: leave the devices on for that long
-  after their restart. A restart before that starts the previous firmware
-  again, and a later `update` installs the build again.
+  after their restart.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
