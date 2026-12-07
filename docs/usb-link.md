@@ -20,7 +20,10 @@ esp32c3 build does not.
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
 
 - `link hello` makes the device the bridge until its next restart. Its reply
-  lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`.
+  lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
+  and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
+  `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
+  `game round`").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
   `hello`, a soft white pulse runs from the USB-C end down the column over the
   device's own colours (`config look`), or over blue without them.
@@ -58,8 +61,8 @@ gateway protocol.
 ### Orientation (`lage`)
 
 A Buzzerboard in a game session reads its orientation sensor
-(LSM6DS3TR-C, 6D detection). Directions are as seen by the person holding
-the device:
+(LSM6DS3TR-C accelerometer, every 100 ms). Directions are as seen by the
+person holding the device:
 
 | `lage` | Held | up | right | down | left | trigger left / right |
 |---|---|---|---|---|---|---|
@@ -68,12 +71,27 @@ the device:
 | `quer-links` | landscape, buzzer left, LED column at the bottom | RIGHT | DOWN | LEFT | UP | R1 / R2 |
 | `liegend` | flat on a table, front up | UP | RIGHT | DOWN | LEFT | - |
 
-- A new orientation counts after 2 s of stable holding. Upside down
-  (USB-C at the bottom) and front down are no orientation: the last one stays.
-- The device shows a new orientation once: the direction colours (up light
-  orange, right blue, down purple, left light blue) run once around the D-pad
-  and on to their keys, then one LED runs through the column in its new
-  reading direction. Then the new key mapping applies.
+- Owner, 2026-11-28: only a clear tilt counts. The device stands on an edge
+  when at least half of gravity lies in the front's plane (30 degrees out of
+  flat, also held at a slant toward the face) and that part lies within
+  30 degrees of the edge's axis. Flat, front up: `liegend`. A new orientation
+  counts after 2 s of stable holding. Upside down (USB-C at the bottom),
+  front down and anything in between are no orientation: the last one stays.
+- Owner, 2026-12-07: a device turns only when the console asks for it, never
+  by itself. With `hold` `frei` the key mapping in use stays, whatever the
+  device does. The console asks with `hold` `waehlen` (players choose) or
+  sets one orientation for everyone with `hochkant`, `quer` or `liegend`
+  (see "`hold` in `game round`").
+- With `hold` `waehlen` (owner, 2026-11-28): one white light runs around the
+  ring toward the turn and Enter pulses white. Enter takes the new
+  orientation; while the offer shows, Enter does nothing else (no release,
+  no anonymous result). `liegend` keeps the key mapping in use and offers
+  nothing.
+- The device shows a switch once: the direction colours (up green, right
+  blue, down red, left yellow) run once around the D-pad and on to their
+  keys, then one LED runs through the column in its new reading direction.
+  The keys take the new mapping at once. `hochkant` and `liegend` share a
+  mapping and switch without it.
 - Until an orientation is known the device reads its keys as in
   `hochkant`. Devices other than the Buzzerboard have no sensor and never
   report one.
@@ -81,34 +99,75 @@ the device:
   lights the key that is up as the device is held (in `hochkant` and
   `liegend` the UP key, as before).
 - Choice rounds: answers 1-4 stay up, right, down, left, and their keys
-  light in the direction colours above, by logical direction. The console
+  light in the direction colours above, by logical direction: free dimmed,
+  the given one bright, the others off. Right and wrong show on the ring and
+  the column, never on a key: the right key keeps its colour. The console
   may keep sending colour names in `keys`; for choice the device ignores
-  them and takes only the key names.
+  them and takes only the key names. Up and Down of a scale light green and
+  red.
 - The LED column fills in reading direction: from the bottom in `hochkant`
   and `liegend`, from the left in `quer` and in `quer-links` (as held).
 
 `join`, `device` and `value` lines carry `"lage"` when the device knows its
 orientation, and leave it out otherwise:
 
-- `join`, `device`: the device's orientation. A device sends its status at
-  once when it takes a new orientation, so a `device` line follows right away.
-- `value`: the orientation the input was read in.
+- `join`, `device`: `lage` is the orientation the device stands in.
+  `belegung` is its key mapping in use (`hochkant` until one is chosen); a
+  device with firmware before 2026-12-07 sends none. A device sends its
+  status at once when it takes a new orientation and when its key mapping
+  changes, so a `device` line follows right away.
+- `value`: `lage` is the key mapping the input was read in.
 
-`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":false,"lage":"quer"}`
+`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":false,"lage":"quer","belegung":"quer"}`
+
+### `live`: keys and orientation during login
+
+Owner, 2026-11-28: while login is open and no round runs, an admitted
+device reports the keys it holds and its orientation on every change, for a
+live view of the devices on the login screen. Never during a round (idle
+only), so no answer leaves a device this way. The device sends each new
+state three times (at 0, 150 and 450 ms), so one of them misses the
+bridge's invite hop; the same line may come up to three times. The teacher
+device sends none.
+
+`{"ns":"game","ev":"live","n":7,"keys":["up","buzz"],"lage":"quer","pose":"quer"}`
+
+| Field | Meaning |
+|---|---|
+| `keys` | the physical keys held now (`buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`), `[]` for none |
+| `lage` | the orientation whose key mapping applies; left out for none yet (reads as `hochkant`) |
+| `pose` | the orientation the device stands in; left out for none. Differs from `lage` while the key mapping stays (`frei`, `fest`), a new orientation waits for Enter, and for `liegend` |
 
 ### `hold` in `game round`
 
 | `hold` | Devices |
 |---|---|
-| `frei` (default, may be left out) | follow their orientation |
-| `hochkant`, `quer`, `liegend` | in any other orientation the device is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer`. |
-| `fest` | the orientation at the moment the round opens stays for the whole round |
+| `frei` (default, may be left out) | keep the key mapping in use; they never offer or switch by themselves |
+| `waehlen` | offer a new orientation, Enter takes it (see above) |
+| `auto` | follow their orientation by themselves after 2 s; `liegend` keeps the mapping |
+| `hochkant`, `quer`, `liegend` | every device takes this orientation's key mapping at once, without turning or Enter (owner, 2026-12-07: the console sets it for everyone, e.g. "lay down" or "take it in your hand"). Until a device stands in it, it is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer` and takes its own mapping. |
+| `fest` | the key mapping in use when the round opens stays for the whole round |
 
-- Not with `idle` (`bad_field`, "omit hold for idle"). Like type, keys and
-  scale, `hold` is fixed for a running round (`round_fixed`).
-- A locked device, while the round is announced or open: key LEDs, ring
-  and column off, the status dot pulses slowly white (provisional). A closed
-  round shows its result in any orientation.
+- `allow` (optional, absent = all): the orientations that count, a list of
+  `hochkant`, `quer`, `quer-links` and `liegend`, each at most once. With `waehlen` only these
+  are offered, with `auto` only these are followed. With `hochkant`, `quer`
+  or `liegend` these meet the request; the list must hold the hold's
+  orientation (for `quer`: `quer` or `quer-links`). Not with `frei` and
+  `fest` (`bad_field`). On the radio in the high nibble of the `QuizState`
+  `hold` byte (bit 4 hochkant to bit 7 liegend, 0 = all).
+- `waehlen` and `allow` are new on 2026-12-07, like `auto` on 2026-11-28: a
+  device with older firmware drops a round state that carries them. Update
+  every device and the gateway before sending them.
+- Also with `idle` (since 2026-12-07), all but `fest`: the console asks
+  between rounds, e.g. `waehlen` at the start or `liegend` to lay the
+  devices down. Like type, keys and scale, `hold` and `allow` are fixed for a
+  running round (`round_fixed`); a new request takes a new round id.
+- A device that does not stand in the requested orientation, also between
+  rounds: the status dot pulses slowly white. While a round is announced or
+  open it is locked as well: key LEDs, ring and column off (provisional). A
+  closed round shows its result in any orientation. The moment it comes to
+  stand in it, the ring glows green for 1 s. The console sees who meets the
+  request from `lage` in the `device` lines.
 - Only a known orientation that does not match locks a device. A device
   without a known orientation (no sensor, or none accepted yet) is never
   locked; its inputs carry no `lage`.
@@ -153,15 +212,16 @@ run the preset.
 - `min`, `max`, `firstDown`, `firstUp` (counter): `min <= firstDown <= firstUp <= max`, 0-254.
 - `repeat` (counter): holding `up` or `down` steps on.
 - `sendDelayMs`: 0-5000, absent 0.
-- `release` (pick, and counter with `"confirm":"enter"`): Enter releases the value given; not with `firstOnly`, and in `pick` Enter takes no value (`bad_field`, "release: pick without a value on enter or counter with confirm enter, not with firstOnly"). Absent false. On the radio bit 2 of the `QuizRules` `flags`.
+- `release` (pick, and counter with `"confirm":"enter"`): Enter held for 1 s releases the value given; not with `firstOnly`, and in `pick` Enter takes no value (`bad_field`, "release: pick without a value on enter or counter with confirm enter, not with firstOnly"). Absent false. On the radio bit 2 of the `QuizRules` `flags`.
 - The rule takes `firstOnly` from the round. A round keeps its `input` like its `keys`.
 
 ### One press gives the answer, Enter releases it
 
 Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The presets of `choice` and of `scale` with `"confirm":"enter"` use `release` unless the round has `firstOnly`.
 
-- `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
-- `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter again releases it.
+- `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter held for 1 s releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
+- `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter held for 1 s releases it.
+- The centre key (owner, 2026-12-07: shown as "Mitte" with its symbol, an X without a centre, four lines toward the corners between the directions; `enter` on the link): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once. While it is held toward a release, Enter brightens from 25 % toward full and the column fills white in reading direction; full means released, and the whole column flashes white for 0.3 s. Let go before, the column goes dark and nothing happens. This keeps a press of the centre key "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
 - A release goes out as a report with value 255 and a new `valueSeq`. The bridge then holds no value for the device and its `value` line carries `"v":null`: count the device as not answered. The device keeps resending the release until the echo shows no value.
 
 ### `anonymous` in `game round`
@@ -169,21 +229,22 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
 - For `choice` and `scale` (`bad_field`, "only for scale and choice"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
-- Devices show the round as usual while it is open. After the resolution they show no result colours: the given key yellow dimmed, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
+- Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round. In its place one `tally` line per value whose count changed: `{"ns":"game","ev":"tally","round":23425,"v":2,"count":4,"answered":9}`. `v` is the slot of the key (`choice`, 1-5) or the scale value, `count` the devices holding it now, `answered` the devices with a value in total. Late values and releases do not count. After a new round and after `link hello` every value of the round's range comes once, also with `count` 0.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
 
 ### Teacher device (`game` event `teacher`)
 
-Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is a remote for the console and gives no answers.
+Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-07 it plays in rounds like any device, so the teacher can show them, stays easy to spot, and works as a remote by holding keys.
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
-- `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device and leave it out of every tally.
-- Every key press of the teacher arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":false}`. `key` is the key name as in `keys`; `hold` is true for a key held for 0.8 s and false for a short press. A held key sends no short press.
-- Console mapping in v1: Right short = next, Left short = back, buzz short while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device lights only keys that do something, in white: Right and Left while no round is open, the status dot while the buzz key closes the open round, the round's direction keys in a closed `choice` without `correct`. A held key is bright. The column shows one white LED per given answer, the ring is the round's clock.
-- On the radio type 48 `QuizTeacher` and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+- `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
+- A short press is an answer as on every device: its `value` lines end with `"teacher":true` and carry `"arr":0` (it takes no place in the arrival order). Leave it out of every count, score, race and result. `tally` lines leave it out.
+- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none (held, it releases an answer), nor does a key the running round uses held: buzz in a `letgo`, the round's keys in a `move`, the directions in a stepping `scale`.
+- Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
+- The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### `verdict` in `game round` (race)
 
@@ -274,7 +335,7 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is
   `correct` must be the answer of one of the round's keys (`bad_field`,
   "correct must be the answer of one of the keys"). Other sets get
   `bad_field` ("choice takes 2-5 of up, right, down, left, enter"). The device shows the
-  centre like the other answer keys (white at 40 %, chosen: pulse toward its
+  centre key like the other answer keys (white at 40 %, chosen: pulse toward its
   colour, rose, RGB 255, 40, 150).
   `{"ns":"game","cmd":"round","round":23422,"type":"choice","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white","enter":"white"}}`
 - `scale` with `"confirm":"enter"` (`bad_field`, "only for scale", "confirm
@@ -284,6 +345,26 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is
   confirmed value as in every scale. Without Enter no value goes out. On the
   radio the scale's `keyMask` holds Enter as well.
   `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"confirm":"enter"}`
+
+### Start value of a scale (`start` in `game round`)
+
+`{"ns":"game","cmd":"round","round":23424,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"start":0}`
+
+| `start` | First tap |
+|---|---|
+| left out | the first tap sets the middle, as before |
+| `min`-`max` | Up sets `start` + 1, Down `start` - 1; at `max` Up and at `min` Down set `start` itself |
+
+- Only for a zone scale with keys (`bad_field`, "only for scale with keys
+  and zones"), within `min`-`max` (`bad_field`, "start must be min-max").
+  Fixed for a running round like the other scale fields (`round_fixed`).
+- Before the first tap the column shows `start` steadily in its zone
+  colour; the device reports nothing until a tap. Count a device without a
+  value as `start`.
+- With `"confirm":"enter"`, Enter glows from the open on and logs in the
+  value shown, also `start` itself.
+- On the radio: bit 7 of the `QuizState` header `flags`; `correct` carries
+  the start value.
 
 ### Rainbow scale (`display` in `game round`)
 
@@ -348,6 +429,47 @@ brightness, the console's screen and the slides use them as they are):
 | 23 | 118, 0, 255 | `#7600ff` |
 | 24 | 170, 0, 255 | `#aa00ff` |
 
+### Tilt as the source of a scale (`via` in `game round`)
+
+`{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":24,"display":"rainbow"}`
+
+`{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10,"redMax":3,"greenMin":7}`
+
+| `via` | Value |
+|---|---|
+| `keys` (default, may be left out) | Up and Down, as in every scale |
+| `tilt` | the device's tilt; Up and Down do nothing, on every device |
+
+- Only for `scale` (`bad_field`, "only for scale"; "via must be keys or
+  tilt"). With `tilt`, `keys` is the empty object `{}` (`bad_field`,
+  "scale with via tilt takes no keys"), without `confirm` (`bad_field`,
+  "only for scale with keys") and without `"firstOnly":true` (`bad_field`,
+  "not with via tilt"). Zones and rainbow work as in every scale. Fixed for
+  a running round like the other scale fields (`round_fixed`).
+- Hold the device upright in front of you and turn it in its own plane
+  like a steering wheel: fully left (-90 degrees) is `min`, fully right
+  (+90 degrees) is `max`, upright is the middle. The steps are spread
+  evenly over the 180 degrees.
+- The device reads its accelerometer 25 times per second while the round
+  is open, smooths over 150 ms and changes a step once the angle passes the
+  step's border by a quarter of a step. Held flat, or turned past 90
+  degrees, the step stays.
+- A new step goes out at once, then at most 3 times per second (the newest
+  each time), as a `value` line like every scale value; `t` is the moment of
+  the step. The value the bridge holds at the close counts, as in every
+  round.
+- The orientation at the open stays for the round, as with `hold` `fest`:
+  no change animation, the column keeps its reading direction.
+- Display, open: the whole column glows at 20 % in the colour of the own
+  value (its rainbow step, or its zone colour), a white LED marks the
+  value's place (the rainbow step, or the top of the zone scale's fill), and
+  the ring takes the colour once the bridge confirmed the value. Closed: as
+  in every scale.
+- Devices without an orientation sensor take no part.
+- The key mapping in use at the open stays for the round, and the device
+  offers no new orientation (hold `frei`) while it runs.
+- On the radio: bit 6 of the `QuizState` header `flags`, `keyMask` 0.
+
 ### Named or anonymous (`named`)
 
 After the admission, while login is open and no round other than `idle`
@@ -365,13 +487,58 @@ restart in the session.
   (named) or white at 40 % (anonymous). The green ring after the admission
   shows first, for 2 s.
 
+### Answer review (`game review`)
+
+`{"ns":"game","cmd":"review","id":21,"on":true}` →
+`{"ns":"game","ev":"review","id":21,"on":true}`
+
+`{"ns":"game","cmd":"review","id":22,"on":false}` →
+`{"ns":"game","ev":"review","id":22,"on":false}`
+
+- `"on":true` releases the review for every device, `"on":false` ends it
+  (`bad_field`, "on must be a boolean"; `no_session`). It stays released
+  across rounds until `"on":false` or the end of the session; the same value
+  again changes nothing. Send it again after a bridge restart. Release it
+  where the players should look, e.g. on the standings slide.
+- Device: while released and no round is open, holding the centre key shows
+  the device's last questions on its column, one LED per question: the
+  oldest where the column starts in reading direction (LED1 in `hochkant`),
+  the newest on top. Letting go shows the normal display again. With more
+  questions than the 24 LEDs of the column it shows the newest 24. In an
+  open round, and on the race device that answers, the centre key works as
+  before. While the device offers a new orientation (hold `waehlen`), the
+  centre key only takes it when let go, and the review does not show. The
+  teacher device shows its own review like any device (since 2026-12-07).
+
+| LED | Question |
+|---|---|
+| green, RGB 0, 255, 0 | right |
+| orange red, RGB 128, 40, 0 | wrong |
+| faint white, RGB 13, 13, 13 | not answered |
+| dark | no question |
+
+The colours are scaled to the device's brightness like every display.
+
+| Round | Counts | Right |
+|---|---|---|
+| `choice` with `correct` (quiz, true or false) | once `correct` comes | the own answer is `correct`; no answer: not answered |
+| `race` | once it has a `winner` or is closed | the winner as rated (`verdict`); a device keeps the last rating it had as the winner; every other device: not answered |
+| `scale` with `"display":"rainbow"` and `correct` | once `correct` comes | the own step is at most 2 steps off `correct` (the steps that score points: 3 exact, 2 one off, 1 two off); no step: not answered |
+| `choice` without `correct` (poll), zone `scale`, `move`, `letgo`, `idle` | never | |
+| any round with `anonymous` | never | |
+
+- Every device keeps its review in RAM from its join on, named and anonymous
+  players alike; each join starts it empty. Nothing goes over the radio per
+  device.
+- On the radio: bit 5 of the `QuizState` header `flags`.
+
 ### Display in rounds (Buzzerboard)
 
 Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release |
+| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
 | `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
@@ -404,9 +571,12 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 `{"ns":"game","cmd":"round","round":23417,"type":"move","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white"},"hold":"quer"}`
 
-- `keys`: exactly `up`, `right`, `down` and `left`. Phases as for other rounds.
-- While open, each press of a direction key is one key event (no
-  auto-repeat); buzz and enter do nothing. The device numbers its presses
+- `keys`: `up`, `right`, `down` and `left`, optionally with `enter` and
+  `buzz` (`bad_field`, "move takes up, right, down and left, optionally
+  with enter and buzz"). Phases as for other rounds.
+  `{"ns":"game","cmd":"round","round":23418,"type":"move","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white","enter":"white","buzz":"white"}}`
+- While open, each press of a key of the round is one key event (no
+  auto-repeat); enter and buzz only when they are in `keys`. The device numbers its presses
   with `kseq`: 8 bit, per device and round, 1-255, after 255 comes 1 (0
   never occurs); a new join starts again at 1. It keeps up to 8
   unacknowledged presses and sends them again until the bridge's echo
@@ -420,7 +590,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 |---|---|
 | `n` | device number |
 | `round` | the round the press belongs to |
-| `key` | `up`, `right`, `down`, `left`: logical with `lage`, the physical key without it |
+| `key` | `up`, `right`, `down`, `left`: logical with `lage`, the physical key without it; `enter`, `buzz` |
 | `kseq` | the device's press counter |
 | `lage` | the orientation the press was read in; left out when unknown |
 
@@ -428,8 +598,51 @@ Every level is scaled to the device's brightness (at least one LED step).
   (64 presses); the device repeats the others. Key lines come before
   `device` and `value` lines.
 - The game logic (positions, winner) stays in the console.
-- Device display (provisional): the four direction keys glow dimmed in the
-  round's key colour while open; a press pulses its key until acknowledged.
+- Device display (provisional): the keys of the round glow dimmed in the
+  round's key colour while open, buzz on the ring; a press pulses its key
+  (buzz: the ring) until acknowledged.
+- With both `enter` and `buzz` in `keys`, holding them does not leave the
+  session while the round is announced or open; the 3 s of the leave
+  combination count from the close on.
+
+### Letgo rounds (`"type":"letgo"`)
+
+For "who holds out longest": every player holds the buzzer before the
+start, lets go after it, and the console decides who wins.
+
+`{"ns":"game","cmd":"round","round":23440,"type":"letgo","phase":"announced","keys":{"buzz":"white"}}`
+`{"ns":"game","cmd":"round","round":23440,"type":"letgo","phase":"open","keys":{"buzz":"white"},"openInMs":200}`
+`{"ns":"game","cmd":"round","round":23440,"type":"letgo","phase":"closed","keys":{"buzz":"white"}}`
+
+- `keys`: exactly `buzz` (`bad_field`, "letgo takes exactly buzz"). Phases
+  as for other rounds; the start is the open plus `openInMs`, on the round
+  clock as in a race. Send the open when the console starts its rising
+  value.
+- Device: before the start (announced, or open before `openInMs` has
+  passed) holding the buzzer reports `"v":1`, letting go reports `"v":0`.
+  A device that holds at the start is in; letting go after the start
+  reports `"v":2` once, with `t` = the moment it let go (ms since the
+  start). Presses after the start, and every edge after `"v":2` or after the
+  close, do nothing. A device still holding at the close keeps `"v":1`.
+
+`{"ns":"game","ev":"value","n":7,"round":23440,"v":2,"vseq":3,"t":5230,"arr":2,"late":false,"rssi":-51,"bat":80}`
+
+| `v` | Meaning |
+|---|---|
+| no value | never held |
+| 0 | held and let go before the start: not in |
+| 1 | holding (at the close: held to the end) |
+| 2 | let go after the start, at `t` |
+
+- Display: before the start the ring glows white at 40 %; held, steady
+  white. After the start a held buzzer pulses white once per second (still
+  in); let go, the ring glows blue and the column blue at 20 % (secured). A
+  device that does not hold at the start stays dark. A device that restarts
+  in the round shows `"v":2` again from the bridge's echo.
+- While the round is announced or open, holding buzz and the centre key
+  does not leave the session; the 3 s of the leave combination count from
+  the close on.
+- On the radio: `roundType` 5.
 
 ## Device states (Buzzerboard, outside a game session)
 

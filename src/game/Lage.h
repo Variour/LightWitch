@@ -7,7 +7,8 @@
 // Orientation ("Lage") of a Buzzerboard in a game session, the round field
 // `hold`, and the logical inputs (firmware spec "Lage v0"). Directions are as
 // seen by the person holding the device. Plain C++, no sensor access: the
-// Arduino side feeds the LSM6DS3TR-C's 6D position into LageFilter.
+// Arduino side feeds the LSM6DS3TR-C's acceleration (lageFromAccel) into
+// LageFilter.
 namespace game {
 
 // The four orientations. Unknown: none accepted yet; the device then
@@ -27,16 +28,33 @@ inline const char* lageName(uint8_t l) {
     return l >= 1 && l < kLageCount ? kLageNames[l] : nullptr;
 }
 
-// Round field `hold`.
+// Round field `hold`. Owner (2026-12-07): a device turns only when the
+// console asks for it, never by itself, and the console can set one
+// orientation for everyone without each player turning and confirming.
 enum class Hold : uint8_t {
-    Frei = 0,      // the device follows its orientation
-    Hochkant = 1,  // required orientation; locked in any other
-    Quer = 2,      // required; quer-links counts as quer
+    Frei = 0,      // the key mapping in use stays; the device offers nothing
+    Hochkant = 1,  // required: the mapping switches at once; locked until the device fits
+    Quer = 2,      // required; quer-links fits as well unless `allow` leaves it out
     Liegend = 3,   // required
     Fest = 4,      // the orientation at the open stays for the whole round
+    Auto = 5,      // the device follows its orientation by itself
+    Waehlen = 6,   // a new orientation waits for Enter (lageOffer)
 };
-static constexpr uint8_t kHoldCount = 5;
-static constexpr const char* kHoldNames[] = {"frei", "hochkant", "quer", "liegend", "fest"};
+static constexpr uint8_t kHoldCount = 7;
+static constexpr const char* kHoldNames[] = {"frei", "hochkant", "quer",   "liegend",
+                                             "fest", "auto",     "waehlen"};
+
+// Allowed orientations (link `allow`): one bit per Lage, hochkant bit 0 to
+// liegend bit 3. 0 means all. They travel in the high nibble of
+// QuizState.hold, the Hold in its low nibble.
+static constexpr uint8_t kLageAll = 0x0F;
+static constexpr uint8_t kHoldModeMask = 0x0F;
+
+inline uint8_t lageBit(Lage l) {
+    return (uint8_t)l >= 1 && (uint8_t)l < kLageCount ? (uint8_t)(1u << ((uint8_t)l - 1)) : 0;
+}
+
+inline uint8_t holdByte(Hold h, uint8_t allow) { return (uint8_t)((uint8_t)h | allow << 4); }
 
 // The orientation a hold requires, Unknown for frei and fest.
 inline Lage requiredLage(Hold h) {
@@ -55,9 +73,14 @@ inline Lage requiredLage(Hold h) {
 // Unknown behaves as Hochkant.
 inline Lage effectiveLage(Lage l) { return l == Lage::Unknown ? Lage::Hochkant : l; }
 
-// Whether a device in orientation l meets the required one; quer-links counts as quer.
-inline bool lageFits(Lage l, Lage required) {
-    return l == required || (required == Lage::Quer && l == Lage::QuerLinks);
+// The orientations that meet a required hold: `allow` when given, else the
+// required one (quer with quer-links). 0 for the other holds.
+inline uint8_t fitMask(Hold h, uint8_t allow) {
+    Lage need = requiredLage(h);
+    if (need == Lage::Unknown) return 0;
+    if (allow != 0) return allow;
+    return need == Lage::Quer ? (uint8_t)(lageBit(Lage::Quer) | lageBit(Lage::QuerLinks))
+                              : lageBit(need);
 }
 
 // Logical inputs. Up, right, down and left are the round's direction keys
@@ -199,48 +222,43 @@ inline uint32_t lageAnimMs(Lage from, Lage to) {
 }
 
 // ── Sensor ───────────────────────────────────────────────────────────────────
-// LSM6DS3TR-C D6D_SRC (1Dh) position bits (ST DocID030071 Rev 3, Table 84).
-// High: the axis points up (reads about +1 g), low: down.
-static constexpr uint8_t kD6dXL = 1 << 0;
-static constexpr uint8_t kD6dXH = 1 << 1;
-static constexpr uint8_t kD6dYL = 1 << 2;
-static constexpr uint8_t kD6dYH = 1 << 3;
-static constexpr uint8_t kD6dZL = 1 << 4;
-static constexpr uint8_t kD6dZH = 1 << 5;
-static constexpr uint8_t kD6dPositionMask = 0x3F;
-
-// The orientation for each 6D position. UNVERIFIED: check on the first
-// boards (bring-up), one position at a time.
+// The LSM6DS3TR-C's accelerometer, read in a session every kLagePollMs. At
+// rest it reads about +1 g on the axis that points up.
 //
-// Derived from the routed board (buzzerboard hardware/buzzerboard.kicad_pcb)
-// and the datasheet. U5 sits on B.Cu at (47.403, 104.144), rotation 180; pad 1
-// (SDO/SA0, +3V3) at (48.566, 103.394), pads 2-4 below it in +y, pad 14 (SDA)
-// to its left at x 47.903 (board coordinates seen from the front, x right,
-// y down toward the bottom edge, USB-C at y 0). Seen from the back, that is
-// pin 1 top left, pins 1-4 down the left side, pin 14 right of pin 1: the
-// datasheet's top view (Figure 1), in which +X points right, +Y up and +Z
-// out of the package top. So, as seen from the front in hochkant:
+// Axes derived from the routed board (buzzerboard hardware/buzzerboard.kicad_pcb)
+// and the datasheet (ST DocID030071 Rev 3), confirmed on the boards by the
+// owner (2026-12-07). U5 sits on B.Cu at
+// (47.403, 104.144), rotation 180; pad 1 (SDO/SA0, +3V3) at (48.566, 103.394),
+// pads 2-4 below it in +y, pad 14 (SDA) to its left at x 47.903 (board
+// coordinates seen from the front, x right, y down toward the bottom edge,
+// USB-C at y 0). Seen from the back, that is pin 1 top left, pins 1-4 down
+// the left side, pin 14 right of pin 1: the datasheet's top view (Figure 1),
+// in which +X points right, +Y up and +Z out of the package top. So, as seen
+// from the front in hochkant:
 //   +X = toward the left edge (the LED column), +Y = toward USB-C,
 //   +Z = out of the back.
-struct D6dLage {
-    uint8_t bit;
-    Lage lage;
-};
-static constexpr D6dLage kD6dLage[6] = {
-    {kD6dYH, Lage::Hochkant},   // USB-C up
-    {kD6dXH, Lage::Quer},       // LED column up
-    {kD6dXL, Lage::QuerLinks},  // LED column down
-    {kD6dZL, Lage::Liegend},    // front up
-    {kD6dYL, Lage::Unknown},    // upside down: no orientation
-    {kD6dZH, Lage::Unknown},    // front down: no orientation
-};
-
-// The orientation of a D6D_SRC value: exactly one position bit, else Unknown.
-inline Lage lageFromD6d(uint8_t src) {
-    uint8_t pos = src & kD6dPositionMask;
-    for (const auto& e : kD6dLage)
-        if (pos == e.bit) return e.lage;
-    return Lage::Unknown;
+//
+// Owner (2026-11-28): a turn counts only when it is clear. The device stands
+// on an edge when at least kLageTiltMinG of gravity lies in the front's
+// plane (the device at least 30 degrees out of flat) and that part lies
+// within 30 degrees of one edge's axis (kLageAxisCos); held at a slant
+// toward the face counts the same. Flat, front up (|z| above kLageFlatG, the
+// plane below kLageTiltMinG): liegend. Anything else, upside down (USB-C
+// down) and front down: no orientation.
+inline Lage lageFromAccel(float x, float y, float z) {
+    float ax = x < 0 ? -x : x;
+    float ay = y < 0 ? -y : y;
+    float plane2 = x * x + y * y;
+    if (plane2 < kLageTiltMinG * kLageTiltMinG)
+        return z < -kLageFlatG ? Lage::Liegend : Lage::Unknown;
+    // The larger component within 30 degrees of its axis: major^2 >= cos^2 * plane^2.
+    float lim = kLageAxisCos * kLageAxisCos * plane2;
+    if (ay >= ax) {
+        if (y * y < lim) return Lage::Unknown;
+        return y > 0 ? Lage::Hochkant : Lage::Unknown;  // USB-C up; upside down: none
+    }
+    if (x * x < lim) return Lage::Unknown;
+    return x > 0 ? Lage::Quer : Lage::QuerLinks;  // LED column up / down
 }
 
 // Accepts a new orientation once the sensor reported it for kLageSettleMs

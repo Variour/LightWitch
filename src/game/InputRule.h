@@ -101,17 +101,20 @@ inline InputRule presetRule(RoundType type, uint16_t keyMask, uint8_t min, uint8
             r.firstDown = (uint8_t)(min + (steps ? (steps - 1) / 2 : 0));
             r.repeat = true;
             r.firstOnly = firstOnly;
-            // Enter logs the value in and, once more, releases it.
+            // Enter logs the value in; held for kReleaseHoldMs it releases it.
             r.release = r.confirmKey == Key::Enter && !firstOnly;
             r.sendDelayMs = (uint16_t)(firstOnly ? kScaleCommitMs : kScaleSendDelayMs);
             break;
         }
         case RoundType::Move:
+            // The directions, and enter and buzz when the round frees them.
             r.mode = InputMode::Log;
             r.keyValue[(uint8_t)Key::Up] = 1;
             r.keyValue[(uint8_t)Key::Right] = 2;
             r.keyValue[(uint8_t)Key::Down] = 3;
             r.keyValue[(uint8_t)Key::Left] = 4;
+            r.keyValue[(uint8_t)Key::Enter] = 5;
+            r.keyValue[(uint8_t)Key::Buzz] = 6;
             break;
         default:
             return r;
