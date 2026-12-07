@@ -154,8 +154,12 @@ static constexpr uint32_t kEffectRepeatMs = 50;
 // LedEffects rule (nothing blinks faster than 3 Hz): a flash starts at most
 // once per kFlashMinGapMs.
 static constexpr uint32_t kFlashMinGapMs = 333;
-// Buzzer API: devices in direct mode at once.
-static constexpr uint8_t kDirectMax = 10;
+// Buzzer API: devices in direct mode at once (a game on up to 60 buzzers,
+// 2026-12-07; 10 before).
+static constexpr uint8_t kDirectMax = 60;
+// firmware: pictures of devices in direct mode the bridge repeats after each
+// QuizState, in turn; a new picture goes out at once.
+static constexpr uint8_t kLedsPerState = 10;
 // firmware: a device leaves direct mode once no QuizDirect named it for this
 // long (the bridge sends one after every QuizState).
 static constexpr uint32_t kDirectHoldMs = 5000;
@@ -166,7 +170,25 @@ static constexpr uint8_t kRawDepth = 4;
 static constexpr uint8_t kRawRepeats = 3;
 static constexpr uint32_t kRawRepeatMs = 40;
 // firmware: raw events (QuizRaw) the bridge holds until their USB line is written.
-static constexpr uint8_t kRawQueueBridge = 32;
+static constexpr uint8_t kRawQueueBridge = 64;
+// ── Beat and hold in direct mode (Buzzer API direct.beat, direct.hold) ──────
+// Buzzer API: period of a beat, 3 per second (the fastest anything blinks)
+// to one per 2 s.
+static constexpr uint16_t kBeatPeriodMinMs = 333;
+static constexpr uint16_t kBeatPeriodMaxMs = 2000;
+// Buzzer API: the ring is white this long at each full moment, and shows a
+// press's rating this long after it.
+static constexpr uint32_t kBeatFullMs = 90;
+static constexpr uint32_t kBeatRatedMs = 220;
+// Buzzer API: time a hold takes to fill the column; once full the column is
+// white for kHoldDoneMs (the house way of showing a hold).
+static constexpr uint16_t kHoldMinMs = 200;
+static constexpr uint16_t kHoldMaxMs = 5000;
+static constexpr uint32_t kHoldDoneMs = 300;
+// firmware: a new beat or hold goes out at once and kLocalRepeats - 1 times
+// more, kLocalRepeatMs apart; every one again after each QuizState.
+static constexpr uint8_t kLocalRepeats = 3;
+static constexpr uint32_t kLocalRepeatMs = 40;
 // firmware: layer pattern run, one run up the column per kShowRunMs.
 static constexpr uint32_t kShowRunMs = 1000;
 

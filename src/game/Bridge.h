@@ -20,7 +20,8 @@ namespace game {
 // In a move round it passes each key press on once, through a queue the
 // link drains (firmware spec "Lage v0"). Scenes and direct mode (Buzzer API
 // levels 2 and 3): a round's display rules, scene looks at rest, flashes,
-// the devices in direct mode with their pixels, and their raw key edges.
+// the devices in direct mode with their pixels, beats and holds, and their
+// raw key edges and rated presses.
 //
 // Plain C++: radio and channel come in through Io, so this runs on the host.
 class Bridge {
@@ -144,12 +145,25 @@ class Bridge {
         uint8_t map[kTargetBytes] = {};
     };
 
-    // A key edge or an orientation change of a device in direct mode
-    // (QuizRaw), waiting for its USB line.
+    // A key edge, an orientation change or a rated press of a device in
+    // direct mode (QuizRaw), waiting for its USB line.
     struct RawEvent {
         uint16_t n;
-        uint8_t key;    // Key, or kRawLage
-        uint8_t value;  // 1 down, 0 up; with kRawLage the Lage
+        RawKind kind;
+        uint8_t key;     // Key of an edge or a press
+        uint8_t value;   // Key: 1 down, 0 up; Lage: the Lage; Beat: BeatRating
+        int16_t offset;  // Beat: ms from the full moment
+        uint16_t beat;   // Beat: the full moment
+        uint16_t period;
+    };
+
+    // `game beat`: period 0 ends the beat.
+    struct BeatCmd {
+        uint16_t period = 0;
+        uint16_t perfect = 0, good = 0;
+        uint8_t rgb[3] = {};
+        uint16_t keys = 0;  // bit = (uint8_t)Key
+        bool restart = false;
     };
 
     struct StateInfo {
@@ -199,10 +213,8 @@ class Bridge {
             if (!_keys) _keys = new (std::nothrow) KeyEvent[kKeyQueueBridge]();
             if (!_live) _live = new (std::nothrow) LiveEvent[kLiveQueueBridge]();
             if (!_looks) _looks = new (std::nothrow) Look[kSceneLooks]();
-            if (!_directs) _directs = new (std::nothrow) Direct[kDirectMax]();
             if (!_raw) _raw = new (std::nothrow) RawEvent[kRawQueueBridge]();
-            if (!_devs || !_admits || !_keys || !_live || !_looks || !_directs || !_raw)
-                return Err::NoMemory;
+            if (!_devs || !_admits || !_keys || !_live || !_looks || !_raw) return Err::NoMemory;
             if (!_quiet) {
                 _quiet = true;
                 if (_io.enterQuiet) _io.enterQuiet();
@@ -216,6 +228,7 @@ class Bridge {
             _rawCount = 0;
             _clearLooks();
             _directCount = 0;
+            _ledsNext = 0;
             _directUsed = false;
             _effectLeft = 0;
             _active = true;
@@ -488,16 +501,24 @@ class Bridge {
 
     // Direct mode on or off for device n (Buzzer API level 3): only a device
     // that plays visibly, or the teacher device. Its round input stops
-    // counting: a value it holds goes out as released.
+    // counting: a value it holds goes out as released. The table of devices
+    // in direct mode takes its memory with the first one.
     Err direct(uint16_t n, bool on, uint32_t now) {
         if (!_active || _ending) return Err::NoSession;
         Direct* d = _findDirect(n);
         if (on && !d) {
             if (selfAnonymous(n)) return Err::Anonymous;
             if (_directCount >= kDirectMax) return Err::Full;
+            if (!_directs) _directs = new (std::nothrow) Direct[kDirectMax]();
+            if (!_directs) return Err::NoMemory;
             d = &_directs[_directCount++];
             *d = Direct{};
             d->n = n;
+            d->local.number = n;
+            d->local.holdKey = kNoHoldKey;
+            // A gateway that restarted counts beats anew; a random start
+            // keeps a device from taking a new beat for one it already ran.
+            d->local.beatGen = (uint8_t)_random(1, 255);
             if (n <= _maxNumber) {
                 Device& dv = _devs[n];
                 if (dv.hasValue && dv.value != kNoValue) {
@@ -526,6 +547,37 @@ class Bridge {
         d->hasPicture = true;
         d->pending = true;
         if (!_offChannel) _serviceLeds();
+        return Err::None;
+    }
+
+    // The beat of device n in direct mode: sent at once, kLocalRepeats times,
+    // and after every QuizState.
+    Err beat(uint16_t n, const BeatCmd& b, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        LocalEntry& e = d->local;
+        e.beatGen = (uint8_t)(e.beatGen % 255 + 1);
+        e.beatFlags = b.restart ? kBeatRestart : 0;
+        e.period = b.period;
+        e.perfect = b.perfect;
+        e.good = b.good;
+        memcpy(e.beatRgb, b.rgb, 3);
+        e.beatKeys = b.keys;
+        _localChanged(*d, now);
+        return Err::None;
+    }
+
+    // The hold of device n in direct mode; key kNoHoldKey ends it.
+    Err hold(uint16_t n, uint8_t key, uint16_t ms, const uint8_t* rgb, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        LocalEntry& e = d->local;
+        e.holdKey = key;
+        e.holdMs = key == kNoHoldKey ? 0 : ms;
+        if (rgb) memcpy(e.holdRgb, rgb, 3);
+        _localChanged(*d, now);
         return Err::None;
     }
 
@@ -610,6 +662,7 @@ class Bridge {
         if ((int32_t)(now - _nextStateAt) >= 0) _sendState(now);
         _serviceEffect(now);
         _serviceLeds();
+        _serviceLocal(now);
         _serviceAdmits(now);
         _serviceReleases(now);
         if (_login && !_pendingChannel) {
@@ -875,16 +928,20 @@ class Bridge {
     Look* _looks = nullptr;  // kSceneLooks, allocated with the device table
     uint16_t _sceneGen = 0;
 
-    // A device in direct mode and its picture.
+    // A device in direct mode, its picture, beat and hold.
     struct Direct {
         uint16_t n;
-        uint8_t rawSeq;    // last QuizRaw seq passed on, 0 = none
-        bool hasPicture;   // a `game leds` came
-        bool pending;      // its picture waits to go out at once
-        QuizLedsMsg leds;  // header filled at send
+        uint8_t rawSeq;        // last QuizRaw seq passed on, 0 = none
+        bool hasPicture;       // a `game leds` came
+        bool pending;          // its picture waits to go out at once
+        QuizLedsMsg leds;      // header filled at send
+        LocalEntry local;      // its beat and hold
+        uint8_t localLeft;     // sends of a new beat or hold still to go
+        uint32_t localNextAt;  // the next of them
     };
-    Direct* _directs = nullptr;  // kDirectMax, allocated with the device table
+    Direct* _directs = nullptr;  // kDirectMax, allocated with the first device in direct mode
     uint8_t _directCount = 0;
+    uint8_t _ledsNext = 0;     // the picture to repeat first after the next QuizState
     bool _directUsed = false;  // QuizDirect goes out after every QuizState
     RawEvent* _raw = nullptr;  // kRawQueueBridge, allocated with the device table
     uint8_t _rawHead = 0;
@@ -966,22 +1023,67 @@ class Bridge {
         _effectNextAt = now + kEffectRepeatMs;
     }
 
-    // Pictures of devices in direct mode: the new ones (all: every one).
-    void _serviceLeds(bool all = false) {
-        for (uint8_t i = 0; i < _directCount; i++) {
-            Direct& d = _directs[i];
-            if (!d.hasPicture || !(d.pending || all)) continue;
-            _fillHeader(d.leds.h, kMsgQuizLeds);
-            d.leds.session = _session;
-            d.leds.number = d.n;
-            _send(&d.leds, sizeof(d.leds));
-            d.pending = false;
+    void _sendLeds(Direct& d) {
+        _fillHeader(d.leds.h, kMsgQuizLeds);
+        d.leds.session = _session;
+        d.leds.number = d.n;
+        _send(&d.leds, sizeof(d.leds));
+        d.pending = false;
+    }
+
+    // Pictures of devices in direct mode: the new ones.
+    void _serviceLeds() {
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].hasPicture && _directs[i].pending) _sendLeds(_directs[i]);
+    }
+
+    // After a QuizState: up to kLedsPerState pictures, in turn.
+    void _repeatLeds() {
+        uint8_t sent = 0;
+        for (uint8_t k = 0; k < _directCount && sent < kLedsPerState; k++) {
+            Direct& d = _directs[(_ledsNext + k) % _directCount];
+            if (!d.hasPicture) continue;
+            _sendLeds(d);
+            sent++;
+        }
+        if (_directCount) _ledsNext = (uint8_t)((_ledsNext + kLedsPerState) % _directCount);
+    }
+
+    static bool _hasLocal(const LocalEntry& e) { return e.period != 0 || e.holdKey != kNoHoldKey; }
+
+    void _localChanged(Direct& d, uint32_t now) {
+        d.localLeft = kLocalRepeats;
+        d.localNextAt = now;
+        if (!_offChannel) _serviceLocal(now);
+    }
+
+    // Beats and holds in frames of kLocalPerFrame entries: the new ones
+    // that are due (all: every one that runs, after a QuizState).
+    void _serviceLocal(uint32_t now, bool all = false) {
+        QuizLocalMsg m{};
+        for (uint8_t i = 0; i <= _directCount; i++) {
+            if (i < _directCount) {
+                Direct& d = _directs[i];
+                bool due = d.localLeft > 0 && (int32_t)(now - d.localNextAt) >= 0;
+                if (!due && !(all && _hasLocal(d.local))) continue;
+                if (due) {
+                    d.localLeft--;
+                    d.localNextAt = now + kLocalRepeatMs;
+                }
+                m.entries[m.count++] = d.local;
+            }
+            if (m.count == kLocalPerFrame || (i == _directCount && m.count > 0)) {
+                _fillHeader(m.h, kMsgQuizLocal);
+                m.session = _session;
+                _send(&m, localFrameLen(m));
+                m.count = 0;
+            }
         }
     }
 
     // After each QuizState: the round's display rules, every scene look, the
-    // devices in direct mode and their pictures.
-    void _sendScenes() {
+    // devices in direct mode, a share of their pictures, every beat and hold.
+    void _sendScenes(uint32_t now) {
         if (_round.hasShow) {
             QuizShowMsg& sm = _round.show;
             _fillHeader(sm.h, kMsgQuizShow);
@@ -1008,10 +1110,13 @@ class Bridge {
         QuizDirectMsg dm{};
         _fillHeader(dm.h, kMsgQuizDirect);
         dm.session = _session;
-        dm.count = _directCount;
-        for (uint8_t i = 0; i < _directCount; i++) dm.numbers[i] = _directs[i].n;
-        _send(&dm, sizeof(dm));
-        _serviceLeds(/*all=*/true);
+        for (uint8_t i = 0; i < _directCount; i++)
+            dm.targets[_directs[i].n / 8] |= (uint8_t)(1 << (_directs[i].n % 8));
+        dm.mapBytes = _mapBytes(dm.targets);
+        _send(&dm, kQuizDirectHeadLen + dm.mapBytes);
+        _serviceLeds();
+        _repeatLeds();
+        _serviceLocal(now, /*all=*/true);
     }
 
     static bool _sameInput(const RoundCmd& c, const RoundModel& r) {
@@ -1086,7 +1191,7 @@ class Bridge {
             rm.roundId = _round.id;
             _send(&rm, sizeof(rm));
         }
-        _sendScenes();
+        _sendScenes(now);
 
         _lastStateAt = now;
         _stateSentOnce = true;
@@ -1247,16 +1352,28 @@ class Bridge {
         if (!d) return;
         for (uint8_t i = 0; i < m.count; i++) {
             const QuizRawEvent& e = m.events[i];
-            bool lage = e.key == kRawLage;
-            if (e.seq == 0 || (!lage && e.key >= (uint8_t)Key::Power) ||
-                (lage && (e.value == 0 || e.value >= kLageCount)))
-                return;
+            bool ok = false;
+            switch ((RawKind)e.kind) {
+                case RawKind::Key:
+                    ok = e.key < (uint8_t)Key::Power && e.value <= 1;
+                    break;
+                case RawKind::Lage:
+                    ok = e.value != 0 && e.value < kLageCount;
+                    break;
+                case RawKind::Beat:
+                    ok = e.key < (uint8_t)Key::Power && e.value < kBeatRatings && e.beat != 0;
+                    break;
+                default:
+                    break;
+            }
+            if (e.seq == 0 || !ok) return;
         }
         for (uint8_t i = 0; i < m.count; i++) {
             const QuizRawEvent& e = m.events[i];
             if (d->rawSeq != 0 && !seq8Newer(e.seq, d->rawSeq)) continue;
             if (_rawCount >= kRawQueueBridge) return;
-            _raw[(_rawHead + _rawCount) % kRawQueueBridge] = RawEvent{d->n, e.key, e.value};
+            _raw[(_rawHead + _rawCount) % kRawQueueBridge] =
+                RawEvent{d->n, (RawKind)e.kind, e.key, e.value, e.offset, e.beat, e.period};
             _rawCount++;
             d->rawSeq = e.seq;
         }

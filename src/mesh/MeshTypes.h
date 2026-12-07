@@ -80,6 +80,9 @@ enum class MsgType : uint8_t {
     QuizDirect = 57,
     QuizLeds = 58,
     QuizRaw = 59,
+    // 60 is the fleet's device info. Game session, beat and hold in direct
+    // mode (src/game/GameFrames.h).
+    QuizLocal = 61,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -97,7 +100,8 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizEffect == game::kMsgQuizEffect &&
                   (uint8_t)MsgType::QuizDirect == game::kMsgQuizDirect &&
                   (uint8_t)MsgType::QuizLeds == game::kMsgQuizLeds &&
-                  (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw,
+                  (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw &&
+                  (uint8_t)MsgType::QuizLocal == game::kMsgQuizLocal,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

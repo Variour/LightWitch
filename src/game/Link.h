@@ -32,7 +32,8 @@ namespace game {
 //
 // Scenes and direct mode (Buzzer API levels 2 and 3, link hello `caps`):
 // `show` in `game round`, `game scene`, `game effect`, `game direct` and
-// `game leds`; devices in direct mode report `raw` and `sensor` lines.
+// `game leds`; devices in direct mode report `raw` and `sensor` lines. Cap
+// `beat`: `game beat` and `game hold`, and `timing` lines of rated presses.
 //
 // More namespaces come from an Extension (src/fleet/: `config`, `fleet`,
 // `test`, see docs/usb-link.md). A device-scope namespace opens the link
@@ -397,17 +398,25 @@ class Link : public Bridge::Listener {
         return true;
     }
 
-    // One `raw` line per key edge and one `sensor` line per orientation
-    // change of a device in direct mode, in order.
+    // One `raw` line per key edge, one `sensor` line per orientation change
+    // and one `timing` line per rated press of a device in direct mode, in
+    // order.
     bool _flushRaw() {
+        static constexpr const char* kRatingNames[] = {"perfect", "good", "miss", "double"};
         char line[kEventLineMax];
         while (_bridge->rawCount() > 0) {
             const Bridge::RawEvent& e = _bridge->rawFront();
             int len;
-            if (e.key == kRawLage)
+            if (e.kind == RawKind::Lage)
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"sensor\",\"n\":%u,\"lage\":\"%s\"}\n",
                                e.n, lageName(e.value));
+            else if (e.kind == RawKind::Beat)
+                len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"timing\",\"n\":%u,\"key\":\"%s\","
+                               "\"offset\":%d,\"period\":%u,\"rating\":\"%s\",\"beat\":%u}\n",
+                               e.n, kKeyNames[e.key], (int)e.offset, e.period,
+                               kRatingNames[e.value], e.beat);
             else
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"raw\",\"n\":%u,\"key\":\"%s\","
@@ -753,6 +762,7 @@ class Link : public Bridge::Listener {
             JsonArray caps = d["caps"].to<JsonArray>();
             caps.add("direct");
             caps.add("scene");
+            caps.add("beat");
             _enqueue(d);
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
@@ -801,9 +811,11 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "effect") == 0) return _cmdEffect(o, id, now);
         if (strcmp(cmd, "direct") == 0) return _cmdDirect(o, id, now);
         if (strcmp(cmd, "leds") == 0) return _cmdLeds(o, id);
+        if (strcmp(cmd, "beat") == 0) return _cmdBeat(o, id, now);
+        if (strcmp(cmd, "hold") == 0) return _cmdHold(o, id, now);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, scene, effect, direct, leds");
+               "review, scene, effect, direct, leds, beat, hold");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1593,7 +1605,10 @@ class Link : public Bridge::Listener {
             }
             case Bridge::Err::Full:
                 return _error(id, "busy", "game", "direct", nullptr,
-                              "at most 10 devices in direct mode at once");
+                              "at most 60 devices in direct mode at once");
+            case Bridge::Err::NoMemory:
+                return _error(id, "busy", "game", "direct", nullptr,
+                              "out of memory for direct mode");
             case Bridge::Err::Anonymous:
                 return _error(id, "anonymous", "game", "direct", nullptr,
                               "n plays anonymously and takes no part in direct mode");
@@ -1665,6 +1680,95 @@ class Link : public Bridge::Listener {
                 return _error(id, "bad_phase", "game", "leds", nullptr, "n is not in direct mode");
             default:
                 return _error(id, "no_session", "game", "leds", nullptr, "no active session");
+        }
+    }
+
+    // A physical key by name (not power) into k.
+    static bool _key(JsonVariantConst v, uint8_t& k) {
+        Key key = keyFromName(_str(v));
+        if ((uint8_t)key >= (uint8_t)Key::Power) return false;
+        k = (uint8_t)key;
+        return true;
+    }
+
+    // The beat of a device in direct mode, timed and rated on the device;
+    // period null ends it. Replies only to a line with an id.
+    void _cmdBeat(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n, period, perfect, good;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "beat", "n", "n must be 1-999");
+        Bridge::BeatCmd b;
+        Field fp = _int(o, "period", kBeatPeriodMinMs, kBeatPeriodMaxMs, period);
+        if (fp != Field::Ok && fp != Field::Null)
+            return _badField(id, "beat", "period", "period must be 333-2000 or null");
+        if (fp == Field::Ok) {
+            b.period = (uint16_t)period;
+            if (!_rgb(o["color"], b.rgb))
+                return _badField(id, "beat", "color", "color must be #rrggbb");
+            if (_int(o, "perfect", 1, period / 2, perfect) != Field::Ok)
+                return _badField(id, "beat", "perfect", "perfect must be 1 to half the period");
+            if (_int(o, "good", perfect, period / 2, good) != Field::Ok)
+                return _badField(id, "beat", "good", "good must be perfect to half the period");
+            b.perfect = (uint16_t)perfect;
+            b.good = (uint16_t)good;
+            JsonVariantConst keys = o["keys"];
+            if (keys.isUnbound()) {
+                b.keys = 1u << (uint8_t)Key::Buzz;
+            } else {
+                bool ok = keys.is<JsonArrayConst>() && keys.size() >= 1;
+                if (ok)
+                    for (JsonVariantConst k : keys.as<JsonArrayConst>()) {
+                        uint8_t key;
+                        if (!_key(k, key) || (b.keys & (1u << key))) ok = false;
+                        if (ok) b.keys |= (uint16_t)(1u << key);
+                    }
+                if (!ok)
+                    return _badField(id, "beat", "keys",
+                                     "keys must list physical keys (buzz, up, down, left, "
+                                     "right, enter, l1, l2, r1, r2), each once");
+            }
+            JsonVariantConst restart = o["restart"];
+            if (!restart.isUnbound() && !restart.is<bool>())
+                return _badField(id, "beat", "restart", "restart must be a boolean");
+            b.restart = restart.is<bool>() && restart.as<bool>();
+        }
+        _localReply(_bridge->beat((uint16_t)n, b, now), id, "beat", n);
+    }
+
+    // The hold of a device in direct mode; ms null ends it. Replies only to
+    // a line with an id.
+    void _cmdHold(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n, ms;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "hold", "n", "n must be 1-999");
+        Field fm = _int(o, "ms", kHoldMinMs, kHoldMaxMs, ms);
+        if (fm == Field::Null)
+            return _localReply(_bridge->hold((uint16_t)n, kNoHoldKey, 0, nullptr, now), id, "hold",
+                               n);
+        if (fm != Field::Ok) return _badField(id, "hold", "ms", "ms must be 200-5000 or null");
+        uint8_t key, rgb[3];
+        if (!_key(o["key"], key))
+            return _badField(id, "hold", "key",
+                             "key must be a physical key: buzz, up, down, left, right, enter, l1, "
+                             "l2, r1, r2");
+        if (!_rgb(o["color"], rgb)) return _badField(id, "hold", "color", "color must be #rrggbb");
+        _localReply(_bridge->hold((uint16_t)n, key, (uint16_t)ms, rgb, now), id, "hold", n);
+    }
+
+    void _localReply(Bridge::Err e, const ReqId& id, const char* cmd, long long n) {
+        switch (e) {
+            case Bridge::Err::None: {
+                if (id.kind == ReqId::Kind::None) return;
+                JsonDocument d;
+                _head(d, "game", cmd, id);
+                d["n"] = n;
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::BadPhase:
+                return _error(id, "bad_phase", "game", cmd, nullptr, "n is not in direct mode");
+            default:
+                return _error(id, "no_session", "game", cmd, nullptr, "no active session");
         }
     }
 

@@ -201,13 +201,16 @@ was in direct mode in the session:
 ```
 QuizHeader h            12
 uint16 session           2
-uint8  count             1   0-10
-uint16 numbers[10]      20   the devices in direct mode, unused ones 0
-                        35 bytes
+uint8  mapBytes          1   target bytes that follow, 0 = nobody
+uint8  targets[]  mapBytes   the devices in direct mode, as in QuizScene
+                        15 + mapBytes, at most 140 bytes
 ```
 
+Up to 60 devices are in direct mode at once.
+
 **58 `QuizLeds`**, bridge to one device in direct mode, at once on `game
-leds` and after each `QuizState`:
+leds`, then in turns: after each `QuizState` the next 10 pictures, so each
+one repeats every few seconds with 60 devices:
 
 ```
 QuizHeader h            12
@@ -226,21 +229,91 @@ times 40 ms apart with each new event:
 QuizHeader h            12   origin = the device's number
 uint16 session           2
 uint8  count             1   1-4, the newest events, oldest first
-{uint8 seq, key, value}  3 each
-                        15 + 3 per event, at most 27 bytes
+Event  events[]         10 each
+                        15 + 10 per event, at most 55 bytes
 ```
 
-`seq` counts 1-255 per device (after 255 comes 1) and goes on across direct
-modes; the bridge passes each `seq` on once and starts over when the device
-rejoins. `key` is the physical `Key` index with `value` 1 down, 0 up, or
-0xFE for an orientation change with the accepted `Lage` in `value`.
+**Event.**
+
+```
+uint8  seq               1   1-255 per device, after 255 comes 1
+uint8  kind              1   0 key edge, 1 orientation, 2 beat press
+uint8  key               1   physical Key index; 0 for an orientation
+uint8  value             1   edge: 1 down, 0 up; orientation: the accepted
+                             Lage; beat: 0 perfect, 1 good, 2 miss, 3 double
+int16  offset            2   beat: ms from its full moment, negative = early
+uint16 beat              2   beat: that full moment, from 1 since the start
+uint16 period            2   beat: ms of the period that ended in it
+                        10 bytes; offset, beat and period are 0 otherwise
+```
+
+`seq` goes on across direct modes; the bridge passes each `seq` on once and
+starts over when the device rejoins. A press of a key of the beat gives a
+key edge and then a beat press with the next `seq`.
+
+## Beat and hold: frame 61
+
+Link `game beat` and `game hold`, cap `beat` (2026-12-07). The device times
+and rates presses itself, so radio delay does not count against a player.
+
+**61 `QuizLocal`**, bridge to devices in direct mode: a changed entry at
+once and 2 more times 40 ms apart, every entry after each `QuizState`:
+
+```
+QuizHeader h            12
+uint16 session           2
+uint8  count             1   1-11
+Entry  entries[]        21 each
+                        15 + 21 per entry, at most 246 bytes
+```
+
+**Entry**, one per device in direct mode with a beat or a hold:
+
+```
+uint16 number            2
+uint8  beatGen           1   +1 per `game beat` for the device
+uint8  beatFlags         1   bit 0: restart
+uint16 period            2   ms, 333-2000; 0 = no beat
+uint16 perfect           2   ms on either side of the full moment
+uint16 good              2   ms, perfect to period / 2
+uint8  beatRgb[3]        3   the filling column
+uint16 beatKeys          2   bit per Key index: the keys that count
+uint8  holdKey           1   Key index, 0xFF = no hold
+uint16 holdMs            2   200-5000
+uint8  holdRgb[3]        3
+                        21 bytes
+```
+
+A device takes each `beatGen` once. A beat that is not running, or one with
+the restart bit, starts at receipt: the first full moment comes one period
+later. Otherwise the new period applies from the next full moment, and
+colour, windows and keys at once. The bridge starts `beatGen` at a random
+value per device and session.
+
+**Beat.** The column fills from the bottom over each period and is full at
+the full moment; the ring shows white for 90 ms then. A press of a key in
+`beatKeys` belongs to the nearer full moment (the midpoint between two
+counts to the later one). The first press for a full moment is perfect
+within `perfect`, good within `good`, else miss; every further press for
+it is double. The ring shows the rating for 220 ms: green, yellow, or the
+orange red of a wrong answer for miss and double.
+
+**Hold.** While `holdKey` is down, the column fills in `holdRgb` over
+`holdMs`, shows white for 300 ms and then nothing until the key goes up.
+It only shows; the game times a hold from the key edges.
+
+Beat and hold draw over the `QuizLeds` picture: the column of the hold
+while it runs, else the column of the beat; the ring of the beat at a full
+moment and after a press. A `QuizEffect` flash draws over everything.
+Leaving direct mode ends both.
 
 **How a device picks what it shows.** Top to bottom, the first that
 applies:
 
 1. Direct mode: a `QuizDirect` lists the device and it does not play
    anonymously. It shows only the pixels of `QuizLeds` (dark until the
-   first), sends every key edge and orientation change as `QuizRaw`, takes
+   first) with its beat and hold over it, sends every key edge,
+   orientation change and beat press as `QuizRaw`, takes
    no part in the round and sends no reports, no `QuizLive`. It leaves
    direct mode when a `QuizDirect` no longer lists it or none came for 5 s.
 2. The teacher device shows its own display unless a look names it.

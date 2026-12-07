@@ -529,8 +529,36 @@ inline void renderLayers(const Participant& p, const ShowLayer* layers, uint8_t 
     for (uint8_t i = 0; i < count; i++) renderLayer(p, layers[i], inRound, now, px);
 }
 
-// Direct mode: the pixels of QuizLeds in the device's own frame.
-inline void renderDirect(const Participant& p, Rgb* px) {
+// The column of direct mode lit from LED1 up to fill (1/256 LED) in c, the
+// LED at the top at its share, the rest dark.
+inline void renderColumnFill(uint16_t fill, Rgb c, Rgb* px) {
+    uint8_t full = (uint8_t)(fill >> 8);
+    for (uint8_t n = 0; n < kZones.columnCount; n++) {
+        Rgb v{};
+        if (n < full)
+            v = c;
+        else if (n == full)
+            v = scaleRgb(c, (uint8_t)(fill & 0xFF));
+        px[kZones.columnLed(n, false)] = v;
+    }
+}
+
+// The ring after a press of the beat: green, yellow, or the orange red of a
+// wrong answer (never red).
+inline Rgb beatRatingRgb(BeatRating r) {
+    switch (r) {
+        case BeatRating::Perfect:
+            return colorRgb(Color::Green);
+        case BeatRating::Good:
+            return colorRgb(Color::Yellow);
+        default:
+            return kWrongRgb;
+    }
+}
+
+// Direct mode: the pixels of QuizLeds in the device's own frame; over them
+// the beat (column and ring) and over that the hold (column).
+inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
     static_assert(kDirectPixels == kZones.columnCount + 4 + 1 + 5, "QuizLeds pixel order");
     const uint8_t* d = p.directPixels();
     auto set = [&](uint8_t led, uint8_t i) { px[led] = {d[3 * i], d[3 * i + 1], d[3 * i + 2]}; };
@@ -539,6 +567,22 @@ inline void renderDirect(const Participant& p, Rgb* px) {
     for (uint8_t c = 0; c < 4; c++) set(kZones.ring[c], i++);
     set(kZones.dot, i++);
     for (Key k : kLitKeys) set(kZones.keyLed(k), i++);
+
+    const Beat& b = p.beat();
+    if (b.on()) {
+        const uint8_t* c = b.rgb();
+        renderColumnFill(b.fill(now, kZones.columnCount), Rgb{c[0], c[1], c[2]}, px);
+        BeatRating r;
+        if (b.ringRating(now, r))
+            fillRing(kZones, px, beatRatingRgb(r));
+        else if (b.ringFull(now))
+            fillRing(kZones, px, colorRgb(Color::White));
+    }
+    uint16_t hold = p.holdFill(now, kZones.columnCount);
+    if (hold == Participant::kHoldDone)
+        fillColumn(kZones, px, kZones.columnCount, colorRgb(Color::White));
+    else if (hold != Participant::kHoldNone)
+        renderColumnFill(hold, p.holdRgb(), px);
 }
 
 // Full frame while the device is in a session. px has kLedCount entries.
@@ -566,7 +610,11 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         reserved = false;
     }
     if (p.direct()) {
-        renderDirect(p, px);
+        renderDirect(p, now, px);
+        if (p.flashOn(now)) {
+            Rgb f = p.flashRgb();
+            for (uint16_t i = 0; i < kZones.count; i++) px[i] = f;
+        }
         if (reserved) px[kZones.dot] = dot;
         return;
     }

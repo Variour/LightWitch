@@ -4,6 +4,7 @@
 
 #include <functional>
 
+#include "Beat.h"
 #include "GameConfig.h"
 #include "GameFrames.h"
 #include "GameTypes.h"
@@ -37,7 +38,9 @@ namespace game {
 // for the device's state (QuizShow, showLayers()), a scene look at rest
 // (QuizScene), a flash (QuizEffect), and direct mode (QuizDirect): the device
 // leaves the round, shows the pixels of QuizLeds and sends its key edges and
-// orientation changes as QuizRaw.
+// orientation changes as QuizRaw. In direct mode QuizLocal adds a beat (the
+// device rates presses against it itself, Beat.h, and sends the result as
+// QuizRaw) and a hold (the column fills while a key is held).
 //
 // Plain C++: time, randomness, radio, storage and restart come in through Io,
 // so this builds and runs on the host.
@@ -231,6 +234,8 @@ class Participant {
                     _onDirect(d, len, now);
                 else if (h.type == kMsgQuizLeds)
                     _onLeds(d, len);
+                else if (h.type == kMsgQuizLocal)
+                    _onLocal(d, len, now);
                 break;
             default:
                 break;
@@ -249,8 +254,18 @@ class Participant {
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
         _serviceLive(now);
-        // Direct mode: every key edge goes to the bridge as it is.
-        if (_state == State::Member && _direct) return _rawEvent((uint8_t)k, pressed ? 1 : 0, now);
+        // Direct mode: every key edge goes to the bridge as it is, a press of
+        // the beat with its rating.
+        if (_state == State::Member && _direct) {
+            _pushRaw(QuizRawEvent{0, (uint8_t)RawKind::Key, (uint8_t)k, (uint8_t)(pressed ? 1 : 0),
+                                  0, 0, 0});
+            Beat::Press b;
+            if (pressed && _beat.press(k, ms, b))
+                _pushRaw(QuizRawEvent{0, (uint8_t)RawKind::Beat, b.key, (uint8_t)b.rating, b.offset,
+                                      b.beat, b.period});
+            _sendRawNow(now);
+            return;
+        }
         if (!pressed && k == Key::Enter) _enterTookLage = false;
         if (_state == State::Member && !_teacher && k == Key::Buzz && letgoRound()) {
             _letgoKey(pressed, ms, now);
@@ -320,6 +335,7 @@ class Participant {
         _serviceChannelSwitch(now);
         _serviceSearch(now);
         if (_direct && now - _directSeenMs >= kDirectHoldMs) _leaveDirect();
+        if (_direct) _beat.advance(now);
         _serviceRaw(now);
         _serviceTeacher(now);
         _serviceSend(now);
@@ -572,6 +588,20 @@ class Participant {
     // (kDirectPixels, in QuizLedsMsg order).
     bool direct() const { return _direct; }
     const uint8_t* directPixels() const { return &_pixels[0][0]; }
+    // The beat of direct mode (QuizLocal), and how far the hold's column is
+    // at now: 0 to columnCount * 256 (1/256 LED) while it fills, kHoldDone
+    // while it shows full, kHoldNone otherwise.
+    const Beat& beat() const { return _beat; }
+    static constexpr uint16_t kHoldNone = 0xFFFF;
+    static constexpr uint16_t kHoldDone = 0xFFFE;
+    uint16_t holdFill(uint32_t now, uint8_t columnCount) const {
+        if (!_direct || _holdKey >= kKeySlots || !_down[_holdKey]) return kHoldNone;
+        uint32_t held = now - _downAt[_holdKey];
+        if ((int32_t)held < 0) held = 0;
+        if (held < _holdMs) return (uint16_t)((uint32_t)columnCount * 256u * held / _holdMs);
+        return held < _holdMs + kHoldDoneMs ? kHoldDone : kHoldNone;
+    }
+    Rgb holdRgb() const { return {_holdRgb[0], _holdRgb[1], _holdRgb[2]}; }
 
     // Choice answer for a logical key: up 1, right 2, down 3, left 4 (gateway
     // protocol v0, "Erlaubte Tasten"), enter 5 (owner, 2026-11-10); 0 for
@@ -697,6 +727,10 @@ class Participant {
     QuizRawEvent _raw[kRawDepth] = {};  // the newest raw events, oldest first
     uint8_t _rawCount = 0, _rawSeq = 0, _rawLeft = 0;
     uint32_t _rawNextAt = 0;
+    Beat _beat;
+    uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
+    uint16_t _holdMs = 0;
+    uint8_t _holdRgb[3] = {};
 
     // Key state for the leave combination.
     bool _down[11] = {};
@@ -1035,12 +1069,13 @@ class Participant {
         _lookKnown = true;
     }
 
-    // A flash, once per seq; one that starts within kFlashMinGapMs of the
-    // last one is left out (nothing blinks faster than 3 Hz).
+    // A flash, once per seq, also over the picture of direct mode; one that
+    // starts within kFlashMinGapMs of the last one is left out (nothing
+    // blinks faster than 3 Hz).
     void _onEffect(const uint8_t* d, size_t len, uint32_t now) {
         QuizEffectMsg m;
         if (!decodeFrame(d, len, kMsgQuizEffect, m)) return;
-        if (m.effect != kEffectFlash || _direct || m.seq == _flashSeq ||
+        if (m.effect != kEffectFlash || m.seq == _flashSeq ||
             !_targeted(m.flags, m.targets, m.mapBytes))
             return;
         _flashSeq = m.seq;
@@ -1055,9 +1090,7 @@ class Participant {
     void _onDirect(const uint8_t* d, size_t len, uint32_t now) {
         QuizDirectMsg m;
         if (!decodeFrame(d, len, kMsgQuizDirect, m)) return;
-        bool listed = false;
-        for (uint8_t i = 0; i < m.count; i++) listed = listed || m.numbers[i] == _number;
-        if (!listed) {
+        if (!targetHas(m.targets, m.mapBytes, _number)) {
             if (_direct) _leaveDirect();
             return;
         }
@@ -1076,6 +1109,8 @@ class Participant {
         _direct = false;
         _rawCount = 0;
         _rawLeft = 0;
+        _beat.stop();
+        _holdKey = kNoHoldKey;
     }
 
     void _onLeds(const uint8_t* d, size_t len) {
@@ -1084,15 +1119,36 @@ class Participant {
         memcpy(_pixels, m.rgb, sizeof(_pixels));
     }
 
-    // A key edge or orientation change in direct mode: the newest kRawDepth
-    // go out at once, kRawRepeats times. seq counts on across direct modes.
-    void _rawEvent(uint8_t key, uint8_t value, uint32_t now) {
+    // The beat and the hold of this device in direct mode.
+    void _onLocal(const uint8_t* d, size_t len, uint32_t now) {
+        QuizLocalMsg m;
+        if (!_direct || !decodeFrame(d, len, kMsgQuizLocal, m)) return;
+        for (uint8_t i = 0; i < m.count; i++) {
+            const LocalEntry& e = m.entries[i];
+            if (e.number != _number) continue;
+            _beat.apply(e, now);
+            bool hold = e.holdKey < kKeySlots && e.holdMs >= kHoldMinMs && e.holdMs <= kHoldMaxMs;
+            _holdKey = hold ? e.holdKey : kNoHoldKey;
+            _holdMs = e.holdMs;
+            memcpy(_holdRgb, e.holdRgb, 3);
+            return;
+        }
+    }
+
+    // A key edge, orientation change or rated press in direct mode: the
+    // newest kRawDepth go out with the next _sendRawNow, kRawRepeats times.
+    // seq counts on across direct modes.
+    void _pushRaw(QuizRawEvent e) {
         _rawSeq = (uint8_t)(_rawSeq % 255 + 1);
+        e.seq = _rawSeq;
         if (_rawCount == kRawDepth) {
             for (uint8_t i = 1; i < _rawCount; i++) _raw[i - 1] = _raw[i];
             _rawCount--;
         }
-        _raw[_rawCount++] = QuizRawEvent{_rawSeq, key, value};
+        _raw[_rawCount++] = e;
+    }
+
+    void _sendRawNow(uint32_t now) {
         _rawLeft = kRawRepeats;
         _rawNextAt = now;
         _serviceRaw(now);
@@ -1364,7 +1420,11 @@ class Participant {
     void _tickLage(uint32_t now) {
         if (_lage.tick(now) && _state == State::Member) {
             _sendStatus(0);
-            if (_direct) _rawEvent(kRawLage, (uint8_t)_lage.accepted(), now);
+            if (_direct) {
+                _pushRaw(
+                    QuizRawEvent{0, (uint8_t)RawKind::Lage, 0, (uint8_t)_lage.accepted(), 0, 0, 0});
+                _sendRawNow(now);
+            }
         }
         Lage a = _lage.accepted();
         if (_round.known && a != Lage::Unknown &&

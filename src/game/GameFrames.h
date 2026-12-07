@@ -32,6 +32,8 @@ static constexpr uint8_t kMsgQuizEffect = 56;
 static constexpr uint8_t kMsgQuizDirect = 57;
 static constexpr uint8_t kMsgQuizLeds = 58;
 static constexpr uint8_t kMsgQuizRaw = 59;
+// 60 is the fleet's device info. Beat and hold in direct mode:
+static constexpr uint8_t kMsgQuizLocal = 61;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -344,14 +346,17 @@ static_assert(kQuizEffectHeadLen == 23, "QuizEffectMsg layout");
 static_assert(sizeof(QuizEffectMsg) == 148, "QuizEffectMsg layout");
 
 // Bridge -> devices, after each QuizState once a device was in direct mode
-// in the session: every device in direct mode now (link `game direct`).
+// in the session: every device in direct mode now (link `game direct`), as
+// a target map (targetHas).
 struct __attribute__((packed)) QuizDirectMsg {
     QuizHeader h;
     uint16_t session;
-    uint8_t count;  // 0-kDirectMax
-    uint16_t numbers[kDirectMax];
+    uint8_t mapBytes;  // bytes of targets that follow, 0 = nobody
+    uint8_t targets[kTargetBytes];
 };
-static_assert(sizeof(QuizDirectMsg) == 35, "QuizDirectMsg layout");
+static constexpr size_t kQuizDirectHeadLen = offsetof(QuizDirectMsg, targets);
+static_assert(kQuizDirectHeadLen == 15, "QuizDirectMsg layout");
+static_assert(sizeof(QuizDirectMsg) == 140, "QuizDirectMsg layout");
 
 // Pixels of QuizLeds, in the device's own frame: the column from LED1
 // (bottom), the ring corners (lower left, upper left, upper right, lower
@@ -368,17 +373,30 @@ struct __attribute__((packed)) QuizLedsMsg {
 };
 static_assert(sizeof(QuizLedsMsg) == 118, "QuizLedsMsg layout");
 
-static constexpr uint8_t kRawLage = 0xFE;  // QuizRawEvent.key of an orientation change
+// What a QuizRawEvent reports: a key edge, an orientation change, or a press
+// rated against the beat (QuizLocal).
+enum class RawKind : uint8_t { Key, Lage, Beat };
+static constexpr uint8_t kRawKinds = 3;
+
+// The rating of a press of the beat: within `perfect` or `good` of its full
+// moment, further off, or a further press of the same full moment.
+enum class BeatRating : uint8_t { Perfect, Good, Miss, Double };
+static constexpr uint8_t kBeatRatings = 4;
 
 struct __attribute__((packed)) QuizRawEvent {
-    uint8_t seq;    // per device, on across direct modes: 1-255, after 255 comes 1
-    uint8_t key;    // Key (physical), or kRawLage
-    uint8_t value;  // 1 down, 0 up; with kRawLage the accepted Lage
+    uint8_t seq;      // per device, on across direct modes: 1-255, after 255 comes 1
+    uint8_t kind;     // RawKind
+    uint8_t key;      // Key (physical) of an edge or a press of the beat; 0 for Lage
+    uint8_t value;    // Key: 1 down, 0 up; Lage: the accepted Lage; Beat: BeatRating
+    int16_t offset;   // Beat: ms from its full moment, negative = early; else 0
+    uint16_t beat;    // Beat: that full moment, from 1 since the beat (re)started; else 0
+    uint16_t period;  // Beat: ms of the period that ended in that full moment; else 0
 };
-static_assert(sizeof(QuizRawEvent) == 3, "QuizRawEvent layout");
+static_assert(sizeof(QuizRawEvent) == 10, "QuizRawEvent layout");
 
-// Device in direct mode -> bridge: its newest key edges and orientation
-// changes, oldest first, sent kRawRepeats times with each new one.
+// Device in direct mode -> bridge: its newest key edges, orientation
+// changes and rated presses, oldest first, sent kRawRepeats times with each
+// new one.
 struct __attribute__((packed)) QuizRawMsg {
     QuizHeader h;
     uint16_t session;
@@ -388,25 +406,62 @@ struct __attribute__((packed)) QuizRawMsg {
 static constexpr size_t kQuizRawHeadLen = offsetof(QuizRawMsg, events);
 static_assert(kQuizRawHeadLen == 15, "QuizRawMsg layout");
 
+// The beat and the hold of one device in direct mode (link `game beat` and
+// `game hold`).
+static constexpr uint8_t kBeatRestart = 1 << 0;  // LocalEntry.beatFlags: the beat starts anew
+static constexpr uint8_t kNoHoldKey = 0xFF;      // LocalEntry.holdKey: no hold
+
+struct __attribute__((packed)) LocalEntry {
+    uint16_t number;
+    uint8_t beatGen;     // the bridge's count of `game beat` for this device; each counts once
+    uint8_t beatFlags;   // kBeatRestart
+    uint16_t period;     // ms, kBeatPeriodMinMs-kBeatPeriodMaxMs; 0 = no beat
+    uint16_t perfect;    // half window around the full moment, ms
+    uint16_t good;       // half window, ms, perfect to period / 2
+    uint8_t beatRgb[3];  // the filling column
+    uint16_t beatKeys;   // keys that count, bit = (uint8_t)Key
+    uint8_t holdKey;     // Key, or kNoHoldKey
+    uint16_t holdMs;     // kHoldMinMs-kHoldMaxMs
+    uint8_t holdRgb[3];
+};
+static_assert(sizeof(LocalEntry) == 21, "LocalEntry layout");
+
+static constexpr uint8_t kLocalPerFrame = 11;
+
+// Bridge -> devices in direct mode: beats and holds, a new one at once
+// (kLocalRepeats times), every one after each QuizState.
+struct __attribute__((packed)) QuizLocalMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint8_t count;  // 1-kLocalPerFrame
+    LocalEntry entries[kLocalPerFrame];
+};
+static constexpr size_t kQuizLocalHeadLen = offsetof(QuizLocalMsg, entries);
+static_assert(kQuizLocalHeadLen == 15, "QuizLocalMsg layout");
+static_assert(sizeof(QuizLocalMsg) == 246, "QuizLocalMsg layout");
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMaxFrameLen &&
-                  sizeof(QuizEffectMsg) <= kMaxFrameLen && sizeof(QuizLedsMsg) <= kMaxFrameLen,
+                  sizeof(QuizEffectMsg) <= kMaxFrameLen && sizeof(QuizLedsMsg) <= kMaxFrameLen &&
+                  sizeof(QuizDirectMsg) <= kMaxFrameLen && sizeof(QuizRawMsg) <= kMaxFrameLen &&
+                  sizeof(QuizLocalMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
-           (type >= kMsgQuizShow && type <= kMsgQuizRaw);
+           (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
 // head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize, and
 // QuizKeys its head plus exactly count presses, count 1 to kKeyLogDepth.
 // QuizShow needs its head plus the layers of its counts (each at most
-// kShowLayersMax), QuizScene and QuizEffect their head plus mapBytes target
-// bytes, QuizRaw its head plus count events (1 to kRawDepth).
+// kShowLayersMax), QuizScene, QuizEffect and QuizDirect their head plus
+// mapBytes target bytes, QuizRaw its head plus count events (1 to
+// kRawDepth), QuizLocal its head plus count entries (1 to kLocalPerFrame).
 inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
@@ -455,7 +510,9 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
                    d[offsetof(QuizEffectMsg, mapBytes)] <= kTargetBytes &&
                    len == kQuizEffectHeadLen + d[offsetof(QuizEffectMsg, mapBytes)];
         case kMsgQuizDirect:
-            return len == sizeof(QuizDirectMsg) && d[offsetof(QuizDirectMsg, count)] <= kDirectMax;
+            return len >= kQuizDirectHeadLen &&
+                   d[offsetof(QuizDirectMsg, mapBytes)] <= kTargetBytes &&
+                   len == kQuizDirectHeadLen + d[offsetof(QuizDirectMsg, mapBytes)];
         case kMsgQuizLeds:
             return len == sizeof(QuizLedsMsg);
         case kMsgQuizRaw: {
@@ -463,6 +520,12 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             uint8_t count = d[offsetof(QuizRawMsg, count)];
             return count >= 1 && count <= kRawDepth &&
                    len == kQuizRawHeadLen + (size_t)count * sizeof(QuizRawEvent);
+        }
+        case kMsgQuizLocal: {
+            if (len < kQuizLocalHeadLen) return false;
+            uint8_t count = d[offsetof(QuizLocalMsg, count)];
+            return count >= 1 && count <= kLocalPerFrame &&
+                   len == kQuizLocalHeadLen + (size_t)count * sizeof(LocalEntry);
         }
         default:
             return false;
@@ -490,6 +553,9 @@ inline size_t showFrameLen(const QuizShowMsg& m) {
 }
 inline size_t rawFrameLen(const QuizRawMsg& m) {
     return kQuizRawHeadLen + (size_t)m.count * sizeof(QuizRawEvent);
+}
+inline size_t localFrameLen(const QuizLocalMsg& m) {
+    return kQuizLocalHeadLen + (size_t)m.count * sizeof(LocalEntry);
 }
 
 inline void setKeyColor(uint8_t* keyColor, uint8_t key, uint8_t color) {
