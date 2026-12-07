@@ -423,6 +423,8 @@ components:
         anonymity: { type: string, enum: [hidden, secret] }
         preset: { type: string, enum: [choice, buzz, scale] }
         answers: { type: array, items: { $ref: '#/components/schemas/AnswerKey' } }
+        anonymous: { const: true }
+        seconds: { type: integer, minimum: 1 }
 
     BuzzerWaiting:
       type: object

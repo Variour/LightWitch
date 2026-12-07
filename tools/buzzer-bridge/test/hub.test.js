@@ -73,9 +73,9 @@ test('hub did login, mode and end: the bridge keeps the session of the hub, send
   t.push(hub({ did: 'mode', anonymity: 'secret' }), line({ login: false, anonymity: 'secret' }));
   await t.tick(50);
   assert.equal(t.events('session.state').at(-1).anonymity, 'secret');
-  t.push(hub({ did: 'ask', on: true }), line({ login: false, anonymity: 'secret', ask: true }));
+  t.push(hub({ did: 'ask', on: true }), line({ login: true, anonymity: 'secret', ask: true }));
   await t.tick(50);
-  assert.equal(t.events('session.state').at(-1).ask, true);
+  assert.deepEqual([t.events('session.state').at(-1).ask, t.events('session.state').at(-1).login], [true, true], 'asking opens login');
   assert.equal(t.sent('game', 'session').length, sessions, 'no session went out again');
   t.push(hub({ did: 'end' }), { ns: 'game', ev: 'session', session: 0, channel: 0, fleet: 0, login: false, active: false, anonymity: 'hidden', ask: false });
   await t.tick(50);
@@ -85,6 +85,11 @@ test('hub did login, mode and end: the bridge keeps the session of the hub, send
 
 test('hub did start: the hub round runs, a join from the hub is admitted with login closed', async () => {
   const t = await withPlayers();
+  t.push(hub({ did: 'start', round: 7000, preset: 'scale', anonymous: true, seconds: 20 }));
+  await t.tick(50);
+  const sc = t.events('round.state').at(-1);
+  assert.deepEqual([sc.preset, sc.anonymous, sc.scale.min, sc.scale.max, sc.scale.red, sc.scale.green], ['scale', true, 1, 10, 3, 8]);
+  assert.deepEqual(t.events('hub.action').at(-1), { action: 'start', done: true, round: 7000, preset: 'scale', anonymous: true, seconds: 20 });
   await t.run('round.start', { preset: 'pause' });
   t.push(hub({ did: 'start', round: 7001, preset: 'choice', answers: 3 }), { ns: 'game', ev: 'state', round: 7001, seq: 1, type: 'choice', phase: 'open', changed: true, sinceOpenMs: 0, closedAtMs: null });
   await t.tick(50);
