@@ -94,8 +94,7 @@ class HubGame : public game::Bridge::Listener {
                 if (_session()) _devs->join(c.mac, b.sessionId(), b.channel(), now);
                 return;
             case HubCmd::Kind::Mesh:
-                if (_mesh)
-                    _mesh->startTest((meshnet::TestMode)c.a, c.a ? kMeshTestS : 0, now);
+                if (_mesh) _mesh->startTest((meshnet::TestMode)c.a, c.a ? kMeshTestS : 0, now);
                 return;
             case HubCmd::Kind::PairStart:
                 return _devs->pairStart(now);
@@ -433,8 +432,9 @@ class HubGame : public game::Bridge::Listener {
         if (c.anonymous) len += snprintf(extra + len, sizeof(extra) - len, ",\"anonymous\":true");
         if (_pendingSeconds)
             snprintf(extra + len, sizeof(extra) - len, ",\"seconds\":%u", _pendingSeconds);
-        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"start\",\"round\":%u,\"preset\":\"%s\"%s}\n",
-              c.round, _presetName(_pendingPreset), extra);
+        _emit(
+            "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"start\",\"round\":%u,\"preset\":\"%s\"%s}\n",
+            c.round, _presetName(_pendingPreset), extra);
         _closeAt = 0;
         if (_pendingSeconds) {
             _closeAt = now + (uint32_t)_pendingSeconds * 1000;

@@ -657,8 +657,8 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
-    bool _review = false;  // the answer review is released (kStateReview)
-    bool _ask = false;     // the console asks for the choice (kInviteAskChoice)
+    bool _review = false;   // the answer review is released (kStateReview)
+    bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
     bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;

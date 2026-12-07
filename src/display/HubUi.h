@@ -166,9 +166,8 @@ class HubUi {
     // Device colours (cap colours, buzzer-icons/namensliste.csv) by the last
     // digit of the device's number: 1 Blau ... 9 Violett, 0 Weiß.
     static constexpr uint16_t kCap[10] = {
-        hex565(0x848da4), hex565(0x0068ff), hex565(0xff7000), hex565(0x00d450),
-        hex565(0xff20b0), hex565(0xffcb00), hex565(0x00dcc8), hex565(0xff0420),
-        hex565(0x98ff00), hex565(0x8520ff)};
+        hex565(0x848da4), hex565(0x0068ff), hex565(0xff7000), hex565(0x00d450), hex565(0xff20b0),
+        hex565(0xffcb00), hex565(0x00dcc8), hex565(0xff0420), hex565(0x98ff00), hex565(0x8520ff)};
     // Light caps (Gelb, Türkis, Lime): the number in dark ink.
     static constexpr uint16_t kCapLight = 1u << 5 | 1u << 6 | 1u << 8;
     // The keys' LED colours (Timo, 2026-11-28): up green, right blue, down
@@ -502,7 +501,9 @@ class HubUi {
         d = a >= 16 ? c : AaText::blend(d, c, (uint8_t)(a * 15 / 16));
     }
 
-    static int32_t _clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+    static int32_t _clamp(int32_t v, int32_t lo, int32_t hi) {
+        return v < lo ? lo : v > hi ? hi : v;
+    }
 
     // Anti-aliased disc (r in px), fixed point 1/16 px, integers only.
     void _disc(int16_t cx, int16_t cy, int16_t r, uint16_t c) { _ring(cx, cy, r, 0, c); }
@@ -532,8 +533,10 @@ class HubUi {
                   uint16_t c) {
         const float d2r = 3.14159265f / 180.0f;
         // Edge normals scaled to 16 per px.
-        int32_t c0 = (int32_t)lroundf(cosf(a0 * d2r) * 16), s0 = (int32_t)lroundf(sinf(a0 * d2r) * 16);
-        int32_t c1 = (int32_t)lroundf(cosf(a1 * d2r) * 16), s1 = (int32_t)lroundf(sinf(a1 * d2r) * 16);
+        int32_t c0 = (int32_t)lroundf(cosf(a0 * d2r) * 16),
+                s0 = (int32_t)lroundf(sinf(a0 * d2r) * 16);
+        int32_t c1 = (int32_t)lroundf(cosf(a1 * d2r) * 16),
+                s1 = (int32_t)lroundf(sinf(a1 * d2r) * 16);
         // Bounding box from the corners and the arc's middle.
         float xs[5], ys[5];
         float am = (a0 + a1) / 2;
@@ -664,11 +667,23 @@ class HubUi {
     // Check mark from two strokes, ~w px wide.
     void _check(int16_t cx, int16_t cy, int16_t w, uint16_t c) {
         float s = w / 16.0f, t = 1.6f * s;
-        float a[8] = {cx - 7 * s, cy - 0 * s, cx - 2 * s, cy + 5 * s, cx - 2 * s + t * 0.5f,
-                      cy + 5 * s - t * 1.3f, cx - 7 * s + t * 0.9f, cy - t * 0.9f};
+        float a[8] = {cx - 7 * s,
+                      cy - 0 * s,
+                      cx - 2 * s,
+                      cy + 5 * s,
+                      cx - 2 * s + t * 0.5f,
+                      cy + 5 * s - t * 1.3f,
+                      cx - 7 * s + t * 0.9f,
+                      cy - t * 0.9f};
         _poly(a, 4, c);
-        float b[8] = {cx - 3.2f * s, cy + 4 * s, cx + 7 * s, cy - 6 * s, cx + 7 * s + t * 0.9f,
-                      cy - 6 * s + t * 0.9f, cx - 2 * s, cy + 5 * s + t * 0.4f};
+        float b[8] = {cx - 3.2f * s,
+                      cy + 4 * s,
+                      cx + 7 * s,
+                      cy - 6 * s,
+                      cx + 7 * s + t * 0.9f,
+                      cy - 6 * s + t * 0.9f,
+                      cx - 2 * s,
+                      cy + 5 * s + t * 0.4f};
         _poly(b, 4, c);
     }
 
@@ -705,8 +720,8 @@ class HubUi {
     }
 
     // Greedy word wrap; returns the baseline after the last line.
-    int16_t _wrap(const AaFont& f, int16_t x, int16_t y, int16_t maxW, int16_t lineH,
-                  const char* s, uint16_t c) {
+    int16_t _wrap(const AaFont& f, int16_t x, int16_t y, int16_t maxW, int16_t lineH, const char* s,
+                  uint16_t c) {
         char line[96];
         size_t len = 0;
         const char* p = s;
@@ -826,8 +841,8 @@ class HubUi {
     }
 
     // A button; returns its hit (nullptr for Off).
-    Hit* _button(int16_t x, int16_t y, int16_t w, int16_t h, const char* label, Btn style,
-                 Act act, uint8_t a = 0) {
+    Hit* _button(int16_t x, int16_t y, int16_t w, int16_t h, const char* label, Btn style, Act act,
+                 uint8_t a = 0) {
         bool down = _pressed(x, y, w, h) && style != Btn::Off;
         uint16_t fill, edge, ink;
         switch (style) {
@@ -887,8 +902,7 @@ class HubUi {
     // their colours, as on the screen): a disc in its colour with its number,
     // which stands in for its pictogram. Faded when it is out of reach;
     // anonymous devices stay neutral.
-    void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach,
-                  const AaFont& f) {
+    void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach, const AaFont& f) {
         uint16_t c, ink;
         bool light;
         if (_capColour(d, c, light)) {
@@ -1211,8 +1225,8 @@ class HubUi {
             _disc(kPad + 4, y - 5, 4, kAmber);
             _label(kPad + 14, y, "ANMELDUNG OFFEN");
         } else {
-            snprintf(buf, sizeof(buf), v.round ? "PAUSE NACH RUNDE %u" : "BEREIT FÜR DIE ERSTE RUNDE",
-                     v.round);
+            snprintf(buf, sizeof(buf),
+                     v.round ? "PAUSE NACH RUNDE %u" : "BEREIT FÜR DIE ERSTE RUNDE", v.round);
             _label(kPad, y, buf);
         }
         // Big count of who is in.
@@ -1351,8 +1365,8 @@ class HubUi {
         int16_t w = _textL(kOzNum, tx, kRingY + 2, buf, kText);
         snprintf(buf, sizeof(buf), " von %u", v.present);
         _textL(kOzHead, tx + w, kRingY + 2, buf, kText2);
-        _textL(kOzBody, tx, kRingY + 26,
-               v.type == game::RoundType::Race ? "gedrückt" : "abgegeben", kMuted);
+        _textL(kOzBody, tx, kRingY + 26, v.type == game::RoundType::Race ? "gedrückt" : "abgegeben",
+               kMuted);
         if (resolved) {
             uint16_t wrong = v.valueCount > right ? (uint16_t)(v.valueCount - right) : 0;
             uint16_t none = v.present > v.answered ? (uint16_t)(v.present - v.answered) : 0;
@@ -1382,8 +1396,7 @@ class HubUi {
                 }
                 break;
             case game::RoundType::Scale:
-                if (closed)
-                    _drawScale(v, kPad, kRingY + 66, W - 2 * kPad, by - 12 - (kRingY + 66));
+                if (closed) _drawScale(v, kPad, kRingY + 66, W - 2 * kPad, by - 12 - (kRingY + 66));
                 if (!closed)
                     _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
                                _cmd(HubCmd::Kind::RoundClose));
@@ -1430,7 +1443,9 @@ class HubUi {
         // Triangle at the outer edge in the key's LED colour.
         static const int8_t ox[4] = {0, 1, 0, -1}, oy[4] = {-1, 0, 1, 0};
         float tcx = cx + ox[dir] * (k / 2 - 11), tcy = cy + oy[dir] * (k / 2 - 11);
-        uint16_t tc = look == KeyLook::Right ? kText : look == KeyLook::Other ? kGrey : kKeyCol[dir];
+        uint16_t tc = look == KeyLook::Right   ? kText
+                      : look == KeyLook::Other ? kGrey
+                                               : kKeyCol[dir];
         _tri(tcx, tcy, (uint8_t)dir, 14, tc);
         if (number < 0) return;
         char buf[8];
@@ -1524,8 +1539,8 @@ class HubUi {
                 continue;
             }
             if (!past) continue;
-            len += snprintf(after + len, sizeof(after) - len, "%s%u", listed ? ", " : "Danach: ",
-                            v.order[i]);
+            len += snprintf(after + len, sizeof(after) - len, "%s%u",
+                            listed ? ", " : "Danach: ", v.order[i]);
             listed++;
             if (len >= sizeof(after)) break;
         }
@@ -1640,8 +1655,10 @@ class HubUi {
         _textL(kOzBodyBold, kPad + 44, y + 20, buf, reach ? kText : kMuted);
         // State line.
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(d));
-        if (d.teacher && len < sizeof(buf)) len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
-        if (d.dark && len < sizeof(buf)) len += snprintf(buf + len, sizeof(buf) - len, " · Licht aus");
+        if (d.teacher && len < sizeof(buf))
+            len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
+        if (d.dark && len < sizeof(buf))
+            len += snprintf(buf + len, sizeof(buf) - len, " · Licht aus");
         if (d.lage && reach && len < sizeof(buf))
             snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d.lage));
         _textL(kOzSmall, kPad + 44, y + 37, buf, kMuted);
@@ -1676,8 +1693,8 @@ class HubUi {
         for (int16_t k = 0; k < per; k++) {
             uint16_t at = (uint16_t)(_devPage * per + k);
             if (at >= count) break;
-            bool sel = act == Act::TeacherPick && _selValid &&
-                       memcmp(v.dev[idx[at]].mac, _selMac, 6) == 0;
+            bool sel =
+                act == Act::TeacherPick && _selValid && memcmp(v.dev[idx[at]].mac, _selMac, 6) == 0;
             _devRow(v, idx[at], y + k * kRowH, act, sel);
         }
         if (pages > 1) {
@@ -1708,8 +1725,10 @@ class HubUi {
                 (uint8_t)Sheet::TeacherAdd);
         uint16_t in = 0, near = 0;
         for (uint8_t i = 0; i < v.devCount; i++) {
-            if (v.dev[i].inSession) in++;
-            else if (v.dev[i].state != HubDev::State::Gone) near++;
+            if (v.dev[i].inSession)
+                in++;
+            else if (v.dev[i].state != HubDev::State::Gone)
+                near++;
         }
         if (v.session)
             snprintf(buf, sizeof(buf), "%u in der Sitzung · %u weitere", in, near);
@@ -1895,7 +1914,8 @@ class HubUi {
         _wrap(kOzBody, kPad, y + 4, W - 2 * kPad, 22, _confirmText, kText2);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _button(kPad, kTabY - 72, half, 56, "Abbrechen", Btn::Secondary, Act::Close);
-        Hit* h = _button(kPad + half + 8, kTabY - 72, half, 56, _confirmKey, Btn::Primary, Act::Cmd);
+        Hit* h =
+            _button(kPad + half + 8, kTabY - 72, half, 56, _confirmKey, Btn::Primary, Act::Cmd);
         if (h) h->cmd = _confirmCmd;
     }
 
@@ -1971,7 +1991,8 @@ class HubUi {
     }
 
     // A key symbol for the pairing sequence: Mitte (X) or an arrow.
-    void _seqKey(int16_t x, int16_t y, int16_t s, uint8_t key, uint8_t look /*0 todo 1 next 2 done*/) {
+    void _seqKey(int16_t x, int16_t y, int16_t s, uint8_t key,
+                 uint8_t look /*0 todo 1 next 2 done*/) {
         uint16_t fill = look == 2 ? kText2 : kPanel;
         _fill(x, y, s, s, fill);
         if (look == 1) {
@@ -2019,9 +2040,8 @@ class HubUi {
             uint8_t look = v.pairDone || i < v.pairBest ? 2 : i == v.pairBest ? 1 : 0;
             _seqKey(x0 + i * (s + gap), y, s, v.pairSeq[i], look);
         }
-        const HubDev* d = v.pairBestDev >= 0 && v.pairBestDev < v.devCount
-                              ? &v.dev[v.pairBestDev]
-                              : nullptr;
+        const HubDev* d =
+            v.pairBestDev >= 0 && v.pairBestDev < v.devCount ? &v.dev[v.pairBestDev] : nullptr;
         int16_t sy = y + s + 46;
         if (v.pairDone && d) {
             _who(*d, who, sizeof(who));
@@ -2088,21 +2108,22 @@ class HubUi {
         }
         int16_t third = (W - 2 * kPad - 16) / 3, by = kBodyY + 72;
         static const char* kNames[3] = {"Baum", "Zeitlupe", "Stopp"};
-        static const meshnet::TestMode kModes[3] = {meshnet::TestMode::Tree,
-                                                    meshnet::TestMode::Slow,
-                                                    meshnet::TestMode::Off};
+        static const meshnet::TestMode kModes[3] = {
+            meshnet::TestMode::Tree, meshnet::TestMode::Slow, meshnet::TestMode::Off};
         for (uint8_t i = 0; i < 3; i++) {
             bool active = i < 2 ? mode == kModes[i] : false;
             bool off = i == 2 && mode == meshnet::TestMode::Off;
             Hit* h = _button(kPad + i * (third + 8), by, third, 40, kNames[i],
-                             active ? Btn::Primary : off ? Btn::Off : Btn::Secondary, Act::Cmd);
+                             active ? Btn::Primary
+                             : off  ? Btn::Off
+                                    : Btn::Secondary,
+                             Act::Cmd);
             if (h) h->cmd = _cmd(HubCmd::Kind::Mesh, (uint8_t)kModes[i]);
         }
 
         int16_t y = by + 52;
         if (!_mesh->isRoot()) {
-            _textL(kOzSmall, kPad, y + 14, "Kein Baum: ohne Sitzung baut ihn die Analyse.",
-                   kMuted);
+            _textL(kOzSmall, kPad, y + 14, "Kein Baum: ohne Sitzung baut ihn die Analyse.", kMuted);
             y += 22;
         }
         struct Row {
@@ -2215,8 +2236,8 @@ class HubUi {
         if (v.session)
             _button(kPad + 2 * (third + 8), y + 8, third, 40, "Ausschalten", Btn::Off, Act::Cmd);
         else
-            _confirmButton(kPad + 2 * (third + 8), y + 8, third, 40, "Ausschalten",
-                           Btn::Secondary, _cmd(HubCmd::Kind::AllOff));
+            _confirmButton(kPad + 2 * (third + 8), y + 8, third, 40, "Ausschalten", Btn::Secondary,
+                           _cmd(HubCmd::Kind::AllOff));
         y += 64;
         // Anonymity: how anonymous players count, and asking them to play
         // with their name (each confirms on the device).

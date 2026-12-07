@@ -158,9 +158,9 @@ static constexpr uint32_t kSweepLeaveMs = 3000;
 // no other op. A Buzzerboard bridge applies it to itself at once.
 
 // ── The hub's device ops (owner, 2026-12-07; FleetFrames.h Op 6-15) ─────────
-static constexpr uint8_t kIdentifyMaxS = 60;       // firmware: longest identify blink
-static constexpr uint32_t kIdentifyBlinkMs = 250;  // firmware: on and off phase
-static constexpr uint32_t kRebootDelayMs = 500;    // firmware: op reboot, after the log line
+static constexpr uint8_t kIdentifyMaxS = 60;        // firmware: longest identify blink
+static constexpr uint32_t kIdentifyBlinkMs = 250;   // firmware: on and off phase
+static constexpr uint32_t kRebootDelayMs = 500;     // firmware: op reboot, after the log line
 static constexpr uint32_t kPairTimeoutMs = 120000;  // firmware: pairing ends by itself
 static constexpr uint32_t kPairShowMs = 5000;       // firmware: progress shown after a key
 static constexpr uint32_t kPairDoneShowMs = 2000;   // firmware: the whole sequence, green

@@ -372,8 +372,8 @@ class FleetManager {
     bool dimmed() const { return _dim.dimmed(); }
 
     // ── For the hub (src/display/HubDevices.h) ──────────────────────────────
-    using InfoFn = std::function<void(const uint8_t* mac, const fleet::FleetInfoMsg& m,
-                                      int8_t rssi, uint32_t now)>;
+    using InfoFn = std::function<void(const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi,
+                                      uint32_t now)>;
     // FleetInfo frames of the other devices.
     void setInfoListener(InfoFn f) { _infoFn = f; }
     // The latest FleetStatus per device (outside a session).
@@ -582,8 +582,8 @@ class FleetManager {
 
     // The hub's device ops (owner, 2026-12-07).
     InfoFn _infoFn;
-    bool _parked = false;        // NVS KEY_PARKED
-    bool _dark = false;          // op light 0, until op light 1 or a restart
+    bool _parked = false;         // NVS KEY_PARKED
+    bool _dark = false;           // op light 0, until op light 1 or a restart
     uint32_t _identifyUntil = 0;  // 0 = no identify blink
     uint32_t _identifyFrom = 0;
     uint32_t _rebootAt = 0;  // 0 = none
@@ -988,7 +988,8 @@ class FleetManager {
         if (!_fleetDevice && !(kHubBuild && (fleet::Op)m.op == fleet::Op::Update)) return;
         if (_game->radioQuiet() && !_opInSession((fleet::Op)m.op)) return;
         // Parked: only the hub's ops and `update`.
-        if (_parked && (fleet::Op)m.op < fleet::Op::Identify && (fleet::Op)m.op != fleet::Op::Update)
+        if (_parked && (fleet::Op)m.op < fleet::Op::Identify &&
+            (fleet::Op)m.op != fleet::Op::Update)
             return;
         if (!_filter.accept(m, now)) return;
         if ((fleet::Op)m.op >= fleet::Op::Identify && m.op <= fleet::kOpLast) {
@@ -1135,12 +1136,12 @@ class FleetManager {
         m.proto = fleet::kProto;
         m.number = _game->number();
         bool session = _game->inSession();
-        m.flags = (uint8_t)((_game->teacher() ? fleet::kInfoTeacher : 0) |
-                            (session && _game->playsAnonymously() ? fleet::kInfoAnonymous : 0) |
-                            (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
-                            (session ? fleet::kInfoSession : 0) |
-                            (_identifying() ? fleet::kInfoIdentify : 0) |
-                            (_usb() ? fleet::kInfoUsb : 0));
+        m.flags =
+            (uint8_t)((_game->teacher() ? fleet::kInfoTeacher : 0) |
+                      (session && _game->playsAnonymously() ? fleet::kInfoAnonymous : 0) |
+                      (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
+                      (session ? fleet::kInfoSession : 0) |
+                      (_identifying() ? fleet::kInfoIdentify : 0) | (_usb() ? fleet::kInfoUsb : 0));
         m.lage = (uint8_t)((uint8_t)_game->lage() | (uint8_t)_game->lageOverride() << 4);
         m.pair = _pairDone ? fleet::kPairDone : (_pairLen ? _pairStep : 0);
         m.resetReason = (uint8_t)esp_reset_reason();
@@ -1210,7 +1211,8 @@ class FleetManager {
     // Identify: the whole device blinks amber (Oldzoom signal colour).
     void _renderIdentify(uint32_t now, game::Rgb* px) {
         bool on = ((now - _identifyFrom) / fleet::kIdentifyBlinkMs) % 2 == 0;
-        game::Rgb c = on ? fleet::level(game::Rgb{255, 176, 0}, _displayLevel()) : game::Rgb{0, 0, 0};
+        game::Rgb c =
+            on ? fleet::level(game::Rgb{255, 176, 0}, _displayLevel()) : game::Rgb{0, 0, 0};
         for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = c;
     }
 

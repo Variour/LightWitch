@@ -35,8 +35,8 @@ class HubDevices {
         _known = new (std::nothrow) Known[kMax]();
         if (!_known) Logger::e("[hub] out of memory for the device list");
         if (!fleet->allocateTable()) Logger::e("[hub] out of memory for the fleet table");
-        fleet->setInfoListener([this](const uint8_t* mac, const fleet::FleetInfoMsg& m,
-                                      int8_t rssi, uint32_t now) { _onInfo(mac, m, rssi, now); });
+        fleet->setInfoListener([this](const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi,
+                                      uint32_t now) { _onInfo(mac, m, rssi, now); });
     }
 
     void tick(uint32_t now) {

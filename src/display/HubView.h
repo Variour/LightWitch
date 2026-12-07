@@ -28,9 +28,9 @@ struct HubDev {
     State state;
     bool inSession;
     bool teacher;
-    bool anonymous;  // plays anonymously
-    bool dark;       // light switched off from the hub
-    bool answered;   // the open round has its value
+    bool anonymous;   // plays anonymously
+    bool dark;        // light switched off from the hub
+    bool answered;    // the open round has its value
     uint8_t outcome;  // resolved round: 0 none, 1 right, 2 wrong, 3 no answer
     bool usb;
     uint8_t battery;  // percent, game::kNoBattery = unknown
@@ -65,8 +65,8 @@ struct HubView {
     bool leads = false;    // the hub leads: no console, it admits and runs rounds
     uint8_t channel = 0;
     bool login = false;
-    bool secret = false;  // anonymity "secret" (only sums); false = "hidden"
-    bool ask = false;     // players are asked to choose name or anonymous
+    bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
+    bool ask = false;        // players are asked to choose name or anonymous
     uint32_t sessionMs = 0;  // since this hub saw the session start
 
     // Devices, sorted: session numbers first, then the rest by number.
@@ -91,7 +91,7 @@ struct HubView {
     uint16_t winner = 0;
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
-    uint8_t correct = 0;  // choice: right key value 1-5, 0 = none
+    uint8_t correct = 0;        // choice: right key value 1-5, 0 = none
     uint8_t min = 0, max = 0;
     bool rainbow = false;
     uint16_t counts[kMaxValue + 1] = {};  // index = value
@@ -105,7 +105,7 @@ struct HubView {
     bool pairing = false;
     uint8_t pairSeq[8] = {};  // game::Key values; [0] is the centre key (Mitte)
     uint8_t pairLen = 0;
-    uint8_t pairBest = 0;  // keys done by the device furthest along
+    uint8_t pairBest = 0;      // keys done by the device furthest along
     int16_t pairBestDev = -1;  // index into dev
     bool pairDone = false;
 
@@ -279,8 +279,8 @@ enum class HubDevOp : uint8_t {
     Light = 7,     // b: 1 on, 0 off
     Role = 8,      // b: 1 teacher, 0 player
     Anonymous = 9,
-    Lage = 10,    // b: game::Lage, 0 = the round decides
-    Park = 11,    // b: 1 park, 0 back
+    Lage = 10,  // b: game::Lage, 0 = the round decides
+    Park = 11,  // b: 1 park, 0 back
     Reboot = 12,
     Info = 13,
 };

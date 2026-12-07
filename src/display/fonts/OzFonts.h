@@ -6,6 +6,7 @@
 namespace display {
 namespace fonts {
 
+// clang-format off
 // BarlowCondensed-SemiBold.ttf at 30 px: 110 glyphs, 12020 bytes
 static const uint8_t kOzTitleBits[] = {
     0xa0, 0xff, 0x0b, 0xa0, 0xff, 0x0b, 0xa0, 0xff, 0x0b, 0xa0, 0xff, 0x0a, 0x90, 0xff, 0x0a, 0x90, 0xff, 0x0a, 0x80, 0xff, 0x09, 0x80, 0xff, 0x09,
@@ -3835,5 +3836,6 @@ static const uint16_t kOzSmallCodes[] = {
 };
 static const AaFont kOzSmall = {kOzSmallBits, kOzSmallGlyphs, kOzSmallCodes, 110, 13, 3};
 
+// clang-format on
 }  // namespace fonts
 }  // namespace display

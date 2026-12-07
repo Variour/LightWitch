@@ -68,6 +68,7 @@ def main():
         "namespace display {",
         "namespace fonts {",
         "",
+        "// clang-format off",
     ]
     total = 0
     for name, file, px, chars in FONTS:
@@ -106,7 +107,7 @@ def main():
         )
         lines.append("")
         total += len(bits) + len(glyphs) * 9 + len(codes) * 2
-    lines += ["}  // namespace fonts", "}  // namespace display", ""]
+    lines += ["// clang-format on", "}  // namespace fonts", "}  // namespace display", ""]
     with open(os.path.join(dst, "OzFonts.h"), "w") as f:
         f.write("\n".join(lines))
     print(f"about {total} bytes of font data")

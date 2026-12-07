@@ -90,9 +90,9 @@ struct __attribute__((packed)) FleetInfoMsg {
     uint8_t type;   // kMsgFleetInfo
     uint8_t proto;  // kProto
     uint16_t number;
-    uint8_t flags;  // kInfo* bits
-    uint8_t lage;   // low nibble: game::Lage it stands in; high nibble: set from the hub
-    uint8_t pair;   // pairing: directions done, kPairDone = all; 0 outside pairing
+    uint8_t flags;        // kInfo* bits
+    uint8_t lage;         // low nibble: game::Lage it stands in; high nibble: set from the hub
+    uint8_t pair;         // pairing: directions done, kPairDone = all; 0 outside pairing
     uint8_t resetReason;  // esp_reset_reason_t
     uint32_t uptimeS;
     uint16_t heapKb;  // free internal heap
@@ -109,8 +109,8 @@ static constexpr uint8_t kInfoTeacher = 1u << 0;
 static constexpr uint8_t kInfoAnonymous = 1u << 1;  // plays anonymously in its session
 static constexpr uint8_t kInfoDark = 1u << 2;       // LEDs dark (op Light)
 static constexpr uint8_t kInfoParked = 1u << 3;
-static constexpr uint8_t kInfoSession = 1u << 4;    // in a game session as participant
-static constexpr uint8_t kInfoIdentify = 1u << 5;   // blinks now (op Identify)
+static constexpr uint8_t kInfoSession = 1u << 4;   // in a game session as participant
+static constexpr uint8_t kInfoIdentify = 1u << 5;  // blinks now (op Identify)
 static constexpr uint8_t kInfoUsb = 1u << 6;
 
 inline bool isFleetType(uint8_t type) {

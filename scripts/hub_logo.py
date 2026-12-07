@@ -62,6 +62,7 @@ def main():
         "namespace display {",
         "namespace fonts {",
         "",
+        "// clang-format off",
     ]
     for name, size in SIZES:
         big = size * SS
@@ -89,7 +90,7 @@ def main():
             lines.append("    " + ", ".join(f"0x{b:02x}" for b in data[i : i + 24]) + ",")
         lines.append("};")
         lines.append("")
-    lines += ["}  // namespace fonts", "}  // namespace display", ""]
+    lines += ["// clang-format on", "}  // namespace fonts", "}  // namespace display", ""]
     with open(os.path.join(sys.argv[2], "OzLogo.h"), "w") as f:
         f.write("\n".join(lines))
 

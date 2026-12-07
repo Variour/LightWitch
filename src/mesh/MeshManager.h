@@ -714,8 +714,7 @@ class MeshManager {
     // What a device in a game session sends and handles.
     static bool _quietType(uint8_t type) {
         return game::isQuizType(type) || type == fleet::kMsgFleetCommand ||
-               type == fleet::kMsgFleetInfo ||
-               meshnet::isMeshType(type);
+               type == fleet::kMsgFleetInfo || meshnet::isMeshType(type);
     }
 
     static bool _routeFrameOk(const uint8_t* data, size_t len) {
