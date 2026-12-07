@@ -239,6 +239,7 @@ as usual. `done: false`: a wish for the client's next step.
 | `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round |
 | `release` | true | `player`, `buzzer`: the hub released the player |
 | `login` | true | `on`: the hub opened or closed login |
+| `ask` | true | `on`: the hub asks the buzzers for name or anonymous (a player leaves anonymous only by its own press), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
 | `end` | true | the hub ended the session after its own confirmation |
 | `start` | true | `round`, `preset` (`choice`, `buzz`, `scale` 1-10), `answers` (choice): the hub started a round of its templates |

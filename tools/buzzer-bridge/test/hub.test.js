@@ -63,6 +63,26 @@ test('hub did verdict, release, login, mode, end; do next and back', async () =>
   assert.equal(t.sent('game', 'release').length, 0, 'the hub released it already');
 });
 
+test('hub did login, mode and end: the bridge keeps the session of the hub, sends none over it', async () => {
+  const t = await withPlayers();
+  const sessions = t.sent('game', 'session').length;
+  const line = (fields) => ({ ns: 'game', ev: 'session', session: t.bridge.core.session.id, channel: t.bridge.core.session.channel, fleet: 0, login: true, active: true, anonymity: 'hidden', ask: false, ...fields });
+  t.push(hub({ did: 'login', on: false }), line({ login: false }));
+  await t.tick(50);
+  assert.equal(t.events('session.state').at(-1).login, false);
+  t.push(hub({ did: 'mode', anonymity: 'secret' }), line({ login: false, anonymity: 'secret' }));
+  await t.tick(50);
+  assert.equal(t.events('session.state').at(-1).anonymity, 'secret');
+  t.push(hub({ did: 'ask', on: true }), line({ login: false, anonymity: 'secret', ask: true }));
+  await t.tick(50);
+  assert.equal(t.events('session.state').at(-1).ask, true);
+  assert.equal(t.sent('game', 'session').length, sessions, 'no session went out again');
+  t.push(hub({ did: 'end' }), { ns: 'game', ev: 'session', session: 0, channel: 0, fleet: 0, login: false, active: false, anonymity: 'hidden', ask: false });
+  await t.tick(50);
+  assert.equal(t.events('session.state').at(-1).active, false);
+  assert.equal(t.sent('game', 'session').length, sessions, 'the ended session was not sent again');
+});
+
 test('hub did start: the hub round runs, a join from the hub is admitted with login closed', async () => {
   const t = await withPlayers();
   await t.run('round.start', { preset: 'pause' });

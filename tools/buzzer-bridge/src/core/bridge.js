@@ -1068,13 +1068,22 @@ export class BridgeCore extends Emitter {
       }
       case 'login':
         if (typeof ev.on !== 'boolean') return;
+        this._hubSession({ login: ev.on });
+        out.on = ev.on;
+        break;
+      case 'ask':
+        if (typeof ev.on !== 'boolean') return;
+        this._hubSession({ ask: ev.on });
         out.on = ev.on;
         break;
       case 'mode':
         if (ev.anonymity !== 'hidden' && ev.anonymity !== 'secret') return;
+        this._hubSession({ anonymity: ev.anonymity });
         out.anonymity = ev.anonymity;
         break;
       case 'end':
+        // The session line without a session follows: the session ends.
+        this.ending = true;
         break;
       case 'start': {
         const type = { choice: 'choice', buzz: 'race', scale: 'scale' }[ev.preset];
@@ -1101,6 +1110,13 @@ export class BridgeCore extends Emitter {
         return;
     }
     this._event('hub.action', out);
+  }
+
+  // The session as the hub changed it, before its session line arrives.
+  _hubSession(fields) {
+    const was = JSON.stringify(this._sessionData());
+    Object.assign(this.session, fields);
+    if (JSON.stringify(this._sessionData()) !== was) this._event('session.state', this._sessionData());
   }
 
   // A round the hub changed: its new phase, round.state for the running one.
