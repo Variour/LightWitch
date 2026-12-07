@@ -89,3 +89,24 @@ test('scale start: a refusal of another field leaves start out and asks again', 
   await t.run('round.start', { preset: 'scale', start: 2 });
   assert.equal(t.bridge.core.scaleStart, false);
 });
+
+test('move: each key press once by its kseq, from 1 again after a join', async () => {
+  const t = await scriptedReady();
+  await t.tick(50);
+  await t.run('session.open');
+  const mac = '02:00:00:00:00:31';
+  t.push({ ns: 'game', ev: 'join', mac, n: 2, fw: 'aaaa0001', proto: 2, fleet: 0, bat: 80, chg: false, rssi: -50, pressed: true, rejoin: false, named: true, chosen: false });
+  await t.tick(50);
+  const r = (await t.run('round.start', { preset: 'move' })).data.round;
+  const key = (kseq, k = 'up') => ({ ns: 'game', ev: 'key', n: 2, round: r, key: k, kseq, lage: 'hochkant' });
+  t.push(key(1), key(2), key(2), key(1), key(3, 'left'));
+  await t.tick(50);
+  assert.deepEqual(t.events('input.key').map((e) => e.key), ['up', 'up', 'left'], 'repeats of 2 and 1 dropped');
+  t.push({ ns: 'game', ev: 'join', mac, n: 2, fw: 'aaaa0001', proto: 2, fleet: 0, bat: 80, chg: false, rssi: -50, pressed: false, rejoin: true, named: true, chosen: false });
+  t.push(key(1, 'down'));
+  await t.tick(50);
+  assert.equal(t.events('input.key').at(-1).key, 'down', 'after a join the counter starts again');
+  t.push({ ns: 'game', ev: 'key', n: 2, round: r, key: 'right', lage: 'hochkant' });
+  await t.tick(50);
+  assert.equal(t.events('input.key').at(-1).key, 'right', 'a line without kseq passes');
+});

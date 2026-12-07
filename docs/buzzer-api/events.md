@@ -63,7 +63,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `number` | 1-999 |
 | `buzzer` | the buzzer's address: stays the same when numbers change |
 | `online` | true: heard from within the last 40 s |
-| `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode) |
+| `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode). A buzzer whose firmware has no anonymity levels plays visibly |
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
 | `battery` | percent, or null |
@@ -186,8 +186,8 @@ player's answer in a `buzz` round with `answers`.
 ### `input.key`
 
 `{round, player, key, orientation}` (plus `hidden`, or `anonymous` and then without
-`orientation`): one key press in a `move` round, in order per player. `key`
-is as the player sees it (after the orientation).
+`orientation`): one key press in a `move` round, in order per player, each
+press once. `key` is as the player sees it (after the orientation).
 
 ### `input.action`
 

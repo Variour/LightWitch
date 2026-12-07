@@ -141,3 +141,26 @@ test('the big button during login: buzzer.pressed with the player, or null while
   assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: b.mac, player: null });
   assert.equal(t.events('buzzer.waiting').length, 1, 'waiting is reported once');
 });
+
+test('status lines without named, chosen or lage: visible without a choice, orientation kept', async () => {
+  const t = await scriptedReady();
+  await t.tick(50);
+  await t.run('session.open');
+  const mac = '02:00:00:00:00:21';
+  t.push({ ns: 'game', ev: 'join', mac, n: 4, fw: 'aaaa0001', proto: 2, fleet: 0, bat: 80, chg: false, rssi: -50, pressed: true, rejoin: false });
+  await t.tick(50);
+  const joined = t.events('player.joined').at(-1);
+  assert.deepEqual([joined.number, joined.named, joined.chosen], [4, true, false], 'firmware before the levels: plays visibly');
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 80, chg: false, rssi: -50, round: 0, seq: 1, lage: 'quer' });
+  await t.tick(50);
+  assert.deepEqual(t.events('player.changed').at(-1), { number: 4, orientation: 'sideways' });
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 2 });
+  await t.tick(50);
+  assert.deepEqual(t.events('player.changed').at(-1), { number: 4, battery: 79 }, 'no lage: the orientation stays');
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 3, named: false, chosen: true });
+  await t.tick(50);
+  assert.deepEqual(t.events('player.changed').at(-1), { number: 4, named: false, chosen: true });
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 4 });
+  await t.tick(50);
+  assert.equal(t.players()[0].named, false, 'a line without the fields keeps the choice');
+});

@@ -30,6 +30,11 @@ const ONLINE_MS = 40000; // a player heard from within this time is online
 const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'firmware'];
 
 const isInt = (v) => Number.isInteger(v);
+// Wrap-aware "a is newer than b" for an 8-bit counter: (a - b) mod 256 in 1..127.
+const seq8Newer = (a, b) => {
+  const d = (a - b) & 0xff;
+  return d >= 1 && d <= 127;
+};
 const isNumber = (v) => isInt(v) && v >= 1 && v <= 999;
 
 const summedCounts = (r) => Object.fromEntries(Object.entries(r.summed.counts).filter(([, c]) => c > 0));
@@ -634,11 +639,13 @@ export class BridgeCore extends Emitter {
   _onJoin(ev) {
     const mac = ev.mac;
     if (!this.session || typeof mac !== 'string' || this._justReleased(mac)) return;
-    const data = this._statusData(ev);
+    const data = this._statusData(ev, this._knownData(mac));
     const stored = isNumber(ev.n) ? ev.n : null;
     this.buzzers.set(mac, { stored, data });
     const known = this.macs.get(mac);
     if (known !== undefined) this._heard(this.players.get(known));
+    // A buzzer that joins counts its key presses from 1 again.
+    for (const r of [this.round, this.prevRound]) for (const n of [known, stored]) if (n !== undefined && n !== null) r?.kseq?.delete(n);
     if (ev.pressed === true) this._event('buzzer.pressed', { buzzer: mac, player: known ?? null });
     if (this.admitting.has(mac) || this.ending) return;
     const s = this.session;
@@ -691,19 +698,29 @@ export class BridgeCore extends Emitter {
 
   _onDevice(ev) {
     if (!this.session || !isNumber(ev.n) || typeof ev.mac !== 'string' || this._justReleased(ev.mac)) return;
-    this._seat(ev.mac, ev.n, this._statusData(ev));
+    this._seat(ev.mac, ev.n, this._statusData(ev, this._knownData(ev.mac)));
   }
 
-  // What a join or device line says about a buzzer.
-  _statusData(ev) {
+  // The status the bridge has of a buzzer: as a player, else from its join line.
+  _knownData(mac) {
+    const known = this.macs.get(mac);
+    if (known !== undefined) return this._statusOf(this.players.get(known));
+    return this.buzzers.get(mac)?.data ?? null;
+  }
+
+  // What a join or device line says about a buzzer. A line without `named`
+  // and `chosen` (firmware before the anonymity levels) keeps what the
+  // bridge knows, else the player plays visibly without a choice; a line
+  // without `lage` keeps the orientation.
+  _statusData(ev, prev = null) {
     return {
-      named: ev.named === true,
-      chosen: ev.chosen === true,
+      named: typeof ev.named === 'boolean' ? ev.named : (prev?.named ?? true),
+      chosen: typeof ev.chosen === 'boolean' ? ev.chosen : (prev?.chosen ?? false),
       lead: ev.teacher === true,
       battery: isInt(ev.bat) ? ev.bat : null,
       charging: !!ev.chg,
       rssi: isInt(ev.rssi) ? ev.rssi : null,
-      orientation: orientationFromGateway(ev.lage),
+      orientation: ev.lage !== undefined ? orientationFromGateway(ev.lage) : (prev?.orientation ?? null),
       firmware: ev.fw ?? null,
     };
   }
@@ -853,6 +870,14 @@ export class BridgeCore extends Emitter {
     this._heard(this.players.get(ev.n));
     const r = this._roundOf(ev.round);
     if (!r || !isInt(ev.n)) return;
+    // Each press once: a kseq that is not 1-127 ahead of the last one of
+    // this player in this round is a repeat (docs/usb-link.md, move rounds).
+    if (isInt(ev.kseq)) {
+      r.kseq ??= new Map();
+      const last = r.kseq.get(ev.n);
+      if (last !== undefined && !seq8Newer(ev.kseq, last)) return;
+      r.kseq.set(ev.n, ev.kseq);
+    }
     this._event('input.key', {
       round: r.id,
       player: ev.n,
