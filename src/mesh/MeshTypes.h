@@ -69,10 +69,17 @@ enum class MsgType : uint8_t {
     // Game session: keys held and orientation during login (src/game/GameFrames.h).
     QuizLive = 49,
     // Mesh routing (src/mesh/MeshRoute.h): beacon, topology report, trace.
-    // 52 and 54 are kept free for the mesh.
+    // 52 is kept free for the mesh.
     MeshBeacon = 50,
     MeshTopo = 51,
     MeshTrace = 53,
+    // Game session, scenes and direct mode (src/game/GameFrames.h).
+    QuizShow = 54,
+    QuizScene = 55,
+    QuizEffect = 56,
+    QuizDirect = 57,
+    QuizLeds = 58,
+    QuizRaw = 59,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -84,7 +91,13 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizKeys == game::kMsgQuizKeys &&
                   (uint8_t)MsgType::QuizRules == game::kMsgQuizRules &&
                   (uint8_t)MsgType::QuizTeacher == game::kMsgQuizTeacher &&
-                  (uint8_t)MsgType::QuizLive == game::kMsgQuizLive,
+                  (uint8_t)MsgType::QuizLive == game::kMsgQuizLive &&
+                  (uint8_t)MsgType::QuizShow == game::kMsgQuizShow &&
+                  (uint8_t)MsgType::QuizScene == game::kMsgQuizScene &&
+                  (uint8_t)MsgType::QuizEffect == game::kMsgQuizEffect &&
+                  (uint8_t)MsgType::QuizDirect == game::kMsgQuizDirect &&
+                  (uint8_t)MsgType::QuizLeds == game::kMsgQuizLeds &&
+                  (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

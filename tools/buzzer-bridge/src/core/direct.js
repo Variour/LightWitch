@@ -1,0 +1,213 @@
+// Level 3 of the Buzzer API (docs/buzzer-api/direct.md): single buzzers
+// leave rounds and scenes, show the pixels the game sends and report raw key
+// edges and their orientation. Needs the gateway feature "direct". Players
+// who play anonymously take no part.
+import { ApiError, bad } from './errors.js';
+import { keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
+import { checkLine, colorHex, needFeature, PALETTE } from './scene.js';
+
+export const MAX_DIRECT = 10; // players in direct mode at once
+export const LEDS_PER_SECOND = 20; // direct.leds per player
+const GAP_MS = 1000 / LEDS_PER_SECOND;
+const LED_KEYS = ['up', 'right', 'down', 'left', 'center'];
+
+// Orientations of the API and their gateway names (sim.orient).
+const LAGE = { upright: 'hochkant', sideways: 'quer', 'sideways-left': 'quer-links', flat: 'liegend' };
+export const ORIENTATIONS = Object.keys(LAGE);
+export const orientationToGateway = (o) => LAGE[o] ?? null;
+
+const isInt = (v) => Number.isInteger(v);
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function color(c, where) {
+  const hex = colorHex(c);
+  if (!hex) throw bad(`${where} must be a palette name (${Object.keys(PALETTE).join(', ')}), answer.<key> or #rrggbb`);
+  return hex;
+}
+
+// A zone of direct.leds: one colour, or a list from index 0 on.
+function zone(v, where, size) {
+  if (!Array.isArray(v)) return color(v, where);
+  if (v.length < 1 || v.length > size) throw bad(`${where} must be a colour or a list of 1-${size} colours`);
+  return v.map((c, i) => color(c, `${where}[${i}]`));
+}
+
+function playerList(players, max) {
+  if (!Array.isArray(players) || players.length < 1 || players.length > max || !players.every(isInt))
+    throw bad(`players must list 1-${max} player numbers`);
+  if (new Set(players).size !== players.length) throw bad('players lists a player twice');
+  return players;
+}
+
+export class Direct {
+  constructor(core) {
+    this.core = core;
+    this.players = new Set();
+    this.layout = null; // from the gateway's reply
+    this.out = new Map(); // player -> { lastAt, pending, timer, last }
+  }
+
+  list() {
+    return [...this.players].sort((a, b) => a - b);
+  }
+
+  async begin({ players } = {}) {
+    const core = this.core;
+    core._needSession();
+    const list = playerList(players, MAX_DIRECT);
+    needFeature(core, 'direct');
+    for (const n of list) {
+      const p = core.players.get(n);
+      if (!p) throw new ApiError('unknown_player', `no player ${n}`);
+      if (!p.named && !p.lead) throw new ApiError('anonymous', `player ${n} plays anonymously and takes no part in direct mode`);
+    }
+    const next = list.filter((n) => !this.players.has(n));
+    if (this.players.size + next.length > MAX_DIRECT) throw bad(`at most ${MAX_DIRECT} players in direct mode at once`);
+    try {
+      for (const n of next) {
+        const ev = await core._gw({ ns: 'game', cmd: 'direct', n, on: true });
+        if (isObj(ev.layout)) this.layout = ev.layout;
+        this.players.add(n);
+      }
+    } finally {
+      if (next.some((n) => this.players.has(n))) this._changed();
+    }
+    return { players: this.list(), layout: this._layout() };
+  }
+
+  _layout() {
+    const l = this.layout;
+    if (!l) return null;
+    return { ...l, keys: Array.isArray(l.keys) ? l.keys.map(keyFromGateway) : l.keys };
+  }
+
+  // Sends at most LEDS_PER_SECOND updates per player; a faster one replaces
+  // the update still waiting.
+  leds(args = {}) {
+    const core = this.core;
+    core._needSession();
+    needFeature(core, 'direct');
+    const n = args.player;
+    if (!isInt(n)) throw bad('player must be a number');
+    if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.begin)`);
+    const cmd = { ns: 'game', cmd: 'leds', n };
+    if (args.fill !== undefined) cmd.fill = color(args.fill, 'fill');
+    if (args.column !== undefined) cmd.column = zone(args.column, 'column', 24);
+    if (args.ring !== undefined) cmd.ring = zone(args.ring, 'ring', 4);
+    if (args.dot !== undefined) cmd.dot = color(args.dot, 'dot');
+    if (args.keys !== undefined) {
+      if (!isObj(args.keys)) throw bad(`keys must be an object of key (${LED_KEYS.join(', ')}) to colour`);
+      cmd.keys = {};
+      for (const [k, c] of Object.entries(args.keys)) {
+        if (!LED_KEYS.includes(k)) throw bad(`keys: ${k} has no LED; keys are ${LED_KEYS.join(', ')}`);
+        cmd.keys[keyToGateway(k)] = color(c, `keys.${k}`);
+      }
+    }
+    checkLine(cmd, 'this update');
+    this._queue(n, cmd);
+    return {};
+  }
+
+  _queue(n, cmd) {
+    const clock = this.core.clock;
+    const now = clock.now();
+    let o = this.out.get(n);
+    if (!o) this.out.set(n, (o = { lastAt: -Infinity, pending: null, timer: null, last: null }));
+    o.last = cmd;
+    if (!o.timer && now - o.lastAt >= GAP_MS) {
+      o.lastAt = now;
+      this.core.link.send(cmd);
+      return;
+    }
+    o.pending = cmd;
+    if (o.timer) return;
+    o.timer = clock.setTimeout(() => {
+      o.timer = null;
+      const next = o.pending;
+      o.pending = null;
+      if (!next || !this.players.has(n)) return;
+      o.lastAt = clock.now();
+      this.core.link.send(next);
+    }, o.lastAt + GAP_MS - now);
+  }
+
+  async end({ players } = {}) {
+    const core = this.core;
+    core._needSession();
+    const list = players === undefined ? this.list() : playerList(players, 999);
+    needFeature(core, 'direct');
+    const leaving = list.filter((n) => this.players.has(n));
+    try {
+      for (const n of leaving) {
+        await core._gw({ ns: 'game', cmd: 'direct', n, on: false });
+        this._drop(n);
+      }
+    } finally {
+      if (leaving.some((n) => !this.players.has(n))) this._changed();
+    }
+    return { players: this.list() };
+  }
+
+  _drop(n) {
+    const o = this.out.get(n);
+    if (o?.timer) this.core.clock.clearTimeout(o.timer);
+    this.out.delete(n);
+    return this.players.delete(n);
+  }
+
+  _changed() {
+    this.core._event('direct.state', { players: this.list() });
+  }
+
+  // ── From the bridge ──────────────────────────────────────────────────────
+  // Only players in direct mode who play visibly (or the lead device) report.
+  _reporting(n) {
+    const p = this.core.players.get(n);
+    return this.players.has(n) && !!p && (p.named || p.lead);
+  }
+
+  onRaw(ev) {
+    if (!this._reporting(ev.n) || (ev.edge !== 'down' && ev.edge !== 'up')) return;
+    this.core._event('input.raw', { player: ev.n, key: keyFromGateway(ev.key), edge: ev.edge });
+  }
+
+  onSensor(ev) {
+    const orientation = orientationFromGateway(ev.lage);
+    if (!this._reporting(ev.n) || !orientation) return;
+    this.core._event('input.sensor', { player: ev.n, orientation });
+  }
+
+  // A player who left the session, or who now plays anonymously, leaves
+  // direct mode.
+  check(n) {
+    const p = this.core.players.get(n);
+    if (!this.players.has(n) || (p && (p.named || p.lead))) return;
+    this._drop(n);
+    if (p) this.core.link.request({ ns: 'game', cmd: 'direct', n, on: false }).catch(() => {});
+    this._changed();
+  }
+
+  // The gateway linked again (a new link hello): a gateway that restarted
+  // has forgotten direct mode, so the bridge sends it again with the last
+  // picture; the same `on` again changes nothing on one that did not.
+  async relink() {
+    if (!this.players.size || !this.core.session || !this.core.features().includes('direct')) return;
+    for (const n of this.list()) {
+      try {
+        await this.core._gw({ ns: 'game', cmd: 'direct', n, on: true });
+        const last = this.out.get(n)?.last;
+        if (last) this.core.link.send(last);
+      } catch {
+        this._drop(n);
+        this._changed();
+      }
+    }
+  }
+
+  // The session ended: nobody is in direct mode.
+  reset() {
+    if (!this.players.size) return;
+    for (const n of this.list()) this._drop(n);
+    this._changed();
+  }
+}

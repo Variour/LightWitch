@@ -1370,7 +1370,13 @@ class MeshManager {
             case MsgType::QuizKeys:
             case MsgType::QuizRules:
             case MsgType::QuizTeacher:
-            case MsgType::QuizLive: {
+            case MsgType::QuizLive:
+            case MsgType::QuizShow:
+            case MsgType::QuizScene:
+            case MsgType::QuizEffect:
+            case MsgType::QuizDirect:
+            case MsgType::QuizLeds:
+            case MsgType::QuizRaw: {
                 if (!game::quizFrameLenOk(data, (size_t)len)) return;
                 int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;
                 if (_instance->_onRouteFrame)

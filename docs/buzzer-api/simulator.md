@@ -25,15 +25,36 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | `sim.add` `{count, named, lead}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device |
 | `sim.press` `{player, key}` | presses a key of player `player` (or of `mac`); while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
-| `sim.list` | the virtual buzzers |
+| `sim.list` | the virtual buzzers, each with its `orientation` and its `look` (below) |
+| `sim.orient` `{player, orientation}` | turns player `player`'s buzzer: `upright`, `sideways`, `sideways-left`, `flat`; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and
-letting go.
+letting go. In [direct mode](direct.md) `sim.press` sends the key down and,
+80 ms later, up.
+
+The simulated gateway has the features `direct` and `scene`
+(`gateway.features`), and checks every line like the firmware.
+
+## Looks
+
+Each entry of `sim.list` has `look`, what the buzzer shows:
+
+| Field | Meaning |
+|---|---|
+| `source` | `house` (the firmware's own display of the round), `scene-round` (the round's `show` for this state), `scene` (`scene.set`), `direct`, `rest` |
+| `state` | the buzzer's state in the round (`announced`, `open`, `chosen`, `closed`, `right`, `wrong`, `turn`), else null |
+| `layers` | `scene-round` and `scene`: the layers with colours as `#rrggbb`, `$choice` resolved, `level` `$value` as a number; zones `keys` and `all` list their lit keys under `keys` |
+| `leds` | `direct`: `{column, ring, dot, keys}` in `#rrggbb` |
+| `flash` | the colour of a running `effect.play` flash |
+
+Patterns stay names; the simulator runs no animation. The playground draws
+each look small beside the buzzer's keys.
 
 ## Simplifications
 
-No radio loss or delay, no LED output, no batteries running down, no
-orientation changes. Scale values via tilt come only from the crowd.
+No radio loss or delay, no LED animation, no batteries running down.
+Orientation changes only with `sim.orient`. Scale values via tilt come only
+from the crowd.
 
 ## Playground
 

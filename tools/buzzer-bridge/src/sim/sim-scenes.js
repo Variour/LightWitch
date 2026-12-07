@@ -1,0 +1,318 @@
+// Scenes and direct mode of the simulated gateway (docs/usb-link.md, "Scenes
+// and direct mode"): the link hello's `caps`, `show` in `game round`, the
+// lines `game scene`, `game effect`, `game direct` and `game leds`, the events
+// `raw` and `sensor`, and what each virtual buzzer shows (its look). Checks
+// every line like the firmware: `bad_field` with `field`. No animation: a
+// look names its patterns.
+import { DIRECTION, HEX, MAX_LAYERS, PATTERNS, STATES, ZONES } from '../core/scene.js';
+import { keyFromGateway } from '../core/names.js';
+
+export const CAPS = ['direct', 'scene'];
+// Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
+export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
+const LED_KEYS = LAYOUT.keys;
+const OFF = '#000000';
+const RAW_UP_MS = 80; // sim.press: the key goes up this long after it went down
+const MAX_LOOKS = 8; // different looks at rest at once (firmware: QuizScene slots)
+const MAX_TARGETS = 60; // numbers per target list
+const MAX_DIRECT = 10; // devices in direct mode at once
+const FLASH_GAP_MS = 333; // a device starts at most one flash per this time
+const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
+const DIR = { up: DIRECTION.up, right: DIRECTION.right, down: DIRECTION.down, left: DIRECTION.left, enter: DIRECTION.center };
+const SLOT_KEYS = ['', 'up', 'right', 'down', 'left', 'enter'];
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isHex = (c) => typeof c === 'string' && HEX.test(c);
+
+// ── Checks ─────────────────────────────────────────────────────────────────
+// A layer; round: the layer belongs to a round's show (tokens allowed) in
+// that state.
+function layerError(l, round, state) {
+  if (!isObj(l)) return 'a layer is an object {zone, pattern, color, level}';
+  for (const k of Object.keys(l)) if (!['zone', 'pattern', 'color', 'level'].includes(k)) return `unknown layer field ${k}`;
+  if (!ZONES.includes(l.zone)) return `zone must be ${ZONES.join(', ')}`;
+  if (!PATTERNS.includes(l.pattern)) return `pattern must be ${PATTERNS.join(', ')}`;
+  if ((l.pattern === 'bar' || l.pattern === 'run') && l.zone !== 'column') return 'bar and run only on the column';
+  if (l.pattern === 'timer' && l.zone !== 'column' && l.zone !== 'ring') return 'timer only on the column or the ring';
+  if (l.pattern === 'off') {
+    if (l.color !== undefined) return 'omit color for off';
+  } else if (l.color === '$choice') {
+    if (!round || !CHOICE_STATES.includes(state)) return `$choice only in a round, in ${CHOICE_STATES.join(', ')}`;
+  } else if (l.color === '$key') {
+    if (!round || l.zone !== 'keys') return '$key only in a round, on the keys';
+  } else if (!isHex(l.color)) {
+    return round ? 'color must be #rrggbb, $choice or $key' : 'color must be #rrggbb';
+  }
+  if (l.pattern === 'bar') {
+    const ok = (round && l.level === '$value') || (typeof l.level === 'number' && l.level >= 0 && l.level <= 1);
+    if (!ok) return round ? 'bar needs level 0-1 or $value' : 'bar needs level 0-1';
+  } else if (l.level !== undefined) {
+    return 'level only for bar';
+  }
+  return null;
+}
+
+function layersError(layers, round, state) {
+  if (!Array.isArray(layers) || layers.length > MAX_LAYERS) return `0-${MAX_LAYERS} layers`;
+  for (const l of layers) {
+    const e = layerError(l, round, state);
+    if (e) return e;
+  }
+  return null;
+}
+
+// `show` of `game round`: null when it is fine, else the message.
+export function showError(show, type) {
+  if (show === undefined) return null;
+  if (type === 'idle') return 'omit show for idle';
+  if (!isObj(show)) return 'show must be an object of state to layers';
+  for (const [state, layers] of Object.entries(show)) {
+    if (!STATES.includes(state)) return `show: states are ${STATES.join(', ')}`;
+    const e = layersError(layers, true, state);
+    if (e) return `show.${state}: ${e}`;
+  }
+  return null;
+}
+
+function activeSession(sim, c) {
+  if (sim.session && !sim.session.ending) return true;
+  sim._error(c, 'no_session', 'no active session');
+  return false;
+}
+
+function targetsOk(sim, c) {
+  const t = c.targets;
+  if (t === null || (Array.isArray(t) && t.length > 0 && t.length <= MAX_TARGETS && t.every((n) => Number.isInteger(n) && n >= 1 && n <= 999))) return true;
+  sim._error(c, 'bad_field', `targets must be null or a list of 1-${MAX_TARGETS} numbers 1-999`, 'targets');
+  return false;
+}
+
+// Devices a line targets: null = every admitted device but the teacher.
+function targeted(sim, targets) {
+  return sim.devices.filter((d) => d.admitted && (targets === null ? !d.lead : targets.includes(d.n)));
+}
+
+// ── Commands ───────────────────────────────────────────────────────────────
+// `game scene`: the look at rest for its targets; show null clears it.
+export function cmdScene(sim, c) {
+  if (!activeSession(sim, c) || !targetsOk(sim, c)) return;
+  if (c.show !== null) {
+    const e = layersError(c.show, false);
+    if (e) return sim._error(c, 'bad_field', `show: ${e}, or null`, 'show');
+    if (sim.round && sim.round.type !== 'idle') return sim._error(c, 'bad_phase', 'scene only while no round runs');
+  }
+  const hit = targeted(sim, c.targets);
+  if (c.show !== null) {
+    const key = JSON.stringify(c.show);
+    const looks = new Set(sim.devices.filter((d) => d.admitted && d.scene && !hit.includes(d)).map((d) => JSON.stringify(d.scene)));
+    looks.add(key);
+    if (looks.size > MAX_LOOKS) return sim._error(c, 'busy', `at most ${MAX_LOOKS} different scenes at once`);
+  }
+  for (const d of hit) d.scene = c.show;
+  if (c.targets === null) sim.sceneAll = c.show;
+  sim._reply(c, 'scene', { targets: c.targets });
+}
+
+// `game effect`: a flash of the whole device over what it shows.
+export function cmdEffect(sim, c) {
+  if (!activeSession(sim, c) || !targetsOk(sim, c)) return;
+  if (c.effect !== 'flash') return sim._error(c, 'bad_field', 'effect must be flash', 'effect');
+  if (!isHex(c.color)) return sim._error(c, 'bad_field', 'color must be #rrggbb', 'color');
+  if (!Number.isInteger(c.ms) || c.ms < 100 || c.ms > 2000) return sim._error(c, 'bad_field', 'ms must be 100-2000', 'ms');
+  const now = sim._now();
+  for (const d of targeted(sim, c.targets)) {
+    if (d.direct || (d.flash && now - d.flash.at < FLASH_GAP_MS)) continue;
+    d.flash = { color: c.color.toLowerCase(), at: now, until: now + c.ms };
+  }
+  sim._reply(c, 'effect', { targets: c.targets });
+}
+
+function dark() {
+  return { column: Array(LAYOUT.column).fill(OFF), ring: Array(LAYOUT.ring).fill(OFF), dot: OFF, keys: Object.fromEntries(LED_KEYS.map((k) => [k, OFF])) };
+}
+
+// `game direct`: device n leaves rounds and scenes (on) or comes back (off).
+export function cmdDirect(sim, c) {
+  if (!activeSession(sim, c)) return;
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
+  if (c.on && !d.named && !d.lead) return sim._error(c, 'anonymous', `${d.n} plays anonymously and takes no part in direct mode`);
+  if (c.on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT)
+    return sim._error(c, 'busy', `at most ${MAX_DIRECT} devices in direct mode at once`);
+  if (c.on && !d.direct) d.leds = dark();
+  if (!c.on) d.leds = null;
+  d.direct = c.on;
+  sim._reply(c, 'direct', { n: d.n, on: c.on, layout: LAYOUT });
+}
+
+function zoneOk(v, size) {
+  return isHex(v) || (Array.isArray(v) && v.length >= 1 && v.length <= size && v.every(isHex));
+}
+
+// `game leds`: the whole picture of a device in direct mode: everything
+// off, then fill, then the zones. Replies only to a line with an id.
+export function cmdLeds(sim, c) {
+  if (!activeSession(sim, c)) return;
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
+  if (c.fill !== undefined && !isHex(c.fill)) return sim._error(c, 'bad_field', 'fill must be #rrggbb', 'fill');
+  if (c.column !== undefined && !zoneOk(c.column, LAYOUT.column)) return sim._error(c, 'bad_field', 'column must be #rrggbb or a list of 1-24', 'column');
+  if (c.ring !== undefined && !zoneOk(c.ring, LAYOUT.ring)) return sim._error(c, 'bad_field', 'ring must be #rrggbb or a list of 1-4', 'ring');
+  if (c.dot !== undefined && !isHex(c.dot)) return sim._error(c, 'bad_field', 'dot must be #rrggbb', 'dot');
+  if (c.keys !== undefined && (!isObj(c.keys) || !Object.entries(c.keys).every(([k, v]) => LED_KEYS.includes(k) && isHex(v))))
+    return sim._error(c, 'bad_field', `keys: ${LED_KEYS.join(', ')} to #rrggbb`, 'keys');
+  const px = dark();
+  const lc = (h) => h.toLowerCase();
+  if (c.fill !== undefined) {
+    px.column.fill(lc(c.fill));
+    px.ring.fill(lc(c.fill));
+    px.dot = lc(c.fill);
+    for (const k of LED_KEYS) px.keys[k] = lc(c.fill);
+  }
+  for (const z of ['column', 'ring']) {
+    if (c[z] === undefined) continue;
+    if (Array.isArray(c[z])) c[z].forEach((h, i) => (px[z][i] = lc(h)));
+    else px[z].fill(lc(c[z]));
+  }
+  if (c.dot !== undefined) px.dot = lc(c.dot);
+  for (const [k, h] of Object.entries(c.keys ?? {})) px.keys[k] = lc(h);
+  d.leds = px;
+  if (c.id !== undefined) sim._reply(c, 'leds', { n: d.n });
+}
+
+// ── Device side ────────────────────────────────────────────────────────────
+// A key of a device in direct mode: its edges as `raw` lines.
+export function pressDirect(sim, d, key) {
+  sim._out({ ns: 'game', ev: 'raw', n: d.n, key, edge: 'down' });
+  sim.clock.setTimeout(() => {
+    if (d.direct && d.admitted) sim._out({ ns: 'game', ev: 'raw', n: d.n, key, edge: 'up' });
+  }, RAW_UP_MS);
+}
+
+// A new orientation: the device's status, and `sensor` in direct mode.
+export function orient(sim, d, lage) {
+  if (d.lage === lage) return;
+  d.lage = lage;
+  sim._deviceLine(d);
+  if (d.direct) sim._out({ ns: 'game', ev: 'sensor', n: d.n, lage });
+}
+
+// Back to rest: after a release, a restart or the end of the session.
+export function resetLook(d) {
+  d.direct = false;
+  d.leds = null;
+  d.scene = null;
+  d.flash = null;
+}
+
+// A new round other than idle ends every look at rest.
+export function clearScenes(sim) {
+  sim.sceneAll = null;
+  for (const d of sim.devices) d.scene = null;
+}
+
+// ── Look ───────────────────────────────────────────────────────────────────
+// What device d shows: {source, state, layers?, leds?, flash?}. source:
+// house (the firmware's own look in a round), scene-round (the round's show
+// for the device's state), scene (scene.set), direct, rest.
+export function look(sim, d) {
+  const out = lookOf(sim, d);
+  if (d.flash && !d.direct && sim._now() < d.flash.until) out.flash = d.flash.color;
+  return out;
+}
+
+function lookOf(sim, d) {
+  if (!d.admitted) return { source: 'rest', state: null };
+  if (d.direct) {
+    const px = d.leds ?? dark();
+    return { source: 'direct', state: null, leds: { ...px, ring: [...px.ring], column: [...px.column], keys: apiKeys(px.keys) } };
+  }
+  const r = sim.round;
+  if (r && r.type !== 'idle') {
+    if (d.lead) return { source: 'house', state: null };
+    const state = deviceState(d, r);
+    const layers = r.show?.[state];
+    if (layers) return { source: 'scene-round', state, layers: layers.map((l) => resolve(d, r, l)) };
+    return { source: 'house', state };
+  }
+  if (d.scene) return { source: 'scene', state: null, layers: d.scene.map((l) => resolve(d, null, l)) };
+  return { source: 'rest', state: null };
+}
+
+const apiKeys = (keys) => Object.fromEntries(Object.entries(keys).map(([k, v]) => [keyFromGateway(k), v]));
+
+// The device's state in round r (docs/buzzer-api/scenes.md, "States").
+function deviceState(d, r) {
+  if (r.phase === 'announced') return 'announced';
+  if (r.type === 'race' && r.winner && r.winner === d.n) return r.verdict === 'wrong' ? 'wrong' : 'right';
+  if (r.type === 'race' && r.answering && r.answering === d.n) return 'turn';
+  const given = d.hasValue && d.value !== null;
+  if (r.phase === 'closed') {
+    if (r.type === 'choice' && r.correct && given) return d.value === r.correct ? 'right' : 'wrong';
+    return 'closed';
+  }
+  return given && r.type !== 'move' ? 'chosen' : 'open';
+}
+
+// A layer with its colours as #rrggbb; zones keys and all list their lit
+// keys: the round's keys with an LED, or all five at rest.
+function resolve(d, r, l) {
+  const out = { zone: l.zone, pattern: l.pattern };
+  if (l.level !== undefined) out.level = l.level === '$value' ? valueLevel(d, r) : l.level;
+  if (l.pattern === 'off') return out;
+  const lit = r ? LED_KEYS.filter((k) => k in r.keys) : LED_KEYS;
+  if (l.zone === 'keys' || l.zone === 'all') {
+    out.keys = Object.fromEntries(lit.map((k) => [keyFromGateway(k), l.color === '$key' ? DIR[k] : colorOf(d, r, l.color)]));
+  }
+  if (l.zone !== 'keys') out.color = colorOf(d, r, l.color);
+  return out;
+}
+
+function colorOf(d, r, c) {
+  if (c !== '$choice') return c.toLowerCase();
+  if (!d.hasValue || d.value === null) return OFF;
+  const values = r.input?.values;
+  const key = values ? Object.keys(values).find((k) => values[k] === d.value) : SLOT_KEYS[d.value];
+  if (key === 'buzz') return '#ffffff';
+  return DIR[key] ?? OFF;
+}
+
+// bar $value, as the firmware draws it: (value - min + 1) / (max - min + 1)
+// of the column for the own value (set, or given), before the first tap
+// the round's start value.
+function valueLevel(d, r) {
+  if (!r) return 0;
+  const v = d.pending ?? (d.hasValue ? d.value : null) ?? r.start;
+  if (v === null || v === undefined) return 0;
+  const min = r.input?.min ?? r.min;
+  const max = r.input?.max ?? r.max;
+  return max >= min ? Math.min(1, Math.max(0, (v - min + 1) / (max - min + 1))) : 0;
+}
+
+// The LEDs of a look ({column, ring, dot, keys}, #rrggbb or null for dark),
+// for drawing it: the layers bottom to top, a bar lights level · 24 LEDs.
+export function lookPixels(lk) {
+  if (lk.leds) return lk.leds;
+  const px = { column: Array(LAYOUT.column).fill(null), ring: Array(LAYOUT.ring).fill(null), dot: null, keys: {} };
+  for (const l of lk.layers ?? []) {
+    const c = l.pattern === 'off' ? null : l.color;
+    const zones = l.zone === 'all' ? ['column', 'ring', 'dot', 'keys'] : [l.zone];
+    for (const z of zones) {
+      if (z === 'column') {
+        const n = l.pattern === 'bar' ? Math.round(l.level * LAYOUT.column) : LAYOUT.column;
+        for (let i = 0; i < n; i++) px.column[i] = c;
+      } else if (z === 'ring') {
+        px.ring.fill(c);
+      } else if (z === 'dot') {
+        px.dot = c;
+      } else if (l.pattern === 'off') {
+        px.keys = {};
+      } else {
+        Object.assign(px.keys, l.keys);
+      }
+    }
+  }
+  return px;
+}

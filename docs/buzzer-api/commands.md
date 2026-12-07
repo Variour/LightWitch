@@ -30,12 +30,14 @@ Reply: `{api, bridge, gateway, session, players, round, tally, control, simulato
 | `api` | 1 |
 | `bridge` | the bridge's version |
 | `gateway` | `{connected, simulated, port, firmware, detail}` |
+| `gateway.features` | sorted list of what the gateway and buzzer firmware offers beyond the rounds of v1: `"scene"` ([Scenes](scenes.md)), `"direct"` ([Direct mode](direct.md)); empty while no gateway is connected |
 | `session` | `{active, login, channel, anonymity, ask}`, as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
 | `round` | round data, or null |
 | `tally` | the running round's counts, as in [`round.tally`](events.md#roundtally), or null |
 | `control` | name of the controlling client, or null |
 | `simulator` | true when the bridge runs the simulator |
+| `direct` | numbers of the players in direct mode |
 
 ### `control.take`
 
@@ -93,7 +95,7 @@ Starts a new round; the one before it ends. Arguments by preset are in
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom` | the kind of round |
+| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
 | `hold` | `free`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation |
@@ -149,6 +151,54 @@ last questions on the buzzer's column, one light per question. Stays on
 until off or the end of the session. Anonymous rounds do not show there.
 Reply: `{on}`.
 
+## Scenes
+
+Rounds with `"preset": "scene"` are in [Scenes](scenes.md). Scene rounds
+take `round.reveal` (choose), `round.winner` and `round.answering` (buzz),
+and `round.countdown` (choose, adjust). The commands below need `"scene"`
+in `gateway.features`.
+
+### `scene.set`
+
+`{target, show}`: the targeted buzzers show `show` (0-4 layers) until
+`scene.clear` or the next round other than `pause`. Only while no round
+runs. `target`: `"all"` (default: every player but the lead device) or
+`{"players": [numbers]}` (up to 60). Up to 8 different looks stand at once.
+Reply `{players, show}`, as in [`scene.state`](events.md#scenestate).
+
+### `scene.clear`
+
+`{target}`: the targeted buzzers go back to rest. Reply `{players, show}`
+with `show` null.
+
+### `effect.play`
+
+`{target, effect, color, ms}`: `effect` `flash`, a flash of the whole
+buzzer over what it shows; `color` default `white`, `ms` 100-2000, default
+300. Reply `{}`.
+
+## Direct mode
+
+See [Direct mode](direct.md). The commands need `"direct"` in
+`gateway.features`.
+
+### `direct.begin`
+
+`{players}`: 1-10 players who play visibly, or the lead device; at most 10
+in direct mode at once. Reply `{players, layout}`: everybody in direct mode
+and `{column: 24, ring: 4, dot: 1, keys: ["up","right","down","left","center"]}`.
+
+### `direct.leds`
+
+`{player, fill, column, ring, dot, keys}`: the whole picture of a player in
+direct mode. At most 20 updates per second per player reach the buzzer; a
+faster one replaces the one still waiting. Reply `{}`.
+
+### `direct.end`
+
+`{players}`: these players (default: all) go back to the running round or
+scene. Reply `{players}`: who is still in direct mode.
+
 ## Simulator
 
 Only when the bridge runs the simulator (`--simulate`); see
@@ -159,7 +209,8 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
 | `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
-| `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead}]}` |
+| `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
+| `sim.orient` | `player`, `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 
 ## Errors
 
@@ -182,3 +233,6 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `gateway` | the gateway is not connected or did not answer |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player or virtual buzzer |
+| `unsupported` | the gateway firmware lacks the feature (`gateway.features`) |
+| `anonymous` | the player plays anonymously and takes no part in direct mode |
+| `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 10 buzzers in direct mode |

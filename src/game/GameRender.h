@@ -321,6 +321,15 @@ inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     }
 }
 
+// kZones.ring (lower left, upper left, upper right, lower right) clockwise
+// from the upper right.
+static constexpr uint8_t kRingClockwise[4] = {2, 3, 0, 1};
+
+// The first lit ring corners clockwise from the upper right, in c.
+inline void ringCorners(uint8_t lit, Rgb c, Rgb* px) {
+    for (uint8_t i = 0; i < lit && i < 4; i++) px[kZones.ring[kRingClockwise[i]]] = c;
+}
+
 // The round's clock on the ring (SYSTEM.md v7): while the console's countdown
 // runs, ceil(4 * left / duration) corners clockwise from the upper right,
 // else all four, in c.
@@ -330,17 +339,13 @@ inline void renderRingClock(const Participant& p, uint32_t now, Rgb c, Rgb* px) 
     if (r.answering == 0 && r.answerMs != 0 && r.deadlineKnown) {
         int32_t left = (int32_t)(r.deadline - now);
         lit = left <= 0 ? 0 : (uint8_t)((4 * (uint32_t)left + r.answerMs - 1) / r.answerMs);
-        if (lit > 4) lit = 4;
     }
-    // kZones.ring: lower left, upper left, upper right, lower right.
-    static constexpr uint8_t kClockwise[4] = {2, 3, 0, 1};
-    for (uint8_t i = 0; i < lit; i++) px[kZones.ring[kClockwise[i]]] = c;
+    ringCorners(lit, c, px);
 }
 
 // One ring corner after the other, clockwise, once per kWrongWaveMs.
 inline void renderRingWave(uint32_t t, Rgb c, Rgb* px) {
-    static constexpr uint8_t kClockwise[4] = {2, 3, 0, 1};
-    px[kZones.ring[kClockwise[(t * 4 / kWrongWaveMs) % 4]]] = c;
+    px[kZones.ring[kRingClockwise[(t * 4 / kWrongWaveMs) % 4]]] = c;
 }
 
 // Choice round (owner, 2026-11-18, SYSTEM.md "Entscheidungen v7"; colours
@@ -412,12 +417,11 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
 // white light runs around the ring toward the turn the change animation
 // will take, once per kLageOfferRunMs; Enter pulses white.
 inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb* px) {
-    static constexpr uint8_t kClockwise[4] = {2, 3, 0, 1};  // kZones.ring from upper right
     LageAnimPlan plan = lageAnimPlan(p.inputLage(), offer);
     uint32_t step = (now * 4 / kLageOfferRunMs) % 4;
     uint8_t i = plan.dir > 0 ? (uint8_t)step : (uint8_t)(3 - step);
     fillRing(kZones, px, Rgb{});
-    px[kZones.ring[kClockwise[i]]] = colorRgb(Color::White);
+    px[kZones.ring[kRingClockwise[i]]] = colorRgb(Color::White);
     px[kZones.keyLed(Key::Enter)] =
         scaleRgb(colorRgb(Color::White), softPulse(now, kPulsePeriodMs, kLevelFaint, kLevelBright));
 }
@@ -452,6 +456,91 @@ inline void renderTeacher(const Participant& p, uint32_t now, Rgb* px) {
     if (open) renderRingClock(p, now, freeKeyRgb(), px);
 }
 
+// ── Scenes and direct mode (Buzzer API levels 2 and 3) ──────────────────────
+
+// The share of the round's clock still left, for the pattern timer: the
+// console's countdown, or the answer time of this device in a race; 1
+// without one.
+inline float clockLeft(const Participant& p, uint32_t now) {
+    const Participant::Round& r = p.round();
+    if (r.answerMs == 0 || !r.deadlineKnown || (r.answering != 0 && !p.answeringMe())) return 1.0f;
+    int32_t left = (int32_t)(r.deadline - now);
+    return left <= 0 ? 0.0f : (float)left / (float)r.answerMs;
+}
+
+// One layer of the round's display rules (inRound) or of a scene look, over
+// what px shows. Keys light in the orientation whose mapping applies, the
+// column fills in reading direction. Zone keys lights the round's keys of
+// kLitKeys in a round, all five in a look. A layer in $choice without an own
+// choice, a bar of $value without a value and blink in its dark half draw
+// nothing.
+inline void renderLayer(const Participant& p, const ShowLayer& y, bool inRound, uint32_t now,
+                        Rgb* px) {
+    const Participant::Round& r = p.round();
+    ShowZone zone = (ShowZone)y.zone;
+    ShowPattern pat = (ShowPattern)y.pattern;
+    Lage l = p.inputLage();
+    bool rev = columnReversed(l);
+    Rgb c = {y.rgb[0], y.rgb[1], y.rgb[2]};
+    if ((ShowInk)y.ink == ShowInk::Choice) {
+        if (p.ownKey() == Key::None) return;
+        c = directionRgb(p.ownKey());
+    }
+    switch (pat) {
+        case ShowPattern::Bar: {
+            float f = (float)y.level / 254.0f;
+            if (y.level == kShowOwnValue) {
+                uint8_t v = p.value() != kNoValue ? p.value() : p.scaleStart();
+                if (v == kNoValue || r.max < r.min || v < r.min || v > r.max) return;
+                f = (float)(v - r.min + 1) / (float)(r.max - r.min + 1);
+            }
+            return columnLevel(kZones, px, f * kZones.columnCount, c, rev);
+        }
+        case ShowPattern::Run:
+            return columnHead(kZones, px, now, kShowRunMs, c, rev);
+        case ShowPattern::Timer: {
+            float f = clockLeft(p, now);
+            if (zone == ShowZone::Ring) return ringCorners((uint8_t)ceilf(4.0f * f), c, px);
+            return columnLevel(kZones, px, f * kZones.columnCount, c, rev);
+        }
+        case ShowPattern::Blink:
+            if (!blinkOn(now)) return;
+            break;
+        default:
+            break;
+    }
+    uint8_t lvl = pat == ShowPattern::Off     ? 0
+                  : pat == ShowPattern::Pulse ? pulseLevel(now)
+                                              : kLevelBright;
+    c = scaleRgb(c, lvl);
+    bool all = zone == ShowZone::All;
+    if (all || zone == ShowZone::Column) fillColumn(kZones, px, kZones.columnCount, c);
+    if (all || zone == ShowZone::Ring) fillRing(kZones, px, c);
+    if (all || zone == ShowZone::Dot) px[kZones.dot] = c;
+    if (!all && zone != ShowZone::Keys) return;
+    for (Key k : kLitKeys) {
+        if (inRound && !(r.keyMask & (1u << (uint8_t)k))) continue;
+        px[logicalLed(l, k)] = (ShowInk)y.ink == ShowInk::Key ? scaleRgb(directionRgb(k), lvl) : c;
+    }
+}
+
+inline void renderLayers(const Participant& p, const ShowLayer* layers, uint8_t count, bool inRound,
+                         uint32_t now, Rgb* px) {
+    for (uint8_t i = 0; i < count; i++) renderLayer(p, layers[i], inRound, now, px);
+}
+
+// Direct mode: the pixels of QuizLeds in the device's own frame.
+inline void renderDirect(const Participant& p, Rgb* px) {
+    static_assert(kDirectPixels == kZones.columnCount + 4 + 1 + 5, "QuizLeds pixel order");
+    const uint8_t* d = p.directPixels();
+    auto set = [&](uint8_t led, uint8_t i) { px[led] = {d[3 * i], d[3 * i + 1], d[3 * i + 2]}; };
+    uint8_t i = 0;
+    for (uint8_t n = 0; n < kZones.columnCount; n++) set(kZones.columnLed(n, false), i++);
+    for (uint8_t c = 0; c < 4; c++) set(kZones.ring[c], i++);
+    set(kZones.dot, i++);
+    for (Key k : kLitKeys) set(kZones.keyLed(k), i++);
+}
+
 // Full frame while the device is in a session. px has kLedCount entries.
 inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     allOff(kZones, px);
@@ -462,18 +551,26 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     }
     if (p.state() != S::Member) return;
 
-    // Status dot; locked by the round's hold it pulses slowly white.
+    // Status dot; locked by the round's hold it pulses slowly white. These
+    // two signals stay over scene layers, the flash and direct mode.
     bool locked = p.locked();
+    bool reserved = true;
+    Rgb dot{};
     if (p.gatewayAgeMs(now) >= kNoGatewayWarnMs) {
-        if (blinkOn(now)) px[kZones.dot] = scaleRgb(colorRgb(Color::Orange), kLevelDimmed);
+        if (blinkOn(now)) dot = scaleRgb(colorRgb(Color::Orange), kLevelDimmed);
     } else if (locked) {
-        px[kZones.dot] = scaleRgb(colorRgb(Color::White),
-                                  softPulse(now, kLockPulseMs, kLevelFaint, kLevelBright));
+        dot = scaleRgb(colorRgb(Color::White),
+                       softPulse(now, kLockPulseMs, kLevelFaint, kLevelBright));
     } else {
-        px[kZones.dot] = scaleRgb(colorRgb(Color::White), kLevelFaint);
+        dot = scaleRgb(colorRgb(Color::White), kLevelFaint);
+        reserved = false;
     }
-
-    if (p.teacher()) return renderTeacher(p, now, px);
+    if (p.direct()) {
+        renderDirect(p, px);
+        if (reserved) px[kZones.dot] = dot;
+        return;
+    }
+    px[kZones.dot] = dot;
 
     const Participant::Round& r = p.round();
     const Participant::LageAnim& anim = p.lageAnim();
@@ -484,13 +581,26 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
                              ? pulseLevel(now)
                              : kLevelBright;
     auto inMask = [&](Key k) { return (r.keyMask & (1u << (uint8_t)k)) != 0; };
+    // The round's display rules for the device's state; an anonymous round
+    // with its resolution keeps the house style.
+    uint8_t showCount = 0;
+    const ShowLayer* show = p.showLayers(showCount);
+    bool painted = false;  // scene layers or the flash drew
 
-    if (anim.on) {
+    if (p.teacher() && !p.lookShown()) {
+        renderTeacher(p, now, px);
+    } else if (anim.on) {
         renderLageAnim(anim, now, px);
     } else if (locked) {
         // Provisional (owner to confirm): key LEDs and column off.
     } else if (p.namingOpen(now)) {
         renderNaming(p, now, px);
+    } else if (p.lookShown()) {
+        renderLayers(p, p.look(), p.lookCount(), false, now, px);
+        painted = true;
+    } else if (show && !p.anonymousResolved()) {
+        renderLayers(p, show, showCount, true, now, px);
+        painted = true;
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
@@ -557,6 +667,15 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
                 break;
         }
     }
+
+    // A flash over the whole device, not during the change animation.
+    if (p.flashOn(now) && !anim.on) {
+        Rgb f = p.flashRgb();
+        for (uint16_t i = 0; i < kZones.count; i++) px[i] = f;
+        painted = true;
+    }
+    if (painted && reserved) px[kZones.dot] = dot;
+    if (p.teacher()) return;
 
     if (!anim.on && !locked) {
         Lage offer = p.lageOffer();

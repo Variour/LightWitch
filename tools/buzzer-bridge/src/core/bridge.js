@@ -15,6 +15,8 @@ import { systemClock } from './clock.js';
 import { ApiError, bad } from './errors.js';
 import { buildRound } from './presets.js';
 import { ANSWER_KEYS, keyFromGateway, orientationFromGateway } from './names.js';
+import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } from './scene.js';
+import { Direct } from './direct.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
@@ -39,6 +41,8 @@ export class BridgeCore extends Emitter {
     this.round = null;
     this.nextRoundId = 1 + Math.floor(random() * 60000);
     this.tallyQueued = false;
+    this.scenes = new Scenes(this);
+    this.direct = new Direct(this);
 
     link.on('hello', (h) => this._onHello(h));
     link.on('event', (ev) => this._onGateway(ev));
@@ -55,7 +59,14 @@ export class BridgeCore extends Emitter {
       port: this.link.port?.path ?? null,
       firmware: this.link.connected && h ? h.fw : null,
       detail: this.link.transportStatus || null,
+      features: this.features(),
     };
+  }
+
+  // gateway.features: what the gateway announces in its link hello (`caps`).
+  features() {
+    const caps = this.link.connected ? this.link.hello?.caps : null;
+    return Array.isArray(caps) ? [...new Set(caps.filter((c) => typeof c === 'string'))].sort() : [];
   }
 
   snapshot() {
@@ -67,6 +78,7 @@ export class BridgeCore extends Emitter {
       players: [...this.players.values()].sort((a, b) => a.number - b.number).map((p) => this._playerData(p)),
       round: this.round ? this._roundData() : null,
       tally: this.round && this._tallyType() ? this._tallyData() : null,
+      direct: this.direct.list(),
     };
   }
 
@@ -103,7 +115,8 @@ export class BridgeCore extends Emitter {
     };
     if (r.scale) d.scale = r.scale;
     if (r.correct) d.correct = r.correct;
-    if (r.preset === 'buzz') {
+    if (r.scene) d.scene = r.scene.given;
+    if (r.preset === 'buzz' || r.scene?.kind === 'buzz') {
       d.winner = r.winner || null;
       if (r.winner) d.verdict = r.verdict;
       d.answering = r.answering || null;
@@ -195,6 +208,7 @@ export class BridgeCore extends Emitter {
     const cmd = { ns: 'game', cmd: 'round', round: id, ...fields };
     if (phase) cmd.phase = phase;
     if (args.startInMs) cmd.openInMs = args.startInMs;
+    if (info.scene) checkSceneRound(this, cmd, info.scene);
     const prev = this.round;
     // The new round takes the gateway's lines from the moment it goes out;
     // the old one keeps taking its last values (the gateway sends them first).
@@ -208,6 +222,7 @@ export class BridgeCore extends Emitter {
       answers: info.answers,
       scale: info.scale,
       input: info.input ?? null,
+      scene: info.scene ?? null,
       correct: 0,
       winner: 0,
       verdict: 'right',
@@ -224,6 +239,7 @@ export class BridgeCore extends Emitter {
       throw err;
     }
     if (prev && prev.id !== id) this._event('round.state', { ...this._roundDataOf(prev), phase: 'ended' });
+    if (fields.type !== 'idle') this.scenes.ended();
     this._event('round.state', this._roundData());
     return this._roundData();
   }
@@ -248,7 +264,7 @@ export class BridgeCore extends Emitter {
     const r = this.round;
     if (!r || r.type === 'idle') throw new ApiError('no_round', 'no round runs; send round.start first');
     if (r.adopted) throw new ApiError('no_round', 'the bridge does not know this round; start a new one');
-    if (types && !types.includes(r.preset === 'custom' ? r.type : r.preset))
+    if (types && !types.includes(r.preset === 'custom' ? r.type : r.scene ? sceneWorksLike(r.scene) : r.preset))
       throw new ApiError('bad_round', `not for a ${r.preset} round`);
     return r;
   }
@@ -286,7 +302,9 @@ export class BridgeCore extends Emitter {
   async roundReveal({ correct } = {}) {
     const r = this._needRound(['choice', 'scale']);
     let slot = correct;
-    if (r.type === 'choice') {
+    if (r.scene) {
+      slot = sceneCorrect(r.scene, correct);
+    } else if (r.type === 'choice') {
       if (typeof correct === 'string') slot = ANSWER_KEYS.indexOf(correct) + 1;
       const keys = r.answers ?? [];
       if (!isInt(slot) || slot < 1 || slot > 5 || (r.preset === 'choice' && !keys.includes(ANSWER_KEYS[slot - 1])))
@@ -342,6 +360,7 @@ export class BridgeCore extends Emitter {
 
   _onHello() {
     this._event('bridge.status', this.status());
+    this.scenes.relink().then(() => this.direct.relink());
   }
 
   _onGateway(ev) {
@@ -370,6 +389,10 @@ export class BridgeCore extends Emitter {
         return this._onTeacher(ev);
       case 'live':
         return this._onLive(ev);
+      case 'raw':
+        return this.direct.onRaw(ev);
+      case 'sensor':
+        return this.direct.onSensor(ev);
       default:
     }
   }
@@ -392,6 +415,8 @@ export class BridgeCore extends Emitter {
       this.admitting.clear();
       if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
       this.round = null;
+      this.direct.reset();
+      this.scenes.ended();
     }
     if (JSON.stringify(this._sessionData()) !== was) this._event('session.state', this._sessionData());
   }
@@ -445,6 +470,7 @@ export class BridgeCore extends Emitter {
     for (const [k, v] of Object.entries(data)) if (p[k] !== v) changed[k] = v;
     Object.assign(p, data);
     if (Object.keys(changed).length) this._event('player.changed', { number: n, ...changed });
+    this.direct.check(n);
   }
 
   _removePlayer(n) {
@@ -453,6 +479,7 @@ export class BridgeCore extends Emitter {
     this.players.delete(n);
     this.macs.delete(p.mac);
     this._event('player.left', { number: n });
+    this.direct.check(n);
   }
 
   _onState(ev) {
@@ -525,6 +552,7 @@ export class BridgeCore extends Emitter {
   _onKey(ev) {
     const r = this._roundOf(ev.round);
     if (!r || !isInt(ev.n)) return;
+    if (r.scene?.kind === 'action') return this._event('input.action', actionEvent(r, ev, keyFromGateway(ev.key)));
     this._event('input.key', {
       round: r.id,
       player: ev.n,

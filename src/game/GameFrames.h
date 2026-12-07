@@ -24,6 +24,14 @@ static constexpr uint8_t kMsgQuizKeys = 46;
 static constexpr uint8_t kMsgQuizRules = 47;
 static constexpr uint8_t kMsgQuizTeacher = 48;
 static constexpr uint8_t kMsgQuizLive = 49;
+// 50, 51 and 53 are the mesh routing frames (src/mesh/MeshRoute.h); 52 stays
+// free for the mesh. Scenes and direct mode (Buzzer API levels 2 and 3):
+static constexpr uint8_t kMsgQuizShow = 54;
+static constexpr uint8_t kMsgQuizScene = 55;
+static constexpr uint8_t kMsgQuizEffect = 56;
+static constexpr uint8_t kMsgQuizDirect = 57;
+static constexpr uint8_t kMsgQuizLeds = 58;
+static constexpr uint8_t kMsgQuizRaw = 59;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -227,18 +235,178 @@ struct __attribute__((packed)) QuizLiveMsg {
 };
 static_assert(sizeof(QuizLiveMsg) == 18, "QuizLiveMsg layout");
 
+// ── Scenes and direct mode (Buzzer API levels 2 and 3, 2026-12-07) ───────────
+// A round's display rules (link `show` in `game round`): per device state up
+// to kShowLayersMax layers, drawn bottom to top over a dark device. A state
+// without layers shows the house style of the round type.
+enum class ShowState : uint8_t { Announced, Open, Chosen, Closed, Right, Wrong, Turn };
+static constexpr uint8_t kShowStates = 7;
+enum class ShowZone : uint8_t { All, Column, Ring, Dot, Keys };
+static constexpr uint8_t kShowZones = 5;
+enum class ShowPattern : uint8_t { Off, Fill, Pulse, Blink, Bar, Run, Timer };
+static constexpr uint8_t kShowPatterns = 7;
+// Where a layer's colour comes from: its rgb, the direction colour of the own
+// choice (`$choice`), or each key in its direction colour (`$key`, zone keys).
+enum class ShowInk : uint8_t { Rgb, Choice, Key };
+static constexpr uint8_t kShowInks = 3;
+static constexpr uint8_t kShowLayersMax = 4;    // per state, and per scene look
+static constexpr uint8_t kShowOwnValue = 0xFF;  // ShowLayer.level of a bar: the own value
+
+struct __attribute__((packed)) ShowLayer {
+    uint8_t zone;     // ShowZone
+    uint8_t pattern;  // ShowPattern
+    uint8_t ink;      // ShowInk
+    uint8_t rgb[3];   // ShowInk::Rgb
+    uint8_t level;    // bar: 0-254 for 0-1, or kShowOwnValue; else 0
+};
+static_assert(sizeof(ShowLayer) == 7, "ShowLayer layout");
+
+// The keys with an LED, in the order of QuizLeds, of the link's direct-mode
+// layout and of the zone keys.
+static constexpr Key kLitKeys[5] = {Key::Up, Key::Right, Key::Down, Key::Left, Key::Enter};
+
+// A layer the devices draw: bar and run on the column, timer on the column or
+// the ring, $key only on the keys. A scene look at rest (inRound false) takes
+// no $choice, $key or $value.
+inline bool showLayerOk(const ShowLayer& l, bool inRound) {
+    if (l.zone >= kShowZones || l.pattern >= kShowPatterns || l.ink >= kShowInks) return false;
+    ShowZone z = (ShowZone)l.zone;
+    ShowPattern p = (ShowPattern)l.pattern;
+    if ((p == ShowPattern::Bar || p == ShowPattern::Run) && z != ShowZone::Column) return false;
+    if (p == ShowPattern::Timer && z != ShowZone::Column && z != ShowZone::Ring) return false;
+    if ((ShowInk)l.ink == ShowInk::Key && z != ShowZone::Keys) return false;
+    return inRound || (l.ink == (uint8_t)ShowInk::Rgb && l.level != kShowOwnValue);
+}
+
+// Bridge -> devices, right after each QuizState of a round with link field
+// `show`: the round's display rules, by state, bottom to top.
+struct __attribute__((packed)) QuizShowMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;
+    uint8_t count[kShowStates];  // layers per ShowState, 0 = house style
+    ShowLayer layers[kShowStates * kShowLayersMax];
+};
+static constexpr size_t kQuizShowHeadLen = offsetof(QuizShowMsg, layers);
+static_assert(kQuizShowHeadLen == 23, "QuizShowMsg layout");
+static_assert(sizeof(QuizShowMsg) == 219, "QuizShowMsg layout");
+
+inline uint8_t showLayerCount(const uint8_t* count) {
+    uint8_t n = 0;
+    for (uint8_t s = 0; s < kShowStates; s++) n = (uint8_t)(n + count[s]);
+    return n;
+}
+
+// Targets of QuizScene and QuizEffect: kTargetAll, or bit n % 8 of byte n / 8
+// for number n.
+static constexpr uint8_t kTargetBytes = (kMaxNumber + 8) / 8;
+static constexpr uint8_t kTargetAll = 1 << 0;  // every device but the teacher device
+
+inline bool targetHas(const uint8_t* map, uint8_t mapBytes, uint16_t n) {
+    return n / 8 < mapBytes && (map[n / 8] >> (n % 8) & 1);
+}
+
+// Bridge -> devices, after each QuizState while no round runs: one scene look
+// (link `game scene`) and the devices it is for. A device takes the look with
+// the newest gen that names it.
+struct __attribute__((packed)) QuizSceneMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;  // the bridge's round at send, an idle one
+    uint16_t gen;      // +1 per `game scene`
+    uint8_t flags;     // kTargetAll
+    uint8_t count;     // layers, 0 = back to rest
+    ShowLayer layers[kShowLayersMax];
+    uint8_t mapBytes;  // bytes of targets that follow, 0 with kTargetAll
+    uint8_t targets[kTargetBytes];
+};
+static constexpr size_t kQuizSceneHeadLen = offsetof(QuizSceneMsg, targets);
+static_assert(kQuizSceneHeadLen == 49, "QuizSceneMsg layout");
+static_assert(sizeof(QuizSceneMsg) == 174, "QuizSceneMsg layout");
+
+static constexpr uint8_t kEffectFlash = 1;
+
+// Bridge -> devices: a flash over whatever the device shows (link `game
+// effect`), kEffectRepeats times with one seq.
+struct __attribute__((packed)) QuizEffectMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint8_t seq;     // per effect, 1-255
+    uint8_t effect;  // kEffectFlash
+    uint8_t rgb[3];
+    uint16_t ms;    // flash time left at send
+    uint8_t flags;  // kTargetAll
+    uint8_t mapBytes;
+    uint8_t targets[kTargetBytes];
+};
+static constexpr size_t kQuizEffectHeadLen = offsetof(QuizEffectMsg, targets);
+static_assert(kQuizEffectHeadLen == 23, "QuizEffectMsg layout");
+static_assert(sizeof(QuizEffectMsg) == 148, "QuizEffectMsg layout");
+
+// Bridge -> devices, after each QuizState once a device was in direct mode
+// in the session: every device in direct mode now (link `game direct`).
+struct __attribute__((packed)) QuizDirectMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint8_t count;  // 0-kDirectMax
+    uint16_t numbers[kDirectMax];
+};
+static_assert(sizeof(QuizDirectMsg) == 35, "QuizDirectMsg layout");
+
+// Pixels of QuizLeds, in the device's own frame: the column from LED1
+// (bottom), the ring corners (lower left, upper left, upper right, lower
+// right), the status dot, then the keys of kLitKeys.
+static constexpr uint8_t kDirectPixels = kScoreCount + 4 + 1 + 5;
+
+// Bridge -> one device in direct mode: its picture (link `game leds`), at
+// once and after each QuizState.
+struct __attribute__((packed)) QuizLedsMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t number;
+    uint8_t rgb[kDirectPixels][3];
+};
+static_assert(sizeof(QuizLedsMsg) == 118, "QuizLedsMsg layout");
+
+static constexpr uint8_t kRawLage = 0xFE;  // QuizRawEvent.key of an orientation change
+
+struct __attribute__((packed)) QuizRawEvent {
+    uint8_t seq;    // per device, on across direct modes: 1-255, after 255 comes 1
+    uint8_t key;    // Key (physical), or kRawLage
+    uint8_t value;  // 1 down, 0 up; with kRawLage the accepted Lage
+};
+static_assert(sizeof(QuizRawEvent) == 3, "QuizRawEvent layout");
+
+// Device in direct mode -> bridge: its newest key edges and orientation
+// changes, oldest first, sent kRawRepeats times with each new one.
+struct __attribute__((packed)) QuizRawMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint8_t count;  // 1-kRawDepth
+    QuizRawEvent events[kRawDepth];
+};
+static constexpr size_t kQuizRawHeadLen = offsetof(QuizRawMsg, events);
+static_assert(kQuizRawHeadLen == 15, "QuizRawMsg layout");
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
+static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMaxFrameLen &&
+                  sizeof(QuizEffectMsg) <= kMaxFrameLen && sizeof(QuizLedsMsg) <= kMaxFrameLen,
+              "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
-           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive;
+           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
+           (type >= kMsgQuizShow && type <= kMsgQuizRaw);
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
 // head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize, and
 // QuizKeys its head plus exactly count presses, count 1 to kKeyLogDepth.
+// QuizShow needs its head plus the layers of its counts (each at most
+// kShowLayersMax), QuizScene and QuizEffect their head plus mapBytes target
+// bytes, QuizRaw its head plus count events (1 to kRawDepth).
 inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
@@ -271,6 +439,31 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             return count >= 1 && count <= kKeyLogDepth &&
                    len == kQuizKeysHeadLen + (size_t)count * sizeof(QuizKey);
         }
+        case kMsgQuizShow: {
+            if (len < kQuizShowHeadLen) return false;
+            const uint8_t* count = d + offsetof(QuizShowMsg, count);
+            for (uint8_t s = 0; s < kShowStates; s++)
+                if (count[s] > kShowLayersMax) return false;
+            return len == kQuizShowHeadLen + (size_t)showLayerCount(count) * sizeof(ShowLayer);
+        }
+        case kMsgQuizScene:
+            return len >= kQuizSceneHeadLen && d[offsetof(QuizSceneMsg, count)] <= kShowLayersMax &&
+                   d[offsetof(QuizSceneMsg, mapBytes)] <= kTargetBytes &&
+                   len == kQuizSceneHeadLen + d[offsetof(QuizSceneMsg, mapBytes)];
+        case kMsgQuizEffect:
+            return len >= kQuizEffectHeadLen &&
+                   d[offsetof(QuizEffectMsg, mapBytes)] <= kTargetBytes &&
+                   len == kQuizEffectHeadLen + d[offsetof(QuizEffectMsg, mapBytes)];
+        case kMsgQuizDirect:
+            return len == sizeof(QuizDirectMsg) && d[offsetof(QuizDirectMsg, count)] <= kDirectMax;
+        case kMsgQuizLeds:
+            return len == sizeof(QuizLedsMsg);
+        case kMsgQuizRaw: {
+            if (len < kQuizRawHeadLen) return false;
+            uint8_t count = d[offsetof(QuizRawMsg, count)];
+            return count >= 1 && count <= kRawDepth &&
+                   len == kQuizRawHeadLen + (size_t)count * sizeof(QuizRawEvent);
+        }
         default:
             return false;
     }
@@ -291,6 +484,12 @@ inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
 inline size_t stateFrameLen(const QuizStateMsg& m) { return kQuizStateHeadLen + m.echoCount; }
 inline size_t keysFrameLen(const QuizKeysMsg& m) {
     return kQuizKeysHeadLen + (size_t)m.count * sizeof(QuizKey);
+}
+inline size_t showFrameLen(const QuizShowMsg& m) {
+    return kQuizShowHeadLen + (size_t)showLayerCount(m.count) * sizeof(ShowLayer);
+}
+inline size_t rawFrameLen(const QuizRawMsg& m) {
+    return kQuizRawHeadLen + (size_t)m.count * sizeof(QuizRawEvent);
 }
 
 inline void setKeyColor(uint8_t* keyColor, uint8_t key, uint8_t color) {
