@@ -1,5 +1,7 @@
 ---
 title: Commands
+description: Every command of the Buzzer API with its arguments and answer.
+audience: developer
 nav_order: 4
 ---
 

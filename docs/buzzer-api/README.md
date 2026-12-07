@@ -1,5 +1,7 @@
 ---
 title: Buzzer API v1
+description: Run games on the quiz buzzers from any program through a local WebSocket and HTTP API.
+audience: developer
 nav_order: 1
 ---
 

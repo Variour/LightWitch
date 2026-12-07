@@ -1,3 +1,9 @@
+---
+title: Mesh compatibility
+description: Compatibility rules for the ESP-NOW mesh messages between firmware versions.
+audience: developer
+---
+
 # Mesh protocol compatibility policy
 
 This document records the current compatibility contract for ESP-NOW mesh messages in `src/mesh/MeshTypes.h` / `src/mesh/MeshManager.h`.

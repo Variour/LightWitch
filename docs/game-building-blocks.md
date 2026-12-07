@@ -1,3 +1,9 @@
+---
+title: Game building blocks
+description: The building blocks the firmware holds for game mechanics; games and rounds come from the console as data.
+audience: developer
+---
+
 # Game building blocks
 
 Goal (owner, 2026-11-16): the device firmware holds only the building blocks

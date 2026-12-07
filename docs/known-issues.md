@@ -1,3 +1,9 @@
+---
+title: Known issues
+description: Open problems in the firmware and how to work around them.
+audience: developer
+---
+
 # Known Issues
 
 ## WiFi channel usage: non-standard channels can break peer discovery
