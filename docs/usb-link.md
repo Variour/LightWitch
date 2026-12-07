@@ -368,7 +368,7 @@ stores the session and picks it up again after a restart.
 
 With a console connected the console leads. The hub applies its actions to
 the bridge at once and reports each in one `game hub` line, sent before the
-`session`, `state`, `value` or `left` lines the action causes. Take each
+`session` or `state` lines the action causes. Take each
 action over as if the console had sent it. Next and back are wishes (`do`):
 carry them out in the console.
 
