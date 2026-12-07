@@ -70,7 +70,7 @@ pio run -e lightwitch1_ota -t upload && pio run -e lightwitch1_ota -t uploadfs
 
 ## Installing PR firmware builds (experimental)
 
-CI publishes every open PR's `esp32dev`, `esp32s3` and `esp32c5` builds as a GitHub prerelease (tag `pr-<number>`), so a device can install and track it directly over the air — no PlatformIO needed. `esp32c3` is built for PRs as a check but not published, so PR installs stay unsupported there.
+CI publishes every open PR's `esp32dev`, `esp32s3`, `esp32c5`, `esp32c5-hub` and `esp32s3-hub` builds as a GitHub prerelease (tag `pr-<number>`), so a device can install and track it directly over the air — no PlatformIO needed. For flashing a hub over USB the prerelease also holds `bootloader-esp32c5-hub.bin`, `bootloader-esp32s3-hub.bin` and `partitions-esp32c5.bin` (both hubs use the ESP32-C5 partition table; addresses as for ESP32-C5 in the [README](../README.md#first-install-from-a-github-release-no-tools-required), with the S3 hub's bootloader at `0x0`). `esp32c3` is built for PRs as a check but not published, so PR installs stay unsupported there.
 
 1. In the web UI, **Settings → Updates**: set `Repository` and a GitHub PAT, enable **"Allow installing PR builds"**, then click **Save** — none of these need a reboot to take effect. See [README: Firmware updates from GitHub releases](../README.md#firmware-updates-from-github-releases-device-web-ui) for the required token permissions.
 2. In **Firmware update**, click **"Load open PRs"**, pick the PR from the dropdown, then **"Install selected build"**.

@@ -159,7 +159,9 @@ jobs:
 
   # Publishes every PR's esp32dev, esp32s3, esp32c5 and hub builds as a prerelease so
   # they can be installed via OTA from the device's "install from PR" picker (see
-  # src/update/Updater.h). Re-running this on a later push to the same PR
+  # src/update/Updater.h). The hubs also get their bootloader and the partition
+  # table, under the names of the main release, so a hub can be flashed from
+  # scratch without a login. Re-running this on a later push to the same PR
   # updates the existing pr-<number> release/assets in place.
   publish-pr-build:
     if: github.event_name == 'pull_request'
@@ -180,6 +182,12 @@ jobs:
           cp artifacts/firmware-esp32c5/firmware.bin firmware-esp32c5.bin
           cp artifacts/firmware-esp32c5-hub/firmware.bin firmware-esp32c5-hub.bin
           cp artifacts/firmware-esp32s3-hub/firmware.bin firmware-esp32s3-hub.bin
+          cp artifacts/firmware-esp32c5-hub/bootloader.bin bootloader-esp32c5-hub.bin
+          cp artifacts/firmware-esp32s3-hub/bootloader.bin bootloader-esp32s3-hub.bin
+          # Both hubs use partitions-esp32c5.csv: one table for the buzzer and the hubs.
+          cp artifacts/firmware-esp32c5/partitions.bin partitions-esp32c5.bin
+          cmp artifacts/firmware-esp32c5-hub/partitions.bin partitions-esp32c5.bin
+          cmp artifacts/firmware-esp32s3-hub/partitions.bin partitions-esp32c5.bin
           cp artifacts/littlefs/littlefs.bin littlefs.bin
 
       - uses: softprops/action-gh-release@v3
@@ -194,4 +202,7 @@ jobs:
             firmware-esp32c5.bin
             firmware-esp32c5-hub.bin
             firmware-esp32s3-hub.bin
+            bootloader-esp32c5-hub.bin
+            bootloader-esp32s3-hub.bin
+            partitions-esp32c5.bin
             littlefs.bin
