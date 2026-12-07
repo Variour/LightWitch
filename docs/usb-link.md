@@ -297,7 +297,7 @@ own:
   round, like the pseudonym.
 - In the mode `hidden` a device that plays anonymously by its own choice
   carries its mark in its `key` lines with the number and `"hidden":true`.
-- On the radio the bridge sends the marks as `QuizMarks` (type 61) after each
+- On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
   `QuizState` page of the round.
 
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)

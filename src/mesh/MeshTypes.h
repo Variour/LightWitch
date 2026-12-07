@@ -77,7 +77,7 @@ enum class MsgType : uint8_t {
     // Fleet: name, role and settings of a device for the hub (src/fleet/FleetFrames.h).
     FleetInfo = 60,
     // Game session: the colour marks of a move round (src/game/GameFrames.h).
-    QuizMarks = 61,
+    QuizMarks = 62,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
