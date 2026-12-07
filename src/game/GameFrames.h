@@ -88,7 +88,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none;
                            // with kStateStart the zone scale's start value
-    uint8_t hold;          // Hold (Lage.h)
+    uint8_t hold;          // Hold in the low nibble, allowed Lage bits in the high one (Lage.h)
     // The number that has the turn, 0 = none: only its keys take input
     // (race: the device that answers, link `game answering`).
     uint16_t turn;
@@ -128,7 +128,9 @@ struct __attribute__((packed)) QuizStatusMsg {
     int8_t rssi;
     uint16_t lastRoundId;
     uint16_t lastStateSeq;
-    uint8_t lage;  // accepted Lage, 0 = unknown
+    // Low nibble: accepted Lage, 0 = unknown; high nibble: the Lage of the key
+    // mapping in use (firmware from 2026-12-07, 0 before).
+    uint8_t lage;
 };
 static_assert(sizeof(QuizStatusMsg) == 32, "QuizStatusMsg layout");
 
