@@ -477,7 +477,7 @@ class Participant {
     // The console asks for an orientation (a required hold), also between
     // rounds; not in a closed round, which shows its result.
     bool lageRequested() const {
-        return _state == State::Member && _round.known &&
+        return _state == State::Member && _round.known && _lageOverride == Lage::Unknown &&
                requiredLage(_round.hold) != Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Closed);
     }
@@ -1224,8 +1224,15 @@ class Participant {
     }
 
     Lage _targetLage() const {
+        if (_lageOverride != Lage::Unknown) return _lageOverride;
         if (_round.known && _fixesLage() && _round.fixedKnown) return _round.fixed;
         return _chosen;
+    }
+
+    // Set from the hub (a device that stays in one orientation): reported and
+    // counted as the orientation it stands in.
+    Lage _reportedLage() const {
+        return _lageOverride != Lage::Unknown ? _lageOverride : _lage.accepted();
     }
 
     bool _allowed(Lage l) const { return _round.allow == 0 || (_round.allow & lageBit(l)) != 0; }
@@ -1250,7 +1257,6 @@ class Participant {
                      _allowed(a))
                 _chosen = a;
         }
-        if (_lageOverride != Lage::Unknown) _chosen = _lageOverride;
         // A new target during the animation starts the next one at once.
         Lage target = _targetLage();
         if (_anim.on &&
@@ -1408,7 +1414,7 @@ class Participant {
         for (uint8_t i = 0; i < (uint8_t)Key::Power; i++)
             if (_down[i]) keys |= (uint16_t)(1u << i);
         uint8_t lage = (uint8_t)(_anim.on ? _anim.to : _shown);
-        uint8_t pose = (uint8_t)_lage.accepted();
+        uint8_t pose = (uint8_t)_reportedLage();
         if (_liveSent && keys == _liveKeys && lage == _liveLage && pose == _livePose) {
             if (_liveRepeats == 0 || (int32_t)(now - _liveRepeatAt) < 0) return;
             _liveRepeats--;
@@ -1502,9 +1508,10 @@ class Participant {
         m.rssi = _lastRssi;
         m.lastRoundId = _round.known ? _round.id : 0;
         m.lastStateSeq = _round.known ? _round.seq : 0;
-        // Low nibble: the orientation the device stands in; high nibble: the
-        // key mapping in use (hochkant until one is chosen).
-        m.lage = (uint8_t)((uint8_t)_lage.accepted() | (uint8_t)effectiveLage(inputLage()) << 4);
+        // Low nibble: the orientation the device stands in (the one set from
+        // the hub counts as that); high nibble: the key mapping in use
+        // (hochkant until one is chosen).
+        m.lage = (uint8_t)((uint8_t)_reportedLage() | (uint8_t)effectiveLage(inputLage()) << 4);
         _send(&m, sizeof(m));
     }
 
