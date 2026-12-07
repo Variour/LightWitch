@@ -43,7 +43,7 @@ inline Rgb directionRgb(Key logical) {
             return {255, 0, 0};
         case Key::Left:
             return {255, 170, 0};
-        case Key::Enter:  // owner (2026-11-10): the square key as answer 5, rose
+        case Key::Enter:  // owner (2026-11-10): the centre key as answer 5, rose
             return {255, 40, 150};
         default:
             return {0, 0, 0};
@@ -414,7 +414,7 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     // Given: its colour, pulsing until the bridge confirms it.
     uint8_t lvl = p.confirmed() ? kLevelGiven : pulseLevel(now);
     px[logicalLed(l, answers[val - 1])] = scaleRgb(own, lvl);
-    // The square key can take it back: white at kLevelRelease, brightening
+    // The centre key can take it back: white at kLevelRelease, brightening
     // while it is held toward kReleaseHoldMs.
     if (p.rule().release) {
         uint32_t held = p.enterHeldMs(now);
@@ -592,7 +592,7 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         if (offer != Lage::Unknown) renderLageOffer(p, offer, now, px);
     }
 
-    // Held square key: the column shows the answer review instead.
+    // Held centre key: the column shows the answer review instead.
     if (p.reviewShown()) renderReview(p, px);
 
     // Admitted: ring green for 2 s. A required hold met: green for
