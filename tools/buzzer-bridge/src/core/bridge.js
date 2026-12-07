@@ -449,7 +449,9 @@ export class BridgeCore extends Emitter {
     const r = this._needRound(['buzz']);
     if (player !== null && (!isInt(player) || player < 1 || player > 9999)) throw bad('player must be a number or null');
     if (!isInt(seconds) || seconds < 0 || seconds > 60) throw bad('seconds must be 0 or 1-60');
-    await this._gw({ ns: 'game', cmd: 'answering', n: player ?? 0, ms: seconds * 1000 });
+    // Ending the turn (player null) goes without a time: older firmware
+    // refuses ms 0.
+    await this._gw({ ns: 'game', cmd: 'answering', n: player ?? 0, ...(player !== null ? { ms: seconds * 1000 } : {}) });
     r.answering = player ?? 0;
     this._event('round.state', this._roundData());
     return this._roundData();

@@ -110,3 +110,13 @@ test('move: each key press once by its kseq, from 1 again after a join', async (
   await t.tick(50);
   assert.equal(t.events('input.key').at(-1).key, 'right', 'a line without kseq passes');
 });
+
+test('round.answering: a turn with its time, the end of the turn without one', async () => {
+  const t = await scriptedReady({ answer: (c) => (c.cmd === 'answering' ? [{ ns: 'game', ev: 'answering', id: c.id, n: c.n }] : undefined) });
+  await t.tick(50);
+  await t.run('session.open');
+  await t.run('round.start', { preset: 'buzz', answers: 4 });
+  await t.run('round.answering', { player: 3, seconds: 0 });
+  await t.run('round.answering', { player: null });
+  assert.deepEqual(t.sent('game', 'answering').map(({ n, ms }) => ({ n, ms })), [{ n: 3, ms: 0 }, { n: 0, ms: undefined }]);
+});
