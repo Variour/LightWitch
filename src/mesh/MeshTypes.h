@@ -74,6 +74,8 @@ enum class MsgType : uint8_t {
     MeshTopo = 51,
     MeshFleetUp = 52,
     MeshTrace = 53,
+    // Fleet: name, role and settings of a device for the hub (src/fleet/FleetFrames.h).
+    FleetInfo = 60,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -93,7 +95,8 @@ static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTrace == meshnet::kMsgTrace,
               "mesh MsgTypes must match src/mesh/MeshRoute.h");
 static_assert((uint8_t)MsgType::FleetStatus == fleet::kMsgFleetStatus &&
-                  (uint8_t)MsgType::FleetCommand == fleet::kMsgFleetCommand,
+                  (uint8_t)MsgType::FleetCommand == fleet::kMsgFleetCommand &&
+                  (uint8_t)MsgType::FleetInfo == fleet::kMsgFleetInfo,
               "fleet MsgTypes must match src/fleet/FleetFrames.h");
 
 enum class FwState : uint8_t { Idle = 0, Checking = 1, Downloading = 2, Error = 3, Done = 4 };

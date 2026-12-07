@@ -77,6 +77,7 @@ static constexpr uint16_t kErrWeakSupply = 1u << 9;      // charging mode: USB c
 // FleetStatus.flags bits.
 static constexpr uint8_t kFlagUsb = 1u << 0;   // USB power present (charger power good)
 static constexpr uint8_t kFlagWifi = 1u << 1;  // at least one WiFi network configured
+static constexpr uint8_t kFlagParked = 1u << 2;  // parked from the hub (op park)
 
 static constexpr uint8_t kNoBattery = 0xFF;  // battery percent unknown
 

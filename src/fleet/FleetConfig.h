@@ -157,6 +157,20 @@ static constexpr uint32_t kSweepLeaveMs = 3000;
 // (MeshManager lets FleetCommand through quiet mode) and the devices act on
 // no other op. A Buzzerboard bridge applies it to itself at once.
 
+// ── The hub's device ops (owner, 2026-12-07; FleetFrames.h Op 6-15) ─────────
+static constexpr uint8_t kIdentifyMaxS = 60;       // firmware: longest identify blink
+static constexpr uint32_t kIdentifyBlinkMs = 250;  // firmware: on and off phase
+static constexpr uint32_t kRebootDelayMs = 500;    // firmware: op reboot, after the log line
+static constexpr uint32_t kPairTimeoutMs = 120000;  // firmware: pairing ends by itself
+static constexpr uint32_t kPairShowMs = 5000;       // firmware: progress shown after a key
+static constexpr uint32_t kPairDoneShowMs = 2000;   // firmware: the whole sequence, green
+// firmware: a FleetInfo goes out this long after its trigger (drawn), so
+// the answers of many devices to one `info` spread out.
+static constexpr uint32_t kInfoDelayMinMs = 20;
+static constexpr uint32_t kInfoDelayMaxMs = 400;
+static constexpr uint32_t kInfoBootMinMs = 2000;  // firmware: the first FleetInfo after boot
+static constexpr uint32_t kInfoBootMaxMs = 6000;
+
 // ── Bridge: fleet table ──────────────────────────────────────────────────────
 static constexpr uint16_t kMaxFleetDevices = 128;  // firmware: the oldest entry makes room
 static constexpr uint8_t kRxQueue = 16;            // firmware: fleet frames between loop() passes

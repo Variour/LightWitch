@@ -2,8 +2,10 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_now.h>
 #include <esp_random.h>
+#include <esp_system.h>
 #include <esp_wifi.h>
 
 #include <functional>
@@ -70,6 +72,8 @@ class FleetManager {
         // A display outside the fleet and the session holds the brightness
         // (the mesh test).
         std::function<bool()> displayBusy;
+        // Mesh hops to the root for FleetInfo, 0xFF = no route.
+        std::function<uint8_t()> meshHops;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -84,6 +88,7 @@ class FleetManager {
             if (p.getBytesLength(KEY_LOOK) == sizeof(l) && p.getBytes(KEY_LOOK, &l, sizeof(l)) &&
                 (l.count == 0 || l.count == fleet::kLookLeds))
                 _look = l;
+            _parked = p.getBool(KEY_PARKED, false);
             p.end();
         }
     }
@@ -157,6 +162,9 @@ class FleetManager {
         _test.begin(tio);
         _link.begin(game->link(), _linkIo(), &_table, &_sender, &_test);
         game->setLinkExtension(&_link);
+        game->setJoinBlocked(_parked);
+        if (_parked) Logger::i("[fleet] parked: dark, no session, only the hub's commands");
+        _infoAt = now + rnd(fleet::kInfoBootMinMs, fleet::kInfoBootMaxMs);
         Logger::i("[fleet] charge target %s (VREG %u mV)", fleet::kTargetNames[(uint8_t)_target],
                   vregMv());
     }
@@ -174,6 +182,18 @@ class FleetManager {
         if (index >= MAX_BUTTONS) return false;
         uint16_t bit = (uint16_t)(1u << index);
         game::Key k = game::keyFromName(role);
+        bool keyTest = _test.kind() == fleet::FactoryTest::Kind::Keys;
+        // Parked: the keys do nothing until the hub takes the device back.
+        if (_parked && !keyTest) {
+            if (pressed) _quietMask |= bit;
+            return true;
+        }
+        // Pairing from the hub: the sequence takes the keys between rounds.
+        if (_pairLen && !keyTest && !_game->roundRunning() && k != game::Key::None) {
+            if (pressed) _pairKey(k, millis());
+            if (pressed) _quietMask |= bit;
+            return true;
+        }
         // A press ends the update result display and does nothing else.
         if (pressed && _updResult != fleet::UpdateResult::None &&
             _test.kind() != fleet::FactoryTest::Kind::Keys &&
@@ -309,6 +329,7 @@ class FleetManager {
             _updResult = fleet::UpdateResult::None;
         if (sample) _testSample();
         _link.tick(now);
+        _tickHubOps(now);
         _tickCombo(now);
         _tickIdleLevel(now);
         SoftAp::tick(now);
@@ -350,11 +371,48 @@ class FleetManager {
     // The dimmed mode: the LEDs at most kDimLevel.
     bool dimmed() const { return _dim.dimmed(); }
 
+    // ── For the hub (src/display/HubDevices.h) ──────────────────────────────
+    using InfoFn = std::function<void(const uint8_t* mac, const fleet::FleetInfoMsg& m,
+                                      int8_t rssi, uint32_t now)>;
+    // FleetInfo frames of the other devices.
+    void setInfoListener(InfoFn f) { _infoFn = f; }
+    // The latest FleetStatus per device (outside a session).
+    bool allocateTable() { return _table.allocate(); }
+    const fleet::FleetTable& table() const { return _table; }
+    // Sends op to the listed devices (count 0: every device), kCommandRepeats
+    // times; the mesh passes it on. False while kCommandSlots commands are
+    // in flight.
+    bool command(fleet::Op op, uint8_t arg, uint16_t pr, const uint8_t (*macs)[6], uint8_t count,
+                 uint32_t now) {
+        if (count > fleet::kMaxTargets) return false;
+        fleet::FleetCommandMsg m;
+        memset(&m, 0, sizeof(m));
+        m.type = fleet::kMsgFleetCommand;
+        m.proto = fleet::kProto;
+        m.nonce = esp_random();
+        m.op = (uint8_t)op;
+        m.arg = arg;
+        m.pr = pr;
+        m.targetCount = count;
+        for (uint8_t i = 0; i < count; i++) memcpy(m.targets[i], macs[i], 6);
+        if (!_sender.queue(m, now)) return false;
+        _filter.own(m.nonce, now);
+        return true;
+    }
+    // Parked from the hub (op park): dark, no session, the keys do nothing.
+    bool parked() const { return _parked; }
+    // The hub's displays, drawn over a game session too: identify, pairing
+    // progress, dark, parked.
+    bool overridesLeds() const {
+        return _led && !_test.running() && !_upd.running &&
+               (_identifying() || _pairShowing() || _dark || _parked);
+    }
+
     // The fleet draws the light: factory test, update, update result,
     // charging, standby, switched off on USB, the battery overlay, the
     // device's own colours.
     bool ownsLeds() const {
-        return _led && (_test.running() || _upd.running || channelSweep() ||
+        return _led && (_test.running() || _upd.running || channelSweep() || overridesLeds() ||
                         _updResult != fleet::UpdateResult::None ||
                         _ps.state() != fleet::State::Active || _levelShowing || _offLevel() ||
                         _batteryOverlay() || _gatewayShowing() || _lookShowing());
@@ -371,6 +429,12 @@ class FleetManager {
                 _displayLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : _displayLevel());
         else if (_upd.running || channelSweep())
             fleet::renderUpdate(_upd.pct, now, px, _displayLevel());
+        else if (_identifying())
+            _renderIdentify(now, px);
+        else if (_pairShowing())
+            _renderPair(now, px);
+        else if (_dark || _parked)
+            fleet::clearFrame(px);
         else if (_updResult != fleet::UpdateResult::None)
             fleet::renderUpdateResult(_updResult, (uint8_t)_upd.error, now, px, _displayLevel());
         else if (_batteryOverlay())
@@ -434,6 +498,7 @@ class FleetManager {
 #endif
     static constexpr const char* KEY_TARGET = "target";
     static constexpr const char* KEY_LOOK = "look";
+    static constexpr const char* KEY_PARKED = "parked";
 
     Io _io;
     PowerManager* _power = nullptr;
@@ -514,6 +579,21 @@ class FleetManager {
 
     fleet::UpdateResult _updResult = fleet::UpdateResult::None;
     uint32_t _updResultUntil = 0;
+
+    // The hub's device ops (owner, 2026-12-07).
+    InfoFn _infoFn;
+    bool _parked = false;        // NVS KEY_PARKED
+    bool _dark = false;          // op light 0, until op light 1 or a restart
+    uint32_t _identifyUntil = 0;  // 0 = no identify blink
+    uint32_t _identifyFrom = 0;
+    uint32_t _rebootAt = 0;  // 0 = none
+    uint32_t _infoAt = 0;    // next FleetInfo, 0 = none due
+    uint8_t _pairLen = 0;    // directions of the sequence, 0 = no pairing
+    uint8_t _pairSeq[fleet::kPairMax] = {};
+    uint8_t _pairStep = 0;  // 0 waits for the centre key, then 1 + directions done
+    bool _pairDone = false;
+    uint32_t _pairUntil = 0;
+    uint32_t _pairKeyAt = 0;  // last key of the sequence
 
     struct UpdateRun {
         bool running = false;
@@ -893,6 +973,12 @@ class FleetManager {
                 _table.onStatus(f.mac, m, f.rssi, now);
             return;
         }
+        if (f.data[0] == fleet::kMsgFleetInfo) {
+            fleet::FleetInfoMsg m;
+            if (_infoFn && fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetInfo, m))
+                _infoFn(f.mac, m, f.rssi, now);
+            return;
+        }
         fleet::FleetCommandMsg m;
         if (!fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetCommand, m)) return;
         // A detected board acts on fleet commands, and every hub build on
@@ -900,8 +986,15 @@ class FleetManager {
         // in a game session only on `brightness` (owner, 2026-11-10,
         // FleetConfig.h).
         if (!_fleetDevice && !(kHubBuild && (fleet::Op)m.op == fleet::Op::Update)) return;
-        if (_game->radioQuiet() && (fleet::Op)m.op != fleet::Op::Brightness) return;
+        if (_game->radioQuiet() && !_opInSession((fleet::Op)m.op)) return;
+        // Parked: only the hub's ops and `update`.
+        if (_parked && (fleet::Op)m.op < fleet::Op::Identify && (fleet::Op)m.op != fleet::Op::Update)
+            return;
         if (!_filter.accept(m, now)) return;
+        if ((fleet::Op)m.op >= fleet::Op::Identify && m.op <= fleet::kOpLast) {
+            _hubOp(m, now);
+            return;
+        }
         switch ((fleet::Op)m.op) {
             case fleet::Op::Brightness:
                 _dim.wake(now);
@@ -931,7 +1024,207 @@ class FleetManager {
                 SoftAp::openMaintenance(minutes, now);
                 return;
             }
+            default:
+                return;
         }
+    }
+
+    // ── The hub's device ops ─────────────────────────────────────────────────
+    // What reaches a device in a game session (as participant or bridge).
+    static bool _opInSession(fleet::Op op) {
+        return op == fleet::Op::Brightness || (op >= fleet::Op::Identify && op != fleet::Op::Join &&
+                                               (uint8_t)op <= fleet::kOpLast);
+    }
+
+    void _hubOp(const fleet::FleetCommandMsg& m, uint32_t now) {
+        bool answer = true;  // a FleetInfo goes out as the answer
+        switch ((fleet::Op)m.op) {
+            case fleet::Op::Identify:
+                _identifyFrom = now;
+                _identifyUntil =
+                    m.arg ? now + (uint32_t)(m.arg > fleet::kIdentifyMaxS ? fleet::kIdentifyMaxS
+                                                                          : m.arg) *
+                                      1000
+                          : 0;
+                _dim.wake(now);
+                break;
+            case fleet::Op::Light:
+                _dark = m.arg == 0;
+                Logger::i("[fleet] LEDs %s from the hub", _dark ? "dark" : "lit");
+                break;
+            case fleet::Op::Role:
+                if (!_game->storeTeacher(m.arg != 0)) Logger::e("[fleet] role could not be stored");
+                Logger::i("[fleet] role %s from the hub", m.arg ? "teacher" : "player");
+                break;
+            case fleet::Op::Anonymous:
+                _game->makeAnonymous(now);
+                break;
+            case fleet::Op::Lage:
+                if (m.arg < game::kLageCount) _game->setLageOverride((game::Lage)m.arg);
+                break;
+            case fleet::Op::Park:
+                _setParked(m.arg != 0);
+                break;
+            case fleet::Op::Reboot:
+                Logger::i("[fleet] restart from the hub");
+                _rebootAt = now + fleet::kRebootDelayMs;
+                answer = false;
+                break;
+            case fleet::Op::Info:
+                break;
+            case fleet::Op::Join:
+                if (!_parked) _game->joinFromHub(m.pr, m.arg, now);
+                answer = false;
+                break;
+            case fleet::Op::Pair:
+                _pairStart(m.arg, m.pr, now);
+                answer = false;
+                break;
+            default:
+                return;
+        }
+        if (answer) _infoSoon(now);
+    }
+
+    void _setParked(bool on) {
+        if (on != _parked) {
+            Preferences p;
+            bool stored = p.begin(NVS_NS, false) && p.putBool(KEY_PARKED, on) > 0;
+            p.end();
+            if (!stored) {
+                Logger::e("[fleet] parked state could not be stored");
+                return;
+            }
+        }
+        _parked = on;
+        _game->setJoinBlocked(on);
+        Logger::i("[fleet] %s from the hub", on ? "parked" : "back from parking");
+    }
+
+    void _infoSoon(uint32_t now) {
+        uint32_t at = now + fleet::kInfoDelayMinMs +
+                      esp_random() % (fleet::kInfoDelayMaxMs - fleet::kInfoDelayMinMs + 1);
+        if (_infoAt == 0 || (int32_t)(at - _infoAt) < 0) _infoAt = at;
+    }
+
+    void _tickHubOps(uint32_t now) {
+        if (_rebootAt && (int32_t)(now - _rebootAt) >= 0) {
+            Serial.flush();
+            ESP.restart();
+        }
+        if (_identifyUntil && (int32_t)(now - _identifyUntil) >= 0) {
+            _identifyUntil = 0;
+            _infoSoon(now);
+        }
+        if (_pairLen && (int32_t)(now - _pairUntil) >= 0) {
+            _pairLen = 0;
+            _pairStep = 0;
+        }
+        if (_pairDone && now - _pairKeyAt >= fleet::kPairDoneShowMs && _infoAt == 0)
+            _pairDone = false;
+        if (_infoAt && (int32_t)(now - _infoAt) >= 0) {
+            _infoAt = 0;
+            if (_fleetDevice) _sendInfo(now);
+        }
+    }
+
+    void _sendInfo(uint32_t now) {
+        fleet::FleetInfoMsg m;
+        memset(&m, 0, sizeof(m));
+        m.type = fleet::kMsgFleetInfo;
+        m.proto = fleet::kProto;
+        m.number = _game->number();
+        bool session = _game->inSession();
+        m.flags = (uint8_t)((_game->teacher() ? fleet::kInfoTeacher : 0) |
+                            (session && _game->playsAnonymously() ? fleet::kInfoAnonymous : 0) |
+                            (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
+                            (session ? fleet::kInfoSession : 0) |
+                            (_identifying() ? fleet::kInfoIdentify : 0) |
+                            (_usb() ? fleet::kInfoUsb : 0));
+        m.lage = (uint8_t)((uint8_t)_game->lage() | (uint8_t)_game->lageOverride() << 4);
+        m.pair = _pairDone ? fleet::kPairDone : (_pairLen ? _pairStep : 0);
+        m.resetReason = (uint8_t)esp_reset_reason();
+        m.uptimeS = now / 1000;
+        m.heapKb = (uint16_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+        uint8_t ch = 0;
+        wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+        if (esp_wifi_get_channel(&ch, &second) == ESP_OK) m.channel = ch;
+        int8_t q = 0;
+        if (esp_wifi_get_max_tx_power(&q) == ESP_OK) m.txDbm = (int8_t)(q / 4);
+        m.hops = _io.meshHops ? _io.meshHops() : 0xFF;
+        m.battery = _batteryPercent();
+        m.fw = _game->fwBuild();
+        strncpy(m.name, Config::get().deviceName, sizeof(m.name));
+        _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
+    }
+
+    bool _identifying() const {
+        return _identifyUntil != 0 && (int32_t)(millis() - _identifyUntil) < 0;
+    }
+
+    // Pairing (owner, 2026-12-07): the centre key, then the directions in
+    // order, in the key mapping the device uses now. A wrong key starts over.
+    void _pairStart(uint8_t len, uint16_t bits, uint32_t now) {
+        _pairDone = false;
+        _pairStep = 0;
+        if (len == 0 || len > fleet::kPairMax) {
+            _pairLen = 0;
+            return;
+        }
+        _pairLen = len;
+        for (uint8_t i = 0; i < len; i++) _pairSeq[i] = (uint8_t)(bits >> (2 * i) & 3);
+        _pairUntil = now + fleet::kPairTimeoutMs;
+        _pairKeyAt = 0;
+    }
+
+    void _pairKey(game::Key k, uint32_t now) {
+        game::Lage l = _game->inSession() ? _game->inputLage() : game::Lage::Hochkant;
+        game::Input in = game::logicalInput(l, k);
+        uint8_t before = _pairStep;
+        if (in == game::Input::Enter) {
+            _pairStep = 1;
+        } else if (_pairStep >= 1 && in >= game::Input::Up && in <= game::Input::Left &&
+                   (uint8_t)in - (uint8_t)game::Input::Up == _pairSeq[_pairStep - 1]) {
+            _pairStep++;
+        } else {
+            _pairStep = 0;
+        }
+        _pairKeyAt = now;
+        _dim.wake(now);
+        if (_pairStep == _pairLen + 1) {
+            _pairDone = true;
+            _pairLen = 0;
+            _pairStep = 0;
+            Logger::i("[fleet] pairing sequence complete");
+        }
+        if (_pairStep != before || _pairDone) _infoSoon(now);
+    }
+
+    bool _pairShowing() const {
+        if (_pairKeyAt == 0) return false;
+        uint32_t since = millis() - _pairKeyAt;
+        if (_pairDone) return since < fleet::kPairDoneShowMs;
+        return _pairLen && _pairStep > 0 && since < fleet::kPairShowMs;
+    }
+
+    // Identify: the whole device blinks amber (Oldzoom signal colour).
+    void _renderIdentify(uint32_t now, game::Rgb* px) {
+        bool on = ((now - _identifyFrom) / fleet::kIdentifyBlinkMs) % 2 == 0;
+        game::Rgb c = on ? fleet::level(game::Rgb{255, 176, 0}, _displayLevel()) : game::Rgb{0, 0, 0};
+        for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = c;
+    }
+
+    // Pairing: the column fills white step by step; done: green.
+    void _renderPair(uint32_t now, game::Rgb* px) {
+        (void)now;
+        fleet::clearFrame(px);
+        uint8_t lvl = _displayLevel();
+        if (_pairDone) {
+            fleet::fillColumn(px, game::kScoreCount, fleet::level(game::Rgb{0, 255, 64}, lvl));
+            return;
+        }
+        uint8_t n = (uint8_t)((uint16_t)_pairStep * game::kScoreCount / (_pairLen + 1));
+        fleet::fillColumn(px, n, fleet::level(game::Rgb{255, 255, 255}, lvl));
     }
 
     fleet::StatusBeacon::Snapshot _snapshot(bool usb) const {
@@ -960,7 +1253,8 @@ class FleetManager {
         m.vbatMv = _managed() ? _vbatMv() : 0;
         m.charge = (uint8_t)s.charge;
         m.target = (uint8_t)s.target;
-        m.flags = (usb ? fleet::kFlagUsb : 0) | (Config::wifiCount() > 0 ? fleet::kFlagWifi : 0);
+        m.flags = (usb ? fleet::kFlagUsb : 0) | (Config::wifiCount() > 0 ? fleet::kFlagWifi : 0) |
+                  (_parked ? fleet::kFlagParked : 0);
         m.fw = _game->fwBuild();
         m.update = (uint8_t)s.update;
         m.updatePct = s.updatePct;

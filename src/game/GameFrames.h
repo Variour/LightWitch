@@ -69,12 +69,16 @@ static constexpr uint8_t kStateStart = 1 << 7;
 // QuizInvite flag: the console asks every player to choose name or
 // anonymous now (owner, 2026-12-04); a member offers the choice only then.
 static constexpr uint8_t kInviteAskChoice = 1 << 0;
+// QuizInvite flag: the hub asks the devices that play anonymously whether
+// they play with their name from now on (owner, 2026-12-07); only those
+// offer the choice, and only the press on the device makes it visible.
+static constexpr uint8_t kInviteAskAnon = 1 << 1;
 
 struct __attribute__((packed)) QuizInviteMsg {
     QuizHeader h;
     uint16_t session;
     uint8_t channel;
-    uint8_t inviteFlags;  // kInviteAskChoice, else 0
+    uint8_t inviteFlags;  // kInviteAskChoice | kInviteAskAnon
 };
 static_assert(sizeof(QuizInviteMsg) == 16, "QuizInviteMsg layout");
 

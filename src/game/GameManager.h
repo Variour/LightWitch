@@ -57,7 +57,12 @@ class GameManager {
     // Only devices with a buzz key take invites (round format v0, "Einladung").
     void setHasBuzzKey(bool has) {
         _hasBuzzKey = has;
-        _participant.setCanJoin(has && !_isBridge);
+        _participant.setCanJoin(has && !_isBridge && !_joinBlocked);
+    }
+    // Parked from the hub (src/fleet/FleetManager.h): no invite, no join.
+    void setJoinBlocked(bool blocked) {
+        _joinBlocked = blocked;
+        _participant.setCanJoin(_hasBuzzKey && !_isBridge && !blocked);
     }
 
     // Call before WiFi setup: reads the device number and the session entry.
@@ -106,7 +111,7 @@ class GameManager {
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
-        _participant.setCanJoin(_hasBuzzKey);
+        _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
         _participant.setTeacher(_teacher);
 
         game::Bridge::Io bio;
@@ -117,7 +122,8 @@ class GameManager {
             if (_enterQuiet) _enterQuiet(false);
         };
         bio.randomRange = pio.randomRange;
-        _bridge.begin(bio, &_link);
+        _tee.link = &_link;
+        _bridge.begin(bio, &_tee);
 
         game::Link::Io lio;
         lio.fwBuild = [this]() { return _fwBuild(); };
@@ -132,6 +138,7 @@ class GameManager {
 #endif
         };
         lio.rxOverflow = [this]() { return _rx.overflow(); };
+        lio.hubJoin = [this](const uint8_t* mac) { return _hubJoin && _hubJoin(mac); };
         _link.begin(&_bridge, &_writer, lio, _mac);
         _hasImu = boardImuIntPin() >= 0;
         if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
@@ -194,7 +201,8 @@ class GameManager {
     // Hub display: the bridge side and whether this device is the bridge.
     bool isBridge() const { return _isBridge; }
     const game::Bridge& bridge() const { return _bridge; }
-    // Teacher device (USB `config role`); applies at once outside a session.
+    // Teacher device (USB `config role`, fleet op `role`); applies at once,
+    // in a session from the next status on.
     bool teacher() const { return _teacher; }
     bool storeTeacher(bool t) {
         Preferences p;
@@ -203,8 +211,47 @@ class GameManager {
         p.end();
         if (!ok) return false;
         _teacher = t;
-        if (!_participant.inSession()) _participant.setTeacher(t);
+        _participant.setTeacher(t);
         return true;
+    }
+
+    // ── For the hub's fleet ops (src/fleet/FleetManager.h) ──────────────────
+    // In a session as participant (joined or joining).
+    bool inSession() const { return _participant.inSession(); }
+    // A member with a round announced or open.
+    bool roundRunning() const {
+        const game::Participant::Round& r = _participant.round();
+        return _participant.state() == game::Participant::State::Member && r.known &&
+               r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
+    }
+    bool playsAnonymously() const {
+        return _participant.naming() == game::Participant::Naming::Anonymous;
+    }
+    void makeAnonymous(uint32_t now) { _participant.makeAnonymous(now); }
+    void joinFromHub(uint16_t session, uint8_t channel, uint32_t now) {
+        _participant.joinFromHub(session, channel, now);
+    }
+    void setLageOverride(game::Lage l) { _participant.setLageOverride(l); }
+    game::Lage lageOverride() const { return _participant.lageOverride(); }
+    // The orientation the device stands in, and the key mapping in use.
+    game::Lage lage() const { return _participant.lage(); }
+    game::Lage inputLage() const { return _participant.inputLage(); }
+
+    // ── For the hub (src/display/HubGame.h) ──────────────────────────────────
+    // The hub runs a session without a console: it becomes the bridge as
+    // with a `link hello`, and a console that says hello later takes over.
+    void becomeBridge() {
+        if (_isBridge) return;
+        _isBridge = true;
+        _participant.setCanJoin(false);
+    }
+    game::Bridge& bridgeMut() { return _bridge; }
+    // Sees every bridge event the link sees, also without a console.
+    void setBridgeObserver(game::Bridge::Listener* l) { _tee.observer = l; }
+    // `game join` carries "hub":true for a device the hub asked to join.
+    void setHubJoinFn(std::function<bool(const uint8_t* mac)> f) {
+        _hubJoin = f;
+        _link.setHub(true);
     }
     // An invite ring shows (normal operation, device with a buzz key).
     bool inviteVisible(uint32_t now) const {
@@ -303,9 +350,37 @@ class GameManager {
     };
 #endif
 
+    // The bridge's events go to the link and to the hub's observer.
+    struct ListenerTee : game::Bridge::Listener {
+        game::Bridge::Listener* link = nullptr;
+        game::Bridge::Listener* observer = nullptr;
+        void onJoin(const game::Bridge::JoinInfo& j) override {
+            link->onJoin(j);
+            if (observer) observer->onJoin(j);
+        }
+        void onAdmitted(const game::ReqId& id, const uint8_t* mac, uint16_t n) override {
+            link->onAdmitted(id, mac, n);
+            if (observer) observer->onAdmitted(id, mac, n);
+        }
+        void onAdmitTimeout(const game::ReqId& id, const uint8_t* mac, uint16_t n) override {
+            link->onAdmitTimeout(id, mac, n);
+            if (observer) observer->onAdmitTimeout(id, mac, n);
+        }
+        void onSessionEnded(const game::ReqId& id) override {
+            link->onSessionEnded(id);
+            if (observer) observer->onSessionEnded(id);
+        }
+        void onTeacher(uint16_t n, const uint8_t* mac, uint8_t key, bool hold) override {
+            link->onTeacher(n, mac, key, hold);
+            if (observer) observer->onTeacher(n, mac, key, hold);
+        }
+    };
+
     game::Participant _participant;
     game::Bridge _bridge;
     game::Link _link;
+    ListenerTee _tee;
+    std::function<bool(const uint8_t* mac)> _hubJoin;
     game::RxRing _rx;        // all quiz frames, once in a session or bridging one
     game::RxRing _inviteRx;  // invites in normal operation
     SerialWriter _writer;
@@ -315,6 +390,7 @@ class GameManager {
     LedDriver* _led = nullptr;
     uint8_t _mac[6] = {};
     bool _hasBuzzKey = false;
+    bool _joinBlocked = false;
     bool _isBridge = false;
     bool _teacher = false;
     bool _overlayOn = false;

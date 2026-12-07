@@ -200,6 +200,7 @@ class Bridge {
             _offChannel = false;
             _review = false;
             _ask = false;
+            _askAnon = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -508,6 +509,10 @@ class Bridge {
     // `game session` field ask); the invites carry it while login is open.
     void setAsk(bool on) { _ask = on; }
     bool asking() const { return _ask; }
+    // The hub asks the devices that play anonymously whether they play with
+    // their name (kInviteAskAnon); the invites carry it while login is open.
+    void setAskAnon(bool on) { _askAnon = on; }
+    bool askingAnon() const { return _askAnon; }
 
     // Plays anonymously by its own choice. The teacher device and a device
     // that plays visibly do not; a device without a status yet does.
@@ -654,6 +659,7 @@ class Bridge {
     bool _login = false;
     bool _review = false;  // the answer review is released (kStateReview)
     bool _ask = false;     // the console asks for the choice (kInviteAskChoice)
+    bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -822,7 +828,7 @@ class Bridge {
         _fillHeader(m.h, kMsgQuizInvite);
         m.session = _session;
         m.channel = _channel;
-        m.inviteFlags = _ask ? kInviteAskChoice : 0;
+        m.inviteFlags = (uint8_t)((_ask ? kInviteAskChoice : 0) | (_askAnon ? kInviteAskAnon : 0));
         _send(&m, sizeof(m));
     }
 

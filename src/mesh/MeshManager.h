@@ -705,7 +705,7 @@ class MeshManager {
 #if FEATURE_GAME
         uint8_t type = ((const uint8_t*)data)[0];
         if (_quiet && !_quietType(type)) return;
-        if (!_quiet && _fleetOnly && !fleet::isFleetType(type)) return;
+        if (!_quiet && _fleetOnly && !fleet::isFleetFrameType(type)) return;
 #endif
         esp_now_send(bcast, (uint8_t*)data, len);
     }
@@ -714,6 +714,7 @@ class MeshManager {
     // What a device in a game session sends and handles.
     static bool _quietType(uint8_t type) {
         return game::isQuizType(type) || type == fleet::kMsgFleetCommand ||
+               type == fleet::kMsgFleetInfo ||
                meshnet::isMeshType(type);
     }
 
@@ -727,7 +728,7 @@ class MeshManager {
     // What a device in a game session or in fleet-only mode handles.
     bool _receives(uint8_t type) const {
         if (_quiet) return _quietType(type);
-        if (_fleetOnly) return fleet::isFleetType(type) || type == game::kMsgQuizInvite;
+        if (_fleetOnly) return fleet::isFleetFrameType(type) || type == game::kMsgQuizInvite;
         return true;
     }
 #endif
@@ -1392,7 +1393,8 @@ class MeshManager {
                 break;
             }
             case MsgType::FleetStatus:
-            case MsgType::FleetCommand: {
+            case MsgType::FleetCommand:
+            case MsgType::FleetInfo: {
                 if (!fleet::fleetFrameLenOk(data, (size_t)len)) return;
                 // A FleetStatus counts as "peer heard" for the channel lock,
                 // like Presence and Hello: devices in charging mode send

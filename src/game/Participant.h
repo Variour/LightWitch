@@ -189,6 +189,7 @@ class Participant {
                 _followChannel(m.channel);
                 _loginOpenUntil = now + kLoginOpenHoldMs;
                 if (m.inviteFlags & kInviteAskChoice) _askUntil = now + kLoginOpenHoldMs;
+                if (m.inviteFlags & kInviteAskAnon) _askAnonUntil = now + kLoginOpenHoldMs;
                 break;
             }
             case kMsgQuizRelease: {
@@ -375,6 +376,9 @@ class Participant {
     // The console asks every player to choose name or anonymous (invite flag
     // kInviteAskChoice, owner, 2026-12-04).
     bool askOpen(uint32_t now) const { return (int32_t)(_askUntil - now) > 0; }
+    // The hub asks the devices that play anonymously whether they play with
+    // their name (invite flag kInviteAskAnon, owner, 2026-12-07).
+    bool askAnonOpen(uint32_t now) const { return (int32_t)(_askAnonUntil - now) > 0; }
 
     Naming naming() const { return _naming; }
     bool named() const { return _naming == Naming::Named; }
@@ -408,9 +412,32 @@ class Participant {
     }
 
     bool namingOpen(uint32_t now) const {
-        return !_teacher && _state == State::Member && loginOpen(now) && askOpen(now) &&
+        return !_teacher && _state == State::Member && loginOpen(now) &&
+               (askOpen(now) || (askAnonOpen(now) && _naming == Naming::Anonymous)) &&
                !(_round.known && _round.type != RoundType::Idle);
     }
+
+    // The hub asks this device to join its session (fleet op `join`), as an
+    // invite would with a press.
+    void joinFromHub(uint16_t session, uint8_t channel, uint32_t now) {
+        if (_state != State::Normal || !_canJoin || session == 0 || channel < kMinChannel ||
+            channel > kMaxChannel)
+            return;
+        _inviteSession = session;
+        _inviteChannel = channel;
+        _joinFromInvite(now, /*pressed=*/false);
+    }
+
+    // The hub makes this device play anonymously (fleet op `anonymous`).
+    // Only the device's own press makes it visible again (namingOpen).
+    void makeAnonymous(uint32_t now) {
+        if (_state == State::Member) _setNaming(Naming::Anonymous, now);
+    }
+
+    // The hub sets the key mapping of this device (fleet op `lage`), above
+    // every round's hold; Unknown hands it back to the rounds.
+    void setLageOverride(Lage l) { _lageOverride = l; }
+    Lage lageOverride() const { return _lageOverride; }
 
     // The answer review shows (owner, 2026-11-10): the console released it
     // (link `game review`), the centre key is held, and the device takes no
@@ -435,7 +462,8 @@ class Participant {
     // in use. Liegend keeps the mapping in use; the change animation and a
     // tilt round offer nothing.
     Lage lageOffer() const {
-        if (_state != State::Member || _anim.on) return Lage::Unknown;
+        if (_state != State::Member || _anim.on || _lageOverride != Lage::Unknown)
+            return Lage::Unknown;
         if (!_round.known || _round.hold != Hold::Waehlen || _round.tilt) return Lage::Unknown;
         Lage a = _lage.accepted();
         if (a == Lage::Unknown || a == Lage::Liegend || !_allowed(a)) return Lage::Unknown;
@@ -593,6 +621,8 @@ class Participant {
     int8_t _lastRssi = 0;
     uint32_t _loginOpenUntil = 0;
     uint32_t _askUntil = 0;
+    uint32_t _askAnonUntil = 0;
+    Lage _lageOverride = Lage::Unknown;  // set from the hub, Unknown = the round decides
     uint32_t _nextStatusAt = 0;
     uint8_t _pendingChannel = 0;
     uint32_t _switchAt = 0;
@@ -695,7 +725,7 @@ class Participant {
         if (_teacher && _canJoin) _joinFromInvite(now);
     }
 
-    void _joinFromInvite(uint32_t now) {
+    void _joinFromInvite(uint32_t now, bool pressed = true) {
         if (_io.enterQuiet) _io.enterQuiet();
         _session = _inviteSession;
         _sessionChannel = _inviteChannel;
@@ -703,7 +733,7 @@ class Participant {
         _reviewCount = 0;
         _tune(_inviteChannel);
         _lastGatewayMs = now;
-        _startJoin(/*pressed=*/true, /*rejoin=*/false, now);
+        _startJoin(pressed, /*rejoin=*/false, now);
     }
 
     void _startJoin(bool pressed, bool rejoin, uint32_t now) {
@@ -1220,6 +1250,7 @@ class Participant {
                      _allowed(a))
                 _chosen = a;
         }
+        if (_lageOverride != Lage::Unknown) _chosen = _lageOverride;
         // A new target during the animation starts the next one at once.
         Lage target = _targetLage();
         if (_anim.on &&

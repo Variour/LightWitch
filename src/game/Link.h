@@ -74,6 +74,8 @@ class Link : public Bridge::Listener {
         std::function<bool()> participantBusy;  // in a session as participant
         std::function<void()> becameBridge;     // first `link hello` since boot
         std::function<uint32_t()> rxOverflow;
+        // The hub asked this device to join (`"hub":true` on its join line).
+        std::function<bool(const uint8_t* mac)> hubJoin;
     };
 
     ~Link() override { delete[] _queue; }
@@ -134,6 +136,18 @@ class Link : public Bridge::Listener {
         }
     }
 
+    // ── For the hub (src/display/HubGame.h) ─────────────────────────────────
+    // A hub build: hello lists the capability "hub" (`game hub` lines).
+    void setHub(bool on) { _hub = on; }
+    // The session's anonymity mode (`anonymity`), from the next round on.
+    void setSecret(bool secret) {
+        _hiddenMode();  // the running round keeps its mode
+        _hiddenWanted = !secret;
+    }
+    bool secret() const { return !_hiddenWanted; }
+    // A `game session` line without id, after the hub changed the session.
+    void sendSession() { _sendSession(ReqId{}, false); }
+
     // ── For extensions ───────────────────────────────────────────────────────
     void emit(JsonDocument& d) { _enqueue(d); }
     void emitLine(const char* line, int len) { _enqueueRaw(line, len); }
@@ -178,10 +192,11 @@ class Link : public Bridge::Listener {
             snprintf(line, sizeof(line),
                      "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
                      "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
-                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s}\n",
+                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s%s}\n",
                      mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
                      _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage, keymap,
-                     j.teacher ? ",\"teacher\":true" : "");
+                     j.teacher ? ",\"teacher\":true" : "",
+                     _io.hubJoin && _io.hubJoin(j.mac) ? ",\"hub\":true" : "");
         _enqueueRaw(line, len);
     }
 
@@ -235,6 +250,7 @@ class Link : public Bridge::Listener {
     bool _closing = false;
     bool _helloDone = false;
     bool _everBridge = false;
+    bool _hub = false;
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _dropped = 0;
@@ -730,7 +746,10 @@ class Link : public Bridge::Listener {
             if (_ext) _ext->addSpaces(spaces);
             // Features beyond the namespace versions: "lage2" = hold waehlen,
             // allow, hold with idle and belegung (2026-12-07).
-            d["caps"].to<JsonArray>().add("lage2");
+            JsonArray caps = d["caps"].to<JsonArray>();
+            caps.add("lage2");
+            // "hub": the hub's own actions as `game hub` lines (2026-12-07).
+            if (_hub) caps.add("hub");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);

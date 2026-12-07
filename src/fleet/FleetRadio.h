@@ -300,6 +300,11 @@ class FleetTable {
         _dirty--;
     }
 
+    // Entry i (0 to kMaxFleetDevices - 1), nullptr when unused.
+    const Entry* at(uint16_t i) const {
+        return _entries && i < kMaxFleetDevices && _entries[i].used ? &_entries[i] : nullptr;
+    }
+
     const Entry* find(const uint8_t* mac) const {
         if (!_entries) return nullptr;
         for (uint16_t i = 0; i < kMaxFleetDevices; i++)
