@@ -309,6 +309,14 @@ choice) in two lines. `scope` says which group: `round` or `self`.
   lines too if it is closed.
 - Close a round before the next one starts: the next round ends its sums.
 
+### `ended` in `game round`
+
+`{"ns":"game","cmd":"round","round":23431,"type":"idle","ended":true}`
+
+- Only for `idle` (`bad_field`, "only for idle"), a boolean (`bad_field`, "ended must be a boolean"); absent false. Fixed for a running round like `anonymous` (`round_fixed`).
+- Owner, 2026-11-28: a block of the quiz ended ("Runde beendet"). The console sends it with the final standings of each block. The devices fill the column once in white in reading direction (1.5 s), then the column goes dark and the ring glows steady white at the dimmed level until the next state. While login is open, the naming display takes precedence.
+- On the radio bit 4 of the `QuizState` header `flags`. Devices before this flag ignore it and stay dark as in every idle round.
+
 ### Teacher device (`game` event `teacher`)
 
 Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is a remote for the console and gives no answers.
