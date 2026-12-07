@@ -407,6 +407,13 @@ components:
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }
         lead: { const: true, description: 'the lead device: counts nowhere' }
+        mark:
+          type: array
+          description: 'the colour mark of a player under a pseudonym; the ring of the buzzer lights in it'
+          items: { type: string, enum: [red, green, yellow, blue, magenta, cyan] }
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
 
     HubAction:
       type: object

@@ -28,3 +28,9 @@ const HOLD_FROM_GATEWAY = Object.fromEntries(Object.entries(HOLD).map(([a, g]) =
 export const holdFromGateway = (h) => HOLD_FROM_GATEWAY[h] ?? null;
 // The orientations that meet a hold without allow.
 export const HOLD_MEETS = { upright: ['upright'], sideways: ['sideways', 'sideways-left'], flat: ['flat'] };
+
+// The colour mark of a player in a move round (gateway field mark): one
+// colour, or two that the buzzer's ring shows on opposite corners.
+export const MARK_COLORS = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'];
+export const markOf = (m) =>
+  Array.isArray(m) && (m.length === 1 || (m.length === 2 && m[0] !== m[1])) && m.every((c) => MARK_COLORS.includes(c)) ? [...m] : null;

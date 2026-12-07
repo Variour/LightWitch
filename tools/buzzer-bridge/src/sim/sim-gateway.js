@@ -2,7 +2,8 @@
 // and speaks the gateway's line protocol like the firmware (src/game/Link.h,
 // Bridge.h), including the anonymity rules: sums for anonymous rounds; for
 // players who chose anonymous the number with `hidden` (mode hidden) or sums
-// and pseudonyms (mode secret).
+// and pseudonyms (mode secret); in move rounds the colour marks of the
+// players under a pseudonym.
 //
 // The buzzers follow the round presets of docs/usb-link.md in a simplified
 // form; there is no radio, no loss and no LED output. The `config` and
@@ -28,6 +29,10 @@ const HOLDS = ['frei', 'waehlen', 'auto', 'hochkant', 'quer', 'liegend', 'fest']
 const LAGEN = ['hochkant', 'quer', 'quer-links', 'liegend'];
 // The orientations that meet a required hold without allow.
 const MEETS = { hochkant: ['hochkant'], quer: ['quer', 'quer-links'], liegend: ['liegend'] };
+// Colour marks of a move round (Bridge::_markAt): each colour alone, then each pair.
+const MARK_COLORS = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'];
+const MARKS_ALONE = MARK_COLORS.map((c) => [c]);
+const MARKS_PAIRED = MARK_COLORS.flatMap((a, i) => MARK_COLORS.slice(i + 1).map((b) => [a, b]));
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -645,6 +650,7 @@ export class SimGateway extends Emitter {
     d.kseq = 0;
     d.pending = null; // scale value not yet given (confirm enter)
     d.pseudo = 0;
+    d.mark = null;
   }
 
   _openFor(d, r) {
@@ -806,10 +812,53 @@ export class SimGateway extends Emitter {
     this._out(o);
   }
 
+  // In an anonymous move round every device but the lead goes by a
+  // pseudonym, in any other a device that chose anonymous (mode secret).
   _keyLine(d, r, key) {
     d.kseq = (d.kseq % 255) + 1;
-    if (this._selfAnon(d) && !this._hidden()) this._out({ ns: 'game', ev: 'key', n: this._pseudonym(d), anon: true, round: r.id, key, kseq: d.kseq });
-    else this._out({ ns: 'game', ev: 'key', n: d.n, round: r.id, key, kseq: d.kseq, lage: d.lage, ...(this._selfAnon(d) ? { hidden: true } : {}) });
+    const mark = this._markOf(d);
+    const m = mark ? { mark } : {};
+    if ((r.anonymous && !d.lead) || (this._selfAnon(d) && !this._hidden())) this._out({ ns: 'game', ev: 'key', n: this._pseudonym(d), anon: true, round: r.id, key, kseq: d.kseq, ...m });
+    else this._out({ ns: 'game', ev: 'key', n: d.n, round: r.id, key, kseq: d.kseq, lage: d.lage, ...(this._selfAnon(d) ? { hidden: true } : {}), ...m });
+  }
+
+  // A colour mark in a move round (Bridge::wantsMark): every device that goes
+  // by a pseudonym, also a device that chose anonymous in mode hidden.
+  _wantsMark(d) {
+    const r = this.round;
+    return !!r && r.type === 'move' && d.admitted && !d.lead && (r.anonymous || this._selfAnon(d));
+  }
+
+  _markOf(d) {
+    if (!this._wantsMark(d)) return null;
+    if (!d.mark) this._assignMarks();
+    return d.mark;
+  }
+
+  // Bridge::_assignMarks: the free marks of one colour first, then those of
+  // two, each group shuffled and handed out in random order.
+  _assignMarks() {
+    const need = this.devices.filter((d) => !d.mark && this._wantsMark(d));
+    if (need.length === 0) return;
+    const taken = new Set(this.devices.filter((d) => d.mark).map((d) => d.mark.join('+')));
+    const free = (list) => this._shuffle(list.filter((m) => !taken.has(m.join('+'))));
+    const pool = [...free(MARKS_ALONE), ...free(MARKS_PAIRED)].slice(0, need.length);
+    const all = [...MARKS_ALONE, ...MARKS_PAIRED];
+    for (const d of need) {
+      if (pool.length === 0) {
+        d.mark = all[Math.floor(this.random() * all.length)];
+        continue;
+      }
+      d.mark = pool.splice(Math.floor(this.random() * pool.length), 1)[0];
+    }
+  }
+
+  _shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(this.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
   }
 
   // Sums of the summed devices, as the firmware sends them (Link::_flushTally).

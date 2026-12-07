@@ -32,7 +32,7 @@ const allowed = {
   scale: ['min', 'max', 'red', 'green', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
   buzz: ['answers', 'firstOnly'],
   letgo: [],
-  move: [],
+  move: ['anonymous'],
   pause: ['ended'],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
 };
@@ -104,8 +104,8 @@ export function buildRound(args) {
     if (!isBool(args[flag])) throw bad(`${flag} must be a boolean`);
     if (args[flag]) fields[flag] = true;
   }
-  if (fields.anonymous && fields.type !== 'choice' && fields.type !== 'scale')
-    throw bad('anonymous only for choice and scale rounds');
+  if (fields.anonymous && fields.type !== 'choice' && fields.type !== 'scale' && fields.type !== 'move')
+    throw bad('anonymous only for choice, scale and move rounds');
   if (args.hold !== undefined) {
     if (!HOLDS.includes(args.hold)) throw bad(`hold must be one of ${HOLDS.join(', ')}`);
     if (fields.type === 'idle' && args.hold === 'fixed') throw bad('hold fixed does not go with preset pause');

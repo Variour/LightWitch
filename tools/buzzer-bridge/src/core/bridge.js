@@ -15,7 +15,7 @@ import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad, gatewayError } from './errors.js';
 import { answerKeys, buildRound } from './presets.js';
-import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, orientationFromGateway } from './names.js';
+import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, markOf, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { fleetStatus } from './fleet.js';
 
@@ -944,6 +944,7 @@ export class BridgeCore extends Emitter {
       ...(ev.teacher === true || this.players.get(ev.n)?.lead === true ? { lead: true } : {}),
       key: keyFromGateway(ev.key),
       ...(ev.lage ? { orientation: orientationFromGateway(ev.lage) } : {}),
+      ...(markOf(ev.mark) ? { mark: markOf(ev.mark) } : {}),
     });
   }
 

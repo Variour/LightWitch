@@ -194,7 +194,9 @@ player's answer in a `buzz` round with `answers`.
 
 `{round, player, key, orientation}` (plus `hidden`, or `anonymous` and then without
 `orientation`): one key press in a `move` round, in order per player, each
-press once. `key` is as the player sees it (after the orientation).
+press once. `key` is as the player sees it (after the orientation). `mark`: the player's colour mark in this round, one colour or two
+(`["red"]`, `["red", "blue"]`), for every player under a pseudonym; see
+[anonymity.md](anonymity.md#colour-marks-in-move).
 
 ### `input.action`
 

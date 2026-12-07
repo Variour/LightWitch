@@ -77,9 +77,18 @@ the bridge reports it.
 
 `{"preset": "move"}`
 
+| Option | Values | Default |
+|---|---|---|
+| `anonymous` | boolean: every player but the lead device under a pseudonym | false |
+
 - Every press of a direction key is one `input.key` event, in order per
   player, with no auto-repeat. The game logic (positions, collisions,
   winner) stays in your program.
+- Every player under a pseudonym (an anonymous round, or a player who chose
+  anonymous) gets a colour mark: their buzzer's ring lights in it for the
+  whole round, and their `input.key` events carry it as `mark`, one colour
+  or two. Draw the player's figure in the same colours, so everyone finds
+  their own. See [anonymity.md](anonymity.md#colour-marks-in-move).
 
 ## `pause`
 

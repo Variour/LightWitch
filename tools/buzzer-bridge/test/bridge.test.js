@@ -113,6 +113,37 @@ test('move: key presses, anonymous ones under a pseudonym', async () => {
   assert.equal(anon.orientation, undefined);
 });
 
+test('move: anonymous round, every player but the lead under a pseudonym with a colour mark', async () => {
+  const t = await ready({ named: 3, anonymous: 2, lead: 1 });
+  const start = await t.run('round.start', { preset: 'move', anonymous: true });
+  assert.equal(start.error, undefined);
+  const lead = t.players().find((p) => p.lead).number;
+  for (const p of t.players()) t.bridge.sim.press(p.number, 'up');
+  await t.tick(50);
+  const keys = t.events('input.key');
+  assert.equal(keys.length, 6);
+  const players = keys.filter((k) => !k.lead);
+  assert.ok(players.every((k) => k.anonymous && k.player >= 1000 && k.orientation === undefined));
+  const marks = players.map((k) => k.mark.join('+'));
+  assert.equal(new Set(marks).size, 5, 'one mark each');
+  assert.ok(players.every((k) => k.mark.length === 1), 'one colour each while they last');
+  const led = keys.find((k) => k.lead);
+  assert.deepEqual([led.player, led.anonymous, led.mark], [lead, undefined, undefined]);
+  // Not anonymous: only the players who chose anonymous carry a mark.
+  await t.run('round.start', { preset: 'move' });
+  for (const p of t.players()) t.bridge.sim.press(p.number, 'left');
+  await t.tick(50);
+  const next = t.events('input.key').slice(6);
+  assert.deepEqual(next.filter((k) => k.mark).length, 2);
+  assert.ok(next.filter((k) => k.mark).every((k) => k.anonymous));
+});
+
+test('anonymous only for choice, scale and move', async () => {
+  const t = await ready({ named: 1, anonymous: 0 });
+  const r = await t.run('round.start', { preset: 'buzz', anonymous: true });
+  assert.equal(r.error.code, 'bad_args');
+});
+
 test('lead device: held keys arrive as actions, never the centre key', async () => {
   const t = await ready({ named: 1, anonymous: 0, lead: 1 });
   const lead = t.players().find((p) => p.lead);

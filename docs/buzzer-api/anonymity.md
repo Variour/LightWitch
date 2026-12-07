@@ -74,8 +74,9 @@ always says which mode applies.
 
 ## Two ways to be anonymous
 
-- **Anonymous round**: `round.start` with `"anonymous": true` (`choice` and
-  `scale`). It holds for every player of that round, always at level 3.
+- **Anonymous round**: `round.start` with `"anonymous": true` (`choice`,
+  `scale` and `move`). It holds for every player of that round, always at
+  level 3; in `move` the lead device keeps its number.
 - **Anonymous player**: a player who chose Down while the presenter asked.
   It holds for the session until the player chooses again.
 
@@ -111,6 +112,27 @@ Every input event of an anonymous player carries the player's number and
 - `player.joined` shows that a player plays anonymously (`"named": false`),
   so a screen can count them, but no event ties such a player's answer to the
   number.
+
+## Colour marks in `move`
+
+In a `move` round the screen draws one figure per player, so an anonymous
+player needs a way to find their own figure. Every player under a
+pseudonym gets a colour mark for the round: the ring of their buzzer lights
+in it, and their [`input.key`](events.md#inputkey) events carry it:
+
+`{"round": 51234, "player": 4711, "anonymous": true, "key": "up", "mark": ["red", "blue"]}`
+
+- `mark` holds one colour or two of `red`, `green`, `yellow`, `blue`,
+  `magenta`, `cyan`. With two, the ring shows them on opposite corners:
+  draw the figure in both.
+- The gateway gives each colour alone first, then pairs, unique in the round
+  (21 marks), at random and in random order, so a mark says nothing about
+  the buzzer. New in every round, like the pseudonym.
+- A player who chose anonymous gets a mark in every `move` round, also at
+  level 2 (`hidden`); the lead device never does.
+- The mark shows on the buzzer, so anybody who looks at it knows the
+  player's figure. It is meant for moods and warm-ups, where the room sees
+  the picture and nobody's name.
 
 ## Why counts come only after closing
 
