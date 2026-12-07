@@ -89,6 +89,7 @@ class Bridge {
         uint8_t keySeq;      // move round: last kseq passed on, kNoKeySeq = none
         bool answerTaken;    // race: the value is the answering device's answer
         uint16_t pseudonym;  // its number in this round's lines, 0 = none yet
+        uint8_t mark;        // move round: its colour mark, kNoMark = none yet
         bool dirtyValue;
         bool dirtyDevice;
         uint32_t seenAt;  // bridge time of its last frame (hub display)
@@ -101,6 +102,7 @@ class Bridge {
         uint8_t kseq;
         uint8_t key;   // Key
         uint8_t lage;  // Lage, 0 = unknown: key is the physical one
+        bool anon;     // pressed in an anonymous round by a device other than the teacher
     };
 
     // Keys held and orientation of a device during login (QuizLive), waiting
@@ -541,6 +543,26 @@ class Bridge {
         return d.pseudonym;
     }
 
+    // A device that goes by a colour mark in the running round (owner,
+    // 2026-12-07): in a move round each device that plays under a pseudonym,
+    // that is every device but the teacher device in an anonymous move round
+    // and each device that plays anonymously by its own choice in any other.
+    bool wantsMark(uint16_t n) const {
+        if (_round.type != RoundType::Move) return false;
+        const Device& d = _devs[n];
+        if (d.hasStatus && d.teacher) return false;
+        return _round.anonymous || selfAnonymous(n);
+    }
+
+    // The colour mark of device n in this round, kNoMark if it goes without
+    // one: given on first use, unique while the marks last, gone with the
+    // next round (_assignMarks).
+    uint8_t markOf(uint16_t n) {
+        if (!_devs || n < 1 || n > kMaxNumber || !wantsMark(n)) return kNoMark;
+        if (_devs[n].mark == kNoMark) _assignMarks();
+        return _devs[n].mark;
+    }
+
     // The device behind a pseudonym of this round, 0 = none.
     uint16_t numberOfPseudonym(uint16_t p) const {
         if (!_devs || p < kPseudonymMin) return 0;
@@ -738,6 +760,85 @@ class Bridge {
                       sizeof(m) - from) == 0;
     }
 
+    // The marks of the numbers first to first + count - 1, once any of them
+    // has one.
+    void _sendMarks(uint16_t first, uint8_t count) {
+        QuizMarksMsg mm{};
+        bool any = false;
+        for (uint8_t i = 0; i < count; i++) {
+            mm.mark[i] = markOf((uint16_t)(first + i));
+            if (mm.mark[i] != kNoMark) any = true;
+        }
+        if (!any) return;
+        _fillHeader(mm.h, kMsgQuizMarks);
+        mm.session = _session;
+        mm.roundId = _round.id;
+        mm.first = first;
+        mm.count = count;
+        _send(&mm, kQuizMarksHeadLen + count);
+    }
+
+    // Gives every device that wants a mark and has none a free one: the marks
+    // of one colour first, then those of two, each group drawn at random and
+    // handed out in random order, so a mark says nothing about the number.
+    // Once all are given, any mark again.
+    void _assignMarks() {
+        constexpr uint8_t kN = sizeof(kMarkColors);
+        constexpr uint8_t kAll = kN + kN * (kN - 1) / 2;
+        uint16_t need = 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].mark == kNoMark && wantsMark(n)) need++;
+        if (need == 0) return;
+        uint8_t pool[kAll];
+        uint8_t count = 0, alone = 0;
+        for (uint8_t i = 0; i < kAll; i++) {
+            uint8_t m = _markAt(i);
+            if (_markTaken(m)) continue;
+            pool[count++] = m;
+            if (i < kN) alone = count;
+        }
+        _shuffle(pool, alone);
+        _shuffle(pool + alone, (uint8_t)(count - alone));
+        uint8_t give = count < need ? count : (uint8_t)need;
+        for (uint16_t n = 1; n <= _maxNumber; n++) {
+            Device& d = _devs[n];
+            if (d.mark != kNoMark || !wantsMark(n)) continue;
+            if (give == 0) {
+                d.mark = _markAt((uint8_t)_random(0, kAll - 1));
+                continue;
+            }
+            uint8_t i = (uint8_t)_random(0, give - 1);
+            d.mark = pool[i];
+            pool[i] = pool[--give];
+        }
+    }
+
+    // Mark i of all: first each colour alone, then each pair of colours.
+    static uint8_t _markAt(uint8_t i) {
+        constexpr uint8_t kN = sizeof(kMarkColors);
+        if (i < kN) return kMarkColors[i];
+        i = (uint8_t)(i - kN);
+        for (uint8_t a = 0; a < kN; a++)
+            for (uint8_t b = (uint8_t)(a + 1); b < kN; b++)
+                if (i-- == 0) return (uint8_t)(kMarkColors[a] | (kMarkColors[b] << 4));
+        return kMarkColors[0];
+    }
+
+    void _shuffle(uint8_t* a, uint8_t count) {
+        for (uint8_t i = count; i > 1; i--) {
+            uint8_t j = (uint8_t)_random(0, i - 1);
+            uint8_t t = a[i - 1];
+            a[i - 1] = a[j];
+            a[j] = t;
+        }
+    }
+
+    bool _markTaken(uint8_t m) const {
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].mark == m) return true;
+        return false;
+    }
+
     void _markStateChanged(uint32_t now) {
         _burstStep = 0;
         _nextStateAt = now;
@@ -791,6 +892,7 @@ class Bridge {
             uint32_t used = now - _round.answerAt;
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
+            if (move) _sendMarks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
         if (_round.hasInput) {
@@ -938,7 +1040,8 @@ class Bridge {
             if (dv.keySeq != kNoKeySeq && !seq8Newer(p.kseq, dv.keySeq)) continue;
             if (_keyCount >= kKeyQueueBridge) return;
             _keys[(_keyHead + _keyCount) % kKeyQueueBridge] =
-                KeyEvent{n, _round.id, p.kseq, p.key, p.lage};
+                KeyEvent{n,     _round.id, p.kseq,
+                         p.key, p.lage,    _round.anonymous && !(dv.hasStatus && dv.teacher)};
             _keyCount++;
             dv.keySeq = p.kseq;
         }
@@ -1071,6 +1174,7 @@ class Bridge {
         dv.keySeq = kNoKeySeq;
         dv.answerTaken = false;
         dv.pseudonym = 0;
+        dv.mark = kNoMark;
     }
 
     void _clearDevice(uint16_t n) {

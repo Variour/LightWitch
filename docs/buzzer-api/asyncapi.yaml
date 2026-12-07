@@ -74,13 +74,89 @@ components:
           type: string
           enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
-            round.end, review.set, sim.add, sim.press, sim.crowd, sim.list]
+            round.end, review.set, sim.add, sim.press, sim.turn, sim.crowd, sim.list,
+            session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
+            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
           then: { properties: { args: { $ref: '#/components/schemas/HelloArgs' } } }
         - if: { properties: { cmd: { const: round.start } } }
           then: { properties: { args: { $ref: '#/components/schemas/RoundStartArgs' } } }
+        - if: { properties: { cmd: { const: session.open } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SessionOpenArgs' } } }
+        - if: { properties: { cmd: { const: session.admission } } }
+          then: { properties: { args: { type: object, required: [mode], properties: { mode: { $ref: '#/components/schemas/Admission' } } } } }
+        - if: { properties: { cmd: { const: player.admit } } }
+          then: { properties: { args: { $ref: '#/components/schemas/PlayerAdmitArgs' } } }
+        - if: { properties: { cmd: { const: player.renumber } } }
+          then: { properties: { args: { $ref: '#/components/schemas/PlayerRenumberArgs' } } }
+        - if: { properties: { cmd: { const: round.open } } }
+          then: { properties: { args: { type: object, properties: { startInMs: { type: integer, minimum: 0, maximum: 5000 } } } } }
+        - if: { properties: { cmd: { const: round.end } } }
+          then: { properties: { args: { type: object, properties: { ended: { type: boolean } } } } }
+        - if: { properties: { cmd: { const: gateway.number } } }
+          then: { properties: { args: { $ref: '#/components/schemas/GatewayNumberArgs' } } }
+        - if: { properties: { cmd: { const: gateway.wifi } } }
+          then: { properties: { args: { $ref: '#/components/schemas/GatewayWifiArgs' } } }
+        - if: { properties: { cmd: { const: fleet.update } } }
+          then: { properties: { args: { type: object, properties: { pr: { type: integer, minimum: 1, maximum: 65535 } } } } }
+        - if: { properties: { cmd: { const: fleet.charge } } }
+          then: { properties: { args: { type: object, required: [target], properties: { target: { $ref: '#/components/schemas/ChargeTarget' } } } } }
+        - if: { properties: { cmd: { const: fleet.maintenance } } }
+          then: { properties: { args: { type: object, required: [buzzer], properties: { buzzer: { $ref: '#/components/schemas/Buzzer' } } } } }
+        - if: { properties: { cmd: { const: fleet.brightness } } }
+          then: { properties: { args: { type: object, required: [level], properties: { level: { type: integer, minimum: 0, maximum: 255 } } } } }
+
+    Admission:
+      type: string
+      enum: [auto, manual]
+      description: auto - the bridge admits every buzzer that joins while login is open; manual - it waits for player.admit
+    Buzzer:
+      description: a buzzer's address (MAC); stays the same when its number changes
+      type: string
+      pattern: '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$'
+    ChargeTarget:
+      type: string
+      enum: [store, event]
+      description: store - 80 %; event - 100 %
+
+    SessionOpenArgs:
+      type: object
+      properties:
+        channel: { type: integer, minimum: 1, maximum: 13 }
+        anonymity: { type: string, enum: [hidden, secret] }
+        ask: { type: boolean }
+        admission: { $ref: '#/components/schemas/Admission' }
+        fleet: { type: integer, minimum: 0, maximum: 65535, description: 'the fleet the session invites; 0 - every buzzer' }
+
+    PlayerAdmitArgs:
+      type: object
+      required: [buzzer]
+      properties:
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        number: { type: integer, minimum: 1, maximum: 999, description: 'default: its stored number if free, else the lowest free one' }
+
+    PlayerRenumberArgs:
+      type: object
+      required: [player, number]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        number: { type: integer, minimum: 1, maximum: 999 }
+
+    GatewayNumberArgs:
+      type: object
+      properties:
+        number:
+          description: left out - read; null - clear; 1-999 - set
+          oneOf: [{ type: integer, minimum: 1, maximum: 999 }, { type: 'null' }]
+
+    GatewayWifiArgs:
+      type: object
+      required: [ssid, password]
+      properties:
+        ssid: { type: string, minLength: 1, description: 1-32 bytes in UTF-8 }
+        password: { type: string, pattern: '^([\x20-\x7e]{8,63})?$', description: 'empty for an open network; never echoed' }
 
     HelloArgs:
       type: object
@@ -112,9 +188,11 @@ components:
         type: { type: string, enum: [choice, scale, buzz, letgo, move], description: custom only }
         keys: { type: array, items: { $ref: '#/components/schemas/Key' }, description: custom only }
         input: { type: object, description: custom only; see docs/game-building-blocks.md }
-        hold: { type: string, enum: [free, auto, upright, sideways, flat, fixed] }
+        hold: { type: string, enum: [free, choose, auto, upright, sideways, flat, fixed] }
+        allow: { type: array, minItems: 1, uniqueItems: true, items: { type: string, enum: [upright, sideways, sideways-left, flat] }, description: 'with hold choose, auto, upright, sideways or flat' }
         announce: { type: boolean }
         startInMs: { type: integer, minimum: 0, maximum: 5000 }
+        ended: { type: boolean, description: 'pause only: the buzzers show that a block of the game ended' }
         meta: {}
 
     Reply:
@@ -132,8 +210,10 @@ components:
               type: string
               enum: [bad_json, bad_request, unknown_cmd, no_hello, version, bad_args, not_allowed, control_taken,
                 no_session, no_round, bad_round, bad_phase, bad_field, round_fixed, gateway, no_simulator,
-                unknown_player, unauthorized, internal]
+                unknown_player, unauthorized, internal,
+                unsupported, session_active, busy, store_failed, admit_timeout, unknown_ns]
             message: { type: string }
+            field: { type: string, description: 'the field a gateway refusal names' }
 
     Event:
       type: object
@@ -143,10 +223,13 @@ components:
           type: string
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
-            input.answer, input.hold, input.key, input.action]
+            input.answer, input.hold, input.key, input.action, hub.action,
+            buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key, gateway.error, fleet.status]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
+        - if: { properties: { ev: { const: bridge.status } } }
+          then: { properties: { data: { $ref: '#/components/schemas/GatewayStatus' } } }
         - if: { properties: { ev: { const: session.state } } }
           then: { properties: { data: { $ref: '#/components/schemas/SessionData' } } }
         - if: { properties: { ev: { const: player.joined } } }
@@ -161,10 +244,50 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/InputBuzz' } } }
         - if: { properties: { ev: { const: input.key } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputKey' } } }
+        - if: { properties: { ev: { const: buzzer.waiting } } }
+          then: { properties: { data: { $ref: '#/components/schemas/BuzzerWaiting' } } }
+        - if: { properties: { ev: { const: buzzer.pressed } } }
+          then: { properties: { data: { $ref: '#/components/schemas/BuzzerPressed' } } }
+        - if: { properties: { ev: { const: gateway.restarted } } }
+          then: { properties: { data: { type: object, required: [round], properties: { round: { type: [integer, 'null'] } } } } }
+        - if: { properties: { ev: { const: gateway.key } } }
+          then: { properties: { data: { type: object, required: [key], properties: { key: { $ref: '#/components/schemas/Key' } } } } }
+        - if: { properties: { ev: { const: gateway.error } } }
+          then: { properties: { data: { $ref: '#/components/schemas/GatewayError' } } }
+        - if: { properties: { ev: { const: fleet.status } } }
+          then: { properties: { data: { $ref: '#/components/schemas/FleetStatus' } } }
+        - if: { properties: { ev: { const: hub.action } } }
+          then: { properties: { data: { $ref: '#/components/schemas/HubAction' } } }
+
+    GatewayStatus:
+      type: object
+      required: [connected, simulated, port, firmware, mac, features, detail]
+      properties:
+        connected: { type: boolean, description: 'true once the bridge knows the gateway''s session state (hello and session replay)' }
+        simulated: { type: boolean }
+        port: { type: [string, 'null'] }
+        firmware: { type: [string, 'null'] }
+        mac: { type: [string, 'null'] }
+        features:
+          type: array
+          items: { type: string }
+          description: 'sorted; verdict, countdown, fleet, config, and more from later firmware'
+        detail: { type: [string, 'null'] }
+        stats:
+          description: state.get only - counters of the gateway's last pong
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                uptimeMs: { type: integer }
+                rxFrames: { type: integer }
+                txFrames: { type: integer }
+                rxOverflow: { type: integer }
+                dropped: { type: integer }
 
     SessionData:
       type: object
-      required: [active, login, channel, anonymity, ask]
+      required: [active, login, channel, anonymity, ask, admission, fleet]
       properties:
         active: { type: boolean }
         login: { type: boolean }
@@ -173,12 +296,16 @@ components:
           description: hidden (level 2, default) - the computer knows who pressed what and does not show it; secret (level 3) - it never learns it
           oneOf: [{ type: string, enum: [hidden, secret] }, { type: 'null' }]
         ask: { type: boolean, description: 'the players are asked to choose name or anonymous (session.ask)' }
+        admission: { oneOf: [{ $ref: '#/components/schemas/Admission' }, { type: 'null' }] }
+        fleet: { type: [integer, 'null'], description: 'the fleet the session invites; 0 - every buzzer' }
 
     PlayerData:
       type: object
-      required: [number, named, lead]
+      required: [number, buzzer, online, named, lead]
       properties:
         number: { type: integer, minimum: 1, maximum: 999 }
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        online: { type: boolean, description: 'heard from within the last 40 s' }
         named: { type: boolean, description: 'true - plays visibly; false - anonymously' }
         chosen: { type: boolean, description: 'the player chose name or anonymous; false - no choice, plays visibly' }
         lead: { type: boolean }
@@ -186,6 +313,8 @@ components:
         charging: { type: boolean }
         rssi: { type: [integer, 'null'] }
         orientation: { $ref: '#/components/schemas/Orientation' }
+        mapping: { $ref: '#/components/schemas/Orientation' }
+        meets: { type: [boolean, 'null'], description: 'meets the orientation the round asks for; null when it asks for none' }
         firmware: { type: [string, 'null'] }
 
     RoundData:
@@ -206,13 +335,18 @@ components:
             green: { type: integer }
             rainbow: { type: boolean }
             via: { type: string }
+            start: { type: [integer, 'null'], description: 'the start value in force' }
         players: { type: integer }
         correct: { type: integer }
         winner: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
         verdict: { type: string, enum: [right, wrong] }
         answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
+        ended: { const: true, description: 'a pause that shows the end of a block' }
+        hold: { type: string, enum: [free, choose, auto, upright, sideways, flat, fixed] }
+        allow: { type: array, items: { type: string, enum: [upright, sideways, sideways-left, flat] } }
         meta: {}
         adopted: { type: boolean }
+        hub: { const: true, description: 'a round the hub started from its own menu' }
 
     TallyData:
       type: object
@@ -230,6 +364,9 @@ components:
               properties:
                 scope: { type: string, enum: [round, players] }
                 answered: { type: integer }
+                counts:
+                  description: once complete, the answers that reached the bridge only as sums; null while open
+                  oneOf: [{ type: object, additionalProperties: { type: integer } }, { type: 'null' }]
 
     InputChoice:
       type: object
@@ -239,9 +376,11 @@ components:
         player: { type: integer, minimum: 1, maximum: 999 }
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         answer: { type: integer }
+        lead: { const: true, description: 'the lead device: counts nowhere' }
         key: { oneOf: [{ $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }] }
         ms: { type: integer }
         late: { type: boolean }
+        orientation: { $ref: '#/components/schemas/Orientation' }
 
     InputBuzz:
       type: object
@@ -251,9 +390,11 @@ components:
         player: { $ref: '#/components/schemas/Player' }
         anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
-        rank: { type: integer }
+        rank: { type: [integer, 'null'], description: 'null for the lead device' }
+        lead: { const: true, description: 'the lead device: counts nowhere' }
         ms: { type: integer }
         late: { type: boolean }
+        orientation: { $ref: '#/components/schemas/Orientation', description: 'not with anonymous' }
 
     InputKey:
       type: object
@@ -265,3 +406,76 @@ components:
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }
+        lead: { const: true, description: 'the lead device: counts nowhere' }
+        mark:
+          type: array
+          description: 'the colour mark of a player under a pseudonym; the ring of the buzzer lights in it'
+          items: { type: string, enum: [red, green, yellow, blue, magenta, cyan] }
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+
+    HubAction:
+      type: object
+      required: [action, done]
+      properties:
+        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, next, back] }
+        done: { type: boolean, description: 'true: the hub did it; false: a wish for the client' }
+        round: { type: integer }
+        correct: { type: integer }
+        player: { $ref: '#/components/schemas/Player' }
+        verdict: { type: string, enum: [right, wrong] }
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        on: { type: boolean }
+        anonymity: { type: string, enum: [hidden, secret] }
+        preset: { type: string, enum: [choice, buzz, scale] }
+        answers: { type: array, items: { $ref: '#/components/schemas/AnswerKey' } }
+        anonymous: { const: true }
+        seconds: { type: integer, minimum: 1 }
+
+    BuzzerWaiting:
+      type: object
+      required: [buzzer, number, lead]
+      properties:
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        number: { type: [integer, 'null'], description: 'its stored number' }
+        lead: { type: boolean }
+        battery: { type: [integer, 'null'] }
+        charging: { type: boolean }
+        firmware: { type: [string, 'null'] }
+
+    BuzzerPressed:
+      type: object
+      required: [buzzer, player]
+      properties:
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        player: { type: [integer, 'null'], description: 'its number when it is a player' }
+
+    GatewayError:
+      type: object
+      required: [code, message, field]
+      properties:
+        code: { type: [string, 'null'] }
+        message: { type: [string, 'null'] }
+        field: { type: [string, 'null'] }
+
+    FleetStatus:
+      type: object
+      required: [buzzer]
+      properties:
+        buzzer: { $ref: '#/components/schemas/Buzzer' }
+        number: { type: [integer, 'null'] }
+        state: { type: [string, 'null'], enum: [active, charging, standby, null] }
+        battery: { type: [integer, 'null'] }
+        voltage: { type: [integer, 'null'], description: mV }
+        charging: { type: [string, 'null'], enum: [charging, full, discharging, fault, none, null] }
+        target: { oneOf: [{ $ref: '#/components/schemas/ChargeTarget' }, { type: 'null' }] }
+        usb: { type: [boolean, 'null'] }
+        wifi: { type: [boolean, 'null'] }
+        firmware: { type: [string, 'null'] }
+        update: { type: [string, 'null'], enum: [idle, checking, downloading, installing, failed, null] }
+        progress: { type: [integer, 'null'] }
+        updateError: { type: [string, 'null'] }
+        error: { type: [integer, 'null'], description: error bits, see docs/usb-link.md }
+        rssi: { type: [integer, 'null'] }
+        age: { type: [integer, 'null'], description: seconds since the report }

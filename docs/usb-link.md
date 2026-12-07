@@ -230,11 +230,12 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
-- For `choice` and `scale` (`bad_field`, "only for scale and choice"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
+- For `choice`, `scale` and `move` (`bad_field`, "only for scale, choice and move"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
 - Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
+- In a `move` round (owner, 2026-12-07, Felder ganz anonym): every device but the teacher device sends its `key` lines under a pseudonym with its colour mark, in both anonymity modes, see "Colour marks in move rounds" below. The teacher device's lines keep its number.
 
 ### Three levels of anonymity (owner, 2026-12-04)
 
@@ -274,6 +275,30 @@ a value or a key press of such a device to its number:
 - `join`, `device`, `live` and `teacher` lines keep the number: the console
   sees who takes part, never what the device answered.
 - A device chooses during login only, so its choice holds for a whole round.
+
+### Colour marks in move rounds (owner, 2026-12-07)
+
+In a `move` round each device that plays under a pseudonym gets a colour
+mark: every device but the teacher device in an anonymous round, each device
+that plays anonymously by its own choice in any other. Its ring lights in the
+mark for the whole round, and its `key` lines carry it, so the console draws
+the pill of the pseudonym in the same colours and every player finds their
+own:
+
+`{"ns":"game","ev":"key","n":4711,"anon":true,"round":23417,"key":"up","kseq":3,"mark":["red","blue"]}`
+
+- `mark` lists one colour, or two: then the ring shows the first on the lower
+  left and upper right corner, the second on the other two. Draw such a pill
+  in both colours.
+- Colours: `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`. The bridge
+  gives each colour alone first, then pairs of two, unique in the round; past
+  21 devices marks repeat. It draws them at random and hands them out in
+  random order, so a mark says nothing about the device number. New in every
+  round, like the pseudonym.
+- In the mode `hidden` a device that plays anonymously by its own choice
+  carries its mark in its `key` lines with the number and `"hidden":true`.
+- On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
+  `QuizState` page of the round.
 
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
 
@@ -770,6 +795,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 | `key` | `up`, `right`, `down`, `left`: logical with `lage`, the physical key without it; `enter`, `buzz` |
 | `kseq` | the device's press counter |
 | `lage` | the orientation the press was read in; left out when unknown |
+| `mark` | the device's colour mark in this round, see "Colour marks in move rounds"; left out when it has none |
 
 - The bridge passes a press on once its line has room in the bridge's queue
   (64 presses); the device repeats the others. Key lines come before
@@ -777,7 +803,9 @@ Every level is scaled to the device's brightness (at least one LED step).
 - The game logic (positions, winner) stays in the console.
 - Device display (provisional): the keys of the round glow dimmed in the
   round's key colour while open, buzz on the ring; a press pulses its key
-  (buzz: the ring) until acknowledged.
+  (buzz: the ring) until acknowledged. A device with a colour mark shows the
+  mark on the ring for the whole round instead, open and closed; a buzz
+  press pulses the mark.
 - With both `enter` and `buzz` in `keys`, holding them does not leave the
   session while the round is announced or open; the 3 s of the leave
   combination count from the close on.

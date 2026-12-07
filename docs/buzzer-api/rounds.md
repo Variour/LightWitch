@@ -45,6 +45,10 @@ the bridge reports it.
 - Events: `input.value`, `input.release`, `round.tally`.
 - With `start`, a player who never taps reports nothing: count them as
   `start` if the game wants that.
+- `start` goes only to a gateway that knows it. The bridge asks the gateway
+  once per firmware build, with the running round, so start a scale with
+  `start` after another round. The round data's `scale.start` shows the
+  start value in force (null: the first tap sets the middle).
 
 ## `buzz`: who is first
 
@@ -60,7 +64,8 @@ the bridge reports it.
 ## `letgo`: who holds out longest
 
 `{"preset": "letgo", "announce": true}`, then `round.open` (optionally with
-`startInMs` on `round.start` instead of `announce`).
+`startInMs` for a shared start after the open; or `startInMs` on
+`round.start` instead of `announce`).
 
 - Players hold the big button before the start. Letting go after the start
   reports `input.hold` with `state: "released"` and the moment `ms`.
@@ -72,13 +77,23 @@ the bridge reports it.
 
 `{"preset": "move"}`
 
+| Option | Values | Default |
+|---|---|---|
+| `anonymous` | boolean: every player but the lead device under a pseudonym | false |
+
 - Every press of a direction key is one `input.key` event, in order per
   player, with no auto-repeat. The game logic (positions, collisions,
   winner) stays in your program.
+- Every player under a pseudonym (an anonymous round, or a player who chose
+  anonymous) gets a colour mark: their buzzer's ring lights in it for the
+  whole round, and their `input.key` events carry it as `mark`, one colour
+  or two. Draw the player's figure in the same colours, so everyone finds
+  their own. See [anonymity.md](anonymity.md#colour-marks-in-move).
 
 ## `pause`
 
 `{"preset": "pause"}`: no round; the buzzers rest. Same as `round.end`.
+With `"ended": true` they show that a block of the game ended.
 
 ## `custom`: your own input rule
 
@@ -105,17 +120,35 @@ hundreds of players.
 
 The rule's details are in [game-building-blocks.md](../game-building-blocks.md).
 
-## Orientation (`hold`)
+## Orientation (`hold`, `allow`)
 
-Buzzers can be held upright or sideways; the directions always count as the
-player sees them. `hold` sets how a round deals with turning:
+Buzzers can be held upright, sideways or lie flat; the directions always
+count as the player sees them. A buzzer turns its key mapping only when the
+game asks for it. `hold` sets the request of a round, also of a `pause`
+between rounds:
 
 | `hold` | Meaning |
 |---|---|
-| `free` (default) | a clear new orientation is offered on the buzzer; the center key takes it |
-| `auto` | a clear new orientation switches by itself |
-| `upright`, `sideways`, `flat` | the round expects this orientation |
-| `fixed` | the mapping stays as it is |
+| `free` (default) | the key mapping in use stays |
+| `choose` | the buzzer offers the orientation it stands in; the center key takes it. Use it once at the start, e.g. with a `pause` after the login |
+| `auto` | the buzzer takes a new orientation by itself after 2 s |
+| `upright`, `sideways`, `flat` | every buzzer takes this mapping at once, e.g. "lay the buzzers down" (`flat`) or "take them in your hand" (`upright`). A buzzer that does not stand in it takes no input until it does |
+| `fixed` | the mapping in use when the round opens stays (not with `pause`) |
+
+`allow` lists the orientations that count: `upright`, `sideways`,
+`sideways-left`, `flat`, each once. With `choose` and `auto` only these are
+taken; with `upright`, `sideways` and `flat` these meet the request, and the
+list holds the hold's orientation (for `sideways`: `sideways` or
+`sideways-left`). Without `allow` all count; `sideways` is then met by
+`sideways` and `sideways-left`.
+
+Each player's `meets` (in `player.joined` and `player.changed`) says who
+meets the request: true or false while a round or pause asks with `choose`,
+`upright`, `sideways` or `flat`, else null. With `choose` a player meets it
+once the buzzer took the orientation it stands in (`mapping` equals
+`orientation`, or it lies flat). `choose`, `allow` and a `hold` with `pause`
+need the gateway feature `lage2` (`unsupported` otherwise); update the
+gateway and every buzzer first.
 
 ## What the buzzers show
 

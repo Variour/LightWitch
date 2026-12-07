@@ -304,10 +304,26 @@ inline void renderReview(const Participant& p, Rgb* px) {
     }
 }
 
+// A colour mark on the ring (QuizMarksMsg): colour A on the lower left and
+// upper right corner, colour B on the other two.
+inline void renderMark(uint8_t mark, uint8_t level, Rgb* px) {
+    Rgb a = scaleRgb(colorRgb(markColorA(mark)), level);
+    Rgb b = scaleRgb(colorRgb(markColorB(mark)), level);
+    // kZones.ring: lower left, upper left, upper right, lower right.
+    px[kZones.ring[0]] = a;
+    px[kZones.ring[1]] = b;
+    px[kZones.ring[2]] = a;
+    px[kZones.ring[3]] = b;
+}
+
 // Move round (provisional display): the direction keys glow dimmed in the
-// round's colour while open; each unacknowledged press pulses its key.
+// round's colour while open; each unacknowledged press pulses its key. A
+// device with a colour mark (owner, 2026-12-07) shows it on the ring for the
+// whole round; a press of the buzzer pulses the mark.
 inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
+    uint8_t mark = p.mark();
+    if (mark != kNoMark) renderMark(mark, kLevelBright, px);
     if (r.phase != Phase::Open) return;
     Lage l = p.inputLage();
     auto keyRgb = [&](Key k, uint8_t level) {
@@ -317,13 +333,16 @@ inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
         if (!(r.keyMask & (1u << (uint8_t)k))) continue;
         px[logicalLed(l, k)] = keyRgb(k, kLevelDimmed);
     }
-    // The buzzer shows on the ring.
-    if (r.keyMask & (1u << (uint8_t)Key::Buzz))
+    // The buzzer shows on the ring, unless the mark has it.
+    if ((r.keyMask & (1u << (uint8_t)Key::Buzz)) && mark == kNoMark)
         fillRing(kZones, px, keyRgb(Key::Buzz, kLevelDimmed));
     for (uint8_t i = 0; i < p.pressCount(); i++) {
         const Participant::Press& pr = p.press(i);
         if (pr.physical == Key::Buzz) {
-            fillRing(kZones, px, keyRgb(pr.key, pulseLevel(now)));
+            if (mark != kNoMark)
+                renderMark(mark, pulseLevel(now), px);
+            else
+                fillRing(kZones, px, keyRgb(pr.key, pulseLevel(now)));
             continue;
         }
         uint8_t led = kZones.keyLed(pr.physical);

@@ -1,6 +1,6 @@
 // Round presets of the public API, turned into the fields of the gateway's
 // `game round` (docs/usb-link.md).
-import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, keyToGateway, holdToGateway } from './names.js';
+import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGateway, holdToGateway, orientationToGateway } from './names.js';
 import { bad } from './errors.js';
 
 export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom'];
@@ -32,11 +32,11 @@ const allowed = {
   scale: ['min', 'max', 'red', 'green', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
   buzz: ['answers', 'firstOnly'],
   letgo: [],
-  move: [],
-  pause: [],
+  move: ['anonymous'],
+  pause: ['ended'],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
 };
-const COMMON = ['preset', 'hold', 'announce', 'startInMs', 'meta'];
+const COMMON = ['preset', 'hold', 'allow', 'announce', 'startInMs', 'meta'];
 
 // The gateway fields of a new round (without round and phase), plus what the
 // bridge keeps about it: { fields, info }.
@@ -48,7 +48,7 @@ export function buildRound(args) {
     if (!COMMON.includes(k) && !allowed[preset].includes(k)) throw bad(`${k} does not go with preset ${preset}`);
 
   const fields = { type: preset === 'custom' ? null : GATEWAY_TYPES[preset] };
-  const info = { preset, answers: null, scale: null };
+  const info = { preset, answers: null, scale: null, hold: null, allow: null };
 
   if (preset === 'choice') {
     info.answers = answerKeys(args.answers ?? 4);
@@ -67,6 +67,7 @@ export function buildRound(args) {
       if (info.scale.rainbow) throw bad('start does not go with display rainbow');
       if (!isInt(args.start) || args.start < info.scale.min || args.start > info.scale.max) throw bad('start must be min-max');
       fields.start = args.start;
+      info.scale.start = args.start;
     }
     if (args.confirm !== undefined) {
       if (!isBool(args.confirm)) throw bad('confirm must be a boolean');
@@ -82,6 +83,10 @@ export function buildRound(args) {
     fields.keys = { buzz: 'white' };
   } else if (preset === 'move') {
     fields.keys = Object.fromEntries(DIRECTIONS.map((k) => [k, 'white']));
+  } else if (preset === 'pause') {
+    // ended: a block of the game ended; the buzzers show it.
+    if (args.ended !== undefined && !isBool(args.ended)) throw bad('ended must be a boolean');
+    if (args.ended) fields.ended = true;
   } else if (preset === 'custom') {
     fields.type = CUSTOM_TYPES[args.type];
     if (!fields.type) throw bad(`type must be one of ${Object.keys(CUSTOM_TYPES).join(', ')}`);
@@ -99,12 +104,23 @@ export function buildRound(args) {
     if (!isBool(args[flag])) throw bad(`${flag} must be a boolean`);
     if (args[flag]) fields[flag] = true;
   }
-  if (fields.anonymous && fields.type !== 'choice' && fields.type !== 'scale')
-    throw bad('anonymous only for choice and scale rounds');
+  if (fields.anonymous && fields.type !== 'choice' && fields.type !== 'scale' && fields.type !== 'move')
+    throw bad('anonymous only for choice, scale and move rounds');
   if (args.hold !== undefined) {
-    if (fields.type === 'idle') throw bad('hold does not go with preset pause');
     if (!HOLDS.includes(args.hold)) throw bad(`hold must be one of ${HOLDS.join(', ')}`);
+    if (fields.type === 'idle' && args.hold === 'fixed') throw bad('hold fixed does not go with preset pause');
     fields.hold = holdToGateway(args.hold);
+    info.hold = args.hold;
+  }
+  if (args.allow !== undefined) {
+    const allow = args.allow;
+    if (!Array.isArray(allow) || allow.length === 0 || new Set(allow).size !== allow.length || !allow.every((o) => ORIENTATIONS.includes(o)))
+      throw bad(`allow must list different orientations of ${ORIENTATIONS.join(', ')}`);
+    if (!['choose', 'auto', 'upright', 'sideways', 'flat'].includes(info.hold)) throw bad('allow needs hold choose, auto, upright, sideways or flat');
+    if (HOLD_MEETS[info.hold] && !allow.some((o) => HOLD_MEETS[info.hold].includes(o)))
+      throw bad(`allow must hold the orientation of hold ${info.hold}`);
+    fields.allow = allow.map(orientationToGateway);
+    info.allow = [...allow];
   }
   if (args.startInMs !== undefined) {
     if (!isInt(args.startInMs) || args.startInMs < 0 || args.startInMs > 5000) throw bad('startInMs must be 0-5000');
@@ -122,7 +138,7 @@ function scaleFields(args, info) {
     throw bad('display must be zones or rainbow');
   if (args.display === 'rainbow') {
     for (const k of ['min', 'max', 'red', 'green']) if (args[k] !== undefined) throw bad(`${k} does not go with display rainbow`);
-    info.scale = { min: 1, max: 24, rainbow: true };
+    info.scale = { min: 1, max: 24, rainbow: true, start: null };
     return { display: 'rainbow', min: 1, max: 24 };
   }
   const min = args.min ?? 1;
@@ -135,7 +151,7 @@ function scaleFields(args, info) {
   const green = args.green ?? max - Math.max(0, third - 1);
   if (!isInt(red) || red < min || red >= max) throw bad('red must be min or more and below max');
   if (!isInt(green) || green <= red || green > max) throw bad('green must be above red and at most max');
-  info.scale = { min, max, red, green, rainbow: false };
+  info.scale = { min, max, red, green, rainbow: false, start: null };
   return { min, max, redMax: red, greenMin: green };
 }
 

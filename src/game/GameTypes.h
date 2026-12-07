@@ -38,6 +38,12 @@ enum class Color : uint8_t {
     Orange = 8,
 };
 static constexpr uint8_t kColorCount = 9;
+// Owner (2026-12-07): the colours of the marks in a move round
+// (QuizMarksMsg), each alone first, then two of them. White shows states,
+// orange sits between red and yellow; both stay out.
+static constexpr uint8_t kMarkColors[] = {(uint8_t)Color::Red,     (uint8_t)Color::Green,
+                                          (uint8_t)Color::Yellow,  (uint8_t)Color::Blue,
+                                          (uint8_t)Color::Magenta, (uint8_t)Color::Cyan};
 
 // Letgo (owner, 2026-11-10, "Wer traut sich am längsten"): hold the buzzer
 // before the start, let go after it; see kLetgoOff.

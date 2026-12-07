@@ -76,6 +76,8 @@ enum class MsgType : uint8_t {
     MeshTrace = 53,
     // Fleet: name, role and settings of a device for the hub (src/fleet/FleetFrames.h).
     FleetInfo = 60,
+    // Game session: the colour marks of a move round (src/game/GameFrames.h).
+    QuizMarks = 62,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -87,7 +89,8 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizKeys == game::kMsgQuizKeys &&
                   (uint8_t)MsgType::QuizRules == game::kMsgQuizRules &&
                   (uint8_t)MsgType::QuizTeacher == game::kMsgQuizTeacher &&
-                  (uint8_t)MsgType::QuizLive == game::kMsgQuizLive,
+                  (uint8_t)MsgType::QuizLive == game::kMsgQuizLive &&
+                  (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&
