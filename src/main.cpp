@@ -83,23 +83,38 @@ static ChannelManager channelMgr;
 static WifiElection wifiElection;
 static BatteryWebServer webServer;
 static MqttManager mqtt;
-// Heap-allocated once at startup to keep its ~26 KB out of the ESP32's
-// (esp32dev) static DRAM segment.
-static SceneSyncManager& sceneSync = *new SceneSyncManager();
-static PlaylistSyncManager playlistSync;
+
+// The large managers below are made at the start of setup(): PSRAM joins
+// the heap in initArduino(), after the global constructors, and these go
+// there on boards with PSRAM, which keeps internal RAM for WiFi and TLS.
+// Elsewhere they go on the heap, out of the ESP32's (esp32dev) static DRAM
+// segment. The memory is zeroed first, as for a static object.
+template <typename T>
+static T* makeLarge() {
+    void* p = nullptr;
+#if CONFIG_SPIRAM
+    if (psramFound()) p = heap_caps_calloc(1, sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (!p) p = calloc(1, sizeof(T));
+    if (!p) abort();
+    return new (p) T();
+}
+
+static SceneSyncManager* sceneSync = nullptr;
+static PlaylistSyncManager* playlistSync = nullptr;
 static ActionExecutor actionExecutor;
 static ButtonManager buttonManager;
 static AutomationManager automationManager;
-static EventLog eventLog;
+static EventLog* eventLog = nullptr;
 static BatteryMonitor battery;
 static PowerManager power;
 #if FEATURE_GAME
-// Heap-allocated once at startup, like sceneSync, to keep it out of the
-// ESP32's (esp32dev) static DRAM segment.
+// Heap-allocated once at startup to keep it out of the ESP32's (esp32dev)
+// static DRAM segment.
 static GameManager& gameSession = *new GameManager();
 static FleetManager fleetManager;
 // Multi-hop forwarding, transmit power and the mesh test (src/mesh/MeshRoute.h).
-static meshnet::Router meshRouter;
+static meshnet::Router* meshRouter = nullptr;  // makeLarge()
 static meshnet::MeshLink meshLink;
 static meshnet::LinkChain linkChain;
 static LedDriver* meshTestLed = nullptr;  // the Buzzerboard's 34 LEDs
@@ -654,6 +669,12 @@ void setup() {
     Logger::i("[sys] firmware %s  device: %s", FW_VERSION, Config::get().deviceName);
     beginUpdateTrial();
     tlsMemoryInPsram();
+    sceneSync = makeLarge<SceneSyncManager>();
+    playlistSync = makeLarge<PlaylistSyncManager>();
+    eventLog = makeLarge<EventLog>();
+#if FEATURE_GAME
+    meshRouter = makeLarge<meshnet::Router>();
+#endif
 
     // Bring up the device-wide I2C bus, if configured — shared by the sound
     // codec's control interface and any TCA9555-backed button (see
@@ -785,7 +806,7 @@ void setup() {
     });
     mqtt.setOnGroupSyncToggle([](const GroupConfig& g) { publishGroupSync(g); });
     mqtt.setOnLightOverride([](uint8_t lightIndex) { applyLightBrightnessOverride(lightIndex); });
-    mqtt.setOnSceneSyncEnabled([]() { sceneSync.onSyncEnabled(); });
+    mqtt.setOnSceneSyncEnabled([]() { sceneSync->onSyncEnabled(); });
     mqtt.setBatteryStatusProvider([]() { return battery.status(); });
     mqtt.setOnPlayFile([](uint8_t audioGroupId, const char* filename, bool loop) {
         triggerPlaySingleFile(audioGroupId, filename, loop);
@@ -859,7 +880,7 @@ void setup() {
         // ESP-NOW broadcasts aren't echoed back to their own sender (see
         // applyPlayAudioLocally above), so mac here always identifies a peer.
         const char* name = mesh.peers.nameFor(mac);
-        eventLog.record(name ? name : "unknown", eventType, payload);
+        eventLog->record(name ? name : "unknown", eventType, payload);
     });
     mesh.setBatteryStatusProvider([]() { return battery.status(); });
 
@@ -869,7 +890,7 @@ void setup() {
     // router passes fleet frames on (src/mesh/MeshRoute.h).
     mesh.setOnFleetFrame([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
         fleetManager.onFrame(mac, data, len, rssi);
-        meshRouter.push(mac, false, data, (size_t)len, rssi, millis());
+        meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
     });
     FleetManager::Io fio;
     fio.keysEnabled = [](bool enabled) {
@@ -928,15 +949,15 @@ void setup() {
         };
         uint8_t mac[6];
         WiFi.macAddress(mac);
-        meshRouter.begin(rio, mac, (int8_t)((int)WIFI_TX_POWER / 4), millis());
+        meshRouter->begin(rio, mac, (int8_t)((int)WIFI_TX_POWER / 4), millis());
     }
     mesh.setOnRouteFrame(
         [](const uint8_t* mac, bool toMe, const uint8_t* data, int len, int8_t rssi) {
-            meshRouter.push(mac, toMe, data, (size_t)len, rssi, millis());
+            meshRouter->push(mac, toMe, data, (size_t)len, rssi, millis());
         });
-    mesh.setOnSendResult([](const uint8_t* mac, bool ok) { meshRouter.pushSent(mac, ok); });
+    mesh.setOnSendResult([](const uint8_t* mac, bool ok) { meshRouter->pushSent(mac, ok); });
     gameSession.setSendFn(
-        [](const uint8_t* data, size_t len) { meshRouter.sendQuiz(data, len, millis()); });
+        [](const uint8_t* data, size_t len) { meshRouter->sendQuiz(data, len, millis()); });
     gameSession.setEnterQuietFn([](bool participant) { enterGameQuiet(participant); });
     gameSession.setHealthFn([]() {
         const auto& bs = battery.status();
@@ -948,13 +969,13 @@ void setup() {
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
     gameSession.begin(millis());
-    meshLink.begin(&meshRouter);
+    meshLink.begin(meshRouter);
     linkChain.begin(fleetManager.linkExtension(), &meshLink);
     gameSession.setLinkExtension(&linkChain);
 #endif
 #if FEATURE_DISPLAY
     hubUi.begin();
-    hubUi.setMesh(&meshRouter);
+    hubUi.setMesh(meshRouter);
     // The SD card after the display: on the C5 hub both share the SPI bus,
     // and the display's chip select is high from here on. Then a firmware
     // file on the card, with its progress on the display.
@@ -966,24 +987,24 @@ void setup() {
 #endif
 
     // Wire SceneSyncManager → MeshManager
-    sceneSync.setBroadcastFns(
+    sceneSync->setBroadcastFns(
         [](const char* id, uint32_t hash) { mesh.broadcastSceneForceSet(id, hash); },
         [](const char* id) { mesh.broadcastSceneRequest(id); },
         [](const SceneChunkMsg& msg) { mesh.broadcastSceneChunk(msg); },
         [](const SceneManifestMsg& msg) { mesh.broadcastSceneManifest(msg); });
-    sceneSync.setEditPushFn(
+    sceneSync->setEditPushFn(
         [](const char* id, uint32_t prevHash) { mesh.broadcastSceneEditPush(id, prevHash); });
-    sceneSync.setRequestManifestFn([]() { mesh.broadcastRequestManifest(); });
+    sceneSync->setRequestManifestFn([]() { mesh.broadcastRequestManifest(); });
 
     // Wire PlaylistSyncManager → MeshManager (mirrors SceneSyncManager above)
-    playlistSync.setBroadcastFns(
+    playlistSync->setBroadcastFns(
         [](const char* id, uint32_t hash) { mesh.broadcastPlaylistForceSet(id, hash); },
         [](const char* id) { mesh.broadcastPlaylistRequest(id); },
         [](const PlaylistChunkMsg& msg) { mesh.broadcastPlaylistChunk(msg); },
         [](const PlaylistManifestMsg& msg) { mesh.broadcastPlaylistManifest(msg); });
-    playlistSync.setEditPushFn(
+    playlistSync->setEditPushFn(
         [](const char* id, uint32_t prevHash) { mesh.broadcastPlaylistEditPush(id, prevHash); });
-    playlistSync.setRequestManifestFn([]() { mesh.broadcastRequestPlaylistManifest(); });
+    playlistSync->setRequestManifestFn([]() { mesh.broadcastRequestPlaylistManifest(); });
 
     // ── Mesh callbacks ────────────────────────────────────────────────────────
 
@@ -996,8 +1017,8 @@ void setup() {
     mesh.setOnPresence([](const uint8_t* mac, const char*, bool isNew) {
         publishTelemetry();
         if (isNew) {
-            sceneSync.onNewPeer(mac);
-            playlistSync.onNewPeer(mac);
+            sceneSync->onNewPeer(mac);
+            playlistSync->onNewPeer(mac);
         }
     });
 
@@ -1009,30 +1030,30 @@ void setup() {
     mesh.setOnHelloPeer([](const uint8_t*, const char*, const char*) { publishTelemetry(); });
 
     mesh.setOnSceneManifest(
-        [](const uint8_t* mac, const SceneManifestMsg* msg) { sceneSync.onManifest(mac, msg); });
+        [](const uint8_t* mac, const SceneManifestMsg* msg) { sceneSync->onManifest(mac, msg); });
     mesh.setOnSceneRequest(
-        [](const uint8_t* mac, const char* id) { sceneSync.onRequest(mac, id); });
-    mesh.setOnSceneChunk([](const SceneChunkMsg* msg) { sceneSync.onChunk(msg); });
-    mesh.setOnSceneForceSet([](const char* id, uint32_t hash) { sceneSync.onForceSet(id, hash); });
+        [](const uint8_t* mac, const char* id) { sceneSync->onRequest(mac, id); });
+    mesh.setOnSceneChunk([](const SceneChunkMsg* msg) { sceneSync->onChunk(msg); });
+    mesh.setOnSceneForceSet([](const char* id, uint32_t hash) { sceneSync->onForceSet(id, hash); });
     mesh.setOnSceneEditPush([](const uint8_t* mac, const char* id, uint32_t prevHash) {
-        sceneSync.onSceneEditPush(mac, id, prevHash);
+        sceneSync->onSceneEditPush(mac, id, prevHash);
     });
-    mesh.setOnRequestManifest([]() { sceneSync.onRequestManifest(); });
-    mesh.setOnSetSceneSync([](bool enabled) { sceneSync.onSetSceneSync(enabled); });
+    mesh.setOnRequestManifest([]() { sceneSync->onRequestManifest(); });
+    mesh.setOnSetSceneSync([](bool enabled) { sceneSync->onSetSceneSync(enabled); });
 
     mesh.setOnPlaylistManifest([](const uint8_t* mac, const PlaylistManifestMsg* msg) {
-        playlistSync.onManifest(mac, msg);
+        playlistSync->onManifest(mac, msg);
     });
     mesh.setOnPlaylistRequest(
-        [](const uint8_t* mac, const char* id) { playlistSync.onRequest(mac, id); });
-    mesh.setOnPlaylistChunk([](const PlaylistChunkMsg* msg) { playlistSync.onChunk(msg); });
+        [](const uint8_t* mac, const char* id) { playlistSync->onRequest(mac, id); });
+    mesh.setOnPlaylistChunk([](const PlaylistChunkMsg* msg) { playlistSync->onChunk(msg); });
     mesh.setOnPlaylistForceSet(
-        [](const char* id, uint32_t hash) { playlistSync.onForceSet(id, hash); });
+        [](const char* id, uint32_t hash) { playlistSync->onForceSet(id, hash); });
     mesh.setOnPlaylistEditPush([](const uint8_t* mac, const char* id, uint32_t prevHash) {
-        playlistSync.onPlaylistEditPush(mac, id, prevHash);
+        playlistSync->onPlaylistEditPush(mac, id, prevHash);
     });
-    mesh.setOnRequestPlaylistManifest([]() { playlistSync.onRequestManifest(); });
-    mesh.setOnSetPlaylistSync([](bool enabled) { playlistSync.onSetPlaylistSync(enabled); });
+    mesh.setOnRequestPlaylistManifest([]() { playlistSync->onRequestManifest(); });
+    mesh.setOnSetPlaylistSync([](bool enabled) { playlistSync->onSetPlaylistSync(enabled); });
 
     mesh.setOnPlayAudio([](const PlayAudioMsg& msg) { applyPlayAudioLocally(msg); });
     mesh.setOnStopAudio([](uint8_t audioGroupId) { applyStopAudioLocally(audioGroupId); });
@@ -1212,15 +1233,15 @@ void setup() {
             mesh.broadcastSetGroup(mac, lightIndex, groupId);
         },
 
-        &mesh.peers, &sceneSync,
+        &mesh.peers, sceneSync,
 
         [](const uint8_t* mac, bool enabled) { mesh.broadcastSetSceneSync(mac, enabled); },
 
         [](const char* id, const uint8_t* sourceMac) {
             if (sourceMac == nullptr) {
-                sceneSync.resolveWithLocal(id);
+                sceneSync->resolveWithLocal(id);
             } else {
-                sceneSync.setForcedAccept(id);
+                sceneSync->setForcedAccept(id);
                 mesh.broadcastSceneRequest(id);
             }
         },
@@ -1272,7 +1293,7 @@ void setup() {
     webServer.setOnSceneSaved(notifySceneUpdated);
     webServer.setOnGroupsChanged([]() { mqtt.resyncGroupDiscovery(); });
     webServer.setOnSceneListChanged([]() { mqtt.resyncGroupDiscovery(); });
-    sceneSync.setOnSceneListChanged([]() { mqtt.resyncGroupDiscovery(); });
+    sceneSync->setOnSceneListChanged([]() { mqtt.resyncGroupDiscovery(); });
     webServer.setOnClearMqtt([]() { mqtt.clearRetainedAndDisable(); });
     webServer.setOnSceneSyncChanged([]() { mqtt.publishSceneSyncState(); });
 
@@ -1335,13 +1356,13 @@ void setup() {
     webServer.setOnTestSound([](uint8_t idx) {
         if (idx < MAX_SOUNDS && Config::get().sounds[idx].exists) _sound.playTestMelody();
     });
-    sceneSync.setOnSceneSaved(notifySceneUpdated);
+    sceneSync->setOnSceneSaved(notifySceneUpdated);
 
-    webServer.setEventLog(&eventLog);
-    eventLog.setOnAppend([](const EventLogEntry& e) { webServer.pushEvent(e); });
-    eventLog.setOnClear([]() { webServer.pushEventsCleared(); });
+    webServer.setEventLog(eventLog);
+    eventLog->setOnAppend([](const EventLogEntry& e) { webServer.pushEvent(e); });
+    eventLog->setOnClear([]() { webServer.pushEventsCleared(); });
 
-    webServer.setPlaylistSync(&playlistSync);
+    webServer.setPlaylistSync(playlistSync);
     // idx/volume args no longer directly meaningful (volume now only applies
     // when that sound's volumeOverrideEnabled is set) — just re-resolve.
     webServer.setOnSoundVolumeChange([](uint8_t, uint8_t) { applyEffectiveVolume(); });
@@ -1367,7 +1388,11 @@ void setup() {
     // command-topic only, no state/discovery) and no PatternRunner-equivalent
     // consumer, so there's nothing for this callback to do yet.
 
-    Logger::i("[sys] ready");
+    Logger::i("[sys] ready (internal RAM %u free, %u block, DMA %u free, %u block)",
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     if (Config::get().checkUpdateOnStartup && !gameQuietBoot && !fleetChargingBoot) {
         if (Config::get().wifiSingleClientMode) {
             _startupUpdateCheckPending = true;
@@ -1401,13 +1426,13 @@ void loop() {
         if (bs.present) self.battery = bs.percent;
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
-        meshRouter.setSelf(self);
-        meshRouter.setRoot(gameSession.gatewayActive());
+        meshRouter->setSelf(self);
+        meshRouter->setRoot(gameSession.gatewayActive());
         // Below full power only while the session holds the radio or the mesh
         // test runs, and never with a WiFi connection.
-        meshRouter.setAdaptiveAllowed((gameSession.radioQuiet() || meshRouter.testActive()) &&
-                                      WiFi.status() != WL_CONNECTED);
-        meshRouter.tick(now);
+        meshRouter->setAdaptiveAllowed((gameSession.radioQuiet() || meshRouter->testActive()) &&
+                                       WiFi.status() != WL_CONNECTED);
+        meshRouter->tick(now);
     }
     // Every pass: the bridge repeats state at 50 ms and hops channels for 30 ms.
     gameSession.tick(now);
@@ -1522,8 +1547,8 @@ void loop() {
     if (!_otaActive && backgroundTick) {
         buttonManager.tick();
         if (!radioIdle) {
-            sceneSync.tick();
-            playlistSync.tick();
+            sceneSync->tick();
+            playlistSync->tick();
         }
     }
 
@@ -1537,10 +1562,10 @@ void loop() {
     if (!_otaActive && now - _lastPatternTickMs >= patternTickMs) {
         _lastPatternTickMs = now;
 #if FEATURE_GAME
-        if (meshTestLed && meshRouter.testActive() && !fleetManager.standby()) {
+        if (meshTestLed && meshRouter->testActive() && !fleetManager.standby()) {
             // Mesh test: the device's place in the tree over everything else.
             game::Rgb px[game::kLedCount];
-            meshnet::renderMeshTest(meshRouter, game::kBuzzerboardA0Zones, now, px);
+            meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardA0Zones, now, px);
             uint8_t lvl = GameManager::_showLevel();
             for (uint16_t i = 0; i < game::kLedCount; i++)
                 meshTestLed->setPixel(i, scaleToLevel(px[i].r, lvl), scaleToLevel(px[i].g, lvl),
