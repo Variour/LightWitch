@@ -560,8 +560,9 @@ class MeshManager {
         _send(data, len);
     }
 
-    // Sends one mesh routing frame (src/mesh/MeshRoute.h) or a relayed quiz
-    // frame as a broadcast, after the framing check of the receive path.
+    // Sends one mesh routing frame (src/mesh/MeshRoute.h), a relayed quiz
+    // frame or a relayed fleet command as a broadcast, after the framing check
+    // of the receive path.
     void broadcastRouteFrame(const uint8_t* data, size_t len) {
         if (!_ready || !_routeFrameOk(data, len)) return;
         _send(data, len);
@@ -719,6 +720,7 @@ class MeshManager {
     static bool _routeFrameOk(const uint8_t* data, size_t len) {
         if (len < 1) return false;
         if (meshnet::isMeshType(data[0])) return meshnet::meshFrameLenOk(data, len);
+        if (data[0] == fleet::kMsgFleetCommand) return fleet::fleetFrameLenOk(data, len);
         return game::quizFrameLenOk(data, len);
     }
 
@@ -1381,6 +1383,7 @@ class MeshManager {
             }
             case MsgType::MeshBeacon:
             case MsgType::MeshTopo:
+            case MsgType::MeshFleetUp:
             case MsgType::MeshTrace: {
                 if (!meshnet::meshFrameLenOk(data, (size_t)len)) return;
                 int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;

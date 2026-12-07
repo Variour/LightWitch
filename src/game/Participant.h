@@ -84,6 +84,8 @@ class Participant {
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
         bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
         bool anonymous = false;    // no result colours after the resolution (kStateAnonymous)
+        bool ended = false;        // idle after a block of the quiz ended (kStateEnded)
+        uint32_t endedMs = 0;      // when that was seen
         bool tilt = false;         // a scale whose value comes from the tilt (kStateTilt)
         bool hasStart = false;     // a zone scale starting at `correct` (kStateStart)
         bool review = false;       // the answer review is released (kStateReview)
@@ -748,6 +750,9 @@ class Participant {
             _round.firstOnly = (m.h.flags & kStateFirstOnly) != 0;
             _round.rainbow = (m.h.flags & kStateRainbow) != 0;
             _round.anonymous = (m.h.flags & kStateAnonymous) != 0;
+            bool ended = (m.h.flags & kStateEnded) != 0;
+            if (ended && !_round.ended) _round.endedMs = now;
+            _round.ended = ended;
             _round.tilt = (m.h.flags & kStateTilt) != 0;
             _round.hasStart = (m.h.flags & kStateStart) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
@@ -953,6 +958,7 @@ class Participant {
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
                ((m.h.flags & kStateAnonymous) != 0) == r.anonymous &&
+               ((m.h.flags & kStateEnded) != 0) == r.ended &&
                ((m.h.flags & kStateReview) != 0) == r.review &&
                ((m.h.flags & kStateTilt) != 0) == r.tilt &&
                ((m.h.flags & kStateStart) != 0) == r.hasStart && m.turn == r.answering &&

@@ -126,6 +126,7 @@ class Bridge {
         bool winnerWrong = false;  // the quizmaster rated the winner's answer wrong
         bool rainbow = false;      // scale of 24 steps shown as the rainbow
         bool anonymous = false;    // no result colours on the devices
+        bool ended = false;        // idle: a block of the quiz ended (kStateEnded)
         bool hasInput = false;     // link field `input`: sent as QuizRules
         InputRule input;
         bool tilt = false;      // scale whose value comes from the device's tilt
@@ -296,6 +297,7 @@ class Bridge {
             r.winnerWrong = c.winnerWrong;
             r.rainbow = c.rainbow;
             r.anonymous = c.anonymous;
+            r.ended = c.ended;
             r.hasInput = c.hasInput;
             if (c.hasInput) ruleToFrame(c.input, r.rules);
             r.tilt = c.tilt;
@@ -312,8 +314,8 @@ class Bridge {
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
             c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
-            c.anonymous != r.anonymous || !_sameInput(c, r) || c.tilt != r.tilt ||
-            c.hasStart != r.hasStart || c.start != r.start)
+            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
+            c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -554,6 +556,7 @@ class Bridge {
         bool winnerWrong = false;
         bool rainbow = false;
         bool anonymous = false;
+        bool ended = false;
         bool hasInput = false;
         QuizRulesMsg rules{};  // its frame, header filled at send
         bool tilt = false;
@@ -734,12 +737,12 @@ class Bridge {
     void _sendState(uint32_t now) {
         QuizStateMsg m{};
         _fillHeader(m.h, kMsgQuizState);
-        m.h.flags =
-            (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
-                      (_round.winnerWrong ? kStateWinnerWrong : 0) |
-                      (_round.rainbow ? kStateRainbow : 0) |
-                      (_round.anonymous ? kStateAnonymous : 0) | (_review ? kStateReview : 0) |
-                      (_round.tilt ? kStateTilt : 0) | (_round.hasStart ? kStateStart : 0));
+        m.h.flags = (uint8_t)((_round.firstOnly ? kStateFirstOnly : 0) |
+                              (_round.winnerWrong ? kStateWinnerWrong : 0) |
+                              (_round.rainbow ? kStateRainbow : 0) |
+                              (_round.anonymous ? kStateAnonymous : 0) |
+                              (_round.ended ? kStateEnded : 0) | (_review ? kStateReview : 0) |
+                              (_round.tilt ? kStateTilt : 0) | (_round.hasStart ? kStateStart : 0));
         m.session = _session;
         m.roundId = _round.id;
         m.stateSeq = _round.seq;

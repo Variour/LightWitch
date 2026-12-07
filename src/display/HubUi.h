@@ -53,6 +53,34 @@ class HubUi {
     // The mesh router (src/mesh/MeshRoute.h) for the Funk page and its test key.
     void setMesh(meshnet::Router* r) { _mesh = r; }
 
+    // No USB power at the hub's USB-C port (AXP2101), see HubBoard.
+    bool usbPowerLost() { return _board.usbPowerLost(); }
+
+    // Full screen while firmware comes from the SD card (src/update/SdUpdate.h):
+    // percent 0-100, or -1 when the install failed (shown for kSdFailMs; the
+    // normal pages follow with the next tick()).
+    void showSdUpdate(int percent) {
+        if (!_ok) return;
+        _frame->fillScreen(kBg);
+        _font(u8g2_font_helvB18_tf, kText);
+        _center(W / 2, 190, percent < 0 ? "Update fehlgeschlagen" : "Update von der SD-Karte");
+        _font(u8g2_font_helvR14_tf, kDim);
+        if (percent < 0) {
+            _center(W / 2, 240, "Datei endet jetzt auf .failed,");
+            _center(W / 2, 264, "der Hub startet wie bisher");
+        } else {
+            const int16_t bw = W - 4 * kPad, bx = 2 * kPad, by = 220;
+            _frame->drawRect(bx, by, bw, 20, kText);
+            _frame->fillRect(bx + 2, by + 2, (int16_t)((bw - 4) * percent / 100), 16, kText);
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%d %%", percent);
+            _center(W / 2, by + 50, buf);
+            _center(W / 2, by + 80, "Nicht ausschalten");
+        }
+        _flush();
+        if (percent < 0) delay(kSdFailMs);
+    }
+
     // Call every loop; draws at most every kFrameMs.
     void tick(const HubView& v, uint32_t now) {
         if (!_ok) return;
@@ -75,6 +103,7 @@ class HubUi {
     static constexpr int16_t kTestKeyW = 150;
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
+    static constexpr uint32_t kSdFailMs = 5000;
 
     static constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) { return rgb565(r, g, b); }
     static uint16_t rgb(game::Rgb c) { return rgb565(c.r, c.g, c.b); }

@@ -1,13 +1,14 @@
 # USB link
 
 A LightWitch device speaks NDJSON on its USB serial port (USB-Serial-JTAG on
-the ESP32-C5/S3, the UART bridge on the ESP32). One JSON object per line, at
+the ESP32-C5/S3, the UART bridge on the ESP32, TinyUSB CDC on the ESP32-S3
+hub next to its SD card drive). One JSON object per line, at
 most 512 bytes per line in both directions. Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
-Builds with `FEATURE_GAME=1` (esp32dev, esp32s3, esp32c5) have the link; the
-esp32c3 build does not.
+Builds with `FEATURE_GAME=1` (esp32dev, esp32s3, esp32c5 and the hubs
+esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
 
 ## Namespaces
 
@@ -308,6 +309,14 @@ choice) in two lines. `scope` says which group: `round` or `self`.
 - After `link hello` the round's `answered` comes again, and its `tally`
   lines too if it is closed.
 - Close a round before the next one starts: the next round ends its sums.
+
+### `ended` in `game round`
+
+`{"ns":"game","cmd":"round","round":23431,"type":"idle","ended":true}`
+
+- Only for `idle` (`bad_field`, "only for idle"), a boolean (`bad_field`, "ended must be a boolean"); absent false. Fixed for a running round like `anonymous` (`round_fixed`).
+- Owner, 2026-11-28: a block of the quiz ended ("Runde beendet"). The console sends it with the final standings of each block. The devices fill the column once in white in reading direction (1.5 s), then the column goes dark and the ring glows steady white at the dimmed level until the next state. While login is open, the naming display takes precedence.
+- On the radio bit 4 of the `QuizState` header `flags`. Devices before this flag ignore it and stay dark as in every idle round.
 
 ### Teacher device (`game` event `teacher`)
 
@@ -847,8 +856,9 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
-devices act once per nonce. Only Buzzerboards act on fleet commands, and
-in a game session only on `brightness`.
+devices act once per nonce. Devices with a mesh route send the commands
+on ([mesh-routing.md](mesh-routing.md)). Only Buzzerboards act on fleet
+commands, and in a game session only on `brightness`.
 
 - `update`: a device needs a WiFi network and, on battery, VBAT of at least
   3.5 V. It connects WiFi for the update (also from charging mode), shows the
@@ -896,7 +906,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `pct` | update progress 0-100 |
 | `updErr` | why the last fleet update failed: `""`, `no_wifi`, `wifi_failed`, `low_battery`, `failed` |
 | `err` | error bits, see below |
-| `rssi` | of the last frame at the bridge |
+| `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
 
 ### Error bits (`err`)

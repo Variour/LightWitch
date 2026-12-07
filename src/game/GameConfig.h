@@ -184,6 +184,10 @@ static constexpr uint32_t kPulsePeriodMs = 1000;  // firmware: one pulse per sec
 // the column red instead.
 static constexpr uint32_t kCelebrateMs = 2000;
 static constexpr uint32_t kCelebrateRunMs = 1000;
+// owner (2026-11-28): a block of the quiz ended (idle with kStateEnded): the
+// column fills once in white over kEndedFillMs and goes dark, the ring stays
+// steady white at kLevelDimmed until the next state.
+static constexpr uint32_t kEndedFillMs = 1500;
 // owner (2026-11-10): the race device that answers (link `game answering`)
 // shows its answer time: the first half the full column and the ring green,
 // pulsing softly; the second half the column runs down evenly and turns

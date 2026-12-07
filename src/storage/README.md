@@ -1,4 +1,4 @@
-## SD card: core `SD_MMC`, board-fixed pins
+## SD card: core `SD_MMC` or `SD`, board-fixed pins
 
 `SdCardManager` wraps `SD_MMC`, the microSD driver bundled with `arduino-esp32`
 (same tier as `LittleFS`/`WiFi` — no `platformio.ini` `lib_deps` entry needed,
@@ -37,6 +37,25 @@ which this project also targets, is one of them) — so `SdCardManager.h` only
 to exist unconditionally (`WebServer.h` calls them on all targets), so the
 unsupported branch is a plain no-op/empty return rather than the method being
 missing entirely.
+
+## Hub boards: SDMMC on the S3 hub, SPI on the C5 hub
+
+The Waveshare ESP32-S3-Touch-LCD-3.5 hub (`env:esp32s3-hub`) wires its slot
+for SDMMC 1-bit to GPIO11 (CLK), GPIO10 (CMD), GPIO9 (D0) — V2 schematic,
+`SD_CLK`/`SD_CMD`/`SD_D0`. Same `SD_CARD_*_PIN` flags as above.
+
+The ESP32-C5 has no SDMMC host. The Waveshare ESP32-C5-Touch-LCD-3.5 hub
+(`env:esp32c5-hub`) reaches its slot over SPI on the display's bus: SCK
+GPIO6, MISO GPIO2, MOSI GPIO7, CS GPIO9 (Waveshare's `03_SD_Card` example,
+which holds the display's CS, GPIO8, high while the card starts). The env
+sets `SD_CARD_SPI_SCK_PIN`/`_MISO_PIN`/`_MOSI_PIN`/`_CS_PIN`, and
+`SdCardManager` then runs the card through the Arduino `SD` library instead
+of `SD_MMC`. `main.cpp` starts the card after the hub display on both hubs.
+
+On both hubs `src/update/SdUpdate.h` installs a firmware file from the card,
+and on the S3 hub `src/storage/UsbDrive.h` lends the card's raw sectors to a
+computer as a USB drive (`SdCardManager::setHostOwned()`, `readSector()`,
+`writeSector()`: SDMMC only).
 
 ## Scope: storage only, WAV only, flat layout
 

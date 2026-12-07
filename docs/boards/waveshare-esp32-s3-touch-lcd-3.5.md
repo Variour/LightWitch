@@ -1,0 +1,87 @@
+---
+title: Waveshare ESP32-S3-Touch-LCD-3.5 (hub)
+description: Pins, peripherals, USB drive and build of the ESP32-S3 hub board.
+audience: developer
+---
+
+# Waveshare ESP32-S3-Touch-LCD-3.5 (hub)
+
+Build: `pio run -e esp32s3-hub`. Release asset: `firmware-esp32s3-hub.bin`.
+ESP32-S3 with 16 MB flash and 8 MB octal PSRAM (board
+`esp32-s3-devkitc1-n16r8`); the env uses the 8 MB layout of
+`partitions-esp32c5.csv`. Not the ESP32-S3-Touch-LCD-3.5**B**, which has a
+different display. User guide: [Hub](../hub.md).
+
+Status: built from the schematic and Waveshare's examples, not yet run on
+the board.
+
+Sources: [waveshareteam/ESP32-S3-Touch-LCD-3.5](https://github.com/waveshareteam/ESP32-S3-Touch-LCD-3.5),
+`hardware/schematic/ESP32-S3-Touch-LCD-3.5-V2-Schematic.pdf`,
+`examples/arduino/examples/02_axp2101_example`, `08_gfx_helloworld`,
+`11_lvgl_arduino_v8`.
+
+## Pins (V2 board)
+
+| Function | GPIO | Notes |
+|---|---|---|
+| I2C SDA / SCL | 8 / 7 | touch, TCA9554, AXP2101, ES8311, RTC, IMU |
+| SPI SCLK / MOSI / MISO | 5 / 1 / 2 | display only; MISO unused |
+| Display DC | 3 | ST7796, 320 × 480, chip select fixed low |
+| Backlight | 6 | PWM, 20 kHz |
+| microSD CLK / CMD / D0 | 11 / 10 / 9 | SDMMC 1-bit |
+| USB D− / D+ | 19 / 20 | the S3's own USB port on the USB-C socket |
+| BOOT key | 0 | page key of the hub display |
+| TCA9554 interrupt | 4 | unused |
+
+TCA9554 IO expander at 0x20:
+
+| Line | Function |
+|---|---|
+| EXIO0 | camera power-down |
+| EXIO1 | display reset (the firmware pulses it at start) |
+| EXIO2 | touch interrupt (unused: the firmware polls the touch controller every 20 ms) |
+| EXIO5 | AXP2101 interrupt |
+| EXIO6 | AXP2101 SYS_OUT |
+| EXIO7 | speaker amplifier enable |
+
+On the V1 board GPIO0 is the IMU interrupt; the firmware reads it as the BOOT
+key. The V1 schematic names the card lines MISO, MOSI and SCLK on the same
+GPIO 9, 10 and 11.
+
+## USB: serial link and drive on one cable
+
+`env:esp32s3-hub` runs TinyUSB (`ARDUINO_USB_MODE=0`,
+`ARDUINO_USB_CDC_ON_BOOT=1`). The computer sees one composite USB device,
+VID 303a / PID 1001, with:
+
+- a CDC serial port for the [USB link](../usb-link.md). The consoles find it
+  by the vendor ID, as before. The link writes through its own 4 KB queue
+  (`src/game/UsbCdcTx.h`) because TinyUSB's CDC send FIFO is 64 bytes on the
+  ESP32-S3, and it does not need DTR.
+- a mass storage drive with the raw sectors of the SD card
+  (`src/storage/UsbDrive.h`, `FEATURE_USB_DRIVE`).
+
+Who has the card:
+
+1. The firmware from start until the computer has set up the USB device.
+   The firmware checks the card for an update first.
+2. The computer, while the drive is mounted. The firmware leaves the card
+   alone (`SdCardManager::present()` is false).
+3. The firmware again after an eject (SCSI START STOP UNIT) or when the
+   AXP2101 reports no USB power. It mounts the card afresh and checks it for
+   `firmware-esp32s3-hub.bin`. The drive returns with the next USB
+   connection.
+
+Insert the card before the hub starts. The drive runs at USB full speed.
+
+## Flash
+
+Over USB: hold the BOOT key while the board starts (ROM download mode), then
+`pio run -e esp32s3-hub -t upload`. Afterwards the hub updates from its SD
+card or over the internet ([Hub](../hub.md)).
+
+## Power
+
+AXP2101 at 0x34, same settings as on the C5 hub: 1000 mA, 4.2 V, power-off
+at 3.0 V, TS measurement off (`src/power/Axp2101.h`). The board also has a
+10 kΩ NTC on the TS pin.

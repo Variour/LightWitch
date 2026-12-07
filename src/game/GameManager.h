@@ -19,6 +19,7 @@
 #include "Link.h"
 #include "Participant.h"
 #include "RxRing.h"
+#include "UsbCdcTx.h"
 
 // Arduino side of the game session module (src/game/): NVS, serial port,
 // radio channel, restart and LEDs around the plain-C++ Participant, Bridge
@@ -123,7 +124,7 @@ class GameManager {
         lio.becameBridge = [this]() {
             _isBridge = true;
             _participant.setCanJoin(false);
-#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+#if ARDUINO_USB_CDC_ON_BOOT
             Serial.setTxTimeoutMs(0);  // never block loop() on a host that does not read
 #endif
         };
@@ -172,6 +173,7 @@ class GameManager {
         }
         _bridge.tick(now);
         _link.tick(now);
+        _writer.pump();
         _holdChannel(now);
     }
 
@@ -261,10 +263,21 @@ class GameManager {
     static constexpr const char* KEY_NAMING = "named";
     static constexpr const char* KEY_TEACHER = "teacher";
 
+#if !ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+    // TinyUSB (S3 hub): through a send queue, see UsbCdcTx.h.
+    struct SerialWriter : game::Link::Writer {
+        int availableForWrite() override { return _tx.availableForWrite(); }
+        void write(const char* d, size_t n) override { _tx.write(d, n); }
+        void pump() { _tx.pump(); }
+        game::UsbCdcTx _tx;
+    };
+#else
     struct SerialWriter : game::Link::Writer {
         int availableForWrite() override { return Serial.availableForWrite(); }
         void write(const char* d, size_t n) override { Serial.write((const uint8_t*)d, n); }
+        void pump() {}
     };
+#endif
 
     game::Participant _participant;
     game::Bridge _bridge;
