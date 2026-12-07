@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: The display hub between the presenter's laptop and the buzzers, its SD card, firmware updates and battery.
+description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, SD card, firmware updates and battery.
 audience: user
 ---
 
@@ -20,6 +20,79 @@ Two boards run the hub firmware:
 
 Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd-3.5.md),
 [ESP32-S3 hub](boards/waveshare-esp32-s3-touch-lcd-3.5.md).
+
+## Run a session at the hub
+
+The hub runs a session and its rounds from its screen, also without a
+laptop. With the console connected the console leads, and the hub's
+actions reach the console as well ([usb-link.md](usb-link.md), "The hub's
+own actions").
+
+The screen has four tabs:
+
+| Tab | What it shows |
+|---|---|
+| Live | the session: login, rounds, results; "Sitzung starten" without a console |
+| Geräte | every device in reach and in the session, with its state; tap one for its menu |
+| Funk | radio channel, signal, mesh analysis (start and stop) |
+| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness |
+
+The strip under the header shows the devices of the session (outside a
+session the devices in reach) as circles in their device colour with their
+number. The circle gets a white ring when the device has answered, a green
+or copper ring for a right or wrong answer, a dashed ring when it is out of
+reach, and a second ring for a teacher device. Anonymous devices stay
+neutral blue. The pictograms of the device names replace the numbers once
+they are done.
+
+1. "Sitzung starten", then "Anmeldung auf". Each player presses a direction
+   key on their buzzer and is in.
+2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
+   Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
+   Anonym if wanted.
+3. "Runde schließen" ends the round, or the time limit does. In an
+   Auswahl tap the right answer; in a Schnellrunde answer "Ist Wal (7)
+   richtig?" with Ja or Nein, and Nein moves to the next fastest.
+4. "Nächste Runde" starts the next one.
+
+The hub stores the session: after a restart it continues the same session
+and the devices come back with their numbers.
+
+## Devices
+
+Tap a device on the Geräte tab:
+
+| Button | The device |
+|---|---|
+| Zeigen | blinks amber for a few seconds |
+| Licht aus / Licht an | switches its LEDs off and on |
+| Als Lehrer / Als Spieler | becomes the teacher device, or a player again |
+| Anonym | plays anonymously in this session |
+| Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again |
+| Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
+| Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
+| Neu starten | restarts |
+| Ausschalten | switches off (on battery only; switch it on again at the device) |
+| Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+
+To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
+anonymous devices ask their player, and only a press on that device makes
+it visible.
+
+## Teacher device
+
+The teacher device plays in rounds like every device and counts nowhere.
+Held for 0.8 s its keys run the session: Right = the same kind of round
+again, buzz = close the round, a direction in a closed round with answers =
+that answer is right. With the console connected the console decides what
+the held keys do. Add one
+with "Lehrer hinzufügen":
+
+- from the list,
+- at random: the hub picks a device and it lights up,
+- "Buzzer anlehrern": press Mitte (X) and the three directions the hub
+  shows, in that order, on the buzzer that should become the teacher
+  device. A wrong key starts the sequence again.
 
 ## SD card
 

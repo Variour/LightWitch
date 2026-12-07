@@ -24,7 +24,8 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
-  `game round`").
+  `game round`"), and on a hub `"hub"` for the `game hub` lines (see "The
+  hub's own actions").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
   `hello`, a soft white pulse runs from the USB-C end down the column over the
   device's own colours (`config look`), or over blue without them.
@@ -356,6 +357,58 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
 - The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+
+### The hub's own actions (`game hub`, owner 2026-12-07)
+
+The hub runs a session and its rounds from its touch screen, with or
+without a console. Without a console the hub leads: it admits devices, runs
+its rounds and acts on the teacher device's held keys (Right = the same
+round again, buzz = close, a direction in a closed `choice` = correct). It
+stores the session and picks it up again after a restart.
+
+With a console connected the console leads. The hub applies its actions to
+the bridge at once and reports each in one `game hub` line, sent before the
+`session`, `state`, `value` or `left` lines the action causes. Take each
+action over as if the console had sent it. Next and back are wishes (`do`):
+carry them out in the console.
+
+| Line | The hub |
+|---|---|
+| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set |
+| `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
+| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round |
+| `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
+| `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
+| `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
+| `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
+| `{"ns":"game","ev":"hub","did":"mode","anonymity":"secret"}` | set the anonymity mode (`hidden` or `secret`) |
+| `{"ns":"game","ev":"hub","did":"end"}` | ended the session, after a confirmation on the hub |
+| `{"ns":"game","ev":"hub","do":"next"}` | Weiter pressed |
+| `{"ns":"game","ev":"hub","do":"back"}` | Zurück pressed |
+
+Presets of `did start`:
+
+| `preset` | Round |
+|---|---|
+| `choice`, `answers` 2 | Ja/Nein: Up green, Down red |
+| `choice`, `answers` 3 | Up green, Right blue, Down red |
+| `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
+| `buzz` | race on the buzz key (white); never `anonymous` |
+| `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
+
+- `seconds`: the hub closes the round after that time and sends `did close`.
+  In `choice` and `scale` the devices without an answer see the time run
+  down (`game countdown`).
+- Race without a console: the hub gives the fastest device the answer
+  (`game answering` without a time limit); Nein hands it to the next fastest.
+- A device the hub asked to join (its device menu "Reinholen") has
+  `"hub":true` at the end of its `join` line. The hub admits it itself when
+  it leads; with a console, admit it like any device.
+- `did ask` (owner, 2026-12-07): a device that plays anonymously becomes
+  visible only by a press on that device. While the hub asks, those devices
+  offer the choice during login (bit 1 of `inviteFlags`, see
+  [mesh-compatibility.md](mesh-compatibility.md)); a device that chooses
+  its name sends `"named":true` in its next `device` line.
 
 ### `verdict` in `game round` (race)
 
