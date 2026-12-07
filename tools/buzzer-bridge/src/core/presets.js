@@ -1,6 +1,6 @@
 // Round presets of the public API, turned into the fields of the gateway's
 // `game round` (docs/usb-link.md).
-import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, keyToGateway, holdToGateway } from './names.js';
+import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGateway, holdToGateway, orientationToGateway } from './names.js';
 import { bad } from './errors.js';
 
 export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom'];
@@ -36,7 +36,7 @@ const allowed = {
   pause: ['ended'],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
 };
-const COMMON = ['preset', 'hold', 'announce', 'startInMs', 'meta'];
+const COMMON = ['preset', 'hold', 'allow', 'announce', 'startInMs', 'meta'];
 
 // The gateway fields of a new round (without round and phase), plus what the
 // bridge keeps about it: { fields, info }.
@@ -48,7 +48,7 @@ export function buildRound(args) {
     if (!COMMON.includes(k) && !allowed[preset].includes(k)) throw bad(`${k} does not go with preset ${preset}`);
 
   const fields = { type: preset === 'custom' ? null : GATEWAY_TYPES[preset] };
-  const info = { preset, answers: null, scale: null };
+  const info = { preset, answers: null, scale: null, hold: null, allow: null };
 
   if (preset === 'choice') {
     info.answers = answerKeys(args.answers ?? 4);
@@ -107,9 +107,20 @@ export function buildRound(args) {
   if (fields.anonymous && fields.type !== 'choice' && fields.type !== 'scale')
     throw bad('anonymous only for choice and scale rounds');
   if (args.hold !== undefined) {
-    if (fields.type === 'idle') throw bad('hold does not go with preset pause');
     if (!HOLDS.includes(args.hold)) throw bad(`hold must be one of ${HOLDS.join(', ')}`);
+    if (fields.type === 'idle' && args.hold === 'fixed') throw bad('hold fixed does not go with preset pause');
     fields.hold = holdToGateway(args.hold);
+    info.hold = args.hold;
+  }
+  if (args.allow !== undefined) {
+    const allow = args.allow;
+    if (!Array.isArray(allow) || allow.length === 0 || new Set(allow).size !== allow.length || !allow.every((o) => ORIENTATIONS.includes(o)))
+      throw bad(`allow must list different orientations of ${ORIENTATIONS.join(', ')}`);
+    if (!['choose', 'auto', 'upright', 'sideways', 'flat'].includes(info.hold)) throw bad('allow needs hold choose, auto, upright, sideways or flat');
+    if (HOLD_MEETS[info.hold] && !allow.some((o) => HOLD_MEETS[info.hold].includes(o)))
+      throw bad(`allow must hold the orientation of hold ${info.hold}`);
+    fields.allow = allow.map(orientationToGateway);
+    info.allow = [...allow];
   }
   if (args.startInMs !== undefined) {
     if (!isInt(args.startInMs) || args.startInMs < 0 || args.startInMs > 5000) throw bad('startInMs must be 0-5000');

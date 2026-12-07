@@ -74,7 +74,7 @@ components:
           type: string
           enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
-            round.end, review.set, sim.add, sim.press, sim.crowd, sim.list,
+            round.end, review.set, sim.add, sim.press, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
             fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness]
         args: { type: object }
@@ -188,7 +188,8 @@ components:
         type: { type: string, enum: [choice, scale, buzz, letgo, move], description: custom only }
         keys: { type: array, items: { $ref: '#/components/schemas/Key' }, description: custom only }
         input: { type: object, description: custom only; see docs/game-building-blocks.md }
-        hold: { type: string, enum: [free, auto, upright, sideways, flat, fixed] }
+        hold: { type: string, enum: [free, choose, auto, upright, sideways, flat, fixed] }
+        allow: { type: array, minItems: 1, uniqueItems: true, items: { type: string, enum: [upright, sideways, sideways-left, flat] }, description: 'with hold choose, auto, upright, sideways or flat' }
         announce: { type: boolean }
         startInMs: { type: integer, minimum: 0, maximum: 5000 }
         ended: { type: boolean, description: 'pause only: the buzzers show that a block of the game ended' }
@@ -310,6 +311,8 @@ components:
         charging: { type: boolean }
         rssi: { type: [integer, 'null'] }
         orientation: { $ref: '#/components/schemas/Orientation' }
+        mapping: { $ref: '#/components/schemas/Orientation' }
+        meets: { type: [boolean, 'null'], description: 'meets the orientation the round asks for; null when it asks for none' }
         firmware: { type: [string, 'null'] }
 
     RoundData:
@@ -337,6 +340,8 @@ components:
         verdict: { type: string, enum: [right, wrong] }
         answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
         ended: { const: true, description: 'a pause that shows the end of a block' }
+        hold: { type: string, enum: [free, choose, auto, upright, sideways, flat, fixed] }
+        allow: { type: array, items: { type: string, enum: [upright, sideways, sideways-left, flat] } }
         meta: {}
         adopted: { type: boolean }
 

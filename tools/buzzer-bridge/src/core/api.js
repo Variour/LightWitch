@@ -5,7 +5,7 @@
 // Client: { send(message), name, role } — send gets plain objects.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
-import { keyToGateway, KEYS } from './names.js';
+import { keyToGateway, orientationToGateway, KEYS, ORIENTATIONS } from './names.js';
 import { fleetBrightness, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 
 const ROLES = ['view', 'control'];
@@ -162,6 +162,11 @@ export class ApiHost {
         if (!KEYS.includes(a.key)) throw bad(`key must be one of ${KEYS.join(', ')}`);
         const who = a.player ?? a.mac;
         if (!this.sim.press(who, keyToGateway(a.key))) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
+      }),
+      'sim.turn': simCmd((a) => {
+        if (!ORIENTATIONS.includes(a.orientation)) throw bad(`orientation must be one of ${ORIENTATIONS.join(', ')}`);
+        if (!this.sim.turn(a.player, orientationToGateway(a.orientation))) throw new ApiError('unknown_player', 'no such virtual buzzer in the session');
         return {};
       }),
       'sim.crowd': simCmd((a) => {

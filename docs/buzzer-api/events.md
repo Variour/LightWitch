@@ -56,7 +56,7 @@ fleet the session invites (0: every buzzer), null without a session.
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, firmware}`.
+A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware}`.
 
 | Field | Meaning |
 |---|---|
@@ -69,7 +69,9 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `battery` | percent, or null |
 | `charging` | boolean |
 | `rssi` | signal at the gateway in dBm |
-| `orientation` | `upright`, `sideways`, `sideways-left`, `flat`, or null |
+| `orientation` | how the buzzer stands: `upright`, `sideways`, `sideways-left`, `flat`, or null |
+| `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
+| `meets` | true or false: whether the player meets the orientation the running round or pause asks for; null when it asks for none (see [Rounds](rounds.md#orientation-hold-allow)) |
 | `firmware` | build id |
 
 ### `player.changed`

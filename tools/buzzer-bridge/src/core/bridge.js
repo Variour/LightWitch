@@ -15,7 +15,7 @@ import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad, gatewayError } from './errors.js';
 import { buildRound } from './presets.js';
-import { ANSWER_KEYS, keyFromGateway, orientationFromGateway } from './names.js';
+import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { fleetStatus } from './fleet.js';
 
@@ -27,7 +27,7 @@ const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's s
 const ADMISSION = ['auto', 'manual'];
 const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buzzer may report once more
 const ONLINE_MS = 40000; // a player heard from within this time is online
-const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'firmware'];
+const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'mapping', 'firmware'];
 
 const isInt = (v) => Number.isInteger(v);
 // Wrap-aware "a is newer than b" for an 8-bit counter: (a - b) mod 256 in 1..127.
@@ -123,8 +123,37 @@ export class BridgeCore extends Emitter {
       charging: p.charging,
       rssi: p.rssi,
       orientation: p.orientation,
+      mapping: p.mapping,
+      meets: p.meets,
       firmware: p.firmware,
     };
+  }
+
+  // Whether player p stands as round r asks (hold choose, upright, sideways,
+  // flat, within allow): upright/sideways/flat when the device stands in an
+  // allowed orientation; choose when it also took that orientation's key
+  // mapping (flat keeps the mapping and counts as taken). null: the round
+  // asks for nothing, the player leads, or the device reports no orientation
+  // or (with choose) no mapping.
+  _meets(p, r = this.round) {
+    const hold = r?.hold;
+    if (hold !== 'choose' && !HOLD_MEETS[hold]) return null;
+    if (p.lead || !p.orientation) return null;
+    const allow = r.allow ?? HOLD_MEETS[hold] ?? null;
+    if (allow && !allow.includes(p.orientation)) return false;
+    if (hold !== 'choose') return true;
+    if (!p.mapping) return null;
+    return p.orientation === 'flat' || p.mapping === p.orientation;
+  }
+
+  // After a new request: player.changed for every player whose meets changed.
+  _refreshMeets() {
+    for (const p of this.players.values()) {
+      const m = this._meets(p);
+      if (m === p.meets) continue;
+      p.meets = m;
+      this._event('player.changed', { number: p.number, meets: m });
+    }
   }
 
   _roundData() {
@@ -145,6 +174,8 @@ export class BridgeCore extends Emitter {
       d.answering = r.answering || null;
     }
     if (r.fields.ended) d.ended = true;
+    if (r.hold) d.hold = r.hold;
+    if (r.allow) d.allow = r.allow;
     if (r.meta !== undefined) d.meta = r.meta;
     if (r.adopted) d.adopted = true;
     return d;
@@ -295,6 +326,13 @@ export class BridgeCore extends Emitter {
   async roundStart(args = {}) {
     this._needSession();
     const { fields, info } = buildRound(args);
+    // Turning on request (docs/usb-link.md, caps lage2): choose, allow, and a
+    // hold between rounds.
+    if (info.hold === 'choose' || info.allow || (fields.type === 'idle' && info.hold)) {
+      const g = this.status();
+      if (!g.features.includes('lage2'))
+        throw new ApiError('unsupported', `the gateway does not support lage2 (hold choose, allow, hold with pause; firmware ${g.firmware})`);
+    }
     if (fields.start !== undefined && !(await this._knowsScaleStart())) {
       delete fields.start;
       info.scale.start = null;
@@ -317,6 +355,8 @@ export class BridgeCore extends Emitter {
       answers: info.answers,
       scale: info.scale,
       input: info.input ?? null,
+      hold: info.hold,
+      allow: info.allow,
       correct: 0,
       winner: 0,
       verdict: 'right',
@@ -334,6 +374,7 @@ export class BridgeCore extends Emitter {
     }
     if (prev && prev.id !== id) this._event('round.state', { ...this._roundDataOf(prev), phase: 'ended' });
     this._event('round.state', this._roundData());
+    this._refreshMeets();
     return this._roundData();
   }
 
@@ -723,6 +764,7 @@ export class BridgeCore extends Emitter {
       charging: !!ev.chg,
       rssi: isInt(ev.rssi) ? ev.rssi : null,
       orientation: ev.lage !== undefined ? orientationFromGateway(ev.lage) : (prev?.orientation ?? null),
+      mapping: ev.belegung !== undefined ? orientationFromGateway(ev.belegung) : (prev?.mapping ?? null),
       firmware: ev.fw ?? null,
     };
   }
@@ -740,6 +782,7 @@ export class BridgeCore extends Emitter {
     const p = this.players.get(n);
     if (!p) {
       const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now() };
+      player.meets = this._meets(player);
       this.players.set(n, player);
       this.macs.set(mac, n);
       this.waiting.delete(mac);
@@ -750,6 +793,8 @@ export class BridgeCore extends Emitter {
     const changed = {};
     for (const [k, v] of Object.entries(data)) if (p[k] !== v) changed[k] = v;
     Object.assign(p, data);
+    const meets = this._meets(p);
+    if (meets !== p.meets) changed.meets = p.meets = meets;
     if (Object.keys(changed).length) this._event('player.changed', { number: n, ...changed });
     this._heard(p);
   }
@@ -812,6 +857,7 @@ export class BridgeCore extends Emitter {
         summed: { scope: null, answered: 0, counts: {} }, adopted: true,
       };
       this._event('round.state', this._roundData());
+      this._refreshMeets();
       return;
     }
     if (ev.phase && ev.phase !== r.phase) {

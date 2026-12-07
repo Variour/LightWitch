@@ -141,7 +141,8 @@ Starts a new round; the one before it ends. Arguments by preset are in
 | `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
-| `hold` | `free`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation |
+| `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |
+| `allow` | list of `upright`, `sideways`, `sideways-left`, `flat` | the orientations that count, with `hold` `choose`, `auto`, `upright`, `sideways` or `flat` |
 | `meta` | any JSON | kept with the round and repeated in its `round.state` events |
 
 Reply: round data.
@@ -251,6 +252,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
 | `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`) | `{}` |
+| `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead}]}` |
 

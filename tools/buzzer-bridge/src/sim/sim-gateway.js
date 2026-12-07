@@ -24,6 +24,10 @@ const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
 const STATUS_EVERY_MS = 10000; // every admitted buzzer reports its status this often
 const TARGETS = ['store', 'event'];
 const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
+const HOLDS = ['frei', 'waehlen', 'auto', 'hochkant', 'quer', 'liegend', 'fest'];
+const LAGEN = ['hochkant', 'quer', 'quer-links', 'liegend'];
+// The orientations that meet a required hold without allow.
+const MEETS = { hochkant: ['hochkant'], quer: ['quer', 'quer-links'], liegend: ['liegend'] };
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -47,6 +51,9 @@ export class SimGateway extends Emitter {
     this.crowdCfg = { on: false, minMs: 800, maxMs: 6000 };
     this.crowdTimers = [];
     this.tally = { round: 0, sent: {}, answered: null };
+    // What the console asks of the orientation: hold and allow of the last
+    // round, also an idle one.
+    this.request = { hold: 'frei', allow: null };
     // The device on the USB cable.
     this.own = { number: null, wifi: [], target: 'store' };
   }
@@ -108,6 +115,8 @@ export class SimGateway extends Emitter {
         chosen: !lead && !isNamed,
         lead: !!lead,
         lage: 'hochkant',
+        belegung: 'hochkant',
+        offer: null,
         bat: 60 + Math.floor(this.random() * 40),
         rssi: -40 - Math.floor(this.random() * 35),
         admitted: false,
@@ -136,6 +145,35 @@ export class SimGateway extends Emitter {
     return { ...this.crowdCfg };
   }
 
+  // Buzzer n comes to stand in orientation lage (hochkant, quer, quer-links,
+  // liegend). It follows the request: auto takes the mapping, waehlen offers
+  // it (enter takes it), the others keep it.
+  turn(n, lage) {
+    const d = this._dev(n);
+    if (!d || !LAGEN.includes(lage)) return false;
+    d.lage = lage;
+    d.offer = null;
+    const { hold } = this.request;
+    if (lage !== 'liegend' && this._allowed(lage) && lage !== d.belegung) {
+      if (hold === 'auto') d.belegung = lage;
+      else if (hold === 'waehlen') d.offer = lage;
+    }
+    this._deviceLine(d);
+    return true;
+  }
+
+  _allowed(lage) {
+    const { hold, allow } = this.request;
+    const set = allow ?? MEETS[hold] ?? null;
+    return !set || set.includes(lage);
+  }
+
+  // Whether buzzer d stands as a required hold asks; a device that does not
+  // is locked.
+  _meets(d) {
+    return !MEETS[this.request.hold] || this._allowed(d.lage);
+  }
+
   list() {
     return this.devices.map((d) => ({
       mac: d.mac,
@@ -162,6 +200,16 @@ export class SimGateway extends Emitter {
       this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: false });
       return true;
     }
+    // An open offer: enter takes the orientation and does nothing else.
+    if (d.offer) {
+      if (key === 'enter') {
+        d.belegung = d.offer;
+        d.offer = null;
+        this._deviceLine(d);
+      }
+      return true;
+    }
+    if (!this._meets(d)) return true;
     const r = this.round;
     if (!r || r.type === 'idle') {
       // The big button says "here" while login is open.
@@ -249,6 +297,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
+      caps: ['lage2'],
       uptimeMs: this._now() - this.bootAt,
     });
     this._sessionLine({});
@@ -390,7 +439,7 @@ export class SimGateway extends Emitter {
     if (!this.session) return;
     const line = {
       ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
-      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage,
+      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
     };
     if (d.lead) line.teacher = true;
     this._out(line);
@@ -432,7 +481,7 @@ export class SimGateway extends Emitter {
   _deviceLine(d) {
     const line = {
       ns: 'game', ev: 'device', n: d.n, mac: d.mac, fw: FW, proto: 2, bat: d.bat, chg: false, rssi: d.rssi,
-      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage,
+      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
     };
     if (d.lead) line.teacher = true;
     this._out(line);
@@ -449,7 +498,9 @@ export class SimGateway extends Emitter {
       if (c.type !== 'scale' || c.via === 'tilt' || c.display === 'rainbow') return this._error(c, 'bad_field', 'only for scale with keys and zones', 'start');
       if (!Number.isInteger(c.start) || c.start < c.min || c.start > c.max) return this._error(c, 'bad_field', 'start must be min-max', 'start');
     }
-    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start });
+    const holdErr = this._checkHold(c, idle);
+    if (holdErr) return this._error(c, 'bad_field', holdErr[1], holdErr[0]);
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start });
     let winner = 0;
     if (c.winner !== undefined) {
       if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
@@ -469,6 +520,7 @@ export class SimGateway extends Emitter {
       };
       this.arrivals = 0;
       for (const d of this.devices) this._clearValue(d);
+      this._applyRequest(c.hold ?? 'frei', c.allow ?? null);
       this.tally = { round: 0, sent: {}, answered: null };
       changed = true;
       this._enterPhase(this.round, phase, c.openInMs ?? 0);
@@ -488,6 +540,37 @@ export class SimGateway extends Emitter {
     }
     this._stateLine(c, changed);
     if (this._summedType()) this._flushTally();
+  }
+
+  // hold and allow of a round command: [field, message] or null.
+  _checkHold(c, idle) {
+    if (c.hold !== undefined && !HOLDS.includes(c.hold)) return ['hold', `hold must be one of ${HOLDS.join(', ')}`];
+    if (idle && c.hold === 'fest') return ['hold', 'hold fest does not go with idle'];
+    if (c.allow === undefined) return null;
+    const a = c.allow;
+    if (!Array.isArray(a) || a.length === 0 || !a.every((l) => LAGEN.includes(l))) return ['allow', 'allow lists hochkant, quer, quer-links, liegend'];
+    if (new Set(a).size !== a.length) return ['allow', 'allow names an orientation twice'];
+    if (!c.hold || c.hold === 'frei' || c.hold === 'fest') return ['allow', 'allow does not go with hold frei or fest'];
+    if (MEETS[c.hold] && !a.some((l) => MEETS[c.hold].includes(l))) return ['allow', 'allow must hold the orientation of hold'];
+    return null;
+  }
+
+  // A new round's request: required holds switch every mapping at once,
+  // waehlen offers, auto follows.
+  _applyRequest(hold, allow) {
+    this.request = { hold, allow };
+    for (const d of this.devices) {
+      if (!d.admitted || d.lead) continue;
+      const was = d.belegung;
+      d.offer = null;
+      if (hold === 'hochkant' || hold === 'liegend') d.belegung = hold;
+      else if (hold === 'quer') d.belegung = d.lage === 'quer-links' ? 'quer-links' : 'quer';
+      else if ((hold === 'auto' || hold === 'waehlen') && d.lage !== 'liegend' && d.lage !== d.belegung && this._allowed(d.lage)) {
+        if (hold === 'auto') d.belegung = d.lage;
+        else d.offer = d.lage;
+      }
+      if (d.belegung !== was) this._deviceLine(d);
+    }
   }
 
   _enterPhase(r, phase, openInMs) {
