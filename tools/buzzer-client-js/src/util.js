@@ -1,5 +1,4 @@
 // Event handlers shared by Hub and Round.
-/* global queueMicrotask */
 
 /** What a wait test returns while its condition does not hold yet. */
 export const WAIT = Symbol('wait');

@@ -11,6 +11,8 @@ on:
       - 'src/**'
       - '.clang-format'
       - 'tools/buzzer-bridge/**'
+      - 'tools/buzzer-client-js/**'
+      - 'tools/buzzer-client-python/**'
       - 'docs/buzzer-api/**'
       - '.github/workflows/ci-lint.yml'
 
@@ -87,3 +89,50 @@ jobs:
       - run: npm test
 
       - run: npm run site
+
+  buzzer-client-js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tools/buzzer-bridge/package-lock.json
+
+      # The tests run the client against the bridge's simulator.
+      - run: npm ci
+        working-directory: tools/buzzer-bridge
+
+      - run: npm test
+        working-directory: tools/buzzer-client-js
+
+  buzzer-client-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ['3.9', '3.13']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tools/buzzer-bridge/package-lock.json
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The tests run the client against the bridge's simulator.
+      - run: npm ci
+        working-directory: tools/buzzer-bridge
+
+      - run: pip install ./tools/buzzer-client-python
+
+      - run: python -m unittest discover -s tests
+        working-directory: tools/buzzer-client-python

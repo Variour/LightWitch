@@ -1,6 +1,5 @@
 // Runs the real bridge (tools/buzzer-bridge) with the simulator as a child
 // process. Run `npm ci` in tools/buzzer-bridge once: the bridge needs ws.
-/* global process, URL, setTimeout, clearTimeout */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';

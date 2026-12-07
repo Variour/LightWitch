@@ -2,7 +2,6 @@
 // state kept current, and the helpers for sessions, rounds, scenes, direct
 // mode and the simulator. Runs in browsers and in Node (globalThis.WebSocket,
 // or the option WebSocket).
-/* global URL, setTimeout, clearTimeout */
 import { ApiError } from './errors.js';
 import { Round } from './round.js';
 import { Simulator } from './sim.js';
