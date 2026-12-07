@@ -21,7 +21,10 @@
 // and filesystem images if a newer version is available. A PAT is optional
 // (Config::githubToken) — requests are sent unauthenticated if it's empty,
 // which works fine against a public repo but is subject to GitHub's lower
-// per-IP rate limit for unauthenticated API calls. If Config::prOtaEnabled
+// per-IP rate limit for unauthenticated API calls (60 per hour, shared by
+// every device behind the same router). Without a PAT the files therefore
+// come from the release's public download URLs, which do not count, so an
+// update costs one API call per device. If Config::prOtaEnabled
 // is set and Config::prTrack names a PR
 // (see applyPrAsync), the same check/apply flow instead follows that PR's
 // prerelease (tag "pr-<n>") so a device already running a PR build keeps
@@ -231,21 +234,23 @@ class Updater {
     static String _pendingTag;
     static StartGuard _startGuard;
 
-    // Opens a GET request against the GitHub API and returns the HTTP status code.
-    // Authenticates with the configured PAT if one is set, otherwise sends the
-    // request unauthenticated (fine for a public repo, just a lower rate limit).
+    // Opens a GET request and returns the HTTP status code. Against the GitHub
+    // API (api = true) it authenticates with the configured PAT if one is
+    // set, otherwise sends the request unauthenticated (fine for a public
+    // repo, just a lower rate limit). A release download URL (api = false)
+    // goes out without either.
     // tls/http are owned by the caller and must stay alive while the response body/stream is read.
     static int _httpGet(WiFiClientSecure& tls, HTTPClient& http, const String& url,
-                        const char* accept) {
+                        const char* accept, bool api = true) {
         // The built-in bundle is src/update/CaBundle.S (certifi roots, see
         // scripts/gen_ca_bundle.py).
         tls.useBuiltinCACertBundle();
         http.begin(tls, url);
-        if (strlen(Config::get().githubToken) > 0) {
+        if (api && strlen(Config::get().githubToken) > 0) {
             http.addHeader("Authorization", String("Bearer ") + Config::get().githubToken);
         }
         http.addHeader("Accept", accept);
-        http.addHeader("X-GitHub-Api-Version", "2022-11-28");
+        if (api) http.addHeader("X-GitHub-Api-Version", "2022-11-28");
         http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
         http.setTimeout(15000);
         return http.GET();
@@ -300,7 +305,7 @@ class Updater {
             const char* name = asset["name"] | "";
             uint32_t id = asset["id"] | (uint32_t)0;
             if (!_firmwareAssetId && _isFirmwareAsset(name)) _firmwareAssetId = id;
-            if (!_fsAssetId && strcmp(name, "littlefs.bin") == 0) _fsAssetId = id;
+            if (!_fsAssetId && strcmp(name, kFsAssetName) == 0) _fsAssetId = id;
         }
 
         return true;
@@ -348,21 +353,38 @@ class Updater {
         return strcmp(name, firmwareAssetName()) == 0;
     }
 
-    // Download a release asset by ID and feed it to the Update library.
-    // type is U_FLASH or U_SPIFFS.
-    static bool _downloadAndFlash(uint32_t assetId, int type, const char* label) {
+    // Download a release asset and feed it to the Update library. With a PAT
+    // through the API by ID (also works for a private repo), otherwise as
+    // file `name` of release `tag` ("" = the latest release) from the
+    // public download URL (see class comment). type is U_FLASH or U_SPIFFS.
+    // Only a complete file is installed: a download that stalls for
+    // kStallMs or ends short of its announced size is dropped.
+    static bool _downloadAndFlash(uint32_t assetId, const String& tag, const char* name, int type,
+                                  const char* label) {
         auto& c = Config::get();
-        String url = "https://api.github.com/repos/";
+        bool api = strlen(c.githubToken) > 0;
+        String url = api ? "https://api.github.com/repos/" : "https://github.com/";
         url += c.githubRepo;
-        url += "/releases/assets/";
-        url += assetId;
+        if (api) {
+            url += "/releases/assets/";
+            url += assetId;
+        } else if (tag.isEmpty()) {
+            url += "/releases/latest/download/";
+            url += name;
+        } else {
+            url += "/releases/download/";
+            url += tag;
+            url += "/";
+            url += name;
+        }
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/octet-stream");
+        int code = _httpGet(tls, http, url, "application/octet-stream", api);
         if (code != 200) {
-            Logger::e("[upd] asset %u GET returned %d", assetId, code);
-            _status.error = "asset download error";
+            Logger::e("[upd] %s GET returned %d", label, code);
+            snprintf(_errorBuf, sizeof(_errorBuf), "download error (HTTP %d)", code);
+            _status.error = _errorBuf;
             http.end();
             return false;
         }
@@ -380,10 +402,18 @@ class Updater {
         WiFiClient* stream = http.getStreamPtr();
         uint8_t buf[512];
         int written = 0;
+        uint32_t lastDataMs = millis();
 
         while (http.connected() && (total < 0 || written < total)) {
             int avail = stream->available();
             if (!avail) {
+                if (millis() - lastDataMs > kStallMs) {
+                    Logger::e("[upd] %s download stalled at %d bytes", label, written);
+                    _status.error = "download stalled";
+                    Update.abort();
+                    http.end();
+                    return false;
+                }
                 delay(1);
                 continue;
             }
@@ -392,15 +422,24 @@ class Updater {
             if (Update.write(buf, chunk) != (size_t)chunk) {
                 Logger::e("[upd] Update.write mismatch at %d", written);
                 _status.error = "flash write error";
+                Update.abort();
                 http.end();
                 return false;
             }
             written += chunk;
+            lastDataMs = millis();
             if (total > 0) _status.progress = written * 100 / total;
         }
         http.end();
 
-        if (!Update.end(true)) {
+        if (total > 0 && written != total) {
+            Logger::e("[upd] %s download incomplete: %d of %d bytes", label, written, total);
+            _status.error = "download incomplete";
+            Update.abort();
+            return false;
+        }
+        // Without a Content-Length the end of the stream is the end of the file.
+        if (!Update.end(total <= 0)) {
             Logger::e("[upd] Update.end failed: %s", Update.errorString());
             _status.error = "Update.end failed";
             return false;
@@ -499,18 +538,19 @@ class Updater {
         Logger::i("[upd] restored %u/%u playlist(s)", restored, (unsigned)playlists.size());
     }
 
-    // Flashes whatever _firmwareAssetId/_fsAssetId currently point at.
-    // Shared by the normal apply flow and explicit PR installs.
-    static bool _flashAndMaybeReboot() {
+    // Flashes whatever _firmwareAssetId/_fsAssetId currently point at, from
+    // release `tag` ("" = the latest release). Shared by the normal apply
+    // flow and explicit PR installs.
+    static bool _flashAndMaybeReboot(const String& tag) {
         bool ok = true;
         if (_firmwareAssetId) {
-            ok = _downloadAndFlash(_firmwareAssetId, U_FLASH, "firmware");
+            ok = _downloadAndFlash(_firmwareAssetId, tag, firmwareAssetName(), U_FLASH, "firmware");
         }
         if (ok && _fsAssetId) {
             _status.progress = 0;
             std::vector<String> scenes = _backupScenes();
             std::vector<String> playlists = _backupPlaylists();
-            ok = _downloadAndFlash(_fsAssetId, U_SPIFFS, "filesystem");
+            ok = _downloadAndFlash(_fsAssetId, tag, kFsAssetName, U_SPIFFS, "filesystem");
             if (ok && (!scenes.empty() || !playlists.empty()) && _remountLittleFsAfterFlash()) {
                 if (!scenes.empty()) _restoreScenes(scenes);
                 if (!playlists.empty()) _restorePlaylists(playlists);
@@ -529,13 +569,14 @@ class Updater {
             }
         }
 
-        bool ok = _flashAndMaybeReboot();
+        auto& c = Config::get();
+        bool tracking = c.prOtaEnabled && strlen(c.prTrack) > 0;
+        bool ok = _flashAndMaybeReboot(tracking ? String(c.prTrack) : String());
 
         if (ok) {
             // If this device is tracking a PR, remember which build we just
             // installed so the next check doesn't immediately re-offer it.
-            auto& c = Config::get();
-            if (c.prOtaEnabled && strlen(c.prTrack) > 0) {
+            if (tracking) {
                 c.prTrackAssetId = _firmwareAssetId;
                 Config::save();
             }
@@ -564,7 +605,7 @@ class Updater {
             return;
         }
 
-        bool ok = _flashAndMaybeReboot();
+        bool ok = _flashAndMaybeReboot(tag);
 
         if (ok) {
             auto& c = Config::get();
@@ -612,7 +653,7 @@ class Updater {
         _status.state = State::Downloading;
         _status.progress = 0;
 
-        bool ok = _flashAndMaybeReboot();
+        bool ok = _flashAndMaybeReboot(tag);
 
         if (ok) {
             strlcpy(c.prTrack, tag.c_str(), sizeof(c.prTrack));
@@ -739,6 +780,11 @@ class Updater {
         Logger::i("[upd] found %u open PR build(s)", (unsigned)_prListStatus.builds.size());
         vTaskDelete(nullptr);
     }
+
+    // A download that delivers no data for this long is dropped.
+    static constexpr uint32_t kStallMs = 30000;
+
+    static constexpr const char* kFsAssetName = "littlefs.bin";
 
     static uint32_t _firmwareAssetId;
     static uint32_t _fsAssetId;

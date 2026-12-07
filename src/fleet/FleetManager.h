@@ -381,6 +381,11 @@ class FleetManager {
 
    private:
     static constexpr const char* NVS_NS = "fleet";
+#if defined(BOARD_HUB_C5_LCD35) || defined(BOARD_HUB_S3_LCD35)
+    static constexpr bool kHubBuild = true;
+#else
+    static constexpr bool kHubBuild = false;
+#endif
     static constexpr const char* KEY_TARGET = "target";
     static constexpr const char* KEY_LOOK = "look";
 
@@ -1009,17 +1014,21 @@ class FleetManager {
         io.nonce = []() { return (uint32_t)esp_random(); };
         // A Buzzerboard bridge applies `charge` and `brightness` at once and
         // `update` once the repeats are out; `off` and `ap` are for the other
-        // devices. The copies the mesh relays back count as seen.
+        // devices. A hub bridge updates itself too, from its own release file
+        // (Updater::firmwareAssetName()), so one `update` covers the whole
+        // set. The copies the mesh relays back count as seen.
         io.sent = [this](const fleet::FleetCommandMsg& m) {
             _filter.own(m.nonce, millis());
+            if ((fleet::Op)m.op == fleet::Op::Update && (_fleetDevice || kHubBuild)) {
+                _selfUpdate = true;
+                _selfSource = (fleet::Source)m.arg;
+                _selfPr = m.pr;
+                return;
+            }
             if (!_fleetDevice) return;
             if ((fleet::Op)m.op == fleet::Op::Charge && m.arg <= (uint8_t)fleet::Target::Event)
                 _setTarget((fleet::Target)m.arg);
             if ((fleet::Op)m.op == fleet::Op::Brightness) _setBrightness(m.arg);
-            if ((fleet::Op)m.op != fleet::Op::Update) return;
-            _selfUpdate = true;
-            _selfSource = (fleet::Source)m.arg;
-            _selfPr = m.pr;
         };
         io.testInfo = [this](FleetLink::TestInfo& t) { _testInfo(t); };
         io.usbPower = [this]() { return _usb(); };
