@@ -1,0 +1,497 @@
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <FS.h>
+#include <esp_heap_caps.h>
+#include <esp_random.h>
+
+#include "../logging/Logger.h"
+#include "HubView.h"
+
+namespace display {
+
+// The hub's quiz mode (owner, 2026-12-07): questions from the catalog on the
+// SD card, by category and level, one after the other until stopped, none
+// twice. The catalog is the console's: the folder /fragen with its
+// buzzer-library/0 files. The hub plays the mechanics quiz, wahr-falsch and
+// schaetzen of the levels familie and standard (themen as in the console's
+// standard group). Played questions are kept on the card by the hash of their
+// round id (/fragen-gespielt.txt), so a new copy of the catalog keeps them.
+class HubQuiz {
+   public:
+    // Owner, 2026-12-07: Kinder = only entries with "kinder": true,
+    // Normal = everything, Hardcore = schwierigkeit "schwer".
+    enum class Level : uint8_t { Kinder = 0, Normal = 1, Hardcore = 2 };
+    enum class State : uint8_t { NoCard, Scanning, Ready, Empty };
+    static constexpr uint8_t kAll = 0xFF;  // every category
+    static constexpr uint16_t kMaxEntries = 8192;
+    static constexpr uint8_t kMaxFiles = 64;
+    static constexpr uint8_t kMaxCats = 64;
+    static constexpr uint16_t kMaxPlayed = 16384;
+    static constexpr size_t kMaxFileBytes = 1024 * 1024;
+
+    using Question = QuizQuestion;
+
+    // fs: the card's file system while the firmware may use it, else nullptr.
+    using FsFn = fs::FS* (*)();
+
+    void begin(FsFn fs) {
+        _fs = fs;
+        _entries = (Entry*)_big(sizeof(Entry) * kMaxEntries);
+        _played = (uint32_t*)_big(sizeof(uint32_t) * kMaxPlayed);
+        _q = (Question*)_big(sizeof(Question));
+        if (!_entries || !_played || !_q) Logger::e("[quiz] out of memory");
+    }
+
+    // Reads the catalog again, one file per tick().
+    void rescan() {
+        _state = State::Scanning;
+        _fileCount = _filesDone = 0;
+        _count = 0;
+        _catCount = 0;
+        _listed = false;
+    }
+
+    // busy: a round is open (the scan stalls the loop for a moment per file).
+    void tick(bool busy) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        bool present = fs != nullptr;
+        if (present != _present) {
+            _present = present;
+            if (present)
+                rescan();
+            else
+                _state = State::NoCard;
+        }
+        if (_state != State::Scanning || !present || busy || !_entries) return;
+        if (!_listed) {
+            _listFiles(*fs);
+            _loadPlayed(*fs);
+            _listed = true;
+            return;
+        }
+        if (_filesDone < _fileCount) {
+            _scanFile(*fs, _filesDone);
+            _filesDone++;
+            return;
+        }
+        _sortCategories();
+        _state = _count ? State::Ready : State::Empty;
+        _counted = false;
+        Logger::i("[quiz] %u questions in %u categories from %u files", _count, _catCount,
+                  _fileCount);
+    }
+
+    State state() const { return _state; }
+    uint8_t filesDone() const { return _filesDone; }
+    uint8_t fileCount() const { return _fileCount; }
+    uint8_t categoryCount() const { return _catCount; }
+    // Categories sorted by name: i is the sorted position.
+    const char* category(uint8_t i) const { return i < _catCount ? _cats[_catOrder[i]].name : ""; }
+    uint8_t categoryId(uint8_t i) const { return i < _catCount ? _catOrder[i] : 0; }
+
+    // Questions of a category (kAll: every one) at a level: all and not yet
+    // played.
+    uint16_t total(uint8_t cat, Level l) {
+        _recount(l);
+        return _total[cat == kAll ? kMaxCats : cat];
+    }
+    uint16_t open(uint8_t cat, Level l) {
+        _recount(l);
+        return _open[cat == kAll ? kMaxCats : cat];
+    }
+
+    // Picks a question not played yet, loads its texts and marks it played.
+    // false: none left (or the card is gone).
+    bool next(uint8_t cat, Level l) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs || _state != State::Ready || !_q) return false;
+        for (uint8_t attempt = 0; attempt < 8; attempt++) {
+            uint16_t pool = open(cat, l);
+            if (!pool) return false;
+            // Every category: not one of the last three, as in the console's mix.
+            int32_t pick = -1;
+            for (uint8_t tries = 0; tries < 24 && pick < 0; tries++) {
+                int32_t i = _nth(cat, l, esp_random() % pool);
+                if (i < 0) break;
+                if (cat != kAll || !_recentCat(_entries[i].cat) || tries == 23) pick = i;
+            }
+            if (pick < 0) return false;
+            Entry& e = _entries[pick];
+            _counted = false;
+            if (!_load(*fs, e)) {
+                // Unreadable: out of the pool, try another.
+                e.flags |= kFlagBad;
+                continue;
+            }
+            e.flags |= kFlagPlayed;
+            _markPlayed(*fs, e.idHash);
+            _recent[_recentAt++ % 3] = e.cat;
+            return true;
+        }
+        return false;
+    }
+    const Question& question() const { return *_q; }
+
+    // The played questions of a category (kAll: every one) at a level come
+    // again.
+    void resetPlayed(uint8_t cat, Level l) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs) return;
+        _counted = false;
+        for (uint16_t i = 0; i < _count; i++) {
+            if (!_fits(_entries[i], cat, l)) continue;
+            _entries[i].flags &= (uint8_t)~kFlagPlayed;
+            int32_t at = _findPlayed(_entries[i].idHash);
+            if (at < 0) continue;
+            memmove(&_played[at], &_played[at + 1], (_playedCount - at - 1) * sizeof(uint32_t));
+            _playedCount--;
+        }
+        File f = fs->open(kPlayedTmp, FILE_WRITE);
+        if (!f) return;
+        char line[12];
+        for (uint16_t i = 0; i < _playedCount; i++) {
+            snprintf(line, sizeof(line), "%08lx\n", (unsigned long)_played[i]);
+            f.write((const uint8_t*)line, 9);
+        }
+        f.close();
+        fs->remove(kPlayedFile);
+        fs->rename(kPlayedTmp, kPlayedFile);
+    }
+
+   private:
+    static constexpr const char* kDir = "/fragen";
+    static constexpr const char* kPlayedFile = "/fragen-gespielt.txt";
+    static constexpr const char* kPlayedTmp = "/fragen-gespielt.tmp";
+    static constexpr uint8_t kFlagKinder = 1 << 2;
+    static constexpr uint8_t kFlagBad = 1 << 3;
+    static constexpr uint8_t kFlagPlayed = 1 << 4;
+    static constexpr uint8_t kLevelMask = 0x03;  // 0 leicht, 1 mittel, 2 schwer
+
+    struct __attribute__((packed)) Entry {
+        uint32_t idHash;
+        uint8_t file;
+        uint16_t index;  // in the file's entries
+        uint8_t cat;
+        uint8_t flags;
+    };
+    struct Cat {
+        char name[32];
+    };
+
+    struct PsramAllocator : ArduinoJson::Allocator {
+        void* allocate(size_t n) override { return _big(n); }
+        void deallocate(void* p) override { heap_caps_free(p); }
+        void* reallocate(void* p, size_t n) override {
+            void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            return q ? q : heap_caps_realloc(p, n, MALLOC_CAP_8BIT);
+        }
+    };
+
+    FsFn _fs = nullptr;
+    bool _present = false;
+    State _state = State::NoCard;
+    bool _listed = false;
+    char _files[kMaxFiles][40] = {};
+    uint8_t _fileCount = 0, _filesDone = 0;
+    Entry* _entries = nullptr;
+    uint16_t _count = 0;
+    Cat _cats[kMaxCats] = {};
+    uint8_t _catOrder[kMaxCats] = {};
+    uint8_t _catCount = 0;
+    uint32_t* _played = nullptr;  // sorted
+    uint16_t _playedCount = 0;
+    Question* _q = nullptr;
+    uint8_t _recent[3] = {0xFF, 0xFF, 0xFF};
+    uint8_t _recentAt = 0;
+    // Counts per category for one level ([kMaxCats] = every category).
+    bool _counted = false;
+    Level _countedLevel = Level::Normal;
+    uint16_t _open[kMaxCats + 1] = {};
+    uint16_t _total[kMaxCats + 1] = {};
+
+    static void* _big(size_t n) {
+        void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
+    }
+
+    static uint32_t _hash(const char* s) {
+        uint32_t h = 2166136261u;
+        for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+        return h;
+    }
+
+    bool _recentCat(uint8_t c) const {
+        return _recent[0] == c || _recent[1] == c || _recent[2] == c;
+    }
+
+    bool _fits(const Entry& e, uint8_t cat, Level l) const {
+        if (e.flags & kFlagBad) return false;
+        if (cat != kAll && e.cat != cat) return false;
+        if (cat == kAll && _itFach(e.cat)) return false;
+        if (l == Level::Kinder) return e.flags & kFlagKinder;
+        if (l == Level::Hardcore) return (e.flags & kLevelMask) == 2;
+        return true;
+    }
+
+    // The console's standard leaves the IT specialist categories out of a
+    // mixed draw; the hub does the same for "every category".
+    bool _itFach(uint8_t c) const {
+        static const char* const kIt[] = {"Netzwerk",
+                                          "IT-Sicherheit",
+                                          "Cloud & Rechenzentrum",
+                                          "Software & Entwicklung",
+                                          "Betrieb & Arbeitsplatz",
+                                          "KI & Daten"};
+        for (const char* n : kIt)
+            if (strcmp(_cats[c].name, n) == 0) return true;
+        return false;
+    }
+
+    void _recount(Level l) {
+        if (_counted && _countedLevel == l) return;
+        _counted = true;
+        _countedLevel = l;
+        memset(_open, 0, sizeof(_open));
+        memset(_total, 0, sizeof(_total));
+        if (_state != State::Ready) return;
+        for (uint16_t i = 0; i < _count; i++) {
+            const Entry& e = _entries[i];
+            bool open = !(e.flags & kFlagPlayed);
+            if (_fits(e, e.cat, l)) {
+                _total[e.cat]++;
+                if (open) _open[e.cat]++;
+            }
+            if (_fits(e, kAll, l)) {
+                _total[kMaxCats]++;
+                if (open) _open[kMaxCats]++;
+            }
+        }
+    }
+
+    // The k-th open question of the pool, -1 = none.
+    int32_t _nth(uint8_t cat, Level l, uint16_t k) const {
+        for (uint16_t i = 0; i < _count; i++) {
+            if (!_fits(_entries[i], cat, l) || (_entries[i].flags & kFlagPlayed)) continue;
+            if (k-- == 0) return i;
+        }
+        return -1;
+    }
+
+    int32_t _findPlayed(uint32_t h) const {
+        int32_t lo = 0, hi = (int32_t)_playedCount - 1;
+        while (lo <= hi) {
+            int32_t mid = (lo + hi) / 2;
+            if (_played[mid] == h) return mid;
+            if (_played[mid] < h)
+                lo = mid + 1;
+            else
+                hi = mid - 1;
+        }
+        return -1;
+    }
+
+    void _insertPlayed(uint32_t h) {
+        if (!_played || _playedCount >= kMaxPlayed || _findPlayed(h) >= 0) return;
+        uint16_t at = _playedCount;
+        while (at > 0 && _played[at - 1] > h) at--;
+        memmove(&_played[at + 1], &_played[at], (_playedCount - at) * sizeof(uint32_t));
+        _played[at] = h;
+        _playedCount++;
+    }
+
+    void _markPlayed(fs::FS& fs, uint32_t h) {
+        _insertPlayed(h);
+        File f = fs.open(kPlayedFile, FILE_APPEND);
+        if (!f) return;
+        char line[12];
+        snprintf(line, sizeof(line), "%08lx\n", (unsigned long)h);
+        f.write((const uint8_t*)line, 9);
+        f.close();
+    }
+
+    void _loadPlayed(fs::FS& fs) {
+        _playedCount = 0;
+        File f = fs.open(kPlayedFile, FILE_READ);
+        if (!f || !_played) return;
+        char line[12];
+        while (f.available()) {
+            size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
+            line[n] = 0;
+            if (n >= 8) _insertPlayed((uint32_t)strtoul(line, nullptr, 16));
+        }
+        f.close();
+    }
+
+    void _listFiles(fs::FS& fs) {
+        _fileCount = 0;
+        File dir = fs.open(kDir);
+        if (!dir || !dir.isDirectory()) return;
+        for (File f = dir.openNextFile(); f && _fileCount < kMaxFiles; f = dir.openNextFile()) {
+            if (f.isDirectory()) continue;
+            const char* name = f.name();
+            const char* base = strrchr(name, '/');
+            base = base ? base + 1 : name;
+            size_t len = strlen(base);
+            if (len < 6 || len >= sizeof(_files[0]) || strcmp(base + len - 5, ".json") != 0 ||
+                base[0] == '.')
+                continue;
+            strlcpy(_files[_fileCount++], base, sizeof(_files[0]));
+        }
+    }
+
+    // The whole file into PSRAM; nullptr when it cannot be read.
+    char* _read(fs::FS& fs, uint8_t file, size_t& size) {
+        char path[56];
+        snprintf(path, sizeof(path), "%s/%s", kDir, _files[file]);
+        File f = fs.open(path, FILE_READ);
+        if (!f) return nullptr;
+        size = f.size();
+        if (size == 0 || size > kMaxFileBytes) return nullptr;
+        char* buf = (char*)_big(size);
+        if (!buf) return nullptr;
+        size_t got = f.read((uint8_t*)buf, size);
+        f.close();
+        if (got != size) {
+            heap_caps_free(buf);
+            return nullptr;
+        }
+        return buf;
+    }
+
+    uint8_t _catIndex(const char* name) {
+        for (uint8_t i = 0; i < _catCount; i++)
+            if (strcmp(_cats[i].name, name) == 0) return i;
+        if (_catCount >= kMaxCats) return 0xFF;
+        strlcpy(_cats[_catCount].name, name, sizeof(_cats[0].name));
+        return _catCount++;
+    }
+
+    static bool _isMechanic(const char* m) {
+        return m && (strcmp(m, "quiz") == 0 || strcmp(m, "wahr-falsch") == 0 ||
+                     strcmp(m, "schaetzen") == 0);
+    }
+
+    // The console's standard group: familie and standard, no religion,
+    // politik, drogen or sex.
+    static bool _allowed(JsonObjectConst e) {
+        const char* stufe = e["stufe"] | "standard";
+        if (strcmp(stufe, "familie") != 0 && strcmp(stufe, "standard") != 0) return false;
+        for (JsonVariantConst v : e["themen"].as<JsonArrayConst>()) {
+            const char* t = v.as<const char*>();
+            if (!t) continue;
+            if (strcmp(t, "religion") == 0 || strcmp(t, "politik") == 0 ||
+                strcmp(t, "drogen") == 0 || strcmp(t, "sex") == 0)
+                return false;
+        }
+        // Facts with an end date: the hub does not know today's date.
+        if (!e["gueltig_bis"].isNull()) return false;
+        return true;
+    }
+
+    void _scanFile(fs::FS& fs, uint8_t file) {
+        size_t size = 0;
+        char* buf = _read(fs, file, size);
+        if (!buf) {
+            Logger::w("[quiz] %s not readable", _files[file]);
+            return;
+        }
+        PsramAllocator alloc;
+        JsonDocument filter;
+        JsonVariant f = filter["entries"][0].to<JsonObject>();
+        f["mechanic"] = true;
+        f["category"] = true;
+        f["stufe"] = true;
+        f["themen"] = true;
+        f["schwierigkeit"] = true;
+        f["kinder"] = true;
+        f["gueltig_bis"] = true;
+        f["round"]["id"] = true;
+        f["round"]["type"] = true;
+        f["round"]["answers"] = true;
+        f["round"]["correct"] = true;
+        filter["format"] = true;
+        JsonDocument doc(&alloc);
+        DeserializationError err =
+            deserializeJson(doc, buf, size, DeserializationOption::Filter(filter));
+        heap_caps_free(buf);
+        if (err || strcmp(doc["format"] | "", "buzzer-library/0") != 0) {
+            Logger::w("[quiz] %s: %s", _files[file], err ? err.c_str() : "no buzzer-library/0");
+            return;
+        }
+        uint16_t index = 0;
+        for (JsonObjectConst e : doc["entries"].as<JsonArrayConst>()) {
+            uint16_t at = index++;
+            if (_count >= kMaxEntries) break;
+            if (!_isMechanic(e["mechanic"]) || !_allowed(e)) continue;
+            JsonObjectConst r = e["round"];
+            const char* id = r["id"];
+            size_t n = r["answers"].size();
+            int correct = r["correct"] | 0;
+            if (!id || n < 2 || n > 4 || correct < 1 || correct > (int)n) continue;
+            uint8_t cat = _catIndex(e["category"] | "Sonstiges");
+            if (cat == 0xFF) continue;
+            const char* sw = e["schwierigkeit"] | "mittel";
+            uint8_t level = strcmp(sw, "leicht") == 0 ? 0 : strcmp(sw, "schwer") == 0 ? 2 : 1;
+            Entry& x = _entries[_count++];
+            x.idHash = _hash(id);
+            x.file = file;
+            x.index = at;
+            x.cat = cat;
+            x.flags = (uint8_t)(level | ((e["kinder"] | false) ? kFlagKinder : 0) |
+                                (_findPlayed(x.idHash) >= 0 ? kFlagPlayed : 0));
+        }
+    }
+
+    bool _load(fs::FS& fs, const Entry& x) {
+        size_t size = 0;
+        char* buf = _read(fs, x.file, size);
+        if (!buf) return false;
+        PsramAllocator alloc;
+        JsonDocument filter;
+        JsonVariant f = filter["entries"][0].to<JsonObject>();
+        f["category"] = true;
+        f["solution"] = true;
+        f["round"]["id"] = true;
+        f["round"]["question"] = true;
+        f["round"]["answers"] = true;
+        f["round"]["correct"] = true;
+        JsonDocument doc(&alloc);
+        DeserializationError err =
+            deserializeJson(doc, buf, size, DeserializationOption::Filter(filter));
+        heap_caps_free(buf);
+        if (err) return false;
+        JsonObjectConst e = doc["entries"][x.index];
+        JsonObjectConst r = e["round"];
+        const char* id = r["id"];
+        if (!id || _hash(id) != x.idHash) return false;
+        Question& q = *_q;
+        memset(&q, 0, sizeof(q));
+        q.cat = x.cat;
+        strlcpy(q.category, e["category"] | "", sizeof(q.category));
+        strlcpy(q.question, r["question"] | "", sizeof(q.question));
+        strlcpy(q.solution, e["solution"] | "", sizeof(q.solution));
+        JsonArrayConst a = r["answers"];
+        q.count = (uint8_t)a.size();
+        if (q.count < 2 || q.count > 4) return false;
+        for (uint8_t i = 0; i < q.count; i++)
+            strlcpy(q.answers[i], a[i] | "", sizeof(q.answers[0]));
+        q.correct = (uint8_t)(r["correct"] | 0);
+        return q.correct >= 1 && q.correct <= q.count;
+    }
+
+    void _sortCategories() {
+        for (uint8_t i = 0; i < _catCount; i++) _catOrder[i] = i;
+        for (uint8_t i = 1; i < _catCount; i++) {
+            uint8_t x = _catOrder[i];
+            int j = i - 1;
+            while (j >= 0 && strcmp(_cats[_catOrder[j]].name, _cats[x].name) > 0) {
+                _catOrder[j + 1] = _catOrder[j];
+                j--;
+            }
+            _catOrder[j + 1] = x;
+        }
+    }
+};
+
+}  // namespace display

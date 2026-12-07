@@ -14,8 +14,14 @@ import sys
 
 import freetype
 
-# Characters every text font carries: ASCII and what German UI text needs.
-TEXT = [chr(c) for c in range(32, 127)] + list("ÄÖÜäöüß°·…×–Ø„“")
+# Characters every text font carries: ASCII, what German UI text needs and
+# the accented letters and signs of the question catalog (quiz mode).
+TEXT = (
+    [chr(c) for c in range(32, 127)]
+    + list("ÄÖÜäöüß°·…×–Ø„“")
+    + list("ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÙÚÛÝàáâãåæçèéêëìíîïñòóôõøùúûýÿ")
+    + list("ŁłŌōŒœŠšŽž’‘”‚—€²³½¼¾±§")
+)
 DIGITS = list(" 0123456789:+-%/")
 
 FONTS = [

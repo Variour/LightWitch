@@ -113,6 +113,16 @@ class SdCardManager {
         begin();
     }
 
+    // The card's file system while the firmware may use it, else nullptr.
+    // For folders on the card (the hub's quiz catalog in /fragen).
+    fs::FS* fs() {
+#if BL_SD_CARD_HW
+        return present() ? &BL_SD_FS : nullptr;
+#else
+        return nullptr;
+#endif
+    }
+
     uint64_t totalBytes() const {
 #if BL_SD_CARD_HW
         return present() ? BL_SD_FS.totalBytes() : 0;

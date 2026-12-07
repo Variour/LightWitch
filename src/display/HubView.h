@@ -49,6 +49,26 @@ struct HubDev {
     uint16_t errors;  // fleet::kErr* bits
 };
 
+// One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
+// it: answers numbered 1-count, correct the catalog's answer number.
+struct QuizQuestion {
+    uint8_t cat;
+    char category[32];
+    char question[204];
+    char answers[4][84];
+    uint8_t count;
+    uint8_t correct;
+    char solution[128];
+};
+
+// The keys of the answers of a quiz question (the console's answerSlots):
+// two answers on Up and Down, three on Up, Right, Down, four on every
+// direction. Returns the slot (1 up, 2 right, 3 down, 4 left) of answer k.
+inline uint8_t quizSlot(uint8_t count, uint8_t k) {
+    if (count == 2) return k == 1 ? 1 : 3;
+    return k;
+}
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -100,6 +120,27 @@ struct HubView {
     uint16_t order[kOrder] = {};  // race: numbers by arrival
     uint8_t orderCount = 0;
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
+
+    // Quiz mode (HubQuiz, owner 2026-12-07)
+    static constexpr uint8_t kQuizAll = 0xFF;  // every category
+    static constexpr uint8_t kQuizCats = 64;
+    bool quizOn = false;
+    uint8_t quizState = 0;  // HubQuiz::State: 0 no card, 1 reading, 2 ready, 3 no questions
+    uint8_t quizFiles = 0, quizFilesDone = 0;
+    uint8_t quizLevel = 1;  // 0 Kinder, 1 Normal, 2 Hardcore
+    uint8_t quizCat = kQuizAll;
+    uint16_t quizNo = 0;      // questions asked in this quiz
+    bool quizAsking = false;  // the round shows the quiz question quizQ
+    bool quizEmpty = false;   // no question left for the category and level
+    struct QuizCat {
+        uint8_t id;
+        uint16_t open, total;  // at quizLevel: not played yet, all
+        const char* name;
+    };
+    QuizCat quizAll = {kQuizAll, 0, 0, ""};
+    QuizCat quizCats[kQuizCats] = {};
+    uint8_t quizCatCount = 0;
+    const QuizQuestion* quizQ = nullptr;
 
     // Pairing (Lehrer anlernen)
     bool pairing = false;
@@ -259,8 +300,13 @@ struct HubCmd {
         PairStop,
         AllLight,  // a: 1 on, 0 off
         AllOff,
-        Mode,  // a: 1 secret, 0 hidden
-        Ask,   // anonymous players confirm on their device to play with their name
+        Mode,       // a: 1 secret, 0 hidden
+        Ask,        // anonymous players confirm on their device to play with their name
+        QuizStart,  // a: category id (HubView::kQuizAll = every one)
+        QuizNext,   // the next question (resolves an open one first)
+        QuizStop,
+        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
+        QuizReset,  // a: category id; its played questions come again
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

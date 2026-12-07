@@ -58,6 +58,7 @@
 #endif
 #include "display/HubDevices.h"
 #include "display/HubGame.h"
+#include "display/HubQuiz.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "update/SdUpdate.h"
@@ -65,6 +66,7 @@ static display::HubUi hubUi;
 static display::HubView hubView;
 static display::HubDevices hubDevices;
 static display::HubGame hubGame;
+static display::HubQuiz* hubQuiz = nullptr;  // makeLarge()
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 #endif
@@ -1011,7 +1013,9 @@ void setup() {
         uint8_t mac[6];
         WiFi.macAddress(mac);
         hubDevices.begin(&fleetManager, &gameSession, mac);
-        hubGame.begin(&gameSession, &hubDevices, meshRouter);
+        hubQuiz = makeLarge<display::HubQuiz>();
+        hubQuiz->begin([]() { return _sdCard.fs(); });
+        hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz);
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);

@@ -7,6 +7,7 @@
 #include "../game/GameManager.h"
 #include "../mesh/MeshRoute.h"
 #include "HubDevices.h"
+#include "HubQuiz.h"
 #include "HubView.h"
 
 namespace display {
@@ -20,10 +21,11 @@ namespace display {
 // reported as `game hub` lines (`did`), next and back as wishes (`do`).
 class HubGame : public game::Bridge::Listener {
    public:
-    void begin(GameManager* game, HubDevices* devs, meshnet::Router* mesh) {
+    void begin(GameManager* game, HubDevices* devs, meshnet::Router* mesh, HubQuiz* quiz) {
         _game = game;
         _devs = devs;
         _mesh = mesh;
+        _quiz = quiz;
         game->setBridgeObserver(this);
         game->setHubJoinFn([this](const uint8_t* mac) { return _devs->hubJoin(mac, millis()); });
         _load();
@@ -36,6 +38,7 @@ class HubGame : public game::Bridge::Listener {
         }
         _tickPendingStart(now);
         _tickTimeLimit(now);
+        _tickQuiz(now);
         if (now - _savedCheckAt >= kSaveCheckMs) {
             _savedCheckAt = now;
             _saveSession();
@@ -51,6 +54,7 @@ class HubGame : public game::Bridge::Listener {
         v.secret = _game->link()->secret();
         v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
         v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
+        _fillQuiz(v);
     }
 
     void handle(const HubCmd& c, uint32_t now) {
@@ -69,12 +73,14 @@ class HubGame : public game::Bridge::Listener {
                 return _queueRound((HubPreset)(c.a & ~kHubAnonymous), c.a & kHubAnonymous,
                                    (uint8_t)c.b, now);
             case HubCmd::Kind::RoundClose:
+                if (_quizRoundOpen()) return _quizResolve(now);
                 return _close(now);
             case HubCmd::Kind::Correct:
                 return _correct(c.a, now);
             case HubCmd::Kind::Verdict:
                 return _verdict(c.a != 0, c.b, now);
             case HubCmd::Kind::Next:
+                if (_quizOn) return _quizNext(now);
                 if (!leads()) {
                     _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"do\":\"next\"}\n");
                     return;
@@ -110,6 +116,19 @@ class HubGame : public game::Bridge::Listener {
                 return _setSecret(c.a != 0);
             case HubCmd::Kind::Ask:
                 return _askAnon(now);
+            case HubCmd::Kind::QuizStart:
+                return _quizStart(c.a, now);
+            case HubCmd::Kind::QuizNext:
+                return _quizNext(now);
+            case HubCmd::Kind::QuizStop:
+                return _quizStop(now);
+            case HubCmd::Kind::QuizLevel:
+                if (c.a <= (uint8_t)HubQuiz::Level::Hardcore) _setQuizLevel(c.a);
+                return;
+            case HubCmd::Kind::QuizReset:
+                if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
+                _quizEmpty = false;
+                return;
             case HubCmd::Kind::None:
                 return;
         }
@@ -145,6 +164,12 @@ class HubGame : public game::Bridge::Listener {
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         bool open = r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
         game::Key k = (game::Key)key;
+        if (_quizOn) {
+            // Quiz: buzz resolves the question, Right the next one.
+            if (k == game::Key::Buzz && _quizRoundOpen()) return _quizResolve(now);
+            if (k == game::Key::Right && !open) return _quizNext(now);
+            return;
+        }
         if (k == game::Key::Buzz && open) return _close(now);
         uint8_t v = _choiceValue(k);
         if (v && r.type == game::RoundType::Choice && r.phase == game::Phase::Closed &&
@@ -164,6 +189,15 @@ class HubGame : public game::Bridge::Listener {
     GameManager* _game = nullptr;
     HubDevices* _devs = nullptr;
     meshnet::Router* _mesh = nullptr;
+    HubQuiz* _quiz = nullptr;
+
+    // Quiz mode: questions from the card until stopped (HubQuiz).
+    bool _quizOn = false;
+    uint8_t _quizCat = HubView::kQuizAll;
+    HubQuiz::Level _quizLevel = HubQuiz::Level::Normal;
+    uint16_t _quizNo = 0;
+    uint16_t _quizRound = 0;  // round id of the asked question, 0 = none
+    bool _quizEmpty = false;
 
     // Stored session (NVS): picked up again after a restart.
     bool _restore = false;
@@ -570,10 +604,123 @@ class HubGame : public game::Bridge::Listener {
         return best;
     }
 
+    // ── Quiz mode ────────────────────────────────────────────────────────────
+    // Owner, 2026-12-07: a button "Quizmodus", then a category; questions
+    // follow until stopped, the level can change at any time. Only without a
+    // console: console quizzes keep their settings in the browser.
+    void _quizStart(uint8_t cat, uint32_t now) {
+        if (!_quiz || !leads()) return;
+        bool fresh = !_session();
+        if (fresh) _startSession(now);
+        if (!_session()) return;
+        _quizOn = true;
+        _quizCat = cat;
+        _quizNo = 0;
+        _quizRound = 0;
+        _quizEmpty = false;
+        Logger::i("[hub] quiz mode, category %u, level %u", cat, (unsigned)_quizLevel);
+        // A new session first gathers its players; "Erste Frage" starts.
+        if (!fresh) _quizNext(now);
+    }
+
+    void _quizStop(uint32_t now) {
+        if (!_quizOn) return;
+        if (_quizRoundOpen()) _close(now);
+        _quizOn = false;
+        _quizRound = 0;
+        Logger::i("[hub] quiz mode ended after %u questions", _quizNo);
+    }
+
+    bool _quizAsking() const {
+        return _quizOn && _quizRound && _game->bridge().roundModel().id == _quizRound;
+    }
+
+    bool _quizRoundOpen() const {
+        return _quizAsking() && _game->bridge().roundModel().phase != game::Phase::Closed;
+    }
+
+    // Closes the question and shows the catalog's answer.
+    void _quizResolve(uint32_t now) {
+        if (!_quizAsking()) return;
+        const QuizQuestion& q = _quiz->question();
+        _correct(quizSlot(q.count, q.correct), now);
+    }
+
+    void _quizNext(uint32_t now) {
+        if (!_quizOn || !_session()) return;
+        if (_quizRoundOpen()) return _quizResolve(now);
+        if (!_quiz->next(_quizCat, _quizLevel)) {
+            _quizEmpty = true;
+            _quizRound = 0;
+            return;
+        }
+        _quizEmpty = false;
+        const QuizQuestion& q = _quiz->question();
+        HubPreset p = q.count == 2   ? HubPreset::YesNo
+                      : q.count == 3 ? HubPreset::Choice3
+                                     : HubPreset::Choice4;
+        _pendingCmd = _preset(p, false);
+        _pendingPreset = p;
+        _pendingSeconds = 0;
+        _pending = true;
+        _pendingSince = now;
+        // The question shows once the round runs (now or after the flush).
+        _quizRound = _pendingCmd.round;
+        _quizNo++;
+        _tickPendingStart(now);
+    }
+
+    void _setQuizLevel(uint8_t l) {
+        _quizLevel = (HubQuiz::Level)l;
+        _quizEmpty = false;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putUChar("qlevel", l);
+            p.end();
+        }
+    }
+
+    void _tickQuiz(uint32_t now) {
+        if (!_quiz) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        bool open = _session() && r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
+        _quiz->tick(open);
+        // A console takes over, or the session ended: the quiz ends.
+        if (_quizOn && (!leads() || !_session())) _quizStop(now);
+    }
+
+    void _fillQuiz(HubView& v) const {
+        v.quizOn = _quizOn;
+        v.quizLevel = (uint8_t)_quizLevel;
+        v.quizCat = _quizCat;
+        v.quizNo = _quizNo;
+        v.quizEmpty = _quizEmpty;
+        v.quizAsking = _quizAsking();
+        v.quizQ = _quiz && v.quizAsking ? &_quiz->question() : nullptr;
+        v.quizCatCount = 0;
+        if (!_quiz) {
+            v.quizState = 0;
+            return;
+        }
+        v.quizState = (uint8_t)_quiz->state();
+        v.quizFiles = _quiz->fileCount();
+        v.quizFilesDone = _quiz->filesDone();
+        v.quizAll = {HubView::kQuizAll, _quiz->open(HubView::kQuizAll, _quizLevel),
+                     _quiz->total(HubView::kQuizAll, _quizLevel), "Alle Kategorien"};
+        uint8_t n = _quiz->categoryCount();
+        for (uint8_t i = 0; i < n && i < HubView::kQuizCats; i++) {
+            uint8_t id = _quiz->categoryId(i);
+            v.quizCats[v.quizCatCount++] = {id, _quiz->open(id, _quizLevel),
+                                            _quiz->total(id, _quizLevel), _quiz->category(i)};
+        }
+    }
+
     // ── NVS ──────────────────────────────────────────────────────────────────
     void _load() {
         Preferences p;
         if (!p.begin(NVS_NS, /*readOnly=*/true)) return;
+        uint8_t ql = p.getUChar("qlevel", (uint8_t)HubQuiz::Level::Normal);
+        if (ql <= (uint8_t)HubQuiz::Level::Hardcore) _quizLevel = (HubQuiz::Level)ql;
         _storedSession = p.getUShort("sess", 0);
         _storedChannel = p.getUChar("ch", 0);
         _storedLogin = p.getBool("login", false);

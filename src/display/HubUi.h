@@ -187,6 +187,7 @@ class HubUi {
         TeacherRandom,
         Pair,
         Settings,
+        Quiz,
     };
 
     enum class Act : uint8_t {
@@ -208,6 +209,7 @@ class HubUi {
         MeshPage,
         Card,
         PickAnon,
+        QuizPage,
     };
 
     struct Hit {
@@ -231,6 +233,7 @@ class HubUi {
     uint8_t _brightness = 0;
     uint16_t _devPage = 0;
     uint16_t _meshPage = 0;
+    uint8_t _quizPage = 0;
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
     bool _dirty = true;
@@ -325,9 +328,14 @@ class HubUi {
                 if (_sheet == Sheet::Confirm) _sheet = _confirmBack;
                 if (h.cmd.kind == HubCmd::Kind::PairStop || h.cmd.kind == HubCmd::Kind::SessionEnd)
                     _sheet = Sheet::None;
+                if (h.cmd.kind == HubCmd::Kind::QuizStart) {
+                    _sheet = Sheet::None;
+                    _page = Page::Live;
+                }
                 return;
             case Act::Sheet:
                 _sheet = (Sheet)h.a;
+                if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherList) {
@@ -355,6 +363,9 @@ class HubUi {
                 return;
             case Act::MeshPage:
                 _meshPage++;
+                return;
+            case Act::QuizPage:
+                _quizPage = h.a;
                 return;
             case Act::PickType:
                 _pickPreset = h.a;
@@ -442,6 +453,12 @@ class HubUi {
                 snprintf(_confirmText, sizeof(_confirmText),
                          "Es verlässt die Sitzung und startet neu.");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Rausnehmen");
+                return;
+            case HubCmd::Kind::QuizReset:
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle schon gespielt");
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Die gespielten Fragen dieser Auswahl kommen wieder.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Von vorn");
                 return;
             case HubCmd::Kind::AllOff:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle ausschalten?");
@@ -993,6 +1010,9 @@ class HubUi {
             case Sheet::Settings:
                 _drawSettings(v);
                 break;
+            case Sheet::Quiz:
+                _drawQuizPick(v);
+                break;
             default:
                 switch (_page) {
                     case Page::Devices:
@@ -1156,6 +1176,7 @@ class HubUi {
 
     // ── Live ─────────────────────────────────────────────────────────────────
     void _drawLive(const HubView& v) {
+        if (v.quizOn) return _drawQuiz(v);
         if (!v.session) return _drawReady(v);
         bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move;
         if (round && (v.phase != game::Phase::Closed || v.opened)) return _drawRound(v);
@@ -1213,8 +1234,11 @@ class HubUi {
         if (v.console) {
             _textC(kOzBody, W / 2, kBodyY + 292, "Die Konsole startet die Sitzung.", kMuted);
         } else {
-            _cmdButton(kPad, kBodyY + 274, W - 2 * kPad, 64, "Sitzung starten", Btn::Primary,
+            int16_t qw = 116, sw = W - 2 * kPad - qw - 8;
+            _cmdButton(kPad, kBodyY + 274, sw, 64, "Sitzung starten", Btn::Primary,
                        _cmd(HubCmd::Kind::SessionStart));
+            _button(kPad + sw + 8, kBodyY + 274, qw, 64, "Quizmodus", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Quiz);
         }
     }
 
@@ -1269,8 +1293,11 @@ class HubUi {
                        Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
             _confirmButton(kPad + half + 8, ry, half, 44, "Sitzung beenden", Btn::Secondary,
                            _cmd(HubCmd::Kind::SessionEnd));
-            _button(kPad, ry + 56, W - 2 * kPad, 64, v.round ? "Nächste Runde" : "Runde starten",
+            int16_t qw = 116, rw = W - 2 * kPad - qw - 8;
+            _button(kPad, ry + 56, rw, 64, v.round ? "Nächste Runde" : "Runde starten",
                     Btn::Primary, Act::Sheet, (uint8_t)Sheet::RoundPick);
+            _button(kPad + rw + 8, ry + 56, qw, 64, "Quizmodus", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Quiz);
         }
     }
 
@@ -1552,6 +1579,295 @@ class HubUi {
                    _cmd(HubCmd::Kind::Verdict, 1, v.winner));
     }
 
+    // ── Quiz mode ────────────────────────────────────────────────────────────
+    static constexpr const char* kLevelNames[3] = {"Kinder", "Normal", "Hardcore"};
+
+    // Kinder / Normal / Hardcore as three segments; the active one amber.
+    void _levelSwitch(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
+                      const AaFont& f) {
+        int16_t seg = w / 3;
+        for (uint8_t i = 0; i < 3; i++) {
+            int16_t sx = x + i * seg, sw = i == 2 ? w - 2 * seg : seg;
+            bool on = v.quizLevel == i;
+            bool down = _pressed(sx, y, sw, h);
+            _fill(sx, y, sw, h, on ? kAmber : down ? kLine2 : kPanel);
+            _rect(sx, y, sw, h, on ? kAmber : kLine2);
+            _textC(f, sx + sw / 2, y + (h + AaText::capHeight(f)) / 2, kLevelNames[i],
+                   on ? kInk : kText2);
+            if (!on) {
+                Hit* t = _hit(sx, y, sw, h, Act::Cmd);
+                if (t) t->cmd = _cmd(HubCmd::Kind::QuizLevel, i);
+            }
+        }
+    }
+
+    // Word wrap into at most maxLines lines of width w: the start and length
+    // of each line in s. Returns the lines, 0 when the text does not fit.
+    uint8_t _wrap(const AaFont& f, const char* s, int16_t w, uint8_t maxLines, uint16_t* at,
+                  uint16_t* len) {
+        char tmp[208];
+        uint8_t n = 0;
+        size_t i = 0, total = strlen(s);
+        while (i < total) {
+            while (i < total && s[i] == ' ') i++;
+            if (i >= total) break;
+            if (n >= maxLines) return 0;
+            size_t best = 0;
+            for (size_t j = i; j <= total; j++) {
+                if (j < total && s[j] != ' ') continue;
+                size_t l = j - i;
+                if (l >= sizeof(tmp)) break;
+                memcpy(tmp, s + i, l);
+                tmp[l] = 0;
+                if (_w(f, tmp) > w) break;
+                best = l;
+            }
+            if (!best) return 0;  // one word wider than the line
+            at[n] = (uint16_t)i;
+            len[n] = (uint16_t)best;
+            n++;
+            i += best;
+        }
+        return n;
+    }
+
+    // Text in the first font of fonts[] that fits w x h (line height per
+    // font); the last one cut to its lines. Returns the height used.
+    int16_t _textBox(const char* s, int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c,
+                     bool centre, const AaFont* const* fonts, const int16_t* lineH, uint8_t count) {
+        uint16_t at[8], len[8];
+        for (uint8_t k = 0; k < count; k++) {
+            uint8_t most = (uint8_t)(h / lineH[k]);
+            if (most > 8) most = 8;
+            if (!most) continue;
+            uint8_t n = _wrap(*fonts[k], s, w, most, at, len);
+            bool last = k + 1 == count;
+            if (!n && !last) continue;
+            if (!n) {
+                // Cut: as many words as fit.
+                n = _wrap(*fonts[k], s, w, 8, at, len);
+                if (n > most) n = most;
+                if (!n) return 0;
+            }
+            const AaFont& f = *fonts[k];
+            char line[208];
+            for (uint8_t i = 0; i < n; i++) {
+                size_t l = len[i] < sizeof(line) - 1 ? len[i] : sizeof(line) - 1;
+                memcpy(line, s + at[i], l);
+                line[l] = 0;
+                int16_t base = y + i * lineH[k] + AaText::capHeight(f);
+                if (centre)
+                    _textC(f, x + w / 2, base, line, c);
+                else
+                    _textL(f, x, base, line, c);
+            }
+            return (int16_t)(n * lineH[k]);
+        }
+        return 0;
+    }
+
+    // One answer of the cross: its key's triangle (a check on the right one),
+    // its text and, once the question is closed, how many chose it.
+    void _answerBox(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t slot, const char* text,
+                    bool closed, bool right, bool resolved, uint16_t count) {
+        uint8_t dir = (uint8_t)(slot - 1);
+        _fill(x, y, w, h, right ? kRight : resolved ? kBg : kPanel);
+        _rect(x, y, w, h, right ? kRight : resolved ? kLine2 : kKeyCol[dir]);
+        if (right)
+            _check(x + 12, y + 14, 12, kText);
+        else
+            _tri(x + 12, y + 14, dir, 11, resolved ? kGrey : kKeyCol[dir]);
+        if (closed) {
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%u", count);
+            _textC(kOzLabel, x + 12, y + h - 6, buf, right ? kText : kText2);
+        }
+        static const AaFont* const kFonts[2] = {&kOzLabel, &kOzSmall};
+        static const int16_t kLineH[2] = {17, 13};
+        const int16_t tx = x + 24, tw = w - 24 - 6, th = h - 6;
+        // Vertically centred: measure first.
+        uint16_t at[8], len[8];
+        int16_t used = (int16_t)(_wrap(kOzLabel, text, tw, (uint8_t)(th / 17), at, len) * 17);
+        if (!used) used = (int16_t)(_wrap(kOzSmall, text, tw, (uint8_t)(th / 13), at, len) * 13);
+        if (!used) used = th;
+        _textBox(text, tx, y + (h - used) / 2, tw, th, resolved && !right ? kMuted : kText, false,
+                 kFonts, kLineH, 2);
+    }
+
+    void _drawQuiz(const HubView& v) {
+        char buf[48];
+        const QuizQuestion* q = v.quizQ;
+        const int16_t by = kTabY - 56;
+        const bool asking = v.quizAsking && q;
+        // Row 1: the question's number, the level switch.
+        if (asking)
+            snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo);
+        else
+            snprintf(buf, sizeof(buf), "QUIZ");
+        _label(kPad, kBodyY + 24, buf);
+        _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kOzSmall);
+        const char* catName = "Alle Kategorien";
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizCats[i].id == v.quizCat) catName = v.quizCats[i].name;
+
+        if (!asking) {
+            _textL(kOzTitle, kPad, kBodyY + 82, catName, kText);
+            if (v.quizEmpty) {
+                _textL(kOzBody, kPad, kBodyY + 112, "Alle Fragen dieser Auswahl sind gespielt.",
+                       kText2);
+                if (v.quizLevel == 0)
+                    _textL(kOzSmall, kPad, kBodyY + 134, "Im Kindermodus zählen nur Kinderfragen.",
+                           kMuted);
+                _confirmButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Von vorn", Btn::Primary,
+                               _cmd(HubCmd::Kind::QuizReset, v.quizCat));
+            } else {
+                snprintf(buf, sizeof(buf), "%u", v.present);
+                int16_t nx = kPad + _textL(kOzHuge, kPad - 2, kBodyY + 196, buf, kText) + 6;
+                _textL(kOzHead, nx, kBodyY + 160, v.login ? "angemeldet" : "dabei", kText);
+                if (v.login)
+                    _textL(kOzSmall, nx, kBodyY + 184, "Pfeiltaste drücken, dann dabei", kMuted);
+                _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48,
+                           v.quizNo ? "Nächste Frage" : "Erste Frage", Btn::Primary,
+                           _cmd(HubCmd::Kind::QuizNext));
+            }
+            _cmdButton(kPad, by, 88, 48, "Stopp", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
+            return;
+        }
+
+        const bool closed = v.phase == game::Phase::Closed;
+        const bool resolved = closed && v.correct >= 1 && v.correct <= 4;
+        _textL(kOzSmall, kPad, kBodyY + 48, q->category, kMuted);
+        // The question; once resolved, the catalog's solution under it.
+        int16_t qy = kBodyY + 56, qh = 80;
+        if (resolved && q->solution[0]) {
+            static const AaFont* const kSol[2] = {&kOzBody, &kOzSmall};
+            static const int16_t kSolH[2] = {20, 16};
+            int16_t sh = _textBox(q->solution, kPad, qy + qh - 36, W - 2 * kPad, 40, kRightHi,
+                                  false, kSol, kSolH, 2);
+            qh -= sh ? sh + 4 : 0;
+        }
+        static const AaFont* const kQ[3] = {&kOzHead, &kOzBodyBold, &kOzSmall};
+        static const int16_t kQH[3] = {25, 20, 16};
+        _textBox(q->question, kPad, qy, W - 2 * kPad, qh, kText, false, kQ, kQH, 3);
+
+        // The cross: each answer at its key (the console's answerSlots).
+        const int16_t top = kBodyY + 142, rowH = 46, gap = 3;
+        uint8_t slotOf[5] = {};
+        for (uint8_t k = 1; k <= q->count; k++) slotOf[quizSlot(q->count, k)] = k;
+        for (uint8_t slot = 1; slot <= 4; slot++) {
+            uint8_t k = slotOf[slot];
+            if (!k) continue;
+            int16_t x, y, w;
+            bool wide = q->count == 2;
+            switch (slot) {
+                case 1:
+                    x = wide ? kPad : 48, w = wide ? W - 2 * kPad : W - 96, y = top;
+                    break;
+                case 3:
+                    x = wide ? kPad : 48, w = wide ? W - 2 * kPad : W - 96;
+                    y = top + 2 * (rowH + gap);
+                    break;
+                case 2:
+                    x = W / 2 + 17, w = W / 2 - 17 - kPad, y = top + rowH + gap;
+                    break;
+                default:
+                    x = kPad, w = W / 2 - 17 - kPad, y = top + rowH + gap;
+                    break;
+            }
+            _answerBox(x, y, w, rowH, slot, q->answers[k - 1], closed,
+                       resolved && v.correct == slot, resolved, v.counts[slot]);
+        }
+        // Middle: answers so far.
+        snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.present);
+        _textC(kOzLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, kText2);
+
+        _cmdButton(kPad, by, 88, 48, "Stopp", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
+        if (!closed)
+            _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Auflösen", Btn::Primary,
+                       _cmd(HubCmd::Kind::RoundClose));
+        else
+            _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Nächste Frage", Btn::Primary,
+                       _cmd(HubCmd::Kind::QuizNext));
+    }
+
+    // Quizmodus: level, then a category; it starts at once.
+    void _drawQuizPick(const HubView& v) {
+        char buf[64];
+        _title("Quizmodus", true);
+        _levelSwitch(v, kPad, kBodyY + 52, W - 2 * kPad, 34, kOzLabel);
+        const int16_t listY = kBodyY + 116;
+        switch (v.quizState) {
+            case 0:
+                _textL(kOzBody, kPad, kBodyY + 116, "Keine SD-Karte im Hub.", kText2);
+                _textL(kOzSmall, kPad, kBodyY + 138, "Karte mit dem Ordner fragen einstecken,",
+                       kMuted);
+                _textL(kOzSmall, kPad, kBodyY + 156, "dann den Hub neu starten.", kMuted);
+                return;
+            case 1:
+                snprintf(buf, sizeof(buf), "Fragen werden gelesen (%u von %u)", v.quizFilesDone,
+                         v.quizFiles);
+                _textL(kOzBody, kPad, kBodyY + 116, buf, kText2);
+                return;
+            case 3:
+                _textL(kOzBody, kPad, kBodyY + 116, "Keine Fragen auf der Karte.", kText2);
+                _textL(kOzSmall, kPad, kBodyY + 138, "Den Ordner fragen der Konsole auf die",
+                       kMuted);
+                _textL(kOzSmall, kPad, kBodyY + 156, "Karte kopieren, dann den Hub neu starten.",
+                       kMuted);
+                return;
+            default:
+                break;
+        }
+        bool kinderEmpty = false;
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizLevel == 0 && v.quizCats[i].total == 0) kinderEmpty = true;
+        _textL(kOzSmall, kPad, kBodyY + 106,
+               kinderEmpty ? "Grau: in der Kategorie gibt es keine Kinderfragen."
+                           : "Antippen startet das Quiz. Zahl = neue Fragen",
+               kMuted);
+        // Two columns of cells; "Alle Kategorien" first.
+        const int16_t cellH = 32, colW = (W - 2 * kPad - 8) / 2;
+        const uint8_t perPage = 10;
+        uint8_t count = (uint8_t)(v.quizCatCount + 1);
+        uint8_t pages = (uint8_t)((count + perPage - 1) / perPage);
+        if (_quizPage >= pages) _quizPage = 0;
+        for (uint8_t k = 0; k < perPage; k++) {
+            uint8_t at = (uint8_t)(_quizPage * perPage + k);
+            if (at >= count) break;
+            const HubView::QuizCat& c = at == 0 ? v.quizAll : v.quizCats[at - 1];
+            int16_t x = kPad + (k % 2) * (colW + 8), y = listY + (k / 2) * (cellH + 4);
+            bool none = c.total == 0, done = !none && c.open == 0;
+            bool down = !none && _pressed(x, y, colW, cellH);
+            _fill(x, y, colW, cellH, down ? kLine2 : none ? kBg : kPanel);
+            _rect(x, y, colW, cellH, none ? kLine : kLine2);
+            snprintf(buf, sizeof(buf), "%u", c.open);
+            int16_t nw = _w(kOzLabel, buf);
+            _textL(kOzLabel, x + colW - 8 - nw, y + 21, buf, none || done ? kGrey : kText2);
+            // The name, cut to the cell.
+            char name[40];
+            strlcpy(name, c.name, sizeof(name));
+            while (name[0] && _w(kOzLabel, name) > colW - 24 - nw) {
+                size_t l = strlen(name);
+                do l--;
+                while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
+                name[l] = 0;
+            }
+            _textL(kOzLabel, x + 8, y + 21, name, none ? kGrey : done ? kMuted : kText);
+            if (none) continue;
+            Hit* t = _hit(x, y, colW, cellH, done ? Act::Confirm : Act::Cmd);
+            if (t) t->cmd = _cmd(done ? HubCmd::Kind::QuizReset : HubCmd::Kind::QuizStart, c.id);
+        }
+        int16_t py = kTabY - 44;
+        if (pages > 1) {
+            snprintf(buf, sizeof(buf), "Seite %u von %u", _quizPage + 1, pages);
+            _textL(kOzSmall, kPad, py + 25, buf, kMuted);
+            _arrowButton(W - kPad - 132, py, 62, 36, 0, _quizPage > 0, (uint8_t)(_quizPage - 1),
+                         Act::QuizPage);
+            _arrowButton(W - kPad - 62, py, 62, 36, 2, _quizPage + 1 < pages,
+                         (uint8_t)(_quizPage + 1), Act::QuizPage);
+        }
+    }
+
     void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
         char buf[24];
         uint8_t lo = v.min ? v.min : 1, hi = v.max > lo ? v.max : lo;
@@ -1710,12 +2026,12 @@ class HubUi {
     }
 
     void _arrowButton(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t dir, bool on,
-                      uint8_t page) {
+                      uint8_t page, Act act = Act::DevPage) {
         bool down = on && _pressed(x, y, w, h);
         _fill(x, y, w, h, down ? kLine2 : on ? kPanel : kBg);
         _rect(x, y, w, h, on ? kLine2 : kLine);
         _tri(x + w / 2, y + h / 2, dir, 12, on ? kText : kGrey);
-        if (on) _hit(x, y, w, h, Act::DevPage, page);
+        if (on) _hit(x, y, w, h, act, page);
     }
 
     void _drawDevices(const HubView& v) {

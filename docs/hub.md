@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, SD card, firmware updates and battery.
+description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, firmware updates and battery.
 audience: user
 ---
 
@@ -57,6 +57,50 @@ they are done.
 
 The hub stores the session: after a restart it continues the same session
 and the devices come back with their numbers.
+
+## Quiz at the hub
+
+Without a laptop the hub plays questions from the quiz console's catalog,
+one after the other until you stop. With the console connected the console
+runs its quizzes, and the hub hides the quiz mode.
+
+1. Copy the folder `fragen` of the quiz console into the top folder of the
+   SD card (`/fragen` with its `.json` files) and switch the hub on. On the
+   ESP32-S3 hub copy it to the USB drive and eject the drive.
+2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
+   rounds), pick the level and a category. "Alle Kategorien" mixes every
+   category except the IT specialist ones and skips the last three
+   categories asked.
+3. A new session first opens the login: players press a key, then "Erste
+   Frage".
+4. The hub shows the question and the answers on the cross at their
+   directions and colours (up green, right blue, down red, left yellow), to
+   read out or to draw on the board. The centre counts who has answered.
+5. "Auflösen" closes the question and shows the right answer and the
+   solution, "Nächste Frage" asks the next one, "Stopp" ends the quiz mode
+   and keeps the session. Held on the teacher device: buzz = Auflösen,
+   Right = Nächste Frage.
+
+| Level | Questions |
+|---|---|
+| Kinder | only questions marked `"kinder": true` |
+| Normal | all |
+| Hardcore | `"schwierigkeit": "schwer"` |
+
+The level switch stays on the question page and applies from the next
+question. The number in a category counts the questions not yet played at
+this level; a grey category has none at this level.
+
+The hub plays the mechanics `quiz`, `wahr-falsch` and `schaetzen` of the
+levels (`stufe`) `familie` and `standard`, without the themes religion,
+politik, drogen and sex and without questions that carry an end date
+(`gueltig_bis`).
+
+Every question comes once. The hub notes the played questions on the card in
+`/fragen-gespielt.txt` (one hash of the round id per line), so this holds
+after a restart and for a new copy of the catalog. When a category is played
+out, "Von vorn" brings its questions back; delete the file to bring all of
+them back.
 
 ## Devices
 
