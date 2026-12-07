@@ -1,5 +1,7 @@
 ---
 title: Rounds
+description: The round presets choice, scale, buzz, letgo, move, pause and custom with their options.
+audience: developer
 nav_order: 6
 ---
 

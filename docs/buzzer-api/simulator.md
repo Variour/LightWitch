@@ -1,5 +1,7 @@
 ---
 title: Simulator
+description: The simulator stands in for the gateway and any number of buzzers, in Node and in the browser.
+audience: developer
 nav_order: 8
 ---
 

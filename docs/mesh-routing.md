@@ -1,3 +1,9 @@
+---
+title: Mesh routing
+description: Multi-hop forwarding, transmit power and the mesh test of the game session.
+audience: developer
+---
+
 # Mesh routing for the game session
 
 `src/mesh/MeshRoute.h` carries the game session's radio frames over several

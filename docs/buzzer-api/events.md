@@ -1,5 +1,7 @@
 ---
 title: Events
+description: Every event the bridge sends to its clients.
+audience: developer
 nav_order: 5
 ---
 

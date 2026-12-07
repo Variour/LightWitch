@@ -1,5 +1,7 @@
 ---
 title: Quick start
+description: Start the bridge with the simulator and run a first round.
+audience: developer
 nav_order: 2
 ---
 

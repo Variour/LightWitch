@@ -1,5 +1,7 @@
 ---
 title: Anonymity
+description: How players stay anonymous in the levels visible, hidden and secret, and what the API reports in each.
+audience: developer
 nav_order: 7
 ---
 
