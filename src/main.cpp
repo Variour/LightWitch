@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_wifi.h>
+#include <mbedtls/platform.h>
 #include <soc/soc_caps.h>
 
 #include <new>
@@ -595,6 +596,24 @@ static void beginUpdateTrial() {
     }
 }
 
+#if CONFIG_SPIRAM
+// mbedTLS memory from PSRAM first (the update's TLS connection to GitHub, the
+// mesh key exchange): next to WiFi and ESP-NOW the internal RAM is too short
+// for a TLS connection.
+static void* tlsCalloc(size_t n, size_t size) {
+    void* p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+#endif
+
+static void tlsMemoryInPsram() {
+#if CONFIG_SPIRAM
+    if (!psramFound()) return;
+    mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
+    Logger::i("[sys] TLS memory in PSRAM");
+#endif
+}
+
 static void tickUpdateTrial(uint32_t now) {
     if (!_updateOnTrial || now < UPDATE_TRIAL_MS) return;
     _updateOnTrial = false;
@@ -634,6 +653,7 @@ void setup() {
     Logger::setLevel((LogLevel)Config::get().logLevel);
     Logger::i("[sys] firmware %s  device: %s", FW_VERSION, Config::get().deviceName);
     beginUpdateTrial();
+    tlsMemoryInPsram();
 
     // Bring up the device-wide I2C bus, if configured — shared by the sound
     // codec's control interface and any TCA9555-backed button (see

@@ -5,6 +5,7 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WiFiClientSecure.h>
+#include <esp_heap_caps.h>
 
 #include <atomic>
 #include <vector>
@@ -30,11 +31,19 @@
 // prerelease (tag "pr-<n>") so a device already running a PR build keeps
 // picking up newer pushes to that PR through the ordinary "Check"/"Install
 // update" UI, without needing to reopen the PR picker each time.
+//
+// Every GitHub request gets kGetAttempts tries while the connection fails
+// or GitHub answers 5xx. Each failed try is logged with the HTTPClient and
+// TLS error and the free internal RAM. main.cpp puts mbedTLS's memory in
+// PSRAM where the board has it.
 
 class Updater {
    public:
     enum class State { Idle, Checking, Downloading, Error, Done };
     enum class PrListState { Idle, Loading, Done, Error };
+    // What an update that ended in State::Error failed at: the release
+    // lookup, a release without this build's file, or the download.
+    enum class Fail : uint8_t { None, Lookup, NoFile, Download };
 
     struct Status {
         State state = State::Idle;
@@ -43,6 +52,7 @@ class Updater {
         bool hasUpdate = false;
         int progress = 0;  // 0-100
         const char* error = nullptr;
+        Fail fail = Fail::None;
     };
 
     struct PrBuild {
@@ -111,7 +121,7 @@ class Updater {
         }
         _status = Status{};
         _status.state = State::Checking;
-        xTaskCreate(_checkTask, "fw_check", 8192, nullptr, 1, nullptr);
+        if (!_spawn<_checkRun>("fw_check")) _noTask();
     }
 
     // Non-blocking update: spawns a task. Safe to call from web handler.
@@ -133,7 +143,7 @@ class Updater {
         }
         _status.state = State::Downloading;
         _status.progress = 0;
-        xTaskCreate(_applyTask, "fw_apply", 8192, nullptr, 1, nullptr);
+        if (!_spawn<_applyRun>("fw_apply")) _noTask();
     }
 
     // Trigger: applies immediately if update already known, otherwise checks first
@@ -171,7 +181,10 @@ class Updater {
         }
         _prListStatus.state = PrListState::Loading;
         _prListStatus.error = nullptr;
-        xTaskCreate(_listPrBuildsTask, "fw_prlist", 8192, nullptr, 1, nullptr);
+        if (!_spawn<_listPrBuildsRun>("fw_prlist")) {
+            _prListStatus.state = PrListState::Error;
+            _prListStatus.error = kNoTaskError;
+        }
     }
 
     // Non-blocking: installs a specific build directly (no hasUpdate gate —
@@ -201,7 +214,7 @@ class Updater {
         _status = Status{};
         _status.state = State::Downloading;
         _status.progress = 0;
-        xTaskCreate(_applyPrTask, "fw_applypr", 8192, nullptr, 1, nullptr);
+        if (!_spawn<_applyPrRun>("fw_applypr")) _noTask();
     }
 
     // Fleet "update all" (src/fleet/): installs the latest release (tag "")
@@ -224,7 +237,7 @@ class Updater {
         }
         _pendingTag = tag;
         _status.state = State::Checking;
-        xTaskCreate(_installSourceTask, "fw_source", 8192, nullptr, 1, nullptr);
+        if (!_spawn<_installSourceRun>("fw_source")) _noTask();
     }
 
    private:
@@ -234,26 +247,82 @@ class Updater {
     static String _pendingTag;
     static StartGuard _startGuard;
 
-    // Opens a GET request and returns the HTTP status code. Against the GitHub
-    // API (api = true) it authenticates with the configured PAT if one is
-    // set, otherwise sends the request unauthenticated (fine for a public
-    // repo, just a lower rate limit). A release download URL (api = false)
-    // goes out without either.
+    static constexpr const char* kNoTaskError = "no memory for the update task";
+
+    // Runs Run() on its own task; false if there is no memory for the task.
+    template <void (*Run)()>
+    static bool _spawn(const char* name) {
+        if (xTaskCreate(_task<Run>, name, kTaskStack, nullptr, 1, nullptr) == pdPASS) return true;
+        Logger::e("[upd] no memory for task %s (internal RAM %u free, %u largest block)", name,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        return false;
+    }
+
+    // Run() returns before the task ends, so its locals are destroyed.
+    template <void (*Run)()>
+    static void _task(void*) {
+        Run();
+        vTaskDelete(nullptr);
+    }
+
+    static void _noTask() {
+        _triggerPending = false;
+        _status.state = State::Error;
+        _status.error = kNoTaskError;
+    }
+
+    // Opens a GET request and returns the HTTP status code, or an HTTPClient
+    // error (< 0) once kGetAttempts tries have failed to connect or got a
+    // 5xx. Against the GitHub API (api = true) it authenticates with the
+    // configured PAT if one is set, otherwise sends the request
+    // unauthenticated (fine for a public repo, just a lower rate limit). A
+    // release download URL (api = false) goes out without either. label
+    // names the request in the log.
     // tls/http are owned by the caller and must stay alive while the response body/stream is read.
     static int _httpGet(WiFiClientSecure& tls, HTTPClient& http, const String& url,
-                        const char* accept, bool api = true) {
+                        const char* accept, const char* label, bool api = true) {
         // The built-in bundle is src/update/CaBundle.S (certifi roots, see
         // scripts/gen_ca_bundle.py).
         tls.useBuiltinCACertBundle();
-        http.begin(tls, url);
-        if (api && strlen(Config::get().githubToken) > 0) {
-            http.addHeader("Authorization", String("Bearer ") + Config::get().githubToken);
+        for (uint8_t attempt = 1;; attempt++) {
+            http.begin(tls, url);
+            if (api && strlen(Config::get().githubToken) > 0) {
+                http.addHeader("Authorization", String("Bearer ") + Config::get().githubToken);
+            }
+            http.addHeader("Accept", accept);
+            if (api) http.addHeader("X-GitHub-Api-Version", "2022-11-28");
+            http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+            http.setTimeout(15000);
+            int code = http.GET();
+            if (code > 0 && code < 500) return code;
+            char tlsText[64] = "";
+            int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
+            Logger::w("[upd] %s, try %u/%u: %d %s, TLS -0x%04x %s, internal RAM %u free, %u block",
+                      label, attempt, kGetAttempts, code,
+                      code < 0 ? HTTPClient::errorToString(code).c_str() : "", (unsigned)-tlsErr,
+                      tlsText, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+            if (attempt >= kGetAttempts) return code;
+            http.end();
+            delay(kGetRetryMs);
         }
-        http.addHeader("Accept", accept);
-        if (api) http.addHeader("X-GitHub-Api-Version", "2022-11-28");
-        http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-        http.setTimeout(15000);
-        return http.GET();
+    }
+
+    // A request of the update failed with `code` from _httpGet(): the error
+    // the web UI shows, and what the fleet status reports (Status::fail).
+    static void _getFailed(const char* what, int code, WiFiClientSecure& tls, Fail fail) {
+        char tlsText[64];
+        int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
+        if (code > 0)
+            snprintf(_errorBuf, sizeof(_errorBuf), "%s: HTTP %d", what, code);
+        else if (tlsErr < -1)  // -1: no connection (DNS, socket)
+            snprintf(_errorBuf, sizeof(_errorBuf), "%s: TLS -0x%04x", what, (unsigned)-tlsErr);
+        else
+            snprintf(_errorBuf, sizeof(_errorBuf), "%s: %s", what,
+                     HTTPClient::errorToString(code).c_str());
+        _status.error = _errorBuf;
+        _status.fail = fail;
     }
 
     // Fetches release metadata for `tag` ("" = /releases/latest, else
@@ -268,13 +337,16 @@ class Updater {
         url += c.githubRepo;
         url += tag.isEmpty() ? "/releases/latest" : ("/releases/tags/" + tag);
 
+        Logger::i("[upd] release lookup: %s (internal RAM %u free, %u largest block)",
+                  tag.isEmpty() ? "latest" : tag.c_str(),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json");
+        int code = _httpGet(tls, http, url, "application/vnd.github+json", "release lookup");
         if (code != 200) {
             Logger::e("[upd] releases API returned %d", code);
-            snprintf(_errorBuf, sizeof(_errorBuf), "GitHub API error (HTTP %d)", code);
-            _status.error = _errorBuf;
+            _getFailed("GitHub lookup", code, tls, Fail::Lookup);
             http.end();
             return false;
         }
@@ -288,12 +360,14 @@ class Updater {
             Logger::e("[upd] JSON parse error: %s", err.c_str());
             snprintf(_errorBuf, sizeof(_errorBuf), "JSON parse error: %s", err.c_str());
             _status.error = _errorBuf;
+            _status.fail = Fail::Lookup;
             return false;
         }
 
         const char* tagName = doc["tag_name"] | "";
         if (!tagName[0]) {
             _status.error = "no tag_name in release";
+            _status.fail = Fail::Lookup;
             return false;
         }
         outTagName = tagName;
@@ -380,11 +454,10 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/octet-stream", api);
+        int code = _httpGet(tls, http, url, "application/octet-stream", label, api);
         if (code != 200) {
             Logger::e("[upd] %s GET returned %d", label, code);
-            snprintf(_errorBuf, sizeof(_errorBuf), "download error (HTTP %d)", code);
-            _status.error = _errorBuf;
+            _getFailed("download", code, tls, Fail::Download);
             http.end();
             return false;
         }
@@ -395,6 +468,7 @@ class Updater {
         if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN, type)) {
             Logger::e("[upd] Update.begin failed: %s", Update.errorString());
             _status.error = "Update.begin failed";
+            _status.fail = Fail::Download;
             http.end();
             return false;
         }
@@ -410,6 +484,7 @@ class Updater {
                 if (millis() - lastDataMs > kStallMs) {
                     Logger::e("[upd] %s download stalled at %d bytes", label, written);
                     _status.error = "download stalled";
+                    _status.fail = Fail::Download;
                     Update.abort();
                     http.end();
                     return false;
@@ -422,6 +497,7 @@ class Updater {
             if (Update.write(buf, chunk) != (size_t)chunk) {
                 Logger::e("[upd] Update.write mismatch at %d", written);
                 _status.error = "flash write error";
+                _status.fail = Fail::Download;
                 Update.abort();
                 http.end();
                 return false;
@@ -435,6 +511,7 @@ class Updater {
         if (total > 0 && written != total) {
             Logger::e("[upd] %s download incomplete: %d of %d bytes", label, written, total);
             _status.error = "download incomplete";
+            _status.fail = Fail::Download;
             Update.abort();
             return false;
         }
@@ -442,6 +519,7 @@ class Updater {
         if (!Update.end(total <= 0)) {
             Logger::e("[upd] Update.end failed: %s", Update.errorString());
             _status.error = "Update.end failed";
+            _status.fail = Fail::Download;
             return false;
         }
 
@@ -449,7 +527,7 @@ class Updater {
         return true;
     }
 
-    static void _checkTask(void*) {
+    static void _checkRun() {
         bool ok = _checkForUpdate();
         if (!ok && !_status.error) _status.error = "check failed";
         _status.state = ok ? State::Idle : State::Error;
@@ -459,7 +537,6 @@ class Updater {
         } else {
             _triggerPending = false;
         }
-        vTaskDelete(nullptr);
     }
 
     // Read all scene files from LittleFS into memory before the FS image overwrites them.
@@ -559,12 +636,11 @@ class Updater {
         return ok;
     }
 
-    static void _applyTask(void*) {
+    static void _applyRun() {
         // Re-fetch to get asset IDs if needed
         if (!_firmwareAssetId && !_fsAssetId) {
             if (!_checkForUpdate()) {
                 _status.state = State::Error;
-                vTaskDelete(nullptr);
                 return;
             }
         }
@@ -587,21 +663,19 @@ class Updater {
         } else {
             _status.state = State::Error;
         }
-        vTaskDelete(nullptr);
     }
 
-    static void _applyPrTask(void*) {
+    static void _applyPrRun() {
         String tag = _pendingTag;
         String tagName;
         if (!_fetchRelease(tag, tagName)) {
             _status.state = State::Error;
-            vTaskDelete(nullptr);
             return;
         }
         if (!_firmwareAssetId) {
             _status.error = "no firmware asset found for that build";
+            _status.fail = Fail::NoFile;
             _status.state = State::Error;
-            vTaskDelete(nullptr);
             return;
         }
 
@@ -620,15 +694,13 @@ class Updater {
         } else {
             _status.state = State::Error;
         }
-        vTaskDelete(nullptr);
     }
 
-    static void _installSourceTask(void*) {
+    static void _installSourceRun() {
         String tag = _pendingTag;
         String tagName;
         if (!_fetchRelease(tag, tagName)) {
             _status.state = State::Error;
-            vTaskDelete(nullptr);
             return;
         }
         auto& c = Config::get();
@@ -640,13 +712,13 @@ class Updater {
         if (installed) {
             Logger::i("[upd] %s already installed", tag.isEmpty() ? "latest release" : tag.c_str());
             _status.state = State::Idle;
-            vTaskDelete(nullptr);
             return;
         }
         if (!_firmwareAssetId) {
+            Logger::e("[upd] %s has no %s", tagName.c_str(), firmwareAssetName());
             _status.error = "no firmware asset found for that build";
+            _status.fail = Fail::NoFile;
             _status.state = State::Error;
-            vTaskDelete(nullptr);
             return;
         }
         _status.hasUpdate = true;
@@ -667,7 +739,6 @@ class Updater {
         } else {
             _status.state = State::Error;
         }
-        vTaskDelete(nullptr);
     }
 
     // Fetches the numbers of currently open pull requests. Returns false
@@ -681,7 +752,7 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json");
+        int code = _httpGet(tls, http, url, "application/vnd.github+json", "PR list");
         if (code != 200) {
             Logger::e("[upd] pulls list API returned %d", code);
             snprintf(_prListErrorBuf, sizeof(_prListErrorBuf), "GitHub API error (HTTP %d)", code);
@@ -729,7 +800,7 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json");
+        int code = _httpGet(tls, http, url, "application/vnd.github+json", "PR release");
         if (code == 404) {
             http.end();
             return false;
@@ -761,11 +832,10 @@ class Updater {
     // exact tag — small, targeted requests instead of paging through every
     // release this repo has ever published (whose bodies/assets can add up
     // to more JSON than the device can reliably buffer and parse).
-    static void _listPrBuildsTask(void*) {
+    static void _listPrBuildsRun() {
         std::vector<int> prNumbers;
         if (!_fetchOpenPrNumbers(prNumbers)) {
             _prListStatus.state = PrListState::Error;
-            vTaskDelete(nullptr);
             return;
         }
 
@@ -778,11 +848,15 @@ class Updater {
         _prListStatus.builds = std::move(builds);
         _prListStatus.state = PrListState::Done;
         Logger::i("[upd] found %u open PR build(s)", (unsigned)_prListStatus.builds.size());
-        vTaskDelete(nullptr);
     }
 
     // A download that delivers no data for this long is dropped.
     static constexpr uint32_t kStallMs = 30000;
+    // Tries per GitHub request while the connection fails or GitHub answers
+    // 5xx, kGetRetryMs apart.
+    static constexpr uint8_t kGetAttempts = 3;
+    static constexpr uint32_t kGetRetryMs = 2000;
+    static constexpr uint32_t kTaskStack = 8192;
 
     static constexpr const char* kFsAssetName = "littlefs.bin";
 
