@@ -45,7 +45,10 @@ static constexpr uint16_t kMaxPendingAdmits = 128;
 static constexpr uint8_t kMaxPendingReleases = 16;
 
 // ── Bridge USB link ──────────────────────────────────────────────────────────
-static constexpr uint16_t kLineMax = 512;          // fixed v0: bytes per line, both directions
+// Bytes per line to the device: 512 in v0, 2048 since scenes (2026-12-07), so
+// a `game round` with `show` and a `game scene` with its targets fit. Lines
+// from the device stay below kEventLineMax.
+static constexpr uint16_t kLineMax = 2048;
 static constexpr uint8_t kEventQueueLines = 32;    // fixed v0: queued event lines
 static constexpr uint32_t kLinkTimeoutMs = 10000;  // fixed v0: link ends after 10 s of silence
 static constexpr uint32_t kRoundFlushMaxMs = 200;  // fixed v0: flush old values before a new round
@@ -54,7 +57,7 @@ static constexpr uint8_t kGameVersion = 0;         // fixed v0: namespace `game`
 static constexpr uint8_t kIdMaxLen = 16;           // fixed v0: string `id` length
 static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffer of about 4 KB
 // firmware: USB receive buffer, two full lines.
-static constexpr uint16_t kUsbRxBufferBytes = 1024;
+static constexpr uint16_t kUsbRxBufferBytes = 2 * kLineMax;
 // firmware: longest queued event line (hello, join and error lines stay well below).
 static constexpr uint16_t kEventLineMax = 320;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
@@ -136,6 +139,34 @@ static constexpr uint32_t kLageAnimStepMs = 350;
 static constexpr uint32_t kLageAnimColumnMs = 720;
 // firmware: status dot pulse while the round's hold locks the device (0.5 Hz).
 static constexpr uint32_t kLockPulseMs = 2000;
+
+// ── Scenes and direct mode (Buzzer API levels 2 and 3, 2026-12-07) ───────────
+// firmware: different scene looks the bridge keeps at once; each goes out as
+// its own QuizScene frame after every QuizState.
+static constexpr uint8_t kSceneLooks = 8;
+// firmware: numbers a `game scene` or `game effect` line lists at most, so
+// its reply fits an event line; null reaches every device.
+static constexpr uint8_t kTargetsMax = 64;
+// firmware: a flash goes out kEffectRepeats times, kEffectRepeatMs apart,
+// with one seq.
+static constexpr uint8_t kEffectRepeats = 3;
+static constexpr uint32_t kEffectRepeatMs = 50;
+// LedEffects rule (nothing blinks faster than 3 Hz): a flash starts at most
+// once per kFlashMinGapMs.
+static constexpr uint32_t kFlashMinGapMs = 333;
+// Buzzer API: devices in direct mode at once.
+static constexpr uint8_t kDirectMax = 10;
+// firmware: a device leaves direct mode once no QuizDirect named it for this
+// long (the bridge sends one after every QuizState).
+static constexpr uint32_t kDirectHoldMs = 5000;
+// firmware: a device in direct mode keeps its newest kRawDepth key edges and
+// orientation changes and sends them with every new one, kRawRepeats times
+// kRawRepeatMs apart (as the teacher device).
+static constexpr uint8_t kRawDepth = 4;
+static constexpr uint8_t kRawRepeats = 3;
+static constexpr uint32_t kRawRepeatMs = 40;
+// firmware: raw events (QuizRaw) the bridge holds until their USB line is written.
+static constexpr uint8_t kRawQueueBridge = 32;
 
 // ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────
 // One chain of 34 SK6812MINI-E. Verified against the routed board
