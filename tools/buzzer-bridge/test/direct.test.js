@@ -84,7 +84,7 @@ test('direct mode takes no player who plays anonymously', async () => {
   const pending = t.bridge.link.request({ ns: 'game', cmd: 'direct', n: anon, on: true }).catch((e) => e);
   await t.tick(20);
   const gw = await pending;
-  assert.deepEqual([gw.code, gw.field], ['bad_field', 'n']);
+  assert.deepEqual([gw.code, gw.field], ['anonymous', undefined]);
 });
 
 test('at most 10 players in direct mode at once', async () => {
@@ -123,4 +123,21 @@ test('direct.leds: at most 20 updates per second per player, the latest wins', a
   assert.ok(sent.length <= 21, `${sent.length} updates in 1 s`);
   assert.equal(sent.at(-1).dot, '#000073', 'the last update arrives');
   assert.equal(lookOf(t, a).leds.dot, '#000073');
+});
+
+test('direct mode and its last picture come back after the gateway links again', async () => {
+  const t = await ready({ named: 2, anonymous: 0 });
+  const [a] = named(t);
+  await t.run('direct.begin', { players: [a] });
+  await t.run('direct.leds', { player: a, fill: 'green' });
+  await t.tick(20);
+  // A gateway that restarted has forgotten direct mode.
+  const d = t.bridge.sim.devices.find((x) => x.n === a);
+  d.direct = false;
+  d.leds = null;
+  t.bridge.link.emit('hello', t.bridge.link.hello);
+  await t.tick(50);
+  assert.equal(lookOf(t, a).source, 'direct');
+  assert.equal(lookOf(t, a).leds.dot, '#00ff00');
+  assert.deepEqual(t.events('direct.state').at(-1), { players: [a] });
 });

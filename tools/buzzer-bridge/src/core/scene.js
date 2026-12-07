@@ -26,8 +26,10 @@ export const STATES = ['announced', 'open', 'chosen', 'closed', 'right', 'wrong'
 export const ZONES = ['all', 'column', 'ring', 'dot', 'keys'];
 export const PATTERNS = ['off', 'fill', 'pulse', 'blink', 'bar', 'run', 'timer'];
 export const MAX_LAYERS = 4;
+// Numbers in one target list: the gateway's reply echoes them in one line.
+export const MAX_TARGETS = 60;
 const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
-const DOS = { choose: ['value'], release: [], buzz: [], adjust: ['by'], confirm: [], action: ['name'], none: [] };
+const DOS = { choose: [], release: [], buzz: [], adjust: ['by'], confirm: [], action: ['name'], none: [] };
 const KINDS = { choose: ['choose', 'release'], buzz: ['buzz'], adjust: ['adjust', 'confirm'], action: ['action'] };
 // The preset each kind of scene round works like (round.winner, round.reveal, …).
 const WORKS_LIKE = { choose: 'choice', buzz: 'buzz', adjust: 'scale', action: 'move' };
@@ -57,7 +59,8 @@ export function needFeature(core, name) {
   throw new ApiError('unsupported', name === 'scene' ? 'the gateway firmware cannot draw scenes yet' : 'the gateway firmware has no direct mode yet');
 }
 
-// Every gateway line fits the link's 512 bytes.
+// Every gateway line fits the link (LINE_MAX bytes to a gateway with the
+// feature "scene"; lines without show, scene or effect stay far below 512).
 export function checkLine(cmd, what) {
   const bytes = new TextEncoder().encode(JSON.stringify(cmd)).length + ID_ROOM;
   if (bytes > LINE_MAX) throw bad(`${what} needs ${bytes} bytes on the gateway line, which takes ${LINE_MAX}`);
@@ -67,7 +70,7 @@ export function checkLine(cmd, what) {
 // tokens kept. ctx: { where, tokens: { choice, key, value } } says which
 // tokens the place allows.
 export function gatewayLayers(list, where, tokens = {}) {
-  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_LAYERS) throw bad(`${where} must list 1-${MAX_LAYERS} layers`);
+  if (!Array.isArray(list) || list.length > MAX_LAYERS) throw bad(`${where} must list 0-${MAX_LAYERS} layers ([] keeps the buzzer dark)`);
   return list.map((l, i) => gatewayLayer(l, `${where}[${i}]`, tokens));
 }
 
@@ -141,14 +144,11 @@ export function sceneFields(args, info) {
     if (!chooseKeys.length) throw bad('release goes with choose');
     if (releaseKeys.some((k) => k !== 'center')) throw bad('release goes on the center key');
     if (releaseKeys.length && args.firstOnly) throw bad('release does not go with firstOnly');
-    const values = {};
-    for (const k of chooseKeys) {
-      const v = bound[k].value ?? (ANSWER_KEYS.includes(k) ? ANSWER_KEYS.indexOf(k) + 1 : undefined);
-      if (v === undefined) throw bad(`scene.inputs.${k}: choose on ${k} needs a value 1-254`);
-      if (!isInt(v) || v < 1 || v > 254) throw bad(`scene.inputs.${k}: value must be 1-254`);
-      if (Object.values(values).includes(v)) throw bad(`scene.inputs: the choose values must differ (${v} twice)`);
-      values[k] = v;
-    }
+    // The answer of a key is its slot (up 1, right 2, down 3, left 4,
+    // center 5), as in every choice round: the gateway sums answers 1-5 and
+    // the buzzers rate them against `correct` by that slot.
+    if (chooseKeys.includes('buzz')) throw bad('choose goes on up, right, down, left or center');
+    const values = Object.fromEntries(chooseKeys.map((k) => [k, ANSWER_KEYS.indexOf(k) + 1]));
     fields.type = 'choice';
     fields.keys = white([...chooseKeys, ...releaseKeys]);
     fields.input = { mode: 'pick', values: Object.fromEntries(Object.entries(values).map(([k, v]) => [keyToGateway(k), v])) };
@@ -268,6 +268,7 @@ function targets(core, target) {
   if (!isObj(target) || !Array.isArray(target.players) || !target.players.length || Object.keys(target).length !== 1)
     throw bad('target must be "all" or {"players": [numbers]}');
   const list = target.players;
+  if (list.length > MAX_TARGETS) throw bad(`target.players lists at most ${MAX_TARGETS} players; use "all" or several commands`);
   if (new Set(list).size !== list.length) throw bad('target.players lists a player twice');
   for (const n of list) {
     if (!isInt(n)) throw bad('target.players must be numbers');
@@ -280,6 +281,22 @@ export class Scenes {
   constructor(core) {
     this.core = core;
     this.standing = false; // a look was set since the last clear of all
+    this.sent = []; // scene lines since the last one for everybody, to send again
+  }
+
+  // Keeps the scene lines that make up the looks now: a line for everybody
+  // replaces all before it.
+  _keep(cmd) {
+    if (cmd.targets === null) this.sent = [];
+    if (cmd.targets !== null || cmd.show !== null) this.sent.push(cmd);
+  }
+
+  // The gateway linked again (a new link hello): a gateway that restarted
+  // has forgotten every look, so the bridge sends them again in order.
+  async relink() {
+    const core = this.core;
+    if (!this.sent.length || !core.session || (core.round && core.round.type !== 'idle') || !core.features().includes('scene')) return;
+    for (const cmd of this.sent) await core._gw({ ...cmd }).catch(() => {});
   }
 
   async set({ target, show } = {}) {
@@ -292,6 +309,7 @@ export class Scenes {
     const cmd = { ns: 'game', cmd: 'scene', targets: t, show: layers };
     checkLine(cmd, 'this look');
     await core._gw(cmd);
+    this._keep(cmd);
     this.standing = true;
     return this._state(t, copy(show));
   }
@@ -304,6 +322,7 @@ export class Scenes {
     const cmd = { ns: 'game', cmd: 'scene', targets: t, show: null };
     checkLine(cmd, 'this target');
     await core._gw(cmd);
+    this._keep(cmd);
     if (t === null) this.standing = false;
     return this._state(t, null);
   }
@@ -331,6 +350,7 @@ export class Scenes {
 
   // A round other than pause, or the end of the session, ends every look.
   ended() {
+    this.sent = [];
     if (!this.standing) return;
     this.standing = false;
     this._state(null, null);

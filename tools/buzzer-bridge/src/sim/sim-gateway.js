@@ -66,7 +66,7 @@ export class SimGateway extends Emitter {
   write(text) {
     for (const line of this.splitter.push(text)) {
       if (new TextEncoder().encode(line).length > LINE_MAX) {
-        if (this.linked) this._error({}, 'line_too_long', 'line longer than 512 bytes');
+        if (this.linked) this._error({}, 'line_too_long', `line longer than ${LINE_MAX} bytes`);
         continue;
       }
       const cmd = parseLine(line);

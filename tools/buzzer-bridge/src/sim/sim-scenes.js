@@ -13,6 +13,10 @@ export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down
 const LED_KEYS = LAYOUT.keys;
 const OFF = '#000000';
 const RAW_UP_MS = 80; // sim.press: the key goes up this long after it went down
+const MAX_LOOKS = 8; // different looks at rest at once (firmware: QuizScene slots)
+const MAX_TARGETS = 60; // numbers per target list
+const MAX_DIRECT = 10; // devices in direct mode at once
+const FLASH_GAP_MS = 333; // a device starts at most one flash per this time
 const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
 const DIR = { up: DIRECTION.up, right: DIRECTION.right, down: DIRECTION.down, left: DIRECTION.left, enter: DIRECTION.center };
 const SLOT_KEYS = ['', 'up', 'right', 'down', 'left', 'enter'];
@@ -49,7 +53,7 @@ function layerError(l, round, state) {
 }
 
 function layersError(layers, round, state) {
-  if (!Array.isArray(layers) || layers.length < 1 || layers.length > MAX_LAYERS) return `1-${MAX_LAYERS} layers`;
+  if (!Array.isArray(layers) || layers.length > MAX_LAYERS) return `0-${MAX_LAYERS} layers`;
   for (const l of layers) {
     const e = layerError(l, round, state);
     if (e) return e;
@@ -78,8 +82,8 @@ function activeSession(sim, c) {
 
 function targetsOk(sim, c) {
   const t = c.targets;
-  if (t === null || (Array.isArray(t) && t.length > 0 && t.every((n) => Number.isInteger(n) && n >= 1 && n <= 999))) return true;
-  sim._error(c, 'bad_field', 'targets must be null (every device but the teacher) or a list of numbers 1-999', 'targets');
+  if (t === null || (Array.isArray(t) && t.length > 0 && t.length <= MAX_TARGETS && t.every((n) => Number.isInteger(n) && n >= 1 && n <= 999))) return true;
+  sim._error(c, 'bad_field', `targets must be null or a list of 1-${MAX_TARGETS} numbers 1-999`, 'targets');
   return false;
 }
 
@@ -97,7 +101,14 @@ export function cmdScene(sim, c) {
     if (e) return sim._error(c, 'bad_field', `show: ${e}, or null`, 'show');
     if (sim.round && sim.round.type !== 'idle') return sim._error(c, 'bad_phase', 'scene only while no round runs');
   }
-  for (const d of targeted(sim, c.targets)) d.scene = c.show;
+  const hit = targeted(sim, c.targets);
+  if (c.show !== null) {
+    const key = JSON.stringify(c.show);
+    const looks = new Set(sim.devices.filter((d) => d.admitted && d.scene && !hit.includes(d)).map((d) => JSON.stringify(d.scene)));
+    looks.add(key);
+    if (looks.size > MAX_LOOKS) return sim._error(c, 'busy', `at most ${MAX_LOOKS} different scenes at once`);
+  }
+  for (const d of hit) d.scene = c.show;
   if (c.targets === null) sim.sceneAll = c.show;
   sim._reply(c, 'scene', { targets: c.targets });
 }
@@ -108,8 +119,11 @@ export function cmdEffect(sim, c) {
   if (c.effect !== 'flash') return sim._error(c, 'bad_field', 'effect must be flash', 'effect');
   if (!isHex(c.color)) return sim._error(c, 'bad_field', 'color must be #rrggbb', 'color');
   if (!Number.isInteger(c.ms) || c.ms < 100 || c.ms > 2000) return sim._error(c, 'bad_field', 'ms must be 100-2000', 'ms');
-  const until = sim._now() + c.ms;
-  for (const d of targeted(sim, c.targets)) d.flash = { color: c.color.toLowerCase(), until };
+  const now = sim._now();
+  for (const d of targeted(sim, c.targets)) {
+    if (d.direct || (d.flash && now - d.flash.at < FLASH_GAP_MS)) continue;
+    d.flash = { color: c.color.toLowerCase(), at: now, until: now + c.ms };
+  }
   sim._reply(c, 'effect', { targets: c.targets });
 }
 
@@ -123,7 +137,9 @@ export function cmdDirect(sim, c) {
   const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
   if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
   if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
-  if (c.on && !d.named && !d.lead) return sim._error(c, 'bad_field', 'the device plays anonymously', 'n');
+  if (c.on && !d.named && !d.lead) return sim._error(c, 'anonymous', `${d.n} plays anonymously and takes no part in direct mode`);
+  if (c.on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT)
+    return sim._error(c, 'busy', `at most ${MAX_DIRECT} devices in direct mode at once`);
   if (c.on && !d.direct) d.leds = dark();
   if (!c.on) d.leds = null;
   d.direct = c.on;
@@ -203,7 +219,7 @@ export function clearScenes(sim) {
 // for the device's state), scene (scene.set), direct, rest.
 export function look(sim, d) {
   const out = lookOf(sim, d);
-  if (d.flash && sim._now() < d.flash.until) out.flash = d.flash.color;
+  if (d.flash && !d.direct && sim._now() < d.flash.until) out.flash = d.flash.color;
   return out;
 }
 
@@ -263,13 +279,16 @@ function colorOf(d, r, c) {
   return DIR[key] ?? OFF;
 }
 
-// bar $value: the own value (set, or given) within the round's min..max.
+// bar $value, as the firmware draws it: (value - min + 1) / (max - min + 1)
+// of the column for the own value (set, or given), before the first tap
+// the round's start value.
 function valueLevel(d, r) {
-  const v = d.pending ?? (d.hasValue ? d.value : null);
-  if (v === null || !r) return 0;
+  if (!r) return 0;
+  const v = d.pending ?? (d.hasValue ? d.value : null) ?? r.start;
+  if (v === null || v === undefined) return 0;
   const min = r.input?.min ?? r.min;
   const max = r.input?.max ?? r.max;
-  return max > min ? Math.min(1, Math.max(0, (v - min) / (max - min))) : 0;
+  return max >= min ? Math.min(1, Math.max(0, (v - min + 1) / (max - min + 1))) : 0;
 }
 
 // The LEDs of a look ({column, ring, dot, keys}, #rrggbb or null for dark),

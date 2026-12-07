@@ -198,7 +198,7 @@ class DirectTest(BridgeTest):
 
         reply = self.hub.leds(
             n,
-            fill="black",
+            fill="#000000",
             column=["red"] * 24,
             ring="blue",
             dot="#00ff00",

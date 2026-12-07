@@ -74,7 +74,7 @@ test('scene choose: show, release, reveal and each buzzer look', async () => {
 
 test('anonymous scene rounds: sums only, and only for choose and adjust', async () => {
   const t = await ready({ named: 2, anonymous: 3 });
-  const choose = { inputs: { up: { do: 'choose' }, down: { do: 'choose', value: 9 } } };
+  const choose = { inputs: { up: { do: 'choose' }, down: { do: 'choose' } } };
   await t.run('round.start', { preset: 'scene', scene: choose, anonymous: true });
   assert.equal(t.bridge.sim.round.anonymous, true);
   for (const p of t.players()) t.bridge.sim.press(p.number, 'up');
@@ -149,7 +149,7 @@ test('scene adjust with confirm: set, confirm, release, the value bar', async ()
   t.bridge.sim.press(a, 'up');
   await t.tick(50);
   assert.equal(t.events('input.value').length, 0, 'nothing goes out before the confirm key');
-  assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'open', layers: [{ zone: 'column', pattern: 'bar', level: 0.7, color: '#ffffff' }] });
+  assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'open', layers: [{ zone: 'column', pattern: 'bar', level: 8 / 11, color: '#ffffff' }] });
   t.bridge.sim.press(a, 'enter');
   await t.tick(50);
   assert.deepEqual([t.events('input.value').at(-1).player, t.events('input.value').at(-1).value], [a, 7]);
@@ -214,9 +214,8 @@ test('round.start checks a scene', async () => {
     [{ inputs: { ...choose, up: { do: 'release' } } }, 'center'],
     [{ inputs: { center: { do: 'release' } } }, 'release goes with choose'],
     [{ inputs: { up: { do: 'buzz' } } }, 'buzz key'],
-    [{ inputs: { buzz: { do: 'choose' } } }, 'needs a value'],
-    [{ inputs: { up: { do: 'choose', value: 2 }, right: { do: 'choose' } } }, 'differ'],
-    [{ inputs: { up: { do: 'choose', value: 255 } } }, '1-254'],
+    [{ inputs: { buzz: { do: 'choose' } } }, 'choose goes on up, right, down, left or center'],
+    [{ inputs: { up: { do: 'choose', value: 2 } } }, 'does not go with'],
     [{ inputs: { up: { do: 'adjust', by: 1 } }, value: { min: 1, max: 5 } }, 'exactly two keys'],
     [{ inputs: { up: { do: 'adjust', by: 1 }, down: { do: 'adjust', by: 1 } }, value: { min: 1, max: 5 } }, 'exactly two keys'],
     [{ inputs: adjust }, 'scene.value'],
@@ -232,7 +231,7 @@ test('round.start checks a scene', async () => {
     [{ inputs: { buzz: { do: 'buzz' } }, show: { chosen: [{ ...layer, color: '$choice' }] } }, '\\$choice'],
     [{ inputs: choose, show: { open: [{ ...layer, color: '$key' }] } }, '\\$key'],
     [{ inputs: choose, show: { won: [layer] } }, 'unknown state'],
-    [{ inputs: choose, show: { open: [layer, layer, layer, layer, layer] } }, '1-4 layers'],
+    [{ inputs: choose, show: { open: [layer, layer, layer, layer, layer] } }, '0-4 layers'],
     [{ inputs: choose, show: { open: [{ zone: 'ring', pattern: 'bar', color: 'white', level: 0.5 }] } }, 'zone column'],
     [{ inputs: choose, show: { open: [{ zone: 'column', pattern: 'bar', color: 'white', level: '$value' }] } }, '\\$value'],
     [{ inputs: choose, show: { open: [{ zone: 'column', pattern: 'off', color: 'white' }] } }, 'no color'],
@@ -247,7 +246,8 @@ test('round.start checks a scene', async () => {
   }
   const release = await t.run('round.start', { preset: 'scene', scene: { inputs: { ...choose, center: { do: 'release' } } }, firstOnly: true });
   assert.match(release.error.message, /firstOnly/);
-  const big = { open: [layer, layer, layer, layer], chosen: [layer, layer, layer, layer], closed: [layer, layer, layer] };
+  const third = { zone: 'column', pattern: 'bar', color: 'white', level: 1 / 3 };
+  const big = Object.fromEntries(['announced', 'open', 'chosen', 'closed', 'right', 'wrong', 'turn'].map((s) => [s, [third, third, third, third]]));
   assert.match((await t.run('round.start', { preset: 'scene', scene: { inputs: choose, show: big } })).error.message, /bytes on the gateway line/);
   assert.equal(t.bridge.sim.round, null, 'nothing reached the gateway');
 });
@@ -285,7 +285,8 @@ test('scene.set and scene.clear: the look at rest, until the next round', async 
   assert.equal((await t.run('scene.set', { target: { players: [999] }, show: bar })).error.code, 'unknown_player');
   assert.equal((await t.run('scene.set', { target: 'everybody', show: bar })).error.code, 'bad_args');
   assert.equal((await t.run('scene.set', { show: [{ zone: 'keys', pattern: 'fill', color: '$key' }] })).error.code, 'bad_args');
-  assert.equal((await t.run('scene.set', { show: [] })).error.code, 'bad_args');
+  assert.equal((await t.run('scene.set', { show: [...bar, ...bar, ...bar, ...bar, ...bar] })).error.code, 'bad_args');
+  assert.deepEqual((await t.run('scene.set', { show: [] })).data, { players: 'all', show: [] }, '[] keeps the buzzers dark');
 
   await t.run('round.start', { preset: 'choice' });
   assert.deepEqual(t.events('scene.state').at(-1), { players: 'all', show: null }, 'a round ends every look');
@@ -354,7 +355,28 @@ test('the simulated gateway checks the new lines like the firmware', async () =>
 
   const errors = [];
   t.bridge.link.on('event', (ev) => ev.ev === 'error' && errors.push(ev));
-  t.bridge.sim.write(`${JSON.stringify({ ns: 'game', cmd: 'leds', n: a, pad: 'x'.repeat(520) })}\n`);
+  t.bridge.sim.write(`${JSON.stringify({ ns: 'game', cmd: 'leds', n: a, pad: 'x'.repeat(2100) })}\n`);
   await t.tick(20);
   assert.deepEqual([errors.at(-1).code, errors.at(-1).id], ['line_too_long', undefined]);
+});
+
+test('looks come back after the gateway links again', async () => {
+  const t = await ready({ named: 3, anonymous: 0 });
+  const [a, b] = numbers(t, true);
+  const red = [{ zone: 'ring', pattern: 'fill', color: 'red' }];
+  const cyan = [{ zone: 'dot', pattern: 'pulse', color: 'cyan' }];
+  await t.run('scene.set', { show: red });
+  await t.run('scene.set', { target: { players: [b] }, show: cyan });
+  // A gateway that restarted has forgotten every look.
+  for (const d of t.bridge.sim.devices) d.scene = null;
+  t.bridge.link.emit('hello', t.bridge.link.hello);
+  await t.tick(50);
+  assert.equal(lookOf(t, a).layers[0].color, '#ff0000');
+  assert.equal(lookOf(t, b).layers[0].color, '#00ffff');
+  // Cleared looks stay cleared.
+  await t.run('scene.clear');
+  for (const d of t.bridge.sim.devices) d.scene = null;
+  t.bridge.link.emit('hello', t.bridge.link.hello);
+  await t.tick(50);
+  assert.equal(lookOf(t, b).source, 'rest');
 });

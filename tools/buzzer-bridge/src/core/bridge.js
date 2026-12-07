@@ -360,6 +360,7 @@ export class BridgeCore extends Emitter {
 
   _onHello() {
     this._event('bridge.status', this.status());
+    this.scenes.relink().then(() => this.direct.relink());
   }
 
   _onGateway(ev) {

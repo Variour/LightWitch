@@ -44,7 +44,7 @@ export class Direct {
     this.core = core;
     this.players = new Set();
     this.layout = null; // from the gateway's reply
-    this.out = new Map(); // player -> { lastAt, pending, timer }
+    this.out = new Map(); // player -> { lastAt, pending, timer, last }
   }
 
   list() {
@@ -112,7 +112,8 @@ export class Direct {
     const clock = this.core.clock;
     const now = clock.now();
     let o = this.out.get(n);
-    if (!o) this.out.set(n, (o = { lastAt: -Infinity, pending: null, timer: null }));
+    if (!o) this.out.set(n, (o = { lastAt: -Infinity, pending: null, timer: null, last: null }));
+    o.last = cmd;
     if (!o.timer && now - o.lastAt >= GAP_MS) {
       o.lastAt = now;
       this.core.link.send(cmd);
@@ -184,6 +185,23 @@ export class Direct {
     this._drop(n);
     if (p) this.core.link.request({ ns: 'game', cmd: 'direct', n, on: false }).catch(() => {});
     this._changed();
+  }
+
+  // The gateway linked again (a new link hello): a gateway that restarted
+  // has forgotten direct mode, so the bridge sends it again with the last
+  // picture; the same `on` again changes nothing on one that did not.
+  async relink() {
+    if (!this.players.size || !this.core.session || !this.core.features().includes('direct')) return;
+    for (const n of this.list()) {
+      try {
+        await this.core._gw({ ns: 'game', cmd: 'direct', n, on: true });
+        const last = this.out.get(n)?.last;
+        if (last) this.core.link.send(last);
+      } catch {
+        this._drop(n);
+        this._changed();
+      }
+    }
   }
 
   // The session ended: nobody is in direct mode.
