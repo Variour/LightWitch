@@ -65,6 +65,11 @@ class FleetManager {
         // Sets light 0's brightness override to level (0-255), stored, as the
         // keys do (fleet `brightness`).
         std::function<void(uint8_t level)> setBrightness;
+        // The dimmed mode (FleetConfig.h kDimMs): the LEDs at most kDimLevel.
+        std::function<void(bool dimmed)> setDimmed;
+        // A display outside the fleet and the session holds the brightness
+        // (the mesh test).
+        std::function<bool()> displayBusy;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -127,6 +132,7 @@ class FleetManager {
         _bootMs = now;
         _sleptCarryS = fleet::DeepSleep::sleptS();
         _ps.begin(now, fleet::DeepSleep::keyWake());
+        _dim.begin(now);
         if (fleet::DeepSleep::keyWake())
             Logger::i("[fleet] woken by a key: standby after %lu s without interaction",
                       (unsigned long)(fleet::kWakeInactiveMs / 1000));
@@ -161,9 +167,9 @@ class FleetManager {
     }
 
     // Raw key edge of button slot `index`. True: the fleet takes it
-    // (charging mode, standby wake, the key that woke the device, key test,
-    // a brightness step), so no other module sees it, and that key's actions
-    // stay muted until it has been up for kKeyQuietMs.
+    // (charging mode, standby wake, dimmed-mode wake, the key that woke the
+    // device, key test, a brightness step), so no other module sees it, and
+    // that key's actions stay muted until it has been up for kKeyQuietMs.
     bool onKey(uint8_t index, const char* role, bool pressed, uint32_t ms) {
         if (index >= MAX_BUTTONS) return false;
         uint16_t bit = (uint16_t)(1u << index);
@@ -179,9 +185,13 @@ class FleetManager {
         }
         if (k == game::Key::L1) _l1Down = pressed;
         if (k == game::Key::R1) _r1Down = pressed;
+        // Dimmed mode: every press brings the brightness back; the press that
+        // ends the dimmed mode does only that, as a standby wake.
+        bool dimWake = pressed && _dim.dimmed();
+        if (pressed) _dim.wake(millis());
         // R2, active and outside a session: the battery level for
         // kBatteryOverlayMs (Timo, 2026-11-09).
-        if (k == game::Key::R2 && pressed && _led && _managed() &&
+        if (k == game::Key::R2 && pressed && !dimWake && _led && _managed() &&
             _ps.state() == fleet::State::Active && !_game->radioQuiet() && !_test.running() &&
             !_upd.running && _batteryPercent() != fleet::kNoBattery)
             _batteryOverlayUntil = millis() + fleet::kBatteryOverlayMs;
@@ -198,6 +208,9 @@ class FleetManager {
         bool take = false;
         if (_test.kind() == fleet::FactoryTest::Kind::Keys) {
             if (pressed && k != game::Key::None) _link.onTestKey(k);
+            take = true;
+        } else if (dimWake) {
+            _ps.interaction(millis());
             take = true;
         } else if (_managed() && _ps.state() != fleet::State::Active) {
             // Charging mode takes every key; in standby a press wakes the device.
@@ -219,7 +232,7 @@ class FleetManager {
             !_game->ownsLeds() && _test.kind() != fleet::FactoryTest::Kind::Keys &&
             _io.brightnessKey && _io.brightnessKey(index, false)) {
             take = true;
-            if (!standbyWake && !bootPress && !_game->inviteVisible(millis())) {
+            if (!standbyWake && !dimWake && !bootPress && !_game->inviteVisible(millis())) {
                 _io.brightnessKey(index, true);
                 _showStep();
             }
@@ -265,6 +278,7 @@ class FleetManager {
         fleet::PowerState::Action action = _ps.tick(in, now);
         if (!_applied || _ps.state() != before) _apply(_ps.state());
         if (action == fleet::PowerState::Action::Sleep && !in.hold) _sleep(now, false);
+        _tickDim(usb, in.hostLink, in.hold, now);
 
         // The USB supply: too weak in charging mode, or VBAT low on USB.
         const Bq25628::Adc& adc = _power->adc();
@@ -333,6 +347,8 @@ class FleetManager {
     bool hasLight() const { return _led != nullptr; }
     // Standby: LEDs and LED rail off.
     bool standby() const { return _ps.state() == fleet::State::Standby; }
+    // The dimmed mode: the LEDs at most kDimLevel.
+    bool dimmed() const { return _dim.dimmed(); }
 
     // The fleet draws the light: factory test, update, update result,
     // charging, standby, switched off on USB, the battery overlay, the
@@ -428,6 +444,9 @@ class FleetManager {
     LedDriver* _led = nullptr;
 
     fleet::PowerState _ps;
+    fleet::Dimmer _dim;
+    uint16_t _motionsSeen = 0;
+    uint16_t _changesSeen = 0;
     fleet::StatusBeacon _beacon;
     fleet::CommandFilter _filter;
     fleet::CommandSender _sender;
@@ -692,6 +711,36 @@ class FleetManager {
         Logger::i("[fleet] state %s", fleet::kStateNames[(uint8_t)s]);
     }
 
+    // The dimmed mode (owner, 2026-12-07; FleetConfig.h kDimMs): a Buzzerboard
+    // on battery, active or in its game session. A key press (onKey), a
+    // movement, a change of the session's state (joining, admitted, a new
+    // round state) and the console's `brightness` bring the brightness back.
+    // USB power, a host link, an update or factory test, an invite, a round
+    // announced or open, the named-or-anonymous question and the mesh test
+    // hold it.
+    void _tickDim(bool usb, bool hostLink, bool hold, uint32_t now) {
+        bool watch =
+            _fleetDevice && _led && _managed() && !usb && _ps.state() == fleet::State::Active;
+        _game->setMotionWatch(watch);
+        uint16_t m = _game->motions();
+        uint16_t c = _game->sessionChanges();
+        bool moved = m != _motionsSeen;
+        bool changed = c != _changesSeen;
+        _motionsSeen = m;
+        _changesSeen = c;
+        if (moved || changed) _dim.wake(now);
+        bool holdLit = !watch || hostLink || hold || _game->inviteVisible(now) ||
+                       _game->sessionWantsLight(now) || (_io.displayBusy && _io.displayBusy());
+        if (!_dim.tick(holdLit, now)) return;
+        if (_dim.dimmed())
+            Logger::i("[fleet] LEDs dimmed after %lu s without key, movement or round",
+                      (unsigned long)(fleet::kDimMs / 1000));
+        else if (watch)
+            Logger::i("[fleet] LEDs back to their brightness%s",
+                      moved ? " (movement)" : (changed ? " (session)" : ""));
+        if (_io.setDimmed) _io.setDimmed(_dim.dimmed());
+    }
+
     // Standby: ESP-NOW listens kStandbyWakeWindowMs of every
     // kStandbyWakeIntervalMs (modem sleep while disconnected,
     // CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE).
@@ -855,6 +904,7 @@ class FleetManager {
         if (!_filter.accept(m, now)) return;
         switch ((fleet::Op)m.op) {
             case fleet::Op::Brightness:
+                _dim.wake(now);
                 _setBrightness(m.arg);
                 return;
             case fleet::Op::Update:

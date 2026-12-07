@@ -11,6 +11,7 @@
 #include "../config/BoardProfile.h"
 #include "../config/LightLevel.h"
 #include "../fleet/Imu.h"
+#include "../fleet/Motion.h"
 #include "../led/LedDriver.h"
 #include "../logging/Logger.h"
 #include "Bridge.h"
@@ -33,7 +34,9 @@
 // Orientation: on a detected Buzzerboard the LSM6DS3TR-C's accelerometer is
 // read every kLagePollMs while the device is in a session as participant and
 // turned into an orientation (src/game/Lage.h); an open tilt round also reads
-// it every kTiltReadMs for its value (src/game/Tilt.h).
+// it every kTiltReadMs for its value (src/game/Tilt.h). The fleet's dimmed
+// mode watches the same readings for movements (setMotionWatch), also
+// outside a session.
 class GameManager {
    public:
     using SendFn = std::function<void(const uint8_t*, size_t)>;
@@ -167,6 +170,7 @@ class GameManager {
         _tickOrientation(now);
         _tickTilt(now);
         _participant.tick(now);
+        _tickChanges();
         if (_participant.lage() != _lageLogged) {
             _lageLogged = _participant.lage();
             Logger::i("[game] orientation %s", game::lageName((uint8_t)_lageLogged));
@@ -213,6 +217,26 @@ class GameManager {
     bool radioQuiet() const { return _participant.inSession() || _bridge.quiet(); }
     // The session renders the light exclusively; patterns and button actions pause.
     bool ownsLeds() const { return _participant.inSession(); }
+
+    // The fleet's dimmed mode (src/fleet/FleetConfig.h kDimMs).
+    // Motion watch: the accelerometer also runs outside a session.
+    void setMotionWatch(bool on) { _motionWatch = on; }
+    // Movements seen (MotionDetect), a counter that wraps.
+    uint16_t motions() const { return _motions; }
+    // Changes of what the session shows: joining, admitted, a new round
+    // state from the bridge. A counter that wraps.
+    uint16_t sessionChanges() const { return _sessionChanges; }
+    // The session holds the brightness: joining, a round announced or open,
+    // or the named-or-anonymous question (namingOpen).
+    bool sessionWantsLight(uint32_t now) const {
+        using S = game::Participant::State;
+        if (_participant.state() == S::Joining) return true;
+        if (_participant.state() != S::Member) return false;
+        const game::Participant::Round& r = _participant.round();
+        if (r.known && r.type != game::RoundType::Idle && r.phase != game::Phase::Closed)
+            return true;
+        return _participant.namingOpen(now);
+    }
     // Log lines stay off the serial port while the bridge link is open.
     bool logMuted() const { return _link.active(); }
 
@@ -298,6 +322,14 @@ class GameManager {
     bool _imuOn = false;
     bool _imuFailed = false;
     uint32_t _lagePollAt = 0;
+    bool _motionWatch = false;
+    fleet::MotionDetect _motion;
+    uint16_t _motions = 0;
+    uint16_t _sessionChanges = 0;
+    game::Participant::State _seenState = game::Participant::State::Normal;
+    bool _seenRound = false;
+    uint16_t _seenRoundId = 0;
+    uint16_t _seenSeq = 0;
     game::Lage _lageRaw = game::Lage::Unknown;
     uint32_t _tiltReadMs = 0;
     game::Lage _lageLogged = game::Lage::Unknown;
@@ -313,19 +345,24 @@ class GameManager {
 
     static constexpr uint32_t kChannelCheckMs = 200;
 
-    // Sensor on while in a session as participant (until leaving), read
-    // every kLagePollMs.
+    // Sensor on while in a session as participant (until leaving), or while
+    // the fleet watches for movements, read every kLagePollMs. The
+    // orientation counts only in the session.
     void _tickOrientation(uint32_t now) {
         if (!_hasImu || _imuFailed) return;
-        bool want =
+        bool session =
             _participant.inSession() && _participant.state() != game::Participant::State::Leaving;
+        bool want = session || _motionWatch;
         if (want && !_imuOn) {
             _imuOn = fleet::Imu::orientationOn();
             if (!_imuOn) {
                 _imuFailed = true;
-                Logger::w("[game] orientation sensor does not answer, keys stay as hochkant");
+                Logger::w(
+                    "[game] orientation sensor does not answer, keys stay as hochkant, no "
+                    "motion wake");
                 return;
             }
+            _motion.reset();
         } else if (!want && _imuOn) {
             fleet::Imu::orientationOff();
             _imuOn = false;
@@ -334,6 +371,8 @@ class GameManager {
         _lagePollAt = now;
         float g[3];
         if (!fleet::Imu::readAccel(g)) return;
+        if (_motion.feed(g)) _motions++;
+        if (!session) return;
         game::Lage raw = game::lageFromAccel(g[0], g[1], g[2]);
         if (raw != _lageRaw) {
             _lageRaw = raw;
@@ -342,6 +381,20 @@ class GameManager {
                       raw == game::Lage::Unknown ? "none" : game::lageName((uint8_t)raw));
         }
         _participant.onRawLage(raw, now);
+    }
+
+    // See sessionChanges(): the participant's state, or the round state the
+    // bridge sent (a new round, or its stateSeq moved).
+    void _tickChanges() {
+        game::Participant::State st = _participant.state();
+        const game::Participant::Round& r = _participant.round();
+        if (st == _seenState && r.known == _seenRound && r.id == _seenRoundId && r.seq == _seenSeq)
+            return;
+        _seenState = st;
+        _seenRound = r.known;
+        _seenRoundId = r.id;
+        _seenSeq = r.seq;
+        _sessionChanges++;
     }
 
     // An open tilt round: the accelerometer every kTiltReadMs, from the

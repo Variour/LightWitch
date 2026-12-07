@@ -776,6 +776,24 @@ start, lets go after it, and the console decides who wins.
 | `standby` | on battery, 8 h without key, session, USB or host link | LEDs and LED rail off, radio listens 500 ms of every second, fleet frames only |
 
 - From `standby` a key, a session invite, USB power or a host link brings the device back.
+- Dimmed before standby: on battery, `active` or as a participant in a game
+  session, after 10 min without a key press, a movement or a round the LEDs
+  show at the lowest step they can: every colour channel at most 1/255, so
+  everything lit stays faintly lit. The device stays `active` (FleetStatus
+  and `fleet status` report no state of their own for it).
+  - Back to the set brightness: a key press (that press only wakes, as from
+    `standby`), a movement (the accelerometer, 0.1 g away from the reading
+    at the last movement), a session invite, a change of the session's state
+    (joining, admitted, a new round, a phase or result of the round) and the
+    console's `brightness`.
+  - The brightness holds while USB power or a host link is present, an
+    update or factory test runs, an invite shows, a round is announced or
+    open, the console asks for named or anonymous (`ask`) or the mesh test
+    runs.
+  - In a session the devices dim between rounds; the next round brings them
+    back. Charging mode keeps its display as it is.
+  - A movement only ends the dimmed mode; the 8 h until `standby` count key
+    presses, sessions, USB and host links only.
 - Up and Down step the brightness in every state outside a session, on the
   press: active, `charging` and `standby`. Down at the lowest step switches
   the LEDs off, Up switches them on again. Except in `charging` the column
@@ -817,6 +835,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `FLEET_DIM_MS` | 600000 (10 min) | on battery without key, movement or round until the LEDs dim |
 | `FLEET_INACTIVE_MS` | 28800000 (8 h) | on battery without activity until standby |
 | `FLEET_WAKE_INACTIVE_MS` | 300000 (5 min) | the same after a key wake from sleep |
 | `FLEET_SLEEP_TO_SHIP_S` | 604800 (7 days) | time in sleep until ship mode |
