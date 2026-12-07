@@ -485,6 +485,12 @@ class FleetManager {
     bool _sweepLeaving = false;  // waiting for the WiFi connection to end
     uint32_t _sweepLeaveBy = 0;
     bool _sweepResume = false;  // connect WiFi again after the sweep
+    // The connection before the sweep: the bridge returns to this access
+    // point and channel (a network can have several on different channels).
+    bool _sweepAp = false;
+    char _sweepSsid[33] = {};
+    uint8_t _sweepBssid[6] = {};
+    uint8_t _sweepChannel = 0;
 
     fleet::UpdateResult _updResult = fleet::UpdateResult::None;
     uint32_t _updResultUntil = 0;
@@ -943,9 +949,16 @@ class FleetManager {
 
     // `update` on the bridge: once its repeats are out, the bridge leaves its
     // WiFi connection (the channel stays fixed while connected), sends the
-    // command on every other channel, returns to its own and connects again.
+    // command on every other channel, returns to its own channel and connects
+    // again, first to the access point it had.
     void _tickSweep(uint32_t now) {
         if (_sweep.held() && !_sweepLeaving && !_sweep.active() && _sender.idle()) {
+            _sweepAp = WiFi.status() == WL_CONNECTED && WiFi.BSSID();
+            if (_sweepAp) {
+                strlcpy(_sweepSsid, WiFi.SSID().c_str(), sizeof(_sweepSsid));
+                memcpy(_sweepBssid, WiFi.BSSID(), sizeof(_sweepBssid));
+                _sweepChannel = WiFi.channel();
+            }
             _sweepResume = WiFi.status() == WL_CONNECTED || _wifi->isAttempting();
             if (_sweepResume) _wifi->suspend();
             _sweepLeaving = true;
@@ -965,7 +978,7 @@ class FleetManager {
             if (esp_wifi_get_channel(&home, &second) != ESP_OK || home == 0) {
                 Logger::w("[fleet] update: own channel unknown, sent on this channel only");
                 _sweep.drop();
-                if (_sweepResume) _wifi->resume();
+                _sweepReconnect();
                 return;
             }
             Logger::i("[fleet] update: sending on channels 1-%u (own channel %u)",
@@ -974,8 +987,16 @@ class FleetManager {
         }
         if (_sweep.tick(now)) {
             Logger::i("[fleet] update: sent on every channel");
-            if (_sweepResume) _wifi->resume();
+            _sweepReconnect();
         }
+    }
+
+    void _sweepReconnect() {
+        if (!_sweepResume) return;
+        if (_sweepAp)
+            _wifi->resumeAt(_sweepSsid, _sweepBssid, _sweepChannel);
+        else
+            _wifi->resume();
     }
 
     void _tickUpdate() {

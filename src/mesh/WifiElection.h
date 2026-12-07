@@ -47,11 +47,28 @@ class WifiConnectAttempt {
             if (_onDone) _onDone(false);
             return;
         }
-        _netIdx = 0;
+        _pinned = _pinNet >= 0 && _pinNet < _count && millis() - _pinAt < kPinMs;
+        _netIdx = _pinned ? _pinNet : 0;
+        _pinNet = -1;
         _attemptNum = 0;
         _active = true;
         WiFi.disconnect(false);
         _beginPreDelay(100);
+    }
+
+    // A start() within kPinMs first tries network `ssid` at this access
+    // point and channel, once, and then runs the usual round.
+    void pinNext(const char* ssid, const uint8_t* bssid, uint8_t channel) {
+        _pinNet = -1;
+        for (uint8_t i = 0; i < Config::wifiCount(); i++) {
+            if (strcmp(Config::wifiNetworks()[i].ssid, ssid) == 0) {
+                _pinNet = i;
+                break;
+            }
+        }
+        memcpy(_pinBssid, bssid, sizeof(_pinBssid));
+        _pinChannel = channel;
+        _pinAt = millis();
     }
 
     // Ends an AwaitingConfirm hold early — disables the AP right now instead
@@ -88,7 +105,14 @@ class WifiConnectAttempt {
 
         if (_phase == Phase::PreDelay) {
             if (millis() - _phaseStart < _preDelayMs) return;
-            WiFi.begin(_ssid(), _pass());
+            if (_pinned) {
+                Logger::i("[wifi] connecting to %s at %02x:%02x:%02x:%02x:%02x:%02x, channel %u",
+                          _ssid(), _pinBssid[0], _pinBssid[1], _pinBssid[2], _pinBssid[3],
+                          _pinBssid[4], _pinBssid[5], _pinChannel);
+                WiFi.begin(_ssid(), _pass(), _pinChannel, _pinBssid);
+            } else {
+                WiFi.begin(_ssid(), _pass());
+            }
             WiFi.setTxPower(WIFI_TX_POWER);
             _phase = Phase::Connecting;
             _phaseStart = millis();
@@ -117,6 +141,15 @@ class WifiConnectAttempt {
         }
         if (millis() - _phaseStart < 10000) return;
 
+        if (_pinned) {
+            _pinned = false;
+            _netIdx = 0;
+            _attemptNum = 0;
+            WiFi.disconnect(false);
+            _beginPreDelay(100);
+            return;
+        }
+
         _attemptNum++;
         if (_attemptNum < 3) {
             WiFi.disconnect(false);
@@ -140,6 +173,7 @@ class WifiConnectAttempt {
     // Battery-safety fallback: disable the AP on its own if the user never
     // confirms (e.g. they closed the tab or walked away).
     static constexpr uint32_t kApConfirmHoldMs = 300000;  // 5 minutes
+    static constexpr uint32_t kPinMs = 5000;              // pinNext() holds this long
 
     bool _active = false;
     Phase _phase = Phase::PreDelay;
@@ -151,6 +185,12 @@ class WifiConnectAttempt {
     uint8_t _netIdx = 0;
     uint8_t _attemptNum = 0;
     DoneCb _onDone;
+    // pinNext(): network index (-1 none), access point, channel, time set
+    int8_t _pinNet = -1;
+    uint8_t _pinBssid[6] = {};
+    uint8_t _pinChannel = 0;
+    uint32_t _pinAt = 0;
+    bool _pinned = false;  // this attempt starts at the pinned access point
 
     const char* _ssid() const { return Config::wifiNetworks()[_netIdx].ssid; }
     const char* _pass() const { return Config::wifiNetworks()[_netIdx].password; }
@@ -488,6 +528,13 @@ class WifiElection {
         if (_attempt.active()) _attempt.abort();
         if (Config::get().wifiSingleClientMode) _enterWaiting();
         WiFi.disconnect(false);
+    }
+
+    // resume(), with the first try at the access point and channel of
+    // network `ssid` from before suspend().
+    void resumeAt(const char* ssid, const uint8_t* bssid, uint8_t channel) {
+        _attempt.pinNext(ssid, bssid, channel);
+        resume();
     }
 
     // The radio is back from suspend(): connect again the way boot does,

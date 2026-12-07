@@ -864,7 +864,8 @@ fleet commands, and in a game session only on `brightness`.
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
   about 15 s), so devices that stay on another channel get it too. For that
-  it leaves its WiFi connection and connects again afterwards. A device
+  it leaves its WiFi connection and connects again afterwards, first to the
+  same access point on the same channel. A device
   needs a WiFi network and, on battery, VBAT of at least 3.5 V. It connects
   WiFi for the update (also from charging mode), waits until the connection
   has held for 3 s, installs and restarts. A device that runs the requested
