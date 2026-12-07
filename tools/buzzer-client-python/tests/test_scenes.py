@@ -223,6 +223,36 @@ class DirectTest(BridgeTest):
             self.hub.leds(n, fill="red")
         self.assertEqual(caught.exception.code, "bad_phase")
 
+    def test_beat_hold_and_key_edges(self) -> None:
+        n = self.visible
+        self.assertIn("beat", self.hub.state["gateway"]["features"])
+        self.hub.begin_direct([n])
+        with self.assertRaises(ApiError) as caught:
+            self.hub.beat(n, 100, color="cyan", perfect=50, good=150)
+        self.assertEqual(caught.exception.code, "bad_args")
+        reply = self.hub.beat(
+            n, 600, color="cyan", perfect=50, good=150, keys=["r1"], restart=True
+        )
+        self.assertEqual(reply, {})
+        self.assertEqual(self.hub.hold(n, 1000, key="center"), {})
+
+        self.hub.sim.key(n, "r1", "down")
+        self.hub.sim.key(n, "r1", "up")
+        beat = self.events.wait("input.beat")
+        self.events.wait("input.raw", lambda d: d["edge"] == "up")
+        self.assertEqual(
+            [(d["key"], d["edge"]) for d in self.events.of("input.raw")],
+            [("r1", "down"), ("r1", "up")],
+        )
+        self.assertEqual((beat["player"], beat["key"], beat["n"]), (n, "r1", 1))
+        self.assertEqual(beat["period"], 600)
+        self.assertTrue(-600 <= beat["offset"] < 0, beat["offset"])
+        self.assertIn(beat["rating"], ("perfect", "good", "miss"))
+
+        self.assertEqual(self.hub.hold(n, None), {})
+        self.assertEqual(self.hub.beat(n, None), {})
+        self.hub.end_direct()
+
     def test_anonymous_players_stay_out_of_direct_mode(self) -> None:
         with self.assertRaises(ApiError) as caught:
             self.hub.begin_direct([self.anonymous])

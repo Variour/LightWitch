@@ -150,6 +150,8 @@ as described in [Commands](commands.md).
 | `hub.flash(target=None, color=None, ms=None)` | `effect.play` with `effect: "flash"` | `{}` |
 | `hub.begin_direct(players)` | `direct.begin` | `{players, layout}`, see [Direct](direct.md) |
 | `hub.leds(player, *, fill=None, column=None, ring=None, dot=None, keys=None)` | `direct.leds` | `{}` |
+| `hub.beat(player, period, *, color=None, perfect=None, good=None, keys=None, restart=None)` | `direct.beat` | `{}`; `period` None ends the beat, see [Beat](direct.md#beat-directbeat) |
+| `hub.hold(player, ms, *, key=None, color=None)` | `direct.hold` | `{}`; `ms` None ends the hold |
 | `hub.end_direct(players=None)` | `direct.end` | the reply; without `players` for everybody |
 | `hub.sim` | | the simulator commands, below |
 
@@ -199,6 +201,7 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 |---|---|---|
 | `hub.sim.add(count=None, named=None, lead=None)` | `sim.add` | `{added}` |
 | `hub.sim.press(player, key)` | `sim.press` | `{}`; `player` is a number or a buzzer's mac |
+| `hub.sim.key(player, key, edge)` | `sim.key` | `{}`; `edge` is `down` or `up` |
 | `hub.sim.crowd(on=None, min_ms=None, max_ms=None)` | `sim.crowd` | `{on, minMs, maxMs}` |
 | `hub.sim.list()` | `sim.list` | the list of virtual buzzers |
 | `hub.sim.orient(player, orientation)` | `sim.orient` | the reply |

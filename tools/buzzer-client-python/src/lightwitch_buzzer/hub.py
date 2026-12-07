@@ -418,7 +418,7 @@ class Hub:
 
     # ── Direct ───────────────────────────────────────────────────────────────
     def begin_direct(self, players: Sequence[int]) -> dict[str, Any]:
-        """Take ``players`` into direct mode (``direct.begin``).
+        """Take ``players`` into direct mode (``direct.begin``), up to 60 at once.
 
         Returns ``{players, layout}``: everybody in direct mode and the LED
         layout of the buzzers.
@@ -448,6 +448,54 @@ class Hub:
                 player=player, fill=fill, column=column, ring=ring, dot=dot, keys=keys
             ),
         )
+
+    def beat(
+        self,
+        player: int,
+        period: int | None,
+        *,
+        color: str | None = None,
+        perfect: int | None = None,
+        good: int | None = None,
+        keys: Sequence[str] | None = None,
+        restart: bool | None = None,
+    ) -> Any:
+        """Set the beat of a player in direct mode (``direct.beat``).
+
+        The buzzer fills its column over each ``period`` (333-2000 ms) in
+        ``color`` and rates presses of ``keys`` (``buzz`` by default) itself,
+        reported as ``input.beat``. ``perfect`` and ``good``: ms on either
+        side of the full moment, 1 <= perfect <= good <= half the period.
+        ``restart`` True starts the beat anew now. ``period`` None ends it.
+        """
+        args: dict[str, Any] = {"player": player, "period": period}
+        args.update(
+            _given(
+                color=color,
+                perfect=perfect,
+                good=good,
+                keys=None if keys is None else list(keys),
+                restart=restart,
+            )
+        )
+        return self.cmd("direct.beat", args)
+
+    def hold(
+        self,
+        player: int,
+        ms: int | None,
+        *,
+        key: str | None = None,
+        color: str | None = None,
+    ) -> Any:
+        """Show a hold on a player in direct mode (``direct.hold``).
+
+        While ``key`` is held the column fills over ``ms`` (200-5000) in
+        ``color`` (white by default). ``ms`` None ends the hold.
+        """
+        args: dict[str, Any] = {"player": player, "ms": ms}
+        args.update(_given(key=key, color=color))
+        return self.cmd("direct.hold", args)
 
     def end_direct(self, players: Sequence[int] | None = None) -> Any:
         """End direct mode for ``players``, everybody by default (``direct.end``)."""
@@ -639,9 +687,18 @@ class Simulator:
         """Press ``key`` on a virtual buzzer (``sim.press``).
 
         ``player`` is the player's number or the buzzer's mac, ``key`` one
-        of ``buzz``, ``up``, ``right``, ``down``, ``left``, ``center``.
+        of ``buzz``, ``up``, ``right``, ``down``, ``left``, ``center``,
+        ``l1``, ``l2``, ``r1``, ``r2``.
         """
         return self._hub.cmd("sim.press", {"player": player, "key": key})
+
+    def key(self, player: int | str, key: str, edge: str) -> dict[str, Any]:
+        """One key edge of a virtual buzzer (``sim.key``).
+
+        ``edge`` ``down`` holds the key, ``up`` lets it go; ``player`` and
+        ``key`` as for :meth:`press`.
+        """
+        return self._hub.cmd("sim.key", {"player": player, "key": key, "edge": edge})
 
     def crowd(
         self,

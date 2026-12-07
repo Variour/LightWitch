@@ -312,7 +312,7 @@ export class Hub {
 
   /**
    * Takes players into direct mode (`direct.begin`).
-   * @param {number[]} players 1-10 numbers of players who play visibly, or the lead device
+   * @param {number[]} players numbers of players who play visibly, or the lead device; up to 60 in direct mode at once
    * @returns {Promise<{players: number[], layout: object}>}
    */
   beginDirect(players) {
@@ -327,6 +327,38 @@ export class Hub {
    */
   leds(player, zones = {}) {
     return this.cmd('direct.leds', { ...zones, player });
+  }
+
+  /**
+   * Sets the beat of a player in direct mode (`direct.beat`): the buzzer
+   * fills its column over each period and rates presses itself, reported as
+   * `input.beat`.
+   * @param {number} player number
+   * @param {object} options
+   * @param {number|null} options.period 333-2000 ms; null ends the beat
+   * @param {string} [options.color] palette name or `#rrggbb`; needed with a period
+   * @param {number} [options.perfect] ms on either side of the full moment
+   * @param {number} [options.good] ms, perfect to half the period
+   * @param {string[]} [options.keys] keys that count, default `['buzz']`
+   * @param {boolean} [options.restart] start anew now
+   * @returns {Promise<object>}
+   */
+  beat(player, { period, color, perfect, good, keys, restart } = {}) {
+    return this.cmd('direct.beat', { player, period, color, perfect, good, keys, restart });
+  }
+
+  /**
+   * Shows a hold on a player in direct mode (`direct.hold`): while `key` is
+   * held the column fills over `ms`.
+   * @param {number} player number
+   * @param {object} options
+   * @param {string} [options.key] the key; needed with ms
+   * @param {number|null} options.ms 200-5000; null ends the hold
+   * @param {string} [options.color] default white
+   * @returns {Promise<object>}
+   */
+  hold(player, { key, ms, color } = {}) {
+    return this.cmd('direct.hold', { player, key, ms, color });
   }
 
   /**

@@ -25,11 +25,23 @@ export class Simulator {
   /**
    * Presses a key of a virtual buzzer (`sim.press`).
    * @param {number|string} player player number, or the mac of a virtual buzzer
-   * @param {'buzz'|'up'|'right'|'down'|'left'|'center'} key
+   * @param {'buzz'|'up'|'right'|'down'|'left'|'center'|'l1'|'l2'|'r1'|'r2'} key
    * @returns {Promise<object>}
    */
   press(player, key) {
     return this._hub.cmd('sim.press', { player, key });
+  }
+
+  /**
+   * One key edge of a virtual buzzer (`sim.key`): hold a key with `down`,
+   * let it go with `up`.
+   * @param {number|string} player player number, or the mac of a virtual buzzer
+   * @param {'buzz'|'up'|'right'|'down'|'left'|'center'|'l1'|'l2'|'r1'|'r2'} key
+   * @param {'down'|'up'} edge
+   * @returns {Promise<object>}
+   */
+  key(player, key, edge) {
+    return this._hub.cmd('sim.key', { player, key, edge });
   }
 
   /**

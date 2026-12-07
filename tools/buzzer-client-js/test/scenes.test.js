@@ -144,3 +144,41 @@ test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
   await left;
   assert.deepEqual(hub.state.direct, []);
 });
+
+test('direct mode: beat, hold, key edges and input.beat', async (t) => {
+  const { hub, named } = await session(t, { named: 2 });
+  const [a, b] = named;
+  assert.ok(hub.state.gateway.features.includes('beat'));
+  await hub.beginDirect([a]);
+  await assert.rejects(hub.beat(b, { period: 600, color: 'cyan', perfect: 50, good: 150 }), { code: 'bad_phase' });
+  await assert.rejects(hub.beat(a, { period: 100, color: 'cyan', perfect: 50, good: 150 }), { code: 'bad_args' });
+  assert.deepEqual(await hub.beat(a, { period: 600, color: 'cyan', perfect: 50, good: 150, keys: ['r1'], restart: true }), {});
+  assert.deepEqual(await hub.hold(a, { key: 'center', ms: 1000 }), {});
+
+  const raw = collect(hub, 'input.raw');
+  const beats = collect(hub, 'input.beat');
+  await hub.sim.key(a, 'r1', 'down');
+  await hub.sim.key(a, 'r1', 'up');
+  await hub.sim.press(a, 'buzz'); // not a key of the beat
+  await until(hub, () => raw.length === 4 && beats.length === 1);
+  assert.deepEqual(
+    raw.map((r) => [r.key, r.edge]),
+    [
+      ['r1', 'down'],
+      ['r1', 'up'],
+      ['buzz', 'down'],
+      ['buzz', 'up'],
+    ],
+  );
+  const [beat] = beats;
+  assert.equal(beat.player, a);
+  assert.equal(beat.key, 'r1');
+  assert.equal(beat.n, 1, 'a press before the first full moment belongs to it');
+  assert.equal(beat.period, 600);
+  assert.ok(beat.offset < 0 && beat.offset >= -600, `early: ${beat.offset}`);
+  assert.ok(['perfect', 'good', 'miss'].includes(beat.rating));
+
+  assert.deepEqual(await hub.hold(a, { ms: null }), {});
+  assert.deepEqual(await hub.beat(a, { period: null }), {});
+  await hub.endDirect();
+});
