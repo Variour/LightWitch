@@ -723,7 +723,7 @@ export class SimGateway extends Emitter {
     for (const d of this.devices) {
       if (!d.admitted || d.lead || d.direct) continue;
       const press = (key) => this._input(d, r, key);
-      if (r.type === 'choice' || (r.input && r.type !== 'move')) {
+      if (r.type === 'choice' || (r.input && r.input.mode !== 'counter' && r.type !== 'move')) {
         const keys = Object.keys(r.input?.values ?? r.keys).filter((k) => r.input || SLOT_OF_KEY[k]);
         if (keys.length) this._later(() => press(keys[Math.floor(this.random() * keys.length)]), start + this._delay());
       } else if (r.type === 'scale' && r.tilt) {
@@ -735,10 +735,11 @@ export class SimGateway extends Emitter {
         this._later(() => press('buzz'), start + this._delay());
       } else if (r.type === 'scale') {
         const steps = 1 + Math.floor(this.random() * 6);
-        const dir = this.random() < 0.5 ? 'up' : 'down';
+        const dir = this.random() < 0.5 ? (r.input?.up ?? 'up') : (r.input?.down ?? 'down');
+        const confirm = r.input ? r.input.confirm : r.confirm && 'enter';
         const at = start + this._delay();
         for (let i = 0; i < steps; i++) this._later(() => press(dir), at + i * 120);
-        if (r.confirm) this._later(() => press('enter'), at + steps * 120 + 300);
+        if (confirm) this._later(() => press(confirm), at + steps * 120 + 300);
       } else if (r.type === 'race') {
         if (this.random() < 0.8) this._later(() => press('buzz'), start + this._delay());
       } else if (r.type === 'move') {

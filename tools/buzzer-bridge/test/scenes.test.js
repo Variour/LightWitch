@@ -170,6 +170,17 @@ test('scene adjust with confirm: set, confirm, release, the value bar', async ()
   assert.deepEqual([t.bridge.core.round.fields.redMax, t.bridge.core.round.fields.greenMin], [1, 4], 'the scale zones as in the scale preset');
 });
 
+test('the crowd steps and confirms in a scene adjust round', async () => {
+  const t = await ready({ named: 3, anonymous: 0 });
+  const scene = { inputs: { left: { do: 'adjust', by: -1 }, right: { do: 'adjust', by: 1 }, center: { do: 'confirm' } }, value: { min: 0, max: 10, start: 5 } };
+  t.bridge.sim.crowd({ on: true, minMs: 100, maxMs: 300 });
+  await t.run('round.start', { preset: 'scene', scene });
+  await t.tick(3000);
+  const values = t.events('input.value');
+  assert.deepEqual(values.map((e) => e.player).sort(), numbers(t, true).sort(), 'each buzzer confirms once');
+  assert.ok(values.every((e) => e.value !== 5), 'after at least one step');
+});
+
 test('scene action: named actions arrive as input.action, anonymous ones under a pseudonym', async () => {
   const t = await ready({ named: 1, anonymous: 3 });
   const named = t.numberOf(true);
