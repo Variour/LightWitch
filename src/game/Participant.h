@@ -1229,6 +1229,7 @@ class Participant {
         if (!_anim.on && target != _shown) {
             if (lageRotation(target) == lageRotation(_shown)) {
                 _shown = target;
+                if (_state == State::Member) _sendStatus(0);
             } else {
                 _anim.on = true;
                 _anim.from = _shown;
@@ -1260,6 +1261,7 @@ class Participant {
     // rolling over the D-pad or pressing the centre "to confirm" right after a
     // direction does nothing. Held for kReleaseHoldMs it takes the answer
     // back (_serviceEnterHold); that press then counts for nothing else.
+    // While an orientation is offered, the centre only takes the offer.
     void _enterEdge(bool pressed, uint32_t ms, uint32_t now) {
         if (pressed) {
             _enterAt = ms;
@@ -1275,7 +1277,7 @@ class Participant {
 
     void _serviceEnterHold(uint32_t now) {
         if (_teacher || enterHeldMs(now) < kReleaseHoldMs) return;
-        if (locked() || !releasable(_enterAt)) return;
+        if (lageOffer() != Lage::Unknown || locked() || !releasable(_enterAt)) return;
         _enterHoldDone = true;
         _setValue(kNoValue, now, now, 0);  // the bridge holds no value again
     }

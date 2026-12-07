@@ -150,7 +150,7 @@ device sends none.
 | `fest` | the key mapping in use when the round opens stays for the whole round |
 
 - `allow` (optional, absent = all): the orientations that count, a list of
-  `hochkant`, `quer`, `quer-links` and `liegend`. With `waehlen` only these
+  `hochkant`, `quer`, `quer-links` and `liegend`, each at most once. With `waehlen` only these
   are offered, with `auto` only these are followed. With `hochkant`, `quer`
   or `liegend` these meet the request; the list must hold the hold's
   orientation (for `quer`: `quer` or `quer-links`). Not with `frei` and
