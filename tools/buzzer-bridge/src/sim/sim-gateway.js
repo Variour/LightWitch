@@ -19,6 +19,7 @@ const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo'];
 const PHASES = ['announced', 'open', 'closed'];
 const SELF_ANON_MIN = 3;
 const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
+const STATUS_EVERY_MS = 10000; // every admitted buzzer reports its status this often
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -47,6 +48,7 @@ export class SimGateway extends Emitter {
   // ── Transport ────────────────────────────────────────────────────────────
   start() {
     this.running = true;
+    this.statusTimer = this.clock.setInterval(() => this._statusRound(), STATUS_EVERY_MS);
     this.clock.setTimeout(() => {
       this.emit('status', 'simulator');
       this.emit('open', { path: 'simulator', simulated: true });
@@ -56,6 +58,7 @@ export class SimGateway extends Emitter {
   async stop() {
     this.running = false;
     this.linked = false;
+    this.clock.clearInterval(this.statusTimer);
     this._cancelCrowd();
     this.emit('close');
   }
@@ -154,6 +157,11 @@ export class SimGateway extends Emitter {
     }
     const r = this.round;
     if (!r || r.type === 'idle') {
+      // The big button says "here" while login is open.
+      if (s.login && key === 'buzz') {
+        this._join(d);
+        return true;
+      }
       // Up plays with the animal name, Down anonymously, while the console
       // asks for the choice.
       if (s.login && s.ask && (key === 'up' || key === 'down')) {
@@ -305,7 +313,7 @@ export class SimGateway extends Emitter {
   }
 
   _join(d) {
-    if (!this.session || d.admitted) return;
+    if (!this.session) return;
     const line = {
       ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
       rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage,
@@ -339,6 +347,12 @@ export class SimGateway extends Emitter {
       this._clearValue(d);
     }
     this._reply(c, 'released', { mac: c.mac });
+  }
+
+  // The status every admitted buzzer sends now and then.
+  _statusRound() {
+    if (!this.session || this.session.ending) return;
+    for (const d of this.devices) if (d.admitted) this._deviceLine(d);
   }
 
   _deviceLine(d) {

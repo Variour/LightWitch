@@ -7,7 +7,7 @@ test('login admits every buzzer with its own number', async () => {
   assert.equal(t.players().length, 5);
   assert.deepEqual(t.players().map((p) => p.number).sort(), [1, 2, 3, 4, 5]);
   assert.equal(t.events('player.joined').length, 5);
-  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'secret', ask: false });
+  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'secret', ask: false, admission: 'auto', fleet: 0 });
 });
 
 test('choice: named players by number, anonymous players only as sums after closing', async () => {
@@ -142,7 +142,7 @@ test('session.end releases everybody', async () => {
   await t.tick(5200);
   assert.equal(t.players().length, 0);
   assert.equal(t.events('player.left').length, 2);
-  assert.deepEqual(t.events('session.state').at(-1), { active: false, login: false, channel: null, anonymity: null, ask: false });
+  assert.deepEqual(t.events('session.state').at(-1), { active: false, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null });
 });
 
 test('api: hello, roles and the one controlling client', async () => {
@@ -233,7 +233,7 @@ test('hidden anonymity: anonymous players by number with hidden, from the next r
 
 test('visible by default; players choose only while the session asks', async () => {
   const t = await ready({ named: 3, anonymous: 0, anonymity: null });
-  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'hidden', ask: false });
+  assert.deepEqual(t.events('session.state').at(-1), { active: true, login: true, channel: 6, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0 });
   assert.ok(t.players().every((p) => p.named && !p.chosen), 'everybody plays visibly without a choice');
   const [a, b] = t.players().map((p) => p.number);
   t.bridge.sim.press(a, 'down');
@@ -242,7 +242,7 @@ test('visible by default; players choose only while the session asks', async () 
 
   await t.run('session.close');
   const ask = await t.run('session.ask', { on: true });
-  assert.deepEqual(ask.data, { active: true, login: true, channel: 6, anonymity: 'hidden', ask: true }, 'asking opens login');
+  assert.deepEqual(ask.data, { active: true, login: true, channel: 6, anonymity: 'hidden', ask: true, admission: 'auto', fleet: 0 }, 'asking opens login');
   t.bridge.sim.press(a, 'down');
   t.bridge.sim.press(b, 'up');
   await t.tick(50);
