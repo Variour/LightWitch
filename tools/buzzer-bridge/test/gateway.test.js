@@ -61,3 +61,73 @@ test('connected only once the session replay is in', async () => {
   await silent.tick(500);
   assert.equal(silent.events('bridge.status').at(-1).connected, true, '500 ms after a hello without replay');
 });
+
+test('gateway restart: session and running round again in one write, then the review', async () => {
+  const t = await scriptedReady();
+  await t.run('session.open', { fleet: 12, anonymity: 'secret' });
+  const round = (await t.run('round.start', { preset: 'buzz' })).data.round;
+  await t.run('review.set', { on: true });
+  t.push({ ns: 'game', ev: 'join', mac: '02:00:00:00:00:21', n: 3, fw: 'f00d0001', proto: 2, fleet: 12, bat: 70, chg: false, rssi: -40, pressed: true, rejoin: false, named: true, chosen: false });
+  await t.tick(50);
+  assert.equal(t.players().length, 1);
+  const before = t.writes.length;
+
+  // The gateway restarts: its port goes away and comes back without a session.
+  t.transport.emit('close');
+  await t.tick(20);
+  assert.equal(t.events('bridge.status').at(-1).connected, false);
+  t.transport.emit('open', { path: 'scripted' });
+  await t.tick(50);
+  const writes = t.writes.slice(before).filter((w) => w[0].ns === 'game');
+  assert.deepEqual(writes[0].map((c) => c.cmd), ['session', 'round'], 'one write');
+  assert.deepEqual([writes[0][0].session, writes[0][0].fleet, writes[0][0].anonymity, writes[0][0].login], [t.bridge.core.session.id, 12, 'secret', true]);
+  assert.deepEqual([writes[0][1].round, writes[0][1].type, writes[0][1].phase], [round, 'race', 'open']);
+  assert.deepEqual(writes[1].map((c) => [c.cmd, c.on]), [['review', true]]);
+  assert.deepEqual(t.events('gateway.restarted'), [{ round }]);
+  assert.equal(t.events('bridge.status').at(-1).connected, true);
+  assert.equal(t.events('player.left').length, 0, 'the players stay');
+  assert.equal((await t.run('state.get')).data.session.active, true);
+});
+
+test('gateway restart without a round', async () => {
+  const t = await scriptedReady();
+  await t.run('session.open');
+  t.transport.emit('close');
+  t.transport.emit('open', { path: 'scripted' });
+  await t.tick(50);
+  assert.deepEqual(t.events('gateway.restarted'), [{ round: null }]);
+});
+
+test('a session line that differs gets the session again; a state line that differs the round', async () => {
+  const t = await scriptedReady();
+  const s = (await t.run('session.open', { channel: 4 })).data;
+  const id = t.bridge.core.session.id;
+  const sessions = () => t.sent('game', 'session').length;
+  const line = { ns: 'game', ev: 'session', session: id, channel: 4, fleet: 0, login: true, active: true, anonymity: 'hidden', ask: false };
+  let n = sessions();
+  t.push(line);
+  await t.tick(50);
+  assert.equal(sessions(), n, 'the same session: nothing to send');
+  for (const change of [{ login: false }, { channel: 5 }, { fleet: 3 }, { anonymity: 'secret' }, { ask: true }]) {
+    n = sessions();
+    t.push({ ...line, ...change });
+    await t.tick(50);
+    assert.equal(sessions(), n + 1, JSON.stringify(change));
+    assert.deepEqual(t.sent('game', 'session').at(-1), { ns: 'game', cmd: 'session', id: t.sent('game', 'session').at(-1).id, session: id, channel: 4, fleet: 0, login: true, anonymity: 'hidden', ask: false });
+  }
+  assert.deepEqual((await t.run('state.get')).data.session, s, 'the bridge keeps its session');
+
+  const r = (await t.run('round.start', { preset: 'choice', announce: true })).data;
+  const rounds = () => t.sent('game', 'round').length;
+  const state = { ns: 'game', ev: 'state', round: r.round, seq: 1, type: 'choice', phase: 'announced', changed: false, sinceOpenMs: null, closedAtMs: null };
+  n = rounds();
+  t.push(state);
+  await t.tick(50);
+  assert.equal(rounds(), n, 'the same round and phase');
+  t.push({ ...state, phase: 'closed' });
+  t.push({ ...state, round: 0, type: 'idle', phase: null });
+  await t.tick(50);
+  assert.equal(rounds(), n + 2);
+  assert.deepEqual([t.sent('game', 'round').at(-1).round, t.sent('game', 'round').at(-1).phase], [r.round, 'announced']);
+  assert.equal(t.events('round.state').at(-1).phase, 'announced');
+});

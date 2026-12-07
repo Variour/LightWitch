@@ -325,6 +325,20 @@ export class BridgeCore extends Emitter {
     return this._roundData();
   }
 
+  // The gateway's `game round` with the whole state of round r, with changes.
+  _roundCmd(r, change = {}) {
+    const next = { phase: r.phase, correct: r.correct, winner: r.winner, verdict: r.verdict, ...change };
+    const cmd = { ns: 'game', cmd: 'round', round: r.id, ...r.fields };
+    if (r.type === 'idle') return cmd;
+    cmd.phase = next.phase;
+    if (next.correct) cmd.correct = next.correct;
+    if (r.type === 'race' && next.winner) {
+      cmd.winner = next.winner;
+      cmd.verdict = next.verdict;
+    }
+    return cmd;
+  }
+
   _roundDataOf(r) {
     const keep = this.round;
     this.round = r;
@@ -354,13 +368,7 @@ export class BridgeCore extends Emitter {
   async _update(change) {
     const r = this.round;
     const next = { phase: r.phase, correct: r.correct, winner: r.winner, verdict: r.verdict, ...change };
-    const cmd = { ns: 'game', cmd: 'round', round: r.id, ...r.fields, phase: next.phase };
-    if (next.correct) cmd.correct = next.correct;
-    if (r.type === 'race' && next.winner) {
-      cmd.winner = next.winner;
-      cmd.verdict = next.verdict;
-    }
-    await this._gw(cmd);
+    await this._gw(this._roundCmd(r, next));
     const phaseChanged = next.phase !== r.phase;
     Object.assign(r, next);
     this._event('round.state', this._roundData());
@@ -471,7 +479,8 @@ export class BridgeCore extends Emitter {
         // An active reply belongs to the command that asked for it.
         if (ev.id !== undefined && ev.active) return;
         const replay = ev.id === undefined && this.replayTimer !== null;
-        this._onSession(ev);
+        if (ev.id === undefined) this._onSessionLine(ev);
+        else this._onSession(ev);
         if (replay) this._replayDone();
         return;
       }
@@ -521,11 +530,42 @@ export class BridgeCore extends Emitter {
     } else {
       this.session = null;
       this.ending = false;
+      this.review = false;
       this._dropBuzzers();
       if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
       this.round = null;
     }
     if (JSON.stringify(this._sessionData()) !== was) this._event('session.state', this._sessionData());
+  }
+
+  // A session line nobody asked for (the replay after a hello). The bridge
+  // keeps the gateway in step with its own session.
+  _onSessionLine(ev) {
+    const s = this.session;
+    if (s && !this.ending) {
+      // No session while the bridge has one: the gateway restarted.
+      if (!ev.active) return this._resendAll();
+      if (ev.session === s.id) {
+        const anonymity = ANONYMITY.includes(ev.anonymity) ? ev.anonymity : 'hidden';
+        const differs = !!ev.login !== s.login || ev.channel !== s.channel || (isInt(ev.fleet) ? ev.fleet : 0) !== s.fleet ||
+          anonymity !== s.anonymity || (ev.ask === true) !== s.ask;
+        if (differs) this.link.request(this._sessionCmd()).catch(() => {});
+        return;
+      }
+    }
+    this._onSession(ev);
+  }
+
+  // After a gateway restart: session and running round in one write, so the
+  // gateway goes straight from no session to the running round; then the
+  // review if it was on.
+  _resendAll() {
+    const r = this.round && !this.round.adopted ? this.round : null;
+    const commands = [this._sessionCmd()];
+    if (r) commands.push(this._roundCmd(r));
+    for (const p of this.link.requestAll(commands)) p.catch(() => {});
+    if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
+    this._event('gateway.restarted', { round: r ? r.id : null });
   }
 
   // Every player leaves; nobody waits any more.
@@ -688,10 +728,16 @@ export class BridgeCore extends Emitter {
   _onState(ev) {
     const r = this.round;
     // A reply to the bridge's own command: the command keeps the round.
-    if (ev.id !== undefined || ev.type === 'idle') return;
+    if (ev.id !== undefined || !this.session || this.ending) return;
+    if (r && !r.adopted) {
+      // The gateway names another round, or another phase: it gets the
+      // running round again.
+      if (ev.round !== r.id || (r.type !== 'idle' && ev.phase !== r.phase)) this.link.request(this._roundCmd(r)).catch(() => {});
+      return;
+    }
+    if (ev.type === 'idle') return;
     if (!r || r.id !== ev.round) {
       // A round the bridge did not start (gateway replay after a restart).
-      if (this.round?.id === ev.round) return;
       this.round = {
         id: ev.round, preset: PRESET_OF_TYPE[ev.type] ?? 'custom', type: ev.type, phase: ev.phase, fields: {}, answers: null,
         scale: null, correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
