@@ -115,7 +115,7 @@ static constexpr uint32_t kLageOfferRunMs = 1400;
 // firmware: a device that comes to meet a required hold shows a green ring
 // this long.
 static constexpr uint32_t kLageFulfilledShowMs = 1000;
-// owner (2026-12-07): the square key takes an answer back only when held this
+// owner (2026-12-07): the centre key takes an answer back only when held this
 // long; a tap does nothing to it.
 static constexpr uint32_t kReleaseHoldMs = 1000;
 static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a device keeps
@@ -195,7 +195,7 @@ static constexpr uint32_t kAnswerOverMs = 600;
 // running down: the green pulses softly down to kLevelTurnLow and back.
 static constexpr uint8_t kLevelTurnLow = 128;
 // owner (2026-11-10): the answer review. Once the console releases it (link
-// `game review`), a participant that holds the square key while no round is
+// `game review`), a participant that holds the centre key while no round is
 // open sees on its column its last questions with a right answer, one LED
 // each, the oldest where the column starts in reading direction: green
 // right, kWrongRgb wrong, white at kLevelFaint not answered. A rainbow
@@ -246,7 +246,7 @@ static constexpr uint8_t kTeacherRepeats = 3;
 static constexpr uint32_t kTeacherRepeatMs = 40;
 static constexpr uint32_t kTeacherMarkMs = 2000;
 static constexpr uint32_t kTeacherFlashMs = 80;
-// A hold that went off (square key release, teacher command): the column
+// A hold that went off (centre key release, teacher command): the column
 // flashes white this long.
 static constexpr uint32_t kHoldDoneShowMs = 300;
 static constexpr uint8_t kLevelGiven = 230;

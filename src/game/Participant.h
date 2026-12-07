@@ -34,7 +34,7 @@ namespace game {
 // round each press is a key event with its own counter, repeated until the
 // bridge's echo shows it.
 //
-// The square key (owner, 2026-12-07: much more robust against misuse) counts
+// The centre key (owner, 2026-12-07: much more robust against misuse) counts
 // on its release, and only when no direction key was held during the press.
 // It takes an answer back only when held for kReleaseHoldMs.
 // While login is open and no round runs, the device reports the keys it holds
@@ -157,7 +157,7 @@ class Participant {
     // joins every session it is invited to without a press. Since 2026-12-07
     // it plays in rounds like any device, so the teacher can show them; the
     // gateway counts its answers nowhere. A key held kTeacherHoldMs goes to
-    // the bridge as a QuizTeacher frame (the square key excepted, which takes
+    // the bridge as a QuizTeacher frame (the centre key excepted, which takes
     // an answer back as on every device).
     void setTeacher(bool t) { _teacher = t; }
     bool teacher() const { return _teacher; }
@@ -348,7 +348,7 @@ class Participant {
     // The anonymous result shown on Enter: since when, or false.
     bool peeking(uint32_t now) const { return _peeked && now - _peekMs < kPeekMs; }
     uint32_t peekMs() const { return _peekMs; }
-    // The square key held for kReleaseHoldMs takes back the answer given now
+    // The centre key held for kReleaseHoldMs takes back the answer given now
     // (InputRule::release).
     bool releasable(uint32_t ms) const {
         // A counter's value set but not logged in yet goes in with Enter.
@@ -405,10 +405,10 @@ class Participant {
     }
 
     // The answer review shows (owner, 2026-11-10): the console released it
-    // (link `game review`), the square key is held, and the device takes no
+    // (link `game review`), the centre key is held, and the device takes no
     // input: no round is open and it has no answer turn.
     // Not while an orientation waits for Enter (owner, 2026-11-28: then the
-    // square key does nothing else).
+    // centre key does nothing else).
     bool reviewShown() const {
         return _state == State::Member && _round.review && _down[(uint8_t)Key::Enter] &&
                lageOffer() == Lage::Unknown &&
@@ -455,14 +455,14 @@ class Participant {
     uint32_t fulfilledMs() const { return _fulfilledMs; }
     bool fulfilledSeen() const { return _fulfilledSeen; }
 
-    // How long the square key has been held toward taking an answer back, 0
+    // How long the centre key has been held toward taking an answer back, 0
     // when it is not held cleanly.
     uint32_t enterHeldMs(uint32_t now) const {
         if (!_down[(uint8_t)Key::Enter] || !_enterClean || _enterHoldDone) return 0;
         return now - _enterAt;
     }
     // A hold that does something when it is full (owner, 2026-12-07: a hold
-    // shows at once how far it is): the square key taking an answer back, or
+    // shows at once how far it is): the centre key taking an answer back, or
     // a key of the teacher device toward its hold. need 0 when none runs.
     struct HoldView {
         uint32_t heldMs;
@@ -652,7 +652,7 @@ class Participant {
     Key _repeatKey = Key::None;  // the last key pressed, for the scale repeat
     uint32_t _repeatAt = 0;
     uint32_t _comboFrom = 0;  // the leave combination counts from here on
-    // The square key: pressed at, no direction key held during the press,
+    // The centre key: pressed at, no direction key held during the press,
     // its hold took an answer back.
     uint32_t _enterAt = 0;
     bool _enterClean = false;
@@ -1244,12 +1244,12 @@ class Participant {
         return k == Key::Up || k == Key::Right || k == Key::Down || k == Key::Left;
     }
 
-    // The square key of a player (owner, 2026-12-07): it counts on its
+    // The centre key of a player (owner, 2026-12-07): it counts on its
     // release, and only when no direction key was held during the press, so
-    // rolling over the D-pad or pressing the square key "to confirm" right after a
+    // rolling over the D-pad or pressing the centre key "to confirm" right after a
     // direction does nothing. Held for kReleaseHoldMs it takes the answer
     // back (_serviceEnterHold); that press then counts for nothing else.
-    // While an orientation is offered, the square key only takes the offer.
+    // While an orientation is offered, the centre key only takes the offer.
     void _enterEdge(bool pressed, uint32_t ms, uint32_t now) {
         if (pressed) {
             _enterAt = ms;
@@ -1398,7 +1398,7 @@ class Participant {
         h.flags = 0;
     }
 
-    // Teacher: the key that may become a hold. Not the square key (it takes
+    // Teacher: the key that may become a hold. Not the centre key (it takes
     // an answer back), and not a key a running letgo, move or stepping scale
     // round uses, which a player may hold as part of the round.
     void _teacherEdge(Key k, bool pressed, uint32_t ms) {
