@@ -34,7 +34,7 @@ namespace game {
 // round each press is a key event with its own counter, repeated until the
 // bridge's echo shows it.
 //
-// The centre key (owner, 2026-12-07: much more robust against misuse) counts
+// The square key (owner, 2026-12-07: much more robust against misuse) counts
 // on its release, and only when no direction key was held during the press.
 // It takes an answer back only when held for kReleaseHoldMs.
 // While login is open and no round runs, the device reports the keys it holds
@@ -154,13 +154,16 @@ class Participant {
     void setCanJoin(bool can) { _canJoin = can; }
 
     // Teacher device (owner, 2026-11-18, lehrer-geraet-hub-und-sitzung.md):
-    // joins every session it is invited to without a press, plays in no
-    // round and sends its keys to the bridge as QuizTeacher frames.
+    // joins every session it is invited to without a press. Since 2026-12-07
+    // it plays in rounds like any device, so the teacher can show them; the
+    // gateway counts its answers nowhere. A key held kTeacherHoldMs goes to
+    // the bridge as a QuizTeacher frame (the square key excepted, which takes
+    // an answer back as on every device).
     void setTeacher(bool t) { _teacher = t; }
     bool teacher() const { return _teacher; }
     bool keyDown(Key k) const { return (uint8_t)k < kKeySlots && _down[(uint8_t)k]; }
-    // Teacher: devices other than itself with a value in the round (echo).
-    uint16_t givenCount() const { return _given; }
+    // Teacher: the key whose hold went out while it is still held, else None.
+    Key teacherHeldKey() const { return _teacherHeld ? _teacherDown : Key::None; }
 
     void onFrame(const uint8_t* d, size_t len, int8_t rssi, uint32_t now) {
         if (!quizFrameLenOk(d, len)) return;
@@ -239,7 +242,8 @@ class Participant {
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
         _serviceLive(now);
-        bool player = _state == State::Member && !_teacher;
+        bool player = _state == State::Member;
+        if (player && _teacher) _teacherEdge(k, pressed, ms);
         if (player && k == Key::Buzz && letgoRound()) {
             _letgoKey(pressed, ms, now);
             return;
@@ -249,19 +253,9 @@ class Participant {
             return;
         }
         if (player && pressed && _isDirection(k)) _enterClean = false;
-        if (!pressed) {
-            if (_teacher && k == _teacherDown) {
-                if (!_teacherHeld && _state == State::Member) _teacherSend(k, false, now);
-                _teacherDown = Key::None;
-            }
-            return;
-        }
+        if (!pressed) return;
         if (_state == State::Normal) {
             if (k == Key::Buzz && inviteVisible(now)) _joinFromInvite(now);
-        } else if (_state == State::Member && _teacher) {
-            _teacherDown = k;
-            _teacherDownAt = ms;
-            _teacherHeld = false;
         } else if (_state == State::Member) {
             _onMemberPress(k, ms, now);
             // Held, Up and Down step on in a scale round (kScaleRepeatDelayMs).
@@ -354,7 +348,7 @@ class Participant {
     // The anonymous result shown on Enter: since when, or false.
     bool peeking(uint32_t now) const { return _peeked && now - _peekMs < kPeekMs; }
     uint32_t peekMs() const { return _peekMs; }
-    // The centre key held for kReleaseHoldMs takes back the answer given now
+    // The square key held for kReleaseHoldMs takes back the answer given now
     // (InputRule::release).
     bool releasable(uint32_t ms) const {
         // A counter's value set but not logged in yet goes in with Enter.
@@ -411,13 +405,13 @@ class Participant {
     }
 
     // The answer review shows (owner, 2026-11-10): the console released it
-    // (link `game review`), the centre key is held, and the device takes no
+    // (link `game review`), the square key is held, and the device takes no
     // input: no round is open and it has no answer turn.
-    // Not on the teacher device, and not while an orientation waits for
-    // Enter (owner, 2026-11-28: then the centre key does nothing else).
+    // Not while an orientation waits for Enter (owner, 2026-11-28: then the
+    // square key does nothing else).
     bool reviewShown() const {
-        return _state == State::Member && !_teacher && _round.review &&
-               _down[(uint8_t)Key::Enter] && lageOffer() == Lage::Unknown &&
+        return _state == State::Member && _round.review && _down[(uint8_t)Key::Enter] &&
+               lageOffer() == Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
     }
     // The questions in the review since the join, the newest kScoreCount;
@@ -430,10 +424,10 @@ class Participant {
     // The orientation that waits for Enter, else Unknown: only while the
     // console asks for a choice (hold waehlen, owner 2026-12-07), the device
     // stands in an allowed orientation whose key mapping differs from the one
-    // in use. Liegend keeps the mapping in use; the change animation, a tilt
-    // round and the teacher device offer nothing.
+    // in use. Liegend keeps the mapping in use; the change animation and a
+    // tilt round offer nothing.
     Lage lageOffer() const {
-        if (_state != State::Member || _teacher || _anim.on) return Lage::Unknown;
+        if (_state != State::Member || _anim.on) return Lage::Unknown;
         if (!_round.known || _round.hold != Hold::Waehlen || _round.tilt) return Lage::Unknown;
         Lage a = _lage.accepted();
         if (a == Lage::Unknown || a == Lage::Liegend || !_allowed(a)) return Lage::Unknown;
@@ -447,7 +441,7 @@ class Participant {
     // The console asks for an orientation (a required hold), also between
     // rounds; not in a closed round, which shows its result.
     bool lageRequested() const {
-        return _state == State::Member && !_teacher && _round.known &&
+        return _state == State::Member && _round.known &&
                requiredLage(_round.hold) != Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Closed);
     }
@@ -461,12 +455,30 @@ class Participant {
     uint32_t fulfilledMs() const { return _fulfilledMs; }
     bool fulfilledSeen() const { return _fulfilledSeen; }
 
-    // How long the centre key has been held toward taking an answer back, 0
+    // How long the square key has been held toward taking an answer back, 0
     // when it is not held cleanly.
     uint32_t enterHeldMs(uint32_t now) const {
         if (!_down[(uint8_t)Key::Enter] || !_enterClean || _enterHoldDone) return 0;
         return now - _enterAt;
     }
+    // A hold that does something when it is full (owner, 2026-12-07: a hold
+    // shows at once how far it is): the square key taking an answer back, or
+    // a key of the teacher device toward its hold. need 0 when none runs.
+    struct HoldView {
+        uint32_t heldMs;
+        uint32_t needMs;
+    };
+    HoldView holdView(uint32_t now) const {
+        if (_state != State::Member) return {0, 0};
+        if (_down[(uint8_t)Key::Enter] && _enterClean && !_enterHoldDone &&
+            lageOffer() == Lage::Unknown && !locked() && releasable(_enterAt))
+            return {now - _enterAt, kReleaseHoldMs};
+        if (_teacher && _teacherDown != Key::None && !_teacherHeld)
+            return {now - _teacherDownAt, kTeacherHoldMs};
+        return {0, 0};
+    }
+    // When the last hold went off (release or teacher command), 0 = none yet.
+    uint32_t holdDoneMs() const { return _holdDoneMs; }
     const LageAnim& lageAnim() const { return _anim; }
     uint8_t pressCount() const { return _logCount; }
     const Press& press(uint8_t i) const { return _log[i]; }
@@ -601,9 +613,8 @@ class Participant {
     uint32_t _teacherDownAt = 0;
     bool _teacherHeld = false;  // its hold went out
     uint8_t _teacherSeq = 0;
-    uint8_t _teacherKey = 0, _teacherHold = 0, _teacherLeft = 0;
+    uint8_t _teacherKey = 0, _teacherLeft = 0;
     uint32_t _teacherNextAt = 0;
-    uint16_t _given = 0;
     bool _peeked = false;  // anonymous result shown on Enter (kPeekMs)
     uint32_t _peekMs = 0;
     bool _sendArmed = false;
@@ -641,11 +652,12 @@ class Participant {
     Key _repeatKey = Key::None;  // the last key pressed, for the scale repeat
     uint32_t _repeatAt = 0;
     uint32_t _comboFrom = 0;  // the leave combination counts from here on
-    // The centre key: pressed at, no direction key held during the press,
+    // The square key: pressed at, no direction key held during the press,
     // its hold took an answer back.
     uint32_t _enterAt = 0;
     bool _enterClean = false;
     bool _enterHoldDone = false;
+    uint32_t _holdDoneMs = 0;
 
     uint32_t _rand(uint32_t lo, uint32_t hi) {
         return _io.randomRange ? _io.randomRange(lo, hi) : lo;
@@ -825,17 +837,6 @@ class Participant {
                 _round.deadline = end;
                 _round.deadlineKnown = true;
             }
-        }
-        if (_teacher) {
-            // The first page holds numbers 1-200, the first fleet's size.
-            if (m.echoFirst == 1) {
-                uint16_t given = 0;
-                bool log = _round.type == RoundType::Move;
-                for (uint8_t i = 0; i < m.echoCount; i++)
-                    if (i + 1 != _number && m.echo[i] != (log ? kNoKeySeq : kNoValue)) given++;
-                _given = given;
-            }
-            return;
         }
         // A buzzer already held when a letgo round comes holds.
         if (newRound && letgoRound() && _down[(uint8_t)Key::Buzz]) _letgoKey(true, now, now);
@@ -1243,12 +1244,12 @@ class Participant {
         return k == Key::Up || k == Key::Right || k == Key::Down || k == Key::Left;
     }
 
-    // The centre key of a player (owner, 2026-12-07): it counts on its
+    // The square key of a player (owner, 2026-12-07): it counts on its
     // release, and only when no direction key was held during the press, so
-    // rolling over the D-pad or pressing the centre "to confirm" right after a
+    // rolling over the D-pad or pressing the square key "to confirm" right after a
     // direction does nothing. Held for kReleaseHoldMs it takes the answer
     // back (_serviceEnterHold); that press then counts for nothing else.
-    // While an orientation is offered, the centre only takes the offer.
+    // While an orientation is offered, the square key only takes the offer.
     void _enterEdge(bool pressed, uint32_t ms, uint32_t now) {
         if (pressed) {
             _enterAt = ms;
@@ -1263,9 +1264,10 @@ class Participant {
     }
 
     void _serviceEnterHold(uint32_t now) {
-        if (_teacher || enterHeldMs(now) < kReleaseHoldMs) return;
+        if (enterHeldMs(now) < kReleaseHoldMs) return;
         if (lageOffer() != Lage::Unknown || locked() || !releasable(_enterAt)) return;
         _enterHoldDone = true;
+        _holdDoneMs = now;
         _setValue(kNoValue, now, now, 0);  // the bridge holds no value again
     }
 
@@ -1396,32 +1398,49 @@ class Participant {
         h.flags = 0;
     }
 
+    // Teacher: the key that may become a hold. Not the square key (it takes
+    // an answer back), and not a key a running letgo, move or stepping scale
+    // round uses, which a player may hold as part of the round.
+    void _teacherEdge(Key k, bool pressed, uint32_t ms) {
+        if (!pressed) {
+            if (k == _teacherDown) {
+                _teacherDown = Key::None;
+                _teacherHeld = false;
+            }
+            return;
+        }
+        bool roundKey =
+            _round.known && _round.phase != Phase::Closed &&
+            ((_round.type == RoundType::Letgo && k == Key::Buzz) ||
+             (_round.type == RoundType::Move && (_round.keyMask & (1u << (uint8_t)k))) ||
+             (_rule.mode == InputMode::Counter && _rule.repeat && _isDirection(k)));
+        if (k == Key::Enter || roundKey) return;
+        _teacherDown = k;
+        _teacherDownAt = ms;
+        _teacherHeld = false;
+    }
+
     // Teacher: a held key sends its hold once after kTeacherHoldMs.
     void _serviceTeacher(uint32_t now) {
         if (!_teacher) return;
         if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs) {
             _teacherHeld = true;
-            _teacherSend(_teacherDown, true, now);
+            _holdDoneMs = now;
+            _teacherSeq = (uint8_t)(_teacherSeq % 255 + 1);
+            _teacherKey = (uint8_t)_teacherDown;
+            _teacherLeft = kTeacherRepeats;
+            _teacherNextAt = now;
         }
         if (_teacherLeft == 0 || (int32_t)(now - _teacherNextAt) < 0) return;
         QuizTeacherMsg m{};
         _fillHeader(m.h, kMsgQuizTeacher);
         m.session = _session;
         m.key = _teacherKey;
-        m.hold = _teacherHold;
+        m.hold = 1;
         m.seq = _teacherSeq;
         _send(&m, sizeof(m));
         _teacherLeft--;
         _teacherNextAt = now + kTeacherRepeatMs;
-    }
-
-    void _teacherSend(Key k, bool hold, uint32_t now) {
-        _teacherSeq = (uint8_t)(_teacherSeq % 255 + 1);
-        _teacherKey = (uint8_t)k;
-        _teacherHold = hold ? 1 : 0;
-        _teacherLeft = kTeacherRepeats;
-        _teacherNextAt = now;
-        _serviceTeacher(now);
     }
 
     void _sendStatus(uint8_t flags) {

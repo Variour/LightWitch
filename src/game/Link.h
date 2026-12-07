@@ -401,8 +401,8 @@ class Link : public Bridge::Listener {
         uint16_t maxN = _bridge->maxNumber();
         for (uint16_t n = 1; n <= maxN; n++) {
             const Bridge::Device* dv = _bridge->device(n);
-            if (!dv->hasValue || dv->late || dv->value == kNoValue || dv->value < lo ||
-                dv->value > hi)
+            if (!dv->hasValue || dv->late || dv->teacher || dv->value == kNoValue ||
+                dv->value < lo || dv->value > hi)
                 continue;
             counts[dv->value]++;
             answered++;
@@ -460,10 +460,11 @@ class Link : public Bridge::Listener {
                 int len = snprintf(line, sizeof(line),
                                    "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"round\":%u,"
                                    "\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
-                                   "\"rssi\":%d,\"bat\":%s%s%s}\n",
+                                   "\"rssi\":%d,\"bat\":%s%s%s%s}\n",
                                    n, _bridge->stateInfo(0).round, val, dv->vseq, (long)dv->t,
                                    dv->arr, _b(dv->late), dv->valueRssi, bat, lage,
-                                   dv->answerTaken ? ",\"answer\":true" : "");
+                                   dv->answerTaken ? ",\"answer\":true" : "",
+                                   dv->teacher ? ",\"teacher\":true" : "");
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyValue(n);
             }

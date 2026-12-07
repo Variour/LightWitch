@@ -221,7 +221,7 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 
 - `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter held for 1 s releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
 - `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter held for 1 s releases it.
-- The centre key (owner, 2026-12-07): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once, and Enter brightens from 25 % toward full while held. This keeps a press of the centre "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
+- The square key (owner, 2026-12-07: "Quadrat", the centre of the cross; `enter` on the link): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once. While it is held toward a release, Enter brightens from 25 % toward full and the column fills white in reading direction; full means released, and the whole column flashes white for 0.3 s. Let go before, the column goes dark and nothing happens. This keeps a press of the square key "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
 - A release goes out as a report with value 255 and a new `valueSeq`. The bridge then holds no value for the device and its `value` line carries `"v":null`: count the device as not answered. The device keeps resending the release until the echo shows no value.
 
 ### `anonymous` in `game round`
@@ -236,14 +236,15 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 
 ### Teacher device (`game` event `teacher`)
 
-Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is a remote for the console and gives no answers.
+Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-07 it plays in rounds like any device, so the teacher can show them, stays easy to spot, and works as a remote by holding keys.
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
-- `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device and leave it out of every tally.
-- Every key press of the teacher arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":false}`. `key` is the key name as in `keys`; `hold` is true for a key held for 0.8 s and false for a short press. A held key sends no short press.
-- Console mapping in v1: Right short = next, Left short = back, buzz short while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device lights only keys that do something, in white: Right and Left while no round is open, the status dot while the buzz key closes the open round, the round's direction keys in a closed `choice` without `correct`. A held key is bright. The column shows one white LED per given answer, the ring is the round's clock.
-- On the radio type 48 `QuizTeacher` and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+- `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
+- A short press is an answer as on every device: its `value` lines end with `"teacher":true` and carry `"arr":0` (it takes no place in the arrival order). Leave it out of every count, score, race and result. `tally` lines leave it out.
+- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The square key sends none (held, it releases an answer), nor does a key the running round uses held: buzz in a `letgo`, the round's keys in a `move`, the directions in a stepping `scale`.
+- Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
+- The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### `verdict` in `game round` (race)
 
@@ -329,12 +330,12 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is
   keys takes Enter as answer 5 as before.
 - Answer keys of a `choice` (and of a race with answer keys): any 2-5 of
   `up` (answer 1), `right` (2), `down` (3), `left` (4) and `enter` (5, the
-  centre key), e.g. `up` and `down` for true or false. The answer number
+  square key), e.g. `up` and `down` for true or false. The answer number
   stays with the key: true/false on Up/Down gives the values 1 and 3, and
   `correct` must be the answer of one of the round's keys (`bad_field`,
   "correct must be the answer of one of the keys"). Other sets get
   `bad_field` ("choice takes 2-5 of up, right, down, left, enter"). The device shows the
-  centre like the other answer keys (white at 40 %, chosen: pulse toward its
+  square key like the other answer keys (white at 40 %, chosen: pulse toward its
   colour, rose, RGB 255, 40, 150).
   `{"ns":"game","cmd":"round","round":23422,"type":"choice","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white","enter":"white"}}`
 - `scale` with `"confirm":"enter"` (`bad_field`, "only for scale", "confirm
@@ -499,15 +500,15 @@ restart in the session.
   across rounds until `"on":false` or the end of the session; the same value
   again changes nothing. Send it again after a bridge restart. Release it
   where the players should look, e.g. on the standings slide.
-- Device: while released and no round is open, holding the centre key shows
+- Device: while released and no round is open, holding the square key shows
   the device's last questions on its column, one LED per question: the
   oldest where the column starts in reading direction (LED1 in `hochkant`),
   the newest on top. Letting go shows the normal display again. With more
   questions than the 24 LEDs of the column it shows the newest 24. In an
-  open round, and on the race device that answers, the centre key works as
+  open round, and on the race device that answers, the square key works as
   before. While the device offers a new orientation (hold `waehlen`), the
-  centre key only takes it when let go, and the review does not show. The
-  teacher device shows no review.
+  square key only takes it when let go, and the review does not show. The
+  teacher device shows its own review like any device (since 2026-12-07).
 
 | LED | Question |
 |---|---|
@@ -638,7 +639,7 @@ start, lets go after it, and the console decides who wins.
   in); let go, the ring glows blue and the column blue at 20 % (secured). A
   device that does not hold at the start stays dark. A device that restarts
   in the round shows `"v":2` again from the bridge's echo.
-- While the round is announced or open, holding buzz and the centre key
+- While the round is announced or open, holding buzz and the square key
   does not leave the session; the 3 s of the leave combination count from
   the close on.
 - On the radio: `roundType` 5.
