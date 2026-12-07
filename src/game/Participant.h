@@ -229,6 +229,8 @@ class Participant {
                     _onState(d, len, now);
                 else if (h.type == kMsgQuizRules)
                     _onRules(d, len);
+                else if (h.type == kMsgQuizMarks)
+                    _onMarks(d, len);
                 break;
             default:
                 break;
@@ -336,6 +338,11 @@ class Participant {
     // The input rule of the current round (InputRule.h).
     const InputRule& rule() const { return _rule; }
     uint8_t value() const { return _val; }
+    // The own colour mark of the running move round (QuizMarksMsg), kNoMark
+    // = none.
+    uint8_t mark() const {
+        return _round.known && _markKnown && _markRound == _round.id ? _mark : kNoMark;
+    }
     bool confirmed() const { return _confirmed; }
     // When the bridge's echo last confirmed the value (millis()).
     uint32_t confirmedMs() const { return _confirmedMs; }
@@ -645,6 +652,9 @@ class Participant {
     InputRule _rule;        // from the round: its QuizRules frame, else presetRule of its type
     QuizRulesMsg _rules{};  // the last QuizRules frame
     bool _rulesKnown = false;
+    bool _markKnown = false;  // the last QuizMarks covered this device
+    uint16_t _markRound = 0;  // the round of _mark
+    uint8_t _mark = kNoMark;
     uint8_t _val = kNoValue;
     uint8_t _vseq = 0;
     uint32_t _inputMs = 0;  // moment of the last input (millis())
@@ -783,6 +793,7 @@ class Participant {
             _admittedAt = now;
             _round = Round{};
             _resetValue();
+            _markKnown = false;
             _persistSession();
         }
         _sendStatus(0);
@@ -806,6 +817,7 @@ class Participant {
             if (newRound) {
                 _round = Round{};
                 _resetValue();
+                if (_markRound != m.roundId) _markKnown = false;
             }
             if (restarted) {
                 // The new bridge holds no values yet: report the own one again.
@@ -974,6 +986,18 @@ class Participant {
             _rule.firstUp = s < _rule.max ? (uint8_t)(s + 1) : s;
             _rule.firstDown = s > _rule.min ? (uint8_t)(s - 1) : s;
         }
+    }
+
+    void _onMarks(const uint8_t* d, size_t len) {
+        QuizMarksMsg m;
+        if (!decodeFrame(d, len, kMsgQuizMarks, m)) return;
+        if (_number < m.first || _number - m.first >= m.count) return;
+        uint8_t mark = m.mark[_number - m.first];
+        if ((uint8_t)markColorA(mark) >= kColorCount || (uint8_t)markColorB(mark) >= kColorCount)
+            mark = kNoMark;
+        _markKnown = true;
+        _markRound = m.roundId;
+        _mark = mark;
     }
 
     void _onRules(const uint8_t* d, size_t len) {

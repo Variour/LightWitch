@@ -307,6 +307,18 @@ class Link : public Bridge::Listener {
             out[0] = 0;
     }
 
+    // `,"mark":["red"]` or, for two colours, `,"mark":["red","blue"]`; empty
+    // for kNoMark.
+    static void _markPart(char* out, uint8_t m) {
+        uint8_t a = (uint8_t)markColorA(m), b = (uint8_t)markColorB(m);
+        if (m == kNoMark || a >= kColorCount || b >= kColorCount)
+            out[0] = 0;
+        else if (a == b)
+            snprintf(out, 40, ",\"mark\":[\"%s\"]", kColorNames[a]);
+        else
+            snprintf(out, 40, ",\"mark\":[\"%s\",\"%s\"]", kColorNames[a], kColorNames[b]);
+    }
+
     // ── Output ───────────────────────────────────────────────────────────────
     void _close() {
         _active = false;
@@ -360,27 +372,30 @@ class Link : public Bridge::Listener {
     }
 
     // One `key` line per press the bridge passed on; false while the writer
-    // is full. A device that plays anonymously by its own choice appears
+    // is full. In an anonymous round every device but the teacher device, in
+    // any other a device that plays anonymously by its own choice, appears
     // under its pseudonym, without `lage`; its presses of an earlier round
-    // stay out.
+    // stay out. A device with a colour mark carries it as `mark`.
     bool _flushKeys() {
-        char line[kEventLineMax], lage[24];
+        char line[kEventLineMax], lage[24], mark[40];
         while (_bridge->keyCount() > 0) {
             const Bridge::KeyEvent& e = _bridge->keyFront();
             int len = 0;
             bool self = _bridge->selfAnonymous(e.n);
-            if (!self || _hiddenMode()) {
+            bool current = e.round == _bridge->roundModel().id;
+            _markPart(mark, current ? _bridge->markOf(e.n) : kNoMark);
+            if (!e.anon && (!self || _hiddenMode())) {
                 _lagePart(lage, e.lage);
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"round\":%u,"
-                               "\"key\":\"%s\",\"kseq\":%u%s%s}\n",
+                               "\"key\":\"%s\",\"kseq\":%u%s%s%s}\n",
                                e.n, e.round, kKeyNames[e.key], e.kseq, lage,
-                               self ? ",\"hidden\":true" : "");
-            } else if (e.round == _bridge->roundModel().id) {
+                               self ? ",\"hidden\":true" : "", mark);
+            } else if (current) {
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"anon\":true,"
-                               "\"round\":%u,\"key\":\"%s\",\"kseq\":%u}\n",
-                               _bridge->pseudonym(e.n), e.round, kKeyNames[e.key], e.kseq);
+                               "\"round\":%u,\"key\":\"%s\",\"kseq\":%u%s}\n",
+                               _bridge->pseudonym(e.n), e.round, kKeyNames[e.key], e.kseq, mark);
             }
             if (len > 0 && !_write(line, len)) return false;
             _bridge->popKey();
@@ -1214,8 +1229,9 @@ class Link : public Bridge::Listener {
         // anonymous (absent = false): no result colours on the devices
         JsonVariantConst anon = o["anonymous"];
         if (!anon.isUnbound()) {
-            if (c.type != RoundType::Scale && c.type != RoundType::Choice) {
-                _badField(id, cmd, "anonymous", "only for scale and choice");
+            if (c.type != RoundType::Scale && c.type != RoundType::Choice &&
+                c.type != RoundType::Move) {
+                _badField(id, cmd, "anonymous", "only for scale, choice and move");
                 return false;
             }
             if (!anon.is<bool>()) {

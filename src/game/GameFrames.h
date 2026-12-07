@@ -24,6 +24,8 @@ static constexpr uint8_t kMsgQuizKeys = 46;
 static constexpr uint8_t kMsgQuizRules = 47;
 static constexpr uint8_t kMsgQuizTeacher = 48;
 static constexpr uint8_t kMsgQuizLive = 49;
+// 50-53 are the mesh frames (src/mesh/MeshRoute.h), 60 FleetInfo.
+static constexpr uint8_t kMsgQuizMarks = 61;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -236,18 +238,45 @@ struct __attribute__((packed)) QuizLiveMsg {
 };
 static_assert(sizeof(QuizLiveMsg) == 18, "QuizLiveMsg layout");
 
+// The colour mark of a device in a move round (owner, 2026-12-07): the ring
+// of a device that plays under a pseudonym lights in it, and the console
+// draws the pill of that pseudonym in the same colours. Low nibble colour A,
+// high nibble colour B (a Color; Off = colour A alone); kNoMark = none.
+static constexpr uint8_t kNoMark = 0;
+inline Color markColorA(uint8_t mark) { return (Color)(mark & 0x0F); }
+inline Color markColorB(uint8_t mark) {
+    uint8_t b = (uint8_t)(mark >> 4);
+    return b == 0 ? markColorA(mark) : (Color)b;
+}
+
+// Bridge -> devices, right after each QuizState page of a move round in which
+// any device has a mark: the marks of the numbers that page covers.
+struct __attribute__((packed)) QuizMarksMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;
+    uint16_t first;               // first number covered by mark
+    uint8_t count;                // entries in mark, at most kEchoPageSize
+    uint8_t mark[kEchoPageSize];  // per number, kNoMark = none
+};
+static constexpr size_t kQuizMarksHeadLen = offsetof(QuizMarksMsg, mark);
+static_assert(kQuizMarksHeadLen == 19, "QuizMarksMsg layout");
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
+static_assert(sizeof(QuizMarksMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
-           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive;
+           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
+           type == kMsgQuizMarks;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
-// head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize, and
-// QuizKeys its head plus exactly count presses, count 1 to kKeyLogDepth.
+// head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize,
+// QuizMarks likewise with count, and QuizKeys its head plus exactly count
+// presses, count 1 to kKeyLogDepth.
 inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
@@ -274,6 +303,11 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             return len == sizeof(QuizTeacherMsg);
         case kMsgQuizLive:
             return len == sizeof(QuizLiveMsg);
+        case kMsgQuizMarks: {
+            if (len < kQuizMarksHeadLen) return false;
+            uint8_t count = d[offsetof(QuizMarksMsg, count)];
+            return count <= kEchoPageSize && len == kQuizMarksHeadLen + count;
+        }
         case kMsgQuizKeys: {
             if (len < kQuizKeysHeadLen) return false;
             uint8_t count = d[offsetof(QuizKeysMsg, count)];
@@ -286,8 +320,8 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
 }
 
 // Copies a validated frame into its struct; the tail of QuizStateMsg.echo past
-// echoCount and of QuizKeysMsg.keys past count stays zero. Returns false if the frame is not of
-// type T's kind.
+// echoCount, of QuizMarksMsg.mark and of QuizKeysMsg.keys past count stays
+// zero. Returns false if the frame is not of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len) || len > sizeof(T)) return false;
