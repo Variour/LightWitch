@@ -119,3 +119,25 @@ test('the gateway\'s admitted counts as joined; buzzer.pressed', async () => {
   assert.deepEqual(t.events('player.changed'), [{ number: 4, battery: 76 }]);
   assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: '02:00:00:00:00:11', player: 4 });
 });
+
+test('the big button during login: buzzer.pressed with the player, or null while it waits', async () => {
+  const t = setup({ named: 2, anonymous: 0 });
+  await t.run('hello', { api: 1, client: 'test', role: 'control' });
+  await t.tick(50);
+  await t.run('session.open');
+  await t.tick(2000);
+  const [a] = t.bridge.sim.devices;
+  t.bridge.sim.press(a.n, 'buzz');
+  await t.tick(50);
+  assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: a.mac, player: a.n });
+  assert.equal(t.events('player.left').length, 0, 'a player who says "here" stays as it is');
+
+  await t.run('session.admission', { mode: 'manual' });
+  t.bridge.sim.add({ count: 1, named: true });
+  await t.tick(2000);
+  const b = t.bridge.sim.devices.at(-1);
+  t.bridge.sim.press(b.mac, 'buzz');
+  await t.tick(50);
+  assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: b.mac, player: null });
+  assert.equal(t.events('buzzer.waiting').length, 1, 'waiting is reported once');
+});

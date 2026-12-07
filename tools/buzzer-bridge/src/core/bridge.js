@@ -29,6 +29,7 @@ const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buz
 const ONLINE_MS = 40000; // a player heard from within this time is online
 
 const isInt = (v) => Number.isInteger(v);
+const isNumber = (v) => isInt(v) && v >= 1 && v <= 999;
 
 const summedCounts = (r) => Object.fromEntries(Object.entries(r.summed.counts).filter(([, c]) => c > 0));
 
@@ -633,7 +634,7 @@ export class BridgeCore extends Emitter {
     const mac = ev.mac;
     if (!this.session || typeof mac !== 'string' || this._justReleased(mac)) return;
     const data = this._statusData(ev);
-    const stored = isInt(ev.n) && ev.n >= 1 && ev.n <= 999 ? ev.n : null;
+    const stored = isNumber(ev.n) ? ev.n : null;
     this.buzzers.set(mac, { stored, data });
     const known = this.macs.get(mac);
     if (known !== undefined) this._heard(this.players.get(known));
@@ -681,14 +682,14 @@ export class BridgeCore extends Emitter {
   // whichever comes first.
   _onAdmitted(ev) {
     if (this.admitting.get(ev.mac) === ev.n) this.admitting.delete(ev.mac);
-    if (!this.session || typeof ev.mac !== 'string' || !isInt(ev.n) || this._justReleased(ev.mac)) return;
+    if (!this.session || typeof ev.mac !== 'string' || !isNumber(ev.n) || this._justReleased(ev.mac)) return;
     const known = this.macs.get(ev.mac);
     const data = known !== undefined ? this._statusOf(this.players.get(known)) : this.buzzers.get(ev.mac)?.data;
     if (data) this._seat(ev.mac, ev.n, data);
   }
 
   _onDevice(ev) {
-    if (!this.session || !isInt(ev.n) || typeof ev.mac !== 'string' || this._justReleased(ev.mac)) return;
+    if (!this.session || !isNumber(ev.n) || typeof ev.mac !== 'string' || this._justReleased(ev.mac)) return;
     this._seat(ev.mac, ev.n, this._statusData(ev));
   }
 
