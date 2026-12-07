@@ -27,6 +27,7 @@ const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's s
 const ADMISSION = ['auto', 'manual'];
 const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buzzer may report once more
 const ONLINE_MS = 40000; // a player heard from within this time is online
+const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'firmware'];
 
 const isInt = (v) => Number.isInteger(v);
 const isNumber = (v) => isInt(v) && v >= 1 && v <= 999;
@@ -708,8 +709,7 @@ export class BridgeCore extends Emitter {
   }
 
   _statusOf(p) {
-    const { number, mac, online, lastSeen, ...data } = p;
-    return data;
+    return Object.fromEntries(STATUS_FIELDS.map((k) => [k, p[k]]));
   }
 
   // Buzzer mac plays as number n: joins, moves from another number, or
