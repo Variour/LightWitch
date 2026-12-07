@@ -1,13 +1,16 @@
 // Scenes and direct mode of the simulated gateway (docs/usb-link.md, "Scenes
 // and direct mode"): the link hello's `caps`, `show` in `game round`, the
 // lines `game scene`, `game effect`, `game direct` and `game leds`, the events
-// `raw` and `sensor`, and what each virtual buzzer shows (its look). Checks
-// every line like the firmware: `bad_field` with `field`. No animation: a
-// look names its patterns.
+// `raw` and `sensor`, and what each virtual buzzer shows (its look). Direct
+// mode with `game beat` and `game hold` (link hello cap "beat"): the beat,
+// its `timing` lines and the hold run on the virtual buzzer (sim-beat.js).
+// Checks every line like the firmware: `bad_field` with `field`. No
+// animation: a look names its patterns.
 import { DIRECTION, HEX, MAX_LAYERS, PATTERNS, STATES, ZONES } from '../core/scene.js';
 import { keyFromGateway } from '../core/names.js';
+import { Beat, drawHold } from './sim-beat.js';
 
-export const CAPS = ['direct', 'scene'];
+export const CAPS = ['beat', 'direct', 'scene'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
 export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
@@ -15,7 +18,13 @@ const OFF = '#000000';
 const RAW_UP_MS = 80; // sim.press: the key goes up this long after it went down
 const MAX_LOOKS = 8; // different looks at rest at once (firmware: QuizScene slots)
 const MAX_TARGETS = 60; // numbers per target list
-const MAX_DIRECT = 10; // devices in direct mode at once
+const MAX_DIRECT = 60; // devices in direct mode at once
+// Keys of the beat and the hold: every key of a board (gateway names).
+const BEAT_KEYS = ['buzz', 'up', 'down', 'left', 'right', 'enter', 'l1', 'l2', 'r1', 'r2'];
+const BEAT_PERIOD_MIN = 333; // 3 per second, the fastest anything blinks
+const BEAT_PERIOD_MAX = 2000;
+const HOLD_MS_MIN = 200;
+const HOLD_MS_MAX = 5000;
 const FLASH_GAP_MS = 333; // a device starts at most one flash per this time
 const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
 const DIR = { up: DIRECTION.up, right: DIRECTION.right, down: DIRECTION.down, left: DIRECTION.left, enter: DIRECTION.center };
@@ -121,7 +130,7 @@ export function cmdEffect(sim, c) {
   if (!Number.isInteger(c.ms) || c.ms < 100 || c.ms > 2000) return sim._error(c, 'bad_field', 'ms must be 100-2000', 'ms');
   const now = sim._now();
   for (const d of targeted(sim, c.targets)) {
-    if (d.direct || (d.flash && now - d.flash.at < FLASH_GAP_MS)) continue;
+    if (d.flash && now - d.flash.at < FLASH_GAP_MS) continue;
     d.flash = { color: c.color.toLowerCase(), at: now, until: now + c.ms };
   }
   sim._reply(c, 'effect', { targets: c.targets });
@@ -140,8 +149,13 @@ export function cmdDirect(sim, c) {
   if (c.on && !d.named && !d.lead) return sim._error(c, 'anonymous', `${d.n} plays anonymously and takes no part in direct mode`);
   if (c.on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT)
     return sim._error(c, 'busy', `at most ${MAX_DIRECT} devices in direct mode at once`);
-  if (c.on && !d.direct) d.leds = dark();
-  if (!c.on) d.leds = null;
+  if (c.on && !d.direct) {
+    d.leds = dark();
+    d.beat = new Beat();
+    d.beatGen = 0;
+    d.hold = null;
+  }
+  if (!c.on) endDirect(d);
   d.direct = c.on;
   sim._reply(c, 'direct', { n: d.n, on: c.on, layout: LAYOUT });
 }
@@ -182,12 +196,75 @@ export function cmdLeds(sim, c) {
   if (c.id !== undefined) sim._reply(c, 'leds', { n: d.n });
 }
 
+// `game beat`: the beat of a device in direct mode, timed and rated on the
+// device; period null ends it. Replies only to a line with an id.
+export function cmdBeat(sim, c) {
+  if (!activeSession(sim, c)) return;
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
+  if (c.period === null) {
+    d.beat.apply({ gen: ++d.beatGen, period: null }, sim._now());
+    if (c.id !== undefined) sim._reply(c, 'beat', { n: d.n });
+    return;
+  }
+  const p = c.period;
+  if (!Number.isInteger(p) || p < BEAT_PERIOD_MIN || p > BEAT_PERIOD_MAX)
+    return sim._error(c, 'bad_field', `period must be ${BEAT_PERIOD_MIN}-${BEAT_PERIOD_MAX} or null`, 'period');
+  if (!isHex(c.color)) return sim._error(c, 'bad_field', 'color must be #rrggbb', 'color');
+  const half = Math.floor(p / 2);
+  if (!Number.isInteger(c.perfect) || c.perfect < 1 || c.perfect > half)
+    return sim._error(c, 'bad_field', 'perfect must be 1 to half the period', 'perfect');
+  if (!Number.isInteger(c.good) || c.good < c.perfect || c.good > half)
+    return sim._error(c, 'bad_field', 'good must be perfect to half the period', 'good');
+  const keys = c.keys ?? ['buzz'];
+  if (!Array.isArray(keys) || keys.length < 1 || !keys.every((k) => BEAT_KEYS.includes(k)) || new Set(keys).size !== keys.length)
+    return sim._error(c, 'bad_field', `keys must list keys of ${BEAT_KEYS.join(', ')}`, 'keys');
+  if (c.restart !== undefined && typeof c.restart !== 'boolean') return sim._error(c, 'bad_field', 'restart must be a boolean', 'restart');
+  d.beat.apply({ gen: ++d.beatGen, period: p, color: c.color.toLowerCase(), perfect: c.perfect, good: c.good, keys, restart: c.restart === true }, sim._now());
+  if (c.id !== undefined) sim._reply(c, 'beat', { n: d.n });
+}
+
+// `game hold`: the column fills while the key is held; ms null ends it.
+// Replies only to a line with an id.
+export function cmdHold(sim, c) {
+  if (!activeSession(sim, c)) return;
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
+  if (c.ms === null) {
+    d.hold = null;
+  } else {
+    if (!BEAT_KEYS.includes(c.key)) return sim._error(c, 'bad_field', `key must be one of ${BEAT_KEYS.join(', ')}`, 'key');
+    if (!Number.isInteger(c.ms) || c.ms < HOLD_MS_MIN || c.ms > HOLD_MS_MAX)
+      return sim._error(c, 'bad_field', `ms must be ${HOLD_MS_MIN}-${HOLD_MS_MAX} or null`, 'ms');
+    if (!isHex(c.color)) return sim._error(c, 'bad_field', 'color must be #rrggbb', 'color');
+    d.hold = { key: c.key, ms: c.ms, color: c.color.toLowerCase() };
+  }
+  if (c.id !== undefined) sim._reply(c, 'hold', { n: d.n });
+}
+
+function endDirect(d) {
+  d.leds = null;
+  d.beat = null;
+  d.hold = null;
+}
+
 // ── Device side ────────────────────────────────────────────────────────────
-// A key of a device in direct mode: its edges as `raw` lines.
+// A key edge of a device in direct mode: a `raw` line, and for a key of the
+// beat going down its rating as a `timing` line.
+export function keyDirect(sim, d, key, edge) {
+  sim._out({ ns: 'game', ev: 'raw', n: d.n, key, edge });
+  if (edge !== 'down' || !d.beat) return;
+  const t = d.beat.press(key, sim._now());
+  if (t) sim._out({ ns: 'game', ev: 'timing', n: d.n, key, offset: t.offset, period: t.period, rating: t.rating, beat: t.n });
+}
+
+// sim.press on a device in direct mode: down now, up RAW_UP_MS later.
 export function pressDirect(sim, d, key) {
-  sim._out({ ns: 'game', ev: 'raw', n: d.n, key, edge: 'down' });
+  sim.key(d.n, key, 'down');
   sim.clock.setTimeout(() => {
-    if (d.direct && d.admitted) sim._out({ ns: 'game', ev: 'raw', n: d.n, key, edge: 'up' });
+    if (d.direct && d.admitted) sim.key(d.n, key, 'up');
   }, RAW_UP_MS);
 }
 
@@ -202,7 +279,7 @@ export function orient(sim, d, lage) {
 // Back to rest: after a release, a restart or the end of the session.
 export function resetLook(d) {
   d.direct = false;
-  d.leds = null;
+  endDirect(d);
   d.scene = null;
   d.flash = null;
 }
@@ -219,7 +296,7 @@ export function clearScenes(sim) {
 // for the device's state), scene (scene.set), direct, rest.
 export function look(sim, d) {
   const out = lookOf(sim, d);
-  if (d.flash && !d.direct && sim._now() < d.flash.until) out.flash = d.flash.color;
+  if (d.flash && sim._now() < d.flash.until) out.flash = d.flash.color;
   return out;
 }
 
@@ -227,7 +304,20 @@ function lookOf(sim, d) {
   if (!d.admitted) return { source: 'rest', state: null };
   if (d.direct) {
     const px = d.leds ?? dark();
-    return { source: 'direct', state: null, leds: { ...px, ring: [...px.ring], column: [...px.column], keys: apiKeys(px.keys) } };
+    const leds = { ...px, ring: [...px.ring], column: [...px.column], keys: apiKeys(px.keys) };
+    const now = sim._now();
+    // The beat over the picture (column and ring), the hold over the beat.
+    const beat = d.beat?.on ? d.beat.draw(now) : null;
+    if (beat) {
+      fillColumn(leds.column, beat.fill, beat.color);
+      if (beat.ring) leds.ring.fill(beat.ring);
+    }
+    const hold = d.hold ? drawHold(d.hold, d.downAt?.[d.hold.key], now) : null;
+    if (hold) fillColumn(leds.column, hold.fill, hold.color);
+    const out = { source: 'direct', state: null, leds };
+    // The look changes by itself: look again soon.
+    if (beat || hold) out.moving = true;
+    return out;
   }
   const r = sim.round;
   if (r && r.type !== 'idle') {
@@ -239,6 +329,12 @@ function lookOf(sim, d) {
   }
   if (d.scene) return { source: 'scene', state: null, layers: d.scene.map((l) => resolve(d, null, l)) };
   return { source: 'rest', state: null };
+}
+
+// The column lit to share 0-1 from the bottom in colour, dark above.
+function fillColumn(column, share, color) {
+  const lit = Math.round(share * column.length);
+  for (let i = 0; i < column.length; i++) column[i] = i < lit ? color : OFF;
 }
 
 const apiKeys = (keys) => Object.fromEntries(Object.entries(keys).map(([k, v]) => [keyFromGateway(k), v]));

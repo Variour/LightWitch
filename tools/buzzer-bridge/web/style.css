@@ -29,6 +29,8 @@ textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo
 .pad button { padding: 0; font-size: 12px; }
 .pad .up { grid-area: 1 / 2; } .pad .left { grid-area: 2 / 1; } .pad .center { grid-area: 2 / 2; } .pad .right { grid-area: 2 / 3; } .pad .down { grid-area: 3 / 2; }
 .buzz { width: 100%; }
+.triggers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 3px; }
+.triggers button { padding: 0; font-size: 11px; }
 .log ol { list-style: none; padding: 0; margin: 0; max-height: 75vh; overflow: auto; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .log li { padding: 3px 0; border-bottom: 1px solid #eef0f3; word-break: break-word; }
 .log li.reply { color: var(--muted); }

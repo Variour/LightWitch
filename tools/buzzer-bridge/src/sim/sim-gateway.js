@@ -11,7 +11,7 @@ import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
 import { orientationFromGateway } from '../core/names.js';
-import { CAPS, clearScenes, cmdDirect, cmdEffect, cmdLeds, cmdScene, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
+import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
@@ -21,6 +21,8 @@ const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo'];
 const PHASES = ['announced', 'open', 'closed'];
 const SELF_ANON_MIN = 3;
 const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
+// Every key of a board: KEY_NAMES and the trigger keys (direct mode only).
+const ALL_KEY_NAMES = [...KEY_NAMES, 'l1', 'l2', 'r1', 'r2'];
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -155,19 +157,54 @@ export class SimGateway extends Emitter {
     return true;
   }
 
-  // A key of buzzer n (or the buzzer with that mac). Keys: buzz, up, right,
-  // down, left, enter.
+  // A key of buzzer n (or the buzzer with that mac), pressed and let go.
+  // Keys: buzz, up, right, down, left, enter; in direct mode also l1, l2,
+  // r1, r2.
   press(who, key) {
-    const d = typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
-    if (!d || !KEY_NAMES.includes(key)) return false;
+    const d = this._find(who);
+    if (!d || !ALL_KEY_NAMES.includes(key)) return false;
     const s = this.session;
     if (!s || s.ending) return false;
-    if (!d.admitted) {
-      if (s.login && (key === 'buzz' || d.lead)) this._join(d);
+    if (d.admitted && d.direct) {
+      pressDirect(this, d, key);
       return true;
     }
-    if (d.direct) {
-      pressDirect(this, d, key);
+    return this._down(d, key);
+  }
+
+  // One edge of a key of buzzer n (or the buzzer with that mac): down or up.
+  // In direct mode every edge is a `raw` line; else a key going down acts as
+  // a press, and in a letgo round the buzz key going up lets go.
+  key(who, key, edge) {
+    const d = this._find(who);
+    if (!d || !ALL_KEY_NAMES.includes(key) || (edge !== 'down' && edge !== 'up')) return false;
+    const s = this.session;
+    if (!s || s.ending) return false;
+    d.downAt ??= {};
+    if (edge === 'down') d.downAt[key] = this._now();
+    else delete d.downAt[key];
+    if (d.admitted && d.direct) {
+      keyDirect(this, d, key, edge);
+      return true;
+    }
+    const r = this.round;
+    if (d.admitted && !d.lead && key === 'buzz' && r?.type === 'letgo') {
+      if (edge === 'down' ? d.value !== 1 : d.value === 1) this._letgo(d, r);
+      return true;
+    }
+    return edge === 'down' ? this._down(d, key) : true;
+  }
+
+  _find(who) {
+    return typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
+  }
+
+  // A key going down outside direct mode.
+  _down(d, key) {
+    const s = this.session;
+    if (!KEY_NAMES.includes(key)) return true;
+    if (!d.admitted) {
+      if (s.login && (key === 'buzz' || d.lead)) this._join(d);
       return true;
     }
     if (d.lead) {
@@ -241,8 +278,10 @@ export class SimGateway extends Emitter {
       effect: () => cmdEffect(this, c),
       direct: () => cmdDirect(this, c),
       leds: () => cmdLeds(this, c),
+      beat: () => cmdBeat(this, c),
+      hold: () => cmdHold(this, c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold');
     fn();
   }
 

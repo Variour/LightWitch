@@ -1,12 +1,18 @@
 // Level 3 of the Buzzer API (docs/buzzer-api/direct.md): single buzzers
 // leave rounds and scenes, show the pixels the game sends and report raw key
-// edges and their orientation. Needs the gateway feature "direct". Players
-// who play anonymously take no part.
+// edges and their orientation. Needs the gateway feature "direct"; the beat
+// and the hold, which the buzzer times and draws by itself, need "beat".
+// Players who play anonymously take no part.
 import { ApiError, bad } from './errors.js';
-import { keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
+import { ALL_KEYS, keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
 import { checkLine, colorHex, needFeature, PALETTE } from './scene.js';
 
-export const MAX_DIRECT = 10; // players in direct mode at once
+export const MAX_DIRECT = 60; // players in direct mode at once
+export const BEAT_PERIOD_MIN = 333; // ms: 3 per second, the fastest anything blinks
+export const BEAT_PERIOD_MAX = 2000;
+export const HOLD_MS_MIN = 200;
+export const HOLD_MS_MAX = 5000;
+const RATINGS = ['perfect', 'good', 'miss', 'double'];
 export const LEDS_PER_SECOND = 20; // direct.leds per player
 const GAP_MS = 1000 / LEDS_PER_SECOND;
 const LED_KEYS = ['up', 'right', 'down', 'left', 'center'];
@@ -45,6 +51,7 @@ export class Direct {
     this.players = new Set();
     this.layout = null; // from the gateway's reply
     this.out = new Map(); // player -> { lastAt, pending, timer, last }
+    this.local = new Map(); // player -> { beat, hold }: the last `game beat` and `game hold`
   }
 
   list() {
@@ -131,6 +138,66 @@ export class Direct {
     }, o.lastAt + GAP_MS - now);
   }
 
+  // The beat of a player in direct mode: the buzzer fills its column over
+  // each period and rates every press of the keys against the full moment
+  // itself (input.beat). period null ends the beat.
+  beat(args = {}) {
+    const n = this._player(args.player);
+    const cmd = { ns: 'game', cmd: 'beat', n };
+    if (args.period === null) {
+      cmd.period = null;
+    } else {
+      const p = args.period;
+      if (!isInt(p) || p < BEAT_PERIOD_MIN || p > BEAT_PERIOD_MAX) throw bad(`period must be ${BEAT_PERIOD_MIN}-${BEAT_PERIOD_MAX} ms, or null to end the beat`);
+      const half = Math.floor(p / 2);
+      if (!isInt(args.perfect) || args.perfect < 1 || args.perfect > half) throw bad(`perfect must be 1-${half} ms (half the period at most)`);
+      if (!isInt(args.good) || args.good < args.perfect || args.good > half) throw bad(`good must be ${args.perfect}-${half} ms (perfect to half the period)`);
+      const keys = args.keys ?? ['buzz'];
+      if (!Array.isArray(keys) || keys.length < 1 || !keys.every((k) => ALL_KEYS.includes(k)) || new Set(keys).size !== keys.length)
+        throw bad(`keys must list keys of ${ALL_KEYS.join(', ')}, each once`);
+      if (args.restart !== undefined && typeof args.restart !== 'boolean') throw bad('restart must be a boolean');
+      Object.assign(cmd, { period: p, color: color(args.color, 'color'), perfect: args.perfect, good: args.good, keys: keys.map(keyToGateway) });
+      if (args.restart) cmd.restart = true;
+    }
+    needFeature(this.core, 'beat');
+    this.core.link.send(cmd);
+    this._local(n).beat = cmd.period === null ? null : cmd;
+    return {};
+  }
+
+  // The hold of a player in direct mode: while the key is held, the column
+  // fills over ms in colour, then flashes white. ms null ends it.
+  hold(args = {}) {
+    const n = this._player(args.player);
+    const cmd = { ns: 'game', cmd: 'hold', n };
+    if (args.ms === null) {
+      cmd.ms = null;
+    } else {
+      if (!ALL_KEYS.includes(args.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
+      if (!isInt(args.ms) || args.ms < HOLD_MS_MIN || args.ms > HOLD_MS_MAX) throw bad(`ms must be ${HOLD_MS_MIN}-${HOLD_MS_MAX}, or null to end the hold`);
+      Object.assign(cmd, { key: keyToGateway(args.key), ms: args.ms, color: color(args.color ?? 'white', 'color') });
+    }
+    needFeature(this.core, 'beat');
+    this.core.link.send(cmd);
+    this._local(n).hold = cmd.ms === null ? null : cmd;
+    return {};
+  }
+
+  // A player number of a player in direct mode.
+  _player(n) {
+    this.core._needSession();
+    needFeature(this.core, 'direct');
+    if (!isInt(n)) throw bad('player must be a number');
+    if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.begin)`);
+    return n;
+  }
+
+  _local(n) {
+    let l = this.local.get(n);
+    if (!l) this.local.set(n, (l = { beat: null, hold: null }));
+    return l;
+  }
+
   async end({ players } = {}) {
     const core = this.core;
     core._needSession();
@@ -152,6 +219,7 @@ export class Direct {
     const o = this.out.get(n);
     if (o?.timer) this.core.clock.clearTimeout(o.timer);
     this.out.delete(n);
+    this.local.delete(n);
     return this.players.delete(n);
   }
 
@@ -169,6 +237,12 @@ export class Direct {
   onRaw(ev) {
     if (!this._reporting(ev.n) || (ev.edge !== 'down' && ev.edge !== 'up')) return;
     this.core._event('input.raw', { player: ev.n, key: keyFromGateway(ev.key), edge: ev.edge });
+  }
+
+  // A press of a key of the beat, rated by the buzzer (gateway line `timing`).
+  onTiming(ev) {
+    if (!this._reporting(ev.n) || !RATINGS.includes(ev.rating) || !isInt(ev.offset)) return;
+    this.core._event('input.beat', { player: ev.n, key: keyFromGateway(ev.key), offset: ev.offset, period: ev.period, rating: ev.rating, n: ev.beat });
   }
 
   onSensor(ev) {
@@ -197,6 +271,11 @@ export class Direct {
         await this.core._gw({ ns: 'game', cmd: 'direct', n, on: true });
         const last = this.out.get(n)?.last;
         if (last) this.core.link.send(last);
+        // The beat goes on where it is: without restart a buzzer that still
+        // runs it keeps its phase.
+        const local = this.local.get(n);
+        if (local?.beat && this.core.features().includes('beat')) this.core.link.send({ ...local.beat, restart: undefined });
+        if (local?.hold && this.core.features().includes('beat')) this.core.link.send(local.hold);
       } catch {
         this._drop(n);
         this._changed();

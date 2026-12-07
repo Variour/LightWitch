@@ -4,8 +4,11 @@
 export const ANSWER_KEYS = ['up', 'right', 'down', 'left', 'center'];
 export const DIRECTIONS = ['up', 'right', 'down', 'left'];
 export const KEYS = ['buzz', 'up', 'right', 'down', 'left', 'center'];
+// Every key a board may have: KEYS and the trigger keys of boards that have
+// them (direct mode, sim.key).
+export const ALL_KEYS = [...KEYS, 'l1', 'l2', 'r1', 'r2'];
 
-const KEY_TO_GATEWAY = { buzz: 'buzz', up: 'up', right: 'right', down: 'down', left: 'left', center: 'enter' };
+const KEY_TO_GATEWAY = { buzz: 'buzz', up: 'up', right: 'right', down: 'down', left: 'left', center: 'enter', l1: 'l1', l2: 'l2', r1: 'r1', r2: 'r2' };
 const KEY_FROM_GATEWAY = Object.fromEntries(Object.entries(KEY_TO_GATEWAY).map(([a, g]) => [g, a]));
 
 export const keyToGateway = (k) => KEY_TO_GATEWAY[k];

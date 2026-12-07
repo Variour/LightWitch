@@ -156,8 +156,10 @@ async function renderBuzzers() {
   } finally {
     state.listing = false;
   }
-  // A flash ends by itself: look again once it is over.
-  if (list.some((b) => b.look?.flash)) setTimeout(() => ((state.buzzersDirty = true), renderBuzzers()), 300);
+  // A flash ends by itself: look again once it is over. A beat or a hold
+  // moves by itself: look again soon.
+  if (list.some((b) => b.look?.moving)) setTimeout(() => ((state.buzzersDirty = true), renderBuzzers()), 50);
+  else if (list.some((b) => b.look?.flash)) setTimeout(() => ((state.buzzersDirty = true), renderBuzzers()), 300);
   box.replaceChildren(
     ...list.map((b) => {
       const card = document.createElement('div');
@@ -166,11 +168,10 @@ async function renderBuzzers() {
       const tag = b.lead ? 'lead' : !b.named ? 'anonymous' : b.chosen ? 'named' : 'visible';
       card.innerHTML = `${who} <span class="tag">${tag}</span>${lookHtml(b)}<div class="pad">${['up', 'left', 'center', 'right', 'down']
         .map((k) => `<button class="${k}" data-key="${k}" title="${k}">${{ up: '▲', left: '◀', center: '●', right: '▶', down: '▼' }[k]}</button>`)
-        .join('')}</div><button class="buzz" data-key="buzz">buzz</button>`;
-      card.addEventListener('click', (e) => {
-        const key = e.target.dataset?.key;
-        if (key) request('sim.press', { mac: b.mac, key }).catch(() => {});
-      });
+        .join('')}</div><button class="buzz" data-key="buzz">buzz</button><div class="triggers">${['l1', 'l2', 'r1', 'r2']
+        .map((k) => `<button data-key="${k}" title="trigger key ${k} (direct mode)">${k.toUpperCase()}</button>`)
+        .join('')}</div>`;
+      card.dataset.mac = b.mac;
       return card;
     }),
   );
@@ -209,6 +210,26 @@ function log(obj, kind) {
 
 // ── Controls ─────────────────────────────────────────────────────────────
 const run = (cmd, args) => request(cmd, args).catch(() => {});
+
+// A key of a virtual buzzer goes down with the pointer and up when it lets
+// go anywhere, so holding works (sim.key). The cards are drawn anew while
+// a key is held, so the up does not wait for the button.
+$('buzzers').addEventListener('pointerdown', (e) => {
+  const key = e.target.dataset?.key;
+  const mac = e.target.closest('.buzzer')?.dataset.mac;
+  if (!key || !mac || state.held) return;
+  e.preventDefault();
+  state.held = { mac, key };
+  request('sim.key', { mac, key, edge: 'down' }).catch(() => {});
+});
+const keyUp = () => {
+  const h = state.held;
+  if (!h) return;
+  state.held = null;
+  request('sim.key', { ...h, edge: 'up' }).catch(() => {});
+};
+window.addEventListener('pointerup', keyUp);
+window.addEventListener('pointercancel', keyUp);
 
 document.addEventListener('click', (e) => {
   const t = e.target;

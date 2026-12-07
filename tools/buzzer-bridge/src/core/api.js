@@ -5,7 +5,7 @@
 // Client: { send(message), name, role } — send gets plain objects.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
-import { keyToGateway, KEYS } from './names.js';
+import { ALL_KEYS, keyToGateway } from './names.js';
 import { ORIENTATIONS, orientationToGateway } from './direct.js';
 
 const ROLES = ['view', 'control'];
@@ -146,6 +146,8 @@ export class ApiHost {
       'direct.begin': c((a) => core.direct.begin(a)),
       'direct.leds': c((a) => core.direct.leds(a)),
       'direct.end': c((a) => core.direct.end(a)),
+      'direct.beat': c((a) => core.direct.beat(a)),
+      'direct.hold': c((a) => core.direct.hold(a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
@@ -154,9 +156,16 @@ export class ApiHost {
         return { added: this.sim.add({ count, named, lead: a.lead === true }).length };
       }),
       'sim.press': simCmd((a) => {
-        if (!KEYS.includes(a.key)) throw bad(`key must be one of ${KEYS.join(', ')}`);
+        if (!ALL_KEYS.includes(a.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
         const who = a.player ?? a.mac;
         if (!this.sim.press(who, keyToGateway(a.key))) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
+      }),
+      'sim.key': simCmd((a) => {
+        if (!ALL_KEYS.includes(a.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
+        if (a.edge !== 'down' && a.edge !== 'up') throw bad('edge must be down or up');
+        const who = a.player ?? a.mac;
+        if (!this.sim.key(who, keyToGateway(a.key), a.edge)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
         return {};
       }),
       'sim.crowd': simCmd((a) => {

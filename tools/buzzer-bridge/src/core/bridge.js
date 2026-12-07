@@ -393,6 +393,8 @@ export class BridgeCore extends Emitter {
         return this.direct.onRaw(ev);
       case 'sensor':
         return this.direct.onSensor(ev);
+      case 'timing':
+        return this.direct.onTiming(ev);
       default:
     }
   }

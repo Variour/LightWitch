@@ -87,14 +87,15 @@ test('direct mode takes no player who plays anonymously', async () => {
   assert.deepEqual([gw.code, gw.field], ['anonymous', undefined]);
 });
 
-test('at most 10 players in direct mode at once', async () => {
-  const t = await ready({ named: 12, anonymous: 0 });
+test('at most 60 players in direct mode at once', async () => {
+  const t = await ready({ named: 62, anonymous: 0 });
   const all = named(t);
-  assert.equal((await t.run('direct.begin', { players: all.slice(0, 11) })).error.code, 'bad_args');
-  await t.run('direct.begin', { players: all.slice(0, 6) });
-  const over = await t.run('direct.begin', { players: all.slice(6, 11) });
-  assert.deepEqual([over.error.code, over.error.message], ['bad_args', 'at most 10 players in direct mode at once']);
-  assert.equal((await t.run('direct.begin', { players: all.slice(4, 10) })).data.players.length, 10, 'players already in direct mode count once');
+  assert.equal((await t.run('direct.begin', { players: all.slice(0, 61) })).error.code, 'bad_args');
+  await t.run('direct.begin', { players: all.slice(0, 30) });
+  const over = await t.run('direct.begin', { players: all.slice(30, 61) });
+  assert.deepEqual([over.error.code, over.error.message], ['bad_args', 'at most 60 players in direct mode at once']);
+  assert.equal((await t.run('direct.begin', { players: all.slice(20, 60) })).data.players.length, 60, 'players already in direct mode count once');
+  assert.equal(t.bridge.sim.devices.filter((d) => d.direct).length, 60);
   await t.run('direct.end');
   assert.deepEqual((await t.run('state.get')).data.direct, []);
 });
