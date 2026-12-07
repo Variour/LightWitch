@@ -858,8 +858,10 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
 devices act once per nonce within 30 s. Devices with a mesh route send the
-commands on ([mesh-routing.md](mesh-routing.md)). Only Buzzerboards act on
-fleet commands, and in a game session only on `brightness`.
+commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
+with a detected touch chip act on fleet commands, and every hub build acts
+on `update`, with its own firmware file. In a game session devices act only
+on `brightness`.
 
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
@@ -873,9 +875,11 @@ fleet commands, and in a game session only on `brightness`.
   tries, 2 s apart, while the connection fails or GitHub answers 5xx, and a
   download that breaks off starts again, up to three times; before each new
   try WiFi has to hold for 3 s again. The fleet command does not need the
-  device's "PR installs" setting. A Buzzerboard bridge or a hub bridge
-  updates itself too, once the repeats and the channel sweep are out and it
-  is back on its WiFi, the hub with its own firmware file; the console
+  device's "PR installs" setting. A hub needs its WiFi set with
+  `config wifi`. A Buzzerboard bridge or
+  a hub bridge updates itself too, once the repeats and the channel sweep
+  are out and it is back on its WiFi, the hub with its own firmware file;
+  the console
   reconnects after the bridge's restart. Without
   a GitHub token each device makes one GitHub API call per update and
   downloads the files from the release's public download URLs. A new

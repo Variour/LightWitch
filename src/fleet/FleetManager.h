@@ -47,9 +47,10 @@ static_assert(MAX_BUTTONS <= 16, "the muted-key mask holds one bit per button");
 // effects on radio, keys and LEDs, the charge target in NVS, FleetStatus and
 // FleetCommand on the mesh, "update all", the maintenance AP, deep sleep and
 // the USB namespaces `config`, `fleet` and `test` through the game link.
-// main.cpp wires it like every other module. Only a detected Buzzerboard
-// sends FleetStatus and acts on fleet commands; any device can be the bridge
-// that sends them. Without a charger the device stays active.
+// main.cpp wires it like every other module. Only a detected board (a
+// Buzzerboard, or a hub with its touch chip) sends FleetStatus and acts on
+// fleet commands, and every hub build acts on `update`; any device can be
+// the bridge that sends them. Without a charger the device stays active.
 class FleetManager {
    public:
     struct Io {
@@ -452,7 +453,7 @@ class FleetManager {
     wifi_ps_type_t _psBefore = WIFI_PS_NONE;
     bool _ledsOwned = false;
     bool _overlayOn = false;
-    bool _fleetDevice = false;  // a detected Buzzerboard: FleetStatus and fleet commands
+    bool _fleetDevice = false;  // a detected board: FleetStatus and fleet commands
     uint32_t _bootMs = 0;
     bool _ticked = false;
     uint32_t _firstTickMs = 0;
@@ -845,9 +846,11 @@ class FleetManager {
         }
         fleet::FleetCommandMsg m;
         if (!fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetCommand, m)) return;
-        // Only Buzzerboards act on fleet commands; in a game session only on
-        // `brightness` (owner, 2026-11-10, FleetConfig.h).
-        if (!_fleetDevice) return;
+        // A detected board acts on fleet commands, and every hub build on
+        // `update`, with its own release file (Updater::firmwareAssetName());
+        // in a game session only on `brightness` (owner, 2026-11-10,
+        // FleetConfig.h).
+        if (!_fleetDevice && !(kHubBuild && (fleet::Op)m.op == fleet::Op::Update)) return;
         if (_game->radioQuiet() && (fleet::Op)m.op != fleet::Op::Brightness) return;
         if (!_filter.accept(m, now)) return;
         switch ((fleet::Op)m.op) {

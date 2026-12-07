@@ -145,7 +145,7 @@ The `Fleet*` types belong to the fleet package (`src/fleet/`: charging mode, tra
 
 - Packed, little-endian, at most 250 bytes. Both start with `type` and `proto` (1 in v0); the fleet package drops other `proto` values, the mesh layer only checks framing.
 - `FleetStatus`: device number, state (`active`, `charging`, `standby`), battery percent and mV, charge status, charge target, USB and WiFi flags, firmware build, fleet update state, percent and error, error bits. Only a detected Buzzerboard sends it, and not in a game session.
-- `FleetCommand`: a nonce (receivers act once per nonce, for 30 s), an op (`update` with source release or PR number, `charge` with target, `off`, `ap` with minutes, `brightness` with 0-255) and 0-32 target MACs (0 = every device). Only a detected Buzzerboard acts on it, in a game session only on `brightness`; any device can be the bridge that sends it.
+- `FleetCommand`: a nonce (receivers act once per nonce, for 30 s), an op (`update` with source release or PR number, `charge` with target, `off`, `ap` with minutes, `brightness` with 0-255) and 0-32 target MACs (0 = every device). A detected Buzzerboard or hub acts on it, every hub build on `update` (with its own firmware file), in a game session only on `brightness`; any device can be the bridge that sends it.
 - A received `FleetStatus` counts as "peer heard" for `ChannelManager`'s channel lock, like `Presence` and `Hello`: devices in charging mode send nothing else.
 - The mesh router passes both on ([mesh-routing.md](mesh-routing.md), "Forwarding"): a `FleetCommand` unchanged as a broadcast, a `FleetStatus` wrapped in `MeshFleetUp`.
 - The USB side (the bridge's `fleet` namespace) is in [usb-link.md](usb-link.md).
