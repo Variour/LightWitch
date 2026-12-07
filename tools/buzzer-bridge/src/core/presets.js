@@ -33,7 +33,7 @@ const allowed = {
   buzz: ['answers', 'firstOnly'],
   letgo: [],
   move: [],
-  pause: [],
+  pause: ['ended'],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
 };
 const COMMON = ['preset', 'hold', 'announce', 'startInMs', 'meta'];
@@ -67,6 +67,7 @@ export function buildRound(args) {
       if (info.scale.rainbow) throw bad('start does not go with display rainbow');
       if (!isInt(args.start) || args.start < info.scale.min || args.start > info.scale.max) throw bad('start must be min-max');
       fields.start = args.start;
+      info.scale.start = args.start;
     }
     if (args.confirm !== undefined) {
       if (!isBool(args.confirm)) throw bad('confirm must be a boolean');
@@ -82,6 +83,10 @@ export function buildRound(args) {
     fields.keys = { buzz: 'white' };
   } else if (preset === 'move') {
     fields.keys = Object.fromEntries(DIRECTIONS.map((k) => [k, 'white']));
+  } else if (preset === 'pause') {
+    // ended: a block of the game ended; the buzzers show it.
+    if (args.ended !== undefined && !isBool(args.ended)) throw bad('ended must be a boolean');
+    if (args.ended) fields.ended = true;
   } else if (preset === 'custom') {
     fields.type = CUSTOM_TYPES[args.type];
     if (!fields.type) throw bad(`type must be one of ${Object.keys(CUSTOM_TYPES).join(', ')}`);
@@ -122,7 +127,7 @@ function scaleFields(args, info) {
     throw bad('display must be zones or rainbow');
   if (args.display === 'rainbow') {
     for (const k of ['min', 'max', 'red', 'green']) if (args[k] !== undefined) throw bad(`${k} does not go with display rainbow`);
-    info.scale = { min: 1, max: 24, rainbow: true };
+    info.scale = { min: 1, max: 24, rainbow: true, start: null };
     return { display: 'rainbow', min: 1, max: 24 };
   }
   const min = args.min ?? 1;
@@ -135,7 +140,7 @@ function scaleFields(args, info) {
   const green = args.green ?? max - Math.max(0, third - 1);
   if (!isInt(red) || red < min || red >= max) throw bad('red must be min or more and below max');
   if (!isInt(green) || green <= red || green > max) throw bad('green must be above red and at most max');
-  info.scale = { min, max, red, green, rainbow: false };
+  info.scale = { min, max, red, green, rainbow: false, start: null };
   return { min, max, redMax: red, greenMin: green };
 }
 

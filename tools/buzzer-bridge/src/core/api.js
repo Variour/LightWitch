@@ -134,13 +134,13 @@ export class ApiHost {
       'player.admit': c((a) => core.playerAdmit(a)),
       'player.renumber': c((a) => core.playerRenumber(a)),
       'round.start': c((a) => core.roundStart(a)),
-      'round.open': c(() => core.roundOpen()),
+      'round.open': c((a) => core.roundOpen(a)),
       'round.close': c(() => core.roundClose()),
       'round.reveal': c((a) => core.roundReveal(a)),
       'round.winner': c((a) => core.roundWinner(a)),
       'round.answering': c((a) => core.roundAnswering(a)),
       'round.countdown': c((a) => core.roundCountdown(a)),
-      'round.end': c(() => core.roundEnd()),
+      'round.end': c((a) => core.roundEnd(a)),
       'review.set': c((a) => core.reviewSet(a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;

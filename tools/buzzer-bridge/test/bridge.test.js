@@ -23,17 +23,19 @@ test('choice: named players by number, anonymous players only as sums after clos
   const choices = t.events('input.choice');
   assert.deepEqual(choices.map((c) => c.player).sort(), [...named].sort());
   assert.deepEqual(choices.map((c) => c.key).sort(), ['right', 'up']);
+  assert.ok(choices.every((c) => c.orientation === 'upright'));
   let tally = t.events('round.tally').at(-1);
   assert.equal(tally.answered, 6);
   assert.deepEqual(tally.counts, { 1: 1, 2: 1 });
   assert.equal(tally.complete, false);
-  assert.deepEqual(tally.anonymous, { scope: 'players', answered: 4 });
+  assert.deepEqual(tally.anonymous, { scope: 'players', answered: 4, counts: null });
 
   await t.run('round.close');
   await t.tick(50);
   tally = t.events('round.tally').at(-1);
   assert.deepEqual(tally.counts, { 1: 1, 2: 1, 3: 4 });
   assert.equal(tally.complete, true);
+  assert.deepEqual(tally.anonymous, { scope: 'players', answered: 4, counts: { 3: 4 } }, 'the sums alone');
   const revealed = await t.run('round.reveal', { correct: 'down' });
   assert.equal(revealed.data.correct, 3);
   // No event names an anonymous player.
@@ -52,7 +54,7 @@ test('anonymous round: no answer of anybody by number', async () => {
   await t.tick(50);
   const tally = t.events('round.tally').at(-1);
   assert.deepEqual(tally.counts, { 3: 6 });
-  assert.deepEqual(tally.anonymous, { scope: 'round', answered: 6 });
+  assert.deepEqual(tally.anonymous, { scope: 'round', answered: 6, counts: { 3: 6 } });
 });
 
 test('fewer than 3 anonymous players: their answers stay on the gateway', async () => {
@@ -80,7 +82,8 @@ test('buzz: anonymous players under a pseudonym that winner and answering take',
   assert.ok(first.player >= 1000 && first.player <= 9999);
   assert.equal(first.anonymous, true);
   assert.equal(first.rank, 1);
-  assert.deepEqual([second.player, second.rank, second.anonymous], [named, 2, undefined]);
+  assert.equal(first.orientation, undefined, 'no orientation with a pseudonym');
+  assert.deepEqual([second.player, second.rank, second.anonymous, second.orientation], [named, 2, undefined, 'upright']);
 
   const answering = await t.run('round.answering', { player: first.player, seconds: 10 });
   assert.equal(answering.data.answering, first.player);
@@ -189,7 +192,9 @@ test('letgo: holding, letting go after the start, under a pseudonym when anonymo
 test('scale options: tilt and start value', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   assert.equal((await t.run('round.start', { preset: 'scale', via: 'tilt', start: 3 })).error.code, 'bad_args');
-  await t.run('round.start', { preset: 'scale', min: 0, max: 10, start: 0 });
+  await t.run('round.start', { preset: 'choice' }); // the round the bridge asks the gateway with
+  const scale = await t.run('round.start', { preset: 'scale', min: 0, max: 10, start: 0 });
+  assert.equal(scale.data.scale.start, 0);
   t.bridge.sim.press(t.numberOf(true), 'up');
   await t.tick(50);
   assert.equal(t.events('input.value').at(-1).value, 1);
@@ -215,11 +220,12 @@ test('hidden anonymity: anonymous players by number with hidden, from the next r
   assert.deepEqual([choice.player, choice.hidden, choice.answer], [anon, true, 3]);
   let tally = t.events('round.tally').at(-1);
   assert.deepEqual(tally.counts, {}, 'a hidden answer counts only in answered while open');
-  assert.deepEqual([tally.answered, tally.anonymous], [1, { scope: 'players', answered: 1 }]);
+  assert.deepEqual([tally.answered, tally.anonymous], [1, { scope: 'players', answered: 1, counts: null }]);
   await t.run('round.close');
   await t.tick(50);
   tally = t.events('round.tally').at(-1);
   assert.deepEqual([tally.counts, tally.complete], [{ 3: 1 }, true]);
+  assert.deepEqual(tally.anonymous.counts, {}, 'hidden answers came as inputs, not as sums');
 
   await t.run('round.start', { preset: 'scale', min: 1, max: 5, anonymous: true });
   t.bridge.sim.press(anon, 'up');

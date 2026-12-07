@@ -1,0 +1,91 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ready, scriptedReady } from './helpers.js';
+
+test('round.open with startInMs: the shared start after the open', async () => {
+  const t = await scriptedReady();
+  await t.run('session.open');
+  await t.run('round.start', { preset: 'letgo', announce: true });
+  assert.equal((await t.run('round.open', { startInMs: 6000 })).error.code, 'bad_args');
+  const open = await t.run('round.open', { startInMs: 300 });
+  assert.equal(open.data.phase, 'open');
+  const cmd = t.sent('game', 'round').at(-1);
+  assert.deepEqual([cmd.phase, cmd.openInMs], ['open', 300]);
+});
+
+test('pause and round.end with ended', async () => {
+  const t = await scriptedReady();
+  await t.run('session.open');
+  const pause = await t.run('round.start', { preset: 'pause', ended: true });
+  assert.equal(pause.data.ended, true);
+  let cmd = t.sent('game', 'round').at(-1);
+  assert.deepEqual(cmd, { ns: 'game', cmd: 'round', round: pause.data.round, type: 'idle', ended: true, id: cmd.id });
+  const end = await t.run('round.end', { ended: true });
+  assert.equal(end.data.ended, true);
+  assert.equal((await t.run('round.end')).data.ended, undefined);
+  cmd = t.sent('game', 'round').at(-1);
+  assert.equal(cmd.ended, undefined);
+  assert.equal((await t.run('round.start', { preset: 'pause', ended: 'yes' })).error.code, 'bad_args');
+  assert.equal((await t.run('round.start', { preset: 'choice', ended: true })).error.code, 'bad_args');
+});
+
+test('scale start: a gateway that knows the field gets it', async () => {
+  const t = await ready({ named: 1, anonymous: 0 });
+  await t.run('round.start', { preset: 'buzz' });
+  const scale = await t.run('round.start', { preset: 'scale', min: 0, max: 10, start: 4 });
+  assert.equal(scale.data.scale.start, 4);
+  assert.equal(t.bridge.sim.round.start, 4);
+  assert.equal(t.bridge.core.scaleStart, true);
+  t.bridge.sim.press(t.numberOf(true), 'down');
+  await t.tick(50);
+  assert.equal(t.events('input.value').at(-1).value, 3);
+});
+
+test('scale start: asked once per build, left out for a gateway that ignores it', async () => {
+  // A gateway that takes any round, unknown fields too.
+  const t = await scriptedReady();
+  await t.run('session.open');
+  let scale = await t.run('round.start', { preset: 'scale', start: 5 });
+  assert.equal(scale.data.scale.start, null, 'no round to ask with');
+  assert.equal(t.sent('game', 'round').at(-1).start, undefined);
+  assert.equal(t.bridge.core.scaleStart, null);
+
+  const choice = (await t.run('round.start', { preset: 'choice' })).data.round;
+  const asked = t.sent('game', 'round').length;
+  scale = await t.run('round.start', { preset: 'scale', start: 5 });
+  const probe = t.sent('game', 'round')[asked];
+  assert.deepEqual([probe.round, probe.type, probe.phase, probe.start], [choice, 'choice', 'open', 0], 'the running round again, with start 0');
+  assert.equal(scale.data.scale.start, null);
+  assert.equal(t.sent('game', 'round').at(-1).start, undefined);
+  assert.equal(t.bridge.core.scaleStart, false);
+
+  await t.run('round.start', { preset: 'choice' });
+  const n = t.sent('game', 'round').length;
+  await t.run('round.start', { preset: 'scale', start: 5 });
+  assert.equal(t.sent('game', 'round').length, n + 1, 'no second question for the same build');
+
+  // Another build: asked again.
+  t.g.hello = { fw: 'bbbb0002' };
+  t.transport.emit('close');
+  t.transport.emit('open', { path: 'scripted' });
+  await t.tick(50);
+  assert.equal(t.bridge.core.scaleStart, null);
+});
+
+test('scale start: a refusal of another field leaves start out and asks again', async () => {
+  let refuse = true;
+  const t = await scriptedReady({
+    answer: (c) =>
+      c.cmd === 'round' && c.start === 0 && refuse
+        ? [{ ns: 'link', ev: 'error', id: c.id, code: 'bad_field', refNs: 'game', refCmd: 'round', field: 'keys', msg: 'no' }]
+        : undefined,
+  });
+  await t.run('session.open');
+  await t.run('round.start', { preset: 'choice' });
+  assert.equal((await t.run('round.start', { preset: 'scale', start: 2 })).data.scale.start, null);
+  assert.equal(t.bridge.core.scaleStart, null);
+  refuse = false;
+  await t.run('round.start', { preset: 'choice' });
+  await t.run('round.start', { preset: 'scale', start: 2 });
+  assert.equal(t.bridge.core.scaleStart, false);
+});

@@ -34,6 +34,8 @@ const isInt = (v) => Number.isInteger(v);
 export const gatewayError = (err) =>
   new ApiError(err.code === 'offline' || err.code === 'timeout' ? 'gateway' : err.code || 'gateway', err.message, err.field);
 
+const summedCounts = (r) => Object.fromEntries(Object.entries(r.summed.counts).filter(([, c]) => c > 0));
+
 export class BridgeCore extends Emitter {
   constructor(link, { clock = systemClock, random = Math.random, channel = 6, version = '0.0.0' } = {}) {
     super();
@@ -60,6 +62,8 @@ export class BridgeCore extends Emitter {
     this.gatewayReady = false;
     this.replayTimer = null;
     this.stats = null; // counters of the last pong
+    this.gatewayFw = null; // build of the last hello
+    this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
 
     link.on('hello', (h) => this._onHello(h));
     link.on('event', (ev) => this._onGateway(ev));
@@ -137,6 +141,7 @@ export class BridgeCore extends Emitter {
       if (r.winner) d.verdict = r.verdict;
       d.answering = r.answering || null;
     }
+    if (r.fields.ended) d.ended = true;
     if (r.meta !== undefined) d.meta = r.meta;
     if (r.adopted) d.adopted = true;
     return d;
@@ -287,6 +292,10 @@ export class BridgeCore extends Emitter {
   async roundStart(args = {}) {
     this._needSession();
     const { fields, info } = buildRound(args);
+    if (fields.start !== undefined && !(await this._knowsScaleStart())) {
+      delete fields.start;
+      info.scale.start = null;
+    }
     const id = this._newRoundId();
     const phase = fields.type === 'idle' ? null : args.announce ? 'announced' : 'open';
     const cmd = { ns: 'game', cmd: 'round', round: id, ...fields };
@@ -339,6 +348,26 @@ export class BridgeCore extends Emitter {
     return cmd;
   }
 
+  // Whether the gateway knows `start` of a scale. Older firmware ignores
+  // unknown fields, so the bridge asks once per gateway build: it sends the
+  // running round again, unchanged, with a `start` only a scale may have. A
+  // gateway that knows the field refuses it (bad_field start), an older one
+  // takes the same round again. Without a running non-scale round to ask
+  // with: false, and it asks next time.
+  async _knowsScaleStart() {
+    if (this.scaleStart !== null) return this.scaleStart;
+    const r = this.round;
+    if (!this.link.connected || !this.session || this.ending || !r || r.adopted || r.type === 'scale') return false;
+    try {
+      await this.link.request({ ...this._roundCmd(r), start: 0 });
+      this.scaleStart = false;
+    } catch (err) {
+      if (err.code !== 'bad_field' || err.field !== 'start') return false;
+      this.scaleStart = true;
+    }
+    return this.scaleStart;
+  }
+
   _roundDataOf(r) {
     const keep = this.round;
     this.round = r;
@@ -365,10 +394,12 @@ export class BridgeCore extends Emitter {
   }
 
   // Sends the running round again with changed fields.
-  async _update(change) {
+  async _update(change, openInMs = 0) {
     const r = this.round;
     const next = { phase: r.phase, correct: r.correct, winner: r.winner, verdict: r.verdict, ...change };
-    await this._gw(this._roundCmd(r, next));
+    const cmd = this._roundCmd(r, next);
+    if (openInMs) cmd.openInMs = openInMs;
+    await this._gw(cmd);
     const phaseChanged = next.phase !== r.phase;
     Object.assign(r, next);
     this._event('round.state', this._roundData());
@@ -376,10 +407,12 @@ export class BridgeCore extends Emitter {
     return this._roundData();
   }
 
-  async roundOpen() {
+  // startInMs: the shared start this long after the open.
+  async roundOpen({ startInMs = 0 } = {}) {
     const r = this._needRound();
+    if (!isInt(startInMs) || startInMs < 0 || startInMs > 5000) throw bad('startInMs must be 0-5000');
     if (r.phase !== 'announced') throw new ApiError('bad_phase', 'the round is not announced');
-    return this._update({ phase: 'open' });
+    return this._update({ phase: 'open' }, startInMs);
   }
 
   async roundClose() {
@@ -435,9 +468,10 @@ export class BridgeCore extends Emitter {
     return { on };
   }
 
-  async roundEnd() {
+  // ended: the buzzers show that a block of the game ended.
+  async roundEnd({ ended } = {}) {
     this._needSession();
-    return this.roundStart({ preset: 'pause' });
+    return this.roundStart({ preset: 'pause', ...(ended !== undefined ? { ended } : {}) });
   }
 
   // ── Gateway events ───────────────────────────────────────────────────────
@@ -445,7 +479,9 @@ export class BridgeCore extends Emitter {
     this.emit('event', { ev: name, t: this.clock.now() - this.startedAt, data });
   }
 
-  _onHello() {
+  _onHello(h) {
+    if (h.fw !== this.gatewayFw) this.scaleStart = null; // another build: ask again
+    this.gatewayFw = h.fw;
     this.gatewayReady = false;
     this.stats = null;
     this.clock.clearTimeout(this.replayTimer);
@@ -769,6 +805,7 @@ export class BridgeCore extends Emitter {
     if (prev && prev.v === ev.v && prev.vseq === ev.vseq && prev.late === !!ev.late && prev.answer === !!ev.answer) return;
     r.values.set(player, { v: ev.v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer, hidden: ev.hidden === true });
     const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ...(ev.hidden === true ? { hidden: true } : {}), ms: ev.t, late: !!ev.late };
+    if (ev.lage && !anon) base.orientation = orientationFromGateway(ev.lage);
     if (r.type === 'race') {
       if (ev.answer) {
         this._event('input.answer', { ...base, answer: ev.v, key: ANSWER_KEYS[ev.v - 1] ?? null });
@@ -878,10 +915,11 @@ export class BridgeCore extends Emitter {
       players: this._playerCount(),
       counts,
       complete: closed,
+      // counts: once closed, the answers that reached the bridge only as sums.
       anonymous: r.summed.scope
-        ? { scope: r.summed.scope === 'self' ? 'players' : 'round', answered: r.summed.answered }
+        ? { scope: r.summed.scope === 'self' ? 'players' : 'round', answered: r.summed.answered, counts: closed ? summedCounts(r) : null }
         : hidden
-          ? { scope: 'players', answered: hidden }
+          ? { scope: 'players', answered: hidden, counts: closed ? {} : null }
           : null,
     };
   }

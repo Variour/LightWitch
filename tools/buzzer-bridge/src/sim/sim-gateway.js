@@ -371,6 +371,10 @@ export class SimGateway extends Emitter {
     const idle = c.type === 'idle';
     if (!idle && !PHASES.includes(c.phase)) return this._error(c, 'bad_field', 'phase must be announced, open or closed', 'phase');
     const phase = idle ? 'closed' : c.phase;
+    if (c.start !== undefined) {
+      if (c.type !== 'scale' || c.via === 'tilt' || c.display === 'rainbow') return this._error(c, 'bad_field', 'only for scale with keys and zones', 'start');
+      if (!Number.isInteger(c.start) || c.start < c.min || c.start > c.max) return this._error(c, 'bad_field', 'start must be min-max', 'start');
+    }
     const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start });
     let winner = 0;
     if (c.winner !== undefined) {
