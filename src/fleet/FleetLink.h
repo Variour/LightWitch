@@ -203,7 +203,7 @@ class FleetLink : public game::Link::Extension {
             (unsigned long)s.fw, _name(kUpdateNames, 5, s.update), s.updatePct,
             s.updateError == (uint8_t)UpdateError::None
                 ? ""
-                : _name(kUpdateErrorNames, 5, s.updateError),
+                : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),
             s.errors, e.rssi, (unsigned long)age);
     }
 

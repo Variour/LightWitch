@@ -898,6 +898,7 @@ void setup() {
     };
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
+    if (_updateOnTrial) fleetManager.updateInstalled(millis());
 
     // Wire the game session (src/game/): participant, bridge and their radio
     // frames, all through the mesh router (src/mesh/MeshRoute.h).
@@ -1434,10 +1435,12 @@ void loop() {
     // scene/playlist sync; channel search and fleet frames go on.
     const bool fleetInactive = fleetManager.radioInactive();
     const bool fleetUpdate = fleetManager.updateRunning();
+    const bool fleetSweep = fleetManager.channelSweep();
 #else
     const bool gameQuiet = false;
     const bool fleetInactive = false;
     const bool fleetUpdate = false;
+    const bool fleetSweep = false;
 #endif
     const bool radioIdle = gameQuiet || fleetInactive;
 
@@ -1490,10 +1493,11 @@ void loop() {
     _lastUpdateState = updState;
 
     if (!_otaActive && slowTick) {
-        if (!gameQuiet) channelMgr.tick();
+        // The bridge's channel sweep (fleet `update`) sets the channel itself.
+        if (!gameQuiet && !fleetSweep) channelMgr.tick();
         mesh.tick();
         // A fleet update connects WiFi also from charging mode.
-        if (!gameQuiet && (!fleetInactive || fleetUpdate)) wifiElection.tick();
+        if (!gameQuiet && !fleetSweep && (!fleetInactive || fleetUpdate)) wifiElection.tick();
         if (!radioIdle) {
             if (_startupUpdateCheckPending && wifiElection.isAdvertisableConnected()) {
                 _startupUpdateCheckPending = false;

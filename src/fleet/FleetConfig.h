@@ -115,10 +115,23 @@ static constexpr uint8_t kCommandRepeats = 3;  // spec: every command goes out 3
 // standby wake interval so a standby device catches at least one.
 static constexpr uint32_t kCommandGapMinMs = 300;
 static constexpr uint32_t kCommandGapMaxMs = 700;
-static constexpr uint8_t kCommandSlots = 4;      // firmware: commands in flight on the bridge
-static constexpr uint8_t kMaxTargets = 32;       // firmware: MACs per command (0 = all devices)
-static constexpr uint8_t kNonceMemory = 8;       // firmware: remembered nonces per device
-static constexpr uint32_t kNonceHoldMs = 10000;  // firmware: a nonce counts as seen this long
+static constexpr uint8_t kCommandSlots = 4;  // firmware: commands in flight on the bridge
+static constexpr uint8_t kMaxTargets = 32;   // firmware: MACs per command (0 = all devices)
+static constexpr uint8_t kNonceMemory = 8;   // firmware: remembered nonces per device
+// firmware: a nonce counts as seen this long, longer than the bridge's
+// repeats and channel sweep of an `update` together (up to about 20 s).
+static constexpr uint32_t kNonceHoldMs = 30000;
+// firmware: after its repeats the bridge sends `update` on every other WiFi
+// channel up to kSweepLastChannel (country DE, main.cpp), kSweepCopies copies
+// per channel kSweepGapMs apart, for devices that stay on another channel
+// (FleetRadio.h ChannelSweep). Gaps below kStandbyWakeWindowMs: a standby
+// device catches one copy.
+static constexpr uint8_t kSweepLastChannel = 13;
+static constexpr uint8_t kSweepCopies = 3;
+static constexpr uint32_t kSweepGapMs = 400;
+// firmware: the bridge's WiFi connection has ended within this, else it
+// sends `update` on its own channel only.
+static constexpr uint32_t kSweepLeaveMs = 3000;
 // owner (2026-11-10): the console sets the brightness of every Buzzerboard
 // (fleet `brightness`, 0-255 like every LightWitch brightness): light 0's
 // brightness override, stored, as Up and Down set it, so it overrides the
@@ -180,6 +193,9 @@ static constexpr uint32_t kBatteryOverlayMs = 3000;  // firmware
 static constexpr uint32_t kGatewayFlowMs = 2500;  // firmware
 static constexpr uint32_t kFaultBlinkMs = 1000;   // firmware: ring blinks at 1 Hz
 static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one step per 150 ms
+// firmware: the update result (green: installed or current, red: failed)
+// shows this long or until a key press, long enough to walk past every device.
+static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;
 
 // ── Standby radio ────────────────────────────────────────────────────────────
 // firmware: ESP-NOW listens kStandbyWakeWindowMs of every kStandbyWakeIntervalMs.

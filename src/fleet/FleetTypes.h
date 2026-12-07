@@ -40,16 +40,27 @@ enum class Update : uint8_t { Idle = 0, Checking = 1, Downloading = 2, Installin
 static constexpr const char* kUpdateNames[] = {"idle", "checking", "downloading", "installing",
                                                "failed"};
 
-// Why the last fleet update failed.
+// Why the last fleet update failed. The number is also the count of red
+// column LEDs in the update result display (FleetRender.h).
 enum class UpdateError : uint8_t {
     None = 0,
     NoWifi = 1,      // no WiFi network configured
     WifiFailed = 2,  // no configured network reachable
     LowBattery = 3,  // on battery below 3.5 V, or no battery reading
-    Failed = 4,      // release check, download or flash failed
+    Failed = 4,      // any other failure (no memory for the update)
+    Lookup = 5,      // the release lookup at GitHub failed
+    NoFile = 6,      // the release has no file for this build
+    Download = 7,    // the download or writing it to the flash failed
 };
-static constexpr const char* kUpdateErrorNames[] = {"none", "no_wifi", "wifi_failed", "low_battery",
-                                                    "failed"};
+static constexpr const char* kUpdateErrorNames[] = {
+    "none",   "no_wifi",       "wifi_failed", "low_battery",
+    "failed", "lookup_failed", "no_file",     "download_failed"};
+static constexpr uint8_t kUpdateErrorCount =
+    sizeof(kUpdateErrorNames) / sizeof(kUpdateErrorNames[0]);
+
+// What the update result display shows (FleetRender.h): a new firmware runs
+// (after its restart), the requested build ran already, or the update failed.
+enum class UpdateResult : uint8_t { None = 0, Installed = 1, Current = 2, Failed = 3 };
 
 // FleetStatus.errors bits.
 static constexpr uint16_t kErrChargerOffline = 1u << 0;  // charger configured, not answering

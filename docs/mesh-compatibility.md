@@ -95,7 +95,7 @@ All current `MsgType` payloads were audited against `MeshManager::_onRecv`.
 | `QuizRelease` | `QuizReleaseMsg` fixed-size, 20 bytes | exact `sizeof(QuizReleaseMsg)` | Game session. Bridge to one device or all (`ff:ff:ff:ff:ff:ff`). |
 | `QuizChannel` | `QuizChannelMsg` fixed-size, 17 bytes | exact `sizeof(QuizChannelMsg)` | Game session. Bridge to all, announces a channel change. |
 | `FleetStatus` | `FleetStatusMsg` fixed-size, 20 bytes | exact `sizeof(FleetStatusMsg)` | Fleet package, see below. Every device to all, about every 30 s and on a change. |
-| `FleetCommand` | `FleetCommandMsg` variable-length (11-byte head + `targetCount` MACs) | head must be present, `targetCount <= 32`, and `len` must equal head + 6 × `targetCount` | Fleet package. Bridge to all or to the listed MACs, three times with one nonce. |
+| `FleetCommand` | `FleetCommandMsg` variable-length (11-byte head + `targetCount` MACs) | head must be present, `targetCount <= 32`, and `len` must equal head + 6 × `targetCount` | Fleet package. Bridge to all or to the listed MACs, three times with one nonce; `update` then also on every other channel 1-13. |
 | `QuizKeys` | `QuizKeysMsg` variable-length (17-byte head + 3 bytes per press) | head must be present, `count` 1-8, and `len` must equal head + 3 × `count` | Game session, move rounds. Device to bridge: every unacknowledged key press. |
 | `QuizRules` | `QuizRulesMsg` fixed 37 bytes | `len` must be exactly 37 | Game session. Bridge to devices, after each `QuizState` of a round with link field `input`: the round's input rule. Devices without it run the preset of `roundType`. |
 | `QuizTeacher` | `QuizTeacherMsg` fixed 17 bytes | `len` must be exactly 17 | Game session. Teacher device to bridge: one key press, sent 3 times 40 ms apart with one `seq`. |
@@ -145,7 +145,7 @@ The `Fleet*` types belong to the fleet package (`src/fleet/`: charging mode, tra
 
 - Packed, little-endian, at most 250 bytes. Both start with `type` and `proto` (1 in v0); the fleet package drops other `proto` values, the mesh layer only checks framing.
 - `FleetStatus`: device number, state (`active`, `charging`, `standby`), battery percent and mV, charge status, charge target, USB and WiFi flags, firmware build, fleet update state, percent and error, error bits. Only a detected Buzzerboard sends it, and not in a game session.
-- `FleetCommand`: a nonce (receivers act once per nonce, for 10 s), an op (`update` with source release or PR number, `charge` with target, `off`, `ap` with minutes, `brightness` with 0-255) and 0-32 target MACs (0 = every device). Only a detected Buzzerboard acts on it, in a game session only on `brightness`; any device can be the bridge that sends it.
+- `FleetCommand`: a nonce (receivers act once per nonce, for 30 s), an op (`update` with source release or PR number, `charge` with target, `off`, `ap` with minutes, `brightness` with 0-255) and 0-32 target MACs (0 = every device). Only a detected Buzzerboard acts on it, in a game session only on `brightness`; any device can be the bridge that sends it.
 - A received `FleetStatus` counts as "peer heard" for `ChannelManager`'s channel lock, like `Presence` and `Hello`: devices in charging mode send nothing else.
 - The mesh router passes both on ([mesh-routing.md](mesh-routing.md), "Forwarding"): a `FleetCommand` unchanged as a broadcast, a `FleetStatus` wrapped in `MeshFleetUp`.
 - The USB side (the bridge's `fleet` namespace) is in [usb-link.md](usb-link.md).

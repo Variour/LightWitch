@@ -857,21 +857,38 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
-devices act once per nonce. Devices with a mesh route send the commands
-on ([mesh-routing.md](mesh-routing.md)). Only Buzzerboards act on fleet
-commands, and in a game session only on `brightness`.
+devices act once per nonce within 30 s. Devices with a mesh route send the
+commands on ([mesh-routing.md](mesh-routing.md)). Only Buzzerboards act on
+fleet commands, and in a game session only on `brightness`.
 
-- `update`: a device needs a WiFi network and, on battery, VBAT of at least
-  3.5 V. It connects WiFi for the update (also from charging mode), shows the
-  update on its LEDs, installs and restarts. A device that runs the requested
-  build already stays as it is. The fleet command does not need the device's
-  "PR installs" setting. A Buzzerboard bridge or a hub bridge updates itself
-  too, after its three repeats are out, the hub with its own firmware file;
-  the console reconnects after the bridge's restart. Without a GitHub token
-  each device makes one GitHub API call per update and downloads the files
-  from the release's public download URLs. A new firmware counts as
-  installed once it has run for 20 s: leave the devices on for that long
-  after their restart.
+- `update`: after its three repeats the bridge also sends the command on
+  every other WiFi channel (1-13, three copies per channel 400 ms apart,
+  about 15 s), so devices that stay on another channel get it too. For that
+  it leaves its WiFi connection and connects again afterwards. A device
+  needs a WiFi network and, on battery, VBAT of at least 3.5 V. It connects
+  WiFi for the update (also from charging mode), installs and restarts. A
+  device that runs the requested build already stays as it is. Every request
+  to GitHub gets up to three tries, 2 s apart, while the connection fails or
+  GitHub answers 5xx. The fleet command does not need the device's "PR
+  installs" setting. A Buzzerboard bridge or a hub bridge updates itself
+  too, after the repeats and the channel sweep, the hub with its own
+  firmware file; the console reconnects after the bridge's restart. Without
+  a GitHub token each device makes one GitHub API call per update and
+  downloads the files from the release's public download URLs. A new
+  firmware counts as installed once it has run for 20 s: leave the devices
+  on for that long after their restart.
+
+  The Buzzerboard LEDs show the update:
+  - from the command on: one ring LED runs round in blue, the status dot is
+    blue, and the column fills blue with the download;
+  - restarted with the new firmware: ring, column and status dot green;
+  - the requested build ran already: ring and status dot green;
+  - failed: the ring blinks red, the status dot is red, and the column
+    shows the error number (`updErr` in the `status` event) as red LEDs
+    from LED1.
+
+  The result shows for 10 minutes; a key press ends it and does nothing
+  else.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
@@ -910,7 +927,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi`, `wifi_failed`, `low_battery`, `failed` |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |

@@ -133,6 +133,9 @@ class FleetManager {
         _beacon.begin(rnd, now);
         _sender.begin([this](const uint8_t* d, size_t n) { _mesh->broadcastFleetFrame(d, n); },
                       rnd);
+        _sweep.begin(
+            [this](const uint8_t* d, size_t n) { _mesh->broadcastFleetFrame(d, n); },
+            [](uint8_t ch) { return esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE) == ESP_OK; });
 
         fleet::FactoryTest::Io tio;
         tio.chargeMode = [this](bool on) {
@@ -164,6 +167,15 @@ class FleetManager {
         if (index >= MAX_BUTTONS) return false;
         uint16_t bit = (uint16_t)(1u << index);
         game::Key k = game::keyFromName(role);
+        // A press ends the update result display and does nothing else.
+        if (pressed && _updResult != fleet::UpdateResult::None &&
+            _test.kind() != fleet::FactoryTest::Kind::Keys &&
+            !(_managed() && _ps.state() == fleet::State::Standby)) {
+            _updResult = fleet::UpdateResult::None;
+            if (_managed() && _ps.state() == fleet::State::Active) _ps.interaction(millis());
+            _quietMask |= bit;
+            return true;
+        }
         if (k == game::Key::L1) _l1Down = pressed;
         if (k == game::Key::R1) _r1Down = pressed;
         // R2, active and outside a session: the battery level for
@@ -244,7 +256,8 @@ class FleetManager {
         }
         in.hostLink = _game->linkActive() || _hostSeen;
         in.session = session;
-        in.hold = _upd.running || _test.running() || (_io.updateBusy && _io.updateBusy());
+        in.hold = _upd.running || channelSweep() || _test.running() ||
+                  (_io.updateBusy && _io.updateBusy());
         in.battery = _batteryPercent();
         in.vbatMv = vbat;
         fleet::State before = _ps.state();
@@ -275,7 +288,10 @@ class FleetManager {
         }
 
         _sender.tick(now);
+        _tickSweep(now);
         _tickUpdate();
+        if (_updResult != fleet::UpdateResult::None && (int32_t)(now - _updResultUntil) >= 0)
+            _updResult = fleet::UpdateResult::None;
         if (sample) _testSample();
         _link.tick(now);
         _tickCombo(now);
@@ -284,8 +300,8 @@ class FleetManager {
         _tickKeys(now);
 
         // `fleet update` on the bridge: it updates itself once the command's
-        // repeats are out.
-        if (_selfUpdate && _sender.idle()) {
+        // repeats and channel sweep are out.
+        if (_selfUpdate && _sender.idle() && !channelSweep()) {
             _selfUpdate = false;
             _startUpdate(_selfSource, _selfPr);
         }
@@ -304,16 +320,27 @@ class FleetManager {
     // A fleet update runs: WifiElection keeps ticking for its connection,
     // also in charging mode.
     bool updateRunning() const { return _upd.running; }
+    // The bridge sends `update` on the other channels (or is about to): the
+    // main loop leaves the channel and the WiFi connection alone meanwhile.
+    bool channelSweep() const { return _sweep.held() || _sweepLeaving || _sweep.active(); }
+    // The device restarted into a new firmware (main.cpp): the update result
+    // display shows it.
+    void updateInstalled(uint32_t now) {
+        Logger::i("[fleet] new firmware installed");
+        _showResult(fleet::UpdateResult::Installed, now);
+    }
     bool hasLight() const { return _led != nullptr; }
     // Standby: LEDs and LED rail off.
     bool standby() const { return _ps.state() == fleet::State::Standby; }
 
-    // The fleet draws the light: factory test, update, charging, standby,
-    // switched off on USB, the battery overlay, the device's own colours.
+    // The fleet draws the light: factory test, update, update result,
+    // charging, standby, switched off on USB, the battery overlay, the
+    // device's own colours.
     bool ownsLeds() const {
-        return _led && (_test.running() || _upd.running || _ps.state() != fleet::State::Active ||
-                        _levelShowing || _offLevel() || _batteryOverlay() || _gatewayShowing() ||
-                        _lookShowing());
+        return _led && (_test.running() || _upd.running || channelSweep() ||
+                        _updResult != fleet::UpdateResult::None ||
+                        _ps.state() != fleet::State::Active || _levelShowing || _offLevel() ||
+                        _batteryOverlay() || _gatewayShowing() || _lookShowing());
     }
 
     // Full frame while ownsLeds().
@@ -325,8 +352,10 @@ class FleetManager {
             _test.frame(
                 now, px,
                 _displayLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : _displayLevel());
-        else if (_upd.running)
+        else if (_upd.running || channelSweep())
             fleet::renderUpdate(_upd.pct, now, px, _displayLevel());
+        else if (_updResult != fleet::UpdateResult::None)
+            fleet::renderUpdateResult(_updResult, (uint8_t)_upd.error, now, px, _displayLevel());
         else if (_batteryOverlay())
             fleet::renderLevel(_batteryPercent(), _ibatMa(), now, px, _displayLevel());
         else if (_offLevel())
@@ -451,6 +480,14 @@ class FleetManager {
     bool _selfUpdate = false;
     fleet::Source _selfSource = fleet::Source::Release;
     uint16_t _selfPr = 0;
+
+    fleet::ChannelSweep _sweep;
+    bool _sweepLeaving = false;  // waiting for the WiFi connection to end
+    uint32_t _sweepLeaveBy = 0;
+    bool _sweepResume = false;  // connect WiFi again after the sweep
+
+    fleet::UpdateResult _updResult = fleet::UpdateResult::None;
+    uint32_t _updResultUntil = 0;
 
     struct UpdateRun {
         bool running = false;
@@ -877,6 +914,7 @@ class FleetManager {
     // ── Update all ───────────────────────────────────────────────────────────
     void _startUpdate(fleet::Source src, uint16_t pr) {
         if (_upd.running) return;
+        _updResult = fleet::UpdateResult::None;
         if (Config::wifiCount() == 0) return _updateFailed(fleet::UpdateError::NoWifi);
         if (_power->updateBlockReason()) return _updateFailed(fleet::UpdateError::LowBattery);
         String tag = src == fleet::Source::Pr ? String("pr-") + pr : String();
@@ -895,6 +933,49 @@ class FleetManager {
         _upd.state = fleet::Update::Failed;
         _upd.error = e;
         Logger::w("[fleet] update failed: %s", fleet::kUpdateErrorNames[(uint8_t)e]);
+        _showResult(fleet::UpdateResult::Failed, millis());
+    }
+
+    void _showResult(fleet::UpdateResult r, uint32_t now) {
+        _updResult = r;
+        _updResultUntil = now + fleet::kUpdateResultMs;
+    }
+
+    // `update` on the bridge: once its repeats are out, the bridge leaves its
+    // WiFi connection (the channel stays fixed while connected), sends the
+    // command on every other channel, returns to its own and connects again.
+    void _tickSweep(uint32_t now) {
+        if (_sweep.held() && !_sweepLeaving && !_sweep.active() && _sender.idle()) {
+            _sweepResume = WiFi.status() == WL_CONNECTED || _wifi->isAttempting();
+            if (_sweepResume) _wifi->suspend();
+            _sweepLeaving = true;
+            _sweepLeaveBy = now + fleet::kSweepLeaveMs;
+        }
+        if (_sweepLeaving) {
+            if (WiFi.status() == WL_CONNECTED) {
+                if ((int32_t)(now - _sweepLeaveBy) < 0) return;
+                Logger::w("[fleet] update: WiFi stays connected, sent on this channel only");
+                _sweepLeaving = false;
+                _sweep.drop();
+                return;
+            }
+            _sweepLeaving = false;
+            uint8_t home = 0;
+            wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+            if (esp_wifi_get_channel(&home, &second) != ESP_OK || home == 0) {
+                Logger::w("[fleet] update: own channel unknown, sent on this channel only");
+                _sweep.drop();
+                if (_sweepResume) _wifi->resume();
+                return;
+            }
+            Logger::i("[fleet] update: sending on channels 1-%u (own channel %u)",
+                      fleet::kSweepLastChannel, home);
+            _sweep.start(home, now);
+        }
+        if (_sweep.tick(now)) {
+            Logger::i("[fleet] update: sent on every channel");
+            if (_sweepResume) _wifi->resume();
+        }
     }
 
     void _tickUpdate() {
@@ -915,6 +996,7 @@ class FleetManager {
             case Updater::State::Idle:
                 Logger::i("[fleet] update: this build is installed already");
                 _upd = UpdateRun{};
+                _showResult(fleet::UpdateResult::Current, millis());
                 break;
             case Updater::State::Error: {
                 fleet::UpdateError e = fleet::UpdateError::Failed;
@@ -922,6 +1004,13 @@ class FleetManager {
                     e = fleet::UpdateError::WifiFailed;
                 else if (_power->updateBlockReason())
                     e = fleet::UpdateError::LowBattery;
+                else if (st.fail == Updater::Fail::Lookup)
+                    e = fleet::UpdateError::Lookup;
+                else if (st.fail == Updater::Fail::NoFile)
+                    e = fleet::UpdateError::NoFile;
+                else if (st.fail == Updater::Fail::Download)
+                    e = fleet::UpdateError::Download;
+                if (st.error) Logger::w("[fleet] update: %s", st.error);
                 _updateFailed(e);
                 break;
             }
@@ -1013,12 +1102,14 @@ class FleetManager {
         io.radioBusy = [this]() { return _game->radioQuiet(); };
         io.nonce = []() { return (uint32_t)esp_random(); };
         // A Buzzerboard bridge applies `charge` and `brightness` at once and
-        // `update` once the repeats are out; `off` and `ap` are for the other
-        // devices. A hub bridge updates itself too, from its own release file
+        // `update` once the repeats and the channel sweep (_tickSweep) are
+        // out; `off` and `ap` are for the other devices. A hub bridge
+        // updates itself too, from its own release file
         // (Updater::firmwareAssetName()), so one `update` covers the whole
         // set. The copies the mesh relays back count as seen.
         io.sent = [this](const fleet::FleetCommandMsg& m) {
             _filter.own(m.nonce, millis());
+            if ((fleet::Op)m.op == fleet::Op::Update) _sweep.hold(m);
             if ((fleet::Op)m.op == fleet::Op::Update && (_fleetDevice || kHubBuild)) {
                 _selfUpdate = true;
                 _selfSource = (fleet::Source)m.arg;

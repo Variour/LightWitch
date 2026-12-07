@@ -236,4 +236,26 @@ inline void renderUpdate(uint8_t percent, uint32_t now, Rgb* px, uint8_t lvl) {
     px[game::kStatusDot] = blue;
 }
 
+// Update result at lvl. Installed (restarted with a new firmware): ring,
+// column and status dot green. Current (it ran the requested build
+// already): ring and status dot green. Failed: ring blinks red, status dot
+// red, and the first `code` column LEDs from LED1 red (the UpdateError
+// number, FleetTypes.h).
+inline void renderUpdateResult(UpdateResult r, uint8_t code, uint32_t now, Rgb* px, uint8_t lvl) {
+    using game::Color;
+    clearFrame(px);
+    if (r == UpdateResult::Failed) {
+        Rgb red = level(game::colorRgb(Color::Red), lvl);
+        if (now % kFaultBlinkMs < kFaultBlinkMs / 2)
+            for (uint8_t i : game::kRingLeds) px[i] = red;
+        fillColumn(px, code, red);
+        px[game::kStatusDot] = red;
+        return;
+    }
+    Rgb green = level(game::colorRgb(Color::Green), lvl);
+    for (uint8_t i : game::kRingLeds) px[i] = green;
+    if (r == UpdateResult::Installed) fillColumn(px, game::kScoreCount, green);
+    px[game::kStatusDot] = green;
+}
+
 }  // namespace fleet
