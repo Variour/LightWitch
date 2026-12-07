@@ -24,6 +24,7 @@ struct HubDev {
     uint16_t n;       // number, 0 = none
     uint16_t pseudo;  // shown for an anonymous device in place of its name
     char name[13];    // display name ("Wal"), empty: unknown or anonymous
+    uint16_t nameNo;  // number in the device name ("buzzer-12-koi": 12), 0 = none
     State state;
     bool inSession;
     bool teacher;
@@ -89,7 +90,7 @@ struct HubView {
     uint16_t answering = 0;
     uint16_t winner = 0;
     bool winnerWrong = false;
-    bool verdictKnown = false;  // race: the winner was rated (right or wrong)
+    bool verdictKnown = false;  // race: winner was rated right
     uint8_t correct = 0;  // choice: right key value 1-5, 0 = none
     uint8_t min = 0, max = 0;
     bool rainbow = false;
@@ -102,7 +103,7 @@ struct HubView {
 
     // Pairing (Lehrer anlernen)
     bool pairing = false;
-    uint8_t pairSeq[8] = {};  // game::Key values; [0] is the square key
+    uint8_t pairSeq[8] = {};  // game::Key values; [0] is the centre key (Mitte)
     uint8_t pairLen = 0;
     uint8_t pairBest = 0;  // keys done by the device furthest along
     int16_t pairBestDev = -1;  // index into dev
@@ -132,7 +133,7 @@ struct HubView {
         opened = false;
         countdownMs = remainingMs = 0;
         answered = answering = winner = 0;
-        winnerWrong = false;
+        winnerWrong = verdictKnown = false;
         correct = 0;
         orderCount = 0;
         valueSum = 0;
@@ -199,6 +200,27 @@ struct HubView {
         }
         for (uint8_t i = 0; i < arrCount; i++) order[i] = arrivals[i].n;
         orderCount = arrCount;
+
+        // Race, closed: winner is the one to rate now ("Ist X richtig?").
+        if (type == game::RoundType::Race && phase == game::Phase::Closed) {
+            uint16_t ask = 0;
+            if (r.winner && !r.winnerWrong) {
+                ask = r.winner;
+                verdictKnown = true;
+            } else if (answering) {
+                ask = answering;
+            } else if (r.winner) {
+                bool past = false;
+                for (uint8_t i = 0; i < orderCount && !ask; i++) {
+                    if (past) ask = order[i];
+                    if (order[i] == r.winner) past = true;
+                }
+            } else if (orderCount) {
+                ask = order[0];
+            }
+            winner = ask;
+            winnerWrong = false;
+        }
     }
 
     const HubDev* byNumber(uint16_t n) const {

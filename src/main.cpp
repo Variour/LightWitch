@@ -56,11 +56,15 @@
 #if !FEATURE_GAME
 #error "FEATURE_DISPLAY needs FEATURE_GAME=1"
 #endif
+#include "display/HubDevices.h"
+#include "display/HubGame.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "update/SdUpdate.h"
 static display::HubUi hubUi;
 static display::HubView hubView;
+static display::HubDevices hubDevices;
+static display::HubGame hubGame;
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 #endif
@@ -940,6 +944,7 @@ void setup() {
         applyAllLights();
     };
     fio.displayBusy = []() { return meshRouter->testActive(); };
+    fio.meshHops = []() { return meshRouter->hops(); };
     fio.updateBusy = []() {
         Updater::State s = Updater::status().state;
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
@@ -1002,6 +1007,12 @@ void setup() {
     gameSession.setLinkExtension(&linkChain);
 #endif
 #if FEATURE_DISPLAY
+    {
+        uint8_t mac[6];
+        WiFi.macAddress(mac);
+        hubDevices.begin(&fleetManager, &gameSession, mac);
+        hubGame.begin(&gameSession, &hubDevices, meshRouter);
+    }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
     // The SD card after the display: on the C5 hub both share the SPI bus,
@@ -1455,7 +1466,9 @@ void loop() {
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
         meshRouter->setSelf(self);
-        meshRouter->setRoot(gameSession.gatewayActive());
+        // The root: the gateway, or the hub running its own session.
+        meshRouter->setRoot(gameSession.gatewayActive() ||
+                            (gameSession.isBridge() && gameSession.bridge().active()));
         // Below full power only while the session holds the radio or the mesh
         // test runs, and never with a WiFi connection.
         meshRouter->setAdaptiveAllowed((gameSession.radioQuiet() || meshRouter->testActive()) &&
@@ -1474,9 +1487,15 @@ void loop() {
             hubSessionAt = now;
         }
         if (!on) hubSessionId = 0;
-        hubView.fill(b, gameSession.isBridge(), gameSession.gatewayActive(), now - hubSessionAt,
-                     now);
+        hubView.fillSession(b, gameSession.isBridge(), gameSession.gatewayActive(),
+                            now - hubSessionAt, now);
+        hubDevices.fill(hubView, b, now);
+        hubGame.fillView(hubView);
+        hubDevices.tick(now);
+        hubGame.tick(now);
         hubUi.tick(hubView, now);
+        display::HubCmd cmd;
+        while (hubUi.popCmd(cmd)) hubGame.handle(cmd, now);
 #if FEATURE_USB_DRIVE
         usbDrive.tick(now);
 #endif
@@ -1603,6 +1622,9 @@ void loop() {
         } else if (meshTestShown) {
             meshTestShown = false;
             applyAllLights();
+        } else if (fleetManager.overridesLeds()) {
+            // Identify, pairing, light off and parked: over the session's LEDs.
+            fleetManager.render(now);
         } else if (gameSession.ownsLeds()) {
             gameSession.render(now);
         } else if (fleetManager.ownsLeds()) {
