@@ -557,7 +557,7 @@ export class BridgeCore extends Emitter {
     const s = this.session;
     if (ev.active) {
       const same = s?.id === ev.session;
-      if (s && !same) this._dropBuzzers();
+      if (s && !same) this._leaveSession();
       // A gateway without the field sends self-anonymous players' values
       // with their number: hidden is the honest name for that.
       this.session = {
@@ -571,13 +571,19 @@ export class BridgeCore extends Emitter {
       };
     } else {
       this.session = null;
-      this.ending = false;
-      this.review = false;
-      this._dropBuzzers();
-      if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
-      this.round = null;
+      this._leaveSession();
     }
     if (JSON.stringify(this._sessionData()) !== was) this._event('session.state', this._sessionData());
+  }
+
+  // What belonged to the session before: its players, waiting buzzers,
+  // round and review.
+  _leaveSession() {
+    this.ending = false;
+    this.review = false;
+    this._dropBuzzers();
+    if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
+    this.round = null;
   }
 
   // A session line nobody asked for (the replay after a hello). The bridge

@@ -131,3 +131,19 @@ test('a session line that differs gets the session again; a state line that diff
   assert.deepEqual([t.sent('game', 'round').at(-1).round, t.sent('game', 'round').at(-1).phase], [r.round, 'announced']);
   assert.equal(t.events('round.state').at(-1).phase, 'announced');
 });
+
+test('a running session of the gateway that the bridge did not open: taken over', async () => {
+  const t = await scriptedReady();
+  await t.run('session.open');
+  await t.run('round.start', { preset: 'choice' });
+  const rounds = t.sent('game', 'round').length;
+  t.push(
+    { ns: 'game', ev: 'session', session: 999, channel: 2, fleet: 0, login: false, active: true, anonymity: 'hidden', ask: false },
+    { ns: 'game', ev: 'state', round: 77, seq: 3, type: 'scale', phase: 'open', changed: false, sinceOpenMs: 100, closedAtMs: null },
+  );
+  await t.tick(50);
+  assert.equal(t.bridge.core.session.id, 999);
+  assert.equal(t.events('round.state').at(-2).phase, 'ended');
+  assert.deepEqual([t.events('round.state').at(-1).round, t.events('round.state').at(-1).adopted], [77, true]);
+  assert.equal(t.sent('game', 'round').length, rounds, 'the old round does not go to the other session');
+});
