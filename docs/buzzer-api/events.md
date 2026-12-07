@@ -19,6 +19,8 @@ and a pseudonym as `player` (mode `secret`, level 3), see
 
 The gateway connection changed: `{connected, simulated, port, firmware, detail}`.
 `detail` is a human-readable line such as "connected to /dev/cu.usbmodem1101".
+`features` lists what the gateway firmware offers beyond the rounds of v1
+(see [`state.get`](commands.md#stateget)).
 
 ### `control.changed`
 
@@ -85,6 +87,7 @@ The round started or changed:
 | `winner`, `verdict`, `answering` | `buzz` rounds |
 | `meta` | as given to `round.start` |
 | `adopted` | true for a round the bridge found running on the gateway after a restart |
+| `scene` | a `scene` round: the scene as given to `round.start` ([Scenes](scenes.md)); `answers` is null, a scene with `buzz` has `winner`, `verdict` and `answering` |
 
 ### `round.tally`
 
@@ -149,3 +152,34 @@ is as the player sees it (after the orientation).
 `{player, key, hold}`: a key of the lead device. `hold` is true for a key
 held for 0.8 s. Suggested meaning: right next, left back, buzz closes the
 open round, a direction held in a closed `choice` reveals that answer.
+
+In a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)):
+`{round, player, name, key}` (plus `hidden`, or `anonymous` with a
+pseudonym as `player`) for every press of a bound key, in order per player.
+`name` is the binding's name; `round` tells it apart from a key of the lead
+device.
+
+## Scenes and direct mode
+
+### `scene.state`
+
+`{players, show}` after `scene.set` and `scene.clear`, and with
+`"players": "all", "show": null` when a round ends every look:
+`players` is `"all"` or the list of numbers, `show` the layers as given or
+null. See [Scenes](scenes.md#look-between-rounds-sceneset-sceneclear).
+
+### `direct.state`
+
+`{players}`: the numbers of the players in direct mode, on every change
+([Direct mode](direct.md)).
+
+### `input.raw`
+
+`{player, key, edge}`: a key of a player in direct mode went `down` or
+`up`. `key` is the key as built on the board, not turned with the
+orientation.
+
+### `input.sensor`
+
+`{player, orientation}`: a player in direct mode holds the buzzer in a new
+orientation (`upright`, `sideways`, `sideways-left`, `flat`).

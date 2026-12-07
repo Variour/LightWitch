@@ -122,5 +122,5 @@ player sees them. `hold` sets how a round deals with turning:
 The look follows the house style of the firmware and is the same for every
 game: a ring for the clock and status, the column for values and results,
 the keys in their direction colours. A game picks presets and options, not
-LED patterns. Free LED scenes per game are planned for a later version of
-the API.
+LED patterns. For key bindings and display rules of your own, see
+[Scenes](scenes.md).

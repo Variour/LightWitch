@@ -31,6 +31,8 @@ is internal and may change with the firmware. Build on the Buzzer API.
 | [Rounds](rounds.md) | the round presets, what the buzzers show, custom input rules |
 | [Anonymity](anonymity.md) | the three levels visible, hidden and secret, and how players choose |
 | [Simulator](simulator.md) | virtual buzzers, the playground page, testing without hardware |
+| [Scenes](scenes.md) | rounds with their own key bindings and display rules, looks between rounds, flashes |
+| [Direct mode](direct.md) | single buzzers as free LED panels with raw keys and orientation |
 | [asyncapi.yaml](asyncapi.yaml) | the machine-readable contract (AsyncAPI 3.0 with JSON Schema) |
 
 ## Terms

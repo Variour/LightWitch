@@ -74,13 +74,28 @@ components:
           type: string
           enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
-            round.end, review.set, sim.add, sim.press, sim.crowd, sim.list]
+            round.end, review.set, scene.set, scene.clear, effect.play, direct.begin, direct.leds, direct.end,
+            sim.add, sim.press, sim.crowd, sim.list, sim.orient]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
           then: { properties: { args: { $ref: '#/components/schemas/HelloArgs' } } }
         - if: { properties: { cmd: { const: round.start } } }
           then: { properties: { args: { $ref: '#/components/schemas/RoundStartArgs' } } }
+        - if: { properties: { cmd: { const: scene.set } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SceneSetArgs' } } }
+        - if: { properties: { cmd: { const: scene.clear } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SceneClearArgs' } } }
+        - if: { properties: { cmd: { const: effect.play } } }
+          then: { properties: { args: { $ref: '#/components/schemas/EffectPlayArgs' } } }
+        - if: { properties: { cmd: { const: direct.begin } } }
+          then: { properties: { args: { $ref: '#/components/schemas/DirectBeginArgs' } } }
+        - if: { properties: { cmd: { const: direct.leds } } }
+          then: { properties: { args: { $ref: '#/components/schemas/DirectLedsArgs' } } }
+        - if: { properties: { cmd: { const: direct.end } } }
+          then: { properties: { args: { $ref: '#/components/schemas/DirectEndArgs' } } }
+        - if: { properties: { cmd: { const: sim.orient } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SimOrientArgs' } } }
 
     HelloArgs:
       type: object
@@ -94,7 +109,8 @@ components:
       type: object
       required: [preset]
       properties:
-        preset: { type: string, enum: [choice, scale, buzz, letgo, move, pause, custom] }
+        preset: { type: string, enum: [choice, scale, buzz, letgo, move, pause, custom, scene] }
+        scene: { $ref: '#/components/schemas/Scene', description: scene only }
         answers:
           oneOf:
             - { type: integer, minimum: 2, maximum: 5 }
@@ -132,7 +148,7 @@ components:
               type: string
               enum: [bad_json, bad_request, unknown_cmd, no_hello, version, bad_args, not_allowed, control_taken,
                 no_session, no_round, bad_round, bad_phase, bad_field, round_fixed, gateway, no_simulator,
-                unknown_player, unauthorized, internal]
+                unknown_player, unsupported, anonymous, unauthorized, internal]
             message: { type: string }
 
     Event:
@@ -143,7 +159,7 @@ components:
           type: string
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
-            input.answer, input.hold, input.key, input.action]
+            input.answer, input.hold, input.key, input.action, scene.state, direct.state, input.raw, input.sensor]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
@@ -161,6 +177,18 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/InputBuzz' } } }
         - if: { properties: { ev: { const: input.key } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputKey' } } }
+        - if: { properties: { ev: { const: bridge.status } } }
+          then: { properties: { data: { $ref: '#/components/schemas/GatewayData' } } }
+        - if: { properties: { ev: { const: input.action } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputAction' } } }
+        - if: { properties: { ev: { const: scene.state } } }
+          then: { properties: { data: { $ref: '#/components/schemas/SceneState' } } }
+        - if: { properties: { ev: { const: direct.state } } }
+          then: { properties: { data: { $ref: '#/components/schemas/DirectState' } } }
+        - if: { properties: { ev: { const: input.raw } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputRaw' } } }
+        - if: { properties: { ev: { const: input.sensor } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputSensor' } } }
 
     SessionData:
       type: object
@@ -213,6 +241,7 @@ components:
         answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
         meta: {}
         adopted: { type: boolean }
+        scene: { $ref: '#/components/schemas/Scene', description: 'preset scene: the scene as given to round.start' }
 
     TallyData:
       type: object
@@ -265,3 +294,200 @@ components:
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         key: { $ref: '#/components/schemas/Key' }
         orientation: { $ref: '#/components/schemas/Orientation' }
+
+    GatewayData:
+      type: object
+      properties:
+        connected: { type: boolean }
+        simulated: { type: boolean }
+        port: { type: [string, 'null'] }
+        firmware: { type: [string, 'null'] }
+        detail: { type: [string, 'null'] }
+        features:
+          type: array
+          items: { type: string }
+          description: 'sorted; scene - display rules, scene.set, effect.play; direct - direct mode. Empty while no gateway is connected'
+
+    Color:
+      type: string
+      description: 'a palette name, a direction colour or #rrggbb'
+      anyOf:
+        - enum: [white, red, green, yellow, blue, magenta, cyan, orange, answer.up, answer.right, answer.down, answer.left, answer.center]
+        - pattern: '^#[0-9a-fA-F]{6}$'
+
+    Layer:
+      type: object
+      required: [zone, pattern]
+      additionalProperties: false
+      properties:
+        zone: { type: string, enum: [all, column, ring, dot, keys] }
+        pattern: { type: string, enum: [off, fill, pulse, blink, bar, run, timer], description: 'bar and run on the column, timer on the column or the ring' }
+        color:
+          description: 'not with off; $choice and $key only in a scene round'
+          anyOf:
+            - { $ref: '#/components/schemas/Color' }
+            - { type: string, enum: [$choice, $key] }
+        level:
+          description: 'bar only; $value in adjust scenes'
+          oneOf:
+            - { type: number, minimum: 0, maximum: 1 }
+            - { const: $value }
+
+    Layers:
+      type: array
+      items: { $ref: '#/components/schemas/Layer' }
+      minItems: 1
+      maxItems: 4
+
+    Binding:
+      type: object
+      required: [do]
+      properties:
+        do: { type: string, enum: [choose, release, buzz, adjust, confirm, action, none] }
+        value: { type: integer, minimum: 1, maximum: 254, description: choose }
+        by: { type: integer, enum: [1, -1], description: adjust }
+        name: { type: string, pattern: '^[a-z0-9_-]{1,24}$', description: action }
+
+    Scene:
+      type: object
+      required: [inputs]
+      additionalProperties: false
+      properties:
+        inputs:
+          type: object
+          propertyNames: { $ref: '#/components/schemas/Key' }
+          additionalProperties: { $ref: '#/components/schemas/Binding' }
+        show:
+          type: object
+          propertyNames: { enum: [announced, open, chosen, closed, right, wrong, turn] }
+          additionalProperties: { $ref: '#/components/schemas/Layers' }
+        value:
+          type: object
+          required: [min, max]
+          description: adjust only; at most 24 steps
+          properties:
+            min: { type: integer, minimum: 0, maximum: 98 }
+            max: { type: integer, minimum: 1, maximum: 99 }
+            start: { type: integer, minimum: 0, maximum: 99 }
+
+    Target:
+      description: 'all - every player but the lead device; or the listed players'
+      oneOf:
+        - { const: all }
+        - type: object
+          required: [players]
+          properties:
+            players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, uniqueItems: true }
+
+    SceneSetArgs:
+      type: object
+      required: [show]
+      properties:
+        target: { $ref: '#/components/schemas/Target' }
+        show: { $ref: '#/components/schemas/Layers' }
+
+    SceneClearArgs:
+      type: object
+      properties:
+        target: { $ref: '#/components/schemas/Target' }
+
+    EffectPlayArgs:
+      type: object
+      required: [effect]
+      properties:
+        target: { $ref: '#/components/schemas/Target' }
+        effect: { const: flash }
+        color: { $ref: '#/components/schemas/Color' }
+        ms: { type: integer, minimum: 100, maximum: 2000, default: 300 }
+
+    DirectBeginArgs:
+      type: object
+      required: [players]
+      properties:
+        players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, maxItems: 10, uniqueItems: true }
+
+    DirectEndArgs:
+      type: object
+      properties:
+        players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, uniqueItems: true }
+
+    DirectLedsArgs:
+      type: object
+      required: [player]
+      description: the whole picture - fill first, then the zones; LEDs it does not name are dark
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        fill: { $ref: '#/components/schemas/Color' }
+        column:
+          oneOf:
+            - { $ref: '#/components/schemas/Color' }
+            - { type: array, items: { $ref: '#/components/schemas/Color' }, minItems: 1, maxItems: 24, description: index 0 at the bottom }
+        ring:
+          oneOf:
+            - { $ref: '#/components/schemas/Color' }
+            - { type: array, items: { $ref: '#/components/schemas/Color' }, minItems: 1, maxItems: 4, description: 'lower left, upper left, upper right, lower right' }
+        dot: { $ref: '#/components/schemas/Color' }
+        keys:
+          type: object
+          propertyNames: { enum: [up, right, down, left, center] }
+          additionalProperties: { $ref: '#/components/schemas/Color' }
+
+    SimOrientArgs:
+      type: object
+      required: [player, orientation]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        orientation: { type: string, enum: [upright, sideways, sideways-left, flat] }
+
+    InputAction:
+      description: a key of the lead device, or an action key of a scene round
+      oneOf:
+        - type: object
+          required: [player, key, hold]
+          properties:
+            player: { type: integer, minimum: 1, maximum: 999 }
+            key: { $ref: '#/components/schemas/Key' }
+            hold: { type: boolean }
+        - type: object
+          required: [round, player, name, key]
+          properties:
+            round: { type: integer }
+            player: { $ref: '#/components/schemas/Player' }
+            anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
+            hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
+            name: { type: string }
+            key: { $ref: '#/components/schemas/Key' }
+
+    SceneState:
+      type: object
+      required: [players, show]
+      properties:
+        players:
+          oneOf:
+            - { const: all }
+            - { type: array, items: { type: integer, minimum: 1, maximum: 999 } }
+        show:
+          oneOf:
+            - { $ref: '#/components/schemas/Layers' }
+            - { type: 'null' }
+
+    DirectState:
+      type: object
+      required: [players]
+      properties:
+        players: { type: array, items: { type: integer, minimum: 1, maximum: 999 } }
+
+    InputRaw:
+      type: object
+      required: [player, key, edge]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        key: { type: string, description: 'the key as built on the board: buzz, up, right, down, left, center, or l1, l2, r1, r2' }
+        edge: { type: string, enum: [down, up] }
+
+    InputSensor:
+      type: object
+      required: [player, orientation]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        orientation: { type: string, enum: [upright, sideways, sideways-left, flat] }
