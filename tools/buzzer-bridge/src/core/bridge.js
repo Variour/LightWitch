@@ -15,11 +15,13 @@ import { systemClock } from './clock.js';
 import { ApiError, bad } from './errors.js';
 import { buildRound } from './presets.js';
 import { ANSWER_KEYS, keyFromGateway, orientationFromGateway } from './names.js';
+import { gatewayFeatures, statsOf } from './gateway-info.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
 const HOLD_STATES = ['out', 'holding', 'released'];
 const ANONYMITY = ['hidden', 'secret'];
+const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's state is known after this
 
 const isInt = (v) => Number.isInteger(v);
 
@@ -44,21 +46,31 @@ export class BridgeCore extends Emitter {
     this.round = null;
     this.nextRoundId = 1 + Math.floor(random() * 60000);
     this.tallyQueued = false;
+    // The gateway counts as connected once the bridge knows its session
+    // state: after its hello and the session replay that follows it.
+    this.gatewayReady = false;
+    this.replayTimer = null;
+    this.stats = null; // counters of the last pong
 
     link.on('hello', (h) => this._onHello(h));
     link.on('event', (ev) => this._onGateway(ev));
-    link.on('disconnected', () => this._event('bridge.status', this.status()));
+    link.on('disconnected', () => {
+      this._linkDown();
+      this._event('bridge.status', this.status());
+    });
     link.on('status', () => this._event('bridge.status', this.status()));
   }
 
   // ── State ────────────────────────────────────────────────────────────────
   status() {
-    const h = this.link.hello;
+    const h = this.link.connected && this.gatewayReady ? this.link.hello : null;
     return {
-      connected: this.link.connected,
+      connected: !!h,
       simulated: !!this.link.port?.simulated,
       port: this.link.port?.path ?? null,
-      firmware: this.link.connected && h ? h.fw : null,
+      firmware: h?.fw ?? null,
+      mac: h?.mac ?? null,
+      features: h ? gatewayFeatures(h) : [],
       detail: this.link.transportStatus || null,
     };
   }
@@ -67,7 +79,7 @@ export class BridgeCore extends Emitter {
     return {
       api: API_VERSION,
       bridge: this.version,
-      gateway: this.status(),
+      gateway: { ...this.status(), stats: this.stats },
       session: this._sessionData(),
       players: [...this.players.values()].sort((a, b) => a.number - b.number).map((p) => this._playerData(p)),
       round: this.round ? this._roundData() : null,
@@ -346,14 +358,41 @@ export class BridgeCore extends Emitter {
   }
 
   _onHello() {
+    this.gatewayReady = false;
+    this.stats = null;
+    this.clock.clearTimeout(this.replayTimer);
+    this.replayTimer = this.clock.setTimeout(() => this._replayDone(), REPLAY_WAIT_MS);
+  }
+
+  // The gateway's session state is known: it counts as connected.
+  _replayDone() {
+    this.clock.clearTimeout(this.replayTimer);
+    this.replayTimer = null;
+    if (this.gatewayReady || !this.link.connected) return;
+    this.gatewayReady = true;
     this._event('bridge.status', this.status());
   }
 
+  _linkDown() {
+    this.clock.clearTimeout(this.replayTimer);
+    this.replayTimer = null;
+    this.gatewayReady = false;
+    this.stats = null;
+  }
+
   _onGateway(ev) {
+    if (ev.ns === 'link') {
+      if (ev.ev === 'pong') this.stats = statsOf(ev);
+      return;
+    }
     if (ev.ns !== 'game') return;
     switch (ev.ev) {
-      case 'session':
-        return this._onSession(ev);
+      case 'session': {
+        const replay = ev.id === undefined && this.replayTimer !== null;
+        this._onSession(ev);
+        if (replay) this._replayDone();
+        return;
+      }
       case 'join':
         return this._onJoin(ev);
       case 'admitted':

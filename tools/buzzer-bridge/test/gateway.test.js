@@ -28,3 +28,36 @@ test('requestAll: several commands in one write, one promise each', async () => 
   assert.deepEqual(t.writes.slice(before)[0].map((c) => c.cmd), ['session', 'round']);
   assert.deepEqual(got, ['session', 'state']);
 });
+
+test('gateway status: mac, features from the hello, stats from the last ping', async () => {
+  const t = await scriptedReady({
+    hello: { spaces: { link: 0, game: 0, config: 0, fleet: 0, test: 0 }, caps: ['scene', 'direct'], mac: '02:5a:00:00:00:99' },
+  });
+  let g = (await t.run('state.get')).data.gateway;
+  assert.equal(g.connected, true);
+  assert.equal(g.mac, '02:5a:00:00:00:99');
+  assert.equal(g.firmware, 'aaaa0001');
+  assert.deepEqual(g.features, ['config', 'countdown', 'direct', 'fleet', 'scene', 'verdict']);
+  assert.equal(g.stats, null);
+  await t.tick(2500);
+  g = (await t.run('state.get')).data.gateway;
+  assert.deepEqual(g.stats, { uptimeMs: 5000, rxFrames: 10, txFrames: 20, rxOverflow: 0, dropped: 1 });
+  assert.equal(t.events('bridge.status').at(-1).stats, undefined, 'no stats in the event');
+
+  const old = await scriptedReady({ hello: { proto: 1, spaces: { link: 0, game: 0 } } });
+  assert.deepEqual((await old.run('state.get')).data.gateway.features, []);
+});
+
+test('connected only once the session replay is in', async () => {
+  const running = { ns: 'game', ev: 'session', session: 42, channel: 3, fleet: 0, login: false, active: true, anonymity: 'hidden', ask: false };
+  const t = await scriptedReady({ replay: [running] });
+  const order = t.got.filter((m) => m.ev === 'session.state' || m.ev === 'bridge.status').map((m) => [m.ev, m.data.connected ?? m.data.active]);
+  assert.deepEqual(order, [['session.state', true], ['bridge.status', true]], 'the session comes before connected');
+  assert.equal(t.bridge.core.snapshot().session.channel, 3);
+
+  const silent = await scriptedReady({ replay: [] });
+  assert.equal(silent.events('bridge.status').length, 0);
+  assert.equal(silent.bridge.core.status().connected, false);
+  await silent.tick(500);
+  assert.equal(silent.events('bridge.status').at(-1).connected, true, '500 ms after a hello without replay');
+});

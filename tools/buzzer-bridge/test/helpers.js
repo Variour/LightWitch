@@ -110,10 +110,10 @@ export function scripted({ hello = {}, replay = [NO_SESSION], answer = () => und
   return { ...t, g, transport, writes, push, sent };
 }
 
-// hello as controller on a scripted gateway.
+// hello as controller on a scripted gateway, before the gateway's hello.
 export async function scriptedReady(opts) {
   const t = scripted(opts);
-  await t.tick(50);
   await t.run('hello', { api: 1, client: 'test', role: 'control' });
+  await t.tick(50);
   return t;
 }
