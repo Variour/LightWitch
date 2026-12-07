@@ -5,8 +5,10 @@
 // and pseudonyms (mode secret).
 //
 // The buzzers follow the round presets of docs/usb-link.md in a simplified
-// form; there is no radio, no loss and no LED output. Runs in Node and in
-// the browser.
+// form; there is no radio, no loss and no LED output. The `config` and
+// `fleet` lines get the firmware's answers; the simulator keeps no WiFi
+// passwords and its buzzers do not act on fleet commands. Runs in Node and
+// in the browser.
 import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LineSplitter, parseLine, serialize } from '../core/lines.js';
@@ -19,6 +21,13 @@ const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo'];
 const PHASES = ['announced', 'open', 'closed'];
 const SELF_ANON_MIN = 3;
 const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
+const STATUS_EVERY_MS = 10000; // every admitted buzzer reports its status this often
+const TARGETS = ['store', 'event'];
+const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
+const HOLDS = ['frei', 'waehlen', 'auto', 'hochkant', 'quer', 'liegend', 'fest'];
+const LAGEN = ['hochkant', 'quer', 'quer-links', 'liegend'];
+// The orientations that meet a required hold without allow.
+const MEETS = { hochkant: ['hochkant'], quer: ['quer', 'quer-links'], liegend: ['liegend'] };
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -42,11 +51,17 @@ export class SimGateway extends Emitter {
     this.crowdCfg = { on: false, minMs: 800, maxMs: 6000 };
     this.crowdTimers = [];
     this.tally = { round: 0, sent: {}, answered: null };
+    // What the console asks of the orientation: hold and allow of the last
+    // round, also an idle one.
+    this.request = { hold: 'frei', allow: null };
+    // The device on the USB cable.
+    this.own = { number: null, wifi: [], target: 'store' };
   }
 
   // ── Transport ────────────────────────────────────────────────────────────
   start() {
     this.running = true;
+    this.statusTimer = this.clock.setInterval(() => this._statusRound(), STATUS_EVERY_MS);
     this.clock.setTimeout(() => {
       this.emit('status', 'simulator');
       this.emit('open', { path: 'simulator', simulated: true });
@@ -56,6 +71,7 @@ export class SimGateway extends Emitter {
   async stop() {
     this.running = false;
     this.linked = false;
+    this.clock.clearInterval(this.statusTimer);
     this._cancelCrowd();
     this.emit('close');
   }
@@ -99,10 +115,13 @@ export class SimGateway extends Emitter {
         chosen: !lead && !isNamed,
         lead: !!lead,
         lage: 'hochkant',
+        belegung: 'hochkant',
+        offer: null,
         bat: 60 + Math.floor(this.random() * 40),
         rssi: -40 - Math.floor(this.random() * 35),
         admitted: false,
         asked: false,
+        target: 'store',
       };
       this._clearValue(d);
       this.devices.push(d);
@@ -126,6 +145,35 @@ export class SimGateway extends Emitter {
     return { ...this.crowdCfg };
   }
 
+  // Buzzer n comes to stand in orientation lage (hochkant, quer, quer-links,
+  // liegend). It follows the request: auto takes the mapping, waehlen offers
+  // it (enter takes it), the others keep it.
+  turn(n, lage) {
+    const d = this._dev(n);
+    if (!d || !LAGEN.includes(lage)) return false;
+    d.lage = lage;
+    d.offer = null;
+    const { hold } = this.request;
+    if (lage !== 'liegend' && this._allowed(lage) && lage !== d.belegung) {
+      if (hold === 'auto') d.belegung = lage;
+      else if (hold === 'waehlen') d.offer = lage;
+    }
+    this._deviceLine(d);
+    return true;
+  }
+
+  _allowed(lage) {
+    const { hold, allow } = this.request;
+    const set = allow ?? MEETS[hold] ?? null;
+    return !set || set.includes(lage);
+  }
+
+  // Whether buzzer d stands as a required hold asks; a device that does not
+  // is locked.
+  _meets(d) {
+    return !MEETS[this.request.hold] || this._allowed(d.lage);
+  }
+
   list() {
     return this.devices.map((d) => ({
       mac: d.mac,
@@ -139,7 +187,7 @@ export class SimGateway extends Emitter {
 
   // A key of buzzer n (or the buzzer with that mac). Keys: buzz, up, right,
   // down, left, enter.
-  press(who, key) {
+  press(who, key, { hold = false } = {}) {
     const d = typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
     if (!d || !KEY_NAMES.includes(key)) return false;
     const s = this.session;
@@ -148,12 +196,30 @@ export class SimGateway extends Emitter {
       if (s.login && (key === 'buzz' || d.lead)) this._join(d);
       return true;
     }
-    if (d.lead) {
-      this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: false });
+    // The lead device: a key held 0.8 s is a command, never the centre key
+    // nor a key the running round uses held; a short press plays like any
+    // device (its value lines carry teacher and arr 0, it counts nowhere).
+    if (d.lead && hold) {
+      if (key !== 'enter' && !this._heldInRound(key)) this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: true });
       return true;
     }
+    // An open offer: enter takes the orientation and does nothing else.
+    if (d.offer) {
+      if (key === 'enter') {
+        d.belegung = d.offer;
+        d.offer = null;
+        this._deviceLine(d);
+      }
+      return true;
+    }
+    if (!this._meets(d)) return true;
     const r = this.round;
     if (!r || r.type === 'idle') {
+      // The big button says "here" while login is open.
+      if (s.login && key === 'buzz') {
+        this._join(d);
+        return true;
+      }
       // Up plays with the animal name, Down anonymously, while the console
       // asks for the choice.
       if (s.login && s.ask && (key === 'up' || key === 'down')) {
@@ -200,7 +266,9 @@ export class SimGateway extends Emitter {
       return this._error(c, 'unknown_cmd', 'link commands: hello, ping, bye');
     }
     if (!this.linked) return;
-    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game');
+    if (c.ns === 'config') return this._config(c);
+    if (c.ns === 'fleet') return this._fleet(c);
+    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game, config, fleet');
     const fn = {
       session: () => this._cmdSession(c),
       end: () => this._cmdEnd(c),
@@ -209,7 +277,11 @@ export class SimGateway extends Emitter {
       round: () => this._cmdRound(c),
       answering: () => this._cmdAnswering(c),
       countdown: () => this._cmdCountdown(c),
-      number: () => this._reply(c, 'number', { n: null }),
+      number: () => {
+        if (c.n !== undefined && c.n !== null && !(Number.isInteger(c.n) && c.n >= 1 && c.n <= 999)) return this._error(c, 'bad_field', 'n must be 1-999 or null', 'n');
+        if (c.n !== undefined) this.own.number = c.n;
+        this._reply(c, 'number', { n: this.own.number });
+      },
       review: () => {
         if (typeof c.on !== 'boolean') return this._error(c, 'bad_field', 'on must be a boolean', 'on');
         if (!this.session) return this._error(c, 'no_session', 'no active session');
@@ -224,10 +296,11 @@ export class SimGateway extends Emitter {
     this.linked = true;
     this._reply(c, 'hello', {
       link: 0,
-      spaces: { link: 0, game: 0 },
+      spaces: { link: 0, game: 0, config: 0, fleet: 0 },
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
+      caps: ['lage2'],
       uptimeMs: this._now() - this.bootAt,
     });
     this._sessionLine({});
@@ -236,6 +309,67 @@ export class SimGateway extends Emitter {
     this.tally.round = 0;
     for (const d of this.devices) if (d.admitted && d.hasValue) this._valueLine(d, true);
     this._flushTally();
+    this._fleetStatus();
+  }
+
+  // ── config and fleet ─────────────────────────────────────────────────────
+  _config(c) {
+    if (c.cmd === 'get') {
+      return this._reply(c, 'config', {
+        wifiCount: this.own.wifi.length, token: false, target: this.own.target, look: false, name: 'buzzer-sim',
+        number: this.own.number, fw: FW, role: 'player',
+      });
+    }
+    if (c.cmd === 'wifi') {
+      if (!Array.isArray(c.networks)) return this._error(c, 'bad_field', 'networks must be an array', 'networks');
+      if (c.networks.length > 5) return this._error(c, 'bad_field', 'at most 5 networks', 'networks');
+      const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v).length : -1);
+      for (const n of c.networks) {
+        if (bytes(n?.ssid) < 1 || bytes(n.ssid) > 32) return this._error(c, 'bad_field', 'ssid must be 1-32 bytes', 'ssid');
+        const p = bytes(n.pass);
+        if (p < 0 || (p !== 0 && (p < 8 || p > 63))) return this._error(c, 'bad_field', 'pass must be "" or 8-63 bytes', 'pass');
+      }
+      this.own.wifi = c.networks.map((n) => n.ssid);
+      return this._reply(c, 'wifi', { ok: true, count: this.own.wifi.length });
+    }
+    return this._error(c, 'unknown_cmd', 'simulator config commands: get, wifi');
+  }
+
+  _fleet(c) {
+    const bad = (field, msg) => this._error(c, 'bad_field', msg, field);
+    if (c.cmd === 'update') {
+      if (c.source === 'release') {
+        if (c.pr !== undefined) return bad('pr', 'pr only with source pr');
+      } else if (c.source === 'pr') {
+        if (!Number.isInteger(c.pr) || c.pr < 1 || c.pr > 65535) return bad('pr', 'pr must be 1-65535');
+      } else return bad('source', 'source must be release or pr');
+    } else if (c.cmd === 'charge') {
+      if (!TARGETS.includes(c.target)) return bad('target', 'target must be store or event');
+    } else if (c.cmd === 'ap') {
+      if (typeof c.mac !== 'string' || !MAC_RE.test(c.mac.toLowerCase())) return bad('mac', 'mac must look like 02:00:00:00:00:11');
+    } else if (c.cmd === 'brightness') {
+      if (!Number.isInteger(c.level) || c.level < 0 || c.level > 255) return bad('level', 'level must be 0-255');
+    } else if (c.cmd !== 'off') {
+      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness');
+    }
+    if (c.cmd !== 'brightness' && this.session) return this._error(c, 'session_active', 'the radio belongs to the game session');
+    this._reply(c, 'sent');
+    if (c.cmd === 'charge') {
+      this.own.target = c.target;
+      for (const d of this.devices) d.target = c.target;
+      this._fleetStatus();
+    }
+  }
+
+  // The fleet status of every buzzer, outside a game session.
+  _fleetStatus() {
+    if (this.session) return;
+    for (const d of this.devices) {
+      this._out({
+        ns: 'fleet', ev: 'status', mac: d.mac, n: d.storedN || null, state: 'active', bat: d.bat, vbat: 3500 + d.bat * 7,
+        chg: 'discharging', target: d.target, usb: false, wifi: false, fw: FW, upd: 'idle', pct: 0, updErr: '', err: 0, rssi: d.rssi, age: 0,
+      });
+    }
   }
 
   _sessionLine(c) {
@@ -305,10 +439,10 @@ export class SimGateway extends Emitter {
   }
 
   _join(d) {
-    if (!this.session || d.admitted) return;
+    if (!this.session) return;
     const line = {
       ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
-      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage,
+      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
     };
     if (d.lead) line.teacher = true;
     this._out(line);
@@ -341,10 +475,16 @@ export class SimGateway extends Emitter {
     this._reply(c, 'released', { mac: c.mac });
   }
 
+  // The status every admitted buzzer sends now and then.
+  _statusRound() {
+    if (!this.session || this.session.ending) return;
+    for (const d of this.devices) if (d.admitted) this._deviceLine(d);
+  }
+
   _deviceLine(d) {
     const line = {
       ns: 'game', ev: 'device', n: d.n, mac: d.mac, fw: FW, proto: 2, bat: d.bat, chg: false, rssi: d.rssi,
-      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage,
+      round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
     };
     if (d.lead) line.teacher = true;
     this._out(line);
@@ -357,7 +497,13 @@ export class SimGateway extends Emitter {
     const idle = c.type === 'idle';
     if (!idle && !PHASES.includes(c.phase)) return this._error(c, 'bad_field', 'phase must be announced, open or closed', 'phase');
     const phase = idle ? 'closed' : c.phase;
-    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start });
+    if (c.start !== undefined) {
+      if (c.type !== 'scale' || c.via === 'tilt' || c.display === 'rainbow') return this._error(c, 'bad_field', 'only for scale with keys and zones', 'start');
+      if (!Number.isInteger(c.start) || c.start < c.min || c.start > c.max) return this._error(c, 'bad_field', 'start must be min-max', 'start');
+    }
+    const holdErr = this._checkHold(c, idle);
+    if (holdErr) return this._error(c, 'bad_field', holdErr[1], holdErr[0]);
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start });
     let winner = 0;
     if (c.winner !== undefined) {
       if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
@@ -377,6 +523,7 @@ export class SimGateway extends Emitter {
       };
       this.arrivals = 0;
       for (const d of this.devices) this._clearValue(d);
+      this._applyRequest(c.hold ?? 'frei', c.allow ?? null);
       this.tally = { round: 0, sent: {}, answered: null };
       changed = true;
       this._enterPhase(this.round, phase, c.openInMs ?? 0);
@@ -396,6 +543,37 @@ export class SimGateway extends Emitter {
     }
     this._stateLine(c, changed);
     if (this._summedType()) this._flushTally();
+  }
+
+  // hold and allow of a round command: [field, message] or null.
+  _checkHold(c, idle) {
+    if (c.hold !== undefined && !HOLDS.includes(c.hold)) return ['hold', `hold must be one of ${HOLDS.join(', ')}`];
+    if (idle && c.hold === 'fest') return ['hold', 'hold fest does not go with idle'];
+    if (c.allow === undefined) return null;
+    const a = c.allow;
+    if (!Array.isArray(a) || a.length === 0 || !a.every((l) => LAGEN.includes(l))) return ['allow', 'allow lists hochkant, quer, quer-links, liegend'];
+    if (new Set(a).size !== a.length) return ['allow', 'allow names an orientation twice'];
+    if (!c.hold || c.hold === 'frei' || c.hold === 'fest') return ['allow', 'allow does not go with hold frei or fest'];
+    if (MEETS[c.hold] && !a.some((l) => MEETS[c.hold].includes(l))) return ['allow', 'allow must hold the orientation of hold'];
+    return null;
+  }
+
+  // A new round's request: required holds switch every mapping at once,
+  // waehlen offers, auto follows.
+  _applyRequest(hold, allow) {
+    this.request = { hold, allow };
+    for (const d of this.devices) {
+      if (!d.admitted || d.lead) continue;
+      const was = d.belegung;
+      d.offer = null;
+      if (hold === 'hochkant' || hold === 'liegend') d.belegung = hold;
+      else if (hold === 'quer') d.belegung = d.lage === 'quer-links' ? 'quer-links' : 'quer';
+      else if ((hold === 'auto' || hold === 'waehlen') && d.lage !== 'liegend' && d.lage !== d.belegung && this._allowed(d.lage)) {
+        if (hold === 'auto') d.belegung = d.lage;
+        else d.offer = d.lage;
+      }
+      if (d.belegung !== was) this._deviceLine(d);
+    }
   }
 
   _enterPhase(r, phase, openInMs) {
@@ -559,8 +737,20 @@ export class SimGateway extends Emitter {
     }
   }
 
+  // A key the running round uses held: buzz in a letgo, the round's keys in
+  // a move, the directions in a stepping scale.
+  _heldInRound(key) {
+    const r = this.round;
+    if (!r || r.type === 'idle') return false;
+    if (r.type === 'letgo') return key === 'buzz';
+    if (r.type === 'move') return key in r.keys;
+    if (r.type === 'scale') return !r.tilt && DIRS.includes(key);
+    return false;
+  }
+
   _report(d, r, v, { late = false } = {}) {
-    if (!d.hasValue || (r.type === 'letgo' && v === 2)) d.arr = ++this.arrivals;
+    if (d.lead) d.arr = 0;
+    else if (!d.hasValue || (r.type === 'letgo' && v === 2)) d.arr = ++this.arrivals;
     d.hasValue = true;
     d.value = v;
     d.vseq = (d.vseq % 255) + 1;
@@ -585,7 +775,7 @@ export class SimGateway extends Emitter {
   }
 
   _summed(d) {
-    return this._summedType() && (this.round.anonymous || (!this._hidden() && this._selfAnon(d)));
+    return !d.lead && this._summedType() && (this.round.anonymous || (!this._hidden() && this._selfAnon(d)));
   }
 
   _pseudonym(d) {
@@ -612,6 +802,7 @@ export class SimGateway extends Emitter {
     const o = { ns: 'game', ev: 'value', n: d.n, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late, rssi: d.rssi, bat: d.bat, lage: d.lage };
     if (d.answerTaken) o.answer = true;
     if (this._selfAnon(d)) o.hidden = true;
+    if (d.lead) o.teacher = true;
     this._out(o);
   }
 

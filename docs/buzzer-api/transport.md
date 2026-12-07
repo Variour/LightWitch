@@ -28,6 +28,10 @@ JSON in UTF-8, one message per WebSocket frame, at most 64 KB. Three kinds:
 
 - `id` is a number or a string of your choice; the reply carries it as `re`.
   Replies to one client come in the order of its commands.
+- An error caused by a refusal of the gateway carries `field` when the
+  gateway named the field it refused:
+  `{"code": "bad_field", "message": "…", "field": "keys"}`. See
+  [Commands](commands.md#errors) for the codes.
 - `t` is the bridge's clock in ms since it started.
 - A client ignores fields it does not know. Version 1 grows only by new
   fields, events and commands.

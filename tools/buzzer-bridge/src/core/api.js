@@ -5,7 +5,8 @@
 // Client: { send(message), name, role } — send gets plain objects.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
-import { keyToGateway, KEYS } from './names.js';
+import { keyToGateway, orientationToGateway, KEYS, ORIENTATIONS } from './names.js';
+import { fleetBrightness, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 
 const ROLES = ['view', 'control'];
 
@@ -129,16 +130,27 @@ export class ApiHost {
       'session.anonymity': c((a) => core.sessionAnonymity(a)),
       'session.ask': c((a) => core.sessionAsk(a)),
       'session.end': c(() => core.sessionEnd()),
+      'session.admission': c((a) => core.sessionAdmission(a)),
       'player.release': c((a) => core.playerRelease(a)),
+      'player.admit': c((a) => core.playerAdmit(a)),
+      'player.renumber': c((a) => core.playerRenumber(a)),
       'round.start': c((a) => core.roundStart(a)),
-      'round.open': c(() => core.roundOpen()),
+      'round.open': c((a) => core.roundOpen(a)),
       'round.close': c(() => core.roundClose()),
       'round.reveal': c((a) => core.roundReveal(a)),
       'round.winner': c((a) => core.roundWinner(a)),
       'round.answering': c((a) => core.roundAnswering(a)),
       'round.countdown': c((a) => core.roundCountdown(a)),
-      'round.end': c(() => core.roundEnd()),
+      'round.end': c((a) => core.roundEnd(a)),
       'review.set': c((a) => core.reviewSet(a)),
+      'gateway.number': c((a) => gatewayNumber(core, a)),
+      'gateway.wifi': c((a) => gatewayWifi(core, a)),
+      'gateway.config': c(() => gatewayConfig(core)),
+      'fleet.update': c((a) => fleetUpdate(core, a)),
+      'fleet.charge': c((a) => fleetCharge(core, a)),
+      'fleet.off': c(() => fleetOff(core)),
+      'fleet.maintenance': c((a) => fleetMaintenance(core, a)),
+      'fleet.brightness': c((a) => fleetBrightness(core, a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
@@ -149,7 +161,13 @@ export class ApiHost {
       'sim.press': simCmd((a) => {
         if (!KEYS.includes(a.key)) throw bad(`key must be one of ${KEYS.join(', ')}`);
         const who = a.player ?? a.mac;
-        if (!this.sim.press(who, keyToGateway(a.key))) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        if (a.hold !== undefined && typeof a.hold !== 'boolean') throw bad('hold must be a boolean');
+        if (!this.sim.press(who, keyToGateway(a.key), { hold: a.hold === true })) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
+      }),
+      'sim.turn': simCmd((a) => {
+        if (!ORIENTATIONS.includes(a.orientation)) throw bad(`orientation must be one of ${ORIENTATIONS.join(', ')}`);
+        if (!this.sim.turn(a.player, orientationToGateway(a.orientation))) throw new ApiError('unknown_player', 'no such virtual buzzer in the session');
         return {};
       }),
       'sim.crowd': simCmd((a) => {
@@ -164,6 +182,6 @@ export class ApiHost {
 }
 
 export function errorData(err) {
-  if (err instanceof ApiError) return { code: err.code, message: err.message };
+  if (err instanceof ApiError) return { code: err.code, message: err.message, ...(err.field ? { field: err.field } : {}) };
   return { code: 'internal', message: String(err?.message ?? err) };
 }
