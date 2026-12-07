@@ -1513,7 +1513,7 @@ class Link : public Bridge::Listener {
                 t.map[n / 8] |= (uint8_t)(1u << (n % 8));
             }
         if (!ok)
-            _badField(id, cmd, "targets", "targets must be null or a list of 1-64 numbers 1-999");
+            _badField(id, cmd, "targets", "targets must be null or a list of 1-60 numbers 1-999");
         return ok;
     }
 
@@ -1562,12 +1562,10 @@ class Link : public Bridge::Listener {
             return _badField(id, "effect", "ms", "ms must be 100-2000");
         if (_bridge->effect(t, rgb, (uint16_t)ms, now) != Bridge::Err::None)
             return _error(id, "no_session", "game", "effect", nullptr, "no active session");
+        // The reply echoes targets only, so kTargetsMax of them fit an event line.
         JsonDocument d;
         _head(d, "game", "effect", id);
         d["targets"] = o["targets"];
-        d["effect"] = e;
-        d["color"] = o["color"];
-        d["ms"] = ms;
         _enqueue(d);
     }
 

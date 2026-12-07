@@ -146,7 +146,7 @@ static constexpr uint32_t kLockPulseMs = 2000;
 static constexpr uint8_t kSceneLooks = 8;
 // firmware: numbers a `game scene` or `game effect` line lists at most, so
 // its reply fits an event line; null reaches every device.
-static constexpr uint8_t kTargetsMax = 64;
+static constexpr uint8_t kTargetsMax = 60;
 // firmware: a flash goes out kEffectRepeats times, kEffectRepeatMs apart,
 // with one seq.
 static constexpr uint8_t kEffectRepeats = 3;
