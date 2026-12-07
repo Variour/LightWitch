@@ -20,7 +20,10 @@ esp32c3 build does not.
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
 
 - `link hello` makes the device the bridge until its next restart. Its reply
-  lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`.
+  lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
+  and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
+  `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
+  `game round`").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
   `hello`, a soft white pulse runs from the USB-C end down the column over the
   device's own colours (`config look`), or over blue without them.

@@ -642,6 +642,9 @@ class Link : public Bridge::Listener {
             spaces["link"] = kLinkVersion;
             spaces["game"] = kGameVersion;
             if (_ext) _ext->addSpaces(spaces);
+            // Features beyond the namespace versions: "lage2" = hold waehlen,
+            // allow, hold with idle and belegung (2026-12-07).
+            d["caps"].to<JsonArray>().add("lage2");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
