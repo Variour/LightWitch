@@ -101,6 +101,7 @@ All current `MsgType` payloads were audited against `MeshManager::_onRecv`.
 | `QuizTeacher` | `QuizTeacherMsg` fixed 17 bytes | `len` must be exactly 17 | Game session. Teacher device to bridge: one key press, sent 3 times 40 ms apart with one `seq`. |
 | `MeshBeacon` | `BeaconMsg` fixed-size, 29 bytes, `ver` 1 | exact `sizeof(BeaconMsg)` and `ver == 1` | Mesh routing (docs/mesh-routing.md). Every game build to its neighbours, never relayed. |
 | `MeshTopo` | `TopoMsg` fixed-size, 36 bytes, `ver` 1 | exact `sizeof(TopoMsg)` and `ver == 1` | Mesh routing. Device to the root over the tree. |
+| `MeshFleetUp` | `FleetUpMsg` fixed-size, 30 bytes, `ver` 1 | exact `sizeof(FleetUpMsg)`, `ver == 1` and a `FleetStatus` inside | Mesh routing. A device's `FleetStatus` with its MAC, from its parent to the root over the tree. |
 | `MeshTrace` | `TraceMsg` fixed-size, 7 bytes, `ver` 1 | exact `sizeof(TraceMsg)` and `ver == 1` | Mesh test. Root to all over the tree. |
 
 ## The `Hello` exception
@@ -146,6 +147,7 @@ The `Fleet*` types belong to the fleet package (`src/fleet/`: charging mode, tra
 - `FleetStatus`: device number, state (`active`, `charging`, `standby`), battery percent and mV, charge status, charge target, USB and WiFi flags, firmware build, fleet update state, percent and error, error bits. Only a detected Buzzerboard sends it, and not in a game session.
 - `FleetCommand`: a nonce (receivers act once per nonce, for 10 s), an op (`update` with source release or PR number, `charge` with target, `off`, `ap` with minutes, `brightness` with 0-255) and 0-32 target MACs (0 = every device). Only a detected Buzzerboard acts on it, in a game session only on `brightness`; any device can be the bridge that sends it.
 - A received `FleetStatus` counts as "peer heard" for `ChannelManager`'s channel lock, like `Presence` and `Hello`: devices in charging mode send nothing else.
+- The mesh router passes both on ([mesh-routing.md](mesh-routing.md), "Forwarding"): a `FleetCommand` unchanged as a broadcast, a `FleetStatus` wrapped in `MeshFleetUp`.
 - The USB side (the bridge's `fleet` namespace) is in [usb-link.md](usb-link.md).
 
 ### Fleet-only mode and the Hello rule

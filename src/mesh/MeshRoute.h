@@ -5,6 +5,7 @@
 
 #include <functional>
 
+#include "../fleet/FleetFrames.h"
 #include "../game/GameFrames.h"
 
 #if defined(ESP_PLATFORM)
@@ -36,15 +37,22 @@
 //   over from its neighbours and shows its place in the tree on its LEDs
 //   (MeshTestRender.h). Nodes report their links upward; the root keeps the
 //   table for the hub display and the USB link.
+// - Fleet frames (src/fleet/FleetFrames.h): every node with a route sends a
+//   FleetCommand on, so it also reaches devices outside the tree (charging
+//   mode and standby send no beacons). The parent of a device passes its
+//   FleetStatus on to the root, wrapped with the device's MAC (FleetUpMsg).
 namespace meshnet {
 
 // MsgType values (src/mesh/MeshTypes.h mirrors them).
 static constexpr uint8_t kMsgBeacon = 50;
 static constexpr uint8_t kMsgTopo = 51;
+static constexpr uint8_t kMsgFleetUp = 52;
 static constexpr uint8_t kMsgTrace = 53;
 static constexpr uint8_t kVersion = 1;
 
-inline bool isMeshType(uint8_t t) { return t == kMsgBeacon || t == kMsgTopo || t == kMsgTrace; }
+inline bool isMeshType(uint8_t t) {
+    return t == kMsgBeacon || t == kMsgTopo || t == kMsgFleetUp || t == kMsgTrace;
+}
 
 static constexpr uint8_t kNoHops = 0xFF;
 static constexpr uint16_t kNoCost = 0xFFFF;
@@ -112,6 +120,21 @@ struct __attribute__((packed)) TraceMsg {
 };
 static_assert(sizeof(TraceMsg) == 7, "TraceMsg layout");
 
+// A FleetStatus on its way to the root. The device broadcasts it without
+// its MAC; its parent adds the MAC and sends it toward the root like a
+// topology report.
+struct __attribute__((packed)) FleetUpMsg {
+    uint8_t type;  // kMsgFleetUp
+    uint8_t ver;
+    uint8_t origin[6];  // the device the status is from
+    uint8_t fwd;        // relays so far
+    int8_t rssi;        // the status as the origin's parent received it
+    fleet::FleetStatusMsg status;
+};
+static_assert(sizeof(FleetUpMsg) == 30, "FleetUpMsg layout");
+static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
+              "the receive ring holds every fleet command");
+
 inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 2 || d[1] != kVersion) return false;
     switch (d[0]) {
@@ -119,6 +142,9 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
             return len == sizeof(BeaconMsg);
         case kMsgTopo:
             return len == sizeof(TopoMsg);
+        case kMsgFleetUp:
+            return len == sizeof(FleetUpMsg) &&
+                   d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len == sizeof(TraceMsg);
         default:
@@ -168,6 +194,9 @@ class Router {
         // False if the frame could not be queued.
         std::function<bool(const uint8_t* mac, const uint8_t* d, size_t len)> unicast;
         std::function<void(const uint8_t* d, size_t len, int8_t rssi)> deliverQuiz;
+        // Root: a FleetStatus another node passed on, with the device it is from.
+        std::function<void(const uint8_t* origin, const uint8_t* d, size_t len, int8_t rssi)>
+            deliverFleet;
         std::function<void(int8_t dbm)> setTxPower;
         std::function<uint32_t(uint32_t lo, uint32_t hi)> randomRange;
         // A known parent changed (old may be all zero): add/remove the ESP-NOW peer.
@@ -243,7 +272,8 @@ class Router {
     }
 
     // ── Inputs ───────────────────────────────────────────────────────────────
-    // ESP-NOW receive callback (WiFi task): copy only.
+    // ESP-NOW receive callback (WiFi task): copy only. Quiz, mesh and fleet
+    // frames.
     void push(const uint8_t* mac, bool toMe, const uint8_t* d, size_t len, int8_t rssi,
               uint32_t rxMs) {
         if (len == 0 || len > game::kMaxFrameLen) return;
@@ -477,6 +507,15 @@ class Router {
     static constexpr uint8_t kSeenSlots = 48;
     Seen _seen[kSeenSlots] = {};
     uint8_t _seenNext = 0;
+    // Fleet commands sent on: how often, per command.
+    struct FleetCmd {
+        uint32_t key;
+        uint32_t at;
+        uint8_t sent;
+    };
+    static constexpr uint8_t kFleetCmdSlots = fleet::kCommandSlots;
+    FleetCmd _fleetCmds[kFleetCmdSlots] = {};
+    uint8_t _fleetCmdNext = 0;
 
     // Test.
     TestMode _testMode = TestMode::Off;
@@ -553,6 +592,19 @@ class Router {
         if (type == kMsgTrace) {
             if (!meshFrameLenOk(r.data, r.len)) return;
             _onTrace(r, now);
+            return;
+        }
+        if (type == kMsgFleetUp) {
+            if (!meshFrameLenOk(r.data, r.len)) return;
+            _onFleetUp(r, now);
+            return;
+        }
+        if (fleet::isFleetType(type)) {
+            if (!fleet::fleetFrameLenOk(r.data, r.len)) return;
+            if (type == fleet::kMsgFleetStatus)
+                _onFleetStatus(r, now);
+            else
+                _onFleetCommand(r, now);
             return;
         }
         if (!game::quizFrameLenOk(r.data, r.len)) return;
@@ -747,6 +799,76 @@ class Router {
         _relayed++;
         _act(Act::FwdDown, now);
         _bcast((const uint8_t*)&t, sizeof(t));
+    }
+
+    // A device's FleetStatus (broadcast, without its MAC). The root notes it,
+    // so a copy passed on by a relay does not count twice. The device's
+    // parent passes it on toward the root, with the MAC.
+    void _onFleetStatus(const Rx& r, uint32_t now) {
+        uint32_t key = _hashFleet(r.mac, r.data);
+        if (isRoot()) {
+            _remember(key, now);
+            return;
+        }
+        if (!_forwardsUp(r) || _seenRecently(key, now)) return;
+        _remember(key, now);
+        FleetUpMsg m{};
+        m.type = kMsgFleetUp;
+        m.ver = kVersion;
+        memcpy(m.origin, r.mac, 6);
+        m.rssi = r.rssi;
+        memcpy(&m.status, r.data, sizeof(m.status));
+        _relayed++;
+        _act(Act::FwdUp, now);
+        _sendUp((const uint8_t*)&m, sizeof(m), now);
+    }
+
+    void _onFleetUp(const Rx& r, uint32_t now) {
+        FleetUpMsg m;
+        memcpy(&m, r.data, sizeof(m));
+        if (memcmp(m.origin, _mac, 6) == 0) return;
+        uint32_t key = _hashFleet(m.origin, (const uint8_t*)&m.status);
+        if (_seenRecently(key, now)) return;
+        _remember(key, now);
+        if (isRoot()) {
+            if (_io.deliverFleet)
+                _io.deliverFleet(m.origin, (const uint8_t*)&m.status, sizeof(m.status), m.rssi);
+            return;
+        }
+        if (!_forwardsUp(r) || m.fwd >= kMaxHops) return;
+        m.fwd++;
+        _relayed++;
+        _act(Act::FwdUp, now);
+        _sendUp((const uint8_t*)&m, sizeof(m), now);
+    }
+
+    // A FleetCommand; the bridge sends it kCommandRepeats times with one
+    // nonce. Every node with a route sends it on, also without children:
+    // devices in charging mode and standby send no beacons and so are no
+    // children. A node with children sends the first copy from any neighbour
+    // and then each repeat from its parent, kCommandRepeats times at most; a
+    // node without children sends the first copy only, and none while a
+    // round is open.
+    void _onFleetCommand(const Rx& r, uint32_t now) {
+        if (isRoot() || _parent < 0) return;
+        FleetCmd& c = _fleetCmd(_hash(r.data, r.len), now);
+        bool fromParent = memcmp(r.mac, _nb[_parent].mac, 6) == 0;
+        uint8_t most = _children > 0 ? fleet::kCommandRepeats : 1;
+        if ((c.sent > 0 && !fromParent) || c.sent >= most) return;
+        if (roundOpen(now) && _children == 0) return;
+        c.sent++;
+        _relayed++;
+        _act(Act::FwdDown, now);
+        _bcast(r.data, r.len);
+    }
+
+    FleetCmd& _fleetCmd(uint32_t key, uint32_t now) {
+        for (FleetCmd& c : _fleetCmds)
+            if (c.key == key && now - c.at < fleet::kNonceHoldMs) return c;
+        FleetCmd& c = _fleetCmds[_fleetCmdNext];
+        _fleetCmdNext = (uint8_t)((_fleetCmdNext + 1) % kFleetCmdSlots);
+        c = {key, now, 0};
+        return c;
     }
 
     // Round open and login, from the frames passing through (radio discipline).
@@ -1199,6 +1321,25 @@ class Router {
             h ^= d[i];
             h *= 16777619u;
         }
+        return h ? h : 1;
+    }
+
+    static uint32_t _fnv(uint32_t h, const uint8_t* d, size_t len) {
+        for (size_t i = 0; i < len; i++) {
+            h ^= d[i];
+            h *= 16777619u;
+        }
+        return h;
+    }
+
+    static uint32_t _hash(const uint8_t* d, size_t len) {
+        uint32_t h = _fnv(2166136261u, d, len);
+        return h ? h : 1;
+    }
+
+    // A FleetStatus with the device it is from, received directly or passed on.
+    static uint32_t _hashFleet(const uint8_t* origin, const uint8_t* status) {
+        uint32_t h = _fnv(_fnv(2166136261u, origin, 6), status, sizeof(fleet::FleetStatusMsg));
         return h ? h : 1;
     }
 

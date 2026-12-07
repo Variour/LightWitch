@@ -803,9 +803,11 @@ void setup() {
 
 #if FEATURE_GAME
     // Wire the fleet package (src/fleet/): device states, fleet frames, USB
-    // namespaces config/fleet/test on the game session's link.
+    // namespaces config/fleet/test on the game session's link. The mesh
+    // router passes fleet frames on (src/mesh/MeshRoute.h).
     mesh.setOnFleetFrame([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
         fleetManager.onFrame(mac, data, len, rssi);
+        meshRouter.push(mac, false, data, (size_t)len, rssi, millis());
     });
     FleetManager::Io fio;
     fio.keysEnabled = [](bool enabled) {
@@ -845,6 +847,9 @@ void setup() {
         };
         rio.deliverQuiz = [](const uint8_t* d, size_t n, int8_t rssi) {
             gameSession.onRadioFrame(d, (int)n, rssi);
+        };
+        rio.deliverFleet = [](const uint8_t* origin, const uint8_t* d, size_t n, int8_t rssi) {
+            fleetManager.onFrame(origin, d, (int)n, rssi);
         };
         rio.setTxPower = [](int8_t dbm) {
             if (esp_err_t err = esp_wifi_set_max_tx_power((int8_t)(dbm * 4)); err != ESP_OK)

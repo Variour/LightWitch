@@ -1009,8 +1009,9 @@ class FleetManager {
         io.nonce = []() { return (uint32_t)esp_random(); };
         // A Buzzerboard bridge applies `charge` and `brightness` at once and
         // `update` once the repeats are out; `off` and `ap` are for the other
-        // devices.
+        // devices. The copies the mesh relays back count as seen.
         io.sent = [this](const fleet::FleetCommandMsg& m) {
+            _filter.own(m.nonce, millis());
             if (!_fleetDevice) return;
             if ((fleet::Op)m.op == fleet::Op::Charge && m.arg <= (uint8_t)fleet::Target::Event)
                 _setTarget((fleet::Target)m.arg);

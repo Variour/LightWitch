@@ -41,7 +41,20 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
   frame goes out as a broadcast; a parent also sends on broadcasts of its
   children. Copies are recognised by a hash over the frame without the hop
   counters and dropped for 4 s.
-- Fleet frames and LightWitch messages are not forwarded.
+- Fleet commands (`FleetCommand`, bridge to devices): every device with a
+  route sends each command on as a broadcast, also without children, so it
+  reaches devices in charging mode and standby (they send no beacons and
+  are in no tree). A device with children sends the first copy it hears and
+  then each repeat of the bridge that comes from its parent, three times at
+  most. A device without children sends the first copy only, and none while
+  a round is open.
+- Fleet status (`FleetStatus`, device to bridge): the device broadcasts it
+  as before. Its parent adds the device's MAC (`MeshFleetUp`, type 52,
+  30 bytes) and sends it toward the root like a topology report. The root
+  hands it to the fleet package with that MAC and the level the parent
+  received it with, and drops a copy it already heard directly. The status
+  of a device in charging mode or standby reaches the bridge directly only.
+- LightWitch messages are not forwarded.
 
 ## Transmit power
 

@@ -856,8 +856,9 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
-devices act once per nonce. Only Buzzerboards act on fleet commands, and
-in a game session only on `brightness`.
+devices act once per nonce. Devices with a mesh route send the commands
+on ([mesh-routing.md](mesh-routing.md)). Only Buzzerboards act on fleet
+commands, and in a game session only on `brightness`.
 
 - `update`: a device needs a WiFi network and, on battery, VBAT of at least
   3.5 V. It connects WiFi for the update (also from charging mode), shows the
@@ -905,7 +906,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `pct` | update progress 0-100 |
 | `updErr` | why the last fleet update failed: `""`, `no_wifi`, `wifi_failed`, `low_battery`, `failed` |
 | `err` | error bits, see below |
-| `rssi` | of the last frame at the bridge |
+| `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
 
 ### Error bits (`err`)

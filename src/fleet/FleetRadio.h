@@ -84,12 +84,18 @@ class CommandFilter {
         }
         for (const Seen& s : _seen)
             if (s.used && s.nonce == m.nonce && now - s.at < kNonceHoldMs) return false;
+        own(m.nonce, now);
+        return true;
+    }
+
+    // A command this device sent as the bridge: the mesh relays its copies
+    // back to it (src/mesh/MeshRoute.h).
+    void own(uint32_t nonce, uint32_t now) {
         Seen& slot = _seen[_next];
         _next = (uint8_t)((_next + 1) % kNonceMemory);
         slot.used = true;
-        slot.nonce = m.nonce;
+        slot.nonce = nonce;
         slot.at = now;
-        return true;
     }
 
    private:

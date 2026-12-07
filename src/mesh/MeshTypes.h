@@ -68,10 +68,11 @@ enum class MsgType : uint8_t {
     QuizTeacher = 48,
     // Game session: keys held and orientation during login (src/game/GameFrames.h).
     QuizLive = 49,
-    // Mesh routing (src/mesh/MeshRoute.h): beacon, topology report, trace.
-    // 52 and 54 are kept free for the mesh.
+    // Mesh routing (src/mesh/MeshRoute.h): beacon, topology report, a
+    // FleetStatus passed on toward the root, trace.
     MeshBeacon = 50,
     MeshTopo = 51,
+    MeshFleetUp = 52,
     MeshTrace = 53,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
@@ -88,6 +89,7 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&
+                  (uint8_t)MsgType::MeshFleetUp == meshnet::kMsgFleetUp &&
                   (uint8_t)MsgType::MeshTrace == meshnet::kMsgTrace,
               "mesh MsgTypes must match src/mesh/MeshRoute.h");
 static_assert((uint8_t)MsgType::FleetStatus == fleet::kMsgFleetStatus &&
