@@ -6,6 +6,7 @@
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
 import { keyToGateway, KEYS } from './names.js';
+import { fleetBrightness, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 
 const ROLES = ['view', 'control'];
 
@@ -142,6 +143,14 @@ export class ApiHost {
       'round.countdown': c((a) => core.roundCountdown(a)),
       'round.end': c((a) => core.roundEnd(a)),
       'review.set': c((a) => core.reviewSet(a)),
+      'gateway.number': c((a) => gatewayNumber(core, a)),
+      'gateway.wifi': c((a) => gatewayWifi(core, a)),
+      'gateway.config': c(() => gatewayConfig(core)),
+      'fleet.update': c((a) => fleetUpdate(core, a)),
+      'fleet.charge': c((a) => fleetCharge(core, a)),
+      'fleet.off': c(() => fleetOff(core)),
+      'fleet.maintenance': c((a) => fleetMaintenance(core, a)),
+      'fleet.brightness': c((a) => fleetBrightness(core, a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');

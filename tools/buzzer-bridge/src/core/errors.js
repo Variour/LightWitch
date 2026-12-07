@@ -9,3 +9,8 @@ export class ApiError extends Error {
 }
 
 export const bad = (message) => new ApiError('bad_args', message);
+
+// A refusal of the gateway as the API reports it: its code and field; a
+// gateway that is away or silent as `gateway`.
+export const gatewayError = (err) =>
+  new ApiError(err.code === 'offline' || err.code === 'timeout' ? 'gateway' : err.code || 'gateway', err.message, err.field);

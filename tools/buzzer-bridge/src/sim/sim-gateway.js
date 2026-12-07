@@ -5,8 +5,10 @@
 // and pseudonyms (mode secret).
 //
 // The buzzers follow the round presets of docs/usb-link.md in a simplified
-// form; there is no radio, no loss and no LED output. Runs in Node and in
-// the browser.
+// form; there is no radio, no loss and no LED output. The `config` and
+// `fleet` lines get the firmware's answers; the simulator keeps no WiFi
+// passwords and its buzzers do not act on fleet commands. Runs in Node and
+// in the browser.
 import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LineSplitter, parseLine, serialize } from '../core/lines.js';
@@ -20,6 +22,8 @@ const PHASES = ['announced', 'open', 'closed'];
 const SELF_ANON_MIN = 3;
 const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
 const STATUS_EVERY_MS = 10000; // every admitted buzzer reports its status this often
+const TARGETS = ['store', 'event'];
+const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -43,6 +47,8 @@ export class SimGateway extends Emitter {
     this.crowdCfg = { on: false, minMs: 800, maxMs: 6000 };
     this.crowdTimers = [];
     this.tally = { round: 0, sent: {}, answered: null };
+    // The device on the USB cable.
+    this.own = { number: null, wifi: [], target: 'store' };
   }
 
   // ── Transport ────────────────────────────────────────────────────────────
@@ -106,6 +112,7 @@ export class SimGateway extends Emitter {
         rssi: -40 - Math.floor(this.random() * 35),
         admitted: false,
         asked: false,
+        target: 'store',
       };
       this._clearValue(d);
       this.devices.push(d);
@@ -208,7 +215,9 @@ export class SimGateway extends Emitter {
       return this._error(c, 'unknown_cmd', 'link commands: hello, ping, bye');
     }
     if (!this.linked) return;
-    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game');
+    if (c.ns === 'config') return this._config(c);
+    if (c.ns === 'fleet') return this._fleet(c);
+    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game, config, fleet');
     const fn = {
       session: () => this._cmdSession(c),
       end: () => this._cmdEnd(c),
@@ -217,7 +226,11 @@ export class SimGateway extends Emitter {
       round: () => this._cmdRound(c),
       answering: () => this._cmdAnswering(c),
       countdown: () => this._cmdCountdown(c),
-      number: () => this._reply(c, 'number', { n: null }),
+      number: () => {
+        if (c.n !== undefined && c.n !== null && !(Number.isInteger(c.n) && c.n >= 1 && c.n <= 999)) return this._error(c, 'bad_field', 'n must be 1-999 or null', 'n');
+        if (c.n !== undefined) this.own.number = c.n;
+        this._reply(c, 'number', { n: this.own.number });
+      },
       review: () => {
         if (typeof c.on !== 'boolean') return this._error(c, 'bad_field', 'on must be a boolean', 'on');
         if (!this.session) return this._error(c, 'no_session', 'no active session');
@@ -232,7 +245,7 @@ export class SimGateway extends Emitter {
     this.linked = true;
     this._reply(c, 'hello', {
       link: 0,
-      spaces: { link: 0, game: 0 },
+      spaces: { link: 0, game: 0, config: 0, fleet: 0 },
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
@@ -244,6 +257,67 @@ export class SimGateway extends Emitter {
     this.tally.round = 0;
     for (const d of this.devices) if (d.admitted && d.hasValue) this._valueLine(d, true);
     this._flushTally();
+    this._fleetStatus();
+  }
+
+  // ── config and fleet ─────────────────────────────────────────────────────
+  _config(c) {
+    if (c.cmd === 'get') {
+      return this._reply(c, 'config', {
+        wifiCount: this.own.wifi.length, token: false, target: this.own.target, look: false, name: 'buzzer-sim',
+        number: this.own.number, fw: FW, role: 'player',
+      });
+    }
+    if (c.cmd === 'wifi') {
+      if (!Array.isArray(c.networks)) return this._error(c, 'bad_field', 'networks must be an array', 'networks');
+      if (c.networks.length > 5) return this._error(c, 'bad_field', 'at most 5 networks', 'networks');
+      const bytes = (v) => (typeof v === 'string' ? new TextEncoder().encode(v).length : -1);
+      for (const n of c.networks) {
+        if (bytes(n?.ssid) < 1 || bytes(n.ssid) > 32) return this._error(c, 'bad_field', 'ssid must be 1-32 bytes', 'ssid');
+        const p = bytes(n.pass);
+        if (p < 0 || (p !== 0 && (p < 8 || p > 63))) return this._error(c, 'bad_field', 'pass must be "" or 8-63 bytes', 'pass');
+      }
+      this.own.wifi = c.networks.map((n) => n.ssid);
+      return this._reply(c, 'wifi', { ok: true, count: this.own.wifi.length });
+    }
+    return this._error(c, 'unknown_cmd', 'simulator config commands: get, wifi');
+  }
+
+  _fleet(c) {
+    const bad = (field, msg) => this._error(c, 'bad_field', msg, field);
+    if (c.cmd === 'update') {
+      if (c.source === 'release') {
+        if (c.pr !== undefined) return bad('pr', 'pr only with source pr');
+      } else if (c.source === 'pr') {
+        if (!Number.isInteger(c.pr) || c.pr < 1 || c.pr > 65535) return bad('pr', 'pr must be 1-65535');
+      } else return bad('source', 'source must be release or pr');
+    } else if (c.cmd === 'charge') {
+      if (!TARGETS.includes(c.target)) return bad('target', 'target must be store or event');
+    } else if (c.cmd === 'ap') {
+      if (typeof c.mac !== 'string' || !MAC_RE.test(c.mac.toLowerCase())) return bad('mac', 'mac must look like 02:00:00:00:00:11');
+    } else if (c.cmd === 'brightness') {
+      if (!Number.isInteger(c.level) || c.level < 0 || c.level > 255) return bad('level', 'level must be 0-255');
+    } else if (c.cmd !== 'off') {
+      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness');
+    }
+    if (c.cmd !== 'brightness' && this.session) return this._error(c, 'session_active', 'the radio belongs to the game session');
+    this._reply(c, 'sent');
+    if (c.cmd === 'charge') {
+      this.own.target = c.target;
+      for (const d of this.devices) d.target = c.target;
+      this._fleetStatus();
+    }
+  }
+
+  // The fleet status of every buzzer, outside a game session.
+  _fleetStatus() {
+    if (this.session) return;
+    for (const d of this.devices) {
+      this._out({
+        ns: 'fleet', ev: 'status', mac: d.mac, n: d.storedN || null, state: 'active', bat: d.bat, vbat: 3500 + d.bat * 7,
+        chg: 'discharging', target: d.target, usb: false, wifi: false, fw: FW, upd: 'idle', pct: 0, updErr: '', err: 0, rssi: d.rssi, age: 0,
+      });
+    }
   }
 
   _sessionLine(c) {

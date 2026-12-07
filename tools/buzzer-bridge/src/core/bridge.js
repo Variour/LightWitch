@@ -13,10 +13,11 @@
 // play anonymously"; docs/buzzer-api/anonymity.md).
 import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
-import { ApiError, bad } from './errors.js';
+import { ApiError, bad, gatewayError } from './errors.js';
 import { buildRound } from './presets.js';
 import { ANSWER_KEYS, keyFromGateway, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
+import { fleetStatus } from './fleet.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
@@ -28,11 +29,6 @@ const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buz
 const ONLINE_MS = 40000; // a player heard from within this time is online
 
 const isInt = (v) => Number.isInteger(v);
-
-// A refusal of the gateway as the API reports it: its code and field; a
-// gateway that is away or silent as `gateway`.
-export const gatewayError = (err) =>
-  new ApiError(err.code === 'offline' || err.code === 'timeout' ? 'gateway' : err.code || 'gateway', err.message, err.field);
 
 const summedCounts = (r) => Object.fromEntries(Object.entries(r.summed.counts).filter(([, c]) => c > 0));
 
@@ -507,6 +503,12 @@ export class BridgeCore extends Emitter {
   _onGateway(ev) {
     if (ev.ns === 'link') {
       if (ev.ev === 'pong') this.stats = statsOf(ev);
+      // An error line that answers no command.
+      else if (ev.ev === 'error' && ev.id === undefined) this._event('gateway.error', { code: ev.code ?? null, message: ev.msg ?? null, field: ev.field ?? null });
+      return;
+    }
+    if (ev.ns === 'fleet') {
+      if (ev.ev === 'status' && typeof ev.mac === 'string') this._event('fleet.status', fleetStatus(ev));
       return;
     }
     if (ev.ns !== 'game') return;
@@ -540,6 +542,10 @@ export class BridgeCore extends Emitter {
         return this._onTeacher(ev);
       case 'live':
         return this._onLive(ev);
+      case 'remote':
+        // A key of the device on the cable: the presenter's remote.
+        if (typeof ev.key === 'string') this._event('gateway.key', { key: keyFromGateway(ev.key) });
+        return;
       default:
     }
   }
