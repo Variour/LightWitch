@@ -740,19 +740,21 @@ in its reply to `link hello` as `caps`; the bridge reports them as
 none of the lines in this section. Gateway and buzzers need the same
 firmware for them.
 
-`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0},"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"uptimeMs":5120,"caps":["direct","scene"]}`
+`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0},"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"uptimeMs":5120,"caps":["direct","scene","beat"]}`
 
 | Cap | Lines |
 |---|---|
 | `scene` | `show` in `game round`, `game scene`, `game effect` |
 | `direct` | `game direct`, `game leds`, the events `raw` and `sensor` |
+| `beat` | `game beat`, `game hold`, the event `timing`; `game effect` reaches devices in direct mode; up to 60 devices in direct mode |
 
 A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
 with `show` fits; its lines to the computer stay below 320 bytes. A longer
 line gets `line_too_long`, "line longer than 2048 bytes".
 
-The radio frames behind these lines (message types 54-59) are in
-docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59".
+The radio frames behind these lines (message types 54-59 and 61) are in
+docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59" and
+"Beat and hold: frame 61".
 
 ### Layers
 
@@ -837,8 +839,9 @@ A flash of the whole device over whatever it shows, also during a round.
 | `color` | required: `#rrggbb` |
 | `ms` | required: 100-2000 |
 
-- A device in direct mode shows no flash. A device starts at most one flash
-  per 333 ms and leaves out one that comes sooner.
+- With cap `beat` a device in direct mode shows the flash over its picture;
+  before, it shows none. A device starts at most one flash per 333 ms and
+  leaves out one that comes sooner.
 - Errors: `bad_field` with `targets`, `effect`, `color` or `ms`;
   `no_session`. The reply echoes `targets`.
 
@@ -860,8 +863,8 @@ A flash of the whole device over whatever it shows, also during a round.
 - Only a device that plays visibly, or the teacher device: one that plays
   anonymously, or has sent no status yet, gets `anonymous`, "n plays
   anonymously and takes no part in direct mode".
-- At most 10 devices at once (`busy`, "at most 10 devices in direct mode
-  at once").
+- At most 60 devices at once with cap `beat`, else 10 (`busy`, "at most 60
+  devices in direct mode at once").
 - `"on":false`: back to the running round or the look. The end of the
   session, a release and a gateway restart end direct mode too (a device
   leaves it 5 s after the gateway last named it); the bridge sends it again
@@ -888,9 +891,9 @@ The whole picture of a device in direct mode.
   not turned with the orientation.
 - `bad_field` names the field. Reply only to a line with `id`:
   `{"ns":"game","ev":"leds","id":9,"n":3}`.
-- The gateway sends each line at once and repeats the newest picture after
-  every `QuizState`. Send at most 20 lines per second per device (the bridge
-  does).
+- The gateway sends each line at once. After every `QuizState` it repeats
+  the newest pictures, with cap `beat` up to 10 of them in turn. Send at most
+  20 lines per second per device (the bridge does).
 
 ### Events `raw` and `sensor` (cap `direct`)
 
@@ -905,6 +908,65 @@ The whole picture of a device in direct mode.
 - `sensor`: a device in direct mode takes a new orientation (held 2 s;
   `lage` as in "Orientation").
 - In order, each once.
+
+### `game beat` (cap `beat`)
+
+The beat of a device in direct mode, timed and rated on the device.
+
+`{"ns":"game","cmd":"beat","n":3,"period":500,"color":"#00ffff","perfect":40,"good":100,"keys":["buzz"],"restart":true}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode (`bad_phase`, "n is not in direct mode") |
+| `period` | required: 333-2000 ms from full moment to full moment, or `null` to end the beat |
+| `color` | with a period, required: `#rrggbb` of the filling column |
+| `perfect`, `good` | with a period, required: half window in ms, 1 ≤ `perfect` ≤ `good` ≤ period / 2 |
+| `keys` | the physical keys that count, 1-10 of `buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`; default `["buzz"]` |
+| `restart` | boolean, default false: true starts the beat anew now |
+
+- The column fills from LED1 over each period in `color`, over the picture
+  of `game leds`. At each full moment the ring is white for 90 ms; after
+  each rated press it shows the rating for 220 ms (perfect green, good
+  yellow, miss and double the orange red of a wrong answer).
+- Without `restart` a running beat keeps the period of the column filling
+  now and takes the new one from the next full moment; a beat that does not
+  run starts now. Its first full moment comes one period after the start.
+- Each line counts once on the device, also when the gateway repeats it.
+  The gateway sends it at once, twice more 40 ms apart, and with every
+  beat and hold after every `QuizState`.
+- `bad_field` names the field. Reply only to a line with `id`:
+  `{"ns":"game","ev":"beat","id":10,"n":3}`.
+
+### `game hold` (cap `beat`)
+
+`{"ns":"game","cmd":"hold","n":3,"key":"enter","ms":1000,"color":"#ffffff"}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode |
+| `ms` | required: 200-5000, or `null` to end the hold |
+| `key` | with `ms`, required: a physical key as in `game beat` |
+| `color` | with `ms`, required: `#rrggbb` |
+
+- While the key is held the column fills from LED1 over `ms` in `color`;
+  full, it is white for 300 ms, then the column shows the beat or the
+  picture again until the key goes up. Let go earlier: at once. The hold
+  covers the beat's column while it shows.
+- One hold per device; a new line replaces it. Reply only to a line with
+  `id`: `{"ns":"game","ev":"hold","id":11,"n":3}`.
+
+### Event `timing` (cap `beat`)
+
+`{"ns":"game","ev":"timing","n":3,"key":"buzz","offset":-12,"period":500,"rating":"perfect","beat":17}`
+
+- A key of the beat went down on a device in direct mode. Each press
+  belongs to the nearer full moment: `beat` counts the full moments from 1
+  since the beat (re)started, `offset` is the ms from that full moment
+  (negative = early), `period` the period that ended in it. `rating`:
+  `perfect` or `good` within that half window, else `miss`; `double` for
+  every further press of the same full moment.
+- Comes in order with `raw` and `sensor`; the `raw` of the key edge comes as
+  well.
 
 ## Device states (Buzzerboard, outside a game session)
 

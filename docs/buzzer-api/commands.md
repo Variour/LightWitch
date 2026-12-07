@@ -30,7 +30,7 @@ Reply: `{api, bridge, gateway, session, players, round, tally, control, simulato
 | `api` | 1 |
 | `bridge` | the bridge's version |
 | `gateway` | `{connected, simulated, port, firmware, detail}` |
-| `gateway.features` | sorted list of what the gateway and buzzer firmware offers beyond the rounds of v1: `"scene"` ([Scenes](scenes.md)), `"direct"` ([Direct mode](direct.md)); empty while no gateway is connected |
+| `gateway.features` | sorted list of what the gateway and buzzer firmware offers beyond the rounds of v1: `"scene"` ([Scenes](scenes.md)), `"direct"` ([Direct mode](direct.md)), `"beat"` (beat and hold in [direct mode](direct.md#beat-directbeat)); empty while no gateway is connected |
 | `session` | `{active, login, channel, anonymity, ask}`, as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
 | `round` | round data, or null |
@@ -174,8 +174,8 @@ with `show` null.
 ### `effect.play`
 
 `{target, effect, color, ms}`: `effect` `flash`, a flash of the whole
-buzzer over what it shows; `color` default `white`, `ms` 100-2000, default
-300. Reply `{}`.
+buzzer over what it shows, also over a player in direct mode; `color`
+default `white`, `ms` 100-2000, default 300. Reply `{}`.
 
 ## Direct mode
 
@@ -184,7 +184,7 @@ See [Direct mode](direct.md). The commands need `"direct"` in
 
 ### `direct.begin`
 
-`{players}`: 1-10 players who play visibly, or the lead device; at most 10
+`{players}`: 1-60 players who play visibly, or the lead device; at most 60
 in direct mode at once. Reply `{players, layout}`: everybody in direct mode
 and `{column: 24, ring: 4, dot: 1, keys: ["up","right","down","left","center"]}`.
 
@@ -193,6 +193,24 @@ and `{column: 24, ring: 4, dot: 1, keys: ["up","right","down","left","center"]}`
 `{player, fill, column, ring, dot, keys}`: the whole picture of a player in
 direct mode. At most 20 updates per second per player reach the buzzer; a
 faster one replaces the one still waiting. Reply `{}`.
+
+### `direct.beat`
+
+`{player, period, color, perfect, good, keys, restart}`: the buzzer fills
+its column over each `period` (333-2000 ms) in `color` and rates every press
+of `keys` (default `["buzz"]`) against the full moment itself:
+[`input.beat`](events.md#inputbeat). `perfect` and `good`: half the width of
+each window in ms, 1 ≤ `perfect` ≤ `good` ≤ half the period. `restart`
+true starts the beat anew now; without it a new period starts at the next
+full moment. `period` null ends the beat. Needs `"beat"` in
+`gateway.features`. Reply `{}`. See [Beat](direct.md#beat-directbeat).
+
+### `direct.hold`
+
+`{player, key, ms, color}`: while `key` is held the column fills over `ms`
+(200-5000) in `color` (default `white`), then flashes white for 0.3 s.
+`ms` null ends it. Needs `"beat"` in `gateway.features`. Reply `{}`. See
+[Hold](direct.md#hold-directhold).
 
 ### `direct.end`
 
@@ -207,7 +225,8 @@ Only when the bridge runs the simulator (`--simulate`); see
 | Command | Arguments | Reply |
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
-| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`) | `{}` |
+| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later | `{}` |
+| `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
 | `sim.orient` | `player`, `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
@@ -235,4 +254,4 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `unknown_player` | no such player or virtual buzzer |
 | `unsupported` | the gateway firmware lacks the feature (`gateway.features`) |
 | `anonymous` | the player plays anonymously and takes no part in direct mode |
-| `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 10 buzzers in direct mode |
+| `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |

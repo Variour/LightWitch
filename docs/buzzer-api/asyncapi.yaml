@@ -74,8 +74,8 @@ components:
           type: string
           enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
-            round.end, review.set, scene.set, scene.clear, effect.play, direct.begin, direct.leds, direct.end,
-            sim.add, sim.press, sim.crowd, sim.list, sim.orient]
+            round.end, review.set, scene.set, scene.clear, effect.play, direct.begin, direct.leds, direct.beat,
+            direct.hold, direct.end, sim.add, sim.press, sim.key, sim.crowd, sim.list, sim.orient]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
@@ -92,8 +92,14 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/DirectBeginArgs' } } }
         - if: { properties: { cmd: { const: direct.leds } } }
           then: { properties: { args: { $ref: '#/components/schemas/DirectLedsArgs' } } }
+        - if: { properties: { cmd: { const: direct.beat } } }
+          then: { properties: { args: { $ref: '#/components/schemas/DirectBeatArgs' } } }
+        - if: { properties: { cmd: { const: direct.hold } } }
+          then: { properties: { args: { $ref: '#/components/schemas/DirectHoldArgs' } } }
         - if: { properties: { cmd: { const: direct.end } } }
           then: { properties: { args: { $ref: '#/components/schemas/DirectEndArgs' } } }
+        - if: { properties: { cmd: { const: sim.key } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SimKeyArgs' } } }
         - if: { properties: { cmd: { const: sim.orient } } }
           then: { properties: { args: { $ref: '#/components/schemas/SimOrientArgs' } } }
 
@@ -159,7 +165,8 @@ components:
           type: string
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
-            input.answer, input.hold, input.key, input.action, scene.state, direct.state, input.raw, input.sensor]
+            input.answer, input.hold, input.key, input.action, scene.state, direct.state, input.raw, input.beat,
+            input.sensor]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
@@ -187,6 +194,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/DirectState' } } }
         - if: { properties: { ev: { const: input.raw } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputRaw' } } }
+        - if: { properties: { ev: { const: input.beat } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputBeat' } } }
         - if: { properties: { ev: { const: input.sensor } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputSensor' } } }
 
@@ -306,7 +315,7 @@ components:
         features:
           type: array
           items: { type: string }
-          description: 'sorted; scene - display rules, scene.set, effect.play; direct - direct mode. Empty while no gateway is connected'
+          description: 'sorted; scene - display rules, scene.set, effect.play; direct - direct mode; beat - direct.beat and direct.hold. Empty while no gateway is connected'
 
     Color:
       type: string
@@ -404,7 +413,7 @@ components:
       type: object
       required: [players]
       properties:
-        players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, maxItems: 10, uniqueItems: true }
+        players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, maxItems: 60, uniqueItems: true }
 
     DirectEndArgs:
       type: object
@@ -431,6 +440,43 @@ components:
           type: object
           propertyNames: { enum: [up, right, down, left, center] }
           additionalProperties: { $ref: '#/components/schemas/Color' }
+
+    BoardKey:
+      type: string
+      enum: [buzz, up, right, down, left, center, l1, l2, r1, r2]
+      description: a key as built on the board; l1, l2, r1, r2 on boards with trigger keys
+
+    DirectBeatArgs:
+      type: object
+      required: [player, period]
+      description: 'the buzzer fills its column over each period and rates presses of keys against the full moment (input.beat); period null ends the beat'
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        period: { type: [integer, 'null'], minimum: 333, maximum: 2000, description: ms from full moment to full moment }
+        color: { $ref: '#/components/schemas/Color', description: 'needed with a period' }
+        perfect: { type: integer, minimum: 1, description: 'half window in ms, at most good; needed with a period' }
+        good: { type: integer, minimum: 1, description: 'half window in ms, from perfect to half the period; needed with a period' }
+        keys: { type: array, items: { $ref: '#/components/schemas/BoardKey' }, minItems: 1, uniqueItems: true, default: [buzz] }
+        restart: { type: boolean, default: false, description: 'true - the beat starts anew now; else a new period starts at the next full moment' }
+
+    DirectHoldArgs:
+      type: object
+      required: [player, ms]
+      description: 'while key is held the column fills over ms, then flashes white for 0.3 s; ms null ends it'
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        key: { $ref: '#/components/schemas/BoardKey', description: 'needed with ms' }
+        ms: { type: [integer, 'null'], minimum: 200, maximum: 5000 }
+        color: { $ref: '#/components/schemas/Color', default: white }
+
+    SimKeyArgs:
+      type: object
+      required: [key, edge]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        mac: { type: string }
+        key: { $ref: '#/components/schemas/BoardKey' }
+        edge: { type: string, enum: [down, up] }
 
     SimOrientArgs:
       type: object
@@ -484,6 +530,17 @@ components:
         player: { type: integer, minimum: 1, maximum: 999 }
         key: { type: string, description: 'the key as built on the board: buzz, up, right, down, left, center, or l1, l2, r1, r2' }
         edge: { type: string, enum: [down, up] }
+
+    InputBeat:
+      type: object
+      required: [player, key, offset, period, rating, n]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        key: { $ref: '#/components/schemas/BoardKey' }
+        offset: { type: integer, description: 'ms from the full moment the press belongs to, negative = early' }
+        period: { type: integer, description: ms of the period that ended in that full moment }
+        rating: { type: string, enum: [perfect, good, miss, double] }
+        n: { type: integer, minimum: 1, description: 'that full moment, counted since the beat (re)started' }
 
     InputSensor:
       type: object

@@ -179,6 +179,16 @@ null. See [Scenes](scenes.md#look-between-rounds-sceneset-sceneclear).
 `up`. `key` is the key as built on the board, not turned with the
 orientation.
 
+### `input.beat`
+
+`{player, key, offset, period, rating, n}`: a player in direct mode pressed
+a key of its [beat](direct.md#beat-directbeat), rated by the buzzer.
+`offset`: ms from the full moment the press belongs to, negative = early.
+`period`: the period that ended in that full moment. `rating`: `perfect`,
+`good`, `miss`, or `double` for every further press in the same window.
+`n`: that full moment, counted from 1 since the beat (re)started. The key
+edge comes as [`input.raw`](#inputraw) as well.
+
 ### `input.sensor`
 
 `{player, orientation}`: a player in direct mode holds the buzzer in a new
