@@ -69,30 +69,44 @@ export class GatewayLink extends Emitter {
   // Sends a command and resolves with the gateway's reply (the event with the
   // same id). Rejects with { code, msg, field } on an error line, after
   // `retries` resends without reply ('timeout'), or 'offline'.
-  request(command, { timeoutMs = 2000, retries = 1 } = {}) {
-    return new Promise((resolve, reject) => {
-      if (this.state !== 'connected') {
-        reject(Object.assign(new Error('gateway not connected'), { code: 'offline' }));
-        return;
-      }
-      const attempt = (left) => {
-        const id = this.nextId++;
-        const timer = this.clock.setTimeout(() => {
-          this.pending.delete(id);
-          if (left > 0 && this.state === 'connected') attempt(left - 1);
-          else reject(Object.assign(new Error(`no reply to ${command.ns} ${command.cmd}`), { code: 'timeout' }));
-        }, timeoutMs);
-        this.pending.set(id, { resolve, reject, timer });
-        this._write({ ...command, id });
-      };
-      attempt(retries);
-    });
+  request(command, opts) {
+    return this.requestAll([command], opts)[0];
   }
 
-  _write(obj) {
+  // Sends several commands in one write, so the gateway reads them in the
+  // same pass, and returns one promise per command. A resend after a
+  // timeout goes out on its own.
+  requestAll(commands, { timeoutMs = 2000, retries = 1 } = {}) {
+    const batch = [];
+    const promises = commands.map(
+      (command) =>
+        new Promise((resolve, reject) => {
+          if (this.state !== 'connected') {
+            reject(Object.assign(new Error('gateway not connected'), { code: 'offline' }));
+            return;
+          }
+          const attempt = (left, into) => {
+            const id = this.nextId++;
+            const timer = this.clock.setTimeout(() => {
+              this.pending.delete(id);
+              if (left > 0 && this.state === 'connected') attempt(left - 1, null);
+              else reject(Object.assign(new Error(`no reply to ${command.ns} ${command.cmd}`), { code: 'timeout' }));
+            }, timeoutMs);
+            this.pending.set(id, { resolve, reject, timer });
+            if (into) into.push({ ...command, id });
+            else this._write({ ...command, id });
+          };
+          attempt(retries, batch);
+        }),
+    );
+    if (batch.length) this._write(...batch);
+    return promises;
+  }
+
+  _write(...objs) {
     this.lastTx = this.clock.now();
-    this.emit('tx', obj);
-    this.transport.write(serialize(obj));
+    for (const obj of objs) this.emit('tx', obj);
+    this.transport.write(objs.map(serialize).join(''));
   }
 
   _sayHello() {

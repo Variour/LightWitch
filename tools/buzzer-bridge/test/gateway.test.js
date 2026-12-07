@@ -13,3 +13,18 @@ test('a gateway refusal carries the field it named', async () => {
   assert.equal(err.code, 'no_session');
   assert.equal(err.field, undefined);
 });
+
+test('requestAll: several commands in one write, one promise each', async () => {
+  const t = await scriptedReady();
+  const before = t.writes.length;
+  const [a, b] = t.bridge.link.requestAll([
+    { ns: 'game', cmd: 'session', session: 7, channel: 6, login: true },
+    { ns: 'game', cmd: 'round', round: 3, type: 'idle' },
+  ]);
+  const got = [];
+  a.then((ev) => got.push(ev.ev));
+  b.then((ev) => got.push(ev.ev));
+  await t.tick(20);
+  assert.deepEqual(t.writes.slice(before)[0].map((c) => c.cmd), ['session', 'round']);
+  assert.deepEqual(got, ['session', 'state']);
+});
