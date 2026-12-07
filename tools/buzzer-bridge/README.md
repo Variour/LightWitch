@@ -17,7 +17,9 @@ Open `http://127.0.0.1:8737/` for the playground. Options:
 | Command | What it does |
 |---|---|
 | `npm test` | bridge, simulator and server tests |
-| `npm run site` | builds the API docs and the playground as a static site into `site/` |
+
+The website ([`tools/website`](../website/)) publishes the API docs, this
+playground and the bridge as a download.
 
 `src/core` and `src/sim` run in Node and in the browser; `src/node` holds the
 serial port and the HTTP/WebSocket server.
