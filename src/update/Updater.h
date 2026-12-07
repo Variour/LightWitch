@@ -255,9 +255,9 @@ class Updater {
     template <void (*Run)()>
     static bool _spawn(const char* name) {
         if (xTaskCreate(_task<Run>, name, kTaskStack, nullptr, 1, nullptr) == pdPASS) return true;
-        Logger::e("[upd] no memory for task %s (internal RAM %u free, %u largest block)", name,
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        char ram[96];
+        _ramText(ram, sizeof(ram));
+        Logger::e("[upd] no memory for task %s (%s)", name, ram);
         return false;
     }
 
@@ -300,16 +300,26 @@ class Updater {
             if (code > 0 && code < 500) return code;
             char tlsText[64] = "";
             int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
-            Logger::w("[upd] %s, try %u/%u: %d %s, TLS -0x%04x %s, internal RAM %u free, %u block",
-                      label, attempt, kGetAttempts, code,
-                      code < 0 ? HTTPClient::errorToString(code).c_str() : "", (unsigned)-tlsErr,
-                      tlsText, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+            char ram[96];
+            _ramText(ram, sizeof(ram));
+            Logger::w("[upd] %s, try %u/%u: %d %s, TLS %s0x%04x %s, %s", label, attempt,
+                      kGetAttempts, code, code < 0 ? HTTPClient::errorToString(code).c_str() : "",
+                      tlsErr < 0 ? "-" : "", (unsigned)abs(tlsErr), tlsText, ram);
             if (attempt >= kGetAttempts) return code;
             http.end();
             delay(kGetRetryMs);
             _waitForWifi();
         }
+    }
+
+    // Free internal RAM and the part of it DMA reaches (TLS's AES runs over
+    // DMA), each with its largest block.
+    static void _ramText(char* buf, size_t len) {
+        snprintf(buf, len, "internal RAM %u free, %u block, DMA %u free, %u block",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     }
 
     // Returns once WiFi has been connected for kWifiSettleMs, or after
@@ -369,10 +379,9 @@ class Updater {
         url += c.githubRepo;
         url += tag.isEmpty() ? "/releases/latest" : ("/releases/tags/" + tag);
 
-        Logger::i("[upd] release lookup: %s (internal RAM %u free, %u largest block)",
-                  tag.isEmpty() ? "latest" : tag.c_str(),
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        char ram[96];
+        _ramText(ram, sizeof(ram));
+        Logger::i("[upd] release lookup: %s (%s)", tag.isEmpty() ? "latest" : tag.c_str(), ram);
         WiFiClientSecure tls;
         HTTPClient http;
         int code = _httpGet(tls, http, url, "application/vnd.github+json", "release lookup");
@@ -386,8 +395,14 @@ class Updater {
         String body = http.getString();
         http.end();
 
+        // Keep only what is read below: a PR release lists many files.
+        JsonDocument filter;
+        filter["tag_name"] = true;
+        filter["assets"][0]["name"] = true;
+        filter["assets"][0]["id"] = true;
         JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, body);
+        DeserializationError err =
+            deserializeJson(doc, body, DeserializationOption::Filter(filter));
         if (err) {
             Logger::e("[upd] JSON parse error: %s", err.c_str());
             snprintf(_errorBuf, sizeof(_errorBuf), "JSON parse error: %s", err.c_str());
