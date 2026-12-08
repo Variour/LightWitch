@@ -140,7 +140,7 @@ their module; the light mesh keeps its types.
 | 60 | `FleetInfo` | fleet | #527 | core device info |
 | 61 | `QuizLocal` | direct | #528 | direct |
 | 62 | `QuizMarks` | quiz | #530 | quiz |
-| 63 | `QuizSound` | sound | sound thread | sound |
+| 63 | `QuizSound` | sound | #536 | sound |
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
@@ -168,7 +168,7 @@ Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 | 13 | `info` | #527 |
 | 14 | `join` | #527 |
 | 15 | `pair` | #527 |
-| 16 | `volume` | sound thread |
+| 16 | `volume` | #536 |
 
 ## Core 1 modules
 
