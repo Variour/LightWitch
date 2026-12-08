@@ -1484,7 +1484,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write); the number is the count of red column LEDs |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
@@ -1577,11 +1577,14 @@ No line carries the key. The Buzzer API has these as `network.*`.
 | `{"ns":"core","cmd":"pair","on":true,"id":3}` | `{"ns":"core","ev":"pair","id":3,"phase":"searching"}` |
 | `{"ns":"core","cmd":"forget","id":4}` | `{"ns":"core","ev":"forget","id":4}` |
 
-- `status`:
-  `{"ns":"core","ev":"status","id":1,"keyed":true,"net":"5a3c","epoch":12,"otherNet":false,"offering":false,"stats":{"sent":812,"taken":790,"otherNet":0,"check":0,"replay":41,"refused":0},"keyless":[{"mac":"…","name":"buzzer-7","board":"buzzerboard-rev1","version":"1.0.0","rssi":-58,"age":4}]}`.
+- `status`: first one line without `id` for each device in radio range
+  without a key, heard in the last 2 minutes (at most 16):
+  `{"ns":"core","ev":"keyless","mac":"…","name":"buzzer-7","board":"buzzerboard-rev1","version":"1.0.0","rssi":-58,"age":4}`,
+  then the reply
+  `{"ns":"core","ev":"status","id":1,"keyed":true,"net":"5a3c","epoch":12,"otherNet":false,"offering":false,"stats":{"sent":812,"taken":790,"otherNet":0,"check":0,"replay":41,"refused":0},"keyless":1}`.
   `net` is the network id, `null` without a key; `otherNet` is `true` when
-  frames of another network came in the last minute; `keyless` lists the
-  devices in radio range without a key, heard in the last 2 minutes.
+  frames of another network came in the last minute; `keyless` counts the
+  `keyless` lines before the reply.
 - `offer`: sends the key for 10 s to every device without one in radio
   range. A device without a key creates one first (`created` true); it
   answers `other_net` instead when it heard another network in the last

@@ -14,9 +14,20 @@ async function core(c, command) {
   return request(c, { ns: 'core', ...command });
 }
 
-// The gateway's network and the devices near it that have no key yet.
+// The gateway's network and the devices near it that have no key yet. The
+// gateway sends one `keyless` line per device ahead of its reply.
 export async function networkStatus(c) {
-  const ev = await core(c, { cmd: 'status' });
+  need(c, 'core');
+  const seen = new Map();
+  const off = c.link.on('event', (ev) => {
+    if (ev.ns === 'core' && ev.ev === 'keyless' && ev.id === undefined) seen.set(ev.mac, ev);
+  });
+  let ev;
+  try {
+    ev = await request(c, { ns: 'core', cmd: 'status' });
+  } finally {
+    off();
+  }
   const s = ev.stats ?? {};
   return {
     keyed: ev.keyed === true,
@@ -31,16 +42,14 @@ export async function networkStatus(c) {
       repeated: num(s.replay),
       refused: num(s.refused),
     },
-    keyless: Array.isArray(ev.keyless)
-      ? ev.keyless.map((k) => ({
-          buzzer: text(k.mac),
-          name: text(k.name),
-          board: text(k.board),
-          version: text(k.version),
-          rssi: num(k.rssi),
-          age: num(k.age),
-        }))
-      : [],
+    keyless: [...seen.values()].map((k) => ({
+      buzzer: text(k.mac),
+      name: text(k.name),
+      board: text(k.board),
+      version: text(k.version),
+      rssi: num(k.rssi),
+      age: num(k.age),
+    })),
   };
 }
 

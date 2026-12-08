@@ -31,6 +31,8 @@ static constexpr uint8_t kOfferCount = 20;          // 10 s of key offers
 static constexpr uint32_t kOtherNetHoldMs = 60000;  // another network heard: no new key
 static constexpr uint32_t kKeylessListMs = 120000;  // keyless devices listed this long
 static constexpr uint8_t kKeylessMax = 16;
+static_assert(kKeylessMax < game::kEventQueueLines,
+              "core status: keyless lines and reply fit the queue");
 static constexpr uint32_t kConfirmRepeatMs = 1000;
 
 // Device info (docs/protocol.md, "Device info"): this head, then
@@ -632,10 +634,14 @@ class Manager : public game::Link::Extension {
         s["check"] = st.check;
         s["replay"] = st.replay;
         s["refused"] = st.refused;
-        JsonArray a = d["keyless"].to<JsonArray>();
+        // One `keyless` line per device ahead of the reply: a list in the
+        // reply outgrows an event line (game::kEventLineMax).
+        uint8_t count = 0;
         for (const Keyless& k : _keyless) {
             if (!keylessFresh(k, now)) continue;
-            JsonObject e = a.add<JsonObject>();
+            JsonDocument e;
+            e["ns"] = "core";
+            e["ev"] = "keyless";
             char mac[18], ver[24];
             game::formatMac(k.mac, mac);
             e["mac"] = mac;
@@ -644,7 +650,10 @@ class Manager : public game::Link::Extension {
             e["version"] = fwver::format(k.info.ident.fw, ver, sizeof(ver));
             e["rssi"] = k.rssi;
             e["age"] = (now - k.heardMs) / 1000;
+            link.emit(e);
+            count++;
         }
+        d["keyless"] = count;
         link.emit(d);
     }
 };

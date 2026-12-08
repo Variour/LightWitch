@@ -71,7 +71,7 @@ export class SimGateway extends Emitter {
     // The device on the USB cable.
     this.own = { number: null, wifi: [], target: 'store' };
     // The simulated devices share one network key; the gateway starts with it.
-    this.net = { keyed: true, pairing: false };
+    this.net = { keyed: true, pairing: false, keyless: [] }; // keyless: `core keyless` lines
     this.sceneAll = null; // the look at rest of `game scene` with targets null
     this.tiltTimer = null; // runs while a device has tilt (sim-scenes.js)
   }
@@ -440,9 +440,10 @@ export class SimGateway extends Emitter {
   _core(c) {
     const net = () => (this.net.keyed ? '5a3c' : null);
     if (c.cmd === 'status') {
+      for (const k of this.net.keyless) this._out({ ns: 'core', ev: 'keyless', ...k });
       return this._reply(c, 'status', {
         keyed: this.net.keyed, net: net(), epoch: 1, otherNet: false, offering: false,
-        stats: { sent: 0, taken: 0, otherNet: 0, check: 0, replay: 0, refused: 0 }, keyless: [],
+        stats: { sent: 0, taken: 0, otherNet: 0, check: 0, replay: 0, refused: 0 }, keyless: this.net.keyless.length,
       });
     }
     if (c.cmd === 'offer') {
