@@ -73,7 +73,7 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
-        std::function<caps::Ident()> ident;  // version, board, capabilities
+        std::function<const caps::Ident&()> ident;  // version, board, capabilities
     };
 
     struct Round {

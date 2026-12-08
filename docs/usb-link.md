@@ -997,13 +997,13 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   the config file, it applies from the next restart. Without one a device is
   `light-` and the last 6 hex digits of its MAC.
 - `role`: `player` or `teacher` (the teacher device, see "Teacher device" above). Stored in NVS, default `player`. Outside a session it applies at once, in a session from the next one; `store_failed` if NVS does not take it.
-- `equip`: what the device has on top of its board. `side`: side keys
+- `equip` (Buzzerboard): what the device has on top of its board. `side`: side keys
   `l1`, `l2`, `r1`, `r2` fitted on a rev 1 board, at the places of rev 2.
   Stored in NVS, kept across updates, applied at once; the capability
   `side` follows in `hw` (a rev 2 board always has it). `store_failed` if
   NVS does not take it.
-- `autoupdate`: `on` switches the automatic update of this Buzzerboard on
-  or off. Stored in NVS, default on. A device that runs a release looks for
+- `autoupdate` (Buzzerboard): `on` switches the automatic update of this
+  Buzzerboard on or off. Stored in NVS, default on. A device that runs a release looks for
   a newer release with the same major version 10 minutes after the start
   and then every 24 h, and installs it when it is in no session, standby
   or test, is not the bridge, has had no key press for 10 minutes, and has
@@ -1011,7 +1011,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   show the update as in `fleet update`. PR and local builds do not update
   themselves.
 - `get`: `name` is the device name; `look` says whether own colours are set; `number` is `null` without a device number; `fw` is the firmware
-  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`; `ver`, `board`, `hw` as in "Version, board and capabilities"; `side` says whether side keys are fitted; `autoUpdate` whether the automatic update is on.
+  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`; `ver`, `board`, `hw` as in "Version, board and capabilities"; on a Buzzerboard `side` says whether side keys are fitted and `autoUpdate` whether the automatic update is on.
 
 ## `fleet` (bridge)
 

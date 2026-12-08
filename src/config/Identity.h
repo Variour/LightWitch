@@ -12,8 +12,8 @@ const Ident& own();
 uint8_t ownBoard();
 const Equipment& ownEquipment();
 
-// Stores one equipment entry (kEquip*). False for an unknown entry or when
-// NVS fails.
+// Stores one equipment entry (kEquip*). Buzzerboard builds only; false
+// elsewhere, for an unknown entry or when NVS fails.
 bool storeEquipment(uint8_t entry, uint16_t value);
 
 // Hub builds: whether the touch chip answered.
