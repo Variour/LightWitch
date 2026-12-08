@@ -303,6 +303,11 @@ class HubUi {
     static constexpr int16_t W = HubBoard::kWidth, H = HubBoard::kHeight;
     static constexpr int16_t kHeadH = 40, kStripY = 40, kStripH = 40, kBodyY = 80;
     static constexpr int16_t kTabY = 428, kTabH = 52, kPad = 12;
+    // The grid of every page and sheet (owner, 2026-12-08: even spacing):
+    // the line under the title, the first row, rows of kRowH every kRowStep,
+    // key and value lines every kInfoStep.
+    static constexpr int16_t kSubY = kBodyY + 60, kTopY = kBodyY + 72;
+    static constexpr int16_t kRowH = 40, kRowStep = 46, kInfoStep = 26;
     // The pick round's grid on the Live page; a cell of kPickEnough px
     // shows the biggest pictogram with room for the frames.
     static constexpr int16_t kPickTop = kBodyY + 40, kPickW = W - 2 * kPad;
@@ -2427,18 +2432,18 @@ class HubUi {
 
     // A row that opens a choice: label above the value, a pencil or plus
     // at the right; without act a plain row.
-    void _choiceRow(int16_t y, const char* label, const char* value, uint16_t c, RowIcon icon,
+    Hit* _choiceRow(int16_t y, const char* label, const char* value, uint16_t c, RowIcon icon,
                     bool act, Act a, uint8_t arg = 0) {
         char buf[64];
-        bool down = act && _pressed(kPad, y, W - 2 * kPad, 40);
-        _panel(kPad, y, W - 2 * kPad, 40, down);
+        bool down = act && _pressed(kPad, y, W - 2 * kPad, kRowH);
+        _panel(kPad, y, W - 2 * kPad, kRowH, down);
         _label(kPad + 12, y + 17, label);
         strlcpy(buf, value, sizeof(buf) - 3);
         _fitText(kFontBodyBold, buf, W - 2 * kPad - 12 - 48);
         _textL(kFontBodyBold, kPad + 12, y + 34, buf, c);
-        if (!act) return;
-        _rowButton(W - kPad - 5, y + 20, icon, down);
-        _hit(kPad, y, W - 2 * kPad, 40, a, arg);
+        if (!act) return nullptr;
+        _rowButton(W - kPad - 5, y + kRowH / 2, icon, down);
+        return _hit(kPad, y, W - 2 * kPad, kRowH, a, arg);
     }
 
     // The level the edit sheet shows: the one whose sessions are listed,
@@ -2481,12 +2486,12 @@ class HubUi {
             snprintf(buf, sizeof(buf), "Ordner: %s", val);
             _fitText(kFontSmall, buf, W - 2 * kPad);
         }
-        _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
-        int16_t y = kBodyY + 72;
+        _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
+        int16_t y = kTopY;
         if (!top) {
             _choiceRow(y, "NAME", v.groups[at], _c.text, RowIcon::Pencil, true, Act::KbOpen,
                        (uint8_t)Kb::Rename);
-            y += 48;
+            y += kRowStep;
         }
         // Sessions: how many, the newest one's date.
         if (!v.sessListed) {
@@ -2500,7 +2505,7 @@ class HubUi {
         }
         _choiceRow(y, "SITZUNGEN", val, v.sessTotal ? _c.text : _c.muted, RowIcon::Pencil,
                    v.sessListed && v.sessTotal, Act::Sheet, (uint8_t)Sheet::Sessions);
-        y += 48;
+        y += kRowStep;
         // Subgroups: the levels right inside, adding one.
         uint8_t depth = top ? 0 : (uint8_t)(v.groupDepth[at] + 1);
         uint8_t kids = 0;
@@ -2518,7 +2523,7 @@ class HubUi {
         bool canAdd = depth < HubGroups::kDepth && v.groupCount < HubView::kGroups;
         _choiceRow(y, top ? "GRUPPEN" : "UNTERGRUPPEN", val, kids ? _c.text : _c.muted,
                    RowIcon::Plus, canAdd, Act::KbOpen, (uint8_t)Kb::New);
-        y += 48;
+        y += kRowStep;
         if (top) return;
         // Questions from a computer in the group's own fragen folder.
         if (!v.sessListed)
@@ -3171,21 +3176,21 @@ class HubUi {
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
             if (!d.teacher || d.state == HubDev::State::Gone) continue;
-            if (y + kRowH > bottom) {
+            if (y + kRowStep > bottom) {
                 more++;
                 continue;
             }
-            _badge(kPad + 17, y + kRowH / 2, 13, d);
+            _badge(kPad + 17, y + kRowStep / 2, 13, d);
             _shortName(d, buf, sizeof(buf));
             _fitText(kFontBodyBold, buf, W - 2 * kPad - 44 - 136);
             _textL(kFontBodyBold, kPad + 44, y + 20, buf, _c.text);
             _textL(kFontSmall, kPad + 44, y + 37, _stateText(d), _c.muted);
-            _hit(0, y, W - kPad - 132, kRowH, Act::Dev, i);
+            _hit(0, y, W - kPad - 132, kRowStep, Act::Dev, i);
             bool reach = _reach(d);
             _cmdButton(W - kPad - 124, y + 6, 124, 34, "Wieder Spieler",
                        reach ? Btn::Secondary : Btn::Off,
                        _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, 0, d.mac));
-            y += kRowH;
+            y += kRowStep;
         }
         if (y == top) _textL(kFontBody, kPad, top + 28, "Kein Lehrer-Gerät", _c.text2);
         if (more) {
@@ -3959,17 +3964,15 @@ class HubUi {
     bool _anonOk() const { return _pickPreset != (uint8_t)HubPreset::Race; }
 
     // ── Devices ──────────────────────────────────────────────────────────────
-    static constexpr int16_t kRowH = 46;
-
     // One list row; returns nothing. Tapping does `act` with the index.
     void _devRow(const HubView& v, uint8_t i, int16_t y, Act act, bool selected) {
         const HubDev& d = v.dev[i];
         char buf[40];
         if (selected) {
-            _fill(0, y, W, kRowH - 2, _c.panel);
-            _fill(0, y, 4, kRowH - 2, _c.accent);
+            _fill(0, y, W, kRowStep - 2, _c.panel);
+            _fill(0, y, 4, kRowStep - 2, _c.accent);
         }
-        _badge(kPad + 17, y + kRowH / 2, 15, d);
+        _badge(kPad + 17, y + kRowStep / 2, 15, d);
         _shortName(d, buf, sizeof(buf));
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
         int16_t nx =
@@ -4028,8 +4031,8 @@ class HubUi {
                 _textR(kFontSmall, rx - 30, y + 39, buf, ink);
             }
         }
-        _tri(W - kPad - 3, y + kRowH / 2, 1, 8, _c.muted);
-        _hit(0, y, W, kRowH, act, i);
+        _tri(W - kPad - 3, y + kRowStep / 2, 1, 8, _c.muted);
+        _hit(0, y, W, kRowStep, act, i);
     }
 
     // The device's way to the hub while the hub is the mesh's root:
@@ -4062,8 +4065,8 @@ class HubUi {
         uint8_t count = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone) idx[count++] = i;
-        int16_t per = (bottom - y - 44) / kRowH;
-        if (count <= (bottom - y) / kRowH) per = (bottom - y) / kRowH;
+        int16_t per = (bottom - y - 44) / kRowStep;
+        if (count <= (bottom - y) / kRowStep) per = (bottom - y) / kRowStep;
         if (per < 1) per = 1;
         uint16_t pages = count ? (uint16_t)((count + per - 1) / per) : 1;
         if (_devPage >= pages) _devPage = 0;
@@ -4082,10 +4085,10 @@ class HubUi {
             if (at >= count) break;
             bool sel =
                 act == Act::TeacherPick && _selValid && memcmp(v.dev[idx[at]].mac, _selMac, 6) == 0;
-            _devRow(v, idx[at], y + k * kRowH, act, sel);
+            _devRow(v, idx[at], y + k * kRowStep, act, sel);
         }
         if (pages > 1) _pager(bottom - 40, 36, _devPage, pages, Act::DevPage);
-        return y + per * kRowH;
+        return y + per * kRowStep;
     }
 
     // Paging (owner, 2026-12-08): "Seite 1/2" in the middle, back and
@@ -4135,7 +4138,7 @@ class HubUi {
         } else {
             snprintf(buf, sizeof(buf), "%u in Reichweite", near);
         }
-        _textL(kFontSmall, kPad, kBodyY + 58, buf, _c.muted);
+        _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
         int16_t y = kBodyY + 66;
         if (v.outdated) {
             // Every outdated device to the newest version the hub knows,
@@ -4184,7 +4187,7 @@ class HubUi {
         char ver[24];
         if (_version(*d, ver, sizeof(ver)) && len < sizeof(buf))
             snprintf(buf + len, sizeof(buf) - len, d->outdated ? " · %s, veraltet" : " · %s", ver);
-        _textL(kFontSmall, kPad, kBodyY + 64, buf, _c.text2);
+        _textL(kFontSmall, kPad, kSubY, buf, _c.text2);
         len = 0;
         if (d->battery != game::kNoBattery) {
             char t[16] = "";
@@ -4305,7 +4308,7 @@ class HubUi {
         int16_t x = _back();
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Lage festlegen", _c.text);
-        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
+        _textL(kFontSmall, kPad, kSubY, who, _c.muted);
         for (uint8_t i = 0; i < 5; i++) {
             int16_t y = kBodyY + 74 + i * 46;
             bool sel = d->lageSet == i;
@@ -4322,7 +4325,7 @@ class HubUi {
         int16_t x = _back();
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Details", _c.text);
-        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
+        _textL(kFontSmall, kPad, kSubY, who, _c.muted);
         if (d->detailsKnown) {
             uint32_t a = d->detailsAgeS;
             if (a < 60)
@@ -4331,7 +4334,7 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "Stand vor %lu min", (unsigned long)(a / 60));
             else
                 snprintf(buf, sizeof(buf), "Stand vor %lu h", (unsigned long)(a / 3600));
-            _textR(kFontSmall, W - kPad, kBodyY + 64, buf, _c.muted);
+            _textR(kFontSmall, W - kPad, kSubY, buf, _c.muted);
         }
         int16_t y = kBodyY + 76;
         auto row = [&](const char* k, const char* val) {
@@ -4407,7 +4410,7 @@ class HubUi {
         int16_t x = _back();
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Gerät", _c.text);
-        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
+        _textL(kFontSmall, kPad, kSubY, who, _c.muted);
         for (uint8_t i = 0; i < 3; i++) {
             int16_t y = kBodyY + 78 + i * 52;
             _button(kPad, y, W - 2 * kPad, 44, kNames[i], Btn::Secondary, Act::Sheet,
@@ -4450,7 +4453,7 @@ class HubUi {
         int16_t x = _back();
         _who(d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, title, _c.text);
-        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
+        _textL(kFontSmall, kPad, kSubY, who, _c.muted);
         return kBodyY + 78;
     }
 
@@ -4463,9 +4466,12 @@ class HubUi {
     }
 
     void _infoRow(int16_t& y, const char* k, const char* val, uint16_t c) {
+        char buf[64];
+        strlcpy(buf, val, sizeof(buf) - 3);
+        _fitText(kFontBody, buf, W - 2 * kPad - 118);
         _textL(kFontSmall, kPad, y + 17, k, _c.muted);
-        _textL(kFontBody, kPad + 118, y + 17, val, c);
-        y += 26;
+        _textL(kFontBody, kPad + 118, y + 17, buf, c);
+        y += kInfoStep;
     }
 
     static bool _reach(const HubDev& d) {
@@ -4913,58 +4919,49 @@ class HubUi {
     void _drawHub(const HubView& v) {
         char buf[40];
         _textL(kFontTitle, kPad, kBodyY + 36, "Hub", _c.text);
-        int16_t y = kBodyY + 64;
-        _label(kPad, y, "DIESER HUB");
-        y += 4;
+        // Under the title what the hub does now, as on the other pages.
+        if (v.console)
+            snprintf(buf, sizeof(buf), "Der Laptop steuert (Konsole).");
+        else if (v.session && v.role == game::kHubRoleTutor)
+            snprintf(buf, sizeof(buf), "Zeigt Sitzung %u.", v.sessionId);
+        else if (v.session && v.consoleWaits)
+            snprintf(buf, sizeof(buf), "Leitet Sitzung %u, Laptop wartet.", v.sessionId);
+        else if (v.session)
+            snprintf(buf, sizeof(buf), "Leitet Sitzung %u.", v.sessionId);
+        else
+            snprintf(buf, sizeof(buf), "Bereit.");
+        _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
+        int16_t y = kTopY;
         {
             // Several hubs (docs/hub.md): tap to change; a hub that runs its
             // own session stays main hub until it ends.
             bool tutor = v.role == game::kHubRoleTutor;
             bool change = tutor || !v.roleLock;
-            int16_t ry = y;
             if (!change)
                 strlcpy(buf, "Haupt-Hub (Sitzung)", sizeof(buf));
             else if (!tutor && v.tutors)
                 snprintf(buf, sizeof(buf), "Haupt-Hub · %u Tutor", v.tutors);
             else
                 strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
-            if (change) {
-                bool down = _pressed(kPad, ry, W - 2 * kPad, 32);
-                _infoRow(y, "Rolle", buf, _c.text);
-                _rowButton(W - kPad, ry + 12, RowIcon::Pencil, down);
-                if (Hit* h = _hit(kPad, ry - 4, W - 2 * kPad, 32, Act::Confirm))
-                    h->cmd =
-                        _cmd(HubCmd::Kind::Role, tutor ? game::kHubRoleMain : game::kHubRoleTutor);
-                y += 6;
-            } else {
-                _infoRow(y, "Rolle", buf, _c.text);
-            }
+            Hit* h = _choiceRow(y, "ROLLE", buf, _c.text, RowIcon::Pencil, change, Act::Confirm);
+            if (h)
+                h->cmd = _cmd(HubCmd::Kind::Role, tutor ? game::kHubRoleMain : game::kHubRoleTutor);
+            y += kRowStep;
         }
-        if (v.console)
-            snprintf(buf, sizeof(buf), "Laptop steuert (Konsole)");
-        else if (v.session && v.role == game::kHubRoleTutor)
-            snprintf(buf, sizeof(buf), "zeigt Sitzung %u", v.sessionId);
-        else if (v.session && v.consoleWaits)
-            snprintf(buf, sizeof(buf), "leitet Sitzung %u, Laptop wartet", v.sessionId);
-        else if (v.session)
-            snprintf(buf, sizeof(buf), "leitet Sitzung %u", v.sessionId);
-        else
-            snprintf(buf, sizeof(buf), "bereit");
-        _infoRow(y, "Status", buf, _c.text);
         if (v.joinAvailable) {
             // The network key (owner, 2026-12-08: set up at the hub).
-            int16_t ry = y;
-            bool down = _pressed(kPad, ry, W - 2 * kPad, 32);
             size_t l = v.joinKeyed ? snprintf(buf, sizeof(buf), "%02x%02x", v.netId[0], v.netId[1])
                                    : strlcpy(buf, "fehlt", sizeof(buf));
             if (v.session && l < sizeof(buf))
                 snprintf(buf + l, sizeof(buf) - l, " · Kanal %u%s", v.channel,
                          v.offChannel ? " (Wechsel)" : "");
-            _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
-            _rowButton(W - kPad, ry + 12, v.joinKeyed ? RowIcon::Pencil : RowIcon::Plus, down);
-            _hit(kPad, ry - 4, W - 2 * kPad, 32, Act::Sheet, (uint8_t)Sheet::Net);
-            y += 6;
+            _choiceRow(y, "FUNKNETZ", buf, v.joinKeyed ? _c.text : _c.accent,
+                       v.joinKeyed ? RowIcon::Pencil : RowIcon::Plus, true, Act::Sheet,
+                       (uint8_t)Sheet::Net);
+            y += kRowStep;
         }
+        // The rest as key and value lines.
+        y += 2;
         if (v.session && !v.joinAvailable) {
             snprintf(buf, sizeof(buf), "%u%s", v.channel, v.offChannel ? " (Wechsel)" : "");
             _infoRow(y, "Kanal", buf, _c.text);
@@ -4988,14 +4985,14 @@ class HubUi {
 
     void _drawSettings(const HubView& v) {
         _title("Einstellungen", true);
-        int16_t y = kBodyY + 64;
+        int16_t y = kSubY;
         _label(kPad, y, "DISPLAY-HELLIGKEIT");
         int16_t third = (W - 2 * kPad - 16) / 3;
         static const char* kB[3] = {"Hell", "Mittel", "Dunkel"};
         for (uint8_t i = 0; i < 3; i++)
-            _button(kPad + i * (third + 8), y + 8, third, 40, kB[i],
+            _button(kPad + i * (third + 8), kTopY, third, kRowH, kB[i],
                     i == _brightness ? Btn::Primary : Btn::Secondary, Act::Bright, i);
-        y += 72;
+        y = kTopY + kRowStep + 24;
         // Avatars: players pick a figure at the start of each session, or
         // each device shows its own.
         _label(kPad, y, "FIGUREN");
@@ -5006,12 +5003,12 @@ class HubUi {
                _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
         bool tutorHub = v.role == game::kHubRoleTutor;  // the main hub's setting
-        _cmdButton(kPad, y + 8, half, 40, "Fest",
+        _cmdButton(kPad, y + 12, half, kRowH, "Fest",
                    tutorHub        ? Btn::Off
                    : v.avatarsPick ? Btn::Secondary
                                    : Btn::Primary,
                    _cmd(HubCmd::Kind::Avatars, 0));
-        _cmdButton(kPad + half + 8, y + 8, half, 40, "Wählen",
+        _cmdButton(kPad + half + 8, y + 12, half, kRowH, "Wählen",
                    tutorHub        ? Btn::Off
                    : v.avatarsPick ? Btn::Primary
                                    : Btn::Secondary,
