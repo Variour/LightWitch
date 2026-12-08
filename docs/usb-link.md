@@ -1469,7 +1469,7 @@ One line per device that sent a FleetStatus frame, the latest value per
 device (like `game value`): after every new frame, and all of them again
 after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 
-`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"rssi":-48,"age":2}`
+`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"usbData":false,"ibat":412,"used":0,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"rssi":-48,"age":2}`
 
 | Field | Meaning |
 |---|---|
@@ -1481,6 +1481,9 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `chg` | `charging`, `full`, `discharging`, `fault`, or `none` (no charger) |
 | `target` | `store` or `event` |
 | `usb` | USB power present |
+| `usbData` | a computer on the USB data lines (link traffic or USB frames from a host); `usb` without `usbData` is a charger |
+| `ibat` | mean battery current in mA since the device's previous status, positive while charging; `null` if unknown or from firmware without the power report ([Technical log](techlog.md)) |
+| `used` | mAh taken out since the last full charge; `null` if unknown (not full since a cold start) |
 | `wifi` | at least one WiFi network configured |
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
