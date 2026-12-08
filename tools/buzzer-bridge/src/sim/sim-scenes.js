@@ -10,7 +10,7 @@
 // animation: a look names its patterns.
 import { DIRECTION, HEX, MAX_LAYERS, PATTERNS, STATES, ZONES } from '../core/scene.js';
 import { keyFromGateway } from '../core/names.js';
-import { Beat, drawHold } from './sim-beat.js';
+import { Beat, drawHold, RING_TOP } from './sim-beat.js';
 
 export const CAPS = ['beat', 'direct', 'scene', 'sound', 'tilt'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
@@ -382,6 +382,7 @@ function lookOf(sim, d) {
     if (beat) {
       fillColumn(leds.column, beat.fill, beat.color);
       if (beat.ring) leds.ring.fill(beat.ring);
+      else for (const c of RING_TOP) leds.ring[c] = '#ffffff';
     }
     const hold = d.hold ? drawHold(d.hold, d.downAt?.[d.hold.key], now) : null;
     if (hold) fillColumn(leds.column, hold.fill, hold.color);

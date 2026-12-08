@@ -5,7 +5,9 @@
 #include <functional>
 
 #include "Beat.h"
+#ifdef BOARD_BUZZERBOARD
 #include "DirectTilt.h"
+#endif
 #include "GameConfig.h"
 #include "GameFrames.h"
 #include "GameTypes.h"
@@ -628,8 +630,9 @@ class Participant {
         _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
     }
 
+#ifdef BOARD_BUZZERBOARD
     // Direct mode with tilt (link `game tilt`): the device feeds the
-    // accelerometer through onDirectTilt.
+    // accelerometer through onDirectTilt. Only the Buzzerboard has one.
     bool directTiltOn() const { return _state == State::Member && _direct && _directTilt.on(); }
 
     // One accelerometer reading (g, all three axes) while directTiltOn():
@@ -644,6 +647,7 @@ class Participant {
         m.y = ty;
         _send(&m, sizeof(m));
     }
+#endif
 
     // A letgo round (owner, 2026-11-10): before the start the buzzer held
     // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
@@ -877,7 +881,9 @@ class Participant {
     uint8_t _rawCount = 0, _rawSeq = 0, _rawLeft = 0;
     uint32_t _rawNextAt = 0;
     Beat _beat;
+#ifdef BOARD_BUZZERBOARD
     DirectTilt _directTilt;
+#endif
     uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
     uint16_t _holdMs = 0;
     uint8_t _holdRgb[3] = {};
@@ -1317,7 +1323,9 @@ class Participant {
         _rawLeft = 0;
         _beat.stop();
         _holdKey = kNoHoldKey;
+#ifdef BOARD_BUZZERBOARD
         _directTilt.stop();
+#endif
     }
 
     void _onLeds(const uint8_t* d, size_t len) {
@@ -1338,7 +1346,9 @@ class Participant {
             _holdKey = hold ? e.holdKey : kNoHoldKey;
             _holdMs = e.holdMs;
             memcpy(_holdRgb, e.holdRgb, 3);
+#ifdef BOARD_BUZZERBOARD
             _directTilt.apply(e);
+#endif
             return;
         }
     }

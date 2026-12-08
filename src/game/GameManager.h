@@ -497,13 +497,20 @@ class GameManager {
     // kTiltReadMs, from the sensor the orientation detection already runs.
     void _tickTilt(uint32_t now) {
         if (!_imuOn || now - _tiltReadMs < game::kTiltReadMs) return;
-        bool round = _participant.tiltOpen(now), direct = _participant.directTiltOn();
+        bool round = _participant.tiltOpen(now);
+#ifdef BOARD_BUZZERBOARD
+        bool direct = _participant.directTiltOn();
+#else
+        constexpr bool direct = false;
+#endif
         if (!round && !direct) return;
         _tiltReadMs = now;
         float g[3];
         if (!fleet::Imu::readAccel(g)) return;
         if (round) _participant.onTilt(g[0], g[1], now);
+#ifdef BOARD_BUZZERBOARD
         if (direct) _participant.onDirectTilt(g[0], g[1], g[2], now);
+#endif
     }
 
     void _allocRx(uint8_t capacity) {

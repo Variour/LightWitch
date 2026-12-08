@@ -76,12 +76,11 @@ test('direct.beat: the buzzer fills its column and rates each press against the 
   assert.equal(look.moving, true, 'the look changes by itself');
   assert.equal(lit(look.leds.column), 12, 'half the period: half the column');
   assert.equal(look.leds.column[0], '#00ffff');
-  assert.deepEqual(look.leds.ring, ['#000000', '#000000', '#000000', '#000000'], 'the picture shows on the ring');
+  const target = ['#000000', '#ffffff', '#ffffff', '#000000'];
+  assert.deepEqual(look.leds.ring, target, 'the picture below, the upper corners white as the target');
 
   await until(t, t0 + 1040);
-  assert.deepEqual(lookOf(t, a).leds.ring, Array(4).fill('#ffffff'), 'the ring white at the full moment');
-  await until(t, t0 + 1100);
-  assert.deepEqual(lookOf(t, a).leds.ring, Array(4).fill('#000000'), 'for 90 ms');
+  assert.deepEqual(lookOf(t, a).leds.ring, target, 'no flash at the full moment');
 
   // Beat 1 is over (late +100 is good); a press before beat 2 rates early.
   await until(t, t0 + 1960);

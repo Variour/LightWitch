@@ -99,7 +99,8 @@ Reply `{}`. Send the whole object each time; the newest wins.
 What the buzzer shows, over the picture of `direct.leds`:
 
 - The column fills from the bottom over each period in `color`.
-- At each full moment the ring shows white for 90 ms.
+- The upper corners of the ring (1 and 2) light white as the target the
+  column fills toward.
 - After each rated press the ring shows the rating for 220 ms: green
   (`perfect`), yellow (`good`), the orange red of a wrong answer (`miss`,
   `double`).
