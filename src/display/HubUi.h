@@ -653,7 +653,8 @@ class HubUi {
     // The content of a view as the screen shows it, as a hash (publish): the
     // time left in the steps the screen draws it, without the session's age,
     // the frame counters, the signal strengths and the devices' ages and
-    // uptimes (the next idle frame shows those).
+    // uptimes (the next idle frame shows those). Padding bytes count too: at
+    // worst they cost a frame.
     static uint32_t _contentHash(Snapshot& s) {
         HubView& v = s.v;
         const uint32_t sessionMs = v.sessionMs, remainingMs = v.remainingMs;
@@ -679,6 +680,16 @@ class HubUi {
             h = (h ^ w) * 16777619u;
         }
         for (; i < len; i++) h = (h ^ b[i]) * 16777619u;
+        // The names behind the view's pointers (the loop's lists).
+        auto str = [&h](const char* p) {
+            for (; p && *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+            h = (h ^ 0xFFu) * 16777619u;
+        };
+        str(v.group);
+        for (uint8_t k = 0; k < v.groupCount && k < HubView::kGroups; k++) str(v.groups[k]);
+        for (uint8_t k = 0; k < v.sessCount && k < HubView::kSessions; k++) str(v.sessName[k]);
+        for (uint8_t k = 0; k < v.quizCatCount && k < HubView::kQuizCats; k++)
+            str(v.quizCats[k].name);
         v.sessionMs = sessionMs;
         v.remainingMs = remainingMs;
         v.rxFrames = rx;
