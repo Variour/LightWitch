@@ -121,7 +121,19 @@ class GameManager {
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
-        if (_consoleSound) pio.sound = _consoleSound;
+        if (_consoleSound) {
+            // A personal cue from the console or a game (who pressed, how it
+            // went) stays off in an anonymous round and for a player who
+            // plays anonymously, as the device's own game sounds do.
+            pio.sound = [this](uint8_t cue, const sound::Step* steps, uint8_t count) {
+                bool anon = _participant.round().anonymous ||
+                            _participant.naming() == game::Participant::Naming::Anonymous;
+                if (anon && count == 0 && sound::validCue(cue) &&
+                    sound::cueDef((sound::Cue)cue).personal)
+                    return;
+                _consoleSound(cue, steps, count);
+            };
+        }
         pio.ident = []() { return caps::own(); };
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);

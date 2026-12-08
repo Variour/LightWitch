@@ -86,7 +86,8 @@ tick, round, input, result, locate.
    board play nothing.
 2. Volume 0 is silent, also for `locate`.
 3. Personal sounds (who pressed, how it went) never play in an anonymous
-   round or for a player who plays anonymously.
+   round or for a player who plays anonymously, also when the console or a
+   game sends one by name.
 4. Dimmed (the fleet's dimmed mode after 10 min): the device's own game
    sounds stay off; what the console or a game sends plays, and `locate`.
    A sound wakes nothing.
