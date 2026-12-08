@@ -1131,9 +1131,10 @@ group picked at the hub.
 
 - `question`: send it right before or after the `game round` of that round,
   before the round closes. `round` is the id from `game round`, `qid` the
-  catalog's `round.id` (1-47 bytes). `question` and `answers` (2-4, in the
-  catalog's order) are required; `correct` (1 to the number of answers),
-  `category` and `solution` are optional. The hub logs the answers by
+  catalog's `round.id` (1-47 bytes). `question` is required. `answers` (2-4,
+  in the catalog's order) and `correct` (1 to the number of answers) go with
+  a question that has options; leave both out for one without, such as an
+  estimate on a scale. `category` and `solution` are optional. The hub logs the answers by
   direction as the console's answer slots place them (two answers on Up and
   Down). It keeps the texts for its log only and cuts them to 203 bytes
   (question), 83 (each answer), 31 (category) and 127 (solution). Keep the

@@ -130,8 +130,11 @@ class HubLink : public game::Link::Extension {
         if (!_text(o, "solution", q.solution, sizeof(q.solution), false))
             return link.error(id, "bad_field", "hub", "question", "solution",
                               "solution must be a string");
-        JsonArrayConst a = o["answers"].as<JsonArrayConst>();
-        if (a.isNull() || a.size() < 2 || a.size() > 4)
+        // Without answers: a question without options, for example an
+        // estimate on a scale.
+        JsonVariantConst av = o["answers"];
+        JsonArrayConst a = av.as<JsonArrayConst>();
+        if (!av.isUnbound() && !av.isNull() && (a.isNull() || a.size() < 2 || a.size() > 4))
             return link.error(id, "bad_field", "hub", "question", "answers",
                               "answers must be an array of 2-4 strings");
         q.count = (uint8_t)a.size();
