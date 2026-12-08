@@ -89,6 +89,37 @@ class Link : public Bridge::Listener {
 
     void setExtension(Extension* ext) { _ext = ext; }
 
+    // A look as `game looks` and the hub's figures file carry it:
+    // {"a":"#rrggbb","b":"#rrggbb","pattern":…,"tempo":…}, tempo medium when
+    // absent.
+    static bool parseHex(JsonVariantConst v, uint8_t* rgb) {
+        const char* s = v.is<const char*>() ? v.as<const char*>() : nullptr;
+        if (!s || strlen(s) != 7 || s[0] != '#') return false;
+        for (uint8_t i = 0; i < 3; i++) {
+            int hi = hexNibble(s[1 + 2 * i]), lo = hexNibble(s[2 + 2 * i]);
+            if (hi < 0 || lo < 0) return false;
+            rgb[i] = (uint8_t)(hi << 4 | lo);
+        }
+        return true;
+    }
+
+    static bool parseLook(JsonVariantConst e, QuizLook& l) {
+        if (!e.is<JsonObjectConst>()) return false;
+        JsonObjectConst o = e.as<JsonObjectConst>();
+        if (!parseHex(o["a"], l.a) || !parseHex(o["b"], l.b)) return false;
+        int p =
+            indexOfName(o["pattern"].is<const char*>() ? o["pattern"].as<const char*>() : nullptr,
+                        kPatternNames, kPatternCount);
+        int t =
+            o["tempo"].isUnbound()
+                ? (int)Tempo::Medium
+                : indexOfName(o["tempo"].is<const char*>() ? o["tempo"].as<const char*>() : nullptr,
+                              kTempoNames, kTempoCount);
+        if (p < 0 || t < 0) return false;
+        l.style = (uint8_t)(p | t << 4);
+        return true;
+    }
+
     // Log output stays off the port while a link session is open.
     bool active() const { return _active; }
     // A `link hello` succeeded since the link opened.
@@ -534,22 +565,37 @@ class Link : public Bridge::Listener {
             uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24], keymap[32];
+                char mac[18], bat[8], lage[24], keymap[32], avatar[16];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
                 _keymapPart(keymap, dv->keymap);
+                if (dv->avatar)
+                    snprintf(avatar, sizeof(avatar), ",\"avatar\":%u", dv->avatar);
+                else
+                    avatar[0] = 0;
                 int len =
                     snprintf(line, sizeof(line),
                              "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                              "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
                              "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                             "\"chosen\":%s%s%s%s}\n",
+                             "\"chosen\":%s%s%s%s%s}\n",
                              n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
                              dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
-                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "");
+                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "", avatar);
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
+            }
+            if (dv->dirtyPick) {
+                // Pick round: where its frame stands and the avatar it has.
+                char mark[40];
+                _markPart(mark, _bridge->markOf(n));
+                int len = snprintf(line, sizeof(line),
+                                   "{\"ns\":\"game\",\"ev\":\"pick\",\"n\":%u,\"round\":%u,"
+                                   "\"at\":%u,\"avatar\":%u%s}\n",
+                                   n, r.id, dv->at, dv->avatar, mark);
+                if (!_write(line, len)) return false;
+                _bridge->clearDirtyPick(n);
             }
             if (dv->dirtyValue && _summed(n)) {
                 _bridge->clearDirtyValue(n);  // goes out with the sums
@@ -625,7 +671,7 @@ class Link : public Bridge::Listener {
         _head(d, "game", "state", id);
         d["round"] = s.round;
         d["seq"] = s.seq;
-        d["type"] = kRoundTypeNames[(uint8_t)s.type];
+        d["type"] = _bridge->roundModel().pick ? "pick" : kRoundTypeNames[(uint8_t)s.type];
         if (s.type == RoundType::Idle)
             d["phase"] = nullptr;
         else
@@ -763,6 +809,8 @@ class Link : public Bridge::Listener {
             // allow, hold with idle and belegung (2026-12-07).
             JsonArray caps = d["caps"].to<JsonArray>();
             caps.add("lage2");
+            // "avatar": pick rounds, avatars and their looks (2026-12-08).
+            caps.add("avatar");
             // "hub": the hub's own actions as `game hub` lines (2026-12-07).
             if (_hub) caps.add("hub");
             char fw[9], mac[18];
@@ -816,9 +864,11 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "answering") == 0) return _cmdAnswering(o, id, now);
         if (strcmp(cmd, "countdown") == 0) return _cmdCountdown(o, id, now);
         if (strcmp(cmd, "review") == 0) return _cmdReview(o, id, now);
+        if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
+        if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review");
+               "review, avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -930,10 +980,15 @@ class Link : public Bridge::Listener {
             return false;
         }
         c.round = (uint16_t)v;
-        int type = indexOfName(o["type"].is<const char*>() ? o["type"].as<const char*>() : nullptr,
-                               kRoundTypeNames, kRoundTypeCount);
+        const char* ts = o["type"].is<const char*>() ? o["type"].as<const char*>() : nullptr;
+        // pick (owner, 2026-12-08): a move round on the radio whose presses
+        // the bridge takes itself (Bridge::RoundCmd::pick).
+        c.pick = ts && strcmp(ts, "pick") == 0;
+        int type =
+            c.pick ? (int)RoundType::Move : indexOfName(ts, kRoundTypeNames, kRoundTypeCount);
         if (type < 0) {
-            _badField(id, cmd, "type", "type must be idle, race, scale, choice, move or letgo");
+            _badField(id, cmd, "type",
+                      "type must be idle, race, scale, choice, move, letgo or pick");
             return false;
         }
         c.type = (RoundType)type;
@@ -975,7 +1030,24 @@ class Link : public Bridge::Listener {
 
         // keys
         JsonVariantConst keys = o["keys"];
-        if (idle) {
+        if (c.pick) {
+            if (!keys.isUnbound()) {
+                _badField(id, cmd, "keys", "omit keys for pick");
+                return false;
+            }
+            Bridge::pickKeys(c);
+            // count: the avatars 1-count; cols: the grid's columns
+            if (_int(o, "count", 1, kPickMaxCount, v) != Field::Ok) {
+                _badField(id, cmd, "count", "count must be 1-100");
+                return false;
+            }
+            c.pickCount = (uint8_t)v;
+            if (_int(o, "cols", 1, kPickMaxCols, v) != Field::Ok) {
+                _badField(id, cmd, "cols", "cols must be 1-20");
+                return false;
+            }
+            c.pickCols = (uint8_t)v;
+        } else if (idle) {
             if (!keys.isUnbound()) {
                 _badField(id, cmd, "keys", "omit keys for idle");
                 return false;
@@ -1229,8 +1301,9 @@ class Link : public Bridge::Listener {
         // anonymous (absent = false): no result colours on the devices
         JsonVariantConst anon = o["anonymous"];
         if (!anon.isUnbound()) {
-            if (c.type != RoundType::Scale && c.type != RoundType::Choice &&
-                c.type != RoundType::Move) {
+            if ((c.type != RoundType::Scale && c.type != RoundType::Choice &&
+                 c.type != RoundType::Move) ||
+                c.pick) {
                 _badField(id, cmd, "anonymous", "only for scale, choice and move");
                 return false;
             }
@@ -1328,8 +1401,8 @@ class Link : public Bridge::Listener {
         // input (absent = the preset of type): the round's input rule
         JsonVariantConst input = o["input"];
         if (!input.isUnbound()) {
-            if (idle) {
-                _badField(id, cmd, "input", "omit input for idle");
+            if (idle || c.pick) {
+                _badField(id, cmd, "input", idle ? "omit input for idle" : "omit input for pick");
                 return false;
             }
             if (!_parseInput(input, id, c)) return false;
@@ -1513,6 +1586,74 @@ class Link : public Bridge::Listener {
         }
     }
 
+    // The avatar of a device (owner, 2026-12-08): n 1-999, avatar 1-250 or 0
+    // to take it away.
+    void _cmdAvatar(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n = 0, a = 0;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "avatar", "n", "n must be 1-999");
+        if (_int(o, "avatar", 0, kMaxAvatar, a) != Field::Ok)
+            return _badField(id, "avatar", "avatar", "avatar must be 0-250");
+        switch (_bridge->setAvatar((uint16_t)n, (uint8_t)a, now)) {
+            case Bridge::Err::None: {
+                JsonDocument d;
+                _head(d, "game", "avatar", id);
+                d["n"] = n;
+                d["avatar"] = a;
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::Taken:
+                return _badField(id, "avatar", "avatar", "another device has this avatar");
+            default:
+                return _error(id, "no_session", "game", "avatar", nullptr, "no active session");
+        }
+    }
+
+    // The looks of avatars first, first + 1, ... (owner, 2026-12-08): each
+    // {"a":"#rrggbb","b":"#rrggbb","pattern":…,"tempo":…}, or null to drop
+    // that avatar's look. They stay until the device restarts.
+    void _cmdLooks(JsonObjectConst o, const ReqId& id) {
+        const char* cmd = "looks";
+        long long first = 0;
+        if (_int(o, "first", 1, kMaxAvatar, first) != Field::Ok)
+            return _badField(id, cmd, "first", "first must be 1-250");
+        JsonVariantConst lv = o["looks"];
+        if (!lv.is<JsonArrayConst>() || lv.as<JsonArrayConst>().size() == 0 ||
+            first + (long long)lv.as<JsonArrayConst>().size() - 1 > kMaxAvatar)
+            return _badField(id, cmd, "looks", "looks must be a non-empty array up to avatar 250");
+        // Checked whole before anything is stored; six fill a 512-byte line.
+        QuizLook looks[kLooksPerLine];
+        bool set[kLooksPerLine];
+        JsonArrayConst arr = lv.as<JsonArrayConst>();
+        if (arr.size() > kLooksPerLine)
+            return _badField(id, cmd, "looks", "at most 6 looks per line");
+        uint8_t i = 0;
+        for (JsonVariantConst e : arr) {
+            set[i] = !e.isNull();
+            looks[i] = QuizLook{};
+            if (set[i] && !parseLook(e, looks[i]))
+                return _badField(id, cmd, "looks",
+                                 "a look is {a, b: #rrggbb, pattern: none, breathe, wave, "
+                                 "sparkle, flicker, hop, beat, shimmer or dash, tempo: slow, "
+                                 "medium or fast} or null");
+            i++;
+        }
+        for (uint8_t k = 0; k < i; k++) {
+            uint8_t a = (uint8_t)(first + k);
+            if (!set[k]) {
+                _bridge->clearLook(a);
+            } else if (_bridge->setLook(a, looks[k]) != Bridge::Err::None) {
+                return _error(id, "no_memory", "game", cmd, nullptr, "no memory for the looks");
+            }
+        }
+        JsonDocument d;
+        _head(d, "game", "looks", id);
+        d["first"] = first;
+        d["count"] = i;
+        _enqueue(d);
+    }
+
     // The answer review for every device (owner, 2026-11-10): on releases
     // it, off ends it.
     void _cmdReview(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1550,8 +1691,8 @@ class Link : public Bridge::Listener {
             case Bridge::Err::RoundFixed:
                 return _error(
                     id, "round_fixed", "game", "round", nullptr,
-                    "type, keys, hold, allow, firstOnly, anonymous, ended, via, start, input "
-                    "and scale of a running round are fixed");
+                    "type, keys, hold, allow, firstOnly, anonymous, ended, via, start, input, "
+                    "scale, count and cols of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

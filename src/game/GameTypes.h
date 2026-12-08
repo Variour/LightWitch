@@ -45,6 +45,39 @@ static constexpr uint8_t kMarkColors[] = {(uint8_t)Color::Red,     (uint8_t)Colo
                                           (uint8_t)Color::Yellow,  (uint8_t)Color::Blue,
                                           (uint8_t)Color::Magenta, (uint8_t)Color::Cyan};
 
+// Avatars (owner, 2026-12-08): a player's figure as a plain number, 0 =
+// none. The application gives the numbers their names and pictures; the
+// firmware only keeps each one with at most one device.
+static constexpr uint8_t kNoAvatar = 0;
+static constexpr uint8_t kMaxAvatar = 250;
+// A pick round (link `game round` type pick): the avatars 1-count on a grid
+// of cols columns, every player moves a frame over it.
+static constexpr uint8_t kPickMaxCount = 100;
+static constexpr uint8_t kPickMaxCols = 20;
+static constexpr uint8_t kNoCursor = 0xFF;
+
+// How a device shows an avatar on its LED column (owner, 2026-12-08:
+// colours and pulsing of the figure while choosing and softly between the
+// rounds): two colours run from a over b back to a along the column, the
+// pattern moves the light, the tempo sets its speed.
+enum class Pattern : uint8_t {
+    None = 0,
+    Breathe = 1,  // the column breathes slowly
+    Wave = 2,     // a wave of light runs up the column
+    Sparkle = 3,  // single LEDs twinkle
+    Flicker = 4,  // restless flicker, as of a flame
+    Hop = 5,      // a spot of light hops up the column
+    Beat = 6,     // a double beat
+    Shimmer = 7,  // the colours drift along the column
+    Dash = 8,     // a short streak runs up the column, then rests
+};
+static constexpr uint8_t kPatternCount = 9;
+static constexpr const char* kPatternNames[] = {"none", "breathe", "wave",    "sparkle", "flicker",
+                                                "hop",  "beat",    "shimmer", "dash"};
+enum class Tempo : uint8_t { Slow = 0, Medium = 1, Fast = 2 };
+static constexpr uint8_t kTempoCount = 3;
+static constexpr const char* kTempoNames[] = {"slow", "medium", "fast"};
+
 // Letgo (owner, 2026-11-10, "Wer traut sich am längsten"): hold the buzzer
 // before the start, let go after it; see kLetgoOff.
 enum class RoundType : uint8_t { Idle = 0, Race = 1, Scale = 2, Choice = 3, Move = 4, Letgo = 5 };

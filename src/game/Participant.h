@@ -231,6 +231,8 @@ class Participant {
                     _onRules(d, len);
                 else if (h.type == kMsgQuizMarks)
                     _onMarks(d, len);
+                else if (h.type == kMsgQuizLooks)
+                    _onLooks(d, len, now);
                 break;
             default:
                 break;
@@ -343,6 +345,16 @@ class Participant {
     uint8_t mark() const {
         return _round.known && _markKnown && _markRound == _round.id ? _mark : kNoMark;
     }
+    // The look of the avatar this device shows now (QuizLooksMsg, owner
+    // 2026-12-08), nullptr = none: between rounds its own, in a pick round
+    // the one under its frame (kLookPreview) or its own (kLookOwn).
+    const QuizLook* look() const {
+        return _round.known && _lookKnown && _lookRound == _round.id && _look.style ? &_look
+                                                                                    : nullptr;
+    }
+    // When its frame took the avatar under it in a pick round (millis()), 0 =
+    // not in this session.
+    uint32_t lookTakenMs() const { return _lookTakenMs; }
     bool confirmed() const { return _confirmed; }
     // When the bridge's echo last confirmed the value (millis()).
     uint32_t confirmedMs() const { return _confirmedMs; }
@@ -655,6 +667,12 @@ class Participant {
     bool _markKnown = false;  // the last QuizMarks covered this device
     uint16_t _markRound = 0;  // the round of _mark
     uint8_t _mark = kNoMark;
+    QuizLook _look{};         // the last QuizLooks entry of this device
+    bool _lookKnown = false;  // _look is set
+    uint16_t _lookRound = 0;  // the round of _look
+    uint32_t _lookTakenMs = 0;
+    QuizLook _ownLook{};  // the last own look (kLookOwn) of the session
+    bool _ownLookKnown = false;
     uint8_t _val = kNoValue;
     uint8_t _vseq = 0;
     uint32_t _inputMs = 0;  // moment of the last input (millis())
@@ -794,6 +812,9 @@ class Participant {
             _round = Round{};
             _resetValue();
             _markKnown = false;
+            _lookKnown = false;
+            _lookTakenMs = 0;
+            _ownLookKnown = false;
             _persistSession();
         }
         _sendStatus(0);
@@ -998,6 +1019,30 @@ class Participant {
         _markKnown = true;
         _markRound = m.roundId;
         _mark = mark;
+    }
+
+    // A pick round shows the moment the frame takes an avatar: within the
+    // round the entry turns from a preview into an own look that differs from
+    // the own look before (the frame only came back to the own avatar else).
+    void _onLooks(const uint8_t* d, size_t len, uint32_t now) {
+        QuizLooksMsg m;
+        if (!decodeFrame(d, len, kMsgQuizLooks, m)) return;
+        if (_number < m.first || _number - m.first >= m.count) return;
+        const QuizLook& e = m.look[_number - m.first];
+        if (e.style & kLookOwn) {
+            bool preview = _lookKnown && _lookRound == m.roundId && (_look.style & kLookPreview);
+            bool other = !_ownLookKnown || !_sameLook(e, _ownLook);
+            if (preview && other) _lookTakenMs = now ? now : 1;
+            _ownLook = e;
+            _ownLookKnown = true;
+        }
+        _look = e;
+        _lookKnown = true;
+        _lookRound = m.roundId;
+    }
+    static bool _sameLook(const QuizLook& x, const QuizLook& y) {
+        return memcmp(x.a, y.a, 3) == 0 && memcmp(x.b, y.b, 3) == 0 &&
+               (x.style & 0x3F) == (y.style & 0x3F);
     }
 
     void _onRules(const uint8_t* d, size_t len) {

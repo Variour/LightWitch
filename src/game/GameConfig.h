@@ -46,6 +46,7 @@ static constexpr uint8_t kMaxPendingReleases = 16;
 
 // ── Bridge USB link ──────────────────────────────────────────────────────────
 static constexpr uint16_t kLineMax = 512;          // fixed v0: bytes per line, both directions
+static constexpr uint8_t kLooksPerLine = 6;        // `game looks`: looks per line
 static constexpr uint8_t kEventQueueLines = 32;    // fixed v0: queued event lines
 static constexpr uint32_t kLinkTimeoutMs = 10000;  // fixed v0: link ends after 10 s of silence
 static constexpr uint32_t kRoundFlushMaxMs = 200;  // fixed v0: flush old values before a new round
@@ -195,6 +196,11 @@ static constexpr uint32_t kCelebrateRunMs = 1000;
 // column fills once in white over kEndedFillMs and goes dark, the ring stays
 // steady white at kLevelDimmed until the next state.
 static constexpr uint32_t kEndedFillMs = 1500;
+// Owner, 2026-12-08: the frame of a pick round took an avatar: the ring is
+// green for kLookTakenRingMs, the column shows the avatar's look at full
+// brightness for kLookTakenShowMs.
+static constexpr uint32_t kLookTakenRingMs = 1000;
+static constexpr uint32_t kLookTakenShowMs = 1500;
 // owner (2026-11-10): the race device that answers (link `game answering`)
 // shows its answer time: the first half the full column and the ring green,
 // pulsing softly; the second half the column runs down evenly and turns
