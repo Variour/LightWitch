@@ -70,6 +70,8 @@ export class SimGateway extends Emitter {
     this.request = { hold: 'frei', allow: null };
     // The device on the USB cable.
     this.own = { number: null, wifi: [], target: 'store' };
+    // The simulated devices share one network key; the gateway starts with it.
+    this.net = { keyed: true, pairing: false };
     this.sceneAll = null; // the look at rest of `game scene` with targets null
     this.tiltTimer = null; // runs while a device has tilt (sim-scenes.js)
   }
@@ -353,7 +355,8 @@ export class SimGateway extends Emitter {
     if (!this.linked) return;
     if (c.ns === 'config') return this._config(c);
     if (c.ns === 'fleet') return this._fleet(c);
-    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game, config, fleet');
+    if (c.ns === 'core') return this._core(c);
+    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game, config, fleet, core');
     const fn = {
       session: () => this._cmdSession(c),
       end: () => this._cmdEnd(c),
@@ -391,7 +394,7 @@ export class SimGateway extends Emitter {
     this.linked = true;
     this._reply(c, 'hello', {
       link: 0,
-      spaces: { link: 0, game: 0, config: 0, fleet: 0 },
+      spaces: { link: 0, game: 0, config: 0, fleet: 0, core: 0 },
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
@@ -431,6 +434,34 @@ export class SimGateway extends Emitter {
       return this._reply(c, 'wifi', { ok: true, count: this.own.wifi.length });
     }
     return this._error(c, 'unknown_cmd', 'simulator config commands: get, wifi');
+  }
+
+  // The network key: every simulated device has it, none waits for pairing.
+  _core(c) {
+    const net = () => (this.net.keyed ? '5a3c' : null);
+    if (c.cmd === 'status') {
+      return this._reply(c, 'status', {
+        keyed: this.net.keyed, net: net(), epoch: 1, otherNet: false, offering: false,
+        stats: { sent: 0, taken: 0, otherNet: 0, check: 0, replay: 0, refused: 0 }, keyless: [],
+      });
+    }
+    if (c.cmd === 'offer') {
+      const created = !this.net.keyed;
+      this.net.keyed = true;
+      return this._reply(c, 'offer', { created, net: net(), s: 10 });
+    }
+    if (c.cmd === 'forget') {
+      this.net.keyed = false;
+      this.net.pairing = false;
+      return this._reply(c, 'forget');
+    }
+    if (c.cmd === 'pair') {
+      if (typeof c.on !== 'boolean') return this._error(c, 'bad_field', 'on must be true or false', 'on');
+      if (c.on && !this.net.keyed) return this._error(c, 'no_key', 'this device has no network key');
+      this.net.pairing = c.on;
+      return this._reply(c, 'pair', { phase: c.on ? 'searching' : 'off' });
+    }
+    return this._error(c, 'unknown_cmd', 'status, offer, forget or pair');
   }
 
   _fleet(c) {

@@ -354,3 +354,16 @@ report and all of them again after the gateway's hello:
 | `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
 | `rssi` | signal of its last report at the gateway in dBm |
 | `age` | seconds since that report |
+
+## Network
+
+### `network.pair`
+
+A change of the gateway's pairing ([`network.pair`](commands.md#network)):
+
+| Field | Meaning |
+|---|---|
+| `phase` | `off`, `searching` (no device without a key answered yet), `showing` (the person presses the directions on the device), `done` (the device has the key) or `failed` (ended without a key: start it again) |
+| `buzzer` | the device being paired, with `showing` and `done`, else null |
+| `name` | its name, or null |
+| `directions` | with `showing`: the four directions (`up`, `right`, `down`, `left`) to press after the device's centre key, else null |

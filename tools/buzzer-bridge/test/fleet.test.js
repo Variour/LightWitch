@@ -11,7 +11,7 @@ async function linked(opts) {
 
 test('the simulator names fleet and config; fleet.status of every buzzer outside a session', async () => {
   const t = await linked({ named: 2, anonymous: 0 });
-  assert.deepEqual(t.events('bridge.status').at(-1).features, ['avatar', 'beat', 'config', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'tilt', 'verdict']);
+  assert.deepEqual(t.events('bridge.status').at(-1).features, ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'tilt', 'verdict']);
   const status = t.events('fleet.status');
   assert.equal(status.length, 2);
   const d = t.bridge.sim.devices[0];
@@ -82,4 +82,20 @@ test('gateway.key from the keys of the device on the cable; gateway.error for er
   await t.tick(50);
   assert.deepEqual(t.events('gateway.key'), [{ key: 'center' }, { key: 'up' }]);
   assert.deepEqual(t.events('gateway.error'), [{ code: 'bad_json', message: 'not JSON', field: null }]);
+});
+
+test('network.status, network.offer and network.pair: the network key of the device on the cable', async () => {
+  const t = await linked({ named: 1, anonymous: 0 });
+  const s = (await t.run('network.status')).data;
+  assert.equal(s.keyed, true);
+  assert.equal(s.network, '5a3c');
+  assert.deepEqual(s.keyless, []);
+  assert.deepEqual((await t.run('network.offer')).data, { created: false, network: '5a3c', seconds: 10 });
+  assert.deepEqual((await t.run('network.pair', { on: true })).data, { phase: 'searching', buzzer: null, name: null, directions: null });
+  assert.equal((await t.run('network.pair', {})).error.code, 'bad_args');
+  assert.deepEqual((await t.run('network.pair', { on: false })).data.phase, 'off');
+  t.bridge.sim.net.keyed = false;
+  assert.equal((await t.run('network.pair', { on: true })).error.code, 'no_key');
+  assert.deepEqual((await t.run('network.offer')).data, { created: true, network: '5a3c', seconds: 10 });
+  assert.ok(!JSON.stringify(t.got).includes('"key"'), 'no reply carries a key');
 });
