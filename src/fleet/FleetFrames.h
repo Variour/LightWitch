@@ -88,7 +88,7 @@ struct __attribute__((packed)) FleetCommandMsg {
 };
 static constexpr size_t kCommandHeadLen = offsetof(FleetCommandMsg, targets);
 static_assert(kCommandHeadLen == 11, "FleetCommandMsg layout");
-static_assert(sizeof(FleetCommandMsg) <= 250, "ESP-NOW v1 payload limit");
+static_assert(sizeof(FleetCommandMsg) <= 226, "a sealed core frame holds every fleet command");
 
 // Device -> broadcast: name, role and settings for the hub, on an Info
 // command, after a hub op, on each pairing step and once after boot.
@@ -133,38 +133,48 @@ inline bool isFleetType(uint8_t type) {
 // isFleetType ones).
 inline bool isFleetFrameType(uint8_t type) { return isFleetType(type) || type == kMsgFleetInfo; }
 
-// Strict framing: FleetStatus needs its exact size, FleetInfo its size with
-// or without the identity, FleetCommand its head plus exactly targetCount
-// MACs, targetCount <= kMaxTargets.
-inline bool fleetFrameLenOk(const uint8_t* d, size_t len) {
-    if (len < 1) return false;
+// Framing: the length of the part of a frame this firmware knows, 0 when
+// the frame is broken. FleetStatus needs its size, FleetInfo its size
+// without the identity, FleetCommand its head plus targetCount MACs,
+// targetCount <= kMaxTargets. A frame may be longer: later versions of the
+// module add fields at the end, and receivers skip them.
+inline size_t fleetFrameNeed(const uint8_t* d, size_t len) {
+    if (len < 1) return 0;
     switch (d[0]) {
         case kMsgFleetStatus:
-            return len == sizeof(FleetStatusMsg);
-        case kMsgFleetInfo:
-            return len == sizeof(FleetInfoMsg) || len == kInfoLenNoIdent;
+            return sizeof(FleetStatusMsg);
+        case kMsgFleetInfo:  // without the identity only from pre-1.0 firmware
+            return len >= sizeof(FleetInfoMsg) ? sizeof(FleetInfoMsg)
+                   : len == kInfoLenNoIdent    ? kInfoLenNoIdent
+                                               : 0;
         case kMsgFleetCommand: {
-            if (len < kCommandHeadLen) return false;
+            if (len < kCommandHeadLen) return 0;
             uint8_t count = d[offsetof(FleetCommandMsg, targetCount)];
-            return count <= kMaxTargets && len == kCommandHeadLen + (size_t)count * 6;
+            return count <= kMaxTargets ? kCommandHeadLen + (size_t)count * 6 : 0;
         }
         default:
-            return false;
+            return 0;
     }
+}
+
+inline bool fleetFrameLenOk(const uint8_t* d, size_t len) {
+    size_t need = fleetFrameNeed(d, len);
+    return need != 0 && len >= need;
 }
 
 inline size_t commandFrameLen(const FleetCommandMsg& m) {
     return kCommandHeadLen + (size_t)m.targetCount * 6;
 }
 
-// Copies a validated frame of kind `type` into out (the unused MAC slots of a
-// FleetCommandMsg stay zero). False for another kind, bad framing or proto.
+// Copies a validated frame of kind `type` into out, up to the size of T
+// (the unused MAC slots of a FleetCommandMsg and a missing identity stay
+// zero). False for another kind, bad framing or proto.
 template <typename T>
 inline bool decodeFleetFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
-    if (len < 2 || d[0] != type || !fleetFrameLenOk(d, len) || len > sizeof(T)) return false;
+    if (len < 2 || d[0] != type || !fleetFrameLenOk(d, len)) return false;
     if (d[1] != kProto) return false;
     memset(&out, 0, sizeof(T));
-    memcpy(&out, d, len);
+    memcpy(&out, d, len < sizeof(T) ? len : sizeof(T));
     return true;
 }
 

@@ -14,7 +14,7 @@ namespace game {
 static constexpr uint8_t kProto = 2;
 static constexpr uint16_t kMaxNumber = 999;    // fixed v0: device numbers 1-999, 0 = bridge
 static constexpr uint16_t kNoNumber = 0xFFFF;  // fixed v0: `origin` of a device without number
-static constexpr uint8_t kEchoPageSize = 200;  // fixed v0: echo entries per QuizState frame
+static constexpr uint8_t kEchoPageSize = 178;  // fixed v0: echo entries per QuizState frame
 static constexpr uint8_t kMinChannel = 1;      // fixed v0: 2.4 GHz channels 1-13 only
 static constexpr uint8_t kMaxChannel = 13;
 // firmware: v0 defines no way to store a device fleet, so every device is in
