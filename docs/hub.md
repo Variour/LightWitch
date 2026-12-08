@@ -238,7 +238,9 @@ Keep one main hub per room and make every further hub a tutor hub. Connect
 the console to the main hub. Keep the hubs on the same radio channel (Funk
 shows it): connect them to the same WLAN.
 
-A main hub that runs its own session keeps its role until the session ends.
+A main hub that runs a session, its own or the console's, keeps its role:
+end the session first. A console on the cable without a session does not
+block the change.
 
 ### At the tutor hub
 

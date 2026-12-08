@@ -208,6 +208,7 @@ struct HubView {
     bool otherMain = false;    // main: another main hub is in reach
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
+    uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
 
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
