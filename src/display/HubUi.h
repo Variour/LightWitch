@@ -5,6 +5,8 @@
 #include <math.h>
 #include <stdio.h>
 
+#include <new>
+
 #include "../config/Identity.h"
 #include "../game/GameTypes.h"
 #include "../game/Lage.h"
@@ -40,6 +42,11 @@ constexpr uint16_t hex565(uint32_t c) {
 // What the touch screen asks for leaves through popCmd() (HubCmd); main.cpp
 // hands it to the hub's game controller or the fleet.
 //
+// Two tasks of its own keep the screen apart from the main loop: the input
+// task reads touch and BOOT key every kInputMs, the UI task acts on them and
+// draws. The loop hands over its view with publish() and takes the commands
+// with popCmd(); the UI draws from its own copy of the view.
+//
 // The frame is drawn into a PSRAM canvas; only the rows that changed since
 // the last frame go out over SPI.
 class HubUi {
@@ -59,6 +66,14 @@ class HubUi {
         _px = _frame->getBuffer();
         _text.begin(_px, W, H);
         _board.setBacklight(kBrightness[_brightness]);
+        _shared = _newView();
+        _mine = _newView();
+        _viewLock = xSemaphoreCreateMutex();
+        _frameLock = xSemaphoreCreateMutex();
+        if (!_shared || !_mine || !_viewLock || !_frameLock) {
+            Logger::e("[disp] no memory for the view");
+            return false;
+        }
         _ok = true;
         caps::setTouch(_board.touchOk());
         Logger::i("[disp] hub display ready, touch %s", _board.touchOk() ? "found" : "missing");
@@ -67,8 +82,62 @@ class HubUi {
 
     // The mesh router (src/mesh/MeshRoute.h) for the Funk page.
     void setMesh(meshnet::Router* r) { _mesh = r; }
-    // Colours, logo and figures from the SD card.
-    void setLook(const HubLook* l) { _look = l; }
+    // Colours, logo and figures from the SD card; the UI task loads them.
+    void setLook(HubLook* l) { _look = l; }
+
+    // Starts the input and UI tasks; after setMesh() and setLook().
+    bool start() {
+        if (!_ok || _started) return _started;
+        if (xTaskCreate(_inputTask, "hub_input", kInputStack, this, kInputPriority, nullptr) !=
+                pdPASS ||
+            xTaskCreate(_uiTask, "hub_ui", kUiStack, this, kUiPriority, nullptr) != pdPASS) {
+            Logger::e("[disp] no memory for the display tasks");
+            return false;
+        }
+        _started = true;
+        return true;
+    }
+
+    // The loop's view for the next frames; taken at most every kPublishMs.
+    void publish(const HubView& v, uint32_t now) {
+        if (!_started || now - _publishedAt < kPublishMs) return;
+        _publishedAt = now;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        _shared->v = v;
+        _ownQuestions(_shared->v, _shared->q);
+        _viewSeq = _viewSeq + 1;
+        xSemaphoreGive(_viewLock);
+    }
+
+    // While held, the UI task does not draw or load the card's look: hold it
+    // to read HubLook from another task.
+    void lockLook() {
+        if (_started) xSemaphoreTake(_frameLock, portMAX_DELAY);
+    }
+    void unlockLook() {
+        if (_started) xSemaphoreGive(_frameLock);
+    }
+
+    // From the loop: each tap and touch outside the panel, and once every
+    // kStatsMs the frame count and the longest draw and push.
+    void logStats(uint32_t now) {
+        if (_tapSeq != _tapLogged) {
+            _tapLogged = _tapSeq;
+            Logger::i("[disp] tap at %u,%u", _tapX, _tapY);
+        }
+        if (_outsideSeq != _outsideLogged) {
+            _outsideLogged = _outsideSeq;
+            Logger::w("[disp] touch outside the panel at %u,%u", _outsideX, _outsideY);
+        }
+        if (now - _statsAt < kStatsMs) return;
+        _statsAt = now;
+        if (!_started) return;
+        Logger::i("[disp] %u frames in %u s, draw max %u ms, push max %u ms", _statFrames,
+                  (unsigned)(kStatsMs / 1000), _statDrawMax, _statPushMax);
+        _statFrames = 0;
+        _statDrawMax = 0;
+        _statPushMax = 0;
+    }
 
     // The columns of the pick round's grid for figures 1-count (for
     // HubGame::setFigures): the layout that shows them biggest on the Live
@@ -95,18 +164,24 @@ class HubUi {
 
     // Next command from the touch screen; false when none waits.
     bool popCmd(HubCmd& c) {
-        if (!_cmdCount) return false;
-        c = _cmds[0];
-        _cmdCount--;
-        for (uint8_t i = 0; i < _cmdCount; i++) _cmds[i] = _cmds[i + 1];
-        return true;
+        portENTER_CRITICAL(&_mux);
+        bool any = _cmdCount > 0;
+        if (any) {
+            c = _cmds[0];
+            _cmdCount--;
+            for (uint8_t i = 0; i < _cmdCount; i++) _cmds[i] = _cmds[i + 1];
+        }
+        portEXIT_CRITICAL(&_mux);
+        return any;
     }
 
     // Full screen while firmware comes from the SD card (src/update/SdUpdate.h):
     // percent 0-100, or -1 when the install failed (shown for kSdFailMs; the
-    // normal pages follow with the next tick()).
+    // normal pages follow after that).
     void showSdUpdate(int percent) {
         if (!_ok) return;
+        _sdShowing = true;
+        lockLook();
         _fill(0, 0, W, H, _c.bg);
         _textC(kFontTitle, W / 2, 200,
                percent < 0 ? "Update fehlgeschlagen" : "Update von SD-Karte", _c.text);
@@ -123,23 +198,12 @@ class HubUi {
             _textC(kFontBody, W / 2, by + 74, "Nicht ausschalten", _c.muted);
         }
         _flush();
-        if (percent < 0) delay(kSdFailMs);
-    }
-
-    // Call every loop; draws at most every kFrameMs, at once after a touch.
-    void tick(const HubView& v, uint32_t now) {
-        if (!_ok) return;
-        _now = now;
-        _input(v, now);
-        if (_page != Page::Live && _sheet != Sheet::Pair && now - _lastInput > kManualMs) {
-            _page = Page::Live;
-            _sheet = Sheet::None;
+        unlockLook();
+        if (percent < 0) {
+            delay(kSdFailMs);
+            _sdShowing = false;
+            _dirty = true;
         }
-        if (!_dirty && now - _lastDraw < kFrameMs) return;
-        _dirty = false;
-        _lastDraw = now;
-        _draw(v);
-        _flush();
     }
 
     // Host render harness: draw one frame without input (tools only).
@@ -174,6 +238,16 @@ class HubUi {
     }
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kManualMs = 60000;
+    // Input task: touch and BOOT key every kInputMs; a touch ends after
+    // kReleasePolls polls without one.
+    static constexpr uint32_t kInputMs = 20;
+    static constexpr uint8_t kReleasePolls = 2;
+    static constexpr uint32_t kBootLongMs = 800;
+    static constexpr uint32_t kUiIdleMs = 10;
+    static constexpr uint32_t kPublishMs = 40;
+    static constexpr uint32_t kStatsMs = 60000;
+    static constexpr uint32_t kInputStack = 3072, kUiStack = 8192;
+    static constexpr UBaseType_t kInputPriority = 2, kUiPriority = 1;
     static constexpr uint32_t kPressShowMs = 180;
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
@@ -245,9 +319,20 @@ class HubUi {
         HubCmd cmd;
     };
 
+    // The view and the questions it points to, as one copy.
+    struct Snapshot {
+        HubView v;
+        QuizQuestion q[2];
+    };
+    enum class InKind : uint8_t { Tap, BootShort, BootLong };
+    struct Input {
+        InKind kind;
+        int16_t x, y;
+    };
+
     HubBoard _board;
     meshnet::Router* _mesh = nullptr;
-    const HubLook* _look = nullptr;
+    HubLook* _look = nullptr;
     uint16_t _lookGen = 0xFFFF;
     GFXcanvas16* _frame = nullptr;
     uint16_t* _px = nullptr;
@@ -266,9 +351,31 @@ class HubUi {
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
     bool _dirty = true;
+    // Tasks: the loop's view (_shared, under _viewLock) and the UI task's
+    // copy; _frameLock while the UI task draws or loads the look.
+    bool _started = false;
+    Snapshot* _shared = nullptr;
+    Snapshot* _mine = nullptr;
+    SemaphoreHandle_t _viewLock = nullptr;
+    SemaphoreHandle_t _frameLock = nullptr;
+    volatile uint32_t _viewSeq = 0;
+    volatile bool _sdShowing = false;  // showSdUpdate() owns the screen
+    uint32_t _mineSeq = 0;
+    uint32_t _publishedAt = 0;
+    // Input ring and command queue, under _mux.
+    portMUX_TYPE _mux = portMUX_INITIALIZER_UNLOCKED;
+    Input _in[8];
+    uint8_t _inHead = 0, _inCount = 0;
+    // Input task.
     bool _touchDown = false;
+    uint8_t _upPolls = 0;
     bool _bootDown = false;
     uint32_t _bootAt = 0;
+    // Written by the tasks, logged by the loop (logStats).
+    volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
+    volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
+    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0;
+    uint32_t _tapLogged = 0, _outsideLogged = 0, _statsAt = 0;
     uint8_t _selMac[6] = {};
     bool _selValid = false;
     uint8_t _pickPreset = (uint8_t)HubPreset::Choice4;
@@ -290,32 +397,150 @@ class HubUi {
 
     static constexpr uint16_t kTimes[4] = {0, 15, 30, 60};
 
-    // ── Input ────────────────────────────────────────────────────────────────
-    void _input(const HubView& v, uint32_t now) {
-        uint16_t x, y;
-        bool down = _board.readTouch(x, y);
-        if (down && !_touchDown) _tap(v, (int16_t)x, (int16_t)y, now);
-        _touchDown = down;
+    // ── Tasks and input ──────────────────────────────────────────────────────
+    static Snapshot* _newView() {
+        void* p = heap_caps_malloc(sizeof(Snapshot), MALLOC_CAP_SPIRAM);
+        return p ? new (p) Snapshot() : nullptr;
+    }
 
-        // BOOT: short press = next tab, long press = Live.
+    // Points the view's questions at q, copied.
+    static void _ownQuestions(HubView& v, QuizQuestion* q) {
+        const QuizQuestion* quiz = v.quizQ;
+        const QuizQuestion* round = v.roundQ;
+        if (quiz) {
+            q[0] = *quiz;
+            v.quizQ = &q[0];
+        }
+        if (round && round == quiz) {
+            v.roundQ = &q[0];
+        } else if (round) {
+            q[1] = *round;
+            v.roundQ = &q[1];
+        }
+    }
+
+    static void _inputTask(void* p) {
+        HubUi* ui = (HubUi*)p;
+        for (;;) {
+            ui->_sample(millis());
+            vTaskDelay(pdMS_TO_TICKS(kInputMs));
+        }
+    }
+
+    static void _uiTask(void* p) {
+        HubUi* ui = (HubUi*)p;
+        for (;;) {
+            ui->_step(millis());
+            vTaskDelay(pdMS_TO_TICKS(kUiIdleMs));
+        }
+    }
+
+    // Input task: a tap on the touch-down, BOOT short or long on release.
+    void _sample(uint32_t now) {
+        uint16_t x, y;
+        if (_board.readTouch(x, y)) {
+            _upPolls = 0;
+            if (!_touchDown) {
+                _touchDown = true;
+                if (x < W && y < H) {
+                    _queueInput({InKind::Tap, (int16_t)x, (int16_t)y});
+                } else {
+                    _outsideX = x;
+                    _outsideY = y;
+                    _outsideSeq = _outsideSeq + 1;
+                }
+            }
+        } else if (_touchDown && ++_upPolls >= kReleasePolls) {
+            _touchDown = false;
+        }
         bool boot = _board.bootKeyDown();
         if (boot && !_bootDown) _bootAt = now;
-        if (!boot && _bootDown) {
+        if (!boot && _bootDown)
+            _queueInput(
+                {now - _bootAt >= kBootLongMs ? InKind::BootLong : InKind::BootShort, 0, 0});
+        _bootDown = boot;
+    }
+
+    void _queueInput(const Input& e) {
+        portENTER_CRITICAL(&_mux);
+        if (_inCount < sizeof(_in) / sizeof(_in[0])) {
+            _in[(_inHead + _inCount) % (sizeof(_in) / sizeof(_in[0]))] = e;
+            _inCount++;
+        }
+        portEXIT_CRITICAL(&_mux);
+    }
+
+    bool _popInput(Input& e) {
+        portENTER_CRITICAL(&_mux);
+        bool any = _inCount > 0;
+        if (any) {
+            e = _in[_inHead];
+            _inHead = (uint8_t)((_inHead + 1) % (sizeof(_in) / sizeof(_in[0])));
+            _inCount--;
+        }
+        portEXIT_CRITICAL(&_mux);
+        return any;
+    }
+
+    // The loop's latest view into the UI task's copy.
+    void _takeView() {
+        if (_viewSeq == _mineSeq) return;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        _mine->v = _shared->v;
+        _ownQuestions(_mine->v, _mine->q);
+        _mineSeq = _viewSeq;
+        xSemaphoreGive(_viewLock);
+    }
+
+    // UI task: input, then a frame at most every kFrameMs, at once after
+    // input.
+    void _step(uint32_t now) {
+        _takeView();
+        const HubView& v = _mine->v;
+        _now = now;
+        Input e;
+        while (_popInput(e)) {
+            if (e.kind == InKind::Tap) {
+                _tap(v, e.x, e.y, now);
+                _tapX = (uint16_t)e.x;
+                _tapY = (uint16_t)e.y;
+                _tapSeq = _tapSeq + 1;
+                continue;
+            }
             _lastInput = now;
             _sheet = Sheet::None;
-            _page = now - _bootAt >= 800 ? Page::Live : (Page)(((uint8_t)_page + 1) % 4);
+            _page = e.kind == InKind::BootLong ? Page::Live : (Page)(((uint8_t)_page + 1) % 4);
             _dirty = true;
         }
-        _bootDown = boot;
         // The pressed look ends after kPressShowMs.
         if (_pressX >= 0 && now - _pressAt > kPressShowMs) {
             _pressX = _pressY = -1;
             _dirty = true;
         }
+        if (_page != Page::Live && _sheet != Sheet::Pair && now - _lastInput > kManualMs) {
+            _page = Page::Live;
+            _sheet = Sheet::None;
+        }
+        if (_sdShowing || (!_dirty && now - _lastDraw < kFrameMs)) return;
+        _dirty = false;
+        _lastDraw = now;
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        if (_look) _look->tick(v.type != game::RoundType::Idle && v.phase != game::Phase::Closed);
+        uint32_t t0 = millis();
+        _draw(v);
+        uint32_t t1 = millis();
+        _flush();
+        uint32_t t2 = millis();
+        xSemaphoreGive(_frameLock);
+        _statFrames = (uint16_t)(_statFrames + 1);
+        if (t1 - t0 > _statDrawMax) _statDrawMax = (uint16_t)(t1 - t0);
+        if (t2 - t1 > _statPushMax) _statPushMax = (uint16_t)(t2 - t1);
     }
 
     void _push(const HubCmd& c) {
+        portENTER_CRITICAL(&_mux);
         if (_cmdCount < sizeof(_cmds) / sizeof(_cmds[0])) _cmds[_cmdCount++] = c;
+        portEXIT_CRITICAL(&_mux);
     }
 
     static HubCmd _cmd(HubCmd::Kind k, uint8_t a = 0, uint16_t b = 0,

@@ -1072,6 +1072,7 @@ void setup() {
     // file on the card, with its progress on the display.
     _sdCard.begin();
     installFromSdCard();
+    hubUi.start();
 #if FEATURE_USB_DRIVE
     usbDrive.begin(&_sdCard, []() { return hubUi.usbPowerLost(); }, []() { installFromSdCard(); });
 #endif
@@ -1543,10 +1544,10 @@ void loop() {
                             now - hubSessionAt, now);
         hubDevices.fill(hubView, b, now);
         hubGroups->tick();
-        hubLook->tick(hubView.type != game::RoundType::Idle &&
-                      hubView.phase != game::Phase::Closed);
         if (hubLook->generation() != hubLookGen) {
-            // The card's figures: the pick round's grid and their LED looks.
+            // The card's figures (the UI task loads them): the pick round's
+            // grid and their LED looks.
+            hubUi.lockLook();
             hubLookGen = hubLook->generation();
             uint16_t figures = hubLook->figureCount();
             if (figures > game::kPickMaxCount) figures = game::kPickMaxCount;
@@ -1562,13 +1563,15 @@ void loop() {
                     break;
                 }
             }
+            hubUi.unlockLook();
         }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
         hubDevices.tick(now);
         hubGame.tick(now);
-        hubUi.tick(hubView, now);
+        hubUi.publish(hubView, now);
+        hubUi.logStats(now);
         display::HubCmd cmd;
         while (hubUi.popCmd(cmd)) {
             if (cmd.kind == display::HubCmd::Kind::UpdateAll)
