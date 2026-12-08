@@ -25,12 +25,12 @@ Rules:
 
 | Item | Current | Rule |
 |---|---|---|
-| Firmware | `FW_VERSION`, date form `YYYY.MM.DD.N` until 1.0 | From 1.0: `MAJOR.MINOR.PATCH`, releases on `main` tagged `vMAJOR.MINOR.PATCH`, PR builds `MAJOR.MINOR.PATCH-pr.N.RUN`. Compared as semantic versions, a pre-release is older than its release. |
+| Firmware | `1.0.0` in `version.txt` (not released yet); date form `YYYY.MM.DD.N` before | From 1.0: `MAJOR.MINOR.PATCH`, releases on `main` tagged `vMAJOR.MINOR.PATCH`, PR builds `MAJOR.MINOR.PATCH-pr.N.RUN`. Compared as semantic versions, a pre-release is older than its release. |
 | Core protocol | none (pre-1.0 frames below) | Core 1 from firmware 1.0, `magic` 0xC1 ([Protocol](protocol.md)). |
 | Quiz frames | `proto` 2 | Pre-1.0, exact match. Becomes module `quiz` 1.0. |
 | Fleet frames | `proto` 1 | Pre-1.0, exact match. Becomes module `fleet` 1.0. |
 | Mesh routing frames | `ver` 1 | Pre-1.0, exact match. Becomes part of core 1. |
-| USB link | `hello` with `spaces`, `caps`, `fw`, `proto` | Fields are only added. Receivers ignore unknown fields. |
+| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw` | Fields are only added. Receivers ignore unknown fields. |
 | Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
 
 ## Release files
@@ -65,8 +65,8 @@ byte on the radio.
 What a device can do, in `caps` of the device info, the USB link and the
 Buzzer API (`players[].caps`). The list is the board profile plus the
 device's own equipment (stored on the device, see [Protocol](protocol.md),
-"Equipment"). On the radio the words travel as a 32-bit mask, the bit is
-fixed here. A device without `caps` runs firmware older than 1.0: treat it
+"Equipment"). On the radio and as `hw` in the USB link the words travel as a
+32-bit mask, the bit is fixed here. A device without `caps` runs firmware older than 1.0: treat it
 as `buzzerboard-rev1` without `side`.
 
 | Bit | Word | Meaning | Rev 1 | Rev 2 | Hubs |
@@ -140,7 +140,7 @@ their module; the light mesh keeps its types.
 | 60 | `FleetInfo` | fleet | #527 | core device info |
 | 61 | `QuizLocal` | direct | #528 | direct |
 | 62 | `QuizMarks` | quiz | #530 | quiz |
-| 63 | `QuizSound` | sound | sound thread | sound |
+| 63 | `QuizSound` | sound | #536 | sound |
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
@@ -168,7 +168,9 @@ Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 | 13 | `info` | #527 |
 | 14 | `join` | #527 |
 | 15 | `pair` | #527 |
-| 16 | `volume` | sound thread |
+| 16 | `volume` | #536 |
+| 17 | `autoupdate` | #522 |
+| 18 | `equip` | #522 |
 
 ## Core 1 modules
 

@@ -17,7 +17,7 @@ and a pseudonym as `player` (mode `secret`, level 3), see
 
 ### `bridge.status`
 
-The gateway connection changed: `{connected, simulated, port, firmware, mac, features, detail}`.
+The gateway connection changed: `{connected, simulated, port, firmware, version, board, mac, features, detail}`.
 
 | Field | Meaning |
 |---|---|
@@ -25,6 +25,8 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `simulated` | true for the simulator |
 | `port` | the serial port, or null |
 | `firmware` | the gateway's build, or null |
+| `version` | the gateway's firmware version such as `1.0.0`, or null before firmware 1.0.0 |
+| `board` | the gateway's board, see [Boards](../compatibility.md#boards), or null |
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
@@ -56,7 +58,7 @@ fleet the session invites (0: every buzzer), null without a session.
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware}`.
+A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps}`.
 
 | Field | Meaning |
 |---|---|
@@ -73,6 +75,9 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
 | `meets` | true or false: whether the player meets the orientation the running round or pause asks for; null when it asks for none (see [Rounds](rounds.md#orientation-hold-allow)) |
 | `firmware` | build id |
+| `version` | firmware version such as `1.0.0` or `1.0.0-pr.522.311`; null before firmware 1.0.0 |
+| `board` | `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`, `hub-s3-lcd35`, `sim` or `unknown`; null before firmware 1.0.0 |
+| `caps` | list of [capability words](../compatibility.md#capability-words) such as `["keys", "buzz", "tilt", …]`; null before firmware 1.0.0: treat such a player as `buzzerboard-rev1` without `side` |
 
 ### `player.changed`
 

@@ -251,7 +251,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 
 | Command | Arguments | Reply |
 |---|---|---|
-| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
+| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean), `board` (default `sim`, or a board name), `caps` (list of capability words; default the board's) | `{added}` |
 | `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`), `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
@@ -276,7 +276,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `bad_field` | the gateway refused a value, e.g. a pseudonym of another round; `field` names it |
 | `round_fixed` | the gateway refused to change a fixed field of a running round |
 | `gateway` | the gateway is not connected or did not answer |
-| `unsupported` | the gateway does not have the feature the command needs |
+| `unsupported` | the gateway does not have the feature the command needs, or a player lacks the capability (`caps`) it needs |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player, waiting buzzer or virtual buzzer |
 
