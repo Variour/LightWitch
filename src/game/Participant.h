@@ -5,7 +5,9 @@
 #include <functional>
 
 #include "Beat.h"
+#ifdef BOARD_BUZZERBOARD
 #include "DirectTilt.h"
+#endif
 #include "GameConfig.h"
 #include "GameFrames.h"
 #include "GameTypes.h"
@@ -83,10 +85,12 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
+#ifdef BOARD_BUZZERBOARD
         // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
         // or count steps with cue 0. Unset on devices without a piezo.
         std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
-        std::function<caps::Ident()> ident;  // version, board, capabilities
+#endif
+        std::function<const caps::Ident&()> ident;  // version, board, capabilities
     };
 
     struct Round {
@@ -257,8 +261,10 @@ class Participant {
                     _onLeds(d, len);
                 else if (h.type == kMsgQuizLocal)
                     _onLocal(d, len, now);
+#ifdef BOARD_BUZZERBOARD
                 else if (h.type == kMsgQuizSound)
                     _onSound(d, len);
+#endif
                 else if (h.type == kMsgQuizLooks)
                     _onLooks(d, len, now);
                 break;
@@ -628,8 +634,9 @@ class Participant {
         _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
     }
 
+#ifdef BOARD_BUZZERBOARD
     // Direct mode with tilt (link `game tilt`): the device feeds the
-    // accelerometer through onDirectTilt.
+    // accelerometer through onDirectTilt. Only the Buzzerboard has one.
     bool directTiltOn() const { return _state == State::Member && _direct && _directTilt.on(); }
 
     // One accelerometer reading (g, all three axes) while directTiltOn():
@@ -644,6 +651,7 @@ class Participant {
         m.y = ty;
         _send(&m, sizeof(m));
     }
+#endif
 
     // A letgo round (owner, 2026-11-10): before the start the buzzer held
     // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
@@ -805,7 +813,9 @@ class Participant {
     QuizRulesMsg _rules{};  // the last QuizRules frame
     bool _rulesKnown = false;
     bool _markKnown = false;  // the last QuizMarks covered this device
-    uint8_t _soundSeq = 0;    // the last QuizSound played, 0 = none
+#ifdef BOARD_BUZZERBOARD
+    uint8_t _soundSeq = 0;  // the last QuizSound played, 0 = none
+#endif
     uint16_t _markRound = 0;  // the round of _mark
     uint8_t _mark = kNoMark;
     QuizLook _avatarLook{};         // the last QuizLooks entry of this device
@@ -877,7 +887,9 @@ class Participant {
     uint8_t _rawCount = 0, _rawSeq = 0, _rawLeft = 0;
     uint32_t _rawNextAt = 0;
     Beat _beat;
+#ifdef BOARD_BUZZERBOARD
     DirectTilt _directTilt;
+#endif
     uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
     uint16_t _holdMs = 0;
     uint8_t _holdRgb[3] = {};
@@ -1181,6 +1193,7 @@ class Participant {
         }
     }
 
+#ifdef BOARD_BUZZERBOARD
     // A sound for the targets, each seq once. Reads the fields it knows
     // from a longer frame too.
     void _onSound(const uint8_t* d, size_t len) {
@@ -1195,6 +1208,7 @@ class Participant {
         memcpy(steps, m.data + m.mapBytes, (size_t)count * sizeof(sound::Step));
         _io.sound(m.cue, steps, count);
     }
+#endif
 
     void _onMarks(const uint8_t* d, size_t len) {
         QuizMarksMsg m;
@@ -1317,7 +1331,9 @@ class Participant {
         _rawLeft = 0;
         _beat.stop();
         _holdKey = kNoHoldKey;
+#ifdef BOARD_BUZZERBOARD
         _directTilt.stop();
+#endif
     }
 
     void _onLeds(const uint8_t* d, size_t len) {
@@ -1338,7 +1354,9 @@ class Participant {
             _holdKey = hold ? e.holdKey : kNoHoldKey;
             _holdMs = e.holdMs;
             memcpy(_holdRgb, e.holdRgb, 3);
+#ifdef BOARD_BUZZERBOARD
             _directTilt.apply(e);
+#endif
             return;
         }
     }

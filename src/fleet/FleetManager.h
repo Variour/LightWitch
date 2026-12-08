@@ -95,7 +95,9 @@ class FleetManager {
                 (l.count == 0 || l.count == fleet::kLookLeds))
                 _look = l;
             _parked = p.getBool(KEY_PARKED, false);
+#ifdef BOARD_BUZZERBOARD
             _autoUpdate = p.getBool(KEY_AUTO, true);
+#endif
             p.end();
         }
     }
@@ -335,7 +337,9 @@ class FleetManager {
         _sender.tick(now);
         _tickSweep(now);
         _tickUpdate();
+#ifdef BOARD_BUZZERBOARD
         _tickAutoUpdate(now, session);
+#endif
         if (_updResult != fleet::UpdateResult::None && (int32_t)(now - _updResultUntil) >= 0)
             _updResult = fleet::UpdateResult::None;
         if (sample) _testSample();
@@ -508,6 +512,12 @@ class FleetManager {
     static constexpr bool kHubBuild = true;
 #else
     static constexpr bool kHubBuild = false;
+#endif
+    // Auto-update runs on Buzzerboards; a hub updates with "update all".
+#if defined(BOARD_BUZZERBOARD) && !defined(BOARD_HUB_C5_LCD35)
+    static constexpr bool kAutoUpdateBuild = true;
+#else
+    static constexpr bool kAutoUpdateBuild = false;
 #endif
     static constexpr const char* KEY_TARGET = "target";
     static constexpr const char* KEY_LOOK = "look";
@@ -1104,6 +1114,7 @@ class FleetManager {
                 _pairStart(m.arg, m.pr, now);
                 answer = false;
                 break;
+#ifdef BOARD_BUZZERBOARD
             case fleet::Op::AutoUpdate:
                 _storeAutoUpdate(m.arg != 0);
                 break;
@@ -1113,12 +1124,14 @@ class FleetManager {
                 else
                     Logger::i("[fleet] equipment %u = %u from the hub", m.arg, m.pr);
                 break;
+#endif
             default:
                 return;
         }
         if (answer) _infoSoon(now);
     }
 
+#ifdef BOARD_BUZZERBOARD
     bool _storeAutoUpdate(bool on) {
         if (on != _autoUpdate) {
             Preferences p;
@@ -1133,6 +1146,7 @@ class FleetManager {
         Logger::i("[fleet] auto-update %s", on ? "on" : "off");
         return true;
     }
+#endif
 
     void _setParked(bool on) {
         if (on != _parked) {
@@ -1189,7 +1203,7 @@ class FleetManager {
                       (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
                       (session ? fleet::kInfoSession : 0) |
                       (_identifying() ? fleet::kInfoIdentify : 0) | (_usb() ? fleet::kInfoUsb : 0) |
-                      (_autoUpdate ? fleet::kInfoAutoUpdate : 0));
+                      (kAutoUpdateBuild && _autoUpdate ? fleet::kInfoAutoUpdate : 0));
         m.lage = (uint8_t)((uint8_t)_game->lage() | (uint8_t)_game->lageOverride() << 4);
         m.pair = _pairDone ? fleet::kPairDone : (_pairLen ? _pairStep : 0);
         m.resetReason = (uint8_t)esp_reset_reason();
@@ -1347,9 +1361,10 @@ class FleetManager {
         return _upd.running && (!_upd.automatic || _upd.state >= fleet::Update::Downloading);
     }
 
+#ifdef BOARD_BUZZERBOARD
     void _tickAutoUpdate(uint32_t now, bool session) {
-        // Buzzerboards only: a hub updates with "update all".
-        if (kHubBuild || !_autoUpdate || !_fleetDevice || _upd.running || session || _parked)
+        if (!kAutoUpdateBuild || !_autoUpdate || !_fleetDevice || _upd.running || session ||
+            _parked)
             return;
         if (fwver::channelOf(caps::own().fw) != fwver::Channel::Release) return;
         if (_autoAt == 0) {
@@ -1363,6 +1378,7 @@ class FleetManager {
         _autoAt = now + fleet::kAutoPeriodMs;
         _startUpdate(fleet::Source::Release, 0, true);
     }
+#endif
 
     void _updateFailed(fleet::UpdateError e) {
         _upd = UpdateRun{};
@@ -1554,6 +1570,7 @@ class FleetManager {
         io.number = [this]() { return _game->number(); };
         io.setTeacher = [this](bool t) { return _game->storeTeacher(t); };
         io.teacher = [this]() { return _game->teacher(); };
+#ifdef BOARD_BUZZERBOARD
         io.setSide = [this](bool fitted) {
             if (!caps::storeEquipment(caps::kEquipSide, fitted)) return false;
             _infoSoon(millis());
@@ -1561,7 +1578,8 @@ class FleetManager {
         };
         io.setAutoUpdate = [this](bool on) { return _storeAutoUpdate(on); };
         io.autoUpdate = [this]() { return _autoUpdate; };
-        io.ident = []() { return caps::own(); };
+#endif
+        io.ident = []() -> const caps::Ident& { return caps::own(); };
         io.fwBuild = [this]() { return _game->fwBuild(); };
         io.radioBusy = [this]() { return _game->radioQuiet(); };
         io.nonce = []() { return (uint32_t)esp_random(); };

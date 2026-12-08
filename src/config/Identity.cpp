@@ -1,6 +1,8 @@
 #include "Identity.h"
 
+#ifdef BOARD_BUZZERBOARD
 #include <Preferences.h>
+#endif
 
 #include "../version.h"
 #include "BoardProfile.h"
@@ -8,14 +10,16 @@
 namespace caps {
 
 namespace {
-const char* const kNs = "equip";
-const char* const kKeySide = "side";
-
-bool gLoaded = false;
 bool gTouch = false;
 Equipment gEquip;
 Ident gIdent{};
 bool gIdentValid = false;
+
+// Equipment in NVS: Buzzerboard builds only.
+#ifdef BOARD_BUZZERBOARD
+const char* const kNs = "equip";
+const char* const kKeySide = "side";
+bool gLoaded = false;
 
 void load() {
     if (gLoaded) return;
@@ -26,6 +30,9 @@ void load() {
         p.end();
     }
 }
+#else
+void load() {}
+#endif
 }  // namespace
 
 uint8_t ownBoard() {
@@ -50,6 +57,7 @@ const Equipment& ownEquipment() {
 }
 
 bool storeEquipment(uint8_t entry, uint16_t value) {
+#ifdef BOARD_BUZZERBOARD
     load();
     if (entry != kEquipSide) return false;
     bool on = value != 0;
@@ -60,6 +68,11 @@ bool storeEquipment(uint8_t entry, uint16_t value) {
     gEquip.side = on;
     gIdentValid = false;
     return true;
+#else
+    (void)entry;
+    (void)value;
+    return false;
+#endif
 }
 
 void setTouch(bool ok) {

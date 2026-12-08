@@ -225,8 +225,9 @@ class Updater {
     // ends Idle then. An explicit operator command naming its source, so it
     // does not need Config::prOtaEnabled; the start guard (battery) applies.
     // Checking while it looks up the release, Downloading once it flashes.
-    // onlyNewer (auto-update): the latest release only when it is newer than
-    // this firmware and has the same major version; otherwise it ends Idle.
+    // onlyNewer (auto-update, Buzzerboard builds): the latest release only
+    // when it is newer than this firmware and has the same major version;
+    // otherwise it ends Idle.
     static void installSourceAsync(const String& tag, bool onlyNewer = false) {
         if (_status.state == State::Checking || _status.state == State::Downloading) return;
         _status = Status{};
@@ -790,6 +791,7 @@ class Updater {
         bool installed = tag.isEmpty() ? strlen(c.prTrack) == 0 && version == FW_VERSION
                                        : tag == c.prTrack && _firmwareAssetId != 0 &&
                                              _firmwareAssetId == c.prTrackAssetId;
+#ifdef BOARD_BUZZERBOARD
         if (_pendingOnlyNewer && !installed) {
             fwver::Version own, latest;
             bool newer = fwver::parse(FW_VERSION, own) && fwver::parse(version.c_str(), latest) &&
@@ -800,6 +802,7 @@ class Updater {
                 installed = true;
             }
         }
+#endif
         _status.latestVersion = tag.isEmpty() ? version : tag;
         if (installed) {
             Logger::i("[upd] %s already installed", tag.isEmpty() ? "latest release" : tag.c_str());

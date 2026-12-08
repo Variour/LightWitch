@@ -17,7 +17,9 @@
 #include "../logging/Logger.h"
 #include "Bridge.h"
 #include "GameRender.h"
+#ifdef BOARD_BUZZERBOARD
 #include "GameSounds.h"
+#endif
 #include "Lage.h"
 #include "Link.h"
 #include "Participant.h"
@@ -50,6 +52,7 @@ class GameManager {
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
 
+#ifdef BOARD_BUZZERBOARD
     // The piezo (docs/sound.md), only on a board with one. Call before
     // begin(): the participant's own game sounds and the console's sounds.
     using SoundFn = std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)>;
@@ -58,6 +61,7 @@ class GameManager {
         _soundsOn = true;
         _consoleSound = console;
     }
+#endif
 
     // The light the session renders on: the first one with the Buzzerboard's
     // 34 LEDs.
@@ -121,8 +125,22 @@ class GameManager {
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
-        if (_consoleSound) pio.sound = _consoleSound;
-        pio.ident = []() { return caps::own(); };
+#ifdef BOARD_BUZZERBOARD
+        if (_consoleSound) {
+            // A personal cue from the console or a game (who pressed, how it
+            // went) stays off in an anonymous round and for a player who
+            // plays anonymously, as the device's own game sounds do.
+            pio.sound = [this](uint8_t cue, const sound::Step* steps, uint8_t count) {
+                bool anon = _participant.round().anonymous ||
+                            _participant.naming() == game::Participant::Naming::Anonymous;
+                if (anon && count == 0 && sound::validCue(cue) &&
+                    sound::cueDef((sound::Cue)cue).personal)
+                    return;
+                _consoleSound(cue, steps, count);
+            };
+        }
+        pio.ident = []() -> const caps::Ident& { return caps::own(); };
+#endif
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
         _participant.setTeacher(_teacher);
@@ -140,7 +158,7 @@ class GameManager {
 
         game::Link::Io lio;
         lio.fwBuild = [this]() { return _fwBuild(); };
-        lio.ident = []() { return caps::own(); };
+        lio.ident = []() -> const caps::Ident& { return caps::own(); };
         lio.loadNumber = [this]() { return _number; };
         lio.storeNumber = [this](uint16_t n) { _storeNumber(n); };
         lio.participantBusy = [this]() { return _participant.inSession(); };
@@ -191,7 +209,9 @@ class GameManager {
         _tickOrientation(now);
         _tickTilt(now);
         _participant.tick(now);
+#ifdef BOARD_BUZZERBOARD
         if (_soundsOn) _sounds.tick(_participant, now);
+#endif
         _tickChanges();
         if (_participant.lage() != _lageLogged) {
             _lageLogged = _participant.lage();
@@ -392,9 +412,11 @@ class GameManager {
     };
 
     game::Participant _participant;
+#ifdef BOARD_BUZZERBOARD
     game::GameSounds _sounds;
     bool _soundsOn = false;
     SoundFn _consoleSound;
+#endif
     game::Bridge _bridge;
     game::Link _link;
     ListenerTee _tee;
@@ -495,13 +517,20 @@ class GameManager {
     // kTiltReadMs, from the sensor the orientation detection already runs.
     void _tickTilt(uint32_t now) {
         if (!_imuOn || now - _tiltReadMs < game::kTiltReadMs) return;
-        bool round = _participant.tiltOpen(now), direct = _participant.directTiltOn();
+        bool round = _participant.tiltOpen(now);
+#ifdef BOARD_BUZZERBOARD
+        bool direct = _participant.directTiltOn();
+#else
+        constexpr bool direct = false;
+#endif
         if (!round && !direct) return;
         _tiltReadMs = now;
         float g[3];
         if (!fleet::Imu::readAccel(g)) return;
         if (round) _participant.onTilt(g[0], g[1], now);
+#ifdef BOARD_BUZZERBOARD
         if (direct) _participant.onDirectTilt(g[0], g[1], g[2], now);
+#endif
     }
 
     void _allocRx(uint8_t capacity) {

@@ -74,8 +74,8 @@ class Link : public Bridge::Listener {
 
     struct Io {
         std::function<uint32_t()> fwBuild;
-        std::function<caps::Ident()> ident;    // the gateway's version, board, capabilities
-        std::function<uint16_t()> loadNumber;  // 0 = none
+        std::function<const caps::Ident&()> ident;  // the gateway's version, board, capabilities
+        std::function<uint16_t()> loadNumber;       // 0 = none
         std::function<void(uint16_t)> storeNumber;
         std::function<bool()> participantBusy;  // in a session as participant
         std::function<void()> becameBridge;     // first `link hello` since boot
@@ -902,7 +902,7 @@ class Link : public Bridge::Listener {
             d["proto"] = kProto;
             // The gateway's own version, board and capabilities (2026-12-08).
             if (_io.ident) {
-                caps::Ident id = _io.ident();
+                const caps::Ident& id = _io.ident();
                 char ver[40];
                 d["ver"] = fwver::format(id.fw, ver, sizeof(ver));
                 d["board"] = caps::boardName(id.board);
@@ -2182,8 +2182,7 @@ class Link : public Bridge::Listener {
         if (!cueV.isUnbound()) {
             if (cueV.is<const char*>()) {
                 const char* name = cueV.as<const char*>();
-                for (uint8_t c = 1; c < sound::kCueCount && cue == 0; c++)
-                    if (strcmp(name, sound::cueDef((sound::Cue)c).name) == 0) cue = c;
+                cue = sound::cueByName(name);
             } else if (cueV.is<long long>() && cueV.as<long long>() >= 1 &&
                        cueV.as<long long>() < sound::kCueCount) {
                 cue = (uint8_t)cueV.as<long long>();

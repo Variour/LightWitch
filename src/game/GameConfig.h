@@ -188,8 +188,8 @@ static constexpr uint8_t kRawQueueBridge = 64;
 // to one per 2 s.
 static constexpr uint16_t kBeatPeriodMinMs = 333;
 static constexpr uint16_t kBeatPeriodMaxMs = 2000;
-// Buzzer API: the ring is white this long at each full moment, and shows a
-// press's rating this long after it.
+// Buzzer API: the beat's click on a sounder lasts this long from each full
+// moment; the ring shows a press's rating this long after it.
 static constexpr uint32_t kBeatFullMs = 90;
 static constexpr uint32_t kBeatRatedMs = 220;
 // Buzzer API: time a hold takes to fill the column; once full the column is
