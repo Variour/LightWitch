@@ -294,6 +294,7 @@ class HubUi {
         Teachers,
         Legend,
         DevAll,
+        Join,
     };
 
     enum class Act : uint8_t {
@@ -532,7 +533,8 @@ class HubUi {
             _pressX = _pressY = -1;
             _dirty = true;
         }
-        if (_page != Page::Live && _sheet != Sheet::Pair && now - _lastInput > kManualMs) {
+        if (_page != Page::Live && _sheet != Sheet::Pair && _sheet != Sheet::Join &&
+            now - _lastInput > kManualMs) {
             _page = Page::Live;
             _sheet = Sheet::None;
             _depth = 0;
@@ -659,6 +661,7 @@ class HubUi {
                 _noteFor(v, h.cmd);
                 if (_sheet == Sheet::Confirm) _sheet = _confirmBack;
                 if (h.cmd.kind == HubCmd::Kind::PairStop) _leaveTeacherFlow();
+                if (h.cmd.kind == HubCmd::Kind::JoinStop) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::SessionEnd ||
                     h.cmd.kind == HubCmd::Kind::QuizStop) {
                     _sheet = Sheet::None;
@@ -677,6 +680,7 @@ class HubUi {
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Group) _groupPage = 0;
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
+                if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherList) {
                     _selValid = false;
@@ -685,6 +689,7 @@ class HubUi {
                 return;
             case Act::Close:
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
+                if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
                 if (_sheet == Sheet::Confirm)
                     _sheet = _confirmBack;
                 else
@@ -1453,6 +1458,9 @@ class HubUi {
                 break;
             case Sheet::DevAll:
                 _drawDevAll(v);
+                break;
+            case Sheet::Join:
+                _drawJoin(v);
                 break;
             default:
                 _drawPage(v);
@@ -3474,25 +3482,39 @@ class HubUi {
 
     // ── All devices ──────────────────────────────────────────────────────────
     // Geräte > Alle Geräte: light and power for every device, the mesh
-    // test, adding a teacher and what the strip's marks mean.
+    // test, taking in a device, adding a teacher and what the strip's marks
+    // mean.
     void _drawDevAll(const HubView& v) {
         char buf[48];
         _title("Alle Geräte", true);
-        int16_t y = kBodyY + 64;
+        const int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
+        if (v.joinAvailable) {
+            if (v.joinKeyed)
+                _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Gerät aufnehmen", Btn::Secondary,
+                        Act::Sheet, (uint8_t)Sheet::Join);
+            else
+                _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Hub hat keinen Netzschlüssel",
+                        Btn::Off, Act::Cmd);
+        }
+        _button(kPad, kTabY - 52, half, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::TeacherAdd);
+        _button(kPad + half + 8, kTabY - 52, half, 44, "Zeichen erklärt", Btn::Secondary,
+                Act::Sheet, (uint8_t)Sheet::Legend);
+
+        int16_t y = kBodyY + 60;
         _label(kPad, y, "LICHT UND STROM");
-        int16_t third = (W - 2 * kPad - 16) / 3;
-        _cmdButton(kPad, y + 8, third, 40, "Licht aus", Btn::Secondary,
+        _cmdButton(kPad, y + 6, third, 40, "Licht aus", Btn::Secondary,
                    _cmd(HubCmd::Kind::AllLight, 0));
-        _cmdButton(kPad + third + 8, y + 8, third, 40, "Licht an", Btn::Secondary,
+        _cmdButton(kPad + third + 8, y + 6, third, 40, "Licht an", Btn::Secondary,
                    _cmd(HubCmd::Kind::AllLight, 1));
         if (v.session) {
-            _button(kPad + 2 * (third + 8), y + 8, third, 40, "Ausschalten", Btn::Off, Act::Cmd);
+            _button(kPad + 2 * (third + 8), y + 6, third, 40, "Ausschalten", Btn::Off, Act::Cmd);
             _textR(kFontSmall, W - kPad, y, "Ausschalten nach der Sitzung", _c.muted);
         } else {
-            _confirmButton(kPad + 2 * (third + 8), y + 8, third, 40, "Ausschalten", Btn::Secondary,
+            _confirmButton(kPad + 2 * (third + 8), y + 6, third, 40, "Ausschalten", Btn::Secondary,
                            _cmd(HubCmd::Kind::AllOff));
         }
-        y += 82;
+        y += 70;
         _label(kPad, y, "MESH-ANALYSE");
         if (!_mesh) return;
         meshnet::TestMode mode = _mesh->testActive() ? _mesh->testMode() : meshnet::TestMode::Off;
@@ -3508,14 +3530,14 @@ class HubUi {
         for (uint8_t i = 0; i < 3; i++) {
             bool active = i < 2 ? mode == kModes[i] : false;
             bool off = i == 2 && mode == meshnet::TestMode::Off;
-            Hit* h = _button(kPad + i * (third + 8), y + 8, third, 40, kNames[i],
+            Hit* h = _button(kPad + i * (third + 8), y + 6, third, 40, kNames[i],
                              active ? Btn::Primary
                              : off  ? Btn::Off
                                     : Btn::Secondary,
                              Act::Cmd);
             if (h) h->cmd = _cmd(HubCmd::Kind::Mesh, (uint8_t)kModes[i]);
         }
-        y += 68;
+        y += 66;
         if (_mesh->isRoot()) {
             uint16_t inMesh = 0, lost = 0;
             uint8_t deepest = 0;
@@ -3541,17 +3563,74 @@ class HubUi {
         } else {
             _textL(kFontBody, kPad, y, "Ohne Sitzung baut die Analyse den Baum.", _c.text2);
         }
-        _textL(kFontSmall, kPad, y + 22, "Am Gerät zeigt der Ring die Stufe, die Säule den",
-               _c.muted);
-        _textL(kFontSmall, kPad, y + 39, "Empfang. Zeitlupe lässt eine Welle durch den Raum",
-               _c.muted);
-        _textL(kFontSmall, kPad, y + 56, "laufen. Die Liste unter Geräte zeigt jeden Weg.",
-               _c.muted);
-        int16_t half = (W - 2 * kPad - 8) / 2;
-        _button(kPad, kTabY - 52, half, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::TeacherAdd);
-        _button(kPad + half + 8, kTabY - 52, half, 44, "Zeichen erklärt", Btn::Secondary,
-                Act::Sheet, (uint8_t)Sheet::Legend);
+        _wrap(kFontSmall, kPad, y + 20, W - 2 * kPad, 17,
+              "Am Gerät zeigt der Ring die Stufe, die Säule den Empfang. Zeitlupe schickt eine "
+              "Welle.",
+              _c.muted);
+    }
+
+    // Geräte > Alle Geräte > Gerät aufnehmen: a device without the network
+    // key joins; the person presses the directions shown here on it.
+    void _drawJoin(const HubView& v) {
+        char buf[48];
+        _title("Gerät aufnehmen", true);
+        const int16_t by = kTabY - 56, half = (W - 2 * kPad - 8) / 2;
+        const char* name = v.joinName[0] ? v.joinName : "Das Gerät";
+        switch (v.joinPhase) {
+            case 2: {
+                // Showing: Mitte (X), then the four directions.
+                snprintf(buf, sizeof(buf), "%s gefunden", name);
+                _textL(kFontHead, kPad, kBodyY + 72, buf, _c.text);
+                int16_t tx = kPad + _textL(kFontBody, kPad, kBodyY + 100, "Am Gerät ", _c.text2);
+                tx += _mitteText(kFontBody, tx, kBodyY + 100, _c.text2);
+                _textL(kFontBody, tx, kBodyY + 100, " drücken,", _c.text2);
+                _textL(kFontBody, kPad, kBodyY + 120, "dann diese Richtungen:", _c.text2);
+                static const game::Key kDir[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
+                                                  game::Key::Left};
+                const int16_t s = 52, gap = 12, x0 = (W - 4 * s - 3 * gap) / 2, y = kBodyY + 140;
+                for (uint8_t i = 0; i < 4; i++)
+                    _seqKey(x0 + i * (s + gap), y, s, (uint8_t)kDir[v.joinDirs[i] & 3], 0);
+                _wrap(kFontSmall, kPad, y + s + 32, W - 2 * kPad, 17,
+                      "Danach bekommt es den Netzschlüssel und meldet sich. Zeit dafür: 90 s.",
+                      _c.muted);
+                _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
+                           _cmd(HubCmd::Kind::JoinStop));
+                return;
+            }
+            case 3:
+                _disc(kPad + 16, kBodyY + 66, 16, _c.right);
+                _check(kPad + 16, kBodyY + 66, 18, _c.text);
+                snprintf(buf, sizeof(buf), "%s ist aufgenommen", name);
+                _textL(kFontHead, kPad + 42, kBodyY + 74, buf, _c.text);
+                _wrap(kFontBody, kPad, kBodyY + 112, W - 2 * kPad, 22,
+                      "Es hat jetzt den Netzschlüssel und erscheint gleich in der Liste.",
+                      _c.text2);
+                _cmdButton(kPad, by, W - 2 * kPad, 48, "Fertig", Btn::Primary,
+                           _cmd(HubCmd::Kind::JoinStop));
+                return;
+            case 4:
+                _textL(kFontHead, kPad, kBodyY + 72, "Nicht geklappt", _c.text);
+                _wrap(kFontBody, kPad, kBodyY + 100, W - 2 * kPad, 22,
+                      "Kein Gerät ohne Netzschlüssel hat sich gemeldet, oder die Richtungen "
+                      "kamen nicht rechtzeitig.",
+                      _c.text2);
+                _cmdButton(kPad, by, half, 48, "Schließen", Btn::Secondary,
+                           _cmd(HubCmd::Kind::JoinStop));
+                _cmdButton(kPad + half + 8, by, half, 48, "Noch einmal", Btn::Primary,
+                           _cmd(HubCmd::Kind::JoinStart));
+                return;
+            default:
+                // Searching (or the start is on its way).
+                _disc(kPad + 6, kBodyY + 66, 5, _c.accent);
+                _textL(kFontHead, kPad + 18, kBodyY + 72, "Sucht ein neues Gerät", _c.text);
+                _wrap(kFontBody, kPad, kBodyY + 104, W - 2 * kPad, 22,
+                      "Das Gerät einschalten und in die Nähe des Hubs legen. Der Hub nimmt das "
+                      "erste ohne Netzschlüssel, das sich meldet. Die Suche läuft 60 s.",
+                      _c.text2);
+                _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
+                           _cmd(HubCmd::Kind::JoinStop));
+                return;
+        }
     }
 
     // ── Hub ──────────────────────────────────────────────────────────────────

@@ -193,6 +193,16 @@ struct HubView {
     int16_t pairBestDev = -1;  // index into dev
     bool pairDone = false;
 
+    // Taking in a device without the network key (core::Manager pairing,
+    // docs/protocol.md "Pairing"). main.cpp fills it where the radio core is
+    // built in; without it joinAvailable stays false and the hub offers none.
+    bool joinAvailable = false;
+    bool joinKeyed = false;  // the hub has a network key
+    // core::pair::Hub::Phase: 0 idle, 1 searching, 2 showing, 3 done, 4 failed.
+    uint8_t joinPhase = 0;
+    uint8_t joinDirs[4] = {};  // showing: the directions, 0 up, 1 right, 2 down, 3 left
+    char joinName[17] = "";    // showing and done: the device's name
+
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
     bool offChannel = false;
@@ -365,6 +375,8 @@ struct HubCmd {
         PickStart,  // a pick round now (players pick or change their figure)
         UpdateAll,  // `update` to every outdated device (HubDevices::updateOutdated)
         Equip,      // mac; a: caps::kEquip* entry, b: value
+        JoinStart,  // take in a device without the network key (HubView join*)
+        JoinStop,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
