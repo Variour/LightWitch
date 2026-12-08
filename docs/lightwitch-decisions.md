@@ -1,3 +1,9 @@
+---
+title: Decision sheet
+description: Structural decisions and open questions for the LightWitch rework.
+audience: developer
+---
+
 # LightWitch × batteryLight — decision sheet
 
 Based on the LightWitch system concept v1.0 (2026-07-24) and the current state

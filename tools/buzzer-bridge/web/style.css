@@ -29,8 +29,21 @@ textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo
 .pad button { padding: 0; font-size: 12px; }
 .pad .up { grid-area: 1 / 2; } .pad .left { grid-area: 2 / 1; } .pad .center { grid-area: 2 / 2; } .pad .right { grid-area: 2 / 3; } .pad .down { grid-area: 3 / 2; }
 .buzz { width: 100%; }
+.triggers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 3px; }
+.triggers button { padding: 0; font-size: 11px; }
 .log ol { list-style: none; padding: 0; margin: 0; max-height: 75vh; overflow: auto; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .log li { padding: 3px 0; border-bottom: 1px solid #eef0f3; word-break: break-word; }
 .log li.reply { color: var(--muted); }
 .log li.err { color: #b42318; }
 .filter { font-size: 12px; text-transform: none; letter-spacing: 0; }
+.look { display: flex; justify-content: center; gap: 8px; margin: 6px auto 0; padding: 4px; width: max-content; background: #20242c; border-radius: 6px; outline: 3px solid transparent; }
+.look i { display: block; width: 7px; height: 7px; border-radius: 2px; background: #3a404c; }
+.look .col { display: grid; gap: 1px; }
+.look .col i { width: 8px; height: 2px; border-radius: 1px; }
+.look .face { display: grid; gap: 5px; justify-items: center; align-content: center; }
+.look .ring { display: grid; grid-template-columns: 7px 12px 7px; grid-template-rows: 7px 12px 7px; }
+.look .ring i:nth-child(1) { grid-area: 1 / 1; } .look .ring i:nth-child(2) { grid-area: 1 / 3; } .look .ring b { grid-area: 2 / 2; background: #5a6170; border-radius: 50%; } .look .ring i:nth-child(4) { grid-area: 3 / 1; } .look .ring i:nth-child(5) { grid-area: 3 / 3; }
+.look .dot { border-radius: 50%; width: 5px; height: 5px; }
+.look .keys { display: grid; grid-template-columns: repeat(3, 7px); grid-template-rows: repeat(3, 7px); gap: 1px; }
+.look .keys .up { grid-area: 1 / 2; } .look .keys .left { grid-area: 2 / 1; } .look .keys .center { grid-area: 2 / 2; } .look .keys .right { grid-area: 2 / 3; } .look .keys .down { grid-area: 3 / 2; }
+.caption { margin: 2px 0 0; font-size: 11px; color: var(--muted); }

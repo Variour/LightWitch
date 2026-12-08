@@ -1,5 +1,6 @@
-// NDJSON lines of the gateway's USB link (docs/usb-link.md).
-export const LINE_MAX = 512;
+// NDJSON lines of the gateway's USB link (docs/usb-link.md): a gateway with
+// the feature "scene" takes lines of up to 2048 bytes (older firmware 512).
+export const LINE_MAX = 2048;
 
 // Splits a byte or text stream into lines. Accepts "\n" and "\r\n". Lines
 // longer than maxLen are dropped whole, up to their line end.

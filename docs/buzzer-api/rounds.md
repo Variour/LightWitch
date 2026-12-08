@@ -1,5 +1,7 @@
 ---
 title: Rounds
+description: The round presets choice, scale, buzz, letgo, move, pause and custom with their options.
+audience: developer
 nav_order: 6
 ---
 
@@ -45,8 +47,9 @@ the bridge reports it.
 - Events: `input.value`, `input.release`, `round.tally`.
 - With `start`, a player who never taps reports nothing: count them as
   `start` if the game wants that.
-- `start` goes only to a gateway that knows it. The bridge asks the gateway
-  once per firmware build, with the running round, so start a scale with
+- `start` goes only to a gateway that knows it. Every gateway that sends
+  `caps` in its hello knows it. For an older gateway the bridge asks once
+  per firmware build, with the running round, so there start a scale with
   `start` after another round. The round data's `scale.start` shows the
   start value in force (null: the first tap sets the middle).
 
@@ -155,5 +158,5 @@ gateway and every buzzer first.
 The look follows the house style of the firmware and is the same for every
 game: a ring for the clock and status, the column for values and results,
 the keys in their direction colours. A game picks presets and options, not
-LED patterns. Free LED scenes per game are planned for a later version of
-the API.
+LED patterns. For key bindings and display rules of your own, see
+[Scenes](scenes.md).

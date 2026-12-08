@@ -6,13 +6,15 @@
 // players under a pseudonym.
 //
 // The buzzers follow the round presets of docs/usb-link.md in a simplified
-// form; there is no radio, no loss and no LED output. The `config` and
-// `fleet` lines get the firmware's answers; the simulator keeps no WiFi
-// passwords and its buzzers do not act on fleet commands. Runs in Node and
-// in the browser.
+// form; there is no radio and no loss. The `config` and `fleet` lines get the
+// firmware's answers; the simulator keeps no WiFi passwords and its buzzers
+// do not act on fleet commands. Scenes, direct mode and what each buzzer
+// shows are in sim-scenes.js. Runs in Node and in the browser.
 import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
-import { LineSplitter, parseLine, serialize } from '../core/lines.js';
+import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
+import { orientationFromGateway } from '../core/names.js';
+import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
@@ -33,6 +35,8 @@ const MEETS = { hochkant: ['hochkant'], quer: ['quer', 'quer-links'], liegend: [
 const MARK_COLORS = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'];
 const MARKS_ALONE = MARK_COLORS.map((c) => [c]);
 const MARKS_PAIRED = MARK_COLORS.flatMap((a, i) => MARK_COLORS.slice(i + 1).map((b) => [a, b]));
+// Every key of a board: KEY_NAMES and the trigger keys (direct mode only).
+const ALL_KEY_NAMES = [...KEY_NAMES, 'l1', 'l2', 'r1', 'r2'];
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -61,6 +65,7 @@ export class SimGateway extends Emitter {
     this.request = { hold: 'frei', allow: null };
     // The device on the USB cable.
     this.own = { number: null, wifi: [], target: 'store' };
+    this.sceneAll = null; // the look at rest of `game scene` with targets null
   }
 
   // ── Transport ────────────────────────────────────────────────────────────
@@ -83,6 +88,10 @@ export class SimGateway extends Emitter {
 
   write(text) {
     for (const line of this.splitter.push(text)) {
+      if (new TextEncoder().encode(line).length > LINE_MAX) {
+        if (this.linked) this._error({}, 'line_too_long', `line longer than ${LINE_MAX} bytes`);
+        continue;
+      }
       const cmd = parseLine(line);
       if (cmd) this._command(cmd);
     }
@@ -129,6 +138,7 @@ export class SimGateway extends Emitter {
         target: 'store',
       };
       this._clearValue(d);
+      resetLook(d);
       this.devices.push(d);
       added.push(d.mac);
       if (this.session?.login && !this.session.ending) this._scheduleJoin(d);
@@ -187,16 +197,65 @@ export class SimGateway extends Emitter {
       named: d.named,
       chosen: d.chosen,
       lead: d.lead,
+      orientation: orientationFromGateway(d.lage),
+      look: look(this, d),
     }));
   }
 
-  // A key of buzzer n (or the buzzer with that mac). Keys: buzz, up, right,
-  // down, left, enter.
+  // Turns admitted buzzer n (lage: hochkant, quer, quer-links, liegend).
+  orient(n, lage) {
+    const d = this._dev(n);
+    if (!d || !this.session || this.session.ending) return false;
+    orient(this, d, lage);
+    return true;
+  }
+
+  // A key of buzzer n (or the buzzer with that mac), pressed and let go.
+  // Keys: buzz, up, right, down, left, enter; in direct mode also l1, l2,
+  // r1, r2. hold: the key was held 0.8 s (a command of the lead device).
   press(who, key, { hold = false } = {}) {
-    const d = typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
-    if (!d || !KEY_NAMES.includes(key)) return false;
+    const d = this._find(who);
+    if (!d || !ALL_KEY_NAMES.includes(key)) return false;
     const s = this.session;
     if (!s || s.ending) return false;
+    if (d.admitted && d.direct) {
+      pressDirect(this, d, key);
+      return true;
+    }
+    return this._down(d, key, { hold });
+  }
+
+  // One edge of a key of buzzer n (or the buzzer with that mac): down or up.
+  // In direct mode every edge is a `raw` line; else a key going down acts as
+  // a press, and in a letgo round the buzz key going up lets go.
+  key(who, key, edge) {
+    const d = this._find(who);
+    if (!d || !ALL_KEY_NAMES.includes(key) || (edge !== 'down' && edge !== 'up')) return false;
+    const s = this.session;
+    if (!s || s.ending) return false;
+    d.downAt ??= {};
+    if (edge === 'down') d.downAt[key] = this._now();
+    else delete d.downAt[key];
+    if (d.admitted && d.direct) {
+      keyDirect(this, d, key, edge);
+      return true;
+    }
+    const r = this.round;
+    if (d.admitted && !d.lead && key === 'buzz' && r?.type === 'letgo') {
+      if (edge === 'down' ? d.value !== 1 : d.value === 1) this._letgo(d, r);
+      return true;
+    }
+    return edge === 'down' ? this._down(d, key) : true;
+  }
+
+  _find(who) {
+    return typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this._dev(who);
+  }
+
+  // A key going down outside direct mode.
+  _down(d, key, { hold = false } = {}) {
+    const s = this.session;
+    if (!KEY_NAMES.includes(key)) return true;
     if (!d.admitted) {
       if (s.login && (key === 'buzz' || d.lead)) this._join(d);
       return true;
@@ -292,8 +351,14 @@ export class SimGateway extends Emitter {
         if (!this.session) return this._error(c, 'no_session', 'no active session');
         this._reply(c, 'review', { on: c.on });
       },
+      scene: () => cmdScene(this, c),
+      effect: () => cmdEffect(this, c),
+      direct: () => cmdDirect(this, c),
+      leds: () => cmdLeds(this, c),
+      beat: () => cmdBeat(this, c),
+      hold: () => cmdHold(this, c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold');
     fn();
   }
 
@@ -305,7 +370,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2'],
+      caps: ['lage2', ...CAPS],
       uptimeMs: this._now() - this.bootAt,
     });
     this._sessionLine({});
@@ -425,10 +490,12 @@ export class SimGateway extends Emitter {
     this.clock.setTimeout(() => {
       this.session = null;
       this.round = null;
+      this.sceneAll = null;
       for (const d of this.devices) {
         d.admitted = false;
         d.asked = false;
         this._clearValue(d);
+        resetLook(d);
       }
       this._out({ ns: 'game', ev: 'session', ...(c.id !== undefined ? { id: c.id } : {}), session: s.id, channel: s.channel, fleet: 0, login: false, active: false });
     }, this.endMs);
@@ -466,6 +533,8 @@ export class SimGateway extends Emitter {
     d.storedN = c.n;
     d.admitted = true;
     this._clearValue(d);
+    resetLook(d);
+    if (!d.lead) d.scene = this.sceneAll;
     this._reply(c, 'admitted', { mac: d.mac, n: d.n });
     this._deviceLine(d);
   }
@@ -476,6 +545,7 @@ export class SimGateway extends Emitter {
     if (d) {
       d.admitted = false;
       this._clearValue(d);
+      resetLook(d);
     }
     this._reply(c, 'released', { mac: c.mac });
   }
@@ -508,7 +578,10 @@ export class SimGateway extends Emitter {
     }
     const holdErr = this._checkHold(c, idle);
     if (holdErr) return this._error(c, 'bad_field', holdErr[1], holdErr[0]);
-    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start });
+    const showBad = showError(c.show, c.type);
+    if (showBad) return this._error(c, 'bad_field', showBad, 'show');
+    const verdict = c.verdict === 'wrong' ? 'wrong' : 'right';
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null });
     let winner = 0;
     if (c.winner !== undefined) {
       if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
@@ -522,24 +595,26 @@ export class SimGateway extends Emitter {
       this.round = {
         id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.keys ?? {}, min: c.min, max: c.max,
         firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, confirm: c.confirm === 'enter', input: c.input ?? null,
-        tilt: c.via === 'tilt', start: c.start ?? null,
-        winner, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
+        tilt: c.via === 'tilt', start: c.start ?? null, show: c.show ?? null,
+        winner, verdict, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
         openAt: null, closedAtMs: null, hidden: !!this.session.hidden,
       };
       this.arrivals = 0;
       for (const d of this.devices) this._clearValue(d);
       this._applyRequest(c.hold ?? 'frei', c.allow ?? null);
       this.tally = { round: 0, sent: {}, answered: null };
+      if (!idle) clearScenes(this);
       changed = true;
       this._enterPhase(this.round, phase, c.openInMs ?? 0);
       if (phase === 'announced' && this.crowdCfg.on) this._crowdAnnounce();
     } else {
       if (fixed !== r.fixed) return this._error(c, 'round_fixed', 'type, keys, hold, firstOnly, anonymous and scale of a running round are fixed');
       if (PHASES.indexOf(phase) < PHASES.indexOf(r.phase)) return this._error(c, 'bad_phase', 'phases only move forward');
-      if (phase !== r.phase || winner !== r.winner || (c.correct ?? 0) !== r.correct) {
+      if (phase !== r.phase || winner !== r.winner || verdict !== r.verdict || (c.correct ?? 0) !== r.correct) {
         const was = r.phase;
         r.phase = phase;
         r.winner = winner;
+        r.verdict = verdict;
         r.correct = c.correct ?? 0;
         r.seq++;
         changed = true;
@@ -669,6 +744,7 @@ export class SimGateway extends Emitter {
   }
 
   _input(d, r, key) {
+    if (d.direct) return;
     if (r.type === 'letgo') {
       if (key === 'buzz') this._letgo(d, r);
       return;
@@ -724,21 +800,25 @@ export class SimGateway extends Emitter {
       if (values[key]) this._keyLine(d, r, key);
       return;
     }
+    // The value given stays with firstOnly, release or a confirm key
+    // (InputRule.h, Participant::answerLocked).
+    const locked = (r.firstOnly || rule.release || (rule.mode === 'counter' && !!rule.confirm)) && d.hasValue && d.value !== null;
     if (rule.mode === 'once' || rule.mode === 'pick') {
       if (rule.release && key === 'enter' && d.hasValue && d.value !== null) return this._report(d, r, null);
       if (!values[key]) return;
-      if (d.hasValue && d.value !== null && (rule.mode === 'once' || r.firstOnly)) return;
+      if (d.hasValue && d.value !== null && (rule.mode === 'once' || locked)) return;
       return this._report(d, r, values[key]);
     }
     if (rule.mode === 'counter') {
       if (key === rule.up || key === rule.down) {
+        if (locked) return;
         const cur = rule.confirm ? d.pending ?? d.value : d.value;
         const next = cur === null ? (key === rule.up ? rule.firstUp : rule.firstDown) : Math.min(rule.max, Math.max(rule.min, cur + (key === rule.up ? 1 : -1)));
         if (rule.confirm) d.pending = next;
         else this._report(d, r, next);
       } else if (key === rule.confirm) {
         if (rule.release && d.hasValue && d.value !== null) this._report(d, r, null);
-        else if (d.pending !== null) this._report(d, r, d.pending);
+        else if (!locked && d.pending !== null) this._report(d, r, d.pending);
       }
     }
   }
@@ -919,9 +999,9 @@ export class SimGateway extends Emitter {
     if (!r || r.type === 'idle') return;
     const start = Math.max(0, (r.openAt ?? this._now()) - this._now());
     for (const d of this.devices) {
-      if (!d.admitted || d.lead) continue;
+      if (!d.admitted || d.lead || d.direct) continue;
       const press = (key) => this._input(d, r, key);
-      if (r.type === 'choice' || (r.input && r.type !== 'move')) {
+      if (r.type === 'choice' || (r.input && r.input.mode !== 'counter' && r.type !== 'move')) {
         const keys = Object.keys(r.input?.values ?? r.keys).filter((k) => r.input || SLOT_OF_KEY[k]);
         if (keys.length) this._later(() => press(keys[Math.floor(this.random() * keys.length)]), start + this._delay());
       } else if (r.type === 'scale' && r.tilt) {
@@ -933,10 +1013,11 @@ export class SimGateway extends Emitter {
         this._later(() => press('buzz'), start + this._delay());
       } else if (r.type === 'scale') {
         const steps = 1 + Math.floor(this.random() * 6);
-        const dir = this.random() < 0.5 ? 'up' : 'down';
+        const dir = this.random() < 0.5 ? (r.input?.up ?? 'up') : (r.input?.down ?? 'down');
+        const confirm = r.input ? r.input.confirm : r.confirm && 'enter';
         const at = start + this._delay();
         for (let i = 0; i < steps; i++) this._later(() => press(dir), at + i * 120);
-        if (r.confirm) this._later(() => press('enter'), at + steps * 120 + 300);
+        if (confirm) this._later(() => press(confirm), at + steps * 120 + 300);
       } else if (r.type === 'race') {
         if (this.random() < 0.8) this._later(() => press('buzz'), start + this._delay());
       } else if (r.type === 'move') {

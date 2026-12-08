@@ -27,7 +27,9 @@ For developers:
 | [Architecture](architecture.md) | modules in `src/` |
 | [Development](development.md) | build, flash, OTA, web UI on the laptop |
 | [Hosting](hosting.md) | web UI preview on Azure |
-| [Mesh compatibility](mesh-compatibility.md) | mesh wire protocol and its compatibility rules |
+| [Protocol](protocol.md) | radio protocol from firmware 1.0: core, modules, security, capabilities, versions |
+| [Compatibility registry](compatibility.md) | frame types, modules, fleet ops, capability words, boards, release files |
+| [Mesh compatibility](mesh-compatibility.md) | radio frames before 1.0 and their compatibility rules |
 | [Mesh routing](mesh-routing.md) | multi-hop forwarding, transmit power, mesh test of the game session |
 | [Game building blocks](game-building-blocks.md) | what the firmware holds for game mechanics |
 | [Remotes](remotes.md) | research on remote controls |

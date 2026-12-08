@@ -30,6 +30,11 @@ namespace game {
 // the number and `"hidden":true`: the console keeps them and shows them only
 // once the device plays with its name.
 //
+// Scenes and direct mode (Buzzer API levels 2 and 3, link hello `caps`):
+// `show` in `game round`, `game scene`, `game effect`, `game direct` and
+// `game leds`; devices in direct mode report `raw` and `sensor` lines. Cap
+// `beat`: `game beat` and `game hold`, and `timing` lines of rated presses.
+//
 // More namespaces come from an Extension (src/fleet/: `config`, `fleet`,
 // `test`, see docs/usb-link.md). A device-scope namespace opens the link
 // without `link hello`, so a device answers on USB without becoming the
@@ -139,7 +144,7 @@ class Link : public Bridge::Listener {
                 if (_active) {
                     _lastRx = now;
                     _error(ReqId{}, "line_too_long", nullptr, nullptr, nullptr,
-                           "line longer than 512 bytes");
+                           "line longer than 2048 bytes");
                 }
                 return;
             }
@@ -398,6 +403,7 @@ class Link : public Bridge::Listener {
         if (_closing || !_helloDone) return;
         if (!_flushKeys()) return;
         if (!_flushLive()) return;
+        if (!_flushRaw()) return;
         if (!_flushBridgeTable()) return;
         if (_ext) _ext->flushTable(*this, _now);
     }
@@ -461,6 +467,36 @@ class Link : public Bridge::Listener {
                                keys, lage, pose);
             if (!_write(line, len)) return false;
             _bridge->popLive();
+        }
+        return true;
+    }
+
+    // One `raw` line per key edge, one `sensor` line per orientation change
+    // and one `timing` line per rated press of a device in direct mode, in
+    // order.
+    bool _flushRaw() {
+        static constexpr const char* kRatingNames[] = {"perfect", "good", "miss", "double"};
+        char line[kEventLineMax];
+        while (_bridge->rawCount() > 0) {
+            const Bridge::RawEvent& e = _bridge->rawFront();
+            int len;
+            if (e.kind == RawKind::Lage)
+                len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"sensor\",\"n\":%u,\"lage\":\"%s\"}\n",
+                               e.n, lageName(e.value));
+            else if (e.kind == RawKind::Beat)
+                len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"timing\",\"n\":%u,\"key\":\"%s\","
+                               "\"offset\":%d,\"period\":%u,\"rating\":\"%s\",\"beat\":%u}\n",
+                               e.n, kKeyNames[e.key], (int)e.offset, e.period,
+                               kRatingNames[e.value], e.beat);
+            else
+                len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"raw\",\"n\":%u,\"key\":\"%s\","
+                               "\"edge\":\"%s\"}\n",
+                               e.n, kKeyNames[e.key], e.value ? "down" : "up");
+            if (!_write(line, len)) return false;
+            _bridge->popRaw();
         }
         return true;
     }
@@ -813,6 +849,10 @@ class Link : public Bridge::Listener {
             caps.add("avatar");
             // "hub": the hub's own actions as `game hub` lines (2026-12-07).
             if (_hub) caps.add("hub");
+            // Scenes and direct mode (Buzzer API levels 2 and 3).
+            caps.add("direct");
+            caps.add("scene");
+            caps.add("beat");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
@@ -864,11 +904,17 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "answering") == 0) return _cmdAnswering(o, id, now);
         if (strcmp(cmd, "countdown") == 0) return _cmdCountdown(o, id, now);
         if (strcmp(cmd, "review") == 0) return _cmdReview(o, id, now);
+        if (strcmp(cmd, "scene") == 0) return _cmdScene(o, id, now);
+        if (strcmp(cmd, "effect") == 0) return _cmdEffect(o, id, now);
+        if (strcmp(cmd, "direct") == 0) return _cmdDirect(o, id, now);
+        if (strcmp(cmd, "leds") == 0) return _cmdLeds(o, id);
+        if (strcmp(cmd, "beat") == 0) return _cmdBeat(o, id, now);
+        if (strcmp(cmd, "hold") == 0) return _cmdHold(o, id, now);
         if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, avatar, looks");
+               "review, scene, effect, direct, leds, beat, hold, avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1407,6 +1453,16 @@ class Link : public Bridge::Listener {
             }
             if (!_parseInput(input, id, c)) return false;
         }
+
+        // show (absent = the house style): display rules per device state
+        JsonVariantConst show = o["show"];
+        if (!show.isUnbound()) {
+            if (idle) {
+                _badField(id, cmd, "show", "omit show for idle");
+                return false;
+            }
+            if (!_parseShow(show, id, c)) return false;
+        }
         return true;
     }
 
@@ -1522,6 +1578,376 @@ class Link : public Bridge::Listener {
         c.hasInput = true;
         c.input = r;
         return true;
+    }
+
+    // ── Scenes and direct mode ───────────────────────────────────────────────
+    static constexpr const char* kShowStateNames[] = {"announced", "open",  "chosen", "closed",
+                                                      "right",     "wrong", "turn"};
+    static constexpr const char* kShowZoneNames[] = {"all", "column", "ring", "dot", "keys"};
+    static constexpr const char* kShowPatternNames[] = {"off", "fill", "pulse", "blink",
+                                                        "bar", "run",  "timer"};
+
+    static const char* _str(JsonVariantConst v) {
+        return v.is<const char*>() ? v.as<const char*>() : nullptr;
+    }
+
+    // A colour "#rrggbb" (either case) into rgb.
+    static bool _rgb(JsonVariantConst v, uint8_t* rgb) {
+        const char* s = _str(v);
+        if (!s || strlen(s) != 7 || s[0] != '#') return false;
+        for (uint8_t i = 0; i < 3; i++) {
+            int hi = hexNibble(s[1 + 2 * i]), lo = hexNibble(s[2 + 2 * i]);
+            if (hi < 0 || lo < 0) return false;
+            rgb[i] = (uint8_t)(hi << 4 | lo);
+        }
+        return true;
+    }
+
+    // One list of layers, bottom to top: at most kShowLayersMax; [] is all
+    // LEDs off. inRound: a round's show, which also takes $choice, $key and
+    // $value. Returns what is wrong, or nullptr.
+    static const char* _layers(JsonVariantConst v, bool inRound, ShowLayer* out, uint8_t& count) {
+        count = 0;
+        if (!v.is<JsonArrayConst>()) return "layers must be a list";
+        JsonArrayConst a = v.as<JsonArrayConst>();
+        if (a.size() > kShowLayersMax) return "at most 4 layers";
+        if (a.size() == 0) {
+            out[count++] = ShowLayer{(uint8_t)ShowZone::All, (uint8_t)ShowPattern::Off, 0, {}, 0};
+            return nullptr;
+        }
+        for (JsonVariantConst lv : a) {
+            ShowLayer l{};
+            int z = indexOfName(_str(lv["zone"]), kShowZoneNames, kShowZones);
+            int p = indexOfName(_str(lv["pattern"]), kShowPatternNames, kShowPatterns);
+            if (z < 0) return "zone must be all, column, ring, dot or keys";
+            if (p < 0) return "pattern must be off, fill, pulse, blink, bar, run or timer";
+            l.zone = (uint8_t)z;
+            l.pattern = (uint8_t)p;
+            JsonVariantConst c = lv["color"];
+            const char* cs = inRound ? _str(c) : nullptr;
+            if (cs && strcmp(cs, "$choice") == 0)
+                l.ink = (uint8_t)ShowInk::Choice;
+            else if (cs && strcmp(cs, "$key") == 0)
+                l.ink = (uint8_t)ShowInk::Key;
+            else if (!(c.isUnbound() && p == (int)ShowPattern::Off) && !_rgb(c, l.rgb))
+                return inRound ? "color must be #rrggbb, $choice or $key" : "color must be #rrggbb";
+            JsonVariantConst lvl = lv["level"];
+            if (p == (int)ShowPattern::Bar) {
+                const char* ls = inRound ? _str(lvl) : nullptr;
+                float f = lvl.is<float>() && !lvl.is<bool>() ? lvl.as<float>() : -1.0f;
+                if (ls && strcmp(ls, "$value") == 0)
+                    l.level = kShowOwnValue;
+                else if (f >= 0.0f && f <= 1.0f)
+                    l.level = (uint8_t)(f * 254.0f + 0.5f);
+                else
+                    return inRound ? "bar needs level 0-1 or $value" : "bar needs level 0-1";
+            } else if (!lvl.isUnbound()) {
+                return "level only for bar";
+            }
+            if (!showLayerOk(l, inRound))
+                return "bar and run only on the column, timer on the column or the ring, $key only "
+                       "on the keys";
+            out[count++] = l;
+        }
+        return nullptr;
+    }
+
+    // Link field `show` of `game round`: state to layers.
+    bool _parseShow(JsonVariantConst v, const ReqId& id, Bridge::RoundCmd& c) {
+        ShowLayer layers[kShowStates][kShowLayersMax] = {};
+        uint8_t counts[kShowStates] = {};
+        char msg[128];
+        const char* err = v.is<JsonObjectConst>() ? nullptr : "show must be an object";
+        if (!err)
+            for (JsonPairConst kv : v.as<JsonObjectConst>()) {
+                int st = indexOfName(kv.key().c_str(), kShowStateNames, kShowStates);
+                if (st < 0) {
+                    err = "states: announced, open, chosen, closed, right, wrong, turn";
+                    break;
+                }
+                const char* e = _layers(kv.value(), true, layers[st], counts[st]);
+                if (e) {
+                    snprintf(msg, sizeof(msg), "%s: %s", kShowStateNames[st], e);
+                    err = msg;
+                    break;
+                }
+            }
+        if (err) {
+            _badField(id, "round", "show", err);
+            return false;
+        }
+        uint8_t at = 0;
+        for (uint8_t st = 0; st < kShowStates; st++) {
+            c.show.count[st] = counts[st];
+            memcpy(&c.show.layers[at], layers[st], counts[st] * sizeof(ShowLayer));
+            at = (uint8_t)(at + counts[st]);
+        }
+        c.hasShow = true;
+        return true;
+    }
+
+    // `targets`: null (every device but the teacher device) or 1-kTargetsMax
+    // numbers 1-999.
+    bool _targets(JsonObjectConst o, const ReqId& id, const char* cmd, Bridge::Targets& t) {
+        JsonVariantConst v = o["targets"];
+        t = Bridge::Targets{};
+        t.all = v.isNull() && !v.isUnbound();
+        bool ok = t.all || (v.is<JsonArrayConst>() && v.size() >= 1 && v.size() <= kTargetsMax);
+        if (ok && !t.all)
+            for (JsonVariantConst e : v.as<JsonArrayConst>()) {
+                long long n = e.is<long long>() && !e.is<bool>() ? e.as<long long>() : 0;
+                if (n < 1 || n > kMaxNumber) {
+                    ok = false;
+                    break;
+                }
+                t.map[n / 8] |= (uint8_t)(1u << (n % 8));
+            }
+        if (!ok)
+            _badField(id, cmd, "targets", "targets must be null or a list of 1-60 numbers 1-999");
+        return ok;
+    }
+
+    // A look for the targets while no round runs; show null: back to rest.
+    void _cmdScene(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        Bridge::Targets t;
+        if (!_targets(o, id, "scene", t)) return;
+        JsonVariantConst show = o["show"];
+        ShowLayer layers[kShowLayersMax] = {};
+        uint8_t count = 0;
+        if (!show.isNull() || show.isUnbound()) {
+            const char* e = _layers(show, false, layers, count);
+            if (e) return _badField(id, "scene", "show", e);
+        }
+        switch (_bridge->scene(t, layers, count, now)) {
+            case Bridge::Err::None: {
+                JsonDocument d;
+                _head(d, "game", "scene", id);
+                d["targets"] = o["targets"];
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::BadPhase:
+                return _error(id, "bad_phase", "game", "scene", nullptr,
+                              "scene only while no round runs (type idle)");
+            case Bridge::Err::Full:
+                return _error(id, "busy", "game", "scene", nullptr,
+                              "at most 8 different scenes at once");
+            default:
+                return _error(id, "no_session", "game", "scene", nullptr, "no active session");
+        }
+    }
+
+    // A flash over whatever the targets show.
+    void _cmdEffect(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        Bridge::Targets t;
+        if (!_targets(o, id, "effect", t)) return;
+        const char* e = _str(o["effect"]);
+        if (!e || strcmp(e, "flash") != 0)
+            return _badField(id, "effect", "effect", "effect must be flash");
+        uint8_t rgb[3];
+        if (!_rgb(o["color"], rgb))
+            return _badField(id, "effect", "color", "color must be #rrggbb");
+        long long ms;
+        if (_int(o, "ms", 100, 2000, ms) != Field::Ok)
+            return _badField(id, "effect", "ms", "ms must be 100-2000");
+        if (_bridge->effect(t, rgb, (uint16_t)ms, now) != Bridge::Err::None)
+            return _error(id, "no_session", "game", "effect", nullptr, "no active session");
+        // The reply echoes targets only, so kTargetsMax of them fit an event line.
+        JsonDocument d;
+        _head(d, "game", "effect", id);
+        d["targets"] = o["targets"];
+        _enqueue(d);
+    }
+
+    // Direct mode on or off for one device; the reply carries its layout.
+    void _cmdDirect(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "direct", "n", "n must be 1-999");
+        JsonVariantConst on = o["on"];
+        if (!on.is<bool>()) return _badField(id, "direct", "on", "on must be a boolean");
+        switch (_bridge->direct((uint16_t)n, on.as<bool>(), now)) {
+            case Bridge::Err::None: {
+                JsonDocument d;
+                _head(d, "game", "direct", id);
+                d["n"] = n;
+                d["on"] = on.as<bool>();
+                JsonObject l = d["layout"].to<JsonObject>();
+                l["column"] = kScoreCount;
+                l["ring"] = 4;
+                l["dot"] = 1;
+                JsonArray keys = l["keys"].to<JsonArray>();
+                for (Key k : kLitKeys) keys.add(kKeyNames[(uint8_t)k]);
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::Full:
+                return _error(id, "busy", "game", "direct", nullptr,
+                              "at most 60 devices in direct mode at once");
+            case Bridge::Err::NoMemory:
+                return _error(id, "busy", "game", "direct", nullptr,
+                              "out of memory for direct mode");
+            case Bridge::Err::Anonymous:
+                return _error(id, "anonymous", "game", "direct", nullptr,
+                              "n plays anonymously and takes no part in direct mode");
+            default:
+                return _error(id, "no_session", "game", "direct", nullptr, "no active session");
+        }
+    }
+
+    // A colour for every LED of a zone, or a list of 1-count colours from
+    // its first LED on.
+    static bool _zonePixels(JsonVariantConst v, uint8_t (*px)[3], uint8_t count) {
+        uint8_t c[3];
+        if (_rgb(v, c)) {
+            for (uint8_t i = 0; i < count; i++) memcpy(px[i], c, 3);
+            return true;
+        }
+        if (!v.is<JsonArrayConst>() || v.size() < 1 || v.size() > count) return false;
+        uint8_t i = 0;
+        for (JsonVariantConst e : v.as<JsonArrayConst>())
+            if (!_rgb(e, px[i++])) return false;
+        return true;
+    }
+
+    // The whole picture of a device in direct mode: off, then fill, then
+    // the zones over it. Replies only to a line with an id.
+    void _cmdLeds(JsonObjectConst o, const ReqId& id) {
+        long long n;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "leds", "n", "n must be 1-999");
+        uint8_t px[kDirectPixels][3] = {};
+        JsonVariantConst fill = o["fill"];
+        if (!fill.isUnbound()) {
+            if (!_rgb(fill, px[0])) return _badField(id, "leds", "fill", "fill must be #rrggbb");
+            for (uint8_t i = 1; i < kDirectPixels; i++) memcpy(px[i], px[0], 3);
+        }
+        static constexpr const char* kZoneNames[] = {"column", "ring", "dot"};
+        static constexpr uint8_t kFirst[] = {0, kScoreCount, kScoreCount + 4};
+        static constexpr uint8_t kCount[] = {kScoreCount, 4, 1};
+        for (uint8_t z = 0; z < 3; z++) {
+            JsonVariantConst v = o[kZoneNames[z]];
+            if (!v.isUnbound() && !_zonePixels(v, px + kFirst[z], kCount[z]))
+                return _badField(id, "leds", kZoneNames[z],
+                                 "a colour #rrggbb, or a list of them from the first LED");
+        }
+        JsonVariantConst keys = o["keys"];
+        if (!keys.isUnbound()) {
+            bool ok = keys.is<JsonObjectConst>();
+            if (ok)
+                for (JsonPairConst kv : keys.as<JsonObjectConst>()) {
+                    int k = -1;
+                    for (uint8_t i = 0; i < 5; i++)
+                        if (strcmp(kv.key().c_str(), kKeyNames[(uint8_t)kLitKeys[i]]) == 0) k = i;
+                    if (k < 0 || !_rgb(kv.value(), px[kScoreCount + 5 + k])) ok = false;
+                }
+            if (!ok)
+                return _badField(id, "leds", "keys",
+                                 "keys: up, right, down, left, enter to #rrggbb");
+        }
+        switch (_bridge->leds((uint16_t)n, px)) {
+            case Bridge::Err::None: {
+                if (id.kind == ReqId::Kind::None) return;
+                JsonDocument d;
+                _head(d, "game", "leds", id);
+                d["n"] = n;
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::BadPhase:
+                return _error(id, "bad_phase", "game", "leds", nullptr, "n is not in direct mode");
+            default:
+                return _error(id, "no_session", "game", "leds", nullptr, "no active session");
+        }
+    }
+
+    // A physical key by name (not power) into k.
+    static bool _key(JsonVariantConst v, uint8_t& k) {
+        Key key = keyFromName(_str(v));
+        if ((uint8_t)key >= (uint8_t)Key::Power) return false;
+        k = (uint8_t)key;
+        return true;
+    }
+
+    // The beat of a device in direct mode, timed and rated on the device;
+    // period null ends it. Replies only to a line with an id.
+    void _cmdBeat(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n, period, perfect, good;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "beat", "n", "n must be 1-999");
+        Bridge::BeatCmd b;
+        Field fp = _int(o, "period", kBeatPeriodMinMs, kBeatPeriodMaxMs, period);
+        if (fp != Field::Ok && fp != Field::Null)
+            return _badField(id, "beat", "period", "period must be 333-2000 or null");
+        if (fp == Field::Ok) {
+            b.period = (uint16_t)period;
+            if (!_rgb(o["color"], b.rgb))
+                return _badField(id, "beat", "color", "color must be #rrggbb");
+            if (_int(o, "perfect", 1, period / 2, perfect) != Field::Ok)
+                return _badField(id, "beat", "perfect", "perfect must be 1 to half the period");
+            if (_int(o, "good", perfect, period / 2, good) != Field::Ok)
+                return _badField(id, "beat", "good", "good must be perfect to half the period");
+            b.perfect = (uint16_t)perfect;
+            b.good = (uint16_t)good;
+            JsonVariantConst keys = o["keys"];
+            if (keys.isUnbound()) {
+                b.keys = 1u << (uint8_t)Key::Buzz;
+            } else {
+                bool ok = keys.is<JsonArrayConst>() && keys.size() >= 1;
+                if (ok)
+                    for (JsonVariantConst k : keys.as<JsonArrayConst>()) {
+                        uint8_t key;
+                        if (!_key(k, key) || (b.keys & (1u << key))) ok = false;
+                        if (ok) b.keys |= (uint16_t)(1u << key);
+                    }
+                if (!ok)
+                    return _badField(id, "beat", "keys",
+                                     "keys must list physical keys (buzz, up, down, left, "
+                                     "right, enter, l1, l2, r1, r2), each once");
+            }
+            JsonVariantConst restart = o["restart"];
+            if (!restart.isUnbound() && !restart.is<bool>())
+                return _badField(id, "beat", "restart", "restart must be a boolean");
+            b.restart = restart.is<bool>() && restart.as<bool>();
+        }
+        _localReply(_bridge->beat((uint16_t)n, b, now), id, "beat", n);
+    }
+
+    // The hold of a device in direct mode; ms null ends it. Replies only to
+    // a line with an id.
+    void _cmdHold(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n, ms;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "hold", "n", "n must be 1-999");
+        Field fm = _int(o, "ms", kHoldMinMs, kHoldMaxMs, ms);
+        if (fm == Field::Null)
+            return _localReply(_bridge->hold((uint16_t)n, kNoHoldKey, 0, nullptr, now), id, "hold",
+                               n);
+        if (fm != Field::Ok) return _badField(id, "hold", "ms", "ms must be 200-5000 or null");
+        uint8_t key, rgb[3];
+        if (!_key(o["key"], key))
+            return _badField(id, "hold", "key",
+                             "key must be a physical key: buzz, up, down, left, right, enter, l1, "
+                             "l2, r1, r2");
+        if (!_rgb(o["color"], rgb)) return _badField(id, "hold", "color", "color must be #rrggbb");
+        _localReply(_bridge->hold((uint16_t)n, key, (uint16_t)ms, rgb, now), id, "hold", n);
+    }
+
+    void _localReply(Bridge::Err e, const ReqId& id, const char* cmd, long long n) {
+        switch (e) {
+            case Bridge::Err::None: {
+                if (id.kind == ReqId::Kind::None) return;
+                JsonDocument d;
+                _head(d, "game", cmd, id);
+                d["n"] = n;
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::BadPhase:
+                return _error(id, "bad_phase", "game", cmd, nullptr, "n is not in direct mode");
+            default:
+                return _error(id, "no_session", "game", cmd, nullptr, "no active session");
+        }
     }
 
     // The device number behind `n` of round `round`: n itself up to
@@ -1689,10 +2115,9 @@ class Link : public Bridge::Listener {
             case Bridge::Err::None:
                 return _sendState(id, changed, now);
             case Bridge::Err::RoundFixed:
-                return _error(
-                    id, "round_fixed", "game", "round", nullptr,
-                    "type, keys, hold, allow, firstOnly, anonymous, ended, via, start, input, "
-                    "scale, count and cols of a running round are fixed");
+                return _error(id, "round_fixed", "game", "round", nullptr,
+                              "type, keys, hold, allow, firstOnly, anonymous, ended, via, start, "
+                              "input, show, scale, count and cols of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

@@ -1,0 +1,60 @@
+/* LightWitch green from the banner: dark enough for links and white button
+   text in light mode, the neon itself in dark mode. */
+:root {
+  --vp-c-brand-1: #1a7a0d;
+  --vp-c-brand-2: #23961a;
+  --vp-c-brand-3: #1c7f12;
+  --vp-c-brand-soft: rgba(35, 150, 26, 0.14);
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
+}
+
+.dark {
+  --vp-c-brand-1: #63f041;
+  --vp-c-brand-2: #4fe02c;
+  --vp-c-brand-3: #39e01a;
+  --vp-c-brand-soft: rgba(57, 224, 26, 0.16);
+  --vp-button-brand-text: #06210a;
+  --vp-button-brand-hover-text: #06210a;
+  --vp-button-brand-active-text: #06210a;
+}
+
+.lw-banner {
+  max-width: calc(1152px + 48px);
+  margin: 24px auto 0;
+  padding: 0 24px;
+}
+
+.lw-banner img {
+  width: 100%;
+  border-radius: 12px;
+}
+
+@media (min-width: 640px) {
+  .lw-banner {
+    max-width: calc(1152px + 96px);
+    padding: 0 48px;
+  }
+}
+
+@media (min-width: 960px) {
+  .lw-banner {
+    max-width: calc(1152px + 128px);
+    padding: 0 64px;
+  }
+
+  .VPHero .text {
+    font-size: 40px;
+    line-height: 48px;
+  }
+}
+
+.vp-doc a.lw-missing {
+  color: var(--vp-c-text-3);
+  text-decoration: line-through;
+}
+
+.lw-release {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--vp-c-default-soft);
+}
