@@ -912,7 +912,10 @@ class Link : public Bridge::Listener {
                 _error(id, "version", "link", "hello", nullptr, "supported link version: 0");
                 return;
             }
-            if (!_everBridge) {
+            // A participant in a session keeps its role: the link answers,
+            // but the device does not become the bridge (a laptop it charges
+            // on, say). Leaving the session restarts it.
+            if (!_everBridge && !(_io.participantBusy && _io.participantBusy())) {
                 _everBridge = true;
                 if (_io.becameBridge) _io.becameBridge();
             }

@@ -179,7 +179,7 @@ The `Fleet*` types belong to the fleet package (`src/fleet/`: charging mode, tra
 
 ### Fleet-only mode and the Hello rule
 
-In charging mode and standby, `MeshManager::setFleetOnly(true)` makes a device send only `Fleet*` frames and handle only `Fleet*` frames and `QuizInvite` (an invite wakes a device from standby). Like quiet mode it sends no `Presence`, no `Hello` and none of the periodic syncs; this is a second deliberate exception to the unconditional `Hello` cadence, for as long as the device is in charging mode or standby. Quiet mode wins while both are set.
+In charging mode and standby, `MeshManager::setFleetOnly(true)` makes a device send only `Fleet*` frames and handle only `Fleet*` frames and `QuizInvite` (an invite wakes a device from standby). Like quiet mode it sends no `Presence`, no `Hello` and none of the periodic syncs; this is a second deliberate exception to the unconditional `Hello` cadence, for as long as the device is in charging mode or standby. Quiet mode wins while both are set. A `Presence`, `Hello` or mesh beacon it hears still counts as "peer heard" for the channel lock, so a device that boots on the charger finds the channel of the hub and the active devices.
 
 ## Audit conclusions
 

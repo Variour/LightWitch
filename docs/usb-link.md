@@ -30,7 +30,9 @@ do not.
 | `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
 | `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
-- `link hello` makes the device the bridge until its next restart. Its reply
+- `link hello` makes the device the bridge until its next restart, except on
+  a participant in a session: its link answers, it stays a participant (a
+  laptop it charges on cannot take it over). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
@@ -1283,6 +1285,14 @@ The beat of a device in direct mode, timed and rated on the device.
 | `active` | normal operation | keys, LEDs and mesh as usual; no fallback AP on the Buzzerboard |
 | `charging` | USB power and no host data link (no link traffic, the USB-Serial-JTAG sees no host) | keys do nothing except Up and Down (brightness), no AP, no WiFi except for an update, charging display at low brightness, radio only for fleet frames |
 | `standby` | on battery, 8 h without key, session, USB or host link | LEDs and LED rail off, radio listens 500 ms of every second, fleet frames only |
+
+- A session invite ends `charging` while it shows: the device is `active`,
+  shows the invite ring and joins with BUZZ like a device on battery. In a
+  session a device on USB plays on; after the session it is in `charging`
+  again.
+- In `charging` and `standby` the device handles no `Presence`, `Hello` or
+  mesh beacon, but each counts as "peer heard" for the channel search, so a
+  device that boots on the charger takes the channel of the devices around it.
 
 - From `standby` a key, a session invite, USB power or a host link brings the device back.
 - Dimmed before standby: on battery, `active` or as a participant in a game

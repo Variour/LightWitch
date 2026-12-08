@@ -792,6 +792,17 @@ class MeshManager {
         return game::quizFrameLenOk(data, len);
     }
 
+    // Charging mode and standby leave Presence, Hello and mesh beacons
+    // alone, but they still count as "peer heard" for the channel lock: a
+    // device that boots on the charger searches the channel too and finds
+    // the hub and the active devices that way.
+    static void _heardFleetOnly(const uint8_t* mac, uint8_t type) {
+        if (_instance->_quiet || !_instance->_fleetOnly || !_instance->_onPeerHeard) return;
+        if (type == (uint8_t)MsgType::Presence || type == (uint8_t)MsgType::Hello ||
+            type == meshnet::kMsgBeacon)
+            _instance->_onPeerHeard(mac);
+    }
+
     // What a device in a game session or in fleet-only mode handles.
     bool _receives(uint8_t type) const {
         if (_quiet) return _quietType(type);
@@ -1120,7 +1131,10 @@ class MeshManager {
             _onLegacy(info, data, len);
             return;
         }
-        if (!_instance->_receives(data[0])) return;
+        if (!_instance->_receives(data[0])) {
+            _heardFleetOnly(mac, data[0]);
+            return;
+        }
 #endif
 
         switch (type) {
@@ -1455,7 +1469,10 @@ class MeshManager {
         bool toMe = _toMe(info);
         switch (r.what) {
             case core::Received::What::Message:
-                if (!_instance->_receives(r.body[0])) return;
+                if (!_instance->_receives(r.body[0])) {
+                    _heardFleetOnly(info->src_addr, r.body[0]);
+                    return;
+                }
                 _onGameFrame(info, r.body, (int)r.len);
                 return;
             case core::Received::What::Core:

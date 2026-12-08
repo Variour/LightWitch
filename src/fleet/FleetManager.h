@@ -315,6 +315,7 @@ class FleetManager {
         in.hostLink = _game->linkActive() || _hostSeen;
         _hostLink = in.hostLink;
         in.session = session;
+        in.invite = !session && _game->inviteVisible(now);
         in.hold = _upd.running || channelSweep() || _test.running() ||
                   (_io.updateBusy && _io.updateBusy());
         in.battery = _batteryPercent();
