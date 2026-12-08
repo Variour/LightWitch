@@ -91,7 +91,7 @@ period and each result go over the radio.
 | `period` | ms from full moment to full moment, 333-2000; `null` ends the beat |
 | `color` | colour of the column while it fills |
 | `perfect`, `good` | half the width of the window in ms around the full moment: a press at most `perfect` away rates `perfect`, at most `good` away `good`, else `miss`; 1 ≤ `perfect` ≤ `good` ≤ half the period |
-| `keys` | the keys that count, default `["buzz"]`; any key of the board, also `l1`, `l2`, `r1`, `r2` |
+| `keys` | the keys that count, default `["buzz"]`; any key of the board; `l1`, `l2`, `r1`, `r2` for players whose [`caps`](events.md#playerjoined) list `side` |
 | `restart` | `true`: the beat starts anew now, its first full moment one period later (for a new task). Without it the column filling now keeps its period and the new one starts at the next full moment, so the beat never jumps. A beat that does not run yet always starts now |
 
 Reply `{}`. Send the whole object each time; the newest wins.
@@ -128,7 +128,9 @@ While `key` is held, the column fills over `ms` (200-5000) in `color`
 flashes white for 0.3 s. Let go earlier and it goes out at once. The hold
 covers the beat while it shows. It only shows the hold: your game times it
 from the `input.raw` edges with the same `ms`. One hold per player; a new
-`direct.hold` replaces it, `ms` null ends it. Reply `{}`.
+`direct.hold` replaces it, `ms` null ends it. Reply `{}`. A trigger key
+(`l1`, `l2`, `r1`, `r2`) needs `side` in the player's `caps`, as for
+`direct.beat`.
 
 ## Tilt (`direct.tilt`)
 
@@ -144,8 +146,9 @@ it is in when the tilt starts as zero and reports how far it leans from it.
 | `hz` | reports per second at most, 5-20; `null` ends the tilt |
 | `zero` | `true`: the posture now becomes zero again, the tilt goes on |
 
-Reply `{}`. At most 12 players have tilt at once (error `busy`). A new
-`hz` while the tilt runs keeps the zero.
+Reply `{}`. Tilt goes to players whose `caps` list `tilt`. At most 12
+players have tilt at once (error `busy`). A new `hz` while the tilt runs
+keeps the zero.
 
 Each report comes as [`input.tilt`](events.md#inputtilt) `{player, x, y}`:
 `x` how far the buzzer leans to the right, `y` how far its far edge leans

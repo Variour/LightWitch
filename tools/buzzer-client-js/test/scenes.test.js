@@ -146,7 +146,7 @@ test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
 });
 
 test('direct mode: beat, hold, key edges and input.beat', async (t) => {
-  const { hub, named } = await session(t, { named: 2 });
+  const { hub, named } = await session(t, { named: 2, board: 'buzzerboard-rev2' });
   const [a, b] = named;
   assert.ok(hub.state.gateway.features.includes('beat'));
   await hub.beginDirect([a]);

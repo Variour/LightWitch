@@ -173,7 +173,7 @@ class SceneTest(BridgeTest):
 class DirectTest(BridgeTest):
     def setUp(self) -> None:
         super().setUp()
-        self.hub.sim.add(count=1, named=True)
+        self.hub.sim.add(count=1, named=True, board="buzzerboard-rev2")
         self.hub.sim.add(count=1, named=False)
         players = self.join(2)
         self.visible = next(p["number"] for p in players if p["named"])
