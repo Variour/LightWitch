@@ -9,6 +9,7 @@
 #include <functional>
 
 #include "../config/BoardProfile.h"
+#include "../config/Identity.h"
 #include "../config/LightLevel.h"
 #include "../fleet/Imu.h"
 #include "../fleet/Motion.h"
@@ -110,6 +111,7 @@ class GameManager {
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
+        pio.ident = []() { return caps::own(); };
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
         _participant.setTeacher(_teacher);
@@ -127,6 +129,7 @@ class GameManager {
 
         game::Link::Io lio;
         lio.fwBuild = [this]() { return _fwBuild(); };
+        lio.ident = []() { return caps::own(); };
         lio.loadNumber = [this]() { return _number; };
         lio.storeNumber = [this](uint16_t n) { _storeNumber(n); };
         lio.participantBusy = [this]() { return _participant.inSession(); };
