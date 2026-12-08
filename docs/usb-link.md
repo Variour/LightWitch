@@ -1443,9 +1443,10 @@ on `brightness` and `volume`.
   WiFi for the update (also from charging mode), waits until the connection
   has held for 3 s, installs and restarts. A device that runs the requested
   build already stays as it is. Every request to GitHub gets up to three
-  tries, 2 s apart, while the connection fails or GitHub answers 5xx, and a
-  download that breaks off starts again, up to three times; before each new
-  try WiFi has to hold for 3 s again. The fleet command does not need the
+  tries, 2 s apart, while the connection fails or GitHub answers 5xx. A
+  download that breaks off (30 s without data, or the connection ends early)
+  goes on from the byte where it broke off, until three tries in a row bring
+  no new bytes; before each new try WiFi has to hold for 3 s again. The fleet command does not need the
   device's "PR installs" setting. A hub needs its WiFi set with
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep

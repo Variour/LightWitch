@@ -34,7 +34,8 @@
 // update" UI, without needing to reopen the PR picker each time.
 //
 // Every GitHub request gets kGetAttempts tries while the connection fails
-// or GitHub answers 5xx, and a download that breaks off gets as many. Each
+// or GitHub answers 5xx. A download that breaks off goes on where it broke
+// off (Range), until kGetAttempts tries in a row bring no new bytes. Each
 // failed try is logged with the HTTPClient and TLS error and the free
 // internal RAM. Before a retry, and before a fleet update's first request,
 // WiFi has to be up for kWifiSettleMs (_waitForWifi()). main.cpp puts
@@ -285,11 +286,12 @@ class Updater {
     // 5xx. Against the GitHub API (api = true) it authenticates with the
     // configured PAT if one is set, otherwise sends the request
     // unauthenticated (fine for a public repo, just a lower rate limit). A
-    // release download URL (api = false) goes out without either. label
-    // names the request in the log.
+    // release download URL (api = false) goes out without either. from > 0
+    // asks for the file from that byte on (Range). label names the request
+    // in the log.
     // tls/http are owned by the caller and must stay alive while the response body/stream is read.
     static int _httpGet(WiFiClientSecure& tls, HTTPClient& http, const String& url,
-                        const char* accept, const char* label, bool api = true) {
+                        const char* accept, const char* label, bool api = true, int from = 0) {
         // The built-in bundle is src/update/CaBundle.S (certifi roots, see
         // scripts/gen_ca_bundle.py).
         tls.useBuiltinCACertBundle();
@@ -300,6 +302,7 @@ class Updater {
             }
             http.addHeader("Accept", accept);
             if (api) http.addHeader("X-GitHub-Api-Version", "2022-11-28");
+            if (from > 0) http.addHeader("Range", String("bytes=") + from + "-");
             http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
             http.setTimeout(15000);
             int code = http.GET();
@@ -490,15 +493,24 @@ class Updater {
         return strcmp(name, firmwareAssetName()) == 0;
     }
 
+    // A file on its way into the Update library. The Update session stays
+    // open across tries, so a try after a break asks for the rest.
+    struct Partial {
+        bool open = false;  // Update.begin() succeeded
+        int total = -1;     // file size, -1 while unknown
+        int written = 0;
+    };
+
     // Download a release asset and feed it to the Update library. With a PAT
     // through the API by ID (also works for a private repo), otherwise as
     // file `name` of release `tag` ("" = the latest release) from the
     // public download URL (see class comment). type is U_FLASH or U_SPIFFS.
-    // Only a complete file is installed: a download that stalls for
-    // kStallMs or ends short of its announced size is dropped and sets
-    // broke, so the caller can try again.
+    // Only a complete file is installed. A try that stalls for kStallMs or
+    // ends short of the file's size, and a failed request once bytes have
+    // arrived, set broke and keep what arrived in part; the next try asks
+    // for the rest and starts over if the server sends the whole file.
     static bool _downloadAndFlash(uint32_t assetId, const String& tag, const char* name, int type,
-                                  const char* label, bool& broke) {
+                                  const char* label, Partial& part, bool& broke) {
         broke = false;
         auto& c = Config::get();
         bool api = strlen(c.githubToken) > 0;
@@ -519,39 +531,55 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/octet-stream", label, api);
-        if (code != 200) {
+        static const char* kRangeHeader[] = {"Content-Range"};
+        http.collectHeaders(kRangeHeader, 1);
+        int from = part.open ? part.written : 0;
+        int code = _httpGet(tls, http, url, "application/octet-stream", label, api, from);
+        bool rest = from > 0 && code == 206 &&
+                    _rangeStart(http.header("Content-Range"), part.total) == from;
+        if (!rest && code != 200) {
             Logger::e("[upd] %s GET returned %d", label, code);
             _getFailed("download", code, tls, Fail::Download);
             http.end();
+            broke = part.open;  // a download under way tries again
             return false;
         }
 
-        int total = http.getSize();
-        Logger::i("[upd] flashing %s: %d bytes", label, total);
-
-        if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN, type)) {
-            Logger::e("[upd] Update.begin failed: %s", Update.errorString());
-            _status.error = "Update.begin failed";
-            _status.fail = Fail::Download;
-            http.end();
-            return false;
+        if (rest) {
+            Logger::i("[upd] %s: going on at %d of %d bytes", label, from, part.total);
+        } else {
+            if (part.open) {
+                Logger::w("[upd] %s: whole file again, starting over", label);
+                Update.abort();
+                part = Partial{};
+                _status.progress = 0;
+            }
+            int total = http.getSize();
+            Logger::i("[upd] flashing %s: %d bytes", label, total);
+            if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN, type)) {
+                Logger::e("[upd] Update.begin failed: %s", Update.errorString());
+                _status.error = "Update.begin failed";
+                _status.fail = Fail::Download;
+                http.end();
+                return false;
+            }
+            part.open = true;
+            part.total = total;
         }
 
         WiFiClient* stream = http.getStreamPtr();
         uint8_t buf[512];
-        int written = 0;
+        int total = part.total;
         uint32_t lastDataMs = millis();
 
-        while (http.connected() && (total < 0 || written < total)) {
+        while (http.connected() && (total < 0 || part.written < total)) {
             int avail = stream->available();
             if (!avail) {
                 if (millis() - lastDataMs > kStallMs) {
-                    Logger::e("[upd] %s download stalled at %d bytes", label, written);
+                    Logger::e("[upd] %s download stalled at %d bytes", label, part.written);
                     broke = true;
                     _status.error = "download stalled";
                     _status.fail = Fail::Download;
-                    Update.abort();
                     http.end();
                     return false;
                 }
@@ -561,28 +589,27 @@ class Updater {
             int chunk = stream->readBytes(buf, min((int)sizeof(buf), avail));
             if (chunk <= 0) break;
             if (Update.write(buf, chunk) != (size_t)chunk) {
-                Logger::e("[upd] Update.write mismatch at %d", written);
+                Logger::e("[upd] Update.write mismatch at %d", part.written);
                 _status.error = "flash write error";
                 _status.fail = Fail::Download;
-                Update.abort();
                 http.end();
                 return false;
             }
-            written += chunk;
+            part.written += chunk;
             lastDataMs = millis();
-            if (total > 0) _status.progress = written * 100 / total;
+            if (total > 0) _status.progress = part.written * 100 / total;
         }
         http.end();
 
-        if (total > 0 && written != total) {
-            Logger::e("[upd] %s download incomplete: %d of %d bytes", label, written, total);
+        if (total > 0 && part.written != total) {
+            Logger::e("[upd] %s download incomplete: %d of %d bytes", label, part.written, total);
             broke = true;
             _status.error = "download incomplete";
             _status.fail = Fail::Download;
-            Update.abort();
             return false;
         }
         // Without a Content-Length the end of the stream is the end of the file.
+        part.open = false;
         if (!Update.end(total <= 0)) {
             Logger::e("[upd] Update.end failed: %s", Update.errorString());
             _status.error = "Update.end failed";
@@ -590,8 +617,18 @@ class Updater {
             return false;
         }
 
-        Logger::i("[upd] %s flash OK (%d bytes)", label, written);
+        Logger::i("[upd] %s flash OK (%d bytes)", label, part.written);
         return true;
+    }
+
+    // Start of a "bytes <start>-<end>/<size>" range that runs to the end of
+    // a file of `total` bytes, otherwise -1.
+    static int _rangeStart(const String& range, int total) {
+        long start, end, size;
+        if (total <= 0 || sscanf(range.c_str(), "bytes %ld-%ld/%ld", &start, &end, &size) != 3)
+            return -1;
+        if (size != total || end != total - 1) return -1;
+        return (int)start;
     }
 
     static void _checkRun() {
@@ -682,15 +719,29 @@ class Updater {
         Logger::i("[upd] restored %u/%u playlist(s)", restored, (unsigned)playlists.size());
     }
 
-    // _downloadAndFlash() with kGetAttempts tries while the download breaks off.
+    // _downloadAndFlash() until the file is in. A try that breaks off keeps
+    // what arrived, and the next one goes on from there; kGetAttempts tries
+    // in a row without new bytes end the download. Without a known size a
+    // break starts the file over.
     static bool _download(uint32_t assetId, const String& tag, const char* name, int type,
                           const char* label) {
-        for (uint8_t attempt = 1;; attempt++) {
+        Partial part;
+        uint8_t idle = 0;  // tries in a row without new bytes
+        for (;;) {
             bool broke = false;
-            if (_downloadAndFlash(assetId, tag, name, type, label, broke)) return true;
-            if (!broke || attempt >= kGetAttempts) return false;
-            Logger::w("[upd] %s download, try %u/%u broke off", label, attempt, kGetAttempts);
-            _status.progress = 0;
+            int before = part.written;
+            if (_downloadAndFlash(assetId, tag, name, type, label, part, broke)) return true;
+            idle = part.total > 0 && part.written > before ? 0 : idle + 1;
+            bool again = broke && idle < kGetAttempts;
+            if (again)
+                Logger::w("[upd] %s broke off at %d of %d bytes, %u/%u tries without progress",
+                          label, part.written, part.total, idle, kGetAttempts);
+            if (part.open && (!again || part.total <= 0)) {
+                Update.abort();
+                part = Partial{};
+                _status.progress = 0;
+            }
+            if (!again) return false;
             _waitForWifi();
         }
     }
