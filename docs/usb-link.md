@@ -27,6 +27,7 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
 | `test` | 0 | any device | factory test |
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
 | `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
+| `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
 - `link hello` makes the device the bridge until its next restart. Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
@@ -1562,6 +1563,36 @@ group picked at the hub.
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level
   changes only between sessions.
+
+## `core` (any device)
+
+The network key of the device on the cable ([Protocol](protocol.md#security)).
+No line carries the key. The Buzzer API has these as `network.*`.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"core","cmd":"status","id":1}` | `status`, see below |
+| `{"ns":"core","cmd":"offer","id":2}` | `{"ns":"core","ev":"offer","id":2,"created":false,"net":"5a3c","s":10}` |
+| `{"ns":"core","cmd":"pair","on":true,"id":3}` | `{"ns":"core","ev":"pair","id":3,"phase":"searching"}` |
+| `{"ns":"core","cmd":"forget","id":4}` | `{"ns":"core","ev":"forget","id":4}` |
+
+- `status`:
+  `{"ns":"core","ev":"status","id":1,"keyed":true,"net":"5a3c","epoch":12,"otherNet":false,"offering":false,"stats":{"sent":812,"taken":790,"otherNet":0,"check":0,"replay":41,"refused":0},"keyless":[{"mac":"…","name":"buzzer-7","board":"buzzerboard-rev1","version":"1.0.0","rssi":-58,"age":4}]}`.
+  `net` is the network id, `null` without a key; `otherNet` is `true` when
+  frames of another network came in the last minute; `keyless` lists the
+  devices in radio range without a key, heard in the last 2 minutes.
+- `offer`: sends the key for 10 s to every device without one in radio
+  range. A device without a key creates one first (`created` true); it
+  answers `other_net` instead when it heard another network in the last
+  minute. Use it once, at home, when the buzzers move to 1.0.
+- `pair`: `on` true starts pairing a device without a key (needs a key of
+  its own, else `no_key`), `false` ends it. While it runs, each change
+  comes as a line without `id`:
+  `{"ns":"core","ev":"pair","phase":"showing","mac":"…","name":"buzzer-7","dirs":["up","left","left","down"]}`.
+  `phase` is `off`, `searching`, `showing` (the person presses the centre
+  key and then `dirs` on that device), `done` or `failed`.
+- `forget`: deletes the key. The device then takes the next `offer` or a
+  pairing.
 
 ## `mesh` (any device)
 

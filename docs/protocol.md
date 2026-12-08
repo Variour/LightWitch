@@ -19,11 +19,12 @@ are assigned in the [compatibility registry](compatibility.md). Frames
 before 1.0 are described in [Mesh compatibility](mesh-compatibility.md);
 they are a same-firmware protocol.
 
-Status: specification, owner decision 2026-12-08. Implementation follows in
-#522 in the order of "Migration" below. The core frame (header, sealing,
-replay window, duplicate filter, sequence numbers) is in
-`src/core/CoreFrame.h`, tested by `test/host/core_frame_test.cpp`; the radio
-path does not use it yet.
+Status: owner decision 2026-12-08; firmware 1.0 sends and takes only core
+frames. The code: `src/core/CoreFrame.h` (header, sealing, replay window,
+sequence numbers), `src/core/CoreLink.h` (one device's side: wrap, check,
+sort, send on), `src/core/CorePair.h` (pairing) and
+`src/core/CoreManager.h` (key in NVS, device info, key offer, pairing,
+USB namespace `core`), tested by `test/host/core_*_test.cpp`.
 
 ## Layers
 
@@ -58,7 +59,7 @@ Little endian, packed.
 | 16 + n | 8 | check | AES-GCM tag, only with `sealed` |
 
 The body holds at most 226 bytes in a sealed frame and 234 bytes in an
-unsealed one.
+unsealed one. Every module message of 1.0 fits a sealed frame.
 
 A receiver drops a frame when `magic` is not 0xC1, the frame is shorter
 than 16 bytes (24 with `sealed`), `net` is neither its own nor 0, or the
@@ -74,18 +75,24 @@ renewed.
 
 ### Forwarding
 
+- Module messages of 1.0 (the pre-1.0 frames, see "Modules") go through
+  the mesh tree as before 1.0 ([Mesh routing](mesh-routing.md)): the router
+  changes fields in the body (hops, the clock of the quiz frames), so each
+  transmission is a frame of the device that sends it, with its own
+  `origin` and `seq`, sealed anew.
+- Every other sealed frame with `up` or `down` goes on as it came in, only
+  `hops` + 1 (`hops` is outside the authenticated data): frames of modules,
+  majors and kinds the device does not know, and core messages such as
+  `info` and `unsupported`. `origin`, `seq` and the check stay the
+  sender's, so a receiver drops every further copy with its replay window.
 - `down`: a device that has children in the mesh tree sends each new frame
-  on once as a broadcast, `hops` + 1. This is how the root reaches every
-  device.
-- `up`: a device sends the frame on by unicast to its parent, `hops` + 1;
-  without a parent, or after a failed unicast, as a broadcast.
-- New is a frame whose (`origin`, `seq`) the device has not seen in the
-  last 4 s. A frame with `hops` above 6 is not sent on.
-- A device sends on every valid frame with `up` or `down`, whatever its
-  module, major or kind, and also when it is in a game session. It checks
-  a sealed frame before it sends it on.
-- The mesh tree itself (beacon, topology, trace) is part of the core, see
-  "Core messages". Frames without `up` and `down` reach only direct
+  on once as a broadcast. This is how the root reaches every device.
+- `up`: a device sends the frame on by unicast to its parent; without a
+  parent, or after a failed unicast, as a broadcast.
+- A device sends on frames whatever their module, major or kind, also in a
+  game session, and only after the check. A frame with `hops` 6 or more is
+  not sent on. A device drops its own frames when it hears them back.
+- Unsealed frames and frames without `up` and `down` reach only direct
   neighbours.
 
 ### Security
@@ -100,23 +107,55 @@ in NVS. It survives updates.
   8 bytes.
 - Replay protection: a receiver keeps, for each of the last 64 origins, the
   highest `seq` and a 64-bit window below it, and drops a frame it has
-  already taken.
+  already taken. Unsealed frames go through a filter that drops the same
+  (`origin`, `seq`) within 4 s.
 - A device without a key sends and takes only unsealed core messages with
   `net` 0: `info`, `keyOffer` and the pairing messages. It takes `update`
-  only over USB.
-- `keyOffer` (migration to 1.0, owner decision 2026-12-08): the bridge sends
-  the network key once, unsealed, to all devices. A device takes it only
-  while it has no key.
-- Pairing a later device: the hub and the device exchange X25519 keys
-  (`pairHello`, `pairReply`), both derive the same sequence of four
-  directions from the shared secret and show it, the person presses it on
-  the device, and the hub sends the network key sealed under the shared
-  secret (`pairKey`).
-- Renewing the key: the hub sends `keyRenew` sealed under the current key
-  with the new key. Devices switch after 10 s. A device that missed it
-  needs pairing again.
+  only over USB. A device with a key also takes these unsealed messages,
+  from devices without one.
+- `keyOffer` (migration to 1.0, owner decision 2026-12-08): the gateway
+  sends the network key unsealed, every 500 ms for 10 s (USB `core offer`,
+  Buzzer API `network.offer`). A device takes it only while it has no key,
+  and only in radio range of the gateway. A gateway without a key creates
+  one first, unless it heard another network in the last minute.
+- Pairing a later device, see "Pairing".
+- Changing the key: delete it on every device (USB `core forget`), then
+  offer the new one.
 
 The USB link and the Buzzer API are not encrypted; the API has its token.
+
+### Pairing
+
+The hub (or a gateway whose console shows the directions) pairs one device
+without a key in its radio range. All messages are unsealed core messages
+without `up` and `down`.
+
+1. The hub makes an X25519 key pair and a random `session`, and sends
+   `pairHello` every second: `session` and the commitment, the first 16
+   bytes of SHA-256 over its public key.
+2. Every device without a key answers with `pairReply`: `session` and its
+   own X25519 public key. The hub takes the first answer.
+3. The hub sends `pairOpen` every second: `session`, the device's
+   `origin` as `target`, and its public key. The device checks it against
+   the commitment.
+4. Both compute SHA-256 over "buzzer pair 1", the X25519 shared secret, the
+   hub's and the device's public key and `session`. Bytes 0-15 are the
+   pairing key, the two-bit fields of byte 16 from bit 0 the four
+   directions (0 up, 1 right, 2 down, 3 left).
+5. The hub shows the device's name and the directions. The person presses
+   the centre key and then the directions on the device (in the key
+   mapping the device uses now), as for the fleet's `pair`.
+6. The device sends `pairConfirm` every second: `session` and an AES-GCM
+   tag under the pairing key over nothing (nonce `session`, `origin`,
+   "CONF").
+7. The hub checks the tag and answers each confirmation with `pairKey`:
+   `session`, `target` and the network key encrypted under the pairing key
+   (nonce `session`, `target`, "KEYS"), with its tag. The device stores the
+   key and sends its `info` sealed.
+
+The hub searches for 60 s. The device waits 90 s for the directions. The
+commitment keeps an attacker from choosing a key that gives a wanted
+sequence.
 
 ## Core messages
 
@@ -127,39 +166,45 @@ Module 0, major 1.
 | 0 | `info` | device, `up` | device info, below |
 | 1 | `infoRequest` | root, `down` | `targetCount` (1 byte), `targetCount` × `origin` (0 = every device) |
 | 2 | `unsupported` | device, `up` | `module`, `major`, `kind` of the frame, `reason` (1 unknown module, 2 unknown major, 3 unknown kind, 4 missing capability) |
-| 3 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)) |
-| 4 | `topo` | device, `up` | mesh topology report |
-| 5 | `trace` | root, `down` | mesh test trace |
-| 6 | `keyOffer` | bridge, `down`, unsealed | `key` (16 bytes) |
-| 7 | `pairHello` | hub, unsealed | hub's X25519 public key (32 bytes) |
-| 8 | `pairReply` | device, unsealed | device's X25519 public key (32 bytes) |
-| 9 | `pairKey` | hub, unsealed | network key sealed under the shared secret (16 bytes + 8 bytes tag) |
-| 10 | `keyRenew` | hub, `down` | new key (16 bytes) |
+| 3 | `keyOffer` | gateway, unsealed | `key` (16 bytes) |
+| 4 | `pairHello` | hub, unsealed | `session` (4 bytes), commitment (16 bytes) |
+| 5 | `pairReply` | device, unsealed | `session`, device's X25519 public key (32 bytes) |
+| 6 | `pairOpen` | hub, unsealed | `session`, `target` (the device's `origin`), hub's X25519 public key |
+| 7 | `pairConfirm` | device, unsealed | `session`, tag (8 bytes) |
+| 8 | `pairKey` | hub, unsealed | `session`, `target`, network key encrypted (16 bytes), tag (8 bytes) |
+| 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)), as the pre-1.0 frame |
+| 51 | `topo` | device | mesh topology report, as the pre-1.0 frame |
+| 52 | `fleetUp` | device | fleet status on its way to the root, as the pre-1.0 frame |
+| 53 | `trace` | root | mesh test trace, as the pre-1.0 frame |
 
-A device answers `unsupported` only to a frame with `reply` that names it,
-never to a broadcast to every device.
+The mesh tree's messages 50-53 are module messages in the sense of
+"Modules": their body is the pre-1.0 frame, type byte first.
+
+A device answers `unsupported` only to a frame with `reply` that was sent
+to it alone (unicast), never to a broadcast.
 
 ### Device info
 
-Sent after the start, after a change of firmware, equipment or number, on
-`infoRequest`, and at most every 30 s.
+Sent sealed after the start and on `infoRequest` that names the device;
+without a key unsealed, every 30 s, to direct neighbours only.
 
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 3 | firmware `major`, `minor`, `patch` |
 | 3 | 1 | firmware channel: 0 release, 1 PR build, 2 local build |
 | 4 | 2 | PR number of a PR build, else 0 |
-| 6 | 4 | CI run number, 0 for a local build |
-| 10 | 4 | build id: first 4 bytes of the app's SHA-256 |
-| 14 | 1 | `board` id |
-| 15 | 4 | capability mask |
+| 6 | 4 | CI run number of a PR build, else 0 |
+| 10 | 1 | `board` id |
+| 11 | 4 | capability mask |
+| 15 | 4 | build id: first 4 bytes of the app's SHA-256 |
 | 19 | 2 | game number, 0 = none |
 | 21 | 1 | battery percent, 255 = unknown |
-| 22 | 1 | flags: bit 0 on USB, bit 1 teacher, bit 2 parked, bit 3 in a session, bit 4 auto-update on |
+| 22 | 1 | flags: bit 0 on USB, bit 1 teacher, bit 2 parked, bit 3 in a session, bit 4 auto-update on, bit 5 has the network key |
 | 23 | 1 | `moduleCount` |
 | 24 | 3 each | per module: `id`, `major`, `minor` |
-| then | rest | entries `type`, `len`, value: 1 name (UTF-8, at most 16 bytes), 2 equipment (below) |
+| then | rest | entries `type`, `len`, value: 1 name (UTF-8, at most 16 bytes) |
 
+Bytes 0-14 are the identity that QuizStatus and FleetInfo also carry.
 Receivers skip entries of unknown `type`.
 
 ## Modules
@@ -183,10 +228,12 @@ module a device has.
 - The bridge sends every device only what its module version can handle,
   and tells games through the Buzzer API what each player has.
 
-Messages of each module are listed in the registry. The pre-1.0 frames map
-to them as listed there: the body is the old frame without the fields the
-core header now carries (`type`, `proto`; for quiz frames also `origin`,
-`msgId`, `ttl`, `hops`).
+Messages of each module are listed in the registry. In 1.0 every module
+message is a pre-1.0 frame as it is, type byte first, and `kind` is that
+type (37-65): the module code and the mesh router keep working on the
+known layouts. Frames that were longer than a sealed body allows were cut
+for 1.0 (registry, "Sizes in 1.0"). A receiver takes a frame that is
+longer than the layout it knows and reads the fields it knows.
 
 ## Capabilities and equipment
 
@@ -249,12 +296,13 @@ firmware before 1.0: games treat it as `buzzerboard-rev1` without `side`.
 
 ## Migration from pre-1.0
 
-1. Firmware 1.0 speaks only core frames. The bridge keeps one pre-1.0
-   frame: `FleetCommand` with op `update`, to bring older devices to 1.0,
-   and it lists devices it hears only through pre-1.0 frames as outdated.
+1. Firmware 1.0 speaks only core frames. It keeps two kinds of pre-1.0
+   frames: it sends `FleetCommand` with op `update` also as a pre-1.0 frame,
+   to bring older devices to 1.0, and it takes pre-1.0 `FleetStatus` and
+   `FleetInfo` into the device lists, where such devices count as outdated.
 2. Every device gets firmware 1.0 in one update round (owner go needed).
-3. The bridge sends `keyOffer` once at home; from then on every frame is
-   sealed.
+3. The gateway sends `keyOffer` once at home (`network.offer`); from then
+   on every frame is sealed.
 
 There are no mixed sessions of devices before and after 1.0.
 

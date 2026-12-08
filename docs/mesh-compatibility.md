@@ -10,6 +10,8 @@ This document records the current compatibility contract for ESP-NOW mesh messag
 
 From firmware 1.0 the buzzer family (game session, fleet and mesh routing frames) speaks the core protocol in [Protocol](protocol.md), and numbers are assigned in the [compatibility registry](compatibility.md). This page describes the frames before 1.0 and the light mesh of the lamps.
 
+In 1.0 the buzzer-family frames in the table below are the bodies of module messages. Their checks change in two ways: a receiver takes a frame that is at least as long as the length given (the fields of later versions follow at the end), and the limits of `QuizState`, `QuizMarks`, `QuizLocal`, `QuizLooks` and `QuizSound` are those in the registry's [Sizes in 1.0](compatibility.md#sizes-in-1-0). `QuizStatus` always carries the identity.
+
 ## Policy statement
 
 LightWitch currently treats the mesh wire protocol as a **same-firmware protocol**.
