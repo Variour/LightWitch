@@ -53,6 +53,7 @@ struct HubDev {
     bool autoUpdate;  // FleetInfo: auto-update on
     // Details (FleetInfo kind details), valid with detailsKnown.
     bool detailsKnown;
+    uint32_t detailsAgeS;  // seconds since the details came in
     uint32_t uptimeS;
     uint8_t resetReason;  // esp_reset_reason_t
     uint16_t heapKb;      // free internal heap
