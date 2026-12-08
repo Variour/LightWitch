@@ -164,7 +164,7 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
             case HubCmd::Kind::JoinStart:  // main.cpp: the radio core
             case HubCmd::Kind::JoinStop:
-            case HubCmd::Kind::Role:  // main.cpp: several hubs (HubSync)
+            case HubCmd::Kind::Role:  // main.cpp: it goes to HubSync
             case HubCmd::Kind::None:
                 return;
         }
