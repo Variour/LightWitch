@@ -76,7 +76,7 @@ components:
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
             round.end, review.set, sim.add, sim.press, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
-            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness]
+            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, hub.question]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
@@ -107,6 +107,8 @@ components:
           then: { properties: { args: { type: object, required: [buzzer], properties: { buzzer: { $ref: '#/components/schemas/Buzzer' } } } } }
         - if: { properties: { cmd: { const: fleet.brightness } } }
           then: { properties: { args: { type: object, required: [level], properties: { level: { type: integer, minimum: 0, maximum: 255 } } } } }
+        - if: { properties: { cmd: { const: hub.question } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubQuestionArgs' } } }
 
     Admission:
       type: string
@@ -223,7 +225,7 @@ components:
           type: string
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
-            input.answer, input.hold, input.key, input.action, hub.action,
+            input.answer, input.hold, input.key, input.action, hub.action, hub.group,
             buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key, gateway.error, fleet.status]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
@@ -258,6 +260,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/FleetStatus' } } }
         - if: { properties: { ev: { const: hub.action } } }
           then: { properties: { data: { $ref: '#/components/schemas/HubAction' } } }
+        - if: { properties: { ev: { const: hub.group } } }
+          then: { properties: { data: { type: object, required: [name], properties: { name: { type: [string, 'null'] } } } } }
 
     GatewayStatus:
       type: object
@@ -271,7 +275,8 @@ components:
         features:
           type: array
           items: { type: string }
-          description: 'sorted; verdict, countdown, fleet, config, and more from later firmware'
+          description: 'sorted; verdict, countdown, fleet, config, hub, and more from later firmware'
+        group: { type: [string, 'null'], description: 'a hub only, once it named it: the group picked at the hub, null for none' }
         detail: { type: [string, 'null'] }
         stats:
           description: state.get only - counters of the gateway's last pong
@@ -432,6 +437,18 @@ components:
         answers: { type: array, items: { $ref: '#/components/schemas/AnswerKey' } }
         anonymous: { const: true }
         seconds: { type: integer, minimum: 1 }
+
+    HubQuestionArgs:
+      type: object
+      required: [round, qid, question]
+      properties:
+        round: { type: integer, minimum: 1 }
+        qid: { type: string, description: 'the catalog id, 1-47 bytes' }
+        question: { type: string }
+        answers: { type: array, minItems: 2, maxItems: 4, items: { type: string }, description: 'left out for a question without answers, such as an estimate' }
+        correct: { type: integer, minimum: 1, maximum: 4, description: 'only with answers' }
+        category: { type: string }
+        solution: { type: string }
 
     BuzzerWaiting:
       type: object

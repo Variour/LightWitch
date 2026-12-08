@@ -9,14 +9,14 @@ const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 const TARGETS = ['store', 'event'];
 const utf8Length = (s) => new TextEncoder().encode(s).length;
 
-function request(core, command) {
+export function request(core, command) {
   return core.link.request(command).catch((err) => {
     throw gatewayError(err);
   });
 }
 
 // The gateway must name the feature in its hello.
-function need(core, feature) {
+export function need(core, feature) {
   const g = core.status();
   if (!g.connected) throw new ApiError('gateway', 'the gateway is not connected');
   if (!g.features.includes(feature)) throw new ApiError('unsupported', `the gateway does not support ${feature} (firmware ${g.firmware})`);

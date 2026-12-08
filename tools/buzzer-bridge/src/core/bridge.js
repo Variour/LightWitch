@@ -65,6 +65,7 @@ export class BridgeCore extends Emitter {
     this.gatewayReady = false;
     this.replayTimer = null;
     this.stats = null; // counters of the last pong
+    this.hubGroup = undefined; // the group picked at the hub (null: none), once it named one
     this.gatewayFw = null; // build of the last hello
     this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
 
@@ -87,6 +88,7 @@ export class BridgeCore extends Emitter {
       firmware: h?.fw ?? null,
       mac: h?.mac ?? null,
       features: h ? gatewayFeatures(h) : [],
+      ...(h && this.hubGroup !== undefined ? { group: this.hubGroup } : {}),
       detail: this.link.transportStatus || null,
     };
   }
@@ -531,6 +533,7 @@ export class BridgeCore extends Emitter {
     this.gatewayFw = h.fw;
     this.gatewayReady = false;
     this.stats = null;
+    this.hubGroup = undefined;
     this.clock.clearTimeout(this.replayTimer);
     this.replayTimer = this.clock.setTimeout(() => this._replayDone(), REPLAY_WAIT_MS);
   }
@@ -560,6 +563,10 @@ export class BridgeCore extends Emitter {
     }
     if (ev.ns === 'fleet') {
       if (ev.ev === 'status' && typeof ev.mac === 'string') this._event('fleet.status', fleetStatus(ev));
+      return;
+    }
+    if (ev.ns === 'hub') {
+      if (ev.ev === 'group') this._onHubGroup(ev);
       return;
     }
     if (ev.ns !== 'game') return;
@@ -1124,6 +1131,15 @@ export class BridgeCore extends Emitter {
     }
     this._event('hub.action', out);
     then();
+  }
+
+  // The group picked at the hub: after its hello and whenever it changes.
+  _onHubGroup(ev) {
+    const name = typeof ev.name === 'string' ? ev.name : null;
+    if (name === this.hubGroup) return;
+    this.hubGroup = name;
+    this._event('hub.group', { name });
+    if (this.gatewayReady) this._event('bridge.status', this.status());
   }
 
   // The session as the hub changed it, before its session line arrives.
