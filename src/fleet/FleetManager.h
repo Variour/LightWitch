@@ -126,6 +126,17 @@ class FleetManager {
         return true;
     }
 
+    // A hub that restarted for its update (_setHubUpdate): main.cpp starts
+    // it without web server, mDNS and ArduinoOTA, for the download's memory.
+    static bool hubUpdateBoot() {
+        if (!kHubBuild) return false;
+        Preferences p;
+        if (!p.begin("upd", true)) return false;
+        bool on = p.isKey("hsrc");
+        p.end();
+        return on;
+    }
+
     // The light the fleet renders on: the first one with the Buzzerboard's 34 LEDs.
     void setLight(LedDriver* led, uint16_t ledCount) {
         if (!_led && ledCount == game::kLedCount) _led = led;
@@ -376,6 +387,13 @@ class FleetManager {
         }
         // From the command on: a session would take the radio from the download.
         _game->setUpdating(_selfUpdate || _upd.running);
+        // The start for the update lacks the web server: an update that ends
+        // here without installing goes back into normal operation.
+        if (_updateBoot && !_selfUpdate && !_upd.running) {
+            Logger::w("[fleet] update over without a new firmware: restarting normally");
+            delay(200);
+            ESP.restart();
+        }
 
         if (!session && _fleetDevice) {
             fleet::StatusBeacon::Snapshot s = _snapshot(usb);
@@ -437,6 +455,7 @@ class FleetManager {
             Logger::i("[fleet] restarted for the update");
             _selfUpdate = true;
             _freshUpdate = true;
+            _updateBoot = true;
             _game->setUpdating(true);
         }
         if (trial) {
@@ -666,6 +685,7 @@ class FleetManager {
     fleet::Source _selfSource = fleet::Source::Release;
     uint16_t _selfPr = 0;
     bool _freshUpdate = false;  // a hub restarted for this update (_startUpdate())
+    bool _updateBoot = false;   // this start is for the update (hubUpdateBoot())
 
     fleet::ChannelSweep _sweep;
     bool _sweepLeaving = false;  // waiting for the WiFi connection to end

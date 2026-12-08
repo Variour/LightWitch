@@ -1464,7 +1464,9 @@ on `brightness` and `volume`.
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep
   are out and it is back on its WiFi, the hub with its own firmware file.
-  A hub restarts first and installs the update right after that start;
+  A hub restarts first and installs the update right after that start,
+  which runs without web server, mDNS and ArduinoOTA; if no new firmware
+  comes of it, the hub restarts into normal operation;
   the console
   reconnects after the bridge's restart. While its own update runs a
   device starts no session (`game session` answers `updating`) and takes

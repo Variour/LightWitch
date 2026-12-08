@@ -860,6 +860,10 @@ void setup() {
     const bool gameQuietBoot = gameSession.quietBoot();
     // USB power without a host: charging mode from the start, no WiFi connect.
     const bool fleetChargingBoot = !gameQuietBoot && FleetManager::bootInCharging(power);
+    // A hub that restarted for its update starts without web server, mDNS
+    // and ArduinoOTA: their memory goes to the download's TLS.
+    const bool hubUpdateBoot = FleetManager::hubUpdateBoot();
+    if (hubUpdateBoot) Logger::i("[sys] started for the update: no web server, mDNS or OTA");
     if (gameQuietBoot)
         setupWifiQuiet("game session");
     else if (fleetChargingBoot)
@@ -869,6 +873,7 @@ void setup() {
 #else
     const bool gameQuietBoot = false;
     const bool fleetChargingBoot = false;
+    const bool hubUpdateBoot = false;
     setupWifi();
 #endif
     TimeSync::begin(Config::get().timezone);
@@ -972,9 +977,9 @@ void setup() {
     buttonManager.begin();
     automationManager.setExecutor(&actionExecutor);
 
-    if (!gameQuietBoot) startMdns();
+    if (!gameQuietBoot && !hubUpdateBoot) startMdns();
 
-    if (Config::get().otaEnabled && !gameQuietBoot) setupOta();
+    if (Config::get().otaEnabled && !gameQuietBoot && !hubUpdateBoot) setupOta();
 #if FEATURE_GAME
     mesh.setQuiet(gameQuietBoot);
     mesh.setFleetOnly(fleetChargingBoot);
@@ -1480,6 +1485,8 @@ void setup() {
     // web server's 16 KB task stack still fits in internal RAM.
     if (psramFound()) heap_caps_malloc_extmem_enable(16);
 #endif
+    // A hub started for its update takes no web requests (hubUpdateBoot).
+    webServer.setListen(!hubUpdateBoot);
     webServer.begin(
         // onGroupChange: re-apply all lights when group assignment changed via web
         []() { applyAllLights(); },

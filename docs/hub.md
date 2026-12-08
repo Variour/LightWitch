@@ -524,7 +524,9 @@ internet access on 2.4 GHz.
 The console's update for all devices updates the hub too when the hub is
 the bridge: the hub sends the update to the buzzers, restarts, installs its
 own file and restarts again. Until then Live shows "Update läuft" with the
-download's progress, and the hub starts no session. Enter the hub's WiFi over USB with `config wifi`
+download's progress, and the hub starts no session. The start for the
+update runs without the web interface; an update that ends without a new
+firmware restarts the hub into normal operation. Enter the hub's WiFi over USB with `config wifi`
 ([usb-link.md](usb-link.md)), the same as on a buzzer.
 
 ## USB drive (ESP32-S3 hub)
