@@ -368,6 +368,19 @@ class FleetManager {
     bool radioInactive() const { return _radioInactive; }
     // The fleet's USB namespaces, to chain more extensions behind them.
     game::Link::Extension* linkExtension() { return &_link; }
+    // Pairing for the network key (src/core/CoreManager.h): the same input
+    // and display as the hub's fleet `pair`; len 0 stops.
+    void keyPairInput(uint16_t bits, uint8_t len, uint32_t now) {
+        _pairStart(len, bits, now);
+        _keyPair = _pairLen != 0;
+        _keyPairEntered = false;
+    }
+    // True once after the person entered the whole sequence.
+    bool keyPairEntered() {
+        bool e = _keyPairEntered;
+        _keyPairEntered = false;
+        return e;
+    }
     // A fleet update runs: WifiElection keeps ticking for its connection,
     // also in charging mode.
     bool updateRunning() const { return _upd.running; }
@@ -418,6 +431,10 @@ class FleetManager {
     }
     // Parked from the hub (op park): dark, no session, the keys do nothing.
     bool parked() const { return _parked; }
+    // On USB power (a Buzzerboard's charger reports it).
+    bool usbPowered() const { return _usb(); }
+    // Auto-update is on and this build installs releases.
+    bool autoUpdateOn() const { return kAutoUpdateBuild && _autoUpdate; }
     // The hub's displays, drawn over a game session too: identify, pairing
     // progress, dark, parked.
     bool overridesLeds() const {
@@ -621,6 +638,8 @@ class FleetManager {
     bool _pairDone = false;
     uint32_t _pairUntil = 0;
     uint32_t _pairKeyAt = 0;  // last key of the sequence
+    bool _keyPair = false;    // the sequence is for the network key
+    bool _keyPairEntered = false;
 
     struct UpdateRun {
         bool running = false;
@@ -1112,6 +1131,7 @@ class FleetManager {
                 break;
             case fleet::Op::Pair:
                 _pairStart(m.arg, m.pr, now);
+                _keyPair = false;
                 answer = false;
                 break;
 #ifdef BOARD_BUZZERBOARD
@@ -1181,6 +1201,7 @@ class FleetManager {
         if (_pairLen && (int32_t)(now - _pairUntil) >= 0) {
             _pairLen = 0;
             _pairStep = 0;
+            _keyPair = false;
         }
         if (_pairDone && now - _pairKeyAt >= fleet::kPairDoneShowMs && _infoAt == 0)
             _pairDone = false;
@@ -1259,6 +1280,8 @@ class FleetManager {
             _pairDone = true;
             _pairLen = 0;
             _pairStep = 0;
+            if (_keyPair) _keyPairEntered = true;
+            _keyPair = false;
             Logger::i("[fleet] pairing sequence complete");
         }
         if (_pairStep != before || _pairDone) _infoSoon(now);
