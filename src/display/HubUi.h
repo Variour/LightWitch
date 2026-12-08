@@ -2014,9 +2014,9 @@ class HubUi {
             const AaFont* f = &kFontLabel;
             if (_w(*f, names[i]) > sw - 8) f = &kFontSmall;
             _textC(*f, sx + sw / 2, y + (h + AaText::capHeight(*f)) / 2, names[i],
-                   on && !off ? _c.ink
-                   : off      ? _c.grey
-                              : _c.text2);
+                   on && !off   ? _c.ink
+                   : off && !on ? _c.grey
+                                : _c.text2);
             if (!on && !off) {
                 Hit* t = _hit(sx, y, sw, h, Act::Cmd);
                 if (t) t->cmd = cmds[i];
@@ -2214,7 +2214,7 @@ class HubUi {
         if (px != nx) _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Tab, (uint8_t)Page::Devices);
         _teacherLine(v, kBodyY + 132);
         _powerLine(v, kBodyY + 178);
-        _sessionButtons(v, kBodyY + 228, 52);
+        _sessionButtons(v, kBodyY + 224, 48);
         if (v.console)
             _textC(kFontSmall, W / 2, kBodyY + 342, "Weiter und Zurück steuern den Laptop.",
                    _c.muted);
