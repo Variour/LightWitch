@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery.
+description: "The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery."
 audience: user
 ---
 
