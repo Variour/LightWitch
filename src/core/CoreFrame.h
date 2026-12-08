@@ -31,19 +31,22 @@ static constexpr uint8_t kReply = 1u << 3;
 // Modules (docs/compatibility.md, "Core 1 modules").
 enum class Module : uint8_t { Core = 0, Fleet = 1, Quiz = 2, Direct = 3, Scene = 4, Sound = 5 };
 
-// Messages of the core module.
+// Messages of the core module. 50-53 are the mesh tree's messages, with the
+// numbers and layouts of their pre-1.0 frames.
 enum class Kind : uint8_t {
     Info = 0,
     InfoRequest = 1,
     Unsupported = 2,
-    Beacon = 3,
-    Topo = 4,
-    Trace = 5,
-    KeyOffer = 6,
-    PairHello = 7,
-    PairReply = 8,
-    PairKey = 9,
-    KeyRenew = 10,
+    KeyOffer = 3,
+    PairHello = 4,
+    PairReply = 5,
+    PairOpen = 6,
+    PairConfirm = 7,
+    PairKey = 8,
+    Beacon = 50,
+    Topo = 51,
+    FleetUp = 52,
+    Trace = 53,
 };
 
 struct __attribute__((packed)) Header {
@@ -200,6 +203,8 @@ inline bool unsealedAllowed(const Header& h) {
         case Kind::KeyOffer:
         case Kind::PairHello:
         case Kind::PairReply:
+        case Kind::PairOpen:
+        case Kind::PairConfirm:
         case Kind::PairKey:
             return true;
         default:
