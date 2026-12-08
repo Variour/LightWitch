@@ -14,13 +14,14 @@ import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
 import { orientationFromGateway } from '../core/names.js';
+import { PICK_CAPS, PICK_KEYS, avatarView, cmdAvatar, cmdLooks, moveAvatar, pickError, pickKey, placeFrame, startPick } from './sim-pick.js';
 import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
 const KEY_OF_SLOT = ['', 'up', 'right', 'down', 'left', 'enter'];
 const DIRS = ['up', 'right', 'down', 'left'];
-const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo'];
+const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo', 'pick'];
 const PHASES = ['announced', 'open', 'closed'];
 const SELF_ANON_MIN = 3;
 const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
@@ -55,6 +56,8 @@ export class SimGateway extends Emitter {
     this.session = null; // { id, channel, login, ending }
     this.devices = [];
     this.round = null;
+    this.avatars = new Map(); // number -> avatar (sim-pick.js)
+    this.looks = new Map(); // avatar -> look
     this.arrivals = 0;
     this.nextMac = 1;
     this.crowdCfg = { on: false, minMs: 800, maxMs: 6000 };
@@ -199,6 +202,7 @@ export class SimGateway extends Emitter {
       lead: d.lead,
       orientation: orientationFromGateway(d.lage),
       look: look(this, d),
+      ...avatarView(this, d),
     }));
   }
 
@@ -357,8 +361,10 @@ export class SimGateway extends Emitter {
       leds: () => cmdLeds(this, c),
       beat: () => cmdBeat(this, c),
       hold: () => cmdHold(this, c),
+      avatar: () => cmdAvatar(this, c),
+      looks: () => cmdLooks(this, c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, avatar, looks');
     fn();
   }
 
@@ -370,7 +376,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', ...CAPS],
+      caps: ['lage2', ...CAPS, ...PICK_CAPS],
       uptimeMs: this._now() - this.bootAt,
     });
     this._sessionLine({});
@@ -491,6 +497,7 @@ export class SimGateway extends Emitter {
       this.session = null;
       this.round = null;
       this.sceneAll = null;
+      this.avatars.clear();
       for (const d of this.devices) {
         d.admitted = false;
         d.asked = false;
@@ -529,6 +536,7 @@ export class SimGateway extends Emitter {
       return;
     }
     for (const o of this.devices) if (o !== d && o.admitted && o.n === c.n) o.admitted = false;
+    if (d.admitted) moveAvatar(this, d.n, c.n);
     d.n = c.n;
     d.storedN = c.n;
     d.admitted = true;
@@ -537,12 +545,14 @@ export class SimGateway extends Emitter {
     if (!d.lead) d.scene = this.sceneAll;
     this._reply(c, 'admitted', { mac: d.mac, n: d.n });
     this._deviceLine(d);
+    if (this.round?.type === 'pick') placeFrame(this, d);
   }
 
   _cmdRelease(c) {
     if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
     const d = this.devices.find((x) => x.mac === c.mac);
     if (d) {
+      if (d.admitted) this.avatars.delete(d.n);
       d.admitted = false;
       this._clearValue(d);
       resetLook(d);
@@ -562,13 +572,14 @@ export class SimGateway extends Emitter {
       round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
     };
     if (d.lead) line.teacher = true;
+    if (this.avatars.has(d.n)) line.avatar = this.avatars.get(d.n);
     this._out(line);
   }
 
   _cmdRound(c) {
     if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
     if (!Number.isInteger(c.round) || c.round < 1 || c.round > 65535) return this._error(c, 'bad_field', 'round must be 1-65535', 'round');
-    if (!TYPES.includes(c.type)) return this._error(c, 'bad_field', 'type must be idle, race, scale, choice, move or letgo', 'type');
+    if (!TYPES.includes(c.type)) return this._error(c, 'bad_field', 'type must be idle, race, scale, choice, move, letgo or pick', 'type');
     const idle = c.type === 'idle';
     if (!idle && !PHASES.includes(c.phase)) return this._error(c, 'bad_field', 'phase must be announced, open or closed', 'phase');
     const phase = idle ? 'closed' : c.phase;
@@ -578,10 +589,12 @@ export class SimGateway extends Emitter {
     }
     const holdErr = this._checkHold(c, idle);
     if (holdErr) return this._error(c, 'bad_field', holdErr[1], holdErr[0]);
+    const pickBad = pickError(c);
+    if (pickBad) return this._error(c, 'bad_field', pickBad[1], pickBad[0]);
     const showBad = showError(c.show, c.type);
     if (showBad) return this._error(c, 'bad_field', showBad, 'show');
     const verdict = c.verdict === 'wrong' ? 'wrong' : 'right';
-    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null });
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, redMax: c.redMax, greenMin: c.greenMin, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null, count: c.count, cols: c.cols });
     let winner = 0;
     if (c.winner !== undefined) {
       if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
@@ -593,7 +606,8 @@ export class SimGateway extends Emitter {
     if (!r || r.id !== c.round) {
       this._cancelCrowd();
       this.round = {
-        id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.keys ?? {}, min: c.min, max: c.max,
+        id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.type === 'pick' ? PICK_KEYS : c.keys ?? {}, min: c.min, max: c.max,
+        pick: c.type === 'pick' ? { count: c.count, cols: c.cols } : null,
         firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, confirm: c.confirm === 'enter', input: c.input ?? null,
         tilt: c.via === 'tilt', start: c.start ?? null, show: c.show ?? null,
         winner, verdict, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
@@ -608,7 +622,7 @@ export class SimGateway extends Emitter {
       this._enterPhase(this.round, phase, c.openInMs ?? 0);
       if (phase === 'announced' && this.crowdCfg.on) this._crowdAnnounce();
     } else {
-      if (fixed !== r.fixed) return this._error(c, 'round_fixed', 'type, keys, hold, firstOnly, anonymous and scale of a running round are fixed');
+      if (fixed !== r.fixed) return this._error(c, 'round_fixed', 'type, keys, hold, firstOnly, anonymous, scale, count and cols of a running round are fixed');
       if (PHASES.indexOf(phase) < PHASES.indexOf(r.phase)) return this._error(c, 'bad_phase', 'phases only move forward');
       if (phase !== r.phase || winner !== r.winner || verdict !== r.verdict || (c.correct ?? 0) !== r.correct) {
         const was = r.phase;
@@ -622,6 +636,7 @@ export class SimGateway extends Emitter {
       }
     }
     this._stateLine(c, changed);
+    if (this.round.type === 'pick' && (!r || r.id !== c.round)) startPick(this);
     if (this._summedType()) this._flushTally();
   }
 
@@ -726,6 +741,7 @@ export class SimGateway extends Emitter {
     d.pending = null; // scale value not yet given (confirm enter)
     d.pseudo = 0;
     d.mark = null;
+    d.at = 0; // the frame of a pick round
   }
 
   _openFor(d, r) {
@@ -750,6 +766,7 @@ export class SimGateway extends Emitter {
       return;
     }
     if (!this._openFor(d, r)) return;
+    if (r.type === 'pick') return pickKey(this, d, r, key);
     if (!(key in r.keys) && !(key === 'enter' && r.confirm)) return;
     if (r.input) return this._inputRule(d, r, key, r.input);
     if (r.type === 'choice') {
@@ -829,7 +846,7 @@ export class SimGateway extends Emitter {
     const r = this.round;
     if (!r || r.type === 'idle') return false;
     if (r.type === 'letgo') return key === 'buzz';
-    if (r.type === 'move') return key in r.keys;
+    if (r.type === 'move' || r.type === 'pick') return key in r.keys;
     if (r.type === 'scale') return !r.tilt && DIRS.includes(key);
     return false;
   }
@@ -906,6 +923,7 @@ export class SimGateway extends Emitter {
   // by a pseudonym, also a device that chose anonymous in mode hidden.
   _wantsMark(d) {
     const r = this.round;
+    if (r?.type === 'pick') return d.admitted;
     return !!r && r.type === 'move' && d.admitted && !d.lead && (r.anonymous || this._selfAnon(d));
   }
 
@@ -1020,13 +1038,15 @@ export class SimGateway extends Emitter {
         if (confirm) this._later(() => press(confirm), at + steps * 120 + 300);
       } else if (r.type === 'race') {
         if (this.random() < 0.8) this._later(() => press('buzz'), start + this._delay());
-      } else if (r.type === 'move') {
+      } else if (r.type === 'move' || r.type === 'pick') {
         let at = start + this._delay() / 4;
         for (let i = 0; i < 6; i++) {
           const key = DIRS[Math.floor(this.random() * 4)];
           this._later(() => press(key), at);
           at += 300 + Math.floor(this.random() * 1200);
         }
+        // A pick round: Enter takes the avatar under the frame.
+        if (r.type === 'pick') this._later(() => press('enter'), at);
       }
     }
   }

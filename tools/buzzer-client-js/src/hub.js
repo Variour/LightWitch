@@ -274,6 +274,42 @@ export class Hub {
     return this.startRound({ ...options, preset: 'scene', scene });
   }
 
+  /**
+   * Starts a pick round (`preset: "pick"`): every player moves a frame over
+   * the avatars 1-`count` on a grid of `cols` columns and takes one with the
+   * centre key. The round's events are `input.pick`.
+   * @param {number} count 1-100
+   * @param {number} cols 1-20
+   * @param {object} [options] more arguments of `round.start`, e.g. `{announce: true}`
+   * @returns {Promise<Round>}
+   */
+  startPick(count, cols, options = {}) {
+    return this.startRound({ ...options, preset: 'pick', count, cols });
+  }
+
+  // ── Avatars ────────────────────────────────────────────────────────────
+
+  /**
+   * Gives a player an avatar or takes it away (`player.avatar`). The number
+   * need not have joined yet, so an application can restore the avatars of
+   * a session. Rejects with code `taken` if another player has it.
+   * @param {number} player number 1-999
+   * @param {number|null} avatar 1-250, null takes it away
+   * @returns {Promise<{player: number, avatar: number|null}>}
+   */
+  setAvatar(player, avatar) {
+    return this.cmd('player.avatar', { player, avatar });
+  }
+
+  /**
+   * Sets how avatars look on the buzzers' LEDs (`avatar.looks`); null drops a look.
+   * @param {Object<string, {a: string, b: string, pattern: string, tempo?: string}|null>} looks avatar number to look
+   * @returns {Promise<{looks: number}>} how many looks the bridge keeps
+   */
+  setLooks(looks) {
+    return this.cmd('avatar.looks', { looks });
+  }
+
   // ── Scenes ─────────────────────────────────────────────────────────────
 
   /**
