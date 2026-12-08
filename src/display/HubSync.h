@@ -161,6 +161,10 @@ class HubSync {
             case HubCmd::Kind::QuizReset:
             case HubCmd::Kind::GroupPick:
             case HubCmd::Kind::GroupNew:
+            case HubCmd::Kind::GroupRename:
+            case HubCmd::Kind::GroupDelete:
+            case HubCmd::Kind::Sessions:
+            case HubCmd::Kind::SessionDelete:
             case HubCmd::Kind::Avatars:
             case HubCmd::Kind::UpdateAll:
                 return true;

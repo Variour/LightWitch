@@ -1,6 +1,7 @@
 #pragma once
 #include <Adafruit_GFX.h>
 #include <Arduino.h>
+#include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <math.h>
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #include "../mesh/MeshTestRender.h"
 #include "AaFont.h"
 #include "HubBoard.h"
+#include "HubGroups.h"
 #include "HubLook.h"
 #include "HubPlan.h"
 #include "HubSync.h"
@@ -67,6 +69,15 @@ class HubUi {
         memset(_last, 0xA5, bytes);  // first frame goes out in full
         _px = _frame->getBuffer();
         _text.begin(_px, W, H);
+        {
+            // The brightness picked under Einstellungen stays after a restart.
+            Preferences p;
+            if (p.begin(kNvs, true)) {
+                uint8_t b = p.getUChar("bright", 0);
+                _brightness = b < 3 ? b : 0;
+                p.end();
+            }
+        }
         _board.setBacklight(kBrightness[_brightness]);
         _shared = _newView();
         _mine = _newView();
@@ -165,6 +176,17 @@ class HubUi {
     bool usbPowerLost() { return _board.usbPowerLost(); }
 
     // Next command from the touch screen; false when none waits.
+    // The name typed for HubCmd GroupNew or GroupRename, once; false when
+    // there is none.
+    bool takeText(char* out, size_t len) {
+        portENTER_CRITICAL(&_mux);
+        bool any = _textOut[0] != 0;
+        strlcpy(out, _textOut, len);
+        _textOut[0] = 0;
+        portEXIT_CRITICAL(&_mux);
+        return any;
+    }
+
     bool popCmd(HubCmd& c) {
         portENTER_CRITICAL(&_mux);
         bool any = _cmdCount > 0;
@@ -255,11 +277,13 @@ class HubUi {
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
     static constexpr uint32_t kSdFailMs = 5000;
     static constexpr uint8_t kIdentifyS = 20;
-    static constexpr uint32_t kNoteMs = 1500;     // "GESENDET" in the header
-    static constexpr uint32_t kTapQuietMs = 400;  // _actAt
-    static constexpr int16_t kLine = 2;           // lines and frames
-    static constexpr int16_t kHeadLogo = 28;      // the logo in the header
-    static constexpr int16_t kRadius = 6;         // buttons
+    static constexpr uint32_t kNoteMs = 1500;      // "GESENDET" in the header
+    static constexpr uint32_t kTapQuietMs = 400;   // _actAt
+    static constexpr uint32_t kEditWaitMs = 1500;  // _editUntil
+    static constexpr const char* kNvs = "hubui";
+    static constexpr int16_t kLine = 2;       // lines and frames
+    static constexpr int16_t kHeadLogo = 28;  // the logo in the header
+    static constexpr int16_t kRadius = 6;     // buttons
 
     // The screen's colours: the neutral look of the firmware, replaced
     // colour by colour from /stil/stil.json on the SD card (HubLook).
@@ -302,6 +326,9 @@ class HubUi {
         Net,
         Power,
         Info,
+        GroupEdit,
+        Sessions,
+        Keyboard,
     };
 
     enum class Act : uint8_t {
@@ -325,7 +352,15 @@ class HubUi {
         QuizPage,
         GroupPage,
         WeakCount,
+        GroupEdit,  // a: index in HubView::groups, 0xFF = the top level
+        SessPage,
+        KbOpen,   // a: Kb
+        Key,      // a: Kb key code (_kbKey)
+        KbWhere,  // a: 0 the top level, 1 inside _kbOffer
+        KbDone,
     };
+    // What the keyboard sheet names.
+    enum class Kb : uint8_t { New, Rename };
 
     struct Hit {
         int16_t x, y, w, h;
@@ -374,6 +409,25 @@ class HubUi {
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
     uint8_t _groupPage = 0;
+    uint8_t _sessPage = 0;
+    // The group edit sheet waits for the sessions of _editAt (0xFF = top
+    // level) until _editUntil, then shows the level listed (HubView
+    // sessLevel).
+    uint8_t _editAt = 0xFF;
+    uint32_t _editUntil = 0;
+    // The group list follows the picked group until then (a new group).
+    uint32_t _groupFollowUntil = 0;
+    // Keyboard sheet: what it names, the text, shift for one letter, digits.
+    // A new level goes in _kbParent (-1 = the top), the sheet offers the top
+    // and _kbOffer (-1 = only the top); a rename names _kbLevel.
+    Kb _kbFor = Kb::New;
+    int16_t _kbParent = -1, _kbOffer = -1, _kbLevel = -1;
+    char _kb[HubGroups::kNameMax + 1] = {};
+    bool _kbShift = false, _kbNum = false;
+    // The name for the loop (takeText), under _mux.
+    char _textOut[HubGroups::kNameMax + 1] = {};
+    uint8_t _groupFailSeen = 0;
+    bool _groupFailKnown = false;
     // Akku sheet: how many of the weakest devices blink, and until when.
     uint8_t _weakN = 5;
     uint32_t _weakUntil = 0;
@@ -411,8 +465,8 @@ class HubUi {
     uint8_t _pickTime = 2;  // index into kTimes
     bool _pickAnon = false;
     uint32_t _rnd = 0x9e3779b9u;
-    char _confirmTitle[40] = {};
-    char _confirmText[112] = {};
+    char _confirmTitle[48] = {};
+    char _confirmText[256] = {};
     char _confirmKey[24] = {};
     HubCmd _confirmCmd;
 
@@ -609,6 +663,10 @@ class HubUi {
             case HubCmd::Kind::ShowWeakest:
                 _say("GESENDET");
                 return;
+            case HubCmd::Kind::SessionDelete:
+            case HubCmd::Kind::GroupDelete:
+                _say("GELÖSCHT");
+                return;
             case HubCmd::Kind::Next:
             case HubCmd::Kind::Back:
                 if (v.console) _say("AN KONSOLE");
@@ -684,6 +742,13 @@ class HubUi {
                 _push(h.cmd);
                 _noteFor(v, h.cmd);
                 if (_sheet == Sheet::Confirm) _sheet = _confirmBack;
+                // Freed from the quiz list: the quiz starts with them.
+                if (h.cmd.kind == HubCmd::Kind::QuizReset && h.cmd.b == 1) {
+                    _push(_cmd(HubCmd::Kind::QuizStart, h.cmd.a));
+                    _sheet = Sheet::None;
+                    _depth = 0;
+                    _page = Page::Live;
+                }
                 if (h.cmd.kind == HubCmd::Kind::PairStop) _leaveTeacherFlow();
                 if (h.cmd.kind == HubCmd::Kind::JoinStop) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::SessionEnd ||
@@ -698,6 +763,9 @@ class HubUi {
                     _page = Page::Live;
                 }
                 if (h.cmd.kind == HubCmd::Kind::GroupPick) _closeSheet();
+                // A deleted group: back to the list.
+                if (h.cmd.kind == HubCmd::Kind::GroupDelete && _sheet == Sheet::GroupEdit)
+                    _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
                 if (h.cmd.kind == HubCmd::Kind::ShowWeakest)
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
@@ -705,7 +773,7 @@ class HubUi {
             case Act::Sheet:
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
-                if (_sheet == Sheet::Group) _groupPage = 0;
+                if (_sheet == Sheet::Group) _groupPage = _groupPageOf(v);
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
@@ -741,6 +809,7 @@ class HubUi {
                 return;
             case Act::GroupPage:
                 _groupPage = h.a;
+                _groupFollowUntil = 0;
                 return;
             case Act::QuizPage:
                 _quizPage = h.a;
@@ -769,10 +838,79 @@ class HubUi {
                 _sheet = Sheet::Confirm;
                 _confirmTexts(v, h.cmd);
                 return;
-            case Act::Bright:
+            case Act::Bright: {
                 _brightness = h.a;
                 _board.setBacklight(kBrightness[_brightness]);
+                Preferences p;
+                if (p.begin(kNvs, false)) {
+                    p.putUChar("bright", _brightness);
+                    p.end();
+                }
                 return;
+            }
+            case Act::GroupEdit:
+                // A level's name, sessions and subgroups; the pick stays.
+                _push(_cmd(HubCmd::Kind::Sessions, h.a));
+                _editAt = h.a;
+                _editUntil = _now + kEditWaitMs;
+                _sessPage = 0;
+                _open(Sheet::GroupEdit);
+                return;
+            case Act::SessPage:
+                _sessPage = h.a;
+                return;
+            case Act::KbOpen: {
+                // From the edit sheet about that level, from the list about
+                // the picked one.
+                int16_t at = _sheet == Sheet::GroupEdit ? _editLevel(v) : v.groupAt;
+                if (at >= v.groupCount) at = -1;
+                _kbFor = (Kb)h.a;
+                _kbNum = false;
+                _kb[0] = 0;
+                if (_kbFor == Kb::Rename) {
+                    if (at < 0) return;
+                    _kbLevel = at;
+                    strlcpy(_kb, v.groups[at], sizeof(_kb));
+                } else {
+                    _kbOffer = at >= 0 && v.groupDepth[at] + 1 < HubGroups::kDepth ? at : -1;
+                    _kbParent = _sheet == Sheet::GroupEdit ? _kbOffer : -1;
+                }
+                _kbShift = !_kb[0];
+                _open(Sheet::Keyboard);
+                return;
+            }
+            case Act::Key:
+                _kbKey(h.a);
+                return;
+            case Act::KbWhere:
+                _kbParent = h.a ? _kbOffer : -1;
+                return;
+            case Act::KbDone: {
+                char name[sizeof(_kb)];
+                _trimmed(_kb, name, sizeof(name));
+                const bool rename = _kbFor == Kb::Rename;
+                bool same = rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
+                            strcmp(name, v.groups[_kbLevel]) == 0;
+                if (!same && _kbCheck(v, name) == 0) {
+                    portENTER_CRITICAL(&_mux);
+                    strlcpy(_textOut, name, sizeof(_textOut));
+                    portEXIT_CRITICAL(&_mux);
+                    if (rename) {
+                        _push(_cmd(HubCmd::Kind::GroupRename, (uint8_t)_kbLevel));
+                        _editUntil = 0;  // the sheet follows the renamed level
+                        _say("UMBENANNT");
+                    } else {
+                        _push(_cmd(HubCmd::Kind::GroupNew,
+                                   _kbParent < 0 ? 0xFF : (uint8_t)_kbParent));
+                        _groupFollowUntil = _now + kEditWaitMs;
+                        _say("ANGELEGT");
+                    }
+                }
+                _closeSheet();
+                // A new group shows in the list, picked.
+                if (!rename && _sheet == Sheet::GroupEdit) _closeSheet();
+                return;
+            }
             case Act::LagePick:
                 if (const HubDev* d = _sel(v)) {
                     _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Lage, h.a, d->mac));
@@ -842,12 +980,83 @@ class HubUi {
                          "Es verlässt die Sitzung und startet neu.");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Rausnehmen");
                 return;
-            case HubCmd::Kind::QuizReset:
-                snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle schon gespielt");
-                snprintf(_confirmText, sizeof(_confirmText),
-                         "Die gespielten Fragen dieser Auswahl kommen wieder.");
-                snprintf(_confirmKey, sizeof(_confirmKey), "Von vorn");
+            case HubCmd::Kind::QuizReset: {
+                // Owner, 2026-12-08: say what "Von vorn" does. It frees the
+                // played questions at this group, also after a restart.
+                const HubView::QuizCat* cat = c.a == HubView::kQuizAll ? &v.quizAll : nullptr;
+                for (uint8_t i = 0; !cat && i < v.quizCatCount; i++)
+                    if (v.quizCats[i].id == c.a) cat = &v.quizCats[i];
+                uint16_t played = cat && cat->total > cat->open ? cat->total - cat->open : 0;
+                char what[80], at[48];
+                if (c.a == HubView::kQuizAll)
+                    strlcpy(at, "aller Kategorien", sizeof(at));
+                else
+                    snprintf(at, sizeof(at), "der Kategorie %s", cat ? cat->name : "");
+                if (played == 1)
+                    snprintf(what, sizeof(what), "die gespielte Frage %s", at);
+                else
+                    snprintf(what, sizeof(what), "die %u gespielten Fragen %s", played, at);
+                const char* leaf = strrchr(v.group, '/');
+                const char* then = c.b == 1 ? " Danach startet das Quiz." : "";
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "Fragen wieder freigeben?");
+                if (v.group[0])
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "In der Gruppe %s kommen %s wieder, dauerhaft. Andere Gruppen "
+                             "bleiben, wie sie sind, die Sitzungen auch.%s",
+                             leaf ? leaf + 1 : v.group, what, then);
+                else
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "Für Sitzungen ohne Gruppe kommen %s wieder, dauerhaft. Die Gruppen "
+                             "bleiben, wie sie sind, die Sitzungen auch.%s",
+                             what, then);
+                snprintf(_confirmKey, sizeof(_confirmKey), "Freigeben");
                 return;
+            }
+            case HubCmd::Kind::SessionDelete: {
+                char when[40], what[96];
+                uint8_t i = (uint8_t)c.b;
+                _sessLabel(i < v.sessCount ? v.sessName[i] : "", when, sizeof(when), what,
+                           sizeof(what));
+                uint16_t played = i < v.sessCount ? v.sessPlayed[i] : 0;
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "Sitzung löschen?");
+                if (played == 1)
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "%s. Sitzung und Protokoll werden gelöscht. Ihre Quizfrage gilt "
+                             "danach als nicht gespielt.",
+                             when);
+                else if (played)
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "%s. Sitzung und Protokoll werden gelöscht. Ihre %u Quizfragen "
+                             "gelten danach als nicht gespielt.",
+                             when, played);
+                else
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "%s. Sitzung und Protokoll werden gelöscht.", when);
+                snprintf(_confirmKey, sizeof(_confirmKey), "Löschen");
+                return;
+            }
+            case HubCmd::Kind::GroupDelete: {
+                int16_t at = c.a < v.groupCount ? c.a : -1;
+                int16_t up = at >= 0 ? _parentOf(v, at) : -1;
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s löschen?",
+                         at >= 0 ? v.groups[at] : "");
+                char then[64] = "";
+                if (at >= 0 && at == v.groupAt)
+                    snprintf(then, sizeof(then), " Danach ist %s gewählt.",
+                             up >= 0 ? v.groups[up] : "Ohne Gruppe");
+                if (v.sessTotal == 1)
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "Ihre Sitzung und das Protokoll werden mitgelöscht.%s", then);
+                else if (v.sessTotal)
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "Ihre %u Sitzungen und die Protokolle werden mitgelöscht.%s",
+                             v.sessTotal, then);
+                else
+                    snprintf(_confirmText, sizeof(_confirmText), "Sie hat keine Sitzungen.%s",
+                             then);
+                snprintf(_confirmKey, sizeof(_confirmKey), "Löschen");
+                return;
+            }
             case HubCmd::Kind::UpdateAll: {
                 char nv[24];
                 fwver::format(v.newest, nv, sizeof(nv));
@@ -1499,6 +1708,13 @@ class HubUi {
 
     void _draw(const HubView& v) {
         _applyLook();
+        // A group change at the hub that did not go through (name taken,
+        // card gone): say so where the eye is.
+        if (v.groupFail != _groupFailSeen) {
+            if (_groupFailKnown) _say("NICHT GEKLAPPT");
+            _groupFailSeen = v.groupFail;
+        }
+        _groupFailKnown = true;
         _hitCount = 0;
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
@@ -1572,6 +1788,15 @@ class HubUi {
                 break;
             case Sheet::Info:
                 _drawInfo(v);
+                break;
+            case Sheet::GroupEdit:
+                _drawGroupEdit(v);
+                break;
+            case Sheet::Sessions:
+                _drawSessions(v);
+                break;
+            case Sheet::Keyboard:
+                _drawKeyboard(v);
                 break;
             default:
                 _drawPage(v);
@@ -1914,7 +2139,7 @@ class HubUi {
     // The small button at the right end of a row (owner, 2026-12-08: an
     // icon instead of ÄNDERN): a pencil to change, a plus to add. The row's
     // hit covers it.
-    enum class RowIcon : uint8_t { Pencil, Plus };
+    enum class RowIcon : uint8_t { Pencil, Plus, Trash };
     void _rowButton(int16_t xr, int16_t cy, RowIcon icon, bool down) {
         const int16_t s = 30, x = xr - s, y = cy - s / 2;
         _frame->fillRoundRect(x, y, s, s, kRadius, down ? _c.line2 : _c.line);
@@ -1922,6 +2147,17 @@ class HubUi {
         if (icon == RowIcon::Plus) {
             _stroke(cx - 7, my, cx + 7, my, 2.6f, _c.accent);
             _stroke(cx, my - 7, cx, my + 7, 2.6f, _c.accent);
+            return;
+        }
+        if (icon == RowIcon::Trash) {
+            // A bin: lid with its handle, the body narrowing down, two ribs.
+            _stroke(cx - 8, my - 6, cx + 8, my - 6, 2.2f, _c.accent);
+            _stroke(cx - 3, my - 9, cx + 3, my - 9, 2.2f, _c.accent);
+            _stroke(cx - 6, my - 4, cx - 5, my + 8, 2.2f, _c.accent);
+            _stroke(cx + 6, my - 4, cx + 5, my + 8, 2.2f, _c.accent);
+            _stroke(cx - 5, my + 8, cx + 5, my + 8, 2.2f, _c.accent);
+            _stroke(cx - 2, my - 2, cx - 2, my + 5, 1.6f, _c.accent);
+            _stroke(cx + 2, my - 2, cx + 2, my + 5, 1.6f, _c.accent);
             return;
         }
         // A pencil from the lower left to the upper right, its tip down.
@@ -1947,7 +2183,8 @@ class HubUi {
 
     // The group levels on the card, the top level first; tapping one picks it.
     void _drawGroupPick(const HubView& v) {
-        char buf[64];
+        if (_groupSheetsGone(v)) return _drawPage(v);
+        char buf[64], up[48];
         _title("Gruppe", true);
         if (!v.groupCard) {
             _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
@@ -1956,12 +2193,12 @@ class HubUi {
             _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
             return;
         }
-        _textL(kFontSmall, kPad, kBodyY + 60, "Gespielt zählt für die Ebene, darunter und darüber.",
-               _c.muted);
-        const int16_t rowH = 36, step = 40, top = kBodyY + 70;
+        _textL(kFontSmall, kPad, kBodyY + 60, "Antippen wählt, der Stift bearbeitet.", _c.muted);
+        const int16_t rowH = 36, step = 40, top = kBodyY + 70, pen = 52;
         uint8_t count = (uint8_t)(v.groupCount + 1);
-        const uint8_t perPage = count > 5 ? 4 : 5;
+        const uint8_t perPage = _groupPerPage(v);
         uint8_t pages = (uint8_t)((count + perPage - 1) / perPage);
+        if ((int32_t)(_groupFollowUntil - _now) > 0) _groupPage = _groupPageOf(v);
         if (_groupPage >= pages) _groupPage = 0;
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t at = (uint8_t)(_groupPage * perPage + k);
@@ -1970,20 +2207,464 @@ class HubUi {
             bool cur = at == 0 ? v.groupAt < 0 : v.groupAt == at - 1;
             uint8_t depth = at == 0 ? 0 : (uint8_t)(v.groupDepth[at - 1] + 1);
             int16_t x = kPad + depth * 16;
-            _panel(kPad, y, W - 2 * kPad, rowH, _pressed(kPad, y, W - 2 * kPad, rowH));
+            bool pdown = _pressed(W - kPad - pen, y, pen, rowH);
+            _panel(kPad, y, W - 2 * kPad, rowH, !pdown && _pressed(kPad, y, W - 2 * kPad, rowH));
             if (cur) _picked(kPad, y, W - 2 * kPad, rowH);
             _folder(x + 10, y + 10, cur ? _c.accent : _c.text2);
+            int16_t tx = x + 40, room = W - kPad - pen - tx;
+            // A subgroup whose group is on an earlier page names it.
+            int16_t parent = at == 0 ? -1 : _parentOf(v, at - 1);
+            if (parent >= 0 && (parent + 1) / perPage != _groupPage) {
+                _levelPath(v, parent, buf, sizeof(buf));
+                _groupText(buf, up, sizeof(up) - 6);
+                strlcat(up, " / ", sizeof(up));
+                _fitText(kFontSmall, up, room / 2);
+                int16_t uw = _textL(kFontSmall, tx, y + 24, up, _c.muted);
+                tx += uw + 2;
+                room -= uw + 2;
+            }
             strlcpy(buf, at == 0 ? "Ohne Gruppe" : v.groups[at - 1], sizeof(buf) - 3);
-            _fitText(kFontBodyBold, buf, W - kPad - x - 48);
-            _textL(kFontBodyBold, x + 40, y + 24, buf, _c.text);
-            Hit* h = _hit(kPad, y, W - 2 * kPad, rowH, Act::Cmd);
-            if (h) h->cmd = _cmd(HubCmd::Kind::GroupPick, at == 0 ? 0xFF : (uint8_t)(at - 1));
+            _fitText(kFontBodyBold, buf, room);
+            _textL(kFontBodyBold, tx, y + 24, buf, _c.text);
+            uint8_t idx = at == 0 ? 0xFF : (uint8_t)(at - 1);
+            Hit* h = _hit(kPad, y, W - 2 * kPad - pen, rowH, Act::Cmd);
+            if (h) h->cmd = _cmd(HubCmd::Kind::GroupPick, idx);
+            _rowButton(W - kPad - 4, y + rowH / 2, RowIcon::Pencil, pdown);
+            _hit(W - kPad - pen, y, pen, rowH, Act::GroupEdit, idx);
         }
         int16_t by = kTabY - 52;
-        _cmdButton(kPad, by, W - 2 * kPad, 44, "Neue Gruppe", Btn::Secondary,
-                   _cmd(HubCmd::Kind::GroupNew));
+        if (v.groupCount < HubView::kGroups)
+            _button(kPad, by, W - 2 * kPad, 44, "Neue Gruppe", Btn::Secondary, Act::KbOpen,
+                    (uint8_t)Kb::New);
         if (pages > 1) _pager(top + 4 * step, 36, _groupPage, pages, Act::GroupPage);
-        _textL(kFontSmall, kPad, by - 8, "Neue Gruppe kommt in die gewählte Ebene.", _c.muted);
+    }
+
+    uint8_t _groupPerPage(const HubView& v) const { return v.groupCount + 1 > 5 ? 4 : 5; }
+    // The page of the group list with the picked group.
+    uint8_t _groupPageOf(const HubView& v) const {
+        return (uint8_t)((v.groupAt + 1) / _groupPerPage(v));
+    }
+
+    // The level right above level i, -1 = the top level.
+    static int16_t _parentOf(const HubView& v, int16_t i) {
+        if (i < 0 || i >= v.groupCount || !v.groupDepth[i]) return -1;
+        for (int16_t k = i - 1; k >= 0; k--)
+            if (v.groupDepth[k] < v.groupDepth[i]) return k;
+        return -1;
+    }
+
+    // Level i's path below /gruppen ("Schule/5A"), "" for the top level.
+    static void _levelPath(const HubView& v, int16_t i, char* out, size_t len) {
+        out[0] = 0;
+        if (i < 0 || i >= v.groupCount) return;
+        int16_t chain[HubGroups::kDepth];
+        uint8_t n = 0;
+        for (int16_t k = i; k >= 0 && n < HubGroups::kDepth; k = _parentOf(v, k)) chain[n++] = k;
+        while (n--) {
+            if (out[0]) strlcat(out, "/", len);
+            strlcat(out, v.groups[chain[n]], len);
+        }
+    }
+
+    // Groups change between sessions only: a session that starts (also from
+    // the console) closes their sheets.
+    bool _groupSheetsGone(const HubView& v) {
+        if (!v.session) return false;
+        _sheet = Sheet::None;
+        _depth = 0;
+        return true;
+    }
+
+    // A row that opens a choice: label above the value, a pencil or plus
+    // at the right; without act a plain row.
+    void _choiceRow(int16_t y, const char* label, const char* value, uint16_t c, RowIcon icon,
+                    bool act, Act a, uint8_t arg = 0) {
+        char buf[64];
+        bool down = act && _pressed(kPad, y, W - 2 * kPad, 40);
+        _panel(kPad, y, W - 2 * kPad, 40, down);
+        _label(kPad + 12, y + 17, label);
+        strlcpy(buf, value, sizeof(buf) - 3);
+        _fitText(kFontBodyBold, buf, W - 2 * kPad - 12 - 48);
+        _textL(kFontBodyBold, kPad + 12, y + 34, buf, c);
+        if (!act) return;
+        _rowButton(W - kPad - 5, y + 20, icon, down);
+        _hit(kPad, y, W - 2 * kPad, 40, a, arg);
+    }
+
+    // The level the edit sheet shows: the one whose sessions are listed,
+    // -1 = the top level.
+    int16_t _editLevel(const HubView& v) const {
+        if (v.sessListed) return v.sessLevel;
+        return _editAt == 0xFF ? -1 : (int16_t)_editAt;
+    }
+    bool _editWaiting(const HubView& v) const {
+        int16_t want = _editAt == 0xFF ? -1 : (int16_t)_editAt;
+        return (!v.sessListed || v.sessLevel != want) && (int32_t)(_editUntil - _now) > 0;
+    }
+
+    // The sheet opened from a group's pencil (owner, 2026-12-08: what the
+    // hub makes, the hub changes): its name, its sessions, its subgroups,
+    // deleting it. The pick stays as it is.
+    void _drawGroupEdit(const HubView& v) {
+        if (_groupSheetsGone(v)) return _drawPage(v);
+        char buf[96], val[64];
+        const int16_t at = _editLevel(v);
+        const bool top = at < 0 || at >= v.groupCount;
+        const bool waiting = _editWaiting(v);
+        strlcpy(buf, waiting ? "Gruppe" : top ? "Ohne Gruppe" : v.groups[at], sizeof(buf) - 3);
+        _fitText(kFontTitle, buf, W - 2 * kPad - 56);
+        _title(buf, true);
+        if (!v.groupCard) {
+            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            return;
+        }
+        if (waiting) {
+            _textL(kFontBody, kPad, kBodyY + 96, "Einen Moment …", _c.muted);
+            return;
+        }
+        if (top) {
+            strlcpy(buf, "Alles, was ohne Gruppe gespielt wird.", sizeof(buf));
+        } else {
+            char path[HubGroups::kPathLen];
+            _levelPath(v, at, path, sizeof(path));
+            _groupText(path, val, sizeof(val));
+            snprintf(buf, sizeof(buf), "Ordner: %s", val);
+            _fitText(kFontSmall, buf, W - 2 * kPad);
+        }
+        _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
+        int16_t y = kBodyY + 72;
+        if (!top) {
+            _choiceRow(y, "NAME", v.groups[at], _c.text, RowIcon::Pencil, true, Act::KbOpen,
+                       (uint8_t)Kb::Rename);
+            y += 48;
+        }
+        // Sessions: how many, the newest one's date.
+        if (!v.sessListed) {
+            strlcpy(val, "werden gelesen …", sizeof(val));
+        } else if (!v.sessTotal) {
+            strlcpy(val, "keine", sizeof(val));
+        } else {
+            char when[40], what[8];
+            _sessLabel(v.sessName[0], when, sizeof(when), what, sizeof(what));
+            snprintf(val, sizeof(val), "%u, zuletzt %s", v.sessTotal, when);
+        }
+        _choiceRow(y, "SITZUNGEN", val, v.sessTotal ? _c.text : _c.muted, RowIcon::Pencil,
+                   v.sessListed && v.sessTotal, Act::Sheet, (uint8_t)Sheet::Sessions);
+        y += 48;
+        // Subgroups: the levels right inside, adding one.
+        uint8_t depth = top ? 0 : (uint8_t)(v.groupDepth[at] + 1);
+        uint8_t kids = 0;
+        size_t len = 0;
+        val[0] = 0;
+        for (int16_t i = top ? 0 : at + 1; i < v.groupCount; i++) {
+            if (!top && v.groupDepth[i] < depth) break;
+            if (v.groupDepth[i] != depth) continue;
+            kids++;
+            if (len < sizeof(val) - 1)
+                len += snprintf(val + len, sizeof(val) - len, "%s%s", kids > 1 ? ", " : "",
+                                v.groups[i]);
+        }
+        if (!kids) strlcpy(val, "keine", sizeof(val));
+        bool canAdd = depth < HubGroups::kDepth && v.groupCount < HubView::kGroups;
+        _choiceRow(y, top ? "GRUPPEN" : "UNTERGRUPPEN", val, kids ? _c.text : _c.muted,
+                   RowIcon::Plus, canAdd, Act::KbOpen, (uint8_t)Kb::New);
+        y += 48;
+        if (top) return;
+        // Questions from a computer in the group's own fragen folder.
+        if (!v.sessListed)
+            strlcpy(val, "…", sizeof(val));
+        else if (v.groupOwn)
+            snprintf(val, sizeof(val), v.groupOwn == 1 ? "1 Datei" : "%u Dateien", v.groupOwn);
+        else
+            strlcpy(val, "keine", sizeof(val));
+        _choiceRow(y, "EIGENE FRAGEN", val, v.groupOwn ? _c.text : _c.muted, RowIcon::Pencil, false,
+                   Act::Cmd);
+        // Deleting: what the hub made; a computer deletes the rest.
+        int16_t by = kTabY - 52;
+        const char* why = nullptr;
+        if (v.groupSubs)
+            why = "Erst die Untergruppen löschen.";
+        else if (v.groupOwn)
+            why = "Gruppen mit eigenen Fragen löschst du am Rechner.";
+        if (why || !v.sessListed) {
+            if (why) _textL(kFontSmall, kPad, by - 8, why, _c.muted);
+            _button(kPad, by, W - 2 * kPad, 44, "Gruppe löschen", Btn::Off, Act::Cmd);
+        } else {
+            _confirmButton(kPad, by, W - 2 * kPad, 44, "Gruppe löschen", Btn::Secondary,
+                           _cmd(HubCmd::Kind::GroupDelete, (uint8_t)at));
+        }
+    }
+
+    // "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden"
+    // (HubLog) as "06.12.2026, 14:32" and "8 Teilnehmende · 29 min ·
+    // 12 Runden"; other names as they are.
+    static void _sessLabel(const char* name, char* when, size_t wl, char* what, size_t ml) {
+        const char* rest = "";
+        bool dated = strlen(name) >= 15 && name[4] == '-' && name[7] == '-' && name[10] == ' ';
+        for (uint8_t i : {0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 13, 14})
+            dated = dated && name[i] >= '0' && name[i] <= '9';
+        if (dated) {
+            snprintf(when, wl, "%.2s.%.2s.%.4s, %.2s:%.2s", name + 8, name + 5, name, name + 11,
+                     name + 13);
+            rest = name + 15;
+        } else if (strncmp(name, "Ohne Datum ", 11) == 0) {
+            int n = atoi(name + 11);
+            snprintf(when, wl, "Ohne Datum, Nr. %d", n);
+            rest = name + 11;
+            while (*rest >= '0' && *rest <= '9') rest++;
+        } else {
+            strlcpy(when, name, wl);
+        }
+        while (*rest == ' ') rest++;
+        if (strncmp(rest, "Standalone-Sitzung, ", 20) == 0) rest += 20;
+        size_t at = 0;
+        if (strncmp(rest, "Konsolen-Sitzung, ", 18) == 0) {
+            at = strlcpy(what, "mit Laptop · ", ml);
+            rest += 18;
+        }
+        for (; *rest && at + 4 < ml; rest++) {
+            if (rest[0] == ',' && rest[1] == ' ') {
+                memcpy(what + at, " · ", 4);  // "·" is two bytes
+                at += 4;
+                rest++;
+            } else {
+                what[at++] = *rest;
+            }
+        }
+        if (at < ml) what[at] = 0;
+    }
+
+    // A group's sessions, newest first; tapping one deletes it after a
+    // confirmation, and its questions count as not played again.
+    void _drawSessions(const HubView& v) {
+        if (_groupSheetsGone(v)) return _drawPage(v);
+        char buf[96], when[40], what[96], path[HubGroups::kPathLen];
+        _title("Sitzungen", true);
+        // The group, and how the list works.
+        _levelPath(v, v.sessListed ? v.sessLevel : -1, path, sizeof(path));
+        const char* hint = v.sessListed && v.sessCount ? " · neueste zuerst, Antippen löscht" : "";
+        _groupFit(kFontSmall, path, buf, sizeof(buf) - 3, W - 2 * kPad - _w(kFontSmall, hint));
+        int16_t bw = _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
+        _textL(kFontSmall, kPad + bw, kBodyY + 60, hint, _c.muted);
+        if (!v.groupCard) {
+            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            return;
+        }
+        if (!v.sessListed) {
+            _textL(kFontBody, kPad, kBodyY + 96, "Werden gelesen …", _c.muted);
+            return;
+        }
+        if (!v.sessCount) {
+            _textL(kFontBody, kPad, kBodyY + 96, "Keine Sitzungen in dieser Gruppe.", _c.text2);
+            return;
+        }
+        const int16_t top = kBodyY + 70, rowH = 50, step = 54;
+        const uint8_t perPage = 4;
+        uint8_t pages = (uint8_t)((v.sessCount + perPage - 1) / perPage);
+        if (_sessPage >= pages) _sessPage = pages - 1;
+        for (uint8_t k = 0; k < perPage; k++) {
+            uint8_t i = (uint8_t)(_sessPage * perPage + k);
+            if (i >= v.sessCount) break;
+            int16_t y = top + k * step;
+            bool down = _pressed(kPad, y, W - 2 * kPad, rowH);
+            _panel(kPad, y, W - 2 * kPad, rowH, down);
+            _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
+            // The catalog questions it played: free again once deleted.
+            int16_t qw = 0;
+            if (v.sessPlayed[i]) {
+                snprintf(buf, sizeof(buf), v.sessPlayed[i] == 1 ? "1 Quizfrage" : "%u Quizfragen",
+                         v.sessPlayed[i]);
+                qw = _w(kFontSmall, buf) + 8;
+                _textR(kFontSmall, W - kPad - 48, y + 22, buf, _c.text2);
+            }
+            strlcpy(buf, when, sizeof(buf) - 3);
+            _fitText(kFontBodyBold, buf, W - 2 * kPad - 12 - 48 - qw);
+            _textL(kFontBodyBold, kPad + 12, y + 22, buf, _c.text);
+            _fitText(kFontSmall, what, W - 2 * kPad - 12 - 48);
+            _textL(kFontSmall, kPad + 12, y + 41, what, _c.muted);
+            _rowButton(W - kPad - 5, y + rowH / 2, RowIcon::Trash, down);
+            Hit* h = _hit(kPad, y, W - 2 * kPad, rowH, Act::Confirm);
+            if (h) h->cmd = _cmd(HubCmd::Kind::SessionDelete, v.sessSerial, i);
+        }
+        int16_t py = top + perPage * step + 2;
+        if (pages > 1) _pager(py, 36, _sessPage, pages, Act::SessPage);
+        if (v.sessTotal > v.sessCount && _sessPage + 1 == pages) {
+            snprintf(buf, sizeof(buf), "Dazu %u ältere, am Rechner im Ordner sitzungen.",
+                     v.sessTotal - v.sessCount);
+            _textL(kFontSmall, kPad, kTabY - 10, buf, _c.muted);
+        }
+    }
+
+    // ── Keyboard: names for groups ───────────────────────────────────────────
+    // Ten keys a row; letters QWERTZ with Ü Ö Ä, a second layer with digits
+    // and signs. Codes: row * 10 + column for a key that types; the rest
+    // below.
+    static constexpr uint8_t kKeyShift = 100, kKeyLayer = 101, kKeySpace = 102, kKeyDash = 103,
+                             kKeyBack = 104;
+    static const char* _keyText(bool num, bool shift, uint8_t code) {
+        static const char* const kLow[30] = {"q", "w", "e", "r", "t", "z", "u", "i", "o", "p",
+                                             "a", "s", "d", "f", "g", "h", "j", "k", "l", "ü",
+                                             "",  "y", "x", "c", "v", "b", "n", "m", "ö", "ä"};
+        static const char* const kUp[30] = {"Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P",
+                                            "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ü",
+                                            "",  "Y", "X", "C", "V", "B", "N", "M", "Ö", "Ä"};
+        static const char* const kNum[30] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
+                                             "ß", ".", "_", "(", ")", "&", "+", "!", ",", "#",
+                                             "'", "=", "%", "$", "~", ";", "@", "[", "]", "^"};
+        if (code >= 30) return "";
+        return num ? kNum[code] : shift ? kUp[code] : kLow[code];
+    }
+
+    void _kbKey(uint8_t code) {
+        size_t len = strlen(_kb);
+        switch (code) {
+            case kKeyShift:
+                _kbShift = !_kbShift;
+                return;
+            case kKeyLayer:
+                _kbNum = !_kbNum;
+                return;
+            case kKeyBack:
+                if (!len) return;
+                do len--;
+                while (len > 0 && ((uint8_t)_kb[len] & 0xC0) == 0x80);
+                _kb[len] = 0;
+                _kbShift = len == 0;
+                return;
+            default: {
+                const char* t = code == kKeySpace  ? " "
+                                : code == kKeyDash ? "-"
+                                                   : _keyText(_kbNum, _kbShift, code);
+                if (!t[0] || len + strlen(t) >= sizeof(_kb)) return;
+                strlcat(_kb, t, sizeof(_kb));
+                _kbShift = false;
+                return;
+            }
+        }
+    }
+
+    static void _trimmed(const char* s, char* out, size_t len) {
+        while (*s == ' ') s++;
+        strlcpy(out, s, len);
+        size_t l = strlen(out);
+        while (l > 0 && out[l - 1] == ' ') out[--l] = 0;
+    }
+
+    // 0 fine, 1 empty, 2 not allowed, 3 a level beside it has the name,
+    // 4 too long for the folder path.
+    uint8_t _kbCheck(const HubView& v, const char* name) const {
+        if (!name[0]) return 1;
+        if (!HubGroups::validName(name)) return 2;
+        const bool rename = _kbFor == Kb::Rename;
+        // The level it goes in (-1 = the top).
+        int16_t parent = rename ? _parentOf(v, _kbLevel) : _kbParent;
+        char path[HubGroups::kPathLen];
+        _levelPath(v, parent, path, sizeof(path));
+        size_t len = (path[0] ? strlen(path) + 1 : 0) + strlen(name);
+        if (len >= HubGroups::kPathLen) return 4;
+        // The deepest level inside a renamed one still fits.
+        if (rename && _kbLevel >= 0 && _kbLevel < v.groupCount) {
+            size_t old = strlen(v.groups[_kbLevel]);
+            for (int16_t i = _kbLevel + 1; i < v.groupCount; i++) {
+                if (v.groupDepth[i] <= v.groupDepth[_kbLevel]) break;
+                _levelPath(v, i, path, sizeof(path));
+                if (strlen(path) - old + strlen(name) >= HubGroups::kPathLen) return 4;
+            }
+        }
+        for (int16_t i = 0; i < v.groupCount; i++) {
+            if (_parentOf(v, i) != parent || (rename && i == _kbLevel)) continue;
+            if (strcasecmp(v.groups[i], name) == 0) return 3;
+        }
+        return 0;
+    }
+
+    void _drawKeyboard(const HubView& v) {
+        if (_groupSheetsGone(v)) return _drawPage(v);
+        char buf[64], name[sizeof(_kb)];
+        const bool rename = _kbFor == Kb::Rename;
+        _title(rename ? "Umbenennen" : "Neue Gruppe", true);
+        // The field with the text and the cursor; a long name shows its end.
+        // Why the name cannot be taken stands at its right.
+        _trimmed(_kb, name, sizeof(name));
+        uint8_t check = _kbCheck(v, name);
+        bool same = rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
+                    strcmp(name, v.groups[_kbLevel]) == 0;
+        const char* why = check == 3   ? "gibt es hier schon"
+                          : check == 4 ? "zu lang"
+                          : check == 2 ? (name[0] == '.' ? "Punkt vorn geht nicht" : "Name belegt")
+                                       : "";
+        const int16_t fy = kBodyY + 44, fh = 40, fw = W - 2 * kPad;
+        _frame->fillRoundRect(kPad, fy, fw, fh, kRadius, why[0] ? _c.accent : _c.line2);
+        _frame->fillRoundRect(kPad + kLine, fy + kLine, fw - 2 * kLine, fh - 2 * kLine,
+                              kRadius - kLine, _c.panel);
+        int16_t ww = why[0] ? _w(kFontSmall, why) + 12 : 0;
+        if (why[0]) _textR(kFontSmall, kPad + fw - 10, fy + 25, why, _c.accent);
+        const char* show = _kb;
+        while (*show && _w(kFontHead, show) > fw - 28 - ww) {
+            show++;
+            while (((uint8_t)*show & 0xC0) == 0x80) show++;
+        }
+        if (!_kb[0]) _textL(kFontBody, kPad + 16, fy + 26, "Name", _c.grey);
+        int16_t tx = kPad + 12 + _textL(kFontHead, kPad + 12, fy + 29, show, _c.text);
+        _fill(tx + 2, fy + 9, 2, fh - 18, _c.accent);
+        // Under the field: where a new group goes.
+        const int16_t sy = fy + fh + 6, sh = 30;
+        if (rename) {
+            _textL(kFontSmall, kPad, sy + 20, "Sitzungen und Fragen bleiben in der Gruppe.",
+                   _c.muted);
+        } else if (_kbOffer < 0 || _kbOffer >= v.groupCount) {
+            _textL(kFontSmall, kPad, sy + 20, "Kommt auf die oberste Ebene.", _c.muted);
+        } else {
+            snprintf(buf, sizeof(buf), "In %s", v.groups[_kbOffer]);
+            _fitText(kFontLabel, buf, (W - 2 * kPad) / 2 - 12);
+            const char* names[2] = {"Oberste Ebene", buf};
+            _segments(kPad, sy, W - 2 * kPad, sh, names, 2, _kbParent < 0 ? 0 : 1, nullptr, false,
+                      Act::KbWhere);
+        }
+        // The keys: four rows of ten.
+        const int16_t ky = sy + sh + 6, kh = 41, pitch = 45;
+        const float cw = (W - 2 * kPad) / 10.0f;
+        auto key = [&](uint8_t col, uint8_t span, uint8_t row, const char* label, uint8_t code,
+                       bool on) {
+            int16_t x = (int16_t)(kPad + col * cw), x2 = (int16_t)(kPad + (col + span) * cw);
+            int16_t y = ky + row * pitch, w = x2 - x;
+            bool down = _pressed(x, y, w, kh);
+            _frame->fillRoundRect(x + 1, y, w - 2, kh, 4,
+                                  on     ? _c.accent
+                                  : down ? _c.line2
+                                         : _c.line);
+            if (label) {
+                const AaFont& f = strlen(label) > 2 ? kFontSmall : kFontHead;
+                _textC(f, x + w / 2, y + (kh + AaText::capHeight(f)) / 2, label,
+                       on ? _c.ink : _c.text);
+            }
+            _hit(x, y - 2, w, pitch, Act::Key, code);
+            return Hit{x, y, w, kh, Act::Key, code, HubCmd{}};
+        };
+        for (uint8_t row = 0; row < 3; row++)
+            for (uint8_t col = 0; col < 10; col++) {
+                uint8_t code = (uint8_t)(row * 10 + col);
+                if (!_kbNum && code == 20) {
+                    Hit k = key(col, 1, row, nullptr, kKeyShift, _kbShift);
+                    _tri(k.x + k.w / 2.0f, k.y + kh / 2.0f, 0, 14, _kbShift ? _c.ink : _c.text);
+                    continue;
+                }
+                key(col, 1, row, _keyText(_kbNum, _kbShift, code), code, false);
+            }
+        key(0, 2, 3, _kbNum ? "ABC" : "123", kKeyLayer, false);
+        key(2, 5, 3, "Leerzeichen", kKeySpace, false);
+        key(7, 1, 3, "-", kKeyDash, false);
+        Hit b = key(8, 2, 3, nullptr, kKeyBack, false);
+        {
+            // Delete: an arrow pointing left.
+            float cx = b.x + b.w / 2.0f, cy = b.y + kh / 2.0f;
+            _tri(cx - 6, cy, 3, 14, _c.text);
+            _stroke(cx - 2, cy, cx + 10, cy, 3.0f, _c.text);
+        }
+        int16_t by = ky + 4 * pitch - 2, bh = kTabY - 2 - by;
+        bool ok = check == 0 && !same;
+        const char* go = rename ? "Umbenennen" : "Anlegen";
+        _button(kPad, by, W - 2 * kPad, bh, go, ok ? Btn::Primary : Btn::Off, Act::KbDone);
     }
 
     // "Lehrer: Wal (7)" with the double circle; opens the teacher list, or
@@ -2052,8 +2733,9 @@ class HubUi {
 
     // Segments in one row, the active one amber; tapping another sends its
     // command. off: grey, without hits.
+    // act other than Cmd: hits (act, index) instead of the commands.
     void _segments(int16_t x, int16_t y, int16_t w, int16_t h, const char* const* names, uint8_t n,
-                   int8_t active, const HubCmd* cmds, bool off = false) {
+                   int8_t active, const HubCmd* cmds, bool off = false, Act act = Act::Cmd) {
         int16_t seg = w / n;
         for (uint8_t i = 0; i < n; i++) {
             int16_t sx = x + i * seg, sw = i == n - 1 ? w - (n - 1) * seg : seg;
@@ -2068,8 +2750,8 @@ class HubUi {
                    : off && !on ? _c.grey
                                 : _c.text2);
             if (!on && !off) {
-                Hit* t = _hit(sx, y, sw, h, Act::Cmd);
-                if (t) t->cmd = cmds[i];
+                Hit* t = _hit(sx, y, sw, h, act, i);
+                if (t && cmds) t->cmd = cmds[i];
             }
         }
     }
@@ -2981,11 +3663,14 @@ class HubUi {
             default:
                 break;
         }
-        bool kinderEmpty = false;
-        for (uint8_t i = 0; i < v.quizCatCount; i++)
+        bool kinderEmpty = false, allPlayed = v.quizAll.total && !v.quizAll.open;
+        for (uint8_t i = 0; i < v.quizCatCount; i++) {
             if (v.quizLevel == 0 && v.quizCats[i].total == 0) kinderEmpty = true;
+            if (v.quizCats[i].total && !v.quizCats[i].open) allPlayed = true;
+        }
         _textL(kFontSmall, kPad, kBodyY + 106,
                kinderEmpty ? "Grau: in der Kategorie gibt es keine Kinderfragen."
+               : allPlayed ? "Bei 0 ist alles gespielt, Antippen gibt frei."
                            : "Antippen startet das Quiz. Zahl = neue Fragen",
                _c.muted);
         // Two columns of cells; "Alle Kategorien" first.
@@ -3019,7 +3704,9 @@ class HubUi {
             _textL(kFontLabel, x + 8, y + 21, name, none ? _c.grey : done ? _c.muted : _c.text);
             if (none) continue;
             Hit* t = _hit(x, y, colW, cellH, done ? Act::Confirm : Act::Cmd);
-            if (t) t->cmd = _cmd(done ? HubCmd::Kind::QuizReset : HubCmd::Kind::QuizStart, c.id);
+            if (t)
+                t->cmd = done ? _cmd(HubCmd::Kind::QuizReset, c.id, 1)
+                              : _cmd(HubCmd::Kind::QuizStart, c.id);
         }
         int16_t py = kTabY - 44;
         if (pages > 1) _pager(py, 36, _quizPage, pages, Act::QuizPage);
@@ -3759,8 +4446,11 @@ class HubUi {
         _wrap(kFontBody, kPad, y + 4, W - 2 * kPad, 22, _confirmText, _c.text2);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _button(kPad, kTabY - 72, half, 56, "Abbrechen", Btn::Secondary, Act::Close);
-        Hit* h =
-            _button(kPad + half + 8, kTabY - 72, half, 56, _confirmKey, Btn::Primary, Act::Cmd);
+        // Deleting from the card: the key in red.
+        bool gone = _confirmCmd.kind == HubCmd::Kind::SessionDelete ||
+                    _confirmCmd.kind == HubCmd::Kind::GroupDelete;
+        Hit* h = _button(kPad + half + 8, kTabY - 72, half, 56, _confirmKey,
+                         gone ? Btn::Wrong : Btn::Primary, Act::Cmd);
         if (h) h->cmd = _confirmCmd;
     }
 

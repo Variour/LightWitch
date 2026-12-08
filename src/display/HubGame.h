@@ -9,6 +9,7 @@
 #include "HubDevices.h"
 #include "HubGroups.h"
 #include "HubQuiz.h"
+#include "HubSessions.h"
 #include "HubView.h"
 
 namespace display {
@@ -31,8 +32,13 @@ class HubGame : public game::Bridge::Listener {
         _quiz = quiz;
         game->setBridgeObserver(this);
         game->setHubJoinFn([this](const uint8_t* mac) { return _devs->hubJoin(mac, millis()); });
+        _sessions.begin();
         _load();
     }
+
+    // The name typed at the hub for GroupNew and GroupRename (HubUi::takeText).
+    using TextFn = bool (*)(char* out, size_t len);
+    void setTextFn(TextFn fn) { _text = fn; }
 
     void tick(uint32_t now) {
         if (_restore) {
@@ -163,8 +169,38 @@ class HubGame : public game::Bridge::Listener {
                 if (_groups && !_session()) _groups->select(c.a);
                 return;
             case HubCmd::Kind::GroupNew:
-                if (_groups && !_session()) _groups->create();
+            case HubCmd::Kind::GroupRename: {
+                // Names typed at the hub (owner, 2026-12-08: everything made
+                // at the hub can be changed there).
+                char name[HubGroups::kNameMax + 1], to[HubGroups::kPathLen];
+                bool ok = _groups && !_session() && _text && _text(name, sizeof(name));
+                if (ok && c.kind == HubCmd::Kind::GroupNew) {
+                    ok = _groups->create(name, c.a);
+                } else if (ok) {
+                    ok = _groups->rename(c.a, name, to, sizeof(to));
+                    // The edit sheet stays on the renamed level.
+                    if (ok) _listSessions(to);
+                }
+                if (!ok) _groupFail++;
                 return;
+            }
+            case HubCmd::Kind::GroupDelete:
+                if (!_groups || _session() || !_groups->remove(c.a)) _groupFail++;
+                return;
+            case HubCmd::Kind::Sessions:
+                if (_groups && (c.a == 0xFF || c.a < _groups->count()))
+                    _listSessions(c.a == 0xFF ? "" : _groups->path(c.a));
+                return;
+            case HubCmd::Kind::SessionDelete: {
+                fs::FS* fs = _groups ? _groups->fs() : nullptr;
+                if (!fs || _session() || !_sessListed ||
+                    !_sessions.remove(*fs, c.a, (uint8_t)c.b)) {
+                    _groupFail++;
+                    return;
+                }
+                if (_quiz) _quiz->reloadPlayed();
+                return;
+            }
             case HubCmd::Kind::QuizReset:
                 if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
                 _quizEmpty = false;
@@ -245,6 +281,14 @@ class HubGame : public game::Bridge::Listener {
     meshnet::Router* _mesh = nullptr;
     HubQuiz* _quiz = nullptr;
     HubGroups* _groups = nullptr;
+    TextFn _text = nullptr;
+    // A level's sessions, listed on request (HubCmd Sessions).
+    HubSessions _sessions;
+    bool _sessListed = false;
+    char _sessPath[HubGroups::kPathLen] = "";  // the level listed, "" = top
+    uint16_t _sessGen = 0;                     // HubGroups::generation() of the listing
+    uint16_t _groupOwn = 0;
+    uint8_t _groupFail = 0;
 
     // Quiz mode: questions from the card until stopped (HubQuiz).
     bool _quizOn = false;
@@ -825,6 +869,17 @@ class HubGame : public game::Bridge::Listener {
         _tickPendingStart(now);
     }
 
+    void _listSessions(const char* level) {
+        fs::FS* fs = _groups ? _groups->fs() : nullptr;
+        _sessListed = fs != nullptr;
+        if (!fs) return;
+        strlcpy(_sessPath, level, sizeof(_sessPath));
+        _sessions.list(*fs, _sessPath);
+        int16_t i = _groups->indexOf(_sessPath);
+        _groupOwn = i >= 0 ? _groups->ownFiles(*fs, (uint8_t)i) : 0;
+        _sessGen = _groups->generation();
+    }
+
     void _setQuizLevel(uint8_t l) {
         _quizLevel = (HubQuiz::Level)l;
         _quizEmpty = false;
@@ -855,6 +910,20 @@ class HubGame : public game::Bridge::Listener {
                 v.groupDepth[v.groupCount] = _groups->depth(i);
                 v.groups[v.groupCount++] = _groups->name(i);
             }
+        v.groupFail = _groupFail;
+        v.sessListed = _sessListed && v.groupCard && _groups && _sessGen == _groups->generation();
+        v.sessLevel = v.sessListed ? _groups->indexOf(_sessPath) : -1;
+        if (_sessPath[0] && v.sessLevel < 0) v.sessListed = false;
+        v.groupSubs = v.sessLevel >= 0 ? _groups->subLevels((uint8_t)v.sessLevel) : 0;
+        v.groupOwn = v.sessLevel >= 0 ? _groupOwn : 0;
+        v.sessSerial = _sessions.serial();
+        v.sessTotal = v.sessListed ? _sessions.total() : 0;
+        v.sessCount = 0;
+        for (uint8_t i = 0; v.sessListed && i < _sessions.count() && i < HubView::kSessions; i++) {
+            v.sessName[i] = _sessions.name(i);
+            v.sessPlayed[i] = _sessions.played(i);
+            v.sessCount++;
+        }
         v.quizOn = _quizOn;
         v.quizLevel = (uint8_t)_quizLevel;
         v.quizCat = _quizCat;

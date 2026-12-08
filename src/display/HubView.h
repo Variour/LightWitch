@@ -232,6 +232,19 @@ struct HubView {
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
     int16_t groupAt = -1;  // index of the current level, -1 = top level
+    // A level's sessions (HubSessions), listed on HubCmd Sessions: newest
+    // first, with the catalog questions each played.
+    static constexpr uint8_t kSessions = 64;
+    bool sessListed = false;
+    int16_t sessLevel = -1;  // the level listed: index in groups, -1 = top
+    uint8_t sessSerial = 0;  // HubCmd SessionDelete names it
+    uint8_t sessCount = 0;
+    uint16_t sessTotal = 0;  // folders on the card (more than sessCount when cut)
+    const char* sessName[kSessions] = {};
+    uint16_t sessPlayed[kSessions] = {};
+    uint8_t groupSubs = 0;  // levels inside sessLevel
+    uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
+    uint8_t groupFail = 0;  // counts up when a group change at the hub fails
 
     // Pairing (Lehrer anlernen)
     bool pairing = false;
@@ -436,7 +449,8 @@ struct HubCmd {
         QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
         QuizReset,  // a: category id; its played questions come again
         GroupPick,  // a: index in HubView::groups, 0xFF = no group
-        GroupNew,   // a new folder "Gruppe N", picked at once
+        GroupNew,   // a: the level it goes in (index), 0xFF = the top; the
+                    // name typed (HubUi::takeText); picked at once
         Avatars,    // a: 1 players pick a figure at session start, 0 devices keep their own
         PickStart,  // a pick round now (players pick or change their figure)
         UpdateAll,  // `update` to every outdated device (HubDevices::updateOutdated)
@@ -448,8 +462,12 @@ struct HubCmd {
         // a: fleet::Target, to every device outside a session (devices in a
         // session keep theirs)
         ChargeAll,
-        Need,         // b: minutes the event still runs, 0 = not set (HubView::needMin)
-        ShowWeakest,  // a: count, b: seconds; the devices with the least runtime blink
+        Need,           // b: minutes the event still runs, 0 = not set (HubView::needMin)
+        ShowWeakest,    // a: count, b: seconds; the devices with the least runtime blink
+        Sessions,       // a: level (index, 0xFF = top); lists its sessions (HubView sess*)
+        SessionDelete,  // a: HubView::sessSerial, b: index; frees its questions
+        GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
+        GroupDelete,    // a: level (index) with its sessions
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

@@ -1166,6 +1166,7 @@ void setup() {
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
         hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz, hubGroups);
+        hubGame.setTextFn([](char* out, size_t len) { return hubUi.takeText(out, len); });
         hubLink = makeLarge<display::HubLink>();
         hubLink->begin(hubQuiz, hubGroups);
         hubLinkChain.begin(hubLink, &linkChain);

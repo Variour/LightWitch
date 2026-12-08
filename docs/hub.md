@@ -36,7 +36,7 @@ The screen has three tabs:
 |---|---|
 | Live | the session: login, rounds, results; "Sitzung starten" and "Quiz starten" outside a session |
 | Geräte | every device in reach and in the session, with its state; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
-| Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness and Figuren (Fest or Wählen) |
+| Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness (kept after a restart) and Figuren (Fest or Wählen) |
 
 The header names the session and opens its sheet (login, teachers, end,
 what anonymous means: Verborgen or Geheim). At the right it shows the
@@ -97,10 +97,25 @@ card and can sit inside each other, up to four levels deep:
 ```
 
 - On the Live tab tap the "Gruppe" line before "Sitzung starten" and pick a
-  level. "Ohne Gruppe" is the top level. "Neue Gruppe" makes a folder
-  "Gruppe N" inside the picked level; rename it on a computer.
-- The hub stays on the picked level after a restart. The level changes only
-  between sessions.
+  level. "Ohne Gruppe" is the top level.
+- "Neue Gruppe" asks for a name on the keyboard and where the group goes:
+  "Oberste Ebene" or inside the picked group. The new group is picked at
+  once.
+- The pencil of a group opens its sheet; the pick stays as it is:
+  - Name: rename it; its sessions, questions and subgroups stay in it.
+  - Sitzungen: its sessions, newest first, with date, people, minutes,
+    rounds and the catalog questions each played. Tap one to delete it with
+    its log; its questions count as not played again.
+  - Untergruppen: the groups inside it; the plus makes one there.
+  - Eigene Fragen: the files in its own `fragen` folder.
+  - Gruppe löschen: deletes it with its sessions; when it was picked, the
+    level above is picked. Delete its subgroups first. A group with files
+    in its own `fragen` folder is deleted on a computer.
+- Names: up to 31 characters, without `/ \ : * ? " < > |`, not `fragen` or
+  `sitzungen`, and different from the groups beside it. The keyboard names
+  the reason in the field when a name cannot be taken.
+- The hub stays on the picked level after a restart. Groups change only
+  between sessions: a session that starts closes their sheets.
 - A level plays the questions in its own `fragen` folder and in the `fragen`
   folders of every level above it: 5A plays the catalog, the school's
   questions and its own.
@@ -109,8 +124,13 @@ card and can sit inside each other, up to four levels deep:
   school ("Schule") gets no question that 5A or 5B has seen; 5A gets none that
   the school asked; 5B still gets the questions only 5A played. "Ohne Gruppe"
   counts every session on the card.
-- Delete a session's folder to bring its questions back, for example after a
-  test session.
+- Delete a session (at the hub or its folder on a computer) to bring its
+  questions back, for example after a test session.
+- "Von vorn" on a played-out category brings its questions back at the
+  picked level only, also after a restart: `vonvorn.txt` in the level's
+  folder (at the top level in the card's top folder) holds one line
+  `<hash> <plays>` per question, the plays it forgives. A question asked
+  again after that counts as played. The sessions and their logs stay.
 - Questions a console asks count the same way when the console sends them
   to the hub (`hub question`, see [usb-link.md](usb-link.md)).
 
@@ -126,7 +146,8 @@ sitzungen/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden/
 ```
 
 The name grows with the session (participants, minutes, rounds) and says
-"Konsolen-Sitzung" once a console led it. The date comes from the clock the
+"Konsolen-Sitzung" once a console led it. A second session with the same
+name gets " (2)" at the end. The date comes from the clock the
 hub gets over WLAN or from a buzzer that has the time; without one the name
 starts with "Ohne Datum" and a running number instead of the date.
 
@@ -222,8 +243,10 @@ politik, drogen and sex and without questions that carry an end date
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
 restart and for a new copy of the catalog. When a category is played out,
-"Von vorn" brings its questions back until the hub restarts or another group
-is picked; delete session folders to bring their questions back for good.
+tap it (or "Von vorn" on the question page): after a confirmation that names
+the group and the count, its questions come again in the picked group, also
+after a restart. Tapped in the category list, the quiz then starts. To bring back the questions of one session, delete the
+session in the group's sheet (see "Groups on the SD card").
 
 ### At the laptop
 

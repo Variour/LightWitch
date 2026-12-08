@@ -77,7 +77,7 @@ class HubLog {
         fs::FS* fs = _fs ? _fs() : nullptr;
         if (!_on || !fs) return false;
         if (!_name[0]) {
-            _makeName(millis(), _name, sizeof(_name));
+            _newName(*fs, millis());
             _save(millis());
         }
         snprintf(out, len, "%s/%s/gespielt.txt", _dir, _name);
@@ -446,7 +446,7 @@ class HubLog {
     bool _writeRow(uint32_t now) {
         fs::FS* fs = _fs ? _fs() : nullptr;
         if (!fs) return false;
-        if (!_name[0]) _makeName(now, _name, sizeof(_name));
+        if (!_name[0]) _newName(*fs, now);
         char path[sizeof(_name) + sizeof(_dir) + 16];
         snprintf(path, sizeof(path), "%s/%s/protokoll.csv", _dir, _name);
         HubGroups::makeDirs(*fs, path);
@@ -543,6 +543,19 @@ class HubLog {
         snprintf(out, len, "%s %s, %s, %lu min, %u %s", head,
                  _console ? "Konsolen-Sitzung" : "Standalone-Sitzung", people, (unsigned long)min,
                  _rounds, _rounds == 1 ? "Runde" : "Runden");
+    }
+
+    // The first name of the session's folder; " (2)" and on when a session
+    // of the same minute and size has it (short test sessions).
+    void _newName(fs::FS& fs, uint32_t now) {
+        _makeName(now, _name, sizeof(_name));
+        char path[sizeof(_name) + sizeof(_dir) + 8];
+        snprintf(path, sizeof(path), "%s/%s", _dir, _name);
+        size_t len = strlen(_name);
+        for (uint8_t n = 2; fs.exists(path) && n < 100; n++) {
+            snprintf(_name + len, sizeof(_name) - len, " (%u)", n);
+            snprintf(path, sizeof(path), "%s/%s", _dir, _name);
+        }
     }
 
     // The folder's name follows the session: date, people, length, rounds.
