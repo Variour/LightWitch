@@ -27,7 +27,7 @@ static constexpr uint8_t kMsgQuizLive = 49;
 // 50-53 are the mesh frames (src/mesh/MeshRoute.h), 60 FleetInfo; 54-59 and 61
 // are taken by the direct mode frames.
 static constexpr uint8_t kMsgQuizMarks = 62;
-static constexpr uint8_t kMsgQuizLooks = 63;
+static constexpr uint8_t kMsgQuizLooks = 64;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;

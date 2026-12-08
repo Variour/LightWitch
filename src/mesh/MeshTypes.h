@@ -79,7 +79,7 @@ enum class MsgType : uint8_t {
     // Game session: the colour marks of a move round (src/game/GameFrames.h).
     QuizMarks = 62,
     // Game session: the avatar looks of the devices (src/game/GameFrames.h).
-    QuizLooks = 63,
+    QuizLooks = 64,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
