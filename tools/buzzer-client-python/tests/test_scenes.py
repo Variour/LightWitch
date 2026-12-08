@@ -253,6 +253,25 @@ class DirectTest(BridgeTest):
         self.assertEqual(self.hub.beat(n, None), {})
         self.hub.end_direct()
 
+    def test_tilt(self) -> None:
+        n = self.visible
+        self.assertIn("tilt", self.hub.state["gateway"]["features"])
+        self.hub.begin_direct([n])
+        with self.assertRaises(ApiError) as caught:
+            self.hub.tilt(n, 50)
+        self.assertEqual(caught.exception.code, "bad_args")
+        self.hub.sim.tilt(n, 10, 10)
+        self.assertEqual(self.hub.tilt(n, 20), {})
+        first = self.events.wait("input.tilt")
+        self.assertEqual(first, {"player": n, "x": 0, "y": 0})
+        self.hub.sim.tilt(n, 40, -20)
+        moved = self.events.wait("input.tilt", lambda d: d["x"] != 0)
+        self.assertEqual(moved, {"player": n, "x": 30, "y": -30})
+        self.assertEqual(self.hub.tilt(n, 20, zero=True), {})
+        self.events.wait("input.tilt", lambda d: d["x"] == 0 and d["y"] == 0)
+        self.assertEqual(self.hub.tilt(n, None), {})
+        self.hub.end_direct()
+
     def test_anonymous_players_stay_out_of_direct_mode(self) -> None:
         with self.assertRaises(ApiError) as caught:
             self.hub.begin_direct([self.anonymous])

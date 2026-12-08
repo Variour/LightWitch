@@ -152,6 +152,7 @@ as described in [Commands](commands.md).
 | `hub.leds(player, *, fill=None, column=None, ring=None, dot=None, keys=None)` | `direct.leds` | `{}` |
 | `hub.beat(player, period, *, color=None, perfect=None, good=None, keys=None, restart=None)` | `direct.beat` | `{}`; `period` None ends the beat, see [Beat](direct.md#beat-directbeat) |
 | `hub.hold(player, ms, *, key=None, color=None)` | `direct.hold` | `{}`; `ms` None ends the hold |
+| `hub.tilt(player, hz, *, zero=None)` | `direct.tilt` | `{}`; `hz` None ends the tilt, see [Tilt](direct.md#tilt-directtilt) |
 | `hub.end_direct(players=None)` | `direct.end` | the reply; without `players` for everybody |
 | `hub.sim` | | the simulator commands, below |
 
@@ -202,6 +203,7 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 | `hub.sim.add(count=None, named=None, lead=None)` | `sim.add` | `{added}` |
 | `hub.sim.press(player, key)` | `sim.press` | `{}`; `player` is a number or a buzzer's mac |
 | `hub.sim.key(player, key, edge)` | `sim.key` | `{}`; `edge` is `down` or `up` |
+| `hub.sim.tilt(player, x, y)` | `sim.tilt` | `{}` |
 | `hub.sim.crowd(on=None, min_ms=None, max_ms=None)` | `sim.crowd` | `{on, minMs, maxMs}` |
 | `hub.sim.list()` | `sim.list` | the list of virtual buzzers |
 | `hub.sim.orient(player, orientation)` | `sim.orient` | the reply |

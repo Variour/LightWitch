@@ -45,6 +45,18 @@ export class Simulator {
   }
 
   /**
+   * Leans a virtual buzzer (`sim.tilt`); with tilt on it reports this
+   * against its posture at zeroing.
+   * @param {number|string} player player number, or the mac of a virtual buzzer
+   * @param {number} x to the right, -100 to 100
+   * @param {number} y forward, -100 to 100
+   * @returns {Promise<object>}
+   */
+  tilt(player, x, y) {
+    return this._hub.cmd('sim.tilt', { player, x, y });
+  }
+
+  /**
    * Lets every player act once per round at a random moment (`sim.crowd`).
    * @param {object} [options]
    * @param {boolean} [options.on] default true

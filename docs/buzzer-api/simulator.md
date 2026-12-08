@@ -30,6 +30,7 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r1`, `r2` in direct mode |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
 | `sim.list` | the virtual buzzers, each with its `orientation` and its `look` (below) |
+| `sim.tilt` `{player, x, y}` | leans player `player`'s buzzer (or `mac`'s): `x` to the right, `y` forward, -100 to 100; with [tilt](direct.md#tilt-directtilt) on, [`input.tilt`](events.md#inputtilt) reports it against the posture at zeroing |
 | `sim.orient` `{player, orientation}` | turns player `player`'s buzzer: `upright`, `sideways`, `sideways-left`, `flat`; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and
@@ -38,12 +39,12 @@ round `sim.press` with `buzz` during login says "here"
 ([`buzzer.pressed`](events.md#buzzerpressed)). Outside direct mode a key
 going `down` acts as a press. In [direct mode](direct.md) every edge is an
 [`input.raw`](events.md#inputraw), `sim.press` sends the key down and, 80 ms
-later, up, and the virtual buzzer runs its beat and hold on the bridge's
-clock like the firmware.
+later, up, and the virtual buzzer runs its beat, hold and tilt on the
+bridge's clock like the firmware.
 
 Every admitted virtual buzzer reports its status every 10 s, so players stay
 `online`. The simulated gateway names the features `beat`, `config`,
-`direct`, `fleet` and `scene` (`gateway.features`), checks every line like
+`direct`, `fleet`, `scene` and `tilt` (`gateway.features`), checks every line like
 the firmware and answers the [Gateway](commands.md#gateway) and
 [Fleet](commands.md#fleet) commands like the firmware. Outside a session it
 reports the fleet status of every virtual buzzer.

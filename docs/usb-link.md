@@ -873,14 +873,15 @@ firmware for them.
 | `scene` | `show` in `game round`, `game scene`, `game effect` |
 | `direct` | `game direct`, `game leds`, the events `raw` and `sensor` |
 | `beat` | `game beat`, `game hold`, the event `timing`; `game effect` reaches devices in direct mode; up to 60 devices in direct mode |
+| `tilt` | `game tilt`, the event `tilt` |
 
 A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
 with `show` fits; its lines to the computer stay below 320 bytes. A longer
 line gets `line_too_long`, "line longer than 2048 bytes".
 
-The radio frames behind these lines (message types 54-59 and 61) are in
-docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59" and
-"Beat and hold: frame 61".
+The radio frames behind these lines (message types 54-59, 61 and 65) are in
+docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59",
+"Beat and hold: frame 61" and "Tilt: frame 65".
 
 ### Layers
 
@@ -1093,6 +1094,35 @@ The beat of a device in direct mode, timed and rated on the device.
   every further press of the same full moment.
 - Comes in order with `raw` and `sensor`; the `raw` of the key edge comes as
   well.
+
+### `game tilt` (cap `tilt`)
+
+`{"ns":"game","cmd":"tilt","n":3,"hz":20,"zero":true}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode |
+| `hz` | required: 5-20 reports per second at most, or `null` to end the tilt |
+| `zero` | boolean, default false: true makes the posture now zero |
+
+- A device takes its posture as zero when the tilt starts and with `zero`;
+  a new `hz` while the tilt runs keeps the zero. At most 12 devices have
+  tilt at once (`busy`, "at most 12 devices with tilt at once").
+- Each line counts once on the device; the gateway sends it like `game
+  beat`. Reply only to a line with `id`: `{"ns":"game","ev":"tilt","id":12,"n":3}`.
+
+### Event `tilt` (cap `tilt`)
+
+`{"ns":"game","ev":"tilt","t":[[3,-12,40],[7,0,0]]}`
+
+- `t` lists `[n, x, y]` per device with tilt whose report came since the
+  last line: `x` leaning to the right, `y` forward, away from the player,
+  each -100 to 100 for 45° either way, against the posture at zeroing,
+  right and forward as the player sees the device in the orientation it had
+  then. The gateway writes at most one line per 50 ms, each device in it
+  once with its newest report.
+- A device reports `0, 0` first after zeroing, then a change of at least 2
+  at most `hz` times a second, and its tilt once a second while it stays.
 
 ## Device states (Buzzerboard, outside a game session)
 

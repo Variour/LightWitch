@@ -56,7 +56,7 @@ export function colorHex(c) {
 // What a command needs from the gateway (gateway.features).
 export function needFeature(core, name) {
   if (core.features().includes(name)) return;
-  const what = { scene: 'cannot draw scenes yet', direct: 'has no direct mode yet', beat: 'has no beat and hold in direct mode yet' }[name];
+  const what = { scene: 'cannot draw scenes yet', direct: 'has no direct mode yet', beat: 'has no beat and hold in direct mode yet', tilt: 'has no tilt in direct mode yet' }[name];
   throw new ApiError('unsupported', `the gateway firmware ${what}`);
 }
 

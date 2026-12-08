@@ -362,6 +362,20 @@ export class Hub {
   }
 
   /**
+   * Switches the tilt of a player in direct mode (`direct.tilt`): the buzzer
+   * takes its posture as zero and reports how far it leans from it, as
+   * `input.tilt` `{player, x, y}` (-100 to 100 for 45 degrees).
+   * @param {number} player number
+   * @param {object} options
+   * @param {number|null} options.hz 5-20 reports a second at most; null ends the tilt
+   * @param {boolean} [options.zero] the posture now becomes zero again
+   * @returns {Promise<object>}
+   */
+  tilt(player, { hz, zero } = {}) {
+    return this.cmd('direct.tilt', { player, hz, zero });
+  }
+
+  /**
    * Ends direct mode (`direct.end`).
    * @param {number[]} [players] default: every player in direct mode
    * @returns {Promise<object>}

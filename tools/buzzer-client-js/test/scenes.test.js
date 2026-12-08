@@ -182,3 +182,21 @@ test('direct mode: beat, hold, key edges and input.beat', async (t) => {
   assert.deepEqual(await hub.beat(a, { period: null }), {});
   await hub.endDirect();
 });
+
+test('direct mode: tilt', async (t) => {
+  const { hub, named } = await session(t, { named: 1 });
+  const [a] = named;
+  assert.ok(hub.state.gateway.features.includes('tilt'));
+  await hub.beginDirect([a]);
+  await assert.rejects(hub.tilt(a, { hz: 50 }), { code: 'bad_args' });
+  await hub.sim.tilt(a, 10, 10);
+  const tilts = collect(hub, 'input.tilt');
+  assert.deepEqual(await hub.tilt(a, { hz: 20 }), {});
+  await until(hub, () => tilts.length === 1);
+  assert.deepEqual(tilts[0], { player: a, x: 0, y: 0 }, 'the posture at the start is zero');
+  await hub.sim.tilt(a, 40, -20);
+  await until(hub, () => tilts.length === 2);
+  assert.deepEqual(tilts[1], { player: a, x: 30, y: -30 });
+  assert.deepEqual(await hub.tilt(a, { hz: null }), {});
+  await hub.endDirect();
+});
