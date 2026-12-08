@@ -102,6 +102,7 @@ They are not hardware capabilities.
 | `direct` | direct mode | #524 |
 | `scene` | scenes | #524 |
 | `beat` | beat and hold in direct mode | #528 |
+| `tilt` | tilt in direct mode | #528 |
 | `avatar` | avatar pick rounds | #534 |
 
 ## Radio frame types before 1.0
@@ -142,6 +143,7 @@ their module; the light mesh keeps its types.
 | 62 | `QuizMarks` | quiz | #530 | quiz |
 | 63 | `QuizSound` | sound | sound thread | sound |
 | 64 | `QuizLooks` | quiz | #534 | quiz |
+| 65 | `QuizTilt` | direct | #528 | direct |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
