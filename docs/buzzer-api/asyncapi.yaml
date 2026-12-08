@@ -433,13 +433,13 @@ components:
 
     HubQuestionArgs:
       type: object
-      required: [round, qid, question, answers]
+      required: [round, qid, question]
       properties:
         round: { type: integer, minimum: 1 }
         qid: { type: string, description: 'the catalog id, 1-47 bytes' }
         question: { type: string }
-        answers: { type: array, minItems: 2, maxItems: 4, items: { type: string } }
-        correct: { type: integer, minimum: 1, maximum: 4 }
+        answers: { type: array, minItems: 2, maxItems: 4, items: { type: string }, description: 'left out for a question without answers, such as an estimate' }
+        correct: { type: integer, minimum: 1, maximum: 4, description: 'only with answers' }
         category: { type: string }
         solution: { type: string }
 

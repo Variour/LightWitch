@@ -150,6 +150,12 @@ test('hub.question goes to a hub within 512 bytes; hub.group follows the hub', a
   assert.ok(new TextEncoder().encode(line.question).length <= 203);
   assert.equal(line.answers.length, 4);
   assert.equal((await t.run('hub.question', { round: 51236, qid: 'x', question: 'F?', answers: ['nur eine'] })).error.code, 'bad_args');
+  // An estimate: no answers, no correct.
+  res = await t.run('hub.question', { round: 51237, qid: 'z-t-003', question: 'Wie viele?', solution: '42' });
+  assert.deepEqual(res.data, { round: 51237, known: false });
+  const estimate = t.sent('hub', 'question').at(-1);
+  assert.deepEqual([estimate.answers, estimate.correct, estimate.solution], [undefined, undefined, '42']);
+  assert.equal((await t.run('hub.question', { round: 51238, qid: 'x', question: 'F?', correct: 1 })).error.code, 'bad_args');
   t.push({ ns: 'hub', ev: 'group', name: null });
   await t.tick(50);
   assert.deepEqual(t.events('hub.group').at(-1), { name: null });

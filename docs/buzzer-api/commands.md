@@ -255,9 +255,11 @@ error `unsupported`.
 
 `{round, qid, question, answers, correct, category, solution}`: one catalog
 question of a round, sent before the round closes. `round` is the round's
-id, `qid` the catalog's id (1-47 bytes); `question` and `answers` (2-4
-texts, in the catalog's order) are required, `correct` (1 to the number of
-answers), `category` and `solution` optional. The hub logs it with the
+id, `qid` the catalog's id (1-47 bytes), `question` its text; all three
+are required. `answers` (2-4 texts, in the catalog's order) and `correct`
+(1 to the number of answers) go with a question that has answers; leave
+both out for one without, such as an estimate on a scale. `category` and
+`solution` are optional. The hub logs it with the
 round and counts it as played in the group picked at the hub
 ([`hub.group`](events.md#hubgroup)). The bridge cuts the texts to what the
 hub keeps (question 203 bytes, each answer 83, category 31, solution 127)
