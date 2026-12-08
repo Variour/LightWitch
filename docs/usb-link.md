@@ -1446,7 +1446,9 @@ on `brightness` and `volume`.
   tries, 2 s apart, while the connection fails or GitHub answers 5xx. A
   download that breaks off (30 s without data, or the connection ends early)
   goes on from the byte where it broke off, until three tries in a row bring
-  no new bytes; before each new try WiFi has to hold for 3 s again. The fleet command does not need the
+  no new bytes; before each new try WiFi has to hold for 3 s again. A
+  device whose filesystem image fails after its firmware keeps running
+  the firmware it had, also after its next restart. The fleet command does not need the
   device's "PR installs" setting. A hub needs its WiFi set with
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep

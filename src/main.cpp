@@ -683,8 +683,10 @@ static void beginUpdateTrial() {
     }
     // The PR build that was rolled back counts as not installed, so the next
     // update of that PR installs it again (Updater::installSourceAsync()).
+    // Only at the boot right after the rollback: the bootloader's mark on
+    // the rolled-back partition stays until that partition is written again.
     auto& c = Config::get();
-    if (esp_ota_get_last_invalid_partition() && c.prTrackAssetId != 0) {
+    if (_updateRolledBack && c.prTrackAssetId != 0) {
         Logger::w("[upd] the last update was rolled back; %s counts as not installed", c.prTrack);
         c.prTrackAssetId = 0;
         Config::save();

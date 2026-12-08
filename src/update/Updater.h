@@ -6,6 +6,7 @@
 #include <Update.h>
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 
 #include <atomic>
 #include <vector>
@@ -763,6 +764,13 @@ class Updater {
             if (ok && (!scenes.empty() || !playlists.empty()) && _remountLittleFsAfterFlash()) {
                 if (!scenes.empty()) _restoreScenes(scenes);
                 if (!playlists.empty()) _restorePlaylists(playlists);
+            }
+            // Update.end() made the new firmware the one to boot: a failed
+            // update keeps the running one, also across the next restart.
+            if (!ok && _firmwareAssetId) {
+                esp_err_t err = esp_ota_set_boot_partition(esp_ota_get_running_partition());
+                Logger::w("[upd] filesystem failed, the running firmware stays: %s",
+                          esp_err_to_name(err));
             }
         }
         return ok;
