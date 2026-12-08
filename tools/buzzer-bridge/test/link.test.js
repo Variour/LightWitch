@@ -133,6 +133,24 @@ test("ping after 2 s without other lines; the pong goes on as an event", async (
   await stop();
 });
 
+test("a gateway that restarts with the port open gets hello at once", async () => {
+  const { t, link, hello, stop } = memLink();
+  hello();
+  assert.equal(link.state, "connected");
+  const sent = t.lines.length;
+  t.feed('ESP-ROM:esp32c5\r\n[I] boot\r\n\n{"ns":"link","ev":"boot"}\n');
+  assert.equal(link.state, "handshake");
+  assert.deepEqual(
+    t.lines.slice(sent).map((l) => [l.ns, l.cmd]),
+    [["link", "hello"]],
+  );
+  t.feed(
+    `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0}}\n`,
+  );
+  assert.equal(link.state, "connected");
+  await stop();
+});
+
 test("closing the port fails open requests and the next open says hello again", async () => {
   const { t, link, hello, stop } = memLink();
   hello();

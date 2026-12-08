@@ -46,6 +46,13 @@ static_assert(kDimMs > 0 && kDimMs <= 0x7FFFFFFFUL, "kDimMs fits the signed mill
 // every LED at most 1/255 (the hardware clamp of LedDriver), so what is lit
 // stays lit at the smallest LED step.
 static constexpr uint8_t kDimLevel = 1;
+// owner (2026-12-08, docs/techlog.md): power saving from the hub (op save)
+// for a device that would not last the event. Level 1 and up: every channel
+// at most kSaveLevel (2 % of 255) and dimmed kSaveDimMs after the last key,
+// movement or round; level 2 also turns the LED supply off while dimmed.
+static constexpr uint8_t kSaveLevel = 5;
+static constexpr uint32_t kSaveDimMs = 30000;
+static constexpr uint8_t kSaveMax = 2;
 // firmware: a movement for the dimmed mode. The acceleration moved this far
 // (vector length) from the reading at the last movement. The accelerometer
 // runs as in a game session (game::kLagePollMs). Not checked on hardware.
@@ -230,6 +237,9 @@ static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one 
 // firmware: the update result (green: installed or current, red: failed)
 // shows this long or until a key press, long enough to walk past every device.
 static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;
+// firmware: a fleet update still checking after this long restarts the device
+// (updErr `restarted`); every step of the check ends well before it.
+static constexpr uint32_t kUpdateCheckMs = 10UL * 60UL * 1000UL;
 
 // Auto-update (owner, 2026-12-08, docs/protocol.md "Versions and updates"):
 // a Buzzerboard on release firmware with auto-update on looks for a newer

@@ -14,8 +14,9 @@ see "Scenes and direct mode"). Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
-Builds with `FEATURE_GAME=1` (esp32dev, esp32s3, esp32c5 and the hubs
-esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
+Builds with `FEATURE_GAME=1` (esp32c5 and the hubs esp32c5-hub,
+esp32s3-hub) have the link; the lamp builds esp32c3, esp32dev and esp32s3
+do not.
 
 ## Namespaces
 
@@ -27,8 +28,11 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
 | `test` | 0 | any device | factory test |
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
 | `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
+| `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
-- `link hello` makes the device the bridge until its next restart. Its reply
+- `link hello` makes the device the bridge until its next restart, except on
+  a participant in a session: its link answers, it stays a participant (a
+  laptop it charges on cannot take it over). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
@@ -45,6 +49,9 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
 - `game` and `fleet` need a `hello` first; without it they get the error `no_hello`.
 - While the link is open, log lines stay off the port. The link closes after
   10 s without a line; send `link ping` every few seconds to keep it open.
+- At boot the device sends `{"ns":"link","ev":"boot"}` once, on a line of
+  its own. Its link is closed then: a host that kept the port open across the
+  restart sends `link hello` again.
 - Lines that are not JSON objects with `ns` (boot messages, log lines before
   the link opens) are not part of the protocol.
 
@@ -64,6 +71,9 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
+| `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
+| `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
 
 ## `game` (bridge): additions
 
@@ -424,7 +434,8 @@ its rounds and acts on the teacher device's held keys (Right = the same
 round again, buzz = close, a direction in a closed `choice` = correct). It
 stores the session and picks it up again after a restart.
 
-With a console connected the console leads. The hub applies its actions to
+With a console connected and a session the console started, the console
+leads. The hub applies its actions to
 the bridge at once and reports each in one `game hub` line, sent before the
 `session` or `state` lines the action causes. Take each
 action over as if the console had sent it. Next and back are wishes (`do`):
@@ -468,6 +479,26 @@ Presets of `did start`:
   offer the choice during login (bit 1 of `inviteFlags`, see
   [mesh-compatibility.md](mesh-compatibility.md)); a device that chooses
   its name sends `"named":true` in its next `device` line.
+
+### The hub's own session (`local`, owner 2026-12-08)
+
+A session started at the hub's screen is the hub's own, also with a
+console on the cable: the hub leads it, and the console waits until it
+ends at the hub ([hub.md](hub.md#at-the-laptop)).
+
+| Line | Meaning |
+|---|---|
+| `{"ns":"game","ev":"hub","local":true}` | the hub runs a session of its own; after `link hello` it comes before the `session` line |
+| `{"ns":"game","ev":"hub","local":false}` | that session ended; a `session` line with `"active":false` follows |
+
+While it runs:
+
+- every `game` and `hub` command answers `hub_local`; `link`, `fleet`,
+  `config` and `core` work as before
+- no `game` lines go out besides these two, and the `session` line after
+  `link hello` says `"active":false`
+- after `local` `false` the console sends its session and round again, as
+  after a restart of the gateway
 
 ### `verdict` in `game round` (race)
 
@@ -1256,6 +1287,14 @@ The beat of a device in direct mode, timed and rated on the device.
 | `charging` | USB power and no host data link (no link traffic, the USB-Serial-JTAG sees no host) | keys do nothing except Up and Down (brightness), no AP, no WiFi except for an update, charging display at low brightness, radio only for fleet frames |
 | `standby` | on battery, 8 h without key, session, USB or host link | LEDs and LED rail off, radio listens 500 ms of every second, fleet frames only |
 
+- A session invite ends `charging` while it shows: the device is `active`,
+  shows the invite ring and joins with BUZZ like a device on battery. In a
+  session a device on USB plays on; after the session it is in `charging`
+  again.
+- In `charging` and `standby` the device handles no `Presence`, `Hello` or
+  mesh beacon, but each counts as "peer heard" for the channel search, so a
+  device that boots on the charger takes the channel of the devices around it.
+
 - From `standby` a key, a session invite, USB power or a host link brings the device back.
 - Dimmed before standby: on battery, `active` or as a participant in a game
   session, after 10 min without a key press, a movement or a round the LEDs
@@ -1415,15 +1454,23 @@ on `brightness` and `volume`.
   WiFi for the update (also from charging mode), waits until the connection
   has held for 3 s, installs and restarts. A device that runs the requested
   build already stays as it is. Every request to GitHub gets up to three
-  tries, 2 s apart, while the connection fails or GitHub answers 5xx, and a
-  download that breaks off starts again, up to three times; before each new
-  try WiFi has to hold for 3 s again. The fleet command does not need the
+  tries, 2 s apart, while the connection fails or GitHub answers 5xx. A
+  download that breaks off (30 s without data, or the connection ends early)
+  goes on from the byte where it broke off, until three tries in a row bring
+  no new bytes; before each new try WiFi has to hold for 3 s again. A
+  device whose filesystem image fails after its firmware keeps running
+  the firmware it had, also after its next restart. The fleet command does not need the
   device's "PR installs" setting. A hub needs its WiFi set with
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep
-  are out and it is back on its WiFi, the hub with its own firmware file;
+  are out and it is back on its WiFi, the hub with its own firmware file.
+  A hub restarts first and installs the update right after that start,
+  which runs without web server, mDNS and ArduinoOTA; if no new firmware
+  comes of it, the hub restarts into normal operation;
   the console
-  reconnects after the bridge's restart. Without
+  reconnects after the bridge's restart. While its own update runs a
+  device starts no session (`game session` answers `updating`) and takes
+  no invite. Without
   a GitHub token each device makes one GitHub API call per update and
   downloads the files from the release's public download URLs. A new
   firmware counts as installed once it has run for 20 s: leave the devices
@@ -1466,7 +1513,7 @@ One line per device that sent a FleetStatus frame, the latest value per
 device (like `game value`): after every new frame, and all of them again
 after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 
-`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"rssi":-48,"age":2}`
+`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"usbData":false,"ibat":412,"used":0,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"rssi":-48,"age":2}`
 
 | Field | Meaning |
 |---|---|
@@ -1478,11 +1525,14 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `chg` | `charging`, `full`, `discharging`, `fault`, or `none` (no charger) |
 | `target` | `store` or `event` |
 | `usb` | USB power present |
+| `usbData` | a computer on the USB data lines (link traffic or USB frames from a host); `usb` without `usbData` is a charger |
+| `ibat` | mean battery current in mA since the device's previous status, positive while charging; `null` if unknown or from firmware without the power report ([Technical log](techlog.md)) |
+| `used` | mAh taken out since the last full charge; `null` if unknown (not full since a cold start) |
 | `wifi` | at least one WiFi network configured |
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write); the number is the count of red column LEDs |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
@@ -1563,6 +1613,39 @@ group picked at the hub.
   event without `id` after `hello` and whenever the level changes; the level
   changes only between sessions.
 
+## `core` (any device)
+
+The network key of the device on the cable ([Protocol](protocol.md#security)).
+No line carries the key. The Buzzer API has these as `network.*`.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"core","cmd":"status","id":1}` | `status`, see below |
+| `{"ns":"core","cmd":"offer","id":2}` | `{"ns":"core","ev":"offer","id":2,"created":false,"net":"5a3c","s":10}` |
+| `{"ns":"core","cmd":"pair","on":true,"id":3}` | `{"ns":"core","ev":"pair","id":3,"phase":"searching"}` |
+| `{"ns":"core","cmd":"forget","id":4}` | `{"ns":"core","ev":"forget","id":4}` |
+
+- `status`: first one line without `id` for each device in radio range
+  without a key, heard in the last 2 minutes (at most 16):
+  `{"ns":"core","ev":"keyless","mac":"…","name":"buzzer-7","board":"buzzerboard-rev1","version":"1.0.0","rssi":-58,"age":4}`,
+  then the reply
+  `{"ns":"core","ev":"status","id":1,"keyed":true,"net":"5a3c","epoch":12,"otherNet":false,"offering":false,"stats":{"sent":812,"taken":790,"otherNet":0,"check":0,"replay":41,"refused":0},"keyless":1}`.
+  `net` is the network id, `null` without a key; `otherNet` is `true` when
+  frames of another network came in the last minute; `keyless` counts the
+  `keyless` lines before the reply.
+- `offer`: sends the key for 10 s to every device without one in radio
+  range. A device without a key creates one first (`created` true); it
+  answers `other_net` instead when it heard another network in the last
+  minute. Use it once, at home, when the buzzers move to 1.0.
+- `pair`: `on` true starts pairing a device without a key (needs a key of
+  its own, else `no_key`), `false` ends it. While it runs, each change
+  comes as a line without `id`:
+  `{"ns":"core","ev":"pair","phase":"showing","mac":"…","name":"buzzer-7","dirs":["up","left","left","down"]}`.
+  `phase` is `off`, `searching`, `showing` (the person presses the centre
+  key and then `dirs` on that device), `done` or `failed`.
+- `forget`: deletes the key. The device then takes the next `offer` or a
+  pairing.
+
 ## `mesh` (any device)
 
 Multi-hop forwarding and the mesh test (docs/mesh-routing.md).
@@ -1578,7 +1661,9 @@ Multi-hop forwarding and the mesh test (docs/mesh-routing.md).
 - `test`: `mode` is `tree` (normal speed), `slow` (slow motion) or `off`;
   `s` 10-3600, default 300. The device that receives it becomes the root for
   the test, every device in reach takes the test over within about a second
-  and shows it on its LEDs until `s` runs out or `off` comes.
+  and shows it on its LEDs until `s` runs out or `off` comes. Among hubs only
+  the main hub runs it ([hub.md](hub.md#several-hubs)); a tutor hub answers
+  `hub_role`.
 - `power`: `max` puts the whole mesh on full transmit power (carried in the
   root's beacons), `auto` goes back to adaptive power. Not stored.
 - `status`:

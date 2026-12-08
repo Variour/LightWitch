@@ -109,8 +109,12 @@ They are not hardware capabilities.
 
 The first byte of every pre-1.0 frame. Types 1-36 belong to the light mesh
 of the LightWitch lamps, 37 and up to the buzzer family. From 1.0 the buzzer
-family sends core frames (`magic` 0xC1) and these types become messages of
-their module; the light mesh keeps its types.
+family sends core frames (`magic` 0xC1): each of these frames, type byte
+first, is the body of a message of the module in the last column, with
+`kind` = type. The light mesh keeps its types.
+
+A new type of the buzzer family: add it here and in `core::moduleOfType`
+(`src/core/CoreLink.h`), and keep the frame at most 226 bytes.
 
 | Type | Name | Owner | PR | 1.0 |
 |---|---|---|---|---|
@@ -123,14 +127,14 @@ their module; the light mesh keeps its types.
 | 42 | `QuizRelease` | quiz | | quiz |
 | 43 | `QuizChannel` | quiz | | quiz |
 | 44 | `FleetStatus` | fleet | | fleet |
-| 45 | `FleetCommand` | fleet | | fleet; `update` stays readable by the bridge to update pre-1.0 devices |
+| 45 | `FleetCommand` | fleet | | fleet; `update` also goes out as a pre-1.0 frame, to update pre-1.0 devices |
 | 46 | `QuizKeys` | quiz | #487 | quiz |
 | 47 | `QuizRules` | quiz | | quiz |
 | 48 | `QuizTeacher` | quiz | #506 | quiz |
 | 49 | `QuizLive` | quiz | #517 | quiz |
 | 50 | `MeshBeacon` | mesh | #507 | core |
 | 51 | `MeshTopo` | mesh | #507 | core |
-| 52 | `MeshFleetUp` | mesh | #521 | core (generic upward relay) |
+| 52 | `MeshFleetUp` | mesh | #521 | core |
 | 53 | `MeshTrace` | mesh | #507 | core |
 | 54 | `QuizShow` | direct | #524 | direct |
 | 55 | `QuizScene` | scene | #524 | scene |
@@ -138,15 +142,53 @@ their module; the light mesh keeps its types.
 | 57 | `QuizDirect` | direct | #524 | direct |
 | 58 | `QuizLeds` | direct | #524 | direct |
 | 59 | `QuizRaw` | direct | #524 | direct |
-| 60 | `FleetInfo` | fleet | #527 | core device info |
+| 60 | `FleetInfo` | fleet | #527 | fleet |
 | 61 | `QuizLocal` | direct | #528 | direct |
 | 62 | `QuizMarks` | quiz | #530 | quiz |
 | 63 | `QuizSound` | sound | #536 | sound |
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 | 65 | `QuizTilt` | direct | #528 | direct |
+| 66 | `HubSync` | hub | #541 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
+
+### Fields added at the end of frames
+
+A frame grows only at its end. Receivers read a shorter frame from older
+firmware with the added fields zero; the minimum length stays the length
+before the addition.
+
+| Frame | Added | Bytes | Minimum length | PR |
+|---|---|---|---|---|
+| 40 `QuizStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 47 | #544 |
+| 44 `FleetStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 20 | #544 |
+| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 12 | 30 | #544 |
+
+### FleetStatus flags
+
+`flags` of `FleetStatus` (type 44).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `usb` (USB power present) | |
+| 1 | `wifi` (a WiFi network configured) | |
+| 2 | `parked` | #527 |
+| 3 | `usbData` (a computer on the USB data lines) | #544 |
+| 4-7 | free | |
+
+### MeshBeacon flags
+
+`flags` of `MeshBeacon` (type 50).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `mobile` (never a parent) | #507 |
+| 1 | `powerMax` (root: whole mesh at full power) | #507 |
+| 2 | `usb` | #507 |
+| 3 | `roundOpen` | #507 |
+| 4 | `saving` (power saving, a parent only without a better way) | #544 |
+| 5-7 | free | |
 
 ## Fleet ops before 1.0
 
@@ -173,11 +215,13 @@ Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 | 16 | `volume` | #536 |
 | 17 | `autoupdate` | #522 |
 | 18 | `equip` | #522 |
+| 19 | `save` | #544 |
 
 ## Core 1 modules
 
-`module` in the core header ([Protocol](protocol.md)). Message numbers
-(`kind`) of each module are listed with the module once it is implemented.
+`module` in the core header ([Protocol](protocol.md)). Messages (`kind`)
+of the modules 1-5 are the pre-1.0 types above; core messages are listed
+below.
 
 | Id | Module | Current version |
 |---|---|---|
@@ -189,3 +233,34 @@ Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 | 5 | `sound` | 1.0 |
 | 6-254 | free | |
 | 255 | reserved | |
+
+### Core messages
+
+`kind` of module 0 ([Protocol](protocol.md#core-messages)).
+
+| Kind | Name |
+|---|---|
+| 0 | `info` |
+| 1 | `infoRequest` |
+| 2 | `unsupported` |
+| 3 | `keyOffer` |
+| 4 | `pairHello` |
+| 5 | `pairReply` |
+| 6 | `pairOpen` |
+| 7 | `pairConfirm` |
+| 8 | `pairKey` |
+| 9-49 | free |
+| 50-53 | mesh tree, types 50-53 above |
+| 54-255 | free |
+
+### Sizes in 1.0
+
+A sealed body holds 226 bytes. These frames were cut for 1.0:
+
+| Frame | Before 1.0 | 1.0 |
+|---|---|---|
+| `QuizState` | echo page 200 numbers, 248 bytes | 178 numbers, 226 bytes |
+| `QuizMarks` | 200 numbers | 178 numbers |
+| `QuizLocal` | 10 entries, 245 bytes | 9 entries, 222 bytes |
+| `QuizLooks` | 32 looks | 29 looks, 222 bytes |
+| `QuizSound` | 229 bytes of targets and steps | 207 bytes, 226 bytes in all |

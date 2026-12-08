@@ -5,6 +5,7 @@
 
 #include <functional>
 
+#include "../core/CoreLink.h"
 #include "../fleet/FleetFrames.h"
 #include "../game/GameFrames.h"
 
@@ -41,6 +42,9 @@
 //   FleetCommand on, so it also reaches devices outside the tree (charging
 //   mode and standby send no beacons). The parent of a device passes its
 //   FleetStatus on to the root, wrapped with the device's MAC (FleetUpMsg).
+// - Core frames this firmware does not know (docs/protocol.md,
+//   "Forwarding"): `down` goes on as a broadcast from a node with children,
+//   `up` to the parent; each once within kDedupMs, at most kMaxHops.
 namespace meshnet {
 
 // MsgType values (src/mesh/MeshTypes.h mirrors them).
@@ -64,6 +68,8 @@ static constexpr uint8_t kFlagMobile = 1 << 0;    // never a parent (teacher dev
 static constexpr uint8_t kFlagPowerMax = 1 << 1;  // root: whole mesh at full power
 static constexpr uint8_t kFlagUsb = 1 << 2;       // on USB power
 static constexpr uint8_t kFlagRoundOpen = 1 << 3;
+static constexpr uint8_t kFlagSaving =
+    1 << 4;  // saves power (fleet op save): a parent only without another way
 
 enum class TestMode : uint8_t { Off = 0, Tree = 1, Slow = 2 };
 
@@ -129,24 +135,31 @@ struct __attribute__((packed)) FleetUpMsg {
     uint8_t origin[6];  // the device the status is from
     uint8_t fwd;        // relays so far
     int8_t rssi;        // the status as the origin's parent received it
+    // The status as the device sent it; without the power report from older
+    // firmware (kFleetUpLenNoPower bytes in all).
     fleet::FleetStatusMsg status;
 };
-static_assert(sizeof(FleetUpMsg) == 30, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 42, "FleetUpMsg layout");
+static constexpr size_t kFleetUpLenNoPower =
+    offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
+static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
+// A frame may be longer than its struct: later versions add fields at the
+// end, and receivers skip them.
 inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 2 || d[1] != kVersion) return false;
     switch (d[0]) {
         case kMsgBeacon:
-            return len == sizeof(BeaconMsg);
+            return len >= sizeof(BeaconMsg);
         case kMsgTopo:
-            return len == sizeof(TopoMsg);
+            return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len == sizeof(FleetUpMsg) &&
+            return len >= kFleetUpLenNoPower &&
                    d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
-            return len == sizeof(TraceMsg);
+            return len >= sizeof(TraceMsg);
         default:
             return false;
     }
@@ -201,6 +214,10 @@ class Router {
         std::function<uint32_t(uint32_t lo, uint32_t hi)> randomRange;
         // A known parent changed (old may be all zero): add/remove the ESP-NOW peer.
         std::function<void(const uint8_t* oldMac, const uint8_t* newMac)> parentChanged;
+        // Sends on a sealed core frame as it came in, hops + 1 (mac null:
+        // broadcast). False if it could not be queued.
+        std::function<bool(const core::Header& h, const uint8_t* d, size_t len, const uint8_t* mac)>
+            pass;
     };
 
     struct Self {
@@ -208,6 +225,7 @@ class Router {
         uint8_t battery = kNoBattery;
         bool usb = false;
         bool mobile = false;
+        bool saving = false;  // power saving from the hub (fleet op save)
     };
 
     struct Neighbor {
@@ -286,10 +304,36 @@ class Router {
         Rx& r = _rx[(_rxHead + _rxCount) % kRxSlots];
         memcpy(r.mac, mac, 6);
         r.toMe = toMe;
+        r.pass = false;
         r.len = (uint8_t)len;
         r.rssi = rssi;
         r.at = rxMs;
         memcpy(r.data, d, len);
+        _rxCount++;
+        _unlock();
+    }
+
+    // ESP-NOW receive callback (WiFi task): a new sealed core frame with
+    // `up` or `down` that the router does not handle itself
+    // (docs/protocol.md, "Forwarding"). Copy only.
+    void pushPass(const uint8_t* mac, bool toMe, const core::Header& h, const uint8_t* d,
+                  size_t len, int8_t rssi, uint32_t rxMs) {
+        if (len > game::kMaxFrameLen || !(h.flags & (core::kUp | core::kDown))) return;
+        _lock();
+        if (_rxCount >= kRxSlots) {
+            _rxOverflow++;
+            _unlock();
+            return;
+        }
+        Rx& r = _rx[(_rxHead + _rxCount) % kRxSlots];
+        memcpy(r.mac, mac, 6);
+        r.toMe = toMe;
+        r.pass = true;
+        r.head = h;
+        r.len = (uint8_t)len;
+        r.rssi = rssi;
+        r.at = rxMs;
+        if (len) memcpy(r.data, d, len);
         _rxCount++;
         _unlock();
     }
@@ -418,6 +462,8 @@ class Router {
     struct Rx {
         uint8_t mac[6];
         bool toMe;
+        bool pass;          // a frame to send on without knowing it
+        core::Header head;  // its core header, with pass
         uint8_t len;
         int8_t rssi;
         uint32_t at;
@@ -576,6 +622,10 @@ class Router {
         if (memcmp(r.mac, _mac, 6) == 0) return;
         Neighbor* n = _find(r.mac);
         if (n) n->heardMs = now;
+        if (r.pass) {
+            _onPass(r, now);
+            return;
+        }
         uint8_t type = r.data[0];
         if (type == kMsgBeacon) {
             if (!meshFrameLenOk(r.data, r.len)) return;
@@ -669,6 +719,23 @@ class Router {
         if (r.toMe) return true;
         const Neighbor* n = _findC(r.mac);
         return n && memcmp(n->parent, _mac, 6) == 0 && _fresh(*n, _now);
+    }
+
+    // A sealed core frame the router does not handle itself. The core link
+    // dropped copies already (replay window); this one goes on once.
+    void _onPass(const Rx& r, uint32_t now) {
+        const core::Header& h = r.head;
+        if (h.hops >= core::kMaxHops || !_io.pass) return;
+        if ((h.flags & core::kDown) && _children > 0 && !isRoot()) {
+            _relayed++;
+            _act(Act::FwdDown, now);
+            _io.pass(h, r.data, r.len, nullptr);
+        }
+        if ((h.flags & core::kUp) && !isRoot() && _forwardsUp(r)) {
+            _relayed++;
+            _act(Act::FwdUp, now);
+            if (!_io.pass(h, r.data, r.len, _nb[_parent].mac)) _io.pass(h, r.data, r.len, nullptr);
+        }
     }
 
     void _onBeacon(const uint8_t* mac, const BeaconMsg& b, int8_t rssi, uint32_t now) {
@@ -805,27 +872,27 @@ class Router {
     // so a copy passed on by a relay does not count twice. The device's
     // parent passes it on toward the root, with the MAC.
     void _onFleetStatus(const Rx& r, uint32_t now) {
-        uint32_t key = _hashFleet(r.mac, r.data);
+        FleetUpMsg m{};
+        memcpy(&m.status, r.data, r.len < sizeof(m.status) ? r.len : sizeof(m.status));
+        uint32_t key = _hashFleet(r.mac, (const uint8_t*)&m.status);
         if (isRoot()) {
             _remember(key, now);
             return;
         }
         if (!_forwardsUp(r) || _seenRecently(key, now)) return;
         _remember(key, now);
-        FleetUpMsg m{};
         m.type = kMsgFleetUp;
         m.ver = kVersion;
         memcpy(m.origin, r.mac, 6);
         m.rssi = r.rssi;
-        memcpy(&m.status, r.data, sizeof(m.status));
         _relayed++;
         _act(Act::FwdUp, now);
         _sendUp((const uint8_t*)&m, sizeof(m), now);
     }
 
     void _onFleetUp(const Rx& r, uint32_t now) {
-        FleetUpMsg m;
-        memcpy(&m, r.data, sizeof(m));
+        FleetUpMsg m{};
+        memcpy(&m, r.data, r.len < sizeof(m) ? r.len : sizeof(m));
         if (memcmp(m.origin, _mac, 6) == 0) return;
         uint32_t key = _hashFleet(m.origin, (const uint8_t*)&m.status);
         if (_seenRecently(key, now)) return;
@@ -996,7 +1063,8 @@ class Router {
         }
         b.flags =
             (uint8_t)((_self.mobile ? kFlagMobile : 0) | (_powerMaxMesh() ? kFlagPowerMax : 0) |
-                      (_self.usb ? kFlagUsb : 0) | (roundOpen(now) ? kFlagRoundOpen : 0));
+                      (_self.usb ? kFlagUsb : 0) | (roundOpen(now) ? kFlagRoundOpen : 0) |
+                      (_self.saving ? kFlagSaving : 0));
         b.txDbm = _txDbm;
         b.children = _children;
         b.battery = _self.battery;
@@ -1104,7 +1172,9 @@ class Router {
             base = 32 + (-80 - rssiFull) * 64 / 12;
         int prr = n.prr < 40 ? 40 : n.prr;
         int c = base * 255 / prr;
-        if (n.battery != kNoBattery && n.battery < 15 && !(n.flags & kFlagUsb)) c += 32;
+        if ((n.battery != kNoBattery && n.battery < 15 && !(n.flags & kFlagUsb)) ||
+            (n.flags & kFlagSaving))
+            c += 32;
         if ((int32_t)(n.penaltyUntil - now) > 0) c += 64;
         return (uint16_t)(c > 0xFFF0 ? 0xFFF0 : c);
     }

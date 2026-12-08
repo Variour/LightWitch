@@ -15,6 +15,9 @@
 #include "MeshCrypto.h"
 #include "MeshTypes.h"
 #include "PeerRegistry.h"
+#if FEATURE_GAME
+#include "../core/CoreLink.h"
+#endif
 
 #ifndef FEATURE_GAME
 #error "set FEATURE_GAME to 0 or 1 in the env's build_flags (platformio.ini)"
@@ -110,6 +113,11 @@ class MeshManager {
     // The same for fleet frames (src/fleet/FleetFrames.h), with the sender.
     using FleetFrameCb =
         std::function<void(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi)>;
+    // A core message (docs/protocol.md, "Core messages") or a frame of a
+    // module, major or kind this firmware does not know, from the receive
+    // task. The body is valid during the call only.
+    using CoreCb =
+        std::function<void(const uint8_t* mac, bool toMe, const core::Received& r, int8_t rssi)>;
 #endif
 
     void setOnPeerHeard(PeerHeardCb cb) { _onPeerHeard = cb; }
@@ -157,6 +165,14 @@ class MeshManager {
     void setOnFleetFrame(FleetFrameCb cb) { _onFleetFrame = cb; }
     void setOnRouteFrame(RouteFrameCb cb) { _onRouteFrame = cb; }
     void setOnSendResult(SendResultCb cb) { _onSendResult = cb; }
+    // The core link packs and checks every frame of the buzzer family;
+    // without it none goes out.
+    void setCore(core::Link* link) { _core = link; }
+    void setOnCore(CoreCb cb) { _onCore = cb; }
+    void setOnPass(CoreCb cb) { _onPass = cb; }
+    // Pre-1.0 FleetStatus and FleetInfo frames: devices that still need the
+    // update to 1.0, for the device lists only.
+    void setOnLegacyFleet(FleetFrameCb cb) { _onLegacyFleet = cb; }
 
     // Quiet: a game session owns the radio. Only quiz frames and fleet
     // commands (fleet `brightness` reaches a session) are sent and handled;
@@ -557,7 +573,7 @@ class MeshManager {
     // receive path applies.
     void broadcastQuizFrame(const uint8_t* data, size_t len) {
         if (!_ready || !game::quizFrameLenOk(data, len)) return;
-        _send(data, len);
+        _sendGame(nullptr, data, len);
     }
 
     // Sends one mesh routing frame (src/mesh/MeshRoute.h), a relayed quiz
@@ -565,16 +581,14 @@ class MeshManager {
     // of the receive path.
     void broadcastRouteFrame(const uint8_t* data, size_t len) {
         if (!_ready || !_routeFrameOk(data, len)) return;
-        _send(data, len);
+        _sendGame(nullptr, data, len);
     }
 
     // Sends one routing or quiz frame to one peer (added with addUnicastPeer).
     // False if ESP-NOW did not take it; then no send result follows.
     bool unicastRouteFrame(const uint8_t* mac, const uint8_t* data, size_t len) {
         if (!_ready || !_routeFrameOk(data, len)) return false;
-        if (_quiet && !_quietType(data[0])) return false;
-        if (!_quiet && _fleetOnly) return false;
-        return esp_now_send(mac, data, len) == ESP_OK;
+        return _sendGame(mac, data, len);
     }
 
     // The routing parent: an ESP-NOW peer on the current channel, unencrypted.
@@ -592,10 +606,44 @@ class MeshManager {
         esp_now_del_peer(mac);
     }
 
-    // Sends one fleet frame after the same framing check the receive path applies.
+    // Sends one fleet frame after the same framing check the receive path
+    // applies. A FleetCommand `update` also goes out as a pre-1.0 frame, so
+    // devices before 1.0 update to it (docs/protocol.md, "Migration").
     void broadcastFleetFrame(const uint8_t* data, size_t len) {
         if (!_ready || !fleet::fleetFrameLenOk(data, len)) return;
-        _send(data, len);
+        _sendGame(nullptr, data, len);
+        if (data[0] == fleet::kMsgFleetCommand &&
+            data[offsetof(fleet::FleetCommandMsg, op)] == (uint8_t)fleet::Op::Update)
+            esp_now_send(_bcast, (uint8_t*)data, len);
+    }
+
+    // A core message, sealed when this device has the network key (mac null:
+    // broadcast). False when nothing went out.
+    bool sendCore(core::Kind kind, uint8_t flags, const uint8_t* body, size_t len,
+                  const uint8_t* mac = nullptr) {
+        if (!_ready || !_core) return false;
+        uint8_t out[core::kFrameMax];
+        size_t n = _core->wrapCore(kind, flags, body, len, out);
+        return n && esp_now_send(mac ? mac : _bcast, out, n) == ESP_OK;
+    }
+
+    // A core message that always goes out unsealed: the key offer and the
+    // pairing messages.
+    bool sendOpen(core::Kind kind, const uint8_t* body, size_t len) {
+        if (!_ready || !_core) return false;
+        uint8_t out[core::kFrameMax];
+        size_t n = _core->wrapOpen(kind, body, len, out);
+        return n && esp_now_send(_bcast, out, n) == ESP_OK;
+    }
+
+    // Sends on a sealed core frame as it came in, hops + 1 (mac null:
+    // broadcast).
+    bool sendPass(const core::Header& h, const uint8_t* body, size_t len,
+                  const uint8_t* mac = nullptr) {
+        if (!_ready || !_core) return false;
+        uint8_t out[core::kFrameMax];
+        size_t n = _core->wrapPass(h, body, len, out);
+        return n && esp_now_send(mac ? mac : _bcast, out, n) == ESP_OK;
     }
 #endif
 
@@ -665,6 +713,10 @@ class MeshManager {
     FleetFrameCb _onFleetFrame;
     RouteFrameCb _onRouteFrame;
     SendResultCb _onSendResult;
+    core::Link* _core = nullptr;
+    CoreCb _onCore;
+    CoreCb _onPass;
+    FleetFrameCb _onLegacyFleet;
 #endif
 
     // ── Config push encryption (issue #252) ───────────────────────────────────
@@ -700,21 +752,37 @@ class MeshManager {
 
     static MeshManager* _instance;
 
+    static constexpr uint8_t _bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+
+    // The light mesh's frames, as they are.
     void _send(const void* data, size_t len) {
-        static const uint8_t bcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 #if FEATURE_GAME
-        uint8_t type = ((const uint8_t*)data)[0];
-        if (_quiet && !_quietType(type)) return;
-        if (!_quiet && _fleetOnly && !fleet::isFleetFrameType(type)) return;
+        if (_quiet || _fleetOnly) return;
 #endif
-        esp_now_send(bcast, (uint8_t*)data, len);
+        esp_now_send(_bcast, (uint8_t*)data, len);
     }
 
 #if FEATURE_GAME
+    // A frame of the buzzer family as a core frame (mac null: broadcast).
+    bool _sendGame(const uint8_t* mac, const uint8_t* data, size_t len) {
+        uint8_t type = data[0];
+        if (_quiet && !_quietType(type)) return false;
+        if (!_quiet && _fleetOnly && !fleet::isFleetFrameType(type)) return false;
+        if (!_core) return false;
+        uint8_t out[core::kFrameMax];
+        size_t n = _core->wrap(data, len, out);
+        return n && esp_now_send(mac ? mac : _bcast, out, n) == ESP_OK;
+    }
+
     // What a device in a game session sends and handles.
     static bool _quietType(uint8_t type) {
         return game::isQuizType(type) || type == fleet::kMsgFleetCommand ||
                type == fleet::kMsgFleetInfo || meshnet::isMeshType(type);
+    }
+
+    // A type of the buzzer family's pre-1.0 frames.
+    static bool _buzzerType(uint8_t type) {
+        return game::isQuizType(type) || fleet::isFleetFrameType(type) || meshnet::isMeshType(type);
     }
 
     static bool _routeFrameOk(const uint8_t* data, size_t len) {
@@ -722,6 +790,17 @@ class MeshManager {
         if (meshnet::isMeshType(data[0])) return meshnet::meshFrameLenOk(data, len);
         if (data[0] == fleet::kMsgFleetCommand) return fleet::fleetFrameLenOk(data, len);
         return game::quizFrameLenOk(data, len);
+    }
+
+    // Charging mode and standby leave Presence, Hello and mesh beacons
+    // alone, but they still count as "peer heard" for the channel lock: a
+    // device that boots on the charger searches the channel too and finds
+    // the hub and the active devices that way.
+    static void _heardFleetOnly(const uint8_t* mac, uint8_t type) {
+        if (_instance->_quiet || !_instance->_fleetOnly || !_instance->_onPeerHeard) return;
+        if (type == (uint8_t)MsgType::Presence || type == (uint8_t)MsgType::Hello ||
+            type == meshnet::kMsgBeacon)
+            _instance->_onPeerHeard(mac);
     }
 
     // What a device in a game session or in fleet-only mode handles.
@@ -1044,7 +1123,18 @@ class MeshManager {
         const uint8_t* mac = info->src_addr;
         MsgType type = (MsgType)data[0];
 #if FEATURE_GAME
-        if (!_instance->_receives(data[0])) return;
+        if (data[0] == core::kMagic) {
+            _onCoreFrame(info, data, len);
+            return;
+        }
+        if (_buzzerType(data[0])) {
+            _onLegacy(info, data, len);
+            return;
+        }
+        if (!_instance->_receives(data[0])) {
+            _heardFleetOnly(mac, data[0]);
+            return;
+        }
 #endif
 
         switch (type) {
@@ -1361,7 +1451,58 @@ class MeshManager {
                     _instance->_onGenericEvent(mac, m->eventType, m->payload);
                 break;
             }
+            default:
+                Logger::w("[mesh] unknown msg type %u len %d", (uint8_t)type, len);
+                break;
+        }
+    }
+
 #if FEATURE_GAME
+    // A core frame: checked, opened and handed on by kind.
+    static void _onCoreFrame(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+        core::Link* link = _instance->_core;
+        if (!link || len > (int)core::kFrameMax) return;
+        uint8_t buf[core::kFrameMax];
+        memcpy(buf, data, (size_t)len);
+        core::Received r = link->unwrap(buf, (size_t)len, millis());
+        int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;
+        bool toMe = _toMe(info);
+        switch (r.what) {
+            case core::Received::What::Message:
+                if (!_instance->_receives(r.body[0])) {
+                    _heardFleetOnly(info->src_addr, r.body[0]);
+                    return;
+                }
+                _onGameFrame(info, r.body, (int)r.len);
+                return;
+            case core::Received::What::Core:
+            case core::Received::What::Pass:
+                if (_instance->_onCore) _instance->_onCore(info->src_addr, toMe, r, rssi);
+                // Sealed frames with up or down go on, whatever their kind.
+                if (r.sealed && (r.h.flags & (core::kUp | core::kDown)) && _instance->_onPass)
+                    _instance->_onPass(info->src_addr, toMe, r, rssi);
+                return;
+            default:
+                return;
+        }
+    }
+
+    // A pre-1.0 frame of the buzzer family: only FleetStatus and FleetInfo,
+    // for the device lists.
+    static void _onLegacy(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+        if (data[0] != fleet::kMsgFleetStatus && data[0] != fleet::kMsgFleetInfo) return;
+        if (!fleet::fleetFrameLenOk(data, (size_t)len)) return;
+        if (data[0] == fleet::kMsgFleetStatus && _instance->_onPeerHeard)
+            _instance->_onPeerHeard(info->src_addr);
+        int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;
+        if (_instance->_onLegacyFleet) _instance->_onLegacyFleet(info->src_addr, data, len, rssi);
+    }
+
+    // A 1.0 module message, in its pre-1.0 layout.
+    static void _onGameFrame(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+        const uint8_t* mac = info->src_addr;
+        MsgType type = (MsgType)data[0];
+        switch (type) {
             case MsgType::QuizInvite:
             case MsgType::QuizState:
             case MsgType::QuizReport:
@@ -1383,7 +1524,8 @@ class MeshManager {
             case MsgType::QuizMarks:
             case MsgType::QuizSound:
             case MsgType::QuizLooks:
-            case MsgType::QuizTilt: {
+            case MsgType::QuizTilt:
+            case MsgType::HubSync: {
                 if (!game::quizFrameLenOk(data, (size_t)len)) return;
                 int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;
                 if (_instance->_onRouteFrame)
@@ -1415,12 +1557,11 @@ class MeshManager {
                 if (_instance->_onFleetFrame) _instance->_onFleetFrame(mac, data, len, rssi);
                 break;
             }
-#endif
             default:
-                Logger::w("[mesh] unknown msg type %u len %d", (uint8_t)type, len);
-                break;
+                return;
         }
     }
+#endif
 
     static void _onSent(const esp_now_send_info_t* info, esp_now_send_status_t status) {
 #if FEATURE_GAME

@@ -17,8 +17,10 @@
 // Fades (the idle breath of the own colours, the charging glow, the gateway
 // pulse) run at a fine level with 8 fractional bits and are dithered by
 // chain index (led/Dither.h), so at low brightness they glide instead of
-// stepping (Timo, 2026-11-10). The column's colours are dithered at rest
-// too, so a glow starts and ends on the LEDs' resting values.
+// stepping (Timo, 2026-11-10). The level's colours rest at whole LED values,
+// rounded per channel, so its hue runs in order from LED1 at every
+// brightness (columnColor()); a glow fades between two such values, dithered,
+// so it starts and ends on the LEDs' resting values.
 namespace fleet {
 
 using game::Rgb;
@@ -86,12 +88,25 @@ inline Rgb levelFine(Rgb c, uint16_t lvl, uint8_t led) {
             dither::channel(dither::scale(c.b, lvl), led)};
 }
 
+// From a at w = 0 to b at w = 256, per channel, dithered on chain LED led.
+inline Rgb blendFine(Rgb a, Rgb b, uint16_t w, uint8_t led) {
+    auto ch = [&](uint8_t x, uint8_t y) {
+        return dither::channel((uint16_t)((int32_t)x * 256 + ((int32_t)y - x) * w), led);
+    };
+    return {ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)};
+}
+
 // Level LED n (0 = the first LED of the level): red through yellow to green.
 inline Rgb columnGradient(uint8_t n) {
     uint16_t t = (uint16_t)((uint32_t)n * 510 / (game::kScoreCount - 1));
     if (t <= 255) return Rgb{255, (uint8_t)t, 0};
     return Rgb{(uint8_t)(510 - t), 255, 0};
 }
+
+// Level LED n at lvl: columnGradient(n) rounded per channel, so along the
+// level each channel changes in order, at every brightness (Timo,
+// 2026-12-08).
+inline Rgb columnColor(uint8_t n, uint8_t lvl) { return levelRounded(columnGradient(n), lvl); }
 
 // percent of lvl, at least min.
 inline uint8_t shareOf(uint8_t lvl, uint8_t percent, uint8_t min) {
@@ -113,7 +128,7 @@ inline uint8_t chargeGlowLevel(uint8_t lvl) {
 }
 
 // Battery level on the column at barLevel(lvl), filling from LED1, red at
-// LED1 to green at the USB-C end (columnGradient), status dot at barLevel(lvl)
+// LED1 to green at the USB-C end (columnColor), status dot at barLevel(lvl)
 // in the colour of the level's last LED. While the battery charges with at
 // least kFlowMinMa, the level shows at chargeFillLevel(lvl) and its last
 // kChargeGlowLeds LEDs glow up together to chargeGlowLevel(lvl) once per
@@ -125,17 +140,14 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, Rgb* px, 
     if (n == 0) return;
     bool charging = ibatMa >= kFlowMinMa;
     uint8_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
-    for (uint8_t i = 0; i < n; i++) {
-        uint8_t led = columnLedFromLed1(i);
-        px[led] = levelFine(columnGradient(i), dither::fine(fill), led);
-    }
+    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnColor(i, fill);
     if (charging) {
-        uint16_t glow =
-            softPulse(now, kTipGlowMs, dither::fine(fill), dither::fine(chargeGlowLevel(lvl)));
+        uint16_t w = softPulse(now, kTipGlowMs, 0, 256);
+        uint8_t glow = chargeGlowLevel(lvl);
         uint8_t from = n > kChargeGlowLeds ? (uint8_t)(n - kChargeGlowLeds) : 0;
         for (uint8_t i = from; i < n; i++) {
             uint8_t led = columnLedFromLed1(i);
-            px[led] = levelFine(columnGradient(i), glow, led);
+            px[led] = blendFine(columnColor(i, fill), columnColor(i, glow), w, led);
         }
     }
     px[game::kStatusDot] = levelRounded(columnGradient(n - 1), barLevel(lvl));
@@ -149,15 +161,11 @@ inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, Rgb* px
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
-    for (uint8_t i = 0; i < n; i++) {
-        uint8_t led = columnLedFromLed1(i);
-        px[led] = levelFine(columnGradient(i), dither::fine(kOffLevel), led);
-    }
+    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnColor(i, kOffLevel);
     if (charging && n > 0) {
         uint8_t led = columnLedFromLed1(n - 1);
-        px[led] = levelFine(
-            columnGradient(n - 1),
-            softPulse(now, kTipGlowMs, dither::fine(kOffLevel), dither::fine(kOffTipLevel)), led);
+        px[led] = blendFine(columnColor(n - 1, kOffLevel), columnColor(n - 1, kOffTipLevel),
+                            softPulse(now, kTipGlowMs, 0, 256), led);
     }
 }
 
@@ -215,10 +223,8 @@ inline void renderCharging(const ChargeView& v, uint32_t now, Rgb* px, uint8_t l
     if (v.charge == Charge::Full) {
         Rgb green = level(game::colorRgb(Color::Green), lvl);
         if (v.fullForMs < kFullColumnMs)
-            for (uint8_t i = 0; i < game::kScoreCount; i++) {
-                uint8_t led = columnLedFromLed1(i);
-                px[led] = levelFine(columnGradient(i), dither::fine(chargeFillLevel(lvl)), led);
-            }
+            for (uint8_t i = 0; i < game::kScoreCount; i++)
+                px[columnLedFromLed1(i)] = columnColor(i, chargeFillLevel(lvl));
         px[game::kStatusDot] = green;
         return;
     }

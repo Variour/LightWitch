@@ -53,6 +53,7 @@ struct HubDev {
     bool autoUpdate;  // FleetInfo: auto-update on
     // Details (FleetInfo kind details), valid with detailsKnown.
     bool detailsKnown;
+    uint32_t detailsAgeS;  // seconds since the details came in
     uint32_t uptimeS;
     uint8_t resetReason;  // esp_reset_reason_t
     uint16_t heapKb;      // free internal heap
@@ -60,6 +61,36 @@ struct HubDev {
     int8_t txDbm;
     uint8_t channel;
     uint16_t errors;  // fleet::kErr* bits
+    // Battery (2026-12-08, docs/techlog.md, HubEnergy): the runtime left in
+    // minutes as estimated from the device's reports, 0 = unknown (no
+    // report yet, on USB); a computer on its USB data lines
+    // (fleet::kFlagUsbData); the mean drain in mA, 0 = unknown; the usable
+    // capacity learned from its count, 0 = none yet.
+    uint16_t runtimeMin;
+    bool usbData;
+    uint16_t drainMa;
+    uint16_t capMah;
+    uint8_t updErr;  // fleet::UpdateError of its last fleet update
+    // Charge target (fleet::Target): 0 store (about 80 %), 1 event (full),
+    // 0xFF = unknown.
+    uint8_t chargeTarget;
+    // Minutes a full charge to the store / event target lasts in a session
+    // (HubEnergy::fullRuntimeMin), for choosing the target.
+    uint16_t fullStoreMin;
+    uint16_t fullEventMin;
+    // Why the hub marks it with "!" (kWarn* bits, docs/techlog.md): its
+    // runtime left is below HubView::needMin, or its learned capacity is
+    // well below the others'.
+    uint8_t warn;
+    static constexpr uint8_t kWarnNeed = 1u << 0;
+    static constexpr uint8_t kWarnWeakCell = 1u << 1;
+    // Power saving level 0-2 from its report (HubDevOp::Save), and the
+    // runtime left estimated for level 1 and 2 (savedRuntimeMin), 0 = unknown.
+    uint8_t save;
+    uint16_t saveMin[2];
+    // The level the hub offers at "!" (saveOffer): 1, or 2 when level 1
+    // does not reach the need (owner, 2026-12-08); 0 = none.
+    uint8_t saveOffer;
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -97,6 +128,10 @@ struct HubView {
     uint16_t sessionId = 0;
     bool console = false;  // console connected over USB (gateway link open)
     bool leads = false;    // the hub leads: no console, it admits and runs rounds
+    // The session started at the hub (owner, 2026-12-08): the hub leads, a
+    // console on the cable waits until it ends (consoleWaits; console false).
+    bool local = false;
+    bool consoleWaits = false;
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -114,6 +149,20 @@ struct HubView {
     uint16_t present = 0;   // members heard within kPresentMs
     uint16_t lowBattery = 0;
     uint16_t nearby = 0;  // heard, not in the session
+    // The shortest runtime left among the heard devices on battery (in the
+    // session, else all), in minutes, 0 = none known; weakest = its index in
+    // dev, -1 = none.
+    uint16_t weakestMin = 0;
+    int16_t weakest = -1;
+    uint16_t storeTarget = 0;  // heard devices that charge to the store target only
+    // The weakest heard device's minutes from a full charge to the store /
+    // event target, 0 = no device.
+    uint16_t fleetStoreMin = 0;
+    uint16_t fleetEventMin = 0;
+    // How long the event still runs, in minutes (HubCmd Need), 0 = not set;
+    // shortCount = devices whose runtime left is below it.
+    uint16_t needMin = 0;
+    uint8_t shortCount = 0;
 
     // Round
     game::RoundType type = game::RoundType::Idle;
@@ -183,6 +232,19 @@ struct HubView {
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
     int16_t groupAt = -1;  // index of the current level, -1 = top level
+    // A level's sessions (HubSessions), listed on HubCmd Sessions: newest
+    // first, with the catalog questions each played.
+    static constexpr uint8_t kSessions = 64;
+    bool sessListed = false;
+    int16_t sessLevel = -1;  // the level listed: index in groups, -1 = top
+    uint8_t sessSerial = 0;  // HubCmd SessionDelete names it
+    uint8_t sessCount = 0;
+    uint16_t sessTotal = 0;  // folders on the card (more than sessCount when cut)
+    const char* sessName[kSessions] = {};
+    uint16_t sessPlayed[kSessions] = {};
+    uint8_t groupSubs = 0;  // levels inside sessLevel
+    uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
+    uint8_t groupFail = 0;  // counts up when a group change at the hub fails
 
     // Pairing (Lehrer anlernen)
     bool pairing = false;
@@ -192,6 +254,21 @@ struct HubView {
     int16_t pairBestDev = -1;  // index into dev
     bool pairDone = false;
 
+    // Taking in a device without the network key (core::Manager pairing,
+    // docs/protocol.md "Pairing"). main.cpp fills it where the radio core is
+    // built in; without it joinAvailable stays false and the hub offers none.
+    bool joinAvailable = false;
+    bool joinKeyed = false;  // the hub has a network key
+    // core::pair::Hub::Phase: 0 idle, 1 searching, 2 showing, 3 done, 4 failed.
+    uint8_t joinPhase = 0;
+    uint8_t joinDirs[4] = {};  // showing: the directions, 0 up, 1 right, 2 down, 3 left
+    char joinName[17] = "";    // showing and done: the device's name
+    // Setting up the network at the hub (owner, 2026-12-08; HubCmd NetSetup).
+    bool netOffering = false;  // the hub offers its key to devices without one
+    bool netOther = false;     // another network was heard in the last minute
+    uint8_t netKeyless = 0;    // devices without a key heard in the last 2 min
+    uint8_t netId[2] = {};     // the network's id, with joinKeyed
+
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
     bool offChannel = false;
@@ -199,6 +276,20 @@ struct HubView {
     // The hub
     uint32_t fw = 0;
     bool usbPower = true;
+
+    // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
+    char selfName[16] = {};    // this hub's name (display/HubName.h)
+    uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
+    bool mainHeard = false;    // tutor: a main hub is in reach
+    char mainName[16] = {};    // tutor: its name
+    bool mainConsole = false;  // tutor: a console leads at the main hub
+    bool otherMain = false;    // main: another main hub is in reach
+    char otherName[16] = {};   // its name
+    uint8_t tutors = 0;        // main: tutor hubs in reach
+    uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
+    // The hub's own update runs (GameManager::updating): no session starts.
+    bool updating = false;
+    int8_t updatePct = -1;  // download progress 0-100, -1 before the download
 
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
@@ -210,6 +301,7 @@ struct HubView {
         session = false;
         console = consoleUp;
         leads = !consoleUp;
+        local = consoleWaits = false;
         type = game::RoundType::Idle;
         phase = game::Phase::Closed;
         round = 0;
@@ -330,7 +422,9 @@ struct HubView {
 };
 
 // What the hub's touch screen asks for; main.cpp hands each one to the
-// game controller (HubGame) or the fleet.
+// game controller (HubGame) or the fleet. A tutor hub sends some to the main
+// hub (game::HubRequestMsg): the Kind values travel on the radio, so new
+// kinds go at the end.
 struct HubCmd {
     enum class Kind : uint8_t {
         None,
@@ -359,11 +453,26 @@ struct HubCmd {
         QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
         QuizReset,  // a: category id; its played questions come again
         GroupPick,  // a: index in HubView::groups, 0xFF = no group
-        GroupNew,   // a new folder "Gruppe N", picked at once
+        GroupNew,   // a: the level it goes in (index), 0xFF = the top; the
+                    // name typed (HubUi::takeText); picked at once
         Avatars,    // a: 1 players pick a figure at session start, 0 devices keep their own
         PickStart,  // a pick round now (players pick or change their figure)
         UpdateAll,  // `update` to every outdated device (HubDevices::updateOutdated)
         Equip,      // mac; a: caps::kEquip* entry, b: value
+        JoinStart,  // take in a device without the network key (HubView join*)
+        JoinStop,
+        Role,      // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
+        NetSetup,  // creates the network key if there is none, offers it for 10 s
+        // a: fleet::Target, to every device outside a session (devices in a
+        // session keep theirs)
+        ChargeAll,
+        Need,           // b: minutes the event still runs, 0 = not set (HubView::needMin)
+        ShowWeakest,    // a: count, b: seconds; the devices with the least runtime blink
+        Sessions,       // a: level (index, 0xFF = top); lists its sessions (HubView sess*)
+        SessionDelete,  // a: HubView::sessSerial, b: index; frees its questions
+        GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
+        GroupDelete,    // a: level (index) with its sessions
+        HubName,        // this hub's name, to the name typed (HubUi::takeText)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -377,6 +486,7 @@ static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymo
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).
 enum class HubDevOp : uint8_t {
+    Charge = 2,  // b: fleet::Target (0 store, 1 event); not in a session
     Off = 3,
     Identify = 6,  // b: seconds
     Light = 7,     // b: 1 on, 0 off
@@ -387,6 +497,7 @@ enum class HubDevOp : uint8_t {
     Reboot = 12,
     Info = 13,
     AutoUpdate = 17,  // b: 1 on, 0 off
+    Save = 19,        // b: power saving 0 off, 1 gentle, 2 strong; also in a session
 };
 
 }  // namespace display

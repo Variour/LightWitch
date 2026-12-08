@@ -78,10 +78,15 @@ class Link : public Bridge::Listener {
         std::function<uint16_t()> loadNumber;       // 0 = none
         std::function<void(uint16_t)> storeNumber;
         std::function<bool()> participantBusy;  // in a session as participant
+        std::function<bool()> updating;         // the device's own update runs
         std::function<void()> becameBridge;     // first `link hello` since boot
         std::function<uint32_t()> rxOverflow;
         // The hub asked this device to join (`"hub":true` on its join line).
         std::function<bool(const uint8_t* mac)> hubJoin;
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        // Hub: why it takes no console session now, nullptr = it takes one.
+        std::function<const char*()> sessionRefusal;
+#endif
     };
 
     ~Link() override { delete[] _queue; }
@@ -124,6 +129,13 @@ class Link : public Bridge::Listener {
         if (p < 0 || t < 0) return false;
         l.style = (uint8_t)(p | t << 4);
         return true;
+    }
+
+    // Once at boot: a host that kept the port open across the restart says
+    // `link hello` again on this line. It starts on a line of its own.
+    void announceBoot() {
+        static const char kLine[] = "\n{\"ns\":\"link\",\"ev\":\"boot\"}\n";
+        _write(kLine, sizeof(kLine) - 1);
     }
 
     // Log output stays off the port while a link session is open.
@@ -184,6 +196,23 @@ class Link : public Bridge::Listener {
     bool secret() const { return !_hiddenWanted; }
     // A `game session` line without id, after the hub changed the session.
     void sendSession() { _sendSession(ReqId{}, false); }
+    // The hub runs a session it started itself (owner, 2026-12-08): the
+    // console waits until it ends at the hub. Game commands answer
+    // `hub_local`, game lines stay off the port, and a `game hub` line with
+    // `local` tells the console when this starts and ends.
+    void setHubLocal(bool on) {
+        if (on == _hubLocal) return;
+        _hubLocal = on;
+        if (!on) {
+            // Presses of the hub's session do not go to the console.
+            while (_bridge->keyCount()) _bridge->popKey();
+            while (_bridge->liveCount()) _bridge->popLive();
+            while (_bridge->rawCount()) _bridge->popRaw();
+        }
+        _sendHubLocal();
+        if (!on) _sendSession(ReqId{}, false);
+    }
+    bool hubLocal() const { return _hubLocal; }
 
     // ── For extensions ───────────────────────────────────────────────────────
     void emit(JsonDocument& d) { _enqueue(d); }
@@ -217,7 +246,7 @@ class Link : public Bridge::Listener {
 
     // ── Bridge::Listener ─────────────────────────────────────────────────────
     void onJoin(const Bridge::JoinInfo& j) override {
-        if (!_helloDone) return;
+        if (!_gameOpen()) return;
         char mac[18], n[8], bat[8], lage[24], keymap[32], ident[kIdentPartMax];
         formatMac(j.mac, mac);
         _numOrNull(n, j.n != 0, j.n);
@@ -239,7 +268,7 @@ class Link : public Bridge::Listener {
     }
 
     void onTeacher(uint16_t n, const uint8_t* mac, uint8_t key, bool hold) override {
-        if (!_helloDone) return;
+        if (!_gameOpen()) return;
         JsonDocument d;
         _head(d, "game", "teacher", ReqId{});
         char m[18];
@@ -252,7 +281,7 @@ class Link : public Bridge::Listener {
     }
 
     void onAdmitted(const ReqId& id, const uint8_t* mac, uint16_t n) override {
-        if (!_helloDone) return;
+        if (!_gameOpen()) return;
         JsonDocument d;
         _head(d, "game", "admitted", id);
         char m[18];
@@ -263,7 +292,7 @@ class Link : public Bridge::Listener {
     }
 
     void onAdmitTimeout(const ReqId& id, const uint8_t*, uint16_t) override {
-        if (!_helloDone) return;
+        if (!_gameOpen()) return;
         _error(id, "admit_timeout", "game", "admit", nullptr,
                "device did not confirm the admission within 5 s");
     }
@@ -289,6 +318,7 @@ class Link : public Bridge::Listener {
     bool _helloDone = false;
     bool _everBridge = false;
     bool _hub = false;
+    bool _hubLocal = false;  // setHubLocal
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _tiltLineAt = 0;  // the last `tilt` line
@@ -372,6 +402,18 @@ class Link : public Bridge::Listener {
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
+    // Game lines go to the console: after its hello, unless the hub runs a
+    // session of its own.
+    bool _gameOpen() const { return _helloDone && !_hubLocal; }
+
+    void _sendHubLocal() {
+        if (!_helloDone) return;
+        JsonDocument d;
+        _head(d, "game", "hub", ReqId{});
+        d["local"] = _hubLocal;
+        _enqueue(d);
+    }
+
     void _close() {
         _active = false;
         _closing = false;
@@ -417,11 +459,13 @@ class Link : public Bridge::Listener {
             _qCount--;
         }
         if (_closing || !_helloDone) return;
-        if (!_flushKeys()) return;
-        if (!_flushLive()) return;
-        if (!_flushRaw()) return;
-        if (!_flushTilt()) return;
-        if (!_flushBridgeTable()) return;
+        if (!_hubLocal) {
+            if (!_flushKeys()) return;
+            if (!_flushLive()) return;
+            if (!_flushRaw()) return;
+            if (!_flushTilt()) return;
+            if (!_flushBridgeTable()) return;
+        }
         if (_ext) _ext->flushTable(*this, _now);
     }
 
@@ -725,10 +769,12 @@ class Link : public Bridge::Listener {
     }
 
     void _sendSession(const ReqId& id, bool forceInactive) {
-        if (!_helloDone) return;
+        // The end of the hub's own session: setHubLocal(false) reports it.
+        if (!_helloDone || (_hubLocal && forceInactive)) return;
         JsonDocument d;
         _head(d, "game", "session", id);
-        bool active = _bridge->active() && !forceInactive;
+        // The hub's own session is not the console's.
+        bool active = _bridge->active() && !forceInactive && !_hubLocal;
         d["session"] = active || forceInactive ? _bridge->sessionId() : 0;
         d["channel"] = active || forceInactive ? _bridge->channel() : 0;
         d["fleet"] = active || forceInactive ? _bridge->fleet() : 0;
@@ -845,6 +891,9 @@ class Link : public Bridge::Listener {
         if ((isGame || scope == Extension::Scope::Bridge) && !_helloDone)
             return _error(id, "no_hello", ns, cmd, nullptr, "send link hello first");
         if (isGame) return _gameCmd(o, cmd, id, now);
+        if (_hubLocal && strcmp(ns, "hub") == 0)
+            return _error(id, "hub_local", ns, cmd, nullptr,
+                          "the hub runs a session of its own; end it at the hub");
         _ext->command(*this, ns, cmd, o, id, now);
     }
 
@@ -864,7 +913,10 @@ class Link : public Bridge::Listener {
                 _error(id, "version", "link", "hello", nullptr, "supported link version: 0");
                 return;
             }
-            if (!_everBridge) {
+            // A participant in a session keeps its role: the link answers,
+            // but the device does not become the bridge (a laptop it charges
+            // on, say). Leaving the session restarts it.
+            if (!_everBridge && !(_io.participantBusy && _io.participantBusy())) {
                 _everBridge = true;
                 if (_io.becameBridge) _io.becameBridge();
             }
@@ -910,9 +962,11 @@ class Link : public Bridge::Listener {
             }
             d["uptimeMs"] = now;
             _enqueue(d);
+            // The hub runs a session of its own: the console waits.
+            if (_hubLocal) _sendHubLocal();
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
-            if (_bridge->active()) _sendState(ReqId{}, false, now);
+            if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
             _bridge->markAllDirty();
             _tallyPending = true;
             if (_ext) _ext->onHello();
@@ -940,6 +994,9 @@ class Link : public Bridge::Listener {
     }
 
     void _gameCmd(JsonObjectConst o, const char* cmd, const ReqId& id, uint32_t now) {
+        if (_hubLocal)
+            return _error(id, "hub_local", "game", cmd, nullptr,
+                          "the hub runs a session of its own; end it at the hub");
         if (strcmp(cmd, "session") == 0) return _cmdSession(o, id, now);
         if (strcmp(cmd, "end") == 0) {
             if (_bridge->end(id, now) != Bridge::Err::None)
@@ -997,6 +1054,13 @@ class Link : public Bridge::Listener {
         if (_io.participantBusy && _io.participantBusy())
             return _error(id, "session_active", "game", "session", nullptr,
                           "this device is a participant in a session");
+        if (_io.updating && _io.updating() && !_bridge->active())
+            return _error(id, "updating", "game", "session", nullptr,
+                          "this device installs an update; start the session once it is back");
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        if (const char* why = _io.sessionRefusal ? _io.sessionRefusal() : nullptr)
+            return _error(id, "hub_role", "game", "session", nullptr, why);
+#endif
         switch (_bridge->session((uint16_t)session, (uint8_t)channel, (uint16_t)fleet,
                                  login.as<bool>(), now)) {
             case Bridge::Err::None:

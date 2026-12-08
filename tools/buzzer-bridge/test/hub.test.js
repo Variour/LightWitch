@@ -168,3 +168,56 @@ test('hub.question needs a hub', async () => {
   assert.equal((await t.run('hub.question', { round: 1, qid: 'a', question: 'F?', answers: ['A', 'B'] })).error.code, 'unsupported');
   assert.equal((await t.run('state.get')).data.gateway.group, undefined);
 });
+
+// A session started at the hub (`local`, owner 2026-12-08): the gateway
+// refuses game commands until it ends there, then takes the bridge's again.
+const NO_SESSION = { ns: 'game', ev: 'session', session: 0, channel: 0, fleet: 0, login: false, active: false, anonymity: 'hidden', ask: false };
+const refuseWhileLocal = (local) => (c) =>
+  local.on && (c.ns === 'game' || c.ns === 'hub')
+    ? [{ ns: 'link', ev: 'error', id: c.id, code: 'hub_local', refNs: c.ns, refCmd: c.cmd, msg: 'the hub runs a session of its own; end it at the hub' }]
+    : undefined;
+
+test('hub local after the hello: connected with hubLocal, no session taken, session.open refused', async () => {
+  const local = { on: true };
+  const t = await scriptedReady({ replay: [hub({ local: true }), NO_SESSION], answer: refuseWhileLocal(local) });
+  const status = t.events('bridge.status').at(-1);
+  assert.equal(status.connected, true);
+  assert.equal(status.hubLocal, true);
+  assert.equal(t.bridge.core.snapshot().session.active, false);
+  const err = (await t.run('session.open')).error;
+  assert.equal(err.code, 'hub_local');
+  // The hub's session ends: the gateway is free again.
+  local.on = false;
+  t.push(hub({ local: false }), NO_SESSION);
+  await t.tick(50);
+  assert.equal(t.events('bridge.status').at(-1).hubLocal, undefined);
+  assert.equal((await t.run('session.open')).error, undefined);
+});
+
+test('hub local during the bridge session: it waits, then goes out again with its round', async () => {
+  const local = { on: false };
+  const t = await scriptedReady({ answer: refuseWhileLocal(local) });
+  await t.run('session.open');
+  const start = await t.run('round.start', { preset: 'choice', answers: 3 });
+  const sessions = t.sent('game', 'session').length;
+  const rounds = t.sent('game', 'round').length;
+  // The gateway lost the session and the hub started one of its own.
+  local.on = true;
+  t.push(hub({ local: true }), NO_SESSION);
+  await t.tick(50);
+  assert.equal(t.events('bridge.status').at(-1).hubLocal, true);
+  assert.equal(t.sent('game', 'session').length, sessions, 'nothing sent while the hub plays');
+  assert.equal(t.bridge.core.snapshot().session.active, true, 'the bridge keeps its session');
+  local.on = false;
+  t.push(hub({ local: false }), NO_SESSION);
+  await t.tick(50);
+  assert.equal(t.sent('game', 'session').length, sessions + 1, 'the session went out again');
+  assert.equal(t.sent('game', 'round').length, rounds + 1, 'and its round');
+  assert.equal(t.sent('game', 'round').at(-1).round, start.data.round);
+  assert.equal(t.events('bridge.status').at(-1).hubLocal, undefined);
+  assert.equal(t.events('gateway.restarted').length, 0, 'the gateway did not restart');
+  // A real restart later still says so.
+  t.push(NO_SESSION);
+  await t.tick(50);
+  assert.equal(t.events('gateway.restarted').length, 1);
+});

@@ -21,21 +21,44 @@ Two boards run the hub firmware:
 Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd-3.5.md),
 [ESP32-S3 hub](boards/waveshare-esp32-s3-touch-lcd-3.5.md).
 
+### The hub's name
+
+Each hub has a name: the title of its Hub tab and the name the other hubs
+show (`HubSync`). A hub that still has the default
+`light-` name takes one of Hubi, Hubsi, HubiQui, Hubo, Hubert, Hubine,
+Hubbel and Hubertine at its next start, picked by the last byte of its MAC.
+To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
+two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
+at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
+space as "-" (`src/config/HostName.h`, for every device).
+
 ## Run a session at the hub
 
 The hub runs a session and its rounds from its screen, also without a
-laptop. With the console connected the console leads, and the hub's
-actions reach the console as well ([usb-link.md](usb-link.md), "The hub's
-own actions").
+laptop. A session the console starts is the console's: the console leads,
+and the hub's actions reach the console as well ([usb-link.md](usb-link.md),
+"The hub's own actions"). A session started at the hub is the hub's own:
+the hub leads it, and a console on the cable waits until it ends
+([At the laptop](#at-the-laptop)).
 
-The screen has four tabs:
+The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Live | the session: login, rounds, results; "Sitzung starten" without a console |
-| Geräte | every device in reach and in the session, with its state; tap one for its menu |
-| Funk | radio channel, signal, mesh analysis (start and stop) |
-| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness and Figuren (Fest or Wählen) |
+| Live | the session: login, rounds, results; "Sitzung starten" and "Quiz starten" outside a session |
+| Geräte | every device in reach and in the session, with its state; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
+| Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness (kept after a restart) and Figuren (Fest or Wählen) |
+
+The header names the session and opens its sheet (login, teachers, end,
+what anonymous means: Verborgen or Geheim). At the right it shows the
+round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
+no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
+a button sent something. At the far right sits the logo (the card's, else
+the ring); tapping it opens Info: what the hub does, its firmware, role,
+network, SD card and whether a laptop is connected. Rows that open a choice
+carry a pencil (change) or a plus (add) at their right end. Long lists page
+with an arrow left and right of "Seite 1/3". Devices show the figure's name
+from the card ("Löwe"), else the name from their network name.
 
 The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. With figures on the SD card (see
@@ -45,7 +68,7 @@ white ring when the device has answered, a green or copper ring for a right
 or wrong answer, a dashed ring when it is out of reach, and a second ring
 for a teacher device. Anonymous devices stay neutral with their number.
 
-1. "Sitzung starten", then "Anmeldung auf". Each player presses a direction
+1. "Sitzung starten", then "Anmeldung öffnen". Each player presses a direction
    key on their buzzer and is in.
 2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
    Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
@@ -85,10 +108,25 @@ card and can sit inside each other, up to four levels deep:
 ```
 
 - On the Live tab tap the "Gruppe" line before "Sitzung starten" and pick a
-  level. "Ohne Gruppe" is the top level. "Neue Gruppe" makes a folder
-  "Gruppe N" inside the picked level; rename it on a computer.
-- The hub stays on the picked level after a restart. The level changes only
-  between sessions.
+  level. "Ohne Gruppe" is the top level.
+- "Neue Gruppe" asks for a name on the keyboard and where the group goes:
+  "Oberste Ebene" or inside the picked group. The new group is picked at
+  once.
+- The pencil of a group opens its sheet; the pick stays as it is:
+  - Name: rename it; its sessions, questions and subgroups stay in it.
+  - Sitzungen: its sessions, newest first, with date, people, minutes,
+    rounds and the catalog questions each played. Tap one to delete it with
+    its log; its questions count as not played again.
+  - Untergruppen: the groups inside it; the plus makes one there.
+  - Eigene Fragen: the files in its own `fragen` folder.
+  - Gruppe löschen: deletes it with its sessions; when it was picked, the
+    level above is picked. Delete its subgroups first. A group with files
+    in its own `fragen` folder is deleted on a computer.
+- Names: up to 31 characters, without `/ \ : * ? " < > |`, not `fragen` or
+  `sitzungen`, and different from the groups beside it. The keyboard names
+  the reason in the field when a name cannot be taken.
+- The hub stays on the picked level after a restart. Groups change only
+  between sessions: a session that starts closes their sheets.
 - A level plays the questions in its own `fragen` folder and in the `fragen`
   folders of every level above it: 5A plays the catalog, the school's
   questions and its own.
@@ -97,8 +135,13 @@ card and can sit inside each other, up to four levels deep:
   school ("Schule") gets no question that 5A or 5B has seen; 5A gets none that
   the school asked; 5B still gets the questions only 5A played. "Ohne Gruppe"
   counts every session on the card.
-- Delete a session's folder to bring its questions back, for example after a
-  test session.
+- Delete a session (at the hub or its folder on a computer) to bring its
+  questions back, for example after a test session.
+- "Von vorn" on a played-out category brings its questions back at the
+  picked level only, also after a restart: `vonvorn.txt` in the level's
+  folder (at the top level in the card's top folder) holds one line
+  `<hash> <plays>` per question, the plays it forgives. A question asked
+  again after that counts as played. The sessions and their logs stay.
 - Questions a console asks count the same way when the console sends them
   to the hub (`hub question`, see [usb-link.md](usb-link.md)).
 
@@ -114,7 +157,8 @@ sitzungen/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden/
 ```
 
 The name grows with the session (participants, minutes, rounds) and says
-"Konsolen-Sitzung" once a console led it. The date comes from the clock the
+"Konsolen-Sitzung" once a console led it. A second session with the same
+name gets " (2)" at the end. The date comes from the clock the
 hub gets over WLAN or from a buzzer that has the time; without one the name
 starts with "Ohne Datum" and a running number instead of the date.
 
@@ -130,6 +174,41 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 `gespielt.txt` lists the session's catalog questions, one hash of the round
 id per line. On the ESP32-S3 hub eject the drive on the laptop before the
 session, so the hub can write to the card.
+
+### Battery of the devices
+
+Each device row shows the battery: on battery the percent and the runtime
+left ("35 min", "3:20 h"), "LÄDT" on a charger, "USB-MODE" with a computer
+on its data lines. "!" marks a device that will not last as long as the
+event still runs, or whose cell holds clearly less than the others'.
+
+Live shows the device that runs out first ("Rose hält noch 1:29 h").
+Tapping the row opens the sheet "Akku":
+
+- **Wie lange läuft es noch?**: 1 h, 2 h, 4 h, 8 h, 1 Tag or Offen. The
+  hub then names the devices that fall short and marks them with "!". The
+  choice holds until the hub restarts.
+- **Nachladen**: "Leuchten lassen" makes the 1 to 10 devices that run out
+  first blink for 60 s, also in a session, and the sheet names them. Bring
+  them for charging and hand out charged ones.
+- **Ladeziel für alle**: "80 %" or "Voll" for every device outside a
+  session, with how long the weakest one lasts on a full charge. With a
+  need beyond the 80 % runtime the hub highlights "Voll".
+
+A device with "!" offers power saving on its card: first the gentle level
+(at most 2 % brightness, dimming 30 s after a round, a relay for others
+only without another way), the strong one (its LED strip also off while
+dimmed) only when the gentle one does not reach the need.
+
+## Technical log
+
+Every hub also writes a technical log to the SD card, one file per day in
+`/technik/`: per device and minute the battery, current, consumption,
+reception and mesh way, the latency of the presses per mesh depth, and
+events such as restarts, update errors and devices that went missing. It
+holds no answers. [Technical log](techlog.md) lists the columns and how the
+hub estimates the runtime left; `tools/techlog/techlog.py` turns the files
+into a forecast per use case.
 
 ## Quiz at the hub
 
@@ -175,8 +254,44 @@ politik, drogen and sex and without questions that carry an end date
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
 restart and for a new copy of the catalog. When a category is played out,
-"Von vorn" brings its questions back until the hub restarts or another group
-is picked; delete session folders to bring their questions back for good.
+tap it (or "Von vorn" on the question page): after a confirmation that names
+the group and the count, its questions come again in the picked group, also
+after a restart. Tapped in the category list, the quiz then starts. To bring back the questions of one session, delete the
+session in the group's sheet (see "Groups on the SD card").
+
+### At the laptop
+
+With the console connected (owner, 2026-12-08), Live says "Laptop
+verbunden": start the session in the console on the laptop. "Sitzung hier"
+and "Quiz hier" start one at the hub anyway, for example with the laptop
+only as a power supply. While that session runs:
+
+- the hub leads it as without a laptop; Live says "Der Laptop wartet, bis
+  du hier beendest."
+- the console's commands for the game answer `hub_local`, and the game's
+  lines stay off the cable ([usb-link.md](usb-link.md), "The hub's own
+  session")
+- "Sitzung beenden" at the hub ends it. The console then takes the cable
+  again with its own session, if it has one.
+
+A session the hub started keeps this after a restart of the hub.
+
+### Set up the network
+
+The devices take the hub's messages only with the same network key
+([protocol.md](protocol.md)). Without a key the header says KEIN NETZ and
+Live says "Noch kein Funknetz":
+
+1. "Netz einrichten": the hub creates a key and offers it for 10 seconds.
+   Every device without a key in radio reach takes it.
+2. More devices later: Hub, Funknetz, "Schlüssel verteilen" offers the key
+   again for 10 seconds.
+3. A device that has the key of another network: Geräte, Alle Geräte, Gerät
+   aufnehmen.
+
+When the hub heard another network in the last minute it creates no key of
+its own: take it into that network at the other hub with Gerät aufnehmen.
+The console does the same with `core offer` over the cable.
 
 ## Devices
 
@@ -184,7 +299,7 @@ Tap a device on the Geräte tab:
 
 | Button | The device |
 |---|---|
-| Zeigen | blinks amber for a few seconds |
+| Blinken | blinks amber for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
 | Als Lehrer / Als Spieler | becomes the teacher device, or a player again |
 | Anonym | plays anonymously in this session |
@@ -196,6 +311,8 @@ Tap a device on the Geräte tab:
 | Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
+| Mehr > Ladeziel | charges to about 80 % or full, with how long a full charge lasts in a session; outside a session |
+| Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 The list shows each device's firmware version beside its name, and
 "veraltet" when it is older than the newest version the hub knows (its own
@@ -224,6 +341,63 @@ with "Lehrer hinzufügen":
   shows, in that order, on the buzzer that should become the teacher
   device. A wrong key starts the sequence again.
 
+## Several hubs
+
+One hub leads, the others read along. Each hub has a role, kept over
+restarts. Set it on the Hub tab: tap the row "Rolle". With a second main
+hub in reach, Live offers "Dieses Gerät zum Tutor-Hub machen", and a tutor
+hub without a main hub offers "Zum Haupt-Hub machen".
+
+| Role | What it does |
+|---|---|
+| Haupt-Hub (main hub, the default) | starts the session, the quiz mode and the mesh analysis, takes the console's session, is the root of the mesh, writes the session log |
+| Tutor-Hub | shows the main hub's session live and sends its actions to the main hub |
+
+Keep one main hub per room and make every further hub a tutor hub. Connect
+the console to the main hub. Keep the hubs on the same radio channel (Hub,
+Funknetz shows it in a session): connect them to the same WLAN.
+
+A main hub that runs a session, its own or the console's, keeps its role:
+end the session first. A console on the cable without a session does not
+block the change.
+
+### At the tutor hub
+
+- Live and Geräte show the main hub's session: the round, its results, the
+  members and, when the main hub has one, the round's question. After the
+  members come the devices only the tutor hub hears. Anonymous devices come
+  without name and figure, as on the main hub.
+- The header shows TUTOR. Before the main hub's session starts, Live shows
+  the main hub's name.
+- These actions go to the main hub, which carries them out as if tapped
+  there: Anmeldung, start and close a round, the right answer, the verdict,
+  Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
+  the device menu (light, park, teacher, …), take a device out or in, the
+  mesh analysis, Ausschalten for all and asking anonymous players. An action
+  for a round that has moved on by then is dropped, so two people tapping at
+  once start one round, not two.
+- Only the main hub ends the session, switches Verborgen and Geheim and
+  Figuren, starts the quiz mode, picks a group and updates all devices.
+- Light on or off for all, pairing and a device's equipment act from the
+  tutor hub directly.
+- Geräte, Alle Geräte shows the mesh analysis the main hub runs; its tree
+  shows on the main hub.
+
+### Cases
+
+| Case | What the hubs do |
+|---|---|
+| Two main hubs in reach, no session | neither starts a session, the quiz mode or the mesh analysis; Live names the other one and offers "Dieses Gerät zum Tutor-Hub machen" |
+| A second main hub comes into reach of a running session | the session goes on; the second hub starts none |
+| Console at a tutor hub | `game session` and `mesh test` answer `hub_role` ([usb-link.md](usb-link.md#errors)); connect the console to the main hub |
+| Console at the main hub | the console leads, the tutor hub shows its session as on the main hub |
+| Tutor hub without a main hub in reach | Live shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
+| The main hub goes off or out of reach | after 5 s the tutor hub shows no session |
+| Outside a session | hubs hear each other in direct reach only; in a session the tutor hub follows the main hub anywhere in the mesh |
+
+Run one console or one hub session per room: a buzzer or lamp with a
+console at its USB port leads a session of its own as well.
+
 ## Look and figures from the SD card
 
 The firmware brings a neutral look: dark grey, an amber accent, a ring as
@@ -234,7 +408,7 @@ missing stays neutral.
 
 ```
 /stil/stil.json           colours of the screen
-/stil/logo.bin            logo for the start page and the Hub tab
+/stil/logo.bin            logo for the Info sheet and the header
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
 /figuren/icons-20.bin
@@ -277,8 +451,9 @@ figure with its device number.
 | 3 × C | the colours as R, G, B |
 | per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
 
-Image 0 is the start page's logo (at most 280 × 120 px), image 1 the Hub
-tab's (at most 60 × 30 px).
+Image 0 is the Info sheet's logo (at most 280 × 120 px), image 1 the
+header's (at most 60 × 30 px). The hub scales a logo down to fit its place:
+296 × 64 px in Info, 28 × 28 px in the header.
 
 `figuren.json`:
 
@@ -347,8 +522,11 @@ or `firmware-esp32s3-hub.bin` from the release. It needs a WiFi network with
 internet access on 2.4 GHz.
 
 The console's update for all devices updates the hub too when the hub is
-the bridge: the hub sends the update to the buzzers, then installs its own
-file and restarts. Enter the hub's WiFi over USB with `config wifi`
+the bridge: the hub sends the update to the buzzers, restarts, installs its
+own file and restarts again. Until then Live shows "Update läuft" with the
+download's progress, and the hub starts no session. The start for the
+update runs without the web interface; an update that ends without a new
+firmware restarts the hub into normal operation. Enter the hub's WiFi over USB with `config wifi`
 ([usb-link.md](usb-link.md)), the same as on a buzzer.
 
 ## USB drive (ESP32-S3 hub)

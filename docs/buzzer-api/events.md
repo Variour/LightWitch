@@ -32,6 +32,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
 | `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
+| `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
 
 | Feature | The gateway |
@@ -350,7 +351,20 @@ report and all of them again after the gateway's hello:
 | `firmware` | build id |
 | `update` | last fleet update: `idle`, `checking`, `downloading`, `installing`, `failed` |
 | `progress` | update progress 0-100 |
-| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`), or null |
+| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`, `lookup_failed`, `no_file`, `download_failed`, `rolled_back`, `restarted`), or null |
 | `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
 | `rssi` | signal of its last report at the gateway in dBm |
 | `age` | seconds since that report |
+
+## Network
+
+### `network.pair`
+
+A change of the gateway's pairing ([`network.pair`](commands.md#network)):
+
+| Field | Meaning |
+|---|---|
+| `phase` | `off`, `searching` (no device without a key answered yet), `showing` (the person presses the directions on the device), `done` (the device has the key) or `failed` (ended without a key: start it again) |
+| `buzzer` | the device being paired, with `showing` and `done`, else null |
+| `name` | its name, or null |
+| `directions` | with `showing`: the four directions (`up`, `right`, `down`, `left`) to press after the device's centre key, else null |

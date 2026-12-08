@@ -52,6 +52,8 @@ class HubGroups {
     }
 
     bool cardPresent() const { return _present; }
+    // The card's file system, nullptr without a card.
+    fs::FS* fs() const { return _fs ? _fs() : nullptr; }
     // Every level on the card, parents before their children.
     uint8_t count() const { return _count; }
     const char* path(uint8_t i) const { return i < _count ? _levels[i] : ""; }
@@ -75,27 +77,158 @@ class HubGroups {
         Logger::i("[group] %s", _cur[0] ? _cur : "top level");
     }
 
-    // A new level "Gruppe N" (the lowest free N) inside the current level,
-    // picked at once.
-    bool create() {
+    // The index of level `path` in the list, -1 when it is not there or
+    // "" (the top level).
+    int16_t indexOf(const char* path) const {
+        for (uint8_t i = 0; path[0] && i < _count; i++)
+            if (strcmp(_levels[i], path) == 0) return i;
+        return -1;
+    }
+
+    // A new level `name` (owner, 2026-12-08: named at the hub) at the top
+    // (parent 0xFF) or inside level `parent`, picked at once. false: no
+    // card, a name not allowed (validName) or taken, the list full, too
+    // deep.
+    bool create(const char* name, uint8_t parent) {
         fs::FS* fs = _fs ? _fs() : nullptr;
-        if (!fs || _count >= kMax || _depthOf(_cur) + 1 >= kDepth) return false;
-        char rel[kPathLen + 16], dir[kPathLen + 32];
-        for (uint8_t n = 1; n < 100; n++) {
-            int len = _cur[0] ? snprintf(rel, sizeof(rel), "%s/Gruppe %u", _cur, n)
-                              : snprintf(rel, sizeof(rel), "Gruppe %u", n);
-            if (len <= 0 || len >= kPathLen) return false;
-            snprintf(dir, sizeof(dir), "%s/%s", kRoot, rel);
-            if (fs->exists(dir)) continue;
-            makeDirs(*fs, dir);
-            if (!fs->mkdir(dir)) return false;
-            _count = 0;
-            _scanAll(*fs);
-            for (uint8_t i = 0; i < _count; i++)
-                if (strcmp(_levels[i], rel) == 0) select(i);
-            return true;
+        if (parent != 0xFF && parent >= _count) return false;
+        const char* in = parent == 0xFF ? "" : _levels[parent];
+        if (!fs || _count >= kMax || !validName(name)) return false;
+        if (in[0] && _depthOf(in) + 1 >= kDepth) return false;
+        char rel[kPathLen + 40], dir[kPathLen + 56];
+        int len = in[0] ? snprintf(rel, sizeof(rel), "%s/%s", in, name)
+                        : snprintf(rel, sizeof(rel), "%s", name);
+        if (len <= 0 || len >= kPathLen) return false;
+        snprintf(dir, sizeof(dir), "%s/%s", kRoot, rel);
+        if (_taken(in, name, nullptr) || fs->exists(dir)) return false;
+        makeDirs(*fs, dir);
+        if (!fs->mkdir(dir)) return false;
+        _rescanAndPick(*fs, rel);
+        Logger::i("[group] new %s", rel);
+        return true;
+    }
+
+    // Renames level i; its sessions, its questions and the levels inside it
+    // move along, and so does the pick. `to` gets the new path.
+    bool rename(uint8_t i, const char* name, char* to, size_t toLen) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs || i >= _count || !validName(name)) return false;
+        char old[kPathLen], rel[kPathLen + 40], from[kPathLen + 16], dst[kPathLen + 56];
+        strlcpy(old, _levels[i], sizeof(old));
+        const char* slash = strrchr(old, '/');
+        size_t pl = slash ? (size_t)(slash - old) : 0;
+        int len = pl ? snprintf(rel, sizeof(rel), "%.*s/%s", (int)pl, old, name)
+                     : snprintf(rel, sizeof(rel), "%s", name);
+        if (len <= 0 || len >= kPathLen) return false;
+        strlcpy(to, rel, toLen);
+        if (strcmp(rel, old) == 0) return true;
+        // The deepest level inside it still fits kPathLen.
+        size_t on = strlen(old);
+        for (uint8_t k = 0; k < _count; k++)
+            if (_inside(_levels[k], old) && strlen(_levels[k]) - on + (size_t)len >= kPathLen)
+                return false;
+        char parent[kPathLen];
+        snprintf(parent, sizeof(parent), "%.*s", (int)pl, old);
+        if (_taken(parent, name, old)) return false;
+        snprintf(from, sizeof(from), "%s/%s", kRoot, old);
+        snprintf(dst, sizeof(dst), "%s/%s", kRoot, rel);
+        // FAT ignores case: "5a" to "5A" is the same folder.
+        if (strcasecmp(from, dst) != 0 && fs->exists(dst)) return false;
+        if (!fs->rename(from, dst)) return false;
+        Logger::i("[group] %s renamed to %s", old, rel);
+        char cur[kPathLen];
+        if (strcmp(_cur, old) == 0 || _inside(_cur, old))
+            snprintf(cur, sizeof(cur), "%s%s", rel, _cur + on);
+        else
+            strlcpy(cur, _cur, sizeof(cur));
+        _rescanAndPick(*fs, cur);
+        return true;
+    }
+
+    // Deletes level i with its sessions; the level above it is picked when
+    // it was. Not with levels inside it or files in its own fragen folder
+    // (those come from a computer).
+    bool remove(uint8_t i) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs || i >= _count || subLevels(i) || ownFiles(*fs, i)) return false;
+        char rel[kPathLen], dir[kPathLen + 16], path[kPathLen + 32];
+        strlcpy(rel, _levels[i], sizeof(rel));
+        snprintf(dir, sizeof(dir), "%s/%s", kRoot, rel);
+        snprintf(path, sizeof(path), "%s/sitzungen", dir);
+        removeTree(*fs, path);
+        snprintf(path, sizeof(path), "%s/vonvorn.txt", dir);
+        if (fs->exists(path)) fs->remove(path);
+        snprintf(path, sizeof(path), "%s/fragen", dir);
+        if (fs->exists(path)) fs->rmdir(path);
+        if (!fs->rmdir(dir)) {
+            Logger::w("[group] %s: folder not empty", rel);
+            return false;
         }
-        return false;
+        Logger::i("[group] %s deleted", rel);
+        char cur[kPathLen];
+        const char* slash = strrchr(rel, '/');
+        if (strcmp(_cur, rel) == 0)
+            snprintf(cur, sizeof(cur), "%.*s", slash ? (int)(slash - rel) : 0, rel);
+        else
+            strlcpy(cur, _cur, sizeof(cur));
+        _rescanAndPick(*fs, cur);
+        return true;
+    }
+
+    // Levels inside level i.
+    uint8_t subLevels(uint8_t i) const {
+        uint8_t n = 0;
+        for (uint8_t k = 0; i < _count && k < _count; k++) n += _inside(_levels[k], _levels[i]);
+        return n;
+    }
+
+    // Files in level i's own fragen folder.
+    uint16_t ownFiles(fs::FS& fs, uint8_t i) const {
+        if (i >= _count) return 0;
+        char path[kPathLen + 24];
+        snprintf(path, sizeof(path), "%s/%s/fragen", kRoot, _levels[i]);
+        File d = fs.open(path);
+        if (!d || !d.isDirectory()) return 0;
+        uint16_t n = 0;
+        for (File f = d.openNextFile(); f; f = d.openNextFile())
+            if (!f.isDirectory() && _leaf(f.name())[0] != '.') n++;
+        return n;
+    }
+
+    // A level's name as typed at the hub: 1-31 bytes, not only spaces, no
+    // character FAT refuses, not a folder name a level uses itself.
+    static bool validName(const char* name) {
+        size_t len = strlen(name);
+        if (!len || len > kNameMax || name[0] == '.' || name[0] == ' ' || name[len - 1] == ' ')
+            return false;
+        for (const char* p = name; *p; p++)
+            if ((uint8_t)*p < 0x20 || strchr("/\\:*?\"<>|", *p)) return false;
+        return !reserved(name) && strcasecmp(name, "fragen") != 0 &&
+               strcasecmp(name, "sitzungen") != 0;
+    }
+    static constexpr uint8_t kNameMax = 31;
+
+    // Deletes a folder with everything in it (at most four levels down).
+    static bool removeTree(fs::FS& fs, const char* path, uint8_t depth = 0) {
+        File d = fs.open(path);
+        if (!d) return true;
+        if (!d.isDirectory()) {
+            d.close();
+            return fs.remove(path);
+        }
+        char sub[256];
+        bool ok = true;
+        for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+            snprintf(sub, sizeof(sub), "%s/%s", path, _leaf(f.name()));
+            bool dir = f.isDirectory();
+            f.close();
+            if (dir)
+                ok = depth < 4 && removeTree(fs, sub, depth + 1) && ok;
+            else
+                ok = fs.remove(sub) && ok;
+        }
+        d.close();
+        return fs.rmdir(path) && ok;
     }
 
     // The folder of a level: "" for the top level, else "/gruppen/<level>".
@@ -126,11 +259,8 @@ class HubGroups {
     // Calls fn(level) for every level below the current one.
     template <typename Fn>
     void eachDescendant(Fn fn) const {
-        size_t n = strlen(_cur);
-        for (uint8_t i = 0; i < _count; i++) {
-            const char* l = _levels[i];
-            if (n == 0 || (strncmp(l, _cur, n) == 0 && l[n] == '/')) fn(l);
-        }
+        for (uint8_t i = 0; i < _count; i++)
+            if (!_cur[0] || _inside(_levels[i], _cur)) fn(_levels[i]);
     }
 
     // Creates the folders of `path` up to its last part.
@@ -164,10 +294,44 @@ class HubGroups {
         const char* s = strrchr(path, '/');
         return s ? s + 1 : path;
     }
+    // `path` is a level inside `level` (at any depth).
+    static bool _inside(const char* path, const char* level) {
+        size_t n = strlen(level);
+        return n && strncmp(path, level, n) == 0 && path[n] == '/';
+    }
     static uint8_t _depthOf(const char* path) {
         uint8_t d = 0;
         for (; *path; path++) d += *path == '/';
         return d;
+    }
+
+    // A level right inside `parent` ("" = the top) is named `name`, case
+    // ignored as on FAT; `except` (a path) does not count.
+    bool _taken(const char* parent, const char* name, const char* except) const {
+        size_t pl = strlen(parent);
+        for (uint8_t i = 0; i < _count; i++) {
+            const char* l = _levels[i];
+            if (except && strcmp(l, except) == 0) continue;
+            const char* leaf = _leaf(l);
+            size_t at = (size_t)(leaf - l);
+            bool inside = pl ? at == pl + 1 && strncmp(l, parent, pl) == 0 : at == 0;
+            if (inside && strcasecmp(leaf, name) == 0) return true;
+        }
+        return false;
+    }
+
+    // Lists the levels again and picks `rel` ("" = the top level, also when
+    // `rel` is gone). Counts the generation up also when the pick stays:
+    // folders of the played lists may have moved.
+    void _rescanAndPick(fs::FS& fs, const char* rel) {
+        _count = 0;
+        _scanAll(fs);
+        bool found = !rel[0];
+        for (uint8_t i = 0; i < _count && !found; i++) found = strcmp(_levels[i], rel) == 0;
+        strlcpy(_cur, found ? rel : "", sizeof(_cur));
+        _gen++;
+        _save();
+        Logger::i("[group] %s", _cur[0] ? _cur : "top level");
     }
 
     void _save() {

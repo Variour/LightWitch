@@ -51,10 +51,12 @@ enum class UpdateError : uint8_t {
     Lookup = 5,      // the release lookup at GitHub failed
     NoFile = 6,      // the release has no file for this build
     Download = 7,    // the download or writing it to the flash failed
+    RolledBack = 8,  // the new firmware restarted during its trial, the old one runs
+    Restarted = 9,   // the device restarted while it checked or downloaded
 };
 static constexpr const char* kUpdateErrorNames[] = {
-    "none",   "no_wifi",       "wifi_failed", "low_battery",
-    "failed", "lookup_failed", "no_file",     "download_failed"};
+    "none",          "no_wifi", "wifi_failed",     "low_battery", "failed",
+    "lookup_failed", "no_file", "download_failed", "rolled_back", "restarted"};
 static constexpr uint8_t kUpdateErrorCount =
     sizeof(kUpdateErrorNames) / sizeof(kUpdateErrorNames[0]);
 
@@ -78,6 +80,9 @@ static constexpr uint16_t kErrWeakSupply = 1u << 9;      // charging mode: USB c
 static constexpr uint8_t kFlagUsb = 1u << 0;     // USB power present (charger power good)
 static constexpr uint8_t kFlagWifi = 1u << 1;    // at least one WiFi network configured
 static constexpr uint8_t kFlagParked = 1u << 2;  // parked from the hub (op park)
+// A computer on the USB data lines (link traffic or USB frames from a host),
+// since 2026-12-08.
+static constexpr uint8_t kFlagUsbData = 1u << 3;
 
 static constexpr uint8_t kNoBattery = 0xFF;  // battery percent unknown
 

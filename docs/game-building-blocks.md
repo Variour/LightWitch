@@ -271,9 +271,9 @@ once and 2 more times 40 ms apart, every entry after each `QuizState`:
 ```
 QuizHeader h            12
 uint16 session           2
-uint8  count             1   1-10
+uint8  count             1   1-9 
 Entry  entries[]        23 each
-                        15 + 23 per entry, at most 245 bytes
+                        15 + 23 per entry, at most 222 bytes
 ```
 
 **Entry**, one per device in direct mode with a beat, a hold or a tilt:

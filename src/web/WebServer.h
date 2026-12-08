@@ -730,11 +730,18 @@ class BatteryWebServer {
         // Static files last — catches everything not matched above
         _server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
+        if (!_listen) {
+            Logger::i("[web] not listening on this start");
+            return;
+        }
         Logger::addSink([this](LogLevel lv, const char* msg) { _pushLog(lv, msg); });
 
         _server.begin();
         Logger::i("[web] started");
     }
+    // Call before begin(): false sets up the routes without listening (no
+    // TCP task, no log sink).
+    void setListen(bool on) { _listen = on; }
 
     void loop() {
         if (_ws) _ws->cleanupClients();
@@ -784,6 +791,7 @@ class BatteryWebServer {
 
    private:
     AsyncWebServer _server{80};
+    bool _listen = true;
     AsyncWebSocket* _ws = nullptr;
     RequestLogger _reqLogger;
     PeerRegistry* _peers = nullptr;

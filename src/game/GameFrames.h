@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../config/CapWords.h"
+#include "../power/PowerReport.h"
 #include "../sound/Cues.h"
 #include "GameConfig.h"
 #include "GameTypes.h"
@@ -42,6 +43,8 @@ static constexpr uint8_t kMsgQuizSound = 63;
 static constexpr uint8_t kMsgQuizLooks = 64;
 // A device's tilt in direct mode:
 static constexpr uint8_t kMsgQuizTilt = 65;
+// Several hubs on one mesh (HubSync*Msg below):
+static constexpr uint8_t kMsgHubSync = 66;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -131,7 +134,7 @@ struct __attribute__((packed)) QuizStateMsg {
 };
 static constexpr size_t kQuizStateHeadLen = offsetof(QuizStateMsg, echo);
 static_assert(kQuizStateHeadLen == 48, "QuizStateMsg layout");
-static_assert(sizeof(QuizStateMsg) == 248, "QuizStateMsg layout");
+static_assert(sizeof(QuizStateMsg) == 226, "QuizStateMsg layout");
 
 struct __attribute__((packed)) QuizReportMsg {
     QuizHeader h;
@@ -160,13 +163,16 @@ struct __attribute__((packed)) QuizStatusMsg {
     // Low nibble: accepted Lage, 0 = unknown; high nibble: the Lage of the key
     // mapping in use (firmware from 2026-12-07, 0 before).
     uint8_t lage;
-    // Since 2026-12-08: version, board and capabilities; zero from older
-    // firmware, which sends the frame without it (kStatusLenNoIdent bytes).
+    // Version, board and capabilities (always there from 1.0 on).
     caps::Ident ident;
+    // Since 2026-12-08: the battery's current and consumption
+    // (docs/techlog.md); zero (seq 0) from firmware that sends the frame
+    // without it (kStatusLenNoPower bytes).
+    energy::Report power;
 };
-static_assert(sizeof(QuizStatusMsg) == 47, "QuizStatusMsg layout");
-static constexpr size_t kStatusLenNoIdent = offsetof(QuizStatusMsg, ident);
-static_assert(kStatusLenNoIdent == 32, "QuizStatusMsg before the identity");
+static_assert(sizeof(QuizStatusMsg) == 59, "QuizStatusMsg layout");
+static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
+static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -474,7 +480,7 @@ struct __attribute__((packed)) LocalEntry {
 };
 static_assert(sizeof(LocalEntry) == 23, "LocalEntry layout");
 
-static constexpr uint8_t kLocalPerFrame = 10;
+static constexpr uint8_t kLocalPerFrame = 9;
 
 // Bridge -> devices in direct mode: beats and holds, a new one at once
 // (kLocalRepeats times), every one after each QuizState.
@@ -486,7 +492,7 @@ struct __attribute__((packed)) QuizLocalMsg {
 };
 static constexpr size_t kQuizLocalHeadLen = offsetof(QuizLocalMsg, entries);
 static_assert(kQuizLocalHeadLen == 15, "QuizLocalMsg layout");
-static_assert(sizeof(QuizLocalMsg) == 245, "QuizLocalMsg layout");
+static_assert(sizeof(QuizLocalMsg) == 222, "QuizLocalMsg layout");
 
 // Device in direct mode with tilt -> bridge: how far it leans from its zero
 // posture, once per report (a lost one is replaced by the next).
@@ -513,7 +519,7 @@ struct __attribute__((packed)) QuizSoundMsg {
     uint8_t count;      // steps after the targets, 0 with a cue
     uint8_t flags;      // kTargetAll
     uint8_t mapBytes;   // target bytes that follow, 0 with kTargetAll
-    uint8_t data[229];  // the targets, then the steps (sound::Step)
+    uint8_t data[207];  // the targets, then the steps (sound::Step)
 };
 static constexpr size_t kQuizSoundHeadLen = offsetof(QuizSoundMsg, data);
 static_assert(kQuizSoundHeadLen == 19, "QuizSoundMsg layout");
@@ -550,7 +556,7 @@ inline Tempo lookTempo(uint8_t style) {
 // Bridge -> devices, right after each QuizState page of an idle state or a
 // pick round in which any device has a look: the look each number of that
 // page shows now.
-static constexpr uint8_t kLooksPerFrame = 32;
+static constexpr uint8_t kLooksPerFrame = 29;
 struct __attribute__((packed)) QuizLooksMsg {
     QuizHeader h;
     uint16_t session;
@@ -562,8 +568,179 @@ struct __attribute__((packed)) QuizLooksMsg {
 static constexpr size_t kQuizLooksHeadLen = offsetof(QuizLooksMsg, look);
 static_assert(kQuizLooksHeadLen == 19, "QuizLooksMsg layout");
 
+// ── Several hubs (owner, 2026-12-08) ────────────────────────────────────────
+// One main hub runs the session and the mesh analysis. A tutor hub shows the
+// main hub's session live and sends the actions of its touch screen to the
+// main hub, which carries them out (docs/hub.md, "Several hubs"). One frame
+// type, the kind after the session. State, members and text leave the main
+// hub as its bridge's own frames (origin 0, the bridge's msgId), so the mesh
+// carries them down the tree in order with the session; announce and request
+// go upward (origin kNoNumber), to the root when there is a route. Receivers
+// take frames longer than they know and ignore the rest.
+enum class HubSyncKind : uint8_t {
+    Announce = 1,  // every hub, every few seconds: role, name, its session
+    State = 2,     // main hub in its session: session and round
+    Members = 3,   // main hub in its session: a page of the members
+    Text = 4,      // main hub in its session: a part of the round's question
+    Request = 5,   // tutor hub -> main hub: an action of its touch screen
+};
+static constexpr uint8_t kHubRoleMain = 0;
+static constexpr uint8_t kHubRoleTutor = 1;
+
+struct __attribute__((packed)) HubSyncHead {
+    QuizHeader h;
+    uint16_t session;  // the main hub's session, 0 = none
+    uint8_t kind;      // HubSyncKind
+    uint8_t hub[6];    // the hub that sends it
+};
+static_assert(sizeof(HubSyncHead) == 21, "HubSyncHead layout");
+
+// HubAnnounceMsg flags.
+static constexpr uint8_t kHubAnnConsole = 1 << 0;  // a console is connected
+
+struct __attribute__((packed)) HubAnnounceMsg {
+    HubSyncHead s;
+    uint8_t role;  // kHubRoleMain | kHubRoleTutor
+    uint8_t flags;
+    char name[16];  // device name, cut, zero-padded
+};
+static_assert(sizeof(HubAnnounceMsg) == 39, "HubAnnounceMsg layout");
+
+// HubStateMsg flags.
+static constexpr uint8_t kHubStLogin = 1 << 0;
+static constexpr uint8_t kHubStSecret = 1 << 1;  // anonymity "secret", else "hidden"
+static constexpr uint8_t kHubStAsk = 1 << 2;
+static constexpr uint8_t kHubStConsole = 1 << 3;
+static constexpr uint8_t kHubStOpened = 1 << 4;
+static constexpr uint8_t kHubStAnonymous = 1 << 5;
+static constexpr uint8_t kHubStRainbow = 1 << 6;
+static constexpr uint8_t kHubStWinnerWrong = 1 << 7;
+// HubStateMsg flags2.
+static constexpr uint8_t kHubSt2Verdict = 1 << 0;  // race: the winner was rated right
+static constexpr uint8_t kHubSt2Quiz = 1 << 1;     // the main hub's quiz mode is on
+static constexpr uint8_t kHubSt2Asking = 1 << 2;   // the round asks the quiz question
+static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
+
+static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
+static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
+
+// What the main hub's screen shows of its session and round: counts and
+// numbers only, never who answered what.
+struct __attribute__((packed)) HubStateMsg {
+    HubSyncHead s;
+    uint8_t flags;
+    uint8_t flags2;
+    uint8_t channel;
+    uint8_t type;   // RoundType
+    uint8_t phase;  // Phase
+    uint8_t correct;
+    uint16_t round;
+    uint16_t roundNo;
+    uint32_t sessionMs;
+    uint32_t countdownMs;
+    uint32_t remainingMs;  // at the moment of sending
+    uint16_t keyMask;
+    uint16_t members, present, answered, answering, winner;
+    uint8_t min, max;
+    uint8_t roundSeconds;
+    uint16_t quizNo;
+    uint8_t pickCount, pickCols;
+    uint16_t picked;
+    uint32_t valueSum;
+    uint16_t valueCount;
+    uint8_t orderCount;
+    uint16_t order[kHubOrder];
+    uint16_t counts[kHubValues];
+};
+static_assert(sizeof(HubStateMsg) == 137, "HubStateMsg layout");
+
+// HubMember flags.
+static constexpr uint8_t kHubMbTeacher = 1 << 0;
+static constexpr uint8_t kHubMbAnonymous = 1 << 1;
+static constexpr uint8_t kHubMbDark = 1 << 2;
+static constexpr uint8_t kHubMbAnswered = 1 << 3;
+static constexpr uint8_t kHubMbUsb = 1 << 4;
+static constexpr uint8_t kHubMbOutdated = 1 << 5;
+
+struct __attribute__((packed)) HubMember {
+    uint8_t mac[6];
+    uint16_t n;
+    uint16_t pseudo;
+    uint16_t nameNo;
+    uint8_t state;    // display::HubDev::State
+    uint8_t flags;    // kHubMb*
+    uint8_t outcome;  // 0 none, 1 right, 2 wrong, 3 no answer
+    uint8_t avatar;
+    uint8_t battery;
+    int8_t rssi;
+    char name[12];  // display name, cut, zero-padded; empty for an anonymous device
+};
+static_assert(sizeof(HubMember) == 30, "HubMember layout");
+
+static constexpr uint8_t kHubMembersPerFrame = 6;
+struct __attribute__((packed)) HubMembersMsg {
+    HubSyncHead s;
+    uint8_t total;  // members in the list
+    uint8_t first;  // index of member[0] in the list
+    uint8_t count;  // entries in member
+    HubMember member[kHubMembersPerFrame];
+};
+static constexpr size_t kHubMembersHeadLen = offsetof(HubMembersMsg, member);
+static_assert(kHubMembersHeadLen == 24, "HubMembersMsg layout");
+
+// The round's question as text: category, question, answers 1-4 and the
+// solution, each ended by 0x1F, cut into parts.
+static constexpr uint8_t kHubTextPart = 176;
+static constexpr uint8_t kHubTextParts = 5;
+static constexpr char kHubTextSep = 0x1F;
+struct __attribute__((packed)) HubTextMsg {
+    HubSyncHead s;
+    uint16_t round;  // the round the question belongs to
+    uint16_t hash;   // of the whole text: the parts of one text share it
+    uint8_t part;    // 0 to parts - 1
+    uint8_t parts;
+    uint8_t count;    // answers 0-4
+    uint8_t correct;  // the right answer 1-4, 0 = none
+    uint8_t len;      // bytes in text
+    char text[kHubTextPart];
+};
+static constexpr size_t kHubTextHeadLen = offsetof(HubTextMsg, text);
+static_assert(kHubTextHeadLen == 30, "HubTextMsg layout");
+
+// An action of a tutor hub's touch screen. cmd is the display::HubCmd::Kind
+// value (its values travel on the radio: append only).
+struct __attribute__((packed)) HubRequestMsg {
+    HubSyncHead s;   // hub: the tutor; session: the main hub's session it showed
+    uint16_t seq;    // per tutor, +1 per action; its repeats carry the same
+    uint16_t round;  // the round the tutor showed, 0 = none
+    uint8_t cmd;
+    uint8_t a;
+    uint16_t b;
+    uint8_t mac[6];
+};
+static_assert(sizeof(HubRequestMsg) == 35, "HubRequestMsg layout");
+
+// The fixed head each kind needs at least.
+inline size_t hubSyncMinLen(uint8_t kind) {
+    switch ((HubSyncKind)kind) {
+        case HubSyncKind::Announce:
+            return sizeof(HubAnnounceMsg);
+        case HubSyncKind::State:
+            return sizeof(HubStateMsg);
+        case HubSyncKind::Members:
+            return kHubMembersHeadLen;
+        case HubSyncKind::Text:
+            return kHubTextHeadLen;
+        case HubSyncKind::Request:
+            return sizeof(HubRequestMsg);
+    }
+    return 0;
+}
+
+// The longest module message: the body of a sealed core frame holds at most
+// 226 bytes (core::kBodyMaxSealed, docs/protocol.md).
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
-static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
+static_assert(kMaxFrameLen <= 226, "a sealed core frame holds every quiz frame");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMaxFrameLen &&
                   sizeof(QuizEffectMsg) <= kMaxFrameLen && sizeof(QuizLedsMsg) <= kMaxFrameLen &&
@@ -572,125 +749,148 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
+static_assert(sizeof(HubStateMsg) <= kMaxFrameLen && sizeof(HubMembersMsg) <= kMaxFrameLen &&
+                  sizeof(HubTextMsg) <= kMaxFrameLen && sizeof(HubAnnounceMsg) <= kMaxFrameLen,
+              "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
            (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal ||
            type == kMsgQuizMarks || type == kMsgQuizSound || type == kMsgQuizLooks ||
-           type == kMsgQuizTilt;
+           type == kMsgQuizTilt || type == kMsgHubSync;
 }
 
-// Strict framing: fixed frames need their exact size, QuizState needs its
-// head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize,
-// QuizMarks likewise with count, and QuizKeys its head plus exactly count
-// presses, count 1 to kKeyLogDepth.
-// QuizShow needs its head plus the layers of its counts (each at most
-// kShowLayersMax), QuizScene, QuizEffect and QuizDirect their head plus
-// mapBytes target bytes, QuizRaw its head plus count events (1 to
-// kRawDepth), QuizLocal its head plus count entries (1 to kLocalPerFrame),
-// QuizTilt x and y within -100..100.
-inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
-    if (len < 1) return false;
+// Framing: the length of the part of a frame this firmware knows, 0 when
+// the frame is broken. Fixed frames need their size, QuizState its head plus
+// echoCount echo bytes, echoCount <= kEchoPageSize, QuizMarks likewise with
+// count, QuizKeys its head plus count presses (1 to kKeyLogDepth), QuizShow
+// its head plus the layers of its counts (each at most kShowLayersMax),
+// QuizScene, QuizEffect and QuizDirect their head plus mapBytes target bytes,
+// QuizRaw its head plus count events (1 to kRawDepth), QuizLocal its head
+// plus count entries (1 to kLocalPerFrame), QuizTilt x and y within
+// -100..100, HubSync the head of its kind (hubSyncMinLen). A frame may be
+// longer: later versions of the module add fields at the end
+// (docs/protocol.md, "Modules"), and receivers skip them.
+inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
+    if (len < 1) return 0;
     switch (d[0]) {
         case kMsgQuizInvite:
-            return len == sizeof(QuizInviteMsg);
+            return sizeof(QuizInviteMsg);
         case kMsgQuizState: {
-            if (len < kQuizStateHeadLen) return false;
+            if (len < kQuizStateHeadLen) return 0;
             uint8_t count = d[offsetof(QuizStateMsg, echoCount)];
-            return count <= kEchoPageSize && len == kQuizStateHeadLen + count;
+            return count <= kEchoPageSize ? kQuizStateHeadLen + count : 0;
         }
         case kMsgQuizReport:
-            return len == sizeof(QuizReportMsg);
+            return sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return len == sizeof(QuizStatusMsg) || len == kStatusLenNoIdent;
+            return kStatusLenNoPower;
         case kMsgQuizAdmit:
-            return len == sizeof(QuizAdmitMsg);
+            return sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:
-            return len == sizeof(QuizReleaseMsg);
+            return sizeof(QuizReleaseMsg);
         case kMsgQuizChannel:
-            return len == sizeof(QuizChannelMsg);
+            return sizeof(QuizChannelMsg);
         case kMsgQuizRules:
-            return len == sizeof(QuizRulesMsg);
+            return sizeof(QuizRulesMsg);
         case kMsgQuizTeacher:
-            return len == sizeof(QuizTeacherMsg);
+            return sizeof(QuizTeacherMsg);
         case kMsgQuizLive:
-            return len == sizeof(QuizLiveMsg);
+            return sizeof(QuizLiveMsg);
         case kMsgQuizMarks: {
-            if (len < kQuizMarksHeadLen) return false;
+            if (len < kQuizMarksHeadLen) return 0;
             uint8_t count = d[offsetof(QuizMarksMsg, count)];
-            return count <= kEchoPageSize && len == kQuizMarksHeadLen + count;
+            return count <= kEchoPageSize ? kQuizMarksHeadLen + count : 0;
         }
         case kMsgQuizSound: {
-            if (len < kQuizSoundHeadLen) return false;
+            if (len < kQuizSoundHeadLen) return 0;
             uint8_t count = d[offsetof(QuizSoundMsg, count)];
             uint8_t mapBytes = d[offsetof(QuizSoundMsg, mapBytes)];
+            size_t need = soundFrameLen(mapBytes, count);
             return count <= sound::kMaxSteps && mapBytes <= kTargetBytes &&
-                   len >= soundFrameLen(mapBytes, count);
+                           need <= sizeof(QuizSoundMsg)
+                       ? need
+                       : 0;
         }
         case kMsgQuizLooks: {
-            if (len < kQuizLooksHeadLen) return false;
+            if (len < kQuizLooksHeadLen) return 0;
             uint8_t count = d[offsetof(QuizLooksMsg, count)];
-            return count <= kLooksPerFrame &&
-                   len == kQuizLooksHeadLen + (size_t)count * sizeof(QuizLook);
+            return count <= kLooksPerFrame ? kQuizLooksHeadLen + (size_t)count * sizeof(QuizLook)
+                                           : 0;
         }
         case kMsgQuizKeys: {
-            if (len < kQuizKeysHeadLen) return false;
+            if (len < kQuizKeysHeadLen) return 0;
             uint8_t count = d[offsetof(QuizKeysMsg, count)];
-            return count >= 1 && count <= kKeyLogDepth &&
-                   len == kQuizKeysHeadLen + (size_t)count * sizeof(QuizKey);
+            return count >= 1 && count <= kKeyLogDepth
+                       ? kQuizKeysHeadLen + (size_t)count * sizeof(QuizKey)
+                       : 0;
         }
         case kMsgQuizShow: {
-            if (len < kQuizShowHeadLen) return false;
+            if (len < kQuizShowHeadLen) return 0;
             const uint8_t* count = d + offsetof(QuizShowMsg, count);
             for (uint8_t s = 0; s < kShowStates; s++)
-                if (count[s] > kShowLayersMax) return false;
-            return len == kQuizShowHeadLen + (size_t)showLayerCount(count) * sizeof(ShowLayer);
+                if (count[s] > kShowLayersMax) return 0;
+            return kQuizShowHeadLen + (size_t)showLayerCount(count) * sizeof(ShowLayer);
         }
         case kMsgQuizScene:
             return len >= kQuizSceneHeadLen && d[offsetof(QuizSceneMsg, count)] <= kShowLayersMax &&
-                   d[offsetof(QuizSceneMsg, mapBytes)] <= kTargetBytes &&
-                   len == kQuizSceneHeadLen + d[offsetof(QuizSceneMsg, mapBytes)];
+                           d[offsetof(QuizSceneMsg, mapBytes)] <= kTargetBytes
+                       ? kQuizSceneHeadLen + d[offsetof(QuizSceneMsg, mapBytes)]
+                       : 0;
         case kMsgQuizEffect:
-            return len >= kQuizEffectHeadLen &&
-                   d[offsetof(QuizEffectMsg, mapBytes)] <= kTargetBytes &&
-                   len == kQuizEffectHeadLen + d[offsetof(QuizEffectMsg, mapBytes)];
+            return len >= kQuizEffectHeadLen && d[offsetof(QuizEffectMsg, mapBytes)] <= kTargetBytes
+                       ? kQuizEffectHeadLen + d[offsetof(QuizEffectMsg, mapBytes)]
+                       : 0;
         case kMsgQuizDirect:
-            return len >= kQuizDirectHeadLen &&
-                   d[offsetof(QuizDirectMsg, mapBytes)] <= kTargetBytes &&
-                   len == kQuizDirectHeadLen + d[offsetof(QuizDirectMsg, mapBytes)];
+            return len >= kQuizDirectHeadLen && d[offsetof(QuizDirectMsg, mapBytes)] <= kTargetBytes
+                       ? kQuizDirectHeadLen + d[offsetof(QuizDirectMsg, mapBytes)]
+                       : 0;
         case kMsgQuizLeds:
-            return len == sizeof(QuizLedsMsg);
+            return sizeof(QuizLedsMsg);
         case kMsgQuizRaw: {
-            if (len < kQuizRawHeadLen) return false;
+            if (len < kQuizRawHeadLen) return 0;
             uint8_t count = d[offsetof(QuizRawMsg, count)];
-            return count >= 1 && count <= kRawDepth &&
-                   len == kQuizRawHeadLen + (size_t)count * sizeof(QuizRawEvent);
+            return count >= 1 && count <= kRawDepth
+                       ? kQuizRawHeadLen + (size_t)count * sizeof(QuizRawEvent)
+                       : 0;
         }
         case kMsgQuizLocal: {
-            if (len < kQuizLocalHeadLen) return false;
+            if (len < kQuizLocalHeadLen) return 0;
             uint8_t count = d[offsetof(QuizLocalMsg, count)];
-            return count >= 1 && count <= kLocalPerFrame &&
-                   len == kQuizLocalHeadLen + (size_t)count * sizeof(LocalEntry);
+            return count >= 1 && count <= kLocalPerFrame
+                       ? kQuizLocalHeadLen + (size_t)count * sizeof(LocalEntry)
+                       : 0;
         }
+        case kMsgHubSync:
+            return len >= sizeof(HubSyncHead) ? hubSyncMinLen(d[offsetof(HubSyncHead, kind)]) : 0;
         case kMsgQuizTilt: {
-            if (len != sizeof(QuizTiltMsg)) return false;
+            if (len < sizeof(QuizTiltMsg)) return 0;
             int8_t x = (int8_t)d[offsetof(QuizTiltMsg, x)], y = (int8_t)d[offsetof(QuizTiltMsg, y)];
-            return x >= -100 && x <= 100 && y >= -100 && y <= 100;
+            return x >= -100 && x <= 100 && y >= -100 && y <= 100 ? sizeof(QuizTiltMsg) : 0;
         }
         default:
-            return false;
+            return 0;
     }
 }
 
-// Copies a validated frame into its struct; the tail of QuizStateMsg.echo past
-// echoCount, of QuizMarksMsg.mark and of QuizKeysMsg.keys past count stays
-// zero. Returns false if the frame is not of type T's kind.
+inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
+    size_t need = quizFrameNeed(d, len);
+    return need != 0 && len >= need;
+}
+
+// Copies the known part of a validated frame into its struct; the tail of
+// QuizStateMsg.echo past echoCount, of QuizMarksMsg.mark and of
+// QuizKeysMsg.keys past count stays zero, and so does the power report of a
+// QuizStatus without one. Returns false if the frame is not of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
-    if (len < 1 || d[0] != type || !quizFrameLenOk(d, len) || len > sizeof(T)) return false;
+    if (len < 1 || d[0] != type || !quizFrameLenOk(d, len)) return false;
+    size_t need = quizFrameNeed(d, len);
+    if (need > sizeof(T)) return false;
+    if (type == kMsgQuizStatus) need = len < sizeof(T) ? len : sizeof(T);
     memset(&out, 0, sizeof(T));
-    memcpy(&out, d, len);
+    memcpy(&out, d, need);
     return true;
 }
 

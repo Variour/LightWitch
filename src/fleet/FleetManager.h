@@ -24,6 +24,7 @@
 #include "../mesh/SoftAp.h"
 #include "../mesh/WifiElection.h"
 #include "../power/PowerManager.h"
+#include "../power/PowerReport.h"
 #include "../update/Updater.h"
 #include "DeepSleep.h"
 #include "FactoryTest.h"
@@ -45,6 +46,10 @@ static_assert(fleet::kNameMax + 1 == sizeof(DeviceConfig::deviceName),
 static_assert(fleet::kEventVregMv <= PowerManager::CHARGE_VOLTAGE_MV,
               "the event target stays at or below the board's charge voltage");
 static_assert(MAX_BUTTONS <= 16, "the muted-key mask holds one bit per button");
+
+// The battery count since the last full charge over a deep sleep and a
+// restart (energy::Meter); checked by its magic and checksum.
+RTC_NOINIT_ATTR static energy::Meter::Saved fleetPowerSaved;
 
 // Arduino side of the fleet package (src/fleet/): device states with their
 // effects on radio, keys and LEDs, the charge target in NVS, FleetStatus and
@@ -80,6 +85,8 @@ class FleetManager {
         std::function<void(uint32_t ms)> locate;
         // Mesh hops to the root for FleetInfo, 0xFF = no route.
         std::function<uint8_t()> meshHops;
+        // Light 0's brightness 0-255 for the power report.
+        std::function<uint8_t()> brightness;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -119,6 +126,17 @@ class FleetManager {
         return true;
     }
 
+    // A hub that restarted for its update (_setHubUpdate): main.cpp starts
+    // it without web server, mDNS and ArduinoOTA, for the download's memory.
+    static bool hubUpdateBoot() {
+        if (!kHubBuild) return false;
+        Preferences p;
+        if (!p.begin("upd", true)) return false;
+        bool on = p.isKey("hsrc");
+        p.end();
+        return on;
+    }
+
     // The light the fleet renders on: the first one with the Buzzerboard's 34 LEDs.
     void setLight(LedDriver* led, uint16_t ledCount) {
         if (!_led && ledCount == game::kLedCount) _led = led;
@@ -144,6 +162,9 @@ class FleetManager {
         // A key wake from sleep: the short timeout, and the time in sleep so
         // far goes on toward ship mode unless a real interaction follows.
         _bootMs = now;
+        if (_meter.restore(fleetPowerSaved))
+            Logger::i("[fleet] %lu mAh used since the last full charge",
+                      (unsigned long)(_meter.usedUah() / 1000));
         _sleptCarryS = fleet::DeepSleep::sleptS();
         _ps.begin(now, fleet::DeepSleep::keyWake());
         _dim.begin(now);
@@ -283,6 +304,8 @@ class FleetManager {
         while (_rx.pop(f)) _onFrameLoop(f, now);
 
         bool usb = _usb();
+        // Power saving lasts until the next charge.
+        if (usb && _save) _setSave(0, now);
         bool session = _game->radioQuiet();
         if (!session && _game->inviteVisible(now)) _ps.interaction(now);
         uint32_t adcCount = _managed() ? _power->adcCount() : 0;
@@ -301,7 +324,9 @@ class FleetManager {
             _hostSeen = true;
         }
         in.hostLink = _game->linkActive() || _hostSeen;
+        _hostLink = in.hostLink;
         in.session = session;
+        in.invite = !session && _game->inviteVisible(now);
         in.hold = _upd.running || channelSweep() || _test.running() ||
                   (_io.updateBusy && _io.updateBusy());
         in.battery = _batteryPercent();
@@ -327,6 +352,10 @@ class FleetManager {
         fleet::ChargerFacts facts = _facts(vbat);
         _charge = fleet::chargeStatus(facts);
         _errors = fleet::chargerErrors(facts);
+        if (sample) {
+            _meter.sample(now, adc.ibatMa, adc.ibatValid, _charge == fleet::Charge::Full);
+            _meter.save(fleetPowerSaved);
+        }
         if (_charge != fleet::Charge::Full) {
             _full = false;
         } else if (!_full) {
@@ -356,6 +385,15 @@ class FleetManager {
             _selfUpdate = false;
             _startUpdate(_selfSource, _selfPr);
         }
+        // From the command on: a session would take the radio from the download.
+        _game->setUpdating(_selfUpdate || _upd.running);
+        // The start for the update lacks the web server: an update that ends
+        // here without installing goes back into normal operation.
+        if (_updateBoot && !_selfUpdate && !_upd.running) {
+            Logger::w("[fleet] update over without a new firmware: restarting normally");
+            delay(200);
+            ESP.restart();
+        }
 
         if (!session && _fleetDevice) {
             fleet::StatusBeacon::Snapshot s = _snapshot(usb);
@@ -363,22 +401,72 @@ class FleetManager {
         }
     }
 
+    // The battery's report since the last one (energy::Meter), for
+    // FleetStatus and the session's QuizStatus.
+    energy::Report powerReport(uint32_t now) {
+        if (!_managed()) return energy::Report{};
+        uint8_t mode = 0;
+        if (_game->radioQuiet()) mode |= energy::kModeSession;
+        if (_dim.dimmed()) mode |= energy::kModeDimmed;
+        if (_managed() && _ps.state() == fleet::State::Standby)
+            mode |= energy::kModeStandby | energy::kModeRailOff;
+        if (_weakNow() || (_save >= 2 && _dim.dimmed())) mode |= energy::kModeRailOff;
+        if (_usb()) mode |= energy::kModeUsb;
+        if (_hostLink) mode |= energy::kModeHost;
+        if (_target == fleet::Target::Event) mode |= energy::kModeEvent;
+        uint8_t level = _io.brightness ? _io.brightness() : 0;
+        return _meter.take(now, _managed() ? _vbatMv() : 0, level, mode, _save);
+    }
+
+    // Power saving level 0-2 from the hub (op save), until the next charge.
+    uint8_t saveLevel() const { return _save; }
+
     // Charging or standby: the main loop leaves WiFi, web, OTA, MQTT, time
     // and scene/playlist sync alone, as during a game session.
     bool radioInactive() const { return _radioInactive; }
     // The fleet's USB namespaces, to chain more extensions behind them.
     game::Link::Extension* linkExtension() { return &_link; }
+    // Pairing for the network key (src/core/CoreManager.h): the same input
+    // and display as the hub's fleet `pair`; len 0 stops.
+    void keyPairInput(uint16_t bits, uint8_t len, uint32_t now) {
+        _pairStart(len, bits, now);
+        _keyPair = _pairLen != 0;
+        _keyPairEntered = false;
+    }
+    // True once after the person entered the whole sequence.
+    bool keyPairEntered() {
+        bool e = _keyPairEntered;
+        _keyPairEntered = false;
+        return e;
+    }
     // A fleet update runs: WifiElection keeps ticking for its connection,
     // also in charging mode.
     bool updateRunning() const { return _upd.running; }
     // The bridge sends `update` on the other channels (or is about to): the
     // main loop leaves the channel and the WiFi connection alone meanwhile.
     bool channelSweep() const { return _sweep.held() || _sweepLeaving || _sweep.active(); }
-    // The device restarted into a new firmware (main.cpp): the update result
-    // display shows it.
-    void updateInstalled(uint32_t now) {
-        Logger::i("[fleet] new firmware installed");
-        _showResult(fleet::UpdateResult::Installed, now);
+    // After the restart (main.cpp): the new firmware runs on trial, or the
+    // previous firmware runs again after the new one restarted during its
+    // trial. The update result display shows it, also an update that ended
+    // in a restart while it checked or downloaded.
+    void updateAfterRestart(bool trial, bool rolledBack, uint32_t now) {
+        bool ran = _takeUpdateMark();
+        if (kHubBuild && _takeHubUpdate(_selfSource, _selfPr)) {
+            Logger::i("[fleet] restarted for the update");
+            _selfUpdate = true;
+            _freshUpdate = true;
+            _updateBoot = true;
+            _game->setUpdating(true);
+        }
+        if (trial) {
+            Logger::i("[fleet] new firmware installed");
+            _showResult(fleet::UpdateResult::Installed, now);
+        } else if (rolledBack || ran) {
+            Logger::w("[fleet] update ended in a restart (reset reason %d)",
+                      (int)esp_reset_reason());
+            _updateFailed(rolledBack ? fleet::UpdateError::RolledBack
+                                     : fleet::UpdateError::Restarted);
+        }
     }
     bool hasLight() const { return _led != nullptr; }
     // Standby: LEDs and LED rail off.
@@ -418,6 +506,10 @@ class FleetManager {
     }
     // Parked from the hub (op park): dark, no session, the keys do nothing.
     bool parked() const { return _parked; }
+    // On USB power (a Buzzerboard's charger reports it).
+    bool usbPowered() const { return _usb(); }
+    // Auto-update is on and this build installs releases.
+    bool autoUpdateOn() const { return kAutoUpdateBuild && _autoUpdate; }
     // The hub's displays, drawn over a game session too: identify, pairing
     // progress, dark, parked.
     bool overridesLeds() const {
@@ -571,6 +663,9 @@ class FleetManager {
     fleet::UsbSupply _usbSupply;
     bool _weakLogged = false;
     bool _hostSeen = false;  // a USB host since USB power came on
+    bool _hostLink = false;  // PowerState's hostLink of the last tick
+    uint8_t _save = 0;       // power saving level from the hub (op save)
+    energy::Meter _meter;
 
     uint16_t _keysDown = 0;               // bit per button slot
     uint32_t _keyUpMs[MAX_BUTTONS] = {};  // last release per slot
@@ -589,6 +684,8 @@ class FleetManager {
     bool _selfUpdate = false;
     fleet::Source _selfSource = fleet::Source::Release;
     uint16_t _selfPr = 0;
+    bool _freshUpdate = false;  // a hub restarted for this update (_startUpdate())
+    bool _updateBoot = false;   // this start is for the update (hubUpdateBoot())
 
     fleet::ChannelSweep _sweep;
     bool _sweepLeaving = false;  // waiting for the WiFi connection to end
@@ -621,6 +718,8 @@ class FleetManager {
     bool _pairDone = false;
     uint32_t _pairUntil = 0;
     uint32_t _pairKeyAt = 0;  // last key of the sequence
+    bool _keyPair = false;    // the sequence is for the network key
+    bool _keyPairEntered = false;
 
     struct UpdateRun {
         bool running = false;
@@ -629,6 +728,7 @@ class FleetManager {
         fleet::Update state = fleet::Update::Idle;
         uint8_t pct = 0;
         fleet::UpdateError error = fleet::UpdateError::None;
+        uint32_t since = 0;  // millis() at the start
     };
     UpdateRun _upd;
 
@@ -815,8 +915,25 @@ class FleetManager {
             }
         }
         if (inactive) SoftAp::off();
-        _power->setLedRailWanted(s != fleet::State::Standby);
+        _applyRail(s);
         Logger::i("[fleet] state %s", fleet::kStateNames[(uint8_t)s]);
+    }
+
+    // The LED supply: off in standby, and dimmed at power saving level 2.
+    void _applyRail(fleet::State s) {
+        if (!_power) return;
+        _power->setLedRailWanted(s != fleet::State::Standby && !(_save >= 2 && _dim.dimmed()));
+    }
+
+    // Power saving from the hub (op save, FleetConfig.h kSaveLevel): the
+    // LED clamp, the dim time and the mesh flag follow it.
+    void _setSave(uint8_t level, uint32_t now) {
+        if (level == _save) return;
+        _save = level;
+        Logger::i("[fleet] power saving %u%s", level, level ? " from the hub" : " off");
+        _dim.tick(false, now, level ? fleet::kSaveDimMs : fleet::kDimMs);
+        _applyRail(_ps.state());
+        if (_io.setDimmed) _io.setDimmed(_dim.dimmed());
     }
 
     // The dimmed mode (owner, 2026-12-07; FleetConfig.h kDimMs): a Buzzerboard
@@ -839,10 +956,12 @@ class FleetManager {
         if (moved || changed) _dim.wake(now);
         bool holdLit = !watch || hostLink || hold || _game->inviteVisible(now) ||
                        _game->sessionWantsLight(now) || (_io.displayBusy && _io.displayBusy());
-        if (!_dim.tick(holdLit, now)) return;
+        uint32_t after = _save ? fleet::kSaveDimMs : fleet::kDimMs;
+        if (!_dim.tick(holdLit, now, after)) return;
+        _applyRail(_ps.state());
         if (_dim.dimmed())
             Logger::i("[fleet] LEDs dimmed after %lu s without key, movement or round",
-                      (unsigned long)(fleet::kDimMs / 1000));
+                      (unsigned long)(after / 1000));
         else if (watch)
             Logger::i("[fleet] LEDs back to their brightness%s",
                       moved ? " (movement)" : (changed ? " (session)" : ""));
@@ -1082,6 +1201,9 @@ class FleetManager {
                 if (_io.setVolume && m.arg <= 10) _io.setVolume(m.arg);
                 answer = false;
                 break;
+            case fleet::Op::Save:
+                _setSave(m.arg > fleet::kSaveMax ? fleet::kSaveMax : m.arg, now);
+                break;
             case fleet::Op::Light:
                 _dark = m.arg == 0;
                 Logger::i("[fleet] LEDs %s from the hub", _dark ? "dark" : "lit");
@@ -1112,6 +1234,7 @@ class FleetManager {
                 break;
             case fleet::Op::Pair:
                 _pairStart(m.arg, m.pr, now);
+                _keyPair = false;
                 answer = false;
                 break;
 #ifdef BOARD_BUZZERBOARD
@@ -1181,6 +1304,7 @@ class FleetManager {
         if (_pairLen && (int32_t)(now - _pairUntil) >= 0) {
             _pairLen = 0;
             _pairStep = 0;
+            _keyPair = false;
         }
         if (_pairDone && now - _pairKeyAt >= fleet::kPairDoneShowMs && _infoAt == 0)
             _pairDone = false;
@@ -1259,6 +1383,8 @@ class FleetManager {
             _pairDone = true;
             _pairLen = 0;
             _pairStep = 0;
+            if (_keyPair) _keyPairEntered = true;
+            _keyPair = false;
             Logger::i("[fleet] pairing sequence complete");
         }
         if (_pairStep != before || _pairDone) _infoSoon(now);
@@ -1319,12 +1445,13 @@ class FleetManager {
         m.charge = (uint8_t)s.charge;
         m.target = (uint8_t)s.target;
         m.flags = (usb ? fleet::kFlagUsb : 0) | (Config::wifiCount() > 0 ? fleet::kFlagWifi : 0) |
-                  (_parked ? fleet::kFlagParked : 0);
+                  (_parked ? fleet::kFlagParked : 0) | (_hostLink ? fleet::kFlagUsbData : 0);
         m.fw = _game->fwBuild();
         m.update = (uint8_t)s.update;
         m.updatePct = s.updatePct;
         m.updateError = (uint8_t)_upd.error;
         m.errors = s.errors;
+        m.power = powerReport(now);
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
         if (_table.allocated()) _table.onStatus(_mac, m, 0, now);
     }
@@ -1332,6 +1459,8 @@ class FleetManager {
     // ── Update all ───────────────────────────────────────────────────────────
     void _startUpdate(fleet::Source src, uint16_t pr, bool automatic = false) {
         if (_upd.running) return;
+        bool fresh = _freshUpdate;
+        _freshUpdate = false;
         if (!automatic) _updResult = fleet::UpdateResult::None;
         if (Config::wifiCount() == 0) {
             if (!automatic) _updateFailed(fleet::UpdateError::NoWifi);
@@ -1342,10 +1471,23 @@ class FleetManager {
             return;
         }
         String tag = src == fleet::Source::Pr ? String("pr-") + pr : String();
+        // A hub updates from a fresh start: TLS needs internal DMA memory,
+        // and a hub that has run for hours can lack it (hub test 2026-12-08).
+        if (kHubBuild && !fresh) {
+            Logger::i("[fleet] update from %s: restarting first",
+                      tag.isEmpty() ? "the latest release" : tag.c_str());
+            if (_setHubUpdate(src, pr)) {
+                delay(100);
+                ESP.restart();
+            }
+            Logger::w("[fleet] update: NVS not writable, updating without a restart");
+        }
+        _setUpdateMark(true);
         _upd = UpdateRun{};
         _upd.running = true;
         _upd.automatic = automatic;
         _upd.state = fleet::Update::Checking;
+        _upd.since = millis();
         Logger::i("[fleet] %supdate from %s", automatic ? "auto-" : "",
                   tag.isEmpty() ? "the latest release" : tag.c_str());
         _wifi->requestTemporary([this, tag, automatic]() {
@@ -1379,6 +1521,48 @@ class FleetManager {
         _startUpdate(fleet::Source::Release, 0, true);
     }
 #endif
+
+    // NVS "upd"/"run": set while an update runs, so the restart that ends it
+    // without a new firmware shows as `restarted`.
+    static void _setUpdateMark(bool on) {
+        Preferences p;
+        if (!p.begin("upd", false)) return;
+        if (on)
+            p.putUChar("run", 1);
+        else
+            p.remove("run");
+        p.end();
+    }
+    static bool _takeUpdateMark() {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool on = p.getUChar("run", 0) != 0;
+        if (on) p.remove("run");
+        p.end();
+        return on;
+    }
+
+    // NVS "upd"/"hsrc", "upd"/"hpr": the update a hub restarts for.
+    static bool _setHubUpdate(fleet::Source src, uint16_t pr) {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool ok = p.putUChar("hsrc", (uint8_t)src) == 1 && p.putUShort("hpr", pr) == 2;
+        p.end();
+        return ok;
+    }
+    static bool _takeHubUpdate(fleet::Source& src, uint16_t& pr) {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool on = p.isKey("hsrc");
+        if (on) {
+            src = (fleet::Source)p.getUChar("hsrc", 0);
+            pr = p.getUShort("hpr", 0);
+            p.remove("hsrc");
+            p.remove("hpr");
+        }
+        p.end();
+        return on;
+    }
 
     void _updateFailed(fleet::UpdateError e) {
         _upd = UpdateRun{};
@@ -1446,7 +1630,17 @@ class FleetManager {
     }
 
     void _tickUpdate() {
-        if (!_upd.running || !_upd.launched) return;
+        if (!_upd.running) return;
+        // A check past fleet::kUpdateCheckMs waits on something that no
+        // longer answers: restart, the update mark reports it as `restarted`.
+        if (_upd.state == fleet::Update::Checking &&
+            millis() - _upd.since >= fleet::kUpdateCheckMs) {
+            Logger::e("[fleet] update still checking after %lu min: restarting",
+                      (unsigned long)(fleet::kUpdateCheckMs / 60000UL));
+            delay(200);
+            ESP.restart();
+        }
+        if (!_upd.launched) return;
         const Updater::Status& st = Updater::status();
         switch (st.state) {
             case Updater::State::Checking:
@@ -1462,6 +1656,7 @@ class FleetManager {
                 return;
             case Updater::State::Idle: {
                 Logger::i("[fleet] update: this build is installed already");
+                _setUpdateMark(false);
                 bool automatic = _upd.automatic;
                 _upd = UpdateRun{};
                 if (!automatic) _showResult(fleet::UpdateResult::Current, millis());
@@ -1480,6 +1675,7 @@ class FleetManager {
                 else if (st.fail == Updater::Fail::Download)
                     e = fleet::UpdateError::Download;
                 if (st.error) Logger::w("[fleet] update: %s", st.error);
+                _setUpdateMark(false);
                 if (_upd.automatic)
                     _upd = UpdateRun{};
                 else

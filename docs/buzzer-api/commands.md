@@ -279,6 +279,27 @@ gateway has queued the command; the buzzers report in
 | `fleet.brightness` | `level` 0-255 (8 is the buzzers' default) | the LED brightness of every buzzer, also of the players in a session | `{level}` |
 | `fleet.volume` | `level` 0-10 (0 silent, 6 the default) | the volume of every buzzer with a sounder, also in a session; needs the feature `sound` ([Sound](sound.md)) | `{level}` |
 
+## Network
+
+From firmware 1.0 the buzzers seal every radio frame with the network key
+([protocol](../protocol.md#security)). These commands work on the key of
+the device on the cable. They need the feature `core` (see
+[`bridge.status`](events.md#bridgestatus)), else the error `unsupported`.
+No reply and no event carries the key.
+
+| Command | Arguments | Effect | Reply |
+|---|---|---|---|
+| `network.status` | | the gateway's network and the devices in radio range that have no key | `{keyed, network, otherNetwork, offering, stats, keyless}` |
+| `network.offer` | | for 10 s every device in radio range without a key takes the gateway's key; a gateway without one creates it first. Use it once, at home, when the buzzers move to 1.0 | `{created, network, seconds}` |
+| `network.pair` | `on`: true or false | starts or ends pairing a later device: the gateway finds a device without a key in radio range and shows four directions in [`network.pair`](events.md#networkpair); the person presses the centre key and then these directions on that device | `{phase, buzzer, name, directions}` |
+
+`network` is the network id (4 hex digits), null without a key.
+`otherNetwork` is true when the gateway heard frames of another network in
+the last minute. A gateway without a key that hears another network takes
+no new key (`other_net`): pair it at a hub of that network instead.
+`network.pair` needs a gateway with a key (`no_key`). Each entry of `keyless` has `buzzer`, `name`, `board`,
+`version`, `rssi` and `age` (seconds since its info).
+
 ## Hub
 
 A hub on the USB cable logs every session on its SD card and keeps, per
@@ -430,6 +451,11 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
 
 Any other refusal of the gateway keeps the gateway's code, e.g.
-`session_active`, `admit_timeout` or `store_failed`. An error
+`session_active`, `admit_timeout`, `store_failed` or `hub_role` (the
+gateway is a tutor hub, or another main hub is in reach: connect to the
+main hub, see [Several hubs](../hub.md#several-hubs)) or `hub_local` (the
+hub runs a session started at its screen: end it there, see
+[`bridge.status`](events.md#bridgestatus) `hubLocal`) or `updating` (the
+gateway installs an update: start the session once it is back). An error
 caused by a gateway refusal carries `field` when the gateway named one:
 `{"code": "bad_field", "message": "…", "field": "keys"}`.

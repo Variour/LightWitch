@@ -43,6 +43,7 @@ class HubBoard {
         _blOk = ledcAttach(kBacklight, kBacklightHz, 8);
 #else
         pinMode(kTouchInt, INPUT);
+        attachInterrupt(digitalPinToInterrupt(kTouchInt), _onTouchInt, FALLING);
 #endif
         pinMode(kBootKey, INPUT_PULLUP);
         Wire.beginTransmission(kTouchAddr);
@@ -81,22 +82,19 @@ class HubBoard {
         SPI.endTransaction();
     }
 
-    // First touch point in display coordinates.
+    // Touch point in panel coordinates (it can lie outside the panel); false
+    // without a touch. Polled by the caller (HubUi's input task). C5: the
+    // controller is read after an interrupt pulse, while INT is low and while
+    // a touch is held, so both of its INT modes are caught.
     bool readTouch(uint16_t& x, uint16_t& y) {
 #if defined(BOARD_HUB_S3_LCD35)
-        // No interrupt line on a GPIO: poll at kTouchPollMs, hold the last
-        // answer in between.
-        uint32_t now = millis();
-        if (now - _touchPolledAt >= kTouchPollMs) {
-            _touchPolledAt = now;
-            _touchDown = _readTouchPoint(_touchX, _touchY);
-        }
-        x = _touchX;
-        y = _touchY;
-        return _touchDown;
-#else
-        if (digitalRead(kTouchInt) == HIGH) return false;
         return _readTouchPoint(x, y);
+#else
+        bool pulse = _touchPulse;
+        _touchPulse = false;
+        if (!pulse && !_touchHeld && digitalRead(kTouchInt) == HIGH) return false;
+        _touchHeld = _readTouchPoint(x, y);
+        return _touchHeld;
 #endif
     }
 
@@ -109,8 +107,7 @@ class HubBoard {
     static constexpr uint8_t kDc = 3;
     static constexpr uint8_t kBacklight = 6;
     static constexpr uint32_t kBacklightHz = 20000;
-    static constexpr uint8_t kBootKey = 0;  // V2 boards; GPIO0 is the IMU interrupt on V1
-    static constexpr uint32_t kTouchPollMs = 20;
+    static constexpr uint8_t kBootKey = 0;    // V2 boards; GPIO0 is the IMU interrupt on V1
     static constexpr uint8_t kIoAddr = 0x20;  // TCA9554
     static constexpr uint8_t kRegOut = 0x01, kRegConfig = 0x03;
     static constexpr uint8_t kLcdRst = 1;  // EXIO1
@@ -136,9 +133,11 @@ class HubBoard {
     bool _touchOk = false;
 #if defined(BOARD_HUB_S3_LCD35)
     bool _blOk = false;
-    uint32_t _touchPolledAt = 0;
-    bool _touchDown = false;
-    uint16_t _touchX = 0, _touchY = 0;
+#else
+    static inline volatile bool _touchPulse = false;
+    bool _touchHeld = false;
+
+    static void IRAM_ATTR _onTouchInt() { _touchPulse = true; }
 #endif
 
     void _select(bool on) {
@@ -156,7 +155,7 @@ class HubBoard {
         if ((d[0] & 0x0F) == 0) return false;
         x = (uint16_t)(((d[1] & 0x0F) << 8) | d[2]);
         y = (uint16_t)(((d[3] & 0x0F) << 8) | d[4]);
-        return x < kWidth && y < kHeight;
+        return true;
     }
 
     bool _writeReg(uint8_t reg, uint8_t v) {

@@ -74,23 +74,25 @@ int main() {
     id.fw = v("1.0.0");
     assert(caps::known(id));
 
-    // Frames: the identity at the end, the shorter frame of older firmware
-    // still accepted and read with a zero identity.
+    // Frames from 1.0 on: QuizStatus always carries the identity, longer
+    // frames of later versions are read up to the known fields.
     game::QuizStatusMsg st{};
     st.h.type = game::kMsgQuizStatus;
     st.h.proto = game::kProto;
     st.ident = id;
-    uint8_t raw[sizeof(st)];
+    uint8_t raw[sizeof(st) + 4] = {};
     memcpy(raw, &st, sizeof(st));
     assert(game::quizFrameLenOk(raw, sizeof(st)));
-    assert(game::quizFrameLenOk(raw, game::kStatusLenNoIdent));
-    assert(!game::quizFrameLenOk(raw, game::kStatusLenNoIdent + 1));
+    assert(game::quizFrameLenOk(raw, sizeof(st) + 4));
+    // Without the power report (firmware before 2026-12-08): still read.
+    assert(game::quizFrameLenOk(raw, game::kStatusLenNoPower));
+    assert(!game::quizFrameLenOk(raw, game::kStatusLenNoPower - 1));
     game::QuizStatusMsg back{};
-    assert(game::decodeFrame(raw, game::kStatusLenNoIdent, game::kMsgQuizStatus, back));
-    assert(!caps::known(back.ident));
-    assert(game::decodeFrame(raw, sizeof(st), game::kMsgQuizStatus, back));
+    assert(game::decodeFrame(raw, sizeof(st) + 4, game::kMsgQuizStatus, back));
     assert(caps::known(back.ident) && fwver::compare(back.ident.fw, id.fw) == 0);
 
+    // FleetInfo of pre-1.0 firmware (device lists): without the identity,
+    // read with a zero identity.
     fleet::FleetInfoMsg info{};
     info.type = fleet::kMsgFleetInfo;
     info.proto = fleet::kProto;
