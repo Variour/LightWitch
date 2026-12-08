@@ -78,6 +78,7 @@ export class BridgeCore extends Emitter {
     this.stats = null; // counters of the last pong
     this.hubGroup = undefined; // the group picked at the hub (null: none), once it named one
     this.hubLocal = false; // the hub runs a session started at the hub (`game hub` local)
+    this.hubLocalEnded = false; // that session just ended: the next session line is its end
     this.gatewayFw = null; // build of the last hello
     this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
     this.scenes = new Scenes(this);
@@ -649,6 +650,7 @@ export class BridgeCore extends Emitter {
     this.stats = null;
     this.hubGroup = undefined;
     this.hubLocal = false; // the replay says it again
+    this.hubLocalEnded = false;
     this.clock.clearTimeout(this.replayTimer);
     this.replayTimer = this.clock.setTimeout(() => this._replayDone(), REPLAY_WAIT_MS);
   }
@@ -787,10 +789,13 @@ export class BridgeCore extends Emitter {
   _onSessionLine(ev) {
     // The hub's own session (`local`): the bridge's session waits for its end.
     if (this.hubLocal) return;
+    const after = this.hubLocalEnded;
+    this.hubLocalEnded = false;
     const s = this.session;
     if (s && !this.ending) {
-      // No session while the bridge has one: the gateway restarted.
-      if (!ev.active) return this._resendAll();
+      // No session while the bridge has one: the gateway restarted, or the
+      // hub's own session ended (no gateway.restarted then).
+      if (!ev.active) return this._resendAll(!after);
       if (ev.session === s.id) {
         const anonymity = ANONYMITY.includes(ev.anonymity) ? ev.anonymity : 'hidden';
         const differs = !!ev.login !== s.login || ev.channel !== s.channel || (isInt(ev.fleet) ? ev.fleet : 0) !== s.fleet ||
@@ -805,7 +810,7 @@ export class BridgeCore extends Emitter {
   // After a gateway restart: session and running round in one write, so the
   // gateway goes straight from no session to the running round; then the
   // review if it was on.
-  _resendAll() {
+  _resendAll(restarted = true) {
     const r = this.round && !this.round.adopted ? this.round : null;
     const commands = [this._sessionCmd()];
     // The avatars before the round: a pick round sets each frame on its own.
@@ -813,7 +818,7 @@ export class BridgeCore extends Emitter {
     if (r) commands.push(this._roundCmd(r));
     for (const p of this.link.requestAll(commands)) p.catch(() => {});
     if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
-    this._event('gateway.restarted', { round: r ? r.id : null });
+    if (restarted) this._event('gateway.restarted', { round: r ? r.id : null });
   }
 
   // Every player leaves; nobody waits any more.
@@ -1211,6 +1216,7 @@ export class BridgeCore extends Emitter {
   _onHubLocal(on) {
     if (this.hubLocal === on) return;
     this.hubLocal = on;
+    this.hubLocalEnded = !on;
     if (this.gatewayReady) this._event('bridge.status', this.status());
   }
 

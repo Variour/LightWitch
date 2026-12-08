@@ -215,4 +215,9 @@ test('hub local during the bridge session: it waits, then goes out again with it
   assert.equal(t.sent('game', 'round').length, rounds + 1, 'and its round');
   assert.equal(t.sent('game', 'round').at(-1).round, start.data.round);
   assert.equal(t.events('bridge.status').at(-1).hubLocal, undefined);
+  assert.equal(t.events('gateway.restarted').length, 0, 'the gateway did not restart');
+  // A real restart later still says so.
+  t.push(NO_SESSION);
+  await t.tick(50);
+  assert.equal(t.events('gateway.restarted').length, 1);
 });
