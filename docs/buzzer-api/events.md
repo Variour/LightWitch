@@ -263,6 +263,12 @@ a key of its [beat](direct.md#beat-directbeat), rated by the buzzer.
 `n`: that full moment, counted from 1 since the beat (re)started. The key
 edge comes as [`input.raw`](#inputraw) as well.
 
+### `input.tilt`
+
+`{player, x, y}`: how far a player's buzzer leans from its posture at
+zeroing, with [tilt](direct.md#tilt-directtilt) on. `x` to the right, `y`
+forward (away from the player), each -100 to 100 for 45° either way.
+
 ### `input.sensor`
 
 `{player, orientation}`: a player in direct mode holds the buzzer in a new

@@ -15,7 +15,7 @@ import { systemClock } from '../core/clock.js';
 import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
 import { orientationFromGateway } from '../core/names.js';
 import { PICK_CAPS, PICK_KEYS, avatarView, cmdAvatar, cmdLooks, moveAvatar, pickError, pickKey, placeFrame, startPick } from './sim-pick.js';
-import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdSound, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
+import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdSound, cmdTilt, keyDirect, look, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
@@ -69,6 +69,7 @@ export class SimGateway extends Emitter {
     // The device on the USB cable.
     this.own = { number: null, wifi: [], target: 'store' };
     this.sceneAll = null; // the look at rest of `game scene` with targets null
+    this.tiltTimer = null; // runs while a device has tilt (sim-scenes.js)
   }
 
   // ── Transport ────────────────────────────────────────────────────────────
@@ -86,6 +87,8 @@ export class SimGateway extends Emitter {
     this.linked = false;
     this.clock.clearInterval(this.statusTimer);
     this._cancelCrowd();
+    if (this.tiltTimer) this.clock.clearTimeout(this.tiltTimer);
+    this.tiltTimer = null;
     this.emit('close');
   }
 
@@ -134,6 +137,7 @@ export class SimGateway extends Emitter {
         lage: 'hochkant',
         belegung: 'hochkant',
         offer: null,
+        tiltRaw: { x: 0, y: 0 }, // sim.tilt
         bat: 60 + Math.floor(this.random() * 40),
         rssi: -40 - Math.floor(this.random() * 35),
         admitted: false,
@@ -165,10 +169,12 @@ export class SimGateway extends Emitter {
 
   // Buzzer n comes to stand in orientation lage (hochkant, quer, quer-links,
   // liegend). It follows the request: auto takes the mapping, waehlen offers
-  // it (enter takes it), the others keep it.
+  // it (enter takes it), the others keep it. In direct mode a new
+  // orientation is also a `sensor` line.
   turn(n, lage) {
     const d = this._dev(n);
     if (!d || !LAGEN.includes(lage)) return false;
+    const moved = d.lage !== lage;
     d.lage = lage;
     d.offer = null;
     const { hold } = this.request;
@@ -177,6 +183,7 @@ export class SimGateway extends Emitter {
       else if (hold === 'waehlen') d.offer = lage;
     }
     this._deviceLine(d);
+    if (moved && d.direct) this._out({ ns: 'game', ev: 'sensor', n: d.n, lage });
     return true;
   }
 
@@ -208,11 +215,13 @@ export class SimGateway extends Emitter {
     }));
   }
 
-  // Turns admitted buzzer n (lage: hochkant, quer, quer-links, liegend).
-  orient(n, lage) {
-    const d = this._dev(n);
+  // Leans buzzer n (or the buzzer with that mac): x to the right, y forward,
+  // -100 to 100 for 45 degrees either way. In direct mode with tilt it
+  // reports this against its posture at zeroing.
+  tilt(who, x, y) {
+    const d = this._find(who);
     if (!d || !this.session || this.session.ending) return false;
-    orient(this, d, lage);
+    d.tiltRaw = { x, y };
     return true;
   }
 
@@ -364,10 +373,11 @@ export class SimGateway extends Emitter {
       leds: () => cmdLeds(this, c),
       beat: () => cmdBeat(this, c),
       hold: () => cmdHold(this, c),
+      tilt: () => cmdTilt(this, c),
       avatar: () => cmdAvatar(this, c),
       looks: () => cmdLooks(this, c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, sound, avatar, looks');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks');
     fn();
   }
 

@@ -488,13 +488,17 @@ class GameManager {
         _sessionChanges++;
     }
 
-    // An open tilt round: the accelerometer every kTiltReadMs, from the
-    // sensor the orientation detection already runs.
+    // An open tilt round, or direct mode with tilt: the accelerometer every
+    // kTiltReadMs, from the sensor the orientation detection already runs.
     void _tickTilt(uint32_t now) {
-        if (!_imuOn || now - _tiltReadMs < game::kTiltReadMs || !_participant.tiltOpen(now)) return;
+        if (!_imuOn || now - _tiltReadMs < game::kTiltReadMs) return;
+        bool round = _participant.tiltOpen(now), direct = _participant.directTiltOn();
+        if (!round && !direct) return;
         _tiltReadMs = now;
         float g[3];
-        if (fleet::Imu::readAccel(g)) _participant.onTilt(g[0], g[1], now);
+        if (!fleet::Imu::readAccel(g)) return;
+        if (round) _participant.onTilt(g[0], g[1], now);
+        if (direct) _participant.onDirectTilt(g[0], g[1], g[2], now);
     }
 
     void _allocRx(uint8_t capacity) {

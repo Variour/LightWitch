@@ -289,6 +289,7 @@ class Link : public Bridge::Listener {
     bool _hub = false;
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
+    uint32_t _tiltLineAt = 0;  // the last `tilt` line
     uint32_t _dropped = 0;
 
     Slot* _queue = nullptr;  // kEventQueueLines, allocated on the first hello
@@ -404,6 +405,7 @@ class Link : public Bridge::Listener {
         if (!_flushKeys()) return;
         if (!_flushLive()) return;
         if (!_flushRaw()) return;
+        if (!_flushTilt()) return;
         if (!_flushBridgeTable()) return;
         if (_ext) _ext->flushTable(*this, _now);
     }
@@ -498,6 +500,26 @@ class Link : public Bridge::Listener {
             if (!_write(line, len)) return false;
             _bridge->popRaw();
         }
+        return true;
+    }
+
+    // One `tilt` line per kTiltLineMs with the newest report of each device
+    // whose report came since the last line.
+    bool _flushTilt() {
+        if (!_bridge->tiltPending() || _now - _tiltLineAt < kTiltLineMs) return true;
+        char line[kEventLineMax];
+        int len = snprintf(line, sizeof(line), "{\"ns\":\"game\",\"ev\":\"tilt\",\"t\":[");
+        uint8_t count = 0;
+        _bridge->forEachTilt([&](uint16_t n, int8_t x, int8_t y) {
+            if (len > (int)sizeof(line) - 24) return;  // kTiltDevicesMax entries fit
+            len += snprintf(line + len, sizeof(line) - len, "%s[%u,%d,%d]", count ? "," : "", n,
+                            (int)x, (int)y);
+            count++;
+        });
+        len += snprintf(line + len, sizeof(line) - len, "]}\n");
+        if (count && !_write(line, len)) return false;
+        _bridge->clearTilts();
+        _tiltLineAt = _now;
         return true;
     }
 
@@ -853,6 +875,7 @@ class Link : public Bridge::Listener {
             caps.add("direct");
             caps.add("scene");
             caps.add("beat");
+            caps.add("tilt");
             // "sound": `game sound` for the devices with a piezo (2026-12-08).
             caps.add("sound");
             char fw[9], mac[18];
@@ -912,12 +935,13 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "leds") == 0) return _cmdLeds(o, id);
         if (strcmp(cmd, "beat") == 0) return _cmdBeat(o, id, now);
         if (strcmp(cmd, "hold") == 0) return _cmdHold(o, id, now);
+        if (strcmp(cmd, "tilt") == 0) return _cmdTilt(o, id, now);
         if (strcmp(cmd, "sound") == 0) return _cmdSound(o, id, now);
         if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, scene, effect, direct, leds, beat, hold, sound, avatar, looks");
+               "review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1936,6 +1960,23 @@ class Link : public Bridge::Listener {
         _localReply(_bridge->hold((uint16_t)n, key, (uint16_t)ms, rgb, now), id, "hold", n);
     }
 
+    // The tilt of a device in direct mode; hz null ends it. Replies only to
+    // a line with an id.
+    void _cmdTilt(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n, hz;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "tilt", "n", "n must be 1-999");
+        Field fh = _int(o, "hz", kTiltHzMin, kTiltHzMax, hz);
+        if (fh == Field::Null)
+            return _localReply(_bridge->tilt((uint16_t)n, 0, false, now), id, "tilt", n);
+        if (fh != Field::Ok) return _badField(id, "tilt", "hz", "hz must be 5-20 or null");
+        JsonVariantConst zero = o["zero"];
+        if (!zero.isUnbound() && !zero.is<bool>())
+            return _badField(id, "tilt", "zero", "zero must be a boolean");
+        bool z = zero.is<bool>() && zero.as<bool>();
+        _localReply(_bridge->tilt((uint16_t)n, (uint8_t)hz, z, now), id, "tilt", n);
+    }
+
     void _localReply(Bridge::Err e, const ReqId& id, const char* cmd, long long n) {
         switch (e) {
             case Bridge::Err::None: {
@@ -1948,6 +1989,9 @@ class Link : public Bridge::Listener {
             }
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", cmd, nullptr, "n is not in direct mode");
+            case Bridge::Err::Full:
+                return _error(id, "busy", "game", cmd, nullptr,
+                              "at most 12 devices with tilt at once");
             default:
                 return _error(id, "no_session", "game", cmd, nullptr, "no active session");
         }

@@ -1382,7 +1382,8 @@ class MeshManager {
             case MsgType::QuizLocal:
             case MsgType::QuizMarks:
             case MsgType::QuizSound:
-            case MsgType::QuizLooks: {
+            case MsgType::QuizLooks:
+            case MsgType::QuizTilt: {
                 if (!game::quizFrameLenOk(data, (size_t)len)) return;
                 int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;
                 if (_instance->_onRouteFrame)

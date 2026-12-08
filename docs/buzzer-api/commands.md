@@ -375,6 +375,15 @@ full moment. `period` null ends the beat. Needs `"beat"` in
 `ms` null ends it. Needs `"beat"` in `gateway.features`. Reply `{}`. See
 [Hold](direct.md#hold-directhold).
 
+### `direct.tilt`
+
+`{player, hz, zero}`: the buzzer takes its posture as zero and reports how
+far it leans from it, at most `hz` (5-20) times a second:
+[`input.tilt`](events.md#inputtilt). `zero` true makes the posture now
+zero again. `hz` null ends it. At most 12 players at once (`busy`). Needs
+`"tilt"` in `gateway.features`. Reply `{}`. See
+[Tilt](direct.md#tilt-directtilt).
+
 ### `direct.end`
 
 `{players}`: these players (default: all) go back to the running round or
@@ -391,9 +400,9 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later; `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
 | `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
+| `sim.tilt` | `player` or `mac`, `x`, `y` (-100 to 100) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
-| `sim.orient` | `player`, `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 
 ## Errors
 

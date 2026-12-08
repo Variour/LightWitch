@@ -1,6 +1,6 @@
 ---
 title: Direct mode
-description: Buzzers as free LED panels with raw keys, orientation, a beat and a hold, for game logic of your own.
+description: Buzzers as free LED panels with raw keys, orientation, tilt, a beat and a hold, for game logic of your own.
 audience: developer
 nav_order: 10
 ---
@@ -10,13 +10,13 @@ nav_order: 10
 In direct mode a buzzer leaves rounds and scenes: it shows only the pixels
 your program sends and reports every key edge and every change of its
 orientation. On request it also keeps a beat and shows how long a key is
-held, timed on the buzzer itself. Use it for devices with a special role,
+held, timed on the buzzer itself, and reports how far it is tilted. Use it for devices with a special role,
 such as a showcase device, or for a game of your own on up to 60 buzzers.
 
 Direct mode needs gateway and buzzer firmware that lists `"direct"` in
 `gateway.features` ([`state.get`](commands.md#stateget)); the beat and the
-hold need `"beat"`. Both are built in this release, and the
-[simulator](simulator.md) has them.
+hold need `"beat"`, the tilt `"tilt"`. All are built in this release, and
+the [simulator](simulator.md) has them.
 
 ## Starting and ending
 
@@ -130,6 +130,36 @@ covers the beat while it shows. It only shows the hold: your game times it
 from the `input.raw` edges with the same `ms`. One hold per player; a new
 `direct.hold` replaces it, `ms` null ends it. Reply `{}`.
 
+## Tilt (`direct.tilt`)
+
+For steering and aiming by leaning the buzzer. The buzzer takes the posture
+it is in when the tilt starts as zero and reports how far it leans from it.
+
+```json
+{"cmd": "direct.tilt", "args": {"player": 3, "hz": 20}}
+```
+
+| Field | Meaning |
+|---|---|
+| `hz` | reports per second at most, 5-20; `null` ends the tilt |
+| `zero` | `true`: the posture now becomes zero again, the tilt goes on |
+
+Reply `{}`. At most 12 players have tilt at once (error `busy`). A new
+`hz` while the tilt runs keeps the zero.
+
+Each report comes as [`input.tilt`](events.md#inputtilt) `{player, x, y}`:
+`x` how far the buzzer leans to the right, `y` how far its far edge leans
+forward, away from the player, each -100 to 100 for 45° either way, held at
+±100 beyond. Right and forward are as the player sees the buzzer in the
+orientation it had at zeroing, like the keys: a buzzer held upright, held
+sideways or lying flat. The first report after the start or `zero` is
+`x: 0, y: 0`; after that the buzzer reports a change of at least 2, at most
+`hz` times a second, and once a second while it is held still.
+
+The buzzer measures the tilt with its accelerometer: shaking it moves the
+values as well. Switching the tilt on and off by a key is up to your game:
+the key edges come as `input.raw`.
+
 ## Keys and orientation
 
 - [`input.raw`](events.md#inputraw) `{player, key, edge}` for every key
@@ -146,7 +176,9 @@ from the `input.raw` edges with the same `ms`. One hold per player; a new
 The beat and the hold run on the buzzer, so a game sends little while
 players play: a `direct.beat` per rated press at most, and `direct.leds`
 when the picture changes, not as an animation. Every key edge and every
-rated press is a radio frame from the buzzer, sent three times. How many
+rated press is a radio frame from the buzzer, sent three times. A buzzer
+with tilt sends up to `hz` small frames a second, once each; switch the
+tilt off for players who do not steer. How many
 players can press in time at once depends on the room; measure it with
 the real number of buzzers before an event.
 
@@ -169,7 +201,9 @@ mode. No event of direct mode names a player who plays anonymously (see
 
 `sim.key {player, key, edge}` sends one key edge, so a key stays held until
 its `up`; `sim.press` on a buzzer in direct mode sends the key down and,
-80 ms later, up. `sim.orient {player, orientation}` turns a virtual buzzer.
-`sim.list` shows each buzzer's pixels under `look`, the beat and the hold
-drawn in. The playground's virtual buzzers hold their keys while the pointer
+80 ms later, up. `sim.turn {player, orientation}` turns a virtual buzzer.
+`sim.tilt {player, x, y}` leans a virtual buzzer (-100 to 100, as in
+`input.tilt`); with tilt on it reports that against its posture at zeroing,
+by the same rules as the firmware. `sim.list` shows each buzzer's pixels
+under `look`, the beat and the hold drawn in. The playground's virtual buzzers hold their keys while the pointer
 is down.

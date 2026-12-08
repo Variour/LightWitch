@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "Beat.h"
+#include "DirectTilt.h"
 #include "GameConfig.h"
 #include "GameFrames.h"
 #include "GameTypes.h"
@@ -626,6 +627,23 @@ class Participant {
         _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
     }
 
+    // Direct mode with tilt (link `game tilt`): the device feeds the
+    // accelerometer through onDirectTilt.
+    bool directTiltOn() const { return _state == State::Member && _direct && _directTilt.on(); }
+
+    // One accelerometer reading (g, all three axes) while directTiltOn():
+    // a report goes out once (QuizTilt) when DirectTilt says so.
+    void onDirectTilt(float x, float y, float z, uint32_t now) {
+        int8_t tx, ty;
+        if (!directTiltOn() || !_directTilt.sample(x, y, z, _reportedLage(), now, tx, ty)) return;
+        QuizTiltMsg m{};
+        _fillHeader(m.h, kMsgQuizTilt);
+        m.session = _session;
+        m.x = tx;
+        m.y = ty;
+        _send(&m, sizeof(m));
+    }
+
     // A letgo round (owner, 2026-11-10): before the start the buzzer held
     // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
     // reports kLetgoReleased with the moment it lets go, once.
@@ -858,6 +876,7 @@ class Participant {
     uint8_t _rawCount = 0, _rawSeq = 0, _rawLeft = 0;
     uint32_t _rawNextAt = 0;
     Beat _beat;
+    DirectTilt _directTilt;
     uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
     uint16_t _holdMs = 0;
     uint8_t _holdRgb[3] = {};
@@ -1297,6 +1316,7 @@ class Participant {
         _rawLeft = 0;
         _beat.stop();
         _holdKey = kNoHoldKey;
+        _directTilt.stop();
     }
 
     void _onLeds(const uint8_t* d, size_t len) {
@@ -1305,7 +1325,7 @@ class Participant {
         memcpy(_pixels, m.rgb, sizeof(_pixels));
     }
 
-    // The beat and the hold of this device in direct mode.
+    // The beat, the hold and the tilt of this device in direct mode.
     void _onLocal(const uint8_t* d, size_t len, uint32_t now) {
         QuizLocalMsg m;
         if (!_direct || !decodeFrame(d, len, kMsgQuizLocal, m)) return;
@@ -1317,6 +1337,7 @@ class Participant {
             _holdKey = hold ? e.holdKey : kNoHoldKey;
             _holdMs = e.holdMs;
             memcpy(_holdRgb, e.holdRgb, 3);
+            _directTilt.apply(e);
             return;
         }
     }

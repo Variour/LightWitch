@@ -720,6 +720,8 @@ export class BridgeCore extends Emitter {
         return this.direct.onSensor(ev);
       case 'timing':
         return this.direct.onTiming(ev);
+      case 'tilt':
+        return this.direct.onTilt(ev);
       default:
     }
   }

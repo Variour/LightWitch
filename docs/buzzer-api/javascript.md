@@ -294,10 +294,11 @@ colours are described in [Scenes](scenes.md). Scenes need a gateway with
 | `hub.leds(player, zones)` | `direct.leds` with `zones` = `{fill, column, ring, dot, keys}` |
 | `hub.beat(player, {period, color, perfect, good, keys, restart})` | `direct.beat`; `period: null` ends the beat |
 | `hub.hold(player, {key, ms, color})` | `direct.hold`; `ms: null` ends the hold |
+| `hub.tilt(player, {hz, zero})` | `direct.tilt`; `hz: null` ends the tilt |
 | `hub.endDirect(players?)` | `direct.end`; without players for everybody in direct mode |
 
 Players in direct mode report `input.raw`, `input.sensor` and, with a
-beat, `input.beat`; see [Direct mode](direct.md). Direct mode needs a gateway with `'direct'` in
+beat, `input.beat`, with tilt, `input.tilt`; see [Direct mode](direct.md). Direct mode needs a gateway with `'direct'` in
 `hub.state.gateway.features`.
 
 ### Simulator
@@ -309,9 +310,10 @@ With the bridge running `--simulate` ([Simulator](simulator.md)):
 | `hub.sim.add({count, named, lead})` | `sim.add` |
 | `hub.sim.press(player, key)` | `sim.press`; `player` is a number, or the mac of a virtual buzzer |
 | `hub.sim.key(player, key, edge)` | `sim.key`; `edge` is `'down'` or `'up'` |
+| `hub.sim.tilt(player, x, y)` | `sim.tilt` |
 | `hub.sim.crowd({on, minMs, maxMs})` | `sim.crowd` |
 | `hub.sim.list()` | `sim.list`; resolves with the list of virtual buzzers |
-| `hub.sim.orient(player, orientation)` | `sim.orient` |
+| `hub.sim.turn(player, orientation)` | `sim.turn` |
 
 ### `ApiError`
 

@@ -8,8 +8,8 @@ const numbers = (t, named) => t.players().filter((p) => !p.lead && p.named === n
 
 test('gateway.features lists the link hello caps, sorted', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
-  assert.deepEqual((await t.run('state.get')).data.gateway.features, ['avatar', 'beat', 'config', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'verdict']);
-  assert.deepEqual((await t.run('hello', { api: 1, client: 'test', role: 'control' })).data.gateway.features, ['avatar', 'beat', 'config', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'verdict']);
+  assert.deepEqual((await t.run('state.get')).data.gateway.features, ['avatar', 'beat', 'config', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'tilt', 'verdict']);
+  assert.deepEqual((await t.run('hello', { api: 1, client: 'test', role: 'control' })).data.gateway.features, ['avatar', 'beat', 'config', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'tilt', 'verdict']);
   t.bridge.link.hello.caps = ['scene', 'direct', 'scene', 7];
   assert.deepEqual(t.bridge.core.status().features, ['config', 'countdown', 'direct', 'fleet', 'scene', 'verdict']);
   delete t.bridge.link.hello.caps;

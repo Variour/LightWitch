@@ -75,7 +75,7 @@ components:
           enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
             round.end, review.set, scene.set, scene.clear, effect.play, sound.play, direct.begin, direct.leds, direct.beat,
-            direct.hold, direct.end, sim.add, sim.press, sim.key, sim.turn, sim.orient, sim.crowd, sim.list,
+            direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
             fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question,
             player.avatar, avatar.looks]
@@ -133,12 +133,16 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/DirectBeatArgs' } } }
         - if: { properties: { cmd: { const: direct.hold } } }
           then: { properties: { args: { $ref: '#/components/schemas/DirectHoldArgs' } } }
+        - if: { properties: { cmd: { const: direct.tilt } } }
+          then: { properties: { args: { $ref: '#/components/schemas/DirectTiltArgs' } } }
         - if: { properties: { cmd: { const: direct.end } } }
           then: { properties: { args: { $ref: '#/components/schemas/DirectEndArgs' } } }
         - if: { properties: { cmd: { const: sim.key } } }
           then: { properties: { args: { $ref: '#/components/schemas/SimKeyArgs' } } }
-        - if: { properties: { cmd: { const: sim.orient } } }
-          then: { properties: { args: { $ref: '#/components/schemas/SimOrientArgs' } } }
+        - if: { properties: { cmd: { const: sim.tilt } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SimTiltArgs' } } }
+        - if: { properties: { cmd: { const: sim.turn } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SimTurnArgs' } } }
 
     Admission:
       type: string
@@ -294,7 +298,7 @@ components:
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
             input.answer, input.hold, input.key, input.pick, input.action, scene.state, direct.state, input.raw, input.beat,
-            input.sensor, hub.action, hub.group, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
+            input.tilt, input.sensor, hub.action, hub.group, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
             gateway.error, fleet.status]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
@@ -343,6 +347,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/InputRaw' } } }
         - if: { properties: { ev: { const: input.beat } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputBeat' } } }
+        - if: { properties: { ev: { const: input.tilt } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputTilt' } } }
         - if: { properties: { ev: { const: input.sensor } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputSensor' } } }
 
@@ -358,7 +364,7 @@ components:
         features:
           type: array
           items: { type: string }
-          description: 'sorted; verdict, countdown, fleet, config, hub, lage2, scene, direct, beat, and more from later firmware'
+          description: 'sorted; verdict, countdown, fleet, config, hub, lage2, scene, direct, beat, tilt, and more from later firmware'
         group: { type: [string, 'null'], description: 'a hub only, once it named it: the group picked at the hub, null for none' }
         detail: { type: [string, 'null'] }
         stats:
@@ -788,6 +794,24 @@ components:
         ms: { type: [integer, 'null'], minimum: 200, maximum: 5000 }
         color: { $ref: '#/components/schemas/Color', default: white }
 
+    DirectTiltArgs:
+      type: object
+      required: [player, hz]
+      description: 'the buzzer reports how far it leans from its posture at zeroing (input.tilt); hz null ends the tilt; at most 12 players at once'
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        hz: { type: [integer, 'null'], minimum: 5, maximum: 20, description: reports per second at most }
+        zero: { type: boolean, default: false, description: 'true - the posture now becomes zero again' }
+
+    SimTiltArgs:
+      type: object
+      required: [x, y]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        mac: { type: string }
+        x: { type: integer, minimum: -100, maximum: 100, description: to the right }
+        y: { type: integer, minimum: -100, maximum: 100, description: forward }
+
     SimKeyArgs:
       type: object
       required: [key, edge]
@@ -797,7 +821,7 @@ components:
         key: { $ref: '#/components/schemas/BoardKey' }
         edge: { type: string, enum: [down, up] }
 
-    SimOrientArgs:
+    SimTurnArgs:
       type: object
       required: [player, orientation]
       properties:
@@ -860,6 +884,14 @@ components:
         period: { type: integer, description: ms of the period that ended in that full moment }
         rating: { type: string, enum: [perfect, good, miss, double] }
         n: { type: integer, minimum: 1, description: 'that full moment, counted since the beat (re)started' }
+
+    InputTilt:
+      type: object
+      required: [player, x, y]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        x: { type: integer, minimum: -100, maximum: 100, description: 'leaning to the right, 100 = 45 degrees' }
+        y: { type: integer, minimum: -100, maximum: 100, description: 'leaning forward, away from the player, 100 = 45 degrees' }
 
     InputSensor:
       type: object
