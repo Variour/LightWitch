@@ -28,12 +28,12 @@ FONTS = [
     # name, file, pixel size, characters
     ("kFontTitle", "BarlowCondensed-SemiBold.ttf", 30, TEXT),
     ("kFontHead", "BarlowCondensed-SemiBold.ttf", 22, TEXT),
-    ("kFontLabel", "BarlowCondensed-SemiBold.ttf", 16, TEXT),
+    ("kFontLabel", "BarlowCondensed-SemiBold.ttf", 18, TEXT),
     ("kFontNum", "BarlowCondensed-SemiBold.ttf", 44, TEXT),
     ("kFontHuge", "BarlowCondensed-SemiBold.ttf", 84, DIGITS),
-    ("kFontBody", "Barlow-Regular.ttf", 16, TEXT),
-    ("kFontBodyBold", "Barlow-SemiBold.ttf", 16, TEXT),
-    ("kFontSmall", "Barlow-Regular.ttf", 13, TEXT),
+    ("kFontBody", "Barlow-Regular.ttf", 18, TEXT),
+    ("kFontBodyBold", "Barlow-SemiBold.ttf", 18, TEXT),
+    ("kFontSmall", "Barlow-Regular.ttf", 15, TEXT),
 ]
 
 

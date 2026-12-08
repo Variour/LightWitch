@@ -49,8 +49,11 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
-    // No console: the hub leads.
-    bool leads() const { return !_game->gatewayActive(); }
+    // No console, or a session started at the hub: the hub leads.
+    bool leads() const { return _local || !_game->gatewayActive(); }
+    // The session started at the hub (owner, 2026-12-08): a console on the
+    // cable waits until it ends at the hub.
+    bool local() const { return _local; }
 
     // The figures players pick from in a pick round (owner, 2026-12-08):
     // figures 1-count on a grid of cols columns, as the screen shows them;
@@ -69,6 +72,13 @@ class HubGame : public game::Bridge::Listener {
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         v.avatarsPick = _avatarsPick;
         v.pickReady = _pickCount != 0;
+        v.local = _local && _session();
+        if (v.local) {
+            // The console waits; the hub's screen works as without one.
+            v.consoleWaits = v.console;
+            v.console = false;
+            v.leads = true;
+        }
         _fillQuiz(v);
     }
 
@@ -197,6 +207,7 @@ class HubGame : public game::Bridge::Listener {
         _closeAt = 0;
         _pending = false;
         _clearSession();
+        _setLocal(false);
     }
     // The teacher device without a console (usb-link.md "Teacher device"):
     // Right held = next round, buzz held = close the open round, a direction
@@ -237,6 +248,7 @@ class HubGame : public game::Bridge::Listener {
 
     // Quiz mode: questions from the card until stopped (HubQuiz).
     bool _quizOn = false;
+    bool _local = false;  // local()
     uint8_t _quizCat = HubView::kQuizAll;
     HubQuiz::Level _quizLevel = HubQuiz::Level::Normal;
     uint16_t _quizNo = 0;
@@ -301,7 +313,7 @@ class HubGame : public game::Bridge::Listener {
 
     // ── Console lines ────────────────────────────────────────────────────────
     void _emit(const char* fmt, ...) {
-        if (!_game->gatewayActive()) return;
+        if (!_game->gatewayActive() || _local) return;
         char line[game::kEventLineMax];
         va_list ap;
         va_start(ap, fmt);
@@ -336,8 +348,24 @@ class HubGame : public game::Bridge::Listener {
             p.end();
         }
         _saveSession();
-        _game->link()->sendSession();
-        if (_avatarsPick && leads()) _queuePick(now);
+        _setLocal(true);
+        if (_avatarsPick) _queuePick(now);
+    }
+
+    // A session started at the hub keeps the console waiting until it ends.
+    void _setLocal(bool on) {
+        if (_local != on) {
+            Preferences p;
+            if (p.begin(NVS_NS, false)) {
+                if (on)
+                    p.putBool("local", true);
+                else
+                    p.remove("local");
+                p.end();
+            }
+        }
+        _local = on;
+        _game->link()->setHubLocal(on);
     }
 
     void _resume(uint32_t now) {
@@ -346,11 +374,14 @@ class HubGame : public game::Bridge::Listener {
         _game->becomeBridge();
         if (b.session(_storedSession, _storedChannel, 0, _storedLogin, now) !=
             game::Bridge::Err::None) {
+            _local = false;
             Logger::e("[hub] session %u could not resume", _storedSession);
             return;
         }
         _game->link()->setSecret(_secret);
-        Logger::i("[hub] session %u resumed on ch %u", _storedSession, _storedChannel);
+        _game->link()->setHubLocal(_local);
+        Logger::i("[hub] session %u resumed on ch %u%s", _storedSession, _storedChannel,
+                  _local ? ", started at the hub" : "");
         _restoreAvatars(now);
     }
 
@@ -733,8 +764,8 @@ class HubGame : public game::Bridge::Listener {
     // follow until stopped, the level can change at any time. Only without a
     // console: console quizzes keep their settings in the browser.
     void _quizStart(uint8_t cat, uint32_t now) {
-        if (!_quiz || !leads()) return;
         bool fresh = !_session();
+        if (!_quiz || (!fresh && !leads())) return;
         if (fresh) _startSession(now);
         if (!_session()) return;
         _quizOn = true;
@@ -863,9 +894,11 @@ class HubGame : public game::Bridge::Listener {
         _roundId = p.getUShort("rid", 0);
         _secret = p.getBool("secret", false);
         _avatarsPick = p.getBool("avpick", false);
+        bool local = p.getBool("local", false);
         p.end();
         _restore = _storedSession != 0 && _storedChannel >= game::kMinChannel &&
                    _storedChannel <= game::kMaxChannel;
+        _local = _restore && local;
     }
 
     // The bridge's session, whoever leads it, when it changed.

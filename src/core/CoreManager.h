@@ -172,6 +172,20 @@ class Manager : public game::Link::Extension {
         return OfferErr::None;
     }
 
+    // For the hub's screen: the offer runs, another network was heard in the
+    // last minute, devices without a key heard lately.
+    bool offering() const { return _offersLeft > 0; }
+    bool otherNet(uint32_t now) const {
+        uint32_t other = _link.otherNetAt();
+        return other != 0 && now - other < kOtherNetHoldMs;
+    }
+    uint8_t keylessCount(uint32_t now) const {
+        uint8_t n = 0;
+        for (const Keyless& k : _keyless)
+            if (keylessFresh(k, now)) n++;
+        return n;
+    }
+
     // Deletes the network key: the device takes the next offer or pairing.
     bool forget(uint32_t now) {
         bool ok = !_prefs.isKey("key") || _prefs.remove("key");

@@ -67,6 +67,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `no_usb` | `test charge` without USB power and a charger |
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
+| `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 
 ## `game` (bridge): additions
 
@@ -427,7 +428,8 @@ its rounds and acts on the teacher device's held keys (Right = the same
 round again, buzz = close, a direction in a closed `choice` = correct). It
 stores the session and picks it up again after a restart.
 
-With a console connected the console leads. The hub applies its actions to
+With a console connected and a session the console started, the console
+leads. The hub applies its actions to
 the bridge at once and reports each in one `game hub` line, sent before the
 `session` or `state` lines the action causes. Take each
 action over as if the console had sent it. Next and back are wishes (`do`):
@@ -471,6 +473,26 @@ Presets of `did start`:
   offer the choice during login (bit 1 of `inviteFlags`, see
   [mesh-compatibility.md](mesh-compatibility.md)); a device that chooses
   its name sends `"named":true` in its next `device` line.
+
+### The hub's own session (`local`, owner 2026-12-08)
+
+A session started at the hub's screen is the hub's own, also with a
+console on the cable: the hub leads it, and the console waits until it
+ends at the hub ([hub.md](hub.md#at-the-laptop)).
+
+| Line | Meaning |
+|---|---|
+| `{"ns":"game","ev":"hub","local":true}` | the hub runs a session of its own; after `link hello` it comes before the `session` line |
+| `{"ns":"game","ev":"hub","local":false}` | that session ended; a `session` line with `"active":false` follows |
+
+While it runs:
+
+- every `game` and `hub` command answers `hub_local`; `link`, `fleet`,
+  `config` and `core` work as before
+- no `game` lines go out besides these two, and the `session` line after
+  `link hello` says `"active":false`
+- after `local` `false` the console sends its session and round again, as
+  after a restart of the gateway
 
 ### `verdict` in `game round` (race)
 

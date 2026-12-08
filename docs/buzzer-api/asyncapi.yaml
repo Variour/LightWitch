@@ -287,7 +287,7 @@ components:
               enum: [bad_json, bad_request, unknown_cmd, no_hello, version, bad_args, not_allowed, control_taken,
                 no_session, no_round, bad_round, bad_phase, bad_field, round_fixed, gateway, no_simulator,
                 unknown_player, unauthorized, internal, taken,
-                unsupported, anonymous, session_active, busy, store_failed, admit_timeout, unknown_ns, hub_role]
+                unsupported, anonymous, session_active, busy, store_failed, admit_timeout, unknown_ns, hub_role, hub_local]
             message: { type: string }
             field: { type: string, description: 'the field a gateway refusal names' }
 
@@ -372,6 +372,7 @@ components:
           items: { type: string }
           description: 'sorted; verdict, countdown, fleet, config, hub, lage2, scene, direct, beat, tilt, and more from later firmware'
         group: { type: [string, 'null'], description: 'a hub only, once it named it: the group picked at the hub, null for none' }
+        hubLocal: { type: boolean, const: true, description: 'a hub only, present while the hub runs a session started at its screen; game commands answer hub_local until it ends there' }
         detail: { type: [string, 'null'] }
         stats:
           description: state.get only - counters of the gateway's last pong
