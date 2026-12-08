@@ -20,7 +20,10 @@ before 1.0 are described in [Mesh compatibility](mesh-compatibility.md);
 they are a same-firmware protocol.
 
 Status: specification, owner decision 2026-12-08. Implementation follows in
-#522 in the order of "Migration" below.
+#522 in the order of "Migration" below. The core frame (header, sealing,
+replay window, duplicate filter, sequence numbers) is in
+`src/core/CoreFrame.h`, tested by `test/host/core_frame_test.cpp`; the radio
+path does not use it yet.
 
 ## Layers
 

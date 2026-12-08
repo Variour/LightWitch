@@ -122,7 +122,9 @@ class GameManager {
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
         if (_consoleSound) pio.sound = _consoleSound;
-        pio.ident = []() { return caps::own(); };
+#ifdef BOARD_BUZZERBOARD
+        pio.ident = []() -> const caps::Ident& { return caps::own(); };
+#endif
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
         _participant.setTeacher(_teacher);
@@ -140,7 +142,7 @@ class GameManager {
 
         game::Link::Io lio;
         lio.fwBuild = [this]() { return _fwBuild(); };
-        lio.ident = []() { return caps::own(); };
+        lio.ident = []() -> const caps::Ident& { return caps::own(); };
         lio.loadNumber = [this]() { return _number; };
         lio.storeNumber = [this](uint16_t n) { _storeNumber(n); };
         lio.participantBusy = [this]() { return _participant.inSession(); };

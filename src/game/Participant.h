@@ -86,7 +86,7 @@ class Participant {
         // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
         // or count steps with cue 0. Unset on devices without a piezo.
         std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
-        std::function<caps::Ident()> ident;  // version, board, capabilities
+        std::function<const caps::Ident&()> ident;  // version, board, capabilities
     };
 
     struct Round {
