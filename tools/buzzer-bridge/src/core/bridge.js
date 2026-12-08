@@ -77,6 +77,7 @@ export class BridgeCore extends Emitter {
     this.replayTimer = null;
     this.stats = null; // counters of the last pong
     this.hubGroup = undefined; // the group picked at the hub (null: none), once it named one
+    this.hubLocal = false; // the hub runs a session started at the hub (`game hub` local)
     this.gatewayFw = null; // build of the last hello
     this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
     this.scenes = new Scenes(this);
@@ -104,6 +105,8 @@ export class BridgeCore extends Emitter {
       mac: h?.mac ?? null,
       features: h ? gatewayFeatures(h) : [],
       ...(h && this.hubGroup !== undefined ? { group: this.hubGroup } : {}),
+      // A hub that runs a session started at the hub: the game waits.
+      ...(h && this.hubLocal ? { hubLocal: true } : {}),
       detail: this.link.transportStatus || null,
     };
   }
@@ -645,6 +648,7 @@ export class BridgeCore extends Emitter {
     this.gatewayReady = false;
     this.stats = null;
     this.hubGroup = undefined;
+    this.hubLocal = false; // the replay says it again
     this.clock.clearTimeout(this.replayTimer);
     this.replayTimer = this.clock.setTimeout(() => this._replayDone(), REPLAY_WAIT_MS);
   }
@@ -665,6 +669,7 @@ export class BridgeCore extends Emitter {
     this.replayTimer = null;
     this.gatewayReady = false;
     this.stats = null;
+    this.hubLocal = false;
   }
 
   _onGateway(ev) {
@@ -780,6 +785,8 @@ export class BridgeCore extends Emitter {
   // A session line nobody asked for (the replay after a hello). The bridge
   // keeps the gateway in step with its own session.
   _onSessionLine(ev) {
+    // The hub's own session (`local`): the bridge's session waits for its end.
+    if (this.hubLocal) return;
     const s = this.session;
     if (s && !this.ending) {
       // No session while the bridge has one: the gateway restarted.
@@ -1197,11 +1204,22 @@ export class BridgeCore extends Emitter {
     this._event('input.action', { player: ev.n, key: keyFromGateway(ev.key), hold: !!ev.hold });
   }
 
+  // The hub runs a session started at the hub (true) or that session ended
+  // (false). Meanwhile the gateway refuses game commands (`hub_local`) and
+  // sends no game lines; after the end its session line (inactive) makes
+  // the bridge send its own session and round again.
+  _onHubLocal(on) {
+    if (this.hubLocal === on) return;
+    this.hubLocal = on;
+    if (this.gatewayReady) this._event('bridge.status', this.status());
+  }
+
   // The hub did something itself from its own menu (`did`), or wishes the
   // next or previous step of the client (`do`). `did` comes before the
   // session or state line it causes; the bridge takes the new state so it
   // keeps the gateway's round. A `did` for another round is dropped.
   _onHub(ev) {
+    if (typeof ev.local === 'boolean') return this._onHubLocal(ev.local);
     if (!this.session || this.ending) return;
     if (ev.do === 'next' || ev.do === 'back') {
       this._event('hub.action', { action: ev.do, done: false });

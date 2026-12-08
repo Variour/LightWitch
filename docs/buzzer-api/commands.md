@@ -453,6 +453,8 @@ Only when the bridge runs the simulator (`--simulate`); see
 Any other refusal of the gateway keeps the gateway's code, e.g.
 `session_active`, `admit_timeout`, `store_failed` or `hub_role` (the
 gateway is a tutor hub, or another main hub is in reach: connect to the
-main hub, see [Several hubs](../hub.md#several-hubs)). An error
+main hub, see [Several hubs](../hub.md#several-hubs)) or `hub_local` (the
+hub runs a session started at its screen: end it there, see
+[`bridge.status`](events.md#bridgestatus) `hubLocal`). An error
 caused by a gateway refusal carries `field` when the gateway named one:
 `{"code": "bad_field", "message": "…", "field": "keys"}`.

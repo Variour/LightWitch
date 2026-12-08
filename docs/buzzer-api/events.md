@@ -32,6 +32,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
 | `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
+| `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
 
 | Feature | The gateway |
