@@ -162,6 +162,7 @@ class HubGame : public game::Bridge::Listener {
                 _devs->equip(c.mac, c.a, c.b, now);
                 return;
             case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
+            case HubCmd::Kind::Role:       // main.cpp: it goes to HubSync
             case HubCmd::Kind::None:
                 return;
         }
