@@ -19,6 +19,16 @@ inline bool plannedDev(const HubView& v, const HubDev& h) {
     return !v.session || h.inSession;
 }
 
+// The power saving level the hub offers a device with "!" (owner,
+// 2026-12-08: gentle first, strong only when gentle does not reach the
+// need): 1 when level 1 lasts needMin (or no need is set, or no estimate
+// yet), else 2; 0 for a device without "!" or already at level 2.
+inline uint8_t saveOffer(const HubDev& h, uint16_t needMin) {
+    if (!h.warn || h.save >= 2) return 0;
+    if (h.save == 0 && (!needMin || !h.saveMin[0] || h.saveMin[0] >= needMin)) return 1;
+    return 2;
+}
+
 // "!" (HubDev::warn): the runtime left below needMin (0 = not set), or a
 // learned capacity below 75 % of the median of the devices with one (from
 // three on). Counts the devices below the need in v.shortCount.
@@ -46,6 +56,7 @@ inline void markWarnings(HubView& v, uint16_t needMin) {
             h.warn |= HubDev::kWarnNeed;
             v.shortCount++;
         }
+        h.saveOffer = saveOffer(h, needMin);
     }
 }
 
