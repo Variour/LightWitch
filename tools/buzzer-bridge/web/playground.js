@@ -35,7 +35,8 @@ function close() {
 
 function request(cmd, args = {}, { quiet = false } = {}) {
   const id = state.nextId++;
-  if (!quiet) log({ cmd, args }, 'tx');
+  // A WiFi password stays out of the log.
+  if (!quiet) log({ cmd, args: typeof args?.password === 'string' ? { ...args, password: '***' } : args }, 'tx');
   return new Promise((resolve, reject) => {
     state.pending.set(id, { resolve, reject, quiet });
     state.conn?.send({ id, cmd, args });
