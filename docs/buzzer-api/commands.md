@@ -32,6 +32,7 @@ Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control,
 | `api` | 1 |
 | `bridge` | the bridge's version |
 | `gateway` | `{connected, simulated, port, firmware, mac, features, detail}` as in [`bridge.status`](events.md#bridgestatus), plus `stats` |
+| `gateway.features` | the `features` of [`bridge.status`](events.md#bridgestatus), among them `"scene"` ([Scenes](scenes.md)), `"direct"` ([Direct mode](direct.md)) and `"beat"` (beat and hold in [direct mode](direct.md#beat-directbeat)); empty while no gateway is connected |
 | `session` | `{active, login, channel, anonymity, ask, admission, fleet}`, as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
 | `waiting` | buzzers that wait for [`player.admit`](#playeradmit), as in [`buzzer.waiting`](events.md#buzzerwaiting) |
@@ -39,6 +40,7 @@ Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control,
 | `tally` | the running round's counts, as in [`round.tally`](events.md#roundtally), or null |
 | `control` | name of the controlling client, or null |
 | `simulator` | true when the bridge runs the simulator |
+| `direct` | numbers of the players in direct mode |
 
 `gateway.stats`: `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the
 gateway's counters from the last ping (every 2 s), or null. They come only
@@ -141,7 +143,7 @@ Starts a new round; the one before it ends. Arguments by preset are in
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom` | the kind of round |
+| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
 | `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |
@@ -268,6 +270,71 @@ hub keeps (question 203 bytes, each answer 83, category 31, solution 127)
 and keeps the line within 512 bytes: without the solution, then with
 shorter texts. Reply: `{round, known}`; `known` is true when the picked
 group, a group above it or one below it played the question already.
+## Scenes
+
+Rounds with `"preset": "scene"` are in [Scenes](scenes.md). Scene rounds
+take `round.reveal` (choose), `round.winner` and `round.answering` (buzz),
+and `round.countdown` (choose, adjust). The commands below need `"scene"`
+in `gateway.features`.
+
+### `scene.set`
+
+`{target, show}`: the targeted buzzers show `show` (0-4 layers) until
+`scene.clear` or the next round other than `pause`. Only while no round
+runs. `target`: `"all"` (default: every player but the lead device) or
+`{"players": [numbers]}` (up to 60). Up to 8 different looks stand at once.
+Reply `{players, show}`, as in [`scene.state`](events.md#scenestate).
+
+### `scene.clear`
+
+`{target}`: the targeted buzzers go back to rest. Reply `{players, show}`
+with `show` null.
+
+### `effect.play`
+
+`{target, effect, color, ms}`: `effect` `flash`, a flash of the whole
+buzzer over what it shows, also over a player in direct mode; `color`
+default `white`, `ms` 100-2000, default 300. Reply `{}`.
+
+## Direct mode
+
+See [Direct mode](direct.md). The commands need `"direct"` in
+`gateway.features`.
+
+### `direct.begin`
+
+`{players}`: 1-60 players who play visibly, or the lead device; at most 60
+in direct mode at once. Reply `{players, layout}`: everybody in direct mode
+and `{column: 24, ring: 4, dot: 1, keys: ["up","right","down","left","center"]}`.
+
+### `direct.leds`
+
+`{player, fill, column, ring, dot, keys}`: the whole picture of a player in
+direct mode. At most 20 updates per second per player reach the buzzer; a
+faster one replaces the one still waiting. Reply `{}`.
+
+### `direct.beat`
+
+`{player, period, color, perfect, good, keys, restart}`: the buzzer fills
+its column over each `period` (333-2000 ms) in `color` and rates every press
+of `keys` (default `["buzz"]`) against the full moment itself:
+[`input.beat`](events.md#inputbeat). `perfect` and `good`: half the width of
+each window in ms, 1 ≤ `perfect` ≤ `good` ≤ half the period. `restart`
+true starts the beat anew now; without it a new period starts at the next
+full moment. `period` null ends the beat. Needs `"beat"` in
+`gateway.features`. Reply `{}`. See [Beat](direct.md#beat-directbeat).
+
+### `direct.hold`
+
+`{player, key, ms, color}`: while `key` is held the column fills over `ms`
+(200-5000) in `color` (default `white`), then flashes white for 0.3 s.
+`ms` null ends it. Needs `"beat"` in `gateway.features`. Reply `{}`. See
+[Hold](direct.md#hold-directhold).
+
+### `direct.end`
+
+`{players}`: these players (default: all) go back to the running round or
+scene. Reply `{players}`: who is still in direct mode.
 
 ## Simulator
 
@@ -277,10 +344,12 @@ Only when the bridge runs the simulator (`--simulate`); see
 | Command | Arguments | Reply |
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
-| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`), `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
+| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later; `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
+| `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
-| `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead}]}` |
+| `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
+| `sim.orient` | `player`, `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 
 ## Errors
 
@@ -304,8 +373,11 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `unsupported` | the gateway does not have the feature the command needs |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player, waiting buzzer or virtual buzzer |
+| `unsupported` | the gateway firmware lacks the feature (`gateway.features`) |
+| `anonymous` | the player plays anonymously and takes no part in direct mode |
+| `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
 
 Any other refusal of the gateway keeps the gateway's code, e.g.
-`session_active`, `busy`, `admit_timeout` or `store_failed`. An error
+`session_active`, `admit_timeout` or `store_failed`. An error
 caused by a gateway refusal carries `field` when the gateway named one:
 `{"code": "bad_field", "message": "…", "field": "keys"}`.

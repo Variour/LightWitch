@@ -33,6 +33,33 @@ export default [
     },
   },
   {
+    // Runs in browsers and in Node: only what both have.
+    files: ['tools/buzzer-client-js/src/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: globals['shared-node-browser'],
+    },
+    rules: {
+      eqeqeq: 'error',
+      'prefer-const': 'error',
+      'no-var': 'error',
+    },
+  },
+  {
+    files: ['tools/buzzer-client-js/test/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: globals.node,
+    },
+    rules: {
+      eqeqeq: 'error',
+      'prefer-const': 'error',
+      'no-var': 'error',
+    },
+  },
+  {
     files: ['tools/buzzer-bridge/web/**/*.js'],
     languageOptions: {
       ecmaVersion: 2022,

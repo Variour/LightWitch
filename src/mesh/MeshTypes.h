@@ -74,8 +74,17 @@ enum class MsgType : uint8_t {
     MeshTopo = 51,
     MeshFleetUp = 52,
     MeshTrace = 53,
+    // Game session, scenes and direct mode (src/game/GameFrames.h).
+    QuizShow = 54,
+    QuizScene = 55,
+    QuizEffect = 56,
+    QuizDirect = 57,
+    QuizLeds = 58,
+    QuizRaw = 59,
     // Fleet: name, role and settings of a device for the hub (src/fleet/FleetFrames.h).
     FleetInfo = 60,
+    // Game session, beat and hold in direct mode (src/game/GameFrames.h).
+    QuizLocal = 61,
     // Game session: the colour marks of a move round (src/game/GameFrames.h).
     QuizMarks = 62,
 };
@@ -90,6 +99,13 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizRules == game::kMsgQuizRules &&
                   (uint8_t)MsgType::QuizTeacher == game::kMsgQuizTeacher &&
                   (uint8_t)MsgType::QuizLive == game::kMsgQuizLive &&
+                  (uint8_t)MsgType::QuizShow == game::kMsgQuizShow &&
+                  (uint8_t)MsgType::QuizScene == game::kMsgQuizScene &&
+                  (uint8_t)MsgType::QuizEffect == game::kMsgQuizEffect &&
+                  (uint8_t)MsgType::QuizDirect == game::kMsgQuizDirect &&
+                  (uint8_t)MsgType::QuizLeds == game::kMsgQuizLeds &&
+                  (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw &&
+                  (uint8_t)MsgType::QuizLocal == game::kMsgQuizLocal &&
                   (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&

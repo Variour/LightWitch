@@ -5,7 +5,7 @@
 // Client: { send(message), name, role } — send gets plain objects.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
-import { keyToGateway, orientationToGateway, KEYS, ORIENTATIONS } from './names.js';
+import { ALL_KEYS, keyToGateway, orientationToGateway, ORIENTATIONS } from './names.js';
 import { fleetBrightness, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 import { hubQuestion } from './hub.js';
 
@@ -153,6 +153,14 @@ export class ApiHost {
       'fleet.maintenance': c((a) => fleetMaintenance(core, a)),
       'fleet.brightness': c((a) => fleetBrightness(core, a)),
       'hub.question': c((a) => hubQuestion(core, a)),
+      'scene.set': c((a) => core.scenes.set(a)),
+      'scene.clear': c((a) => core.scenes.clear(a)),
+      'effect.play': c((a) => core.scenes.flash(a)),
+      'direct.begin': c((a) => core.direct.begin(a)),
+      'direct.leds': c((a) => core.direct.leds(a)),
+      'direct.end': c((a) => core.direct.end(a)),
+      'direct.beat': c((a) => core.direct.beat(a)),
+      'direct.hold': c((a) => core.direct.hold(a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
@@ -161,7 +169,7 @@ export class ApiHost {
         return { added: this.sim.add({ count, named, lead: a.lead === true }).length };
       }),
       'sim.press': simCmd((a) => {
-        if (!KEYS.includes(a.key)) throw bad(`key must be one of ${KEYS.join(', ')}`);
+        if (!ALL_KEYS.includes(a.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
         const who = a.player ?? a.mac;
         if (a.hold !== undefined && typeof a.hold !== 'boolean') throw bad('hold must be a boolean');
         if (!this.sim.press(who, keyToGateway(a.key), { hold: a.hold === true })) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
@@ -172,11 +180,24 @@ export class ApiHost {
         if (!this.sim.turn(a.player, orientationToGateway(a.orientation))) throw new ApiError('unknown_player', 'no such virtual buzzer in the session');
         return {};
       }),
+      'sim.key': simCmd((a) => {
+        if (!ALL_KEYS.includes(a.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
+        if (a.edge !== 'down' && a.edge !== 'up') throw bad('edge must be down or up');
+        const who = a.player ?? a.mac;
+        if (!this.sim.key(who, keyToGateway(a.key), a.edge)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
+      }),
       'sim.crowd': simCmd((a) => {
         const minMs = a.minMs ?? 800;
         const maxMs = a.maxMs ?? 6000;
         if (!Number.isInteger(minMs) || !Number.isInteger(maxMs) || minMs < 0 || maxMs < minMs || maxMs > 120000) throw bad('0 <= minMs <= maxMs <= 120000');
         return this.sim.crowd({ on: a.on !== false, minMs, maxMs });
+      }),
+      'sim.orient': simCmd((a) => {
+        const lage = orientationToGateway(a.orientation);
+        if (!lage) throw bad(`orientation must be one of ${ORIENTATIONS.join(', ')}`);
+        if (!this.sim.orient(a.player, lage)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+        return {};
       }),
       'sim.list': { role: 'view', sim: true, fn: () => ({ buzzers: this.sim.list() }) },
     };

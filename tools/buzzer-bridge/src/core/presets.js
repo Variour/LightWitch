@@ -2,8 +2,9 @@
 // `game round` (docs/usb-link.md).
 import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGateway, holdToGateway, orientationToGateway } from './names.js';
 import { bad } from './errors.js';
+import { sceneFields } from './scene.js';
 
-export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom'];
+export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom', 'scene'];
 const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', letgo: 'letgo', move: 'move', pause: 'idle' };
 const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo' };
 
@@ -35,6 +36,7 @@ const allowed = {
   move: ['anonymous'],
   pause: ['ended'],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
+  scene: ['scene', 'anonymous', 'firstOnly'],
 };
 const COMMON = ['preset', 'hold', 'allow', 'announce', 'startInMs', 'meta'];
 
@@ -97,6 +99,8 @@ export function buildRound(args) {
     if (fields.type === 'scale') Object.assign(fields, scaleFields(args, info));
     if (args.input !== undefined) fields.input = inputRule(args.input);
     info.input = args.input ?? null;
+  } else if (preset === 'scene') {
+    Object.assign(fields, sceneFields(args, info));
   }
 
   for (const flag of ['anonymous', 'firstOnly']) {

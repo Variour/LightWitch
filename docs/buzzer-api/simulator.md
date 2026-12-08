@@ -25,25 +25,52 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | Command | Effect |
 |---|---|
 | `sim.add` `{count, named, lead}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device |
-| `sim.press` `{player, key, hold}` | presses a key of player `player` (or of `mac`); while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join; `hold: true` on the lead device sends its command (`input.action`) |
+| `sim.press` `{player, key, hold}` | presses a key of player `player` (or of `mac`) and lets go; while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join; `hold: true` on the lead device sends its command (`input.action`) |
 | `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it |
+| `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r1`, `r2` in direct mode |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
-| `sim.list` | the virtual buzzers |
+| `sim.list` | the virtual buzzers, each with its `orientation` and its `look` (below) |
+| `sim.orient` `{player, orientation}` | turns player `player`'s buzzer: `upright`, `sideways`, `sideways-left`, `flat`; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and
-letting go. Outside a round `sim.press` with `buzz` during login says
-"here" ([`buzzer.pressed`](events.md#buzzerpressed)).
+letting go; `sim.key` holds with `down` and lets go with `up`. Outside a
+round `sim.press` with `buzz` during login says "here"
+([`buzzer.pressed`](events.md#buzzerpressed)). Outside direct mode a key
+going `down` acts as a press. In [direct mode](direct.md) every edge is an
+[`input.raw`](events.md#inputraw), `sim.press` sends the key down and, 80 ms
+later, up, and the virtual buzzer runs its beat and hold on the bridge's
+clock like the firmware.
 
 Every admitted virtual buzzer reports its status every 10 s, so players stay
-`online`. The simulated gateway names the
-features `fleet` and `config` and answers the [Gateway](commands.md#gateway)
-and [Fleet](commands.md#fleet) commands like the firmware. Outside a session
-it reports the fleet status of every virtual buzzer.
+`online`. The simulated gateway names the features `beat`, `config`,
+`direct`, `fleet` and `scene` (`gateway.features`), checks every line like
+the firmware and answers the [Gateway](commands.md#gateway) and
+[Fleet](commands.md#fleet) commands like the firmware. Outside a session it
+reports the fleet status of every virtual buzzer.
+
+## Looks
+
+Each entry of `sim.list` has `look`, what the buzzer shows:
+
+| Field | Meaning |
+|---|---|
+| `source` | `house` (the firmware's own display of the round), `scene-round` (the round's `show` for this state), `scene` (`scene.set`), `direct`, `rest` |
+| `state` | the buzzer's state in the round (`announced`, `open`, `chosen`, `closed`, `right`, `wrong`, `turn`), else null |
+| `layers` | `scene-round` and `scene`: the layers with colours as `#rrggbb`, `$choice` resolved, `level` `$value` as a number; zones `keys` and `all` list their lit keys under `keys` |
+| `leds` | `direct`: `{column, ring, dot, keys}` in `#rrggbb`, with the beat and the hold drawn in |
+| `moving` | `direct`: true while a beat runs or a hold fills; the look changes by itself |
+| `flash` | the colour of a running `effect.play` flash |
+
+Patterns stay names; the simulator runs no animation. The playground draws
+each look small beside the buzzer's keys, again and again while a look is
+`moving`. Its keys go down with the pointer and up when it lets go, so
+holding works; L1, L2, R1, R2 are the trigger keys.
 
 ## Simplifications
 
-No radio loss or delay, no LED output, no batteries running down, no
-orientation changes. Scale values via tilt come only from the crowd. The
+No radio loss or delay, no LED animation (a beat's column fills whole
+LEDs), no batteries running down. Orientation changes only with `sim.turn`
+and `sim.orient`. Scale values via tilt come only from the crowd. The
 virtual buzzers do not act on fleet commands except the charge target, and
 the simulated gateway keeps no WiFi passwords.
 
