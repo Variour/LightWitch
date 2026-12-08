@@ -38,7 +38,8 @@ An application:
 
 - talks to the devices through the Buzzer API v1 (or the USB link);
 - brings its content and puts it on the hub's SD card in the formats of the
-  [hub page](hub.md);
+  [hub page](hub.md); [Figures, icons and look](buzzer-api/customizing.md)
+  lists what an application can bring and where it shows;
 - asks the bridge for `features` and the devices for their capabilities and
   uses only what they report;
 - keeps the Buzzer API client or the bridge as a vendored copy with a sync

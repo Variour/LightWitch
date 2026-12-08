@@ -35,6 +35,7 @@ is internal and may change with the firmware. Build on the Buzzer API.
 | [Simulator](simulator.md) | virtual buzzers, the playground page, testing without hardware |
 | [Scenes](scenes.md) | rounds with their own key bindings and display rules, looks between rounds, flashes |
 | [Sound](sound.md) | built-in sounds and notes on buzzers with a sounder, volume |
+| [Figures, icons and look](customizing.md) | what your application can bring: avatars and their looks, figures and pictograms on the hub, the hub's colours and logo, and how to check what a device can do |
 | [Direct mode](direct.md) | single buzzers as free LED panels with raw keys and orientation |
 | [JavaScript client](javascript.md) | the client library for browsers and Node |
 | [Python client](python.md) | the client library for Python scripts |
