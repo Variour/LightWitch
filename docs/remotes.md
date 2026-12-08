@@ -1,3 +1,9 @@
+---
+title: Remote controls
+description: Research on remote controls that trigger the same actions as buttons.
+audience: developer
+---
+
 # Remote control research (#308)
 
 Goal: a device detached from the light itself that can trigger the same

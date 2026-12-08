@@ -1,6 +1,14 @@
+---
+title: Mesh compatibility
+description: Compatibility rules for the ESP-NOW mesh messages between firmware versions.
+audience: developer
+---
+
 # Mesh protocol compatibility policy
 
 This document records the current compatibility contract for ESP-NOW mesh messages in `src/mesh/MeshTypes.h` / `src/mesh/MeshManager.h`.
+
+From firmware 1.0 the buzzer family (game session, fleet and mesh routing frames) speaks the core protocol in [Protocol](protocol.md), and numbers are assigned in the [compatibility registry](compatibility.md). This page describes the frames before 1.0 and the light mesh of the lamps.
 
 ## Policy statement
 
@@ -100,6 +108,13 @@ All current `MsgType` payloads were audited against `MeshManager::_onRecv`.
 | `QuizKeys` | `QuizKeysMsg` variable-length (17-byte head + 3 bytes per press) | head must be present, `count` 1-8, and `len` must equal head + 3 × `count` | Game session, move rounds. Device to bridge: every unacknowledged key press. |
 | `QuizRules` | `QuizRulesMsg` fixed 37 bytes | `len` must be exactly 37 | Game session. Bridge to devices, after each `QuizState` of a round with link field `input`: the round's input rule. Devices without it run the preset of `roundType`. |
 | `QuizTeacher` | `QuizTeacherMsg` fixed 17 bytes | `len` must be exactly 17 | Game session. Teacher device to bridge: one key held, sent 3 times 40 ms apart with one `seq`. |
+| `QuizShow` | `QuizShowMsg` variable-length (23-byte head + 7 bytes per layer) | head must be present, each of the 7 counts at most 4, and `len` must equal head + 7 × the sum of the counts | Game session. Bridge to devices, after each `QuizState` of a round with link field `show`: the round's display rules per device state. |
+| `QuizScene` | `QuizSceneMsg` variable-length (49-byte head + `mapBytes` target bytes) | head must be present, `count <= 4`, `mapBytes <= 125`, and `len` must equal head + `mapBytes` | Game session. Bridge to devices, after each `QuizState` while no round other than idle runs: one scene look and the devices it is for. |
+| `QuizEffect` | `QuizEffectMsg` variable-length (23-byte head + `mapBytes` target bytes) | head must be present, `mapBytes <= 125`, and `len` must equal head + `mapBytes` | Game session. Bridge to devices: a flash, sent 3 times 50 ms apart with one `seq`. |
+| `QuizDirect` | `QuizDirectMsg` variable-length (15-byte head + `mapBytes` target bytes) | head must be present, `mapBytes <= 125`, and `len` must equal head + `mapBytes` | Game session. Bridge to devices, after each `QuizState`: the devices in direct mode, up to 60. |
+| `QuizLeds` | `QuizLedsMsg` fixed 118 bytes | `len` must be exactly 118 | Game session. Bridge to one device in direct mode: its 34 pixels. |
+| `QuizRaw` | `QuizRawMsg` variable-length (15-byte head + 10 bytes per event) | head must be present, `count` 1-4, and `len` must equal head + 10 × `count` | Game session. Device in direct mode to bridge: its newest key edges, orientation changes and rated beat presses, sent 3 times 40 ms apart with each new one. |
+| `QuizLocal` | `QuizLocalMsg` variable-length (15-byte head + 21 bytes per entry) | head must be present, `count` 1-11, and `len` must equal head + 21 × `count` | Game session. Bridge to devices in direct mode: beat and hold per device, a change 3 times 40 ms apart, all after each `QuizState`. |
 | `QuizMarks` | `QuizMarksMsg` variable-length (19-byte head + `count` mark bytes) | head must be present, `count <= 200`, and `len` must equal head + `count` | Game session, type 62, move rounds. Bridge to all after each `QuizState` page once a device of that page has a colour mark. |
 | `QuizLooks` | `QuizLooksMsg` variable-length (19-byte head + `count` looks of 7 bytes) | head must be present, `count <= 32`, and `len` must equal head + 7 × `count` | Game session, type 64, idle states and pick rounds. Bridge to all after each `QuizState` page once a device of that page has a look. |
 | `MeshBeacon` | `BeaconMsg` fixed-size, 29 bytes, `ver` 1 | exact `sizeof(BeaconMsg)` and `ver == 1` | Mesh routing (docs/mesh-routing.md). Every game build to its neighbours, never relayed. |
@@ -139,6 +154,7 @@ The `Quiz*` types belong to the game session module (`src/game/`). Their layouts
 - Letgo rounds (`roundType` 5): `keyMask` holds only buzz; the device reports 0 (let go before the start), 1 (holding) or 2 (let go after the start, once) as its `QuizReport` value, `pressOffsetMs` the moment of the edge.
 - Input rules: `QuizRules` (type 47) carries `session`, `roundId`, `mode` (1 once, 2 pick, 3 counter, 4 log), `flags` (bit 0 firstOnly, bit 1 repeat, bit 2 release: Enter releases a given answer), `keyValue[10]` (per `Key` index, 0 = no input), `upKey`, `downKey`, `confirmKey` (`Key` index, 0xFF = none), `min`, `max`, `firstUp`, `firstDown` and `sendDelayMs` (uint16). A device applies it to the round with that `roundId` and falls back to the preset of `roundType` for a frame that does not fit the round's keys. A report with value 255 releases the device's answer.
 - Teacher device: `QuizTeacher` (type 48) carries `session`, `key` (`Key` index), `hold` (1 = held 0.8 s; since 2026-12-07 a device sends only 1, a short press is an answer in a `QuizReport`, and the bridge drops 0) and `seq` (1-255, after 255 comes 1). The bridge passes a `seq` on once and only from a device it admitted as teacher.
+- Scenes and direct mode: `QuizShow` (54), `QuizScene` (55), `QuizEffect` (56), `QuizDirect` (57), `QuizLeds` (58) and `QuizRaw` (59); layouts and how a device picks what it shows in [game-building-blocks.md](game-building-blocks.md#scenes-and-direct-mode-frames-54-59). Beat and hold: `QuizLocal` (61), in [game-building-blocks.md](game-building-blocks.md#beat-and-hold-frame-61).
 
 ### Quiet mode and the Hello rule
 

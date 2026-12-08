@@ -1373,6 +1373,13 @@ class MeshManager {
             case MsgType::QuizRules:
             case MsgType::QuizTeacher:
             case MsgType::QuizLive:
+            case MsgType::QuizShow:
+            case MsgType::QuizScene:
+            case MsgType::QuizEffect:
+            case MsgType::QuizDirect:
+            case MsgType::QuizLeds:
+            case MsgType::QuizRaw:
+            case MsgType::QuizLocal:
             case MsgType::QuizMarks:
             case MsgType::QuizLooks: {
                 if (!game::quizFrameLenOk(data, (size_t)len)) return;

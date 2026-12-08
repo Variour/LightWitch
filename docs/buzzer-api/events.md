@@ -1,5 +1,7 @@
 ---
 title: Events
+description: Every event the bridge sends to its clients.
+audience: developer
 nav_order: 5
 ---
 
@@ -27,6 +29,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `firmware` | the gateway's build, or null |
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
+| `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
 
 | Feature | The gateway |
@@ -35,6 +38,11 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `countdown` | counts down on the buzzers (`round.countdown`) |
 | `fleet` | takes the [fleet commands](commands.md#fleet) |
 | `config` | takes `gateway.wifi` and `gateway.config` |
+| `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
+| `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
+| `scene` | takes [scenes](scenes.md) |
+| `direct` | takes [direct mode](direct.md) |
+| `beat` | takes beat and hold in [direct mode](direct.md#beat-directbeat) |
 
 Later firmware may name more features; a client ignores names it does not
 know.
@@ -128,6 +136,7 @@ The round started or changed:
 | `meta` | as given to `round.start` |
 | `adopted` | true for a round the bridge found running on the gateway after a restart, or one the hub started |
 | `hub` | true for a round the hub started from its own menu; the hub closes and resolves it |
+| `scene` | a `scene` round: the scene as given to `round.start` ([Scenes](scenes.md)); `answers` is null, a scene with `buzz` has `winner`, `verdict` and `answering` |
 
 ### `round.tally`
 
@@ -207,6 +216,47 @@ does a key the running round uses: buzz in a `letgo`, the round's keys in a
 left back, buzz closes the open round, a direction held in a closed `choice`
 marks that answer correct and reveals it.
 
+In a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)):
+`{round, player, name, key}` (plus `hidden`, or `anonymous` with a
+pseudonym as `player`) for every press of a bound key, in order per player.
+`name` is the binding's name; `round` tells it apart from a key of the lead
+device.
+
+## Scenes and direct mode
+
+### `scene.state`
+
+`{players, show}` after `scene.set` and `scene.clear`, and with
+`"players": "all", "show": null` when a round ends every look:
+`players` is `"all"` or the list of numbers, `show` the layers as given or
+null. See [Scenes](scenes.md#look-between-rounds-sceneset-sceneclear).
+
+### `direct.state`
+
+`{players}`: the numbers of the players in direct mode, on every change
+([Direct mode](direct.md)).
+
+### `input.raw`
+
+`{player, key, edge}`: a key of a player in direct mode went `down` or
+`up`. `key` is the key as built on the board, not turned with the
+orientation.
+
+### `input.beat`
+
+`{player, key, offset, period, rating, n}`: a player in direct mode pressed
+a key of its [beat](direct.md#beat-directbeat), rated by the buzzer.
+`offset`: ms from the full moment the press belongs to, negative = early.
+`period`: the period that ended in that full moment. `rating`: `perfect`,
+`good`, `miss`, or `double` for every further press in the same window.
+`n`: that full moment, counted from 1 since the beat (re)started. The key
+edge comes as [`input.raw`](#inputraw) as well.
+
+### `input.sensor`
+
+`{player, orientation}`: a player in direct mode holds the buzzer in a new
+orientation (`upright`, `sideways`, `sideways-left`, `flat`).
+
 ## Gateway
 
 ### `gateway.restarted`
@@ -248,6 +298,14 @@ as usual. `done: false`: a wish for the client's next step.
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 
 A `did` for a round the bridge does not run is dropped.
+
+### `hub.group`
+
+`{name}`: the group picked at the hub, as a path below the hub's group
+folder such as `Schule/5A`, null for none. It comes once the hub names it
+after the gateway's hello and whenever it changes (only between sessions).
+The hub counts the questions of [`hub.question`](commands.md#hubquestion)
+as played in this group.
 
 ## Fleet
 

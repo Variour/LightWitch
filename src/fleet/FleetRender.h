@@ -93,32 +93,38 @@ inline Rgb columnGradient(uint8_t n) {
     return Rgb{(uint8_t)(510 - t), 255, 0};
 }
 
-// The charged LEDs while charging and when full: kChargeFillPercent of lvl,
-// at least kOffLevel.
-inline uint8_t chargeFillLevel(uint8_t lvl) {
-    uint8_t f = (uint8_t)((uint16_t)lvl * kChargeFillPercent / 100);
-    return f < kOffLevel ? kOffLevel : f;
+// percent of lvl, at least min.
+inline uint8_t shareOf(uint8_t lvl, uint8_t percent, uint8_t min) {
+    uint8_t v = (uint8_t)((uint16_t)lvl * percent / 100);
+    return v < min ? min : v;
 }
+
+// The level while not charging: kLevelBarPercent of lvl, at least 1.
+inline uint8_t barLevel(uint8_t lvl) { return shareOf(lvl, kLevelBarPercent, 1); }
+
+// The charged LEDs while charging and when full: kChargeFillPercent of lvl,
+// at least 1.
+inline uint8_t chargeFillLevel(uint8_t lvl) { return shareOf(lvl, kChargeFillPercent, 1); }
 
 // Peak of the glowing LEDs while charging: kChargeGlowPercent of lvl, at
-// least kOffTipLevel.
+// least one step above the fill.
 inline uint8_t chargeGlowLevel(uint8_t lvl) {
-    uint8_t g = (uint8_t)((uint16_t)lvl * kChargeGlowPercent / 100);
-    return g < kOffTipLevel ? kOffTipLevel : g;
+    return shareOf(lvl, kChargeGlowPercent, (uint8_t)(chargeFillLevel(lvl) + 1));
 }
 
-// Battery level on the column at lvl, filling from LED1, red at LED1 to green
-// at the USB-C end (columnGradient), status dot in the colour of the level's
-// last LED. While the battery charges with at least kFlowMinMa, the level
-// shows at chargeFillLevel(lvl) and its last kChargeGlowLeds LEDs glow up
-// together to chargeGlowLevel(lvl) once per kTipGlowMs.
+// Battery level on the column at barLevel(lvl), filling from LED1, red at
+// LED1 to green at the USB-C end (columnGradient), status dot at barLevel(lvl)
+// in the colour of the level's last LED. While the battery charges with at
+// least kFlowMinMa, the level shows at chargeFillLevel(lvl) and its last
+// kChargeGlowLeds LEDs glow up together to chargeGlowLevel(lvl) once per
+// kTipGlowMs.
 inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, Rgb* px, uint8_t lvl) {
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     if (n == 0) return;
     bool charging = ibatMa >= kFlowMinMa;
-    uint8_t fill = charging ? chargeFillLevel(lvl) : lvl;
+    uint8_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
     for (uint8_t i = 0; i < n; i++) {
         uint8_t led = columnLedFromLed1(i);
         px[led] = levelFine(columnGradient(i), dither::fine(fill), led);
@@ -132,7 +138,7 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, Rgb* px, 
             px[led] = levelFine(columnGradient(i), glow, led);
         }
     }
-    px[game::kStatusDot] = levelRounded(columnGradient(n - 1), lvl);
+    px[game::kStatusDot] = levelRounded(columnGradient(n - 1), barLevel(lvl));
 }
 
 // LEDs switched off with a key, on USB: the level on the column at

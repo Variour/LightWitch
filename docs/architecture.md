@@ -1,3 +1,9 @@
+---
+title: Architecture
+description: How the firmware in src/ is organised into modules.
+audience: developer
+---
+
 # Architecture
 
 An overview of how `src/` is organized, for anyone approaching the firmware

@@ -1,3 +1,9 @@
+---
+title: Waveshare ESP32-S3-AUDIO-Board
+description: Web UI settings for the codec and speaker, the buttons and the onboard LED of this board.
+audience: developer
+---
+
 # Waveshare ESP32-S3-AUDIO-Board — Sound, Button & LED configuration
 
 Per-board field values for **Settings → Hardware → I2C bus**,
