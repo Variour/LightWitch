@@ -1680,6 +1680,10 @@ void loop() {
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
             hubView.joinKeyed = coreManager->keyed();
+            if (hubView.joinKeyed) coreManager->link().netId(hubView.netId);
+            hubView.netOffering = coreManager->offering();
+            hubView.netOther = coreManager->otherNet(now);
+            hubView.netKeyless = coreManager->keylessCount(now);
             hubView.joinPhase = (uint8_t)join.phase();
             if (join.phase() == core::pair::Hub::Phase::Showing)
                 memcpy(hubView.joinDirs, join.derived().dirs, sizeof(hubView.joinDirs));
@@ -1700,7 +1704,10 @@ void loop() {
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)
                 coreManager->pairStop();
-            else
+            else if (c.kind == display::HubCmd::Kind::NetSetup) {
+                bool created = false;
+                coreManager->offer(now, created);
+            } else
                 hubGame.handle(c, now);
         };
         display::HubCmd cmd;

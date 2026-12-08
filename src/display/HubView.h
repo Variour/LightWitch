@@ -98,6 +98,10 @@ struct HubView {
     uint16_t sessionId = 0;
     bool console = false;  // console connected over USB (gateway link open)
     bool leads = false;    // the hub leads: no console, it admits and runs rounds
+    // The session started at the hub (owner, 2026-12-08): the hub leads, a
+    // console on the cable waits until it ends (consoleWaits; console false).
+    bool local = false;
+    bool consoleWaits = false;
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -202,6 +206,11 @@ struct HubView {
     uint8_t joinPhase = 0;
     uint8_t joinDirs[4] = {};  // showing: the directions, 0 up, 1 right, 2 down, 3 left
     char joinName[17] = "";    // showing and done: the device's name
+    // Setting up the network at the hub (owner, 2026-12-08; HubCmd NetSetup).
+    bool netOffering = false;  // the hub offers its key to devices without one
+    bool netOther = false;     // another network was heard in the last minute
+    uint8_t netKeyless = 0;    // devices without a key heard in the last 2 min
+    uint8_t netId[2] = {};     // the network's id, with joinKeyed
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
@@ -231,6 +240,7 @@ struct HubView {
         session = false;
         console = consoleUp;
         leads = !consoleUp;
+        local = consoleWaits = false;
         type = game::RoundType::Idle;
         phase = game::Phase::Closed;
         round = 0;
@@ -389,7 +399,8 @@ struct HubCmd {
         Equip,      // mac; a: caps::kEquip* entry, b: value
         JoinStart,  // take in a device without the network key (HubView join*)
         JoinStop,
-        Role,  // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
+        Role,      // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
+        NetSetup,  // creates the network key if there is none, offers it for 10 s
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
