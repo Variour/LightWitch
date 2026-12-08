@@ -201,7 +201,7 @@ mode. No event of direct mode names a player who plays anonymously (see
 
 `sim.key {player, key, edge}` sends one key edge, so a key stays held until
 its `up`; `sim.press` on a buzzer in direct mode sends the key down and,
-80 ms later, up. `sim.orient {player, orientation}` turns a virtual buzzer.
+80 ms later, up. `sim.turn {player, orientation}` turns a virtual buzzer.
 `sim.tilt {player, x, y}` leans a virtual buzzer (-100 to 100, as in
 `input.tilt`); with tilt on it reports that against its posture at zeroing,
 by the same rules as the firmware. `sim.list` shows each buzzer's pixels

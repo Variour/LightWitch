@@ -299,7 +299,7 @@ With the bridge running `--simulate` ([Simulator](simulator.md)):
 | `hub.sim.tilt(player, x, y)` | `sim.tilt` |
 | `hub.sim.crowd({on, minMs, maxMs})` | `sim.crowd` |
 | `hub.sim.list()` | `sim.list`; resolves with the list of virtual buzzers |
-| `hub.sim.orient(player, orientation)` | `sim.orient` |
+| `hub.sim.turn(player, orientation)` | `sim.turn` |
 
 ### `ApiError`
 

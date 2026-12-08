@@ -14,7 +14,7 @@ import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
 import { orientationFromGateway } from '../core/names.js';
-import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdTilt, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
+import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdTilt, keyDirect, look, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
@@ -166,10 +166,12 @@ export class SimGateway extends Emitter {
 
   // Buzzer n comes to stand in orientation lage (hochkant, quer, quer-links,
   // liegend). It follows the request: auto takes the mapping, waehlen offers
-  // it (enter takes it), the others keep it.
+  // it (enter takes it), the others keep it. In direct mode a new
+  // orientation is also a `sensor` line.
   turn(n, lage) {
     const d = this._dev(n);
     if (!d || !LAGEN.includes(lage)) return false;
+    const moved = d.lage !== lage;
     d.lage = lage;
     d.offer = null;
     const { hold } = this.request;
@@ -178,6 +180,7 @@ export class SimGateway extends Emitter {
       else if (hold === 'waehlen') d.offer = lage;
     }
     this._deviceLine(d);
+    if (moved && d.direct) this._out({ ns: 'game', ev: 'sensor', n: d.n, lage });
     return true;
   }
 
@@ -204,14 +207,6 @@ export class SimGateway extends Emitter {
       orientation: orientationFromGateway(d.lage),
       look: look(this, d),
     }));
-  }
-
-  // Turns admitted buzzer n (lage: hochkant, quer, quer-links, liegend).
-  orient(n, lage) {
-    const d = this._dev(n);
-    if (!d || !this.session || this.session.ending) return false;
-    orient(this, d, lage);
-    return true;
   }
 
   // Leans buzzer n (or the buzzer with that mac): x to the right, y forward,

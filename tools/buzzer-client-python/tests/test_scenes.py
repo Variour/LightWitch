@@ -212,7 +212,7 @@ class DirectTest(BridgeTest):
             [(d["player"], d["key"], d["edge"]) for d in self.events.of("input.raw")],
             [(n, "up", "down"), (n, "up", "up")],
         )
-        self.hub.sim.orient(n, "sideways")
+        self.hub.sim.turn(n, "sideways")
         sensor = self.events.wait("input.sensor")
         self.assertEqual(sensor, {"player": n, "orientation": "sideways"})
 

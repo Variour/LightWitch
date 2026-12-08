@@ -75,7 +75,7 @@ components:
           enum: [hello, state.get, control.take, session.open, session.close, session.anonymity, session.ask, session.end, player.release,
             round.start, round.open, round.close, round.reveal, round.winner, round.answering, round.countdown,
             round.end, review.set, scene.set, scene.clear, effect.play, direct.begin, direct.leds, direct.beat,
-            direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.orient, sim.crowd, sim.list,
+            direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
             fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, hub.question]
         args: { type: object }
@@ -132,8 +132,8 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/SimKeyArgs' } } }
         - if: { properties: { cmd: { const: sim.tilt } } }
           then: { properties: { args: { $ref: '#/components/schemas/SimTiltArgs' } } }
-        - if: { properties: { cmd: { const: sim.orient } } }
-          then: { properties: { args: { $ref: '#/components/schemas/SimOrientArgs' } } }
+        - if: { properties: { cmd: { const: sim.turn } } }
+          then: { properties: { args: { $ref: '#/components/schemas/SimTurnArgs' } } }
 
     Admission:
       type: string
@@ -718,7 +718,7 @@ components:
         key: { $ref: '#/components/schemas/BoardKey' }
         edge: { type: string, enum: [down, up] }
 
-    SimOrientArgs:
+    SimTurnArgs:
       type: object
       required: [player, orientation]
       properties:

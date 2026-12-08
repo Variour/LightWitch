@@ -194,12 +194,6 @@ export class ApiHost {
         if (!Number.isInteger(minMs) || !Number.isInteger(maxMs) || minMs < 0 || maxMs < minMs || maxMs > 120000) throw bad('0 <= minMs <= maxMs <= 120000');
         return this.sim.crowd({ on: a.on !== false, minMs, maxMs });
       }),
-      'sim.orient': simCmd((a) => {
-        const lage = orientationToGateway(a.orientation);
-        if (!lage) throw bad(`orientation must be one of ${ORIENTATIONS.join(', ')}`);
-        if (!this.sim.orient(a.player, lage)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
-        return {};
-      }),
       'sim.tilt': simCmd((a) => {
         const ok = (v) => Number.isInteger(v) && v >= -100 && v <= 100;
         if (!ok(a.x) || !ok(a.y)) throw bad('x and y must be -100 to 100');

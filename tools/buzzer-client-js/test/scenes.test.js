@@ -136,7 +136,7 @@ test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
   ]);
 
   const sensor = hub.waitFor('input.sensor', null, 2000);
-  await hub.sim.orient(a, 'sideways');
+  await hub.sim.turn(a, 'sideways');
   assert.deepEqual(await sensor, { player: a, orientation: 'sideways' });
 
   const left = hub.waitFor('direct.state', (d) => d.players.length === 0, 2000);

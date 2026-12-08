@@ -206,7 +206,7 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 | `hub.sim.tilt(player, x, y)` | `sim.tilt` | `{}` |
 | `hub.sim.crowd(on=None, min_ms=None, max_ms=None)` | `sim.crowd` | `{on, minMs, maxMs}` |
 | `hub.sim.list()` | `sim.list` | the list of virtual buzzers |
-| `hub.sim.orient(player, orientation)` | `sim.orient` | the reply |
+| `hub.sim.turn(player, orientation)` | `sim.turn` | the reply |
 
 ### `ApiError`
 

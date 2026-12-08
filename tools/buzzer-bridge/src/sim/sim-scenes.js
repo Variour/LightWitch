@@ -328,14 +328,6 @@ export function pressDirect(sim, d, key) {
   }, RAW_UP_MS);
 }
 
-// A new orientation: the device's status, and `sensor` in direct mode.
-export function orient(sim, d, lage) {
-  if (d.lage === lage) return;
-  d.lage = lage;
-  sim._deviceLine(d);
-  if (d.direct) sim._out({ ns: 'game', ev: 'sensor', n: d.n, lage });
-}
-
 // Back to rest: after a release, a restart or the end of the session.
 export function resetLook(d) {
   d.direct = false;

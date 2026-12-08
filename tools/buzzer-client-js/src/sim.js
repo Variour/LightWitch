@@ -77,12 +77,12 @@ export class Simulator {
   }
 
   /**
-   * Turns a virtual buzzer (`sim.orient`).
+   * Turns a virtual buzzer (`sim.turn`).
    * @param {number} player player number
    * @param {'upright'|'sideways'|'sideways-left'|'flat'} orientation
    * @returns {Promise<object>}
    */
-  orient(player, orientation) {
-    return this._hub.cmd('sim.orient', { player, orientation });
+  turn(player, orientation) {
+    return this._hub.cmd('sim.turn', { player, orientation });
   }
 }

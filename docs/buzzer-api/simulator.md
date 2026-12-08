@@ -26,12 +26,11 @@ anonymous. The virtual buzzers join by themselves while login is open.
 |---|---|
 | `sim.add` `{count, named, lead}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device |
 | `sim.press` `{player, key, hold}` | presses a key of player `player` (or of `mac`) and lets go; while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join; `hold: true` on the lead device sends its command (`input.action`) |
-| `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it |
+| `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 | `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r1`, `r2` in direct mode |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
 | `sim.list` | the virtual buzzers, each with its `orientation` and its `look` (below) |
 | `sim.tilt` `{player, x, y}` | leans player `player`'s buzzer (or `mac`'s): `x` to the right, `y` forward, -100 to 100; with [tilt](direct.md#tilt-directtilt) on, [`input.tilt`](events.md#inputtilt) reports it against the posture at zeroing |
-| `sim.orient` `{player, orientation}` | turns player `player`'s buzzer: `upright`, `sideways`, `sideways-left`, `flat`; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and
 letting go; `sim.key` holds with `down` and lets go with `up`. Outside a
@@ -70,10 +69,10 @@ holding works; L1, L2, R1, R2 are the trigger keys.
 ## Simplifications
 
 No radio loss or delay, no LED animation (a beat's column fills whole
-LEDs), no batteries running down. Orientation changes only with `sim.turn`
-and `sim.orient`. Scale values via tilt come only from the crowd. The
-virtual buzzers do not act on fleet commands except the charge target, and
-the simulated gateway keeps no WiFi passwords.
+LEDs), no batteries running down. Orientation changes only with `sim.turn`.
+Scale values via tilt come only from the crowd. The virtual buzzers do not
+act on fleet commands except the charge target, and the simulated gateway
+keeps no WiFi passwords.
 
 ## Playground
 

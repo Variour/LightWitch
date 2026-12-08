@@ -737,12 +737,12 @@ class Simulator:
         """Return the virtual buzzers (the ``buzzers`` of ``sim.list``)."""
         return self._hub.cmd("sim.list")["buzzers"]
 
-    def orient(self, player: int, orientation: str) -> Any:
-        """Turn a virtual buzzer (``sim.orient``).
+    def turn(self, player: int, orientation: str) -> Any:
+        """Turn a virtual buzzer (``sim.turn``).
 
         ``orientation``: ``upright``, ``sideways``, ``sideways-left`` or
         ``flat``.
         """
         return self._hub.cmd(
-            "sim.orient", {"player": player, "orientation": orientation}
+            "sim.turn", {"player": player, "orientation": orientation}
         )

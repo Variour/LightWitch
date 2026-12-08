@@ -359,7 +359,6 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `sim.tilt` | `player` or `mac`, `x`, `y` (-100 to 100) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
-| `sim.orient` | `player`, `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 
 ## Errors
 
