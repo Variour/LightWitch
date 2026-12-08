@@ -16,10 +16,14 @@ const SILENCE_MS = 6000; // no line for this long: say hello again
 const TICK_MS = 250;
 
 export class GatewayLink extends Emitter {
-  constructor(transport, { clock = systemClock } = {}) {
+  // client: the program's name for the gateway's `link hello` (a hub shows
+  // who is on the cable), such as `buzzer-bridge`.
+  constructor(transport, { clock = systemClock, client = null } = {}) {
     super();
     this.transport = transport;
     this.clock = clock;
+    this.client = client;
+    this.refusal = null; // the gateway's answer to a refused hello (msg), until a hello succeeds
     this.state = 'closed'; // closed | handshake | connected
     this.port = null; // transport info from 'open'
     this.hello = null; // last hello reply
@@ -120,7 +124,7 @@ export class GatewayLink extends Emitter {
     this.state = 'handshake';
     this.helloId = this.nextId++;
     this.helloSentAt = this.clock.now();
-    this._write({ ns: 'link', cmd: 'hello', link: 0, id: this.helloId });
+    this._write({ ns: 'link', cmd: 'hello', link: 0, ...(this.client ? { client: this.client } : {}), id: this.helloId });
     this.emit('change');
   }
 
@@ -134,6 +138,7 @@ export class GatewayLink extends Emitter {
   _onClose() {
     this.state = 'closed';
     this.port = null;
+    this.refusal = null;
     this._failAll();
     this.emit('disconnected');
     this.emit('change');
@@ -164,9 +169,17 @@ export class GatewayLink extends Emitter {
       if (this.state !== 'closed') this._sayHello();
       return;
     }
+    if (ev.ns === 'link' && ev.ev === 'error' && this.state === 'handshake' && ev.id === this.helloId) {
+      // The gateway refuses the hello: a hub closed the link at its screen
+      // ("Laptop trennen", `link_closed`). The hello goes out again.
+      this.refusal = ev.msg || ev.code || 'hello refused';
+      this.emit('status', this.refusal);
+      return;
+    }
     if (ev.ns === 'link' && ev.ev === 'hello') {
       if (this.state !== 'connected' || ev.id === this.helloId) {
         this.hello = ev;
+        this.refusal = null;
         this.state = 'connected';
         this.emit('hello', ev);
         this.emit('change');

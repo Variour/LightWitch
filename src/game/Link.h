@@ -212,6 +212,28 @@ class Link : public Bridge::Listener {
         if (!on) _sendSession(ReqId{}, false);
     }
     bool hubLocal() const { return _hubLocal; }
+    // A session of the console's that ended at the hub (owner, 2026-12-08),
+    // 0 = none: after every `link hello` its `did end` comes before the
+    // session line, so a console that comes back ends it too.
+    void setEndedSession(uint16_t id) { _endedSession = id; }
+    // `game session` commands taken since boot: a console that sends one
+    // still runs the session.
+    uint32_t sessionCmds() const { return _sessionCmds; }
+    // The program on the cable, as its `link hello` names it (`client`);
+    // "" when it names none.
+    const char* client() const { return _client; }
+    // "Laptop trennen" at the hub (owner, 2026-12-08): the link closes now
+    // and `link hello` gets `link_closed` for ms.
+    void closeFor(uint32_t ms, uint32_t now) {
+        _closedUntil = now + ms;
+        if (!_closedUntil) _closedUntil = 1;
+        if (_active) _close();
+    }
+    // ms until the link takes `link hello` again, 0 = it takes it now.
+    uint32_t closedMs(uint32_t now) const {
+        if (!_closedUntil || (int32_t)(_closedUntil - now) <= 0) return 0;
+        return _closedUntil - now;
+    }
 
     // ── For extensions ───────────────────────────────────────────────────────
     void emit(JsonDocument& d) { _enqueue(d); }
@@ -317,7 +339,11 @@ class Link : public Bridge::Listener {
     bool _helloDone = false;
     bool _everBridge = false;
     bool _hub = false;
-    bool _hubLocal = false;  // setHubLocal
+    bool _hubLocal = false;      // setHubLocal
+    uint16_t _endedSession = 0;  // setEndedSession
+    uint32_t _sessionCmds = 0;   // sessionCmds()
+    uint32_t _closedUntil = 0;   // closeFor(), 0 = open
+    char _client[24] = "";       // client()
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _tiltLineAt = 0;  // the last `tilt` line
@@ -410,6 +436,14 @@ class Link : public Bridge::Listener {
         JsonDocument d;
         _head(d, "game", "hub", ReqId{});
         d["local"] = _hubLocal;
+        _enqueue(d);
+    }
+
+    void _sendEnded() {
+        JsonDocument d;
+        _head(d, "game", "hub", ReqId{});
+        d["did"] = "end";
+        d["session"] = _endedSession;
         _enqueue(d);
     }
 
@@ -912,6 +946,20 @@ class Link : public Bridge::Listener {
                 _error(id, "version", "link", "hello", nullptr, "supported link version: 0");
                 return;
             }
+            if (uint32_t left = closedMs(now)) {
+                char msg[72];
+                snprintf(msg, sizeof(msg), "the link was closed at the hub; it opens in %lu s",
+                         (unsigned long)((left + 999) / 1000));
+                _error(id, "link_closed", "link", "hello", nullptr, msg);
+                return;
+            }
+            // The program on the cable names itself (owner, 2026-12-08).
+            JsonVariantConst client = o["client"];
+            const char* name = client.is<const char*>() ? client.as<const char*>() : "";
+            size_t n = 0;
+            for (; name[n] && n < sizeof(_client) - 1; n++)
+                _client[n] = name[n] >= 0x20 && name[n] < 0x7F ? name[n] : '?';
+            _client[n] = '\0';
             if (!_everBridge) {
                 _everBridge = true;
                 if (_io.becameBridge) _io.becameBridge();
@@ -960,6 +1008,8 @@ class Link : public Bridge::Listener {
             _enqueue(d);
             // The hub runs a session of its own: the console waits.
             if (_hubLocal) _sendHubLocal();
+            // A session of the console's ended at the hub: before the session line.
+            if (_endedSession) _sendEnded();
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
             if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
@@ -1057,6 +1107,7 @@ class Link : public Bridge::Listener {
         switch (_bridge->session((uint16_t)session, (uint8_t)channel, (uint16_t)fleet,
                                  login.as<bool>(), now)) {
             case Bridge::Err::None:
+                _sessionCmds++;
                 _hiddenMode();  // the running round keeps its mode
                 _hiddenWanted = hidden;
                 _bridge->setAsk(login.as<bool>() && ask.is<bool>() && ask.as<bool>());

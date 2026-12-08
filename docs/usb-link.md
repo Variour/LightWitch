@@ -30,7 +30,9 @@ do not.
 | `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
 | `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
-- `link hello` makes the device the bridge until its next restart. Its reply
+- `link hello` makes the device the bridge until its next restart. A hub
+  shows the program's name from `"client":"game-console"` (printable ASCII,
+  up to 23 characters) in its Info sheet. Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
@@ -71,6 +73,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
+| `link_closed` | `link hello` for 60 s after "Laptop trennen" at the hub; `msg` names the seconds left |
 
 ## `game` (bridge): additions
 
@@ -448,7 +451,7 @@ carry them out in the console.
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
 | `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
 | `{"ns":"game","ev":"hub","did":"mode","anonymity":"secret"}` | set the anonymity mode (`hidden` or `secret`) |
-| `{"ns":"game","ev":"hub","did":"end"}` | ended the session, after a confirmation on the hub |
+| `{"ns":"game","ev":"hub","did":"end","session":4711}` | ended session 4711, after a confirmation on the hub or one minute after a restart without a device or console coming back |
 | `{"ns":"game","ev":"hub","do":"next"}` | Weiter pressed |
 | `{"ns":"game","ev":"hub","do":"back"}` | Zurück pressed |
 
@@ -471,6 +474,17 @@ Presets of `did start`:
 - A device the hub asked to join (its device menu "Reinholen") has
   `"hub":true` at the end of its `join` line. The hub admits it itself when
   it leads; with a console, admit it like any device.
+- `did end` (owner, 2026-12-08): the hub keeps the end of a session it did
+  not start. After every `link hello` it sends `did end` again, before the
+  `session` line, until another session of a console runs: a console that
+  still has that session ends it as well. Firmware before 2026-12-08 sends
+  `did end` without `session`.
+- After a restart the hub picks up its stored session (`session` line with
+  `"active":true`) without its round. A console that still has that session
+  sends `game session` again; the hub ends a picked-up session after one
+  minute in which neither a device of it came back nor a `game session`
+  arrived. Compare `uptimeMs` of the `link hello` reply with the last one to
+  see the restart.
 - `did ask` (owner, 2026-12-07): a device that plays anonymously becomes
   visible only by a press on that device. While the hub asks, those devices
   offer the choice during login (bit 1 of `inviteFlags`, see

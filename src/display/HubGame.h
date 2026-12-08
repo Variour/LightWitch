@@ -34,6 +34,7 @@ class HubGame : public game::Bridge::Listener {
         game->setHubJoinFn([this](const uint8_t* mac) { return _devs->hubJoin(mac, millis()); });
         _sessions.begin();
         _load();
+        _game->link()->setEndedSession(_endedSession);
     }
 
     // The name typed at the hub for GroupNew and GroupRename (HubUi::takeText).
@@ -45,6 +46,7 @@ class HubGame : public game::Bridge::Listener {
             _restore = false;
             _resume(now);
         }
+        _tickResumed(now);
         _tickPendingStart(now);
         _tickTimeLimit(now);
         _tickQuiz(now);
@@ -52,6 +54,8 @@ class HubGame : public game::Bridge::Listener {
             _savedCheckAt = now;
             _saveSession();
             _saveAvatars();
+            // A session of the console's runs: an earlier end is history.
+            if (_endedSession && _session() && !_local) _markEnded(0);
         }
     }
 
@@ -94,10 +98,7 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::SessionStart:
                 return _startSession(now);
             case HubCmd::Kind::SessionEnd:
-                if (!_session()) return;
-                _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"end\"}\n");
-                b.end(game::ReqId{}, now);
-                return;
+                return _end(now);
             case HubCmd::Kind::Login:
                 return _setLogin(c.a != 0, now);
             case HubCmd::Kind::RoundStart:
@@ -271,6 +272,7 @@ class HubGame : public game::Bridge::Listener {
    private:
     static constexpr const char* NVS_NS = "hub";
     static constexpr uint32_t kSaveCheckMs = 1000;
+    static constexpr uint32_t kResumeWaitMs = 60000;  // _tickResumed
     static constexpr uint16_t kMeshTestS = 600;
     // A new round waits at most this long for the values of the last one to
     // go out to the console.
@@ -318,6 +320,10 @@ class HubGame : public game::Bridge::Listener {
 
     // Stored session (NVS): picked up again after a restart.
     bool _restore = false;
+    bool _resumed = false;  // _tickResumed: resumed, nobody back yet
+    uint32_t _resumedAt = 0;
+    uint32_t _resumedCmds = 0;   // Link::sessionCmds() at the resume
+    uint16_t _endedSession = 0;  // _markEnded
     uint16_t _storedSession = 0;
     uint8_t _storedChannel = 0;
     bool _storedLogin = false;
@@ -396,6 +402,60 @@ class HubGame : public game::Bridge::Listener {
         if (_avatarsPick) _queuePick(now);
     }
 
+    // Ends the session at the hub. The console's own session stays ended
+    // for a console that comes back later (Link::setEndedSession).
+    void _end(uint32_t now) {
+        if (!_session()) return;
+        game::Bridge& b = _game->bridgeMut();
+        uint16_t id = b.sessionId();
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"end\",\"session\":%u}\n", id);
+        if (!_local) _markEnded(id);
+        _resumed = false;
+        b.end(game::ReqId{}, now);
+    }
+
+    // The console's session that ended at the hub (NVS "ended"), 0 = none.
+    void _markEnded(uint16_t id) {
+        if (id == _endedSession) return;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            if (id)
+                p.putUShort("ended", id);
+            else
+                p.remove("ended");
+            p.end();
+        }
+        _endedSession = id;
+        _game->link()->setEndedSession(id);
+    }
+
+    // A session the hub resumed after its restart goes on once one of its
+    // devices is back or a console sends it (`game session`) within
+    // kResumeWaitMs; else the hub ends it (owner, 2026-12-08), so an old
+    // session does not run on the next day.
+    void _tickResumed(uint32_t now) {
+        if (!_resumed) return;
+        if (!_session()) {
+            _resumed = false;
+            return;
+        }
+        const game::Bridge& b = _game->bridge();
+        bool back = _game->link()->sessionCmds() != _resumedCmds;
+        for (uint16_t n = 1; !back && n <= b.maxNumber(); n++) {
+            const game::Bridge::Device* d = b.device(n);
+            back = d && d->macKnown;
+        }
+        if (back) {
+            _resumed = false;
+            Logger::i("[hub] session %u goes on", b.sessionId());
+            return;
+        }
+        if (now - _resumedAt < kResumeWaitMs) return;
+        Logger::i("[hub] session %u ended: nobody came back within %lu s", b.sessionId(),
+                  (unsigned long)(kResumeWaitMs / 1000));
+        _end(now);
+    }
+
     // A session started at the hub keeps the console waiting until it ends.
     void _setLocal(bool on) {
         if (_local != on) {
@@ -427,6 +487,9 @@ class HubGame : public game::Bridge::Listener {
         Logger::i("[hub] session %u resumed on ch %u%s", _storedSession, _storedChannel,
                   _local ? ", started at the hub" : "");
         _restoreAvatars(now);
+        _resumed = true;
+        _resumedAt = now;
+        _resumedCmds = _game->link()->sessionCmds();
     }
 
     void _setLogin(bool on, uint32_t now) {
@@ -964,6 +1027,7 @@ class HubGame : public game::Bridge::Listener {
         _secret = p.getBool("secret", false);
         _avatarsPick = p.getBool("avpick", false);
         bool local = p.getBool("local", false);
+        _endedSession = p.getUShort("ended", 0);
         p.end();
         _restore = _storedSession != 0 && _storedChannel >= game::kMinChannel &&
                    _storedChannel <= game::kMaxChannel;
