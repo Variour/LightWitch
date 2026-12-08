@@ -430,6 +430,11 @@ class FleetManager {
     // in a restart while it checked or downloaded.
     void updateAfterRestart(bool trial, bool rolledBack, uint32_t now) {
         bool ran = _takeUpdateMark();
+        if (kHubBuild && _takeHubUpdate(_selfSource, _selfPr)) {
+            Logger::i("[fleet] restarted for the update");
+            _selfUpdate = true;
+            _freshUpdate = true;
+        }
         if (trial) {
             Logger::i("[fleet] new firmware installed");
             _showResult(fleet::UpdateResult::Installed, now);
@@ -656,6 +661,7 @@ class FleetManager {
     bool _selfUpdate = false;
     fleet::Source _selfSource = fleet::Source::Release;
     uint16_t _selfPr = 0;
+    bool _freshUpdate = false;  // a hub restarted for this update (_startUpdate())
 
     fleet::ChannelSweep _sweep;
     bool _sweepLeaving = false;  // waiting for the WiFi connection to end
@@ -1428,6 +1434,8 @@ class FleetManager {
     // ── Update all ───────────────────────────────────────────────────────────
     void _startUpdate(fleet::Source src, uint16_t pr, bool automatic = false) {
         if (_upd.running) return;
+        bool fresh = _freshUpdate;
+        _freshUpdate = false;
         if (!automatic) _updResult = fleet::UpdateResult::None;
         if (Config::wifiCount() == 0) {
             if (!automatic) _updateFailed(fleet::UpdateError::NoWifi);
@@ -1438,6 +1446,17 @@ class FleetManager {
             return;
         }
         String tag = src == fleet::Source::Pr ? String("pr-") + pr : String();
+        // A hub updates from a fresh start: TLS needs internal DMA memory,
+        // and a hub that has run for hours can lack it (hub test 2026-12-08).
+        if (kHubBuild && !fresh) {
+            Logger::i("[fleet] update from %s: restarting first",
+                      tag.isEmpty() ? "the latest release" : tag.c_str());
+            if (_setHubUpdate(src, pr)) {
+                delay(100);
+                ESP.restart();
+            }
+            Logger::w("[fleet] update: NVS not writable, updating without a restart");
+        }
         _setUpdateMark(true);
         _upd = UpdateRun{};
         _upd.running = true;
@@ -1493,6 +1512,28 @@ class FleetManager {
         if (!p.begin("upd", false)) return false;
         bool on = p.getUChar("run", 0) != 0;
         if (on) p.remove("run");
+        p.end();
+        return on;
+    }
+
+    // NVS "upd"/"hsrc", "upd"/"hpr": the update a hub restarts for.
+    static bool _setHubUpdate(fleet::Source src, uint16_t pr) {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool ok = p.putUChar("hsrc", (uint8_t)src) == 1 && p.putUShort("hpr", pr) == 2;
+        p.end();
+        return ok;
+    }
+    static bool _takeHubUpdate(fleet::Source& src, uint16_t& pr) {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool on = p.isKey("hsrc");
+        if (on) {
+            src = (fleet::Source)p.getUChar("hsrc", 0);
+            pr = p.getUShort("hpr", 0);
+            p.remove("hsrc");
+            p.remove("hpr");
+        }
         p.end();
         return on;
     }

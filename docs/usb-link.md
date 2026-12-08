@@ -1450,7 +1450,8 @@ on `brightness` and `volume`.
   device's "PR installs" setting. A hub needs its WiFi set with
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep
-  are out and it is back on its WiFi, the hub with its own firmware file;
+  are out and it is back on its WiFi, the hub with its own firmware file.
+  A hub restarts first and installs the update right after that start;
   the console
   reconnects after the bridge's restart. Without
   a GitHub token each device makes one GitHub API call per update and
