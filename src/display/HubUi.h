@@ -1886,8 +1886,10 @@ class HubUi {
             x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
         } else if (v.console) {
             // The word only where the chip still fits beside it; else the dot.
-            int16_t need =
-                10 + _w(kFontLabel, "KONSOLE", 1) + 10 + (chip ? _w(kFontLabel, chip, 0) + 18 : 0);
+            // The word ends at x + 10 + its width; the chip starts at its
+            // width (and the signal dot) left of `right`; 8 px between them.
+            int16_t need = 10 + _w(kFontLabel, "KONSOLE", 1) +
+                           (chip ? 8 + _w(kFontLabel, chip, 0) + (signal ? 16 : 0) : 0);
             _disc(x + 3, 21, 3, _c.text2);
             if (x + need <= right)
                 x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
