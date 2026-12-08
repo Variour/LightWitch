@@ -836,8 +836,8 @@ class HubSync {
             d.n = e.n;
             d.pseudo = e.pseudo;
             d.nameNo = e.nameNo;
-            d.state = (HubDev::State)(
-                e.state <= (uint8_t)HubDev::State::Gone ? e.state : (uint8_t)HubDev::State::Away);
+            const uint8_t gone = (uint8_t)HubDev::State::Gone;
+            d.state = (HubDev::State)(e.state <= gone ? e.state : (uint8_t)HubDev::State::Away);
             d.inSession = true;
             d.teacher = (e.flags & game::kHubMbTeacher) != 0;
             d.anonymous = (e.flags & game::kHubMbAnonymous) != 0;
