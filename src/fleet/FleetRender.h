@@ -93,32 +93,38 @@ inline Rgb columnGradient(uint8_t n) {
     return Rgb{(uint8_t)(510 - t), 255, 0};
 }
 
-// The charged LEDs while charging and when full: kChargeFillPercent of lvl,
-// at least kOffLevel.
-inline uint8_t chargeFillLevel(uint8_t lvl) {
-    uint8_t f = (uint8_t)((uint16_t)lvl * kChargeFillPercent / 100);
-    return f < kOffLevel ? kOffLevel : f;
+// percent of lvl, at least min.
+inline uint8_t shareOf(uint8_t lvl, uint8_t percent, uint8_t min) {
+    uint8_t v = (uint8_t)((uint16_t)lvl * percent / 100);
+    return v < min ? min : v;
 }
+
+// The level while not charging: kLevelBarPercent of lvl, at least 1.
+inline uint8_t barLevel(uint8_t lvl) { return shareOf(lvl, kLevelBarPercent, 1); }
+
+// The charged LEDs while charging and when full: kChargeFillPercent of lvl,
+// at least 1.
+inline uint8_t chargeFillLevel(uint8_t lvl) { return shareOf(lvl, kChargeFillPercent, 1); }
 
 // Peak of the glowing LEDs while charging: kChargeGlowPercent of lvl, at
-// least kOffTipLevel.
+// least one step above the fill.
 inline uint8_t chargeGlowLevel(uint8_t lvl) {
-    uint8_t g = (uint8_t)((uint16_t)lvl * kChargeGlowPercent / 100);
-    return g < kOffTipLevel ? kOffTipLevel : g;
+    return shareOf(lvl, kChargeGlowPercent, (uint8_t)(chargeFillLevel(lvl) + 1));
 }
 
-// Battery level on the column at lvl, filling from LED1, red at LED1 to green
-// at the USB-C end (columnGradient), status dot in the colour of the level's
-// last LED. While the battery charges with at least kFlowMinMa, the level
-// shows at chargeFillLevel(lvl) and its last kChargeGlowLeds LEDs glow up
-// together to chargeGlowLevel(lvl) once per kTipGlowMs.
+// Battery level on the column at barLevel(lvl), filling from LED1, red at
+// LED1 to green at the USB-C end (columnGradient), status dot at barLevel(lvl)
+// in the colour of the level's last LED. While the battery charges with at
+// least kFlowMinMa, the level shows at chargeFillLevel(lvl) and its last
+// kChargeGlowLeds LEDs glow up together to chargeGlowLevel(lvl) once per
+// kTipGlowMs.
 inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, Rgb* px, uint8_t lvl) {
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     if (n == 0) return;
     bool charging = ibatMa >= kFlowMinMa;
-    uint8_t fill = charging ? chargeFillLevel(lvl) : lvl;
+    uint8_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
     for (uint8_t i = 0; i < n; i++) {
         uint8_t led = columnLedFromLed1(i);
         px[led] = levelFine(columnGradient(i), dither::fine(fill), led);
@@ -132,7 +138,7 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, Rgb* px, 
             px[led] = levelFine(columnGradient(i), glow, led);
         }
     }
-    px[game::kStatusDot] = levelRounded(columnGradient(n - 1), lvl);
+    px[game::kStatusDot] = levelRounded(columnGradient(n - 1), barLevel(lvl));
 }
 
 // LEDs switched off with a key, on USB: the level on the column at
@@ -234,6 +240,28 @@ inline void renderUpdate(uint8_t percent, uint32_t now, Rgb* px, uint8_t lvl) {
     // Ring order around the circle: lower left, upper left, upper right, lower right.
     px[game::kRingLeds[(now / kRingChaseMs) % 4]] = blue;
     px[game::kStatusDot] = blue;
+}
+
+// Update result at lvl. Installed (restarted with a new firmware): ring,
+// column and status dot green. Current (it ran the requested build
+// already): ring and status dot green. Failed: ring blinks red, status dot
+// red, and the first `code` column LEDs from LED1 red (the UpdateError
+// number, FleetTypes.h).
+inline void renderUpdateResult(UpdateResult r, uint8_t code, uint32_t now, Rgb* px, uint8_t lvl) {
+    using game::Color;
+    clearFrame(px);
+    if (r == UpdateResult::Failed) {
+        Rgb red = level(game::colorRgb(Color::Red), lvl);
+        if (now % kFaultBlinkMs < kFaultBlinkMs / 2)
+            for (uint8_t i : game::kRingLeds) px[i] = red;
+        fillColumn(px, code, red);
+        px[game::kStatusDot] = red;
+        return;
+    }
+    Rgb green = level(game::colorRgb(Color::Green), lvl);
+    for (uint8_t i : game::kRingLeds) px[i] = green;
+    if (r == UpdateResult::Installed) fillColumn(px, game::kScoreCount, green);
+    px[game::kStatusDot] = green;
 }
 
 }  // namespace fleet

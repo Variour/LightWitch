@@ -9,11 +9,15 @@
 // "decided" a project decision, "firmware" one chosen here.
 //
 // Build flags for a bring-up image with short times (defaults below):
+//   -DFLEET_DIM_MS=...            kDimMs
 //   -DFLEET_INACTIVE_MS=...       kInactiveMs
 //   -DFLEET_WAKE_INACTIVE_MS=...  kWakeInactiveMs
 //   -DFLEET_SLEEP_TO_SHIP_S=...   kSleepToShipS
 //   -DFLEET_STORAGE_PERCENT=...   kStoragePercent
 //   -DFLEET_STORAGE_MV=...        kStorageMv
+#ifndef FLEET_DIM_MS
+#define FLEET_DIM_MS (10UL * 60UL * 1000UL)
+#endif
 #ifndef FLEET_INACTIVE_MS
 #define FLEET_INACTIVE_MS (8UL * 60UL * 60UL * 1000UL)
 #endif
@@ -33,6 +37,19 @@
 namespace fleet {
 
 // ── Device states ────────────────────────────────────────────────────────────
+// owner (2026-12-07): the dimmed mode before standby. On battery, active or
+// in a game session, kDimMs without a key press, a movement or a round: the
+// LEDs show at kDimLevel until one of those comes (Dimmer, PowerState.h).
+static constexpr uint32_t kDimMs = FLEET_DIM_MS;
+static_assert(kDimMs > 0 && kDimMs <= 0x7FFFFFFFUL, "kDimMs fits the signed millis() difference");
+// owner (2026-12-07): the lowest level the LEDs can show. Every channel of
+// every LED at most 1/255 (the hardware clamp of LedDriver), so what is lit
+// stays lit at the smallest LED step.
+static constexpr uint8_t kDimLevel = 1;
+// firmware: a movement for the dimmed mode. The acceleration moved this far
+// (vector length) from the reading at the last movement. The accelerometer
+// runs as in a game session (game::kLagePollMs). Not checked on hardware.
+static constexpr uint16_t kMotionMg = 100;
 // owner: on battery without key, session, USB or host link for 8 h -> standby.
 // 8 h covers the breaks between talks on an event day.
 static constexpr uint32_t kInactiveMs = FLEET_INACTIVE_MS;
@@ -115,10 +132,23 @@ static constexpr uint8_t kCommandRepeats = 3;  // spec: every command goes out 3
 // standby wake interval so a standby device catches at least one.
 static constexpr uint32_t kCommandGapMinMs = 300;
 static constexpr uint32_t kCommandGapMaxMs = 700;
-static constexpr uint8_t kCommandSlots = 4;      // firmware: commands in flight on the bridge
-static constexpr uint8_t kMaxTargets = 32;       // firmware: MACs per command (0 = all devices)
-static constexpr uint8_t kNonceMemory = 8;       // firmware: remembered nonces per device
-static constexpr uint32_t kNonceHoldMs = 10000;  // firmware: a nonce counts as seen this long
+static constexpr uint8_t kCommandSlots = 4;  // firmware: commands in flight on the bridge
+static constexpr uint8_t kMaxTargets = 32;   // firmware: MACs per command (0 = all devices)
+static constexpr uint8_t kNonceMemory = 8;   // firmware: remembered nonces per device
+// firmware: a nonce counts as seen this long, longer than the bridge's
+// repeats and channel sweep of an `update` together (up to about 20 s).
+static constexpr uint32_t kNonceHoldMs = 30000;
+// firmware: after its repeats the bridge sends `update` on every other WiFi
+// channel up to kSweepLastChannel (country DE, main.cpp), kSweepCopies copies
+// per channel kSweepGapMs apart, for devices that stay on another channel
+// (FleetRadio.h ChannelSweep). Gaps below kStandbyWakeWindowMs: a standby
+// device catches one copy.
+static constexpr uint8_t kSweepLastChannel = 13;
+static constexpr uint8_t kSweepCopies = 3;
+static constexpr uint32_t kSweepGapMs = 400;
+// firmware: the bridge's WiFi connection has ended within this, else it
+// sends `update` on its own channel only.
+static constexpr uint32_t kSweepLeaveMs = 3000;
 // owner (2026-11-10): the console sets the brightness of every Buzzerboard
 // (fleet `brightness`, 0-255 like every LightWitch brightness): light 0's
 // brightness override, stored, as Up and Down set it, so it overrides the
@@ -126,6 +156,20 @@ static constexpr uint32_t kNonceHoldMs = 10000;  // firmware: a nonce counts as 
 // a game session: there the bridge sends the command on the session channel
 // (MeshManager lets FleetCommand through quiet mode) and the devices act on
 // no other op. A Buzzerboard bridge applies it to itself at once.
+
+// ── The hub's device ops (owner, 2026-12-07; FleetFrames.h Op 6-15) ─────────
+static constexpr uint8_t kIdentifyMaxS = 60;        // firmware: longest identify blink
+static constexpr uint32_t kIdentifyBlinkMs = 250;   // firmware: on and off phase
+static constexpr uint32_t kRebootDelayMs = 500;     // firmware: op reboot, after the log line
+static constexpr uint32_t kPairTimeoutMs = 120000;  // firmware: pairing ends by itself
+static constexpr uint32_t kPairShowMs = 5000;       // firmware: progress shown after a key
+static constexpr uint32_t kPairDoneShowMs = 2000;   // firmware: the whole sequence, green
+// firmware: a FleetInfo goes out this long after its trigger (drawn), so
+// the answers of many devices to one `info` spread out.
+static constexpr uint32_t kInfoDelayMinMs = 20;
+static constexpr uint32_t kInfoDelayMaxMs = 400;
+static constexpr uint32_t kInfoBootMinMs = 2000;  // firmware: the first FleetInfo after boot
+static constexpr uint32_t kInfoBootMaxMs = 6000;
 
 // ── Bridge: fleet table ──────────────────────────────────────────────────────
 static constexpr uint16_t kMaxFleetDevices = 128;  // firmware: the oldest entry makes room
@@ -150,10 +194,13 @@ static constexpr uint32_t kFullColumnMs = 60UL * 60UL * 1000UL;
 static constexpr uint32_t kTipPulseMs = 2000;  // firmware: slow pulse of the column tip
 // owner (2026-11-10): every level on the column runs red at LED1 to green
 // at the USB-C end, as with the LEDs switched off. While the battery
-// charges, the level shows at kChargeFillPercent of lvl (at least
-// kOffLevel), and only its last kChargeGlowLeds LEDs glow up together per
-// kTipGlowMs to kChargeGlowPercent of lvl (at least kOffTipLevel). A full
-// column shows at the fill level.
+// charges, the level shows at kChargeFillPercent of lvl, and only its last
+// kChargeGlowLeds LEDs glow up together per kTipGlowMs to kChargeGlowPercent
+// of lvl. A full column shows at the fill level.
+// Timo (2026-11-28): the level shows at kLevelBarPercent of lvl, as bright as
+// the free answer keys (game::kLevelFree). Every share is at least one LED
+// step, the glow one step above the fill.
+static constexpr uint8_t kLevelBarPercent = 40;
 static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from this current
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
@@ -180,6 +227,17 @@ static constexpr uint32_t kBatteryOverlayMs = 3000;  // firmware
 static constexpr uint32_t kGatewayFlowMs = 2500;  // firmware
 static constexpr uint32_t kFaultBlinkMs = 1000;   // firmware: ring blinks at 1 Hz
 static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one step per 150 ms
+// firmware: the update result (green: installed or current, red: failed)
+// shows this long or until a key press, long enough to walk past every device.
+static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;
+
+// Auto-update (owner, 2026-12-08, docs/protocol.md "Versions and updates"):
+// a Buzzerboard on release firmware with auto-update on looks for a newer
+// release kAutoFirstMs after the start, then every kAutoPeriodMs, and only
+// after kAutoIdleMs without a key press, outside a session and standby.
+static constexpr uint32_t kAutoFirstMs = 10UL * 60UL * 1000UL;
+static constexpr uint32_t kAutoPeriodMs = 24UL * 60UL * 60UL * 1000UL;
+static constexpr uint32_t kAutoIdleMs = 10UL * 60UL * 1000UL;
 
 // ── Standby radio ────────────────────────────────────────────────────────────
 // firmware: ESP-NOW listens kStandbyWakeWindowMs of every kStandbyWakeIntervalMs.

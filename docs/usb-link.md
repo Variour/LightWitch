@@ -19,9 +19,17 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
 | `config` | 0 | any device | WiFi list, charge target, maintenance AP |
 | `test` | 0 | any device | factory test |
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
+| `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
 
 - `link hello` makes the device the bridge until its next restart. Its reply
-  lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`.
+  lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
+  and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
+  `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
+  `game round`"), and on a hub `"hub"` for the `game hub` lines (see "The
+  hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
+  (hub as bridge)"). From firmware 1.0.0 the reply also carries the
+  gateway's own `ver`, `board` and `hw` (see "Version, board and
+  capabilities").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
   `hello`, a soft white pulse runs from the USB-C end down the column over the
   device's own colours (`config look`), or over blue without them.
@@ -56,6 +64,28 @@ Additions to the gateway protocol v0 (firmware spec "Lage v0" and the
 owner's decisions of 2026-11-10). Everything else in `game` is as in the
 gateway protocol.
 
+### Version, board and capabilities (`ver`, `board`, `hw`, 2026-12-08)
+
+From firmware 1.0.0, `join` and `device` lines and the `link hello` reply
+carry the device's identity:
+
+- `ver`: the firmware version, `1.0.0` for a release, `1.0.0-pr.522.311`
+  for a PR build, `1.0.0-dev` for a local build.
+- `board`: `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`,
+  `hub-s3-lcd35` or `unknown`.
+- `hw`: the capability mask as a number; bit n is the word with bit n in
+  [compatibility.md](compatibility.md) ("Capability words"). It is the
+  board profile plus the device's equipment (`config equip`).
+
+A `join` or `device` line without these fields comes from firmware before
+1.0.0: treat that device as `buzzerboard-rev1` without `side`, and as
+outdated.
+
+`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":0,"seq":1,"named":true,"chosen":false,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291}`
+
+On the radio: the last 15 bytes of `QuizStatus`
+([mesh-compatibility.md](mesh-compatibility.md)).
+
 ### Orientation (`lage`)
 
 A Buzzerboard in a game session reads its orientation sensor
@@ -75,15 +105,21 @@ person holding the device:
   30 degrees of the edge's axis. Flat, front up: `liegend`. A new orientation
   counts after 2 s of stable holding. Upside down (USB-C at the bottom),
   front down and anything in between are no orientation: the last one stays.
-- With `hold` `frei` a new orientation does not switch by itself (owner,
-  2026-11-28): one white light runs around the ring toward the turn and
-  Enter pulses white. Enter takes the new orientation; while the offer shows,
-  Enter does nothing else (no release, no anonymous result). `liegend` keeps
-  the key mapping in use and offers nothing.
-- The device shows the switch once: the direction colours (up green, right
+- Owner, 2026-12-07: a device turns only when the console asks for it, never
+  by itself. With `hold` `frei` the key mapping in use stays, whatever the
+  device does. The console asks with `hold` `waehlen` (players choose) or
+  sets one orientation for everyone with `hochkant`, `quer` or `liegend`
+  (see "`hold` in `game round`").
+- With `hold` `waehlen` (owner, 2026-11-28): one white light runs around the
+  ring toward the turn and Enter pulses white. Enter takes the new
+  orientation; while the offer shows, Enter does nothing else (no release,
+  no anonymous result). `liegend` keeps the key mapping in use and offers
+  nothing.
+- The device shows a switch once: the direction colours (up green, right
   blue, down red, left yellow) run once around the D-pad and on to their
   keys, then one LED runs through the column in its new reading direction.
-  Then the new key mapping applies.
+  The keys take the new mapping at once. `hochkant` and `liegend` share a
+  mapping and switch without it.
 - Until an orientation is known the device reads its keys as in
   `hochkant`. Devices other than the Buzzerboard have no sensor and never
   report one.
@@ -103,11 +139,14 @@ person holding the device:
 `join`, `device` and `value` lines carry `"lage"` when the device knows its
 orientation, and leave it out otherwise:
 
-- `join`, `device`: the device's orientation. A device sends its status at
-  once when it takes a new orientation, so a `device` line follows right away.
-- `value`: the orientation the input was read in.
+- `join`, `device`: `lage` is the orientation the device stands in.
+  `belegung` is its key mapping in use (`hochkant` until one is chosen); a
+  device with firmware before 2026-12-07 sends none. A device sends its
+  status at once when it takes a new orientation and when its key mapping
+  changes, so a `device` line follows right away.
+- `value`: `lage` is the key mapping the input was read in.
 
-`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer"}`
+`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer","belegung":"quer"}`
 
 ### `live`: keys and orientation during login
 
@@ -125,24 +164,38 @@ device sends none.
 |---|---|
 | `keys` | the physical keys held now (`buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`), `[]` for none |
 | `lage` | the orientation whose key mapping applies; left out for none yet (reads as `hochkant`) |
-| `pose` | the orientation the device stands in; left out for none. Differs from `lage` while a new orientation waits for Enter (and for `liegend`) |
+| `pose` | the orientation the device stands in; left out for none. Differs from `lage` while the key mapping stays (`frei`, `fest`), a new orientation waits for Enter, and for `liegend` |
 
 ### `hold` in `game round`
 
 | `hold` | Devices |
 |---|---|
-| `frei` (default, may be left out) | offer a new orientation, Enter takes it (see above) |
+| `frei` (default, may be left out) | keep the key mapping in use; they never offer or switch by themselves |
+| `waehlen` | offer a new orientation, Enter takes it (see above) |
 | `auto` | follow their orientation by themselves after 2 s; `liegend` keeps the mapping |
-| `hochkant`, `quer`, `liegend` | in any other orientation the device is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer`. The device takes the orientation by itself. |
+| `hochkant`, `quer`, `liegend` | every device takes this orientation's key mapping at once, without turning or Enter (owner, 2026-12-07: the console sets it for everyone, e.g. "lay down" or "take it in your hand"). Until a device stands in it, it is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer` and takes its own mapping. |
 | `fest` | the key mapping in use when the round opens stays for the whole round |
 
-- `auto` is new on 2026-11-28: a device with older firmware drops a round
-  state that carries it. Flash every device before sending `auto`.
-- Not with `idle` (`bad_field`, "omit hold for idle"). Like type, keys and
-  scale, `hold` is fixed for a running round (`round_fixed`).
-- A locked device, while the round is announced or open: key LEDs, ring
-  and column off, the status dot pulses slowly white (provisional). A closed
-  round shows its result in any orientation.
+- `allow` (optional, absent = all): the orientations that count, a list of
+  `hochkant`, `quer`, `quer-links` and `liegend`, each at most once. With `waehlen` only these
+  are offered, with `auto` only these are followed. With `hochkant`, `quer`
+  or `liegend` these meet the request; the list must hold the hold's
+  orientation (for `quer`: `quer` or `quer-links`). Not with `frei` and
+  `fest` (`bad_field`). On the radio in the high nibble of the `QuizState`
+  `hold` byte (bit 4 hochkant to bit 7 liegend, 0 = all).
+- `waehlen` and `allow` are new on 2026-12-07, like `auto` on 2026-11-28: a
+  device with older firmware drops a round state that carries them. Update
+  every device and the gateway before sending them.
+- Also with `idle` (since 2026-12-07), all but `fest`: the console asks
+  between rounds, e.g. `waehlen` at the start or `liegend` to lay the
+  devices down. Like type, keys and scale, `hold` and `allow` are fixed for a
+  running round (`round_fixed`); a new request takes a new round id.
+- A device that does not stand in the requested orientation, also between
+  rounds: the status dot pulses slowly white. While a round is announced or
+  open it is locked as well: key LEDs, ring and column off (provisional). A
+  closed round shows its result in any orientation. The moment it comes to
+  stand in it, the ring glows green for 1 s. The console sees who meets the
+  request from `lage` in the `device` lines.
 - Only a known orientation that does not match locks a device. A device
   without a known orientation (no sensor, or none accepted yet) is never
   locked; its inputs carry no `lage`.
@@ -187,26 +240,28 @@ run the preset.
 - `min`, `max`, `firstDown`, `firstUp` (counter): `min <= firstDown <= firstUp <= max`, 0-254.
 - `repeat` (counter): holding `up` or `down` steps on.
 - `sendDelayMs`: 0-5000, absent 0.
-- `release` (pick, and counter with `"confirm":"enter"`): Enter releases the value given; not with `firstOnly`, and in `pick` Enter takes no value (`bad_field`, "release: pick without a value on enter or counter with confirm enter, not with firstOnly"). Absent false. On the radio bit 2 of the `QuizRules` `flags`.
+- `release` (pick, and counter with `"confirm":"enter"`): Enter held for 1 s releases the value given; not with `firstOnly`, and in `pick` Enter takes no value (`bad_field`, "release: pick without a value on enter or counter with confirm enter, not with firstOnly"). Absent false. On the radio bit 2 of the `QuizRules` `flags`.
 - The rule takes `firstOnly` from the round. A round keeps its `input` like its `keys`.
 
 ### One press gives the answer, Enter releases it
 
 Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The presets of `choice` and of `scale` with `"confirm":"enter"` use `release` unless the round has `firstOnly`.
 
-- `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
-- `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter again releases it.
+- `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter held for 1 s releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
+- `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter held for 1 s releases it.
+- The centre key (owner, 2026-12-07: shown as "Mitte" with its symbol, an X without a centre, four lines toward the corners between the directions; `enter` on the link): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once. While it is held toward a release, Enter brightens from 25 % toward full and the column fills white in reading direction; full means released, and the whole column flashes white for 0.3 s. Let go before, the column goes dark and nothing happens. This keeps a press of the centre key "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
 - A release goes out as a report with value 255 and a new `valueSeq`. The bridge then holds no value for the device and its `value` line carries `"v":null`: count the device as not answered. The device keeps resending the release until the echo shows no value.
 
 ### `anonymous` in `game round`
 
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
-- For `choice` and `scale` (`bad_field`, "only for scale and choice"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
+- For `choice`, `scale` and `move` (`bad_field`, "only for scale, choice and move"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
 - Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
+- In a `move` round (owner, 2026-12-07, Felder ganz anonym): every device but the teacher device sends its `key` lines under a pseudonym with its colour mark, in both anonymity modes, see "Colour marks in move rounds" below. The teacher device's lines keep its number.
 
 ### Three levels of anonymity (owner, 2026-12-04)
 
@@ -246,6 +301,30 @@ a value or a key press of such a device to its number:
 - `join`, `device`, `live` and `teacher` lines keep the number: the console
   sees who takes part, never what the device answered.
 - A device chooses during login only, so its choice holds for a whole round.
+
+### Colour marks in move rounds (owner, 2026-12-07)
+
+In a `move` round each device that plays under a pseudonym gets a colour
+mark: every device but the teacher device in an anonymous round, each device
+that plays anonymously by its own choice in any other. Its ring lights in the
+mark for the whole round, and its `key` lines carry it, so the console draws
+the pill of the pseudonym in the same colours and every player finds their
+own:
+
+`{"ns":"game","ev":"key","n":4711,"anon":true,"round":23417,"key":"up","kseq":3,"mark":["red","blue"]}`
+
+- `mark` lists one colour, or two: then the ring shows the first on the lower
+  left and upper right corner, the second on the other two. Draw such a pill
+  in both colours.
+- Colours: `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`. The bridge
+  gives each colour alone first, then pairs of two, unique in the round; past
+  21 devices marks repeat. It draws them at random and hands them out in
+  random order, so a mark says nothing about the device number. New in every
+  round, like the pseudonym.
+- In the mode `hidden` a device that plays anonymously by its own choice
+  carries its mark in its `key` lines with the number and `"hidden":true`.
+- On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
+  `QuizState` page of the round.
 
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
 
@@ -320,14 +399,67 @@ choice) in two lines. `scope` says which group: `round` or `self`.
 
 ### Teacher device (`game` event `teacher`)
 
-Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is a remote for the console and gives no answers.
+Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-07 it plays in rounds like any device, so the teacher can show them, stays easy to spot, and works as a remote by holding keys.
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
-- `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device and leave it out of every tally.
-- Every key press of the teacher arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":false}`. `key` is the key name as in `keys`; `hold` is true for a key held for 0.8 s and false for a short press. A held key sends no short press.
-- Console mapping in v1: Right short = next, Left short = back, buzz short while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device lights only keys that do something, in white: Right and Left while no round is open, the status dot while the buzz key closes the open round, the round's direction keys in a closed `choice` without `correct`. A held key is bright. The column shows one white LED per given answer, the ring is the round's clock.
-- On the radio type 48 `QuizTeacher` and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+- `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
+- A short press is an answer as on every device: its `value` lines end with `"teacher":true` and carry `"arr":0` (it takes no place in the arrival order). Leave it out of every count, score, race and result. `tally` lines leave it out.
+- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none (held, it releases an answer), nor does a key the running round uses held: buzz in a `letgo`, the round's keys in a `move`, the directions in a stepping `scale`.
+- Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
+- The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+
+### The hub's own actions (`game hub`, owner 2026-12-07)
+
+The hub runs a session and its rounds from its touch screen, with or
+without a console. Without a console the hub leads: it admits devices, runs
+its rounds and acts on the teacher device's held keys (Right = the same
+round again, buzz = close, a direction in a closed `choice` = correct). It
+stores the session and picks it up again after a restart.
+
+With a console connected the console leads. The hub applies its actions to
+the bridge at once and reports each in one `game hub` line, sent before the
+`session` or `state` lines the action causes. Take each
+action over as if the console had sent it. Next and back are wishes (`do`):
+carry them out in the console.
+
+| Line | The hub |
+|---|---|
+| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set |
+| `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
+| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round |
+| `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
+| `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
+| `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
+| `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
+| `{"ns":"game","ev":"hub","did":"mode","anonymity":"secret"}` | set the anonymity mode (`hidden` or `secret`) |
+| `{"ns":"game","ev":"hub","did":"end"}` | ended the session, after a confirmation on the hub |
+| `{"ns":"game","ev":"hub","do":"next"}` | Weiter pressed |
+| `{"ns":"game","ev":"hub","do":"back"}` | Zurück pressed |
+
+Presets of `did start`:
+
+| `preset` | Round |
+|---|---|
+| `choice`, `answers` 2 | Ja/Nein: Up green, Down red |
+| `choice`, `answers` 3 | Up green, Right blue, Down red |
+| `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
+| `buzz` | race on the buzz key (white); never `anonymous` |
+| `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
+
+- `seconds`: the hub closes the round after that time and sends `did close`.
+  In `choice` and `scale` the devices without an answer see the time run
+  down (`game countdown`).
+- Race without a console: the hub gives the fastest device the answer
+  (`game answering` without a time limit); Nein hands it to the next fastest.
+- A device the hub asked to join (its device menu "Reinholen") has
+  `"hub":true` at the end of its `join` line. The hub admits it itself when
+  it leads; with a console, admit it like any device.
+- `did ask` (owner, 2026-12-07): a device that plays anonymously becomes
+  visible only by a press on that device. While the hub asks, those devices
+  offer the choice during login (bit 1 of `inviteFlags`, see
+  [mesh-compatibility.md](mesh-compatibility.md)); a device that chooses
+  its name sends `"named":true` in its next `device` line.
 
 ### `verdict` in `game round` (race)
 
@@ -418,7 +550,7 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. It is
   `correct` must be the answer of one of the round's keys (`bad_field`,
   "correct must be the answer of one of the keys"). Other sets get
   `bad_field` ("choice takes 2-5 of up, right, down, left, enter"). The device shows the
-  centre like the other answer keys (white at 40 %, chosen: pulse toward its
+  centre key like the other answer keys (white at 40 %, chosen: pulse toward its
   colour, rose, RGB 255, 40, 150).
   `{"ns":"game","cmd":"round","round":23422,"type":"choice","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white","enter":"white"}}`
 - `scale` with `"confirm":"enter"` (`bad_field`, "only for scale", "confirm
@@ -602,9 +734,9 @@ without a choice.
   the newest on top. Letting go shows the normal display again. With more
   questions than the 24 LEDs of the column it shows the newest 24. In an
   open round, and on the race device that answers, the centre key works as
-  before. While the device offers a new orientation, the centre key only
-  takes it (hold `frei`), also while it is held on. The teacher device shows
-  no review.
+  before. While the device offers a new orientation (hold `waehlen`), the
+  centre key only takes it when let go, and the review does not show. The
+  teacher device shows its own review like any device (since 2026-12-07).
 
 | LED | Question |
 |---|---|
@@ -634,7 +766,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release |
+| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
 | `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
@@ -689,6 +821,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 | `key` | `up`, `right`, `down`, `left`: logical with `lage`, the physical key without it; `enter`, `buzz` |
 | `kseq` | the device's press counter |
 | `lage` | the orientation the press was read in; left out when unknown |
+| `mark` | the device's colour mark in this round, see "Colour marks in move rounds"; left out when it has none |
 
 - The bridge passes a press on once its line has room in the bridge's queue
   (64 presses); the device repeats the others. Key lines come before
@@ -696,7 +829,9 @@ Every level is scaled to the device's brightness (at least one LED step).
 - The game logic (positions, winner) stays in the console.
 - Device display (provisional): the keys of the round glow dimmed in the
   round's key colour while open, buzz on the ring; a press pulses its key
-  (buzz: the ring) until acknowledged.
+  (buzz: the ring) until acknowledged. A device with a colour mark shows the
+  mark on the ring for the whole round instead, open and closed; a buzz
+  press pulses the mark.
 - With both `enter` and `buzz` in `keys`, holding them does not leave the
   session while the round is announced or open; the 3 s of the leave
   combination count from the close on.
@@ -749,6 +884,24 @@ start, lets go after it, and the console decides who wins.
 | `standby` | on battery, 8 h without key, session, USB or host link | LEDs and LED rail off, radio listens 500 ms of every second, fleet frames only |
 
 - From `standby` a key, a session invite, USB power or a host link brings the device back.
+- Dimmed before standby: on battery, `active` or as a participant in a game
+  session, after 10 min without a key press, a movement or a round the LEDs
+  show at the lowest step they can: every colour channel at most 1/255, so
+  everything lit stays faintly lit. The device stays `active` (FleetStatus
+  and `fleet status` report no state of their own for it).
+  - Back to the set brightness: a key press (that press only wakes, as from
+    `standby`), a movement (the accelerometer, 0.1 g away from the reading
+    at the last movement), a session invite, a change of the session's state
+    (joining, admitted, a new round, a phase or result of the round) and the
+    console's `brightness`.
+  - The brightness holds while USB power or a host link is present, an
+    update or factory test runs, an invite shows, a round is announced or
+    open, the console asks for named or anonymous (`ask`) or the mesh test
+    runs.
+  - In a session the devices dim between rounds; the next round brings them
+    back. Charging mode keeps its display as it is.
+  - A movement only ends the dimmed mode; the 8 h until `standby` count key
+    presses, sessions, USB and host links only.
 - Up and Down step the brightness in every state outside a session, on the
   press: active, `charging` and `standby`. Down at the lowest step switches
   the LEDs off, Up switches them on again. Except in `charging` the column
@@ -790,6 +943,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `FLEET_DIM_MS` | 600000 (10 min) | on battery without key, movement or round until the LEDs dim |
 | `FLEET_INACTIVE_MS` | 28800000 (8 h) | on battery without activity until standby |
 | `FLEET_WAKE_INACTIVE_MS` | 300000 (5 min) | the same after a key wake from sleep |
 | `FLEET_SLEEP_TO_SHIP_S` | 604800 (7 days) | time in sleep until ship mode |
@@ -803,16 +957,19 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"config","cmd":"wifi","id":1,"networks":[{"ssid":"Office","pass":"…"}]}` | `{"ns":"config","ev":"wifi","id":1,"ok":true,"count":1}` |
 | `{"ns":"config","cmd":"charge","id":2,"target":"event"}` | `{"ns":"config","ev":"charge","id":2,"ok":true,"target":"event"}` |
 | `{"ns":"config","cmd":"ap","id":3,"minutes":10}` | `{"ns":"config","ev":"ap","id":3,"ok":true,"minutes":10}` |
-| `{"ns":"config","cmd":"get","id":4}` | `{"ns":"config","ev":"config","id":4,"wifiCount":1,"token":true,"target":"store","look":true,"name":"buzzer-12-koi","number":12,"fw":"4a45fc32","role":"player"}` |
+| `{"ns":"config","cmd":"get","id":4}` | `{"ns":"config","ev":"config","id":4,"wifiCount":1,"token":true,"target":"store","look":true,"name":"buzzer-12-koi","number":12,"fw":"4a45fc32","role":"player","ver":"1.0.0","board":"buzzerboard-rev1","hw":2291,"side":false,"autoUpdate":true}` |
 | `{"ns":"config","cmd":"token","id":5,"token":"github_pat_…"}` | `{"ns":"config","ev":"token","id":5,"ok":true,"token":true}` |
 | `{"ns":"config","cmd":"look","id":6,"leds":["#ffffff","#ff0800",…,"#ff0800"]}` | `{"ns":"config","ev":"look","id":6,"ok":true,"leds":24}` |
 | `{"ns":"config","cmd":"name","id":7,"name":"buzzer-12-koi"}` | `{"ns":"config","ev":"name","id":7,"ok":true,"name":"buzzer-12-koi"}` |
 | `{"ns":"config","cmd":"role","id":8,"role":"teacher"}` | `{"ns":"config","ev":"role","id":8,"ok":true,"role":"teacher"}` |
+| `{"ns":"config","cmd":"equip","id":9,"side":true}` | `{"ns":"config","ev":"equip","id":9,"ok":true,"side":true}` |
+| `{"ns":"config","cmd":"autoupdate","id":10,"on":false}` | `{"ns":"config","ev":"autoupdate","id":10,"ok":true,"on":false}` |
 
 - `wifi` replaces the whole list: 0-5 networks, `ssid` 1-32 bytes, `pass` `""`
   (open network) or 8-63 bytes. Passwords are never echoed or logged. Five
   long entries do not fit one 512-byte line. The list takes effect at the
-  next connection (an update, a restart).
+  next connection (an update, a restart). The devices use 2.4 GHz only:
+  enter networks that offer 2.4 GHz.
 - `token`: the GitHub token the device sends with release and PR downloads
   (0-127 bytes, `""` clears it), the same setting as **Personal access
   token** in the web UI. Set it on every device before a fleet `update`:
@@ -840,8 +997,21 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   the config file, it applies from the next restart. Without one a device is
   `light-` and the last 6 hex digits of its MAC.
 - `role`: `player` or `teacher` (the teacher device, see "Teacher device" above). Stored in NVS, default `player`. Outside a session it applies at once, in a session from the next one; `store_failed` if NVS does not take it.
+- `equip` (Buzzerboard): what the device has on top of its board. `side`: side keys
+  `l1`, `l2`, `r1`, `r2` fitted on a rev 1 board, at the places of rev 2.
+  Stored in NVS, kept across updates, applied at once; the capability
+  `side` follows in `hw` (a rev 2 board always has it). `store_failed` if
+  NVS does not take it.
+- `autoupdate` (Buzzerboard): `on` switches the automatic update of this
+  Buzzerboard on or off. Stored in NVS, default on. A device that runs a release looks for
+  a newer release with the same major version 10 minutes after the start
+  and then every 24 h, and installs it when it is in no session, standby
+  or test, is not the bridge, has had no key press for 10 minutes, and has
+  a WiFi network and USB or at least 3.5 V. From the download on, the LEDs
+  show the update as in `fleet update`. PR and local builds do not update
+  themselves.
 - `get`: `name` is the device name; `look` says whether own colours are set; `number` is `null` without a device number; `fw` is the firmware
-  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`.
+  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`; `ver`, `board`, `hw` as in "Version, board and capabilities"; on a Buzzerboard `side` says whether side keys are fitted and `autoUpdate` whether the automatic update is on.
 
 ## `fleet` (bridge)
 
@@ -856,16 +1026,46 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
-devices act once per nonce. Devices with a mesh route send the commands
-on ([mesh-routing.md](mesh-routing.md)). Only Buzzerboards act on fleet
-commands, and in a game session only on `brightness`.
+devices act once per nonce within 30 s. Devices with a mesh route send the
+commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
+with a detected touch chip act on fleet commands, and every hub build acts
+on `update`, with its own firmware file. In a game session devices act only
+on `brightness`.
 
-- `update`: a device needs a WiFi network and, on battery, VBAT of at least
-  3.5 V. It connects WiFi for the update (also from charging mode), shows the
-  update on its LEDs, installs and restarts. A device that runs the requested
-  build already stays as it is. The fleet command does not need the device's
-  "PR installs" setting. A Buzzerboard bridge updates itself too, after its
-  three repeats are out; the console reconnects after the bridge's restart.
+- `update`: after its three repeats the bridge also sends the command on
+  every other WiFi channel (1-13, three copies per channel 400 ms apart,
+  about 15 s), so devices that stay on another channel get it too. For that
+  it leaves its WiFi connection and connects again afterwards, first to the
+  same access point on the same channel. A device
+  needs a WiFi network and, on battery, VBAT of at least 3.5 V. It connects
+  WiFi for the update (also from charging mode), waits until the connection
+  has held for 3 s, installs and restarts. A device that runs the requested
+  build already stays as it is. Every request to GitHub gets up to three
+  tries, 2 s apart, while the connection fails or GitHub answers 5xx, and a
+  download that breaks off starts again, up to three times; before each new
+  try WiFi has to hold for 3 s again. The fleet command does not need the
+  device's "PR installs" setting. A hub needs its WiFi set with
+  `config wifi`. A Buzzerboard bridge or
+  a hub bridge updates itself too, once the repeats and the channel sweep
+  are out and it is back on its WiFi, the hub with its own firmware file;
+  the console
+  reconnects after the bridge's restart. Without
+  a GitHub token each device makes one GitHub API call per update and
+  downloads the files from the release's public download URLs. A new
+  firmware counts as installed once it has run for 20 s: leave the devices
+  on for that long after their restart.
+
+  The Buzzerboard LEDs show the update:
+  - from the command on: one ring LED runs round in blue, the status dot is
+    blue, and the column fills blue with the download;
+  - restarted with the new firmware: ring, column and status dot green;
+  - the requested build ran already: ring and status dot green;
+  - failed: the ring blinks red, the status dot is red, and the column
+    shows the error number (`updErr` in the `status` event) as red LEDs
+    from LED1.
+
+  The result shows for 10 minutes; a key press ends it and does nothing
+  else.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
@@ -904,7 +1104,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi`, `wifi_failed`, `low_battery`, `failed` |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
@@ -954,6 +1154,36 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   returns the mean IBUS, IBAT and VBUS of the charger ADC samples; `ok`
   is `false` without samples.
 - The link closing ends a running test.
+
+## `hub` (hub as bridge)
+
+The hub logs every session on its SD card and keeps, per group, which
+catalog questions were played (docs/hub.md, "Groups on the SD card" and
+"Session log"). Send `hub question` for each catalog question a round asks:
+the hub logs the question with the round and counts it as played in the
+group picked at the hub.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"hub","cmd":"question","id":1,"round":51234,"qid":"z-x-001","question":"…","answers":["…","…","…"],"correct":2,"category":"…","solution":"…"}` | `{"ns":"hub","ev":"question","id":1,"round":51234,"known":false}` |
+| `{"ns":"hub","cmd":"group","id":2}` | `{"ns":"hub","ev":"group","id":2,"name":"Schule/5A"}` |
+
+- `question`: send it right before or after the `game round` of that round,
+  before the round closes. `round` is the id from `game round`, `qid` the
+  catalog's `round.id` (1-47 bytes). `question` is required. `answers` (2-4,
+  in the catalog's order) and `correct` (1 to the number of answers) go with
+  a question that has options; leave both out for one without, such as an
+  estimate on a scale. `category` and `solution` are optional. The hub logs the answers by
+  direction as the console's answer slots place them (two answers on Up and
+  Down). It keeps the texts for its log only and cuts them to 203 bytes
+  (question), 83 (each answer), 31 (category) and 127 (solution). Keep the
+  whole line within 512 bytes; leave `solution` out when it does not fit.
+- `known`: `true` when the picked group, a group above it or a group below
+  it already played the question. The hub counts it as played either way.
+- `group`: the level picked at the hub as a path below `/gruppen` on the
+  card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
+  event without `id` after `hello` and whenever the level changes; the level
+  changes only between sessions.
 
 ## `mesh` (any device)
 

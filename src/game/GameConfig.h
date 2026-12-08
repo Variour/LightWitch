@@ -56,7 +56,7 @@ static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffe
 // firmware: USB receive buffer, two full lines.
 static constexpr uint16_t kUsbRxBufferBytes = 1024;
 // firmware: longest queued event line (hello, join and error lines stay well below).
-static constexpr uint16_t kEventLineMax = 320;
+static constexpr uint16_t kEventLineMax = 352;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
 // no value under its number. In choice and scale the link reports the sums of
 // these devices, and only while at least this many take part.
@@ -116,10 +116,16 @@ static constexpr uint32_t kLagePollMs = 100;
 static constexpr float kLageTiltMinG = 0.5f;
 static constexpr float kLageAxisCos = 0.866f;
 static constexpr float kLageFlatG = 0.8f;
-// owner (2026-11-28): with hold frei a new orientation does not switch by
-// itself: one white light runs around the ring once per kLageOfferRunMs
-// (toward the turn) and Enter pulses; Enter takes it.
+// owner (2026-11-28, since 2026-12-07 only with hold waehlen): a new
+// orientation does not switch by itself: one white light runs around the ring
+// once per kLageOfferRunMs (toward the turn) and Enter pulses; Enter takes it.
 static constexpr uint32_t kLageOfferRunMs = 1400;
+// firmware: a device that comes to meet a required hold shows a green ring
+// this long.
+static constexpr uint32_t kLageFulfilledShowMs = 1000;
+// owner (2026-12-07): the centre key takes an answer back only when held this
+// long; a tap does nothing to it.
+static constexpr uint32_t kReleaseHoldMs = 1000;
 static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a device keeps
 // firmware: accepted presses the bridge holds until their USB line is written.
 static constexpr uint8_t kKeyQueueBridge = 64;
@@ -134,7 +140,8 @@ static constexpr uint32_t kLiveRepeatGapMs = 150;
 // below 3 changes per second; then one LED runs through the column.
 static constexpr uint32_t kLageAnimStepMs = 350;
 static constexpr uint32_t kLageAnimColumnMs = 720;
-// firmware: status dot pulse while the round's hold locks the device (0.5 Hz).
+// firmware: status dot pulse while the device does not meet a required hold
+// (0.5 Hz).
 static constexpr uint32_t kLockPulseMs = 2000;
 
 // ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────
@@ -241,13 +248,19 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // Anonymous round after the resolution: no result colours, the given key at
 // kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
 // shows the result for kPeekMs when pressed.
-// Teacher device (owner, 2026-11-18): a key held kTeacherHoldMs sends a
-// hold, else its release a short press; each command kTeacherRepeats times,
-// kTeacherRepeatMs apart. Its status dot is white at kLevelFree while the
-// buzz key closes the open round.
+// Teacher device (owner, 2026-11-18; 2026-12-07: plays like any device): a
+// key held kTeacherHoldMs sends a hold, kTeacherRepeats times
+// kTeacherRepeatMs apart; a short press is an answer like on every device.
+// Its status dot flashes twice (kTeacherFlashMs on, off, on) every
+// kTeacherMarkMs.
 static constexpr uint32_t kTeacherHoldMs = 800;
 static constexpr uint8_t kTeacherRepeats = 3;
 static constexpr uint32_t kTeacherRepeatMs = 40;
+static constexpr uint32_t kTeacherMarkMs = 2000;
+static constexpr uint32_t kTeacherFlashMs = 80;
+// A hold that went off (centre key release, teacher command): the column
+// flashes white this long.
+static constexpr uint32_t kHoldDoneShowMs = 300;
 static constexpr uint8_t kLevelGiven = 230;
 static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehension test
 static constexpr uint8_t kLevelRight = 153;

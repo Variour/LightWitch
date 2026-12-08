@@ -1,0 +1,822 @@
+#pragma once
+#include <Arduino.h>
+#include <Preferences.h>
+#include <esp_random.h>
+#include <esp_wifi.h>
+
+#include "../game/GameManager.h"
+#include "../mesh/MeshRoute.h"
+#include "HubDevices.h"
+#include "HubGroups.h"
+#include "HubQuiz.h"
+#include "HubView.h"
+
+namespace display {
+
+// The hub's round module (owner, 2026-12-07): the hub runs a session and its
+// rounds itself, without a laptop, and picks the session up again after a
+// restart. The touch screen and a connected console drive the same bridge.
+// Without a console the hub leads: it admits devices, runs the rounds of its
+// presets and acts on the teacher device's held keys. With a console the
+// console leads; the hub's own actions go straight to the bridge and are
+// reported as `game hub` lines (`did`), next and back as wishes (`do`).
+class HubGame : public game::Bridge::Listener {
+   public:
+    void begin(GameManager* game, HubDevices* devs, meshnet::Router* mesh, HubQuiz* quiz,
+               HubGroups* groups) {
+        _groups = groups;
+        _game = game;
+        _devs = devs;
+        _mesh = mesh;
+        _quiz = quiz;
+        game->setBridgeObserver(this);
+        game->setHubJoinFn([this](const uint8_t* mac) { return _devs->hubJoin(mac, millis()); });
+        _load();
+    }
+
+    void tick(uint32_t now) {
+        if (_restore) {
+            _restore = false;
+            _resume(now);
+        }
+        _tickPendingStart(now);
+        _tickTimeLimit(now);
+        _tickQuiz(now);
+        if (now - _savedCheckAt >= kSaveCheckMs) {
+            _savedCheckAt = now;
+            _saveSession();
+        }
+    }
+
+    // No console: the hub leads.
+    bool leads() const { return !_game->gatewayActive(); }
+
+    // Fields of the view that only the hub knows.
+    void fillView(HubView& v) const {
+        const game::Bridge& b = _game->bridge();
+        v.secret = _game->link()->secret();
+        v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
+        v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
+        if (v.round && v.round == _roundId) v.roundNo = _roundNo;
+        _fillQuiz(v);
+    }
+
+    void handle(const HubCmd& c, uint32_t now) {
+        game::Bridge& b = _game->bridgeMut();
+        switch (c.kind) {
+            case HubCmd::Kind::SessionStart:
+                return _startSession(now);
+            case HubCmd::Kind::SessionEnd:
+                if (!_session()) return;
+                _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"end\"}\n");
+                b.end(game::ReqId{}, now);
+                return;
+            case HubCmd::Kind::Login:
+                return _setLogin(c.a != 0, now);
+            case HubCmd::Kind::RoundStart:
+                // Another kind of round ends the quiz mode.
+                _quizStop(now);
+                return _queueRound((HubPreset)(c.a & ~kHubAnonymous), c.a & kHubAnonymous,
+                                   (uint8_t)c.b, now);
+            case HubCmd::Kind::RoundClose:
+                if (_quizRoundOpen()) return _quizResolve(now);
+                return _close(now);
+            case HubCmd::Kind::Correct:
+                return _correct(c.a, now);
+            case HubCmd::Kind::Verdict:
+                return _verdict(c.a != 0, c.b, now);
+            case HubCmd::Kind::Next:
+                if (_quizOn) return _quizNext(now);
+                if (!leads()) {
+                    _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"do\":\"next\"}\n");
+                    return;
+                }
+                return _again(now);
+            case HubCmd::Kind::Back:
+                if (!leads()) _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"do\":\"back\"}\n");
+                return;
+            case HubCmd::Kind::Device:
+                // Parked: out of the session as well.
+                if ((HubDevOp)c.a == HubDevOp::Park && c.b) _release(c.mac, now);
+                _devs->op(c.mac, (HubDevOp)c.a, c.b, now);
+                return;
+            case HubCmd::Kind::Remove:
+                return _release(c.mac, now);
+            case HubCmd::Kind::Add:
+                if (_session()) _devs->join(c.mac, b.sessionId(), b.channel(), now);
+                return;
+            case HubCmd::Kind::Mesh:
+                if (_mesh) _mesh->startTest((meshnet::TestMode)c.a, c.a ? kMeshTestS : 0, now);
+                return;
+            case HubCmd::Kind::PairStart:
+                return _devs->pairStart(now);
+            case HubCmd::Kind::PairStop:
+                return _devs->pairStop(now);
+            case HubCmd::Kind::AllLight:
+                _devs->all(fleet::Op::Light, c.a ? 1 : 0, now);
+                return;
+            case HubCmd::Kind::AllOff:
+                if (!_session()) _devs->all(fleet::Op::Off, 0, now);
+                return;
+            case HubCmd::Kind::Mode:
+                return _setSecret(c.a != 0);
+            case HubCmd::Kind::Ask:
+                return _askAnon(now);
+            case HubCmd::Kind::QuizStart:
+                return _quizStart(c.a, now);
+            case HubCmd::Kind::QuizNext:
+                return _quizNext(now);
+            case HubCmd::Kind::QuizStop:
+                return _quizStop(now);
+            case HubCmd::Kind::QuizLevel:
+                if (c.a <= (uint8_t)HubQuiz::Level::Hardcore) _setQuizLevel(c.a);
+                return;
+            case HubCmd::Kind::GroupPick:
+                // A session belongs to one group: pick it before the session.
+                if (_groups && !_session()) _groups->select(c.a);
+                return;
+            case HubCmd::Kind::GroupNew:
+                if (_groups && !_session()) _groups->create();
+                return;
+            case HubCmd::Kind::QuizReset:
+                if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
+                _quizEmpty = false;
+                return;
+            case HubCmd::Kind::None:
+                return;
+        }
+    }
+
+    // ── Bridge::Listener ─────────────────────────────────────────────────────
+    // Without a console the hub admits: a device back after its restart with
+    // its number, any device while login is open, and a device the hub asked
+    // to join. The number it had, else the lowest free one.
+    void onJoin(const game::Bridge::JoinInfo& j) override {
+        if (!leads() || !_session()) return;
+        game::Bridge& b = _game->bridgeMut();
+        uint32_t now = millis();
+        if (!(j.rejoin || b.login() || _devs->hubJoin(j.mac, now))) return;
+        uint16_t n = j.n;
+        if (!n || _taken(n, j.mac)) n = _freeNumber(j.mac);
+        if (!n) return;
+        b.admit(j.mac, n, game::ReqId{}, now);
+    }
+    void onAdmitted(const game::ReqId&, const uint8_t*, uint16_t) override {}
+    void onAdmitTimeout(const game::ReqId&, const uint8_t*, uint16_t) override {}
+    void onSessionEnded(const game::ReqId&) override {
+        _closeAt = 0;
+        _pending = false;
+        _clearSession();
+    }
+    // The teacher device without a console (usb-link.md "Teacher device"):
+    // Right held = next round, buzz held = close the open round, a direction
+    // held in a closed choice = that answer is correct.
+    void onTeacher(uint16_t, const uint8_t*, uint8_t key, bool hold) override {
+        if (!hold || !leads() || !_session()) return;
+        uint32_t now = millis();
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        bool open = r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
+        game::Key k = (game::Key)key;
+        if (_quizOn) {
+            // Quiz: buzz resolves the question, Right the next one.
+            if (k == game::Key::Buzz && _quizRoundOpen()) return _quizResolve(now);
+            if (k == game::Key::Right && !open) return _quizNext(now);
+            return;
+        }
+        if (k == game::Key::Buzz && open) return _close(now);
+        uint8_t v = _choiceValue(k);
+        if (v && r.type == game::RoundType::Choice && r.phase == game::Phase::Closed &&
+            !r.correct && (r.keyMask & _bit(k)))
+            return _correct(v, now);
+        if (k == game::Key::Right && !open) _again(now);
+    }
+
+   private:
+    static constexpr const char* NVS_NS = "hub";
+    static constexpr uint32_t kSaveCheckMs = 1000;
+    static constexpr uint16_t kMeshTestS = 600;
+    // A new round waits at most this long for the values of the last one to
+    // go out to the console.
+    static constexpr uint32_t kFlushWaitMs = 500;
+
+    GameManager* _game = nullptr;
+    HubDevices* _devs = nullptr;
+    meshnet::Router* _mesh = nullptr;
+    HubQuiz* _quiz = nullptr;
+    HubGroups* _groups = nullptr;
+
+    // Quiz mode: questions from the card until stopped (HubQuiz).
+    bool _quizOn = false;
+    uint8_t _quizCat = HubView::kQuizAll;
+    HubQuiz::Level _quizLevel = HubQuiz::Level::Normal;
+    uint16_t _quizNo = 0;
+    uint16_t _quizRound = 0;  // round id of the asked question, 0 = none
+    bool _quizEmpty = false;
+
+    // The hub's own rounds are counted 1, 2, 3 in the session (their ids are
+    // random); stored with the session.
+    uint16_t _roundNo = 0;
+    uint16_t _roundId = 0;
+
+    void _countRound(uint16_t id) {
+        if (id == _roundId) return;
+        _roundNo++;
+        _roundId = id;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putUShort("rno", _roundNo);
+            p.putUShort("rid", _roundId);
+            p.end();
+        }
+    }
+
+    // Stored session (NVS): picked up again after a restart.
+    bool _restore = false;
+    uint16_t _storedSession = 0;
+    uint8_t _storedChannel = 0;
+    bool _storedLogin = false;
+    bool _secret = false;  // anonymity mode secret, else hidden
+    uint32_t _savedCheckAt = 0;
+
+    // The last round the hub started, for "next".
+    bool _hasLast = false;
+    HubPreset _lastPreset = HubPreset::Choice4;
+    bool _lastAnon = false;
+    uint8_t _lastSeconds = 0;
+
+    // A round waiting for the old round's values (kFlushWaitMs).
+    bool _pending = false;
+    uint32_t _pendingSince = 0;
+    game::Bridge::RoundCmd _pendingCmd;
+    HubPreset _pendingPreset = HubPreset::Choice4;
+    uint8_t _pendingSeconds = 0;
+
+    // The hub's time limit of its round.
+    uint32_t _closeAt = 0;  // 0 = none
+    uint16_t _timedRound = 0;
+    uint8_t _timedSeconds = 0;
+
+    bool _session() const {
+        const game::Bridge& b = _game->bridge();
+        return _game->isBridge() && b.active() && !b.ending();
+    }
+
+    // ── Console lines ────────────────────────────────────────────────────────
+    void _emit(const char* fmt, ...) {
+        if (!_game->gatewayActive()) return;
+        char line[game::kEventLineMax];
+        va_list ap;
+        va_start(ap, fmt);
+        int len = vsnprintf(line, sizeof(line), fmt, ap);
+        va_end(ap);
+        if (len > 0 && len < (int)sizeof(line)) _game->link()->emitLine(line, len);
+    }
+
+    // ── Session ──────────────────────────────────────────────────────────────
+    void _startSession(uint32_t now) {
+        game::Bridge& b = _game->bridgeMut();
+        if (b.active()) return;
+        _game->becomeBridge();
+        uint16_t id = (uint16_t)(1 + esp_random() % 65535);
+        uint8_t ch = 0;
+        wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+        if (esp_wifi_get_channel(&ch, &second) != ESP_OK || ch < game::kMinChannel ||
+            ch > game::kMaxChannel)
+            ch = game::kMinChannel;
+        if (b.session(id, ch, 0, true, now) != game::Bridge::Err::None) {
+            Logger::e("[hub] session could not start");
+            return;
+        }
+        _game->link()->setSecret(_secret);
+        Logger::i("[hub] session %u on ch %u, login open", id, ch);
+        _roundNo = 0;
+        _roundId = 0;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putUShort("rno", 0);
+            p.putUShort("rid", 0);
+            p.end();
+        }
+        _saveSession();
+        _game->link()->sendSession();
+    }
+
+    void _resume(uint32_t now) {
+        game::Bridge& b = _game->bridgeMut();
+        if (!_storedSession || b.active()) return;
+        _game->becomeBridge();
+        if (b.session(_storedSession, _storedChannel, 0, _storedLogin, now) !=
+            game::Bridge::Err::None) {
+            Logger::e("[hub] session %u could not resume", _storedSession);
+            return;
+        }
+        _game->link()->setSecret(_secret);
+        Logger::i("[hub] session %u resumed on ch %u", _storedSession, _storedChannel);
+    }
+
+    void _setLogin(bool on, uint32_t now) {
+        if (!_session()) return;
+        game::Bridge& b = _game->bridgeMut();
+        bool asked = b.askingAnon();
+        if (b.session(b.sessionId(), b.channel(), b.fleet(), on, now) != game::Bridge::Err::None)
+            return;
+        if (!on && asked) {
+            b.setAskAnon(false);
+            _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"ask\",\"on\":false}\n");
+        }
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"login\",\"on\":%s}\n",
+              on ? "true" : "false");
+        _game->link()->sendSession();
+        _saveSession();
+    }
+
+    // Owner, 2026-12-07: making anonymous players visible needs their own
+    // press. The devices that play anonymously ask for it while login is
+    // open (kInviteAskAnon); Up makes a device visible.
+    void _askAnon(uint32_t now) {
+        if (!_session()) return;
+        game::Bridge& b = _game->bridgeMut();
+        if (!b.login() &&
+            b.session(b.sessionId(), b.channel(), b.fleet(), true, now) != game::Bridge::Err::None)
+            return;
+        b.setAskAnon(true);
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"ask\",\"on\":true}\n");
+        _game->link()->sendSession();
+        _saveSession();
+    }
+
+    void _setSecret(bool secret) {
+        _secret = secret;
+        _game->link()->setSecret(secret);
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putBool("secret", secret);
+            p.end();
+        }
+        if (!_session()) return;
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"mode\",\"anonymity\":\"%s\"}\n",
+              secret ? "secret" : "hidden");
+        _game->link()->sendSession();
+    }
+
+    void _release(const uint8_t* mac, uint32_t now) {
+        if (!_session()) return;
+        game::Bridge& b = _game->bridgeMut();
+        uint16_t n = 0;
+        for (uint16_t i = 1; i <= b.maxNumber() && !n; i++) {
+            const game::Bridge::Device* d = b.device(i);
+            if (d && d->macKnown && memcmp(d->mac, mac, 6) == 0) n = i;
+        }
+        if (!n) return;
+        b.release(mac, now);
+        char m[18];
+        game::formatMac(mac, m);
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"release\",\"n\":%u,\"mac\":\"%s\"}\n", n,
+              m);
+    }
+
+    bool _taken(uint16_t n, const uint8_t* mac) const {
+        const game::Bridge::Device* d = _game->bridge().device(n);
+        return d && d->macKnown && memcmp(d->mac, mac, 6) != 0;
+    }
+
+    uint16_t _freeNumber(const uint8_t* mac) const {
+        for (uint16_t n = 1; n <= game::kMaxNumber; n++)
+            if (!_taken(n, mac)) return n;
+        return 0;
+    }
+
+    // ── Rounds ───────────────────────────────────────────────────────────────
+    static uint16_t _bit(game::Key k) { return (uint16_t)(1u << (uint8_t)k); }
+
+    static uint8_t _choiceValue(game::Key k) {
+        switch (k) {
+            case game::Key::Up:
+                return 1;
+            case game::Key::Right:
+                return 2;
+            case game::Key::Down:
+                return 3;
+            case game::Key::Left:
+                return 4;
+            default:
+                return 0;
+        }
+    }
+
+    static const char* _presetName(HubPreset p) {
+        switch (p) {
+            case HubPreset::Race:
+                return "buzz";
+            case HubPreset::Scale:
+                return "scale";
+            default:
+                return "choice";
+        }
+    }
+
+    static uint8_t _answers(HubPreset p) {
+        switch (p) {
+            case HubPreset::YesNo:
+                return 2;
+            case HubPreset::Choice3:
+                return 3;
+            case HubPreset::Choice4:
+                return 4;
+            default:
+                return 0;
+        }
+    }
+
+    // The answer colours (owner, 2026-11-28): up green, right blue, down
+    // red, left yellow.
+    static void _key(game::Bridge::RoundCmd& c, game::Key k, game::Color col) {
+        c.keyMask |= _bit(k);
+        game::setKeyColor(c.keyColor, (uint8_t)k, (uint8_t)col);
+    }
+
+    game::Bridge::RoundCmd _preset(HubPreset p, bool anon) const {
+        game::Bridge::RoundCmd c;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        do {
+            c.round = (uint16_t)(1 + esp_random() % 65535);
+        } while (c.round == r.id);
+        c.phase = game::Phase::Open;
+        switch (p) {
+            case HubPreset::Race:
+                c.type = game::RoundType::Race;
+                _key(c, game::Key::Buzz, game::Color::White);
+                break;
+            case HubPreset::Scale:
+                c.type = game::RoundType::Scale;
+                _key(c, game::Key::Up, game::Color::White);
+                _key(c, game::Key::Down, game::Color::White);
+                c.min = 1;
+                c.max = 10;
+                c.redMax = 3;
+                c.greenMin = 8;
+                break;
+            default:
+                c.type = game::RoundType::Choice;
+                _key(c, game::Key::Up, game::Color::Green);
+                if (p != HubPreset::YesNo) _key(c, game::Key::Right, game::Color::Blue);
+                _key(c, game::Key::Down, game::Color::Red);
+                if (p == HubPreset::Choice4) _key(c, game::Key::Left, game::Color::Yellow);
+                break;
+        }
+        c.anonymous = anon && p != HubPreset::Race;
+        return c;
+    }
+
+    void _queueRound(HubPreset p, bool anon, uint8_t seconds, uint32_t now) {
+        if (!_session() || (uint8_t)p >= kHubPresetCount) return;
+        _hasLast = true;
+        _lastPreset = p;
+        _lastAnon = anon;
+        _lastSeconds = seconds;
+        _pendingCmd = _preset(p, anon);
+        _pendingPreset = p;
+        _pendingSeconds = seconds;
+        _pending = true;
+        _pendingSince = now;
+        _tickPendingStart(now);
+    }
+
+    void _again(uint32_t now) {
+        if (_hasLast) _queueRound(_lastPreset, _lastAnon, _lastSeconds, now);
+    }
+
+    void _tickPendingStart(uint32_t now) {
+        if (!_pending) return;
+        if (!_session()) {
+            _pending = false;
+            return;
+        }
+        game::Bridge& b = _game->bridgeMut();
+        if (_game->gatewayActive() && b.dirtyValueCount() && now - _pendingSince < kFlushWaitMs)
+            return;
+        _pending = false;
+        game::Bridge::RoundCmd& c = _pendingCmd;
+        if (!_apply(c, now)) return;
+        _countRound(c.round);
+        char extra[48] = "";
+        size_t len = 0;
+        if (uint8_t a = _answers(_pendingPreset))
+            len += snprintf(extra + len, sizeof(extra) - len, ",\"answers\":%u", a);
+        if (c.anonymous) len += snprintf(extra + len, sizeof(extra) - len, ",\"anonymous\":true");
+        if (_pendingSeconds)
+            snprintf(extra + len, sizeof(extra) - len, ",\"seconds\":%u", _pendingSeconds);
+        _emit(
+            "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"start\",\"round\":%u,\"preset\":\"%s\"%s}\n",
+            c.round, _presetName(_pendingPreset), extra);
+        _closeAt = 0;
+        if (_pendingSeconds) {
+            _closeAt = now + (uint32_t)_pendingSeconds * 1000;
+            if (_closeAt == 0) _closeAt = 1;
+            _timedRound = c.round;
+            _timedSeconds = _pendingSeconds;
+            // The devices without an answer see the time run down.
+            if (c.type != game::RoundType::Race)
+                b.countdown((uint16_t)(_pendingSeconds * 1000u), now);
+        }
+    }
+
+    void _tickTimeLimit(uint32_t now) {
+        if (!_closeAt || (int32_t)(now - _closeAt) < 0) return;
+        _closeAt = 0;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (_session() && r.id == _timedRound) _close(now);
+    }
+
+    bool _apply(const game::Bridge::RoundCmd& c, uint32_t now) {
+        bool changed = false;
+        game::Bridge::Err e = _game->bridgeMut().round(c, now, changed);
+        if (e != game::Bridge::Err::None) {
+            Logger::w("[hub] round %u not taken (%u)", c.round, (unsigned)e);
+            return false;
+        }
+        return true;
+    }
+
+    // The running round as a command, to change its phase or result.
+    static game::Bridge::RoundCmd _fromModel(const game::Bridge::RoundModel& r) {
+        game::Bridge::RoundCmd c;
+        c.round = r.id;
+        c.type = r.type;
+        c.phase = r.phase;
+        c.keyMask = r.keyMask;
+        memcpy(c.keyColor, r.keyColor, sizeof(c.keyColor));
+        c.min = r.min;
+        c.max = r.max;
+        c.redMax = r.redMax;
+        c.greenMin = r.greenMin;
+        c.winner = r.winner;
+        c.correct = r.correct;
+        c.hold = r.hold;
+        c.allow = r.allow;
+        c.firstOnly = r.firstOnly;
+        c.winnerWrong = r.winnerWrong;
+        c.rainbow = r.rainbow;
+        c.anonymous = r.anonymous;
+        c.ended = r.ended;
+        c.hasInput = r.hasInput;
+        if (r.hasInput) game::ruleFromFrame(r.rules, r.keyMask, c.input);
+        c.tilt = r.tilt;
+        c.hasStart = r.hasStart;
+        c.start = r.start;
+        return c;
+    }
+
+    void _close(uint32_t now) {
+        if (!_session()) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.type == game::RoundType::Idle || r.phase == game::Phase::Closed) return;
+        game::Bridge::RoundCmd c = _fromModel(r);
+        c.phase = game::Phase::Closed;
+        if (!_apply(c, now)) return;
+        _closeAt = 0;
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"close\",\"round\":%u}\n", c.round);
+        // Race without a console: the fastest answers now.
+        if (r.type == game::RoundType::Race && leads()) {
+            uint16_t first = _nextInRace(0);
+            if (first) _game->bridgeMut().answering(first, 0, now);
+        }
+    }
+
+    void _correct(uint8_t value, uint32_t now) {
+        if (!_session()) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        static const game::Key kKeys[5] = {game::Key::None, game::Key::Up, game::Key::Right,
+                                           game::Key::Down, game::Key::Left};
+        if (r.type != game::RoundType::Choice || value < 1 || value > 4 ||
+            !(r.keyMask & _bit(kKeys[value])))
+            return;
+        game::Bridge::RoundCmd c = _fromModel(r);
+        c.phase = game::Phase::Closed;
+        c.correct = value;
+        if (!_apply(c, now)) return;
+        _closeAt = 0;
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,\"correct\":%u}\n",
+              c.round, value);
+    }
+
+    // Race (owner, 2026-12-07: "ist X richtig? ja/nein"): Nein hands the
+    // turn to the next fastest.
+    void _verdict(bool right, uint16_t n, uint32_t now) {
+        if (!_session() || !n) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.type != game::RoundType::Race) return;
+        game::Bridge::RoundCmd c = _fromModel(r);
+        c.phase = game::Phase::Closed;
+        c.winner = n;
+        c.winnerWrong = !right;
+        if (!_apply(c, now)) return;
+        _closeAt = 0;
+        _emit(
+            "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"verdict\",\"round\":%u,\"n\":%u,"
+            "\"verdict\":\"%s\"}\n",
+            c.round, n, right ? "right" : "wrong");
+        if (!leads()) return;
+        uint16_t next = right ? 0 : _nextInRace(n);
+        _game->bridgeMut().answering(next, 0, now);
+    }
+
+    // The race arrival after number after (0: the fastest), teachers left
+    // out; 0 = none.
+    uint16_t _nextInRace(uint16_t after) const {
+        const game::Bridge& b = _game->bridge();
+        uint16_t afterArr = 0;
+        if (after) {
+            const game::Bridge::Device* d = b.device(after);
+            if (!d || !d->arr) return 0;
+            afterArr = d->arr;
+        }
+        uint16_t best = 0, bestArr = 0;
+        for (uint16_t n = 1; n <= b.maxNumber(); n++) {
+            const game::Bridge::Device* d = b.device(n);
+            if (!d || !d->macKnown || d->teacher || !d->hasValue || !d->arr) continue;
+            if (d->arr <= afterArr) continue;
+            if (!best || d->arr < bestArr) {
+                best = n;
+                bestArr = d->arr;
+            }
+        }
+        return best;
+    }
+
+    // ── Quiz mode ────────────────────────────────────────────────────────────
+    // Owner, 2026-12-07: a button "Quizmodus", then a category; questions
+    // follow until stopped, the level can change at any time. Only without a
+    // console: console quizzes keep their settings in the browser.
+    void _quizStart(uint8_t cat, uint32_t now) {
+        if (!_quiz || !leads()) return;
+        bool fresh = !_session();
+        if (fresh) _startSession(now);
+        if (!_session()) return;
+        _quizOn = true;
+        _quizCat = cat;
+        _quizNo = 0;
+        _quizRound = 0;
+        _quizEmpty = false;
+        Logger::i("[hub] quiz mode, category %u, level %u", cat, (unsigned)_quizLevel);
+        // A new session first gathers its players; "Erste Frage" starts.
+        if (!fresh) _quizNext(now);
+    }
+
+    void _quizStop(uint32_t now) {
+        if (!_quizOn) return;
+        if (_quizRoundOpen()) _close(now);
+        _quizOn = false;
+        _quizRound = 0;
+        Logger::i("[hub] quiz mode ended after %u questions", _quizNo);
+    }
+
+    bool _quizAsking() const {
+        return _quizOn && _quizRound && _game->bridge().roundModel().id == _quizRound;
+    }
+
+    bool _quizRoundOpen() const {
+        return _quizAsking() && _game->bridge().roundModel().phase != game::Phase::Closed;
+    }
+
+    // Closes the question and shows the catalog's answer.
+    void _quizResolve(uint32_t now) {
+        if (!_quizAsking()) return;
+        const QuizQuestion& q = _quiz->question();
+        _correct(quizSlot(q.count, q.correct), now);
+    }
+
+    void _quizNext(uint32_t now) {
+        if (!_quizOn || !_session()) return;
+        if (_quizRoundOpen()) return _quizResolve(now);
+        if (!_quiz->next(_quizCat, _quizLevel)) {
+            _quizEmpty = true;
+            _quizRound = 0;
+            return;
+        }
+        _quizEmpty = false;
+        const QuizQuestion& q = _quiz->question();
+        HubPreset p = q.count == 2   ? HubPreset::YesNo
+                      : q.count == 3 ? HubPreset::Choice3
+                                     : HubPreset::Choice4;
+        _pendingCmd = _preset(p, false);
+        _pendingPreset = p;
+        _pendingSeconds = 0;
+        _pending = true;
+        _pendingSince = now;
+        // The question shows once the round runs (now or after the flush).
+        _quizRound = _pendingCmd.round;
+        _quizNo++;
+        _tickPendingStart(now);
+    }
+
+    void _setQuizLevel(uint8_t l) {
+        _quizLevel = (HubQuiz::Level)l;
+        _quizEmpty = false;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putUChar("qlevel", l);
+            p.end();
+        }
+    }
+
+    void _tickQuiz(uint32_t now) {
+        if (!_quiz) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        bool open = _session() && r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
+        _quiz->tick(open);
+        // A console takes over, or the session ended: the quiz ends.
+        if (_quizOn && (!leads() || !_session())) _quizStop(now);
+    }
+
+    void _fillQuiz(HubView& v) const {
+        v.group = _groups ? _groups->current() : "";
+        v.groupCard = _groups && _groups->cardPresent();
+        v.groupCount = 0;
+        v.groupAt = -1;
+        if (_groups)
+            for (uint8_t i = 0; i < _groups->count() && i < HubView::kGroups; i++) {
+                if (strcmp(_groups->path(i), v.group) == 0) v.groupAt = i;
+                v.groupDepth[v.groupCount] = _groups->depth(i);
+                v.groups[v.groupCount++] = _groups->name(i);
+            }
+        v.quizOn = _quizOn;
+        v.quizLevel = (uint8_t)_quizLevel;
+        v.quizCat = _quizCat;
+        v.quizNo = _quizNo;
+        v.quizEmpty = _quizEmpty;
+        v.quizAsking = _quizAsking();
+        v.quizQ = _quiz && v.quizAsking ? &_quiz->question() : nullptr;
+        v.roundQ = v.quizQ;
+        v.quizCatCount = 0;
+        if (!_quiz) {
+            v.quizState = 0;
+            return;
+        }
+        v.quizState = (uint8_t)_quiz->state();
+        v.quizFiles = _quiz->fileCount();
+        v.quizFilesDone = _quiz->filesDone();
+        v.quizAll = {HubView::kQuizAll, _quiz->open(HubView::kQuizAll, _quizLevel),
+                     _quiz->total(HubView::kQuizAll, _quizLevel), "Alle Kategorien"};
+        uint8_t n = _quiz->categoryCount();
+        for (uint8_t i = 0; i < n && i < HubView::kQuizCats; i++) {
+            uint8_t id = _quiz->categoryId(i);
+            v.quizCats[v.quizCatCount++] = {id, _quiz->open(id, _quizLevel),
+                                            _quiz->total(id, _quizLevel), _quiz->category(i)};
+        }
+    }
+
+    // ── NVS ──────────────────────────────────────────────────────────────────
+    void _load() {
+        Preferences p;
+        if (!p.begin(NVS_NS, /*readOnly=*/true)) return;
+        uint8_t ql = p.getUChar("qlevel", (uint8_t)HubQuiz::Level::Normal);
+        if (ql <= (uint8_t)HubQuiz::Level::Hardcore) _quizLevel = (HubQuiz::Level)ql;
+        _storedSession = p.getUShort("sess", 0);
+        _storedChannel = p.getUChar("ch", 0);
+        _storedLogin = p.getBool("login", false);
+        _roundNo = p.getUShort("rno", 0);
+        _roundId = p.getUShort("rid", 0);
+        _secret = p.getBool("secret", false);
+        p.end();
+        _restore = _storedSession != 0 && _storedChannel >= game::kMinChannel &&
+                   _storedChannel <= game::kMaxChannel;
+    }
+
+    // The bridge's session, whoever leads it, when it changed.
+    void _saveSession() {
+        if (!_session()) return;
+        const game::Bridge& b = _game->bridge();
+        if (b.sessionId() == _storedSession && b.channel() == _storedChannel &&
+            b.login() == _storedLogin)
+            return;
+        Preferences p;
+        if (!p.begin(NVS_NS, false)) return;
+        p.putUShort("sess", b.sessionId());
+        p.putUChar("ch", b.channel());
+        p.putBool("login", b.login());
+        p.end();
+        _storedSession = b.sessionId();
+        _storedChannel = b.channel();
+        _storedLogin = b.login();
+    }
+
+    void _clearSession() {
+        if (!_storedSession) return;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.remove("sess");
+            p.remove("ch");
+            p.remove("login");
+            p.remove("rno");
+            p.remove("rid");
+            p.end();
+        }
+        _roundNo = _roundId = 0;
+        _storedSession = 0;
+        _storedChannel = 0;
+        _storedLogin = false;
+    }
+};
+
+}  // namespace display

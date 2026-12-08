@@ -43,7 +43,7 @@ inline Rgb directionRgb(Key logical) {
             return {255, 0, 0};
         case Key::Left:
             return {255, 170, 0};
-        case Key::Enter:  // owner (2026-11-10): the centre as answer 5, rose
+        case Key::Enter:  // owner (2026-11-10): the centre key as answer 5, rose
             return {255, 40, 150};
         default:
             return {0, 0, 0};
@@ -304,10 +304,26 @@ inline void renderReview(const Participant& p, Rgb* px) {
     }
 }
 
+// A colour mark on the ring (QuizMarksMsg): colour A on the lower left and
+// upper right corner, colour B on the other two.
+inline void renderMark(uint8_t mark, uint8_t level, Rgb* px) {
+    Rgb a = scaleRgb(colorRgb(markColorA(mark)), level);
+    Rgb b = scaleRgb(colorRgb(markColorB(mark)), level);
+    // kZones.ring: lower left, upper left, upper right, lower right.
+    px[kZones.ring[0]] = a;
+    px[kZones.ring[1]] = b;
+    px[kZones.ring[2]] = a;
+    px[kZones.ring[3]] = b;
+}
+
 // Move round (provisional display): the direction keys glow dimmed in the
-// round's colour while open; each unacknowledged press pulses its key.
+// round's colour while open; each unacknowledged press pulses its key. A
+// device with a colour mark (owner, 2026-12-07) shows it on the ring for the
+// whole round; a press of the buzzer pulses the mark.
 inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
+    uint8_t mark = p.mark();
+    if (mark != kNoMark) renderMark(mark, kLevelBright, px);
     if (r.phase != Phase::Open) return;
     Lage l = p.inputLage();
     auto keyRgb = [&](Key k, uint8_t level) {
@@ -317,13 +333,16 @@ inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
         if (!(r.keyMask & (1u << (uint8_t)k))) continue;
         px[logicalLed(l, k)] = keyRgb(k, kLevelDimmed);
     }
-    // The buzzer shows on the ring.
-    if (r.keyMask & (1u << (uint8_t)Key::Buzz))
+    // The buzzer shows on the ring, unless the mark has it.
+    if ((r.keyMask & (1u << (uint8_t)Key::Buzz)) && mark == kNoMark)
         fillRing(kZones, px, keyRgb(Key::Buzz, kLevelDimmed));
     for (uint8_t i = 0; i < p.pressCount(); i++) {
         const Participant::Press& pr = p.press(i);
         if (pr.physical == Key::Buzz) {
-            fillRing(kZones, px, keyRgb(pr.key, pulseLevel(now)));
+            if (mark != kNoMark)
+                renderMark(mark, pulseLevel(now), px);
+            else
+                fillRing(kZones, px, keyRgb(pr.key, pulseLevel(now)));
             continue;
         }
         uint8_t led = kZones.keyLed(pr.physical);
@@ -414,12 +433,20 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     // Given: its colour, pulsing until the bridge confirms it.
     uint8_t lvl = p.confirmed() ? kLevelGiven : pulseLevel(now);
     px[logicalLed(l, answers[val - 1])] = scaleRgb(own, lvl);
-    if (p.rule().release) enterLed = scaleRgb(colorRgb(Color::White), kLevelRelease);
+    // The centre key can take it back: white at kLevelRelease, brightening
+    // while it is held toward kReleaseHoldMs.
+    if (p.rule().release) {
+        uint32_t held = p.enterHeldMs(now);
+        if (held > kReleaseHoldMs) held = kReleaseHoldMs;
+        uint8_t lvl =
+            (uint8_t)(kLevelRelease + (kLevelBright - kLevelRelease) * held / kReleaseHoldMs);
+        enterLed = scaleRgb(colorRgb(Color::White), lvl);
+    }
     px[logicalLed(l, Key::Enter)] = enterLed;
     renderRingClock(p, now, scaleRgb(own, kLevelGiven), px);
 }
 
-// An orientation that waits for Enter (owner, 2026-11-28, hold frei): one
+// An orientation that waits for Enter (owner, 2026-11-28; hold waehlen): one
 // white light runs around the ring toward the turn the change animation
 // will take, once per kLageOfferRunMs; Enter pulses white.
 inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb* px) {
@@ -433,34 +460,42 @@ inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb*
         scaleRgb(colorRgb(Color::White), softPulse(now, kPulsePeriodMs, kLevelFaint, kLevelBright));
 }
 
-// Teacher device (owner, 2026-11-18, SYSTEM.md v7): only keys that do
-// something now glow white. Right (next) and Left (back) always; in a closed
-// choice without its resolution the answer keys too (held: this answer is
-// right). The held key lights brighter. The column shows how many devices
-// gave a value, one LED each; the ring is the round's clock while it runs.
-inline void renderTeacher(const Participant& p, uint32_t now, Rgb* px) {
-    const Participant::Round& r = p.round();
-    auto key = [&](Key k) {
-        uint8_t led = kZones.keyLed(k);
-        if (led != kNoLed)
-            px[led] = scaleRgb(colorRgb(Color::White), p.keyDown(k) ? kLevelBright : kLevelFree);
-    };
-    bool open = r.known && r.type != RoundType::Idle && r.phase == Phase::Open;
-    if (open) {
-        if (p.gatewayAgeMs(now) < kNoGatewayWarnMs)
-            px[kZones.dot] = scaleRgb(colorRgb(Color::White), kLevelFree);
-    } else {
-        key(Key::Right);
-        key(Key::Left);
+// A running hold (owner, 2026-12-07: a hold shows at once how far it is):
+// the column fills white in reading direction over the hold time; when the
+// hold goes off, the whole column flashes white for kHoldDoneShowMs.
+inline void renderHold(const Participant& p, uint32_t now, Rgb* px) {
+    bool rev = columnReversed(p.inputLage());
+    uint32_t done = p.holdDoneMs();
+    if (done != 0 && now - done < kHoldDoneShowMs) {
+        fillColumn(kZones, px, kZones.columnCount, colorRgb(Color::White), rev);
+        return;
     }
-    if (r.known && r.type == RoundType::Choice && r.phase == Phase::Closed && r.correct == 0)
-        for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left})
-            if (r.keyMask & (1u << (uint8_t)k)) key(k);
-    uint16_t given = p.givenCount();
-    if (r.known && r.type != RoundType::Idle && given > 0)
-        fillColumn(kZones, px, given > kZones.columnCount ? kZones.columnCount : (uint8_t)given,
-                   scaleRgb(colorRgb(Color::White), kLevelDimmed));
-    if (open) renderRingClock(p, now, freeKeyRgb(), px);
+    Participant::HoldView h = p.holdView(now);
+    if (h.needMs == 0) return;
+    fillColumn(kZones, px, kZones.columnCount, Rgb{}, rev);
+    columnLevel(kZones, px, (float)h.heldMs * kZones.columnCount / (float)h.needMs,
+                colorRgb(Color::White), rev);
+}
+
+// Teacher device (owner, 2026-12-07): it plays like any device, so the
+// teacher can show the rounds, and stays easy to spot. The status dot flashes
+// twice every kTeacherMarkMs (warnings first); between rounds every fourth
+// column LED that is off glows faintly. A key whose hold went out is white.
+inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
+    bool warn =
+        p.gatewayAgeMs(now) >= kNoGatewayWarnMs || (p.lageRequested() && !p.lageFulfilled());
+    uint32_t t = now % kTeacherMarkMs;
+    if (!warn && (t < kTeacherFlashMs || (t >= 2 * kTeacherFlashMs && t < 3 * kTeacherFlashMs)))
+        px[kZones.dot] = colorRgb(Color::White);
+    const Participant::Round& r = p.round();
+    if (!(r.known && r.type != RoundType::Idle) && !p.lageAnim().on && !p.reviewShown())
+        for (uint8_t i = 0; i < kZones.columnCount; i += 4) {
+            Rgb& c = px[kZones.columnLed(i, false)];
+            if (c.r == 0 && c.g == 0 && c.b == 0) c = scaleRgb(colorRgb(Color::White), kLevelFaint);
+        }
+    Key held = p.teacherHeldKey();
+    if (held != Key::None && kZones.keyLed(held) != kNoLed)
+        px[kZones.keyLed(held)] = colorRgb(Color::White);
 }
 
 // Full frame while the device is in a session. px has kLedCount entries.
@@ -473,18 +508,18 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     }
     if (p.state() != S::Member) return;
 
-    // Status dot; locked by the round's hold it pulses slowly white.
+    // Status dot; while the device does not meet a required hold (owner,
+    // 2026-12-07: also between rounds) it pulses slowly white.
     bool locked = p.locked();
+    bool missing = p.lageRequested() && !p.lageFulfilled();
     if (p.gatewayAgeMs(now) >= kNoGatewayWarnMs) {
         if (blinkOn(now)) px[kZones.dot] = scaleRgb(colorRgb(Color::Orange), kLevelDimmed);
-    } else if (locked) {
+    } else if (missing) {
         px[kZones.dot] = scaleRgb(colorRgb(Color::White),
                                   softPulse(now, kLockPulseMs, kLevelFaint, kLevelBright));
     } else {
         px[kZones.dot] = scaleRgb(colorRgb(Color::White), kLevelFaint);
     }
-
-    if (p.teacher()) return renderTeacher(p, now, px);
 
     const Participant::Round& r = p.round();
     const Participant::LageAnim& anim = p.lageAnim();
@@ -579,8 +614,14 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     // Held centre key: the column shows the answer review instead.
     if (p.reviewShown()) renderReview(p, px);
 
-    // Admitted: ring green for 2 s.
-    if (p.admittedAgeMs(now) < kAdmittedShowMs) fillRing(kZones, px, colorRgb(Color::Green));
+    // Admitted: ring green for 2 s. A required hold met: green for
+    // kLageFulfilledShowMs.
+    if (p.admittedAgeMs(now) < kAdmittedShowMs ||
+        (p.fulfilledSeen() && p.lageFulfilled() && now - p.fulfilledMs() < kLageFulfilledShowMs))
+        fillRing(kZones, px, colorRgb(Color::Green));
+
+    renderHold(p, now, px);
+    if (p.teacher()) renderTeacherMark(p, now, px);
 }
 
 }  // namespace game

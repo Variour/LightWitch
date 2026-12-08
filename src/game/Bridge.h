@@ -41,10 +41,12 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;    // plays visibly (playsVisibly)
-        bool chosen;   // the player chose name or anonymous
-        bool teacher;  // the teacher device (kStatusTeacher)
-        uint8_t lage;  // Lage, 0 = unknown
+        bool named;         // plays visibly (playsVisibly)
+        bool chosen;        // the player chose name or anonymous
+        bool teacher;       // the teacher device (kStatusTeacher)
+        uint8_t lage;       // Lage it stands in, 0 = unknown
+        uint8_t keymap;     // Lage of its key mapping, 0 = not reported (older firmware)
+        caps::Ident ident;  // zero: not reported (older firmware)
     };
 
     struct Listener {
@@ -79,6 +81,8 @@ class Bridge {
         uint16_t lastRound;
         uint16_t lastSeq;
         uint8_t lage;        // from the last status, 0 = unknown
+        uint8_t keymap;      // key mapping from the last status, 0 = not reported
+        caps::Ident ident;   // from the last status, zero = not reported
         bool named;          // from the last status: plays visibly (playsVisibly)
         bool chosen;         // from the last status: the player chose
         bool teacher;        // from the last status (kStatusTeacher)
@@ -87,6 +91,7 @@ class Bridge {
         uint8_t keySeq;      // move round: last kseq passed on, kNoKeySeq = none
         bool answerTaken;    // race: the value is the answering device's answer
         uint16_t pseudonym;  // its number in this round's lines, 0 = none yet
+        uint8_t mark;        // move round: its colour mark, kNoMark = none yet
         bool dirtyValue;
         bool dirtyDevice;
         uint32_t seenAt;  // bridge time of its last frame (hub display)
@@ -99,6 +104,7 @@ class Bridge {
         uint8_t kseq;
         uint8_t key;   // Key
         uint8_t lage;  // Lage, 0 = unknown: key is the physical one
+        bool anon;     // pressed in an anonymous round by a device other than the teacher
     };
 
     // Keys held and orientation of a device during login (QuizLive), waiting
@@ -122,6 +128,7 @@ class Bridge {
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
+        uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only each device's first answer counts
         bool winnerWrong = false;  // the quizmaster rated the winner's answer wrong
         bool rainbow = false;      // scale of 24 steps shown as the rainbow
@@ -197,6 +204,7 @@ class Bridge {
             _offChannel = false;
             _review = false;
             _ask = false;
+            _askAnon = false;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -293,6 +301,7 @@ class Bridge {
             r.winner = c.winner;
             r.correct = c.correct;
             r.hold = c.hold;
+            r.allow = c.allow;
             r.firstOnly = c.firstOnly;
             r.winnerWrong = c.winnerWrong;
             r.rainbow = c.rainbow;
@@ -313,9 +322,9 @@ class Bridge {
         if (c.type != r.type || c.keyMask != r.keyMask ||
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
-            c.hold != r.hold || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
-            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
-            c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
+            c.hold != r.hold || c.allow != r.allow || c.firstOnly != r.firstOnly ||
+            c.rainbow != r.rainbow || c.anonymous != r.anonymous || c.ended != r.ended ||
+            !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -504,6 +513,10 @@ class Bridge {
     // `game session` field ask); the invites carry it while login is open.
     void setAsk(bool on) { _ask = on; }
     bool asking() const { return _ask; }
+    // The hub asks the devices that play anonymously whether they play with
+    // their name (kInviteAskAnon); the invites carry it while login is open.
+    void setAskAnon(bool on) { _askAnon = on; }
+    bool askingAnon() const { return _askAnon; }
 
     // Plays anonymously by its own choice. The teacher device and a device
     // that plays visibly do not; a device without a status yet does.
@@ -532,6 +545,26 @@ class Bridge {
         return d.pseudonym;
     }
 
+    // A device that goes by a colour mark in the running round (owner,
+    // 2026-12-07): in a move round each device that plays under a pseudonym,
+    // that is every device but the teacher device in an anonymous move round
+    // and each device that plays anonymously by its own choice in any other.
+    bool wantsMark(uint16_t n) const {
+        if (_round.type != RoundType::Move) return false;
+        const Device& d = _devs[n];
+        if (d.hasStatus && d.teacher) return false;
+        return _round.anonymous || selfAnonymous(n);
+    }
+
+    // The colour mark of device n in this round, kNoMark if it goes without
+    // one: given on first use, unique while the marks last, gone with the
+    // next round (_assignMarks).
+    uint8_t markOf(uint16_t n) {
+        if (!_devs || n < 1 || n > kMaxNumber || !wantsMark(n)) return kNoMark;
+        if (_devs[n].mark == kNoMark) _assignMarks();
+        return _devs[n].mark;
+    }
+
     // The device behind a pseudonym of this round, 0 = none.
     uint16_t numberOfPseudonym(uint16_t p) const {
         if (!_devs || p < kPseudonymMin) return 0;
@@ -552,6 +585,7 @@ class Bridge {
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
+        uint8_t allow = 0;
         bool firstOnly = false;
         bool winnerWrong = false;
         bool rainbow = false;
@@ -647,8 +681,9 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
-    bool _review = false;  // the answer review is released (kStateReview)
-    bool _ask = false;     // the console asks for the choice (kInviteAskChoice)
+    bool _review = false;   // the answer review is released (kStateReview)
+    bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
+    bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
@@ -727,6 +762,85 @@ class Bridge {
                       sizeof(m) - from) == 0;
     }
 
+    // The marks of the numbers first to first + count - 1, once any of them
+    // has one.
+    void _sendMarks(uint16_t first, uint8_t count) {
+        QuizMarksMsg mm{};
+        bool any = false;
+        for (uint8_t i = 0; i < count; i++) {
+            mm.mark[i] = markOf((uint16_t)(first + i));
+            if (mm.mark[i] != kNoMark) any = true;
+        }
+        if (!any) return;
+        _fillHeader(mm.h, kMsgQuizMarks);
+        mm.session = _session;
+        mm.roundId = _round.id;
+        mm.first = first;
+        mm.count = count;
+        _send(&mm, kQuizMarksHeadLen + count);
+    }
+
+    // Gives every device that wants a mark and has none a free one: the marks
+    // of one colour first, then those of two, each group drawn at random and
+    // handed out in random order, so a mark says nothing about the number.
+    // Once all are given, any mark again.
+    void _assignMarks() {
+        constexpr uint8_t kN = sizeof(kMarkColors);
+        constexpr uint8_t kAll = kN + kN * (kN - 1) / 2;
+        uint16_t need = 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].mark == kNoMark && wantsMark(n)) need++;
+        if (need == 0) return;
+        uint8_t pool[kAll];
+        uint8_t count = 0, alone = 0;
+        for (uint8_t i = 0; i < kAll; i++) {
+            uint8_t m = _markAt(i);
+            if (_markTaken(m)) continue;
+            pool[count++] = m;
+            if (i < kN) alone = count;
+        }
+        _shuffle(pool, alone);
+        _shuffle(pool + alone, (uint8_t)(count - alone));
+        uint8_t give = count < need ? count : (uint8_t)need;
+        for (uint16_t n = 1; n <= _maxNumber; n++) {
+            Device& d = _devs[n];
+            if (d.mark != kNoMark || !wantsMark(n)) continue;
+            if (give == 0) {
+                d.mark = _markAt((uint8_t)_random(0, kAll - 1));
+                continue;
+            }
+            uint8_t i = (uint8_t)_random(0, give - 1);
+            d.mark = pool[i];
+            pool[i] = pool[--give];
+        }
+    }
+
+    // Mark i of all: first each colour alone, then each pair of colours.
+    static uint8_t _markAt(uint8_t i) {
+        constexpr uint8_t kN = sizeof(kMarkColors);
+        if (i < kN) return kMarkColors[i];
+        i = (uint8_t)(i - kN);
+        for (uint8_t a = 0; a < kN; a++)
+            for (uint8_t b = (uint8_t)(a + 1); b < kN; b++)
+                if (i-- == 0) return (uint8_t)(kMarkColors[a] | (kMarkColors[b] << 4));
+        return kMarkColors[0];
+    }
+
+    void _shuffle(uint8_t* a, uint8_t count) {
+        for (uint8_t i = count; i > 1; i--) {
+            uint8_t j = (uint8_t)_random(0, i - 1);
+            uint8_t t = a[i - 1];
+            a[i - 1] = a[j];
+            a[j] = t;
+        }
+    }
+
+    bool _markTaken(uint8_t m) const {
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].mark == m) return true;
+        return false;
+    }
+
     void _markStateChanged(uint32_t now) {
         _burstStep = 0;
         _nextStateAt = now;
@@ -756,7 +870,7 @@ class Bridge {
         m.greenMin = _round.greenMin;
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
-        m.hold = (uint8_t)_round.hold;
+        m.hold = holdByte(_round.hold, _round.allow);
         m.turn = _round.answering;
         m.turnMs = _round.answerMs;
         bool move = _round.type == RoundType::Move;
@@ -780,6 +894,7 @@ class Bridge {
             uint32_t used = now - _round.answerAt;
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
+            if (move) _sendMarks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
         if (_round.hasInput) {
@@ -817,7 +932,7 @@ class Bridge {
         _fillHeader(m.h, kMsgQuizInvite);
         m.session = _session;
         m.channel = _channel;
-        m.inviteFlags = _ask ? kInviteAskChoice : 0;
+        m.inviteFlags = (uint8_t)((_ask ? kInviteAskChoice : 0) | (_askAnon ? kInviteAskAnon : 0));
         _send(&m, sizeof(m));
     }
 
@@ -894,7 +1009,9 @@ class Bridge {
         // firstOnly: the first value stays, with its time.
         if (_round.firstOnly && dv.hasValue) return;
         if (dv.hasValue && !dv.vseqReset && !seq8Newer(m.valueSeq, dv.vseq)) return;
-        if (!dv.hasValue) dv.arr = ++_arrivals;
+        // The teacher device answers to show the round; it takes no place in
+        // the arrival order (owner, 2026-12-07).
+        if (!dv.hasValue) dv.arr = dv.teacher ? 0 : ++_arrivals;
         dv.hasValue = true;
         dv.vseqReset = false;
         dv.value = m.value;
@@ -925,7 +1042,8 @@ class Bridge {
             if (dv.keySeq != kNoKeySeq && !seq8Newer(p.kseq, dv.keySeq)) continue;
             if (_keyCount >= kKeyQueueBridge) return;
             _keys[(_keyHead + _keyCount) % kKeyQueueBridge] =
-                KeyEvent{n, _round.id, p.kseq, p.key, p.lage};
+                KeyEvent{n,     _round.id, p.kseq,
+                         p.key, p.lage,    _round.anonymous && !(dv.hasStatus && dv.teacher)};
             _keyCount++;
             dv.keySeq = p.kseq;
         }
@@ -942,10 +1060,11 @@ class Bridge {
         _liveCount++;
     }
 
-    // Only an admitted teacher device; each seq once.
+    // Only an admitted teacher device, only held keys (since 2026-12-07 a
+    // short press is an answer); each seq once.
     void _onTeacher(const QuizTeacherMsg& m) {
         uint16_t n = m.h.origin;
-        if (n < 1 || n > _maxNumber || m.seq == 0 || m.key >= kKeySlots) return;
+        if (n < 1 || n > _maxNumber || m.seq == 0 || m.key >= kKeySlots || m.hold == 0) return;
         Device& dv = _devs[n];
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
@@ -955,7 +1074,10 @@ class Bridge {
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
         uint16_t n = m.h.origin;
         bool hasNumber = n >= 1 && n <= kMaxNumber;
-        uint8_t lage = m.lage < kLageCount ? m.lage : 0;
+        // Low nibble: the orientation it stands in; high nibble: its key
+        // mapping (firmware from 2026-12-07; 0 before).
+        uint8_t lage = (m.lage & 0x0F) < kLageCount ? (m.lage & 0x0F) : 0;
+        uint8_t keymap = (m.lage >> 4) < kLageCount ? (m.lage >> 4) : 0;
         if (m.flags & kStatusJoin) {
             if (hasNumber && n <= _maxNumber && _devs[n].macKnown &&
                 memcmp(_devs[n].mac, m.mac, 6) == 0) {
@@ -981,6 +1103,8 @@ class Bridge {
             j.chosen = choseNaming(m.flags);
             j.teacher = (m.flags & kStatusTeacher) != 0;
             j.lage = lage;
+            j.keymap = keymap;
+            j.ident = m.ident;
             _listener->onJoin(j);
             return;
         }
@@ -996,6 +1120,7 @@ class Bridge {
         dv.hasStatus = true;
         dv.seenAt = _rxNow;
         dv.fw = m.fwBuild;
+        dv.ident = m.ident;
         dv.proto = m.h.proto;
         dv.battery = m.battery;
         dv.charging = (m.flags & kStatusCharging) != 0;
@@ -1003,6 +1128,7 @@ class Bridge {
         dv.lastRound = m.lastRoundId;
         dv.lastSeq = m.lastStateSeq;
         dv.lage = lage;
+        dv.keymap = keymap;
         dv.named = playsVisibly(m.flags);
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
@@ -1052,6 +1178,7 @@ class Bridge {
         dv.keySeq = kNoKeySeq;
         dv.answerTaken = false;
         dv.pseudonym = 0;
+        dv.mark = kNoMark;
     }
 
     void _clearDevice(uint16_t n) {

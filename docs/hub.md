@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: The display hub between the presenter's laptop and the buzzers, its SD card, firmware updates and battery.
+description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery.
 audience: user
 ---
 
@@ -21,6 +21,198 @@ Two boards run the hub firmware:
 Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd-3.5.md),
 [ESP32-S3 hub](boards/waveshare-esp32-s3-touch-lcd-3.5.md).
 
+## Run a session at the hub
+
+The hub runs a session and its rounds from its screen, also without a
+laptop. With the console connected the console leads, and the hub's
+actions reach the console as well ([usb-link.md](usb-link.md), "The hub's
+own actions").
+
+The screen has four tabs:
+
+| Tab | What it shows |
+|---|---|
+| Live | the session: login, rounds, results; "Sitzung starten" without a console |
+| Geräte | every device in reach and in the session, with its state; tap one for its menu |
+| Funk | radio channel, signal, mesh analysis (start and stop) |
+| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness |
+
+The strip under the header shows the devices of the session (outside a
+session the devices in reach) as circles in their device colour with the
+pictogram of their name, as on the cap (the number where there is no
+pictogram yet, and in the smallest strip). The circle gets a white ring when
+the device has answered, a green or copper ring for a right or wrong answer,
+a dashed ring when it is out of reach, and a second ring for a teacher
+device. Anonymous devices stay neutral blue with their number.
+
+1. "Sitzung starten", then "Anmeldung auf". Each player presses a direction
+   key on their buzzer and is in.
+2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
+   Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
+   Anonym if wanted. "Frage aus dem Katalog" asks a question from the SD
+   card ([Quiz at the hub](#quiz-at-the-hub)).
+3. "Runde schließen" ends the round, or the time limit does. In an
+   Auswahl tap the right answer, or go on without one for a vote; in a
+   Schnellrunde answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein
+   moves to the next fastest.
+4. "Nächste Runde" picks the next one, of any kind.
+
+The hub counts its rounds 1, 2, 3 in the session. It stores the session:
+after a restart it continues the same session, the devices come back with
+their numbers and the rounds go on counting.
+
+For a spontaneous session without prepared questions, ask the question
+aloud or write the answers on the board and pick the matching round: Ja /
+Nein for a vote, Schnellrunde for buzzing, 3 or 4 answers for a question with
+options. The answers sit on the cross in the answer colours: up green, right
+blue, down red, left yellow.
+
+## Groups on the SD card
+
+Pick a group before a session, for example one per school class, so that
+each group gets every question once. Groups are folders in `/gruppen` on the
+card and can sit inside each other, up to four levels deep:
+
+```
+/fragen/                                   the catalog (top level)
+/sitzungen/<Sitzung>/                      sessions without a group
+/gruppen/Schule/fragen/                    the school's own questions
+/gruppen/Schule/sitzungen/<Sitzung>/       sessions of the whole school
+/gruppen/Schule/5A/fragen/                 the class's own questions
+/gruppen/Schule/5A/sitzungen/<Sitzung>/    the class's sessions
+/gruppen/Schule/5B/...
+```
+
+- On the Live tab tap the "Gruppe" line before "Sitzung starten" and pick a
+  level. "Ohne Gruppe" is the top level. "Neue Gruppe" makes a folder
+  "Gruppe N" inside the picked level; rename it on a computer.
+- The hub stays on the picked level after a restart. The level changes only
+  between sessions.
+- A level plays the questions in its own `fragen` folder and in the `fragen`
+  folders of every level above it: 5A plays the catalog, the school's
+  questions and its own.
+- A question counts as played at a level when a session of that level, of a
+  level above it or of a level below it asked it. A meeting of the whole
+  school ("Schule") gets no question that 5A or 5B has seen; 5A gets none that
+  the school asked; 5B still gets the questions only 5A played. "Ohne Gruppe"
+  counts every session on the card.
+- Delete a session's folder to bring its questions back, for example after a
+  test session.
+- Questions a console asks count the same way when the console sends them
+  to the hub (`hub question`, see [usb-link.md](usb-link.md)).
+
+## Session log
+
+The hub writes every session to the SD card, one folder per session in the
+`sitzungen` folder of the picked level, named by date, kind and content:
+
+```
+sitzungen/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden/
+    protokoll.csv
+    gespielt.txt
+```
+
+The name grows with the session (participants, minutes, rounds) and says
+"Konsolen-Sitzung" once a console led it. The date comes from the clock the
+hub gets over WLAN or from a buzzer that has the time; without one the name
+starts with "Ohne Datum" and a running number instead of the date.
+
+`protokoll.csv` holds one row per round (semicolon-separated, opens in Excel
+or Numbers): time, minute in the session, round, kind, anonymous, present,
+answered, the result (the count per direction, the scale's average, or who
+buzzed and the verdict), the right answer and how many had it. A question
+from the catalog adds its id, category, question, answers by direction and
+solution. A round appears twice when its right answer is set more than a
+minute after it closed: the lower row counts. Anonymous devices appear as
+"anonym"; the log holds sums, never who answered what.
+
+`gespielt.txt` lists the session's catalog questions, one hash of the round
+id per line. On the ESP32-S3 hub eject the drive on the laptop before the
+session, so the hub can write to the card.
+
+## Quiz at the hub
+
+Without a laptop the hub plays questions from the quiz console's catalog,
+one after the other until you stop. With the console connected the console
+runs its quizzes, and the hub hides the quiz mode.
+
+1. Copy the folder `fragen` of the quiz console into the top folder of the
+   SD card (`/fragen` with its `.json` files) and switch the hub on. On the
+   ESP32-S3 hub copy it to the USB drive and eject the drive. Put a group's
+   own questions (same format) into the group's `fragen` folder.
+2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
+   rounds) or "Frage aus dem Katalog" in the round picker, pick the level
+   and a category. "Alle Kategorien" mixes every
+   category except the IT specialist ones and skips the last three
+   categories asked.
+3. A new session first opens the login: players press a key, then "Erste
+   Frage".
+4. The hub shows the question and the answers on the cross at their
+   directions and colours (up green, right blue, down red, left yellow), to
+   read out or to draw on the board. The centre counts who has answered.
+5. "Auflösen" closes the question and shows the right answer and the
+   solution, "Nächste Frage" asks the next one, "Andere Runde" picks a round
+   of another kind (and ends the quiz mode), "Stopp" ends the quiz mode and
+   keeps the session. Held on the teacher device: buzz = Auflösen, Right =
+   Nächste Frage.
+
+| Level | Questions |
+|---|---|
+| Kinder | only questions marked `"kinder": true` |
+| Normal | all |
+| Hardcore | `"schwierigkeit": "schwer"` |
+
+The level switch stays on the question page and applies from the next
+question. The number in a category counts the questions not yet played at
+this level; a grey category has none at this level.
+
+The hub plays the mechanics `quiz`, `wahr-falsch` and `schaetzen` of the
+levels (`stufe`) `familie` and `standard`, without the themes religion,
+politik, drogen and sex and without questions that carry an end date
+(`gueltig_bis`).
+
+Every question comes once per group (see "Groups on the SD card"). The hub
+notes each question in the session's `gespielt.txt`, so this holds after a
+restart and for a new copy of the catalog. When a category is played out,
+"Von vorn" brings its questions back until the hub restarts or another group
+is picked; delete session folders to bring their questions back for good.
+
+## Devices
+
+Tap a device on the Geräte tab:
+
+| Button | The device |
+|---|---|
+| Zeigen | blinks amber for a few seconds |
+| Licht aus / Licht an | switches its LEDs off and on |
+| Als Lehrer / Als Spieler | becomes the teacher device, or a player again |
+| Anonym | plays anonymously in this session |
+| Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again |
+| Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
+| Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
+| Neu starten | restarts |
+| Ausschalten | switches off (on battery only; switch it on again at the device) |
+| Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+
+To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
+anonymous devices ask their player, and only a press on that device makes
+it visible.
+
+## Teacher device
+
+The teacher device plays in rounds like every device and counts nowhere.
+Held for 0.8 s its keys run the session: Right = the same kind of round
+again, buzz = close the round, a direction in a closed round with answers =
+that answer is right. With the console connected the console decides what
+the held keys do. Add one
+with "Lehrer hinzufügen":
+
+- from the list,
+- at random: the hub picks a device and it lights up,
+- "Buzzer anlehrern": press Mitte (X) and the three directions the hub
+  shows, in that order, on the buzzer that should become the teacher
+  device. A wrong key starts the sequence again.
+
 ## SD card
 
 Both boards have a microSD slot. Use a card formatted as FAT32 or exFAT and
@@ -36,7 +228,8 @@ insert it before switching the hub on: the hub looks for the card at start.
    drive (or unplug the cable). The hub also installs it when it starts
    with the file on the card.
 4. The display shows "Update von der SD-Karte" with the progress. Leave the
-   hub on until it restarts. The hub deletes the file afterwards.
+   hub on until it restarts and for 20 s after that. The hub deletes the
+   file afterwards.
 
 Eject the drive outside a quiz session: during a session the file waits for
 the next start. The hub installs the firmware only; its web interface files
@@ -46,7 +239,12 @@ come with the internet update.
 
 The update in the hub's web interface downloads `firmware-esp32c5-hub.bin`
 or `firmware-esp32s3-hub.bin` from the release. It needs a WiFi network with
-internet access.
+internet access on 2.4 GHz.
+
+The console's update for all devices updates the hub too when the hub is
+the bridge: the hub sends the update to the buzzers, then installs its own
+file and restarts. Enter the hub's WiFi over USB with `config wifi`
+([usb-link.md](usb-link.md)), the same as on a buzzer.
 
 ## USB drive (ESP32-S3 hub)
 

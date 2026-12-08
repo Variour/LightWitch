@@ -9,6 +9,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'src/**'
+      - 'test/host/**'
       - '.clang-format'
       - 'tools/buzzer-bridge/**'
       - 'docs/buzzer-api/**'
@@ -66,6 +67,26 @@ jobs:
 
       - name: Check formatting
         run: find src \( -name '*.cpp' -o -name '*.h' \) -print0 | xargs -0 clang-format --dry-run --Werror
+
+  # Firmware code that runs without a board: versions, capabilities, frame
+  # layouts (docs/protocol.md, "Tests").
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install mbedTLS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmbedtls-dev
+
+      - name: Build and run test/host
+        run: |
+          for t in test/host/*_test.cpp; do
+            g++ -std=c++17 -Wall -Wextra -Werror -I src "$t" -lmbedcrypto -o /tmp/host_test
+            /tmp/host_test
+          done
 
   buzzer-bridge:
     runs-on: ubuntu-latest

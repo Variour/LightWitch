@@ -93,6 +93,11 @@ class FleetLink : public game::Link::Extension {
         std::function<bool(bool teacher)> setTeacher;
         std::function<bool()> teacher;
         std::function<uint32_t()> fwBuild;
+        // Equipment and auto-update (2026-12-08), stored on the device.
+        std::function<bool(bool fitted)> setSide;
+        std::function<bool(bool on)> setAutoUpdate;
+        std::function<bool()> autoUpdate;
+        std::function<const caps::Ident&()> ident;  // version, board, capabilities, side
         // fleet
         std::function<bool()> radioBusy;  // the bridge's radio belongs to a game session
         std::function<uint32_t()> nonce;
@@ -203,7 +208,7 @@ class FleetLink : public game::Link::Extension {
             (unsigned long)s.fw, _name(kUpdateNames, 5, s.update), s.updatePct,
             s.updateError == (uint8_t)UpdateError::None
                 ? ""
-                : _name(kUpdateErrorNames, 5, s.updateError),
+                : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),
             s.errors, e.rssi, (unsigned long)age);
     }
 
@@ -228,6 +233,14 @@ class FleetLink : public game::Link::Extension {
 
     static const char* _name(const char* const* names, uint8_t count, uint8_t i) {
         return i < count ? names[i] : "unknown";
+    }
+
+    // A boolean field; false when it is missing or of another type.
+    static bool _bool(JsonObjectConst o, const char* key, bool& out) {
+        JsonVariantConst v = o[key];
+        if (!v.is<bool>()) return false;
+        out = v.as<bool>();
+        return true;
     }
 
     static const char* _str(JsonObjectConst o, const char* key) {
@@ -261,6 +274,37 @@ class FleetLink : public game::Link::Extension {
             link.emit(d);
             return;
         }
+#ifdef BOARD_BUZZERBOARD
+        if (strcmp(cmd, "equip") == 0) {
+            // Equipment of this device: side keys fitted (rev 1).
+            bool side = false;
+            if (!_bool(o, "side", side))
+                return _badField(link, id, "config", cmd, "side", "side must be true or false");
+            if (!_io.setSide || !_io.setSide(side))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the equipment could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "equip", id);
+            _ok(d);
+            d["side"] = side;
+            link.emit(d);
+            return;
+        }
+        if (strcmp(cmd, "autoupdate") == 0) {
+            bool on = false;
+            if (!_bool(o, "on", on))
+                return _badField(link, id, "config", cmd, "on", "on must be true or false");
+            if (!_io.setAutoUpdate || !_io.setAutoUpdate(on))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the auto-update setting could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "autoupdate", id);
+            _ok(d);
+            d["on"] = on;
+            link.emit(d);
+            return;
+        }
+#endif
         if (strcmp(cmd, "token") == 0) {
             // Never echoed or logged.
             const char* token = _str(o, "token");
@@ -326,6 +370,17 @@ class FleetLink : public game::Link::Extension {
             char fw[9];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             d["fw"] = fw;
+            if (_io.ident) {
+                const caps::Ident& i = _io.ident();
+                char ver[40];
+                d["ver"] = fwver::format(i.fw, ver, sizeof(ver));
+                d["board"] = caps::boardName(i.board);
+                d["hw"] = i.caps;
+            }
+#ifdef BOARD_BUZZERBOARD
+            d["side"] = _io.ident && (_io.ident().caps & caps::kSide) != 0;
+            d["autoUpdate"] = _io.autoUpdate ? _io.autoUpdate() : false;
+#endif
             link.emit(d);
             return;
         }

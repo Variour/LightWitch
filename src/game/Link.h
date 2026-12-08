@@ -69,11 +69,14 @@ class Link : public Bridge::Listener {
 
     struct Io {
         std::function<uint32_t()> fwBuild;
-        std::function<uint16_t()> loadNumber;  // 0 = none
+        std::function<const caps::Ident&()> ident;  // the gateway's version, board, capabilities
+        std::function<uint16_t()> loadNumber;       // 0 = none
         std::function<void(uint16_t)> storeNumber;
         std::function<bool()> participantBusy;  // in a session as participant
         std::function<void()> becameBridge;     // first `link hello` since boot
         std::function<uint32_t()> rxOverflow;
+        // The hub asked this device to join (`"hub":true` on its join line).
+        std::function<bool(const uint8_t* mac)> hubJoin;
     };
 
     ~Link() override { delete[] _queue; }
@@ -134,6 +137,18 @@ class Link : public Bridge::Listener {
         }
     }
 
+    // ── For the hub (src/display/HubGame.h) ─────────────────────────────────
+    // A hub build: hello lists the capability "hub" (`game hub` lines).
+    void setHub(bool on) { _hub = on; }
+    // The session's anonymity mode (`anonymity`), from the next round on.
+    void setSecret(bool secret) {
+        _hiddenMode();  // the running round keeps its mode
+        _hiddenWanted = !secret;
+    }
+    bool secret() const { return !_hiddenWanted; }
+    // A `game session` line without id, after the hub changed the session.
+    void sendSession() { _sendSession(ReqId{}, false); }
+
     // ── For extensions ───────────────────────────────────────────────────────
     void emit(JsonDocument& d) { _enqueue(d); }
     void emitLine(const char* line, int len) { _enqueueRaw(line, len); }
@@ -167,20 +182,23 @@ class Link : public Bridge::Listener {
     // ── Bridge::Listener ─────────────────────────────────────────────────────
     void onJoin(const Bridge::JoinInfo& j) override {
         if (!_helloDone) return;
-        char mac[18], n[8], bat[8], lage[24];
+        char mac[18], n[8], bat[8], lage[24], keymap[32], ident[kIdentPartMax];
         formatMac(j.mac, mac);
         _numOrNull(n, j.n != 0, j.n);
         _numOrNull(bat, j.battery != kNoBattery, j.battery);
         _lagePart(lage, j.lage);
+        _keymapPart(keymap, j.keymap);
+        _identPart(ident, j.ident);
         char line[kEventLineMax];
         int len =
             snprintf(line, sizeof(line),
                      "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
                      "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
-                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s}\n",
+                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s%s%s}\n",
                      mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
-                     _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage,
-                     j.teacher ? ",\"teacher\":true" : "");
+                     _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage, keymap,
+                     j.teacher ? ",\"teacher\":true" : "",
+                     _io.hubJoin && _io.hubJoin(j.mac) ? ",\"hub\":true" : "", ident);
         _enqueueRaw(line, len);
     }
 
@@ -234,6 +252,7 @@ class Link : public Bridge::Listener {
     bool _closing = false;
     bool _helloDone = false;
     bool _everBridge = false;
+    bool _hub = false;
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _dropped = 0;
@@ -271,6 +290,29 @@ class Link : public Bridge::Listener {
             strcpy(out, "null");
     }
 
+    // `,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291` when the device
+    // reported its identity, else empty. `hw`: the capability bits of
+    // docs/compatibility.md. out: kIdentPartMax bytes.
+    static constexpr size_t kIdentPartMax = 96;
+    static void _identPart(char* out, const caps::Ident& id) {
+        out[0] = 0;
+        if (!caps::known(id)) return;
+        char ver[40];
+        fwver::format(id.fw, ver, sizeof(ver));
+        snprintf(out, kIdentPartMax, ",\"ver\":\"%s\",\"board\":\"%s\",\"hw\":%lu", ver,
+                 caps::boardName(id.board), (unsigned long)id.caps);
+    }
+
+    // `,"belegung":"quer-links"`: the key mapping a device reports (firmware
+    // from 2026-12-07), else empty. out: 32 bytes.
+    static void _keymapPart(char* out, uint8_t keymap) {
+        const char* name = lageName(keymap);
+        if (name)
+            snprintf(out, 32, ",\"belegung\":\"%s\"", name);
+        else
+            out[0] = 0;
+    }
+
     // `,"lage":"quer-links"` when the orientation is known, else empty. out: 24 bytes.
     static void _lagePart(char* out, uint8_t lage) {
         const char* name = lageName(lage);
@@ -278,6 +320,18 @@ class Link : public Bridge::Listener {
             snprintf(out, 24, ",\"lage\":\"%s\"", name);
         else
             out[0] = 0;
+    }
+
+    // `,"mark":["red"]` or, for two colours, `,"mark":["red","blue"]`; empty
+    // for kNoMark.
+    static void _markPart(char* out, uint8_t m) {
+        uint8_t a = (uint8_t)markColorA(m), b = (uint8_t)markColorB(m);
+        if (m == kNoMark || a >= kColorCount || b >= kColorCount)
+            out[0] = 0;
+        else if (a == b)
+            snprintf(out, 40, ",\"mark\":[\"%s\"]", kColorNames[a]);
+        else
+            snprintf(out, 40, ",\"mark\":[\"%s\",\"%s\"]", kColorNames[a], kColorNames[b]);
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
@@ -333,27 +387,30 @@ class Link : public Bridge::Listener {
     }
 
     // One `key` line per press the bridge passed on; false while the writer
-    // is full. A device that plays anonymously by its own choice appears
+    // is full. In an anonymous round every device but the teacher device, in
+    // any other a device that plays anonymously by its own choice, appears
     // under its pseudonym, without `lage`; its presses of an earlier round
-    // stay out.
+    // stay out. A device with a colour mark carries it as `mark`.
     bool _flushKeys() {
-        char line[kEventLineMax], lage[24];
+        char line[kEventLineMax], lage[24], mark[40];
         while (_bridge->keyCount() > 0) {
             const Bridge::KeyEvent& e = _bridge->keyFront();
             int len = 0;
             bool self = _bridge->selfAnonymous(e.n);
-            if (!self || _hiddenMode()) {
+            bool current = e.round == _bridge->roundModel().id;
+            _markPart(mark, current ? _bridge->markOf(e.n) : kNoMark);
+            if (!e.anon && (!self || _hiddenMode())) {
                 _lagePart(lage, e.lage);
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"round\":%u,"
-                               "\"key\":\"%s\",\"kseq\":%u%s%s}\n",
+                               "\"key\":\"%s\",\"kseq\":%u%s%s%s}\n",
                                e.n, e.round, kKeyNames[e.key], e.kseq, lage,
-                               self ? ",\"hidden\":true" : "");
-            } else if (e.round == _bridge->roundModel().id) {
+                               self ? ",\"hidden\":true" : "", mark);
+            } else if (current) {
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"key\",\"n\":%u,\"anon\":true,"
-                               "\"round\":%u,\"key\":\"%s\",\"kseq\":%u}\n",
-                               _bridge->pseudonym(e.n), e.round, kKeyNames[e.key], e.kseq);
+                               "\"round\":%u,\"key\":\"%s\",\"kseq\":%u%s}\n",
+                               _bridge->pseudonym(e.n), e.round, kKeyNames[e.key], e.kseq, mark);
             }
             if (len > 0 && !_write(line, len)) return false;
             _bridge->popKey();
@@ -443,8 +500,8 @@ class Link : public Bridge::Listener {
             uint16_t answered = 0;
             for (uint16_t n = 1; n <= maxN; n++) {
                 const Bridge::Device* dv = _bridge->device(n);
-                if (!_summed(n) || !dv->hasValue || dv->late || dv->value == kNoValue ||
-                    dv->value < lo || dv->value > hi)
+                if (!_summed(n) || !dv->hasValue || dv->late || dv->teacher ||
+                    dv->value == kNoValue || dv->value < lo || dv->value > hi)
                     continue;
                 counts[dv->value]++;
                 answered++;
@@ -492,18 +549,21 @@ class Link : public Bridge::Listener {
             uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24];
+                char mac[18], bat[8], lage[24], keymap[32], ident[kIdentPartMax];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
-                int len = snprintf(line, sizeof(line),
-                                   "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
-                                   "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
-                                   "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                                   "\"chosen\":%s%s%s}\n",
-                                   n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
-                                   dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named),
-                                   _b(dv->chosen), lage, dv->teacher ? ",\"teacher\":true" : "");
+                _keymapPart(keymap, dv->keymap);
+                _identPart(ident, dv->ident);
+                int len =
+                    snprintf(line, sizeof(line),
+                             "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
+                             "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
+                             "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
+                             "\"chosen\":%s%s%s%s%s}\n",
+                             n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
+                             dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
+                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "", ident);
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -526,14 +586,14 @@ class Link : public Bridge::Listener {
                 } else {
                     _numOrNull(bat, dv->valueBattery != kNoBattery, dv->valueBattery);
                     _lagePart(lage, dv->valueLage);
-                    len = snprintf(line, sizeof(line),
-                                   "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"round\":%u,"
-                                   "\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
-                                   "\"rssi\":%d,\"bat\":%s%s%s%s}\n",
-                                   n, r.id, val, dv->vseq, (long)dv->t, dv->arr, _b(dv->late),
-                                   dv->valueRssi, bat, lage,
-                                   dv->answerTaken ? ",\"answer\":true" : "",
-                                   self ? ",\"hidden\":true" : "");
+                    len = snprintf(
+                        line, sizeof(line),
+                        "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"round\":%u,"
+                        "\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
+                        "\"rssi\":%d,\"bat\":%s%s%s%s%s}\n",
+                        n, r.id, val, dv->vseq, (long)dv->t, dv->arr, _b(dv->late), dv->valueRssi,
+                        bat, lage, dv->answerTaken ? ",\"answer\":true" : "",
+                        self ? ",\"hidden\":true" : "", dv->teacher ? ",\"teacher\":true" : "");
                 }
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyValue(n);
@@ -715,12 +775,26 @@ class Link : public Bridge::Listener {
             spaces["link"] = kLinkVersion;
             spaces["game"] = kGameVersion;
             if (_ext) _ext->addSpaces(spaces);
+            // Features beyond the namespace versions: "lage2" = hold waehlen,
+            // allow, hold with idle and belegung (2026-12-07).
+            JsonArray caps = d["caps"].to<JsonArray>();
+            caps.add("lage2");
+            // "hub": the hub's own actions as `game hub` lines (2026-12-07).
+            if (_hub) caps.add("hub");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
             d["fw"] = fw;
             d["mac"] = mac;
             d["proto"] = kProto;
+            // The gateway's own version, board and capabilities (2026-12-08).
+            if (_io.ident) {
+                const caps::Ident& id = _io.ident();
+                char ver[40];
+                d["ver"] = fwver::format(id.fw, ver, sizeof(ver));
+                d["board"] = caps::boardName(id.board);
+                d["hw"] = id.caps;
+            }
             d["uptimeMs"] = now;
             _enqueue(d);
             // Replay: session, round state, participants, values.
@@ -1100,21 +1174,61 @@ class Link : public Bridge::Listener {
             setKeyColor(c.keyColor, (uint8_t)Key::Enter, (uint8_t)Color::White);
         }
 
-        // hold (absent = frei)
+        // hold (absent = frei); also for idle (owner, 2026-12-07: the console
+        // asks between rounds, e.g. to choose at the start or to lay down)
         JsonVariantConst hold = o["hold"];
         if (!hold.isUnbound()) {
-            if (idle) {
-                _badField(id, cmd, "hold", "omit hold for idle");
-                return false;
-            }
             int h = indexOfName(hold.is<const char*>() ? hold.as<const char*>() : nullptr,
                                 kHoldNames, kHoldCount);
             if (h < 0) {
                 _badField(id, cmd, "hold",
-                          "hold must be frei, auto, hochkant, quer, liegend or fest");
+                          "hold must be frei, waehlen, auto, hochkant, quer, liegend or fest");
+                return false;
+            }
+            if (idle && (Hold)h == Hold::Fest) {
+                _badField(id, cmd, "hold", "fest is only for a round");
                 return false;
             }
             c.hold = (Hold)h;
+        }
+
+        // allow (absent = all): the orientations hold waehlen offers, hold auto
+        // follows and a required hold accepts
+        JsonVariantConst allow = o["allow"];
+        if (!allow.isUnbound()) {
+            if (c.hold != Hold::Waehlen && c.hold != Hold::Auto &&
+                requiredLage(c.hold) == Lage::Unknown) {
+                _badField(id, cmd, "allow",
+                          "only with hold waehlen, auto, hochkant, quer or liegend");
+                return false;
+            }
+            JsonArrayConst list = allow.as<JsonArrayConst>();
+            if (list.isNull() || list.size() == 0) {
+                _badField(id, cmd, "allow", "allow must be a non-empty array");
+                return false;
+            }
+            uint8_t mask = 0;
+            for (JsonVariantConst e : list) {
+                int l = indexOfName(e.is<const char*>() ? e.as<const char*>() : nullptr, kLageNames,
+                                    kLageCount);
+                if (l < 1) {
+                    _badField(id, cmd, "allow",
+                              "allow takes hochkant, quer, quer-links and liegend");
+                    return false;
+                }
+                if (mask & lageBit((Lage)l)) {
+                    _badField(id, cmd, "allow", "allow names an orientation twice");
+                    return false;
+                }
+                mask |= lageBit((Lage)l);
+            }
+            Lage need = requiredLage(c.hold);
+            if (need != Lage::Unknown &&
+                !(mask & (lageBit(need) | (need == Lage::Quer ? lageBit(Lage::QuerLinks) : 0)))) {
+                _badField(id, cmd, "allow", "allow must hold the orientation of hold");
+                return false;
+            }
+            c.allow = mask == kLageAll ? 0 : mask;
         }
 
         // firstOnly (absent = false): only each device's first answer counts
@@ -1139,8 +1253,9 @@ class Link : public Bridge::Listener {
         // anonymous (absent = false): no result colours on the devices
         JsonVariantConst anon = o["anonymous"];
         if (!anon.isUnbound()) {
-            if (c.type != RoundType::Scale && c.type != RoundType::Choice) {
-                _badField(id, cmd, "anonymous", "only for scale and choice");
+            if (c.type != RoundType::Scale && c.type != RoundType::Choice &&
+                c.type != RoundType::Move) {
+                _badField(id, cmd, "anonymous", "only for scale, choice and move");
                 return false;
             }
             if (!anon.is<bool>()) {
@@ -1459,8 +1574,8 @@ class Link : public Bridge::Listener {
             case Bridge::Err::RoundFixed:
                 return _error(
                     id, "round_fixed", "game", "round", nullptr,
-                    "type, keys, hold, firstOnly, anonymous, ended, via, start, input and "
-                    "scale of a running round are fixed");
+                    "type, keys, hold, allow, firstOnly, anonymous, ended, via, start, input "
+                    "and scale of a running round are fixed");
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "round", nullptr,
                               "phases only move forward");

@@ -35,8 +35,10 @@ is internal and may change with the firmware. Build on the Buzzer API.
 
 ## Terms
 
-- **Player**: an admitted buzzer, known by its **number** (1-999). The
-  bridge admits every buzzer that joins while login is open.
+- **Player**: an admitted buzzer, known by its **number** (1-999) and its
+  address (`buzzer`). The bridge admits the buzzers that join while login
+  is open, by itself or one by one with `player.admit`
+  ([Admission](commands.md#admission)).
 - **Lead device**: a buzzer with the teacher role. Its keys arrive as
   `input.action` events and never count as answers.
 - **Visible or anonymous**: every player plays visibly unless they choose

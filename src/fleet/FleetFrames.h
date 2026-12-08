@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../config/CapWords.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 
@@ -14,6 +15,7 @@ namespace fleet {
 
 static constexpr uint8_t kMsgFleetStatus = 44;
 static constexpr uint8_t kMsgFleetCommand = 45;
+static constexpr uint8_t kMsgFleetInfo = 60;
 static constexpr uint8_t kProto = 1;  // `proto` in both frames; receivers drop other values
 
 // Device -> broadcast, every kStatusPeriodMs and at once on a change.
@@ -40,10 +42,33 @@ enum class Op : uint8_t {
     Charge = 2,  // arg: Target
     Off = 3,     // devices on battery enter ship mode; devices on USB ignore it
     Ap = 4,      // arg: minutes of the maintenance AP
-    // arg: brightness 0-255 for light 0's brightness override; the only op
-    // that also reaches devices in a game session
+    // arg: brightness 0-255 for light 0's brightness override; also reaches
+    // devices in a game session
     Brightness = 5,
+    // From the hub's device menus (owner, 2026-12-07). Identify to Info and
+    // Pair also reach devices in a game session.
+    Identify = 6,   // arg: seconds the device blinks, 0 = stop
+    Light = 7,      // arg: 0 LEDs dark, 1 lit again
+    Role = 8,       // arg: 1 teacher device, 0 player (stored)
+    Anonymous = 9,  // the device plays anonymously in its session
+    Lage = 10,      // arg: game::Lage of the key mapping, 0 = the rounds decide
+    Park = 11,      // arg: 1 parked (stored), 0 back
+    Reboot = 12,
+    Info = 13,  // the device answers with a FleetInfo
+    Join = 14,  // pr: session, arg: channel; the device joins that session
+    // arg: number of directions (1-kPairMax), 0 = stop; pr: the directions
+    // after the centre key, 2 bits each from bit 0 (kPairUp...)
+    Pair = 15,
+    // 16 is volume (docs/compatibility.md).
+    AutoUpdate = 17,  // arg: 1 on, 0 off (stored)
+    Equip = 18,       // arg: caps::kEquip* entry; pr: value (stored)
 };
+static constexpr uint8_t kOpLast = 18;
+
+// Pair: the directions of the sequence, in the device's current key mapping.
+static constexpr uint8_t kPairUp = 0, kPairRight = 1, kPairDown = 2, kPairLeft = 3;
+static constexpr uint8_t kPairMax = 8;
+static constexpr uint8_t kPairDone = 0xFF;  // FleetInfo.pair: the whole sequence
 enum class Source : uint8_t { Release = 0, Pr = 1 };
 
 // Bridge -> broadcast, sent kCommandRepeats times with the same nonce.
@@ -62,17 +87,59 @@ static constexpr size_t kCommandHeadLen = offsetof(FleetCommandMsg, targets);
 static_assert(kCommandHeadLen == 11, "FleetCommandMsg layout");
 static_assert(sizeof(FleetCommandMsg) <= 250, "ESP-NOW v1 payload limit");
 
+// Device -> broadcast: name, role and settings for the hub, on an Info
+// command, after a hub op, on each pairing step and once after boot.
+// Received directly only (no mesh relay).
+struct __attribute__((packed)) FleetInfoMsg {
+    uint8_t type;   // kMsgFleetInfo
+    uint8_t proto;  // kProto
+    uint16_t number;
+    uint8_t flags;        // kInfo* bits
+    uint8_t lage;         // low nibble: game::Lage it stands in; high nibble: set from the hub
+    uint8_t pair;         // pairing: directions done, kPairDone = all; 0 outside pairing
+    uint8_t resetReason;  // esp_reset_reason_t
+    uint32_t uptimeS;
+    uint16_t heapKb;  // free internal heap
+    uint8_t channel;  // WiFi channel now
+    int8_t txDbm;     // transmit power now
+    uint8_t hops;     // mesh hops to the root, 0xFF = no route
+    uint8_t battery;  // percent, kNoBattery = unknown
+    uint32_t fw;
+    char name[16];  // DeviceConfig::deviceName, cut, zero-padded
+    // Since 2026-12-08: version, board and capabilities; zero from older
+    // firmware, which sends the frame without it (kInfoLenNoIdent bytes).
+    caps::Ident ident;
+};
+static_assert(sizeof(FleetInfoMsg) == 53, "FleetInfoMsg layout");
+static constexpr size_t kInfoLenNoIdent = offsetof(FleetInfoMsg, ident);
+static_assert(kInfoLenNoIdent == 38, "FleetInfoMsg before the identity");
+
+static constexpr uint8_t kInfoTeacher = 1u << 0;
+static constexpr uint8_t kInfoAnonymous = 1u << 1;  // plays anonymously in its session
+static constexpr uint8_t kInfoDark = 1u << 2;       // LEDs dark (op Light)
+static constexpr uint8_t kInfoParked = 1u << 3;
+static constexpr uint8_t kInfoSession = 1u << 4;   // in a game session as participant
+static constexpr uint8_t kInfoIdentify = 1u << 5;  // blinks now (op Identify)
+static constexpr uint8_t kInfoUsb = 1u << 6;
+static constexpr uint8_t kInfoAutoUpdate = 1u << 7;  // auto-update on
+
 inline bool isFleetType(uint8_t type) {
     return type == kMsgFleetStatus || type == kMsgFleetCommand;
 }
+// Every fleet frame, FleetInfo included (the mesh router relays only the
+// isFleetType ones).
+inline bool isFleetFrameType(uint8_t type) { return isFleetType(type) || type == kMsgFleetInfo; }
 
-// Strict framing: FleetStatus needs its exact size, FleetCommand its head
-// plus exactly targetCount MACs, targetCount <= kMaxTargets.
+// Strict framing: FleetStatus needs its exact size, FleetInfo its size with
+// or without the identity, FleetCommand its head plus exactly targetCount
+// MACs, targetCount <= kMaxTargets.
 inline bool fleetFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
         case kMsgFleetStatus:
             return len == sizeof(FleetStatusMsg);
+        case kMsgFleetInfo:
+            return len == sizeof(FleetInfoMsg) || len == kInfoLenNoIdent;
         case kMsgFleetCommand: {
             if (len < kCommandHeadLen) return false;
             uint8_t count = d[offsetof(FleetCommandMsg, targetCount)];

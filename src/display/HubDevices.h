@@ -1,0 +1,479 @@
+#pragma once
+#include <Arduino.h>
+#include <esp_random.h>
+
+#include <new>
+
+#include "../fleet/FleetManager.h"
+#include "../game/GameManager.h"
+#include "HubView.h"
+
+namespace display {
+
+// The hub's list of devices (owner, 2026-12-07: status of every device always
+// visible): the session's members from the bridge, the other devices from
+// their FleetStatus (FleetManager's table) and name, role and settings from
+// their FleetInfo, which the hub asks for. Sends the device menu's ops and
+// runs "Buzzer anlehrern" (pairing a teacher device by keys).
+class HubDevices {
+   public:
+    static constexpr uint8_t kMax = 64;
+    // Not heard for this long: shown as gone (three missed FleetStatus).
+    static constexpr uint32_t kGoneMs = 3 * fleet::kStatusPeriodMs + fleet::kStatusJitterMs;
+    static constexpr uint32_t kAskGapMs = 5000;     // between two `info` requests
+    static constexpr uint32_t kRefreshMs = 120000;  // a device's FleetInfo is asked again
+    // Owner, 2026-12-07: the centre key plus three directions.
+    static constexpr uint8_t kPairDirections = 3;
+    // The devices end pairing after fleet::kPairTimeoutMs; the hub sends it
+    // again before that while its pairing screen is open.
+    static constexpr uint32_t kPairResendMs = fleet::kPairTimeoutMs - 20000;
+
+    void begin(FleetManager* fleet, GameManager* game, const uint8_t* ownMac) {
+        _fleet = fleet;
+        _game = game;
+        memcpy(_own, ownMac, 6);
+        _known = new (std::nothrow) Known[kMax]();
+        if (!_known) Logger::e("[hub] out of memory for the device list");
+        if (!fleet->allocateTable()) Logger::e("[hub] out of memory for the fleet table");
+        fleet->setInfoListener([this](const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi,
+                                      uint32_t now) { _onInfo(mac, m, rssi, now); });
+    }
+
+    void tick(uint32_t now) {
+        _askInfos(now);
+        if (_pairing && !_pairDone && now - _pairSentAt >= kPairResendMs) _sendPair(now);
+    }
+
+    // ── Ops ──────────────────────────────────────────────────────────────────
+    // "Update all": `update` to every outdated device of v, in batches of
+    // fleet::kMaxTargets, from the source of v.newest (its PR for a PR
+    // build, else the latest release). The hub updates itself after sending
+    // (FleetManager). False when nothing went out.
+    bool updateOutdated(const HubView& v, uint32_t now) {
+        fwver::Channel c = fwver::channelOf(v.newest);
+        if (c != fwver::Channel::Release && c != fwver::Channel::Pr) return false;
+        fleet::Source src = c == fwver::Channel::Pr ? fleet::Source::Pr : fleet::Source::Release;
+        uint16_t pr = c == fwver::Channel::Pr ? v.newest.pr : 0;
+        uint8_t macs[fleet::kMaxTargets][6];
+        uint8_t count = 0;
+        bool sent = false;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            if (!v.dev[i].outdated || v.dev[i].state == HubDev::State::Gone) continue;
+            memcpy(macs[count++], v.dev[i].mac, 6);
+            if (count == fleet::kMaxTargets) {
+                sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
+                count = 0;
+            }
+        }
+        if (count) sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
+        return sent;
+    }
+
+    // Equipment of one device (caps::kEquip*), stored on the device.
+    bool equip(const uint8_t* mac, uint8_t entry, uint16_t value, uint32_t now) {
+        const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
+        return _fleet->command(fleet::Op::Equip, entry, value, targets, 1, now);
+    }
+
+    bool op(const uint8_t* mac, HubDevOp o, uint16_t arg, uint32_t now) {
+        const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
+        uint8_t a = arg > 255 ? 255 : (uint8_t)arg;
+        if (o == HubDevOp::Info) {
+            if (Known* k = _find(mac)) k->askedAt = now;
+        }
+        return _fleet->command((fleet::Op)o, a, 0, targets, 1, now);
+    }
+
+    // To every device (count 0).
+    bool all(fleet::Op o, uint8_t arg, uint32_t now) {
+        return _fleet->command(o, arg, 0, nullptr, 0, now);
+    }
+
+    // Asks a device to join the session; its join line carries "hub":true.
+    bool join(const uint8_t* mac, uint16_t session, uint8_t channel, uint32_t now) {
+        const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
+        if (!_fleet->command(fleet::Op::Join, channel, session, targets, 1, now)) return false;
+        memcpy(_joinMac, mac, 6);
+        _joinAt = now;
+        _joinPending = true;
+        return true;
+    }
+
+    // The hub asked this device to join within the last kJoinHoldMs.
+    bool hubJoin(const uint8_t* mac, uint32_t now) const {
+        return _joinPending && now - _joinAt < kJoinHoldMs && memcmp(mac, _joinMac, 6) == 0;
+    }
+
+    // ── Buzzer anlehrern ─────────────────────────────────────────────────────
+    void pairStart(uint32_t now) {
+        _pairing = true;
+        _pairDone = false;
+        _pairBest = 0;
+        memset(_pairMac, 0, 6);
+        _pairBits = 0;
+        for (uint8_t i = 0; i < kPairDirections; i++) {
+            // No direction twice in a row, so the sequence reads clearly.
+            uint8_t d;
+            do {
+                d = (uint8_t)(esp_random() % 4);
+            } while (i > 0 && d == (uint8_t)(_pairBits >> (2 * (i - 1)) & 3));
+            _pairBits |= (uint16_t)(d << (2 * i));
+        }
+        _sendPair(now);
+    }
+
+    void pairStop(uint32_t now) {
+        if (!_pairing) return;
+        _pairing = false;
+        all(fleet::Op::Pair, 0, now);
+    }
+
+    // ── View ─────────────────────────────────────────────────────────────────
+    // Fills the device list of v; call after HubView::fillSession().
+    void fill(HubView& v, const game::Bridge& b, uint32_t now) {
+        v.devCount = 0;
+        v.members = v.present = v.lowBattery = v.nearby = 0;
+        const game::Bridge::RoundModel& r = b.roundModel();
+        bool resolved = v.session && r.type == game::RoundType::Choice &&
+                        r.phase == game::Phase::Closed && r.correct != 0;
+        if (v.session) {
+            for (uint16_t n = 1; n <= b.maxNumber() && v.devCount < HubView::kMaxDevs; n++) {
+                const game::Bridge::Device* d = b.device(n);
+                if (!d || !d->macKnown) continue;
+                HubDev& h = _add(v, d->mac);
+                h.n = n;
+                h.inSession = true;
+                bool here = now - d->seenAt < HubView::kPresentMs;
+                h.state = here ? HubDev::State::Playing : HubDev::State::Away;
+                h.teacher = d->hasStatus && d->teacher;
+                h.anonymous = !h.teacher && b.selfAnonymous(n);
+                h.battery = d->hasStatus ? d->battery : fleet::kNoBattery;
+                h.rssi = d->rssi;
+                h.lage = d->lage;
+                h.fw = d->fw;
+                if (d->hasStatus) {
+                    h.ident = d->ident;
+                    h.reported = true;
+                }
+                // Per device only for devices that play visibly, and never in
+                // an anonymous round: the hub's screen is seen by the room.
+                bool value = d->hasValue && d->value != game::kNoValue;
+                bool open = !h.anonymous && !r.anonymous;
+                h.answered = open && value;
+                if (open && resolved && here)
+                    h.outcome = !value ? 3 : (d->value == r.correct ? 1 : 2);
+                if (!h.teacher) {
+                    v.members++;
+                    if (here) v.present++;
+                }
+            }
+        }
+        if (_fleet->table().allocated()) {
+            for (uint16_t i = 0; i < fleet::kMaxFleetDevices && v.devCount < HubView::kMaxDevs;
+                 i++) {
+                const fleet::FleetTable::Entry* e = _fleet->table().at(i);
+                if (!e || memcmp(e->mac, _own, 6) == 0 || v.byMac(e->mac)) continue;
+                HubDev& h = _add(v, e->mac);
+                const fleet::FleetStatusMsg& s = e->st;
+                h.n = s.number;
+                h.battery = s.battery;
+                h.usb = s.flags & fleet::kFlagUsb;
+                h.rssi = e->rssi;
+                h.fw = s.fw;
+                h.errors = s.errors;
+                bool updating = s.update == (uint8_t)fleet::Update::Checking ||
+                                s.update == (uint8_t)fleet::Update::Downloading ||
+                                s.update == (uint8_t)fleet::Update::Installing;
+                if (now - e->heardMs >= kGoneMs)
+                    h.state = HubDev::State::Gone;
+                else if (updating)
+                    h.state = HubDev::State::Updating;
+                else if (s.flags & fleet::kFlagParked)
+                    h.state = HubDev::State::Parked;
+                else if (s.state == (uint8_t)fleet::State::Charging)
+                    h.state = HubDev::State::Charging;
+                else if (s.state == (uint8_t)fleet::State::Standby)
+                    h.state = HubDev::State::Standby;
+                else
+                    h.state = HubDev::State::Nearby;
+            }
+        }
+        // Devices known only from their FleetInfo.
+        if (_known) {
+            for (uint8_t i = 0; i < kMax && v.devCount < HubView::kMaxDevs; i++) {
+                const Known& k = _known[i];
+                if (!k.used || !k.infoKnown || now - k.infoAt >= kGoneMs || v.byMac(k.mac))
+                    continue;
+                if (memcmp(k.mac, _own, 6) == 0) continue;
+                HubDev& h = _add(v, k.mac);
+                h.n = k.info.number;
+                h.battery = k.info.battery;
+                h.rssi = k.rssi;
+                h.fw = k.info.fw;
+                h.state = (k.info.flags & fleet::kInfoParked) ? HubDev::State::Parked
+                                                              : HubDev::State::Nearby;
+            }
+        }
+        // Name, role and settings from the FleetInfo.
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            HubDev& h = v.dev[i];
+            const Known* k = _findConst(h.mac);
+            if (k && k->infoKnown) {
+                const fleet::FleetInfoMsg& m = k->info;
+                _displayName(m.name, h.name, sizeof(h.name));
+                h.nameNo = _nameNumber(m.name);
+                if (!h.inSession) h.teacher = m.flags & fleet::kInfoTeacher;
+                h.dark = m.flags & fleet::kInfoDark;
+                if ((m.flags & fleet::kInfoParked) && h.state == HubDev::State::Nearby)
+                    h.state = HubDev::State::Parked;
+                h.lageSet = (uint8_t)(m.lage >> 4);
+                if (!h.lage) h.lage = (uint8_t)(m.lage & 0x0F);
+                if (!h.inSession) h.usb = m.flags & fleet::kInfoUsb;
+                h.detailsKnown = true;
+                h.uptimeS = m.uptimeS + (now - k->infoAt) / 1000;
+                h.resetReason = m.resetReason;
+                h.heapKb = m.heapKb;
+                h.hops = m.hops;
+                h.txDbm = m.txDbm;
+                h.channel = m.channel;
+                h.autoUpdate = m.flags & fleet::kInfoAutoUpdate;
+                if (!caps::known(h.ident)) h.ident = m.ident;
+                h.reported = true;
+            }
+            if (h.anonymous) {
+                // A number per device and session in place of the name.
+                uint32_t x = 2166136261u ^ v.sessionId;
+                for (uint8_t j = 0; j < 6; j++) x = (x ^ h.mac[j]) * 16777619u;
+                h.pseudo = (uint16_t)(1000 + x % 9000);
+            }
+            if (h.battery != fleet::kNoBattery && h.battery < HubView::kLowBattery &&
+                h.state != HubDev::State::Gone)
+                v.lowBattery++;
+            if (!h.inSession && h.state == HubDev::State::Nearby) v.nearby++;
+        }
+        _markOutdated(v);
+        _sort(v);
+
+        v.pairing = _pairing;
+        v.pairLen = (uint8_t)(1 + kPairDirections);
+        v.pairSeq[0] = (uint8_t)game::Key::Enter;
+        static const game::Key kDir[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
+                                          game::Key::Left};
+        for (uint8_t i = 0; i < kPairDirections; i++)
+            v.pairSeq[1 + i] = (uint8_t)kDir[_pairBits >> (2 * i) & 3];
+        v.pairDone = _pairDone;
+        v.pairBest = _pairDone ? v.pairLen : _pairBest;
+        v.pairBestDev = -1;
+        for (uint8_t i = 0; i < v.devCount; i++)
+            if (_pairBest && memcmp(v.dev[i].mac, _pairMac, 6) == 0) v.pairBestDev = i;
+    }
+
+   private:
+    static constexpr uint32_t kJoinHoldMs = 10000;
+
+    struct Known {
+        bool used;
+        uint8_t mac[6];
+        bool infoKnown;
+        fleet::FleetInfoMsg info;
+        int8_t rssi;
+        uint32_t infoAt;
+        uint32_t askedAt;
+        uint8_t asks;  // requests without an answer
+    };
+
+    FleetManager* _fleet = nullptr;
+    GameManager* _game = nullptr;
+    uint8_t _own[6] = {};
+    Known* _known = nullptr;
+    uint32_t _lastAsk = 0;
+
+    bool _joinPending = false;
+    uint8_t _joinMac[6] = {};
+    uint32_t _joinAt = 0;
+
+    bool _pairing = false;
+    bool _pairDone = false;
+    uint16_t _pairBits = 0;
+    uint8_t _pairBest = 0;
+    uint8_t _pairMac[6] = {};
+    uint32_t _pairSentAt = 0;
+
+    void _sendPair(uint32_t now) {
+        _pairSentAt = now;
+        _fleet->command(fleet::Op::Pair, kPairDirections, _pairBits, nullptr, 0, now);
+    }
+
+    Known* _find(const uint8_t* mac) {
+        if (!_known) return nullptr;
+        for (uint8_t i = 0; i < kMax; i++)
+            if (_known[i].used && memcmp(_known[i].mac, mac, 6) == 0) return &_known[i];
+        return nullptr;
+    }
+    const Known* _findConst(const uint8_t* mac) const {
+        return const_cast<HubDevices*>(this)->_find(mac);
+    }
+
+    Known* _slot(const uint8_t* mac, uint32_t now) {
+        if (Known* k = _find(mac)) return k;
+        if (!_known) return nullptr;
+        Known* pick = nullptr;
+        for (uint8_t i = 0; i < kMax && !pick; i++)
+            if (!_known[i].used) pick = &_known[i];
+        if (!pick) {
+            pick = &_known[0];
+            for (uint8_t i = 1; i < kMax; i++)
+                if ((int32_t)(_known[i].infoAt - pick->infoAt) < 0) pick = &_known[i];
+        }
+        memset(pick, 0, sizeof(Known));
+        pick->used = true;
+        memcpy(pick->mac, mac, 6);
+        pick->infoAt = now;
+        return pick;
+    }
+
+    // v.newest: this hub's version or a newer one a device reports. A device
+    // is outdated when it reported and is older, or reported no version.
+    static void _markOutdated(HubView& v) {
+        v.newest = caps::own().fw;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& h = v.dev[i];
+            if (caps::known(h.ident) && fwver::compare(h.ident.fw, v.newest) > 0)
+                v.newest = h.ident.fw;
+        }
+        v.outdated = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            HubDev& h = v.dev[i];
+            h.outdated =
+                h.reported && (!caps::known(h.ident) || fwver::compare(h.ident.fw, v.newest) < 0);
+            if (h.outdated && h.state != HubDev::State::Gone) v.outdated++;
+        }
+    }
+
+    void _onInfo(const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi, uint32_t now) {
+        Known* k = _slot(mac, now);
+        if (!k) return;
+        k->infoKnown = true;
+        k->info = m;
+        k->rssi = rssi;
+        k->infoAt = now;
+        k->asks = 0;
+        if (!_pairing || _pairDone || !m.pair) return;
+        if (m.pair == fleet::kPairDone) {
+            // The sequence is complete: this device becomes a teacher device.
+            _pairDone = true;
+            memcpy(_pairMac, mac, 6);
+            _pairBest = (uint8_t)(1 + kPairDirections);
+            const uint8_t t[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
+            _fleet->command(fleet::Op::Role, 1, 0, t, 1, now);
+            all(fleet::Op::Pair, 0, now);
+            Logger::i("[hub] teacher device paired by keys");
+            return;
+        }
+        if (m.pair >= _pairBest) {
+            _pairBest = m.pair;
+            memcpy(_pairMac, mac, 6);
+        }
+    }
+
+    // FleetInfo for every device without one (or an old one), in batches
+    // of up to kMaxTargets, every kAskGapMs; never while a round is open.
+    void _askInfos(uint32_t now) {
+        if (now - _lastAsk < kAskGapMs) return;
+        const game::Bridge& b = _game->bridge();
+        const game::Bridge::RoundModel& r = b.roundModel();
+        if (_game->isBridge() && b.active() && r.type != game::RoundType::Idle &&
+            r.phase != game::Phase::Closed)
+            return;
+        uint8_t targets[fleet::kMaxTargets][6];
+        uint8_t count = 0;
+        auto consider = [&](const uint8_t* mac) {
+            if (count >= fleet::kMaxTargets || memcmp(mac, _own, 6) == 0) return;
+            Known* k = _slot(mac, now);
+            if (!k) return;
+            bool due = !k->infoKnown || now - k->infoAt >= kRefreshMs;
+            // Unanswered requests: every kAskGapMs three times, then once a
+            // refresh period.
+            uint32_t gap = k->asks < 3 ? kAskGapMs : kRefreshMs;
+            if (!due || (k->askedAt && now - k->askedAt < gap)) return;
+            for (uint8_t i = 0; i < count; i++)
+                if (memcmp(targets[i], mac, 6) == 0) return;
+            memcpy(targets[count++], mac, 6);
+            k->askedAt = now;
+            if (k->asks < 255) k->asks++;
+        };
+        if (_game->isBridge() && b.active())
+            for (uint16_t n = 1; n <= b.maxNumber(); n++) {
+                const game::Bridge::Device* d = b.device(n);
+                if (d && d->macKnown) consider(d->mac);
+            }
+        if (_fleet->table().allocated())
+            for (uint16_t i = 0; i < fleet::kMaxFleetDevices; i++) {
+                const fleet::FleetTable::Entry* e = _fleet->table().at(i);
+                if (e && now - e->heardMs < kGoneMs) consider(e->mac);
+            }
+        if (!count) return;
+        _lastAsk = now;
+        _fleet->command(fleet::Op::Info, 0, 0, targets, count, now);
+    }
+
+    static HubDev& _add(HubView& v, const uint8_t* mac) {
+        HubDev& h = v.dev[v.devCount++];
+        memset(&h, 0, sizeof(h));
+        memcpy(h.mac, mac, 6);
+        h.battery = fleet::kNoBattery;
+        h.hops = 0xFF;
+        return h;
+    }
+
+    // "buzzer-12-koi" -> "Koi"; another name as it is.
+    static void _displayName(const char* raw, char* out, size_t size) {
+        char name[17];
+        memcpy(name, raw, 16);
+        name[16] = 0;
+        const char* last = strrchr(name, '-');
+        const char* part = last && last[1] ? last + 1 : name;
+        strlcpy(out, part, size);
+        if (part != name && out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 'a' + 'A');
+    }
+
+    // "buzzer-12-koi" -> 12: the part of the name made of digits only, 0 = none.
+    static uint16_t _nameNumber(const char* raw) {
+        uint32_t n = 0;
+        uint8_t digits = 0;
+        for (uint8_t i = 0; i <= 16; i++) {
+            char c = i < 16 ? raw[i] : 0;
+            if (c >= '0' && c <= '9') {
+                n = n * 10 + (uint32_t)(c - '0');
+                digits++;
+                continue;
+            }
+            bool end = c == 0 || c == '-';
+            if (end && digits && digits <= 4) return (uint16_t)n;
+            if (c == 0) break;
+            n = 0;
+            digits = c == '-' ? 0 : 5;  // digits inside a word do not count
+        }
+        return 0;
+    }
+
+    // Session numbers first, then the others by number, gone ones last.
+    static void _sort(HubView& v) {
+        auto rank = [](const HubDev& d) -> uint32_t {
+            uint32_t group = d.inSession ? 0 : d.state == HubDev::State::Gone ? 2 : 1;
+            return group << 16 | (d.n ? d.n : 0xFFFF);
+        };
+        for (uint8_t i = 1; i < v.devCount; i++) {
+            HubDev x = v.dev[i];
+            uint32_t rx = rank(x);
+            int j = i - 1;
+            while (j >= 0 && rank(v.dev[j]) > rx) {
+                v.dev[j + 1] = v.dev[j];
+                j--;
+            }
+            v.dev[j + 1] = x;
+        }
+    }
+};
+
+}  // namespace display

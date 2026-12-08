@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../config/CapWords.h"
 #include "GameConfig.h"
 #include "GameTypes.h"
 
@@ -24,6 +25,9 @@ static constexpr uint8_t kMsgQuizKeys = 46;
 static constexpr uint8_t kMsgQuizRules = 47;
 static constexpr uint8_t kMsgQuizTeacher = 48;
 static constexpr uint8_t kMsgQuizLive = 49;
+// 50-53 are the mesh frames (src/mesh/MeshRoute.h), 60 FleetInfo; 54-59 and 61
+// are taken by the direct mode frames.
+static constexpr uint8_t kMsgQuizMarks = 62;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -69,12 +73,16 @@ static constexpr uint8_t kStateStart = 1 << 7;
 // QuizInvite flag: the console asks every player to choose name or
 // anonymous now (owner, 2026-12-04); a member offers the choice only then.
 static constexpr uint8_t kInviteAskChoice = 1 << 0;
+// QuizInvite flag: the hub asks the devices that play anonymously whether
+// they play with their name from now on (owner, 2026-12-07); only those
+// offer the choice, and only the press on the device makes it visible.
+static constexpr uint8_t kInviteAskAnon = 1 << 1;
 
 struct __attribute__((packed)) QuizInviteMsg {
     QuizHeader h;
     uint16_t session;
     uint8_t channel;
-    uint8_t inviteFlags;  // kInviteAskChoice, else 0
+    uint8_t inviteFlags;  // kInviteAskChoice | kInviteAskAnon
 };
 static_assert(sizeof(QuizInviteMsg) == 16, "QuizInviteMsg layout");
 
@@ -95,7 +103,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none;
                            // with kStateStart the zone scale's start value
-    uint8_t hold;          // Hold (Lage.h)
+    uint8_t hold;          // Hold in the low nibble, allowed Lage bits in the high one (Lage.h)
     // The number that has the turn, 0 = none: only its keys take input
     // (race: the device that answers, link `game answering`).
     uint16_t turn;
@@ -135,9 +143,16 @@ struct __attribute__((packed)) QuizStatusMsg {
     int8_t rssi;
     uint16_t lastRoundId;
     uint16_t lastStateSeq;
-    uint8_t lage;  // accepted Lage, 0 = unknown
+    // Low nibble: accepted Lage, 0 = unknown; high nibble: the Lage of the key
+    // mapping in use (firmware from 2026-12-07, 0 before).
+    uint8_t lage;
+    // Since 2026-12-08: version, board and capabilities; zero from older
+    // firmware, which sends the frame without it (kStatusLenNoIdent bytes).
+    caps::Ident ident;
 };
-static_assert(sizeof(QuizStatusMsg) == 32, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 47, "QuizStatusMsg layout");
+static constexpr size_t kStatusLenNoIdent = offsetof(QuizStatusMsg, ident);
+static_assert(kStatusLenNoIdent == 32, "QuizStatusMsg before the identity");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -230,18 +245,45 @@ struct __attribute__((packed)) QuizLiveMsg {
 };
 static_assert(sizeof(QuizLiveMsg) == 18, "QuizLiveMsg layout");
 
+// The colour mark of a device in a move round (owner, 2026-12-07): the ring
+// of a device that plays under a pseudonym lights in it, and the console
+// draws the pill of that pseudonym in the same colours. Low nibble colour A,
+// high nibble colour B (a Color; Off = colour A alone); kNoMark = none.
+static constexpr uint8_t kNoMark = 0;
+inline Color markColorA(uint8_t mark) { return (Color)(mark & 0x0F); }
+inline Color markColorB(uint8_t mark) {
+    uint8_t b = (uint8_t)(mark >> 4);
+    return b == 0 ? markColorA(mark) : (Color)b;
+}
+
+// Bridge -> devices, right after each QuizState page of a move round in which
+// any device has a mark: the marks of the numbers that page covers.
+struct __attribute__((packed)) QuizMarksMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;
+    uint16_t first;               // first number covered by mark
+    uint8_t count;                // entries in mark, at most kEchoPageSize
+    uint8_t mark[kEchoPageSize];  // per number, kNoMark = none
+};
+static constexpr size_t kQuizMarksHeadLen = offsetof(QuizMarksMsg, mark);
+static_assert(kQuizMarksHeadLen == 19, "QuizMarksMsg layout");
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
+static_assert(sizeof(QuizMarksMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
-           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive;
+           type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
+           type == kMsgQuizMarks;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
-// head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize, and
-// QuizKeys its head plus exactly count presses, count 1 to kKeyLogDepth.
+// head plus exactly echoCount echo bytes, echoCount <= kEchoPageSize,
+// QuizMarks likewise with count, and QuizKeys its head plus exactly count
+// presses, count 1 to kKeyLogDepth.
 inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
@@ -255,7 +297,7 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgQuizReport:
             return len == sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return len == sizeof(QuizStatusMsg);
+            return len == sizeof(QuizStatusMsg) || len == kStatusLenNoIdent;
         case kMsgQuizAdmit:
             return len == sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:
@@ -268,6 +310,11 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             return len == sizeof(QuizTeacherMsg);
         case kMsgQuizLive:
             return len == sizeof(QuizLiveMsg);
+        case kMsgQuizMarks: {
+            if (len < kQuizMarksHeadLen) return false;
+            uint8_t count = d[offsetof(QuizMarksMsg, count)];
+            return count <= kEchoPageSize && len == kQuizMarksHeadLen + count;
+        }
         case kMsgQuizKeys: {
             if (len < kQuizKeysHeadLen) return false;
             uint8_t count = d[offsetof(QuizKeysMsg, count)];
@@ -280,8 +327,8 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
 }
 
 // Copies a validated frame into its struct; the tail of QuizStateMsg.echo past
-// echoCount and of QuizKeysMsg.keys past count stays zero. Returns false if the frame is not of
-// type T's kind.
+// echoCount, of QuizMarksMsg.mark and of QuizKeysMsg.keys past count stays
+// zero. Returns false if the frame is not of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len) || len > sizeof(T)) return false;

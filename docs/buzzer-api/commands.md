@@ -23,19 +23,24 @@ Reply: the state (as `state.get`) plus `role`.
 
 ### `state.get`
 
-Reply: `{api, bridge, gateway, session, players, round, tally, control, simulator}`:
+Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control, simulator}`:
 
 | Field | Content |
 |---|---|
 | `api` | 1 |
 | `bridge` | the bridge's version |
-| `gateway` | `{connected, simulated, port, firmware, detail}` |
-| `session` | `{active, login, channel, anonymity, ask}`, as in [`session.state`](events.md#sessionstate) |
+| `gateway` | `{connected, simulated, port, firmware, mac, features, detail}` as in [`bridge.status`](events.md#bridgestatus), plus `stats` |
+| `session` | `{active, login, channel, anonymity, ask, admission, fleet}`, as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
+| `waiting` | buzzers that wait for [`player.admit`](#playeradmit), as in [`buzzer.waiting`](events.md#buzzerwaiting) |
 | `round` | round data, or null |
 | `tally` | the running round's counts, as in [`round.tally`](events.md#roundtally), or null |
 | `control` | name of the controlling client, or null |
 | `simulator` | true when the bridge runs the simulator |
+
+`gateway.stats`: `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the
+gateway's counters from the last ping (every 2 s), or null. They come only
+here, not with an event.
 
 ### `control.take`
 
@@ -45,34 +50,45 @@ Reply: `{api, bridge, gateway, session, players, round, tally, control, simulato
 
 ### `session.open`
 
-`{channel, anonymity, ask}`: radio channel 1-13 for a new session (default
-6), anonymity mode `hidden` or `secret` (default: as before, else `hidden`,
-see [Anonymity](anonymity.md#the-anonymity-mode)), `ask` boolean (default
-false, see `session.ask`). Starts a session if none runs and opens login:
-buzzers in reach join when their player presses the big button, and the
-bridge admits each one with a number (its stored number if free, else the
-lowest free one). Every player plays visibly until they choose otherwise.
-Reply: `{active, login, channel, anonymity, ask}`.
+| Argument | Type | Meaning |
+|---|---|---|
+| `channel` | 1-13 | radio channel for a new session (default 6) |
+| `anonymity` | `hidden` or `secret` | default: as before, else `hidden`, see [Anonymity](anonymity.md#the-anonymity-mode) |
+| `ask` | boolean | default false, see `session.ask` |
+| `admission` | `auto` or `manual` | default: as before, else `auto`, see [Admission](#admission) |
+| `fleet` | 0-65535 | the fleet the session invites; default: as before, else 0 (every buzzer) |
+
+Starts a session if none runs and opens login: buzzers in reach join when
+their player presses the big button. Every player plays visibly until they
+choose otherwise. Reply: session data `{active, login, channel, anonymity,
+ask, admission, fleet}`, as in [`session.state`](events.md#sessionstate).
+
+When the gateway is connected (`bridge.status`), the bridge already knows
+whether a session runs on it: `state.get` shows it. Send `session.open` to
+start a new one or to open login in the running one.
 
 ### `session.close`
 
 Closes login and ends the asking. Admitted players stay; a player whose
-buzzer restarts joins again by itself. Reply: `{active, login, channel,
-anonymity, ask}`.
+buzzer restarts joins again by itself. Reply: session data.
+
+### `session.admission`
+
+`{mode}`: `auto` or `manual`. Switching to `auto` while login is open admits
+every waiting buzzer. Reply: session data.
 
 ### `session.anonymity`
 
 `{mode}`: `hidden` or `secret`. Changes the anonymity mode from the next
 round on; the running round keeps its mode. Login and the asking stay as
-they are. Reply: `{active, login, channel, anonymity, ask}`.
+they are. Reply: session data.
 
 ### `session.ask`
 
 `{on}`: boolean. `true` asks every player to choose name (Up) or anonymous
 (Down) now and opens login; `false` ends the asking and leaves login as it
 is. Players choose while no round runs. See
-[Anonymity](anonymity.md#choosing). Reply: `{active, login, channel,
-anonymity, ask}`.
+[Anonymity](anonymity.md#choosing). Reply: session data.
 
 ### `session.end`
 
@@ -80,9 +96,39 @@ Releases every buzzer. The session is over once
 [`session.state`](events.md#sessionstate) says `"active": false`, about 5 s
 later.
 
+## Players
+
+### Admission
+
+The bridge admits at any time, login open or closed, a buzzer that is a
+player of the session, a buzzer that restarted and lost its admission, the
+lead device, and a buzzer the hub took into the session from its own menu.
+While login is open it admits every other buzzer that
+joins (admission `auto`), or lets it wait for `player.admit` (`manual`,
+event [`buzzer.waiting`](events.md#buzzerwaiting)). A new player gets its
+stored number if free, else the lowest free one. Each admitted buzzer
+arrives as [`player.joined`](events.md#playerjoined).
+
+### `player.admit`
+
+`{buzzer, number}`: admits a waiting buzzer (`buzzer`: its address).
+`number` 1-999 is optional: without it the buzzer gets its stored number if
+free, else the lowest free one. Reply: `{number}` once the gateway confirms.
+Errors: `unknown_player` (no such buzzer waits), `bad_args` (the number is
+taken), `admit_timeout` (the buzzer did not confirm).
+
+### `player.renumber`
+
+`{player, number}`: gives a player another free number 1-999. Reply:
+`{number}`; [`player.left`](events.md#playerleft) for the old number and
+[`player.joined`](events.md#playerjoined) for the new one come with it.
+`buzzer` stays the same. Errors: `unknown_player`, `bad_args` (the number is
+taken).
+
 ### `player.release`
 
-`{player}`: number. Lets one buzzer leave the session.
+`{player}`: number. Lets one buzzer leave the session. The bridge ignores
+the buzzer's own lines for 5 s after that, then it may join again.
 
 ## Rounds
 
@@ -96,14 +142,17 @@ Starts a new round; the one before it ends. Arguments by preset are in
 | `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
-| `hold` | `free`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation |
+| `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |
+| `allow` | list of `upright`, `sideways`, `sideways-left`, `flat` | the orientations that count, with `hold` `choose`, `auto`, `upright`, `sideways` or `flat` |
 | `meta` | any JSON | kept with the round and repeated in its `round.state` events |
 
 Reply: round data.
 
 ### `round.open`
 
-Opens an announced round. Reply: round data.
+`{startInMs}`: opens an announced round. `startInMs` (0-5000, default 0):
+the round starts this long after the command, the same moment for every
+buzzer. Reply: round data.
 
 ### `round.close`
 
@@ -139,7 +188,8 @@ out. Reply: `{seconds}`.
 
 ### `round.end`
 
-Ends the running round without a new one: the buzzers go to rest. Same as
+`{ended}`: ends the running round without a new one: the buzzers go to
+rest. With `ended: true` they show that a block of the game ended. Same as
 `round.start` with the preset `pause`.
 
 ### `review.set`
@@ -149,6 +199,51 @@ last questions on the buzzer's column, one light per question. Stays on
 until off or the end of the session. Anonymous rounds do not show there.
 Reply: `{on}`.
 
+## Gateway
+
+The device on the USB cable: the hub, or a buzzer that serves as the
+gateway. `gateway.wifi` and `gateway.config` need the feature `config`
+(see [`bridge.status`](events.md#bridgestatus)), else the error
+`unsupported`.
+
+### `gateway.number`
+
+`{number}`: the stored number of the device on the cable. Without `number`
+it reads the number, `null` clears it, 1-999 sets it. Reply: `{number}`
+(null for none).
+
+### `gateway.wifi`
+
+`{ssid, password}`: stores one WiFi network on the device on the cable, in
+place of the ones before. `ssid` 1-32 bytes; `password` empty (open
+network) or 8-63 printable ASCII characters. The device uses it for its
+next update. The password goes to the device only: no event, reply or log
+of the bridge shows it. Reply: `{count}`, the networks stored.
+
+### `gateway.config`
+
+Reads the configuration of the device on the cable. Reply: `{firmware,
+number, wifiCount, target, name, role}`: build, stored number, WiFi
+networks stored, charge target (`store` or `event`), device name, and
+`player` or `teacher`. Fields the gateway does not give are null.
+
+## Fleet
+
+Commands to every buzzer outside a game session, over the radio. They need
+the feature `fleet` (see [`bridge.status`](events.md#bridgestatus)), else
+the error `unsupported`. During a session the gateway refuses every one
+except `fleet.brightness` with `session_active`. Each reply comes once the
+gateway has queued the command; the buzzers report in
+[`fleet.status`](events.md#fleetstatus).
+
+| Command | Arguments | Effect | Reply |
+|---|---|---|---|
+| `fleet.update` | `pr` (optional, 1-65535) | every buzzer installs the newest release, or the build of PR `pr`; a buzzer needs a stored WiFi network for it (`wifi` in `fleet.status`) | `{}` |
+| `fleet.charge` | `target`: `store` (80 %) or `event` (100 %) | the charge target of every buzzer | `{}` |
+| `fleet.off` | | buzzers on battery switch off; those on USB stay on | `{}` |
+| `fleet.maintenance` | `buzzer`: its address | that buzzer opens its maintenance WiFi for 10 minutes | `{}` |
+| `fleet.brightness` | `level` 0-255 (8 is the buzzers' default) | the LED brightness of every buzzer, also of the players in a session | `{level}` |
+
 ## Simulator
 
 Only when the bridge runs the simulator (`--simulate`); see
@@ -156,8 +251,9 @@ Only when the bridge runs the simulator (`--simulate`); see
 
 | Command | Arguments | Reply |
 |---|---|---|
-| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
-| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`) | `{}` |
+| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean), `board` (default `sim`, or a board name), `caps` (list of capability words; default the board's) | `{added}` |
+| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`), `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
+| `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead}]}` |
 
@@ -177,8 +273,14 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `no_round` | no round runs, or the bridge does not know it (after a restart: start a new one) |
 | `bad_round` | the command does not go with this round's preset |
 | `bad_phase` | the round is not in a phase for this command |
-| `bad_field` | the gateway refused a value, e.g. a pseudonym of another round |
+| `bad_field` | the gateway refused a value, e.g. a pseudonym of another round; `field` names it |
 | `round_fixed` | the gateway refused to change a fixed field of a running round |
 | `gateway` | the gateway is not connected or did not answer |
+| `unsupported` | the gateway does not have the feature the command needs, or a player lacks the capability (`caps`) it needs |
 | `no_simulator` | `sim.*` without the simulator |
-| `unknown_player` | no such player or virtual buzzer |
+| `unknown_player` | no such player, waiting buzzer or virtual buzzer |
+
+Any other refusal of the gateway keeps the gateway's code, e.g.
+`session_active`, `busy`, `admit_timeout` or `store_failed`. An error
+caused by a gateway refusal carries `field` when the gateway named one:
+`{"code": "bad_field", "message": "…", "field": "keys"}`.

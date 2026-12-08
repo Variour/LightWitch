@@ -101,7 +101,7 @@ inline InputRule presetRule(RoundType type, uint16_t keyMask, uint8_t min, uint8
             r.firstDown = (uint8_t)(min + (steps ? (steps - 1) / 2 : 0));
             r.repeat = true;
             r.firstOnly = firstOnly;
-            // Enter logs the value in and, once more, releases it.
+            // Enter logs the value in; held for kReleaseHoldMs it releases it.
             r.release = r.confirmKey == Key::Enter && !firstOnly;
             r.sendDelayMs = (uint16_t)(firstOnly ? kScaleCommitMs : kScaleSendDelayMs);
             break;
