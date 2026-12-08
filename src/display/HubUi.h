@@ -1862,14 +1862,6 @@ class HubUi {
             _tri(x + 2, 20, 2, 9, ink);
             x += 16;
         }
-        if (v.role == game::kHubRoleTutor) {
-            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
-            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
-        } else if (v.console) {
-            _disc(x + 3, 21, 3, _c.text2);
-            x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
-        }
-        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         bool signal;
         const char* chip = _chip(v, signal);
         bool warn = !chip && _noKey(v);
@@ -1889,6 +1881,20 @@ class HubUi {
                 _textL(kFontLabel, right - _w(kFontLabel, "SD!", 1), 26, "SD!", _c.accent, 1) + 10;
         }
         _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
+        if (v.role == game::kHubRoleTutor) {
+            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
+            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
+        } else if (v.console) {
+            // The word only where the chip still fits beside it; else the dot.
+            int16_t need =
+                10 + _w(kFontLabel, "KONSOLE", 1) + 10 + (chip ? _w(kFontLabel, chip, 0) + 18 : 0);
+            _disc(x + 3, 21, 3, _c.text2);
+            if (x + need <= right)
+                x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
+            else
+                x += 10;
+        }
+        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         if (chip) {
             int8_t tr = _w(kFontLabel, chip, 1) <= right - x - 18 ? 1 : 0;
             int16_t tx = right - _w(kFontLabel, chip, tr);
@@ -5063,7 +5069,7 @@ class HubUi {
         bool laptop = v.console || v.consoleWaits;
         bool sdAgain = v.sdState != 2 && (!v.sdState || v.logFail);
         // With buttons the logo stays in the header: they fit above the tabs.
-        int16_t ty = kSubY;
+        int16_t ty = kSubY + 6;
         if (!laptop && !sdAgain) {
             _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
             ty = kBodyY + 142;

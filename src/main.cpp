@@ -1717,7 +1717,7 @@ void loop() {
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         // Who is on the cable, the SD card and the session log (Info, header).
-        hubView.linkClient = gameSession.link()->client();
+        strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));
         uint32_t linkClosed = gameSession.link()->closedMs(now);
         hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
         hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;

@@ -133,7 +133,7 @@ struct HubView {
     bool local = false;
     bool consoleWaits = false;
     // The program on the cable, as its `link hello` names it ("" = none named).
-    const char* linkClient = "";
+    char linkClient[24] = "";
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
