@@ -9,6 +9,9 @@
 #include <esp_wifi.h>
 #include <mbedtls/platform.h>
 #include <soc/soc_caps.h>
+#if CONFIG_SPIRAM
+#include <esp_private/esp_psram_mspi.h>
+#endif
 
 #include <new>
 
@@ -706,6 +709,12 @@ static void* tlsCalloc(size_t n, size_t size) {
 static void tlsMemoryInPsram() {
 #if CONFIG_SPIRAM
     if (!psramFound()) return;
+#if ESP_PSRAM_MSPI_MB_WORKAROUND
+    // The ESP32-C5 needs a memory barrier before DMA reads what the CPU wrote
+    // to PSRAM (TLS's AES reads its records there). Its setup at boot runs
+    // before PSRAM is in the heap, so set it up again now.
+    esp_psram_mspi_mb_init();
+#endif
     mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
     Logger::i("[sys] TLS memory in PSRAM");
 #endif
