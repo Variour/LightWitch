@@ -90,6 +90,14 @@ test('network.status, network.offer and network.pair: the network key of the dev
   assert.equal(s.keyed, true);
   assert.equal(s.network, '5a3c');
   assert.deepEqual(s.keyless, []);
+  const keyless = Array.from({ length: 12 }, (_, i) => ({
+    mac: `aa:bb:cc:dd:ee:${String(i).padStart(2, '0')}`, name: `buzzer-${i}`, board: 'buzzerboard-rev1', version: '1.0.0', rssi: -60, age: i,
+  }));
+  t.bridge.sim.net.keyless = keyless;
+  const k = (await t.run('network.status')).data.keyless;
+  assert.equal(k.length, 12);
+  assert.deepEqual(k[11], { buzzer: 'aa:bb:cc:dd:ee:11', name: 'buzzer-11', board: 'buzzerboard-rev1', version: '1.0.0', rssi: -60, age: 11 });
+  t.bridge.sim.net.keyless = [];
   assert.deepEqual((await t.run('network.offer')).data, { created: false, network: '5a3c', seconds: 10 });
   assert.deepEqual((await t.run('network.pair', { on: true })).data, { phase: 'searching', buzzer: null, name: null, directions: null });
   assert.equal((await t.run('network.pair', {})).error.code, 'bad_args');
