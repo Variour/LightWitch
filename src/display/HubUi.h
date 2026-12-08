@@ -3018,15 +3018,32 @@ class HubUi {
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
         int16_t nx =
             kPad + 44 + _textL(kFontBodyBold, kPad + 44, y + 20, buf, reach ? _c.text : _c.muted);
+        // The runtime left goes in the first line at the right.
+        bool runtime = d.battery != game::kNoBattery && !d.usb && d.runtimeMin;
         // The firmware version beside the name, "veraltet" in the accent.
         char ver[24];
         if (_version(d, ver, sizeof(ver))) {
             char fit[40];
             snprintf(fit, sizeof(fit) - 3, d.outdated ? "veraltet · %s" : "%s", ver);
-            _fitText(kFontSmall, fit, W - kPad - 40 - (nx + 8));
+            _fitText(kFontSmall, fit, W - kPad - (runtime ? 100 : 40) - (nx + 8));
             _textL(kFontSmall, nx + 8, y + 20, fit, d.outdated ? _c.accent : _c.muted);
         }
-        // State line.
+        // Battery and signal at the right (owner, 2026-12-08): a device on
+        // the cable charges; USB-MODE only with a computer on its data
+        // lines. On battery the percentage and the runtime left (HubEnergy).
+        int16_t rx = W - kPad - 12;
+        char bat[16] = "";
+        if (d.battery != game::kNoBattery) {
+            if (runtime)
+                _runtime(d.runtimeMin, bat, sizeof(bat));
+            else
+                snprintf(bat, sizeof(bat),
+                         d.usbData ? "USB-MODE"
+                         : d.usb   ? "LÄDT"
+                                   : "%u %%",
+                         d.battery);
+        }
+        // State line, up to the text at the right.
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(d));
         if (d.teacher && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
@@ -3037,16 +3054,18 @@ class HubUi {
         char path[24];
         if (len < sizeof(buf) && _meshPath(v, d, path, sizeof(path)))
             snprintf(buf + len, sizeof(buf) - len, " · %s", path);
-        _fitText(kFontSmall, buf, W - 2 * kPad - 44 - 76);
+        int16_t bw = bat[0] ? _w(kFontSmall, bat) + 8 : 0;
+        _fitText(kFontSmall, buf, rx - 30 - bw - (kPad + 44));
         _textL(kFontSmall, kPad + 44, y + 37, buf, _c.muted);
-        // Battery and signal at the right.
-        int16_t rx = W - kPad - 12;
         _signal(rx - 22, y + 10, d.rssi, reach);
         _battery(rx - 22, y + 29, d);
-        if (d.battery != game::kNoBattery) {
-            // Owner, 2026-12-08: a device on the cable charges.
-            snprintf(buf, sizeof(buf), d.usb ? "LÄDT" : "%u %%", d.battery);
-            _textR(kFontSmall, rx - 30, y + 39, buf, _low(d) ? _c.accent : _c.muted);
+        if (bat[0]) {
+            uint16_t ink = _low(d) || d.warn ? _c.accent : _c.muted;
+            if (runtime) {
+                snprintf(buf, sizeof(buf), "%u %%", d.battery);
+                _textR(kFontSmall, rx - 30, y + 20, buf, ink);
+            }
+            _textR(kFontSmall, rx - 30, y + 39, bat, ink);
         }
         _tri(W - kPad - 3, y + kRowH / 2, 1, 8, _c.muted);
         _hit(0, y, W, kRowH, act, i);
@@ -3204,9 +3223,16 @@ class HubUi {
             snprintf(buf + len, sizeof(buf) - len, d->outdated ? " · %s, veraltet" : " · %s", ver);
         _textL(kFontSmall, kPad, kBodyY + 64, buf, _c.text2);
         len = 0;
-        if (d->battery != game::kNoBattery)
-            len += snprintf(buf, sizeof(buf), "Akku %u %%%s", d->battery, d->usb ? " (USB)" : "");
-        else
+        if (d->battery != game::kNoBattery) {
+            char t[16] = "";
+            if (!d->usb && d->runtimeMin) _runtime(d->runtimeMin, t, sizeof(t));
+            len += snprintf(buf, sizeof(buf), "Akku %u %%%s%s", d->battery,
+                            d->usbData ? ", USB-MODE"
+                            : d->usb   ? ", lädt"
+                            : t[0]     ? ", noch "
+                                       : "",
+                            t);
+        } else
             len += snprintf(buf, sizeof(buf), "Akku –");
         len += snprintf(buf + len, sizeof(buf) - len, " · %d dBm", d->rssi);
         if (d->lage && len < sizeof(buf))
@@ -3307,11 +3333,11 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "Stand vor %lu h", (unsigned long)(a / 3600));
             _textR(kFontSmall, W - kPad, kBodyY + 64, buf, _c.muted);
         }
-        int16_t y = kBodyY + 78;
+        int16_t y = kBodyY + 76;
         auto row = [&](const char* k, const char* val) {
             _textL(kFontSmall, kPad, y + 17, k, _c.muted);
             _textL(kFontBody, kPad + 118, y + 17, val, _c.text);
-            y += 26;
+            y += 24;
         };
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", d->mac[0], d->mac[1], d->mac[2],
                  d->mac[3], d->mac[4], d->mac[5]);
@@ -3345,6 +3371,28 @@ class HubUi {
         }
         snprintf(buf, sizeof(buf), "%d dBm", d->rssi);
         row("Signal am Hub", buf);
+        // The battery (owner, 2026-12-08): state, runtime left, what it draws
+        // and the capacity learned so far (HubEnergy).
+        if (d->battery != game::kNoBattery) {
+            char t[16];
+            if (d->usbData)
+                snprintf(buf, sizeof(buf), "%u %%, USB-MODE", d->battery);
+            else if (d->usb)
+                snprintf(buf, sizeof(buf), "%u %%, lädt", d->battery);
+            else if (d->runtimeMin) {
+                _runtime(d->runtimeMin, t, sizeof(t));
+                snprintf(buf, sizeof(buf), "%u %%, noch %s", d->battery, t);
+            } else
+                snprintf(buf, sizeof(buf), "%u %%", d->battery);
+            row("Akku", buf);
+            if (d->drainMa || d->capMah) {
+                size_t l = d->drainMa ? snprintf(buf, sizeof(buf), "%u mA", d->drainMa)
+                                      : snprintf(buf, sizeof(buf), "–");
+                if (d->capMah && l < sizeof(buf))
+                    snprintf(buf + l, sizeof(buf) - l, " · %u mAh", d->capMah);
+                row("Verbrauch", buf);
+            }
+        }
         _cmdButton(W - kPad - 110, kBodyY + 12, 110, 32, "ABFRAGEN", Btn::Secondary,
                    _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Info, 0, d->mac));
     }
@@ -3376,6 +3424,14 @@ class HubUi {
         _textL(kFontHead, x, kBodyY + 34, title, _c.text);
         _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
         return kBodyY + 78;
+    }
+
+    // "35 min", "3:20 h".
+    static void _runtime(uint16_t min, char* out, size_t len) {
+        if (min < 60)
+            snprintf(out, len, "%u min", min);
+        else
+            snprintf(out, len, "%u:%02u h", min / 60, min % 60);
     }
 
     void _infoRow(int16_t& y, const char* k, const char* val, uint16_t c) {
