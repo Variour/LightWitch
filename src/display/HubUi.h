@@ -12,10 +12,9 @@
 #include "../mesh/MeshTestRender.h"
 #include "AaFont.h"
 #include "HubBoard.h"
+#include "HubLook.h"
 #include "HubView.h"
-#include "fonts/OzFonts.h"
-#include "fonts/OzIcons.h"
-#include "fonts/OzLogo.h"
+#include "fonts/HubFonts.h"
 
 namespace display {
 using namespace fonts;
@@ -27,9 +26,10 @@ constexpr uint16_t hex565(uint32_t c) {
     return rgb565((uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c);
 }
 
-// Hub display (FEATURE_DISPLAY) in the Oldzoom look, dark like the console
-// (Timo, 2026-12-07): Retro-Blau surfaces, Barlow, small radii, hairlines,
-// amber only for what can be pressed or is active. Portrait 320 x 480:
+// Hub display (FEATURE_DISPLAY): dark surfaces, Barlow, small radii,
+// hairlines, the accent colour only for what can be pressed or is active.
+// Colours, logo and the devices' figures come from the SD card (HubLook);
+// without them the hub draws its neutral look. Portrait 320 x 480:
 //   header  y 0-40    session, state of the round
 //   strip   y 40-80   every device as a numbered tile, on every page
 //   body    y 80-428  the page or a sheet over it
@@ -65,6 +65,8 @@ class HubUi {
 
     // The mesh router (src/mesh/MeshRoute.h) for the Funk page.
     void setMesh(meshnet::Router* r) { _mesh = r; }
+    // Colours, logo and figures from the SD card.
+    void setLook(const HubLook* l) { _look = l; }
 
     // No USB power at the hub's USB-C port (AXP2101), see HubBoard.
     bool usbPowerLost() { return _board.usbPowerLost(); }
@@ -83,20 +85,20 @@ class HubUi {
     // normal pages follow with the next tick()).
     void showSdUpdate(int percent) {
         if (!_ok) return;
-        _fill(0, 0, W, H, kBg);
-        _textC(kOzTitle, W / 2, 200, percent < 0 ? "Update fehlgeschlagen" : "Update von SD-Karte",
-               kText);
+        _fill(0, 0, W, H, _c.bg);
+        _textC(kFontTitle, W / 2, 200,
+               percent < 0 ? "Update fehlgeschlagen" : "Update von SD-Karte", _c.text);
         if (percent < 0) {
-            _textC(kOzBody, W / 2, 240, "Die Datei endet jetzt auf .failed,", kMuted);
-            _textC(kOzBody, W / 2, 262, "der Hub startet wie bisher.", kMuted);
+            _textC(kFontBody, W / 2, 240, "Die Datei endet jetzt auf .failed,", _c.muted);
+            _textC(kFontBody, W / 2, 262, "der Hub startet wie bisher.", _c.muted);
         } else {
             const int16_t bw = W - 4 * kPad, bx = 2 * kPad, by = 224;
-            _frame->drawRect(bx, by, bw, 14, kLine2);
-            _fill(bx + 2, by + 2, (int16_t)((bw - 4) * percent / 100), 10, kAmber);
+            _frame->drawRect(bx, by, bw, 14, _c.line2);
+            _fill(bx + 2, by + 2, (int16_t)((bw - 4) * percent / 100), 10, _c.accent);
             char buf[8];
             snprintf(buf, sizeof(buf), "%d %%", percent);
-            _textC(kOzHead, W / 2, by + 48, buf, kText);
-            _textC(kOzBody, W / 2, by + 74, "Nicht ausschalten", kMuted);
+            _textC(kFontHead, W / 2, by + 48, buf, _c.text);
+            _textC(kFontBody, W / 2, by + 74, "Nicht ausschalten", _c.muted);
         }
         _flush();
         if (percent < 0) delay(kSdFailMs);
@@ -148,29 +150,17 @@ class HubUi {
     static constexpr uint32_t kSdFailMs = 5000;
     static constexpr uint8_t kIdentifyS = 20;
 
-    // Oldzoom (oldzoom-stil): Retro-Blau #173478 / #0f2557, traces #2c4c98 /
-    // #3d5fb6, print #e8edf8, Zinn #a9aeb8, Bernstein #ffb000 only for
-    // actions and signals, Platinengrün #2f6e4f right, Kupfer #b8693d wrong.
-    static constexpr uint16_t kBg = hex565(0x0f2557);
-    static constexpr uint16_t kPanel = hex565(0x173478);
-    static constexpr uint16_t kLine = hex565(0x2c4c98);
-    static constexpr uint16_t kLine2 = hex565(0x3d5fb6);
-    static constexpr uint16_t kText = hex565(0xffffff);
-    static constexpr uint16_t kText2 = hex565(0xe8edf8);
-    static constexpr uint16_t kMuted = hex565(0xa9aeb8);
-    static constexpr uint16_t kGrey = hex565(0x686a79);
-    static constexpr uint16_t kAmber = hex565(0xffb000);
-    static constexpr uint16_t kInk = hex565(0x2b2c36);
-    static constexpr uint16_t kRight = hex565(0x2f6e4f);
-    static constexpr uint16_t kWrong = hex565(0xb8693d);
-    static constexpr uint16_t kRightHi = hex565(0x4fb07c);  // "richtig" on the dark surface
-    // Device colours (cap colours, buzzer-icons/namensliste.csv) by the last
-    // digit of the device's number: 1 Blau ... 9 Violett, 0 Weiß.
-    static constexpr uint16_t kCap[10] = {
-        hex565(0x848da4), hex565(0x0068ff), hex565(0xff7000), hex565(0x00d450), hex565(0xff20b0),
-        hex565(0xffcb00), hex565(0x00dcc8), hex565(0xff0420), hex565(0x98ff00), hex565(0x8520ff)};
-    // Light caps (Gelb, Türkis, Lime): the number in dark ink.
-    static constexpr uint16_t kCapLight = 1u << 5 | 1u << 6 | 1u << 8;
+    // The screen's colours: the neutral look of the firmware, replaced
+    // colour by colour from /stil/stil.json on the SD card (HubLook).
+    struct Colours {
+        uint16_t bg, panel, line, line2, text, text2, muted, grey, accent, ink, right, wrong,
+            rightHi;
+    };
+    static constexpr Colours kNeutral = {
+        hex565(0x16191e), hex565(0x22262d), hex565(0x353b45), hex565(0x4b5360), hex565(0xffffff),
+        hex565(0xe6e8eb), hex565(0xa3a9b3), hex565(0x666d78), hex565(0xf5a524), hex565(0x1d2026),
+        hex565(0x2e7d4f), hex565(0xb4532a), hex565(0x5cc28a)};
+    static inline Colours _c = kNeutral;
     // The keys' LED colours (Timo, 2026-11-28): up green, right blue, down
     // red, left yellow, as on the devices and the console.
     static constexpr uint16_t kKeyCol[4] = {hex565(0x35d07f), hex565(0x4aa8ff), hex565(0xff5a52),
@@ -224,6 +214,8 @@ class HubUi {
 
     HubBoard _board;
     meshnet::Router* _mesh = nullptr;
+    const HubLook* _look = nullptr;
+    uint16_t _lookGen = 0xFFFF;
     GFXcanvas16* _frame = nullptr;
     uint16_t* _px = nullptr;
     uint16_t* _last = nullptr;
@@ -713,17 +705,29 @@ class HubUi {
         _poly(b, 4, c);
     }
 
-    // The oldzoom aperture (fonts/OzLogo.h): lamella id in the high nibble,
-    // coverage in the low one. One lamella in amber.
-    void _logo(const uint8_t* data, uint16_t size, int16_t x0, int16_t y0, uint16_t c) {
-        for (uint16_t y = 0; y < size; y++)
-            for (uint16_t x = 0; x < size; x++) {
-                uint8_t v = data[(size_t)y * size + x];
+    // The card's logo (HubLook): colour index 0 in c, 1-15 the file's
+    // colours.
+    void _logo(const HubLook::Logo& l, int16_t x0, int16_t y0, uint16_t c) {
+        for (uint16_t y = 0; y < l.h; y++)
+            for (uint16_t x = 0; x < l.w; x++) {
+                uint8_t v = l.px[(size_t)y * l.w + x];
                 uint8_t a = v & 0x0F;
                 if (!a) continue;
                 uint8_t id = v >> 4;
-                _blend(x0 + x, y0 + y, id == 1 ? kAmber : c, (uint8_t)(a * 16 / 15));
+                _blend(x0 + x, y0 + y, id ? _look->logoColour(id) : c, (uint8_t)(a * 16 / 15));
             }
+    }
+
+    // Logo i of the card in the box (centred, or at its right edge), else
+    // the neutral mark: a ring with a dot, the buzzer seen from above.
+    void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false) {
+        const HubLook::Logo* l = _look ? _look->logo(i) : nullptr;
+        if (l)
+            return _logo(*l, right ? x + w - l->w : x + (w - l->w) / 2, y + (h - l->h) / 2,
+                         _c.text2);
+        int16_t r = (w < h ? w : h) / 2 - 2, cx = right ? x + w - r - 2 : x + w / 2, cy = y + h / 2;
+        _ring(cx, cy, r, r - (r > 20 ? 7 : 3), _c.text2);
+        _disc(cx, cy, r / 3, _c.accent);
     }
 
     // ── Text ─────────────────────────────────────────────────────────────────
@@ -740,9 +744,9 @@ class HubUi {
     static int16_t _w(const AaFont& f, const char* s, int8_t tr = 0) {
         return AaText::width(f, s, tr);
     }
-    // Section label: caps, tracked, Zinn (as on the console).
-    void _label(int16_t x, int16_t y, const char* s, uint16_t c = kMuted) {
-        _textL(kOzLabel, x, y, s, c, 1);
+    // Section label: caps, tracked, muted (as on the console).
+    void _label(int16_t x, int16_t y, const char* s, uint16_t c = _c.muted) {
+        _textL(kFontLabel, x, y, s, c, 1);
     }
 
     // Greedy word wrap; returns the baseline after the last line.
@@ -873,28 +877,28 @@ class HubUi {
         uint16_t fill, edge, ink;
         switch (style) {
             case Btn::Primary:
-                fill = down ? kText2 : kAmber, edge = fill, ink = kInk;
+                fill = down ? _c.text2 : _c.accent, edge = fill, ink = _c.ink;
                 break;
             case Btn::Right:
-                fill = down ? kText2 : kRight, edge = fill, ink = down ? kInk : kText;
+                fill = down ? _c.text2 : _c.right, edge = fill, ink = down ? _c.ink : _c.text;
                 break;
             case Btn::Wrong:
-                fill = down ? kText2 : kWrong, edge = fill, ink = down ? kInk : kText;
+                fill = down ? _c.text2 : _c.wrong, edge = fill, ink = down ? _c.ink : _c.text;
                 break;
             case Btn::Quiet:
-                fill = down ? kPanel : kBg, edge = kLine2, ink = kText2;
+                fill = down ? _c.panel : _c.bg, edge = _c.line2, ink = _c.text2;
                 break;
             case Btn::Off:
-                fill = kBg, edge = kLine, ink = kGrey;
+                fill = _c.bg, edge = _c.line, ink = _c.grey;
                 break;
             default:
-                fill = down ? kLine2 : kPanel, edge = kLine2, ink = kText;
+                fill = down ? _c.line2 : _c.panel, edge = _c.line2, ink = _c.text;
                 break;
         }
         _frame->fillRoundRect(x, y, w, h, 2, fill);
         _frame->drawRoundRect(x, y, w, h, 2, edge);
-        bool big = h >= 40 && _w(kOzHead, label) <= w - 10;
-        const AaFont& f = big ? kOzHead : kOzLabel;
+        bool big = h >= 40 && _w(kFontHead, label) <= w - 10;
+        const AaFont& f = big ? kFontHead : kFontLabel;
         int16_t base = y + (h + AaText::capHeight(f)) / 2;
         _textC(f, x + w / 2, base, label, ink, big ? 0 : 1);
         return style == Btn::Off ? nullptr : _hit(x, y, w, h, act, a);
@@ -914,41 +918,38 @@ class HubUi {
         return t;
     }
 
-    // A device's colour from the number in its name, else its number; none
-    // for an anonymous device (its colour would name it).
-    static bool _capColour(const HubDev& d, uint16_t& c, bool& light) {
-        uint16_t no = d.nameNo ? d.nameNo : d.n;
-        if (d.anonymous || !no) return false;
-        c = kCap[no % 10];
-        light = kCapLight & (1u << (no % 10));
-        return true;
+    // The figure a device shows: the number in its name, else its number.
+    static uint16_t _figureNo(const HubDev& d) { return d.nameNo ? d.nameNo : d.n; }
+
+    // The device's figure from the card (HubLook); none for an anonymous
+    // device (its colour would name it) or without a card.
+    const HubLook::Figure* _figure(const HubDev& d) const {
+        uint16_t no = _figureNo(d);
+        if (d.anonymous || !no || !_look) return nullptr;
+        return _look->figure(no);
     }
 
-    // The device's mark (owner, 2026-12-07: the participating buzzers in
-    // their colours and pictograms, as on the screen): a disc in its colour
-    // with the pictogram of its name number (fonts/OzIcons.h), white as on
-    // the cap; the number where there is no pictogram or the circle is too
-    // small. Faded when it is out of reach; anonymous devices stay neutral.
+    // The device's mark: a disc in its figure's colour with the figure's
+    // pictogram in the figure's ink, the number where there is no
+    // pictogram at that size; a neutral disc with the number without a
+    // figure. Faded when it is out of reach.
     void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach, const AaFont& f) {
-        uint16_t c, ink;
-        bool light;
-        if (_capColour(d, c, light)) {
-            uint16_t disc = reach ? c : AaText::blend(kBg, c, 5);
+        uint16_t ink;
+        if (const HubLook::Figure* fig = _figure(d)) {
+            uint16_t disc = reach ? fig->colour : AaText::blend(_c.bg, fig->colour, 5);
+            ink = reach ? fig->ink : AaText::blend(disc, fig->ink, 8);
             _disc(cx, cy, r, disc);
-            const uint8_t* icon = d.nameNo ? fonts::ozIcon(d.nameNo, (uint8_t)(2 * r)) : nullptr;
-            if (icon) {
-                uint16_t white = reach ? kText : AaText::blend(disc, kText, 8);
+            if (const uint8_t* icon = _look->icon(_figureNo(d), (uint8_t)(2 * r))) {
                 for (int16_t y = 0; y < 2 * r; y++)
                     for (int16_t x = 0; x < 2 * r; x++)
                         if (uint8_t a = icon[y * 2 * r + x])
-                            _blend(cx - r + x, cy - r + y, white, (uint8_t)(a * 16 / 15));
+                            _blend(cx - r + x, cy - r + y, ink, (uint8_t)(a * 16 / 15));
                 return;
             }
-            ink = !reach ? kText2 : light ? kBg : kText;
         } else {
-            _disc(cx, cy, r, reach ? kPanel : kBg);
-            _ring(cx, cy, r, r - 1, reach ? kLine2 : kGrey);
-            ink = reach ? kText : kMuted;
+            _disc(cx, cy, r, reach ? _c.panel : _c.bg);
+            _ring(cx, cy, r, r - 1, reach ? _c.line2 : _c.grey);
+            ink = reach ? _c.text : _c.muted;
         }
         char num[8];
         if (d.n)
@@ -961,17 +962,17 @@ class HubUi {
     // The device's mark in a list or card; a teacher gets a second circle.
     void _badge(int16_t cx, int16_t cy, int16_t r, const HubDev& d) {
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
-        _devMark(cx, cy, r, d, reach, r >= 14 ? kOzHead : kOzLabel);
-        if (d.teacher) _ring(cx, cy, r + 4, r + 3, reach ? kText2 : kGrey);
+        _devMark(cx, cy, r, d, reach, r >= 14 ? kFontHead : kFontLabel);
+        if (d.teacher) _ring(cx, cy, r + 4, r + 3, reach ? _c.text2 : _c.grey);
     }
 
     // Battery: outline, fill by percent, amber when low.
     void _battery(int16_t x, int16_t y, const HubDev& d) {
-        _rect(x, y, 20, 10, kMuted);
-        _fill(x + 20, y + 3, 2, 4, kMuted);
+        _rect(x, y, 20, 10, _c.muted);
+        _fill(x + 20, y + 3, 2, 4, _c.muted);
         if (d.battery == game::kNoBattery) return;
         int16_t w = (int16_t)(16 * d.battery / 100);
-        _fill(x + 2, y + 2, w < 1 ? 1 : w, 6, _low(d) ? kAmber : kText2);
+        _fill(x + 2, y + 2, w < 1 ? 1 : w, 6, _low(d) ? _c.accent : _c.text2);
     }
 
     // Signal: four bars by RSSI.
@@ -979,7 +980,7 @@ class HubUi {
         uint8_t bars = !heard ? 0 : rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
         for (uint8_t i = 0; i < 4; i++) {
             int16_t h = 4 + 3 * i;
-            uint16_t c = i < bars ? (bars == 1 ? kAmber : kText2) : kLine2;
+            uint16_t c = i < bars ? (bars == 1 ? _c.accent : _c.text2) : _c.line2;
             _fill(x + i * 5, y + 13 - h, 3, h, c);
         }
     }
@@ -987,16 +988,28 @@ class HubUi {
     // Warning sign in amber, standing on baseline y; returns its width.
     int16_t _warn(int16_t x, int16_t y) {
         float p[6] = {x + 6.5f, (float)y - 11, x + 13.0f, (float)y, (float)x, (float)y};
-        _poly(p, 3, kAmber);
-        _fill(x + 6, y - 7, 2, 4, kInk);
-        _fill(x + 6, y - 2, 2, 1, kInk);
+        _poly(p, 3, _c.accent);
+        _fill(x + 6, y - 7, 2, 4, _c.ink);
+        _fill(x + 6, y - 2, 2, 1, _c.ink);
         return 17;
     }
 
     // ── Frame ────────────────────────────────────────────────────────────────
+    // The card's colours over the neutral ones, once per new look.
+    void _applyLook() {
+        if (!_look || _look->generation() == _lookGen) return;
+        _lookGen = _look->generation();
+        _c = kNeutral;
+        uint16_t* slot[HubLook::kColourCount] = {
+            &_c.bg,   &_c.panel,  &_c.line, &_c.line2, &_c.text,  &_c.text2,  &_c.muted,
+            &_c.grey, &_c.accent, &_c.ink,  &_c.right, &_c.wrong, &_c.rightHi};
+        for (uint8_t i = 0; i < HubLook::kColourCount; i++) _look->colour(i, *slot[i]);
+    }
+
     void _draw(const HubView& v) {
+        _applyLook();
         _hitCount = 0;
-        _fill(0, 0, W, H, kBg);
+        _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
         _drawStrip(v);
         switch (_sheet) {
@@ -1081,25 +1094,25 @@ class HubUi {
             snprintf(buf, sizeof(buf), "SITZUNG %u", v.sessionId);
         else
             snprintf(buf, sizeof(buf), "KEINE SITZUNG");
-        int16_t x = _textL(kOzLabel, kPad, 26, buf, kMuted, 1) + kPad + 8;
+        int16_t x = _textL(kFontLabel, kPad, 26, buf, _c.muted, 1) + kPad + 8;
         if (v.console) {
-            _disc(x + 3, 21, 3, kText2);
-            _textL(kOzLabel, x + 10, 26, "KONSOLE", kText2, 1);
+            _disc(x + 3, 21, 3, _c.text2);
+            _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1);
         }
         bool signal;
         const char* chip = _chip(v, signal);
         if (chip) {
-            int16_t tw = _w(kOzLabel, chip, 1), cw = tw + (signal ? 30 : 18);
+            int16_t tw = _w(kFontLabel, chip, 1), cw = tw + (signal ? 30 : 18);
             int16_t cx = W - kPad - cw;
-            _rect(cx, 8, cw, 24, kLine2);
+            _rect(cx, 8, cw, 24, _c.line2);
             int16_t tx = cx + 9;
             if (signal) {
-                _disc(cx + 13, 20, 4, kAmber);
+                _disc(cx + 13, 20, 4, _c.accent);
                 tx += 12;
             }
-            _textL(kOzLabel, tx, 26, chip, kText, 1);
+            _textL(kFontLabel, tx, 26, chip, _c.text, 1);
         }
-        _hline(0, kHeadH - 1, W, kLine);
+        _hline(0, kHeadH - 1, W, _c.line);
     }
 
     // Every device as a tile: lit when it answered, Platinengrün / Kupfer
@@ -1112,11 +1125,11 @@ class HubUi {
             const HubDev& d = v.dev[i];
             if (v.session ? d.inSession : d.state != HubDev::State::Gone) idx[count++] = i;
         }
-        _hline(0, kStripY + kStripH - 1, W, kLine);
+        _hline(0, kStripY + kStripH - 1, W, _c.line);
         if (!count) {
-            _textL(kOzSmall, kPad, kStripY + 25,
+            _textL(kFontSmall, kPad, kStripY + 25,
                    v.session ? "Noch kein Gerät in der Sitzung" : "Kein Gerät in Reichweite",
-                   kMuted);
+                   _c.muted);
             return;
         }
         int16_t t = 26, gap = 3;
@@ -1134,21 +1147,21 @@ class HubUi {
             int16_t cx = x + t / 2, cy = y + t / 2, r = t / 2;
             bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
             // Inside the ring: the mark; the ring around it: answered or result.
-            _devMark(cx, cy, r - 3, d, reach, t >= 22 && d.n < 100 ? kOzLabel : kOzSmall);
+            _devMark(cx, cy, r - 3, d, reach, t >= 22 && d.n < 100 ? kFontLabel : kFontSmall);
             if (d.outcome == 1)
-                _ring(cx, cy, r, r - 2, kRightHi);
+                _ring(cx, cy, r, r - 2, _c.rightHi);
             else if (d.outcome == 2)
-                _ring(cx, cy, r, r - 2, kWrong);
+                _ring(cx, cy, r, r - 2, _c.wrong);
             else if (roundOpen && d.answered)
-                _ring(cx, cy, r, r - 2, kText);
+                _ring(cx, cy, r, r - 2, _c.text);
             else if (!reach)
                 for (uint8_t i = 0; i < 12; i += 2)
-                    _segment(cx, cy, r, r - 1, i * 30.0f, i * 30.0f + 15, kGrey);
-            if (d.teacher) _ring(cx, cy, r + 2, r + 1, kText2);
+                    _segment(cx, cy, r, r - 1, i * 30.0f, i * 30.0f + 15, _c.grey);
+            if (d.teacher) _ring(cx, cy, r + 2, r + 1, _c.text2);
             if (d.state == HubDev::State::Parked) {
-                for (int16_t i = 3; i < t - 3; i++) _blend(x + i, y + t - 1 - i, kText2, 10);
+                for (int16_t i = 3; i < t - 3; i++) _blend(x + i, y + t - 1 - i, _c.text2, 10);
             }
-            if (_low(d)) _fill(x + 4, y + t + 1, t - 8, 2, kAmber);
+            if (_low(d)) _fill(x + 4, y + t + 1, t - 8, 2, _c.accent);
             Hit* h = _hit(x - 1, kStripY, t + gap, kStripH, Act::Card, idx[k]);
             (void)h;
         }
@@ -1156,33 +1169,33 @@ class HubUi {
             char m[8];
             snprintf(m, sizeof(m), "+%u", count - shown);
             int16_t x = kPad + shown * (t + gap);
-            _textC(kOzLabel, x + t / 2, y + (t + 11) / 2, m, kMuted);
+            _textC(kFontLabel, x + t / 2, y + (t + 11) / 2, m, _c.muted);
             _hit(x, kStripY, t, kStripH, Act::Tab, (uint8_t)Page::Devices);
         }
     }
 
     void _drawTabs() {
         static const char* kNames[4] = {"Live", "Geräte", "Funk", "Hub"};
-        _fill(0, kTabY, W, kTabH, kBg);
-        _hline(0, kTabY, W, kLine);
+        _fill(0, kTabY, W, kTabH, _c.bg);
+        _hline(0, kTabY, W, _c.line);
         int16_t tw = W / 4;
         for (uint8_t i = 0; i < 4; i++) {
             bool active = (uint8_t)_page == i;
-            if (active) _fill(i * tw + 14, kTabY, tw - 28, 3, kAmber);
-            _textC(kOzHead, i * tw + tw / 2, kTabY + 34, kNames[i], active ? kText : kMuted);
+            if (active) _fill(i * tw + 14, kTabY, tw - 28, 3, _c.accent);
+            _textC(kFontHead, i * tw + tw / 2, kTabY + 34, kNames[i], active ? _c.text : _c.muted);
             _hit(i * tw, kTabY, tw, kTabH, Act::Tab, i);
         }
     }
 
     // Body title with an optional close cross at the right.
     void _title(const char* s, bool close) {
-        _textL(kOzTitle, kPad, kBodyY + 36, s, kText);
+        _textL(kFontTitle, kPad, kBodyY + 36, s, _c.text);
         if (close) {
             int16_t x = W - kPad - 36, y = kBodyY + 10;
-            _rect(x, y, 36, 32, kLine2);
+            _rect(x, y, 36, 32, _c.line2);
             for (int8_t o = -1; o <= 1; o++) {
-                _frame->drawLine(x + 11 + o, y + 9, x + 25 + o, y + 23, kText2);
-                _frame->drawLine(x + 25 + o, y + 9, x + 11 + o, y + 23, kText2);
+                _frame->drawLine(x + 11 + o, y + 9, x + 25 + o, y + 23, _c.text2);
+                _frame->drawLine(x + 25 + o, y + 9, x + 11 + o, y + 23, _c.text2);
             }
             _hit(x - 8, y - 6, 52, 44, Act::Close);
         }
@@ -1191,8 +1204,8 @@ class HubUi {
     // Back arrow at the top left; returns the x after it.
     int16_t _back() {
         int16_t x = kPad, y = kBodyY + 10;
-        _rect(x, y, 32, 32, kLine2);
-        _tri(x + 15, y + 16, 3, 12, kText2);
+        _rect(x, y, 32, 32, _c.line2);
+        _tri(x + 15, y + 16, 3, 12, _c.text2);
         _hit(x - 6, y - 6, 48, 46, Act::Close);
         return x + 44;
     }
@@ -1269,13 +1282,13 @@ class HubUi {
     // before a session.
     void _groupLine(const HubView& v, int16_t y, bool change) {
         char buf[64];
-        _rect(kPad, y, W - 2 * kPad, 40, kLine);
-        _folder(kPad + 10, y + 12, v.group[0] ? kText2 : kGrey);
+        _rect(kPad, y, W - 2 * kPad, 40, _c.line);
+        _folder(kPad + 10, y + 12, v.group[0] ? _c.text2 : _c.grey);
         _label(kPad + 42, y + 17, "GRUPPE");
-        _groupFit(kOzBodyBold, v.group, buf, sizeof(buf) - 3, W - 2 * kPad - 42 - 80);
-        _textL(kOzBodyBold, kPad + 42, y + 34, buf, v.group[0] ? kText : kMuted);
+        _groupFit(kFontBodyBold, v.group, buf, sizeof(buf) - 3, W - 2 * kPad - 42 - 80);
+        _textL(kFontBodyBold, kPad + 42, y + 34, buf, v.group[0] ? _c.text : _c.muted);
         if (!change) return;
-        _textR(kOzLabel, W - kPad - 12, y + 26, "ÄNDERN", kAmber, 1);
+        _textR(kFontLabel, W - kPad - 12, y + 26, "ÄNDERN", _c.accent, 1);
         _hit(kPad, y, W - 2 * kPad, 40, Act::Sheet, (uint8_t)Sheet::Group);
     }
 
@@ -1284,14 +1297,14 @@ class HubUi {
         char buf[64];
         _title("Gruppe", true);
         if (!v.groupCard) {
-            _textL(kOzBody, kPad, kBodyY + 96, "Keine SD-Karte.", kText);
-            _textL(kOzSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
-                   kMuted);
-            _textL(kOzSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", kMuted);
+            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
+                   _c.muted);
+            _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
             return;
         }
-        _textL(kOzSmall, kPad, kBodyY + 60, "Gespielt zählt für die Ebene, darunter und darüber.",
-               kMuted);
+        _textL(kFontSmall, kPad, kBodyY + 60, "Gespielt zählt für die Ebene, darunter und darüber.",
+               _c.muted);
         const int16_t rowH = 36, step = 40, top = kBodyY + 70;
         const uint8_t perPage = 5;
         uint8_t count = (uint8_t)(v.groupCount + 1);
@@ -1305,12 +1318,12 @@ class HubUi {
             uint8_t depth = at == 0 ? 0 : (uint8_t)(v.groupDepth[at - 1] + 1);
             int16_t x = kPad + depth * 16;
             bool down = _pressed(kPad, y, W - 2 * kPad, rowH);
-            _fill(kPad, y, W - 2 * kPad, rowH, down ? kLine2 : cur ? kPanel : kBg);
-            _rect(kPad, y, W - 2 * kPad, rowH, cur ? kAmber : kLine2);
-            _folder(x + 10, y + 10, cur ? kAmber : kText2);
+            _fill(kPad, y, W - 2 * kPad, rowH, down ? _c.line2 : cur ? _c.panel : _c.bg);
+            _rect(kPad, y, W - 2 * kPad, rowH, cur ? _c.accent : _c.line2);
+            _folder(x + 10, y + 10, cur ? _c.accent : _c.text2);
             strlcpy(buf, at == 0 ? "Ohne Gruppe" : v.groups[at - 1], sizeof(buf) - 3);
-            _fitText(kOzBodyBold, buf, W - kPad - x - 48);
-            _textL(kOzBodyBold, x + 40, y + 24, buf, kText);
+            _fitText(kFontBodyBold, buf, W - kPad - x - 48);
+            _textL(kFontBodyBold, x + 40, y + 24, buf, _c.text);
             Hit* h = _hit(kPad, y, W - 2 * kPad, rowH, Act::Cmd);
             if (h) h->cmd = _cmd(HubCmd::Kind::GroupPick, at == 0 ? 0xFF : (uint8_t)(at - 1));
         }
@@ -1323,14 +1336,14 @@ class HubUi {
             _arrowButton(W - kPad - 60, by, 60, 44, 2, _groupPage + 1 < pages,
                          (uint8_t)(_groupPage + 1), Act::GroupPage);
         }
-        _textL(kOzSmall, kPad, by - 8, "Neue Gruppe kommt in die gewählte Ebene.", kMuted);
+        _textL(kFontSmall, kPad, by - 8, "Neue Gruppe kommt in die gewählte Ebene.", _c.muted);
     }
 
     void _teacherLine(const HubView& v, int16_t y) {
         uint8_t count;
         const HubDev* t = _firstTeacher(v, count);
         char buf[48];
-        _rect(kPad, y, W - 2 * kPad, 40, kLine);
+        _rect(kPad, y, W - 2 * kPad, 40, _c.line);
         if (t) {
             char who[28];
             _who(*t, who, sizeof(who));
@@ -1338,33 +1351,33 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "%s +%u", who, count - 1);
             else
                 snprintf(buf, sizeof(buf), "%s", who);
-            _ring(kPad + 20, y + 20, 9, 8, kText2);
-            _ring(kPad + 20, y + 20, 13, 12, kText2);
+            _ring(kPad + 20, y + 20, 9, 8, _c.text2);
+            _ring(kPad + 20, y + 20, 13, 12, _c.text2);
             _label(kPad + 42, y + 17, "LEHRER");
-            _textL(kOzBodyBold, kPad + 42, y + 34, buf, kText);
+            _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
         } else {
-            _ring(kPad + 20, y + 20, 9, 8, kGrey);
-            _ring(kPad + 20, y + 20, 13, 12, kGrey);
-            _textL(kOzBody, kPad + 42, y + 26, "Kein Lehrer-Gerät", kMuted);
+            _ring(kPad + 20, y + 20, 9, 8, _c.grey);
+            _ring(kPad + 20, y + 20, 13, 12, _c.grey);
+            _textL(kFontBody, kPad + 42, y + 26, "Kein Lehrer-Gerät", _c.muted);
         }
-        _textR(kOzLabel, W - kPad - 12, y + 26, t ? "ÄNDERN" : "WÄHLEN", kAmber, 1);
+        _textR(kFontLabel, W - kPad - 12, y + 26, t ? "ÄNDERN" : "WÄHLEN", _c.accent, 1);
         _hit(kPad, y, W - 2 * kPad, 40, Act::Sheet, (uint8_t)Sheet::TeacherAdd);
     }
 
     void _drawReady(const HubView& v) {
         char buf[48];
-        _logo(kOzLogoBig, kOzLogoBigSize, (W - kOzLogoBigSize) / 2, kBodyY + 6, kText2);
-        _textC(kOzTitle, W / 2, kBodyY + 160, "Bereit", kText);
+        _logoOrMark(0, kPad, kBodyY + 6, W - 2 * kPad, 120);
+        _textC(kFontTitle, W / 2, kBodyY + 160, "Bereit", _c.text);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone) near++;
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
-        _textC(kOzBody, W / 2, kBodyY + 182, buf, kMuted);
+        _textC(kFontBody, W / 2, kBodyY + 182, buf, _c.muted);
         _groupLine(v, kBodyY + 192, true);
         _teacherLine(v, kBodyY + 238);
         if (v.console) {
-            _textC(kOzBody, W / 2, kBodyY + 316, "Die Konsole startet die Sitzung.", kMuted);
+            _textC(kFontBody, W / 2, kBodyY + 316, "Die Konsole startet die Sitzung.", _c.muted);
         } else {
             int16_t qw = 116, sw = W - 2 * kPad - qw - 8;
             _cmdButton(kPad, kBodyY + 286, sw, 56, "Sitzung starten", Btn::Primary,
@@ -1378,7 +1391,7 @@ class HubUi {
         char buf[48];
         int16_t y = kBodyY + 26;
         if (v.login) {
-            _disc(kPad + 4, y - 5, 4, kAmber);
+            _disc(kPad + 4, y - 5, 4, _c.accent);
             _label(kPad + 14, y, "ANMELDUNG OFFEN");
         } else {
             snprintf(buf, sizeof(buf),
@@ -1388,27 +1401,27 @@ class HubUi {
         if (v.group[0]) {
             // The group level of the session, at the right.
             char g[48];
-            _groupFit(kOzSmall, v.group, g, sizeof(g) - 3, 130);
-            _textR(kOzSmall, W - kPad, y, g, kMuted);
+            _groupFit(kFontSmall, v.group, g, sizeof(g) - 3, 130);
+            _textR(kFontSmall, W - kPad, y, g, _c.muted);
         }
         // Big count of who is in.
         snprintf(buf, sizeof(buf), "%u", v.present);
-        int16_t nx = kPad + _textL(kOzHuge, kPad - 2, y + 86, buf, kText) + 6;
-        _textL(kOzHead, nx, y + 50, v.login ? "angemeldet" : "dabei", kText);
+        int16_t nx = kPad + _textL(kFontHuge, kPad - 2, y + 86, buf, _c.text) + 6;
+        _textL(kFontHead, nx, y + 50, v.login ? "angemeldet" : "dabei", _c.text);
         uint16_t away = v.members > v.present ? v.members - v.present : 0;
         if (away || v.lowBattery) {
             int16_t x = nx;
             if (away) {
                 snprintf(buf, sizeof(buf), "%u nicht erreichbar", away);
-                x += _textL(kOzSmall, x, y + 74, buf, kMuted) + 10;
+                x += _textL(kFontSmall, x, y + 74, buf, _c.muted) + 10;
             }
             if (v.lowBattery) {
                 x += _warn(x, y + 74);
                 snprintf(buf, sizeof(buf), "%u Akku", v.lowBattery);
-                _textL(kOzSmall, x, y + 74, buf, kAmber);
+                _textL(kFontSmall, x, y + 74, buf, _c.accent);
             }
         } else if (v.login) {
-            _textL(kOzSmall, nx, y + 74, "Pfeiltaste drücken, dann dabei", kMuted);
+            _textL(kFontSmall, nx, y + 74, "Pfeiltaste drücken, dann dabei", _c.muted);
         }
         _teacherLine(v, kBodyY + 132);
 
@@ -1425,7 +1438,8 @@ class HubUi {
             _cmdButton(kPad, ry + 56, 96, 64, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
             _cmdButton(kPad + 104, ry + 56, W - 2 * kPad - 104, 64, "Weiter", Btn::Primary,
                        _cmd(HubCmd::Kind::Next));
-            _textC(kOzSmall, W / 2, ry + 146, "Weiter und Zurück führt die Konsole aus.", kMuted);
+            _textC(kFontSmall, W / 2, ry + 146, "Weiter und Zurück führt die Konsole aus.",
+                   _c.muted);
         } else {
             _cmdButton(kPad, ry, half, 44, v.login ? "Anmeldung zu" : "Anmeldung auf",
                        Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
@@ -1467,7 +1481,7 @@ class HubUi {
 
     void _lock(int16_t cx, int16_t cy, uint16_t c) {
         _ring(cx, cy - 7, 7, 5, c);
-        _fill(cx - 8, cy - 7, 17, 9, kBg);
+        _fill(cx - 8, cy - 7, 17, 9, _c.bg);
         _fill(cx - 7, cy - 7, 2, 6, c);
         _fill(cx + 6, cy - 7, 2, 6, c);
         _frame->fillRoundRect(cx - 10, cy - 1, 21, 15, 2, c);
@@ -1481,20 +1495,20 @@ class HubUi {
                 lit = (uint8_t)((8UL * v.remainingMs + v.countdownMs - 1) / v.countdownMs);
                 if (lit > 8) lit = 8;
             }
-            _ringSegments(lit, kText, kLine);
+            _ringSegments(lit, _c.text, _c.line);
             if (v.countdownMs) {
                 _mmss(buf, sizeof(buf), v.remainingMs + 999);
-                _textC(kOzHead, kRingX, kRingY + 4, buf, kText);
-                _textC(kOzSmall, kRingX, kRingY + 21, "noch", kMuted);
+                _textC(kFontHead, kRingX, kRingY + 4, buf, _c.text);
+                _textC(kFontSmall, kRingX, kRingY + 21, "noch", _c.muted);
             } else {
-                _textC(kOzHead, kRingX, kRingY + 8, "–", kText);
+                _textC(kFontHead, kRingX, kRingY + 8, "–", _c.text);
             }
             return;
         }
         if (!resolved) {
-            _ringSegments(8, kLine2, kLine2);
-            _lock(kRingX, kRingY - 2, kMuted);
-            _textC(kOzSmall, kRingX, kRingY + 26, "zu", kMuted);
+            _ringSegments(8, _c.line2, _c.line2);
+            _lock(kRingX, kRingY - 2, _c.muted);
+            _textC(kFontSmall, kRingX, kRingY + 26, "zu", _c.muted);
             return;
         }
         uint8_t n = 0;
@@ -1503,10 +1517,10 @@ class HubUi {
             if (right > 0 && n == 0) n = 1;
             if (right < v.present && n == 8) n = 7;
         }
-        _ringSegments(n, kRight, kLine2);
+        _ringSegments(n, _c.right, _c.line2);
         snprintf(buf, sizeof(buf), "%u", right);
-        _textC(kOzHead, kRingX, kRingY + 4, buf, kText);
-        _textC(kOzSmall, kRingX, kRingY + 21, "richtig", kText2);
+        _textC(kFontHead, kRingX, kRingY + 4, buf, _c.text);
+        _textC(kFontSmall, kRingX, kRingY + 21, "richtig", _c.text2);
     }
 
     void _drawRound(const HubView& v) {
@@ -1517,7 +1531,7 @@ class HubUi {
         snprintf(buf, sizeof(buf), "%s · RUNDE %u", _typeName(v.type, v.keyMask), v.roundNo);
         _label(kPad, kBodyY + 26, buf);
         if (v.phase == game::Phase::Announced) {
-            _textC(kOzTitle, W / 2, kBodyY + 170, "Gleich geht es los", kText);
+            _textC(kFontTitle, W / 2, kBodyY + 170, "Gleich geht es los", _c.text);
             return;
         }
         if (v.type == game::RoundType::Race && closed) return _drawRaceVerdict(v);
@@ -1527,22 +1541,22 @@ class HubUi {
         // Right of the ring: x of y.
         int16_t tx = 128;
         snprintf(buf, sizeof(buf), "%u", v.answered);
-        int16_t w = _textL(kOzNum, tx, kRingY + 2, buf, kText);
+        int16_t w = _textL(kFontNum, tx, kRingY + 2, buf, _c.text);
         snprintf(buf, sizeof(buf), " von %u", v.present);
-        _textL(kOzHead, tx + w, kRingY + 2, buf, kText2);
-        _textL(kOzBody, tx, kRingY + 26, v.type == game::RoundType::Race ? "gedrückt" : "abgegeben",
-               kMuted);
+        _textL(kFontHead, tx + w, kRingY + 2, buf, _c.text2);
+        _textL(kFontBody, tx, kRingY + 26,
+               v.type == game::RoundType::Race ? "gedrückt" : "abgegeben", _c.muted);
         if (resolved) {
             uint16_t wrong = v.valueCount > right ? (uint16_t)(v.valueCount - right) : 0;
             uint16_t none = v.present > v.answered ? (uint16_t)(v.present - v.answered) : 0;
             // Below the ring, left of the cross.
-            _fill(kPad, kRingY + 60, 10, 10, kWrong);
+            _fill(kPad, kRingY + 60, 10, 10, _c.wrong);
             snprintf(buf, sizeof(buf), "%u daneben", wrong);
-            _textL(kOzSmall, kPad + 16, kRingY + 70, buf, kText2);
+            _textL(kFontSmall, kPad + 16, kRingY + 70, buf, _c.text2);
             if (none) {
-                _rect(kPad, kRingY + 78, 10, 10, kGrey);
+                _rect(kPad, kRingY + 78, 10, 10, _c.grey);
                 snprintf(buf, sizeof(buf), "%u ohne", none);
-                _textL(kOzSmall, kPad + 16, kRingY + 88, buf, kText2);
+                _textL(kFontSmall, kPad + 16, kRingY + 88, buf, _c.text2);
             }
         }
 
@@ -1554,7 +1568,7 @@ class HubUi {
                     _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
                                _cmd(HubCmd::Kind::RoundClose));
                 else if (!resolved) {
-                    _textL(kOzBodyBold, kPad, by + 30, "Richtige antippen", kAmber);
+                    _textL(kFontBodyBold, kPad, by + 30, "Richtige antippen", _c.accent);
                     _nextButton(v, W - kPad - 140, by, 140, Btn::Secondary);
                 } else {
                     _nextButton(v, kPad, by, W - 2 * kPad, Btn::Primary);
@@ -1569,8 +1583,8 @@ class HubUi {
                     _nextButton(v, kPad, by, W - 2 * kPad, Btn::Primary);
                 break;
             case game::RoundType::Race:
-                _textC(kOzTitle, W / 2, kBodyY + 214,
-                       v.answered ? "Gedrückt!" : "Wer drückt zuerst?", kText);
+                _textC(kFontTitle, W / 2, kBodyY + 214,
+                       v.answered ? "Gedrückt!" : "Wer drückt zuerst?", _c.text);
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
                            _cmd(HubCmd::Kind::RoundClose));
                 break;
@@ -1597,33 +1611,35 @@ class HubUi {
     void _key(int16_t cx, int16_t cy, uint8_t dir, KeyLook look, int32_t number) {
         const int16_t k = kKey;
         int16_t x0 = cx - k / 2, y0 = cy - k / 2;
-        uint16_t fill = look == KeyLook::Right ? kRight : look == KeyLook::Other ? kBg : kPanel;
+        uint16_t fill = look == KeyLook::Right   ? _c.right
+                        : look == KeyLook::Other ? _c.bg
+                                                 : _c.panel;
         _fill(x0, y0, k, k, fill);
         if (look == KeyLook::Pick) {
-            _rect(x0, y0, k, k, kAmber);
-            _rect(x0 + 1, y0 + 1, k - 2, k - 2, kAmber);
+            _rect(x0, y0, k, k, _c.accent);
+            _rect(x0 + 1, y0 + 1, k - 2, k - 2, _c.accent);
         } else if (look == KeyLook::Other) {
-            _rect(x0, y0, k, k, kLine2);
+            _rect(x0, y0, k, k, _c.line2);
         }
         // Triangle at the outer edge in the key's LED colour.
         static const int8_t ox[4] = {0, 1, 0, -1}, oy[4] = {-1, 0, 1, 0};
         float tcx = cx + ox[dir] * (k / 2 - 11), tcy = cy + oy[dir] * (k / 2 - 11);
-        uint16_t tc = look == KeyLook::Right   ? kText
-                      : look == KeyLook::Other ? kGrey
+        uint16_t tc = look == KeyLook::Right   ? _c.text
+                      : look == KeyLook::Other ? _c.grey
                                                : kKeyCol[dir];
         _tri(tcx, tcy, (uint8_t)dir, 14, tc);
         if (number < 0) return;
         char buf[8];
         snprintf(buf, sizeof(buf), "%ld", (long)number);
         int16_t ncx = cx - ox[dir] * 6, ncy = cy - oy[dir] * 6;
-        uint16_t ink = look == KeyLook::Other ? kMuted : kText;
+        uint16_t ink = look == KeyLook::Other ? _c.muted : _c.text;
         if (look == KeyLook::Right) {
-            int16_t tw = _w(kOzHead, buf);
+            int16_t tw = _w(kFontHead, buf);
             int16_t gx = ncx - (tw + 18) / 2;
-            _check(gx + 7, ncy, 14, kText);
-            _textL(kOzHead, gx + 18, ncy + 8, buf, ink);
+            _check(gx + 7, ncy, 14, _c.text);
+            _textL(kFontHead, gx + 18, ncy + 8, buf, ink);
         } else {
-            _textC(kOzHead, ncx, ncy + 8, buf, ink);
+            _textC(kFontHead, ncx, ncy + 8, buf, ink);
         }
     }
 
@@ -1652,12 +1668,12 @@ class HubUi {
         }
         // Middle field: the centre key, Mitte (X).
         int16_t x0 = kCrossX - kKey / 2, y0 = kCrossY - kKey / 2;
-        _rect(x0, y0, kKey, kKey, kLine);
-        _mitte(kCrossX, kCrossY, 22, kMuted);
+        _rect(x0, y0, kKey, kKey, _c.line);
+        _mitte(kCrossX, kCrossY, 22, _c.muted);
         if (closed && (v.keyMask & (1u << (uint8_t)game::Key::Enter))) {
             char buf[8];
             snprintf(buf, sizeof(buf), "%u", v.counts[5]);
-            _textC(kOzLabel, kCrossX, kCrossY + 22, buf, kText2);
+            _textC(kFontLabel, kCrossX, kCrossY + 22, buf, _c.text2);
         }
     }
 
@@ -1666,8 +1682,8 @@ class HubUi {
         char buf[48], who[28];
         const int16_t by = kTabY - 56;
         if (!v.winner) {
-            _textC(kOzTitle, W / 2, kBodyY + 150,
-                   v.orderCount ? "Keiner richtig" : "Niemand hat gedrückt", kText);
+            _textC(kFontTitle, W / 2, kBodyY + 150,
+                   v.orderCount ? "Keiner richtig" : "Niemand hat gedrückt", _c.text);
             _nextButton(v, kPad, by, W - 2 * kPad, Btn::Primary);
             return;
         }
@@ -1679,20 +1695,20 @@ class HubUi {
         // Position circle with the winner's number.
         snprintf(buf, sizeof(buf), "%u", v.winner);
         int16_t cy = kBodyY + 104;
-        uint16_t edge = v.winnerWrong ? kWrong : kText2;
+        uint16_t edge = v.winnerWrong ? _c.wrong : _c.text2;
         _ring(W / 2, cy, 44, 42, edge);
-        _textC(kOzNum, W / 2, cy + 16, buf, kText);
+        _textC(kFontNum, W / 2, cy + 16, buf, _c.text);
         _label(kPad, kBodyY + 26 + 22, "SCHNELLSTE");
         if (v.verdictKnown && !v.winnerWrong) {
-            _ring(W / 2, cy, 44, 0, kRight);
-            _textC(kOzNum, W / 2, cy + 16, buf, kText);
+            _ring(W / 2, cy, 44, 0, _c.right);
+            _textC(kFontNum, W / 2, cy + 16, buf, _c.text);
             snprintf(buf, sizeof(buf), "%s richtig", who);
-            _textC(kOzHead, W / 2, cy + 82, buf, kText);
+            _textC(kFontHead, W / 2, cy + 82, buf, _c.text);
             _nextButton(v, kPad, by, W - 2 * kPad, Btn::Primary);
             return;
         }
         snprintf(buf, sizeof(buf), "Ist %s richtig?", who);
-        _textC(kOzHead, W / 2, cy + 82, buf, kText);
+        _textC(kFontHead, W / 2, cy + 82, buf, _c.text);
         // The ones after the winner, by arrival.
         char after[48] = "";
         size_t len = 0;
@@ -1709,7 +1725,7 @@ class HubUi {
             listed++;
             if (len >= sizeof(after)) break;
         }
-        if (listed) _textC(kOzBody, W / 2, cy + 108, after, kMuted);
+        if (listed) _textC(kFontBody, W / 2, cy + 108, after, _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _cmdButton(kPad, by - 20, half, 68, "Nein", Btn::Wrong,
                    _cmd(HubCmd::Kind::Verdict, 0, v.winner));
@@ -1728,10 +1744,10 @@ class HubUi {
             int16_t sx = x + i * seg, sw = i == 2 ? w - 2 * seg : seg;
             bool on = v.quizLevel == i;
             bool down = _pressed(sx, y, sw, h);
-            _fill(sx, y, sw, h, on ? kAmber : down ? kLine2 : kPanel);
-            _rect(sx, y, sw, h, on ? kAmber : kLine2);
+            _fill(sx, y, sw, h, on ? _c.accent : down ? _c.line2 : _c.panel);
+            _rect(sx, y, sw, h, on ? _c.accent : _c.line2);
             _textC(f, sx + sw / 2, y + (h + AaText::capHeight(f)) / 2, kLevelNames[i],
-                   on ? kInk : kText2);
+                   on ? _c.ink : _c.text2);
             if (!on) {
                 Hit* t = _hit(sx, y, sw, h, Act::Cmd);
                 if (t) t->cmd = _cmd(HubCmd::Kind::QuizLevel, i);
@@ -1809,27 +1825,27 @@ class HubUi {
     void _answerBox(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t slot, const char* text,
                     bool closed, bool right, bool resolved, uint16_t count) {
         uint8_t dir = (uint8_t)(slot - 1);
-        _fill(x, y, w, h, right ? kRight : resolved ? kBg : kPanel);
-        _rect(x, y, w, h, right ? kRight : resolved ? kLine2 : kKeyCol[dir]);
+        _fill(x, y, w, h, right ? _c.right : resolved ? _c.bg : _c.panel);
+        _rect(x, y, w, h, right ? _c.right : resolved ? _c.line2 : kKeyCol[dir]);
         if (right)
-            _check(x + 12, y + 14, 12, kText);
+            _check(x + 12, y + 14, 12, _c.text);
         else
-            _tri(x + 12, y + 14, dir, 11, resolved ? kGrey : kKeyCol[dir]);
+            _tri(x + 12, y + 14, dir, 11, resolved ? _c.grey : kKeyCol[dir]);
         if (closed) {
             char buf[8];
             snprintf(buf, sizeof(buf), "%u", count);
-            _textC(kOzLabel, x + 12, y + h - 6, buf, right ? kText : kText2);
+            _textC(kFontLabel, x + 12, y + h - 6, buf, right ? _c.text : _c.text2);
         }
-        static const AaFont* const kFonts[2] = {&kOzLabel, &kOzSmall};
+        static const AaFont* const kFonts[2] = {&kFontLabel, &kFontSmall};
         static const int16_t kLineH[2] = {17, 13};
         const int16_t tx = x + 24, tw = w - 24 - 6, th = h - 6;
         // Vertically centred: measure first.
         uint16_t at[8], len[8];
-        int16_t used = (int16_t)(_wrap(kOzLabel, text, tw, (uint8_t)(th / 17), at, len) * 17);
-        if (!used) used = (int16_t)(_wrap(kOzSmall, text, tw, (uint8_t)(th / 13), at, len) * 13);
+        int16_t used = (int16_t)(_wrap(kFontLabel, text, tw, (uint8_t)(th / 17), at, len) * 17);
+        if (!used) used = (int16_t)(_wrap(kFontSmall, text, tw, (uint8_t)(th / 13), at, len) * 13);
         if (!used) used = th;
-        _textBox(text, tx, y + (h - used) / 2, tw, th, resolved && !right ? kMuted : kText, false,
-                 kFonts, kLineH, 2);
+        _textBox(text, tx, y + (h - used) / 2, tw, th, resolved && !right ? _c.muted : _c.text,
+                 false, kFonts, kLineH, 2);
     }
 
     void _drawQuiz(const HubView& v) {
@@ -1843,27 +1859,28 @@ class HubUi {
         else
             snprintf(buf, sizeof(buf), "QUIZ");
         _label(kPad, kBodyY + 24, buf);
-        _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kOzSmall);
+        _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
         const char* catName = "Alle Kategorien";
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) catName = v.quizCats[i].name;
 
         if (!asking) {
-            _textL(kOzTitle, kPad, kBodyY + 82, catName, kText);
+            _textL(kFontTitle, kPad, kBodyY + 82, catName, _c.text);
             if (v.quizEmpty) {
-                _textL(kOzBody, kPad, kBodyY + 112, "Alle Fragen dieser Auswahl sind gespielt.",
-                       kText2);
+                _textL(kFontBody, kPad, kBodyY + 112, "Alle Fragen dieser Auswahl sind gespielt.",
+                       _c.text2);
                 if (v.quizLevel == 0)
-                    _textL(kOzSmall, kPad, kBodyY + 134, "Im Kindermodus zählen nur Kinderfragen.",
-                           kMuted);
+                    _textL(kFontSmall, kPad, kBodyY + 134,
+                           "Im Kindermodus zählen nur Kinderfragen.", _c.muted);
                 _confirmButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Von vorn", Btn::Primary,
                                _cmd(HubCmd::Kind::QuizReset, v.quizCat));
             } else {
                 snprintf(buf, sizeof(buf), "%u", v.present);
-                int16_t nx = kPad + _textL(kOzHuge, kPad - 2, kBodyY + 196, buf, kText) + 6;
-                _textL(kOzHead, nx, kBodyY + 160, v.login ? "angemeldet" : "dabei", kText);
+                int16_t nx = kPad + _textL(kFontHuge, kPad - 2, kBodyY + 196, buf, _c.text) + 6;
+                _textL(kFontHead, nx, kBodyY + 160, v.login ? "angemeldet" : "dabei", _c.text);
                 if (v.login)
-                    _textL(kOzSmall, nx, kBodyY + 184, "Pfeiltaste drücken, dann dabei", kMuted);
+                    _textL(kFontSmall, nx, kBodyY + 184, "Pfeiltaste drücken, dann dabei",
+                           _c.muted);
                 _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48,
                            v.quizNo ? "Nächste Frage" : "Erste Frage", Btn::Primary,
                            _cmd(HubCmd::Kind::QuizNext));
@@ -1874,19 +1891,19 @@ class HubUi {
 
         const bool closed = v.phase == game::Phase::Closed;
         const bool resolved = closed && v.correct >= 1 && v.correct <= 4;
-        _textL(kOzSmall, kPad, kBodyY + 48, q->category, kMuted);
+        _textL(kFontSmall, kPad, kBodyY + 48, q->category, _c.muted);
         // The question; once resolved, the catalog's solution under it.
         int16_t qy = kBodyY + 56, qh = 80;
         if (resolved && q->solution[0]) {
-            static const AaFont* const kSol[2] = {&kOzBody, &kOzSmall};
+            static const AaFont* const kSol[2] = {&kFontBody, &kFontSmall};
             static const int16_t kSolH[2] = {20, 16};
-            int16_t sh = _textBox(q->solution, kPad, qy + qh - 36, W - 2 * kPad, 40, kRightHi,
+            int16_t sh = _textBox(q->solution, kPad, qy + qh - 36, W - 2 * kPad, 40, _c.rightHi,
                                   false, kSol, kSolH, 2);
             qh -= sh ? sh + 4 : 0;
         }
-        static const AaFont* const kQ[3] = {&kOzHead, &kOzBodyBold, &kOzSmall};
+        static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
         static const int16_t kQH[3] = {25, 20, 16};
-        _textBox(q->question, kPad, qy, W - 2 * kPad, qh, kText, false, kQ, kQH, 3);
+        _textBox(q->question, kPad, qy, W - 2 * kPad, qh, _c.text, false, kQ, kQH, 3);
 
         // The cross: each answer at its key (the console's answerSlots).
         const int16_t top = kBodyY + 142, rowH = 46, gap = 3;
@@ -1917,7 +1934,7 @@ class HubUi {
         }
         // Middle: answers so far.
         snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.present);
-        _textC(kOzLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, kText2);
+        _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
 
         if (!closed) {
             _cmdButton(kPad, by, 88, 48, "Stopp", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
@@ -1937,26 +1954,26 @@ class HubUi {
     void _drawQuizPick(const HubView& v) {
         char buf[64];
         _title("Quizmodus", true);
-        _levelSwitch(v, kPad, kBodyY + 52, W - 2 * kPad, 34, kOzLabel);
+        _levelSwitch(v, kPad, kBodyY + 52, W - 2 * kPad, 34, kFontLabel);
         const int16_t listY = kBodyY + 116;
         switch (v.quizState) {
             case 0:
-                _textL(kOzBody, kPad, kBodyY + 116, "Keine SD-Karte im Hub.", kText2);
-                _textL(kOzSmall, kPad, kBodyY + 138, "Karte mit dem Ordner fragen einstecken,",
-                       kMuted);
-                _textL(kOzSmall, kPad, kBodyY + 156, "dann den Hub neu starten.", kMuted);
+                _textL(kFontBody, kPad, kBodyY + 116, "Keine SD-Karte im Hub.", _c.text2);
+                _textL(kFontSmall, kPad, kBodyY + 138, "Karte mit dem Ordner fragen einstecken,",
+                       _c.muted);
+                _textL(kFontSmall, kPad, kBodyY + 156, "dann den Hub neu starten.", _c.muted);
                 return;
             case 1:
                 snprintf(buf, sizeof(buf), "Fragen werden gelesen (%u von %u)", v.quizFilesDone,
                          v.quizFiles);
-                _textL(kOzBody, kPad, kBodyY + 116, buf, kText2);
+                _textL(kFontBody, kPad, kBodyY + 116, buf, _c.text2);
                 return;
             case 3:
-                _textL(kOzBody, kPad, kBodyY + 116, "Keine Fragen auf der Karte.", kText2);
-                _textL(kOzSmall, kPad, kBodyY + 138, "Den Ordner fragen der Konsole auf die",
-                       kMuted);
-                _textL(kOzSmall, kPad, kBodyY + 156, "Karte kopieren, dann den Hub neu starten.",
-                       kMuted);
+                _textL(kFontBody, kPad, kBodyY + 116, "Keine Fragen auf der Karte.", _c.text2);
+                _textL(kFontSmall, kPad, kBodyY + 138, "Den Ordner fragen der Konsole auf die",
+                       _c.muted);
+                _textL(kFontSmall, kPad, kBodyY + 156, "Karte kopieren, dann den Hub neu starten.",
+                       _c.muted);
                 return;
             default:
                 break;
@@ -1964,10 +1981,10 @@ class HubUi {
         bool kinderEmpty = false;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizLevel == 0 && v.quizCats[i].total == 0) kinderEmpty = true;
-        _textL(kOzSmall, kPad, kBodyY + 106,
+        _textL(kFontSmall, kPad, kBodyY + 106,
                kinderEmpty ? "Grau: in der Kategorie gibt es keine Kinderfragen."
                            : "Antippen startet das Quiz. Zahl = neue Fragen",
-               kMuted);
+               _c.muted);
         // Two columns of cells; "Alle Kategorien" first.
         const int16_t cellH = 32, colW = (W - 2 * kPad - 8) / 2;
         const uint8_t perPage = 10;
@@ -1981,21 +1998,21 @@ class HubUi {
             int16_t x = kPad + (k % 2) * (colW + 8), y = listY + (k / 2) * (cellH + 4);
             bool none = c.total == 0, done = !none && c.open == 0;
             bool down = !none && _pressed(x, y, colW, cellH);
-            _fill(x, y, colW, cellH, down ? kLine2 : none ? kBg : kPanel);
-            _rect(x, y, colW, cellH, none ? kLine : kLine2);
+            _fill(x, y, colW, cellH, down ? _c.line2 : none ? _c.bg : _c.panel);
+            _rect(x, y, colW, cellH, none ? _c.line : _c.line2);
             snprintf(buf, sizeof(buf), "%u", c.open);
-            int16_t nw = _w(kOzLabel, buf);
-            _textL(kOzLabel, x + colW - 8 - nw, y + 21, buf, none || done ? kGrey : kText2);
+            int16_t nw = _w(kFontLabel, buf);
+            _textL(kFontLabel, x + colW - 8 - nw, y + 21, buf, none || done ? _c.grey : _c.text2);
             // The name, cut to the cell.
             char name[40];
             strlcpy(name, c.name, sizeof(name));
-            while (name[0] && _w(kOzLabel, name) > colW - 24 - nw) {
+            while (name[0] && _w(kFontLabel, name) > colW - 24 - nw) {
                 size_t l = strlen(name);
                 do l--;
                 while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
                 name[l] = 0;
             }
-            _textL(kOzLabel, x + 8, y + 21, name, none ? kGrey : done ? kMuted : kText);
+            _textL(kFontLabel, x + 8, y + 21, name, none ? _c.grey : done ? _c.muted : _c.text);
             if (none) continue;
             Hit* t = _hit(x, y, colW, cellH, done ? Act::Confirm : Act::Cmd);
             if (t) t->cmd = _cmd(done ? HubCmd::Kind::QuizReset : HubCmd::Kind::QuizStart, c.id);
@@ -2003,7 +2020,7 @@ class HubUi {
         int16_t py = kTabY - 44;
         if (pages > 1) {
             snprintf(buf, sizeof(buf), "Seite %u von %u", _quizPage + 1, pages);
-            _textL(kOzSmall, kPad, py + 25, buf, kMuted);
+            _textL(kFontSmall, kPad, py + 25, buf, _c.muted);
             _arrowButton(W - kPad - 132, py, 62, 36, 0, _quizPage > 0, (uint8_t)(_quizPage - 1),
                          Act::QuizPage);
             _arrowButton(W - kPad - 62, py, 62, 36, 2, _quizPage + 1 < pages,
@@ -2023,15 +2040,15 @@ class HubUi {
         } else {
             snprintf(buf, sizeof(buf), "Ø –");
         }
-        _textR(kOzHead, x + w, y + 20, buf, kText);
+        _textR(kFontHead, x + w, y + 20, buf, _c.text);
         int16_t gy = y + 30, gh = h - 30 - 18;
         uint16_t most = 1;
         for (uint8_t s = lo; s <= hi; s++)
             if (v.counts[s] > most) most = v.counts[s];
         int16_t bw = w / steps;
-        _hline(x, gy + gh, w, kLine2);
+        _hline(x, gy + gh, w, _c.line2);
         for (uint8_t s = lo; s <= hi; s++) {
-            uint16_t col = kText2;
+            uint16_t col = _c.text2;
             if (v.rainbow && s >= 1 && s <= game::kRainbowSteps) {
                 game::Rgb c = game::kRainbow[s - 1];
                 col = rgb565(c.r, c.g, c.b);
@@ -2041,11 +2058,11 @@ class HubUi {
             _fill(bx + 2, gy + gh - bh, bw - 4, bh, col);
             if (steps <= 12 && v.counts[s]) {
                 snprintf(buf, sizeof(buf), "%u", v.counts[s]);
-                _textC(kOzLabel, bx + bw / 2, gy + gh - bh - 4, buf, kText);
+                _textC(kFontLabel, bx + bw / 2, gy + gh - bh - 4, buf, _c.text);
             }
             if (steps <= 12 || s == lo || s == hi) {
                 snprintf(buf, sizeof(buf), "%u", s);
-                _textC(kOzSmall, bx + bw / 2, gy + gh + 15, buf, kMuted);
+                _textC(kFontSmall, bx + bw / 2, gy + gh + 15, buf, _c.muted);
             }
         }
     }
@@ -2065,8 +2082,8 @@ class HubUi {
             bool sel = _pickPreset == i;
             _button(x, y, half, cellH, kNames[i], Btn::Secondary, Act::PickType, i);
             if (sel) {
-                _rect(x, y, half, cellH, kAmber);
-                _rect(x + 1, y + 1, half - 2, cellH - 2, kAmber);
+                _rect(x, y, half, cellH, _c.accent);
+                _rect(x + 1, y + 1, half - 2, cellH - 2, _c.accent);
             }
         }
         {
@@ -2075,11 +2092,11 @@ class HubUi {
             bool ok = _anonOk();
             _button(x, y, half, cellH, "Anonym", ok ? Btn::Secondary : Btn::Off, Act::PickAnon);
             int16_t bx = x + 14, by = y + (cellH - 16) / 2;
-            _rect(bx, by, 16, 16, ok ? kText2 : kGrey);
+            _rect(bx, by, 16, 16, ok ? _c.text2 : _c.grey);
             if (ok && _pickAnon) {
-                _fill(bx + 2, by + 2, 12, 12, kAmber);
-                _rect(x, y, half, cellH, kAmber);
-                _rect(x + 1, y + 1, half - 2, cellH - 2, kAmber);
+                _fill(bx + 2, by + 2, 12, 12, _c.accent);
+                _rect(x, y, half, cellH, _c.accent);
+                _rect(x + 1, y + 1, half - 2, cellH - 2, _c.accent);
             }
         }
         if (!v.console) {
@@ -2087,7 +2104,7 @@ class HubUi {
             int16_t y = top + 3 * rowStep;
             _button(kPad, y, W - 2 * kPad, cellH, "Frage aus dem Katalog", Btn::Secondary,
                     Act::Sheet, (uint8_t)Sheet::Quiz);
-            _tri(W - kPad - 18, y + cellH / 2, 1, 10, kText2);
+            _tri(W - kPad - 18, y + cellH / 2, 1, 10, _c.text2);
         }
         _label(kPad, kBodyY + 248, "ZEIT");
         int16_t q = (W - 2 * kPad - 3 * 6) / 4;
@@ -2095,8 +2112,8 @@ class HubUi {
             int16_t x = kPad + i * (q + 6), y = kBodyY + 254;
             _button(x, y, q, 34, kTimeNames[i], Btn::Secondary, Act::PickTime, i);
             if (_pickTime == i) {
-                _rect(x, y, q, 34, kAmber);
-                _rect(x + 1, y + 1, q - 2, 32, kAmber);
+                _rect(x, y, q, 34, _c.accent);
+                _rect(x + 1, y + 1, q - 2, 32, _c.accent);
             }
         }
         _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Starten", Btn::Primary, Act::PickStart);
@@ -2112,13 +2129,13 @@ class HubUi {
         const HubDev& d = v.dev[i];
         char buf[40];
         if (selected) {
-            _fill(0, y, W, kRowH - 1, kPanel);
-            _fill(0, y, 3, kRowH - 1, kAmber);
+            _fill(0, y, W, kRowH - 1, _c.panel);
+            _fill(0, y, 3, kRowH - 1, _c.accent);
         }
         _badge(kPad + 17, y + kRowH / 2, 15, d);
         _shortName(d, buf, sizeof(buf));
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
-        _textL(kOzBodyBold, kPad + 44, y + 20, buf, reach ? kText : kMuted);
+        _textL(kFontBodyBold, kPad + 44, y + 20, buf, reach ? _c.text : _c.muted);
         // State line.
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(d));
         if (d.teacher && len < sizeof(buf))
@@ -2127,17 +2144,17 @@ class HubUi {
             len += snprintf(buf + len, sizeof(buf) - len, " · Licht aus");
         if (d.lage && reach && len < sizeof(buf))
             snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d.lage));
-        _textL(kOzSmall, kPad + 44, y + 37, buf, kMuted);
+        _textL(kFontSmall, kPad + 44, y + 37, buf, _c.muted);
         // Battery and signal at the right.
         int16_t rx = W - kPad - 12;
         _signal(rx - 22, y + 10, d.rssi, reach);
         _battery(rx - 22, y + 29, d);
         if (d.battery != game::kNoBattery) {
             snprintf(buf, sizeof(buf), d.usb ? "USB" : "%u %%", d.battery);
-            _textR(kOzSmall, rx - 30, y + 39, buf, _low(d) ? kAmber : kMuted);
+            _textR(kFontSmall, rx - 30, y + 39, buf, _low(d) ? _c.accent : _c.muted);
         }
-        _tri(W - kPad - 3, y + kRowH / 2, 1, 8, kMuted);
-        _hline(kPad, y + kRowH - 1, W - 2 * kPad, kLine);
+        _tri(W - kPad - 3, y + kRowH / 2, 1, 8, _c.muted);
+        _hline(kPad, y + kRowH - 1, W - 2 * kPad, _c.line);
         _hit(0, y, W, kRowH, act, i);
     }
 
@@ -2153,7 +2170,7 @@ class HubUi {
         uint16_t pages = count ? (uint16_t)((count + per - 1) / per) : 1;
         if (_devPage >= pages) _devPage = 0;
         if (!count) {
-            _textC(kOzBody, W / 2, y + 60, "Kein Gerät in Reichweite", kMuted);
+            _textC(kFontBody, W / 2, y + 60, "Kein Gerät in Reichweite", _c.muted);
             return y;
         }
         for (int16_t k = 0; k < per; k++) {
@@ -2167,7 +2184,7 @@ class HubUi {
             char buf[16];
             int16_t py = bottom - 40;
             snprintf(buf, sizeof(buf), "Seite %u von %u", _devPage + 1, pages);
-            _textL(kOzSmall, kPad, py + 25, buf, kMuted);
+            _textL(kFontSmall, kPad, py + 25, buf, _c.muted);
             _arrowButton(W - kPad - 132, py, 62, 36, 0, _devPage > 0, (uint8_t)(_devPage - 1));
             _arrowButton(W - kPad - 62, py, 62, 36, 2, _devPage + 1 < pages,
                          (uint8_t)(_devPage + 1));
@@ -2178,15 +2195,15 @@ class HubUi {
     void _arrowButton(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t dir, bool on,
                       uint8_t page, Act act = Act::DevPage) {
         bool down = on && _pressed(x, y, w, h);
-        _fill(x, y, w, h, down ? kLine2 : on ? kPanel : kBg);
-        _rect(x, y, w, h, on ? kLine2 : kLine);
-        _tri(x + w / 2, y + h / 2, dir, 12, on ? kText : kGrey);
+        _fill(x, y, w, h, down ? _c.line2 : on ? _c.panel : _c.bg);
+        _rect(x, y, w, h, on ? _c.line2 : _c.line);
+        _tri(x + w / 2, y + h / 2, dir, 12, on ? _c.text : _c.grey);
         if (on) _hit(x, y, w, h, act, page);
     }
 
     void _drawDevices(const HubView& v) {
         char buf[48];
-        _textL(kOzTitle, kPad, kBodyY + 36, "Geräte", kText);
+        _textL(kFontTitle, kPad, kBodyY + 36, "Geräte", _c.text);
         _button(W - kPad - 118, kBodyY + 12, 118, 32, "+ LEHRER", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::TeacherAdd);
         uint16_t in = 0, near = 0;
@@ -2200,7 +2217,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%u in der Sitzung · %u weitere", in, near);
         else
             snprintf(buf, sizeof(buf), "%u in Reichweite", near);
-        _textL(kOzSmall, kPad, kBodyY + 58, buf, kMuted);
+        _textL(kFontSmall, kPad, kBodyY + 58, buf, _c.muted);
         _devList(v, kBodyY + 66, kTabY - 4, Act::Dev);
     }
 
@@ -2215,13 +2232,13 @@ class HubUi {
         int16_t x = _back();
         _shortName(*d, who, sizeof(who));
         _badge(x + 16, kBodyY + 26, 15, *d);
-        _textL(kOzTitle, x + 40, kBodyY + 37, who, kText);
+        _textL(kFontTitle, x + 40, kBodyY + 37, who, _c.text);
         // Facts.
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(*d));
         if (d->teacher) len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
         if (d->anonymous && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · anonym");
-        _textL(kOzSmall, kPad, kBodyY + 64, buf, kText2);
+        _textL(kFontSmall, kPad, kBodyY + 64, buf, _c.text2);
         len = 0;
         if (d->battery != game::kNoBattery)
             len += snprintf(buf, sizeof(buf), "Akku %u %%%s", d->battery, d->usb ? " (USB)" : "");
@@ -2232,7 +2249,7 @@ class HubUi {
             len += snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d->lage));
         if (d->fw && len < sizeof(buf))
             snprintf(buf + len, sizeof(buf) - len, " · fw %08lx", (unsigned long)d->fw);
-        _textL(kOzSmall, kPad, kBodyY + 82, buf, kMuted);
+        _textL(kFontSmall, kPad, kBodyY + 82, buf, _c.muted);
 
         // Actions, two columns.
         const int16_t gx = kPad, gw = (W - 2 * kPad - 8) / 2, bh = 42, step = 50;
@@ -2294,18 +2311,18 @@ class HubUi {
         char who[28];
         int16_t x = _back();
         _who(*d, who, sizeof(who));
-        _textL(kOzHead, x, kBodyY + 34, "Lage festlegen", kText);
-        _textL(kOzSmall, kPad, kBodyY + 64, who, kMuted);
+        _textL(kFontHead, x, kBodyY + 34, "Lage festlegen", _c.text);
+        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
         for (uint8_t i = 0; i < 5; i++) {
             int16_t y = kBodyY + 74 + i * 46;
             bool sel = d->lageSet == i;
             _button(kPad, y, W - 2 * kPad, 40, kNames[i], Btn::Secondary, Act::LagePick, i);
             if (sel) {
-                _rect(kPad, y, W - 2 * kPad, 40, kAmber);
-                _rect(kPad + 1, y + 1, W - 2 * kPad - 2, 38, kAmber);
+                _rect(kPad, y, W - 2 * kPad, 40, _c.accent);
+                _rect(kPad + 1, y + 1, W - 2 * kPad - 2, 38, _c.accent);
             }
         }
-        _textL(kOzSmall, kPad, kTabY - 14, "Gilt bis zum Ende der Sitzung.", kMuted);
+        _textL(kFontSmall, kPad, kTabY - 14, "Gilt bis zum Ende der Sitzung.", _c.muted);
     }
 
     void _drawDetails(const HubView& v) {
@@ -2314,13 +2331,13 @@ class HubUi {
         char buf[40], who[28];
         int16_t x = _back();
         _who(*d, who, sizeof(who));
-        _textL(kOzHead, x, kBodyY + 34, "Details", kText);
-        _textL(kOzSmall, kPad, kBodyY + 64, who, kMuted);
+        _textL(kFontHead, x, kBodyY + 34, "Details", _c.text);
+        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
         int16_t y = kBodyY + 78;
         auto row = [&](const char* k, const char* val) {
-            _textL(kOzSmall, kPad, y + 17, k, kMuted);
-            _textL(kOzBody, kPad + 118, y + 17, val, kText);
-            _hline(kPad, y + 25, W - 2 * kPad, kLine);
+            _textL(kFontSmall, kPad, y + 17, k, _c.muted);
+            _textL(kFontBody, kPad + 118, y + 17, val, _c.text);
+            _hline(kPad, y + 25, W - 2 * kPad, _c.line);
             y += 26;
         };
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", d->mac[0], d->mac[1], d->mac[2],
@@ -2376,8 +2393,8 @@ class HubUi {
     }
 
     void _drawConfirm() {
-        int16_t y = _wrap(kOzTitle, kPad, kBodyY + 60, W - 2 * kPad, 34, _confirmTitle, kText);
-        _wrap(kOzBody, kPad, y + 4, W - 2 * kPad, 22, _confirmText, kText2);
+        int16_t y = _wrap(kFontTitle, kPad, kBodyY + 60, W - 2 * kPad, 34, _confirmTitle, _c.text);
+        _wrap(kFontBody, kPad, y + 4, W - 2 * kPad, 22, _confirmText, _c.text2);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _button(kPad, kTabY - 72, half, 56, "Abbrechen", Btn::Secondary, Act::Close);
         Hit* h =
@@ -2398,7 +2415,7 @@ class HubUi {
         } else {
             snprintf(buf, sizeof(buf), "Noch kein Lehrer-Gerät");
         }
-        _textL(kOzSmall, kPad, kBodyY + 60, buf, kMuted);
+        _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         static const char* kTitles[3] = {"Aus der Liste", "Zufälliges Gerät", "Buzzer anlehrern"};
         static const char* kTexts[3] = {"Antippen, es blinkt, dann bestätigen",
                                         "Der Hub wählt eins, es leuchtet",
@@ -2407,22 +2424,22 @@ class HubUi {
         for (uint8_t i = 0; i < 3; i++) {
             int16_t y = kBodyY + 76 + i * 86;
             bool down = _pressed(kPad, y, W - 2 * kPad, 76);
-            _fill(kPad, y, W - 2 * kPad, 76, down ? kLine2 : kPanel);
-            _rect(kPad, y, W - 2 * kPad, 76, kLine2);
+            _fill(kPad, y, W - 2 * kPad, 76, down ? _c.line2 : _c.panel);
+            _rect(kPad, y, W - 2 * kPad, 76, _c.line2);
             char pos[4];
             snprintf(pos, sizeof(pos), "%u", i + 1);
-            _ring(kPad + 24, y + 38, 13, 12, kText2);
-            _textC(kOzLabel, kPad + 24, y + 44, pos, kText);
-            _textL(kOzHead, kPad + 48, y + 34, kTitles[i], kText);
-            _textL(kOzSmall, kPad + 48, y + 56, kTexts[i], kMuted);
-            _tri(W - kPad - 16, y + 38, 1, 10, kAmber);
+            _ring(kPad + 24, y + 38, 13, 12, _c.text2);
+            _textC(kFontLabel, kPad + 24, y + 44, pos, _c.text);
+            _textL(kFontHead, kPad + 48, y + 34, kTitles[i], _c.text);
+            _textL(kFontSmall, kPad + 48, y + 56, kTexts[i], _c.muted);
+            _tri(W - kPad - 16, y + 38, 1, 10, _c.accent);
             _hit(kPad, y, W - 2 * kPad, 76, Act::Sheet, (uint8_t)kSheets[i]);
         }
     }
 
     void _drawTeacherList(const HubView& v) {
         _title("Aus der Liste", true);
-        _textL(kOzSmall, kPad, kBodyY + 60, "Antippen lässt das Gerät blinken.", kMuted);
+        _textL(kFontSmall, kPad, kBodyY + 60, "Antippen lässt das Gerät blinken.", _c.muted);
         _devList(v, kBodyY + 68, kTabY - 64, Act::TeacherPick);
         const HubDev* d = _sel(v);
         if (d) {
@@ -2439,18 +2456,18 @@ class HubUi {
         _title("Zufälliges Gerät", true);
         const HubDev* d = _sel(v);
         if (!d) {
-            _textC(kOzBody, W / 2, kBodyY + 160, "Kein Spieler-Gerät erreichbar", kMuted);
+            _textC(kFontBody, W / 2, kBodyY + 160, "Kein Spieler-Gerät erreichbar", _c.muted);
             return;
         }
         char buf[40];
         int16_t cy = kBodyY + 140;
-        _ring(W / 2, cy, 48, 46, kAmber);
-        _ring(W / 2, cy, 54, 53, kAmber);
+        _ring(W / 2, cy, 48, 46, _c.accent);
+        _ring(W / 2, cy, 54, 53, _c.accent);
         snprintf(buf, sizeof(buf), "%u", d->n);
-        _textC(kOzNum, W / 2, cy + 16, d->n ? buf : "–", kText);
+        _textC(kFontNum, W / 2, cy + 16, d->n ? buf : "–", _c.text);
         _shortName(*d, buf, sizeof(buf));
-        _textC(kOzTitle, W / 2, cy + 94, buf, kText);
-        _textC(kOzBody, W / 2, cy + 120, "blinkt jetzt", kMuted);
+        _textC(kFontTitle, W / 2, cy + 94, buf, _c.text);
+        _textC(kFontBody, W / 2, cy + 120, "blinkt jetzt", _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _button(kPad, kTabY - 56, half, 48, "Anderes", Btn::Secondary, Act::RandomAgain);
         _button(kPad + half + 8, kTabY - 56, half, 48, "Als Lehrer", Btn::Primary, Act::TeacherSet);
@@ -2459,15 +2476,15 @@ class HubUi {
     // A key symbol for the pairing sequence: Mitte (X) or an arrow.
     void _seqKey(int16_t x, int16_t y, int16_t s, uint8_t key,
                  uint8_t look /*0 todo 1 next 2 done*/) {
-        uint16_t fill = look == 2 ? kText2 : kPanel;
+        uint16_t fill = look == 2 ? _c.text2 : _c.panel;
         _fill(x, y, s, s, fill);
         if (look == 1) {
-            _rect(x - 1, y - 1, s + 2, s + 2, kAmber);
-            _rect(x - 2, y - 2, s + 4, s + 4, kAmber);
+            _rect(x - 1, y - 1, s + 2, s + 2, _c.accent);
+            _rect(x - 2, y - 2, s + 4, s + 4, _c.accent);
         } else {
-            _rect(x, y, s, s, look == 2 ? kText2 : kLine2);
+            _rect(x, y, s, s, look == 2 ? _c.text2 : _c.line2);
         }
-        uint16_t ink = look == 2 ? kInk : kText;
+        uint16_t ink = look == 2 ? _c.ink : _c.text;
         int16_t cx = x + s / 2, cy = y + s / 2;
         switch ((game::Key)key) {
             case game::Key::Up:
@@ -2491,12 +2508,12 @@ class HubUi {
     void _drawPair(const HubView& v) {
         char buf[48], who[28];
         _title("Buzzer anlehrern", true);
-        int16_t tx = kPad + _textL(kOzBody, kPad, kBodyY + 66, "Am Buzzer ", kText2);
-        tx += _mitteText(kOzBody, tx, kBodyY + 66, kText2);
-        _textL(kOzBody, tx, kBodyY + 66, " drücken,", kText2);
-        _textL(kOzBody, kPad, kBodyY + 86, "dann diese Folge der Reihe nach:", kText2);
+        int16_t tx = kPad + _textL(kFontBody, kPad, kBodyY + 66, "Am Buzzer ", _c.text2);
+        tx += _mitteText(kFontBody, tx, kBodyY + 66, _c.text2);
+        _textL(kFontBody, tx, kBodyY + 66, " drücken,", _c.text2);
+        _textL(kFontBody, kPad, kBodyY + 86, "dann diese Folge der Reihe nach:", _c.text2);
         if (!v.pairing || !v.pairLen) {
-            _textC(kOzBody, W / 2, kBodyY + 160, "Folge wird erstellt …", kMuted);
+            _textC(kFontBody, W / 2, kBodyY + 160, "Folge wird erstellt …", _c.muted);
             return;
         }
         const int16_t s = 40, gap = 8;
@@ -2511,10 +2528,10 @@ class HubUi {
         int16_t sy = y + s + 46;
         if (v.pairDone && d) {
             _who(*d, who, sizeof(who));
-            _disc(kPad + 14, sy - 6, 14, kRight);
-            _check(kPad + 14, sy - 6, 16, kText);
+            _disc(kPad + 14, sy - 6, 14, _c.right);
+            _check(kPad + 14, sy - 6, 16, _c.text);
             snprintf(buf, sizeof(buf), "%s ist Lehrer", who);
-            _textL(kOzHead, kPad + 38, sy + 2, buf, kText);
+            _textL(kFontHead, kPad + 38, sy + 2, buf, _c.text);
             _cmdButton(kPad, kTabY - 56, W - 2 * kPad, 48, "Fertig", Btn::Primary,
                        _cmd(HubCmd::Kind::PairStop));
             return;
@@ -2522,14 +2539,14 @@ class HubUi {
         if (d && v.pairBest > 0) {
             _who(*d, who, sizeof(who));
             snprintf(buf, sizeof(buf), "%s: %u von %u", who, v.pairBest, v.pairLen);
-            _textL(kOzHead, kPad, sy, buf, kText);
+            _textL(kFontHead, kPad, sy, buf, _c.text);
         } else {
-            int16_t wx = kPad + _textL(kOzHead, kPad, sy, "Warte auf ", kMuted);
-            wx += _mitteText(kOzHead, wx, sy, kMuted);
-            _textL(kOzHead, wx, sy, " …", kMuted);
+            int16_t wx = kPad + _textL(kFontHead, kPad, sy, "Warte auf ", _c.muted);
+            wx += _mitteText(kFontHead, wx, sy, _c.muted);
+            _textL(kFontHead, wx, sy, " …", _c.muted);
         }
-        _textL(kOzSmall, kPad, sy + 26, "Die Säule am Buzzer zeigt jeden Schritt.", kMuted);
-        _textL(kOzSmall, kPad, sy + 44, "Eine falsche Taste fängt von vorn an.", kMuted);
+        _textL(kFontSmall, kPad, sy + 26, "Die Säule am Buzzer zeigt jeden Schritt.", _c.muted);
+        _textL(kFontSmall, kPad, sy + 44, "Eine falsche Taste fängt von vorn an.", _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _cmdButton(kPad, kTabY - 56, half, 48, "Abbrechen", Btn::Secondary,
                    _cmd(HubCmd::Kind::PairStop));
@@ -2539,7 +2556,7 @@ class HubUi {
 
     // ── Radio ────────────────────────────────────────────────────────────────
     static uint16_t _hop565(uint8_t hops) {
-        if (hops == 0) return kText;
+        if (hops == 0) return _c.text;
         game::Rgb c = meshnet::hopColor(hops);
         return rgb565(c.r, c.g, c.b);
     }
@@ -2554,14 +2571,14 @@ class HubUi {
 
     void _drawRadio(const HubView& v) {
         char buf[48];
-        _textL(kOzTitle, kPad, kBodyY + 36, "Funk", kText);
+        _textL(kFontTitle, kPad, kBodyY + 36, "Funk", _c.text);
         if (!_mesh) return;
         if (v.session)
             snprintf(buf, sizeof(buf), "Kanal %u%s · Hub %+d dBm", v.channel,
                      v.offChannel ? " (Wechsel)" : "", _mesh->txDbm());
         else
             snprintf(buf, sizeof(buf), "Hub %+d dBm", _mesh->txDbm());
-        _textR(kOzSmall, W - kPad, kBodyY + 34, buf, kMuted);
+        _textR(kFontSmall, W - kPad, kBodyY + 34, buf, _c.muted);
 
         // Mesh analysis: tree, slow motion, stop.
         _label(kPad, kBodyY + 64, "MESH-ANALYSE");
@@ -2570,7 +2587,7 @@ class HubUi {
             char left[12];
             _mmss(left, sizeof(left), _mesh->testLeftMs(_now));
             snprintf(buf, sizeof(buf), "noch %s", left);
-            _textR(kOzSmall, W - kPad, kBodyY + 64, buf, kAmber);
+            _textR(kFontSmall, W - kPad, kBodyY + 64, buf, _c.accent);
         }
         int16_t third = (W - 2 * kPad - 16) / 3, by = kBodyY + 72;
         static const char* kNames[3] = {"Baum", "Zeitlupe", "Stopp"};
@@ -2589,7 +2606,8 @@ class HubUi {
 
         int16_t y = by + 52;
         if (!_mesh->isRoot()) {
-            _textL(kOzSmall, kPad, y + 14, "Kein Baum: ohne Sitzung baut ihn die Analyse.", kMuted);
+            _textL(kFontSmall, kPad, y + 14, "Kein Baum: ohne Sitzung baut ihn die Analyse.",
+                   _c.muted);
             y += 22;
         }
         struct Row {
@@ -2639,13 +2657,13 @@ class HubUi {
                 rows[k] = t;
             }
         snprintf(buf, sizeof(buf), "%u im Mesh", inMesh);
-        int16_t x = kPad + _textL(kOzBodyBold, kPad, y + 16, buf, kText) + 14;
+        int16_t x = kPad + _textL(kFontBodyBold, kPad, y + 16, buf, _c.text) + 14;
         if (lost) {
             snprintf(buf, sizeof(buf), "%u ohne Mesh", lost);
-            x += _textL(kOzBodyBold, x, y + 16, buf, kAmber) + 14;
+            x += _textL(kFontBodyBold, x, y + 16, buf, _c.accent) + 14;
         }
         snprintf(buf, sizeof(buf), "tiefste Stufe %u", deepest);
-        _textR(kOzSmall, W - kPad, y + 16, buf, kMuted);
+        _textR(kFontSmall, W - kPad, y + 16, buf, _c.muted);
         y += 26;
         const int16_t rowH = 30;
         int16_t per = (kTabY - 4 - y) / rowH;
@@ -2655,7 +2673,7 @@ class HubUi {
         for (uint16_t i = page * per; i < count && i < (uint16_t)((page + 1) * per); i++) {
             const Row& r = rows[i];
             int16_t ry = y + (int16_t)(i - page * per) * rowH;
-            _disc(kPad + 8, ry + 14, 6, r.lost ? kAmber : _hop565(r.hops));
+            _disc(kPad + 8, ry + 14, 6, r.lost ? _c.accent : _hop565(r.hops));
             const HubDev* d = v.byNumber(r.n);
             char who[28];
             if (d)
@@ -2664,7 +2682,7 @@ class HubUi {
                 snprintf(who, sizeof(who), "Nr. %u", r.n);
             else
                 snprintf(who, sizeof(who), "ohne Nr.");
-            _textL(kOzBodyBold, kPad + 22, ry + 20, who, kText);
+            _textL(kFontBodyBold, kPad + 22, ry + 20, who, _c.text);
             if (r.lost)
                 snprintf(buf, sizeof(buf), "ohne Mesh");
             else if (r.parent == 0xFFFF)
@@ -2673,25 +2691,25 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "Stufe %u über %u", r.hops, r.parent);
             else
                 snprintf(buf, sizeof(buf), "Stufe %u", r.hops);
-            _textL(kOzSmall, kPad + 150, ry + 19, buf, r.lost ? kAmber : kText2);
+            _textL(kFontSmall, kPad + 150, ry + 19, buf, r.lost ? _c.accent : _c.text2);
             if (!r.lost) {
                 snprintf(buf, sizeof(buf), "%d", r.rssi);
-                _textR(kOzSmall, W - kPad, ry + 19, buf,
-                       r.rssi < HubView::kWeakRssi ? kAmber : kMuted);
+                _textR(kFontSmall, W - kPad, ry + 19, buf,
+                       r.rssi < HubView::kWeakRssi ? _c.accent : _c.muted);
             }
-            _hline(kPad, ry + rowH - 1, W - 2 * kPad, kLine);
+            _hline(kPad, ry + rowH - 1, W - 2 * kPad, _c.line);
         }
         if (pages > 1) {
             snprintf(buf, sizeof(buf), "Seite %u von %u · tippen", page + 1, pages);
-            _textR(kOzSmall, W - kPad, kTabY - 6, buf, kMuted);
+            _textR(kFontSmall, W - kPad, kTabY - 6, buf, _c.muted);
             _hit(0, y, W, kTabY - y, Act::MeshPage);
         }
     }
 
     // ── Hub ──────────────────────────────────────────────────────────────────
     void _drawHub(const HubView& v) {
-        _textL(kOzTitle, kPad, kBodyY + 36, "Hub", kText);
-        _logo(kOzLogoSmall, kOzLogoSmallSize, W - kPad - kOzLogoSmallSize, kBodyY + 12, kText2);
+        _textL(kFontTitle, kPad, kBodyY + 36, "Hub", _c.text);
+        _logoOrMark(1, W - kPad - 60, kBodyY + 12, 60, 30, true);
         int16_t y = kBodyY + 64;
         _label(kPad, y, "ALLE GERÄTE");
         int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
@@ -2712,10 +2730,10 @@ class HubUi {
                    _cmd(HubCmd::Kind::Mode, 0));
         _cmdButton(kPad + half + 8, y + 8, half, 40, "Geheim",
                    v.secret ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Mode, 1));
-        _wrap(kOzSmall, kPad, y + 66, W - 2 * kPad, 17,
+        _wrap(kFontSmall, kPad, y + 66, W - 2 * kPad, 17,
               v.secret ? "Geheim: nur Summen, nichts wird gespeichert."
                        : "Verborgen: Die Konsole kennt die Antworten, zeigt sie aber nicht.",
-              kMuted);
+              _c.muted);
         y += 96;
         if (v.session && !v.ask)
             _cmdButton(kPad, y, W - 2 * kPad, 40, "Anonyme fragen, ob sichtbar", Btn::Secondary,
@@ -2724,10 +2742,10 @@ class HubUi {
             _button(kPad, y, W - 2 * kPad, 40, "Frage läuft an den Geräten", Btn::Off, Act::Cmd);
         else
             _button(kPad, y, W - 2 * kPad, 40, "Anonyme fragen, ob sichtbar", Btn::Off, Act::Cmd);
-        _textL(kOzSmall, kPad, y + 58, "Sichtbar erst nach Bestätigung am Gerät.", kMuted);
+        _textL(kFontSmall, kPad, y + 58, "Sichtbar erst nach Bestätigung am Gerät.", _c.muted);
         _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Einstellungen", Btn::Quiet, Act::Sheet,
                 (uint8_t)Sheet::Settings);
-        _tri(W - kPad - 18, kTabY - 30, 1, 10, kText2);
+        _tri(W - kPad - 18, kTabY - 30, 1, 10, _c.text2);
     }
 
     void _drawSettings(const HubView& v) {
@@ -2744,9 +2762,9 @@ class HubUi {
         _label(kPad, y, "INFO");
         y += 6;
         auto row = [&](const char* k, const char* val) {
-            _textL(kOzSmall, kPad, y + 18, k, kMuted);
-            _textL(kOzBody, kPad + 104, y + 18, val, kText);
-            _hline(kPad, y + 26, W - 2 * kPad, kLine);
+            _textL(kFontSmall, kPad, y + 18, k, _c.muted);
+            _textL(kFontBody, kPad + 104, y + 18, val, _c.text);
+            _hline(kPad, y + 26, W - 2 * kPad, _c.line);
             y += 27;
         };
         snprintf(buf, sizeof(buf), "%08lx", (unsigned long)v.fw);

@@ -1,0 +1,315 @@
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <FS.h>
+#include <esp_heap_caps.h>
+
+#include "../logging/Logger.h"
+
+namespace display {
+
+// The hub's look and figures from the SD card (owner, 2026-12-08): the
+// firmware brings a neutral look, the card brings colours, logo and the
+// figures (colour and pictogram per number). See docs/hub.md, "Look and
+// figures from the SD card".
+//
+//   /stil/stil.json          colours of the screen (hub-stil/1)
+//   /stil/logo.bin           logo for the start page and the Hub tab
+//   /figuren/figuren.json    colour and ink per figure (buzzer-figuren-sd/1)
+//   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
+class HubLook {
+   public:
+    using FsFn = fs::FS* (*)();
+    static constexpr uint16_t kMaxFigures = 200;
+    static constexpr uint8_t kMaxSizes = 4;
+    static constexpr uint8_t kMaxLogoColours = 15;
+    static constexpr uint16_t kLogoMaxW[2] = {280, 60};
+    static constexpr uint16_t kLogoMaxH[2] = {120, 30};
+
+    // The screen's colours, in the order of kColourKeys.
+    enum Colour : uint8_t {
+        Bg,
+        Panel,
+        Line,
+        Line2,
+        Text,
+        Text2,
+        Muted,
+        Grey,
+        Accent,
+        Ink,
+        Right,
+        Wrong,
+        RightHi,
+        kColourCount
+    };
+
+    struct Figure {
+        bool set;
+        uint16_t colour;  // the disc
+        uint16_t ink;     // number and pictogram on the disc
+        char name[24];
+    };
+    struct Logo {
+        uint16_t w, h;
+        const uint8_t* px;  // per pixel: colour index << 4 | coverage 0-15
+    };
+
+    void begin(FsFn fs) { _fs = fs; }
+
+    // Every loop: reads the card again when it comes back, not while a round
+    // is open (busy). The look stays while the card is away (on the S3 hub
+    // while the laptop has the drive).
+    void tick(bool busy) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        bool present = fs != nullptr;
+        if (present == _present || busy) return;
+        _present = present;
+        if (!present) return;
+        _clear();
+        _loadStyle(*fs);
+        _loadLogo(*fs);
+        _loadFigures(*fs);
+        Logger::i("[look] %u colours, %u logos, %u figures, %u icon sizes", _colourCount(),
+                  _logoCount, _figureCount, _sizeCount);
+        _gen++;
+    }
+
+    // Changes whenever the look changes.
+    uint16_t generation() const { return _gen; }
+
+    // The card's value for colour i; false: the firmware's own.
+    bool colour(uint8_t i, uint16_t& out) const {
+        if (i >= kColourCount || !(_colourSet & (1u << i))) return false;
+        out = _colours[i];
+        return true;
+    }
+
+    // Figure nr (1 = first), nullptr when the card has none.
+    const Figure* figure(uint16_t nr) const {
+        if (!nr || nr > _figureCount || !_figures || !_figures[nr - 1].set) return nullptr;
+        return &_figures[nr - 1];
+    }
+
+    // The pictogram of figure nr at diameter d (one byte per pixel,
+    // coverage 0-15), nullptr when there is none at that size.
+    const uint8_t* icon(uint16_t nr, uint8_t d) const {
+        for (uint8_t s = 0; s < _sizeCount; s++) {
+            const Size& z = _sizes[s];
+            if (z.d != d || !nr || nr > z.count || !z.px) continue;
+            if (!(z.has[(nr - 1) / 8] & (1u << ((nr - 1) % 8)))) return nullptr;
+            return z.px + (size_t)(nr - 1) * d * d;
+        }
+        return nullptr;
+    }
+
+    // 0: the start page's logo, 1: the Hub tab's; nullptr when the card has
+    // none.
+    const Logo* logo(uint8_t i) const { return i < _logoCount ? &_logos[i] : nullptr; }
+    // Colour index 1-15 of the logo file.
+    uint16_t logoColour(uint8_t index) const {
+        return index >= 1 && index <= _logoColourCount ? _logoColours[index - 1] : 0;
+    }
+
+   private:
+    static constexpr const char* kColourKeys[kColourCount] = {
+        "hintergrund", "flaeche", "linie", "linie2",  "text",   "text2",   "gedaempft",
+        "grau",        "akzent",  "tinte", "richtig", "falsch", "richtig2"};
+
+    struct Size {
+        uint8_t d;
+        uint16_t count;
+        uint8_t* px;
+        uint8_t has[(kMaxFigures + 7) / 8];
+    };
+
+    FsFn _fs = nullptr;
+    bool _present = false;
+    uint16_t _gen = 0;
+    uint16_t _colours[kColourCount] = {};
+    uint16_t _colourSet = 0;
+    Logo _logos[2] = {};
+    uint8_t _logoCount = 0;
+    uint16_t _logoColours[kMaxLogoColours] = {};
+    uint8_t _logoColourCount = 0;
+    Figure* _figures = nullptr;
+    uint16_t _figureCount = 0;
+    Size _sizes[kMaxSizes] = {};
+    uint8_t _sizeCount = 0;
+
+    static void* _big(size_t n) {
+        void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
+    }
+
+    static uint16_t _rgb565(uint8_t r, uint8_t g, uint8_t b) {
+        return (uint16_t)((r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3);
+    }
+
+    // "#rrggbb"; false for anything else.
+    static bool _hex(const char* s, uint16_t& out) {
+        if (!s || s[0] != '#' || strlen(s) != 7) return false;
+        char* end = nullptr;
+        unsigned long v = strtoul(s + 1, &end, 16);
+        if (!end || *end) return false;
+        out = _rgb565((uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v);
+        return true;
+    }
+
+    uint8_t _colourCount() const {
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < kColourCount; i++) n += (_colourSet >> i) & 1;
+        return n;
+    }
+
+    void _clear() {
+        _colourSet = 0;
+        for (uint8_t i = 0; i < _logoCount; i++) heap_caps_free((void*)_logos[i].px);
+        _logoCount = 0;
+        _logoColourCount = 0;
+        heap_caps_free(_figures);
+        _figures = nullptr;
+        _figureCount = 0;
+        for (uint8_t s = 0; s < _sizeCount; s++) heap_caps_free(_sizes[s].px);
+        _sizeCount = 0;
+    }
+
+    // A whole small file into a PSRAM buffer; nullptr when missing or too big.
+    static uint8_t* _readAll(fs::FS& fs, const char* path, size_t& size, size_t max) {
+        if (!fs.exists(path)) return nullptr;
+        File f = fs.open(path, FILE_READ);
+        if (!f) return nullptr;
+        size = f.size();
+        if (size == 0 || size > max) {
+            Logger::w("[look] %s: %u bytes", path, (unsigned)size);
+            f.close();
+            return nullptr;
+        }
+        uint8_t* buf = (uint8_t*)_big(size);
+        size_t got = buf ? f.read(buf, size) : 0;
+        f.close();
+        if (got != size) {
+            heap_caps_free(buf);
+            return nullptr;
+        }
+        return buf;
+    }
+
+    void _loadStyle(fs::FS& fs) {
+        size_t size = 0;
+        uint8_t* buf = _readAll(fs, "/stil/stil.json", size, 8192);
+        if (!buf) return;
+        JsonDocument doc;
+        DeserializationError err = deserializeJson(doc, (const char*)buf, size);
+        heap_caps_free(buf);
+        if (err || strcmp(doc["format"] | "", "hub-stil/1") != 0) {
+            Logger::w("[look] /stil/stil.json: %s", err ? err.c_str() : "no hub-stil/1");
+            return;
+        }
+        JsonObjectConst c = doc["farben"];
+        for (uint8_t i = 0; i < kColourCount; i++)
+            if (_hex(c[kColourKeys[i]] | "", _colours[i])) _colourSet |= 1u << i;
+    }
+
+    // "LWLG", version 1, colour count, image count, 0; the colours as RGB;
+    // per image u16 width, u16 height and one byte per pixel.
+    void _loadLogo(fs::FS& fs) {
+        size_t size = 0;
+        uint8_t* buf = _readAll(fs, "/stil/logo.bin", size, 128 * 1024);
+        if (!buf) return;
+        const uint8_t* p = buf;
+        const uint8_t* end = buf + size;
+        if (size < 8 || memcmp(p, "LWLG", 4) != 0 || p[4] != 1 || p[5] > kMaxLogoColours ||
+            p[6] < 1 || p[6] > 2) {
+            Logger::w("[look] /stil/logo.bin: no LWLG version 1");
+            heap_caps_free(buf);
+            return;
+        }
+        uint8_t colours = p[5], images = p[6];
+        p += 8;
+        if (end - p < colours * 3) images = 0;
+        for (uint8_t i = 0; i < colours && images; i++, p += 3)
+            _logoColours[i] = _rgb565(p[0], p[1], p[2]);
+        _logoColourCount = images ? colours : 0;
+        for (uint8_t i = 0; i < images; i++) {
+            if (end - p < 4) break;
+            uint16_t w = (uint16_t)(p[0] | p[1] << 8), h = (uint16_t)(p[2] | p[3] << 8);
+            p += 4;
+            size_t n = (size_t)w * h;
+            if (!w || !h || w > kLogoMaxW[i] || h > kLogoMaxH[i] || (size_t)(end - p) < n) break;
+            uint8_t* px = (uint8_t*)_big(n);
+            if (!px) break;
+            memcpy(px, p, n);
+            p += n;
+            _logos[_logoCount++] = {w, h, px};
+        }
+        heap_caps_free(buf);
+    }
+
+    void _loadFigures(fs::FS& fs) {
+        size_t size = 0;
+        uint8_t* buf = _readAll(fs, "/figuren/figuren.json", size, 64 * 1024);
+        if (!buf) return;
+        JsonDocument doc;
+        DeserializationError err = deserializeJson(doc, (const char*)buf, size);
+        heap_caps_free(buf);
+        if (err || strcmp(doc["format"] | "", "buzzer-figuren-sd/1") != 0) {
+            Logger::w("[look] /figuren/figuren.json: %s",
+                      err ? err.c_str() : "no buzzer-figuren-sd/1");
+            return;
+        }
+        _figures = (Figure*)_big(sizeof(Figure) * kMaxFigures);
+        if (!_figures) return;
+        memset(_figures, 0, sizeof(Figure) * kMaxFigures);
+        for (JsonObjectConst f : doc["figuren"].as<JsonArrayConst>()) {
+            int nr = f["nr"] | 0;
+            if (nr < 1 || nr > kMaxFigures) continue;
+            Figure& x = _figures[nr - 1];
+            if (!_hex(f["farbe"] | "", x.colour)) continue;
+            if (!_hex(f["tinte"] | "", x.ink)) x.ink = 0xFFFF;
+            const char* name = f["name"] | "";
+            strlcpy(x.name, name, sizeof(x.name));
+            x.set = true;
+            if (nr > _figureCount) _figureCount = (uint16_t)nr;
+        }
+        for (JsonVariantConst g : doc["groessen"].as<JsonArrayConst>()) {
+            int d = g | 0;
+            if (d >= 8 && d <= 64 && _sizeCount < kMaxSizes) _loadIcons(fs, (uint8_t)d);
+        }
+    }
+
+    // "BZFI", version 1, d, u16 count; then d*d bytes per figure 1..count.
+    void _loadIcons(fs::FS& fs, uint8_t d) {
+        char path[32];
+        snprintf(path, sizeof(path), "/figuren/icons-%u.bin", d);
+        size_t size = 0;
+        uint8_t* buf = _readAll(fs, path, size, 8 + (size_t)kMaxFigures * 64 * 64);
+        if (!buf) return;
+        uint16_t count = size >= 8 ? (uint16_t)(buf[6] | buf[7] << 8) : 0;
+        size_t block = (size_t)d * d;
+        if (size < 8 || memcmp(buf, "BZFI", 4) != 0 || buf[4] != 1 || buf[5] != d ||
+            count > kMaxFigures || size < 8 + block * count) {
+            Logger::w("[look] %s: no BZFI version 1 at %u px", path, d);
+            heap_caps_free(buf);
+            return;
+        }
+        Size& z = _sizes[_sizeCount];
+        memset(&z, 0, sizeof(z));
+        z.d = d;
+        z.count = count;
+        // The pictograms stay in the read buffer, behind the 8-byte head.
+        memmove(buf, buf + 8, block * count);
+        z.px = buf;
+        for (uint16_t k = 0; k < count; k++) {
+            const uint8_t* b = z.px + k * block;
+            for (size_t i = 0; i < block; i++)
+                if (b[i]) {
+                    z.has[k / 8] |= (uint8_t)(1u << (k % 8));
+                    break;
+                }
+        }
+        _sizeCount++;
+    }
+};
+
+}  // namespace display

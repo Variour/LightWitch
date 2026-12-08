@@ -38,12 +38,12 @@ The screen has four tabs:
 | Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness |
 
 The strip under the header shows the devices of the session (outside a
-session the devices in reach) as circles in their device colour with the
-pictogram of their name, as on the cap (the number where there is no
-pictogram yet, and in the smallest strip). The circle gets a white ring when
-the device has answered, a green or copper ring for a right or wrong answer,
-a dashed ring when it is out of reach, and a second ring for a teacher
-device. Anonymous devices stay neutral blue with their number.
+session the devices in reach) as circles. With figures on the SD card (see
+"Look and figures from the SD card") a circle has its figure's colour and
+pictogram, else it is neutral with the device's number. The circle gets a
+white ring when the device has answered, a green or copper ring for a right
+or wrong answer, a dashed ring when it is out of reach, and a second ring
+for a teacher device. Anonymous devices stay neutral with their number.
 
 1. "Sitzung starten", then "Anmeldung auf". Each player presses a direction
    key on their buzzer and is in.
@@ -212,6 +212,77 @@ with "Lehrer hinzufügen":
 - "Buzzer anlehrern": press Mitte (X) and the three directions the hub
   shows, in that order, on the buzzer that should become the teacher
   device. A wrong key starts the sequence again.
+
+## Look and figures from the SD card
+
+The firmware brings a neutral look: dark grey, an amber accent, a ring as
+the logo and numbered circles for the devices. Colours, logo and the
+devices' figures come from the SD card. The hub reads them at start and
+whenever the card comes back; each file is optional, and whatever is
+missing stays neutral.
+
+```
+/stil/stil.json           colours of the screen
+/stil/logo.bin            logo for the start page and the Hub tab
+/figuren/figuren.json     colour and ink per figure
+/figuren/icons-16.bin     pictograms per figure, one file per diameter
+/figuren/icons-20.bin
+/figuren/icons-30.bin
+```
+
+A device shows the figure with the number in its name ("buzzer-12-koi":
+12), else the figure with its device number.
+
+`stil.json`, every colour as `#rrggbb`, each one optional:
+
+```json
+{"format":"hub-stil/1","farben":{"hintergrund":"#16191e","flaeche":"#22262d",
+ "linie":"#353b45","linie2":"#4b5360","text":"#ffffff","text2":"#e6e8eb",
+ "gedaempft":"#a3a9b3","grau":"#666d78","akzent":"#f5a524","tinte":"#1d2026",
+ "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"}}
+```
+
+| Key | Used for |
+|---|---|
+| `hintergrund` | background |
+| `flaeche` | buttons and panels |
+| `linie`, `linie2` | hairlines and borders, the stronger one for buttons |
+| `text`, `text2` | text, softer text and the logo |
+| `gedaempft`, `grau` | secondary text, disabled elements |
+| `akzent` | what can be pressed or is active, warnings |
+| `tinte` | text on the accent colour |
+| `richtig`, `richtig2`, `falsch` | right answer (fill and on dark), wrong answer |
+
+`logo.bin` (version 1, little-endian):
+
+| Bytes | Content |
+|---|---|
+| 4 | `LWLG` |
+| 1 | version, 1 |
+| 1 | colour count C, 0-15 |
+| 1 | image count, 1 or 2 |
+| 1 | 0 |
+| 3 × C | the colours as R, G, B |
+| per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
+
+Image 0 is the start page's logo (at most 280 × 120 px), image 1 the Hub
+tab's (at most 60 × 30 px).
+
+`figuren.json`:
+
+```json
+{"format":"buzzer-figuren-sd/1","groessen":[16,20,30],
+ "figuren":[{"nr":1,"name":"…","farbe":"#0068ff","tinte":"#ffffff"}]}
+```
+
+`nr` 1-200, `farbe` the circle, `tinte` the number and the pictogram on it
+(white when left out). `groessen` lists the `icons-<d>.bin` files to read.
+
+`icons-<d>.bin` (version 1, little-endian): `BZFI`, version 1, the diameter
+d, u16 count N; then d × d bytes for each figure 1-N, row by row, coverage
+0-15 of the whole circle. A block of zeros means no pictogram: the circle
+shows the number. The hub uses the file whose diameter matches the circle
+(16 and 20 px in the strip, 30 px in lists and cards).
 
 ## SD card
 

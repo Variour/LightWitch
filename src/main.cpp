@@ -61,6 +61,7 @@
 #include "display/HubGroups.h"
 #include "display/HubLink.h"
 #include "display/HubLog.h"
+#include "display/HubLook.h"
 #include "display/HubQuiz.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
@@ -73,6 +74,7 @@ static display::HubQuiz* hubQuiz = nullptr;      // makeLarge()
 static display::HubLog* hubLog = nullptr;        // makeLarge()
 static display::HubGroups* hubGroups = nullptr;  // makeLarge()
 static display::HubLink* hubLink = nullptr;      // makeLarge()
+static display::HubLook* hubLook = nullptr;      // makeLarge()
 static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
@@ -1032,9 +1034,12 @@ void setup() {
         hubLink->begin(hubQuiz, hubGroups);
         hubLinkChain.begin(hubLink, &linkChain);
         gameSession.setLinkExtension(&hubLinkChain);
+        hubLook = makeLarge<display::HubLook>();
+        hubLook->begin([]() { return _sdCard.fs(); });
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
+    hubUi.setLook(hubLook);
     // The SD card after the display: on the C5 hub both share the SPI bus,
     // and the display's chip select is high from here on. Then a firmware
     // file on the card, with its progress on the display.
@@ -1511,6 +1516,8 @@ void loop() {
                             now - hubSessionAt, now);
         hubDevices.fill(hubView, b, now);
         hubGroups->tick();
+        hubLook->tick(hubView.type != game::RoundType::Idle &&
+                      hubView.phase != game::Phase::Closed);
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
