@@ -173,6 +173,29 @@ void dimSooner() {
     static_assert(fleet::kSaveLevel > fleet::kDimLevel, "saving stays above the dimmed level");
 }
 
+// On USB without a host: charging mode, but an invite or a session makes
+// the device active, so it can join and play while it charges.
+void chargingTakesInvites() {
+    fleet::PowerState ps;
+    ps.begin(1000);
+    fleet::PowerState::Inputs in;
+    in.managed = true;
+    in.usb = true;
+    in.battery = 60;
+    ps.tick(in, 1000);
+    assert(ps.state() == fleet::State::Charging);
+    in.invite = true;
+    ps.tick(in, 2000);
+    assert(ps.state() == fleet::State::Active);
+    in.invite = false;
+    in.session = true;
+    ps.tick(in, 3000);
+    assert(ps.state() == fleet::State::Active);
+    in.session = false;
+    ps.tick(in, 4000);
+    assert(ps.state() == fleet::State::Charging);
+}
+
 }  // namespace
 
 int main() {
@@ -181,6 +204,7 @@ int main() {
     keepOverSleep();
     framesWithAndWithout();
     dimSooner();
+    chargingTakesInvites();
     printf("power_meter_test: ok\n");
     return 0;
 }

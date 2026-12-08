@@ -30,7 +30,9 @@ do not.
 | `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
 | `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
-- `link hello` makes the device the bridge until its next restart. Its reply
+- `link hello` makes the device the bridge until its next restart, except on
+  a participant in a session: its link answers, it stays a participant (a
+  laptop it charges on cannot take it over). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
@@ -71,6 +73,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
+| `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
 
 ## `game` (bridge): additions
 
@@ -1284,6 +1287,14 @@ The beat of a device in direct mode, timed and rated on the device.
 | `charging` | USB power and no host data link (no link traffic, the USB-Serial-JTAG sees no host) | keys do nothing except Up and Down (brightness), no AP, no WiFi except for an update, charging display at low brightness, radio only for fleet frames |
 | `standby` | on battery, 8 h without key, session, USB or host link | LEDs and LED rail off, radio listens 500 ms of every second, fleet frames only |
 
+- A session invite ends `charging` while it shows: the device is `active`,
+  shows the invite ring and joins with BUZZ like a device on battery. In a
+  session a device on USB plays on; after the session it is in `charging`
+  again.
+- In `charging` and `standby` the device handles no `Presence`, `Hello` or
+  mesh beacon, but each counts as "peer heard" for the channel search, so a
+  device that boots on the charger takes the channel of the devices around it.
+
 - From `standby` a key, a session invite, USB power or a host link brings the device back.
 - Dimmed before standby: on battery, `active` or as a participant in a game
   session, after 10 min without a key press, a movement or a round the LEDs
@@ -1455,7 +1466,9 @@ on `brightness` and `volume`.
   are out and it is back on its WiFi, the hub with its own firmware file.
   A hub restarts first and installs the update right after that start;
   the console
-  reconnects after the bridge's restart. Without
+  reconnects after the bridge's restart. While its own update runs a
+  device starts no session (`game session` answers `updating`) and takes
+  no invite. Without
   a GitHub token each device makes one GitHub API call per update and
   downloads the files from the release's public download URLs. A new
   firmware counts as installed once it has run for 20 s: leave the devices

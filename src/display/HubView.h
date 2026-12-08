@@ -278,6 +278,7 @@ struct HubView {
     bool usbPower = true;
 
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
+    char selfName[16] = {};    // this hub's name (display/HubName.h)
     uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
     bool mainHeard = false;    // tutor: a main hub is in reach
     char mainName[16] = {};    // tutor: its name
@@ -286,6 +287,9 @@ struct HubView {
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
     uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
+    // The hub's own update runs (GameManager::updating): no session starts.
+    bool updating = false;
+    int8_t updatePct = -1;  // download progress 0-100, -1 before the download
 
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
@@ -468,6 +472,7 @@ struct HubCmd {
         SessionDelete,  // a: HubView::sessSerial, b: index; frees its questions
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
+        HubName,        // this hub's name, to the name typed (HubUi::takeText)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

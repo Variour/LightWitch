@@ -41,7 +41,8 @@ class HubGame : public game::Bridge::Listener {
     void setTextFn(TextFn fn) { _text = fn; }
 
     void tick(uint32_t now) {
-        if (_restore) {
+        // During the hub's own update the session waits for its end.
+        if (_restore && !_game->updating()) {
             _restore = false;
             _resume(now);
         }
@@ -370,6 +371,10 @@ class HubGame : public game::Bridge::Listener {
     void _startSession(uint32_t now) {
         game::Bridge& b = _game->bridgeMut();
         if (b.active()) return;
+        if (_game->updating()) {
+            Logger::w("[hub] no session while the hub's update runs");
+            return;
+        }
         _game->becomeBridge();
         uint16_t id = (uint16_t)(1 + esp_random() % 65535);
         uint8_t ch = 0;

@@ -8,6 +8,7 @@
 
 #include <new>
 
+#include "../config/HostName.h"
 #include "../config/Identity.h"
 #include "../game/GameTypes.h"
 #include "../game/Lage.h"
@@ -18,6 +19,7 @@
 #include "HubBoard.h"
 #include "HubGroups.h"
 #include "HubLook.h"
+#include "HubName.h"
 #include "HubPlan.h"
 #include "HubSync.h"
 #include "HubView.h"
@@ -421,7 +423,7 @@ class HubUi {
         KbDone,
     };
     // What the keyboard sheet names.
-    enum class Kb : uint8_t { New, Rename };
+    enum class Kb : uint8_t { New, Rename, HubName };
 
     struct Hit {
         int16_t x, y, w, h;
@@ -1033,7 +1035,9 @@ class HubUi {
                 _kbFor = (Kb)h.a;
                 _kbNum = false;
                 _kb[0] = 0;
-                if (_kbFor == Kb::Rename) {
+                if (_kbFor == Kb::HubName) {
+                    strlcpy(_kb, v.selfName, sizeof(_kb));
+                } else if (_kbFor == Kb::Rename) {
                     if (at < 0) return;
                     _kbLevel = at;
                     strlcpy(_kb, v.groups[at], sizeof(_kb));
@@ -1054,6 +1058,17 @@ class HubUi {
             case Act::KbDone: {
                 char name[sizeof(_kb)];
                 _trimmed(_kb, name, sizeof(name));
+                if (_kbFor == Kb::HubName) {
+                    if (strcmp(name, v.selfName) != 0 && _kbCheck(v, name) == 0) {
+                        portENTER_CRITICAL(&_mux);
+                        strlcpy(_textOut, name, sizeof(_textOut));
+                        portEXIT_CRITICAL(&_mux);
+                        _push(_cmd(HubCmd::Kind::HubName));
+                        _say("UMBENANNT");
+                    }
+                    _closeSheet();
+                    return;
+                }
                 const bool rename = _kbFor == Kb::Rename;
                 bool same = rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
                             strcmp(name, v.groups[_kbLevel]) == 0;
@@ -2720,6 +2735,10 @@ class HubUi {
     // 4 too long for the folder path.
     uint8_t _kbCheck(const HubView& v, const char* name) const {
         if (!name[0]) return 1;
+        if (_kbFor == Kb::HubName) {
+            if (strlen(name) > hubname::kMax) return 4;
+            return hubname::valid(name) ? 0 : 2;
+        }
         if (!HubGroups::validName(name)) return 2;
         const bool rename = _kbFor == Kb::Rename;
         // The level it goes in (-1 = the top).
@@ -2745,19 +2764,23 @@ class HubUi {
     }
 
     void _drawKeyboard(const HubView& v) {
-        if (_groupSheetsGone(v)) return _drawPage(v);
+        const bool hub = _kbFor == Kb::HubName;
+        if (!hub && _groupSheetsGone(v)) return _drawPage(v);
         char buf[64], name[sizeof(_kb)];
-        const bool rename = _kbFor == Kb::Rename;
-        _title(rename ? "Umbenennen" : "Neue Gruppe", true);
+        const bool rename = _kbFor == Kb::Rename || hub;
+        _title(hub ? "Name des Hubs" : rename ? "Umbenennen" : "Neue Gruppe", true);
         // The field with the text and the cursor; a long name shows its end.
         // Why the name cannot be taken stands at its right.
         _trimmed(_kb, name, sizeof(name));
         uint8_t check = _kbCheck(v, name);
-        bool same = rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
-                    strcmp(name, v.groups[_kbLevel]) == 0;
+        bool same = hub ? strcmp(name, v.selfName) == 0
+                        : rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
+                              strcmp(name, v.groups[_kbLevel]) == 0;
         const char* why = check == 3   ? "gibt es hier schon"
                           : check == 4 ? "zu lang"
-                          : check == 2 ? (name[0] == '.' ? "Punkt vorn geht nicht" : "Name belegt")
+                          : check == 2 ? (hub              ? "geht nicht"
+                                          : name[0] == '.' ? "Punkt vorn geht nicht"
+                                                           : "Name belegt")
                                        : "";
         const int16_t fy = kBodyY + 44, fh = 40, fw = W - 2 * kPad;
         _frame->fillRoundRect(kPad, fy, fw, fh, kRadius, why[0] ? _c.accent : _c.line2);
@@ -2775,7 +2798,14 @@ class HubUi {
         _fill(tx + 2, fy + 9, 2, fh - 18, _c.accent);
         // Under the field: where a new group goes.
         const int16_t sy = fy + fh + 6, sh = 30;
-        if (rename) {
+        if (hub) {
+            // The host name follows the name from the next start.
+            char host[2 * sizeof(_kb)];
+            hostname::fromName(name[0] ? name : v.selfName, host, sizeof(host));
+            snprintf(buf, sizeof(buf), "Im WLAN nach dem Neustart: %s.local", host);
+            _fitText(kFontSmall, buf, W - 2 * kPad);
+            _textL(kFontSmall, kPad, sy + 20, buf, _c.muted);
+        } else if (rename) {
             _textL(kFontSmall, kPad, sy + 20, "Sitzungen und Fragen bleiben in der Gruppe.",
                    _c.muted);
         } else if (_kbOffer < 0 || _kbOffer >= v.groupCount) {
@@ -2933,6 +2963,19 @@ class HubUi {
             _textL(kFontTitle, kPad, kBodyY + 44, title, _c.text);
             _wrap(kFontBody, kPad, kBodyY + 76, W - 2 * kPad, 22, text, _c.text2);
         };
+        if (v.updating) {
+            if (v.updatePct >= 0)
+                snprintf(buf, sizeof(buf),
+                         "Der Hub lädt eine neue Firmware (%d %%) und startet danach neu. Bis "
+                         "dahin startet hier keine Sitzung.",
+                         v.updatePct);
+            else
+                snprintf(buf, sizeof(buf),
+                         "Der Hub holt eine neue Firmware und startet danach neu. Bis dahin "
+                         "startet hier keine Sitzung.");
+            say("Update läuft", buf);
+            return;
+        }
         if (_noKey(v)) {
             // Without a network key nothing reaches the devices.
             if (v.netOther) {
@@ -4929,7 +4972,17 @@ class HubUi {
     // The hub itself: its role, radio, power, card and firmware.
     void _drawHub(const HubView& v) {
         char buf[40];
-        _textL(kFontTitle, kPad, kBodyY + 36, "Hub", _c.text);
+        {
+            // The hub's name as the title; the pencil renames it (owner,
+            // 2026-12-08).
+            const int16_t ty = kBodyY + 8, th = 40;
+            bool down = _pressed(kPad, ty, W - 2 * kPad, th);
+            strlcpy(buf, v.selfName[0] ? v.selfName : "Hub", sizeof(buf) - 3);
+            _fitText(kFontTitle, buf, W - 2 * kPad - 48);
+            _textL(kFontTitle, kPad, kBodyY + 36, buf, _c.text);
+            _rowButton(W - kPad - 5, kBodyY + 27, RowIcon::Pencil, down);
+            _hit(kPad, ty, W - 2 * kPad, th, Act::KbOpen, (uint8_t)Kb::HubName);
+        }
         // Under the title what the hub does now, as on the other pages.
         if (v.console)
             snprintf(buf, sizeof(buf), "Der Laptop steuert (Konsole).");

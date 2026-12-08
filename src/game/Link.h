@@ -78,6 +78,7 @@ class Link : public Bridge::Listener {
         std::function<uint16_t()> loadNumber;       // 0 = none
         std::function<void(uint16_t)> storeNumber;
         std::function<bool()> participantBusy;  // in a session as participant
+        std::function<bool()> updating;         // the device's own update runs
         std::function<void()> becameBridge;     // first `link hello` since boot
         std::function<uint32_t()> rxOverflow;
         // The hub asked this device to join (`"hub":true` on its join line).
@@ -912,7 +913,10 @@ class Link : public Bridge::Listener {
                 _error(id, "version", "link", "hello", nullptr, "supported link version: 0");
                 return;
             }
-            if (!_everBridge) {
+            // A participant in a session keeps its role: the link answers,
+            // but the device does not become the bridge (a laptop it charges
+            // on, say). Leaving the session restarts it.
+            if (!_everBridge && !(_io.participantBusy && _io.participantBusy())) {
                 _everBridge = true;
                 if (_io.becameBridge) _io.becameBridge();
             }
@@ -1050,6 +1054,9 @@ class Link : public Bridge::Listener {
         if (_io.participantBusy && _io.participantBusy())
             return _error(id, "session_active", "game", "session", nullptr,
                           "this device is a participant in a session");
+        if (_io.updating && _io.updating() && !_bridge->active())
+            return _error(id, "updating", "game", "session", nullptr,
+                          "this device installs an update; start the session once it is back");
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
         if (const char* why = _io.sessionRefusal ? _io.sessionRefusal() : nullptr)
             return _error(id, "hub_role", "game", "session", nullptr, why);

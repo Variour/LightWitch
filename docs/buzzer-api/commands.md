@@ -455,6 +455,7 @@ Any other refusal of the gateway keeps the gateway's code, e.g.
 gateway is a tutor hub, or another main hub is in reach: connect to the
 main hub, see [Several hubs](../hub.md#several-hubs)) or `hub_local` (the
 hub runs a session started at its screen: end it there, see
-[`bridge.status`](events.md#bridgestatus) `hubLocal`). An error
+[`bridge.status`](events.md#bridgestatus) `hubLocal`) or `updating` (the
+gateway installs an update: start the session once it is back). An error
 caused by a gateway refusal carries `field` when the gateway named one:
 `{"code": "bad_field", "message": "…", "field": "keys"}`.
