@@ -1,6 +1,6 @@
 ---
 title: Sound
-description: The piezo sounder of Buzzerboard rev 2: built-in sounds, game sounds, volume, the rules for when a device plays, and how the console and games send sounds.
+description: "The piezo sounder of Buzzerboard rev 2 with its built-in sounds, game sounds, volume, the rules for when a device plays, and how the console and games send sounds."
 audience: developer
 ---
 
