@@ -35,7 +35,7 @@ The screen has four tabs:
 | Live | the session: login, rounds, results; "Sitzung starten" without a console |
 | Geräte | every device in reach and in the session, with its state; tap one for its menu |
 | Funk | radio channel, signal, mesh analysis (start and stop) |
-| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness and Figuren (Fest or Wählen) |
+| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness, Figuren (Fest or Wählen) and the hub's Rolle ([Several hubs](#several-hubs)) |
 
 The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. With figures on the SD card (see
@@ -223,6 +223,61 @@ with "Lehrer hinzufügen":
 - "Buzzer anlehrern": press Mitte (X) and the three directions the hub
   shows, in that order, on the buzzer that should become the teacher
   device. A wrong key starts the sequence again.
+
+## Several hubs
+
+One hub leads, the others read along. Each hub has a role, kept over
+restarts. Set it under Hub, Einstellungen: tap the row "Rolle".
+
+| Role | What it does |
+|---|---|
+| Haupt-Hub (main hub, the default) | starts the session, the quiz mode and the mesh analysis, takes the console's session, is the root of the mesh, writes the session log |
+| Tutor-Hub | shows the main hub's session live and sends its actions to the main hub |
+
+Keep one main hub per room and make every further hub a tutor hub. Connect
+the console to the main hub. Keep the hubs on the same radio channel (Funk
+shows it): connect them to the same WLAN.
+
+A main hub that runs a session, its own or the console's, keeps its role:
+end the session first. A console on the cable without a session does not
+block the change.
+
+### At the tutor hub
+
+- Live and Geräte show the main hub's session: the round, its results, the
+  members and, when the main hub has one, the round's question. After the
+  members come the devices only the tutor hub hears. Anonymous devices come
+  without name and figure, as on the main hub.
+- The header shows TUTOR. Before the main hub's session starts, Live shows
+  the main hub's name.
+- These actions go to the main hub, which carries them out as if tapped
+  there: Anmeldung, start and close a round, the right answer, the verdict,
+  Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
+  the device menu (light, park, teacher, …), take a device out or in, the
+  mesh analysis, Ausschalten for all and asking anonymous players. An action
+  for a round that has moved on by then is dropped, so two people tapping at
+  once start one round, not two.
+- Only the main hub ends the session, switches Verborgen and Geheim and
+  Figuren, starts the quiz mode, picks a group and updates all devices.
+- Light on or off for all, pairing and a device's equipment act from the
+  tutor hub directly.
+- Funk shows the mesh analysis the main hub runs; its tree shows on the main
+  hub.
+
+### Cases
+
+| Case | What the hubs do |
+|---|---|
+| Two main hubs in reach, no session | neither starts a session, the quiz mode or the mesh analysis; Live names the other one. Make one of them a tutor hub. |
+| A second main hub comes into reach of a running session | the session goes on; the second hub starts none |
+| Console at a tutor hub | `game session` and `mesh test` answer `hub_role` ([usb-link.md](usb-link.md#errors)); connect the console to the main hub |
+| Console at the main hub | the console leads, the tutor hub shows its session as on the main hub |
+| Tutor hub without a main hub in reach | Live shows "Kein Haupt-Hub in Reichweite" |
+| The main hub goes off or out of reach | after 5 s the tutor hub shows no session |
+| Outside a session | hubs hear each other in direct reach only; in a session the tutor hub follows the main hub anywhere in the mesh |
+
+Run one console or one hub session per room: a buzzer or lamp with a
+console at its USB port leads a session of its own as well.
 
 ## Look and figures from the SD card
 

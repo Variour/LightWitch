@@ -171,6 +171,11 @@ class GameManager {
         };
         lio.rxOverflow = [this]() { return _rx.overflow(); };
         lio.hubJoin = [this](const uint8_t* mac) { return _hubJoin && _hubJoin(mac); };
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        lio.sessionRefusal = [this]() -> const char* {
+            return _sessionRefusal ? _sessionRefusal() : nullptr;
+        };
+#endif
         _link.begin(&_bridge, &_writer, lio, _mac);
         _hasImu = boardImuIntPin() >= 0;
         if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
@@ -288,6 +293,11 @@ class GameManager {
         _hubJoin = f;
         _link.setHub(true);
     }
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    // Hub: why it takes no console session now (`game session` answers
+    // hub_role), nullptr = it takes one.
+    void setSessionRefusalFn(std::function<const char*()> f) { _sessionRefusal = f; }
+#endif
     // An invite ring shows (normal operation, device with a buzz key).
     bool inviteVisible(uint32_t now) const {
         return _participant.state() == game::Participant::State::Normal &&
@@ -421,6 +431,9 @@ class GameManager {
     game::Link _link;
     ListenerTee _tee;
     std::function<bool(const uint8_t* mac)> _hubJoin;
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    std::function<const char*()> _sessionRefusal;
+#endif
     game::RxRing _rx;        // all quiz frames, once in a session or bridging one
     game::RxRing _inviteRx;  // invites in normal operation
     SerialWriter _writer;

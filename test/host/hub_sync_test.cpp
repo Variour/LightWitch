@@ -1,0 +1,303 @@
+// Host test: several hubs on one mesh (src/display/HubSync.h): roles, the
+// rules for sessions and the mesh analysis, the main hub's session on a tutor
+// hub, and a tutor hub's actions on the main hub.
+// Build and run from the repository root:
+//   g++ -std=c++17 -Wall -Wextra -I src test/host/hub_sync_test.cpp -o /tmp/hst
+//   /tmp/hst
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <vector>
+
+#include "../../src/display/HubSync.h"
+
+using display::HubCmd;
+using display::HubDev;
+using display::HubSync;
+using display::HubView;
+
+namespace {
+
+struct Frame {
+    std::vector<uint8_t> d;
+};
+
+// Two or three hubs in reach of each other: what one sends, the others hear.
+struct Hub {
+    HubSync sync;
+    uint8_t mac[6];
+    bool session = false;  // its bridge runs a session (sendDown works)
+    int storedRole = -1;
+    std::vector<Frame> out;
+    uint32_t downFrames = 0;
+};
+
+uint32_t now = 1000;
+
+void begin(Hub& h, uint8_t last, uint8_t role, const char* name) {
+    static const uint8_t base[6] = {0x24, 0x0A, 0xC4, 0x11, 0x22, 0x00};
+    memcpy(h.mac, base, 6);
+    h.mac[5] = last;
+    HubSync::Io io;
+    io.sendUp = [&h](const uint8_t* d, size_t n) {
+        h.out.push_back(Frame{std::vector<uint8_t>(d, d + n)});
+    };
+    io.sendDown = [&h](uint8_t* d, size_t n) {
+        if (!h.session) return false;
+        // The bridge fills the header and the session.
+        game::HubSyncHead* s = (game::HubSyncHead*)d;
+        s->h.origin = 0;
+        s->session = 77;
+        h.downFrames++;
+        h.out.push_back(Frame{std::vector<uint8_t>(d, d + n)});
+        return true;
+    };
+    io.storeRole = [&h](uint8_t r) { h.storedRole = r; };
+    h.sync.begin(io, h.mac, role, name, now);
+}
+
+void deliver(std::vector<Hub*> hubs) {
+    for (Hub* from : hubs) {
+        for (const Frame& f : from->out)
+            for (Hub* to : hubs)
+                if (to != from) to->sync.onFrame(f.d.data(), f.d.size(), now);
+        from->out.clear();
+    }
+}
+
+HubView idle() {
+    HubView v;
+    v.session = false;
+    v.devCount = 0;
+    return v;
+}
+
+void run(std::vector<Hub*> hubs, std::vector<HubView*> views, uint32_t ms) {
+    for (uint32_t t = 0; t < ms; t += 50) {
+        now += 50;
+        for (size_t i = 0; i < hubs.size(); i++) hubs[i]->sync.tick(*views[i], false, now);
+        deliver(hubs);
+    }
+}
+
+HubDev dev(uint8_t last, uint16_t n, const char* name, bool inSession) {
+    HubDev d;
+    memset(&d, 0, sizeof(d));
+    static const uint8_t base[6] = {0xA0, 0xB1, 0xC2, 0xD3, 0xE4, 0x00};
+    memcpy(d.mac, base, 6);
+    d.mac[5] = last;
+    d.n = n;
+    strncpy(d.name, name, sizeof(d.name) - 1);
+    d.inSession = inSession;
+    d.state = inSession ? HubDev::State::Playing : HubDev::State::Nearby;
+    d.mark = game::kNoMark;
+    d.battery = 80;
+    d.avatar = 3;
+    return d;
+}
+
+HubCmd cmd(HubCmd::Kind k, uint8_t a = 0, uint16_t b = 0) {
+    HubCmd c;
+    c.kind = k;
+    c.a = a;
+    c.b = b;
+    return c;
+}
+
+}  // namespace
+
+int main() {
+    // Frames: every kind fits the 1.0 frame limit; short ones are refused.
+    static_assert(sizeof(game::HubStateMsg) <= 226, "state frame");
+    static_assert(
+        game::kHubMembersHeadLen + game::kHubMembersPerFrame * sizeof(game::HubMember) <= 226,
+        "members frame");
+    static_assert(sizeof(game::HubTextMsg) <= 226, "text frame");
+    {
+        game::HubAnnounceMsg m{};
+        m.s.h.type = game::kMsgHubSync;
+        m.s.h.proto = game::kProto;
+        m.s.kind = (uint8_t)game::HubSyncKind::Announce;
+        assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
+        assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m) - 1));
+        m.s.kind = 9;
+        assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
+    }
+
+    Hub a, t;
+    begin(a, 1, game::kHubRoleMain, "hub-a");
+    begin(t, 2, game::kHubRoleMain, "hub-b");
+    HubView va = idle(), vt = idle();
+
+    // Two main hubs in reach: neither leads, both say so.
+    run({&a, &t}, {&va, &vt}, 3000);
+    assert(!a.sync.mayLead(now) && !t.sync.mayLead(now));
+    assert(a.sync.refusal(now) && strstr(a.sync.refusal(now), "another main hub"));
+    assert(!a.sync.allowed(cmd(HubCmd::Kind::SessionStart), now));
+    assert(!a.sync.allowed(cmd(HubCmd::Kind::Mesh, 1), now));
+    assert(a.sync.allowed(cmd(HubCmd::Kind::Mesh, 0), now));  // ending the analysis
+    assert(a.sync.meshRefusal(true, now) && !a.sync.meshRefusal(false, now));
+    a.sync.fillView(va, now);
+    assert(va.otherMain && strcmp(va.otherName, "hub-b") == 0);
+
+    // One becomes the tutor hub: the role is stored, the other one leads.
+    assert(t.sync.setRole(game::kHubRoleTutor, false));
+    assert(t.storedRole == game::kHubRoleTutor);
+    run({&a, &t}, {&va, &vt}, 3000);
+    assert(a.sync.mayLead(now) && !a.sync.refusal(now));
+    assert(a.sync.allowed(cmd(HubCmd::Kind::SessionStart), now));
+    assert(t.sync.refusal(now) && strstr(t.sync.refusal(now), "tutor hub"));
+    assert(t.sync.meshRefusal(false, now));
+    assert(!t.sync.allowed(cmd(HubCmd::Kind::SessionStart), now));
+    assert(!t.sync.allowed(cmd(HubCmd::Kind::SessionEnd), now));
+    assert(!t.sync.allowed(cmd(HubCmd::Kind::RoundStart), now));
+    assert(t.sync.allowed(cmd(HubCmd::Kind::PairStart), now));
+    a.sync.fillView(va, now);
+    assert(!va.otherMain && va.tutors == 1);
+    vt = idle();
+    t.sync.fillView(vt, now);
+    assert(vt.role == game::kHubRoleTutor && vt.mainHeard && !vt.session);
+    assert(strcmp(vt.mainName, "hub-a") == 0);
+
+    // Outside a session the main hub sends nothing down.
+    assert(a.downFrames == 0);
+
+    // The main hub's session reaches the tutor hub.
+    a.session = true;
+    va = idle();
+    va.session = true;
+    va.sessionId = 77;
+    va.console = false;
+    va.leads = true;
+    va.type = game::RoundType::Choice;
+    va.phase = game::Phase::Open;
+    va.round = 5;
+    va.roundNo = 3;
+    va.remainingMs = 20000;
+    va.members = 3;
+    va.present = 3;
+    va.answered = 2;
+    va.counts[1] = 1;
+    va.counts[3] = 1;
+    va.dev[0] = dev(10, 1, "Wal", true);
+    va.dev[1] = dev(11, 2, "Koi", true);
+    va.dev[1].anonymous = true;
+    va.dev[1].pseudo = 4711;
+    va.dev[2] = dev(12, 3, "Unke", true);
+    va.dev[3] = dev(13, 4, "Kiesel", false);
+    va.devCount = 4;
+    display::QuizQuestion q;
+    memset(&q, 0, sizeof(q));
+    strcpy(q.category, "Kat");
+    memset(q.question, 'x', sizeof(q.question) - 1);  // long: several parts
+    strcpy(q.answers[0], "eins");
+    strcpy(q.answers[1], "zwei");
+    strcpy(q.answers[2], "drei");
+    q.count = 3;
+    q.correct = 2;
+    strcpy(q.solution, "Loesung");
+    va.roundQ = &q;
+
+    HubView own = idle();  // what the tutor hub hears itself
+    own.dev[0] = dev(10, 1, "Wal", false);
+    own.dev[0].hops = 2;
+    own.dev[0].fw = 0x01000000;
+    own.dev[1] = dev(20, 9, "Lux", false);
+    own.devCount = 2;
+    vt = own;
+    run({&a, &t}, {&va, &vt}, 8000);
+    assert(a.downFrames > 0);
+    vt = own;
+    t.sync.fillView(vt, now);
+    assert(vt.session && vt.sessionId == 77);
+    assert(vt.round == 5 && vt.roundNo == 3 && vt.type == game::RoundType::Choice);
+    assert(vt.phase == game::Phase::Open && vt.answered == 2 && vt.members == 3);
+    assert(vt.counts[1] == 1 && vt.counts[3] == 1 && vt.leads);
+    assert(vt.remainingMs > 0 && vt.remainingMs <= 20000);
+    // Members first, in the main hub's order; then the devices only this hub hears.
+    assert(vt.devCount == 4);
+    assert(vt.dev[0].n == 1 && vt.dev[0].inSession && strcmp(vt.dev[0].name, "Wal") == 0);
+    assert(vt.dev[0].hops == 2 && vt.dev[0].fw == 0x01000000);  // its own details
+    assert(vt.dev[1].n == 2 && vt.dev[1].anonymous && vt.dev[1].name[0] == 0);
+    assert(vt.dev[1].avatar == 0 && vt.dev[1].pseudo == 4711);
+    assert(vt.dev[2].n == 3 && vt.dev[2].inSession);
+    assert(vt.dev[3].n == 9 && !vt.dev[3].inSession);
+    // The question, put together from its parts.
+    assert(vt.roundQ);
+    assert(strcmp(vt.roundQ->category, "Kat") == 0);
+    assert(strlen(vt.roundQ->question) == sizeof(q.question) - 1);
+    assert(strcmp(vt.roundQ->answers[1], "zwei") == 0);
+    assert(vt.roundQ->answers[3][0] == 0);
+    assert(vt.roundQ->count == 3 && vt.roundQ->correct == 2);
+    assert(strcmp(vt.roundQ->solution, "Loesung") == 0);
+
+    // A tutor hub's action runs once on the main hub, for the round it showed.
+    HubCmd c;
+    assert(t.sync.forward(cmd(HubCmd::Kind::RoundClose), 5, now));
+    run({&a, &t}, {&va, &vt}, 600);  // all three copies
+    assert(a.sync.popRequest(c, va) && c.kind == HubCmd::Kind::RoundClose);
+    assert(!a.sync.popRequest(c, va));
+    // One made for an earlier round is dropped; one without a round stays.
+    assert(t.sync.forward(cmd(HubCmd::Kind::Next), 4, now));
+    run({&a, &t}, {&va, &vt}, 600);
+    assert(t.sync.forward(cmd(HubCmd::Kind::Login, 1), 4, now));
+    run({&a, &t}, {&va, &vt}, 600);
+    assert(a.sync.popRequest(c, va) && c.kind == HubCmd::Kind::Login && c.a == 1);
+    assert(!a.sync.popRequest(c, va));
+    // The main hub takes only the actions a tutor hub sends.
+    {
+        game::HubRequestMsg m{};
+        m.s.h.type = game::kMsgHubSync;
+        m.s.h.proto = game::kProto;
+        m.s.h.origin = game::kNoNumber;
+        m.s.kind = (uint8_t)game::HubSyncKind::Request;
+        m.s.session = 77;
+        memcpy(m.s.hub, t.mac, 6);
+        m.seq = 999;
+        m.cmd = (uint8_t)HubCmd::Kind::SessionEnd;
+        a.sync.onFrame((const uint8_t*)&m, sizeof(m), now);
+        assert(!a.sync.popRequest(c, va));
+        // For another session: dropped.
+        m.seq = 1000;
+        m.cmd = (uint8_t)HubCmd::Kind::RoundClose;
+        m.s.session = 78;
+        m.round = 5;
+        a.sync.onFrame((const uint8_t*)&m, sizeof(m), now);
+        assert(!a.sync.popRequest(c, va));
+    }
+
+    // The main hub keeps its role while its session runs.
+    assert(!a.sync.setRole(game::kHubRoleTutor, true));
+    assert(a.sync.role() == game::kHubRoleMain);
+
+    // A second main hub with a session of its own: the tutor hub stays with
+    // the one it follows; the main hubs see each other.
+    Hub b;
+    begin(b, 3, game::kHubRoleMain, "hub-c");
+    b.session = true;
+    HubView vb = va;
+    vb.sessionId = 99;
+    vb.round = 40;
+    run({&a, &t, &b}, {&va, &vt, &vb}, 3000);
+    vt = own;
+    t.sync.fillView(vt, now);
+    assert(vt.session && vt.round == 5 && strcmp(vt.mainName, "hub-a") == 0);
+    a.sync.fillView(va, now);
+    assert(va.otherMain);
+    assert(!a.sync.allowed(cmd(HubCmd::Kind::QuizStart), now));
+
+    // The main hub out of reach: after a while the tutor hub shows no session.
+    for (int i = 0; i < 200; i++) {
+        now += 50;
+        t.sync.tick(vt, false, now);
+        t.out.clear();
+    }
+    vt = own;
+    t.sync.fillView(vt, now);
+    assert(!vt.session && !vt.mainHeard);
+    assert(!t.sync.forward(cmd(HubCmd::Kind::RoundClose), 5, now));
+
+    printf("hub_sync_test: ok\n");
+    return 0;
+}

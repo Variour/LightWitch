@@ -356,6 +356,19 @@ class Bridge {
 
     bool isNewRound(uint16_t roundId) const { return _active && roundId != _round.id; }
 
+    // A frame of the hub's sync (HubSyncHead, src/display/HubSync.h) sent as
+    // the bridge's own: origin 0 and the next msgId, so the mesh carries it
+    // down the tree in order with the session's frames. The session's id
+    // goes in as well. False outside a session.
+    bool sendHubSync(uint8_t* frame, size_t len) {
+        if (!_active || _ending || len < sizeof(HubSyncHead)) return false;
+        HubSyncHead* s = (HubSyncHead*)frame;
+        _fillHeader(s->h, kMsgHubSync);
+        s->session = _session;
+        _send(frame, len);
+        return true;
+    }
+
     Err round(const RoundCmd& c, uint32_t now, bool& changed) {
         changed = false;
         if (!_active || _ending) return Err::NoSession;

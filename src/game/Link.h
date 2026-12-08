@@ -82,6 +82,10 @@ class Link : public Bridge::Listener {
         std::function<uint32_t()> rxOverflow;
         // The hub asked this device to join (`"hub":true` on its join line).
         std::function<bool(const uint8_t* mac)> hubJoin;
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        // Hub: why it takes no console session now, nullptr = it takes one.
+        std::function<const char*()> sessionRefusal;
+#endif
     };
 
     ~Link() override { delete[] _queue; }
@@ -997,6 +1001,10 @@ class Link : public Bridge::Listener {
         if (_io.participantBusy && _io.participantBusy())
             return _error(id, "session_active", "game", "session", nullptr,
                           "this device is a participant in a session");
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        if (const char* why = _io.sessionRefusal ? _io.sessionRefusal() : nullptr)
+            return _error(id, "hub_role", "game", "session", nullptr, why);
+#endif
         switch (_bridge->session((uint16_t)session, (uint8_t)channel, (uint16_t)fleet,
                                  login.as<bool>(), now)) {
             case Bridge::Err::None:
