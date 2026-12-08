@@ -66,6 +66,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 
 ## `game` (bridge): additions
 
@@ -1610,7 +1611,9 @@ Multi-hop forwarding and the mesh test (docs/mesh-routing.md).
 - `test`: `mode` is `tree` (normal speed), `slow` (slow motion) or `off`;
   `s` 10-3600, default 300. The device that receives it becomes the root for
   the test, every device in reach takes the test over within about a second
-  and shows it on its LEDs until `s` runs out or `off` comes.
+  and shows it on its LEDs until `s` runs out or `off` comes. Among hubs only
+  the main hub runs it ([hub.md](hub.md#several-hubs)); a tutor hub answers
+  `hub_role`.
 - `power`: `max` puts the whole mesh on full transmit power (carried in the
   root's beacons), `auto` goes back to adaptive power. Not stored.
 - `status`:

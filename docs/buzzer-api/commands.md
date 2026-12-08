@@ -451,6 +451,8 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
 
 Any other refusal of the gateway keeps the gateway's code, e.g.
-`session_active`, `admit_timeout` or `store_failed`. An error
+`session_active`, `admit_timeout`, `store_failed` or `hub_role` (the
+gateway is a tutor hub, or another main hub is in reach: connect to the
+main hub, see [Several hubs](../hub.md#several-hubs)). An error
 caused by a gateway refusal carries `field` when the gateway named one:
 `{"code": "bad_field", "message": "…", "field": "keys"}`.

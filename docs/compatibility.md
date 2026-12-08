@@ -148,6 +148,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 63 | `QuizSound` | sound | #536 | sound |
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 | 65 | `QuizTilt` | direct | #528 | direct |
+| 66 | `HubSync` | hub | #541 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.

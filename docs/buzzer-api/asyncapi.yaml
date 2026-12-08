@@ -287,7 +287,7 @@ components:
               enum: [bad_json, bad_request, unknown_cmd, no_hello, version, bad_args, not_allowed, control_taken,
                 no_session, no_round, bad_round, bad_phase, bad_field, round_fixed, gateway, no_simulator,
                 unknown_player, unauthorized, internal, taken,
-                unsupported, anonymous, session_active, busy, store_failed, admit_timeout, unknown_ns]
+                unsupported, anonymous, session_active, busy, store_failed, admit_timeout, unknown_ns, hub_role]
             message: { type: string }
             field: { type: string, description: 'the field a gateway refusal names' }
 

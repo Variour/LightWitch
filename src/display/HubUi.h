@@ -832,6 +832,21 @@ class HubUi {
                 snprintf(_confirmKey, sizeof(_confirmKey), "Aktualisieren");
                 return;
             }
+            case HubCmd::Kind::Role:
+                // Several hubs (docs/hub.md): one main hub, the others tutor hubs.
+                if (c.a == game::kHubRoleTutor) {
+                    snprintf(_confirmTitle, sizeof(_confirmTitle), "Zum Tutor-Hub machen?");
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "Er zeigt die Sitzung des Haupt-Hubs und schickt seine Aktionen "
+                             "dorthin.");
+                    snprintf(_confirmKey, sizeof(_confirmKey), "Tutor-Hub");
+                } else {
+                    snprintf(_confirmTitle, sizeof(_confirmTitle), "Zum Haupt-Hub machen?");
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "Er startet Sitzungen und die Mesh-Analyse. Nur einer je Raum.");
+                    snprintf(_confirmKey, sizeof(_confirmKey), "Haupt-Hub");
+                }
+                return;
             case HubCmd::Kind::AllOff:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle ausschalten?");
                 snprintf(_confirmText, sizeof(_confirmText),
@@ -1517,7 +1532,10 @@ class HubUi {
             _tri(x + 2, 20, 2, 9, ink);
             x += 16;
         }
-        if (v.console) {
+        if (v.role == game::kHubRoleTutor) {
+            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
+            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
+        } else if (v.console) {
             _disc(x + 3, 21, 3, _c.text2);
             x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
         }
@@ -1880,9 +1898,28 @@ class HubUi {
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
         _textC(kFontBody, W / 2, kBodyY + 182, buf, _c.muted);
-        _groupLine(v, kBodyY + 192, true);
+        bool tutor = v.role == game::kHubRoleTutor;
+        _groupLine(v, kBodyY + 192, !tutor);
         _teacherLine(v, kBodyY + 238);
-        if (v.console) {
+        if (tutor) {
+            // The main hub's session shows here once it runs.
+            if (v.mainHeard) {
+                snprintf(buf, sizeof(buf), "Haupt-Hub: %s", v.mainName);
+                _textC(kFontBodyBold, W / 2, kBodyY + 306, buf, _c.text);
+                _textC(kFontBody, W / 2, kBodyY + 330,
+                       v.mainConsole ? "Die Konsole dort startet die Sitzung."
+                                     : "Er startet die Sitzung.",
+                       _c.muted);
+            } else {
+                _textC(kFontBodyBold, W / 2, kBodyY + 306, "Kein Haupt-Hub in Reichweite.",
+                       _c.text);
+                _textC(kFontBody, W / 2, kBodyY + 330, "Rolle ändern: Reiter Hub", _c.muted);
+            }
+        } else if (v.otherMain) {
+            snprintf(buf, sizeof(buf), "Zweiter Haupt-Hub: %s", v.otherName);
+            _textC(kFontBodyBold, W / 2, kBodyY + 306, buf, _c.accent);
+            _textC(kFontBody, W / 2, kBodyY + 330, "Einen davon zum Tutor-Hub machen.", _c.muted);
+        } else if (v.console) {
             // The hub's session goes to the console too; Weiter there takes
             // it over.
             _cmdButton(kPad, kBodyY + 286, W - 2 * kPad, 56, "Sitzung starten", Btn::Primary,
@@ -1899,15 +1936,18 @@ class HubUi {
     // The session's buttons from y: login, a round of the hub's own, end;
     // with the console Weiter and Zurück, else the next round and the quiz
     // mode (or, in the quiz, its end). The second row is h2 high.
+    // A tutor hub sends them to the main hub, which alone ends the session
+    // and runs the quiz mode.
     void _sessionButtons(const HubView& v, int16_t y, int16_t h2) {
         const int16_t y2 = y + 52, half = (W - 2 * kPad - 8) / 2;
+        const Btn endStyle = v.role == game::kHubRoleTutor ? Btn::Off : Btn::Secondary;
         if (v.console) {
             int16_t third = (W - 2 * kPad - 16) / 3;
             _cmdButton(kPad, y, third, 44, v.login ? "Anmeldung zu" : "Anmeldung", Btn::Secondary,
                        _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
             _button(kPad + third + 8, y, third, 44, "Eigene Runde", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::RoundPick);
-            _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", Btn::Secondary,
+            _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", endStyle,
                            _cmd(HubCmd::Kind::SessionEnd));
             _cmdButton(kPad, y2, 96, h2, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
             _cmdButton(kPad + 104, y2, W - 2 * kPad - 104, h2, "Weiter", Btn::Primary,
@@ -1916,7 +1956,7 @@ class HubUi {
         }
         _cmdButton(kPad, y, half, 44, v.login ? "Anmeldung zu" : "Anmeldung auf", Btn::Secondary,
                    _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
-        _confirmButton(kPad + half + 8, y, half, 44, "Sitzung beenden", Btn::Secondary,
+        _confirmButton(kPad + half + 8, y, half, 44, "Sitzung beenden", endStyle,
                        _cmd(HubCmd::Kind::SessionEnd));
         if (v.quizOn) {
             _cmdButton(kPad, y2, half, h2, "Quiz beenden", Btn::Secondary,
@@ -1928,8 +1968,7 @@ class HubUi {
         int16_t qw = 116, rw = W - 2 * kPad - qw - 8;
         _button(kPad, y2, rw, h2, v.round ? "Nächste Runde" : "Runde starten", Btn::Primary,
                 Act::Sheet, (uint8_t)Sheet::RoundPick);
-        _button(kPad + rw + 8, y2, qw, h2, "Quizmodus", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::Quiz);
+        _button(kPad + rw + 8, y2, qw, h2, "Quizmodus", endStyle, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
 
     // "12 dabei · 1 nicht erreichbar", the low batteries after it; returns
@@ -2016,10 +2055,17 @@ class HubUi {
                v.secret ? "nur Summen, nichts gespeichert" : "die Konsole kennt die Antworten",
                _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
-        _cmdButton(kPad, y + 8, half, 36, "Verborgen", v.secret ? Btn::Secondary : Btn::Primary,
+        bool tutor = v.role == game::kHubRoleTutor;  // the main hub's mode
+        _cmdButton(kPad, y + 8, half, 36, "Verborgen",
+                   tutor      ? Btn::Off
+                   : v.secret ? Btn::Secondary
+                              : Btn::Primary,
                    _cmd(HubCmd::Kind::Mode, 0));
         _cmdButton(kPad + half + 8, y + 8, half, 36, "Geheim",
-                   v.secret ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Mode, 1));
+                   tutor      ? Btn::Off
+                   : v.secret ? Btn::Primary
+                              : Btn::Secondary,
+                   _cmd(HubCmd::Kind::Mode, 1));
         uint16_t anon = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
@@ -3538,7 +3584,9 @@ class HubUi {
             if (h) h->cmd = _cmd(HubCmd::Kind::Mesh, (uint8_t)kModes[i]);
         }
         y += 66;
-        if (_mesh->isRoot()) {
+        if (v.role == game::kHubRoleTutor) {
+            _textL(kFontBody, kPad, y, "Den Baum zeigt der Haupt-Hub.", _c.text2);
+        } else if (_mesh->isRoot()) {
             uint16_t inMesh = 0, lost = 0;
             uint8_t deepest = 0;
             for (uint8_t i = 0; i < meshnet::kMaxNodes; i++) {
@@ -3642,13 +3690,30 @@ class HubUi {
         int16_t y = kBodyY + 64;
         _label(kPad, y, "DIESER HUB");
         y += 4;
+        {
+            // Several hubs (docs/hub.md): tap to change; a hub that runs its
+            // own session stays main hub until it ends.
+            bool tutor = v.role == game::kHubRoleTutor;
+            int16_t ry = y;
+            if (!tutor && v.tutors)
+                snprintf(buf, sizeof(buf), "Haupt-Hub · %u Tutor", v.tutors);
+            else
+                strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
+            _infoRow(y, "Rolle", buf, _c.text);
+            if (tutor || !v.session) {
+                _textR(kFontLabel, W - kPad, ry + 17, "ÄNDERN", _c.accent, 1);
+                if (Hit* h = _hit(kPad, ry, W - 2 * kPad, 26, Act::Confirm))
+                    h->cmd =
+                        _cmd(HubCmd::Kind::Role, tutor ? game::kHubRoleMain : game::kHubRoleTutor);
+            }
+        }
         if (v.console)
             snprintf(buf, sizeof(buf), "Brücke der Konsole");
         else if (v.session)
             snprintf(buf, sizeof(buf), "leitet Sitzung %u", v.sessionId);
         else
             snprintf(buf, sizeof(buf), "bereit");
-        _infoRow(y, "Rolle", buf, _c.text);
+        _infoRow(y, "Status", buf, _c.text);
         if (v.session) {
             snprintf(buf, sizeof(buf), "%u%s", v.channel, v.offChannel ? " (Wechsel)" : "");
             _infoRow(y, "Kanal", buf, _c.text);
@@ -3691,10 +3756,17 @@ class HubUi {
                                : "jedes Gerät zeigt seine eigene",
                _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
-        _cmdButton(kPad, y + 8, half, 40, "Fest", v.avatarsPick ? Btn::Secondary : Btn::Primary,
+        bool tutorHub = v.role == game::kHubRoleTutor;  // the main hub's setting
+        _cmdButton(kPad, y + 8, half, 40, "Fest",
+                   tutorHub        ? Btn::Off
+                   : v.avatarsPick ? Btn::Secondary
+                                   : Btn::Primary,
                    _cmd(HubCmd::Kind::Avatars, 0));
         _cmdButton(kPad + half + 8, y + 8, half, 40, "Wählen",
-                   v.avatarsPick ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Avatars, 1));
+                   tutorHub        ? Btn::Off
+                   : v.avatarsPick ? Btn::Primary
+                                   : Btn::Secondary,
+                   _cmd(HubCmd::Kind::Avatars, 1));
     }
 
     // ── Output ───────────────────────────────────────────────────────────────

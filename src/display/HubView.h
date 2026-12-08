@@ -211,6 +211,15 @@ struct HubView {
     uint32_t fw = 0;
     bool usbPower = true;
 
+    // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
+    uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
+    bool mainHeard = false;    // tutor: a main hub is in reach
+    char mainName[16] = {};    // tutor: its name
+    bool mainConsole = false;  // tutor: a console leads at the main hub
+    bool otherMain = false;    // main: another main hub is in reach
+    char otherName[16] = {};   // its name
+    uint8_t tutors = 0;        // main: tutor hubs in reach
+
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
     static constexpr uint8_t kLowBattery = 20;
@@ -341,7 +350,9 @@ struct HubView {
 };
 
 // What the hub's touch screen asks for; main.cpp hands each one to the
-// game controller (HubGame) or the fleet.
+// game controller (HubGame) or the fleet. A tutor hub sends some to the main
+// hub (game::HubRequestMsg): the Kind values travel on the radio, so new
+// kinds go at the end.
 struct HubCmd {
     enum class Kind : uint8_t {
         None,
@@ -377,6 +388,7 @@ struct HubCmd {
         Equip,      // mac; a: caps::kEquip* entry, b: value
         JoinStart,  // take in a device without the network key (HubView join*)
         JoinStop,
+        Role,  // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
