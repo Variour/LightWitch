@@ -148,6 +148,8 @@ as described in [Commands](commands.md).
 | `hub.set_scene(show, target=None)` | `scene.set` | the reply; `target` is `"all"` or `{"players": [n, …]}` |
 | `hub.clear_scene(target=None)` | `scene.clear` | the reply |
 | `hub.flash(target=None, color=None, ms=None)` | `effect.play` with `effect: "flash"` | `{}` |
+| `hub.play_sound(sound=None, notes=None, target=None)` | `sound.play` ([Sound](sound.md)) | `{players}` |
+| `hub.set_volume(level)` | `fleet.volume` | `{level}` |
 | `hub.begin_direct(players)` | `direct.begin` | `{players, layout}`, see [Direct](direct.md) |
 | `hub.leds(player, *, fill=None, column=None, ring=None, dot=None, keys=None)` | `direct.leds` | `{}` |
 | `hub.beat(player, period, *, color=None, perfect=None, good=None, keys=None, restart=None)` | `direct.beat` | `{}`; `period` None ends the beat, see [Beat](direct.md#beat-directbeat) |

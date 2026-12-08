@@ -29,7 +29,7 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it |
 | `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r1`, `r2` in direct mode |
 | `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
-| `sim.list` | the virtual buzzers, each with its `orientation` and its `look` (below) |
+| `sim.list` | the virtual buzzers, each with its `orientation`, its `look` (below), its `volume` (0-10) and the last `sound` it played (`{sound, at}` or `{notes, at}`, null for none; every virtual buzzer has a sounder) |
 | `sim.orient` `{player, orientation}` | turns player `player`'s buzzer: `upright`, `sideways`, `sideways-left`, `flat`; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and

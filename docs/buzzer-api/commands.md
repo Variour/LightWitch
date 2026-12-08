@@ -236,7 +236,7 @@ networks stored, charge target (`store` or `event`), device name, and
 Commands to every buzzer outside a game session, over the radio. They need
 the feature `fleet` (see [`bridge.status`](events.md#bridgestatus)), else
 the error `unsupported`. During a session the gateway refuses every one
-except `fleet.brightness` with `session_active`. Each reply comes once the
+except `fleet.brightness` and `fleet.volume` with `session_active`. Each reply comes once the
 gateway has queued the command; the buzzers report in
 [`fleet.status`](events.md#fleetstatus).
 
@@ -247,6 +247,7 @@ gateway has queued the command; the buzzers report in
 | `fleet.off` | | buzzers on battery switch off; those on USB stay on | `{}` |
 | `fleet.maintenance` | `buzzer`: its address | that buzzer opens its maintenance WiFi for 10 minutes | `{}` |
 | `fleet.brightness` | `level` 0-255 (8 is the buzzers' default) | the LED brightness of every buzzer, also of the players in a session | `{level}` |
+| `fleet.volume` | `level` 0-10 (0 silent, 6 the default) | the volume of every buzzer with a sounder, also in a session; needs the feature `sound` ([Sound](sound.md)) | `{level}` |
 
 ## Hub
 
@@ -295,6 +296,19 @@ with `show` null.
 `{target, effect, color, ms}`: `effect` `flash`, a flash of the whole
 buzzer over what it shows, also over a player in direct mode; `color`
 default `white`, `ms` 100-2000, default 300. Reply `{}`.
+
+## Sound
+
+See [Sound](sound.md). Needs `"sound"` in `gateway.features`.
+
+### `sound.play`
+
+`{target, sound, notes}`: `target` as for `scene.set`; either `sound`, a
+built-in sound (`lock`, `unlock`, `right`, `wrong`, `winner`, `buzz`,
+`join`, `leave`, `start`, `end`, `tick`, `hold`, `done`, `locate`, `beat`,
+`perfect`, `good`, `miss`, `hit`, `boom`, `charge`, `fail`, `alarm`,
+`pop`), or `notes`, 1-16 notes `{hz, ms, to, level, toLevel, noise}`.
+Buzzers without a sounder stay silent. Reply `{players}`.
 
 ## Direct mode
 

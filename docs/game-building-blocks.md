@@ -74,7 +74,10 @@ A round names its inputs and one rule per input group.
 ### 4. Sound
 
 Same rules as LEDs: `state -> sound, volume`. Sounds by number from the
-device's sound set (`src/sound/`).
+device's sound set (`src/sound/`). Built so far: the piezo of Buzzerboard
+rev 2 with 24 built-in sounds, fixed game sounds for the quiz and direct
+mode, `game sound` from the console and `fleet volume`
+([sound.md](sound.md)); sound rules per round state are not built yet.
 
 ### 5. Display (hub, `FEATURE_DISPLAY`)
 

@@ -267,6 +267,8 @@ with `hidden: true`, or not at all in the mode `secret`
 | `hub.setScene({target, show})` | `scene.set` |
 | `hub.clearScene(target?)` | `scene.clear` |
 | `hub.flash({target, color, ms})` | `effect.play` with `effect: 'flash'` |
+| `hub.playSound({target, sound, notes})` | `sound.play` ([Sound](sound.md)) |
+| `hub.setVolume(level)` | `fleet.volume` |
 
 `target` is `'all'` (the default) or `{players: [n, …]}`. Layers, zones and
 colours are described in [Scenes](scenes.md). Scenes need a gateway with

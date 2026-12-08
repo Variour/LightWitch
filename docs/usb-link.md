@@ -61,7 +61,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `store_failed` | the WiFi list or the charge target could not be saved |
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
-| `session_active` | `fleet` (except `brightness`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 
 ## `game` (bridge): additions
 
@@ -873,6 +873,7 @@ firmware for them.
 | `scene` | `show` in `game round`, `game scene`, `game effect` |
 | `direct` | `game direct`, `game leds`, the events `raw` and `sensor` |
 | `beat` | `game beat`, `game hold`, the event `timing`; `game effect` reaches devices in direct mode; up to 60 devices in direct mode |
+| `sound` | `game sound`, `fleet volume` ([sound.md](sound.md)) |
 
 A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
 with `show` fits; its lines to the computer stay below 320 bytes. A longer
@@ -970,6 +971,33 @@ A flash of the whole device over whatever it shows, also during a round.
   leaves out one that comes sooner.
 - Errors: `bad_field` with `targets`, `effect`, `color` or `ms`;
   `no_session`. The reply echoes `targets`.
+
+### `game sound` (cap `sound`)
+
+A sound on the targeted devices that have a sounder (Buzzerboard rev 2,
+[sound.md](sound.md)); every other device ignores it.
+
+`{"ns":"game","cmd":"sound","id":8,"targets":null,"sound":"right"}` →
+`{"ns":"game","ev":"sound","id":8,"targets":null}`
+
+`{"ns":"game","cmd":"sound","id":9,"targets":[3,7],"notes":[{"hz":3000,"to":5000,"ms":200,"level":80},{"hz":0,"ms":50},{"hz":4000,"ms":300,"noise":true,"toLevel":0}]}`
+
+| Field | Values |
+|---|---|
+| `targets` | required, as in `game scene` |
+| `sound` | a built-in sound's name or number 1-24 (sound.md) |
+| `notes` | instead of `sound`: 1-16 notes |
+
+A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
+`to` 200-12000, a glide, not on a rest; `level`, `toLevel` 0-100 (default
+100 all through); `noise` boolean.
+
+- The bridge sends one `QuizSound` frame twice, 30 ms apart; a new sound
+  takes the place of the repeat of the one before.
+- Errors: `bad_field` with `targets`, `sound`, `notes`, `hz`, `to`, `ms`,
+  `level`, `toLevel` or `noise`; `too_long` (`notes`) when the targets
+  and the notes do not fit one radio frame; `no_session`. The reply echoes
+  `targets`.
 
 ### `game direct` (cap `direct`)
 
@@ -1227,6 +1255,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"fleet","cmd":"off","id":7}` | every device on battery enters ship mode; devices on USB ignore it |
 | `{"ns":"fleet","cmd":"ap","id":8,"mac":"02:00:00:00:00:11"}` | that device opens its maintenance AP for 10 minutes |
 | `{"ns":"fleet","cmd":"brightness","id":9,"level":8}` | every device sets its LED brightness |
+| `{"ns":"fleet","cmd":"volume","id":10,"level":6}` | every device with a sounder sets its volume (cap `sound`) |
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
@@ -1234,7 +1263,7 @@ devices act once per nonce within 30 s. Devices with a mesh route send the
 commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
 with a detected touch chip act on fleet commands, and every hub build acts
 on `update`, with its own firmware file. In a game session devices act only
-on `brightness`.
+on `brightness` and `volume`.
 
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
@@ -1273,6 +1302,10 @@ on `brightness`.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
+- `volume`: `level` 0-10 (0 silent, default 6), stored on each device with
+  a sounder ([sound.md](sound.md)); devices without one ignore it. Also
+  during a session, like `brightness`. A Buzzerboard bridge sets its own
+  volume too.
 - `brightness`: `level` 0-255, the scale of every LightWitch brightness (8 is
   about 3 %, the Buzzerboard default; one LED step is 1/255). Each device
   sets it as the brightness override of its LEDs, the same setting Up and
