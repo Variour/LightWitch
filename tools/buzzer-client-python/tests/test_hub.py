@@ -76,10 +76,12 @@ class SessionTest(BridgeTest):
 
     def test_session_from_open_to_end(self) -> None:
         opened = self.hub.open_session(channel=3)
+        self.assertIsInstance(opened["id"], int)
         self.assertEqual(
             opened,
             {
                 "active": True,
+                "id": opened["id"],
                 "login": True,
                 "channel": 3,
                 "anonymity": "hidden",

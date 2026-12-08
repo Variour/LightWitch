@@ -132,6 +132,11 @@ struct HubView {
     // console on the cable waits until it ends (consoleWaits; console false).
     bool local = false;
     bool consoleWaits = false;
+    // The program on the cable, as its `link hello` names it ("" = none named).
+    const char* linkClient = "";
+    uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
+    uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
+    bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -468,6 +473,8 @@ struct HubCmd {
         SessionDelete,  // a: HubView::sessSerial, b: index; frees its questions
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
+        LaptopOff,      // "Laptop trennen": the USB link closes for 60 s
+        SdRemount,      // mounts the SD card again (pulled or put in)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

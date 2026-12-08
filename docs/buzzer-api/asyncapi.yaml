@@ -388,9 +388,10 @@ components:
 
     SessionData:
       type: object
-      required: [active, login, channel, anonymity, ask, admission, fleet]
+      required: [active, id, login, channel, anonymity, ask, admission, fleet]
       properties:
         active: { type: boolean }
+        id: { type: [integer, 'null'], description: "the session's number on the gateway (1-65535); null without a session" }
         login: { type: boolean }
         channel: { type: [integer, 'null'] }
         anonymity:

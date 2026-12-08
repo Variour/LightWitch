@@ -1882,9 +1882,14 @@ class HubUi {
         // info sheet (owner, 2026-12-08).
         const int16_t lx = W - kPad - kHeadLogo;
         _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true);
-        _hit(lx - 12, 0, W - lx + 12, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
+        int16_t right = lx - 10;
+        if (v.session && v.logFail) {
+            // A row of the session log failed (owner, 2026-12-08); Info says more.
+            right -=
+                _textL(kFontLabel, right - _w(kFontLabel, "SD!", 1), 26, "SD!", _c.accent, 1) + 10;
+        }
+        _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
         if (chip) {
-            int16_t right = lx - 10;
             int8_t tr = _w(kFontLabel, chip, 1) <= right - x - 18 ? 1 : 0;
             int16_t tx = right - _w(kFontLabel, chip, tr);
             if (signal) _disc(tx - 11, 21, 5, _c.accent);
@@ -5055,8 +5060,15 @@ class HubUi {
     void _drawInfo(const HubView& v) {
         char buf[48];
         _title("Info", true);
-        _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
-        int16_t y = _wrap(kFontBody, kPad, kBodyY + 142, W - 2 * kPad, 22,
+        bool laptop = v.console || v.consoleWaits;
+        bool sdAgain = v.sdState != 2 && (!v.sdState || v.logFail);
+        // With buttons the logo stays in the header: they fit above the tabs.
+        int16_t ty = kSubY;
+        if (!laptop && !sdAgain) {
+            _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
+            ty = kBodyY + 142;
+        }
+        int16_t y = _wrap(kFontBody, kPad, ty, W - 2 * kPad, 22,
                           "Der Hub steuert die Buzzer per Funk. Sitzung, Runden und Quiz startest "
                           "du hier oder am Laptop in der Konsole.",
                           _c.text2);
@@ -5070,8 +5082,41 @@ class HubUi {
                 strlcpy(buf, "fehlt", sizeof(buf));
             _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
         }
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
-        _infoRow(y, "Laptop", v.console ? "verbunden" : v.consoleWaits ? "wartet" : "–", _c.text);
+        // The session log could not write a row (owner, 2026-12-08).
+        const char* sd = v.sdState == 2 ? "am Laptop"
+                         : !v.sdState   ? "keine"
+                         : v.logFail    ? "steckt, Fehler"
+                                        : "steckt";
+        _infoRow(y, "SD-Karte", sd, v.logFail ? _c.accent : _c.text);
+        // The program on the cable (link hello `client`) and "Laptop trennen".
+        if (v.linkClosedS)
+            snprintf(buf, sizeof(buf), "getrennt, noch %u s", v.linkClosedS);
+        else if (v.console)
+            snprintf(buf, sizeof(buf), "%s", _clientName(v.linkClient));
+        else if (v.consoleWaits)
+            snprintf(buf, sizeof(buf), "%s wartet", _clientName(v.linkClient));
+        else
+            strlcpy(buf, "–", sizeof(buf));
+        _infoRow(y, "Laptop", buf, _c.text);
+        if (!laptop && !sdAgain) return;
+        int16_t by = y + 8, full = W - 2 * kPad, half = (full - 8) / 2;
+        int16_t bx = kPad;
+        if (laptop) {
+            _cmdButton(bx, by, sdAgain ? half : full, kRowH, "Laptop trennen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::LaptopOff));
+            bx += half + 8;
+        }
+        if (sdAgain)
+            _cmdButton(bx, by, laptop ? half : full, kRowH, "SD neu einlesen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::SdRemount));
+    }
+
+    // The program at the other end of the cable, as its link hello names it.
+    static const char* _clientName(const char* c) {
+        if (!c || !c[0]) return "Programm ohne Namen";
+        if (strcmp(c, "game-console") == 0) return "Konsole";
+        if (strcmp(c, "buzzer-bridge") == 0) return "Brücke";
+        return c;
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
