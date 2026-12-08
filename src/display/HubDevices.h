@@ -236,6 +236,7 @@ class HubDevices {
                 if (!h.lage) h.lage = (uint8_t)(m.lage & 0x0F);
                 if (!h.inSession) h.usb = m.flags & fleet::kInfoUsb;
                 h.detailsKnown = true;
+                h.detailsAgeS = (now - k->infoAt) / 1000;
                 h.uptimeS = m.uptimeS + (now - k->infoAt) / 1000;
                 h.resetReason = m.resetReason;
                 h.heapKb = m.heapKb;
