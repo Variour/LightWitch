@@ -21,7 +21,7 @@ class HubSessions {
         size_t n = (size_t)kMax * kNameLen;
         void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!p) p = heap_caps_malloc(n, MALLOC_CAP_8BIT);
-        _names = (char(*)[kNameLen])p;
+        _names = static_cast<Name*>(p);
         if (!_names) Logger::e("[sessions] out of memory");
     }
 
@@ -77,7 +77,8 @@ class HubSessions {
     }
 
    private:
-    char (*_names)[kNameLen] = nullptr;
+    using Name = char[kNameLen];
+    Name* _names = nullptr;
     uint16_t _played[kMax] = {};
     uint8_t _order[kMax] = {};
     uint8_t _count = 0;
