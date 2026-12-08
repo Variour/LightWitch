@@ -115,10 +115,12 @@ class SoundPlayer {
     Context _ctx;
     ApiLimit _limit;
 
+    // A cue once; locate loops only from the hub (locate()).
     bool _cue(Source src, Cue c, uint32_t holdMs) {
-        if (!mayPlay(src, _ctx) || !validCue((uint8_t)c) || c == Cue::Locate) return false;
+        if (!mayPlay(src, _ctx) || !validCue((uint8_t)c)) return false;
         ToneSequencer::Sound s;
         if (!soundFromCue(c, s, holdMs)) return false;
+        s.loops = false;
         return _driver.play(s);
     }
 };
