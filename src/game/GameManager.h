@@ -17,7 +17,9 @@
 #include "../logging/Logger.h"
 #include "Bridge.h"
 #include "GameRender.h"
+#ifdef BOARD_BUZZERBOARD
 #include "GameSounds.h"
+#endif
 #include "Lage.h"
 #include "Link.h"
 #include "Participant.h"
@@ -50,6 +52,7 @@ class GameManager {
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
 
+#ifdef BOARD_BUZZERBOARD
     // The piezo (docs/sound.md), only on a board with one. Call before
     // begin(): the participant's own game sounds and the console's sounds.
     using SoundFn = std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)>;
@@ -58,6 +61,7 @@ class GameManager {
         _soundsOn = true;
         _consoleSound = console;
     }
+#endif
 
     // The light the session renders on: the first one with the Buzzerboard's
     // 34 LEDs.
@@ -121,6 +125,7 @@ class GameManager {
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
+#ifdef BOARD_BUZZERBOARD
         if (_consoleSound) {
             // A personal cue from the console or a game (who pressed, how it
             // went) stays off in an anonymous round and for a player who
@@ -134,6 +139,7 @@ class GameManager {
                 _consoleSound(cue, steps, count);
             };
         }
+#endif
         pio.ident = []() { return caps::own(); };
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
@@ -203,7 +209,9 @@ class GameManager {
         _tickOrientation(now);
         _tickTilt(now);
         _participant.tick(now);
+#ifdef BOARD_BUZZERBOARD
         if (_soundsOn) _sounds.tick(_participant, now);
+#endif
         _tickChanges();
         if (_participant.lage() != _lageLogged) {
             _lageLogged = _participant.lage();
@@ -404,9 +412,11 @@ class GameManager {
     };
 
     game::Participant _participant;
+#ifdef BOARD_BUZZERBOARD
     game::GameSounds _sounds;
     bool _soundsOn = false;
     SoundFn _consoleSound;
+#endif
     game::Bridge _bridge;
     game::Link _link;
     ListenerTee _tee;

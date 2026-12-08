@@ -13,7 +13,10 @@ console or a game sends. Rev 1 has no sounder and never gets one (owner,
 a sounder ignores every sound command. The hubs have no sounder either.
 
 Code: `src/sound/` (cue set, sequencer, loudness, rules, driver, player)
-and `src/game/GameSounds.h` (the game sounds). Radio frame 63 `QuizSound`,
+and `src/game/GameSounds.h` (the game sounds). The device side (player, game
+sounds, `QuizSound` in the participant) is built only with
+`BOARD_BUZZERBOARD`; the gateway side (link command, bridge, fleet
+`volume`) is built on every board, since any board can be the gateway. Radio frame 63 `QuizSound`,
 fleet op 16 `volume` and the capability `sound` are in the
 [compatibility registry](compatibility.md).
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 // The built-in sound set of a device with a piezo sounder (Buzzerboard rev 2,
 // docs/sound.md). Every cue is a short list of steps the firmware plays
@@ -165,6 +166,19 @@ inline const CueDef& cueDef(Cue c) {
 #undef LW_CUE
 
 inline bool validCue(uint8_t n) { return n >= 1 && n < kCueCount; }
+
+// The cue with this name (as in cueDef), 0 = none. Reads only the names, so
+// a gateway without a piezo links no steps.
+inline uint8_t cueByName(const char* name) {
+    static const char* const kNames[kCueCount] = {
+        "none",  "lock", "unlock", "right",  "wrong", "winner", "buzz", "join",    "leave",
+        "start", "end",  "tick",   "hold",   "done",  "locate", "beat", "perfect", "good",
+        "miss",  "hit",  "boom",   "charge", "fail",  "alarm",  "pop",
+    };
+    for (uint8_t c = 1; c < kCueCount; c++)
+        if (strcmp(name, kNames[c]) == 0) return c;
+    return 0;
+}
 
 // Total length of a list of steps in ms.
 inline uint32_t stepsMs(const Step* s, uint8_t n) {

@@ -83,9 +83,11 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
+#ifdef BOARD_BUZZERBOARD
         // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
         // or count steps with cue 0. Unset on devices without a piezo.
         std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
+#endif
         std::function<caps::Ident()> ident;  // version, board, capabilities
     };
 
@@ -257,8 +259,10 @@ class Participant {
                     _onLeds(d, len);
                 else if (h.type == kMsgQuizLocal)
                     _onLocal(d, len, now);
+#ifdef BOARD_BUZZERBOARD
                 else if (h.type == kMsgQuizSound)
                     _onSound(d, len);
+#endif
                 else if (h.type == kMsgQuizLooks)
                     _onLooks(d, len, now);
                 break;
@@ -805,7 +809,9 @@ class Participant {
     QuizRulesMsg _rules{};  // the last QuizRules frame
     bool _rulesKnown = false;
     bool _markKnown = false;  // the last QuizMarks covered this device
-    uint8_t _soundSeq = 0;    // the last QuizSound played, 0 = none
+#ifdef BOARD_BUZZERBOARD
+    uint8_t _soundSeq = 0;  // the last QuizSound played, 0 = none
+#endif
     uint16_t _markRound = 0;  // the round of _mark
     uint8_t _mark = kNoMark;
     QuizLook _avatarLook{};         // the last QuizLooks entry of this device
@@ -1181,6 +1187,7 @@ class Participant {
         }
     }
 
+#ifdef BOARD_BUZZERBOARD
     // A sound for the targets, each seq once. Reads the fields it knows
     // from a longer frame too.
     void _onSound(const uint8_t* d, size_t len) {
@@ -1195,6 +1202,7 @@ class Participant {
         memcpy(steps, m.data + m.mapBytes, (size_t)count * sizeof(sound::Step));
         _io.sound(m.cue, steps, count);
     }
+#endif
 
     void _onMarks(const uint8_t* d, size_t len) {
         QuizMarksMsg m;
