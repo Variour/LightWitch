@@ -1532,7 +1532,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded); the number is the count of red column LEDs |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |

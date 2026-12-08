@@ -728,6 +728,7 @@ class FleetManager {
         fleet::Update state = fleet::Update::Idle;
         uint8_t pct = 0;
         fleet::UpdateError error = fleet::UpdateError::None;
+        uint32_t since = 0;  // millis() at the start
     };
     UpdateRun _upd;
 
@@ -1486,6 +1487,7 @@ class FleetManager {
         _upd.running = true;
         _upd.automatic = automatic;
         _upd.state = fleet::Update::Checking;
+        _upd.since = millis();
         Logger::i("[fleet] %supdate from %s", automatic ? "auto-" : "",
                   tag.isEmpty() ? "the latest release" : tag.c_str());
         _wifi->requestTemporary([this, tag, automatic]() {
@@ -1628,7 +1630,17 @@ class FleetManager {
     }
 
     void _tickUpdate() {
-        if (!_upd.running || !_upd.launched) return;
+        if (!_upd.running) return;
+        // A check past fleet::kUpdateCheckMs waits on something that no
+        // longer answers: restart, the update mark reports it as `restarted`.
+        if (_upd.state == fleet::Update::Checking &&
+            millis() - _upd.since >= fleet::kUpdateCheckMs) {
+            Logger::e("[fleet] update still checking after %lu min: restarting",
+                      (unsigned long)(fleet::kUpdateCheckMs / 60000UL));
+            delay(200);
+            ESP.restart();
+        }
+        if (!_upd.launched) return;
         const Updater::Status& st = Updater::status();
         switch (st.state) {
             case Updater::State::Checking:

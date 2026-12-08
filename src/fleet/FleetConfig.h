@@ -237,6 +237,9 @@ static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one 
 // firmware: the update result (green: installed or current, red: failed)
 // shows this long or until a key press, long enough to walk past every device.
 static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;
+// firmware: a fleet update still checking after this long restarts the device
+// (updErr `restarted`); every step of the check ends well before it.
+static constexpr uint32_t kUpdateCheckMs = 10UL * 60UL * 1000UL;
 
 // Auto-update (owner, 2026-12-08, docs/protocol.md "Versions and updates"):
 // a Buzzerboard on release firmware with auto-update on looks for a newer
