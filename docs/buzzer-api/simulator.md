@@ -28,8 +28,8 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | `sim.press` `{player, key, hold}` | presses a key of player `player` (or of `mac`) and lets go; while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join; `hold: true` on the lead device sends its command (`input.action`) |
 | `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it |
 | `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r1`, `r2` in direct mode |
-| `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move` |
-| `sim.list` | the virtual buzzers, each with its `orientation`, its `look` (below), its `volume` (0-10) and the last `sound` it played (`{sound, at}` or `{notes, at}`, null for none; every virtual buzzer has a sounder) |
+| `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move`, a few moves and the centre key in `pick` |
+| `sim.list` | the virtual buzzers, each with its `orientation`, its `look` (below), its `volume` (0-10), the last `sound` it played (`{sound, at}` or `{notes, at}`, null for none; every virtual buzzer has a sounder), and `avatar`, `at` (the avatar under its frame in a `pick` round, else null) and `avatarLook` (the look of the avatar it shows, or null) |
 | `sim.orient` `{player, orientation}` | turns player `player`'s buzzer: `upright`, `sideways`, `sideways-left`, `flat`; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 
 In `letgo` rounds `sim.press` with `buzz` switches between holding and
@@ -42,7 +42,7 @@ later, up, and the virtual buzzer runs its beat and hold on the bridge's
 clock like the firmware.
 
 Every admitted virtual buzzer reports its status every 10 s, so players stay
-`online`. The simulated gateway names the features `beat`, `config`,
+`online`. The simulated gateway names the features `avatar`, `beat`, `config`,
 `direct`, `fleet` and `scene` (`gateway.features`), checks every line like
 the firmware and answers the [Gateway](commands.md#gateway) and
 [Fleet](commands.md#fleet) commands like the firmware. Outside a session it

@@ -389,6 +389,35 @@ class Hub:
         """
         return self.start_round("scene", scene=scene, **opts)
 
+    def start_pick(self, count: int, cols: int, **opts: Any) -> Round:
+        """Start a ``pick`` round over the avatars 1-``count`` in ``cols`` columns.
+
+        Every player moves a frame with the directions and takes the avatar
+        under it with the centre key; the round's events are ``input.pick``.
+        ``opts`` as for :meth:`start_round`.
+        """
+        return self.start_round("pick", count=count, cols=cols, **opts)
+
+    # ── Avatars ──────────────────────────────────────────────────────────────
+    def set_avatar(self, player: int, avatar: int | None) -> dict[str, Any]:
+        """Give ``player`` the avatar 1-250, or take it away with ``None``.
+
+        ``player.avatar``; the number need not have joined yet, so an
+        application can restore the avatars of a session. Raises
+        :class:`ApiError` with code ``taken`` if another player has it.
+        """
+        return self.cmd("player.avatar", {"player": player, "avatar": avatar})
+
+    def set_looks(self, looks: Mapping[int | str, Mapping[str, Any] | None]) -> Any:
+        """Set how avatars look on the LEDs (``avatar.looks``).
+
+        ``looks`` maps an avatar number to ``{"a", "b", "pattern", "tempo"}``
+        or to ``None``, which drops its look. Returns ``{"looks": n}``.
+        """
+        return self.cmd(
+            "avatar.looks", {"looks": {str(k): v for k, v in looks.items()}}
+        )
+
     # ── Scenes ───────────────────────────────────────────────────────────────
     def set_scene(self, show: Sequence[Mapping[str, Any]], target: Any = None) -> Any:
         """Show ``show`` (a list of layers) on the buzzers at rest (``scene.set``).

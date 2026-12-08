@@ -216,6 +216,7 @@ Each resolves with the command's reply. See [Anonymity](anonymity.md) for
 | `hub.startBuzz(options)` | `{preset: 'buzz', ...options}` |
 | `hub.startScale(options)` | `{preset: 'scale', ...options}` |
 | `hub.startScene(scene, options)` | `{preset: 'scene', scene, ...options}` |
+| `hub.startPick(count, cols, options)` | `{preset: 'pick', count, cols, ...options}` |
 
 Each resolves with a `Round`. The presets and their options are in
 [Rounds](rounds.md).
@@ -259,6 +260,17 @@ session ended) gives its result at once. The result:
 `inputs` holds what the API sent: a player who plays anonymously appears
 with `hidden: true`, or not at all in the mode `secret`
 ([Anonymity](anonymity.md)).
+
+### Avatars
+
+| Method | Command |
+|---|---|
+| `hub.setAvatar(player, avatar)` | [`player.avatar`](commands.md#playeravatar); `avatar` null takes it away; rejects with code `taken` if another player has it |
+| `hub.setLooks(looks)` | [`avatar.looks`](commands.md#avatarlooks); resolves with `{looks}` |
+
+Players pick avatars in a [`pick`](rounds.md#pick-everyone-picks-an-avatar)
+round; each player in `hub.state.players` carries its `avatar`. These need a
+gateway with `'avatar'` in `hub.state.gateway.features`.
 
 ### Scenes
 

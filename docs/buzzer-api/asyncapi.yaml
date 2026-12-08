@@ -77,7 +77,8 @@ components:
             round.end, review.set, scene.set, scene.clear, effect.play, sound.play, direct.begin, direct.leds, direct.beat,
             direct.hold, direct.end, sim.add, sim.press, sim.key, sim.turn, sim.orient, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
-            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question]
+            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question,
+            player.avatar, avatar.looks]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
@@ -92,6 +93,10 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/PlayerAdmitArgs' } } }
         - if: { properties: { cmd: { const: player.renumber } } }
           then: { properties: { args: { $ref: '#/components/schemas/PlayerRenumberArgs' } } }
+        - if: { properties: { cmd: { const: player.avatar } } }
+          then: { properties: { args: { $ref: '#/components/schemas/PlayerAvatarArgs' } } }
+        - if: { properties: { cmd: { const: avatar.looks } } }
+          then: { properties: { args: { $ref: '#/components/schemas/AvatarLooksArgs' } } }
         - if: { properties: { cmd: { const: round.open } } }
           then: { properties: { args: { type: object, properties: { startInMs: { type: integer, minimum: 0, maximum: 5000 } } } } }
         - if: { properties: { cmd: { const: round.end } } }
@@ -171,6 +176,41 @@ components:
         player: { type: integer, minimum: 1, maximum: 999 }
         number: { type: integer, minimum: 1, maximum: 999 }
 
+    PlayerAvatarArgs:
+      type: object
+      required: [player, avatar]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999, description: 'need not have joined yet' }
+        avatar:
+          description: null takes it away
+          oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
+
+    Avatar:
+      description: an avatar of the application, picked in a pick round or set with player.avatar
+      type: integer
+      minimum: 1
+      maximum: 250
+
+    AvatarLooksArgs:
+      type: object
+      required: [looks]
+      properties:
+        looks:
+          type: object
+          description: 'avatar number 1-250 to its look on the LEDs; null drops it'
+          propertyNames: { pattern: '^[1-9][0-9]{0,2}$' }
+          additionalProperties:
+            oneOf:
+              - { type: 'null' }
+              - type: object
+                required: [a, b, pattern]
+                additionalProperties: false
+                properties:
+                  a: { type: string, pattern: '^#[0-9a-fA-F]{6}$', description: 'at both ends of the column' }
+                  b: { type: string, pattern: '^#[0-9a-fA-F]{6}$', description: 'in the middle of the column' }
+                  pattern: { type: string, enum: [none, breathe, wave, sparkle, flicker, hop, beat, shimmer, dash] }
+                  tempo: { type: string, enum: [slow, medium, fast], default: medium }
+
     GatewayNumberArgs:
       type: object
       properties:
@@ -197,7 +237,9 @@ components:
       type: object
       required: [preset]
       properties:
-        preset: { type: string, enum: [choice, scale, buzz, letgo, move, pause, custom, scene] }
+        preset: { type: string, enum: [choice, scale, buzz, letgo, move, pick, pause, custom, scene] }
+        count: { type: integer, minimum: 1, maximum: 100, description: 'pick only: the avatars 1 to count' }
+        cols: { type: integer, minimum: 1, maximum: 20, description: 'pick only: the columns of the grid' }
         scene: { $ref: '#/components/schemas/Scene', description: scene only }
         answers:
           oneOf:
@@ -238,7 +280,7 @@ components:
               type: string
               enum: [bad_json, bad_request, unknown_cmd, no_hello, version, bad_args, not_allowed, control_taken,
                 no_session, no_round, bad_round, bad_phase, bad_field, round_fixed, gateway, no_simulator,
-                unknown_player, unauthorized, internal,
+                unknown_player, unauthorized, internal, taken,
                 unsupported, anonymous, session_active, busy, store_failed, admit_timeout, unknown_ns]
             message: { type: string }
             field: { type: string, description: 'the field a gateway refusal names' }
@@ -251,7 +293,7 @@ components:
           type: string
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
-            input.answer, input.hold, input.key, input.action, scene.state, direct.state, input.raw, input.beat,
+            input.answer, input.hold, input.key, input.pick, input.action, scene.state, direct.state, input.raw, input.beat,
             input.sensor, hub.action, hub.group, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
             gateway.error, fleet.status]
         t: { type: integer, description: ms since the bridge started }
@@ -273,6 +315,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/InputBuzz' } } }
         - if: { properties: { ev: { const: input.key } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputKey' } } }
+        - if: { properties: { ev: { const: input.pick } } }
+          then: { properties: { data: { $ref: '#/components/schemas/InputPick' } } }
         - if: { properties: { ev: { const: buzzer.waiting } } }
           then: { properties: { data: { $ref: '#/components/schemas/BuzzerWaiting' } } }
         - if: { properties: { ev: { const: buzzer.pressed } } }
@@ -360,6 +404,9 @@ components:
         mapping: { $ref: '#/components/schemas/Orientation' }
         meets: { type: [boolean, 'null'], description: 'meets the orientation the round asks for; null when it asks for none' }
         firmware: { type: [string, 'null'] }
+        avatar:
+          description: the player's avatar, null while there is none
+          oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
 
     RoundData:
       type: object
@@ -388,6 +435,12 @@ components:
         ended: { const: true, description: 'a pause that shows the end of a block' }
         hold: { type: string, enum: [free, choose, auto, upright, sideways, flat, fixed] }
         allow: { type: array, items: { type: string, enum: [upright, sideways, sideways-left, flat] } }
+        pick:
+          type: object
+          description: a pick round
+          properties:
+            count: { type: integer }
+            cols: { type: integer }
         meta: {}
         adopted: { type: boolean }
         hub: { const: true, description: 'a round the hub started from its own menu' }
@@ -455,6 +508,24 @@ components:
         mark:
           type: array
           description: 'the colour mark of a player under a pseudonym; the ring of the buzzer lights in it'
+          items: { type: string, enum: [red, green, yellow, blue, magenta, cyan] }
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+
+    InputPick:
+      type: object
+      required: [round, player, at, avatar]
+      properties:
+        round: { type: integer }
+        player: { type: integer, minimum: 1, maximum: 999 }
+        at: { type: integer, minimum: 1, maximum: 100, description: 'the avatar under the frame' }
+        avatar:
+          description: the player's own avatar, null while there is none
+          oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
+        mark:
+          type: array
+          description: 'the colours of the frame, as on the ring of the buzzer'
           items: { type: string, enum: [red, green, yellow, blue, magenta, cyan] }
           minItems: 1
           maxItems: 2

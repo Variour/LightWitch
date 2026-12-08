@@ -22,14 +22,19 @@ import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } fr
 import { Direct } from './direct.js';
 
 export const API_VERSION = 1;
-const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
+const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
 const HOLD_STATES = ['out', 'holding', 'released'];
 const ANONYMITY = ['hidden', 'secret'];
 const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's state is known after this
 const ADMISSION = ['auto', 'manual'];
 const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buzzer may report once more
 const ONLINE_MS = 40000; // a player heard from within this time is online
-const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'mapping', 'firmware'];
+const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'mapping', 'firmware', 'avatar'];
+const MAX_AVATAR = 250;
+const LOOKS_PER_LINE = 6; // gateway `game looks`
+export const LOOK_PATTERNS = ['none', 'breathe', 'wave', 'sparkle', 'flicker', 'hop', 'beat', 'shimmer', 'dash'];
+export const LOOK_TEMPOS = ['slow', 'medium', 'fast'];
+const HEX = /^#[0-9a-fA-F]{6}$/;
 
 const isInt = (v) => Number.isInteger(v);
 // Wrap-aware "a is newer than b" for an 8-bit counter: (a - b) mod 256 in 1..127.
@@ -60,6 +65,8 @@ export class BridgeCore extends Emitter {
     this.released = new Map(); // mac -> time of its release
     this.onlineTimer = null;
     this.round = null;
+    this.avatars = new Map(); // number -> avatar, as the gateway has them
+    this.looks = new Map(); // avatar -> look, sent again after every gateway hello
     this.nextRoundId = 1 + Math.floor(random() * 60000);
     this.tallyQueued = false;
     // The gateway counts as connected once the bridge knows its session
@@ -139,6 +146,7 @@ export class BridgeCore extends Emitter {
       mapping: p.mapping,
       meets: p.meets,
       firmware: p.firmware,
+      avatar: p.avatar ?? null,
     };
   }
 
@@ -182,6 +190,7 @@ export class BridgeCore extends Emitter {
     if (r.scale) d.scale = r.scale;
     if (r.correct) d.correct = r.correct;
     if (r.scene) d.scene = r.scene.given;
+    if (r.pick) d.pick = r.pick;
     if (r.preset === 'buzz' || r.scene?.kind === 'buzz') {
       d.winner = r.winner || null;
       if (r.winner) d.verdict = r.verdict;
@@ -331,6 +340,79 @@ export class BridgeCore extends Emitter {
     return { number: ev.n };
   }
 
+  // The avatar of a player (1-250), null takes it away. The number need not
+  // have joined yet: an application restores the avatars of a session this
+  // way. Each avatar belongs to one player at most.
+  async playerAvatar({ player, avatar } = {}) {
+    this._needSession();
+    this._needAvatar();
+    if (!isNumber(player)) throw bad('player must be 1-999');
+    if (avatar !== null && (!isInt(avatar) || avatar < 1 || avatar > MAX_AVATAR)) throw bad('avatar must be 1-250 or null');
+    const holder = avatar === null ? undefined : [...this.avatars].find(([n, a]) => a === avatar && n !== player);
+    if (holder) throw new ApiError('taken', `player ${holder[0]} has avatar ${avatar}`, 'avatar');
+    try {
+      await this._gw({ ns: 'game', cmd: 'avatar', n: player, avatar: avatar ?? 0 });
+    } catch (err) {
+      if (err.code === 'bad_args' || err.field !== 'avatar') throw err;
+      throw new ApiError('taken', 'another player has this avatar', 'avatar');
+    }
+    this._noteAvatar(player, avatar);
+    const p = this.players.get(player);
+    if (p && p.avatar !== avatar) {
+      p.avatar = avatar;
+      this._event('player.changed', { number: player, avatar });
+    }
+    return { player, avatar };
+  }
+
+  // The looks of avatars on the buzzers' LEDs: { "<avatar>": look | null }.
+  // A look is { a, b, pattern, tempo }: colour a at both ends of the column,
+  // b in its middle. null drops a look. The bridge keeps them and sends
+  // them again to a gateway that restarted.
+  async avatarLooks({ looks } = {}) {
+    this._needAvatar();
+    if (!looks || typeof looks !== 'object' || Array.isArray(looks)) throw bad('looks must be an object of avatar numbers');
+    const next = new Map();
+    for (const [k, l] of Object.entries(looks)) {
+      const a = Number(k);
+      if (!/^[1-9][0-9]*$/.test(k) || a > MAX_AVATAR) throw bad(`looks: ${k} is no avatar 1-250`);
+      next.set(a, l === null ? null : lookOf(l, k));
+    }
+    for (const [a, l] of next) {
+      if (l) this.looks.set(a, l);
+      else this.looks.delete(a);
+    }
+    await this._sendLooks([...next.keys()]);
+    return { looks: this.looks.size };
+  }
+
+  // Sends the looks of these avatars, as runs of neighbouring numbers of up
+  // to LOOKS_PER_LINE; an avatar without a look goes as null.
+  _sendLooks(avatars) {
+    const sorted = [...new Set(avatars)].sort((x, y) => x - y);
+    const lines = [];
+    for (const a of sorted) {
+      const last = lines.at(-1);
+      const look = this.looks.get(a) ?? null;
+      if (last && last.first + last.looks.length === a && last.looks.length < LOOKS_PER_LINE) last.looks.push(look);
+      else lines.push({ ns: 'game', cmd: 'looks', first: a, looks: [look] });
+    }
+    return Promise.all(this.link.requestAll(lines).map((p) => p.catch((err) => Promise.reject(gatewayError(err)))));
+  }
+
+  _needAvatar() {
+    const g = this.status();
+    if (!g.features.includes('avatar'))
+      throw new ApiError('unsupported', `the gateway does not support avatar (pick rounds, avatars and looks; firmware ${g.firmware})`);
+  }
+
+  // What the gateway says about the avatar of number n.
+  _noteAvatar(n, avatar) {
+    if (avatar === undefined) return;
+    if (avatar) this.avatars.set(n, avatar);
+    else this.avatars.delete(n);
+  }
+
   _checkFree(number, mac) {
     if (!isInt(number) || number < 1 || number > 999) throw bad('number must be 1-999');
     const holder = this.players.get(number);
@@ -348,6 +430,7 @@ export class BridgeCore extends Emitter {
       if (!g.features.includes('lage2'))
         throw new ApiError('unsupported', `the gateway does not support lage2 (hold choose, allow, hold with pause; firmware ${g.firmware})`);
     }
+    if (info.pick) this._needAvatar();
     if (fields.start !== undefined && !(await this._knowsScaleStart())) {
       delete fields.start;
       if (info.scale) info.scale.start = null;
@@ -374,6 +457,7 @@ export class BridgeCore extends Emitter {
       hold: info.hold,
       allow: info.allow,
       scene: info.scene ?? null,
+      pick: info.pick ?? null,
       correct: 0,
       winner: 0,
       verdict: 'right',
@@ -566,6 +650,7 @@ export class BridgeCore extends Emitter {
     this.gatewayReady = true;
     this._event('bridge.status', this.status());
     this.scenes.relink().then(() => this.direct.relink());
+    if (this.looks.size && this.features().includes('avatar')) this._sendLooks([...this.looks.keys()]).catch(() => {});
   }
 
   _linkDown() {
@@ -613,6 +698,8 @@ export class BridgeCore extends Emitter {
         return this._onValue(ev);
       case 'key':
         return this._onKey(ev);
+      case 'pick':
+        return this._onPick(ev);
       case 'answered':
         return this._onAnswered(ev);
       case 'tally':
@@ -671,6 +758,7 @@ export class BridgeCore extends Emitter {
     this.ending = false;
     this.review = false;
     this._dropBuzzers();
+    this.avatars.clear();
     if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
     this.round = null;
   }
@@ -699,6 +787,8 @@ export class BridgeCore extends Emitter {
   _resendAll() {
     const r = this.round && !this.round.adopted ? this.round : null;
     const commands = [this._sessionCmd()];
+    // The avatars before the round: a pick round sets each frame on its own.
+    if (this.features().includes('avatar')) for (const [n, a] of this.avatars) commands.push({ ns: 'game', cmd: 'avatar', n, avatar: a });
     if (r) commands.push(this._roundCmd(r));
     for (const p of this.link.requestAll(commands)) p.catch(() => {});
     if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
@@ -806,6 +896,9 @@ export class BridgeCore extends Emitter {
       orientation: ev.lage !== undefined ? orientationFromGateway(ev.lage) : (prev?.orientation ?? null),
       mapping: ev.belegung !== undefined ? orientationFromGateway(ev.belegung) : (prev?.mapping ?? null),
       firmware: ev.fw ?? null,
+      // A device line names the avatar while the player has one; a join
+      // line keeps what the bridge knows (undefined: the number's, _seat).
+      avatar: ev.ev === 'device' ? (isInt(ev.avatar) && ev.avatar > 0 ? ev.avatar : null) : prev?.avatar,
     };
   }
 
@@ -816,12 +909,14 @@ export class BridgeCore extends Emitter {
   // Buzzer mac plays as number n: joins, moves from another number, or
   // reports changed data.
   _seat(mac, n, data) {
+    if (data.avatar === undefined) data = { ...data, avatar: this.avatars.get(n) ?? null };
     for (const [m, num] of this.macs) if (num === n && m !== mac) this._removePlayer(n);
     const prevNumber = this.macs.get(mac);
     if (prevNumber !== undefined && prevNumber !== n) this._removePlayer(prevNumber);
     const p = this.players.get(n);
     if (!p) {
-      const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now() };
+      this._noteAvatar(n, data.avatar);
+    const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now() };
       player.meets = this._meets(player);
       this.players.set(n, player);
       this.macs.set(mac, n);
@@ -830,6 +925,7 @@ export class BridgeCore extends Emitter {
       this._armOnline();
       return;
     }
+    this._noteAvatar(n, data.avatar);
     const changed = {};
     for (const [k, v] of Object.entries(data)) if (p[k] !== v) changed[k] = v;
     Object.assign(p, data);
@@ -876,6 +972,7 @@ export class BridgeCore extends Emitter {
     if (!p) return;
     this.players.delete(n);
     this.macs.delete(p.mac);
+    this.avatars.delete(n);
     this._event('player.left', { number: n });
     this.direct.check(n);
   }
@@ -960,6 +1057,21 @@ export class BridgeCore extends Emitter {
     if (!values) return null;
     for (const [k, x] of Object.entries(values)) if (x === v) return k;
     return null;
+  }
+
+  // A pick round: where a player's frame stands and the avatar it has.
+  _onPick(ev) {
+    const p = this.players.get(ev.n);
+    this._heard(p);
+    const r = this._roundOf(ev.round);
+    if (!r || !isNumber(ev.n) || !isInt(ev.at)) return;
+    const avatar = isInt(ev.avatar) && ev.avatar > 0 ? ev.avatar : null;
+    this._event('input.pick', { round: r.id, player: ev.n, at: ev.at, avatar, ...(markOf(ev.mark) ? { mark: markOf(ev.mark) } : {}) });
+    this._noteAvatar(ev.n, avatar);
+    if (p && p.avatar !== avatar) {
+      p.avatar = avatar;
+      this._event('player.changed', { number: ev.n, avatar });
+    }
   }
 
   _onKey(ev) {
@@ -1202,4 +1314,14 @@ export class BridgeCore extends Emitter {
       held: orientationFromGateway(ev.pose),
     });
   }
+}
+
+// A look of avatar.looks in the gateway's form.
+function lookOf(l, k) {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) throw bad(`looks.${k} must be an object { a, b, pattern, tempo } or null`);
+  for (const f of Object.keys(l)) if (!['a', 'b', 'pattern', 'tempo'].includes(f)) throw bad(`looks.${k}: unknown field ${f}`);
+  if (!HEX.test(l.a) || !HEX.test(l.b)) throw bad(`looks.${k}: a and b must be colours #rrggbb`);
+  if (!LOOK_PATTERNS.includes(l.pattern)) throw bad(`looks.${k}: pattern must be one of ${LOOK_PATTERNS.join(', ')}`);
+  if (l.tempo !== undefined && !LOOK_TEMPOS.includes(l.tempo)) throw bad(`looks.${k}: tempo must be one of ${LOOK_TEMPOS.join(', ')}`);
+  return { a: l.a.toLowerCase(), b: l.b.toLowerCase(), pattern: l.pattern, tempo: l.tempo ?? 'medium' };
 }

@@ -316,14 +316,124 @@ inline void renderMark(uint8_t mark, uint8_t level, Rgb* px) {
     px[kZones.ring[3]] = b;
 }
 
+// An avatar's look on the column (owner, 2026-12-08: the figure's colours
+// and pulsing): colour a at both ends of the column, b in its middle, moved
+// by the pattern at the tempo; level is the brightest it gets.
+inline uint32_t lookHash(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+inline void renderLookColumn(const QuizLook& look, uint32_t now, uint8_t level, bool rev, Rgb* px) {
+    const uint8_t n = kZones.columnCount;
+    static constexpr float kTempo[kTempoCount] = {1.6f, 1.0f, 0.55f};
+    const float tempo = kTempo[(uint8_t)lookTempo(look.style)];
+    const Pattern pat = lookPattern(look.style);
+    const float kTwoPi = 6.2831853f;
+    auto period = [&](uint32_t base) { return (uint32_t)((float)base * tempo); };
+    for (uint8_t i = 0; i < n; i++) {
+        float x = n > 1 ? (float)i / (float)(n - 1) : 0.0f;
+        float mix = 1.0f - fabsf(2.0f * x - 1.0f);  // a at the ends, b in the middle
+        float b = 1.0f;                             // share of level
+        switch (pat) {
+            case Pattern::Breathe: {
+                uint32_t p = period(4000);
+                b = 0.25f + 0.75f * (0.5f - 0.5f * cosf(kTwoPi * (float)(now % p) / (float)p));
+                break;
+            }
+            case Pattern::Wave: {
+                uint32_t p = period(2000);
+                float c = 0.5f + 0.5f * cosf(kTwoPi * (x - (float)(now % p) / (float)p));
+                b = 0.3f + 0.7f * c * c;
+                break;
+            }
+            case Pattern::Sparkle: {
+                uint32_t p = period(1600);
+                uint32_t local = (now + lookHash(i) % p) % p;
+                uint32_t on = p / 4;
+                b = 0.25f + (local < on ? 0.75f * (1.0f - (float)local / (float)on) : 0.0f);
+                break;
+            }
+            case Pattern::Flicker: {
+                uint32_t step = period(80);
+                uint32_t k = now / step;
+                float f = (float)(now % step) / (float)step;
+                float a0 = (float)(lookHash(i * 977u + k) & 255) / 255.0f;
+                float a1 = (float)(lookHash(i * 977u + k + 1) & 255) / 255.0f;
+                float v = a0 + (a1 - a0) * f;
+                b = 0.45f + 0.55f * v;
+                mix = mix * 0.6f + 0.4f * v;
+                break;
+            }
+            case Pattern::Hop: {
+                uint32_t p = period(1800);
+                uint32_t hop = p / 4;
+                uint32_t k = now / hop;
+                float f = (float)(now % hop) / (float)hop;
+                float jump = f < 0.3f ? f / 0.3f : 1.0f;
+                float pos = (float)((k * 6) % (n + 6)) + 6.0f * jump - 3.0f;
+                float d = fabsf((float)i - pos);
+                b = 0.15f + (d < 2.0f ? 0.85f * (1.0f - d / 2.0f) : 0.0f);
+                break;
+            }
+            case Pattern::Beat: {
+                uint32_t p = period(1400);
+                int32_t t = (int32_t)(now % p);
+                auto env = [&](int32_t d) {
+                    int32_t w = (int32_t)period(220);
+                    return d >= 0 && d < w ? 1.0f - (float)d / (float)w : 0.0f;
+                };
+                float e = env(t);
+                float e2 = env(t - (int32_t)period(260));
+                b = 0.25f + 0.75f * (e > e2 ? e : e2);
+                break;
+            }
+            case Pattern::Shimmer: {
+                uint32_t p = period(5000);
+                mix = 0.5f + 0.5f * sinf(kTwoPi * ((float)(now % p) / (float)p + x * 2.0f));
+                b = 0.8f;
+                break;
+            }
+            case Pattern::Dash: {
+                uint32_t p = period(1500);
+                float head = (float)(now % p) / (float)(p * 2 / 5) * (float)(n + 4);
+                float d = head - (float)i;
+                b = 0.2f + (d >= 0.0f && d < 4.0f ? 0.8f * (1.0f - d / 4.0f) : 0.0f);
+                break;
+            }
+            default:
+                break;
+        }
+        Rgb c{(uint8_t)(look.a[0] + (look.b[0] - look.a[0]) * mix),
+              (uint8_t)(look.a[1] + (look.b[1] - look.a[1]) * mix),
+              (uint8_t)(look.a[2] + (look.b[2] - look.a[2]) * mix)};
+        uint16_t lvl = (uint16_t)((float)level * b);
+        if (lvl > 0 && lvl < kLevelShowMin) lvl = kLevelShowMin;
+        px[kZones.columnLed(i, rev)] = scaleRgb(c, (uint8_t)lvl);
+    }
+}
+
 // Move round (provisional display): the direction keys glow dimmed in the
 // round's colour while open; each unacknowledged press pulses its key. A
 // device with a colour mark (owner, 2026-12-07) shows it on the ring for the
 // whole round; a press of the buzzer pulses the mark.
+// In a pick round the column shows the look of the avatar under the frame
+// (owner, 2026-12-08), brighter once it is the device's own, and at full
+// brightness for kLookTakenShowMs after the frame took it.
 inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     uint8_t mark = p.mark();
     if (mark != kNoMark) renderMark(mark, kLevelBright, px);
+    if (const QuizLook* look = p.avatarLook()) {
+        bool own = look->style & kLookOwn;
+        bool taken = p.avatarTakenMs() != 0 && now - p.avatarTakenMs() < kLookTakenShowMs;
+        uint8_t level = taken ? kLevelBright : own ? kLevelGiven : kLevelFree;
+        renderLookColumn(*look, now, level, columnReversed(p.inputLage()), px);
+    }
     if (r.phase != Phase::Open) return;
     Lage l = p.inputLage();
     auto keyRgb = [&](Key k, uint8_t level) {
@@ -697,6 +807,10 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         painted = true;
     } else if (r.known && r.type == RoundType::Idle && r.ended) {
         renderEnded(p, now, px);
+    } else if (r.known && r.type == RoundType::Idle && p.avatarLook()) {
+        // Owner, 2026-12-08: between rounds the column breathes softly in
+        // the look of the device's avatar.
+        renderLookColumn(*p.avatarLook(), now, kLevelDimmed, rev, px);
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
@@ -783,7 +897,8 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     // Admitted: ring green for 2 s. A required hold met: green for
     // kLageFulfilledShowMs.
     if (p.admittedAgeMs(now) < kAdmittedShowMs ||
-        (p.fulfilledSeen() && p.lageFulfilled() && now - p.fulfilledMs() < kLageFulfilledShowMs))
+        (p.fulfilledSeen() && p.lageFulfilled() && now - p.fulfilledMs() < kLageFulfilledShowMs) ||
+        (p.avatarTakenMs() != 0 && now - p.avatarTakenMs() < kLookTakenRingMs))
         fillRing(kZones, px, colorRgb(Color::Green));
 
     renderHold(p, now, px);

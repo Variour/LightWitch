@@ -136,6 +136,8 @@ export class ApiHost {
       'player.release': c((a) => core.playerRelease(a)),
       'player.admit': c((a) => core.playerAdmit(a)),
       'player.renumber': c((a) => core.playerRenumber(a)),
+      'player.avatar': c((a) => core.playerAvatar(a)),
+      'avatar.looks': c((a) => core.avatarLooks(a)),
       'round.start': c((a) => core.roundStart(a)),
       'round.open': c((a) => core.roundOpen(a)),
       'round.close': c(() => core.roundClose()),

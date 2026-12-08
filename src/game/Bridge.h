@@ -93,8 +93,11 @@ class Bridge {
         bool answerTaken;    // race: the value is the answering device's answer
         uint16_t pseudonym;  // its number in this round's lines, 0 = none yet
         uint8_t mark;        // move round: its colour mark, kNoMark = none yet
+        uint8_t avatar;      // its avatar for the session, kNoAvatar = none
+        uint8_t at;          // pick round: the avatar under its frame, 0 = not placed yet
         bool dirtyValue;
         bool dirtyDevice;
+        bool dirtyPick;   // pick round: frame or avatar changed since the last `pick` line
         uint32_t seenAt;  // bridge time of its last frame (hub display)
     };
 
@@ -140,6 +143,13 @@ class Bridge {
         bool tilt = false;      // scale whose value comes from the device's tilt
         bool hasStart = false;  // zone scale: the value before the first tap
         uint8_t start = 0;
+        // A pick round (link type pick, owner 2026-12-08): a move round on
+        // the radio whose presses the bridge takes itself, to move each
+        // player's frame over the avatars 1-pickCount on a grid of pickCols
+        // columns and to give the avatar under it at Enter.
+        bool pick = false;
+        uint8_t pickCount = 0;
+        uint8_t pickCols = 0;
         bool hasShow = false;  // link field `show`: sent as QuizShow
         QuizShowMsg show{};    // header filled at send
     };
@@ -172,6 +182,17 @@ class Bridge {
         bool restart = false;
     };
 
+    // The keys of a pick round: the four directions move the frame, Enter
+    // takes the avatar under it; all light white.
+    static void pickKeys(RoundCmd& c) {
+        c.keyMask = 0;
+        memset(c.keyColor, 0, sizeof(c.keyColor));
+        for (Key k : {Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter}) {
+            c.keyMask |= (uint16_t)(1u << (uint8_t)k);
+            setKeyColor(c.keyColor, (uint8_t)k, (uint8_t)Color::White);
+        }
+    }
+
     struct StateInfo {
         uint16_t round;
         uint16_t seq;
@@ -191,7 +212,8 @@ class Bridge {
         BadPhase,
         NoMemory,
         Full,
-        Anonymous
+        Anonymous,
+        Taken  // the avatar belongs to another device
     };
 
     ~Bridge() {
@@ -202,6 +224,7 @@ class Bridge {
         delete[] _looks;
         delete[] _directs;
         delete[] _raw;
+        delete[] _avatarLooks;
     }
 
     void begin(const Io& io, Listener* listener) {
@@ -360,12 +383,18 @@ class Bridge {
             r.tilt = c.tilt;
             r.hasStart = c.hasStart;
             r.start = c.start;
+            r.pick = c.pick && c.type == RoundType::Move;
+            r.pickCount = r.pick ? c.pickCount : 0;
+            r.pickCols = r.pick ? c.pickCols : 0;
             r.hasShow = c.hasShow;
             if (c.hasShow) r.show = c.show;
             // A scene lasts until the next round other than idle.
             if (r.type != RoundType::Idle) _clearLooks();
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
             for (uint16_t n = 1; n <= _maxNumber; n++) _clearValue(n);
+            if (r.pick)
+                for (uint16_t n = 1; n <= _maxNumber; n++)
+                    if (_devs[n].macKnown) _placeFrame(n);
             _arrivals = 0;
             changed = true;
             _markStateChanged(now);
@@ -377,7 +406,9 @@ class Bridge {
             c.hold != r.hold || c.allow != r.allow || c.firstOnly != r.firstOnly ||
             c.rainbow != r.rainbow || c.anonymous != r.anonymous || c.ended != r.ended ||
             !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart ||
-            c.start != r.start || !_sameShow(c, r))
+            c.start != r.start || !_sameShow(c, r) ||
+            (c.pick && c.type == RoundType::Move) != r.pick ||
+            (r.pick && (c.pickCount != r.pickCount || c.pickCols != r.pickCols)))
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -463,6 +494,26 @@ class Bridge {
         return Err::None;
     }
 
+    // The avatar of device n (owner, 2026-12-08), kNoAvatar to take it away.
+    // Each avatar belongs to at most one device; n need not have joined yet
+    // (a console that restores the avatars after the bridge restarted).
+    Err setAvatar(uint16_t n, uint8_t avatar, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (n < 1 || n > kMaxNumber || avatar > kMaxAvatar) return Err::Full;
+        uint16_t holder = avatarHolder(avatar);
+        if (avatar != kNoAvatar && holder != 0 && holder != n) return Err::Taken;
+        uint32_t seen = n <= _maxNumber ? _devs[n].seenAt : 0;
+        _noteNumber(n);
+        _devs[n].seenAt = seen;  // set by the link, not heard on the radio
+        Device& d = _devs[n];
+        if (d.avatar == avatar) return Err::None;
+        d.avatar = avatar;
+        if (d.macKnown && d.hasStatus) _setDirtyDevice(n);
+        if (_round.pick && d.at) _setDirtyPick(n);
+        _markStateChanged(now);
+        return Err::None;
+    }
+
     // A scene look for the targets while no round runs (count 0: back to
     // rest), repeated after every QuizState until the next round other than
     // idle. Each device shows the newest look that names it.
@@ -512,6 +563,51 @@ class Bridge {
         into->gen = ++_sceneGen;
         _markStateChanged(now);
         return Err::None;
+    }
+
+    // The number that has avatar a, 0 = none.
+    uint16_t avatarHolder(uint8_t a) const {
+        if (!_devs || a == kNoAvatar) return 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].avatar == a) return n;
+        return 0;
+    }
+
+    // The look a device shows for avatar a (owner, 2026-12-08: colours and
+    // pulsing of the figure), from the application; it stays until the
+    // bridge restarts or the application sets it again. style carries the
+    // Pattern and Tempo bits only.
+    Err setLook(uint8_t a, const QuizLook& look) {
+        if (a == kNoAvatar || a > kMaxAvatar) return Err::Full;
+        if (!_avatarLooks) _avatarLooks = new (std::nothrow) QuizLook[kMaxAvatar + 1]();
+        if (!_avatarLooks) return Err::NoMemory;
+        _avatarLooks[a] = look;
+        _avatarLooks[a].style = (uint8_t)(look.style & 0x3F);
+        _avatarLookSet[a / 8] |= (uint8_t)(1u << (a % 8));
+        return Err::None;
+    }
+    void clearLook(uint8_t a) {
+        if (a == kNoAvatar || a > kMaxAvatar) return;
+        _avatarLookSet[a / 8] &= static_cast<uint8_t>(~(1u << (a % 8)));
+    }
+    bool hasLook(uint8_t a) const {
+        return _avatarLooks && a != kNoAvatar && a <= kMaxAvatar &&
+               (_avatarLookSet[a / 8] & (1u << (a % 8)));
+    }
+    const QuizLook* lookOf(uint8_t a) const { return hasLook(a) ? &_avatarLooks[a] : nullptr; }
+
+    // What device n shows now (QuizLooksMsg): in a pick round the look of the
+    // avatar under its frame, its own (kLookOwn) or another (kLookPreview);
+    // otherwise the look of its own avatar. Style 0: none.
+    QuizLook lookFor(uint16_t n) const {
+        QuizLook l{};
+        if (!_devs || n < 1 || n > _maxNumber) return l;
+        const Device& d = _devs[n];
+        uint8_t a = _round.pick && d.at ? d.at : d.avatar;
+        if (!hasLook(a)) return l;
+        l = _avatarLooks[a];
+        l.style = (uint8_t)(l.style | (a == d.avatar ? kLookOwn : kLookPreview));
+        return l;
     }
 
     // A flash of rgb for ms over whatever the targets show, kEffectRepeats
@@ -790,8 +886,10 @@ class Bridge {
     // 2026-12-07): in a move round each device that plays under a pseudonym,
     // that is every device but the teacher device in an anonymous move round
     // and each device that plays anonymously by its own choice in any other.
+    // In a pick round every device has one, its frame on the screen takes it.
     bool wantsMark(uint16_t n) const {
         if (_round.type != RoundType::Move) return false;
+        if (_round.pick) return true;
         const Device& d = _devs[n];
         if (d.hasStatus && d.teacher) return false;
         return _round.anonymous || selfAnonymous(n);
@@ -846,6 +944,9 @@ class Bridge {
         uint32_t openAt = 0;  // bridge time of the round start (open + openInMs)
         bool closedValid = false;
         int32_t closedAtMs = 0;
+        bool pick = false;  // a move round where each frame picks an avatar
+        uint8_t pickCount = 0;
+        uint8_t pickCols = 0;
     };
     const RoundModel& roundModel() const { return _round; }
 
@@ -896,6 +997,12 @@ class Bridge {
             _dirtyCount--;
         }
     }
+    void clearDirtyPick(uint16_t n) {
+        if (_devs[n].dirtyPick) {
+            _devs[n].dirtyPick = false;
+            _dirtyCount--;
+        }
+    }
 
     // Link (re)connected: report every participant and every value again.
     void markAllDirty() {
@@ -903,6 +1010,7 @@ class Bridge {
         for (uint16_t n = 1; n <= _maxNumber; n++) {
             if (_devs[n].macKnown && _devs[n].hasStatus) _setDirtyDevice(n);
             if (_devs[n].hasValue) _setDirtyValue(n);
+            if (_round.pick && _devs[n].at) _setDirtyPick(n);
         }
     }
 
@@ -982,6 +1090,8 @@ class Bridge {
     PendingRelease _releases[kMaxPendingReleases];
     uint8_t _releaseCount = 0;
     uint32_t _seed = 1;
+    QuizLook* _avatarLooks = nullptr;  // per avatar, kMaxAvatar + 1, allocated on the first setLook
+    uint8_t _avatarLookSet[kMaxAvatar / 8 + 1] = {};
 
     // A scene look and the devices it is for (kTargetAll: every device but
     // the teacher device).
@@ -1224,6 +1334,28 @@ class Bridge {
         _send(&mm, kQuizMarksHeadLen + count);
     }
 
+    // The looks of the numbers first to first + count - 1, kLooksPerFrame to
+    // a frame, each frame only once any of its numbers has one.
+    void _sendLooks(uint16_t first, uint16_t count) {
+        if (!_avatarLooks) return;
+        for (uint16_t from = 0; from < count; from = (uint16_t)(from + kLooksPerFrame)) {
+            QuizLooksMsg lm{};
+            uint8_t k = (uint8_t)(count - from > kLooksPerFrame ? kLooksPerFrame : count - from);
+            bool any = false;
+            for (uint8_t i = 0; i < k; i++) {
+                lm.look[i] = lookFor((uint16_t)(first + from + i));
+                if (lm.look[i].style) any = true;
+            }
+            if (!any) continue;
+            _fillHeader(lm.h, kMsgQuizLooks);
+            lm.session = _session;
+            lm.roundId = _round.id;
+            lm.first = (uint16_t)(first + from);
+            lm.count = k;
+            _send(&lm, kQuizLooksHeadLen + (size_t)k * sizeof(QuizLook));
+        }
+    }
+
     // Gives every device that wants a mark and has none a free one: the marks
     // of one colour first, then those of two, each group drawn at random and
     // handed out in random order, so a mark says nothing about the number.
@@ -1339,6 +1471,7 @@ class Bridge {
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
             if (move) _sendMarks(first, count);
+            if (_round.type == RoundType::Idle || _round.pick) _sendLooks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
         if (_round.hasInput) {
@@ -1485,6 +1618,12 @@ class Bridge {
         for (uint8_t i = 0; i < m.count; i++) {
             const QuizKey& p = m.keys[i];
             if (dv.keySeq != kNoKeySeq && !seq8Newer(p.kseq, dv.keySeq)) continue;
+            if (_round.pick) {
+                // Taken here, not passed on; only an admitted device's.
+                if (dv.macKnown && _round.phase == Phase::Open) _pickKey(n, (Key)p.key);
+                dv.keySeq = p.kseq;
+                continue;
+            }
             if (_keyCount >= kKeyQueueBridge) return;
             _keys[(_keyHead + _keyCount) % kKeyQueueBridge] =
                 KeyEvent{n,     _round.id, p.kseq,
@@ -1592,11 +1731,17 @@ class Bridge {
         }
         if (!hasNumber) return;
         _noteNumber(n);
-        // The MAC owns only this number now (renumbered or replaced device).
+        // The MAC owns only this number now (renumbered or replaced device);
+        // a renumbered device keeps its avatar.
+        uint8_t carry = kNoAvatar;
         for (uint16_t k = 1; k <= _maxNumber; k++)
-            if (k != n && _devs[k].macKnown && memcmp(_devs[k].mac, m.mac, 6) == 0) _clearDevice(k);
+            if (k != n && _devs[k].macKnown && memcmp(_devs[k].mac, m.mac, 6) == 0) {
+                if (_devs[k].avatar) carry = _devs[k].avatar;
+                _clearDevice(k);
+            }
         Device& dv = _devs[n];
         if (dv.macKnown && memcmp(dv.mac, m.mac, 6) != 0) _clearDevice(n);  // another device
+        if (carry && !dv.avatar) dv.avatar = carry;
         memcpy(dv.mac, m.mac, 6);
         dv.macKnown = true;
         dv.hasStatus = true;
@@ -1614,6 +1759,10 @@ class Bridge {
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
         _setDirtyDevice(n);
+        if (_round.pick && !dv.at) {
+            _placeFrame(n);
+            _markStateChanged(_rxNow);
+        }
         for (uint16_t i = 0; i < _admitCount; i++) {
             PendingAdmit& a = _admits[i];
             if (memcmp(a.mac, m.mac, 6) != 0 || a.n != n) continue;
@@ -1644,6 +1793,72 @@ class Bridge {
         _devs[n].dirtyDevice = true;
         _dirtyCount++;
     }
+    void _setDirtyPick(uint16_t n) {
+        if (_devs[n].dirtyPick) return;
+        _devs[n].dirtyPick = true;
+        _dirtyCount++;
+    }
+
+    // Puts device n's frame on its own avatar, or else on the first avatar
+    // that is neither taken nor under another frame, so every player starts
+    // apart from the others (owner, 2026-12-08).
+    void _placeFrame(uint16_t n) {
+        const RoundModel& r = _round;
+        Device& d = _devs[n];
+        uint8_t at = 0;
+        if (d.avatar >= 1 && d.avatar <= r.pickCount) at = d.avatar;
+        for (uint8_t a = 1; a <= r.pickCount && !at; a++) {
+            bool busy = avatarHolder(a) != 0;
+            for (uint16_t k = 1; k <= _maxNumber && !busy; k++)
+                if (k != n && _devs[k].at == a) busy = true;
+            if (!busy) at = a;
+        }
+        for (uint8_t a = 1; a <= r.pickCount && !at; a++)
+            if (avatarHolder(a) == 0) at = a;
+        if (!at) at = 1;
+        d.at = at;
+        _setDirtyPick(n);
+    }
+
+    // A press in an open pick round: a direction moves the frame one place
+    // on the grid and stops at its edges, Enter takes the avatar under it if
+    // no other device has it (the first one wins).
+    void _pickKey(uint16_t n, Key k) {
+        const RoundModel& r = _round;
+        Device& d = _devs[n];
+        if (!d.at) _placeFrame(n);
+        uint8_t i = (uint8_t)(d.at - 1);
+        uint8_t cols = r.pickCols ? r.pickCols : 1;
+        switch (k) {
+            case Key::Up:
+                if (i >= cols) i = (uint8_t)(i - cols);
+                break;
+            case Key::Down:
+                if (i + cols < r.pickCount) i = (uint8_t)(i + cols);
+                break;
+            case Key::Left:
+                if (i % cols) i--;
+                break;
+            case Key::Right:
+                if (i % cols < cols - 1 && i + 1 < r.pickCount) i++;
+                break;
+            case Key::Enter: {
+                uint16_t holder = avatarHolder(d.at);
+                if (holder != 0) return;  // its own already, or another's
+                d.avatar = d.at;
+                _setDirtyPick(n);
+                if (d.hasStatus) _setDirtyDevice(n);
+                _markStateChanged(_rxNow);
+                return;
+            }
+            default:
+                return;
+        }
+        if ((uint8_t)(i + 1) == d.at) return;
+        d.at = (uint8_t)(i + 1);
+        _setDirtyPick(n);
+        _markStateChanged(_rxNow);
+    }
 
     void _clearValue(uint16_t n) {
         clearDirtyValue(n);
@@ -1660,6 +1875,8 @@ class Bridge {
         dv.answerTaken = false;
         dv.pseudonym = 0;
         dv.mark = kNoMark;
+        dv.at = 0;
+        clearDirtyPick(n);
     }
 
     void _clearDevice(uint16_t n) {

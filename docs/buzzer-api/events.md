@@ -43,6 +43,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `scene` | takes [scenes](scenes.md) |
 | `direct` | takes [direct mode](direct.md) |
 | `beat` | takes beat and hold in [direct mode](direct.md#beat-directbeat) |
+| `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, [`player.avatar`](commands.md#playeravatar) and [`avatar.looks`](commands.md#avatarlooks) |
 
 Later firmware may name more features; a client ignores names it does not
 know.
@@ -64,7 +65,7 @@ fleet the session invites (0: every buzzer), null without a session.
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware}`.
+A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, avatar}`.
 
 | Field | Meaning |
 |---|---|
@@ -81,6 +82,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
 | `meets` | true or false: whether the player meets the orientation the running round or pause asks for; null when it asks for none (see [Rounds](rounds.md#orientation-hold-allow)) |
 | `firmware` | build id |
+| `avatar` | the player's avatar 1-250 ([`pick`](rounds.md#pick-everyone-picks-an-avatar), [`player.avatar`](commands.md#playeravatar)), or null |
 
 ### `player.changed`
 
@@ -137,6 +139,7 @@ The round started or changed:
 | `adopted` | true for a round the bridge found running on the gateway after a restart, or one the hub started |
 | `hub` | true for a round the hub started from its own menu; the hub closes and resolves it |
 | `scene` | a `scene` round: the scene as given to `round.start` ([Scenes](scenes.md)); `answers` is null, a scene with `buzz` has `winner`, `verdict` and `answering` |
+| `pick` | a `pick` round: `{count, cols}` ([Rounds](rounds.md#pick-everyone-picks-an-avatar)) |
 
 ### `round.tally`
 
@@ -206,6 +209,14 @@ player's answer in a `buzz` round with `answers`.
 press once. `key` is as the player sees it (after the orientation). `mark`: the player's colour mark in this round, one colour or two
 (`["red"]`, `["red", "blue"]`), for every player under a pseudonym; see
 [anonymity.md](anonymity.md#colour-marks-in-move).
+
+### `input.pick`
+
+`{round, player, at, avatar, mark}`: a `pick` round. The player's frame
+moved to the avatar `at`, or the player took an avatar: `avatar` is the
+player's own, null while there is none. `mark`: the frame's colours, one or
+two (`["red"]`, `["red", "blue"]`), as on the player's ring. Every player
+gets one event when the round starts or they join during it.
 
 ### `input.action`
 
