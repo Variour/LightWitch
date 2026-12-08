@@ -24,6 +24,7 @@ For developers:
 
 | Page | Content |
 |---|---|
+| [Repositories](repositories.md) | what belongs in LightWitch and what in an application, shared numbers, vendored copies |
 | [Architecture](architecture.md) | modules in `src/` |
 | [Development](development.md) | build, flash, OTA, web UI on the laptop |
 | [Hosting](hosting.md) | web UI preview on Azure |
