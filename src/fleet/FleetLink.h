@@ -97,7 +97,7 @@ class FleetLink : public game::Link::Extension {
         std::function<bool()> radioBusy;  // the bridge's radio belongs to a game session
         std::function<uint32_t()> nonce;
         // A command was queued for sending (the bridge applies `charge`,
-        // `brightness` and `update` to itself).
+        // `brightness`, `volume` and `update` to itself).
         std::function<void(const FleetCommandMsg&)> sent;
         // test
         std::function<void(TestInfo&)> testInfo;
@@ -469,12 +469,19 @@ class FleetLink : public game::Link::Extension {
                 return _badField(link, id, "fleet", cmd, "level", "level must be 0-255");
             m.op = (uint8_t)Op::Brightness;
             m.arg = (uint8_t)level;
+        } else if (strcmp(cmd, "volume") == 0) {
+            long long level;
+            if (Link::intField(o, "level", 0, 10, level) != Link::Field::Ok)
+                return _badField(link, id, "fleet", cmd, "level", "level must be 0-10");
+            m.op = (uint8_t)Op::Volume;
+            m.arg = (uint8_t)level;
         } else {
             return link.error(id, "unknown_cmd", "fleet", cmd, nullptr,
-                              "fleet commands: update, charge, off, ap, brightness");
+                              "fleet commands: update, charge, off, ap, brightness, volume");
         }
-        // `brightness` also reaches the devices of a running session.
-        if ((Op)m.op != Op::Brightness && _io.radioBusy && _io.radioBusy())
+        // `brightness` and `volume` also reach the devices of a running session.
+        if ((Op)m.op != Op::Brightness && (Op)m.op != Op::Volume && _io.radioBusy &&
+            _io.radioBusy())
             return link.error(id, "session_active", "fleet", cmd, nullptr,
                               "the radio belongs to the game session");
         m.nonce = _io.nonce ? _io.nonce() : now;

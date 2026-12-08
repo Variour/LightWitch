@@ -82,6 +82,9 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
+        // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
+        // or count steps with cue 0. Unset on devices without a piezo.
+        std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
     };
 
     struct Round {
@@ -252,6 +255,8 @@ class Participant {
                     _onLeds(d, len);
                 else if (h.type == kMsgQuizLocal)
                     _onLocal(d, len, now);
+                else if (h.type == kMsgQuizSound)
+                    _onSound(d, len);
                 break;
             default:
                 break;
@@ -697,6 +702,8 @@ class Participant {
         return held < _holdMs + kHoldDoneMs ? kHoldDone : kHoldNone;
     }
     Rgb holdRgb() const { return {_holdRgb[0], _holdRgb[1], _holdRgb[2]}; }
+    // The hold's length in ms (QuizLocal), 0 = none.
+    uint16_t holdMs() const { return _holdKey < kKeySlots ? _holdMs : 0; }
 
     // Choice answer for a logical key: up 1, right 2, down 3, left 4 (gateway
     // protocol v0, "Erlaubte Tasten"), enter 5 (owner, 2026-11-10); 0 for
@@ -765,6 +772,7 @@ class Participant {
     QuizRulesMsg _rules{};  // the last QuizRules frame
     bool _rulesKnown = false;
     bool _markKnown = false;  // the last QuizMarks covered this device
+    uint8_t _soundSeq = 0;    // the last QuizSound played, 0 = none
     uint16_t _markRound = 0;  // the round of _mark
     uint8_t _mark = kNoMark;
     uint8_t _val = kNoValue;
@@ -1128,6 +1136,21 @@ class Participant {
             _rule.firstUp = s < _rule.max ? (uint8_t)(s + 1) : s;
             _rule.firstDown = s > _rule.min ? (uint8_t)(s - 1) : s;
         }
+    }
+
+    // A sound for the targets, each seq once. Reads the fields it knows
+    // from a longer frame too.
+    void _onSound(const uint8_t* d, size_t len) {
+        if (!_io.sound) return;
+        QuizSoundMsg m;
+        memset(&m, 0, sizeof(m));
+        memcpy(&m, d, len < sizeof(m) ? len : sizeof(m));
+        if (m.seq == _soundSeq || !_targeted(m.flags, m.data, m.mapBytes)) return;
+        _soundSeq = m.seq;
+        sound::Step steps[sound::kMaxSteps];
+        uint8_t count = m.count <= sound::kMaxSteps ? m.count : 0;
+        memcpy(steps, m.data + m.mapBytes, (size_t)count * sizeof(sound::Step));
+        _io.sound(m.cue, steps, count);
     }
 
     void _onMarks(const uint8_t* d, size_t len) {

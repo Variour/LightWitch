@@ -16,6 +16,7 @@
 #include "../logging/Logger.h"
 #include "Bridge.h"
 #include "GameRender.h"
+#include "GameSounds.h"
 #include "Lage.h"
 #include "Link.h"
 #include "Participant.h"
@@ -47,6 +48,15 @@ class GameManager {
     void setSendFn(SendFn f) { _send = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
+
+    // The piezo (docs/sound.md), only on a board with one. Call before
+    // begin(): the participant's own game sounds and the console's sounds.
+    using SoundFn = std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)>;
+    void setSounds(const game::GameSounds::Out& own, SoundFn console) {
+        _sounds.begin(own);
+        _soundsOn = true;
+        _consoleSound = console;
+    }
 
     // The light the session renders on: the first one with the Buzzerboard's
     // 34 LEDs.
@@ -110,6 +120,7 @@ class GameManager {
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         pio.fwBuild = [this]() { return _fwBuild(); };
+        if (_consoleSound) pio.sound = _consoleSound;
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
         _participant.setTeacher(_teacher);
@@ -177,6 +188,7 @@ class GameManager {
         _tickOrientation(now);
         _tickTilt(now);
         _participant.tick(now);
+        if (_soundsOn) _sounds.tick(_participant, now);
         _tickChanges();
         if (_participant.lage() != _lageLogged) {
             _lageLogged = _participant.lage();
@@ -377,6 +389,9 @@ class GameManager {
     };
 
     game::Participant _participant;
+    game::GameSounds _sounds;
+    bool _soundsOn = false;
+    SoundFn _consoleSound;
     game::Bridge _bridge;
     game::Link _link;
     ListenerTee _tee;

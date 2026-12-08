@@ -87,6 +87,8 @@ enum class MsgType : uint8_t {
     QuizLocal = 61,
     // Game session: the colour marks of a move round (src/game/GameFrames.h).
     QuizMarks = 62,
+    // Game session: a sound for the devices with a piezo (src/game/GameFrames.h).
+    QuizSound = 63,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -106,7 +108,8 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizLeds == game::kMsgQuizLeds &&
                   (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw &&
                   (uint8_t)MsgType::QuizLocal == game::kMsgQuizLocal &&
-                  (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks,
+                  (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks &&
+                  (uint8_t)MsgType::QuizSound == game::kMsgQuizSound,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

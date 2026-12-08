@@ -58,8 +58,12 @@ enum class Op : uint8_t {
     // arg: number of directions (1-kPairMax), 0 = stop; pr: the directions
     // after the centre key, 2 bits each from bit 0 (kPairUp...)
     Pair = 15,
+    // arg: volume 0-10 of the piezo (stored, docs/sound.md), 0 = silent;
+    // devices without a piezo ignore it. Also reaches devices in a game
+    // session; answered with no FleetInfo.
+    Volume = 16,
 };
-static constexpr uint8_t kOpLast = 15;
+static constexpr uint8_t kOpLast = 16;
 
 // Pair: the directions of the sequence, in the device's current key mapping.
 static constexpr uint8_t kPairUp = 0, kPairRight = 1, kPairDown = 2, kPairLeft = 3;

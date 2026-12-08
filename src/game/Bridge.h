@@ -249,6 +249,7 @@ class Bridge {
             _review = false;
             _ask = false;
             _askAnon = false;
+            _soundLeft = 0;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -423,6 +424,31 @@ class Bridge {
         r.answerAt = now;
         r.seq++;
         _markStateChanged(now);
+        return Err::None;
+    }
+
+    // A sound for the devices with a piezo (docs/sound.md): a cue, or
+    // stepCount steps (cue 0), for the targets. One QuizSound, kSoundRepeats
+    // times. Full when the targets and the steps do not fit one frame.
+    // Fields validated by the link.
+    Err sound(const Targets& t, uint8_t cue, const sound::Step* steps, uint8_t stepCount,
+              uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        QuizSoundMsg& m = _sound;
+        m = QuizSoundMsg{};
+        m.cue = cue;
+        m.count = cue ? 0 : stepCount;
+        m.flags = t.all ? kTargetAll : 0;
+        m.mapBytes = t.all ? 0 : _mapBytes(t.map);
+        if (m.count > sound::kMaxSteps || soundFrameLen(m.mapBytes, m.count) > sizeof(m))
+            return Err::Full;
+        memcpy(m.data, t.map, m.mapBytes);
+        memcpy(m.data + m.mapBytes, steps, (size_t)m.count * sizeof(sound::Step));
+        _soundSeq = (uint8_t)(_soundSeq % 255 + 1);
+        m.seq = _soundSeq;
+        _soundLeft = kSoundRepeats;
+        _soundNextAt = now;
+        if (!_offChannel) _serviceSound(now);
         return Err::None;
     }
 
@@ -671,6 +697,7 @@ class Bridge {
         }
         if ((int32_t)(now - _nextStateAt) >= 0) _sendState(now);
         _serviceEffect(now);
+        _serviceSound(now);
         _serviceLeds();
         _serviceLocal(now);
         _serviceAdmits(now);
@@ -908,6 +935,10 @@ class Bridge {
     bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
     bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
+    QuizSoundMsg _sound{};  // the sound going out (kSoundRepeats times)
+    uint8_t _soundSeq = 0;
+    uint8_t _soundLeft = 0;
+    uint32_t _soundNextAt = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
     uint32_t _rxFrames = 0;
@@ -1058,6 +1089,15 @@ class Bridge {
         _send(&_effect, kQuizEffectHeadLen + _effect.mapBytes);
         _effectLeft--;
         _effectNextAt = now + kEffectRepeatMs;
+    }
+
+    void _serviceSound(uint32_t now) {
+        if (_soundLeft == 0 || (int32_t)(now - _soundNextAt) < 0) return;
+        _fillHeader(_sound.h, kMsgQuizSound);
+        _sound.session = _session;
+        _send(&_sound, soundFrameLen(_sound.mapBytes, _sound.count));
+        _soundLeft--;
+        _soundNextAt = now + kSoundRepeatMs;
     }
 
     void _sendLeds(Direct& d) {

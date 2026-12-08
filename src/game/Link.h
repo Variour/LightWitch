@@ -805,6 +805,8 @@ class Link : public Bridge::Listener {
             caps.add("direct");
             caps.add("scene");
             caps.add("beat");
+            // "sound": `game sound` for the devices with a piezo (2026-12-08).
+            caps.add("sound");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
@@ -862,9 +864,10 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "leds") == 0) return _cmdLeds(o, id);
         if (strcmp(cmd, "beat") == 0) return _cmdBeat(o, id, now);
         if (strcmp(cmd, "hold") == 0) return _cmdHold(o, id, now);
+        if (strcmp(cmd, "sound") == 0) return _cmdSound(o, id, now);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, scene, effect, direct, leds, beat, hold");
+               "review, scene, effect, direct, leds, beat, hold, sound");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1949,6 +1952,84 @@ class Link : public Bridge::Listener {
         JsonDocument d;
         _head(d, "game", "review", id);
         d["on"] = on.as<bool>();
+        _enqueue(d);
+    }
+
+    // A sound on the devices with a piezo (docs/sound.md): targets (null =
+    // all) and either sound (a built-in sound's name or number) or notes
+    // (1-16 steps).
+    void _cmdSound(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        if (!_bridge->active() || _bridge->ending())
+            return _error(id, "no_session", "game", "sound", nullptr, "no active session");
+        Bridge::Targets t;
+        if (!_targets(o, id, "sound", t)) return;
+        JsonVariantConst cueV = o["sound"];
+        JsonVariantConst notes = o["notes"];
+        if (cueV.isUnbound() == notes.isUnbound())
+            return _badField(id, "sound", "sound", "give either sound or notes");
+        uint8_t cue = 0;
+        sound::Step steps[sound::kMaxSteps];
+        uint8_t stepCount = 0;
+        if (!cueV.isUnbound()) {
+            if (cueV.is<const char*>()) {
+                const char* name = cueV.as<const char*>();
+                for (uint8_t c = 1; c < sound::kCueCount && cue == 0; c++)
+                    if (strcmp(name, sound::cueDef((sound::Cue)c).name) == 0) cue = c;
+            } else if (cueV.is<long long>() && cueV.as<long long>() >= 1 &&
+                       cueV.as<long long>() < sound::kCueCount) {
+                cue = (uint8_t)cueV.as<long long>();
+            }
+            if (cue == 0)
+                return _badField(id, "sound", "sound",
+                                 "sound must be a built-in sound's name or number");
+        } else {
+            if (!notes.is<JsonArrayConst>() || notes.size() < 1 || notes.size() > sound::kMaxSteps)
+                return _badField(id, "sound", "notes", "notes must be an array of 1-16 notes");
+            for (JsonVariantConst v : notes.as<JsonArrayConst>()) {
+                if (!v.is<JsonObjectConst>())
+                    return _badField(id, "sound", "notes", "each note must be an object");
+                JsonObjectConst n = v.as<JsonObjectConst>();
+                long long hz, to = 0, ms, level = 100, toLevel = sound::kSameLevel;
+                if (_int(n, "hz", 0, sound::kMaxHz, hz) != Field::Ok ||
+                    (hz != 0 && hz < sound::kMinHz))
+                    return _badField(id, "sound", "hz", "hz must be 0 (rest) or 200-12000");
+                Field f = _int(n, "to", sound::kMinHz, sound::kMaxHz, to);
+                if ((f != Field::Ok && f != Field::Missing) || (f == Field::Ok && hz == 0))
+                    return _badField(id, "sound", "to", "to must be 200-12000, not on a rest");
+                if (_int(n, "ms", 1, sound::kMaxStepMs, ms) != Field::Ok)
+                    return _badField(id, "sound", "ms", "ms must be 1-5000");
+                f = _int(n, "level", 0, 100, level);
+                if (f != Field::Ok && f != Field::Missing)
+                    return _badField(id, "sound", "level", "level must be 0-100");
+                f = _int(n, "toLevel", 0, 100, toLevel);
+                if (f != Field::Ok && f != Field::Missing)
+                    return _badField(id, "sound", "toLevel", "toLevel must be 0-100");
+                JsonVariantConst noise = n["noise"];
+                if (!noise.isUnbound() && !noise.is<bool>())
+                    return _badField(id, "sound", "noise", "noise must be a boolean");
+                sound::Step& st = steps[stepCount++];
+                st.hz = (uint16_t)hz;
+                st.toHz = (uint16_t)to;
+                st.ms = (uint16_t)ms;
+                st.level = (uint8_t)level;
+                st.toLevel = (uint8_t)toLevel;
+                st.kind = (uint8_t)(noise.is<bool>() && noise.as<bool>() ? sound::StepKind::Noise
+                                                                         : sound::StepKind::Tone);
+            }
+        }
+        switch (_bridge->sound(t, cue, steps, stepCount, now)) {
+            case Bridge::Err::None:
+                break;
+            case Bridge::Err::Full:
+                return _error(id, "too_long", "game", "sound", "notes",
+                              "the targets and notes do not fit one radio frame");
+            default:
+                return _error(id, "no_session", "game", "sound", nullptr, "no active session");
+        }
+        // The reply echoes targets only, like `game effect`.
+        JsonDocument d;
+        _head(d, "game", "sound", id);
+        d["targets"] = o["targets"];
         _enqueue(d);
     }
 

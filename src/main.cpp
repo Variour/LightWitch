@@ -48,6 +48,9 @@
 #include "mesh/MeshLink.h"
 #include "mesh/MeshRoute.h"
 #include "mesh/MeshTestRender.h"
+#ifdef BOARD_BUZZERBOARD
+#include "sound/SoundPlayer.h"
+#endif
 #endif
 #ifndef FEATURE_DISPLAY
 #define FEATURE_DISPLAY 0
@@ -126,6 +129,10 @@ static PowerManager power;
 // static DRAM segment.
 static GameManager& gameSession = *new GameManager();
 static FleetManager fleetManager;
+#ifdef BOARD_BUZZERBOARD
+// The piezo of Buzzerboard rev 2 (docs/sound.md); silent on every other board.
+static sound::SoundPlayer soundPlayer;
+#endif
 // Multi-hop forwarding, transmit power and the mesh test (src/mesh/MeshRoute.h).
 static meshnet::Router* meshRouter = nullptr;  // makeLarge()
 static meshnet::MeshLink meshLink;
@@ -926,7 +933,16 @@ void setup() {
         fleetManager.onFrame(mac, data, len, rssi);
         meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
     });
+#ifdef BOARD_BUZZERBOARD
+    soundPlayer.begin();
+#endif
     FleetManager::Io fio;
+#ifdef BOARD_BUZZERBOARD
+    if (soundPlayer.has()) {
+        fio.setVolume = [](uint8_t v) { soundPlayer.setVolume(v); };
+        fio.locate = [](uint32_t ms) { soundPlayer.locate(ms, millis()); };
+    }
+#endif
     fio.keysEnabled = [](bool enabled) {
         // A participant's keys belong to its session.
         bool on = enabled && !gameSession.ownsLeds();
@@ -1010,6 +1026,16 @@ void setup() {
     });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
+#ifdef BOARD_BUZZERBOARD
+    if (soundPlayer.has()) {
+        game::GameSounds::Out own;
+        own.play = [](sound::Cue c, uint32_t holdMs) { soundPlayer.playCue(c, holdMs); };
+        own.stop = [](sound::Cue c) { soundPlayer.stopCue(c); };
+        gameSession.setSounds(own, [](uint8_t cue, const sound::Step* steps, uint8_t count) {
+            soundPlayer.playApi(cue, steps, count, millis());
+        });
+    }
+#endif
     gameSession.begin(millis());
     meshLink.begin(meshRouter);
     linkChain.begin(fleetManager.linkExtension(), &meshLink);
@@ -1526,6 +1552,10 @@ void loop() {
 #endif
     // Device states, fleet frames, update all, factory test (src/fleet/).
     fleetManager.tick(now);
+#ifdef BOARD_BUZZERBOARD
+    soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
+                         fleetManager.chargingMode());
+#endif
     // Charging mode and standby: no WiFi, AP, web, OTA, MQTT, time or
     // scene/playlist sync; channel search and fleet frames go on.
     const bool fleetInactive = fleetManager.radioInactive();

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../sound/Cues.h"
 #include "GameConfig.h"
 #include "GameTypes.h"
 
@@ -36,6 +37,8 @@ static constexpr uint8_t kMsgQuizRaw = 59;
 static constexpr uint8_t kMsgQuizLocal = 61;
 // Colour marks of a move round:
 static constexpr uint8_t kMsgQuizMarks = 62;
+static constexpr uint8_t kMsgQuizSound = 63;
+// 64 is the avatar frame (QuizLooks); docs/compatibility.md lists every type.
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -474,6 +477,32 @@ static constexpr size_t kQuizLocalHeadLen = offsetof(QuizLocalMsg, entries);
 static_assert(kQuizLocalHeadLen == 15, "QuizLocalMsg layout");
 static_assert(sizeof(QuizLocalMsg) == 246, "QuizLocalMsg layout");
 
+// Bridge -> devices: a sound (link `game sound`, docs/sound.md). Goes out
+// kSoundRepeats times, kSoundRepeatMs apart, with one seq; a device plays
+// each seq once. A device with a piezo that the targets name plays it
+// (kTargetAll: every device but the teacher device), every other device
+// ignores the frame. After the head come mapBytes target bytes (as in
+// QuizEffect), then count steps. Either cue (a sound::Cue) or the steps
+// (cue 0). Receivers take longer frames and read the fields they know.
+struct __attribute__((packed)) QuizSoundMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint8_t seq;        // per sound, 1-255
+    uint8_t cue;        // sound::Cue, 0 = the steps
+    uint8_t count;      // steps after the targets, 0 with a cue
+    uint8_t flags;      // kTargetAll
+    uint8_t mapBytes;   // target bytes that follow, 0 with kTargetAll
+    uint8_t data[229];  // the targets, then the steps (sound::Step)
+};
+static constexpr size_t kQuizSoundHeadLen = offsetof(QuizSoundMsg, data);
+static_assert(kQuizSoundHeadLen == 19, "QuizSoundMsg layout");
+static_assert(sizeof(QuizSoundMsg) == sizeof(QuizStateMsg), "QuizSoundMsg layout");
+
+// On-air length of a QuizSound with mapBytes target bytes and count steps.
+inline size_t soundFrameLen(uint8_t mapBytes, uint8_t count) {
+    return kQuizSoundHeadLen + mapBytes + (size_t)count * sizeof(sound::Step);
+}
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
@@ -482,12 +511,13 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizDirectMsg) <= kMaxFrameLen && sizeof(QuizRawMsg) <= kMaxFrameLen &&
                   sizeof(QuizLocalMsg) <= kMaxFrameLen && sizeof(QuizMarksMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
+static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
            (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal ||
-           type == kMsgQuizMarks;
+           type == kMsgQuizMarks || type == kMsgQuizSound;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
@@ -528,6 +558,13 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             if (len < kQuizMarksHeadLen) return false;
             uint8_t count = d[offsetof(QuizMarksMsg, count)];
             return count <= kEchoPageSize && len == kQuizMarksHeadLen + count;
+        }
+        case kMsgQuizSound: {
+            if (len < kQuizSoundHeadLen) return false;
+            uint8_t count = d[offsetof(QuizSoundMsg, count)];
+            uint8_t mapBytes = d[offsetof(QuizSoundMsg, mapBytes)];
+            return count <= sound::kMaxSteps && mapBytes <= kTargetBytes &&
+                   len >= soundFrameLen(mapBytes, count);
         }
         case kMsgQuizKeys: {
             if (len < kQuizKeysHeadLen) return false;

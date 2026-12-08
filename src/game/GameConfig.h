@@ -158,6 +158,10 @@ static constexpr uint8_t kTargetsMax = 60;
 // with one seq.
 static constexpr uint8_t kEffectRepeats = 3;
 static constexpr uint32_t kEffectRepeatMs = 50;
+// firmware: a sound goes out kSoundRepeats times, kSoundRepeatMs apart, with
+// one seq (docs/sound.md).
+static constexpr uint8_t kSoundRepeats = 2;
+static constexpr uint32_t kSoundRepeatMs = 30;
 // LedEffects rule (nothing blinks faster than 3 Hz): a flash starts at most
 // once per kFlashMinGapMs.
 static constexpr uint32_t kFlashMinGapMs = 333;
