@@ -9,7 +9,6 @@
 #include <Preferences.h>
 #include <esp_random.h>
 
-
 #include "../config/CapWords.h"
 #include "../config/Identity.h"
 #include "../game/Link.h"
