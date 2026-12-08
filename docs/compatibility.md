@@ -1,0 +1,187 @@
+---
+title: Compatibility registry
+description: The one list of radio frame types, modules, fleet ops, capability words, boards, versions and release files of the buzzer family.
+audience: developer
+---
+
+# Compatibility registry
+
+This page is the single place where numbers and names of the buzzer family
+are assigned: radio frame types, protocol modules and their messages, fleet
+ops, capability words, board ids, USB link feature words, versions and
+release file names. The wire format and the rules behind them are in
+[Protocol](protocol.md).
+
+Rules:
+
+- Enter a number or name here first, in the same pull request that uses it,
+  with the PR number. Pick the next free value.
+- Never reuse a number or a name, also not after its PR closed unmerged.
+  Mark it `retired` instead.
+- Names and numbers that a released firmware sends stay as they are. A
+  change of meaning gets a new number.
+
+## Versions
+
+| Item | Current | Rule |
+|---|---|---|
+| Firmware | `FW_VERSION`, date form `YYYY.MM.DD.N` until 1.0 | From 1.0: `MAJOR.MINOR.PATCH`, releases on `main` tagged `vMAJOR.MINOR.PATCH`, PR builds `MAJOR.MINOR.PATCH-pr.N.RUN`. Compared as semantic versions, a pre-release is older than its release. |
+| Core protocol | none (pre-1.0 frames below) | Core 1 from firmware 1.0, `magic` 0xC1 ([Protocol](protocol.md)). |
+| Quiz frames | `proto` 2 | Pre-1.0, exact match. Becomes module `quiz` 1.0. |
+| Fleet frames | `proto` 1 | Pre-1.0, exact match. Becomes module `fleet` 1.0. |
+| Mesh routing frames | `ver` 1 | Pre-1.0, exact match. Becomes part of core 1. |
+| USB link | `hello` with `spaces`, `caps`, `fw`, `proto` | Fields are only added. Receivers ignore unknown fields. |
+| Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
+
+## Release files
+
+A release holds one firmware file per board. The names are part of the
+update contract: devices look for exactly this name in the release, so a
+name never changes.
+
+| Board | File |
+|---|---|
+| `buzzerboard-rev1` | `firmware-esp32c5.bin` |
+| `buzzerboard-rev2` | `firmware-esp32c6.bin` (#504) |
+| `hub-c5-lcd35` | `firmware-esp32c5-hub.bin` |
+| `hub-s3-lcd35` | `firmware-esp32s3-hub.bin` |
+
+## Boards
+
+`board` in the device info, the USB link and the Buzzer API. The id is the
+byte on the radio.
+
+| Id | Name | Hardware |
+|---|---|---|
+| 0 | `unknown` | board not detected |
+| 1 | `buzzerboard-rev1` | Buzzerboard rev A0, ESP32-C5 |
+| 2 | `buzzerboard-rev2` | Buzzerboard rev 2, ESP32-C6 (#504, draft board) |
+| 3 | `hub-c5-lcd35` | Waveshare ESP32-C5 Touch LCD 3.5 |
+| 4 | `hub-s3-lcd35` | Waveshare ESP32-S3 Touch LCD 3.5 |
+| – | `sim` | simulated device of the bridge, never on the radio |
+
+## Capability words
+
+What a device can do, in `caps` of the device info, the USB link and the
+Buzzer API (`players[].caps`). The list is the board profile plus the
+device's own equipment (stored on the device, see [Protocol](protocol.md),
+"Equipment"). On the radio the words travel as a 32-bit mask, the bit is
+fixed here. A device without `caps` runs firmware older than 1.0: treat it
+as `buzzerboard-rev1` without `side`.
+
+| Bit | Word | Meaning | Rev 1 | Rev 2 | Hubs |
+|---|---|---|---|---|---|
+| 0 | `keys` | direction cross with centre key: `up`, `right`, `down`, `left`, `enter` | yes | yes | no |
+| 1 | `buzz` | buzz key `buzz` | yes | yes | no |
+| 2 | `side` | side keys `l1`, `l2`, `r1`, `r2` as game keys | when equipped | yes | no |
+| 3 | `hall` | `l1` and `l2` also report travel 0-255 | no | yes | no |
+| 4 | `tilt` | orientation sensor | yes | yes | no |
+| 5 | `ring` | LED ring | yes | yes | no |
+| 6 | `column` | LED column | yes | yes | no |
+| 7 | `dot` | status dot | yes | yes | no |
+| 8 | `display` | screen | no | no | yes |
+| 9 | `touch` | touch screen input | no | no | when the touch chip is detected |
+| 10 | `sound` | piezo buzzer | never | yes | no |
+| 11 | `battery` | battery with level | yes | yes | S3 only |
+| 12 | `vibration` | vibration motor | when equipped | when equipped | no |
+| 13 | `motor` | stepper motor | when equipped | when equipped | no |
+
+Key names are the same on every board, after the rev 2 layout. Hall keys
+also send presses, so a game that does not read travel uses them like
+`side` keys.
+
+## USB link feature words
+
+`caps` in the USB link `hello` names link features of the gateway firmware.
+They are not hardware capabilities.
+
+| Word | Meaning | PR |
+|---|---|---|
+| `lage2` | orientation hold, allow and mapping | #517 |
+| `hub` | `game hub` actions of the hub | #527 |
+| `direct` | direct mode | #524 |
+| `scene` | scenes | #524 |
+| `beat` | beat and hold in direct mode | #528 |
+| `avatar` | avatar pick rounds | #534 |
+
+## Radio frame types before 1.0
+
+The first byte of every pre-1.0 frame. Types 1-36 belong to the light mesh
+of the LightWitch lamps, 37 and up to the buzzer family. From 1.0 the buzzer
+family sends core frames (`magic` 0xC1) and these types become messages of
+their module; the light mesh keeps its types.
+
+| Type | Name | Owner | PR | 1.0 |
+|---|---|---|---|---|
+| 1-36 | light mesh (`Presence` … `Hello`) | lamps | | stays |
+| 37 | `QuizInvite` | quiz | | quiz |
+| 38 | `QuizState` | quiz | | quiz |
+| 39 | `QuizReport` | quiz | | quiz |
+| 40 | `QuizStatus` | quiz | | quiz |
+| 41 | `QuizAdmit` | quiz | | quiz |
+| 42 | `QuizRelease` | quiz | | quiz |
+| 43 | `QuizChannel` | quiz | | quiz |
+| 44 | `FleetStatus` | fleet | | fleet |
+| 45 | `FleetCommand` | fleet | | fleet; `update` stays readable by the bridge to update pre-1.0 devices |
+| 46 | `QuizKeys` | quiz | #487 | quiz |
+| 47 | `QuizRules` | quiz | | quiz |
+| 48 | `QuizTeacher` | quiz | #506 | quiz |
+| 49 | `QuizLive` | quiz | #517 | quiz |
+| 50 | `MeshBeacon` | mesh | #507 | core |
+| 51 | `MeshTopo` | mesh | #507 | core |
+| 52 | `MeshFleetUp` | mesh | #521 | core (generic upward relay) |
+| 53 | `MeshTrace` | mesh | #507 | core |
+| 54 | `QuizShow` | direct | #524 | direct |
+| 55 | `QuizScene` | scene | #524 | scene |
+| 56 | `QuizEffect` | scene | #524 | scene |
+| 57 | `QuizDirect` | direct | #524 | direct |
+| 58 | `QuizLeds` | direct | #524 | direct |
+| 59 | `QuizRaw` | direct | #524 | direct |
+| 60 | `FleetInfo` | fleet | #527 | core device info |
+| 61 | `QuizLocal` | direct | #528 | direct |
+| 62 | `QuizMarks` | quiz | #530 | quiz |
+| 63 | `QuizSound` | sound | sound thread | sound |
+| 64 | `QuizLooks` | quiz | #534 | quiz |
+
+Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
+#515 (`TorchFlame`) uses 46. Both need a free number from this table.
+
+## Fleet ops before 1.0
+
+`op` of `FleetCommand` (type 45).
+
+| Op | Name | PR |
+|---|---|---|
+| 0 | none | |
+| 1 | `update` | |
+| 2 | `charge` | |
+| 3 | `off` | |
+| 4 | `ap` | |
+| 5 | `brightness` | |
+| 6 | `identify` | #527 |
+| 7 | `light` | #527 |
+| 8 | `role` | #527 |
+| 9 | `anonymous` | #527 |
+| 10 | `lage` | #527 |
+| 11 | `park` | #527 |
+| 12 | `reboot` | #527 |
+| 13 | `info` | #527 |
+| 14 | `join` | #527 |
+| 15 | `pair` | #527 |
+| 16 | `volume` | sound thread |
+
+## Core 1 modules
+
+`module` in the core header ([Protocol](protocol.md)). Message numbers
+(`kind`) of each module are listed with the module once it is implemented.
+
+| Id | Module | Current version |
+|---|---|---|
+| 0 | `core` | 1.0 |
+| 1 | `fleet` | 1.0 |
+| 2 | `quiz` | 1.0 |
+| 3 | `direct` | 1.0 |
+| 4 | `scene` | 1.0 |
+| 5 | `sound` | 1.0 |
+| 6-254 | free | |
+| 255 | reserved | |
