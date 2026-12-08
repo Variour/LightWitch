@@ -1129,26 +1129,56 @@ class HubUi {
         _poly(b, 4, c);
     }
 
-    // The card's logo (HubLook): colour index 0 in c, 1-15 the file's
-    // colours.
-    void _logo(const HubLook::Logo& l, int16_t x0, int16_t y0, uint16_t c) {
-        for (uint16_t y = 0; y < l.h; y++)
-            for (uint16_t x = 0; x < l.w; x++) {
-                uint8_t v = l.px[(size_t)y * l.w + x];
-                uint8_t a = v & 0x0F;
-                if (!a) continue;
-                uint8_t id = v >> 4;
-                _blend(x0 + x, y0 + y, id ? _look->logoColour(id) : c, (uint8_t)(a * 16 / 15));
+    // The card's logo (HubLook) in the box bx/by/bw/bh, centred or at its
+    // right edge: scaled down to fit (owner, 2026-12-08: the start page's
+    // logo ran over the strip and "Bereit"), never up. Colour index 0 in c,
+    // 1-15 the file's colours; a scaled pixel averages the coverage of the
+    // pixels it covers and takes the colour that covers most.
+    void _logo(const HubLook::Logo& l, int16_t bx, int16_t by, int16_t bw, int16_t bh, bool right,
+               uint16_t c) {
+        int16_t dw = (int16_t)l.w, dh = (int16_t)l.h;
+        if (dw > bw || dh > bh) {
+            if ((int32_t)l.w * bh > (int32_t)l.h * bw) {
+                dw = bw;
+                dh = (int16_t)((int32_t)l.h * bw / l.w);
+            } else {
+                dh = bh;
+                dw = (int16_t)((int32_t)l.w * bh / l.h);
             }
+            if (dw < 1 || dh < 1) return;
+        }
+        const int16_t x0 = right ? bx + bw - dw : bx + (bw - dw) / 2, y0 = by + (bh - dh) / 2;
+        for (int16_t y = 0; y < dh; y++) {
+            uint16_t sy0 = (uint16_t)((int32_t)y * l.h / dh);
+            uint16_t sy1 = (uint16_t)((int32_t)(y + 1) * l.h / dh);
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            for (int16_t x = 0; x < dw; x++) {
+                uint16_t sx0 = (uint16_t)((int32_t)x * l.w / dw);
+                uint16_t sx1 = (uint16_t)((int32_t)(x + 1) * l.w / dw);
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                uint16_t cover[16] = {};
+                uint32_t sum = 0, n = 0;
+                for (uint16_t sy = sy0; sy < sy1; sy++)
+                    for (uint16_t sx = sx0; sx < sx1; sx++, n++) {
+                        uint8_t v = l.px[(size_t)sy * l.w + sx];
+                        sum += v & 0x0F;
+                        cover[v >> 4] += v & 0x0F;
+                    }
+                uint8_t a = (uint8_t)((sum * 16 + n * 15 / 2) / (n * 15));
+                if (!a) continue;
+                uint8_t id = 0;
+                for (uint8_t k = 1; k < 16; k++)
+                    if (cover[k] > cover[id]) id = k;
+                _blend(x0 + x, y0 + y, id ? _look->logoColour(id) : c, a > 16 ? 16 : a);
+            }
+        }
     }
 
     // Logo i of the card in the box (centred, or at its right edge), else
     // the neutral mark: a ring with a dot, the buzzer seen from above.
     void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false) {
         const HubLook::Logo* l = _look ? _look->logo(i) : nullptr;
-        if (l)
-            return _logo(*l, right ? x + w - l->w : x + (w - l->w) / 2, y + (h - l->h) / 2,
-                         _c.text2);
+        if (l) return _logo(*l, x, y, w, h, right, _c.text2);
         int16_t r = (w < h ? w : h) / 2 - 2, cx = right ? x + w - r - 2 : x + w / 2, cy = y + h / 2;
         _ring(cx, cy, r, r - (r > 20 ? 7 : 3), _c.line2);
         _disc(cx, cy, r / 3, _c.grey);

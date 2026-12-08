@@ -414,7 +414,8 @@ figure with its device number.
 | per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
 
 Image 0 is the start page's logo (at most 280 × 120 px), image 1 the Hub
-tab's (at most 60 × 30 px).
+tab's (at most 60 × 30 px). The hub scales a logo down to fit its place:
+the start page has 296 × 62 px for it.
 
 `figuren.json`:
 
