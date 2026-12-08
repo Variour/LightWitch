@@ -35,7 +35,7 @@ The screen has four tabs:
 | Live | the session: login, rounds, results; "Sitzung starten" without a console |
 | Geräte | every device in reach and in the session, with its state; tap one for its menu |
 | Funk | radio channel, signal, mesh analysis (start and stop) |
-| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness |
+| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness and Figuren (Fest or Wählen) |
 
 The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. With figures on the SD card (see
@@ -50,7 +50,8 @@ for a teacher device. Anonymous devices stay neutral with their number.
 2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
    Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
    Anonym if wanted. "Frage aus dem Katalog" asks a question from the SD
-   card ([Quiz at the hub](#quiz-at-the-hub)).
+   card ([Quiz at the hub](#quiz-at-the-hub)). "Figuren wählen" starts a
+   [pick round](#pick-a-figure).
 3. "Runde schließen" ends the round, or the time limit does. In an
    Auswahl tap the right answer, or go on without one for a vote; in a
    Schnellrunde answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein
@@ -230,8 +231,9 @@ missing stays neutral.
 /figuren/icons-30.bin
 ```
 
-A device shows the figure with the number in its name ("buzzer-12-koi":
-12), else the figure with its device number.
+A device shows the figure it picked in a [pick round](#pick-a-figure),
+else the figure with the number in its name ("buzzer-12-koi": 12), else the
+figure with its device number.
 
 `stil.json`, every colour as `#rrggbb`, each one optional:
 
@@ -272,17 +274,39 @@ tab's (at most 60 × 30 px).
 
 ```json
 {"format":"buzzer-figuren-sd/1","groessen":[16,20,30],
- "figuren":[{"nr":1,"name":"…","farbe":"#0068ff","tinte":"#ffffff"}]}
+ "figuren":[{"nr":1,"name":"…","farbe":"#0068ff","tinte":"#ffffff",
+             "look":{"a":"#0068ff","b":"#00c8ff","pattern":"breathe","tempo":"slow"}}]}
 ```
 
 `nr` 1-200, `farbe` the circle, `tinte` the number and the pictogram on it
-(white when left out). `groessen` lists the `icons-<d>.bin` files to read.
+(white when left out). `look` (optional) is the figure's look on the
+devices' LEDs, as in the link's `game looks` ([usb-link.md](usb-link.md),
+"Pick rounds and avatars"); the hub hands it to the bridge when it reads
+the card. `groessen` lists the `icons-<d>.bin` files to read.
 
 `icons-<d>.bin` (version 1, little-endian): `BZFI`, version 1, the diameter
 d, u16 count N; then d × d bytes for each figure 1-N, row by row, coverage
 0-15 of the whole circle. A block of zeros means no pictogram: the circle
 shows the number. The hub uses the file whose diameter matches the circle
 (16 and 20 px in the strip, 30 px in lists and cards).
+
+### Pick a figure
+
+With figures on the card, players pick their figure with the keys, for
+events with devices that all look alike.
+
+1. "Runde starten", then "Figuren wählen". With Einstellungen > Figuren
+   "Wählen" every session the hub starts begins with it.
+2. Live shows the card's figures (1 to the highest `nr`, at most 100) on a
+   grid. Each device has a frame on it in its colour mark, the colours its
+   ring shows. A direction key moves the frame, Mitte takes the figure
+   under it. A figure that belongs to another device is faded; the holder's
+   own frame is wider.
+3. "Fertig" ends the pick round. Each device keeps its figure for the
+   session, also when the hub restarts.
+
+"Fest" (the default): each device shows the figure of its name or number,
+and pick rounds start only from "Runde starten".
 
 ## SD card
 

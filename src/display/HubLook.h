@@ -4,6 +4,7 @@
 #include <FS.h>
 #include <esp_heap_caps.h>
 
+#include "../game/Link.h"
 #include "../logging/Logger.h"
 
 namespace display {
@@ -15,7 +16,7 @@ namespace display {
 //
 //   /stil/stil.json          colours of the screen (hub-stil/1)
 //   /stil/logo.bin           logo for the start page and the Hub tab
-//   /figuren/figuren.json    colour and ink per figure (buzzer-figuren-sd/1)
+//   /figuren/figuren.json    colour, ink and LED look per figure (buzzer-figuren-sd/1)
 //   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
 class HubLook {
    public:
@@ -49,6 +50,8 @@ class HubLook {
         uint16_t colour;  // the disc
         uint16_t ink;     // number and pictogram on the disc
         char name[24];
+        bool hasLook;         // the card gives its LED look
+        game::QuizLook look;  // colours and pattern on the devices (game::Link::parseLook)
     };
     struct Logo {
         uint16_t w, h;
@@ -90,6 +93,9 @@ class HubLook {
         if (!nr || nr > _figureCount || !_figures || !_figures[nr - 1].set) return nullptr;
         return &_figures[nr - 1];
     }
+
+    // The highest figure number on the card, 0 = none.
+    uint16_t figureCount() const { return _figureCount; }
 
     // The pictogram of figure nr at diameter d (one byte per pixel,
     // coverage 0-15), nullptr when there is none at that size.
@@ -269,6 +275,8 @@ class HubLook {
             if (!_hex(f["tinte"] | "", x.ink)) x.ink = 0xFFFF;
             const char* name = f["name"] | "";
             strlcpy(x.name, name, sizeof(x.name));
+            if (!f["look"].isNull() && !(x.hasLook = game::Link::parseLook(f["look"], x.look)))
+                Logger::w("[look] figure %d: look not read", nr);
             x.set = true;
             if (nr > _figureCount) _figureCount = (uint16_t)nr;
         }

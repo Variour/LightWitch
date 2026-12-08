@@ -78,6 +78,7 @@ static display::HubLook* hubLook = nullptr;      // makeLarge()
 static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
+static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -1518,6 +1519,24 @@ void loop() {
         hubGroups->tick();
         hubLook->tick(hubView.type != game::RoundType::Idle &&
                       hubView.phase != game::Phase::Closed);
+        if (hubLook->generation() != hubLookGen) {
+            // The card's figures: the pick round's grid and their LED looks.
+            hubLookGen = hubLook->generation();
+            uint16_t figures = hubLook->figureCount();
+            if (figures > game::kPickMaxCount) figures = game::kPickMaxCount;
+            hubGame.setFigures((uint8_t)figures, display::HubUi::pickCols(figures));
+            game::Bridge& bm = gameSession.bridgeMut();
+            for (uint16_t a = 1; a <= hubLook->figureCount() && a <= game::kMaxAvatar; a++) {
+                const display::HubLook::Figure* f = hubLook->figure(a);
+                if (!f) continue;
+                if (!f->hasLook)
+                    bm.clearLook((uint8_t)a);
+                else if (bm.setLook((uint8_t)a, f->look) != game::Bridge::Err::None) {
+                    Logger::w("[look] no memory for the LED looks");
+                    break;
+                }
+            }
+        }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);

@@ -68,6 +68,26 @@ class HubUi {
     // Colours, logo and figures from the SD card.
     void setLook(const HubLook* l) { _look = l; }
 
+    // The columns of the pick round's grid for figures 1-count (for
+    // HubGame::setFigures): the layout that shows them biggest on the Live
+    // page, then the one with the fewest empty places, then the wider one.
+    static uint8_t pickCols(uint16_t count) {
+        uint8_t best = 1;
+        int16_t bestCell = -1, bestEmpty = 0;
+        for (uint8_t cols = 1; cols <= game::kPickMaxCols && count; cols++) {
+            uint16_t rows = (uint16_t)((count + cols - 1) / cols);
+            int16_t cell = _pickCell(cols, rows);
+            if (cell > kPickEnough) cell = kPickEnough;
+            int16_t empty = (int16_t)(cols * rows - count);
+            if (cell > bestCell || (cell == bestCell && empty <= bestEmpty)) {
+                best = cols;
+                bestCell = cell;
+                bestEmpty = empty;
+            }
+        }
+        return best;
+    }
+
     // No USB power at the hub's USB-C port (AXP2101), see HubBoard.
     bool usbPowerLost() { return _board.usbPowerLost(); }
 
@@ -142,6 +162,14 @@ class HubUi {
     static constexpr int16_t W = HubBoard::kWidth, H = HubBoard::kHeight;
     static constexpr int16_t kHeadH = 40, kStripY = 40, kStripH = 40, kBodyY = 80;
     static constexpr int16_t kTabY = 428, kTabH = 52, kPad = 12;
+    // The pick round's grid on the Live page; a cell of kPickEnough px
+    // shows the biggest pictogram with room for the frames.
+    static constexpr int16_t kPickTop = kBodyY + 40, kPickW = W - 2 * kPad;
+    static constexpr int16_t kPickH = kTabY - 80 - kPickTop, kPickEnough = 44;
+    static int16_t _pickCell(uint8_t cols, uint16_t rows) {
+        int16_t a = kPickW / cols, b = (int16_t)(kPickH / (rows ? rows : 1));
+        return a < b ? a : b;
+    }
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kManualMs = 60000;
     static constexpr uint32_t kPressShowMs = 180;
@@ -324,7 +352,8 @@ class HubUi {
                 if (_sheet == Sheet::Confirm) _sheet = _confirmBack;
                 if (h.cmd.kind == HubCmd::Kind::PairStop || h.cmd.kind == HubCmd::Kind::SessionEnd)
                     _sheet = Sheet::None;
-                if (h.cmd.kind == HubCmd::Kind::QuizStart) {
+                if (h.cmd.kind == HubCmd::Kind::QuizStart ||
+                    h.cmd.kind == HubCmd::Kind::PickStart) {
                     _sheet = Sheet::None;
                     _page = Page::Live;
                 }
@@ -918,28 +947,26 @@ class HubUi {
         return t;
     }
 
-    // The figure a device shows: the number in its name, else its number.
-    static uint16_t _figureNo(const HubDev& d) { return d.nameNo ? d.nameNo : d.n; }
-
-    // The device's figure from the card (HubLook); none for an anonymous
-    // device (its colour would name it) or without a card.
-    const HubLook::Figure* _figure(const HubDev& d) const {
-        uint16_t no = _figureNo(d);
-        if (d.anonymous || !no || !_look) return nullptr;
-        return _look->figure(no);
+    // The figure a device shows: its avatar, else the number in its name,
+    // else its number; 0 for an anonymous device (its colour would name it).
+    static uint16_t _figureNo(const HubDev& d) {
+        if (d.anonymous) return 0;
+        return d.avatar ? d.avatar : d.nameNo ? d.nameNo : d.n;
     }
 
-    // The device's mark: a disc in its figure's colour with the figure's
-    // pictogram in the figure's ink, the number where there is no
-    // pictogram at that size; a neutral disc with the number without a
-    // figure. Faded when it is out of reach.
-    void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach, const AaFont& f) {
+    // Figure nr as a disc: its colour from the card with its pictogram in
+    // its ink, `label` where there is no pictogram at that size; a neutral
+    // disc with `label` without a figure (nr 0 or none on the card). Faded
+    // when `faded`.
+    void _figureDisc(int16_t cx, int16_t cy, int16_t r, uint16_t nr, uint16_t label, bool faded,
+                     const AaFont& f) {
         uint16_t ink;
-        if (const HubLook::Figure* fig = _figure(d)) {
-            uint16_t disc = reach ? fig->colour : AaText::blend(_c.bg, fig->colour, 5);
-            ink = reach ? fig->ink : AaText::blend(disc, fig->ink, 8);
+        const HubLook::Figure* fig = nr && _look ? _look->figure(nr) : nullptr;
+        if (fig) {
+            uint16_t disc = faded ? AaText::blend(_c.bg, fig->colour, 5) : fig->colour;
+            ink = faded ? AaText::blend(disc, fig->ink, 8) : fig->ink;
             _disc(cx, cy, r, disc);
-            if (const uint8_t* icon = _look->icon(_figureNo(d), (uint8_t)(2 * r))) {
+            if (const uint8_t* icon = _look->icon(nr, (uint8_t)(2 * r))) {
                 for (int16_t y = 0; y < 2 * r; y++)
                     for (int16_t x = 0; x < 2 * r; x++)
                         if (uint8_t a = icon[y * 2 * r + x])
@@ -947,16 +974,22 @@ class HubUi {
                 return;
             }
         } else {
-            _disc(cx, cy, r, reach ? _c.panel : _c.bg);
-            _ring(cx, cy, r, r - 1, reach ? _c.line2 : _c.grey);
-            ink = reach ? _c.text : _c.muted;
+            _disc(cx, cy, r, faded ? _c.bg : _c.panel);
+            _ring(cx, cy, r, r - 1, faded ? _c.grey : _c.line2);
+            ink = faded ? _c.muted : _c.text;
         }
         char num[8];
-        if (d.n)
-            snprintf(num, sizeof(num), "%u", d.n);
+        if (label)
+            snprintf(num, sizeof(num), "%u", label);
         else
             snprintf(num, sizeof(num), "–");
         _textC(f, cx, cy + AaText::capHeight(f) / 2, num, ink);
+    }
+
+    // The device's mark: its figure with its number, faded when it is out
+    // of reach.
+    void _devMark(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool reach, const AaFont& f) {
+        _figureDisc(cx, cy, r, _figureNo(d), d.n, !reach, f);
     }
 
     // The device's mark in a list or card; a teacher gets a second circle.
@@ -1073,6 +1106,10 @@ class HubUi {
     static const char* _chip(const HubView& v, bool& signal) {
         signal = false;
         if (!v.session) return nullptr;
+        if (v.pick && v.phase == game::Phase::Open) {
+            signal = true;
+            return "FIGUREN";
+        }
         bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move;
         if (round && v.phase == game::Phase::Open) {
             signal = true;
@@ -1214,6 +1251,7 @@ class HubUi {
     void _drawLive(const HubView& v) {
         if (v.quizOn) return _drawQuiz(v);
         if (!v.session) return _drawReady(v);
+        if (v.pick && v.phase == game::Phase::Open) return _drawPick(v);
         bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move;
         if (round && (v.phase != game::Phase::Closed || v.opened)) return _drawRound(v);
         _drawPause(v);
@@ -1451,6 +1489,92 @@ class HubUi {
             _button(kPad + rw + 8, ry + 56, qw, 64, "Quizmodus", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::Quiz);
         }
+    }
+
+    // Pick round (owner, 2026-12-08): the card's figures on the grid the
+    // devices move over, a frame per device in its colour mark. A figure
+    // that belongs to a device is faded unless that device's frame is on it.
+    void _drawPick(const HubView& v) {
+        char buf[40];
+        int16_t y = kBodyY + 26;
+        _disc(kPad + 4, y - 5, 4, _c.accent);
+        _label(kPad + 14, y, "FIGUREN WÄHLEN");
+        snprintf(buf, sizeof(buf), "%u von %u mit Figur", v.picked, v.members);
+        _textR(kFontSmall, W - kPad, y, buf, _c.muted);
+
+        uint8_t cols = v.pickCols ? v.pickCols : 1;
+        uint16_t count = v.pickCount, rows = (uint16_t)((count + cols - 1) / cols);
+        int16_t s = _pickCell(cols, rows);
+        if (s > 64) s = 64;
+        // The disc at a pictogram size from the card (30, 20, 16 px) where it
+        // leaves room for a frame.
+        int16_t room = s / 2 - 4;
+        int16_t r = room >= 15 ? 15 : room >= 10 ? 10 : room >= 8 ? 8 : room;
+        if (r < 4) r = 4;
+        // Frames 3 px wide (the holder's 4 px) with a gap to the disc.
+        int16_t rOut = s / 2 < r + 6 ? s / 2 : r + 6;
+        if (rOut < r + 4) rOut = r + 4;
+        int16_t thin = rOut - 3, wide = rOut - 4 > r + 1 ? rOut - 4 : r + 1;
+        const AaFont& f = r >= 15 ? kFontLabel : kFontSmall;
+        int16_t x0 = kPad + (kPickW - cols * s) / 2, y0 = kPickTop + (kPickH - rows * s) / 2;
+        for (uint16_t i = 0; i < count; i++) {
+            uint8_t nr = (uint8_t)(i + 1);
+            int16_t cx = x0 + (i % cols) * s + s / 2, cy = y0 + (i / cols) * s + s / 2;
+            const HubDev* on[8];
+            uint8_t m = 0;
+            const HubDev* holder = nullptr;
+            for (uint8_t k = 0; k < v.devCount; k++) {
+                const HubDev& d = v.dev[k];
+                if (!d.inSession) continue;
+                if (d.pickAt == nr && m < 8) on[m++] = &d;
+                if (d.avatar == nr) holder = &d;
+            }
+            _figureDisc(cx, cy, r, nr, nr, holder && holder->pickAt != nr, f);
+            // Frames side by side around the place; the holder's is wider.
+            float arc = 360.0f / (m ? m : 1), gap = m > 1 ? 8.0f : 0.0f;
+            for (uint8_t j = 0; j < m; j++)
+                _pickFrame(cx, cy, rOut, on[j] == holder ? wide : thin, j * arc + gap / 2,
+                           arc - gap, on[j]->mark);
+        }
+        _textC(kFontSmall, W / 2, kTabY - 64, "Pfeile bewegen den Rahmen, Mitte nimmt die Figur.",
+               _c.muted);
+        _cmdButton(kPad, kTabY - 52, W - 2 * kPad, 44, "Fertig", Btn::Primary,
+                   _cmd(HubCmd::Kind::RoundClose));
+    }
+
+    // The LED colours of the marks (game::Color) on the screen.
+    static uint16_t _markColour(game::Color c) {
+        switch (c) {
+            case game::Color::Green:
+                return kKeyCol[0];
+            case game::Color::Blue:
+                return kKeyCol[1];
+            case game::Color::Red:
+                return kKeyCol[2];
+            case game::Color::Yellow:
+                return kKeyCol[3];
+            case game::Color::Magenta:
+                return hex565(0xff5fd2);
+            case game::Color::Cyan:
+                return hex565(0x3fe0e8);
+            case game::Color::Orange:
+                return hex565(0xff8a2a);
+            default:
+                return _c.text;
+        }
+    }
+
+    // One device's frame: the arc from a0 over `arc` degrees in its mark's
+    // colours, alternating where the mark has two.
+    void _pickFrame(int16_t cx, int16_t cy, int16_t rOut, int16_t rIn, float a0, float arc,
+                    uint8_t mark) {
+        uint16_t ca = _markColour(game::markColorA(mark)), cb = _markColour(game::markColorB(mark));
+        if (arc >= 360 && ca == cb) return _ring(cx, cy, rOut, rIn, ca);
+        uint8_t n = (uint8_t)(arc / 45 + 0.5f);
+        if (n < 2) n = 2;
+        float step = arc / n;
+        for (uint8_t k = 0; k < n; k++)
+            _segment(cx, cy, rOut, rIn, a0 + k * step, a0 + (k + 1) * step, (k & 1) ? cb : ca);
     }
 
     static const char* _typeName(game::RoundType t, uint16_t keyMask) {
@@ -2099,12 +2223,22 @@ class HubUi {
                 _rect(x + 1, y + 1, half - 2, cellH - 2, _c.accent);
             }
         }
-        if (!v.console) {
-            // A question from the catalog: the quiz mode's own picker.
-            int16_t y = top + 3 * rowStep;
-            _button(kPad, y, W - 2 * kPad, cellH, "Frage aus dem Katalog", Btn::Secondary,
-                    Act::Sheet, (uint8_t)Sheet::Quiz);
-            _tri(W - kPad - 18, y + cellH / 2, 1, 10, _c.text2);
+        {
+            // A question from the catalog (the quiz mode's own picker) and a
+            // pick round over the card's figures.
+            int16_t y = top + 3 * rowStep, x = kPad, w = W - 2 * kPad;
+            bool both = !v.console && v.pickReady;
+            if (!v.console) {
+                int16_t cw = both ? half : w;
+                _button(x, y, cw, cellH, both ? "Katalogfrage" : "Frage aus dem Katalog",
+                        Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Quiz);
+                _tri(x + cw - 18, y + cellH / 2, 1, 10, _c.text2);
+                x += cw + 8;
+                w -= cw + 8;
+            }
+            if (v.pickReady)
+                _cmdButton(x, y, w, cellH, "Figuren wählen", Btn::Secondary,
+                           _cmd(HubCmd::Kind::PickStart));
         }
         _label(kPad, kBodyY + 248, "ZEIT");
         int16_t q = (W - 2 * kPad - 3 * 6) / 4;
@@ -2759,6 +2893,20 @@ class HubUi {
             _button(kPad + i * (third + 8), y + 8, third, 40, kB[i],
                     i == _brightness ? Btn::Primary : Btn::Secondary, Act::Bright, i);
         y += 72;
+        // Avatars: players pick a figure at the start of each session, or
+        // each device shows its own.
+        _label(kPad, y, "FIGUREN");
+        _textR(kFontSmall, W - kPad, y,
+               !v.pickReady    ? "keine auf der SD-Karte"
+               : v.avatarsPick ? "Wahl zu Beginn jeder Sitzung"
+                               : "jedes Gerät zeigt seine eigene",
+               _c.muted);
+        int16_t half = (W - 2 * kPad - 8) / 2;
+        _cmdButton(kPad, y + 8, half, 40, "Fest", v.avatarsPick ? Btn::Secondary : Btn::Primary,
+                   _cmd(HubCmd::Kind::Avatars, 0));
+        _cmdButton(kPad + half + 8, y + 8, half, 40, "Wählen",
+                   v.avatarsPick ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Avatars, 1));
+        y += 68;
         _label(kPad, y, "INFO");
         y += 6;
         auto row = [&](const char* k, const char* val) {
