@@ -144,7 +144,7 @@ their module; the light mesh keeps its types.
 | 63 | `QuizSound` | sound | #536 | sound |
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 | 65 | `QuizTilt` | direct | #528 | direct |
-| 66 | `HubSync` | hub | #539 | quiz (hub messages) |
+| 66 | `HubSync` | hub | #541 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
