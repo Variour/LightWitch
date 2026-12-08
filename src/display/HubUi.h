@@ -51,15 +51,45 @@ constexpr uint16_t hex565(uint32_t c) {
 // draws. The loop hands over its view with publish() and takes the commands
 // with popCmd(); the UI draws from its own copy of the view.
 //
-// The frame is drawn into a PSRAM canvas; only the rows that changed since
-// the last frame go out over SPI.
+// The frame is drawn into a PSRAM canvas; only the bands of rows that
+// changed since the last frame go out over SPI.
+
+// The frame's canvas. Filled areas go row by row: the canvas sits in PSRAM,
+// and a row is one run of addresses, so a fill streams through the cache
+// (Adafruit_GFX fills column by column, one cache line per pixel).
+class RowCanvas : public GFXcanvas16 {
+   public:
+    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h) {}
+
+    void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
+        uint16_t* buf = getBuffer();
+        if (!buf || getRotation() != 0) return GFXcanvas16::fillRect(x, y, w, h, color);
+        const int16_t cw = (int16_t)width(), ch = (int16_t)height();
+        if (x < 0) {
+            w += x;
+            x = 0;
+        }
+        if (y < 0) {
+            h += y;
+            y = 0;
+        }
+        if (x + w > cw) w = (int16_t)(cw - x);
+        if (y + h > ch) h = (int16_t)(ch - y);
+        if (w <= 0 || h <= 0) return;
+        for (int16_t r = 0; r < h; r++) {
+            uint16_t* p = buf + (size_t)(y + r) * cw + x;
+            for (int16_t i = 0; i < w; i++) p[i] = color;
+        }
+    }
+};
+
 class HubUi {
    public:
     enum class Page : uint8_t { Live, Devices, Hub };
 
     bool begin() {
         _board.begin();
-        _frame = new GFXcanvas16(HubBoard::kWidth, HubBoard::kHeight);
+        _frame = new RowCanvas(HubBoard::kWidth, HubBoard::kHeight);
         size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
         _last = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
         if (!_frame || !_frame->getBuffer() || !_last) {
@@ -112,12 +142,20 @@ class HubUi {
     }
 
     // The loop's view for the next frames; taken at most every kPublishMs.
+    // A view whose content changed (an answer, the round, a device) is drawn
+    // at once.
     void publish(const HubView& v, uint32_t now) {
         if (!_started || now - _publishedAt < kPublishMs) return;
         _publishedAt = now;
         xSemaphoreTake(_viewLock, portMAX_DELAY);
         _shared->v = v;
         _ownQuestions(_shared->v, _shared->q);
+        uint32_t h = _contentHash(*_shared);
+        if (h != _contentLast) {
+            _contentLast = h;
+            _contentAt = now;
+            _contentSeq = _contentSeq + 1;
+        }
         _viewSeq = _viewSeq + 1;
         xSemaphoreGive(_viewLock);
     }
@@ -145,11 +183,24 @@ class HubUi {
         if (now - _statsAt < kStatsMs) return;
         _statsAt = now;
         if (!_started) return;
-        Logger::i("[disp] %u frames in %u s, draw max %u ms, push max %u ms", _statFrames,
-                  (unsigned)(kStatsMs / 1000), _statDrawMax, _statPushMax);
+        // Per frame: drawing, pushing; per change of the view and per tap:
+        // the time until the frame showing it was out.
+        uint16_t frames = _statFrames, lags = _statLags;
+        Logger::i(
+            "[disp] %u frames in %u s, draw avg %u max %u ms, push avg %u max %u ms, "
+            "change to screen avg %u max %u ms (%u), tap to screen max %u ms",
+            frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
+            _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
+            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
+        _statDrawSum = 0;
+        _statPushSum = 0;
+        _statLags = 0;
+        _statLagSum = 0;
+        _statLagMax = 0;
+        _statTapMax = 0;
     }
 
     // The columns of the pick round's grid for figures 1-count (for
@@ -260,7 +311,11 @@ class HubUi {
         int16_t a = kPickW / cols, b = (int16_t)(kPickH / (rows ? rows : 1));
         return a < b ? a : b;
     }
+    // A frame at most every kFrameMs while something on the screen moves by
+    // itself (a note, a blinking device, the mesh test), at once for input
+    // and a changed view, else every kIdleFrameMs.
     static constexpr uint32_t kFrameMs = 200;
+    static constexpr uint32_t kIdleFrameMs = 1000;
     static constexpr uint32_t kManualMs = 60000;
     // Input task: touch and BOOT key every kInputMs; a touch ends after
     // kReleasePolls polls without one.
@@ -268,11 +323,12 @@ class HubUi {
     static constexpr uint8_t kReleasePolls = 2;
     static constexpr uint32_t kBootLongMs = 800;
     static constexpr uint32_t kUiIdleMs = 10;
-    static constexpr uint32_t kPublishMs = 40;
+    static constexpr uint32_t kPublishMs = 20;
     static constexpr uint32_t kStatsMs = 60000;
     static constexpr uint32_t kInputStack = 3072, kUiStack = 8192;
     static constexpr UBaseType_t kInputPriority = 2, kUiPriority = 1;
     static constexpr uint32_t kPressShowMs = 180;
+    static constexpr uint16_t kBandGap = 8;  // rows (_flush)
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
     static constexpr uint32_t kSdFailMs = 5000;
@@ -378,13 +434,14 @@ class HubUi {
     struct Input {
         InKind kind;
         int16_t x, y;
+        uint32_t at;  // millis() of the touch-down or release
     };
 
     HubBoard _board;
     meshnet::Router* _mesh = nullptr;
     HubLook* _look = nullptr;
     uint16_t _lookGen = 0xFFFF;
-    GFXcanvas16* _frame = nullptr;
+    RowCanvas* _frame = nullptr;
     uint16_t* _px = nullptr;
     uint16_t* _last = nullptr;
     AaText _text;
@@ -458,7 +515,18 @@ class HubUi {
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
     volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0;
+    volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
+    volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0;
+    volatile uint32_t _statLagSum = 0;
     uint32_t _tapLogged = 0, _outsideLogged = 0, _statsAt = 0;
+    // The view's content (publish): its hash, a count of its changes and the
+    // moment of the last one (loop); the change the UI task drew last, and
+    // the oldest tap not drawn yet (UI task).
+    uint32_t _contentLast = 0;
+    volatile uint32_t _contentSeq = 0, _contentAt = 0;
+    uint32_t _mineContentSeq = 0, _mineContentAt = 0, _drawnContentSeq = 0;
+    uint32_t _tapWaitAt = 0;
+    bool _tapWaiting = false;
     uint8_t _selMac[6] = {};
     bool _selValid = false;
     uint8_t _pickPreset = (uint8_t)HubPreset::Choice4;
@@ -526,7 +594,7 @@ class HubUi {
             if (!_touchDown) {
                 _touchDown = true;
                 if (x < W && y < H) {
-                    _queueInput({InKind::Tap, (int16_t)x, (int16_t)y});
+                    _queueInput({InKind::Tap, (int16_t)x, (int16_t)y, now});
                 } else {
                     _outsideX = x;
                     _outsideY = y;
@@ -540,7 +608,7 @@ class HubUi {
         if (boot && !_bootDown) _bootAt = now;
         if (!boot && _bootDown)
             _queueInput(
-                {now - _bootAt >= kBootLongMs ? InKind::BootLong : InKind::BootShort, 0, 0});
+                {now - _bootAt >= kBootLongMs ? InKind::BootLong : InKind::BootShort, 0, 0, now});
         _bootDown = boot;
     }
 
@@ -572,17 +640,76 @@ class HubUi {
         _mine->v = _shared->v;
         _ownQuestions(_mine->v, _mine->q);
         _mineSeq = _viewSeq;
+        _mineContentSeq = _contentSeq;
+        _mineContentAt = _contentAt;
         xSemaphoreGive(_viewLock);
     }
 
-    // UI task: input, then a frame at most every kFrameMs, at once after
-    // input.
+    // The content of a view as the screen shows it, as a hash (publish): the
+    // time left in the steps the screen draws it, without the session's age,
+    // the frame counters, the signal strengths and the devices' ages and
+    // uptimes (the next idle frame shows those).
+    static uint32_t _contentHash(Snapshot& s) {
+        HubView& v = s.v;
+        const uint32_t sessionMs = v.sessionMs, remainingMs = v.remainingMs;
+        const uint32_t rx = v.rxFrames, tx = v.txFrames;
+        int8_t rssi[HubView::kMaxDevs];
+        uint32_t age[HubView::kMaxDevs], up[HubView::kMaxDevs];
+        v.sessionMs = 0;
+        v.remainingMs = (remainingMs + 249) / 250;
+        v.rxFrames = v.txFrames = 0;
+        for (uint8_t i = 0; i < HubView::kMaxDevs; i++) {
+            rssi[i] = v.dev[i].rssi;
+            age[i] = v.dev[i].detailsAgeS;
+            up[i] = v.dev[i].uptimeS;
+            v.dev[i].rssi = 0;
+            v.dev[i].detailsAgeS = v.dev[i].uptimeS = 0;
+        }
+        uint32_t h = 2166136261u;
+        const uint8_t* b = (const uint8_t*)&s;
+        size_t len = sizeof(s), i = 0;
+        for (; i + 4 <= len; i += 4) {
+            uint32_t w;
+            memcpy(&w, b + i, 4);
+            h = (h ^ w) * 16777619u;
+        }
+        for (; i < len; i++) h = (h ^ b[i]) * 16777619u;
+        v.sessionMs = sessionMs;
+        v.remainingMs = remainingMs;
+        v.rxFrames = rx;
+        v.txFrames = tx;
+        for (uint8_t k = 0; k < HubView::kMaxDevs; k++) {
+            v.dev[k].rssi = rssi[k];
+            v.dev[k].detailsAgeS = age[k];
+            v.dev[k].uptimeS = up[k];
+        }
+        return h;
+    }
+
+    // Something on the screen moves by itself: frames every kFrameMs.
+    bool _moving(uint32_t now) const {
+        const int32_t tail = (int32_t)kFrameMs;
+        auto running = [now, tail](uint32_t until) {
+            return until && (int32_t)(until - now) > -tail;
+        };
+        return (_note[0] && now - _noteAt < kNoteMs + kFrameMs) || running(_identUntil) ||
+               running(_weakUntil) || running(_editUntil) || running(_groupFollowUntil) ||
+               (_mesh && _mesh->testActive());
+    }
+
+    // UI task: input, then a frame: at once after input or a changed view,
+    // else at most every kFrameMs while something moves (_moving), every
+    // kIdleFrameMs otherwise.
     void _step(uint32_t now) {
         _takeView();
         const HubView& v = _mine->v;
         _now = now;
         Input e;
         while (_popInput(e)) {
+            if (!_tapWaiting) {
+                _tapWaiting = true;
+                _tapWaitAt = e.at;
+            }
             if (e.kind == InKind::Tap) {
                 _tap(v, e.x, e.y, now);
                 _tapX = (uint16_t)e.x;
@@ -606,12 +733,22 @@ class HubUi {
             _page = Page::Live;
             _sheet = Sheet::None;
             _depth = 0;
+            _dirty = true;
         }
-        if (_sdShowing || (!_dirty && now - _lastDraw < kFrameMs)) return;
-        _dirty = false;
-        _lastDraw = now;
+        if (_sdShowing) return;
         xSemaphoreTake(_frameLock, portMAX_DELAY);
         if (_look) _look->tick(v.type != game::RoundType::Idle && v.phase != game::Phase::Closed);
+        bool changed =
+            _mineContentSeq != _drawnContentSeq || (_look && _look->generation() != _lookGen);
+        if (!_dirty && !changed && now - _lastDraw < (_moving(now) ? kFrameMs : kIdleFrameMs)) {
+            xSemaphoreGive(_frameLock);
+            return;
+        }
+        const bool content = _mineContentSeq != _drawnContentSeq;
+        const uint32_t contentAt = _mineContentAt;
+        _drawnContentSeq = _mineContentSeq;
+        _dirty = false;
+        _lastDraw = now;
         uint32_t t0 = millis();
         _draw(v);
         uint32_t t1 = millis();
@@ -619,8 +756,21 @@ class HubUi {
         uint32_t t2 = millis();
         xSemaphoreGive(_frameLock);
         _statFrames = (uint16_t)(_statFrames + 1);
+        _statDrawSum = _statDrawSum + (t1 - t0);
+        _statPushSum = _statPushSum + (t2 - t1);
         if (t1 - t0 > _statDrawMax) _statDrawMax = (uint16_t)(t1 - t0);
         if (t2 - t1 > _statPushMax) _statPushMax = (uint16_t)(t2 - t1);
+        if (content) {
+            uint32_t lag = t2 - contentAt;
+            _statLags = (uint16_t)(_statLags + 1);
+            _statLagSum = _statLagSum + lag;
+            if (lag > _statLagMax) _statLagMax = (uint16_t)(lag > 0xFFFF ? 0xFFFF : lag);
+        }
+        if (_tapWaiting) {
+            _tapWaiting = false;
+            uint32_t lag = t2 - _tapWaitAt;
+            if (lag > _statTapMax) _statTapMax = (uint16_t)(lag > 0xFFFF ? 0xFFFF : lag);
+        }
     }
 
     void _push(const HubCmd& c) {
@@ -5078,20 +5228,25 @@ class HubUi {
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
+    // Each band of changed rows goes out on its own; bands closer than
+    // kBandGap rows go out as one.
     void _flush() {
         const uint16_t* cur = _px;
         int32_t first = -1, last = -1;
-        for (uint16_t y = 0; y < HubBoard::kHeight; y++) {
-            const size_t off = (size_t)y * W;
-            if (memcmp(cur + off, _last + off, W * 2) != 0) {
+        for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {
+            bool diff = y < HubBoard::kHeight &&
+                        memcmp(cur + (size_t)y * W, _last + (size_t)y * W, W * 2) != 0;
+            if (diff) {
                 if (first < 0) first = y;
                 last = y;
+                continue;
             }
+            if (first < 0 || (y < HubBoard::kHeight && y - last <= kBandGap)) continue;
+            _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
+            memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
+                   (size_t)(last - first + 1) * W * 2);
+            first = last = -1;
         }
-        if (first < 0) return;
-        _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
-        memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
-               (size_t)(last - first + 1) * W * 2);
     }
 };
 

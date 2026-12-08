@@ -1640,6 +1640,12 @@ void setup() {
 
 // ── Loop ──────────────────────────────────────────────────────────────────────
 void loop() {
+#if FEATURE_DISPLAY
+    // Hubs: hand the core to hub_ui for 1 ms each pass. loopTask and hub_ui
+    // share priority 1 on the single-core C5, and a loop that never blocks
+    // leaves the display only the scheduler's time slices. Updates run flat out.
+    if (!_otaActive) vTaskDelay(1);
+#endif
     uint32_t now = millis();
     tickUpdateTrial(now);
     bool backgroundTick = now - _lastBackgroundTickMs >= BACKGROUND_TICK_INTERVAL_MS;
