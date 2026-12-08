@@ -1673,6 +1673,8 @@ void loop() {
         // hub shows the main hub's session instead.
         hubSync->tick(hubView, gameSession.gatewayActive(), now);
         hubSync->fillView(hubView, now);
+        // A session on this hub, its own or the console's, keeps it main hub.
+        hubView.roleLock = on && !hubSync->tutor() ? 1 : 0;
         // Geräte > Alle Geräte > Gerät aufnehmen (core::Manager pairing).
         hubView.joinAvailable = coreManager != nullptr;
         if (coreManager) {
@@ -1704,7 +1706,7 @@ void loop() {
         display::HubCmd cmd;
         while (hubUi.popCmd(cmd)) {
             if (cmd.kind == display::HubCmd::Kind::Role) {
-                hubSync->setRole(cmd.a, on || gameSession.gatewayActive());
+                hubSync->setRole(cmd.a, hubView.roleLock != 0);
             } else if (hubSync->tutor() && display::HubSync::forwards(cmd.kind)) {
                 hubSync->forward(cmd, hubView.round, now);
             } else if (hubSync->allowed(cmd, now)) {
