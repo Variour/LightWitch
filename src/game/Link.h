@@ -2182,8 +2182,7 @@ class Link : public Bridge::Listener {
         if (!cueV.isUnbound()) {
             if (cueV.is<const char*>()) {
                 const char* name = cueV.as<const char*>();
-                for (uint8_t c = 1; c < sound::kCueCount && cue == 0; c++)
-                    if (strcmp(name, sound::cueDef((sound::Cue)c).name) == 0) cue = c;
+                cue = sound::cueByName(name);
             } else if (cueV.is<long long>() && cueV.as<long long>() >= 1 &&
                        cueV.as<long long>() < sound::kCueCount) {
                 cue = (uint8_t)cueV.as<long long>();

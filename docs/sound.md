@@ -13,7 +13,10 @@ console or a game sends. Rev 1 has no sounder and never gets one (owner,
 a sounder ignores every sound command. The hubs have no sounder either.
 
 Code: `src/sound/` (cue set, sequencer, loudness, rules, driver, player)
-and `src/game/GameSounds.h` (the game sounds). Radio frame 63 `QuizSound`,
+and `src/game/GameSounds.h` (the game sounds). The device side (player, game
+sounds, `QuizSound` in the participant) is built only with
+`BOARD_BUZZERBOARD`; the gateway side (link command, bridge, fleet
+`volume`) is built on every board, since any board can be the gateway. Radio frame 63 `QuizSound`,
 fleet op 16 `volume` and the capability `sound` are in the
 [compatibility registry](compatibility.md).
 
@@ -86,7 +89,8 @@ tick, round, input, result, locate.
    board play nothing.
 2. Volume 0 is silent, also for `locate`.
 3. Personal sounds (who pressed, how it went) never play in an anonymous
-   round or for a player who plays anonymously.
+   round or for a player who plays anonymously, also when the console or a
+   game sends one by name.
 4. Dimmed (the fleet's dimmed mode after 10 min): the device's own game
    sounds stay off; what the console or a game sends plays, and `locate`.
    A sound wakes nothing.
