@@ -1,3 +1,9 @@
+---
+title: Development
+description: Build the firmware from source, flash it, update devices over WiFi and run the web UI on a laptop.
+audience: developer
+---
+
 # Development
 
 For building from source and updating devices over WiFi with PlatformIO installed.

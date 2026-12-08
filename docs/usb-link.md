@@ -1,3 +1,9 @@
+---
+title: USB link
+description: NDJSON protocol of the USB serial port and the device states of the Buzzerboard.
+audience: developer
+---
+
 # USB link
 
 A LightWitch device speaks NDJSON on its USB serial port (USB-Serial-JTAG on
