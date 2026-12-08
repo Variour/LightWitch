@@ -1145,8 +1145,8 @@ void setup() {
         hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
         // Members' battery reports and press latency for the technical log.
         gameSession.bridgeMut().setTechFns(
-            [](const uint8_t* m, const power::Report& r, uint8_t battery) {
-                hubDevices.energy().feed(m, r, battery, millis());
+            [](const uint8_t* m, const energy::Report& r, uint8_t pct) {
+                hubDevices.energy().feed(m, r, pct, millis());
             },
             [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
         hubQuiz = makeLarge<display::HubQuiz>();

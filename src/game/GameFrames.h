@@ -168,7 +168,7 @@ struct __attribute__((packed)) QuizStatusMsg {
     // Since 2026-12-08: the battery's current and consumption
     // (docs/techlog.md); zero (seq 0) from firmware that sends the frame
     // without it (kStatusLenNoPower bytes).
-    power::Report power;
+    energy::Report power;
 };
 static_assert(sizeof(QuizStatusMsg) == 58, "QuizStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);

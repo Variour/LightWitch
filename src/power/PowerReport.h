@@ -11,7 +11,7 @@
 // reports and counts the charge taken out since the last full charge. The
 // Report rides at the end of FleetStatus (outside a session) and QuizStatus
 // (in a session); docs/techlog.md describes the fields.
-namespace power {
+namespace energy {
 
 static constexpr int16_t kNoCurrent = INT16_MIN;
 static constexpr uint16_t kNoUsed = 0xFFFF;
@@ -37,7 +37,7 @@ struct __attribute__((packed)) Report {
     uint8_t level;    // LED brightness 0-255 (light 0)
     uint8_t mode;     // kMode* bits
 };
-static_assert(sizeof(Report) == 11, "power::Report layout");
+static_assert(sizeof(Report) == 11, "energy::Report layout");
 
 // Sums the ADC's battery current between two reports and counts the charge
 // since the last full charge. Host-testable: no Arduino.
@@ -143,4 +143,4 @@ class Meter {
     }
 };
 
-}  // namespace power
+}  // namespace energy

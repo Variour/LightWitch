@@ -23,7 +23,7 @@ Three parts work together:
 ## Power report
 
 The device reads the battery current from the charger's ADC every 2 s
-(`PowerManager`, BQ25628 IBAT). `power::Meter` (`src/power/PowerReport.h`)
+(`PowerManager`, BQ25628 IBAT). `energy::Meter` (`src/power/PowerReport.h`)
 averages the readings between two reports and counts the charge taken out
 since the charger last reported the cell full. The count stays in RTC memory
 over a deep sleep and a restart; a cold start (battery out, ship mode) loses

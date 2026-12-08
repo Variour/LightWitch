@@ -280,7 +280,7 @@ class HubDevices {
             if (const HubEnergy::Entry* en = _energy.find(h.mac)) {
                 h.capMah = en->capMah;
                 if (h.chargeTarget == 0xFF && en->last.seq)
-                    h.chargeTarget = (en->last.mode & power::kModeEvent)
+                    h.chargeTarget = (en->last.mode & energy::kModeEvent)
                                          ? (uint8_t)fleet::Target::Event
                                          : (uint8_t)fleet::Target::Store;
             }

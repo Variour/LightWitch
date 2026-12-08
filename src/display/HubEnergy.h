@@ -10,7 +10,7 @@ namespace display {
 
 // The hub's view of each device's battery (owner, 2026-12-08: battery in %
 // and the runtime left, learned from the devices' own reports): per MAC the
-// last power::Report, a running mean of the discharge current, the usable
+// last energy::Report, a running mean of the discharge current, the usable
 // capacity learned from the charge used since the last full charge, and
 // what the technical log (HubTechLog) writes for the minute. Host-testable:
 // no Arduino.
@@ -39,14 +39,14 @@ class HubEnergy {
     // Where the last full charge left the battery, in percent of a full
     // charge to the event target.
     static uint8_t fullPct(uint8_t mode) {
-        return (mode & power::kModeEvent) ? 100 : kStoreSharePct;
+        return (mode & energy::kModeEvent) ? 100 : kStoreSharePct;
     }
 
     struct Entry {
         bool used;
         uint8_t mac[6];
         uint32_t at;  // hub time of the last report
-        power::Report last;
+        energy::Report last;
         uint8_t battery;     // percent with the last report, 0xFF = unknown
         int32_t drainX16;    // running mean of the discharge current in mA * 16, -1 = none yet
         int32_t sessionX16;  // the same over the reports from a session only
@@ -70,7 +70,7 @@ class HubEnergy {
     // A device's report, `at` = when the hub received it. A report counts
     // once: one with the last report's seq, or received before it (a device
     // list still holding an older one), is skipped.
-    void feed(const uint8_t* mac, const power::Report& r, uint8_t battery, uint32_t at) {
+    void feed(const uint8_t* mac, const energy::Report& r, uint8_t battery, uint32_t at) {
         if (r.seq == 0) return;
         uint32_t now = at ? at : 1;
         if (const Entry* f = find(mac))
@@ -80,20 +80,20 @@ class HubEnergy {
         e->at = now;
         e->last = r;
         e->battery = battery;
-        if (r.ibatMa != power::kNoCurrent && r.spanS > 0) {
+        if (r.ibatMa != energy::kNoCurrent && r.spanS > 0) {
             e->sumMaS += (int32_t)r.ibatMa * r.spanS;
             e->sumS += r.spanS;
             e->reports++;
             // The drain only on battery: on USB the charger feeds the device.
-            if (!(r.mode & power::kModeUsb) && r.ibatMa <= 0) {
+            if (!(r.mode & energy::kModeUsb) && r.ibatMa <= 0) {
                 int32_t x16 = (int32_t)(-r.ibatMa) * 16;
                 _mean(e->drainX16, x16, r.spanS);
-                if (r.mode & power::kModeSession) _mean(e->sessionX16, x16, r.spanS);
+                if (r.mode & energy::kModeSession) _mean(e->sessionX16, x16, r.spanS);
             }
         }
         uint8_t top = fullPct(r.mode);
-        if (r.usedMah != power::kNoUsed && r.usedMah >= kLearnMah && battery <= 100 &&
-            battery + kLearnDropPct <= top && !(r.mode & power::kModeUsb)) {
+        if (r.usedMah != energy::kNoUsed && r.usedMah >= kLearnMah && battery <= 100 &&
+            battery + kLearnDropPct <= top && !(r.mode & energy::kModeUsb)) {
             uint32_t est = (uint32_t)r.usedMah * 100 / (top - battery);
             if (est >= kCapMinMah && est <= kCapMaxMah)
                 e->capMah = e->capMah ? (uint16_t)((e->capMah * 7u + est) / 8u) : (uint16_t)est;
@@ -114,7 +114,7 @@ class HubEnergy {
     uint16_t runtimeMin(const uint8_t* mac, uint8_t battery) const {
         const Entry* e = find(mac);
         if (!e || e->drainX16 < (int32_t)kMinDrainMa * 16 || battery > 100) return 0;
-        if (e->last.mode & power::kModeUsb) return 0;
+        if (e->last.mode & energy::kModeUsb) return 0;
         uint32_t remain = remainingMah(*e, battery);
         uint32_t min = remain * 60u * 16u / (uint32_t)e->drainX16;
         return min == 0 ? 1 : (min > 0xFFFE ? 0xFFFE : (uint16_t)min);
@@ -126,7 +126,7 @@ class HubEnergy {
     static uint32_t remainingMah(const Entry& e, uint8_t battery) {
         uint32_t cap = e.capMah ? e.capMah : kDefaultCapMah;
         uint32_t byPct = cap * battery / 100u;
-        if (!e.capMah || e.last.usedMah == power::kNoUsed) return byPct;
+        if (!e.capMah || e.last.usedMah == energy::kNoUsed) return byPct;
         uint32_t top = cap * fullPct(e.last.mode) / 100u;
         uint32_t byCount = e.last.usedMah >= top ? 0 : top - e.last.usedMah;
         return byCount < byPct ? byCount : byPct;

@@ -47,12 +47,12 @@ class GameManager {
     // participant = true: also take the LEDs and the keys from normal operation.
     using EnterQuietFn = std::function<void(bool participant)>;
     using HealthFn = std::function<game::Participant::Health()>;
-    using PowerFn = std::function<power::Report()>;
+    using PowerFn = std::function<energy::Report()>;
 
     void setSendFn(SendFn f) { _send = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
-    // The battery's report in each status (power::Meter); call before begin().
+    // The battery's report in each status (energy::Meter); call before begin().
     void setPowerFn(PowerFn f) { _power = f; }
 
 #ifdef BOARD_BUZZERBOARD

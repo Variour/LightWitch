@@ -48,8 +48,8 @@ static_assert(fleet::kEventVregMv <= PowerManager::CHARGE_VOLTAGE_MV,
 static_assert(MAX_BUTTONS <= 16, "the muted-key mask holds one bit per button");
 
 // The battery count since the last full charge over a deep sleep and a
-// restart (power::Meter); checked by its magic and checksum.
-RTC_NOINIT_ATTR static power::Meter::Saved fleetPowerSaved;
+// restart (energy::Meter); checked by its magic and checksum.
+RTC_NOINIT_ATTR static energy::Meter::Saved fleetPowerSaved;
 
 // Arduino side of the fleet package (src/fleet/): device states with their
 // effects on radio, keys and LEDs, the charge target in NVS, FleetStatus and
@@ -378,19 +378,19 @@ class FleetManager {
         }
     }
 
-    // The battery's report since the last one (power::Meter), for
+    // The battery's report since the last one (energy::Meter), for
     // FleetStatus and the session's QuizStatus.
-    power::Report powerReport(uint32_t now) {
-        if (!_managed()) return power::Report{};
+    energy::Report powerReport(uint32_t now) {
+        if (!_managed()) return energy::Report{};
         uint8_t mode = 0;
-        if (_game->radioQuiet()) mode |= power::kModeSession;
-        if (_dim.dimmed()) mode |= power::kModeDimmed;
+        if (_game->radioQuiet()) mode |= energy::kModeSession;
+        if (_dim.dimmed()) mode |= energy::kModeDimmed;
         if (_managed() && _ps.state() == fleet::State::Standby)
-            mode |= power::kModeStandby | power::kModeRailOff;
-        if (_weakNow()) mode |= power::kModeRailOff;
-        if (_usb()) mode |= power::kModeUsb;
-        if (_hostLink) mode |= power::kModeHost;
-        if (_target == fleet::Target::Event) mode |= power::kModeEvent;
+            mode |= energy::kModeStandby | energy::kModeRailOff;
+        if (_weakNow()) mode |= energy::kModeRailOff;
+        if (_usb()) mode |= energy::kModeUsb;
+        if (_hostLink) mode |= energy::kModeHost;
+        if (_target == fleet::Target::Event) mode |= energy::kModeEvent;
         uint8_t level = _io.brightness ? _io.brightness() : 0;
         return _meter.take(now, _managed() ? _vbatMv() : 0, level, mode);
     }
@@ -631,7 +631,7 @@ class FleetManager {
     bool _weakLogged = false;
     bool _hostSeen = false;  // a USB host since USB power came on
     bool _hostLink = false;  // PowerState's hostLink of the last tick
-    power::Meter _meter;
+    energy::Meter _meter;
 
     uint16_t _keysDown = 0;               // bit per button slot
     uint32_t _keyUpMs[MAX_BUTTONS] = {};  // last release per slot

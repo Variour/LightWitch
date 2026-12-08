@@ -238,7 +238,7 @@ class Bridge {
     // power report, and for each accepted value the time from the press to
     // its arrival here (the press's debounce included).
     using PowerFn =
-        std::function<void(const uint8_t* mac, const power::Report& r, uint8_t battery)>;
+        std::function<void(const uint8_t* mac, const energy::Report& r, uint8_t battery)>;
     using LatencyFn = std::function<void(const uint8_t* mac, uint32_t ms)>;
     void setTechFns(PowerFn power, LatencyFn latency) {
         _powerFn = power;

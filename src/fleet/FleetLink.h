@@ -196,8 +196,8 @@ class FleetLink : public game::Link::Extension {
         _numOrNull(n, s.number != 0, s.number);
         _numOrNull(bat, s.battery != kNoBattery, s.battery);
         _numOrNull(vbat, s.vbatMv != 0, s.vbatMv);
-        _numOrNull(ibat, s.power.seq != 0 && s.power.ibatMa != power::kNoCurrent, s.power.ibatMa);
-        _numOrNull(used, s.power.seq != 0 && s.power.usedMah != power::kNoUsed, s.power.usedMah);
+        _numOrNull(ibat, s.power.seq != 0 && s.power.ibatMa != energy::kNoCurrent, s.power.ibatMa);
+        _numOrNull(used, s.power.seq != 0 && s.power.usedMah != energy::kNoUsed, s.power.usedMah);
         uint32_t age = (now - e.heardMs) / 1000;
         return snprintf(
             out, size,

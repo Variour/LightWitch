@@ -38,7 +38,7 @@ struct __attribute__((packed)) FleetStatusMsg {
     // Since 2026-12-08: the battery's current and consumption
     // (docs/techlog.md); zero (seq 0) from older firmware, which sends the
     // frame without it (kStatusLenNoPower bytes).
-    power::Report power;
+    energy::Report power;
 };
 static_assert(sizeof(FleetStatusMsg) == 31, "FleetStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(FleetStatusMsg, power);

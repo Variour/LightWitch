@@ -12,14 +12,14 @@
 #include "../../src/display/HubEnergy.h"
 
 using display::HubEnergy;
-using power::Report;
+using energy::Report;
 
 namespace {
 
 const uint8_t kA[6] = {0x24, 0x0A, 0xC4, 0, 0, 1};
 const uint8_t kB[6] = {0x24, 0x0A, 0xC4, 0, 0, 2};
 
-Report rep(uint8_t seq, int16_t ma, uint16_t span, uint8_t mode, uint16_t used = power::kNoUsed) {
+Report rep(uint8_t seq, int16_t ma, uint16_t span, uint8_t mode, uint16_t used = energy::kNoUsed) {
     Report r{};
     r.seq = seq;
     r.ibatMa = ma;
@@ -56,8 +56,8 @@ void dedupeAndDrain() {
     assert(d == 200);  // 600 s of 600 s window: halfway
 
     // On USB or charging: no drain (the charger feeds the device).
-    e.feed(kA, rep(3, -400, 30, power::kModeUsb), 80, 3000);
-    e.feed(kA, rep(4, 300, 30, power::kModeUsb), 80, 3100);
+    e.feed(kA, rep(3, -400, 30, energy::kModeUsb), 80, 3000);
+    e.feed(kA, rep(4, 300, 30, energy::kModeUsb), 80, 3100);
     assert(e.drainMa(kA) == 200);
     assert(e.runtimeMin(kA, 80) == 0);
     // The minute still logs what the device did.
@@ -71,7 +71,7 @@ void dedupeAndDrain() {
     e.takeMinute(kA);
 
     // Unknown current: no sums.
-    e.feed(kB, rep(1, power::kNoCurrent, 30, 0), 50, 4000);
+    e.feed(kB, rep(1, energy::kNoCurrent, 30, 0), 50, 4000);
     m = e.takeMinute(kB);
     assert(!m.hasCurrent && m.reports == 0);
     assert(e.drainMa(kB) == 0);
@@ -81,10 +81,10 @@ void runtime() {
     HubEnergy e;
     assert(e.allocate());
     // 4500 mAh default capacity, 50 %, 150 mA: 2250 mAh / 150 mA = 15 h.
-    e.feed(kA, rep(1, -150, 30, power::kModeSession), 50, 1000);
+    e.feed(kA, rep(1, -150, 30, energy::kModeSession), 50, 1000);
     assert(e.runtimeMin(kA, 50) == 900);
     // On USB: no runtime.
-    e.feed(kA, rep(2, -150, 30, power::kModeUsb), 50, 2000);
+    e.feed(kA, rep(2, -150, 30, energy::kModeUsb), 50, 2000);
     assert(e.runtimeMin(kA, 50) == 0);
     e.feed(kA, rep(3, -150, 30, 0), 50, 3000);
     assert(e.runtimeMin(kA, 50) == 900);
@@ -102,7 +102,7 @@ void learnCapacity() {
     assert(e.allocate());
     // Full to the event target (100 %), 1500 mAh used, battery reads 60 %:
     // 1500 / 0.40 = 3750 mAh.
-    uint8_t ev = power::kModeEvent;
+    uint8_t ev = energy::kModeEvent;
     e.feed(kA, rep(1, -200, 30, ev, 1500), 60, 1000);
     assert(e.find(kA)->capMah == 3750);
     // Remaining: learned 3750 - 1500 used = 2250, 60 % of 3750 = 2250.
@@ -126,7 +126,7 @@ void learnCapacity() {
     assert(n.allocate());
     n.feed(kA, rep(1, -200, 30, ev, 200), 90, 1000);
     n.feed(kA, rep(2, -200, 30, ev, 400), 90, 2000);
-    n.feed(kA, rep(3, -200, 30, ev | power::kModeUsb, 900), 60, 3000);
+    n.feed(kA, rep(3, -200, 30, ev | energy::kModeUsb, 900), 60, 3000);
     n.feed(kA, rep(4, -200, 30, ev), 50, 4000);
     n.feed(kB, rep(1, -200, 30, 0, 800), 70, 5000);  // store: 80 - 70 < 15
     assert(n.find(kA)->capMah == 0 && n.find(kB)->capMah == 0);
@@ -148,11 +148,11 @@ void fullCharge() {
     e.feed(kA, rep(1, -60, 600, 0), 70, 1000);
     assert(e.fleetSessionMa() == 0);
     assert(e.fullRuntimeMin(kA, 1, 150) == 4500u * 60u / 150u);
-    e.feed(kA, rep(2, -180, 600, power::kModeSession), 70, 2000);
+    e.feed(kA, rep(2, -180, 600, energy::kModeSession), 70, 2000);
     assert(e.fleetSessionMa() == 180);
     assert(e.fullRuntimeMin(kA, 1, 150) == 4500u * 60u / 180u);
     // The fleet mean over the devices that reported one.
-    e.feed(kB, rep(1, -140, 600, power::kModeSession), 70, 3000);
+    e.feed(kB, rep(1, -140, 600, energy::kModeSession), 70, 3000);
     assert(e.fleetSessionMa() == 160);
 }
 

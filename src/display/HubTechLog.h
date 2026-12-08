@@ -45,7 +45,7 @@ class HubTechLog {
     }
 
     // Every loop, after the view is filled.
-    void tick(const HubView& v, HubEnergy& energy, uint32_t now) {
+    void tick(const HubView& v, HubEnergy& en, uint32_t now) {
         if (!_started) {
             _started = true;
             _startMs = now;
@@ -62,7 +62,7 @@ class HubTechLog {
         }
         if (now - _rowAt >= kRowMs) {
             _rowAt = now;
-            _rows(v, energy, now);
+            _rows(v, en, now);
         }
         if (_len && (now - _flushAt >= kFlushMs || _len > kBuf / 2)) _flush(now);
     }
@@ -151,12 +151,12 @@ class HubTechLog {
     }
 
     // ── Rows ─────────────────────────────────────────────────────────────────
-    void _rows(const HubView& v, HubEnergy& energy, uint32_t now) {
+    void _rows(const HubView& v, HubEnergy& en, uint32_t now) {
         uint32_t latSum[kDepths] = {};
         uint16_t latCount[kDepths] = {}, latMax[kDepths] = {};
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
-            HubEnergy::Minute m = energy.takeMinute(d.mac);
+            HubEnergy::Minute m = en.takeMinute(d.mac);
             uint8_t hops = 0xFF;
             const uint8_t* parent = nullptr;
             _way(d, now, hops, parent);
@@ -167,13 +167,13 @@ class HubTechLog {
                 if (m.latMaxMs > latMax[k]) latMax[k] = m.latMaxMs;
             }
             if (d.state == HubDev::State::Gone) continue;
-            const HubEnergy::Entry* e = energy.find(d.mac);
+            const HubEnergy::Entry* e = en.find(d.mac);
             if (!_begin(now, "messung", &d, _stateText(d.state))) continue;
             _num(d.battery != fleet::kNoBattery, d.battery);
             _num(e && e->last.vbatMv, e ? e->last.vbatMv : 0);
             _num(m.hasCurrent, m.meanMa);
             _num(m.hasCurrent, m.spanS);
-            _num(e && e->last.usedMah != power::kNoUsed, e ? e->last.usedMah : 0);
+            _num(e && e->last.usedMah != energy::kNoUsed, e ? e->last.usedMah : 0);
             _num(d.capMah, d.capMah);
             _num(d.runtimeMin, d.runtimeMin);
             _num(e != nullptr, e ? e->last.level : 0);
@@ -277,20 +277,20 @@ class HubTechLog {
             if (n >= sizeof(m)) n = sizeof(m) - 1;
         };
         if (known) {
-            if (mode & power::kModeRound)
+            if (mode & energy::kModeRound)
                 add("Runde");
-            else if (mode & power::kModeSession)
+            else if (mode & energy::kModeSession)
                 add("Sitzung");
-            if (mode & power::kModeDimmed) add("gedimmt");
-            if (mode & power::kModeStandby)
+            if (mode & energy::kModeDimmed) add("gedimmt");
+            if (mode & energy::kModeStandby)
                 add("Ruhe");
-            else if (mode & power::kModeRailOff)
+            else if (mode & energy::kModeRailOff)
                 add("LEDs-aus");
-            if (mode & power::kModeHost)
+            if (mode & energy::kModeHost)
                 add("USB-Daten");
-            else if (mode & power::kModeUsb)
+            else if (mode & energy::kModeUsb)
                 add("USB");
-            add(mode & power::kModeEvent ? "Ziel-voll" : "Ziel-80");
+            add(mode & energy::kModeEvent ? "Ziel-voll" : "Ziel-80");
         } else if (d.usbData) {
             add("USB-Daten");
         } else if (d.usb) {

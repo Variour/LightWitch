@@ -13,8 +13,8 @@
 #include "../../src/game/GameFrames.h"
 #include "../../src/power/PowerReport.h"
 
-using power::Meter;
-using power::Report;
+using energy::Meter;
+using energy::Report;
 
 namespace {
 
@@ -29,19 +29,19 @@ void meanAndSpan() {
     Meter m;
     Report first = m.take(1000, 3900, 10, 0);
     assert(first.seq == 1);
-    assert(first.ibatMa == power::kNoCurrent);  // no sample yet
-    assert(first.usedMah == power::kNoUsed);     // never full since the start
+    assert(first.ibatMa == energy::kNoCurrent);  // no sample yet
+    assert(first.usedMah == energy::kNoUsed);    // never full since the start
     assert(first.spanS == 0);
     assert(first.vbatMv == 3900 && first.level == 10 && first.mode == 0);
 
     // 30 s at -150 mA, then the next report.
     uint32_t t = run(m, 1000, 30000, -150);
-    Report r = m.take(t, 3880, 10, power::kModeSession);
+    Report r = m.take(t, 3880, 10, energy::kModeSession);
     assert(r.seq == 2);
     assert(r.ibatMa == -150);
     assert(r.spanS == 30);
-    assert(r.mode == power::kModeSession);
-    assert(r.usedMah == power::kNoUsed);
+    assert(r.mode == energy::kModeSession);
+    assert(r.usedMah == energy::kNoUsed);
 
     // Mixed samples: the mean over the samples.
     m.sample(t + 2000, -100, true, false);
@@ -72,7 +72,7 @@ void usedSinceFull() {
     // A gap over kMaxGapMs counts as kMaxGapMs (missed ADC readings).
     Meter g;
     g.sample(1000, -100, true, true);
-    g.sample(2000, -100, true, false);   // 1 s: 27.7 µAh
+    g.sample(2000, -100, true, false);    // 1 s: 27.7 µAh
     g.sample(602000, -100, true, false);  // 10 min gap, counts 10 s: 277 µAh
     assert(g.usedUah() >= 300 && g.usedUah() <= 310);
     // An aborted conversion breaks the chain: no charge for the time between.
@@ -117,7 +117,7 @@ void framesWithAndWithout() {
     st.power.seq = 9;
     st.power.ibatMa = -160;
     st.power.usedMah = 420;
-    st.power.mode = power::kModeSession;
+    st.power.mode = energy::kModeSession;
     uint8_t raw[sizeof(st) + 3] = {};
     memcpy(raw, &st, sizeof(st));
 
@@ -127,7 +127,7 @@ void framesWithAndWithout() {
     assert(!fleet::fleetFrameLenOk(raw, fleet::kStatusLenNoPower - 1));
     assert(fleet::decodeFleetFrame(raw, sizeof(st), fleet::kMsgFleetStatus, back));
     assert(back.power.seq == 9 && back.power.ibatMa == -160 && back.power.usedMah == 420);
-    assert(back.power.mode == power::kModeSession);
+    assert(back.power.mode == energy::kModeSession);
     // Longer frames of later versions: the known part.
     assert(fleet::decodeFleetFrame(raw, sizeof(raw), fleet::kMsgFleetStatus, back));
     assert(back.power.seq == 9);
