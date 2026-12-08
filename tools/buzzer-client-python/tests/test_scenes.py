@@ -169,6 +169,24 @@ class SceneTest(BridgeTest):
             self.hub.set_scene(layers)
         self.assertEqual(caught.exception.code, "bad_phase")
 
+    def test_play_sound_and_set_volume(self) -> None:
+        self.assertIn("sound", self.hub.state["gateway"]["features"])
+        self.assertEqual(self.hub.play_sound("right"), {"players": "all"})
+        self.assertEqual(
+            self.hub.play_sound(
+                notes=[{"hz": 3000, "ms": 80}, {"hz": 0, "ms": 40}],
+                target={"players": [1]},
+            ),
+            {"players": [1]},
+        )
+        with self.assertRaises(ApiError) as caught:
+            self.hub.play_sound("fanfare")
+        self.assertEqual(caught.exception.code, "bad_args")
+        self.assertEqual(self.hub.set_volume(4), {"level": 4})
+        with self.assertRaises(ApiError) as caught:
+            self.hub.set_volume(11)
+        self.assertEqual(caught.exception.code, "bad_args")
+
 
 class DirectTest(BridgeTest):
     def setUp(self) -> None:

@@ -113,6 +113,16 @@ test('flash', async (t) => {
   await assert.rejects(hub.flash({ ms: 50 }), { code: 'bad_args' });
 });
 
+test('sounds and volume', async (t) => {
+  const { hub, named } = await session(t, { named: 1 });
+  assert.ok(hub.state.gateway.features.includes('sound'));
+  assert.deepEqual(await hub.playSound({ sound: 'right' }), { players: 'all' });
+  assert.deepEqual(await hub.playSound({ target: { players: named }, notes: [{ hz: 3000, ms: 80 }, { hz: 0, ms: 40 }] }), { players: named });
+  await assert.rejects(hub.playSound({ sound: 'fanfare' }), { code: 'bad_args' });
+  assert.deepEqual(await hub.setVolume(4), { level: 4 });
+  await assert.rejects(hub.setVolume(11), { code: 'bad_args' });
+});
+
 test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
   const { hub, named, anonymous } = await session(t, { named: 2, anonymous: 1 });
   const [a, b] = named;

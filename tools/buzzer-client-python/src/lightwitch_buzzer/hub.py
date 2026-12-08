@@ -416,6 +416,37 @@ class Hub:
             "effect.play", _given(target=target, effect="flash", color=color, ms=ms)
         )
 
+    def play_sound(
+        self,
+        sound: str | None = None,
+        notes: Sequence[dict[str, Any]] | None = None,
+        target: Any = None,
+    ) -> Any:
+        """Play a sound on the devices with a piezo (``sound.play``).
+
+        Either ``sound``, a built-in sound (lock, unlock, right, wrong, winner,
+        buzz, join, leave, start, end, tick, hold, done, locate, beat, perfect,
+        good, miss, hit, boom, charge, fail, alarm, pop), or ``notes``, 1-16
+        notes ``{hz, ms, to?, level?, toLevel?, noise?}`` (hz 0 is a rest).
+        ``target`` as for :meth:`set_scene`. Needs the gateway feature
+        ``sound``; devices without a piezo (Buzzerboard rev 1) stay silent.
+        """
+        return self.cmd(
+            "sound.play",
+            _given(
+                target=target,
+                sound=sound,
+                notes=list(notes) if notes is not None else None,
+            ),
+        )
+
+    def set_volume(self, level: int) -> Any:
+        """Set the volume 0-10 of every device with a piezo (``fleet.volume``).
+
+        0 is silent. Also works during a session.
+        """
+        return self.cmd("fleet.volume", {"level": level})
+
     # ── Direct ───────────────────────────────────────────────────────────────
     def begin_direct(self, players: Sequence[int]) -> dict[str, Any]:
         """Take ``players`` into direct mode (``direct.begin``), up to 60 at once.

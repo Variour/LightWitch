@@ -14,7 +14,7 @@ import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
 import { orientationFromGateway } from '../core/names.js';
-import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
+import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdSound, keyDirect, look, orient, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
@@ -199,6 +199,8 @@ export class SimGateway extends Emitter {
       lead: d.lead,
       orientation: orientationFromGateway(d.lage),
       look: look(this, d),
+      volume: d.volume ?? 6,
+      sound: d.sound ?? null,
     }));
   }
 
@@ -353,12 +355,13 @@ export class SimGateway extends Emitter {
       },
       scene: () => cmdScene(this, c),
       effect: () => cmdEffect(this, c),
+      sound: () => cmdSound(this, c),
       direct: () => cmdDirect(this, c),
       leds: () => cmdLeds(this, c),
       beat: () => cmdBeat(this, c),
       hold: () => cmdHold(this, c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, sound');
     fn();
   }
 
@@ -419,11 +422,14 @@ export class SimGateway extends Emitter {
       if (typeof c.mac !== 'string' || !MAC_RE.test(c.mac.toLowerCase())) return bad('mac', 'mac must look like 02:00:00:00:00:11');
     } else if (c.cmd === 'brightness') {
       if (!Number.isInteger(c.level) || c.level < 0 || c.level > 255) return bad('level', 'level must be 0-255');
+    } else if (c.cmd === 'volume') {
+      if (!Number.isInteger(c.level) || c.level < 0 || c.level > 10) return bad('level', 'level must be 0-10');
     } else if (c.cmd !== 'off') {
-      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness');
+      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness, volume');
     }
-    if (c.cmd !== 'brightness' && this.session) return this._error(c, 'session_active', 'the radio belongs to the game session');
+    if (c.cmd !== 'brightness' && c.cmd !== 'volume' && this.session) return this._error(c, 'session_active', 'the radio belongs to the game session');
     this._reply(c, 'sent');
+    if (c.cmd === 'volume') for (const d of this.devices) d.volume = c.level;
     if (c.cmd === 'charge') {
       this.own.target = c.target;
       for (const d of this.devices) d.target = c.target;

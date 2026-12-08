@@ -10,7 +10,7 @@ import { DIRECTION, HEX, MAX_LAYERS, PATTERNS, STATES, ZONES } from '../core/sce
 import { keyFromGateway } from '../core/names.js';
 import { Beat, drawHold } from './sim-beat.js';
 
-export const CAPS = ['beat', 'direct', 'scene'];
+export const CAPS = ['beat', 'direct', 'scene', 'sound'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
 export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
@@ -134,6 +134,25 @@ export function cmdEffect(sim, c) {
     d.flash = { color: c.color.toLowerCase(), at: now, until: now + c.ms };
   }
   sim._reply(c, 'effect', { targets: c.targets });
+}
+
+// `game sound`: the targets play a built-in sound or notes. Every virtual
+// buzzer has a piezo; it keeps the last sound for sim.list.
+const SOUND_NAMES = ['lock', 'unlock', 'right', 'wrong', 'winner', 'buzz', 'join', 'leave', 'start', 'end', 'tick', 'hold', 'done', 'locate', 'beat', 'perfect', 'good', 'miss', 'hit', 'boom', 'charge', 'fail', 'alarm', 'pop'];
+export function cmdSound(sim, c) {
+  if (!activeSession(sim, c) || !targetsOk(sim, c)) return;
+  if ((c.sound === undefined) === (c.notes === undefined)) return sim._error(c, 'bad_field', 'give either sound or notes', 'sound');
+  let sound = null;
+  if (c.sound !== undefined) {
+    sound = typeof c.sound === 'string' ? c.sound : Number.isInteger(c.sound) ? SOUND_NAMES[c.sound - 1] : undefined;
+    if (!SOUND_NAMES.includes(sound)) return sim._error(c, 'bad_field', "sound must be a built-in sound's name or number", 'sound');
+  } else {
+    const ok = Array.isArray(c.notes) && c.notes.length >= 1 && c.notes.length <= 16 && c.notes.every((n) => n && Number.isInteger(n.hz) && (n.hz === 0 || (n.hz >= 200 && n.hz <= 12000)) && Number.isInteger(n.ms) && n.ms >= 1 && n.ms <= 5000);
+    if (!ok) return sim._error(c, 'bad_field', 'notes must be an array of 1-16 notes', 'notes');
+  }
+  const at = sim._now();
+  for (const d of targeted(sim, c.targets)) d.sound = sound ? { sound, at } : { notes: c.notes.map((n) => ({ ...n })), at };
+  sim._reply(c, 'sound', { targets: c.targets });
 }
 
 function dark() {
