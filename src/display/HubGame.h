@@ -158,6 +158,10 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::PickStart:
                 _quizStop(now);
                 return _queuePick(now);
+            case HubCmd::Kind::Equip:
+                _devs->equip(c.mac, c.a, c.b, now);
+                return;
+            case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
             case HubCmd::Kind::None:
                 return;
         }

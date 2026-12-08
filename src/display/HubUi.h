@@ -210,6 +210,9 @@ class HubUi {
         Settings,
         Quiz,
         Group,
+        DevMore,
+        DevUpdates,
+        DevEquip,
     };
 
     enum class Act : uint8_t {
@@ -273,7 +276,7 @@ class HubUi {
     bool _pickAnon = false;
     uint32_t _rnd = 0x9e3779b9u;
     char _confirmTitle[40] = {};
-    char _confirmText[64] = {};
+    char _confirmText[112] = {};
     char _confirmKey[24] = {};
     HubCmd _confirmCmd;
 
@@ -374,9 +377,12 @@ class HubUi {
                 return;
             case Act::Close:
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
-                _sheet = (_sheet == Sheet::Lage || _sheet == Sheet::Details) ? Sheet::Device
-                         : _sheet == Sheet::Confirm                          ? _confirmBack
-                                                                             : Sheet::None;
+                _sheet = (_sheet == Sheet::Lage || _sheet == Sheet::DevMore) ? Sheet::Device
+                         : (_sheet == Sheet::Details || _sheet == Sheet::DevUpdates ||
+                            _sheet == Sheet::DevEquip)
+                             ? Sheet::DevMore
+                         : _sheet == Sheet::Confirm ? _confirmBack
+                                                    : Sheet::None;
                 return;
             case Act::Dev:
             case Act::Card:
@@ -492,6 +498,23 @@ class HubUi {
                          "Die gespielten Fragen dieser Auswahl kommen wieder.");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Von vorn");
                 return;
+            case HubCmd::Kind::UpdateAll: {
+                char nv[24];
+                fwver::format(v.newest, nv, sizeof(nv));
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle aktualisieren?");
+                if (v.outdated == 1)
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "1 Gerät holt %s über das WLAN und startet neu. Danach "
+                             "aktualisiert sich der Hub.",
+                             nv);
+                else
+                    snprintf(_confirmText, sizeof(_confirmText),
+                             "%u Geräte holen %s über das WLAN und starten neu. Danach "
+                             "aktualisiert sich der Hub.",
+                             v.outdated, nv);
+                snprintf(_confirmKey, sizeof(_confirmKey), "Aktualisieren");
+                return;
+            }
             case HubCmd::Kind::AllOff:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle ausschalten?");
                 snprintf(_confirmText, sizeof(_confirmText),
@@ -835,6 +858,17 @@ class HubUi {
         else
             snprintf(out, len, "Gerät %02X%02X", d.mac[4], d.mac[5]);
     }
+    // The device's firmware version ("1.0.0", "1.0.0-pr.522.311"), "vor 1.0"
+    // for firmware that reports none; false before the device reported.
+    static bool _version(const HubDev& d, char* out, size_t len) {
+        if (!d.reported) return false;
+        if (caps::known(d.ident))
+            fwver::format(d.ident.fw, out, len);
+        else
+            snprintf(out, len, "vor 1.0");
+        return true;
+    }
+
     // Without the number: "Wal", "Anonym 4821", "Gerät 7".
     static void _shortName(const HubDev& d, char* out, size_t len) {
         if (d.anonymous)
@@ -1083,6 +1117,15 @@ class HubUi {
                 break;
             case Sheet::Group:
                 _drawGroupPick(v);
+                break;
+            case Sheet::DevMore:
+                _drawDevMore(v);
+                break;
+            case Sheet::DevUpdates:
+                _drawDevUpdates(v);
+                break;
+            case Sheet::DevEquip:
+                _drawDevEquip(v);
                 break;
             default:
                 switch (_page) {
@@ -2271,7 +2314,16 @@ class HubUi {
         _badge(kPad + 17, y + kRowH / 2, 15, d);
         _shortName(d, buf, sizeof(buf));
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
-        _textL(kFontBodyBold, kPad + 44, y + 20, buf, reach ? _c.text : _c.muted);
+        int16_t nx =
+            kPad + 44 + _textL(kFontBodyBold, kPad + 44, y + 20, buf, reach ? _c.text : _c.muted);
+        // The firmware version beside the name, "veraltet" in the accent.
+        char ver[24];
+        if (_version(d, ver, sizeof(ver))) {
+            char fit[40];
+            snprintf(fit, sizeof(fit) - 3, d.outdated ? "veraltet · %s" : "%s", ver);
+            _fitText(kFontSmall, fit, W - kPad - 40 - (nx + 8));
+            _textL(kFontSmall, nx + 8, y + 20, fit, d.outdated ? _c.accent : _c.muted);
+        }
         // State line.
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(d));
         if (d.teacher && len < sizeof(buf))
@@ -2354,7 +2406,30 @@ class HubUi {
         else
             snprintf(buf, sizeof(buf), "%u in Reichweite", near);
         _textL(kFontSmall, kPad, kBodyY + 58, buf, _c.muted);
-        _devList(v, kBodyY + 66, kTabY - 4, Act::Dev);
+        int16_t y = kBodyY + 66;
+        if (v.outdated) {
+            // Every outdated device to the newest version the hub knows,
+            // outside a session (devices take updates only there).
+            char nv[24];
+            fwver::format(v.newest, nv, sizeof(nv));
+            snprintf(buf, sizeof(buf), v.outdated == 1 ? "1 Gerät veraltet" : "%u Geräte veraltet",
+                     v.outdated);
+            _textL(kFontBodyBold, kPad, y + 18, buf, _c.accent);
+            snprintf(buf, sizeof(buf), "neu: %s", nv);
+            _textL(kFontSmall, kPad, y + 35, buf, _c.muted);
+            fwver::Channel ch = fwver::channelOf(v.newest);
+            bool can = !v.session && (ch == fwver::Channel::Release || ch == fwver::Channel::Pr);
+            int16_t bw = 132, bx = W - kPad - bw;
+            if (can)
+                _confirmButton(bx, y + 4, bw, 36, "Alle aktualisieren", Btn::Primary,
+                               _cmd(HubCmd::Kind::UpdateAll));
+            else
+                _button(bx, y + 4, bw, 36, v.session ? "Nach der Sitzung" : "Alle aktualisieren",
+                        Btn::Off, Act::Cmd);
+            _hline(kPad, y + 45, W - 2 * kPad, _c.line);
+            y += 48;
+        }
+        _devList(v, y, kTabY - 4, Act::Dev);
     }
 
     // ── Device card ──────────────────────────────────────────────────────────
@@ -2374,6 +2449,9 @@ class HubUi {
         if (d->teacher) len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
         if (d->anonymous && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · anonym");
+        char ver[24];
+        if (_version(*d, ver, sizeof(ver)) && len < sizeof(buf))
+            snprintf(buf + len, sizeof(buf) - len, d->outdated ? " · %s, veraltet" : " · %s", ver);
         _textL(kFontSmall, kPad, kBodyY + 64, buf, _c.text2);
         len = 0;
         if (d->battery != game::kNoBattery)
@@ -2383,8 +2461,6 @@ class HubUi {
         len += snprintf(buf + len, sizeof(buf) - len, " · %d dBm", d->rssi);
         if (d->lage && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d->lage));
-        if (d->fw && len < sizeof(buf))
-            snprintf(buf + len, sizeof(buf) - len, " · fw %08lx", (unsigned long)d->fw);
         _textL(kFontSmall, kPad, kBodyY + 82, buf, _c.muted);
 
         // Actions, two columns.
@@ -2436,7 +2512,7 @@ class HubUi {
         put(0, "Ausschalten", reach || parked ? Btn::Secondary : Btn::Off, devCmd(HubDevOp::Off, 0),
             true);
         int16_t bx = gx + gw + 8;
-        _button(bx, y, gw, bh, "Details", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Details);
+        _button(bx, y, gw, bh, "Mehr", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::DevMore);
     }
 
     void _drawLage(const HubView& v) {
@@ -2479,8 +2555,13 @@ class HubUi {
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", d->mac[0], d->mac[1], d->mac[2],
                  d->mac[3], d->mac[4], d->mac[5]);
         row("MAC", buf);
-        snprintf(buf, sizeof(buf), "%08lx", (unsigned long)d->fw);
-        row("Firmware", d->fw ? buf : "–");
+        if (!_version(*d, buf, sizeof(buf))) {
+            if (d->fw)
+                snprintf(buf, sizeof(buf), "%08lx", (unsigned long)d->fw);
+            else
+                snprintf(buf, sizeof(buf), "–");
+        }
+        row("Firmware", buf);
         if (d->detailsKnown) {
             uint32_t s = d->uptimeS;
             snprintf(buf, sizeof(buf), "%lu h %02lu min", (unsigned long)(s / 3600),
@@ -2505,6 +2586,144 @@ class HubUi {
         row("Signal am Hub", buf);
         _cmdButton(W - kPad - 110, kBodyY + 12, 110, 32, "ABFRAGEN", Btn::Secondary,
                    _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Info, 0, d->mac));
+    }
+
+    // Device > Mehr: details, updates and equipment.
+    void _drawDevMore(const HubView& v) {
+        const HubDev* d = _sel(v);
+        if (!d) return;
+        static const char* kNames[3] = {"Details", "Updates", "Ausstattung"};
+        static const Sheet kSheets[3] = {Sheet::Details, Sheet::DevUpdates, Sheet::DevEquip};
+        char who[28];
+        int16_t x = _back();
+        _who(*d, who, sizeof(who));
+        _textL(kFontHead, x, kBodyY + 34, "Gerät", _c.text);
+        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
+        for (uint8_t i = 0; i < 3; i++) {
+            int16_t y = kBodyY + 78 + i * 52;
+            _button(kPad, y, W - 2 * kPad, 44, kNames[i], Btn::Secondary, Act::Sheet,
+                    (uint8_t)kSheets[i]);
+            _tri(W - kPad - 18, y + 22, 1, 10, _c.text2);
+        }
+    }
+
+    // A sheet of one device: back, title, who; returns the y for its rows.
+    int16_t _devSheetHead(const HubDev& d, const char* title) {
+        char who[28];
+        int16_t x = _back();
+        _who(d, who, sizeof(who));
+        _textL(kFontHead, x, kBodyY + 34, title, _c.text);
+        _textL(kFontSmall, kPad, kBodyY + 64, who, _c.muted);
+        return kBodyY + 78;
+    }
+
+    void _infoRow(int16_t& y, const char* k, const char* val, uint16_t c) {
+        _textL(kFontSmall, kPad, y + 17, k, _c.muted);
+        _textL(kFontBody, kPad + 118, y + 17, val, c);
+        _hline(kPad, y + 25, W - 2 * kPad, _c.line);
+        y += 26;
+    }
+
+    static bool _reach(const HubDev& d) {
+        return d.state != HubDev::State::Parked && d.state != HubDev::State::Gone &&
+               d.state != HubDev::State::Away;
+    }
+
+    static bool _buzzerBoard(const HubDev& d) {
+        return d.ident.board == caps::kBoardBuzzerRev1 || d.ident.board == caps::kBoardBuzzerRev2;
+    }
+
+    // Device > Updates: its version against the newest, auto-update on or off.
+    void _drawDevUpdates(const HubView& v) {
+        const HubDev* d = _sel(v);
+        if (!d) return;
+        char buf[40];
+        int16_t y = _devSheetHead(*d, "Updates");
+        _infoRow(y, "Firmware", _version(*d, buf, sizeof(buf)) ? buf : "–", _c.text);
+        _infoRow(y, "Neuester Stand", fwver::format(v.newest, buf, sizeof(buf)), _c.text);
+        _infoRow(y, "Stand",
+                 !d->reported  ? "–"
+                 : d->outdated ? "veraltet"
+                               : "aktuell",
+                 d->outdated ? _c.accent : _c.text);
+        y += 22;
+        _label(kPad, y, "AUTO-UPDATE");
+        // Buzzerboards with the version report take it; it runs on release
+        // firmware, outside a session, while the device rests.
+        bool can = caps::known(d->ident) && _buzzerBoard(*d) && _reach(*d);
+        int16_t half = (W - 2 * kPad - 8) / 2;
+        auto put = [&](int16_t bx, const char* label, bool sel, uint8_t on) {
+            if (!can)
+                _button(bx, y + 8, half, 40, label, Btn::Off, Act::Cmd);
+            else
+                _cmdButton(bx, y + 8, half, 40, label, sel ? Btn::Primary : Btn::Secondary,
+                           _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::AutoUpdate, on, d->mac));
+        };
+        put(kPad, "An", d->autoUpdate, 1);
+        put(kPad + half + 8, "Aus", !d->autoUpdate, 0);
+        const char* hint;
+        if (!d->reported)
+            hint = "Noch keine Angaben vom Gerät.";
+        else if (!_reach(*d))
+            hint = "Das Gerät ist gerade nicht erreichbar.";
+        else if (!caps::known(d->ident))
+            hint = "Erst ab Firmware 1.0.";
+        else if (!_buzzerBoard(*d))
+            hint = "Hubs kommen mit „Alle aktualisieren“ mit.";
+        else if (fwver::channelOf(d->ident.fw) != fwver::Channel::Release)
+            hint = "Wirkt nur mit Release-Firmware.";
+        else
+            hint = "Holt neue Releases selbst, wenn das Gerät ruht.";
+        _wrap(kFontSmall, kPad, y + 70, W - 2 * kPad, 17, hint, _c.muted);
+    }
+
+    static const char* _boardText(uint8_t board) {
+        switch (board) {
+            case caps::kBoardBuzzerRev1:
+                return "Buzzerboard Rev 1";
+            case caps::kBoardBuzzerRev2:
+                return "Buzzerboard Rev 2";
+            case caps::kBoardHubC5:
+                return "Hub C5";
+            case caps::kBoardHubS3:
+                return "Hub S3";
+            default:
+                return "–";
+        }
+    }
+
+    // Device > Ausstattung: what is fitted (side keys on Rev 1).
+    void _drawDevEquip(const HubView& v) {
+        const HubDev* d = _sel(v);
+        if (!d) return;
+        int16_t y = _devSheetHead(*d, "Ausstattung");
+        bool known = caps::known(d->ident);
+        _infoRow(y, "Board", known ? _boardText(d->ident.board) : "–", _c.text);
+        y += 22;
+        _label(kPad, y, "SEITENTASTEN");
+        if (known && d->ident.board == caps::kBoardBuzzerRev1) {
+            bool side = d->ident.caps & caps::kSide;
+            bool can = _reach(*d);
+            int16_t half = (W - 2 * kPad - 8) / 2;
+            auto put = [&](int16_t bx, const char* label, bool sel, uint16_t value) {
+                if (!can)
+                    _button(bx, y + 8, half, 40, label, Btn::Off, Act::Cmd);
+                else
+                    _cmdButton(bx, y + 8, half, 40, label, sel ? Btn::Primary : Btn::Secondary,
+                               _cmd(HubCmd::Kind::Equip, caps::kEquipSide, value, d->mac));
+            };
+            put(kPad, "Bestückt", side, 1);
+            put(kPad + half + 8, "Nicht bestückt", !side, 0);
+            _wrap(kFontSmall, kPad, y + 70, W - 2 * kPad, 17,
+                  can ? "Das Gerät speichert es." : "Das Gerät ist gerade nicht erreichbar.",
+                  _c.muted);
+        } else {
+            const char* text = !d->reported ? "Noch keine Angaben vom Gerät."
+                               : !known     ? "Erst ab Firmware 1.0."
+                               : d->ident.board == caps::kBoardBuzzerRev2 ? "Fest eingebaut."
+                                                                          : "Keine.";
+            _textL(kFontBody, kPad, y + 26, text, _c.text2);
+        }
     }
 
     static const char* _resetText(uint8_t r) {
@@ -2917,8 +3136,7 @@ class HubUi {
             _hline(kPad, y + 26, W - 2 * kPad, _c.line);
             y += 27;
         };
-        snprintf(buf, sizeof(buf), "%08lx", (unsigned long)v.fw);
-        row("Firmware", buf);
+        row("Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)));
         row("Konsole", v.console ? "verbunden" : "nicht verbunden");
         row("Strom", v.usbPower ? "USB" : "kein USB");
         if (v.session) {

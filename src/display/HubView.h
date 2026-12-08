@@ -362,6 +362,8 @@ struct HubCmd {
         GroupNew,   // a new folder "Gruppe N", picked at once
         Avatars,    // a: 1 players pick a figure at session start, 0 devices keep their own
         PickStart,  // a pick round now (players pick or change their figure)
+        UpdateAll,  // `update` to every outdated device (HubDevices::updateOutdated)
+        Equip,      // mac; a: caps::kEquip* entry, b: value
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

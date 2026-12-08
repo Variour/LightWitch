@@ -1570,7 +1570,12 @@ void loop() {
         hubGame.tick(now);
         hubUi.tick(hubView, now);
         display::HubCmd cmd;
-        while (hubUi.popCmd(cmd)) hubGame.handle(cmd, now);
+        while (hubUi.popCmd(cmd)) {
+            if (cmd.kind == display::HubCmd::Kind::UpdateAll)
+                hubDevices.updateOutdated(hubView, now);
+            else
+                hubGame.handle(cmd, now);
+        }
 #if FEATURE_USB_DRIVE
         usbDrive.tick(now);
 #endif

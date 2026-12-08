@@ -193,7 +193,17 @@ Tap a device on the Geräte tab:
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
-| Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+| Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+| Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
+| Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
+
+The list shows each device's firmware version beside its name, and
+"veraltet" when it is older than the newest version the hub knows (its own
+or one a device reports) or reports none ("vor 1.0"). With outdated devices
+the Geräte tab shows "Alle aktualisieren": after a confirmation each
+outdated device fetches the newest version over WLAN (from its PR for a PR
+build, else the latest release) and restarts, and then the hub updates
+itself. Use it outside a session.
 
 To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
 anonymous devices ask their player, and only a press on that device makes
