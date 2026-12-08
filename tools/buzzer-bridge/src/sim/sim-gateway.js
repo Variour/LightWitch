@@ -13,8 +13,10 @@
 import { Emitter } from '../core/emitter.js';
 import { systemClock } from '../core/clock.js';
 import { LineSplitter, parseLine, serialize } from '../core/lines.js';
+import { BOARD_CAPS, maskFromCaps } from '../core/caps.js';
 
 const FW = 'b51d0001';
+const VERSION = '1.0.0-dev';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
 const KEY_OF_SLOT = ['', 'up', 'right', 'down', 'left', 'enter'];
 const DIRS = ['up', 'right', 'down', 'left'];
@@ -106,8 +108,10 @@ export class SimGateway extends Emitter {
 
   // ── Simulator controls ───────────────────────────────────────────────────
   // Adds buzzers. named: true (plays visibly, no choice made), false (chose
-  // anonymous) or the share (0-1) of visible players.
-  add({ count = 1, named = false, lead = false } = {}) {
+  // anonymous) or the share (0-1) of visible players. board and caps: what
+  // the buzzers report (default board `sim` with the caps of a rev 1 buzzer
+  // without side keys).
+  add({ count = 1, named = false, lead = false, board = 'sim', caps = null } = {}) {
     const added = [];
     for (let i = 0; i < count; i++) {
       const k = this.nextMac++;
@@ -127,6 +131,8 @@ export class SimGateway extends Emitter {
         admitted: false,
         asked: false,
         target: 'store',
+        board,
+        caps: caps ?? BOARD_CAPS[board] ?? BOARD_CAPS.sim,
       };
       this._clearValue(d);
       this.devices.push(d);
@@ -306,6 +312,9 @@ export class SimGateway extends Emitter {
       mac: '02:5a:00:00:00:00',
       proto: 2,
       caps: ['lage2'],
+      ver: VERSION,
+      board: 'sim',
+      hw: 0,
       uptimeMs: this._now() - this.bootAt,
     });
     this._sessionLine({});
@@ -448,6 +457,7 @@ export class SimGateway extends Emitter {
     const line = {
       ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
       rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
+      ver: VERSION, board: d.board, hw: maskFromCaps(d.caps),
     };
     if (d.lead) line.teacher = true;
     this._out(line);
@@ -490,6 +500,7 @@ export class SimGateway extends Emitter {
     const line = {
       ns: 'game', ev: 'device', n: d.n, mac: d.mac, fw: FW, proto: 2, bat: d.bat, chg: false, rssi: d.rssi,
       round: this.round?.id ?? 0, seq: this.round?.seq ?? 1, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
+      ver: VERSION, board: d.board, hw: maskFromCaps(d.caps),
     };
     if (d.lead) line.teacher = true;
     this._out(line);
