@@ -33,6 +33,10 @@ that pitch, not on a rest), `level` and `toLevel` 0-100 (fade, default 100
 all through), `noise` true (random pitches around the gliding centre). The
 piezo is loudest around 4000 Hz and quiet below 2000 Hz.
 
+Players without a sounder are no error: they ignore the sound. Which
+players have one is their capability `sound`
+([compatibility.md](../compatibility.md)).
+
 Reply `{players}`: `"all"` or the list. Errors: `bad_args` (also when
 targets and notes do not fit one radio frame: fewer notes, or players with
 lower numbers), `unknown_player`, `no_session`, `unsupported`.
