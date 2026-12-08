@@ -29,7 +29,8 @@ class Bridge {
     struct Io {
         std::function<void(const uint8_t*, size_t)> send;
         std::function<void(uint8_t)> setChannel;
-        std::function<void()> enterQuiet;  // first session: radio belongs to the game
+        std::function<void()> enterQuiet;  // a session starts: the radio belongs to the game
+        std::function<void()> leaveQuiet;  // the session ended: normal operation again
         std::function<uint32_t(uint32_t, uint32_t)> randomRange;  // inclusive
     };
 
@@ -817,6 +818,10 @@ class Bridge {
                 _round = RoundModel{};
                 _directCount = 0;
                 _tiltPending = false;
+                if (_quiet) {
+                    _quiet = false;
+                    if (_io.leaveQuiet) _io.leaveQuiet();
+                }
                 if (_listener) _listener->onSessionEnded(_endId);
                 return;
             }

@@ -54,6 +54,8 @@ class GameManager {
 
     void setSendFn(SendFn f) { _send = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
+    // The bridge's session ended: the radio goes back to normal operation.
+    void setLeaveQuietFn(std::function<void()> f) { _leaveQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
     // The battery's report in each status (energy::Meter); call before begin().
     void setPowerFn(PowerFn f) { _power = f; }
@@ -158,6 +160,9 @@ class GameManager {
         bio.enterQuiet = [this]() {
             _allocRx(game::kRxQueueBridge);
             if (_enterQuiet) _enterQuiet(false);
+        };
+        bio.leaveQuiet = [this]() {
+            if (_leaveQuiet && !_participant.inSession()) _leaveQuiet();
         };
         bio.randomRange = pio.randomRange;
         _tee.link = &_link;
@@ -477,6 +482,7 @@ class GameManager {
     SerialWriter _writer;
     SendFn _send;
     EnterQuietFn _enterQuiet;
+    std::function<void()> _leaveQuiet;
     HealthFn _health;
     PowerFn _power;
     LedDriver* _led = nullptr;

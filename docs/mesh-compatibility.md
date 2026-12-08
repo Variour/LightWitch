@@ -162,7 +162,7 @@ The `Quiz*` types belong to the game session module (`src/game/`). Their layouts
 
 ### Quiet mode and the Hello rule
 
-While a device is in a game session (participant from join until release, bridge from its first session until restart), `MeshManager::setQuiet(true)` makes it send and handle only `Quiz*` frames, `FleetCommand` (so the console's `brightness` and the hub ops reach a session) and `FleetInfo`. It sends no `Presence`, no `Hello`, no `MeshPolicy`, `GroupSync`, `AudioGroupSync`, `PhaseSync` or proximity pings, and it ignores every other received type. This is a deliberate exception to the unconditional `Hello` cadence above, for the duration of a session only. A participant leaves a session by restarting into normal operation.
+While a device is in a game session (participant from join until release, bridge from the start of a session until its end), `MeshManager::setQuiet(true)` makes it send and handle only `Quiz*` frames, `FleetCommand` (so the console's `brightness` and the hub ops reach a session) and `FleetInfo`. It sends no `Presence`, no `Hello`, no `MeshPolicy`, `GroupSync`, `AudioGroupSync`, `PhaseSync` or proximity pings, and it ignores every other received type. This is a deliberate exception to the unconditional `Hello` cadence above, for the duration of a session only. A participant leaves a session by restarting into normal operation; the bridge goes back to it, WiFi included, when its session has ended.
 
 ## Fleet frames (`Fleet*`)
 

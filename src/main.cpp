@@ -607,7 +607,8 @@ static void setupWifiQuiet(const char* why) {
 // LightWitch mesh traffic off. While gameSession.radioQuiet(), loop() also pauses
 // channel search, WiFi election, web, OTA, MQTT, time and scene/playlist
 // sync. A participant also hands the LEDs and keys to the session. Leaving a
-// session restarts the device into normal operation.
+// session restarts a participant into normal operation; the bridge goes
+// back to it at the end of its session (leaveGameQuiet()).
 static void enterGameQuiet(bool participant) {
     if (!mesh.quiet()) {
         mesh.setQuiet(true);
@@ -617,6 +618,13 @@ static void enterGameQuiet(bool participant) {
         Logger::i("[game] radio quiet: no AP, no WiFi, no LightWitch mesh traffic");
     }
     if (participant) buttonManager.setExecutor(nullptr);
+}
+
+static void leaveGameQuiet() {
+    if (!mesh.quiet()) return;
+    mesh.setQuiet(false);
+    wifiElection.resume();
+    Logger::i("[game] session over: WiFi and LightWitch mesh traffic again");
 }
 #endif
 
@@ -1108,6 +1116,7 @@ void setup() {
     gameSession.setSendFn(
         [](const uint8_t* data, size_t len) { meshRouter->sendQuiz(data, len, millis()); });
     gameSession.setEnterQuietFn([](bool participant) { enterGameQuiet(participant); });
+    gameSession.setLeaveQuietFn([]() { leaveGameQuiet(); });
     gameSession.setHealthFn([]() {
         const auto& bs = battery.status();
         game::Participant::Health h;
