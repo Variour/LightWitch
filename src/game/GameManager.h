@@ -47,10 +47,13 @@ class GameManager {
     // participant = true: also take the LEDs and the keys from normal operation.
     using EnterQuietFn = std::function<void(bool participant)>;
     using HealthFn = std::function<game::Participant::Health()>;
+    using PowerFn = std::function<power::Report()>;
 
     void setSendFn(SendFn f) { _send = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
+    // The battery's report in each status (power::Meter); call before begin().
+    void setPowerFn(PowerFn f) { _power = f; }
 
 #ifdef BOARD_BUZZERBOARD
     // The piezo (docs/sound.md), only on a board with one. Call before
@@ -124,6 +127,7 @@ class GameManager {
             ESP.restart();
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
+        if (_power) pio.power = _power;
         pio.fwBuild = [this]() { return _fwBuild(); };
 #ifdef BOARD_BUZZERBOARD
         if (_consoleSound) {
@@ -440,6 +444,7 @@ class GameManager {
     SendFn _send;
     EnterQuietFn _enterQuiet;
     HealthFn _health;
+    PowerFn _power;
     LedDriver* _led = nullptr;
     uint8_t _mac[6] = {};
     bool _hasBuzzKey = false;

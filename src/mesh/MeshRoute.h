@@ -133,9 +133,14 @@ struct __attribute__((packed)) FleetUpMsg {
     uint8_t origin[6];  // the device the status is from
     uint8_t fwd;        // relays so far
     int8_t rssi;        // the status as the origin's parent received it
+    // The status as the device sent it; without the power report from older
+    // firmware (kFleetUpLenNoPower bytes in all).
     fleet::FleetStatusMsg status;
 };
-static_assert(sizeof(FleetUpMsg) == 30, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 41, "FleetUpMsg layout");
+static constexpr size_t kFleetUpLenNoPower =
+    offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
+static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
@@ -149,7 +154,7 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len >= sizeof(FleetUpMsg) &&
+            return len >= kFleetUpLenNoPower &&
                    d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len >= sizeof(TraceMsg);
@@ -864,27 +869,27 @@ class Router {
     // so a copy passed on by a relay does not count twice. The device's
     // parent passes it on toward the root, with the MAC.
     void _onFleetStatus(const Rx& r, uint32_t now) {
-        uint32_t key = _hashFleet(r.mac, r.data);
+        FleetUpMsg m{};
+        memcpy(&m.status, r.data, r.len < sizeof(m.status) ? r.len : sizeof(m.status));
+        uint32_t key = _hashFleet(r.mac, (const uint8_t*)&m.status);
         if (isRoot()) {
             _remember(key, now);
             return;
         }
         if (!_forwardsUp(r) || _seenRecently(key, now)) return;
         _remember(key, now);
-        FleetUpMsg m{};
         m.type = kMsgFleetUp;
         m.ver = kVersion;
         memcpy(m.origin, r.mac, 6);
         m.rssi = r.rssi;
-        memcpy(&m.status, r.data, sizeof(m.status));
         _relayed++;
         _act(Act::FwdUp, now);
         _sendUp((const uint8_t*)&m, sizeof(m), now);
     }
 
     void _onFleetUp(const Rx& r, uint32_t now) {
-        FleetUpMsg m;
-        memcpy(&m, r.data, sizeof(m));
+        FleetUpMsg m{};
+        memcpy(&m, r.data, r.len < sizeof(m) ? r.len : sizeof(m));
         if (memcmp(m.origin, _mac, 6) == 0) return;
         uint32_t key = _hashFleet(m.origin, (const uint8_t*)&m.status);
         if (_seenRecently(key, now)) return;

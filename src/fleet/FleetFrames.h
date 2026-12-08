@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../config/CapWords.h"
+#include "../power/PowerReport.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 
@@ -34,8 +35,14 @@ struct __attribute__((packed)) FleetStatusMsg {
     uint8_t updatePct;    // 0-100
     uint8_t updateError;  // UpdateError of the last fleet update
     uint16_t errors;      // kErr* bits
+    // Since 2026-12-08: the battery's current and consumption
+    // (docs/techlog.md); zero (seq 0) from older firmware, which sends the
+    // frame without it (kStatusLenNoPower bytes).
+    power::Report power;
 };
-static_assert(sizeof(FleetStatusMsg) == 20, "FleetStatusMsg layout");
+static_assert(sizeof(FleetStatusMsg) == 31, "FleetStatusMsg layout");
+static constexpr size_t kStatusLenNoPower = offsetof(FleetStatusMsg, power);
+static_assert(kStatusLenNoPower == 20, "FleetStatusMsg before the power report");
 
 enum class Op : uint8_t {
     Update = 1,  // arg: Source; pr: PR number for Source::Pr
@@ -134,7 +141,8 @@ inline bool isFleetType(uint8_t type) {
 inline bool isFleetFrameType(uint8_t type) { return isFleetType(type) || type == kMsgFleetInfo; }
 
 // Framing: the length of the part of a frame this firmware knows, 0 when
-// the frame is broken. FleetStatus needs its size, FleetInfo its size
+// the frame is broken. FleetStatus needs its size without the power report
+// (older firmware sends none), FleetInfo its size
 // without the identity, FleetCommand its head plus targetCount MACs,
 // targetCount <= kMaxTargets. A frame may be longer: later versions of the
 // module add fields at the end, and receivers skip them.
@@ -142,7 +150,7 @@ inline size_t fleetFrameNeed(const uint8_t* d, size_t len) {
     if (len < 1) return 0;
     switch (d[0]) {
         case kMsgFleetStatus:
-            return sizeof(FleetStatusMsg);
+            return kStatusLenNoPower;
         case kMsgFleetInfo:  // without the identity only from pre-1.0 firmware
             return len >= sizeof(FleetInfoMsg) ? sizeof(FleetInfoMsg)
                    : len == kInfoLenNoIdent    ? kInfoLenNoIdent
@@ -167,8 +175,8 @@ inline size_t commandFrameLen(const FleetCommandMsg& m) {
 }
 
 // Copies a validated frame of kind `type` into out, up to the size of T
-// (the unused MAC slots of a FleetCommandMsg and a missing identity stay
-// zero). False for another kind, bad framing or proto.
+// (the unused MAC slots of a FleetCommandMsg, a missing identity and a
+// missing power report stay zero). False for another kind, bad framing or proto.
 template <typename T>
 inline bool decodeFleetFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 2 || d[0] != type || !fleetFrameLenOk(d, len)) return false;

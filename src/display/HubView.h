@@ -61,6 +61,23 @@ struct HubDev {
     int8_t txDbm;
     uint8_t channel;
     uint16_t errors;  // fleet::kErr* bits
+    // Battery (2026-12-08, docs/techlog.md, HubEnergy): the runtime left in
+    // minutes as estimated from the device's reports, 0 = unknown (no
+    // report yet, on USB); a computer on its USB data lines
+    // (fleet::kFlagUsbData); the mean drain in mA, 0 = unknown; the usable
+    // capacity learned from its count, 0 = none yet.
+    uint16_t runtimeMin;
+    bool usbData;
+    uint16_t drainMa;
+    uint16_t capMah;
+    uint8_t updErr;  // fleet::UpdateError of its last fleet update
+    // Charge target (fleet::Target): 0 store (about 80 %), 1 event (full),
+    // 0xFF = unknown.
+    uint8_t chargeTarget;
+    // Minutes a full charge to the store / event target lasts in a session
+    // (HubEnergy::fullRuntimeMin), for choosing the target.
+    uint16_t fullStoreMin;
+    uint16_t fullEventMin;
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -115,6 +132,16 @@ struct HubView {
     uint16_t present = 0;   // members heard within kPresentMs
     uint16_t lowBattery = 0;
     uint16_t nearby = 0;  // heard, not in the session
+    // The shortest runtime left among the heard devices on battery (in the
+    // session, else all), in minutes, 0 = none known; weakest = its index in
+    // dev, -1 = none.
+    uint16_t weakestMin = 0;
+    int16_t weakest = -1;
+    uint16_t storeTarget = 0;  // heard devices that charge to the store target only
+    // The weakest heard device's minutes from a full charge to the store /
+    // event target, 0 = no device.
+    uint16_t fleetStoreMin = 0;
+    uint16_t fleetEventMin = 0;
 
     // Round
     game::RoundType type = game::RoundType::Idle;
@@ -390,6 +417,9 @@ struct HubCmd {
         JoinStart,  // take in a device without the network key (HubView join*)
         JoinStop,
         Role,  // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
+        // a: fleet::Target, to every device outside a session (devices in a
+        // session keep theirs)
+        ChargeAll,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -403,6 +433,7 @@ static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymo
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).
 enum class HubDevOp : uint8_t {
+    Charge = 2,  // b: fleet::Target (0 store, 1 event); not in a session
     Off = 3,
     Identify = 6,  // b: seconds
     Light = 7,     // b: 1 on, 0 off

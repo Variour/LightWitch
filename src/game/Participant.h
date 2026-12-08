@@ -91,6 +91,9 @@ class Participant {
         std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
 #endif
         std::function<const caps::Ident&()> ident;  // version, board, capabilities
+        // The battery's report for the hub's technical log (power::Meter),
+        // taken with each status. Unset without a charger.
+        std::function<power::Report()> power;
     };
 
     struct Round {
@@ -1929,6 +1932,12 @@ class Participant {
         // (hochkant until one is chosen).
         m.lage = (uint8_t)((uint8_t)_reportedLage() | (uint8_t)effectiveLage(inputLage()) << 4);
         if (_io.ident) m.ident = _io.ident();
+        if (_io.power) {
+            m.power = _io.power();
+            m.power.mode |= power::kModeSession;
+            if (_round.known && _round.type != RoundType::Idle && _round.phase == Phase::Open)
+                m.power.mode |= power::kModeRound;
+        }
         _send(&m, sizeof(m));
     }
 

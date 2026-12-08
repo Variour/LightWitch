@@ -234,6 +234,17 @@ class Bridge {
         _listener = listener;
     }
 
+    // The hub's technical log (docs/techlog.md): each member's status with a
+    // power report, and for each accepted value the time from the press to
+    // its arrival here (the press's debounce included).
+    using PowerFn =
+        std::function<void(const uint8_t* mac, const power::Report& r, uint8_t battery)>;
+    using LatencyFn = std::function<void(const uint8_t* mac, uint32_t ms)>;
+    void setTechFns(PowerFn power, LatencyFn latency) {
+        _powerFn = power;
+        _latencyFn = latency;
+    }
+
     // ── Commands (fields already validated by the link) ──────────────────────
     Err session(uint16_t id, uint8_t channel, uint16_t fleet, bool login, uint32_t now) {
         if (_ending) return Err::NoSession;
@@ -1083,6 +1094,8 @@ class Bridge {
     Io _io;
     uint32_t _rxNow = 0;  // time of the frame in onFrame
     Listener* _listener = nullptr;
+    PowerFn _powerFn;
+    LatencyFn _latencyFn;
     Device* _devs = nullptr;  // index = number, 1..kMaxNumber
     bool _quiet = false;
     bool _active = false;
@@ -1657,6 +1670,7 @@ class Bridge {
             dv.valueBattery = m.battery;
             dv.valueLage = m.lage < kLageCount ? m.lage : 0;
             _setDirtyValue(n);
+            _noteLatency(dv, m);
             return;
         }
         // firstOnly: the first value stays, with its time.
@@ -1676,6 +1690,13 @@ class Bridge {
         dv.valueBattery = m.battery;
         dv.valueLage = m.lage < kLageCount ? m.lage : 0;
         _setDirtyValue(n);
+        _noteLatency(dv, m);
+    }
+
+    void _noteLatency(const Device& dv, const QuizReportMsg& m) {
+        if (!_latencyFn || !_round.opened) return;
+        int32_t ms = (int32_t)(_rxNow - _round.openAt) - m.pressOffsetMs;
+        if (ms >= 0 && ms < 60000) _latencyFn(dv.mac, (uint32_t)ms);
     }
 
     // Passes on each press newer than the last one passed on, in order, while
@@ -1765,6 +1786,7 @@ class Bridge {
     }
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
+        if (m.power.seq && _powerFn) _powerFn(m.mac, m.power, m.battery);
         uint16_t n = m.h.origin;
         bool hasNumber = n >= 1 && n <= kMaxNumber;
         // Low nibble: the orientation it stands in; high nibble: its key

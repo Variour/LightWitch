@@ -24,6 +24,7 @@
 #include "../mesh/SoftAp.h"
 #include "../mesh/WifiElection.h"
 #include "../power/PowerManager.h"
+#include "../power/PowerReport.h"
 #include "../update/Updater.h"
 #include "DeepSleep.h"
 #include "FactoryTest.h"
@@ -45,6 +46,10 @@ static_assert(fleet::kNameMax + 1 == sizeof(DeviceConfig::deviceName),
 static_assert(fleet::kEventVregMv <= PowerManager::CHARGE_VOLTAGE_MV,
               "the event target stays at or below the board's charge voltage");
 static_assert(MAX_BUTTONS <= 16, "the muted-key mask holds one bit per button");
+
+// The battery count since the last full charge over a deep sleep and a
+// restart (power::Meter); checked by its magic and checksum.
+RTC_NOINIT_ATTR static power::Meter::Saved fleetPowerSaved;
 
 // Arduino side of the fleet package (src/fleet/): device states with their
 // effects on radio, keys and LEDs, the charge target in NVS, FleetStatus and
@@ -80,6 +85,8 @@ class FleetManager {
         std::function<void(uint32_t ms)> locate;
         // Mesh hops to the root for FleetInfo, 0xFF = no route.
         std::function<uint8_t()> meshHops;
+        // Light 0's brightness 0-255 for the power report.
+        std::function<uint8_t()> brightness;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -144,6 +151,9 @@ class FleetManager {
         // A key wake from sleep: the short timeout, and the time in sleep so
         // far goes on toward ship mode unless a real interaction follows.
         _bootMs = now;
+        if (_meter.restore(fleetPowerSaved))
+            Logger::i("[fleet] %lu mAh used since the last full charge",
+                      (unsigned long)(_meter.usedUah() / 1000));
         _sleptCarryS = fleet::DeepSleep::sleptS();
         _ps.begin(now, fleet::DeepSleep::keyWake());
         _dim.begin(now);
@@ -301,6 +311,7 @@ class FleetManager {
             _hostSeen = true;
         }
         in.hostLink = _game->linkActive() || _hostSeen;
+        _hostLink = in.hostLink;
         in.session = session;
         in.hold = _upd.running || channelSweep() || _test.running() ||
                   (_io.updateBusy && _io.updateBusy());
@@ -327,6 +338,10 @@ class FleetManager {
         fleet::ChargerFacts facts = _facts(vbat);
         _charge = fleet::chargeStatus(facts);
         _errors = fleet::chargerErrors(facts);
+        if (sample) {
+            _meter.sample(now, adc.ibatMa, adc.ibatValid, _charge == fleet::Charge::Full);
+            _meter.save(fleetPowerSaved);
+        }
         if (_charge != fleet::Charge::Full) {
             _full = false;
         } else if (!_full) {
@@ -361,6 +376,23 @@ class FleetManager {
             fleet::StatusBeacon::Snapshot s = _snapshot(usb);
             if (_beacon.tick(s, now)) _sendStatus(s, usb, now);
         }
+    }
+
+    // The battery's report since the last one (power::Meter), for
+    // FleetStatus and the session's QuizStatus.
+    power::Report powerReport(uint32_t now) {
+        if (!_managed()) return power::Report{};
+        uint8_t mode = 0;
+        if (_game->radioQuiet()) mode |= power::kModeSession;
+        if (_dim.dimmed()) mode |= power::kModeDimmed;
+        if (_managed() && _ps.state() == fleet::State::Standby)
+            mode |= power::kModeStandby | power::kModeRailOff;
+        if (_weakNow()) mode |= power::kModeRailOff;
+        if (_usb()) mode |= power::kModeUsb;
+        if (_hostLink) mode |= power::kModeHost;
+        if (_target == fleet::Target::Event) mode |= power::kModeEvent;
+        uint8_t level = _io.brightness ? _io.brightness() : 0;
+        return _meter.take(now, _managed() ? _vbatMv() : 0, level, mode);
     }
 
     // Charging or standby: the main loop leaves WiFi, web, OTA, MQTT, time
@@ -598,6 +630,8 @@ class FleetManager {
     fleet::UsbSupply _usbSupply;
     bool _weakLogged = false;
     bool _hostSeen = false;  // a USB host since USB power came on
+    bool _hostLink = false;  // PowerState's hostLink of the last tick
+    power::Meter _meter;
 
     uint16_t _keysDown = 0;               // bit per button slot
     uint32_t _keyUpMs[MAX_BUTTONS] = {};  // last release per slot
@@ -1352,12 +1386,13 @@ class FleetManager {
         m.charge = (uint8_t)s.charge;
         m.target = (uint8_t)s.target;
         m.flags = (usb ? fleet::kFlagUsb : 0) | (Config::wifiCount() > 0 ? fleet::kFlagWifi : 0) |
-                  (_parked ? fleet::kFlagParked : 0);
+                  (_parked ? fleet::kFlagParked : 0) | (_hostLink ? fleet::kFlagUsbData : 0);
         m.fw = _game->fwBuild();
         m.update = (uint8_t)s.update;
         m.updatePct = s.updatePct;
         m.updateError = (uint8_t)_upd.error;
         m.errors = s.errors;
+        m.power = powerReport(now);
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
         if (_table.allocated()) _table.onStatus(_mac, m, 0, now);
     }

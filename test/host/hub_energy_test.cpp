@@ -1,0 +1,199 @@
+// Host test: the hub's battery view (src/display/HubEnergy.h): reports
+// counted once, the mean discharge current on battery only, the capacity
+// learned from the charge used, the runtime left, the runtime of a full
+// charge per charge target, and the minute's sums for the technical log.
+// Build and run from the repository root:
+//   g++ -std=c++17 -Wall -Wextra -Werror -I src test/host/hub_energy_test.cpp -o /tmp/het
+//   /tmp/het
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../../src/display/HubEnergy.h"
+
+using display::HubEnergy;
+using power::Report;
+
+namespace {
+
+const uint8_t kA[6] = {0x24, 0x0A, 0xC4, 0, 0, 1};
+const uint8_t kB[6] = {0x24, 0x0A, 0xC4, 0, 0, 2};
+
+Report rep(uint8_t seq, int16_t ma, uint16_t span, uint8_t mode, uint16_t used = power::kNoUsed) {
+    Report r{};
+    r.seq = seq;
+    r.ibatMa = ma;
+    r.spanS = span;
+    r.usedMah = used;
+    r.vbatMv = 3900;
+    r.level = 10;
+    r.mode = mode;
+    return r;
+}
+
+void dedupeAndDrain() {
+    HubEnergy e;
+    assert(e.allocate());
+    assert(e.runtimeMin(kA, 80) == 0);  // nothing heard
+    // A report without a seq (older firmware) is no report.
+    e.feed(kA, rep(0, -150, 30, 0), 80, 1000);
+    assert(!e.find(kA));
+
+    e.feed(kA, rep(1, -150, 30, 0), 80, 1000);
+    assert(e.drainMa(kA) == 150);
+    // The same report again (a relay's copy, FleetStatus and QuizStatus): once.
+    e.feed(kA, rep(1, -150, 30, 0), 80, 1100);
+    HubEnergy::Minute m = e.takeMinute(kA);
+    assert(m.hasCurrent && m.meanMa == -150 && m.spanS == 30 && m.reports == 1);
+    // Taken: the next minute starts empty.
+    m = e.takeMinute(kA);
+    assert(!m.hasCurrent && m.reports == 0);
+
+    // The running mean moves toward new readings, weighted by span.
+    e.feed(kA, rep(2, -250, 600, 0), 80, 2000);
+    uint16_t d = e.drainMa(kA);
+    assert(d > 150 && d < 250);
+    assert(d == 200);  // 600 s of 600 s window: halfway
+
+    // On USB or charging: no drain (the charger feeds the device).
+    e.feed(kA, rep(3, -400, 30, power::kModeUsb), 80, 3000);
+    e.feed(kA, rep(4, 300, 30, power::kModeUsb), 80, 3100);
+    assert(e.drainMa(kA) == 200);
+    assert(e.runtimeMin(kA, 80) == 0);
+    // The minute still logs what the device did.
+    m = e.takeMinute(kA);
+    assert(m.reports == 3 && m.spanS == 660);
+
+    // A device list still holding a report from before the last one (the
+    // FleetStatus from before a session, after its QuizStatus reports).
+    e.feed(kA, rep(9, -900, 30, 0), 80, 3050);
+    assert(e.find(kA)->last.seq == 4 && e.drainMa(kA) == 200);
+    e.takeMinute(kA);
+
+    // Unknown current: no sums.
+    e.feed(kB, rep(1, power::kNoCurrent, 30, 0), 50, 4000);
+    m = e.takeMinute(kB);
+    assert(!m.hasCurrent && m.reports == 0);
+    assert(e.drainMa(kB) == 0);
+}
+
+void runtime() {
+    HubEnergy e;
+    assert(e.allocate());
+    // 4500 mAh default capacity, 50 %, 150 mA: 2250 mAh / 150 mA = 15 h.
+    e.feed(kA, rep(1, -150, 30, power::kModeSession), 50, 1000);
+    assert(e.runtimeMin(kA, 50) == 900);
+    // On USB: no runtime.
+    e.feed(kA, rep(2, -150, 30, power::kModeUsb), 50, 2000);
+    assert(e.runtimeMin(kA, 50) == 0);
+    e.feed(kA, rep(3, -150, 30, 0), 50, 3000);
+    assert(e.runtimeMin(kA, 50) == 900);
+    // No battery reading.
+    assert(e.runtimeMin(kA, 0xFF) == 0);
+    // Too little drain to tell (asleep).
+    HubEnergy s;
+    assert(s.allocate());
+    s.feed(kB, rep(1, -2, 30, 0), 50, 1000);
+    assert(s.runtimeMin(kB, 50) == 0);
+}
+
+void learnCapacity() {
+    HubEnergy e;
+    assert(e.allocate());
+    // Full to the event target (100 %), 1500 mAh used, battery reads 60 %:
+    // 1500 / 0.40 = 3750 mAh.
+    uint8_t ev = power::kModeEvent;
+    e.feed(kA, rep(1, -200, 30, ev, 1500), 60, 1000);
+    assert(e.find(kA)->capMah == 3750);
+    // Remaining: learned 3750 - 1500 used = 2250, 60 % of 3750 = 2250.
+    assert(HubEnergy::remainingMah(*e.find(kA), 60) == 2250);
+    // The count limits a battery reading that reads too high.
+    assert(HubEnergy::remainingMah(*e.find(kA), 80) == 2250);
+    // Later estimates move the capacity slowly (7/8 old, 1/8 new).
+    e.feed(kA, rep(2, -200, 30, ev, 2000), 40, 2000);  // 2000 / 0.6 = 3333
+    assert(e.find(kA)->capMah == (3750 * 7 + 3333) / 8);
+
+    // Full to the store target: the count starts at 80 %.
+    HubEnergy s;
+    assert(s.allocate());
+    s.feed(kB, rep(1, -200, 30, 0, 1200), 50, 1000);  // 1200 / 0.30 = 4000
+    assert(s.find(kB)->capMah == 4000);
+    // 4000 * 80 % - 1200 = 2000 = 50 % of 4000.
+    assert(HubEnergy::remainingMah(*s.find(kB), 50) == 2000);
+
+    // Not yet: too little used, too small a drop, on USB, count unknown.
+    HubEnergy n;
+    assert(n.allocate());
+    n.feed(kA, rep(1, -200, 30, ev, 200), 90, 1000);
+    n.feed(kA, rep(2, -200, 30, ev, 400), 90, 2000);
+    n.feed(kA, rep(3, -200, 30, ev | power::kModeUsb, 900), 60, 3000);
+    n.feed(kA, rep(4, -200, 30, ev), 50, 4000);
+    n.feed(kB, rep(1, -200, 30, 0, 800), 70, 5000);  // store: 80 - 70 < 15
+    assert(n.find(kA)->capMah == 0 && n.find(kB)->capMah == 0);
+    // Absurd estimates are dropped.
+    n.feed(kA, rep(5, -200, 30, ev, 300), 1, 6000);  // 303 mAh
+    assert(n.find(kA)->capMah == 0);
+}
+
+void fullCharge() {
+    HubEnergy e;
+    assert(e.allocate());
+    // Nothing known: 4500 mAh at 170 mA. Event 4500/170 h = 1588 min,
+    // store 80 % of it.
+    assert(e.fullRuntimeMin(kA, 1, 0) == 4500u * 60u / 170u);
+    assert(e.fullRuntimeMin(kA, 0, 0) == 3600u * 60u / 170u);
+    // The fleet's session drain stands in for a device without its own.
+    assert(e.fullRuntimeMin(kA, 1, 150) == 4500u * 60u / 150u);
+    // Its own session drain wins; drain outside a session does not count.
+    e.feed(kA, rep(1, -60, 600, 0), 70, 1000);
+    assert(e.fleetSessionMa() == 0);
+    assert(e.fullRuntimeMin(kA, 1, 150) == 4500u * 60u / 150u);
+    e.feed(kA, rep(2, -180, 600, power::kModeSession), 70, 2000);
+    assert(e.fleetSessionMa() == 180);
+    assert(e.fullRuntimeMin(kA, 1, 150) == 4500u * 60u / 180u);
+    // The fleet mean over the devices that reported one.
+    e.feed(kB, rep(1, -140, 600, power::kModeSession), 70, 3000);
+    assert(e.fleetSessionMa() == 160);
+}
+
+void latency() {
+    HubEnergy e;
+    assert(e.allocate());
+    e.latency(kA, 40);
+    e.latency(kA, 60);
+    e.latency(kA, 110);
+    HubEnergy::Minute m = e.takeMinute(kA);
+    assert(m.latCount == 3 && m.latMeanMs == 70 && m.latMaxMs == 110);
+    m = e.takeMinute(kA);
+    assert(m.latCount == 0 && m.latMaxMs == 0);
+}
+
+void fullTable() {
+    HubEnergy e;
+    assert(e.allocate());
+    uint8_t mac[6] = {1, 2, 3, 4, 5, 0};
+    for (uint8_t i = 0; i < HubEnergy::kMax; i++) {
+        mac[5] = i;
+        e.feed(mac, rep(1, -100, 30, 0), 50, 1000u + i);
+    }
+    // One more: the entry heard from longest ago (i = 0) goes.
+    uint8_t extra[6] = {9, 9, 9, 9, 9, 9};
+    e.feed(extra, rep(1, -100, 30, 0), 50, 9000);
+    mac[5] = 0;
+    assert(!e.find(mac) && e.find(extra));
+    mac[5] = 1;
+    assert(e.find(mac));
+}
+
+}  // namespace
+
+int main() {
+    dedupeAndDrain();
+    runtime();
+    learnCapacity();
+    fullCharge();
+    latency();
+    fullTable();
+    printf("hub_energy_test: ok\n");
+    return 0;
+}

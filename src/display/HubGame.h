@@ -129,6 +129,9 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::AllOff:
                 if (!_session()) _devs->all(fleet::Op::Off, 0, now);
                 return;
+            case HubCmd::Kind::ChargeAll:
+                _devs->all(fleet::Op::Charge, c.a ? 1 : 0, now);
+                return;
             case HubCmd::Kind::Mode:
                 return _setSecret(c.a != 0);
             case HubCmd::Kind::Ask:

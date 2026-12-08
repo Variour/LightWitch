@@ -191,21 +191,25 @@ class FleetLink : public game::Link::Extension {
     // One `fleet status` line with its newline; returns its length.
     static int formatStatus(const FleetTable::Entry& e, uint32_t now, char* out, size_t size) {
         const FleetStatusMsg& s = e.st;
-        char mac[18], n[8], bat[8], vbat[8];
+        char mac[18], n[8], bat[8], vbat[8], ibat[8], used[8];
         game::formatMac(e.mac, mac);
         _numOrNull(n, s.number != 0, s.number);
         _numOrNull(bat, s.battery != kNoBattery, s.battery);
         _numOrNull(vbat, s.vbatMv != 0, s.vbatMv);
+        _numOrNull(ibat, s.power.seq != 0 && s.power.ibatMa != power::kNoCurrent, s.power.ibatMa);
+        _numOrNull(used, s.power.seq != 0 && s.power.usedMah != power::kNoUsed, s.power.usedMah);
         uint32_t age = (now - e.heardMs) / 1000;
         return snprintf(
             out, size,
             "{\"ns\":\"fleet\",\"ev\":\"status\",\"mac\":\"%s\",\"n\":%s,\"state\":\"%s\","
             "\"bat\":%s,\"vbat\":%s,\"chg\":\"%s\",\"target\":\"%s\",\"usb\":%s,"
+            "\"usbData\":%s,\"ibat\":%s,\"used\":%s,"
             "\"wifi\":%s,\"fw\":\"%08lx\",\"upd\":\"%s\",\"pct\":%u,\"updErr\":\"%s\",\"err\":%u,"
             "\"rssi\":%d,\"age\":%lu}\n",
             mac, n, _name(kStateNames, 3, s.state), bat, vbat, _name(kChargeNames, 5, s.charge),
-            _name(kTargetNames, 2, s.target), _b(s.flags & kFlagUsb), _b(s.flags & kFlagWifi),
-            (unsigned long)s.fw, _name(kUpdateNames, 5, s.update), s.updatePct,
+            _name(kTargetNames, 2, s.target), _b(s.flags & kFlagUsb), _b(s.flags & kFlagUsbData),
+            ibat, used, _b(s.flags & kFlagWifi), (unsigned long)s.fw,
+            _name(kUpdateNames, 5, s.update), s.updatePct,
             s.updateError == (uint8_t)UpdateError::None
                 ? ""
                 : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),

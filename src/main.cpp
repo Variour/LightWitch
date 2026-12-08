@@ -68,6 +68,7 @@
 #include "display/HubLook.h"
 #include "display/HubQuiz.h"
 #include "display/HubSync.h"
+#include "display/HubTechLog.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "update/SdUpdate.h"
@@ -85,6 +86,9 @@ static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
+
+// The technical log on the SD card (docs/techlog.md), makeLarge().
+static display::HubTechLog* hubTechLog = nullptr;
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -1035,6 +1039,17 @@ void setup() {
     };
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.meshHops = []() { return meshRouter->hops(); };
+    // Light 0's brightness after its hardware clamp (applyLedClamp), without
+    // the dimmed mode, which the power report carries as a bit.
+    fio.brightness = []() -> uint8_t {
+        const LightHardwareConfig& l = Config::get().lights[0];
+        auto* g = Config::group(l.groupId);
+        uint32_t b = l.brightnessOverrideEnabled ? l.brightnessOverride
+                     : g                         ? g->light.brightness
+                                                 : 0;
+        b = b * l.brightnessScale / 255u;
+        return b < l.brightnessLimit ? (uint8_t)b : l.brightnessLimit;
+    };
     fio.updateBusy = []() {
         Updater::State s = Updater::status().state;
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
@@ -1098,6 +1113,7 @@ void setup() {
         h.charging = bs.present && bs.state == BatteryMonitor::State::Charging;
         return h;
     });
+    gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
 #ifdef BOARD_BUZZERBOARD
@@ -1125,6 +1141,14 @@ void setup() {
         hubGroups->begin([]() { return _sdCard.fs(); });
         hubLog = makeLarge<display::HubLog>();
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups);
+        hubTechLog = makeLarge<display::HubTechLog>();
+        hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
+        // Members' battery reports and press latency for the technical log.
+        gameSession.bridgeMut().setTechFns(
+            [](const uint8_t* m, const power::Report& r, uint8_t battery) {
+                hubDevices.energy().feed(m, r, battery, millis());
+            },
+            [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
@@ -1669,6 +1693,7 @@ void loop() {
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
+        hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
         hubSync->tick(hubView, gameSession.gatewayActive(), now);
