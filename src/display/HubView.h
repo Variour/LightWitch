@@ -278,6 +278,7 @@ struct HubView {
     bool usbPower = true;
 
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
+    char selfName[16] = {};    // this hub's name (display/HubName.h)
     uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
     bool mainHeard = false;    // tutor: a main hub is in reach
     char mainName[16] = {};    // tutor: its name
@@ -468,6 +469,7 @@ struct HubCmd {
         SessionDelete,  // a: HubView::sessSerial, b: index; frees its questions
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
+        HubName,        // this hub's name, to the name typed (HubUi::takeText)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

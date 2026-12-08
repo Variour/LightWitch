@@ -21,6 +21,17 @@ Two boards run the hub firmware:
 Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd-3.5.md),
 [ESP32-S3 hub](boards/waveshare-esp32-s3-touch-lcd-3.5.md).
 
+### The hub's name
+
+Each hub has a name: the title of its Hub tab and the name the other hubs
+show (`HubSync`). A hub that still has the default
+`light-` name takes one of Hubi, Hubsi, HubiQui, Hubo, Hubert, Hubine,
+Hubbel and Hubertine at its next start, picked by the last byte of its MAC.
+To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
+two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
+at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
+space as "-" (`src/config/HostName.h`, for every device).
+
 ## Run a session at the hub
 
 The hub runs a session and its rounds from its screen, also without a

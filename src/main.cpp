@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <Wire.h>
 #include <esp_heap_caps.h>
+#include <esp_mac.h>
 #include <esp_ota_ops.h>
 #include <esp_wifi.h>
 #include <mbedtls/platform.h>
@@ -21,6 +22,7 @@
 #include "buttons/ButtonManager.h"
 #include "config/BoardProfile.h"
 #include "config/Config.h"
+#include "config/HostName.h"
 #include "events/EventLog.h"
 #include "led/Ws2801Driver.h"
 #include "led/Ws2812bDriver.h"
@@ -69,6 +71,7 @@
 #include "display/HubLink.h"
 #include "display/HubLog.h"
 #include "display/HubLook.h"
+#include "display/HubName.h"
 #include "display/HubQuiz.h"
 #include "display/HubSync.h"
 #include "display/HubTechLog.h"
@@ -631,10 +634,19 @@ static void leaveGameQuiet() {
 }
 #endif
 
+// mDNS under the host name from the device name (src/config/HostName.h).
+static void startMdns() {
+    char host[sizeof(DeviceConfig::deviceName) * 2];
+    hostname::fromName(Config::get().deviceName, host, sizeof(host));
+    if (MDNS.begin(host)) Logger::i("[mdns] http://%s.local", host);
+}
+
 // ── OTA ──────────────────────────────────────────────────────────────────────
 static void setupOta() {
     auto& c = Config::get();
-    ArduinoOTA.setHostname(c.deviceName);
+    char host[sizeof(c.deviceName) * 2];
+    hostname::fromName(c.deviceName, host, sizeof(host));
+    ArduinoOTA.setHostname(host);
     ArduinoOTA.setPort(c.otaPort);
     ArduinoOTA.onStart([]() {
         _otaActive = true;
@@ -648,7 +660,7 @@ static void setupOta() {
     ArduinoOTA.onError(
         [](ota_error_t e) { Logger::e("[ota] error %u: %s", e, Update.errorString()); });
     ArduinoOTA.begin();
-    Logger::i("[ota] ready at %s:%u", c.deviceName, c.otaPort);
+    Logger::i("[ota] ready at %s:%u", host, c.otaPort);
 }
 
 // ── Update trial ──────────────────────────────────────────────────────────────
@@ -761,6 +773,21 @@ void setup() {
         }
     }
     Config::load();
+#if FEATURE_DISPLAY
+    // A hub gets a name from display::hubname in place of the default
+    // "light-" name (owner, 2026-12-08); a name given by hand stays.
+    {
+        uint8_t mac[6] = {};
+        esp_read_mac(mac, ESP_MAC_BASE);
+        char def[sizeof(DeviceConfig::deviceName)];
+        snprintf(def, sizeof(def), "light-%02x%02x%02x", mac[3], mac[4], mac[5]);
+        if (strcmp(Config::get().deviceName, def) == 0) {
+            strlcpy(Config::get().deviceName, display::hubname::factoryName(mac),
+                    sizeof(Config::get().deviceName));
+            Config::save();
+        }
+    }
+#endif
     Logger::setLevel((LogLevel)Config::get().logLevel);
     Logger::i("[sys] firmware %s  device: %s", FW_VERSION, Config::get().deviceName);
     beginUpdateTrial();
@@ -945,8 +972,7 @@ void setup() {
     buttonManager.begin();
     automationManager.setExecutor(&actionExecutor);
 
-    if (!gameQuietBoot && MDNS.begin(Config::get().deviceName))
-        Logger::i("[mdns] http://%s.local", Config::get().deviceName);
+    if (!gameQuietBoot) startMdns();
 
     if (Config::get().otaEnabled && !gameQuietBoot) setupOta();
 #if FEATURE_GAME
@@ -1758,6 +1784,16 @@ void loop() {
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+            } else if (c.kind == display::HubCmd::Kind::HubName) {
+                // Shown at once here and on the other hubs; the host name
+                // follows at the next start.
+                char name[sizeof(DeviceConfig::deviceName)];
+                if (hubUi.takeText(name, sizeof(name)) && display::hubname::valid(name)) {
+                    strlcpy(Config::get().deviceName, name, sizeof(Config::get().deviceName));
+                    if (!Config::save()) Logger::e("[hub] name could not be stored");
+                    hubSync->setName(name);
+                    Logger::i("[hub] name %s", name);
+                }
             } else
                 hubGame.handle(c, now);
         };

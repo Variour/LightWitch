@@ -74,6 +74,8 @@ class HubSync {
 
     uint8_t role() const { return _role; }
     bool tutor() const { return _role == game::kHubRoleTutor; }
+    // A new name for this hub: the next announce carries it.
+    void setName(const char* name) { _copyName(_name, name); }
 
     // A running session of this hub keeps it main (end it first).
     bool setRole(uint8_t r, bool ownSession) {
@@ -309,6 +311,7 @@ class HubSync {
     // session also the session, the round and the devices (the main hub's
     // members first, then the devices this hub hears itself).
     void fillView(HubView& v, uint32_t now) {
+        memcpy(v.selfName, _name, sizeof(v.selfName));
         v.role = _role;
         v.mainHeard = false;
         v.mainName[0] = 0;
