@@ -265,6 +265,29 @@ void planning() {
     assert(display::savedRuntimeMin(600, 30, 0, 2) == 1800);
     assert(display::savedRuntimeMin(0, 167, 0, 1) == 0);
     assert(display::savedRuntimeMin(120, 0, 0, 1) == 0);
+
+    // The level the hub offers: gentle when it reaches the need, else strong.
+    HubDev s;
+    memset(&s, 0, sizeof(s));
+    assert(display::saveOffer(s, 120) == 0);  // no "!"
+    s.warn = HubDev::kWarnNeed;
+    s.saveMin[0] = 130;
+    s.saveMin[1] = 160;
+    assert(display::saveOffer(s, 120) == 1);
+    assert(display::saveOffer(s, 150) == 2);
+    assert(display::saveOffer(s, 200) == 2);  // strong is the most there is
+    s.warn = HubDev::kWarnWeakCell;
+    assert(display::saveOffer(s, 0) == 1);  // weak cell, no need set
+    s.save = 1;
+    assert(display::saveOffer(s, 0) == 2);
+    s.save = 2;
+    assert(display::saveOffer(s, 0) == 0);
+    s.save = 0;
+    s.saveMin[0] = 0;
+    assert(display::saveOffer(s, 120) == 1);  // no estimate yet: gentle first
+    // markWarnings sets it: device 1 is out of the session, device 2 has a weak cell.
+    assert(v.dev[1].saveOffer == 0);
+    assert(v.dev[2].saveOffer == 1);
 }
 
 }  // namespace

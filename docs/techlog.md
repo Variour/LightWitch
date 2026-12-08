@@ -105,6 +105,8 @@ are no teacher, heard and usable, and in a session only its members.
   device, also in a session. `HubDev::save` is the level from its report,
   `HubDev::saveMin` the runtime left estimated for level 1 and 2
   (`savedRuntimeMin`: 16 and 46 mA less drain, from the data sheets).
+  `HubDev::saveOffer` is the level the hub offers at "!": level 1 when it
+  reaches the need (or no need or estimate is there), else level 2.
 
 ## Power saving on the device
 

@@ -88,6 +88,9 @@ struct HubDev {
     // runtime left estimated for level 1 and 2 (savedRuntimeMin), 0 = unknown.
     uint8_t save;
     uint16_t saveMin[2];
+    // The level the hub offers at "!" (saveOffer): 1, or 2 when level 1
+    // does not reach the need (owner, 2026-12-08); 0 = none.
+    uint8_t saveOffer;
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
