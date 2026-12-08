@@ -643,6 +643,7 @@ static void setupOta() {
 // tickUpdateTrial().
 static constexpr uint32_t UPDATE_TRIAL_MS = 20000;
 static bool _updateOnTrial = false;
+static bool _updateRolledBack = false;  // the last new firmware restarted during its trial
 
 extern "C" bool verifyRollbackLater() { return true; }
 
@@ -654,6 +655,18 @@ static void beginUpdateTrial() {
                      state == ESP_OTA_IMG_PENDING_VERIFY;
     if (_updateOnTrial)
         Logger::i("[upd] new firmware on trial for %lu s", (unsigned long)(UPDATE_TRIAL_MS / 1000));
+    // NVS "upd"/"trial": set while a new firmware runs on trial; found set by
+    // the previous firmware, the new one restarted during its trial.
+    Preferences p;
+    if (p.begin("upd", false)) {
+        if (_updateOnTrial) {
+            p.putUChar("trial", 1);
+        } else if (p.getUChar("trial", 0)) {
+            _updateRolledBack = true;
+            p.remove("trial");
+        }
+        p.end();
+    }
     // The PR build that was rolled back counts as not installed, so the next
     // update of that PR installs it again (Updater::installSourceAsync()).
     auto& c = Config::get();
@@ -686,6 +699,11 @@ static void tickUpdateTrial(uint32_t now) {
     if (!_updateOnTrial || now < UPDATE_TRIAL_MS) return;
     _updateOnTrial = false;
     esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    Preferences p;
+    if (p.begin("upd", false)) {
+        p.remove("trial");
+        p.end();
+    }
     if (err == ESP_OK)
         Logger::i("[upd] new firmware confirmed");
     else
@@ -1024,7 +1042,7 @@ void setup() {
     };
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
-    if (_updateOnTrial) fleetManager.updateInstalled(millis());
+    fleetManager.updateAfterRestart(_updateOnTrial, _updateRolledBack, millis());
 
     // Wire the game session (src/game/): participant, bridge and their radio
     // frames, all through the mesh router (src/mesh/MeshRoute.h).

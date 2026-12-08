@@ -51,10 +51,12 @@ enum class UpdateError : uint8_t {
     Lookup = 5,      // the release lookup at GitHub failed
     NoFile = 6,      // the release has no file for this build
     Download = 7,    // the download or writing it to the flash failed
+    RolledBack = 8,  // the new firmware restarted during its trial, the old one runs
+    Restarted = 9,   // the device restarted while it checked or downloaded
 };
 static constexpr const char* kUpdateErrorNames[] = {
-    "none",   "no_wifi",       "wifi_failed", "low_battery",
-    "failed", "lookup_failed", "no_file",     "download_failed"};
+    "none",          "no_wifi", "wifi_failed",     "low_battery", "failed",
+    "lookup_failed", "no_file", "download_failed", "rolled_back", "restarted"};
 static constexpr uint8_t kUpdateErrorCount =
     sizeof(kUpdateErrorNames) / sizeof(kUpdateErrorNames[0]);
 

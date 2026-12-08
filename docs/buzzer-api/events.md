@@ -350,7 +350,7 @@ report and all of them again after the gateway's hello:
 | `firmware` | build id |
 | `update` | last fleet update: `idle`, `checking`, `downloading`, `installing`, `failed` |
 | `progress` | update progress 0-100 |
-| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`), or null |
+| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`, `lookup_failed`, `no_file`, `download_failed`, `rolled_back`, `restarted`), or null |
 | `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
 | `rssi` | signal of its last report at the gateway in dBm |
 | `age` | seconds since that report |

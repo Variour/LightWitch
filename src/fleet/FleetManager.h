@@ -387,11 +387,21 @@ class FleetManager {
     // The bridge sends `update` on the other channels (or is about to): the
     // main loop leaves the channel and the WiFi connection alone meanwhile.
     bool channelSweep() const { return _sweep.held() || _sweepLeaving || _sweep.active(); }
-    // The device restarted into a new firmware (main.cpp): the update result
-    // display shows it.
-    void updateInstalled(uint32_t now) {
-        Logger::i("[fleet] new firmware installed");
-        _showResult(fleet::UpdateResult::Installed, now);
+    // After the restart (main.cpp): the new firmware runs on trial, or the
+    // previous firmware runs again after the new one restarted during its
+    // trial. The update result display shows it, also an update that ended
+    // in a restart while it checked or downloaded.
+    void updateAfterRestart(bool trial, bool rolledBack, uint32_t now) {
+        bool ran = _takeUpdateMark();
+        if (trial) {
+            Logger::i("[fleet] new firmware installed");
+            _showResult(fleet::UpdateResult::Installed, now);
+        } else if (rolledBack || ran) {
+            Logger::w("[fleet] update ended in a restart (reset reason %d)",
+                      (int)esp_reset_reason());
+            _updateFailed(rolledBack ? fleet::UpdateError::RolledBack
+                                     : fleet::UpdateError::Restarted);
+        }
     }
     bool hasLight() const { return _led != nullptr; }
     // Standby: LEDs and LED rail off.
@@ -1365,6 +1375,7 @@ class FleetManager {
             return;
         }
         String tag = src == fleet::Source::Pr ? String("pr-") + pr : String();
+        _setUpdateMark(true);
         _upd = UpdateRun{};
         _upd.running = true;
         _upd.automatic = automatic;
@@ -1402,6 +1413,26 @@ class FleetManager {
         _startUpdate(fleet::Source::Release, 0, true);
     }
 #endif
+
+    // NVS "upd"/"run": set while an update runs, so the restart that ends it
+    // without a new firmware shows as `restarted`.
+    static void _setUpdateMark(bool on) {
+        Preferences p;
+        if (!p.begin("upd", false)) return;
+        if (on)
+            p.putUChar("run", 1);
+        else
+            p.remove("run");
+        p.end();
+    }
+    static bool _takeUpdateMark() {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool on = p.getUChar("run", 0) != 0;
+        if (on) p.remove("run");
+        p.end();
+        return on;
+    }
 
     void _updateFailed(fleet::UpdateError e) {
         _upd = UpdateRun{};
@@ -1485,6 +1516,7 @@ class FleetManager {
                 return;
             case Updater::State::Idle: {
                 Logger::i("[fleet] update: this build is installed already");
+                _setUpdateMark(false);
                 bool automatic = _upd.automatic;
                 _upd = UpdateRun{};
                 if (!automatic) _showResult(fleet::UpdateResult::Current, millis());
@@ -1503,6 +1535,7 @@ class FleetManager {
                 else if (st.fail == Updater::Fail::Download)
                     e = fleet::UpdateError::Download;
                 if (st.error) Logger::w("[fleet] update: %s", st.error);
+                _setUpdateMark(false);
                 if (_upd.automatic)
                     _upd = UpdateRun{};
                 else
