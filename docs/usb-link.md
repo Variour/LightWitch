@@ -47,6 +47,9 @@ do not.
 - `game` and `fleet` need a `hello` first; without it they get the error `no_hello`.
 - While the link is open, log lines stay off the port. The link closes after
   10 s without a line; send `link ping` every few seconds to keep it open.
+- At boot the device sends `{"ns":"link","ev":"boot"}` once, on a line of
+  its own. Its link is closed then: a host that kept the port open across the
+  restart sends `link hello` again.
 - Lines that are not JSON objects with `ns` (boot messages, log lines before
   the link opens) are not part of the protocol.
 

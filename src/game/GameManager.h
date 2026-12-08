@@ -7,6 +7,9 @@
 #include <esp_wifi.h>
 
 #include <functional>
+#if ARDUINO_USB_MODE
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 
 #include "../config/BoardProfile.h"
 #include "../config/Identity.h"
@@ -181,6 +184,7 @@ class GameManager {
         };
 #endif
         _link.begin(&_bridge, &_writer, lio, _mac);
+        _link.announceBoot();
         _hasImu = boardImuIntPin() >= 0;
         if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
         if (quietBoot())
@@ -228,7 +232,7 @@ class GameManager {
         }
         _bridge.tick(now);
         _link.tick(now);
-        _writer.pump();
+        _writer.pump(_link.active(), now);
         _holdChannel(now);
     }
 
@@ -388,14 +392,44 @@ class GameManager {
     struct SerialWriter : game::Link::Writer {
         int availableForWrite() override { return _tx.availableForWrite(); }
         void write(const char* d, size_t n) override { _tx.write(d, n); }
-        void pump() { _tx.pump(); }
+        void pump(bool, uint32_t) { _tx.pump(); }
         game::UsbCdcTx _tx;
+    };
+#elif ARDUINO_USB_MODE
+    // USB Serial/JTAG (C5): its driver moves the send buffer into the USB
+    // FIFO from an interrupt that write() and flush() arm, and the link
+    // writes only into free room. While the link is open and the buffer has
+    // had no room for a line for kKickMs, send what the FIFO holds and arm
+    // that interrupt, once per kKickMs: the first step of HWCDC::flush(),
+    // keeping what waits in the buffer.
+    struct SerialWriter : game::Link::Writer {
+        int availableForWrite() override { return Serial.availableForWrite(); }
+        void write(const char* d, size_t n) override { Serial.write((const uint8_t*)d, n); }
+        void pump(bool linkOpen, uint32_t now) {
+            if (!linkOpen || Serial.availableForWrite() >= (int)game::kEventLineMax) {
+                _fullSince = 0;
+                return;
+            }
+            if (_fullSince == 0) {
+                _fullSince = now | 1;
+                return;
+            }
+            if (now - _fullSince < kKickMs) return;
+            _fullSince = now | 1;
+            portENTER_CRITICAL(&_kickMux);  // the USB interrupt runs on this core
+            usb_serial_jtag_ll_txfifo_flush();
+            usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+            portEXIT_CRITICAL(&_kickMux);
+        }
+        static constexpr uint32_t kKickMs = 1000;
+        uint32_t _fullSince = 0;  // 0: room for a line
+        portMUX_TYPE _kickMux = portMUX_INITIALIZER_UNLOCKED;
     };
 #else
     struct SerialWriter : game::Link::Writer {
         int availableForWrite() override { return Serial.availableForWrite(); }
         void write(const char* d, size_t n) override { Serial.write((const uint8_t*)d, n); }
-        void pump() {}
+        void pump(bool, uint32_t) {}
     };
 #endif
 

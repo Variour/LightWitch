@@ -130,6 +130,13 @@ class Link : public Bridge::Listener {
         return true;
     }
 
+    // Once at boot: a host that kept the port open across the restart says
+    // `link hello` again on this line. It starts on a line of its own.
+    void announceBoot() {
+        static const char kLine[] = "\n{\"ns\":\"link\",\"ev\":\"boot\"}\n";
+        _write(kLine, sizeof(kLine) - 1);
+    }
+
     // Log output stays off the port while a link session is open.
     bool active() const { return _active; }
     // A `link hello` succeeded since the link opened.
