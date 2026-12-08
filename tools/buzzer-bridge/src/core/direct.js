@@ -5,7 +5,8 @@
 // tilt "tilt".
 // Players who play anonymously take no part.
 import { ApiError, bad } from './errors.js';
-import { ALL_KEYS, keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
+import { requireCaps } from './caps.js';
+import { ALL_KEYS, KEYS, keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
 import { checkLine, colorHex, needFeature, PALETTE } from './scene.js';
 
 export const MAX_DIRECT = 60; // players in direct mode at once
@@ -155,6 +156,7 @@ export class Direct {
       if (!Array.isArray(keys) || keys.length < 1 || !keys.every((k) => ALL_KEYS.includes(k)) || new Set(keys).size !== keys.length)
         throw bad(`keys must list keys of ${ALL_KEYS.join(', ')}, each once`);
       if (args.restart !== undefined && typeof args.restart !== 'boolean') throw bad('restart must be a boolean');
+      this._needSide(n, keys, 'direct.beat');
       Object.assign(cmd, { period: p, color: color(args.color, 'color'), perfect: args.perfect, good: args.good, keys: keys.map(keyToGateway) });
       if (args.restart) cmd.restart = true;
     }
@@ -174,6 +176,7 @@ export class Direct {
     } else {
       if (!ALL_KEYS.includes(args.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
       if (!isInt(args.ms) || args.ms < HOLD_MS_MIN || args.ms > HOLD_MS_MAX) throw bad(`ms must be ${HOLD_MS_MIN}-${HOLD_MS_MAX}, or null to end the hold`);
+      this._needSide(n, [args.key], 'direct.hold');
       Object.assign(cmd, { key: keyToGateway(args.key), ms: args.ms, color: color(args.color ?? 'white', 'color') });
     }
     needFeature(this.core, 'beat');
@@ -195,6 +198,7 @@ export class Direct {
       if (args.zero !== undefined && typeof args.zero !== 'boolean') throw bad('zero must be a boolean');
       const others = [...this.local].filter(([m, l]) => m !== n && l.tilt).length;
       if (others >= MAX_TILT) throw new ApiError('busy', `at most ${MAX_TILT} players with tilt at once`);
+      requireCaps(this.core.players.get(n), ['tilt'], 'direct.tilt');
       cmd.hz = args.hz;
       if (args.zero) cmd.zero = true;
     }
@@ -211,6 +215,11 @@ export class Direct {
     if (!isInt(n)) throw bad('player must be a number');
     if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.begin)`);
     return n;
+  }
+
+  // The trigger keys need a board with side keys (capability `side`).
+  _needSide(n, keys, what) {
+    if (keys.some((k) => !KEYS.includes(k))) requireCaps(this.core.players.get(n), ['side'], what);
   }
 
   _local(n) {

@@ -12,6 +12,14 @@ async function until(t, at) {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
+// Gives player n's virtual buzzer side keys (capability `side`).
+async function side(t, n) {
+  const d = t.bridge.sim.devices.find((x) => x.n === n);
+  d.caps = [...d.caps, 'side'];
+  t.bridge.sim._deviceLine(d);
+  await t.tick(50);
+}
+
 async function direct(opts = {}) {
   const t = await ready({ named: 2, anonymous: 0, ...opts });
   const [a, b] = named(t);
@@ -106,6 +114,7 @@ test('direct.beat: the buzzer fills its column and rates each press against the 
 
 test('direct.beat: a new period from the next full moment on, restart, keys, the end', async () => {
   const { t, a } = await direct();
+  await side(t, a);
   const t0 = t.clock.now();
   await t.run('direct.beat', { player: a, period: 1000, color: 'white', perfect: 50, good: 120 });
   await until(t, t0 + 300);
@@ -156,14 +165,21 @@ test('direct.beat checks its arguments and needs the feature beat', async () => 
   assert.equal((await beat({ keys: [] })).error.code, 'bad_args');
   assert.equal((await beat({ restart: 'yes' })).error.code, 'bad_args');
   assert.equal((await beat({ player: b })).error.code, 'bad_phase', 'not in direct mode');
+  let e = (await beat({ keys: ['buzz', 'l1'] })).error;
+  assert.deepEqual([e.code, e.message], ['unsupported', `player ${a} has no side for direct.beat`], 'trigger keys need side keys');
+  assert.equal((await t.run('direct.hold', { player: a, key: 'r2', ms: 1000 })).error.code, 'unsupported');
+  await side(t, a);
+  assert.deepEqual((await beat({ keys: ['l1'] })).data, {});
+  assert.deepEqual((await t.run('direct.hold', { player: a, key: 'r2', ms: 1000 })).data, {});
   t.bridge.link.hello.caps = ['direct', 'scene'];
-  const e = (await beat({})).error;
+  e = (await beat({})).error;
   assert.deepEqual([e.code, e.message], ['unsupported', 'the gateway firmware has no beat and hold in direct mode yet']);
   assert.equal((await t.run('direct.hold', { player: a, key: 'center', ms: 1000 })).error.code, 'unsupported');
 });
 
 test('direct.hold: the column fills while the key is held, then flashes white', async () => {
   const { t, a } = await direct();
+  await side(t, a);
   await t.run('direct.leds', { player: a, column: 'blue' });
   assert.deepEqual((await t.run('direct.hold', { player: a, key: 'center', ms: 1000 })).data, {});
   await t.tick(50);

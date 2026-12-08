@@ -68,15 +68,15 @@ export async function joined(hub, count) {
 
 /**
  * A bridge with the simulator and an open session: named players play
- * visibly, anonymous ones chose anonymous.
+ * visibly, anonymous ones chose anonymous; board: the named players' board.
  * @returns {Promise<{bridge, hub, named: number[], anonymous: number[]}>}
  */
-export async function session(t, { named = 3, anonymous = 0, anonymity } = {}) {
+export async function session(t, { named = 3, anonymous = 0, anonymity, board } = {}) {
   const bridge = await startBridge('--simulate', '0');
   t.after(() => bridge.stop());
   const hub = await open(bridge.url);
   t.after(() => hub.close());
-  if (named) await hub.sim.add({ count: named, named: true });
+  if (named) await hub.sim.add({ count: named, named: true, board });
   if (anonymous) await hub.sim.add({ count: anonymous, named: false });
   await hub.openSession({ anonymity });
   const players = await joined(hub, named + anonymous);

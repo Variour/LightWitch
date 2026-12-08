@@ -307,7 +307,7 @@ With the bridge running `--simulate` ([Simulator](simulator.md)):
 
 | Method | Command |
 |---|---|
-| `hub.sim.add({count, named, lead})` | `sim.add` |
+| `hub.sim.add({count, named, lead, board, caps})` | `sim.add` |
 | `hub.sim.press(player, key)` | `sim.press`; `player` is a number, or the mac of a virtual buzzer |
 | `hub.sim.key(player, key, edge)` | `sim.key`; `edge` is `'down'` or `'up'` |
 | `hub.sim.tilt(player, x, y)` | `sim.tilt` |

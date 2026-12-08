@@ -426,7 +426,6 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `unsupported` | the gateway does not have the feature the command needs, or a player lacks the capability (`caps`) it needs |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player, waiting buzzer or virtual buzzer |
-| `unsupported` | the gateway firmware lacks the feature (`gateway.features`) |
 | `anonymous` | the player plays anonymously and takes no part in direct mode |
 | `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
 

@@ -205,7 +205,7 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 
 | Member | Command | Returns |
 |---|---|---|
-| `hub.sim.add(count=None, named=None, lead=None)` | `sim.add` | `{added}` |
+| `hub.sim.add(count=None, named=None, lead=None, board=None, caps=None)` | `sim.add` | `{added}` |
 | `hub.sim.press(player, key)` | `sim.press` | `{}`; `player` is a number or a buzzer's mac |
 | `hub.sim.key(player, key, edge)` | `sim.key` | `{}`; `edge` is `down` or `up` |
 | `hub.sim.tilt(player, x, y)` | `sim.tilt` | `{}` |

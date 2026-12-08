@@ -746,14 +746,21 @@ class Simulator:
         count: int | None = None,
         named: bool | float | None = None,
         lead: bool | None = None,
+        board: str | None = None,
+        caps: list[str] | None = None,
     ) -> dict[str, Any]:
         """Add virtual buzzers (``sim.add``). Returns ``{added}``.
 
         ``count`` 1-200; ``named`` True (plays visibly), False (chose
         anonymous) or the share 0-1 of visible players; ``lead`` adds lead
-        devices.
+        devices; ``board`` the board they report (default ``sim``, e.g.
+        ``buzzerboard-rev2``); ``caps`` the capability words they report
+        (default the board's).
         """
-        return self._hub.cmd("sim.add", _given(count=count, named=named, lead=lead))
+        return self._hub.cmd(
+            "sim.add",
+            _given(count=count, named=named, lead=lead, board=board, caps=caps),
+        )
 
     def press(self, player: int | str, key: str) -> dict[str, Any]:
         """Press ``key`` on a virtual buzzer (``sim.press``).

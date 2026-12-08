@@ -16,10 +16,12 @@ export class Simulator {
    * @param {number} [options.count] 1-200, default 1
    * @param {boolean|number} [options.named] true: plays visibly, false: chose anonymous, or the share 0-1 of visible ones
    * @param {boolean} [options.lead] add lead devices
+   * @param {string} [options.board] the board they report, default `sim`, e.g. `buzzerboard-rev2`
+   * @param {string[]} [options.caps] the capability words they report, default the board's
    * @returns {Promise<{added: number}>}
    */
-  add({ count, named, lead } = {}) {
-    return this._hub.cmd('sim.add', { count, named, lead });
+  add({ count, named, lead, board, caps } = {}) {
+    return this._hub.cmd('sim.add', { count, named, lead, board, caps });
   }
 
   /**
