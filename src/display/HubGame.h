@@ -132,6 +132,9 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::ChargeAll:
                 _devs->all(fleet::Op::Charge, c.a ? 1 : 0, now);
                 return;
+            case HubCmd::Kind::Need:
+                _devs->setNeed(c.b);
+                return;
             case HubCmd::Kind::Mode:
                 return _setSecret(c.a != 0);
             case HubCmd::Kind::Ask:
@@ -165,6 +168,7 @@ class HubGame : public game::Bridge::Listener {
                 _devs->equip(c.mac, c.a, c.b, now);
                 return;
             case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
+            case HubCmd::Kind::ShowWeakest:
             case HubCmd::Kind::JoinStart:  // main.cpp: the radio core
             case HubCmd::Kind::JoinStop:
             case HubCmd::Kind::Role:  // main.cpp: it goes to HubSync

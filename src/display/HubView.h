@@ -78,6 +78,12 @@ struct HubDev {
     // (HubEnergy::fullRuntimeMin), for choosing the target.
     uint16_t fullStoreMin;
     uint16_t fullEventMin;
+    // Why the hub marks it with "!" (kWarn* bits, docs/techlog.md): its
+    // runtime left is below HubView::needMin, or its learned capacity is
+    // well below the others'.
+    uint8_t warn;
+    static constexpr uint8_t kWarnNeed = 1u << 0;
+    static constexpr uint8_t kWarnWeakCell = 1u << 1;
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -142,6 +148,10 @@ struct HubView {
     // event target, 0 = no device.
     uint16_t fleetStoreMin = 0;
     uint16_t fleetEventMin = 0;
+    // How long the event still runs, in minutes (HubCmd Need), 0 = not set;
+    // shortCount = devices whose runtime left is below it.
+    uint16_t needMin = 0;
+    uint8_t shortCount = 0;
 
     // Round
     game::RoundType type = game::RoundType::Idle;
@@ -420,6 +430,8 @@ struct HubCmd {
         // a: fleet::Target, to every device outside a session (devices in a
         // session keep theirs)
         ChargeAll,
+        Need,         // b: minutes the event still runs, 0 = not set (HubView::needMin)
+        ShowWeakest,  // a: count, b: seconds; the devices with the least runtime blink
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

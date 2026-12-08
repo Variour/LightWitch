@@ -7,6 +7,7 @@
 #include "../fleet/FleetManager.h"
 #include "../game/GameManager.h"
 #include "HubEnergy.h"
+#include "HubPlan.h"
 #include "HubView.h"
 
 namespace display {
@@ -135,6 +136,22 @@ class HubDevices {
     HubEnergy& energy() { return _energy; }
     const HubEnergy& energy() const { return _energy; }
 
+    // How long the event still runs (HubCmd Need), 0 = not set; until the
+    // hub restarts.
+    void setNeed(uint16_t minutes) { _needMin = minutes; }
+
+    // The `count` devices on battery that run out first blink for `seconds`
+    // (op identify, also in a session), to bring them for charging. Devices
+    // without a runtime yet rank by their battery percent. Returns how many.
+    uint8_t showWeakest(const HubView& v, uint8_t count, uint8_t seconds, uint32_t now) {
+        uint8_t pick[fleet::kMaxTargets];
+        uint8_t n = weakestDevs(v, count < fleet::kMaxTargets ? count : fleet::kMaxTargets, pick);
+        if (!n) return 0;
+        uint8_t targets[fleet::kMaxTargets][6];
+        for (uint8_t j = 0; j < n; j++) memcpy(targets[j], v.dev[pick[j]].mac, 6);
+        return _fleet->command(fleet::Op::Identify, seconds, 0, targets, n, now) ? n : 0;
+    }
+
     // ── View ─────────────────────────────────────────────────────────────────
     // Fills the device list of v; call after HubView::fillSession().
     void fill(HubView& v, const game::Bridge& b, uint32_t now) {
@@ -144,6 +161,8 @@ class HubDevices {
         v.weakest = -1;
         v.storeTarget = 0;
         v.fleetStoreMin = v.fleetEventMin = 0;
+        v.needMin = _needMin;
+        v.shortCount = 0;
         uint16_t fleetMa = _energy.fleetSessionMa();
         const game::Bridge::RoundModel& r = b.roundModel();
         bool resolved = v.session && r.type == game::RoundType::Choice &&
@@ -303,14 +322,13 @@ class HubDevices {
         // The weakest device after sorting, so the index holds.
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& h = v.dev[i];
-            if (!h.runtimeMin || h.teacher) continue;
-            if (h.state != HubDev::State::Playing && h.state != HubDev::State::Nearby) continue;
-            if (v.session && !h.inSession) continue;
+            if (!h.runtimeMin || !plannedDev(v, h)) continue;
             if (v.weakest < 0 || h.runtimeMin < v.weakestMin) {
                 v.weakest = (int16_t)i;
                 v.weakestMin = h.runtimeMin;
             }
         }
+        markWarnings(v, _needMin);
 
         v.pairing = _pairing;
         v.pairLen = (uint8_t)(1 + kPairDirections);
@@ -346,6 +364,7 @@ class HubDevices {
     Known* _known = nullptr;
     uint32_t _lastAsk = 0;
     HubEnergy _energy;
+    uint16_t _needMin = 0;
 
     bool _joinPending = false;
     uint8_t _joinMac[6] = {};

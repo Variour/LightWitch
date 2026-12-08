@@ -1721,6 +1721,8 @@ void loop() {
         auto run = [now](const display::HubCmd& c) {
             if (c.kind == display::HubCmd::Kind::UpdateAll)
                 hubDevices.updateOutdated(hubView, now);
+            else if (c.kind == display::HubCmd::Kind::ShowWeakest)
+                hubDevices.showWeakest(hubView, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
             else if (c.kind == display::HubCmd::Kind::JoinStart)
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)

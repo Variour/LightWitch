@@ -83,6 +83,24 @@ runtime, teachers left out, in a session only its members), `storeTarget`
 (devices on store) and `fleetStoreMin`/`fleetEventMin` (the weakest device's
 full-charge runtime per target).
 
+## Planning on the hub
+
+`src/display/HubPlan.h` works on the device list. It counts devices that
+are no teacher, heard and usable, and in a session only its members.
+
+- **Need**: `HubCmd::Kind::Need` (b: minutes the event still runs, 0 = not
+  set) sets `HubView::needMin` until the hub restarts.
+- **"!"** (`HubDev::warn`): bit 0 when the runtime left is below the need,
+  bit 1 when the learned capacity is below 75 % of the median of the
+  devices with one (from three devices on). `HubView::shortCount` counts
+  the devices below the need.
+- **Weakest to charge**: `HubCmd::Kind::ShowWeakest` (a: count, b: seconds)
+  makes the devices on battery that run out first blink (op `identify`,
+  also in a session). A device without a runtime yet ranks by its battery
+  percent with 4500 mAh and 170 mA.
+- **Charge target**: `HubCmd::Kind::ChargeAll` (a: 0 store, 1 event) sets
+  every device outside a session; one device with `HubDevOp::Charge`.
+
 ## Files on the SD card
 
 One file per day, `/technik/YYYY-MM-DD.csv`, or `/technik/ohne-datum.csv`

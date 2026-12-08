@@ -1,7 +1,9 @@
 // Host test: the hub's battery view (src/display/HubEnergy.h): reports
 // counted once, the mean discharge current on battery only, the capacity
 // learned from the charge used, the runtime left, the runtime of a full
-// charge per charge target, and the minute's sums for the technical log.
+// charge per charge target, and the minute's sums for the technical log;
+// the planning on the device list (src/display/HubPlan.h): "!" against the
+// need and for a weak cell, the weakest devices to bring for charging.
 // Build and run from the repository root:
 //   g++ -std=c++17 -Wall -Wextra -Werror -I src test/host/hub_energy_test.cpp -o /tmp/het
 //   /tmp/het
@@ -10,6 +12,7 @@
 #include <string.h>
 
 #include "../../src/display/HubEnergy.h"
+#include "../../src/display/HubPlan.h"
 
 using display::HubEnergy;
 using energy::Report;
@@ -185,6 +188,74 @@ void fullTable() {
     assert(e.find(mac));
 }
 
+using display::HubDev;
+using display::HubView;
+
+HubDev& dev(HubView& v, uint8_t id, HubDev::State st, uint16_t runtime, uint8_t battery) {
+    HubDev& h = v.dev[v.devCount++];
+    memset(&h, 0, sizeof(h));
+    h.mac[5] = id;
+    h.state = st;
+    h.runtimeMin = runtime;
+    h.battery = battery;
+    return h;
+}
+
+void planning() {
+    HubView v;
+    v.devCount = 0;
+    dev(v, 0, HubDev::State::Nearby, 300, 80).capMah = 4400;
+    dev(v, 1, HubDev::State::Nearby, 90, 30).capMah = 4500;
+    dev(v, 2, HubDev::State::Nearby, 200, 70).capMah = 3000;  // weak cell
+    dev(v, 3, HubDev::State::Nearby, 60, 20).teacher = true;   // not planned
+    dev(v, 4, HubDev::State::Nearby, 0, 10).usb = true;        // charging
+    dev(v, 5, HubDev::State::Nearby, 0, 25);                   // no runtime yet
+    dev(v, 6, HubDev::State::Gone, 10, 5);
+    dev(v, 7, HubDev::State::Nearby, 0, 0xFF).capMah = 4300;   // nothing known
+
+    // No need set: only the weak cell (3000 < 75 % of the median 4400).
+    display::markWarnings(v, 0);
+    assert(v.shortCount == 0);
+    assert(v.dev[2].warn == HubDev::kWarnWeakCell);
+    for (uint8_t i : {0, 1, 3, 4, 5, 6, 7}) assert(v.dev[i].warn == 0);
+
+    // Two hours to go: device 1 (90 min) and device 2 (200 min, no) ...
+    for (uint8_t i = 0; i < v.devCount; i++) v.dev[i].warn = 0;
+    display::markWarnings(v, 120);
+    assert(v.shortCount == 1);
+    assert(v.dev[1].warn == HubDev::kWarnNeed);
+    assert(v.dev[3].warn == 0);  // teacher
+    assert(v.dev[6].warn == 0);  // gone
+    // ... in a session only its members count.
+    for (uint8_t i = 0; i < v.devCount; i++) v.dev[i].warn = 0;
+    v.session = true;
+    v.dev[0].inSession = true;
+    display::markWarnings(v, 120);
+    assert(v.shortCount == 0 && v.dev[1].warn == 0);
+    v.session = false;
+
+    // Fewer than three capacities: no weak cell.
+    HubView w;
+    w.devCount = 0;
+    dev(w, 0, HubDev::State::Nearby, 300, 80).capMah = 4400;
+    dev(w, 1, HubDev::State::Nearby, 300, 80).capMah = 2000;
+    display::markWarnings(w, 0);
+    assert(w.dev[1].warn == 0);
+
+    // The weakest to bring for charging: device 5 ranks by its battery
+    // (25 % of 4500 mAh at 170 mA = 397 min); no teacher, none on USB.
+    uint8_t pick[HubView::kMaxDevs];
+    uint8_t n = display::weakestDevs(v, 3, pick);
+    assert(n == 3);
+    assert(pick[0] == 1 && pick[1] == 2 && pick[2] == 0);
+    n = display::weakestDevs(v, 5, pick);
+    assert(n == 4);
+    assert(pick[0] == 1 && pick[1] == 2 && pick[2] == 0 && pick[3] == 5);
+    assert(display::weakestDevs(v, 0, pick) == 0);
+    n = display::weakestDevs(v, 1, pick);
+    assert(n == 1 && pick[0] == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -194,6 +265,7 @@ int main() {
     fullCharge();
     latency();
     fullTable();
+    planning();
     printf("hub_energy_test: ok\n");
     return 0;
 }
