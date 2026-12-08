@@ -422,6 +422,7 @@ Presets of `did start`:
 | `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
 | `buzz` | race on the buzz key (white); never `anonymous` |
 | `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
+| `pick`, `count`, `cols` | a pick round over the figures on the hub's card (see "Pick rounds and avatars"); the hub does not count it as a round |
 
 - `seconds`: the hub closes the round after that time and sends `did close`.
   In `choice` and `scale` the devices without an answer see the time run
@@ -850,6 +851,77 @@ start, lets go after it, and the console decides who wins.
   does not leave the session; the 3 s of the leave combination count from
   the close on.
 - On the radio: `roundType` 5.
+
+### Pick rounds and avatars (`"type":"pick"`, owner 2026-12-08)
+
+For events with neutral devices that all look alike: in a pick round every
+player picks an avatar (a figure of the application) with the keys. The
+bridge runs the round itself and keeps each device's avatar for the
+session. What an avatar shows (name, picture, figure) is the
+application's; the bridge knows numbers 1-250 and, per number, a look for
+the device's LEDs.
+
+`{"ns":"game","cmd":"round","round":23450,"type":"pick","phase":"open","count":24,"cols":6}`
+
+- `count` (1-100): the avatars 1 to `count`; `cols` (1-20): the columns of
+  the grid the console draws them on, row by row. Leave out `keys`,
+  `input` and `anonymous`; the bridge sets the four directions and Enter
+  (white). Phases as for other rounds; `count` and `cols` are fixed while
+  the round runs.
+- Each device has a frame on the grid. It starts on the device's own
+  avatar, else on the first avatar that no device has and no other frame
+  stands on; a device that joins during the round gets its frame then. A
+  direction moves the frame one place and stops at the edge, Enter takes the
+  avatar under the frame unless another device has it (the first one wins).
+  Enter on another free avatar swaps the device's avatar. Presses go to the
+  bridge only, there are no `key` lines.
+- On every change the bridge writes one `pick` line per device:
+
+`{"ns":"game","ev":"pick","n":7,"round":23450,"at":5,"avatar":3,"mark":["red","blue"]}`
+
+| Field | Meaning |
+|---|---|
+| `n` | device number |
+| `at` | the avatar under its frame |
+| `avatar` | its avatar, 0 = none yet |
+| `mark` | the colour mark of its frame, as on its ring (see "Colour marks in move rounds"); draw the frame in these colours |
+
+- The avatar stays with the device for the session, also through renumbering,
+  and ends with its release or the session. `device` lines carry it as
+  `"avatar":3`, left out while there is none.
+- `game state` reports the round as `"type":"pick"`. On the radio it is a
+  move round (`roundType` 4) with a colour mark for every device.
+
+Set or take away a device's avatar, for example to restore them after the
+bridge restarted (any time in a session, also for a number that has not
+joined yet):
+
+`{"ns":"game","cmd":"avatar","n":7,"avatar":3}` → `{"ns":"game","ev":"avatar","n":7,"avatar":3}`
+
+- `avatar` 0 takes it away. An avatar another device has gives `bad_field`
+  ("another device has this avatar").
+
+The look of each avatar on the devices (owner, 2026-12-08: the figure's
+colours and pulsing), up to 6 per line:
+
+`{"ns":"game","cmd":"looks","first":1,"looks":[{"a":"#ff7000","b":"#ffd000","pattern":"breathe","tempo":"slow"},null]}` → `{"ns":"game","ev":"looks","first":1,"count":2}`
+
+| Field | Meaning |
+|---|---|
+| `a`, `b` | colours: `a` at both ends of the column, `b` in its middle |
+| `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
+| `tempo` | `slow`, `medium` or `fast`; `medium` when left out |
+
+- `null` drops that avatar's look. The bridge keeps the looks until it
+  restarts; send them after `link hello`.
+- Device display: in a pick round the column shows the look of the avatar
+  under the frame (dimmed while it is not the device's own), the ring the
+  frame's colour mark. Taking an avatar lights the ring green for 1 s and
+  the look at full brightness. Between rounds a device with an avatar and a
+  look lets its column breathe softly in that look.
+- On the radio the bridge sends the looks as `QuizLooks` (type 63) after
+  each `QuizState` page of an idle state or a pick round.
+- `link hello` lists `"avatar"` in `caps`.
 
 ## Device states (Buzzerboard, outside a game session)
 

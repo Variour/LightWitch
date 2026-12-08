@@ -27,6 +27,7 @@ static constexpr uint8_t kMsgQuizLive = 49;
 // 50-53 are the mesh frames (src/mesh/MeshRoute.h), 60 FleetInfo; 54-59 and 61
 // are taken by the direct mode frames.
 static constexpr uint8_t kMsgQuizMarks = 62;
+static constexpr uint8_t kMsgQuizLooks = 63;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -263,15 +264,54 @@ struct __attribute__((packed)) QuizMarksMsg {
 static constexpr size_t kQuizMarksHeadLen = offsetof(QuizMarksMsg, mark);
 static_assert(kQuizMarksHeadLen == 19, "QuizMarksMsg layout");
 
+// The look a device shows for an avatar (owner, 2026-12-08), as the bridge
+// sends it: colours a and b, and in style the Pattern (bits 0-3), the Tempo
+// (bits 4-5) and what the look is to the device now (bits 6-7). Style 0:
+// no look.
+struct __attribute__((packed)) QuizLook {
+    uint8_t a[3];  // r, g, b
+    uint8_t b[3];
+    uint8_t style;
+};
+static_assert(sizeof(QuizLook) == 7, "QuizLook layout");
+// QuizLook style bits 6-7: the avatar under the device's frame in a pick
+// round, not its own (a preview), or the device's own avatar.
+static constexpr uint8_t kLookPreview = 1 << 6;
+static constexpr uint8_t kLookOwn = 1 << 7;
+inline Pattern lookPattern(uint8_t style) {
+    uint8_t p = style & 0x0F;
+    return p < kPatternCount ? (Pattern)p : Pattern::None;
+}
+inline Tempo lookTempo(uint8_t style) {
+    uint8_t t = (style >> 4) & 0x03;
+    return t < kTempoCount ? (Tempo)t : Tempo::Medium;
+}
+
+// Bridge -> devices, right after each QuizState page of an idle state or a
+// pick round in which any device has a look: the look each number of that
+// page shows now.
+static constexpr uint8_t kLooksPerFrame = 32;
+struct __attribute__((packed)) QuizLooksMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;
+    uint16_t first;  // first number covered by look
+    uint8_t count;   // entries in look, at most kLooksPerFrame
+    QuizLook look[kLooksPerFrame];
+};
+static constexpr size_t kQuizLooksHeadLen = offsetof(QuizLooksMsg, look);
+static_assert(kQuizLooksHeadLen == 19, "QuizLooksMsg layout");
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizMarksMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
+static_assert(sizeof(QuizLooksMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
-           type == kMsgQuizMarks;
+           type == kMsgQuizMarks || type == kMsgQuizLooks;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
@@ -308,6 +348,12 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             if (len < kQuizMarksHeadLen) return false;
             uint8_t count = d[offsetof(QuizMarksMsg, count)];
             return count <= kEchoPageSize && len == kQuizMarksHeadLen + count;
+        }
+        case kMsgQuizLooks: {
+            if (len < kQuizLooksHeadLen) return false;
+            uint8_t count = d[offsetof(QuizLooksMsg, count)];
+            return count <= kLooksPerFrame &&
+                   len == kQuizLooksHeadLen + (size_t)count * sizeof(QuizLook);
         }
         case kMsgQuizKeys: {
             if (len < kQuizKeysHeadLen) return false;

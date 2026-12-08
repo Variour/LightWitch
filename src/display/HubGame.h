@@ -45,11 +45,20 @@ class HubGame : public game::Bridge::Listener {
         if (now - _savedCheckAt >= kSaveCheckMs) {
             _savedCheckAt = now;
             _saveSession();
+            _saveAvatars();
         }
     }
 
     // No console: the hub leads.
     bool leads() const { return !_game->gatewayActive(); }
+
+    // The figures players pick from in a pick round (owner, 2026-12-08):
+    // figures 1-count on a grid of cols columns, as the screen shows them;
+    // count 0 = none (no pick round).
+    void setFigures(uint8_t count, uint8_t cols) {
+        _pickCount = count > game::kPickMaxCount ? game::kPickMaxCount : count;
+        _pickCols = cols < 1 ? 1 : cols > game::kPickMaxCols ? game::kPickMaxCols : cols;
+    }
 
     // Fields of the view that only the hub knows.
     void fillView(HubView& v) const {
@@ -58,6 +67,8 @@ class HubGame : public game::Bridge::Listener {
         v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
         v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
+        v.avatarsPick = _avatarsPick;
+        v.pickReady = _pickCount != 0;
         _fillQuiz(v);
     }
 
@@ -142,6 +153,11 @@ class HubGame : public game::Bridge::Listener {
                 if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
                 _quizEmpty = false;
                 return;
+            case HubCmd::Kind::Avatars:
+                return _setAvatarsPick(c.a != 0);
+            case HubCmd::Kind::PickStart:
+                _quizStop(now);
+                return _queuePick(now);
             case HubCmd::Kind::None:
                 return;
         }
@@ -251,6 +267,14 @@ class HubGame : public game::Bridge::Listener {
     HubPreset _pendingPreset = HubPreset::Choice4;
     uint8_t _pendingSeconds = 0;
 
+    bool _pendingPick = false;  // the waiting round is a pick round
+
+    // Avatars (owner, 2026-12-08): "wählen" starts a pick round with the
+    // session; the figures come from the card (setFigures).
+    bool _avatarsPick = false;
+    uint8_t _pickCount = 0, _pickCols = 0;
+    uint32_t _avatarsHash = 0;  // of the avatars stored with the session
+
     // The hub's time limit of its round.
     uint32_t _closeAt = 0;  // 0 = none
     uint16_t _timedRound = 0;
@@ -299,6 +323,7 @@ class HubGame : public game::Bridge::Listener {
         }
         _saveSession();
         _game->link()->sendSession();
+        if (_avatarsPick && leads()) _queuePick(now);
     }
 
     void _resume(uint32_t now) {
@@ -312,6 +337,7 @@ class HubGame : public game::Bridge::Listener {
         }
         _game->link()->setSecret(_secret);
         Logger::i("[hub] session %u resumed on ch %u", _storedSession, _storedChannel);
+        _restoreAvatars(now);
     }
 
     void _setLogin(bool on, uint32_t now) {
@@ -477,9 +503,42 @@ class HubGame : public game::Bridge::Listener {
         _pendingCmd = _preset(p, anon);
         _pendingPreset = p;
         _pendingSeconds = seconds;
+        _pendingPick = false;
         _pending = true;
         _pendingSince = now;
         _tickPendingStart(now);
+    }
+
+    // A pick round over the card's figures; it does not count as a round
+    // and "next" does not repeat it.
+    void _queuePick(uint32_t now) {
+        if (!_session() || !_pickCount) return;
+        game::Bridge::RoundCmd c;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        do {
+            c.round = (uint16_t)(1 + esp_random() % 65535);
+        } while (c.round == r.id);
+        c.type = game::RoundType::Move;
+        c.phase = game::Phase::Open;
+        c.pick = true;
+        c.pickCount = _pickCount;
+        c.pickCols = _pickCols;
+        game::Bridge::pickKeys(c);
+        _pendingCmd = c;
+        _pendingSeconds = 0;
+        _pendingPick = true;
+        _pending = true;
+        _pendingSince = now;
+        _tickPendingStart(now);
+    }
+
+    void _setAvatarsPick(bool on) {
+        _avatarsPick = on;
+        Preferences p;
+        if (p.begin(NVS_NS, false)) {
+            p.putBool("avpick", on);
+            p.end();
+        }
     }
 
     void _again(uint32_t now) {
@@ -498,6 +557,14 @@ class HubGame : public game::Bridge::Listener {
         _pending = false;
         game::Bridge::RoundCmd& c = _pendingCmd;
         if (!_apply(c, now)) return;
+        _closeAt = 0;
+        if (_pendingPick) {
+            _emit(
+                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"start\",\"round\":%u,"
+                "\"preset\":\"pick\",\"count\":%u,\"cols\":%u}\n",
+                c.round, c.pickCount, c.pickCols);
+            return;
+        }
         _countRound(c.round);
         char extra[48] = "";
         size_t len = 0;
@@ -564,6 +631,9 @@ class HubGame : public game::Bridge::Listener {
         c.tilt = r.tilt;
         c.hasStart = r.hasStart;
         c.start = r.start;
+        c.pick = r.pick;
+        c.pickCount = r.pickCount;
+        c.pickCols = r.pickCols;
         return c;
     }
 
@@ -778,6 +848,7 @@ class HubGame : public game::Bridge::Listener {
         _roundNo = p.getUShort("rno", 0);
         _roundId = p.getUShort("rid", 0);
         _secret = p.getBool("secret", false);
+        _avatarsPick = p.getBool("avpick", false);
         p.end();
         _restore = _storedSession != 0 && _storedChannel >= game::kMinChannel &&
                    _storedChannel <= game::kMaxChannel;
@@ -801,6 +872,51 @@ class HubGame : public game::Bridge::Listener {
         _storedLogin = b.login();
     }
 
+    // The session's avatars, so a restart of the hub keeps every player's
+    // figure: number and avatar of each device that has one.
+    struct __attribute__((packed)) StoredAvatar {
+        uint16_t n;
+        uint8_t avatar;
+    };
+    static constexpr uint8_t kStoredAvatars = 100;
+
+    void _saveAvatars() {
+        if (!_session()) return;
+        const game::Bridge& b = _game->bridge();
+        StoredAvatar list[kStoredAvatars];
+        uint8_t count = 0;
+        uint32_t hash = 2166136261u;
+        for (uint16_t n = 1; n <= b.maxNumber() && count < kStoredAvatars; n++) {
+            const game::Bridge::Device* d = b.device(n);
+            if (!d || !d->avatar) continue;
+            list[count++] = {n, d->avatar};
+            for (uint8_t v : {(uint8_t)n, (uint8_t)(n >> 8), d->avatar})
+                hash = (hash ^ v) * 16777619u;
+        }
+        if (hash == _avatarsHash) return;
+        Preferences p;
+        if (!p.begin(NVS_NS, false)) return;
+        if (count)
+            p.putBytes("avat", list, count * sizeof(StoredAvatar));
+        else
+            p.remove("avat");
+        p.end();
+        _avatarsHash = hash;
+    }
+
+    void _restoreAvatars(uint32_t now) {
+        StoredAvatar list[kStoredAvatars];
+        size_t len = 0;
+        Preferences p;
+        if (!p.begin(NVS_NS, /*readOnly=*/true)) return;
+        if (p.isKey("avat")) len = p.getBytes("avat", list, sizeof(list));
+        p.end();
+        game::Bridge& b = _game->bridgeMut();
+        for (size_t i = 0; i < len / sizeof(StoredAvatar); i++)
+            b.setAvatar(list[i].n, list[i].avatar, now);
+        _avatarsHash = 0;  // written again on the next check
+    }
+
     void _clearSession() {
         if (!_storedSession) return;
         Preferences p;
@@ -810,8 +926,10 @@ class HubGame : public game::Bridge::Listener {
             p.remove("login");
             p.remove("rno");
             p.remove("rid");
+            p.remove("avat");
             p.end();
         }
+        _avatarsHash = 0;
         _roundNo = _roundId = 0;
         _storedSession = 0;
         _storedChannel = 0;
