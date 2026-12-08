@@ -68,6 +68,8 @@ static constexpr uint8_t kFlagMobile = 1 << 0;    // never a parent (teacher dev
 static constexpr uint8_t kFlagPowerMax = 1 << 1;  // root: whole mesh at full power
 static constexpr uint8_t kFlagUsb = 1 << 2;       // on USB power
 static constexpr uint8_t kFlagRoundOpen = 1 << 3;
+static constexpr uint8_t kFlagSaving =
+    1 << 4;  // saves power (fleet op save): a parent only without another way
 
 enum class TestMode : uint8_t { Off = 0, Tree = 1, Slow = 2 };
 
@@ -137,7 +139,7 @@ struct __attribute__((packed)) FleetUpMsg {
     // firmware (kFleetUpLenNoPower bytes in all).
     fleet::FleetStatusMsg status;
 };
-static_assert(sizeof(FleetUpMsg) == 41, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 42, "FleetUpMsg layout");
 static constexpr size_t kFleetUpLenNoPower =
     offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
 static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");
@@ -223,6 +225,7 @@ class Router {
         uint8_t battery = kNoBattery;
         bool usb = false;
         bool mobile = false;
+        bool saving = false;  // power saving from the hub (fleet op save)
     };
 
     struct Neighbor {
@@ -1060,7 +1063,8 @@ class Router {
         }
         b.flags =
             (uint8_t)((_self.mobile ? kFlagMobile : 0) | (_powerMaxMesh() ? kFlagPowerMax : 0) |
-                      (_self.usb ? kFlagUsb : 0) | (roundOpen(now) ? kFlagRoundOpen : 0));
+                      (_self.usb ? kFlagUsb : 0) | (roundOpen(now) ? kFlagRoundOpen : 0) |
+                      (_self.saving ? kFlagSaving : 0));
         b.txDbm = _txDbm;
         b.children = _children;
         b.battery = _self.battery;
@@ -1168,7 +1172,9 @@ class Router {
             base = 32 + (-80 - rssiFull) * 64 / 12;
         int prr = n.prr < 40 ? 40 : n.prr;
         int c = base * 255 / prr;
-        if (n.battery != kNoBattery && n.battery < 15 && !(n.flags & kFlagUsb)) c += 32;
+        if ((n.battery != kNoBattery && n.battery < 15 && !(n.flags & kFlagUsb)) ||
+            (n.flags & kFlagSaving))
+            c += 32;
         if ((int32_t)(n.penaltyUntil - now) > 0) c += 64;
         return (uint16_t)(c > 0xFFF0 ? 0xFFF0 : c);
     }

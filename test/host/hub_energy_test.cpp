@@ -207,11 +207,11 @@ void planning() {
     dev(v, 0, HubDev::State::Nearby, 300, 80).capMah = 4400;
     dev(v, 1, HubDev::State::Nearby, 90, 30).capMah = 4500;
     dev(v, 2, HubDev::State::Nearby, 200, 70).capMah = 3000;  // weak cell
-    dev(v, 3, HubDev::State::Nearby, 60, 20).teacher = true;   // not planned
-    dev(v, 4, HubDev::State::Nearby, 0, 10).usb = true;        // charging
-    dev(v, 5, HubDev::State::Nearby, 0, 25);                   // no runtime yet
+    dev(v, 3, HubDev::State::Nearby, 60, 20).teacher = true;  // not planned
+    dev(v, 4, HubDev::State::Nearby, 0, 10).usb = true;       // charging
+    dev(v, 5, HubDev::State::Nearby, 0, 25);                  // no runtime yet
     dev(v, 6, HubDev::State::Gone, 10, 5);
-    dev(v, 7, HubDev::State::Nearby, 0, 0xFF).capMah = 4300;   // nothing known
+    dev(v, 7, HubDev::State::Nearby, 0, 0xFF).capMah = 4300;  // nothing known
 
     // No need set: only the weak cell (3000 < 75 % of the median 4400).
     display::markWarnings(v, 0);
@@ -254,6 +254,17 @@ void planning() {
     assert(display::weakestDevs(v, 0, pick) == 0);
     n = display::weakestDevs(v, 1, pick);
     assert(n == 1 && pick[0] == 1);
+
+    // Power saving: 120 min at 167 mA; level 1 takes 16 mA, level 2 46 mA.
+    assert(display::savedRuntimeMin(120, 167, 0, 1) == 120u * 167u / 151u);
+    assert(display::savedRuntimeMin(120, 167, 0, 2) == 120u * 167u / 121u);
+    // Already at level 1: level 2 adds the difference, level 1 nothing.
+    assert(display::savedRuntimeMin(120, 151, 1, 2) == 120u * 151u / 121u);
+    assert(display::savedRuntimeMin(120, 151, 1, 1) == 120);
+    // A small drain: at most three times the runtime.
+    assert(display::savedRuntimeMin(600, 30, 0, 2) == 1800);
+    assert(display::savedRuntimeMin(0, 167, 0, 1) == 0);
+    assert(display::savedRuntimeMin(120, 0, 0, 1) == 0);
 }
 
 }  // namespace

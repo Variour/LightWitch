@@ -29,7 +29,7 @@ since the charger last reported the cell full. The count stays in RTC memory
 over a deep sleep and a restart; a cold start (battery out, ship mode) loses
 it until the next full charge.
 
-The report is 11 bytes at the end of `FleetStatus` (outside a session, every
+The report is 12 bytes at the end of `FleetStatus` (outside a session, every
 30 s, over the mesh to the root) and `QuizStatus` (in a session, every 15 s,
 to the bridge). Frames from older firmware end before it and read as
 `seq` 0 (see [Compatibility](compatibility.md#fields-added-at-the-end-of-frames)).
@@ -43,6 +43,7 @@ to the bridge). Frames from older firmware end before it and read as
 | `vbatMv` | 2 | battery voltage, 0 = unknown |
 | `level` | 1 | brightness of light 0 after its clamp (0-255) |
 | `mode` | 1 | bits below |
+| `save` | 1 | power saving level 0-2 (below) |
 
 | Bit | Mode |
 |---|---|
@@ -100,6 +101,21 @@ are no teacher, heard and usable, and in a session only its members.
   percent with 4500 mAh and 170 mA.
 - **Charge target**: `HubCmd::Kind::ChargeAll` (a: 0 store, 1 event) sets
   every device outside a session; one device with `HubDevOp::Charge`.
+- **Power saving**: `HubDevOp::Save` (b: level) sends fleet op `save` to one
+  device, also in a session. `HubDev::save` is the level from its report,
+  `HubDev::saveMin` the runtime left estimated for level 1 and 2
+  (`savedRuntimeMin`: 16 and 46 mA less drain, from the data sheets).
+
+## Power saving on the device
+
+Fleet op `save` (19) sets a level until USB power comes on or the device
+restarts:
+
+| Level | On the device | Less drain (4 %, quiz) |
+|---|---|---|
+| 0 | as configured | |
+| 1 | every LED channel at most 5/255 (2 %), dimmed 30 s after the last key, movement or round (`kSaveDimMs`), beacon flag bit 4: other devices take it as parent only without a better way (+2 ETX) | about 16 mA |
+| 2 | as 1, and the LED supply off while dimmed: dark until the next round, key or movement | about 46 mA |
 
 ## Files on the SD card
 

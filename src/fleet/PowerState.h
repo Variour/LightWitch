@@ -104,11 +104,12 @@ class Dimmer {
     // Back to the brightness; the kDimMs start again.
     void wake(uint32_t now) { _last = now; }
 
-    // True when dimmed() changed.
-    bool tick(bool holdLit, uint32_t now) {
+    // True when dimmed() changed. afterMs: kDimMs, or kSaveDimMs while the
+    // device saves power.
+    bool tick(bool holdLit, uint32_t now, uint32_t afterMs = kDimMs) {
         if (holdLit) _last = now;
         // Signed: a wake() with a later millis() than this pass's now counts as 0.
-        bool d = (int32_t)(now - _last) >= (int32_t)kDimMs;
+        bool d = (int32_t)(now - _last) >= (int32_t)afterMs;
         if (d == _dimmed) return false;
         _dimmed = d;
         return true;

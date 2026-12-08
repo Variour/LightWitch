@@ -36,8 +36,9 @@ struct __attribute__((packed)) Report {
     uint16_t vbatMv;  // battery voltage at the report, 0 = unknown
     uint8_t level;    // LED brightness 0-255 (light 0)
     uint8_t mode;     // kMode* bits
+    uint8_t save;     // power saving level 0-2 (fleet op save)
 };
-static_assert(sizeof(Report) == 11, "energy::Report layout");
+static_assert(sizeof(Report) == 12, "energy::Report layout");
 
 // Sums the ADC's battery current between two reports and counts the charge
 // since the last full charge. Host-testable: no Arduino.
@@ -86,7 +87,7 @@ class Meter {
     }
 
     // The report since the last take(); starts the next mean.
-    Report take(uint32_t now, uint16_t vbatMv, uint8_t level, uint8_t mode) {
+    Report take(uint32_t now, uint16_t vbatMv, uint8_t level, uint8_t mode, uint8_t save = 0) {
         Report r{};
         _seq = (uint8_t)(_seq == 255 ? 1 : _seq + 1);
         r.seq = _seq;
@@ -98,6 +99,7 @@ class Meter {
         r.vbatMv = vbatMv;
         r.level = level;
         r.mode = mode;
+        r.save = save;
         _sumMa = 0;
         _count = 0;
         _spanStart = now ? now : 1;

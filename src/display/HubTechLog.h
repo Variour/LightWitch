@@ -177,7 +177,7 @@ class HubTechLog {
             _num(d.capMah, d.capMah);
             _num(d.runtimeMin, d.runtimeMin);
             _num(e != nullptr, e ? e->last.level : 0);
-            _mode(e ? e->last.mode : 0, e != nullptr, d);
+            _mode(e ? e->last.mode : 0, e ? e->last.save : 0, e != nullptr, d);
             _num(d.rssi != 0, d.rssi);
             _num(hops != 0xFF, hops);
             const HubDev* p = parent ? v.byMac(parent) : nullptr;
@@ -269,7 +269,7 @@ class HubTechLog {
         return true;
     }
 
-    void _mode(uint8_t mode, bool known, const HubDev& d) {
+    void _mode(uint8_t mode, uint8_t save, bool known, const HubDev& d) {
         char m[64] = "";
         size_t n = 0;
         auto add = [&](const char* w) {
@@ -291,6 +291,7 @@ class HubTechLog {
             else if (mode & energy::kModeUsb)
                 add("USB");
             add(mode & energy::kModeEvent ? "Ziel-voll" : "Ziel-80");
+            if (save) add(save == 1 ? "Sparen-1" : "Sparen-2");
         } else if (d.usbData) {
             add("USB-Daten");
         } else if (d.usb) {

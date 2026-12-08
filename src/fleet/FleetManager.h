@@ -293,6 +293,8 @@ class FleetManager {
         while (_rx.pop(f)) _onFrameLoop(f, now);
 
         bool usb = _usb();
+        // Power saving lasts until the next charge.
+        if (usb && _save) _setSave(0, now);
         bool session = _game->radioQuiet();
         if (!session && _game->inviteVisible(now)) _ps.interaction(now);
         uint32_t adcCount = _managed() ? _power->adcCount() : 0;
@@ -387,13 +389,16 @@ class FleetManager {
         if (_dim.dimmed()) mode |= energy::kModeDimmed;
         if (_managed() && _ps.state() == fleet::State::Standby)
             mode |= energy::kModeStandby | energy::kModeRailOff;
-        if (_weakNow()) mode |= energy::kModeRailOff;
+        if (_weakNow() || (_save >= 2 && _dim.dimmed())) mode |= energy::kModeRailOff;
         if (_usb()) mode |= energy::kModeUsb;
         if (_hostLink) mode |= energy::kModeHost;
         if (_target == fleet::Target::Event) mode |= energy::kModeEvent;
         uint8_t level = _io.brightness ? _io.brightness() : 0;
-        return _meter.take(now, _managed() ? _vbatMv() : 0, level, mode);
+        return _meter.take(now, _managed() ? _vbatMv() : 0, level, mode, _save);
     }
+
+    // Power saving level 0-2 from the hub (op save), until the next charge.
+    uint8_t saveLevel() const { return _save; }
 
     // Charging or standby: the main loop leaves WiFi, web, OTA, MQTT, time
     // and scene/playlist sync alone, as during a game session.
@@ -631,6 +636,7 @@ class FleetManager {
     bool _weakLogged = false;
     bool _hostSeen = false;  // a USB host since USB power came on
     bool _hostLink = false;  // PowerState's hostLink of the last tick
+    uint8_t _save = 0;       // power saving level from the hub (op save)
     energy::Meter _meter;
 
     uint16_t _keysDown = 0;               // bit per button slot
@@ -878,8 +884,25 @@ class FleetManager {
             }
         }
         if (inactive) SoftAp::off();
-        _power->setLedRailWanted(s != fleet::State::Standby);
+        _applyRail(s);
         Logger::i("[fleet] state %s", fleet::kStateNames[(uint8_t)s]);
+    }
+
+    // The LED supply: off in standby, and dimmed at power saving level 2.
+    void _applyRail(fleet::State s) {
+        if (!_power) return;
+        _power->setLedRailWanted(s != fleet::State::Standby && !(_save >= 2 && _dim.dimmed()));
+    }
+
+    // Power saving from the hub (op save, FleetConfig.h kSaveLevel): the
+    // LED clamp, the dim time and the mesh flag follow it.
+    void _setSave(uint8_t level, uint32_t now) {
+        if (level == _save) return;
+        _save = level;
+        Logger::i("[fleet] power saving %u%s", level, level ? " from the hub" : " off");
+        _dim.tick(false, now, level ? fleet::kSaveDimMs : fleet::kDimMs);
+        _applyRail(_ps.state());
+        if (_io.setDimmed) _io.setDimmed(_dim.dimmed());
     }
 
     // The dimmed mode (owner, 2026-12-07; FleetConfig.h kDimMs): a Buzzerboard
@@ -902,10 +925,12 @@ class FleetManager {
         if (moved || changed) _dim.wake(now);
         bool holdLit = !watch || hostLink || hold || _game->inviteVisible(now) ||
                        _game->sessionWantsLight(now) || (_io.displayBusy && _io.displayBusy());
-        if (!_dim.tick(holdLit, now)) return;
+        uint32_t after = _save ? fleet::kSaveDimMs : fleet::kDimMs;
+        if (!_dim.tick(holdLit, now, after)) return;
+        _applyRail(_ps.state());
         if (_dim.dimmed())
             Logger::i("[fleet] LEDs dimmed after %lu s without key, movement or round",
-                      (unsigned long)(fleet::kDimMs / 1000));
+                      (unsigned long)(after / 1000));
         else if (watch)
             Logger::i("[fleet] LEDs back to their brightness%s",
                       moved ? " (movement)" : (changed ? " (session)" : ""));
@@ -1144,6 +1169,9 @@ class FleetManager {
             case fleet::Op::Volume:
                 if (_io.setVolume && m.arg <= 10) _io.setVolume(m.arg);
                 answer = false;
+                break;
+            case fleet::Op::Save:
+                _setSave(m.arg > fleet::kSaveMax ? fleet::kSaveMax : m.arg, now);
                 break;
             case fleet::Op::Light:
                 _dark = m.arg == 0;

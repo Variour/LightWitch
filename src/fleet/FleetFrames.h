@@ -40,7 +40,7 @@ struct __attribute__((packed)) FleetStatusMsg {
     // frame without it (kStatusLenNoPower bytes).
     energy::Report power;
 };
-static_assert(sizeof(FleetStatusMsg) == 31, "FleetStatusMsg layout");
+static_assert(sizeof(FleetStatusMsg) == 32, "FleetStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(FleetStatusMsg, power);
 static_assert(kStatusLenNoPower == 20, "FleetStatusMsg before the power report");
 
@@ -72,8 +72,14 @@ enum class Op : uint8_t {
     Volume = 16,
     AutoUpdate = 17,  // arg: 1 on, 0 off (stored)
     Equip = 18,       // arg: caps::kEquip* entry; pr: value (stored)
+    // arg: power saving 0 off, 1 gentle (brightness at most kSaveLevel,
+    // dimmed kSaveDimMs after the last key, movement or round, no mesh relay
+    // while another way exists), 2 strong (also the LED supply off while
+    // dimmed). Until USB power comes on or the device restarts; also
+    // reaches devices in a game session.
+    Save = 19,
 };
-static constexpr uint8_t kOpLast = 18;
+static constexpr uint8_t kOpLast = 19;
 
 // Pair: the directions of the sequence, in the device's current key mapping.
 static constexpr uint8_t kPairUp = 0, kPairRight = 1, kPairDown = 2, kPairLeft = 3;

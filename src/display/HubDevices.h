@@ -298,6 +298,9 @@ class HubDevices {
             h.drainMa = _energy.drainMa(h.mac);
             if (const HubEnergy::Entry* en = _energy.find(h.mac)) {
                 h.capMah = en->capMah;
+                h.save = en->last.save <= fleet::kSaveMax ? en->last.save : 0;
+                for (uint8_t l = 1; l <= 2; l++)
+                    h.saveMin[l - 1] = savedRuntimeMin(h.runtimeMin, h.drainMa, h.save, l);
                 if (h.chargeTarget == 0xFF && en->last.seq)
                     h.chargeTarget = (en->last.mode & energy::kModeEvent)
                                          ? (uint8_t)fleet::Target::Event

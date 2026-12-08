@@ -170,7 +170,7 @@ struct __attribute__((packed)) QuizStatusMsg {
     // without it (kStatusLenNoPower bytes).
     energy::Report power;
 };
-static_assert(sizeof(QuizStatusMsg) == 58, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 59, "QuizStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
 static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
 

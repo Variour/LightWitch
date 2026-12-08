@@ -49,6 +49,22 @@ inline void markWarnings(HubView& v, uint16_t needMin) {
     }
 }
 
+// What power saving takes off the drain per level (docs/techlog.md, from
+// the data sheets at 4 % brightness in a quiz, half the time a round open).
+static constexpr uint8_t kSaveGainMa[3] = {0, 16, 46};
+
+// The runtime left at power saving `level` for a device that runs
+// `runtimeMin` at `drainMa` on level `now`; 0 = unknown.
+inline uint16_t savedRuntimeMin(uint16_t runtimeMin, uint16_t drainMa, uint8_t now, uint8_t level) {
+    if (!runtimeMin || !drainMa || now > 2 || level > 2) return 0;
+    int32_t gain = (int32_t)kSaveGainMa[level] - kSaveGainMa[now];
+    if (gain <= 0) return runtimeMin;
+    int32_t after = (int32_t)drainMa - gain;
+    if (after < (int32_t)drainMa / 3) after = drainMa / 3;  // a drain this low was not measured
+    uint32_t min = (uint32_t)runtimeMin * drainMa / (uint32_t)after;
+    return min > 0xFFFE ? 0xFFFE : (uint16_t)min;
+}
+
 // The indices in v.dev of up to `count` devices on battery that run out
 // first, fewest minutes first, into pick; returns how many. A device
 // without a runtime yet ranks by its battery percent with the default

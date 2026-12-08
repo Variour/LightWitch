@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../../src/fleet/FleetFrames.h"
+#include "../../src/fleet/PowerState.h"
 #include "../../src/game/GameFrames.h"
 #include "../../src/power/PowerReport.h"
 
@@ -47,9 +48,10 @@ void meanAndSpan() {
     m.sample(t + 2000, -100, true, false);
     m.sample(t + 4000, -200, true, false);
     m.sample(t + 6000, -300, true, false);
-    Report r2 = m.take(t + 6000, 3870, 10, 0);
+    Report r2 = m.take(t + 6000, 3870, 10, 0, 2);
     assert(r2.ibatMa == -200);
     assert(r2.spanS == 6);
+    assert(r2.save == 2);
 
     // seq runs 1-255 and skips 0 (0 = no report).
     for (int i = 0; i < 252; i++) m.take(t + 7000, 0, 0, 0);
@@ -118,6 +120,7 @@ void framesWithAndWithout() {
     st.power.ibatMa = -160;
     st.power.usedMah = 420;
     st.power.mode = energy::kModeSession;
+    st.power.save = 1;
     uint8_t raw[sizeof(st) + 3] = {};
     memcpy(raw, &st, sizeof(st));
 
@@ -127,7 +130,7 @@ void framesWithAndWithout() {
     assert(!fleet::fleetFrameLenOk(raw, fleet::kStatusLenNoPower - 1));
     assert(fleet::decodeFleetFrame(raw, sizeof(st), fleet::kMsgFleetStatus, back));
     assert(back.power.seq == 9 && back.power.ibatMa == -160 && back.power.usedMah == 420);
-    assert(back.power.mode == energy::kModeSession);
+    assert(back.power.mode == energy::kModeSession && back.power.save == 1);
     // Longer frames of later versions: the known part.
     assert(fleet::decodeFleetFrame(raw, sizeof(raw), fleet::kMsgFleetStatus, back));
     assert(back.power.seq == 9);
@@ -156,6 +159,20 @@ void framesWithAndWithout() {
     assert(qb.power.seq == 3 && qb.power.ibatMa == -170 && qb.power.level == 0);
 }
 
+// Power saving dims after kSaveDimMs instead of kDimMs.
+void dimSooner() {
+    fleet::Dimmer d;
+    d.begin(1000);
+    assert(!d.tick(false, 1000 + fleet::kSaveDimMs - 1, fleet::kSaveDimMs));
+    assert(d.tick(false, 1000 + fleet::kSaveDimMs, fleet::kSaveDimMs) && d.dimmed());
+    // Back to the normal time: not dimmed until kDimMs.
+    assert(d.tick(false, 1000 + fleet::kSaveDimMs, fleet::kDimMs) && !d.dimmed());
+    // An open round holds the light.
+    assert(!d.tick(true, 1000 + 10 * fleet::kSaveDimMs, fleet::kSaveDimMs) && !d.dimmed());
+    static_assert(fleet::kSaveDimMs < fleet::kDimMs, "saving dims sooner");
+    static_assert(fleet::kSaveLevel > fleet::kDimLevel, "saving stays above the dimmed level");
+}
+
 }  // namespace
 
 int main() {
@@ -163,6 +180,7 @@ int main() {
     usedSinceFull();
     keepOverSleep();
     framesWithAndWithout();
+    dimSooner();
     printf("power_meter_test: ok\n");
     return 0;
 }

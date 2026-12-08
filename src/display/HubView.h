@@ -84,6 +84,10 @@ struct HubDev {
     uint8_t warn;
     static constexpr uint8_t kWarnNeed = 1u << 0;
     static constexpr uint8_t kWarnWeakCell = 1u << 1;
+    // Power saving level 0-2 from its report (HubDevOp::Save), and the
+    // runtime left estimated for level 1 and 2 (savedRuntimeMin), 0 = unknown.
+    uint8_t save;
+    uint16_t saveMin[2];
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -456,6 +460,7 @@ enum class HubDevOp : uint8_t {
     Reboot = 12,
     Info = 13,
     AutoUpdate = 17,  // b: 1 on, 0 off
+    Save = 19,        // b: power saving 0 off, 1 gentle, 2 strong; also in a session
 };
 
 }  // namespace display

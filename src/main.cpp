@@ -253,6 +253,7 @@ static bool _ledsDimmed = false;
 
 // A light's hardware brightness clamp (LightHardwareConfig::brightnessLimit/
 // brightnessScale): 0 while PowerManager blanks the LEDs, the limit at most
+// fleet::kSaveLevel while the device saves power (op save) and
 // fleet::kDimLevel in the dimmed mode.
 static void applyLedClamp(uint8_t i) {
     if (i >= MAX_LIGHTS || !_leds[i]) return;
@@ -263,6 +264,7 @@ static void applyLedClamp(uint8_t i) {
     const LightHardwareConfig& l = Config::get().lights[i];
     uint8_t limit = l.brightnessLimit;
 #if FEATURE_GAME
+    if (fleetManager.saveLevel() && limit > fleet::kSaveLevel) limit = fleet::kSaveLevel;
     if (_ledsDimmed && limit > fleet::kDimLevel) limit = fleet::kDimLevel;
 #endif
     _leds[i]->setBrightnessClamp(limit, l.brightnessScale);
@@ -1638,6 +1640,7 @@ void loop() {
         if (bs.present) self.battery = bs.percent;
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
+        self.saving = fleetManager.saveLevel() != 0;
         meshRouter->setSelf(self);
         // The root: the gateway, or the hub running its own session; never a
         // tutor hub (docs/hub.md, "Several hubs").
