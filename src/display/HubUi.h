@@ -1888,11 +1888,11 @@ class HubUi {
             _cmdButton(kPad, kBodyY + 286, W - 2 * kPad, 56, "Sitzung starten", Btn::Primary,
                        _cmd(HubCmd::Kind::SessionStart));
         } else {
-            int16_t qw = 116, sw = W - 2 * kPad - qw - 8;
-            _cmdButton(kPad, kBodyY + 286, sw, 56, "Sitzung starten", Btn::Primary,
+            int16_t half = (W - 2 * kPad - 8) / 2;
+            _cmdButton(kPad, kBodyY + 286, half, 56, "Sitzung starten", Btn::Primary,
                        _cmd(HubCmd::Kind::SessionStart));
-            _button(kPad + sw + 8, kBodyY + 286, qw, 56, "Quizmodus", Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::Quiz);
+            _button(kPad + half + 8, kBodyY + 286, half, 56, "Quiz starten", Btn::Secondary,
+                    Act::Sheet, (uint8_t)Sheet::Quiz);
         }
     }
 
@@ -1925,10 +1925,9 @@ class HubUi {
                     (uint8_t)Sheet::RoundPick);
             return;
         }
-        int16_t qw = 116, rw = W - 2 * kPad - qw - 8;
-        _button(kPad, y2, rw, h2, v.round ? "Nächste Runde" : "Runde starten", Btn::Primary,
+        _button(kPad, y2, half, h2, v.round ? "Nächste Runde" : "Runde starten", Btn::Primary,
                 Act::Sheet, (uint8_t)Sheet::RoundPick);
-        _button(kPad + rw + 8, y2, qw, h2, "Quizmodus", Btn::Secondary, Act::Sheet,
+        _button(kPad + half + 8, y2, half, h2, "Quiz starten", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::Quiz);
     }
 
@@ -2661,7 +2660,7 @@ class HubUi {
     // Quizmodus: level, then a category; it starts at once.
     void _drawQuizPick(const HubView& v) {
         char buf[64];
-        _title("Quizmodus", true);
+        _title("Quiz starten", true);
         _levelSwitch(v, kPad, kBodyY + 52, W - 2 * kPad, 34, kFontLabel);
         const int16_t listY = kBodyY + 116;
         switch (v.quizState) {
