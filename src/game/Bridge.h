@@ -562,7 +562,7 @@ class Bridge {
     }
     void clearLook(uint8_t a) {
         if (a == kNoAvatar || a > kMaxAvatar) return;
-        _avatarLookSet[a / 8] &= (uint8_t)~(1u << (a % 8));
+        _avatarLookSet[a / 8] &= static_cast<uint8_t>(~(1u << (a % 8)));
     }
     bool hasLook(uint8_t a) const {
         return _avatarLooks && a != kNoAvatar && a <= kMaxAvatar &&
