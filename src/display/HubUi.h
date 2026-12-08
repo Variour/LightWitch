@@ -258,6 +258,7 @@ class HubUi {
     static constexpr uint32_t kNoteMs = 1500;     // "GESENDET" in the header
     static constexpr uint32_t kTapQuietMs = 400;  // _actAt
     static constexpr int16_t kLine = 2;           // lines and frames
+    static constexpr int16_t kHeadLogo = 28;      // the logo in the header
     static constexpr int16_t kRadius = 6;         // buttons
 
     // The screen's colours: the neutral look of the firmware, replaced
@@ -300,6 +301,7 @@ class HubUi {
         Join,
         Net,
         Power,
+        Info,
     };
 
     enum class Act : uint8_t {
@@ -1246,13 +1248,25 @@ class HubUi {
     }
 
     // "Wal (7)", "Anonym 4821 (7)", "Gerät 7" or the MAC's end.
-    static void _who(const HubDev& d, char* out, size_t len) {
+    // The name to show (owner, 2026-12-08: "Löwe", not the network name's
+    // "Loewe"): the card's name for the device's figure (its avatar, else
+    // the number in its name), else the name from its network name.
+    const char* _nameOf(const HubDev& d) const {
+        uint16_t nr = d.avatar ? d.avatar : d.nameNo;
+        if (_look && nr)
+            if (const HubLook::Figure* f = _look->figure(nr))
+                if (f->name[0]) return f->name;
+        return d.name;
+    }
+
+    void _who(const HubDev& d, char* out, size_t len) const {
         char num[8] = "";
         if (d.n) snprintf(num, sizeof(num), " (%u)", d.n);
+        const char* name = _nameOf(d);
         if (d.anonymous)
             snprintf(out, len, "Anonym %u%s", d.pseudo, num);
-        else if (d.name[0])
-            snprintf(out, len, "%s%s", d.name, num);
+        else if (name[0])
+            snprintf(out, len, "%s%s", name, num);
         else if (d.n)
             snprintf(out, len, "Gerät %u", d.n);
         else
@@ -1270,11 +1284,12 @@ class HubUi {
     }
 
     // Without the number: "Wal", "Anonym 4821", "Gerät 7".
-    static void _shortName(const HubDev& d, char* out, size_t len) {
+    void _shortName(const HubDev& d, char* out, size_t len) const {
+        const char* name = _nameOf(d);
         if (d.anonymous)
             snprintf(out, len, "Anonym %u", d.pseudo);
-        else if (d.name[0])
-            snprintf(out, len, "%s", d.name);
+        else if (name[0])
+            snprintf(out, len, "%s", name);
         else if (d.n)
             snprintf(out, len, "Gerät %u", d.n);
         else
@@ -1555,6 +1570,9 @@ class HubUi {
             case Sheet::Power:
                 _drawPower(v);
                 break;
+            case Sheet::Info:
+                _drawInfo(v);
+                break;
             default:
                 _drawPage(v);
                 break;
@@ -1630,10 +1648,17 @@ class HubUi {
             chip = _note;
             signal = false;
         }
+        // The card's small logo (or the neutral mark) at the right opens the
+        // info sheet (owner, 2026-12-08).
+        const int16_t lx = W - kPad - kHeadLogo;
+        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true);
+        _hit(lx - 12, 0, W - lx + 12, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
         if (chip) {
-            int16_t tx = W - kPad - _w(kFontLabel, chip, 1);
+            int16_t right = lx - 10;
+            int8_t tr = _w(kFontLabel, chip, 1) <= right - x - 18 ? 1 : 0;
+            int16_t tx = right - _w(kFontLabel, chip, tr);
             if (signal) _disc(tx - 11, 21, 5, _c.accent);
-            _textL(kFontLabel, tx, 26, chip, chip == _note || warn ? _c.accent : _c.text, 1);
+            _textL(kFontLabel, tx, 26, chip, chip == _note || warn ? _c.accent : _c.text, tr);
         }
         _hline(0, kHeadH - kLine, W, _c.line);
     }
@@ -1934,8 +1959,8 @@ class HubUi {
         _textL(kFontSmall, kPad, kBodyY + 60, "Gespielt zählt für die Ebene, darunter und darüber.",
                _c.muted);
         const int16_t rowH = 36, step = 40, top = kBodyY + 70;
-        const uint8_t perPage = 5;
         uint8_t count = (uint8_t)(v.groupCount + 1);
+        const uint8_t perPage = count > 5 ? 4 : 5;
         uint8_t pages = (uint8_t)((count + perPage - 1) / perPage);
         if (_groupPage >= pages) _groupPage = 0;
         for (uint8_t k = 0; k < perPage; k++) {
@@ -1955,14 +1980,9 @@ class HubUi {
             if (h) h->cmd = _cmd(HubCmd::Kind::GroupPick, at == 0 ? 0xFF : (uint8_t)(at - 1));
         }
         int16_t by = kTabY - 52;
-        int16_t nw = pages > 1 ? W - 2 * kPad - 136 : W - 2 * kPad;
-        _cmdButton(kPad, by, nw, 44, "Neue Gruppe", Btn::Secondary, _cmd(HubCmd::Kind::GroupNew));
-        if (pages > 1) {
-            _arrowButton(W - kPad - 128, by, 60, 44, 0, _groupPage > 0, (uint8_t)(_groupPage - 1),
-                         Act::GroupPage);
-            _arrowButton(W - kPad - 60, by, 60, 44, 2, _groupPage + 1 < pages,
-                         (uint8_t)(_groupPage + 1), Act::GroupPage);
-        }
+        _cmdButton(kPad, by, W - 2 * kPad, 44, "Neue Gruppe", Btn::Secondary,
+                   _cmd(HubCmd::Kind::GroupNew));
+        if (pages > 1) _pager(top + 4 * step, 36, _groupPage, pages, Act::GroupPage);
         _textL(kFontSmall, kPad, by - 8, "Neue Gruppe kommt in die gewählte Ebene.", _c.muted);
     }
 
@@ -2129,17 +2149,16 @@ class HubUi {
                     (uint8_t)Sheet::Quiz);
             return;
         }
-        _logoOrMark(0, kPad, kBodyY + 10, W - 2 * kPad, 62);
-        _textC(kFontTitle, W / 2, kBodyY + 106, "Bereit", _c.text);
+        _textC(kFontTitle, W / 2, kBodyY + 72, "Bereit", _c.text);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone) near++;
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
-        _textC(kFontBody, W / 2, kBodyY + 130, buf, _c.muted);
-        _groupLine(v, kBodyY + 146, true);
-        _teacherLine(v, kBodyY + 192);
-        _powerLine(v, kBodyY + 238);
+        _textC(kFontBody, W / 2, kBodyY + 98, buf, _c.muted);
+        _groupLine(v, kBodyY + 116, true);
+        _teacherLine(v, kBodyY + 162);
+        _powerLine(v, kBodyY + 208);
         _cmdButton(kPad, by, half, 56, "Sitzung starten", Btn::Primary,
                    _cmd(HubCmd::Kind::SessionStart));
         _button(kPad + half + 8, by, half, 56, "Quiz starten", Btn::Secondary, Act::Sheet,
@@ -3003,14 +3022,7 @@ class HubUi {
             if (t) t->cmd = _cmd(done ? HubCmd::Kind::QuizReset : HubCmd::Kind::QuizStart, c.id);
         }
         int16_t py = kTabY - 44;
-        if (pages > 1) {
-            snprintf(buf, sizeof(buf), "Seite %u von %u", _quizPage + 1, pages);
-            _textL(kFontSmall, kPad, py + 25, buf, _c.muted);
-            _arrowButton(W - kPad - 132, py, 62, 36, 0, _quizPage > 0, (uint8_t)(_quizPage - 1),
-                         Act::QuizPage);
-            _arrowButton(W - kPad - 62, py, 62, 36, 2, _quizPage + 1 < pages,
-                         (uint8_t)(_quizPage + 1), Act::QuizPage);
-        }
+        if (pages > 1) _pager(py, 36, _quizPage, pages, Act::QuizPage);
     }
 
     void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -3235,16 +3247,18 @@ class HubUi {
                 act == Act::TeacherPick && _selValid && memcmp(v.dev[idx[at]].mac, _selMac, 6) == 0;
             _devRow(v, idx[at], y + k * kRowH, act, sel);
         }
-        if (pages > 1) {
-            char buf[16];
-            int16_t py = bottom - 40;
-            snprintf(buf, sizeof(buf), "Seite %u von %u", _devPage + 1, pages);
-            _textL(kFontSmall, kPad, py + 25, buf, _c.muted);
-            _arrowButton(W - kPad - 132, py, 62, 36, 0, _devPage > 0, (uint8_t)(_devPage - 1));
-            _arrowButton(W - kPad - 62, py, 62, 36, 2, _devPage + 1 < pages,
-                         (uint8_t)(_devPage + 1));
-        }
+        if (pages > 1) _pager(bottom - 40, 36, _devPage, pages, Act::DevPage);
         return y + per * kRowH;
+    }
+
+    // Paging (owner, 2026-12-08): "Seite 1/2" in the middle, back and
+    // forward as arrows left and right of it.
+    void _pager(int16_t y, int16_t h, uint16_t page, uint16_t pages, Act act) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "Seite %u/%u", page + 1, pages);
+        _textC(kFontBody, W / 2, y + (h + AaText::capHeight(kFontBody)) / 2, buf, _c.text2);
+        _arrowButton(W / 2 - 124, y, 64, h, 3, page > 0, (uint8_t)(page - 1), act);
+        _arrowButton(W / 2 + 60, y, 64, h, 1, page + 1 < pages, (uint8_t)(page + 1), act);
     }
 
     void _arrowButton(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t dir, bool on,
@@ -4059,7 +4073,6 @@ class HubUi {
     void _drawHub(const HubView& v) {
         char buf[40];
         _textL(kFontTitle, kPad, kBodyY + 36, "Hub", _c.text);
-        _logoOrMark(1, W - kPad - 60, kBodyY + 12, 60, 30, true);
         int16_t y = kBodyY + 64;
         _label(kPad, y, "DIESER HUB");
         y += 4;
@@ -4348,6 +4361,30 @@ class HubUi {
         _cmdButton(kPad, y + 8, half, 40, a, Btn::Secondary, _cmd(HubCmd::Kind::ChargeAll, 0));
         _cmdButton(kPad + half + 8, y + 8, half, 40, b, needFull ? Btn::Primary : Btn::Secondary,
                    _cmd(HubCmd::Kind::ChargeAll, 1));
+    }
+
+    // Info, from the logo in the header (owner, 2026-12-08): what the hub
+    // does, its firmware and the basics; Hub has the rest.
+    void _drawInfo(const HubView& v) {
+        char buf[48];
+        _title("Info", true);
+        _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
+        int16_t y = _wrap(kFontBody, kPad, kBodyY + 142, W - 2 * kPad, 22,
+                          "Der Hub steuert die Buzzer per Funk. Sitzung, Runden und Quiz startest "
+                          "du hier oder am Laptop in der Konsole.",
+                          _c.text2);
+        y += 4;
+        _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text);
+        _infoRow(y, "Rolle", v.role == game::kHubRoleTutor ? "Tutor-Hub" : "Haupt-Hub", _c.text);
+        if (v.joinAvailable) {
+            if (v.joinKeyed)
+                snprintf(buf, sizeof(buf), "%02x%02x", v.netId[0], v.netId[1]);
+            else
+                strlcpy(buf, "fehlt", sizeof(buf));
+            _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
+        }
+        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
+        _infoRow(y, "Laptop", v.console ? "verbunden" : v.consoleWaits ? "wartet" : "–", _c.text);
     }
 
     // ── Output ───────────────────────────────────────────────────────────────

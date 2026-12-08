@@ -42,8 +42,12 @@ The header names the session and opens its sheet (login, teachers, end,
 what anonymous means: Verborgen or Geheim). At the right it shows the
 round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
-a button sent something. Rows that open a choice carry a pencil (change) or
-a plus (add) at their right end.
+a button sent something. At the far right sits the logo (the card's, else
+the ring); tapping it opens Info: what the hub does, its firmware, role,
+network, SD card and whether a laptop is connected. Rows that open a choice
+carry a pencil (change) or a plus (add) at their right end. Long lists page
+with an arrow left and right of "Seite 1/3". Devices show the figure's name
+from the card ("Löwe"), else the name from their network name.
 
 The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. With figures on the SD card (see
@@ -370,7 +374,7 @@ missing stays neutral.
 
 ```
 /stil/stil.json           colours of the screen
-/stil/logo.bin            logo for the start page and the Hub tab
+/stil/logo.bin            logo for the Info sheet and the header
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
 /figuren/icons-20.bin
@@ -413,9 +417,9 @@ figure with its device number.
 | 3 × C | the colours as R, G, B |
 | per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
 
-Image 0 is the start page's logo (at most 280 × 120 px), image 1 the Hub
-tab's (at most 60 × 30 px). The hub scales a logo down to fit its place:
-the start page has 296 × 62 px for it.
+Image 0 is the Info sheet's logo (at most 280 × 120 px), image 1 the
+header's (at most 60 × 30 px). The hub scales a logo down to fit its place:
+296 × 64 px in Info, 28 × 28 px in the header.
 
 `figuren.json`:
 
