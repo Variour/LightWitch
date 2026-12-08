@@ -16,6 +16,7 @@
 #include "AaFont.h"
 #include "HubBoard.h"
 #include "HubLook.h"
+#include "HubPlan.h"
 #include "HubSync.h"
 #include "HubView.h"
 #include "fonts/HubFonts.h"
@@ -298,6 +299,7 @@ class HubUi {
         DevAll,
         Join,
         Net,
+        Power,
     };
 
     enum class Act : uint8_t {
@@ -320,6 +322,7 @@ class HubUi {
         PickAnon,
         QuizPage,
         GroupPage,
+        WeakCount,
     };
 
     struct Hit {
@@ -369,6 +372,9 @@ class HubUi {
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
     uint8_t _groupPage = 0;
+    // Akku sheet: how many of the weakest devices blink, and until when.
+    uint8_t _weakN = 5;
+    uint32_t _weakUntil = 0;
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
     bool _dirty = true;
@@ -597,6 +603,8 @@ class HubUi {
             case HubCmd::Kind::Ask:
             case HubCmd::Kind::Equip:
             case HubCmd::Kind::UpdateAll:
+            case HubCmd::Kind::ChargeAll:
+            case HubCmd::Kind::ShowWeakest:
                 _say("GESENDET");
                 return;
             case HubCmd::Kind::Next:
@@ -689,6 +697,8 @@ class HubUi {
                 }
                 if (h.cmd.kind == HubCmd::Kind::GroupPick) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
+                if (h.cmd.kind == HubCmd::Kind::ShowWeakest)
+                    _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
                 return;
             case Act::Sheet:
                 _open((Sheet)h.a);
@@ -732,6 +742,9 @@ class HubUi {
                 return;
             case Act::QuizPage:
                 _quizPage = h.a;
+                return;
+            case Act::WeakCount:
+                _weakN = h.a;
                 return;
             case Act::PickType:
                 _pickPreset = h.a;
@@ -1509,6 +1522,9 @@ class HubUi {
             case Sheet::Net:
                 _drawNet(v);
                 break;
+            case Sheet::Power:
+                _drawPower(v);
+                break;
             default:
                 _drawPage(v);
                 break;
@@ -1949,6 +1965,65 @@ class HubUi {
              (uint8_t)(t ? Sheet::Teachers : Sheet::TeacherAdd));
     }
 
+    // The battery row on Live (owner, 2026-12-08): the device that runs out
+    // first and, with a need set, how many fall short. Opens the Akku sheet.
+    void _powerLine(const HubView& v, int16_t y) {
+        char buf[48], lab[32];
+        bool down = _pressed(kPad, y, W - 2 * kPad, 40);
+        _panel(kPad, y, W - 2 * kPad, 40, down);
+        const HubDev* d = v.weakest >= 0 && v.weakest < v.devCount ? &v.dev[v.weakest] : nullptr;
+        if (d) {
+            _battery(kPad + 10, y + 15, *d);
+        } else {
+            _rect(kPad + 10, y + 15, 20, 10, _c.grey);
+            _fill(kPad + 30, y + 18, 2, 4, _c.grey);
+        }
+        bool shortOf = v.needMin && v.shortCount;
+        if (shortOf)
+            snprintf(lab, sizeof(lab),
+                     v.shortCount == 1 ? "AKKU · 1 REICHT NICHT" : "AKKU · %u REICHEN NICHT",
+                     v.shortCount);
+        else
+            snprintf(lab, sizeof(lab), v.needMin && d ? "AKKU · REICHT FÜR ALLE" : "AKKU");
+        _label(kPad + 42, y + 17, lab, shortOf ? _c.accent : _c.muted);
+        if (d && v.weakestMin) {
+            char who[20], t[16];
+            _shortName(*d, who, sizeof(who));
+            _runtime(v.weakestMin, t, sizeof(t));
+            snprintf(buf, sizeof(buf), "%s hält noch %s", who, t);
+        } else {
+            snprintf(buf, sizeof(buf), "Noch keine Werte");
+        }
+        _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48);
+        _textL(kFontBodyBold, kPad + 42, y + 34, buf, d ? _c.text : _c.muted);
+        _rowButton(W - kPad - 5, y + 20, RowIcon::Pencil, down);
+        _hit(kPad, y, W - 2 * kPad, 40, Act::Sheet, (uint8_t)Sheet::Power);
+    }
+
+    // Segments in one row, the active one amber; tapping another sends its
+    // command. off: grey, without hits.
+    void _segments(int16_t x, int16_t y, int16_t w, int16_t h, const char* const* names, uint8_t n,
+                   int8_t active, const HubCmd* cmds, bool off = false) {
+        int16_t seg = w / n;
+        for (uint8_t i = 0; i < n; i++) {
+            int16_t sx = x + i * seg, sw = i == n - 1 ? w - (n - 1) * seg : seg;
+            bool on = active == (int8_t)i;
+            bool down = !off && _pressed(sx, y, sw, h);
+            _fill(sx, y, sw, h, on ? (off ? _c.line2 : _c.accent) : down ? _c.line2 : _c.panel);
+            _rect(sx, y, sw, h, on && !off ? _c.accent : _c.line2);
+            const AaFont* f = &kFontLabel;
+            if (_w(*f, names[i]) > sw - 8) f = &kFontSmall;
+            _textC(*f, sx + sw / 2, y + (h + AaText::capHeight(*f)) / 2, names[i],
+                   on && !off ? _c.ink
+                   : off      ? _c.grey
+                              : _c.text2);
+            if (!on && !off) {
+                Hit* t = _hit(sx, y, sw, h, Act::Cmd);
+                if (t) t->cmd = cmds[i];
+            }
+        }
+    }
+
     // Live without a session: "Bereit" with the start buttons, or what keeps
     // this hub from starting one, with the button that changes it.
     void _drawReady(const HubView& v) {
@@ -2024,16 +2099,17 @@ class HubUi {
                     (uint8_t)Sheet::Quiz);
             return;
         }
-        _logoOrMark(0, kPad, kBodyY + 16, W - 2 * kPad, 100);
-        _textC(kFontTitle, W / 2, kBodyY + 156, "Bereit", _c.text);
+        _logoOrMark(0, kPad, kBodyY + 10, W - 2 * kPad, 62);
+        _textC(kFontTitle, W / 2, kBodyY + 106, "Bereit", _c.text);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone) near++;
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
-        _textC(kFontBody, W / 2, kBodyY + 180, buf, _c.muted);
-        _groupLine(v, kBodyY + 192, true);
-        _teacherLine(v, kBodyY + 238);
+        _textC(kFontBody, W / 2, kBodyY + 130, buf, _c.muted);
+        _groupLine(v, kBodyY + 146, true);
+        _teacherLine(v, kBodyY + 192);
+        _powerLine(v, kBodyY + 238);
         _cmdButton(kPad, by, half, 56, "Sitzung starten", Btn::Primary,
                    _cmd(HubCmd::Kind::SessionStart));
         _button(kPad + half + 8, by, half, 56, "Quiz starten", Btn::Secondary, Act::Sheet,
@@ -2137,12 +2213,13 @@ class HubUi {
         // Who is missing: the Geräte page lists them.
         if (px != nx) _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Tab, (uint8_t)Page::Devices);
         _teacherLine(v, kBodyY + 132);
-        _sessionButtons(v, kBodyY + 188, 64);
+        _powerLine(v, kBodyY + 178);
+        _sessionButtons(v, kBodyY + 228, 52);
         if (v.console)
-            _textC(kFontSmall, W / 2, kBodyY + 334, "Weiter und Zurück steuern den Laptop.",
+            _textC(kFontSmall, W / 2, kBodyY + 342, "Weiter und Zurück steuern den Laptop.",
                    _c.muted);
         else if (v.consoleWaits)
-            _textC(kFontSmall, W / 2, kBodyY + 334, "Der Laptop wartet, bis du hier beendest.",
+            _textC(kFontSmall, W / 2, kBodyY + 342, "Der Laptop wartet, bis du hier beendest.",
                    _c.muted);
     }
 
@@ -3061,11 +3138,16 @@ class HubUi {
         _battery(rx - 22, y + 29, d);
         if (bat[0]) {
             uint16_t ink = _low(d) || d.warn ? _c.accent : _c.muted;
+            // "!" (owner, 2026-12-08): it will not last, or a weak cell.
+            const char* mark = d.warn ? "! " : "";
             if (runtime) {
-                snprintf(buf, sizeof(buf), "%u %%", d.battery);
+                snprintf(buf, sizeof(buf), "%s%u %%", mark, d.battery);
                 _textR(kFontSmall, rx - 30, y + 20, buf, ink);
+                _textR(kFontSmall, rx - 30, y + 39, bat, ink);
+            } else {
+                snprintf(buf, sizeof(buf), "%s%s", mark, bat);
+                _textR(kFontSmall, rx - 30, y + 39, buf, ink);
             }
-            _textR(kFontSmall, rx - 30, y + 39, bat, ink);
         }
         _tri(W - kPad - 3, y + kRowH / 2, 1, 8, _c.muted);
         _hit(0, y, W, kRowH, act, i);
@@ -3234,14 +3316,28 @@ class HubUi {
                             t);
         } else
             len += snprintf(buf, sizeof(buf), "Akku –");
-        len += snprintf(buf + len, sizeof(buf) - len, " · %d dBm", d->rssi);
+        // "!" (owner, 2026-12-08): why, in place of the signal.
+        if (d->warn & HubDev::kWarnNeed)
+            len += snprintf(buf + len, sizeof(buf) - len, " · reicht nicht");
+        else if (d->warn & HubDev::kWarnWeakCell)
+            len += snprintf(buf + len, sizeof(buf) - len, " · schwacher Akku");
+        else
+            len += snprintf(buf + len, sizeof(buf) - len, " · %d dBm", d->rssi);
+        if (d->save == 1 && len < sizeof(buf))
+            len += snprintf(buf + len, sizeof(buf) - len, " · spart");
+        else if (d->save >= 2 && len < sizeof(buf))
+            len += snprintf(buf + len, sizeof(buf) - len, " · spart stark");
         if (d->lage && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d->lage));
-        _textL(kFontSmall, kPad, kBodyY + 82, buf, _c.muted);
+        _fitText(kFontSmall, buf, W - 2 * kPad);
+        _textL(kFontSmall, kPad, kBodyY + 82, buf, d->warn ? _c.accent : _c.muted);
 
-        // Actions, two columns.
-        const int16_t gx = kPad, gw = (W - 2 * kPad - 8) / 2, bh = 42, step = 50;
-        int16_t y = kBodyY + 96;
+        // Actions, two columns. With power saving on offer or on, a row for
+        // it comes first and the rows get narrower.
+        bool power = _reach(*d) && (d->saveOffer || d->save);
+        const int16_t gx = kPad, gw = (W - 2 * kPad - 8) / 2, bh = power ? 36 : 42,
+                      step = power ? 42 : 50;
+        int16_t y = kBodyY + (power ? 92 : 96);
         bool parked = d->state == HubDev::State::Parked;
         bool reach = !parked && d->state != HubDev::State::Gone && d->state != HubDev::State::Away;
         auto devCmd = [&](HubDevOp op, uint16_t b) {
@@ -3257,6 +3353,29 @@ class HubUi {
                 _cmdButton(bx, y, gw, bh, label, style, c);
         };
         Btn on = reach ? Btn::Secondary : Btn::Off;
+        if (power) {
+            // Power saving (owner, 2026-12-08): the hub offers gentle first,
+            // strong only when gentle does not reach the need (saveOffer).
+            char t[16] = "";
+            uint16_t min = d->saveOffer ? d->saveMin[d->saveOffer - 1] : 0;
+            if (min) _runtime(min, t, sizeof(t));
+            const char* what =
+                d->saveOffer == 2 ? (d->save ? "Stärker sparen" : "Stark sparen") : "Strom sparen";
+            if (d->saveOffer && !d->save) {
+                snprintf(buf, sizeof(buf), t[0] ? "%s, hält dann %s" : "%s", what, t);
+                _cmdButton(gx, y, W - 2 * kPad, bh, buf, Btn::Primary,
+                           devCmd(HubDevOp::Save, d->saveOffer));
+            } else {
+                if (d->saveOffer) {
+                    snprintf(buf, sizeof(buf), t[0] ? "%s · %s" : "%s", what, t);
+                    put(0, buf, Btn::Primary, devCmd(HubDevOp::Save, d->saveOffer), false);
+                } else {
+                    put(0, d->save >= 2 ? "Spart stark" : "Spart", Btn::Off, HubCmd{}, false);
+                }
+                put(1, "Sparen aus", Btn::Secondary, devCmd(HubDevOp::Save, 0), false);
+            }
+            y += step;
+        }
         if (uint32_t left = _blinkLeft(*d)) {
             snprintf(buf, sizeof(buf), "Stopp · %lu s", (unsigned long)left);
             put(0, buf, Btn::Primary, devCmd(HubDevOp::Identify, 0), false);
@@ -3414,6 +3533,34 @@ class HubUi {
                     (uint8_t)kSheets[i]);
             _tri(W - kPad - 18, y + 22, 1, 10, _c.text2);
         }
+        // Charge target of this device (owner, 2026-12-08): about 80 % or
+        // full, with how long a full charge lasts in a session.
+        if (d->battery == game::kNoBattery) return;
+        int16_t y = kBodyY + 252;
+        _label(kPad, y, "LADEZIEL");
+        char a[24], b[24], t[16];
+        if (d->fullStoreMin) {
+            _runtime(d->fullStoreMin, t, sizeof(t));
+            snprintf(a, sizeof(a), "80 %% · %s", t);
+        } else {
+            snprintf(a, sizeof(a), "80 %%");
+        }
+        if (d->fullEventMin) {
+            _runtime(d->fullEventMin, t, sizeof(t));
+            snprintf(b, sizeof(b), "Voll · %s", t);
+        } else {
+            snprintf(b, sizeof(b), "Voll");
+        }
+        const char* names[2] = {a, b};
+        HubCmd cmds[2] = {_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Charge, 0, d->mac),
+                          _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Charge, 1, d->mac)};
+        bool off = (v.session && d->inSession) || !_reach(*d);
+        int8_t at = d->chargeTarget <= 1 ? (int8_t)d->chargeTarget : -1;
+        _segments(kPad, y + 10, W - 2 * kPad, 44, names, 2, at, cmds, off);
+        _wrap(kFontSmall, kPad, y + 76, W - 2 * kPad, 17,
+              off && _reach(*d) ? "Ladeziel nach der Sitzung ändern."
+                                : "Die Zeit gilt für eine volle Ladung in einer Sitzung.",
+              _c.muted);
     }
 
     // A sheet of one device: back, title, who; returns the y for its rows.
@@ -4042,6 +4189,135 @@ class HubUi {
         else if (!v.netOther)
             _cmdButton(kPad, by, W - 2 * kPad, 52, "Netz einrichten", Btn::Primary,
                        _cmd(HubCmd::Kind::NetSetup));
+    }
+
+    // The Akku sheet (owner, 2026-12-08, Akku concept): how long the event
+    // still runs and who falls short, the weakest devices blinking to bring
+    // them for charging, the charge target of all devices.
+    static constexpr uint16_t kNeedMin[6] = {60, 120, 240, 480, 1440, 0};
+    static constexpr uint8_t kWeakMax = 10;
+    static constexpr uint16_t kWeakS = 60;
+
+    void _drawPower(const HubView& v) {
+        char buf[96], t[16];
+        _title("Akku", true);
+        const HubDev* d = v.weakest >= 0 && v.weakest < v.devCount ? &v.dev[v.weakest] : nullptr;
+        int16_t y = kBodyY + 60;
+        if (d && v.weakestMin) {
+            char who[20];
+            _shortName(*d, who, sizeof(who));
+            _runtime(v.weakestMin, t, sizeof(t));
+            snprintf(buf, sizeof(buf), "%s hält noch %s", who, t);
+            _textL(kFontBodyBold, kPad, y, buf, _c.text);
+        } else {
+            _textL(kFontBodyBold, kPad, y, "Noch keine Werte", _c.muted);
+        }
+
+        // How long the event still runs (HubCmd Need).
+        _label(kPad, y + 24, "WIE LANGE LÄUFT ES NOCH?");
+        static const char* const kNames[6] = {"1 h", "2 h", "4 h", "8 h", "1 Tag", "Offen"};
+        HubCmd cmds[6];
+        int8_t at = -1;
+        for (uint8_t i = 0; i < 6; i++) {
+            cmds[i] = _cmd(HubCmd::Kind::Need, 0, kNeedMin[i]);
+            if (v.needMin == kNeedMin[i]) at = (int8_t)i;
+        }
+        const int16_t sw = W - 2 * kPad;
+        _segments(kPad, y + 32, sw, 34, kNames, 3, at < 3 ? at : -1, cmds);
+        _segments(kPad, y + 72, sw, 34, kNames + 3, 3, at >= 3 ? at - 3 : -1, cmds + 3);
+        y += 126;
+        if (!v.needMin) {
+            _textL(kFontSmall, kPad, y, "Dann zeigt der Hub, wer nicht reicht.", _c.muted);
+        } else if (!v.shortCount) {
+            _textL(kFontBodyBold, kPad, y, "Reicht für alle", _c.text);
+        } else {
+            size_t l =
+                snprintf(buf, sizeof(buf),
+                         v.shortCount == 1 ? "1 reicht nicht:" : "%u reichen nicht:", v.shortCount);
+            for (uint8_t i = 0; i < v.devCount && l + 4 < sizeof(buf); i++) {
+                if (!(v.dev[i].warn & HubDev::kWarnNeed)) continue;
+                char who[20];
+                _shortName(v.dev[i], who, sizeof(who));
+                l += snprintf(buf + l, sizeof(buf) - l, " %s,", who);
+            }
+            if (buf[l - 1] == ',') buf[--l] = 0;
+            _fitText(kFontSmall, buf, sw);
+            _textL(kFontSmall, kPad, y, buf, _c.accent);
+        }
+
+        // The weakest devices blink to bring them for charging (ShowWeakest).
+        y += 24;
+        _label(kPad, y, "NACHLADEN");
+        int16_t cy = y + 8;
+        bool blinking = _weakUntil && (int32_t)(_weakUntil - _now) > 0;
+        // Fewer and more, as signs drawn on the buttons.
+        for (uint8_t k = 0; k < 2; k++) {
+            int16_t kx = kPad + k * 88;
+            bool can = !blinking && (k ? _weakN < kWeakMax : _weakN > 1);
+            _button(kx, cy, 40, 34, "", can ? Btn::Secondary : Btn::Off, Act::WeakCount,
+                    (uint8_t)(k ? _weakN + 1 : _weakN - 1));
+            uint16_t ink = can ? _c.text : _c.grey;
+            _stroke(kx + 13, cy + 17, kx + 27, cy + 17, 2.6f, ink);
+            if (k) _stroke(kx + 20, cy + 10, kx + 20, cy + 24, 2.6f, ink);
+        }
+        snprintf(buf, sizeof(buf), "%u", _weakN);
+        _textC(kFontHead, kPad + 64, cy + 26, buf, _c.text);
+        int16_t bx = kPad + 136, bw = W - kPad - bx;
+        if (blinking) {
+            snprintf(buf, sizeof(buf), "Leuchten · %lu s",
+                     (unsigned long)((_weakUntil - _now + 999) / 1000));
+            _button(bx, cy, bw, 34, buf, Btn::Off, Act::Cmd);
+        } else {
+            _cmdButton(bx, cy, bw, 34, "Leuchten lassen", Btn::Primary,
+                       _cmd(HubCmd::Kind::ShowWeakest, _weakN, kWeakS));
+        }
+        uint8_t pick[kWeakMax];
+        uint8_t n = weakestDevs(v, _weakN, pick);
+        if (n) {
+            size_t l = 0;
+            for (uint8_t j = 0; j < n && l + 4 < sizeof(buf); j++) {
+                char who[20];
+                _shortName(v.dev[pick[j]], who, sizeof(who));
+                l += snprintf(buf + l, sizeof(buf) - l, j ? ", %s" : "%s", who);
+            }
+            _fitText(kFontSmall, buf, sw);
+            _textL(kFontSmall, kPad, cy + 52, buf, blinking ? _c.text2 : _c.muted);
+        } else {
+            _textL(kFontSmall, kPad, cy + 52, "Kein Gerät auf Akku", _c.muted);
+        }
+
+        // Charge target of every device outside a session (ChargeAll).
+        y = cy + 74;
+        _label(kPad, y, "LADEZIEL FÜR ALLE");
+        uint16_t full = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& h = v.dev[i];
+            if (h.state != HubDev::State::Gone && h.battery != game::kNoBattery &&
+                h.chargeTarget == 1)
+                full++;
+        }
+        if (v.storeTarget || full) {
+            snprintf(buf, sizeof(buf), "%u auf 80 %%, %u voll", v.storeTarget, full);
+            _textR(kFontSmall, W - kPad, y, buf, _c.muted);
+        }
+        const int16_t half = (sw - 8) / 2;
+        bool needFull = v.needMin && v.fleetStoreMin && v.needMin > v.fleetStoreMin;
+        char a[24], b[24];
+        if (v.fleetStoreMin) {
+            _runtime(v.fleetStoreMin, t, sizeof(t));
+            snprintf(a, sizeof(a), "80 %% · %s", t);
+        } else {
+            snprintf(a, sizeof(a), "Alle auf 80 %%");
+        }
+        if (v.fleetEventMin) {
+            _runtime(v.fleetEventMin, t, sizeof(t));
+            snprintf(b, sizeof(b), "Voll · %s", t);
+        } else {
+            snprintf(b, sizeof(b), "Alle voll");
+        }
+        _cmdButton(kPad, y + 8, half, 40, a, Btn::Secondary, _cmd(HubCmd::Kind::ChargeAll, 0));
+        _cmdButton(kPad + half + 8, y + 8, half, 40, b, needFull ? Btn::Primary : Btn::Secondary,
+                   _cmd(HubCmd::Kind::ChargeAll, 1));
     }
 
     // ── Output ───────────────────────────────────────────────────────────────

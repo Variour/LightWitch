@@ -139,6 +139,31 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 id per line. On the ESP32-S3 hub eject the drive on the laptop before the
 session, so the hub can write to the card.
 
+### Battery of the devices
+
+Each device row shows the battery: on battery the percent and the runtime
+left ("35 min", "3:20 h"), "LÄDT" on a charger, "USB-MODE" with a computer
+on its data lines. "!" marks a device that will not last as long as the
+event still runs, or whose cell holds clearly less than the others'.
+
+Live shows the device that runs out first ("Rose hält noch 1:29 h").
+Tapping the row opens the sheet "Akku":
+
+- **Wie lange läuft es noch?**: 1 h, 2 h, 4 h, 8 h, 1 Tag or Offen. The
+  hub then names the devices that fall short and marks them with "!". The
+  choice holds until the hub restarts.
+- **Nachladen**: "Leuchten lassen" makes the 1 to 10 devices that run out
+  first blink for 60 s, also in a session, and the sheet names them. Bring
+  them for charging and hand out charged ones.
+- **Ladeziel für alle**: "80 %" or "Voll" for every device outside a
+  session, with how long the weakest one lasts on a full charge. With a
+  need beyond the 80 % runtime the hub highlights "Voll".
+
+A device with "!" offers power saving on its card: first the gentle level
+(at most 2 % brightness, dimming 30 s after a round, a relay for others
+only without another way), the strong one (its LED strip also off while
+dimmed) only when the gentle one does not reach the need.
+
 ## Technical log
 
 Every hub also writes a technical log to the SD card, one file per day in
@@ -248,6 +273,8 @@ Tap a device on the Geräte tab:
 | Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
+| Mehr > Ladeziel | charges to about 80 % or full, with how long a full charge lasts in a session; outside a session |
+| Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 The list shows each device's firmware version beside its name, and
 "veraltet" when it is older than the newest version the hub knows (its own
