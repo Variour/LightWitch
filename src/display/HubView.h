@@ -287,6 +287,9 @@ struct HubView {
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
     uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
+    // The hub's own update runs (GameManager::updating): no session starts.
+    bool updating = false;
+    int8_t updatePct = -1;  // download progress 0-100, -1 before the download
 
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;

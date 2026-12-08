@@ -80,13 +80,22 @@ class GameManager {
     // Only devices with a buzz key take invites (round format v0, "Einladung").
     void setHasBuzzKey(bool has) {
         _hasBuzzKey = has;
-        _participant.setCanJoin(has && !_isBridge && !_joinBlocked);
+        _syncCanJoin();
     }
     // Parked from the hub (src/fleet/FleetManager.h): no invite, no join.
     void setJoinBlocked(bool blocked) {
         _joinBlocked = blocked;
-        _participant.setCanJoin(_hasBuzzKey && !_isBridge && !blocked);
+        _syncCanJoin();
     }
+    // The device's own update runs (src/fleet/): a session would take the
+    // radio from the download, so it starts none and joins none.
+    void setUpdating(bool on) {
+        if (on == _updating) return;
+        _updating = on;
+        _syncCanJoin();
+        if (on) Logger::i("[game] update running: no session starts or joins");
+    }
+    bool updating() const { return _updating; }
 
     // Call before WiFi setup: reads the device number and the session entry.
     void loadStored() {
@@ -151,7 +160,7 @@ class GameManager {
         pio.ident = []() -> const caps::Ident& { return caps::own(); };
 #endif
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
-        _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
+        _syncCanJoin();
         _participant.setTeacher(_teacher);
 
         game::Bridge::Io bio;
@@ -174,6 +183,7 @@ class GameManager {
         lio.loadNumber = [this]() { return _number; };
         lio.storeNumber = [this](uint16_t n) { _storeNumber(n); };
         lio.participantBusy = [this]() { return _participant.inSession(); };
+        lio.updating = [this]() { return _updating; };
         lio.becameBridge = [this]() {
             _isBridge = true;
             _participant.setCanJoin(false);
@@ -489,6 +499,7 @@ class GameManager {
     uint8_t _mac[6] = {};
     bool _hasBuzzKey = false;
     bool _joinBlocked = false;
+    bool _updating = false;
     bool _isBridge = false;
     bool _teacher = false;
     bool _overlayOn = false;
@@ -589,6 +600,10 @@ class GameManager {
 #ifdef BOARD_BUZZERBOARD
         if (direct) _participant.onDirectTilt(g[0], g[1], g[2], now);
 #endif
+    }
+
+    void _syncCanJoin() {
+        _participant.setCanJoin(_hasBuzzKey && !_isBridge && !_joinBlocked && !_updating);
     }
 
     void _allocRx(uint8_t capacity) {

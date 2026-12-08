@@ -73,6 +73,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
+| `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
 
 ## `game` (bridge): additions
 
@@ -1465,7 +1466,9 @@ on `brightness` and `volume`.
   are out and it is back on its WiFi, the hub with its own firmware file.
   A hub restarts first and installs the update right after that start;
   the console
-  reconnects after the bridge's restart. Without
+  reconnects after the bridge's restart. While its own update runs a
+  device starts no session (`game session` answers `updating`) and takes
+  no invite. Without
   a GitHub token each device makes one GitHub API call per update and
   downloads the files from the release's public download URLs. A new
   firmware counts as installed once it has run for 20 s: leave the devices

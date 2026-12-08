@@ -374,6 +374,8 @@ class FleetManager {
             _selfUpdate = false;
             _startUpdate(_selfSource, _selfPr);
         }
+        // From the command on: a session would take the radio from the download.
+        _game->setUpdating(_selfUpdate || _upd.running);
 
         if (!session && _fleetDevice) {
             fleet::StatusBeacon::Snapshot s = _snapshot(usb);
@@ -435,6 +437,7 @@ class FleetManager {
             Logger::i("[fleet] restarted for the update");
             _selfUpdate = true;
             _freshUpdate = true;
+            _game->setUpdating(true);
         }
         if (trial) {
             Logger::i("[fleet] new firmware installed");

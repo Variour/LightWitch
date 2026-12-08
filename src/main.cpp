@@ -1750,6 +1750,10 @@ void loop() {
         hubSync->fillView(hubView, now);
         // A session on this hub, its own or the console's, keeps it main hub.
         hubView.roleLock = on && !hubSync->tutor() ? 1 : 0;
+        hubView.updating = gameSession.updating();
+        hubView.updatePct = Updater::status().state == Updater::State::Downloading
+                                ? (int8_t)Updater::status().progress
+                                : -1;
         // Geräte > Alle Geräte > Gerät aufnehmen (core::Manager pairing).
         hubView.joinAvailable = coreManager != nullptr;
         if (coreManager) {

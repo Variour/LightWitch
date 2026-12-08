@@ -2802,6 +2802,19 @@ class HubUi {
             _textL(kFontTitle, kPad, kBodyY + 44, title, _c.text);
             _wrap(kFontBody, kPad, kBodyY + 76, W - 2 * kPad, 22, text, _c.text2);
         };
+        if (v.updating) {
+            if (v.updatePct >= 0)
+                snprintf(buf, sizeof(buf),
+                         "Der Hub lädt eine neue Firmware (%d %%) und startet danach neu. Bis "
+                         "dahin startet hier keine Sitzung.",
+                         v.updatePct);
+            else
+                snprintf(buf, sizeof(buf),
+                         "Der Hub holt eine neue Firmware und startet danach neu. Bis dahin "
+                         "startet hier keine Sitzung.");
+            say("Update läuft", buf);
+            return;
+        }
         if (_noKey(v)) {
             // Without a network key nothing reaches the devices.
             if (v.netOther) {
