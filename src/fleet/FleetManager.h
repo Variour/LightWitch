@@ -1208,7 +1208,7 @@ class FleetManager {
         return _pairLen && _pairStep > 0 && since < fleet::kPairShowMs;
     }
 
-    // Identify: the whole device blinks amber (Oldzoom signal colour).
+    // Identify: the whole device blinks amber (signal colour).
     void _renderIdentify(uint32_t now, game::Rgb* px) {
         bool on = ((now - _identifyFrom) / fleet::kIdentifyBlinkMs) % 2 == 0;
         game::Rgb c =
