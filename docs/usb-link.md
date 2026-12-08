@@ -14,8 +14,9 @@ see "Scenes and direct mode"). Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
-Builds with `FEATURE_GAME=1` (esp32dev, esp32s3, esp32c5 and the hubs
-esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
+Builds with `FEATURE_GAME=1` (esp32c5 and the hubs esp32c5-hub,
+esp32s3-hub) have the link; the lamp builds esp32c3, esp32dev and esp32s3
+do not.
 
 ## Namespaces
 
