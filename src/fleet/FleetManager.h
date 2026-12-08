@@ -73,6 +73,11 @@ class FleetManager {
         // A display outside the fleet and the session holds the brightness
         // (the mesh test).
         std::function<bool()> displayBusy;
+        // The piezo (docs/sound.md): the stored volume 0-10 (fleet `volume`),
+        // and the locate signal of identify for ms, 0 = stop. Unset without
+        // a piezo.
+        std::function<void(uint8_t volume)> setVolume;
+        std::function<void(uint32_t ms)> locate;
         // Mesh hops to the root for FleetInfo, 0xFF = no route.
         std::function<uint8_t()> meshHops;
     };
@@ -378,6 +383,8 @@ class FleetManager {
     bool hasLight() const { return _led != nullptr; }
     // Standby: LEDs and LED rail off.
     bool standby() const { return _ps.state() == fleet::State::Standby; }
+    // Charging mode: on the charger, not in use.
+    bool chargingMode() const { return _ps.state() == fleet::State::Charging; }
     // The dimmed mode: the LEDs at most kDimLevel.
     bool dimmed() const { return _dim.dimmed(); }
 
@@ -1069,6 +1076,11 @@ class FleetManager {
                                       1000
                           : 0;
                 _dim.wake(now);
+                if (_io.locate) _io.locate(_identifyUntil ? _identifyUntil - now : 0);
+                break;
+            case fleet::Op::Volume:
+                if (_io.setVolume && m.arg <= 10) _io.setVolume(m.arg);
+                answer = false;
                 break;
             case fleet::Op::Light:
                 _dark = m.arg == 0;
@@ -1259,7 +1271,7 @@ class FleetManager {
         return _pairLen && _pairStep > 0 && since < fleet::kPairShowMs;
     }
 
-    // Identify: the whole device blinks amber (Oldzoom signal colour).
+    // Identify: the whole device blinks amber (signal colour).
     void _renderIdentify(uint32_t now, game::Rgb* px) {
         bool on = ((now - _identifyFrom) / fleet::kIdentifyBlinkMs) % 2 == 0;
         game::Rgb c =
@@ -1590,6 +1602,8 @@ class FleetManager {
             if ((fleet::Op)m.op == fleet::Op::Charge && m.arg <= (uint8_t)fleet::Target::Event)
                 _setTarget((fleet::Target)m.arg);
             if ((fleet::Op)m.op == fleet::Op::Brightness) _setBrightness(m.arg);
+            if ((fleet::Op)m.op == fleet::Op::Volume && _io.setVolume && m.arg <= 10)
+                _io.setVolume(m.arg);
         };
         io.testInfo = [this](FleetLink::TestInfo& t) { _testInfo(t); };
         io.usbPower = [this]() { return _usb(); };

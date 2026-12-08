@@ -1,3 +1,9 @@
+---
+title: Game building blocks
+description: The building blocks the firmware holds for game mechanics; games and rounds come from the console as data.
+audience: developer
+---
+
 # Game building blocks
 
 Goal (owner, 2026-11-16): the device firmware holds only the building blocks
@@ -68,7 +74,10 @@ A round names its inputs and one rule per input group.
 ### 4. Sound
 
 Same rules as LEDs: `state -> sound, volume`. Sounds by number from the
-device's sound set (`src/sound/`).
+device's sound set (`src/sound/`). Built so far: the piezo of Buzzerboard
+rev 2 with 24 built-in sounds, fixed game sounds for the quiz and direct
+mode, `game sound` from the console and `fleet volume`
+([sound.md](sound.md)); sound rules per round state are not built yet.
 
 ### 5. Display (hub, `FEATURE_DISPLAY`)
 
@@ -127,6 +136,265 @@ A device applies the rule for `roundId` once it has the round's `QuizState`;
 until then, and on devices without the frame, the preset of `roundType`
 applies. Display and sound rules follow as their own frame once the shared
 answer layout is settled.
+
+## Scenes and direct mode: frames 54-59
+
+Buzzer API level 2 (scenes) and level 3 (direct mode), 2026-12-07. The
+gateway lines are in [usb-link.md](usb-link.md); the link hello reply names
+them with `"caps":["direct","scene"]`. All frames are additive: a device
+without them runs the house style.
+
+**Layer.** One step of a display rule, drawn bottom to top over a dark
+device.
+
+```
+uint8  zone              1   0 all, 1 column, 2 ring, 3 dot, 4 keys
+uint8  pattern           1   0 off, 1 fill, 2 pulse, 3 blink, 4 bar, 5 run, 6 timer
+uint8  ink               1   0 rgb, 1 $choice, 2 $key
+uint8  rgb[3]            3   ink rgb
+uint8  level             1   bar: 0-254 for 0-1, 255 = $value; else 0
+                         7 bytes
+```
+
+Bar and run go on the column only, timer on the column or the ring, `$key`
+on the keys only. A scene look takes neither `$choice`, `$key` nor `$value`.
+
+**54 `QuizShow`**, bridge to devices, right after each `QuizState` (and
+`QuizRules`) of a round with link field `show`:
+
+```
+QuizHeader h            12
+uint16 session           2
+uint16 roundId           2
+uint8  count[7]          7   layers per state: announced, open, chosen,
+                             closed, right, wrong, turn; 0 = house style
+Layer  layers[]          7 each, state by state, at most 4 per state
+                        23 + 7 per layer, at most 219 bytes
+```
+
+**55 `QuizScene`**, bridge to devices, after each `QuizState` while no
+round other than idle runs: one frame per look (at most 8 looks).
+
+```
+QuizHeader h            12
+uint16 session           2
+uint16 roundId           2   the bridge's idle round
+uint16 gen               2   +1 per `game scene`
+uint8  flags             1   bit 0: every device but the teacher device
+uint8  count             1   layers, 0 = back to rest
+Layer  layers[4]        28   unused ones zero
+uint8  mapBytes          1   target bytes that follow, 0 with bit 0
+uint8  targets[]  mapBytes   bit n % 8 of byte n / 8 for number n
+                        49 + mapBytes, at most 174 bytes
+```
+
+**56 `QuizEffect`**, bridge to devices, at once and 2 more times 50 ms
+apart with one `seq`:
+
+```
+QuizHeader h            12
+uint16 session           2
+uint8  seq               1   per effect, 1-255
+uint8  effect            1   1 flash
+uint8  rgb[3]            3
+uint16 ms                2   flash time left at send
+uint8  flags             1   bit 0: every device but the teacher device
+uint8  mapBytes          1
+uint8  targets[]  mapBytes   as in QuizScene
+                        23 + mapBytes, at most 148 bytes
+```
+
+**57 `QuizDirect`**, bridge to devices, after each `QuizState` once a device
+was in direct mode in the session:
+
+```
+QuizHeader h            12
+uint16 session           2
+uint8  mapBytes          1   target bytes that follow, 0 = nobody
+uint8  targets[]  mapBytes   the devices in direct mode, as in QuizScene
+                        15 + mapBytes, at most 140 bytes
+```
+
+Up to 60 devices are in direct mode at once.
+
+**58 `QuizLeds`**, bridge to one device in direct mode, at once on `game
+leds`, then in turns: after each `QuizState` the next 10 pictures, so each
+one repeats every few seconds with 60 devices:
+
+```
+QuizHeader h            12
+uint16 session           2
+uint16 number            2
+uint8  rgb[34][3]      102   column LED1 (bottom) to LED24, ring lower left,
+                             upper left, upper right, lower right, status
+                             dot, keys up, right, down, left, enter
+                       118 bytes
+```
+
+**59 `QuizRaw`**, device in direct mode to the bridge, at once and 2 more
+times 40 ms apart with each new event:
+
+```
+QuizHeader h            12   origin = the device's number
+uint16 session           2
+uint8  count             1   1-4, the newest events, oldest first
+Event  events[]         10 each
+                        15 + 10 per event, at most 55 bytes
+```
+
+**Event.**
+
+```
+uint8  seq               1   1-255 per device, after 255 comes 1
+uint8  kind              1   0 key edge, 1 orientation, 2 beat press
+uint8  key               1   physical Key index; 0 for an orientation
+uint8  value             1   edge: 1 down, 0 up; orientation: the accepted
+                             Lage; beat: 0 perfect, 1 good, 2 miss, 3 double
+int16  offset            2   beat: ms from its full moment, negative = early
+uint16 beat              2   beat: that full moment, from 1 since the start
+uint16 period            2   beat: ms of the period that ended in it
+                        10 bytes; offset, beat and period are 0 otherwise
+```
+
+`seq` goes on across direct modes; the bridge passes each `seq` on once and
+starts over when the device rejoins. A press of a key of the beat gives a
+key edge and then a beat press with the next `seq`.
+
+## Beat and hold: frame 61
+
+Link `game beat` and `game hold`, cap `beat` (2026-12-07). The device times
+and rates presses itself, so radio delay does not count against a player.
+
+**61 `QuizLocal`**, bridge to devices in direct mode: a changed entry at
+once and 2 more times 40 ms apart, every entry after each `QuizState`:
+
+```
+QuizHeader h            12
+uint16 session           2
+uint8  count             1   1-10
+Entry  entries[]        23 each
+                        15 + 23 per entry, at most 245 bytes
+```
+
+**Entry**, one per device in direct mode with a beat, a hold or a tilt:
+
+```
+uint16 number            2
+uint8  beatGen           1   +1 per `game beat` for the device
+uint8  flags             1   bit 0: restart the beat; bit 1: zero the tilt
+uint16 period            2   ms, 333-2000; 0 = no beat
+uint16 perfect           2   ms on either side of the full moment
+uint16 good              2   ms, perfect to period / 2
+uint8  beatRgb[3]        3   the filling column
+uint16 beatKeys          2   bit per Key index: the keys that count
+uint8  holdKey           1   Key index, 0xFF = no hold
+uint16 holdMs            2   200-5000
+uint8  holdRgb[3]        3
+uint8  tiltGen           1   +1 per `game tilt` for the device
+uint8  tiltHz            1   5-20 reports per second; 0 = no tilt
+                        23 bytes
+```
+
+A device takes each `beatGen` once. A beat that is not running, or one with
+the restart bit, starts at receipt: the first full moment comes one period
+later. Otherwise the new period applies from the next full moment, and
+colour, windows and keys at once. The bridge starts `beatGen` at a random
+value per device and session.
+
+**Beat.** The column fills from the bottom over each period and is full at
+the full moment. The upper ring corners light white as its target while the
+beat runs. A press of a key in `beatKeys` belongs to the nearer full moment
+(the midpoint between two counts to the later one). The first press for a full moment is perfect
+within `perfect`, good within `good`, else miss; every further press for
+it is double. The ring shows the rating for 220 ms: green, yellow, or the
+orange red of a wrong answer for miss and double.
+
+**Hold.** While `holdKey` is down, the column fills in `holdRgb` over
+`holdMs`, shows white for 300 ms and then nothing until the key goes up.
+It only shows; the game times a hold from the key edges.
+
+Beat and hold draw over the `QuizLeds` picture: the column of the hold
+while it runs, else the column of the beat; the ring of the beat at a full
+moment and after a press. A `QuizEffect` flash draws over everything.
+Leaving direct mode ends beat, hold and tilt.
+
+## Tilt: frame 65
+
+Link `game tilt`, cap `tilt` (2026-12-08). A device takes each `tiltGen`
+once (the bridge starts it at a random value per device and session). A
+tilt that is not running, or one with the zero bit, takes the posture at
+receipt as zero: the accelerometer's up direction, the right axis of the
+logical right key in the accepted orientation made level, and forward =
+up × right (out of the back of a device held upright, toward the top edge
+of one lying flat). A right axis close to vertical takes the orientation of
+the reading itself. Otherwise only the rate changes.
+
+The device reads the accelerometer every 40 ms, smooths over 50 ms and
+reports x = -asin(up · right) and y = -asin(up · forward) in units of
+0.45°, held at ±100. It sends a change of at least 2 at most `tiltHz` times
+a second and its tilt once a second while it stays; the first report after
+zeroing is 0, 0. At most 12 devices have tilt at once.
+
+**65 `QuizTilt`**, device in direct mode with tilt to the bridge, once per
+report:
+
+```
+QuizHeader h            12   origin = the device's number
+uint16 session           2
+int8   x                 1   -100..100, to the right
+int8   y                 1   -100..100, forward
+                        16 bytes
+```
+
+The bridge keeps the newest report per device and writes all that came in
+one `tilt` line per 50 ms.
+
+**How a device picks what it shows.** Top to bottom, the first that
+applies:
+
+1. Direct mode: a `QuizDirect` lists the device and it does not play
+   anonymously. It shows only the pixels of `QuizLeds` (dark until the
+   first) with its beat and hold over it, sends every key edge,
+   orientation change and beat press as `QuizRaw`, takes
+   no part in the round and sends no reports, no `QuizLive`. It leaves
+   direct mode when a `QuizDirect` no longer lists it or none came for 5 s.
+2. The teacher device shows its own display unless a look names it.
+3. The change animation, a device locked by the round's hold (dark), the
+   name choice.
+4. A scene look: while an idle round runs, the look with the newest `gen`
+   that names the device. A round other than idle and a bridge restart end
+   it.
+5. The round's display rules: the layers of the device's state, if that
+   state has any. An anonymous round with its resolution keeps the house
+   style.
+6. The house style of the round type.
+
+Then the flash over the whole device (not during the change animation), the
+status dot's gateway warning and hold lock over anything layers or the flash
+drew, the orientation offer, the answer review and the admitted ring.
+
+The device's state, the first that applies: `announced` (phase announced);
+`right` or `wrong` (the race winner as rated; a closed choice with
+`correct`, an own answer and not anonymous, compared by the answer key);
+`turn` (the race device that answers now); `closed`; `chosen` (an own
+answer, value or buzz; a counter with a confirm key once logged in);
+`open`.
+
+Drawing a layer: `off` darkens the zone, `fill` fills it, `pulse` fills it
+between dimmed and bright once per second, `blink` fills it for the first
+half of each second and leaves the layers below in the second. `bar` lights
+the column from where it starts in reading direction: `level` of it, or
+(value - min + 1) / (max - min + 1) of it for `$value` (the start value
+before the first tap). `run` sends a head up the column once per second over
+the layers below. `timer` shows the share left of the console's countdown,
+or of the device's own answer time while it answers, on the column or as
+ring corners clockwise from the upper right; full without one. `$choice`
+takes the direction colour of the own answer's key (no own answer: the layer
+draws nothing), `$key` each key in its direction colour. Zone `keys` lights
+the round's keys among up, right, down, left and enter, all five in a look;
+`all` is the column, the ring, the dot and the keys. Keys follow the
+orientation, the column fills in reading direction; direct mode uses the
+device's own frame.
 
 ## Mapping of the v0 round types
 

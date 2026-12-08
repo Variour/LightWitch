@@ -45,7 +45,11 @@ static constexpr uint16_t kMaxPendingAdmits = 128;
 static constexpr uint8_t kMaxPendingReleases = 16;
 
 // ── Bridge USB link ──────────────────────────────────────────────────────────
-static constexpr uint16_t kLineMax = 512;          // fixed v0: bytes per line, both directions
+// Bytes per line to the device: 512 in v0, 2048 since scenes (2026-12-07), so
+// a `game round` with `show` and a `game scene` with its targets fit. Lines
+// from the device stay below kEventLineMax.
+static constexpr uint16_t kLineMax = 2048;
+static constexpr uint8_t kLooksPerLine = 6;        // `game looks`: looks per line
 static constexpr uint8_t kEventQueueLines = 32;    // fixed v0: queued event lines
 static constexpr uint32_t kLinkTimeoutMs = 10000;  // fixed v0: link ends after 10 s of silence
 static constexpr uint32_t kRoundFlushMaxMs = 200;  // fixed v0: flush old values before a new round
@@ -54,7 +58,7 @@ static constexpr uint8_t kGameVersion = 0;         // fixed v0: namespace `game`
 static constexpr uint8_t kIdMaxLen = 16;           // fixed v0: string `id` length
 static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffer of about 4 KB
 // firmware: USB receive buffer, two full lines.
-static constexpr uint16_t kUsbRxBufferBytes = 1024;
+static constexpr uint16_t kUsbRxBufferBytes = 2 * kLineMax;
 // firmware: longest queued event line (hello, join and error lines stay well below).
 static constexpr uint16_t kEventLineMax = 352;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
@@ -144,6 +148,77 @@ static constexpr uint32_t kLageAnimColumnMs = 720;
 // (0.5 Hz).
 static constexpr uint32_t kLockPulseMs = 2000;
 
+// ── Scenes and direct mode (Buzzer API levels 2 and 3, 2026-12-07) ───────────
+// firmware: different scene looks the bridge keeps at once; each goes out as
+// its own QuizScene frame after every QuizState.
+static constexpr uint8_t kSceneLooks = 8;
+// firmware: numbers a `game scene` or `game effect` line lists at most, so
+// its reply fits an event line; null reaches every device.
+static constexpr uint8_t kTargetsMax = 60;
+// firmware: a flash goes out kEffectRepeats times, kEffectRepeatMs apart,
+// with one seq.
+static constexpr uint8_t kEffectRepeats = 3;
+static constexpr uint32_t kEffectRepeatMs = 50;
+// firmware: a sound goes out kSoundRepeats times, kSoundRepeatMs apart, with
+// one seq (docs/sound.md).
+static constexpr uint8_t kSoundRepeats = 2;
+static constexpr uint32_t kSoundRepeatMs = 30;
+// LedEffects rule (nothing blinks faster than 3 Hz): a flash starts at most
+// once per kFlashMinGapMs.
+static constexpr uint32_t kFlashMinGapMs = 333;
+// Buzzer API: devices in direct mode at once (a game on up to 60 buzzers,
+// 2026-12-07; 10 before).
+static constexpr uint8_t kDirectMax = 60;
+// firmware: pictures of devices in direct mode the bridge repeats after each
+// QuizState, in turn; a new picture goes out at once.
+static constexpr uint8_t kLedsPerState = 10;
+// firmware: a device leaves direct mode once no QuizDirect named it for this
+// long (the bridge sends one after every QuizState).
+static constexpr uint32_t kDirectHoldMs = 5000;
+// firmware: a device in direct mode keeps its newest kRawDepth key edges and
+// orientation changes and sends them with every new one, kRawRepeats times
+// kRawRepeatMs apart (as the teacher device).
+static constexpr uint8_t kRawDepth = 4;
+static constexpr uint8_t kRawRepeats = 3;
+static constexpr uint32_t kRawRepeatMs = 40;
+// firmware: raw events (QuizRaw) the bridge holds until their USB line is written.
+static constexpr uint8_t kRawQueueBridge = 64;
+// ── Beat and hold in direct mode (Buzzer API direct.beat, direct.hold) ──────
+// Buzzer API: period of a beat, 3 per second (the fastest anything blinks)
+// to one per 2 s.
+static constexpr uint16_t kBeatPeriodMinMs = 333;
+static constexpr uint16_t kBeatPeriodMaxMs = 2000;
+// Buzzer API: the beat's click on a sounder lasts this long from each full
+// moment; the ring shows a press's rating this long after it.
+static constexpr uint32_t kBeatFullMs = 90;
+static constexpr uint32_t kBeatRatedMs = 220;
+// Buzzer API: time a hold takes to fill the column; once full the column is
+// white for kHoldDoneMs (the house way of showing a hold).
+static constexpr uint16_t kHoldMinMs = 200;
+static constexpr uint16_t kHoldMaxMs = 5000;
+static constexpr uint32_t kHoldDoneMs = 300;
+// firmware: a new beat or hold goes out at once and kLocalRepeats - 1 times
+// more, kLocalRepeatMs apart; every one again after each QuizState.
+static constexpr uint8_t kLocalRepeats = 3;
+static constexpr uint32_t kLocalRepeatMs = 40;
+// Buzzer API: tilt in direct mode, reports per second; at most
+// kTiltDevicesMax devices at once.
+static constexpr uint8_t kTiltHzMin = 5;
+static constexpr uint8_t kTiltHzMax = 20;
+static constexpr uint8_t kTiltDevicesMax = 12;
+// Buzzer API: 100 = kDirectTiltRangeDeg from the zero posture; a device
+// sends a change of at least kDirectTiltStep, and its tilt at least every
+// kDirectTiltRefreshMs.
+static constexpr float kDirectTiltRangeDeg = 45.0f;
+static constexpr uint8_t kDirectTiltStep = 2;
+static constexpr uint32_t kDirectTiltRefreshMs = 1000;
+// firmware: the accelerometer is read every kTiltReadMs and smoothed over
+// kDirectTiltSmoothMs; the gateway writes one `tilt` line per kTiltLineMs.
+static constexpr uint32_t kDirectTiltSmoothMs = 50;
+static constexpr uint32_t kTiltLineMs = 50;
+// firmware: layer pattern run, one run up the column per kShowRunMs.
+static constexpr uint32_t kShowRunMs = 1000;
+
 // ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────
 // One chain of 34 SK6812MINI-E. Verified against the routed board
 // (buzzerboard.kicad_pcb: LEDn DIN = LED_D(n-1), positions) and
@@ -195,6 +270,11 @@ static constexpr uint32_t kCelebrateRunMs = 1000;
 // column fills once in white over kEndedFillMs and goes dark, the ring stays
 // steady white at kLevelDimmed until the next state.
 static constexpr uint32_t kEndedFillMs = 1500;
+// Owner, 2026-12-08: the frame of a pick round took an avatar: the ring is
+// green for kLookTakenRingMs, the column shows the avatar's look at full
+// brightness for kLookTakenShowMs.
+static constexpr uint32_t kLookTakenRingMs = 1000;
+static constexpr uint32_t kLookTakenShowMs = 1500;
 // owner (2026-11-10): the race device that answers (link `game answering`)
 // shows its answer time: the first half the full column and the ring green,
 // pulsing softly; the second half the column runs down evenly and turns

@@ -4,6 +4,10 @@
 
 #include <functional>
 
+#include "Beat.h"
+#ifdef BOARD_BUZZERBOARD
+#include "DirectTilt.h"
+#endif
 #include "GameConfig.h"
 #include "GameFrames.h"
 #include "GameTypes.h"
@@ -40,6 +44,14 @@ namespace game {
 // While login is open and no round runs, the device reports the keys it holds
 // and its orientation on every change (QuizLive), for the console's live view.
 //
+// Scenes and direct mode (Buzzer API levels 2 and 3): a round's display rules
+// for the device's state (QuizShow, showLayers()), a scene look at rest
+// (QuizScene), a flash (QuizEffect), and direct mode (QuizDirect): the device
+// leaves the round, shows the pixels of QuizLeds and sends its key edges and
+// orientation changes as QuizRaw. In direct mode QuizLocal adds a beat (the
+// device rates presses against it itself, Beat.h, and sends the result as
+// QuizRaw) and a hold (the column fills while a key is held).
+//
 // Plain C++: time, randomness, radio, storage and restart come in through Io,
 // so this builds and runs on the host.
 class Participant {
@@ -73,6 +85,11 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
+#ifdef BOARD_BUZZERBOARD
+        // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
+        // or count steps with cue 0. Unset on devices without a piezo.
+        std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
+#endif
         std::function<const caps::Ident&()> ident;  // version, board, capabilities
     };
 
@@ -232,6 +249,24 @@ class Participant {
                     _onRules(d, len);
                 else if (h.type == kMsgQuizMarks)
                     _onMarks(d, len);
+                else if (h.type == kMsgQuizShow)
+                    _onShow(d, len);
+                else if (h.type == kMsgQuizScene)
+                    _onScene(d, len);
+                else if (h.type == kMsgQuizEffect)
+                    _onEffect(d, len, now);
+                else if (h.type == kMsgQuizDirect)
+                    _onDirect(d, len, now);
+                else if (h.type == kMsgQuizLeds)
+                    _onLeds(d, len);
+                else if (h.type == kMsgQuizLocal)
+                    _onLocal(d, len, now);
+#ifdef BOARD_BUZZERBOARD
+                else if (h.type == kMsgQuizSound)
+                    _onSound(d, len);
+#endif
+                else if (h.type == kMsgQuizLooks)
+                    _onLooks(d, len, now);
                 break;
             default:
                 break;
@@ -250,6 +285,18 @@ class Participant {
         _down[(uint8_t)k] = pressed;
         if (pressed) _downAt[(uint8_t)k] = ms;
         _serviceLive(now);
+        // Direct mode: every key edge goes to the bridge as it is, a press of
+        // the beat with its rating.
+        if (_state == State::Member && _direct) {
+            _pushRaw(QuizRawEvent{0, (uint8_t)RawKind::Key, (uint8_t)k, (uint8_t)(pressed ? 1 : 0),
+                                  0, 0, 0});
+            Beat::Press b;
+            if (pressed && _beat.press(k, ms, b))
+                _pushRaw(QuizRawEvent{0, (uint8_t)RawKind::Beat, b.key, (uint8_t)b.rating, b.offset,
+                                      b.beat, b.period});
+            _sendRawNow(now);
+            return;
+        }
         bool player = _state == State::Member;
         if (player && _teacher) _teacherEdge(k, pressed, ms);
         if (player && k == Key::Buzz && letgoRound()) {
@@ -314,6 +361,9 @@ class Participant {
         }
         _serviceChannelSwitch(now);
         _serviceSearch(now);
+        if (_direct && now - _directSeenMs >= kDirectHoldMs) _leaveDirect();
+        if (_direct) _beat.advance(now);
+        _serviceRaw(now);
         _serviceTeacher(now);
         _serviceSend(now);
         _serviceKeys(now);
@@ -344,6 +394,18 @@ class Participant {
     uint8_t mark() const {
         return _round.known && _markKnown && _markRound == _round.id ? _mark : kNoMark;
     }
+    // The look of the avatar this device shows now (QuizLooksMsg, owner
+    // 2026-12-08), nullptr = none: between rounds its own, in a pick round
+    // the one under its frame (kLookPreview) or its own (kLookOwn).
+    const QuizLook* avatarLook() const {
+        return _round.known && _avatarLookKnown && _avatarLookRound == _round.id &&
+                       _avatarLook.style
+                   ? &_avatarLook
+                   : nullptr;
+    }
+    // When its frame took the avatar under it in a pick round (millis()), 0 =
+    // not in this session.
+    uint32_t avatarTakenMs() const { return _avatarTakenMs; }
     bool confirmed() const { return _confirmed; }
     // When the bridge's echo last confirmed the value (millis()).
     uint32_t confirmedMs() const { return _confirmedMs; }
@@ -534,9 +596,10 @@ class Participant {
 
     // The round requires another orientation: keys do nothing, nothing is
     // reported (announced and open; a closed round shows its result). An
-    // unknown orientation never locks.
+    // unknown orientation and direct mode never lock.
     bool locked() const {
-        if (!_round.known || _round.type == RoundType::Idle || _round.phase == Phase::Closed)
+        if (_direct || !_round.known || _round.type == RoundType::Idle ||
+            _round.phase == Phase::Closed)
             return false;
         Lage a = _lage.accepted();
         return lageRequested() && a != Lage::Unknown && !lageFulfilled();
@@ -554,9 +617,9 @@ class Participant {
     // A scale with tilt as the source, open and started: the device feeds
     // the accelerometer through onTilt.
     bool tiltOpen(uint32_t now) const {
-        return _state == State::Member && _round.known && _round.type == RoundType::Scale &&
-               _round.tilt && _round.phase == Phase::Open && _round.startKnown &&
-               (int32_t)(now - _round.startMs) >= 0 && !locked();
+        return _state == State::Member && !_direct && _round.known &&
+               _round.type == RoundType::Scale && _round.tilt && _round.phase == Phase::Open &&
+               _round.startKnown && (int32_t)(now - _round.startMs) >= 0 && !locked();
     }
 
     // One accelerometer reading (g) while tiltOpen(): a new step goes out at
@@ -570,6 +633,25 @@ class Participant {
         uint32_t since = now - _lastSendMs;
         _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
     }
+
+#ifdef BOARD_BUZZERBOARD
+    // Direct mode with tilt (link `game tilt`): the device feeds the
+    // accelerometer through onDirectTilt. Only the Buzzerboard has one.
+    bool directTiltOn() const { return _state == State::Member && _direct && _directTilt.on(); }
+
+    // One accelerometer reading (g, all three axes) while directTiltOn():
+    // a report goes out once (QuizTilt) when DirectTilt says so.
+    void onDirectTilt(float x, float y, float z, uint32_t now) {
+        int8_t tx, ty;
+        if (!directTiltOn() || !_directTilt.sample(x, y, z, _reportedLage(), now, tx, ty)) return;
+        QuizTiltMsg m{};
+        _fillHeader(m.h, kMsgQuizTilt);
+        m.session = _session;
+        m.x = tx;
+        m.y = ty;
+        _send(&m, sizeof(m));
+    }
+#endif
 
     // A letgo round (owner, 2026-11-10): before the start the buzzer held
     // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
@@ -586,6 +668,83 @@ class Participant {
         return _round.known && _round.phase == Phase::Open && _round.startKnown &&
                (int32_t)(now - _round.startMs) < 0;
     }
+
+    // ── Scenes and direct mode ───────────────────────────────────────────────
+    // The logical key of the own answer (a once or pick rule, or the race
+    // answer key), Key::None without one.
+    Key ownKey() const {
+        if (_val == kNoValue) return Key::None;
+        InputRule r = _answerGiven ? turnRule(_round.keyMask) : _rule;
+        if (r.mode != InputMode::Once && r.mode != InputMode::Pick) return Key::None;
+        for (Key k : kLitKeys)
+            if (r.valueOf(k) == _val) return k;
+        return Key::None;
+    }
+
+    // The device's state for the round's display rules: announced; right or
+    // wrong (a choice with `correct` and an own answer, not anonymous; the
+    // race winner as rated); turn (the race device that answers); closed;
+    // chosen (an input given: a counter with a confirm key once logged in);
+    // open.
+    ShowState showState() const {
+        const Round& r = _round;
+        if (r.phase == Phase::Announced) return ShowState::Announced;
+        if (r.type == RoundType::Race && r.winner != 0 && r.winner == _number)
+            return r.winnerWrong ? ShowState::Wrong : ShowState::Right;
+        Key own = ownKey();
+        if (r.type == RoundType::Choice && r.phase == Phase::Closed && r.correct != 0 &&
+            !r.anonymous && own != Key::None)
+            return choiceAnswer(own) == r.correct ? ShowState::Right : ShowState::Wrong;
+        if (answeringMe()) return ShowState::Turn;
+        if (r.phase == Phase::Closed) return ShowState::Closed;
+        bool given = _val != kNoValue && !(confirmEnter() && !_reported);
+        return given ? ShowState::Chosen : ShowState::Open;
+    }
+
+    // The round's display rules for the device's state (QuizShow), or
+    // nullptr for the house style.
+    const ShowLayer* showLayers(uint8_t& count) const {
+        count = 0;
+        if (!_showKnown || !_round.known || _show.roundId != _round.id ||
+            _round.type == RoundType::Idle)
+            return nullptr;
+        uint8_t st = (uint8_t)showState(), from = 0;
+        for (uint8_t s = 0; s < st; s++) from = (uint8_t)(from + _show.count[s]);
+        count = _show.count[st];
+        return count ? &_show.layers[from] : nullptr;
+    }
+
+    // The scene look at rest (QuizScene): no round other than idle runs.
+    bool lookShown() const {
+        return _lookCount > 0 && _round.known && _round.type == RoundType::Idle;
+    }
+    const ShowLayer* look() const { return _look; }
+    uint8_t lookCount() const { return _lookCount; }
+
+    // A flash (QuizEffect) shows now, in flashRgb().
+    bool flashOn(uint32_t now) const { return _flashMs != 0 && now - _flashAt < _flashMs; }
+    Rgb flashRgb() const { return {_flashRgb[0], _flashRgb[1], _flashRgb[2]}; }
+
+    // Direct mode (QuizDirect): the device shows only the pixels of QuizLeds
+    // (kDirectPixels, in QuizLedsMsg order).
+    bool direct() const { return _direct; }
+    const uint8_t* directPixels() const { return &_pixels[0][0]; }
+    // The beat of direct mode (QuizLocal), and how far the hold's column is
+    // at now: 0 to columnCount * 256 (1/256 LED) while it fills, kHoldDone
+    // while it shows full, kHoldNone otherwise.
+    const Beat& beat() const { return _beat; }
+    static constexpr uint16_t kHoldNone = 0xFFFF;
+    static constexpr uint16_t kHoldDone = 0xFFFE;
+    uint16_t holdFill(uint32_t now, uint8_t columnCount) const {
+        if (!_direct || _holdKey >= kKeySlots || !_down[_holdKey]) return kHoldNone;
+        uint32_t held = now - _downAt[_holdKey];
+        if ((int32_t)held < 0) held = 0;
+        if (held < _holdMs) return (uint16_t)((uint32_t)columnCount * 256u * held / _holdMs);
+        return held < _holdMs + kHoldDoneMs ? kHoldDone : kHoldNone;
+    }
+    Rgb holdRgb() const { return {_holdRgb[0], _holdRgb[1], _holdRgb[2]}; }
+    // The hold's length in ms (QuizLocal), 0 = none.
+    uint16_t holdMs() const { return _holdKey < kKeySlots ? _holdMs : 0; }
 
     // Choice answer for a logical key: up 1, right 2, down 3, left 4 (gateway
     // protocol v0, "Erlaubte Tasten"), enter 5 (owner, 2026-11-10); 0 for
@@ -654,8 +813,17 @@ class Participant {
     QuizRulesMsg _rules{};  // the last QuizRules frame
     bool _rulesKnown = false;
     bool _markKnown = false;  // the last QuizMarks covered this device
+#ifdef BOARD_BUZZERBOARD
+    uint8_t _soundSeq = 0;  // the last QuizSound played, 0 = none
+#endif
     uint16_t _markRound = 0;  // the round of _mark
     uint8_t _mark = kNoMark;
+    QuizLook _avatarLook{};         // the last QuizLooks entry of this device
+    bool _avatarLookKnown = false;  // _avatarLook is set
+    uint16_t _avatarLookRound = 0;  // the round of _avatarLook
+    uint32_t _avatarTakenMs = 0;
+    QuizLook _ownLook{};  // the last own look (kLookOwn) of the session
+    bool _ownLookKnown = false;
     uint8_t _val = kNoValue;
     uint8_t _vseq = 0;
     uint32_t _inputMs = 0;  // moment of the last input (millis())
@@ -700,6 +868,31 @@ class Participant {
     uint8_t _liveLage = 0, _livePose = 0;
     uint8_t _liveRepeats = 0;  // repeats of the last live view still to send
     uint32_t _liveRepeatAt = 0;
+
+    // Scenes and direct mode.
+    QuizShowMsg _show{};  // the last QuizShow frame
+    bool _showKnown = false;
+    ShowLayer _look[kShowLayersMax] = {};
+    uint8_t _lookCount = 0;
+    bool _lookKnown = false;  // _lookGen holds the newest look taken
+    uint16_t _lookGen = 0;
+    uint8_t _flashSeq = 0;
+    uint8_t _flashRgb[3] = {};
+    uint16_t _flashMs = 0;
+    uint32_t _flashAt = 0;
+    bool _direct = false;
+    uint32_t _directSeenMs = 0;  // the last QuizDirect that listed this device
+    uint8_t _pixels[kDirectPixels][3] = {};
+    QuizRawEvent _raw[kRawDepth] = {};  // the newest raw events, oldest first
+    uint8_t _rawCount = 0, _rawSeq = 0, _rawLeft = 0;
+    uint32_t _rawNextAt = 0;
+    Beat _beat;
+#ifdef BOARD_BUZZERBOARD
+    DirectTilt _directTilt;
+#endif
+    uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
+    uint16_t _holdMs = 0;
+    uint8_t _holdRgb[3] = {};
 
     // Key state for the leave combination.
     bool _down[11] = {};
@@ -795,6 +988,9 @@ class Participant {
             _round = Round{};
             _resetValue();
             _markKnown = false;
+            _avatarLookKnown = false;
+            _avatarTakenMs = 0;
+            _ownLookKnown = false;
             _persistSession();
         }
         _sendStatus(0);
@@ -819,6 +1015,12 @@ class Participant {
                 _round = Round{};
                 _resetValue();
                 if (_markRound != m.roundId) _markKnown = false;
+            }
+            // A round other than idle ends the scene look; a restarted
+            // bridge holds no look.
+            if ((newRound && m.roundType != (uint8_t)RoundType::Idle) || restarted) {
+                _lookCount = 0;
+                _lookKnown = false;
             }
             if (restarted) {
                 // The new bridge holds no values yet: report the own one again.
@@ -898,6 +1100,8 @@ class Participant {
                 _round.deadlineKnown = true;
             }
         }
+        // Direct mode: the device takes no part in the round.
+        if (_direct) return _noteOutcome();
         // A buzzer already held when a letgo round comes holds.
         if (newRound && letgoRound() && _down[(uint8_t)Key::Buzz]) _letgoKey(true, now, now);
         _applyEcho(m, now);
@@ -989,6 +1193,23 @@ class Participant {
         }
     }
 
+#ifdef BOARD_BUZZERBOARD
+    // A sound for the targets, each seq once. Reads the fields it knows
+    // from a longer frame too.
+    void _onSound(const uint8_t* d, size_t len) {
+        if (!_io.sound) return;
+        QuizSoundMsg m;
+        memset(&m, 0, sizeof(m));
+        memcpy(&m, d, len < sizeof(m) ? len : sizeof(m));
+        if (m.seq == _soundSeq || !_targeted(m.flags, m.data, m.mapBytes)) return;
+        _soundSeq = m.seq;
+        sound::Step steps[sound::kMaxSteps];
+        uint8_t count = m.count <= sound::kMaxSteps ? m.count : 0;
+        memcpy(steps, m.data + m.mapBytes, (size_t)count * sizeof(sound::Step));
+        _io.sound(m.cue, steps, count);
+    }
+#endif
+
     void _onMarks(const uint8_t* d, size_t len) {
         QuizMarksMsg m;
         if (!decodeFrame(d, len, kMsgQuizMarks, m)) return;
@@ -1001,6 +1222,31 @@ class Participant {
         _mark = mark;
     }
 
+    // A pick round shows the moment the frame takes an avatar: within the
+    // round the entry turns from a preview into an own look that differs from
+    // the own look before (the frame only came back to the own avatar else).
+    void _onLooks(const uint8_t* d, size_t len, uint32_t now) {
+        QuizLooksMsg m;
+        if (!decodeFrame(d, len, kMsgQuizLooks, m)) return;
+        if (_number < m.first || _number - m.first >= m.count) return;
+        const QuizLook& e = m.look[_number - m.first];
+        if (e.style & kLookOwn) {
+            bool preview = _avatarLookKnown && _avatarLookRound == m.roundId &&
+                           (_avatarLook.style & kLookPreview);
+            bool other = !_ownLookKnown || !_sameLook(e, _ownLook);
+            if (preview && other) _avatarTakenMs = now ? now : 1;
+            _ownLook = e;
+            _ownLookKnown = true;
+        }
+        _avatarLook = e;
+        _avatarLookKnown = true;
+        _avatarLookRound = m.roundId;
+    }
+    static bool _sameLook(const QuizLook& x, const QuizLook& y) {
+        return memcmp(x.a, y.a, 3) == 0 && memcmp(x.b, y.b, 3) == 0 &&
+               (x.style & 0x3F) == (y.style & 0x3F);
+    }
+
     void _onRules(const uint8_t* d, size_t len) {
         QuizRulesMsg m;
         if (!decodeFrame(d, len, kMsgQuizRules, m)) return;
@@ -1011,6 +1257,139 @@ class Participant {
         _rules = m;
         _rulesKnown = true;
         if (_round.known && m.roundId == _round.id) _applyRule();
+    }
+
+    void _onShow(const uint8_t* d, size_t len) {
+        QuizShowMsg m;
+        if (!decodeFrame(d, len, kMsgQuizShow, m)) return;
+        for (uint8_t i = 0; i < showLayerCount(m.count); i++)
+            if (!showLayerOk(m.layers[i], true)) return;
+        _show = m;
+        _showKnown = true;
+    }
+
+    // A scene or effect frame names this device: kTargetAll (every device
+    // but the teacher device), or its number in the targets.
+    bool _targeted(uint8_t flags, const uint8_t* map, uint8_t mapBytes) const {
+        return (flags & kTargetAll) ? !_teacher : targetHas(map, mapBytes, _number);
+    }
+
+    // The newest look that names this device, while an idle round runs.
+    void _onScene(const uint8_t* d, size_t len) {
+        QuizSceneMsg m;
+        if (!decodeFrame(d, len, kMsgQuizScene, m)) return;
+        if (!_round.known || m.roundId != _round.id || _round.type != RoundType::Idle) return;
+        if (!_targeted(m.flags, m.targets, m.mapBytes)) return;
+        if (_lookKnown && !seq16Newer(m.gen, _lookGen)) return;
+        for (uint8_t i = 0; i < m.count; i++)
+            if (!showLayerOk(m.layers[i], false)) return;
+        memcpy(_look, m.layers, sizeof(_look));
+        _lookCount = m.count;
+        _lookGen = m.gen;
+        _lookKnown = true;
+    }
+
+    // A flash, once per seq, also over the picture of direct mode; one that
+    // starts within kFlashMinGapMs of the last one is left out (nothing
+    // blinks faster than 3 Hz).
+    void _onEffect(const uint8_t* d, size_t len, uint32_t now) {
+        QuizEffectMsg m;
+        if (!decodeFrame(d, len, kMsgQuizEffect, m)) return;
+        if (m.effect != kEffectFlash || m.seq == _flashSeq ||
+            !_targeted(m.flags, m.targets, m.mapBytes))
+            return;
+        _flashSeq = m.seq;
+        if (_flashMs != 0 && now - _flashAt < kFlashMinGapMs) return;
+        memcpy(_flashRgb, m.rgb, 3);
+        _flashMs = m.ms;
+        _flashAt = now;
+    }
+
+    // Direct mode while QuizDirect lists this device; a device that plays
+    // anonymously stays out.
+    void _onDirect(const uint8_t* d, size_t len, uint32_t now) {
+        QuizDirectMsg m;
+        if (!decodeFrame(d, len, kMsgQuizDirect, m)) return;
+        if (!targetHas(m.targets, m.mapBytes, _number)) {
+            if (_direct) _leaveDirect();
+            return;
+        }
+        _directSeenMs = now;
+        if (_direct || _naming == Naming::Anonymous) return;
+        // The round's value goes, as on the bridge; the picture starts dark.
+        _direct = true;
+        _resetValue();
+        _teacherDown = Key::None;
+        _repeatKey = Key::None;
+        _flashMs = 0;
+        memset(_pixels, 0, sizeof(_pixels));
+    }
+
+    void _leaveDirect() {
+        _direct = false;
+        _rawCount = 0;
+        _rawLeft = 0;
+        _beat.stop();
+        _holdKey = kNoHoldKey;
+#ifdef BOARD_BUZZERBOARD
+        _directTilt.stop();
+#endif
+    }
+
+    void _onLeds(const uint8_t* d, size_t len) {
+        QuizLedsMsg m;
+        if (!_direct || !decodeFrame(d, len, kMsgQuizLeds, m) || m.number != _number) return;
+        memcpy(_pixels, m.rgb, sizeof(_pixels));
+    }
+
+    // The beat, the hold and the tilt of this device in direct mode.
+    void _onLocal(const uint8_t* d, size_t len, uint32_t now) {
+        QuizLocalMsg m;
+        if (!_direct || !decodeFrame(d, len, kMsgQuizLocal, m)) return;
+        for (uint8_t i = 0; i < m.count; i++) {
+            const LocalEntry& e = m.entries[i];
+            if (e.number != _number) continue;
+            _beat.apply(e, now);
+            bool hold = e.holdKey < kKeySlots && e.holdMs >= kHoldMinMs && e.holdMs <= kHoldMaxMs;
+            _holdKey = hold ? e.holdKey : kNoHoldKey;
+            _holdMs = e.holdMs;
+            memcpy(_holdRgb, e.holdRgb, 3);
+#ifdef BOARD_BUZZERBOARD
+            _directTilt.apply(e);
+#endif
+            return;
+        }
+    }
+
+    // A key edge, orientation change or rated press in direct mode: the
+    // newest kRawDepth go out with the next _sendRawNow, kRawRepeats times.
+    // seq counts on across direct modes.
+    void _pushRaw(QuizRawEvent e) {
+        _rawSeq = (uint8_t)(_rawSeq % 255 + 1);
+        e.seq = _rawSeq;
+        if (_rawCount == kRawDepth) {
+            for (uint8_t i = 1; i < _rawCount; i++) _raw[i - 1] = _raw[i];
+            _rawCount--;
+        }
+        _raw[_rawCount++] = e;
+    }
+
+    void _sendRawNow(uint32_t now) {
+        _rawLeft = kRawRepeats;
+        _rawNextAt = now;
+        _serviceRaw(now);
+    }
+
+    void _serviceRaw(uint32_t now) {
+        if (_rawLeft == 0 || (int32_t)(now - _rawNextAt) < 0) return;
+        QuizRawMsg m{};
+        _fillHeader(m.h, kMsgQuizRaw);
+        m.session = _session;
+        m.count = _rawCount;
+        memcpy(m.events, _raw, sizeof(_raw));
+        _send(&m, rawFrameLen(m));
+        _rawLeft--;
+        _rawNextAt = now + kRawRepeatMs;
     }
 
     // The current round's entry in the answer review, once it counts: a
@@ -1274,7 +1653,14 @@ class Participant {
     // new mapping at once; the change animation shows it. A mapping with the
     // same keys and display (hochkant and liegend) switches without one.
     void _tickLage(uint32_t now) {
-        if (_lage.tick(now) && _state == State::Member) _sendStatus(0);
+        if (_lage.tick(now) && _state == State::Member) {
+            _sendStatus(0);
+            if (_direct) {
+                _pushRaw(
+                    QuizRawEvent{0, (uint8_t)RawKind::Lage, 0, (uint8_t)_lage.accepted(), 0, 0, 0});
+                _sendRawNow(now);
+            }
+        }
         Lage a = _lage.accepted();
         if (_round.known) {
             Lage need = requiredLage(_round.hold);
@@ -1435,7 +1821,7 @@ class Participant {
     // orientation go out on every change (owner, 2026-11-28). Never in a
     // round, so no press of an answer leaves the device this way.
     void _serviceLive(uint32_t now) {
-        if (_state != State::Member || _teacher || !loginOpen(now) ||
+        if (_state != State::Member || _teacher || _direct || !loginOpen(now) ||
             (_round.known && _round.type != RoundType::Idle)) {
             _liveSent = false;
             return;

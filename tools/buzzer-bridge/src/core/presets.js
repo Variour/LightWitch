@@ -2,9 +2,10 @@
 // `game round` (docs/usb-link.md).
 import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGateway, holdToGateway, orientationToGateway } from './names.js';
 import { bad } from './errors.js';
+import { sceneFields } from './scene.js';
 
-export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom'];
-const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', letgo: 'letgo', move: 'move', pause: 'idle' };
+export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
+const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
 const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo' };
 
 const isInt = (v) => Number.isInteger(v);
@@ -35,6 +36,8 @@ const allowed = {
   move: ['anonymous'],
   pause: ['ended'],
   custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
+  scene: ['scene', 'anonymous', 'firstOnly'],
+  pick: ['count', 'cols'],
 };
 const COMMON = ['preset', 'hold', 'allow', 'announce', 'startInMs', 'meta'];
 
@@ -97,6 +100,16 @@ export function buildRound(args) {
     if (fields.type === 'scale') Object.assign(fields, scaleFields(args, info));
     if (args.input !== undefined) fields.input = inputRule(args.input);
     info.input = args.input ?? null;
+  } else if (preset === 'scene') {
+    Object.assign(fields, sceneFields(args, info));
+  } else if (preset === 'pick') {
+    // Every player picks an avatar 1-count on a grid of cols columns; the
+    // gateway moves the frames and lights the keys itself.
+    if (!isInt(args.count) || args.count < 1 || args.count > 100) throw bad('count must be 1-100');
+    if (!isInt(args.cols) || args.cols < 1 || args.cols > 20) throw bad('cols must be 1-20');
+    fields.count = args.count;
+    fields.cols = args.cols;
+    info.pick = { count: args.count, cols: args.cols };
   }
 
   for (const flag of ['anonymous', 'firstOnly']) {

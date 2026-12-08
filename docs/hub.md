@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery.
+description: "The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery."
 audience: user
 ---
 
@@ -35,22 +35,23 @@ The screen has four tabs:
 | Live | the session: login, rounds, results; "Sitzung starten" without a console |
 | Geräte | every device in reach and in the session, with its state; tap one for its menu |
 | Funk | radio channel, signal, mesh analysis (start and stop) |
-| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness |
+| Hub | all devices (light, switch off), what anonymous means (Verborgen or Geheim), Einstellungen with the display brightness and Figuren (Fest or Wählen) |
 
 The strip under the header shows the devices of the session (outside a
-session the devices in reach) as circles in their device colour with the
-pictogram of their name, as on the cap (the number where there is no
-pictogram yet, and in the smallest strip). The circle gets a white ring when
-the device has answered, a green or copper ring for a right or wrong answer,
-a dashed ring when it is out of reach, and a second ring for a teacher
-device. Anonymous devices stay neutral blue with their number.
+session the devices in reach) as circles. With figures on the SD card (see
+"Look and figures from the SD card") a circle has its figure's colour and
+pictogram, else it is neutral with the device's number. The circle gets a
+white ring when the device has answered, a green or copper ring for a right
+or wrong answer, a dashed ring when it is out of reach, and a second ring
+for a teacher device. Anonymous devices stay neutral with their number.
 
 1. "Sitzung starten", then "Anmeldung auf". Each player presses a direction
    key on their buzzer and is in.
 2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
    Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
    Anonym if wanted. "Frage aus dem Katalog" asks a question from the SD
-   card ([Quiz at the hub](#quiz-at-the-hub)).
+   card ([Quiz at the hub](#quiz-at-the-hub)). "Figuren wählen" starts a
+   [pick round](#pick-a-figure).
 3. "Runde schließen" ends the round, or the time limit does. In an
    Auswahl tap the right answer, or go on without one for a vote; in a
    Schnellrunde answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein
@@ -192,7 +193,17 @@ Tap a device on the Geräte tab:
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
-| Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+| Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+| Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
+| Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
+
+The list shows each device's firmware version beside its name, and
+"veraltet" when it is older than the newest version the hub knows (its own
+or one a device reports) or reports none ("vor 1.0"). With outdated devices
+the Geräte tab shows "Alle aktualisieren": after a confirmation each
+outdated device fetches the newest version over WLAN (from its PR for a PR
+build, else the latest release) and restarts, and then the hub updates
+itself. Use it outside a session.
 
 To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
 anonymous devices ask their player, and only a press on that device makes
@@ -212,6 +223,100 @@ with "Lehrer hinzufügen":
 - "Buzzer anlehrern": press Mitte (X) and the three directions the hub
   shows, in that order, on the buzzer that should become the teacher
   device. A wrong key starts the sequence again.
+
+## Look and figures from the SD card
+
+The firmware brings a neutral look: dark grey, an amber accent, a ring as
+the logo and numbered circles for the devices. Colours, logo and the
+devices' figures come from the SD card. The hub reads them at start and
+whenever the card comes back; each file is optional, and whatever is
+missing stays neutral.
+
+```
+/stil/stil.json           colours of the screen
+/stil/logo.bin            logo for the start page and the Hub tab
+/figuren/figuren.json     colour and ink per figure
+/figuren/icons-16.bin     pictograms per figure, one file per diameter
+/figuren/icons-20.bin
+/figuren/icons-30.bin
+```
+
+A device shows the figure it picked in a [pick round](#pick-a-figure),
+else the figure with the number in its name ("buzzer-12-koi": 12), else the
+figure with its device number.
+
+`stil.json`, every colour as `#rrggbb`, each one optional:
+
+```json
+{"format":"hub-stil/1","farben":{"hintergrund":"#16191e","flaeche":"#22262d",
+ "linie":"#353b45","linie2":"#4b5360","text":"#ffffff","text2":"#e6e8eb",
+ "gedaempft":"#a3a9b3","grau":"#666d78","akzent":"#f5a524","tinte":"#1d2026",
+ "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"}}
+```
+
+| Key | Used for |
+|---|---|
+| `hintergrund` | background |
+| `flaeche` | buttons and panels |
+| `linie`, `linie2` | hairlines and borders, the stronger one for buttons |
+| `text`, `text2` | text, softer text and the logo |
+| `gedaempft`, `grau` | secondary text, disabled elements |
+| `akzent` | what can be pressed or is active, warnings |
+| `tinte` | text on the accent colour |
+| `richtig`, `richtig2`, `falsch` | right answer (fill and on dark), wrong answer |
+
+`logo.bin` (version 1, little-endian):
+
+| Bytes | Content |
+|---|---|
+| 4 | `LWLG` |
+| 1 | version, 1 |
+| 1 | colour count C, 0-15 |
+| 1 | image count, 1 or 2 |
+| 1 | 0 |
+| 3 × C | the colours as R, G, B |
+| per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
+
+Image 0 is the start page's logo (at most 280 × 120 px), image 1 the Hub
+tab's (at most 60 × 30 px).
+
+`figuren.json`:
+
+```json
+{"format":"buzzer-figuren-sd/1","groessen":[16,20,30],
+ "figuren":[{"nr":1,"name":"…","farbe":"#0068ff","tinte":"#ffffff",
+             "look":{"a":"#0068ff","b":"#00c8ff","pattern":"breathe","tempo":"slow"}}]}
+```
+
+`nr` 1-200, `farbe` the circle, `tinte` the number and the pictogram on it
+(white when left out). `look` (optional) is the figure's look on the
+devices' LEDs, as in the link's `game looks` ([usb-link.md](usb-link.md),
+"Pick rounds and avatars"); the hub hands it to the bridge when it reads
+the card. `groessen` lists the `icons-<d>.bin` files to read.
+
+`icons-<d>.bin` (version 1, little-endian): `BZFI`, version 1, the diameter
+d, u16 count N; then d × d bytes for each figure 1-N, row by row, coverage
+0-15 of the whole circle. A block of zeros means no pictogram: the circle
+shows the number. The hub uses the file whose diameter matches the circle
+(16 and 20 px in the strip, 30 px in lists and cards).
+
+### Pick a figure
+
+With figures on the card, players pick their figure with the keys, for
+events with devices that all look alike.
+
+1. "Runde starten", then "Figuren wählen". With Einstellungen > Figuren
+   "Wählen" every session the hub starts begins with it.
+2. Live shows the card's figures (1 to the highest `nr`, at most 100) on a
+   grid. Each device has a frame on it in its colour mark, the colours its
+   ring shows. A direction key moves the frame, Mitte takes the figure
+   under it. A figure that belongs to another device is faded; the holder's
+   own frame is wider.
+3. "Fertig" ends the pick round. Each device keeps its figure for the
+   session, also when the hub restarts.
+
+"Fest" (the default): each device shows the figure of its name or number,
+and pick rounds start only from "Runde starten".
 
 ## SD card
 

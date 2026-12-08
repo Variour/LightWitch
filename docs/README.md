@@ -24,6 +24,7 @@ For developers:
 
 | Page | Content |
 |---|---|
+| [Repositories](repositories.md) | what belongs in LightWitch and what in an application, shared numbers, vendored copies |
 | [Architecture](architecture.md) | modules in `src/` |
 | [Development](development.md) | build, flash, OTA, web UI on the laptop |
 | [Hosting](hosting.md) | web UI preview on Azure |
@@ -32,6 +33,7 @@ For developers:
 | [Mesh compatibility](mesh-compatibility.md) | radio frames before 1.0 and their compatibility rules |
 | [Mesh routing](mesh-routing.md) | multi-hop forwarding, transmit power, mesh test of the game session |
 | [Game building blocks](game-building-blocks.md) | what the firmware holds for game mechanics |
+| [Sound](sound.md) | piezo of Buzzerboard rev 2: built-in sounds, game sounds, volume, rules |
 | [Remotes](remotes.md) | research on remote controls |
 | [Known issues](known-issues.md) | open problems |
 | [Decisions](lightwitch-decisions.md), [Rework plan](lightwitch-rework-plan.md) | direction of the project |

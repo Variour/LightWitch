@@ -1,5 +1,7 @@
 ---
 title: Transport
+description: Addresses, WebSocket and HTTP, message envelopes, roles and access.
+audience: developer
 nav_order: 3
 ---
 

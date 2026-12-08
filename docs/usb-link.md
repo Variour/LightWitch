@@ -1,9 +1,16 @@
+---
+title: USB link
+description: NDJSON protocol of the USB serial port and the device states of the Buzzerboard.
+audience: developer
+---
+
 # USB link
 
 A LightWitch device speaks NDJSON on its USB serial port (USB-Serial-JTAG on
 the ESP32-C5/S3, the UART bridge on the ESP32, TinyUSB CDC on the ESP32-S3
 hub next to its SD card drive). One JSON object per line, at
-most 512 bytes per line in both directions. Commands carry `"ns"` and
+most 512 bytes per line in both directions (2048 to a gateway with `caps`,
+see "Scenes and direct mode"). Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
@@ -56,7 +63,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `store_failed` | the WiFi list or the charge target could not be saved |
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
-| `session_active` | `fleet` (except `brightness`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 
 ## `game` (bridge): additions
 
@@ -446,6 +453,7 @@ Presets of `did start`:
 | `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
 | `buzz` | race on the buzz key (white); never `anonymous` |
 | `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
+| `pick`, `count`, `cols` | a pick round over the figures on the hub's card (see "Pick rounds and avatars"); the hub does not count it as a round |
 
 - `seconds`: the hub closes the round after that time and sends `did close`.
   In `choice` and `scale` the devices without an answer see the time run
@@ -875,6 +883,371 @@ start, lets go after it, and the console decides who wins.
   the close on.
 - On the radio: `roundType` 5.
 
+### Pick rounds and avatars (`"type":"pick"`, owner 2026-12-08)
+
+For events with neutral devices that all look alike: in a pick round every
+player picks an avatar (a figure of the application) with the keys. The
+bridge runs the round itself and keeps each device's avatar for the
+session. What an avatar shows (name, picture, figure) is the
+application's; the bridge knows numbers 1-250 and, per number, a look for
+the device's LEDs.
+
+`{"ns":"game","cmd":"round","round":23450,"type":"pick","phase":"open","count":24,"cols":6}`
+
+- `count` (1-100): the avatars 1 to `count`; `cols` (1-20): the columns of
+  the grid the console draws them on, row by row. Leave out `keys`,
+  `input` and `anonymous`; the bridge sets the four directions and Enter
+  (white). Phases as for other rounds; `count` and `cols` are fixed while
+  the round runs.
+- Each device has a frame on the grid. It starts on the device's own
+  avatar, else on the first avatar that no device has and no other frame
+  stands on; a device that joins during the round gets its frame then. A
+  direction moves the frame one place and stops at the edge, Enter takes the
+  avatar under the frame unless another device has it (the first one wins).
+  Enter on another free avatar swaps the device's avatar. Presses go to the
+  bridge only, there are no `key` lines.
+- On every change the bridge writes one `pick` line per device:
+
+`{"ns":"game","ev":"pick","n":7,"round":23450,"at":5,"avatar":3,"mark":["red","blue"]}`
+
+| Field | Meaning |
+|---|---|
+| `n` | device number |
+| `at` | the avatar under its frame |
+| `avatar` | its avatar, 0 = none yet |
+| `mark` | the colour mark of its frame, as on its ring (see "Colour marks in move rounds"); draw the frame in these colours |
+
+- The avatar stays with the device for the session, also through renumbering,
+  and ends with its release or the session. `device` lines carry it as
+  `"avatar":3`, left out while there is none.
+- `game state` reports the round as `"type":"pick"`. On the radio it is a
+  move round (`roundType` 4) with a colour mark for every device.
+
+Set or take away a device's avatar, for example to restore them after the
+bridge restarted (any time in a session, also for a number that has not
+joined yet):
+
+`{"ns":"game","cmd":"avatar","n":7,"avatar":3}` → `{"ns":"game","ev":"avatar","n":7,"avatar":3}`
+
+- `avatar` 0 takes it away. An avatar another device has gives `bad_field`
+  ("another device has this avatar").
+
+The look of each avatar on the devices (owner, 2026-12-08: the figure's
+colours and pulsing), up to 6 per line:
+
+`{"ns":"game","cmd":"looks","first":1,"looks":[{"a":"#ff7000","b":"#ffd000","pattern":"breathe","tempo":"slow"},null]}` → `{"ns":"game","ev":"looks","first":1,"count":2}`
+
+| Field | Meaning |
+|---|---|
+| `a`, `b` | colours: `a` at both ends of the column, `b` in its middle |
+| `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
+| `tempo` | `slow`, `medium` or `fast`; `medium` when left out |
+
+- `null` drops that avatar's look. The bridge keeps the looks until it
+  restarts; send them after `link hello`.
+- Device display: in a pick round the column shows the look of the avatar
+  under the frame (dimmed while it is not the device's own), the ring the
+  frame's colour mark. Taking an avatar lights the ring green for 1 s and
+  the look at full brightness. Between rounds a device with an avatar and a
+  look lets its column breathe softly in that look.
+- On the radio the bridge sends the looks as `QuizLooks` (type 64) after
+  each `QuizState` page of an idle state or a pick round.
+- `link hello` lists `"avatar"` in `caps`.
+
+## Scenes and direct mode (`caps`)
+
+Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
+in its reply to `link hello` as `caps`; the bridge reports them as
+`gateway.features` (docs/buzzer-api/). A gateway that sends no `caps` has
+none of the lines in this section. Gateway and buzzers need the same
+firmware for them.
+
+`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0},"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"uptimeMs":5120,"caps":["direct","scene","beat"]}`
+
+| Cap | Lines |
+|---|---|
+| `scene` | `show` in `game round`, `game scene`, `game effect` |
+| `direct` | `game direct`, `game leds`, the events `raw` and `sensor` |
+| `beat` | `game beat`, `game hold`, the event `timing`; `game effect` reaches devices in direct mode; up to 60 devices in direct mode |
+| `sound` | `game sound`, `fleet volume` ([sound.md](sound.md)) |
+| `tilt` | `game tilt`, the event `tilt` |
+
+A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
+with `show` fits; its lines to the computer stay below 320 bytes. A longer
+line gets `line_too_long`, "line longer than 2048 bytes".
+
+The radio frames behind these lines (message types 54-59, 61 and 65) are in
+docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59",
+"Beat and hold: frame 61" and "Tilt: frame 65".
+
+### Layers
+
+`show` in `game round` and in `game scene` is made of layers, 0-4 per list,
+drawn bottom to top over a dark device (`[]` keeps every LED dark):
+
+`{"zone":"ring","pattern":"fill","color":"#ffaa00"}`
+
+| Field | Values |
+|---|---|
+| `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys among `up`, `right`, `down`, `left`, `enter`; all five in `game scene`. `all`: column, ring, dot and those keys |
+| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring corners clockwise from the upper right: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
+| `color` | `#rrggbb` (either case). In `game round` also `$choice` (the direction colour of the own answer's key; nothing without an own answer) and `$key` (zone `keys` only: each key in its direction colour, see "Answer keys") |
+| `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: (value - min + 1) / (max - min + 1) for the device's value, before the first tap its start value |
+
+The status dot's gateway warning and hold lock, the orientation offer, the
+name choice and the change animation stay over the layers.
+
+### `show` in `game round` (cap `scene`)
+
+`{"ns":"game","cmd":"round","round":23450,"type":"choice","phase":"open","keys":{"left":"white","right":"white","enter":"white"},"input":{"mode":"pick","values":{"left":4,"right":2},"release":true},"show":{"open":[{"zone":"keys","pattern":"fill","color":"$key"}],"chosen":[{"zone":"ring","pattern":"fill","color":"$choice"}],"right":[{"zone":"all","pattern":"blink","color":"#00ff00"}]}}`
+
+- `show`: device state to layers. A device draws the layers of its state;
+  a state left out shows the display of the round type as before.
+- States, the first that applies:
+
+| State | Device |
+|---|---|
+| `announced` | phase `announced` |
+| `right`, `wrong` | `race`: the device is the `winner`, by `verdict`. A closed `choice` with `correct`, not anonymous: whether the key of the own answer is the key of `correct` (answer slots up 1, right 2, down 3, left 4, enter 5) |
+| `turn` | `race`: the device answers now (`game answering`) |
+| `closed` | phase `closed` |
+| `chosen` | an own answer, value or buzz (with a confirm key: once given); not in `move` |
+| `open` | otherwise |
+
+- An anonymous round with its resolution shows the house style.
+- Not with `idle` (`bad_field`, "omit show for idle"). A round keeps its
+  `show` like its `keys` (`round_fixed`). The reply is the usual `state`
+  event.
+- Errors: `bad_field` with `field` `show`; `msg` names the state and what
+  is wrong, e.g. "open: color must be #rrggbb, $choice or $key".
+
+### `game scene` (cap `scene`)
+
+A look for devices while no round runs.
+
+`{"ns":"game","cmd":"scene","id":5,"targets":[3,7],"show":[{"zone":"column","pattern":"bar","color":"#00ffff","level":0.5}]}` →
+`{"ns":"game","ev":"scene","id":5,"targets":[3,7]}`
+
+`{"ns":"game","cmd":"scene","id":6,"targets":null,"show":null}` →
+`{"ns":"game","ev":"scene","id":6,"targets":null}`
+
+| Field | Values |
+|---|---|
+| `targets` | required: `null` (every admitted device but the teacher device, also devices admitted later) or a list of 1-60 numbers 1-999 |
+| `show` | required: 0-4 layers without `$choice`, `$key` and `$value`, or `null` (back to rest) |
+
+- Each device shows the newest `game scene` that names it, until the next
+  `game round` with a type other than `idle`. A `null` target list replaces
+  every earlier look. A teacher device shows a look only when `targets`
+  lists it.
+- Layers only while the round is `idle` (`bad_phase`, "scene only while no
+  round runs (type idle)"); `show` `null` works any time.
+- At most 8 different looks at once (`busy`, "at most 8 different scenes at
+  once"); the same layers for more devices count once.
+- A gateway restart ends every look; the bridge sends them again after
+  `link hello`.
+- Errors: `bad_field` `targets`; `bad_field` `show`; `no_session`. The reply
+  echoes `targets`.
+
+### `game effect` (cap `scene`)
+
+A flash of the whole device over whatever it shows, also during a round.
+
+`{"ns":"game","cmd":"effect","id":7,"targets":null,"effect":"flash","color":"#ffffff","ms":300}` →
+`{"ns":"game","ev":"effect","id":7,"targets":null}`
+
+| Field | Values |
+|---|---|
+| `targets` | required, as in `game scene` |
+| `effect` | required: `flash` |
+| `color` | required: `#rrggbb` |
+| `ms` | required: 100-2000 |
+
+- With cap `beat` a device in direct mode shows the flash over its picture;
+  before, it shows none. A device starts at most one flash per 333 ms and
+  leaves out one that comes sooner.
+- Errors: `bad_field` with `targets`, `effect`, `color` or `ms`;
+  `no_session`. The reply echoes `targets`.
+
+### `game sound` (cap `sound`)
+
+A sound on the targeted devices that have a sounder (Buzzerboard rev 2,
+[sound.md](sound.md)); every other device ignores it.
+
+`{"ns":"game","cmd":"sound","id":8,"targets":null,"sound":"right"}` →
+`{"ns":"game","ev":"sound","id":8,"targets":null}`
+
+`{"ns":"game","cmd":"sound","id":9,"targets":[3,7],"notes":[{"hz":3000,"to":5000,"ms":200,"level":80},{"hz":0,"ms":50},{"hz":4000,"ms":300,"noise":true,"toLevel":0}]}`
+
+| Field | Values |
+|---|---|
+| `targets` | required, as in `game scene` |
+| `sound` | a built-in sound's name or number 1-24 (sound.md) |
+| `notes` | instead of `sound`: 1-16 notes |
+
+A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
+`to` 200-12000, a glide, not on a rest; `level`, `toLevel` 0-100 (default
+100 all through); `noise` boolean.
+
+- The bridge sends one `QuizSound` frame twice, 30 ms apart; a new sound
+  takes the place of the repeat of the one before.
+- Errors: `bad_field` with `targets`, `sound`, `notes`, `hz`, `to`, `ms`,
+  `level`, `toLevel` or `noise`; `too_long` (`notes`) when the targets
+  and the notes do not fit one radio frame; `no_session`. The reply echoes
+  `targets`.
+
+### `game direct` (cap `direct`)
+
+`{"ns":"game","cmd":"direct","id":8,"n":3,"on":true}` →
+`{"ns":"game","ev":"direct","id":8,"n":3,"on":true,"layout":{"column":24,"ring":4,"dot":1,"keys":["up","right","down","left","enter"]}}`
+
+| Field | Values |
+|---|---|
+| `n` | required: an admitted device 1-999 |
+| `on` | required: boolean |
+
+- `"on":true`: the device leaves its round and any look, shows only what
+  `game leds` sends (dark until the first), and reports its key edges as
+  `raw` and every orientation it takes as `sensor`. The value it held in the
+  round goes out as `value` `null`; its reports count again only after
+  `"on":false`, as a new answer. The same `on` again changes nothing.
+- Only a device that plays visibly, or the teacher device: one that plays
+  anonymously, or has sent no status yet, gets `anonymous`, "n plays
+  anonymously and takes no part in direct mode".
+- At most 60 devices at once with cap `beat`, else 10 (`busy`, "at most 60
+  devices in direct mode at once").
+- `"on":false`: back to the running round or the look. The end of the
+  session, a release and a gateway restart end direct mode too (a device
+  leaves it 5 s after the gateway last named it); the bridge sends it again
+  after `link hello`.
+- `layout`: the zones of the device, `keys` in the order of `game leds`.
+
+### `game leds` (cap `direct`)
+
+The whole picture of a device in direct mode.
+
+`{"ns":"game","cmd":"leds","n":3,"fill":"#000000","column":["#ff0000","#00ff00"],"ring":"#ffffff","dot":"#ff2896","keys":{"enter":"#ffaa00"}}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode (`bad_phase`, "n is not in direct mode") |
+| `fill` | `#rrggbb` for every LED |
+| `column` | `#rrggbb`, or a list of 1-24 from LED1 at the bottom |
+| `ring` | `#rrggbb`, or a list of 1-4: lower left, upper left, upper right, lower right |
+| `dot` | `#rrggbb` |
+| `keys` | object `up`, `right`, `down`, `left`, `enter` → `#rrggbb` |
+
+- Every LED starts dark, then `fill`, then the zones; a list sets its first
+  LEDs and leaves the rest. Positions as built (upright: USB-C at the top),
+  not turned with the orientation.
+- `bad_field` names the field. Reply only to a line with `id`:
+  `{"ns":"game","ev":"leds","id":9,"n":3}`.
+- The gateway sends each line at once. After every `QuizState` it repeats
+  the newest pictures, with cap `beat` up to 10 of them in turn. Send at most
+  20 lines per second per device (the bridge does).
+
+### Events `raw` and `sensor` (cap `direct`)
+
+`{"ns":"game","ev":"raw","n":3,"key":"enter","edge":"down"}`
+
+`{"ns":"game","ev":"sensor","n":3,"lage":"quer"}`
+
+- `raw`: a key of a device in direct mode went `down` or `up`. `key`: the
+  physical key (`buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`,
+  `r1`, `r2`; never `power`), not turned with the orientation. The leave
+  combination (buzz and enter held) still leaves the session.
+- `sensor`: a device in direct mode takes a new orientation (held 2 s;
+  `lage` as in "Orientation").
+- In order, each once.
+
+### `game beat` (cap `beat`)
+
+The beat of a device in direct mode, timed and rated on the device.
+
+`{"ns":"game","cmd":"beat","n":3,"period":500,"color":"#00ffff","perfect":40,"good":100,"keys":["buzz"],"restart":true}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode (`bad_phase`, "n is not in direct mode") |
+| `period` | required: 333-2000 ms from full moment to full moment, or `null` to end the beat |
+| `color` | with a period, required: `#rrggbb` of the filling column |
+| `perfect`, `good` | with a period, required: half window in ms, 1 ≤ `perfect` ≤ `good` ≤ period / 2 |
+| `keys` | the physical keys that count, 1-10 of `buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`; default `["buzz"]` |
+| `restart` | boolean, default false: true starts the beat anew now |
+
+- The column fills from LED1 over each period in `color`, over the picture
+  of `game leds`. At each full moment the ring is white for 90 ms; after
+  each rated press it shows the rating for 220 ms (perfect green, good
+  yellow, miss and double the orange red of a wrong answer).
+- Without `restart` a running beat keeps the period of the column filling
+  now and takes the new one from the next full moment; a beat that does not
+  run starts now. Its first full moment comes one period after the start.
+- Each line counts once on the device, also when the gateway repeats it.
+  The gateway sends it at once, twice more 40 ms apart, and with every
+  beat and hold after every `QuizState`.
+- `bad_field` names the field. Reply only to a line with `id`:
+  `{"ns":"game","ev":"beat","id":10,"n":3}`.
+
+### `game hold` (cap `beat`)
+
+`{"ns":"game","cmd":"hold","n":3,"key":"enter","ms":1000,"color":"#ffffff"}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode |
+| `ms` | required: 200-5000, or `null` to end the hold |
+| `key` | with `ms`, required: a physical key as in `game beat` |
+| `color` | with `ms`, required: `#rrggbb` |
+
+- While the key is held the column fills from LED1 over `ms` in `color`;
+  full, it is white for 300 ms, then the column shows the beat or the
+  picture again until the key goes up. Let go earlier: at once. The hold
+  covers the beat's column while it shows.
+- One hold per device; a new line replaces it. Reply only to a line with
+  `id`: `{"ns":"game","ev":"hold","id":11,"n":3}`.
+
+### Event `timing` (cap `beat`)
+
+`{"ns":"game","ev":"timing","n":3,"key":"buzz","offset":-12,"period":500,"rating":"perfect","beat":17}`
+
+- A key of the beat went down on a device in direct mode. Each press
+  belongs to the nearer full moment: `beat` counts the full moments from 1
+  since the beat (re)started, `offset` is the ms from that full moment
+  (negative = early), `period` the period that ended in it. `rating`:
+  `perfect` or `good` within that half window, else `miss`; `double` for
+  every further press of the same full moment.
+- Comes in order with `raw` and `sensor`; the `raw` of the key edge comes as
+  well.
+
+### `game tilt` (cap `tilt`)
+
+`{"ns":"game","cmd":"tilt","n":3,"hz":20,"zero":true}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode |
+| `hz` | required: 5-20 reports per second at most, or `null` to end the tilt |
+| `zero` | boolean, default false: true makes the posture now zero |
+
+- A device takes its posture as zero when the tilt starts and with `zero`;
+  a new `hz` while the tilt runs keeps the zero. At most 12 devices have
+  tilt at once (`busy`, "at most 12 devices with tilt at once").
+- Each line counts once on the device; the gateway sends it like `game
+  beat`. Reply only to a line with `id`: `{"ns":"game","ev":"tilt","id":12,"n":3}`.
+
+### Event `tilt` (cap `tilt`)
+
+`{"ns":"game","ev":"tilt","t":[[3,-12,40],[7,0,0]]}`
+
+- `t` lists `[n, x, y]` per device with tilt whose report came since the
+  last line: `x` leaning to the right, `y` forward, away from the player,
+  each -100 to 100 for 45° either way, against the posture at zeroing,
+  right and forward as the player sees the device in the orientation it had
+  then. The gateway writes at most one line per 50 ms, each device in it
+  once with its newest report.
+- A device reports `0, 0` first after zeroing, then a change of at least 2
+  at most `hz` times a second, and its tilt once a second while it stays.
+
 ## Device states (Buzzerboard, outside a game session)
 
 | State | When | Behaviour |
@@ -1023,6 +1396,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"fleet","cmd":"off","id":7}` | every device on battery enters ship mode; devices on USB ignore it |
 | `{"ns":"fleet","cmd":"ap","id":8,"mac":"02:00:00:00:00:11"}` | that device opens its maintenance AP for 10 minutes |
 | `{"ns":"fleet","cmd":"brightness","id":9,"level":8}` | every device sets its LED brightness |
+| `{"ns":"fleet","cmd":"volume","id":10,"level":6}` | every device with a sounder sets its volume (cap `sound`) |
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
@@ -1030,7 +1404,7 @@ devices act once per nonce within 30 s. Devices with a mesh route send the
 commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
 with a detected touch chip act on fleet commands, and every hub build acts
 on `update`, with its own firmware file. In a game session devices act only
-on `brightness`.
+on `brightness` and `volume`.
 
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
@@ -1069,6 +1443,10 @@ on `brightness`.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
+- `volume`: `level` 0-10 (0 silent, default 6), stored on each device with
+  a sounder ([sound.md](sound.md)); devices without one ignore it. Also
+  during a session, like `brightness`. A Buzzerboard bridge sets its own
+  volume too.
 - `brightness`: `level` 0-255, the scale of every LightWitch brightness (8 is
   about 3 %, the Buzzerboard default; one LED step is 1/255). Each device
   sets it as the brightness override of its LEDs, the same setting Up and

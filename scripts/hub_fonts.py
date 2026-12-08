@@ -26,14 +26,14 @@ DIGITS = list(" 0123456789:+-%/")
 
 FONTS = [
     # name, file, pixel size, characters
-    ("kOzTitle", "BarlowCondensed-SemiBold.ttf", 30, TEXT),
-    ("kOzHead", "BarlowCondensed-SemiBold.ttf", 22, TEXT),
-    ("kOzLabel", "BarlowCondensed-SemiBold.ttf", 16, TEXT),
-    ("kOzNum", "BarlowCondensed-SemiBold.ttf", 44, TEXT),
-    ("kOzHuge", "BarlowCondensed-SemiBold.ttf", 84, DIGITS),
-    ("kOzBody", "Barlow-Regular.ttf", 16, TEXT),
-    ("kOzBodyBold", "Barlow-SemiBold.ttf", 16, TEXT),
-    ("kOzSmall", "Barlow-Regular.ttf", 13, TEXT),
+    ("kFontTitle", "BarlowCondensed-SemiBold.ttf", 30, TEXT),
+    ("kFontHead", "BarlowCondensed-SemiBold.ttf", 22, TEXT),
+    ("kFontLabel", "BarlowCondensed-SemiBold.ttf", 16, TEXT),
+    ("kFontNum", "BarlowCondensed-SemiBold.ttf", 44, TEXT),
+    ("kFontHuge", "BarlowCondensed-SemiBold.ttf", 84, DIGITS),
+    ("kFontBody", "Barlow-Regular.ttf", 16, TEXT),
+    ("kFontBodyBold", "Barlow-SemiBold.ttf", 16, TEXT),
+    ("kFontSmall", "Barlow-Regular.ttf", 13, TEXT),
 ]
 
 
@@ -114,7 +114,7 @@ def main():
         lines.append("")
         total += len(bits) + len(glyphs) * 9 + len(codes) * 2
     lines += ["// clang-format on", "}  // namespace fonts", "}  // namespace display", ""]
-    with open(os.path.join(dst, "OzFonts.h"), "w") as f:
+    with open(os.path.join(dst, "HubFonts.h"), "w") as f:
         f.write("\n".join(lines))
     print(f"about {total} bytes of font data")
 

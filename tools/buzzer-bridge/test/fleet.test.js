@@ -11,7 +11,7 @@ async function linked(opts) {
 
 test('the simulator names fleet and config; fleet.status of every buzzer outside a session', async () => {
   const t = await linked({ named: 2, anonymous: 0 });
-  assert.deepEqual(t.events('bridge.status').at(-1).features, ['config', 'countdown', 'fleet', 'lage2', 'verdict']);
+  assert.deepEqual(t.events('bridge.status').at(-1).features, ['avatar', 'beat', 'config', 'countdown', 'direct', 'fleet', 'lage2', 'scene', 'sound', 'tilt', 'verdict']);
   const status = t.events('fleet.status');
   assert.equal(status.length, 2);
   const d = t.bridge.sim.devices[0];

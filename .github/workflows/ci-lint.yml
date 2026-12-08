@@ -12,7 +12,8 @@ on:
       - 'test/host/**'
       - '.clang-format'
       - 'tools/buzzer-bridge/**'
-      - 'docs/buzzer-api/**'
+      - 'tools/buzzer-client-js/**'
+      - 'tools/buzzer-client-python/**'
       - '.github/workflows/ci-lint.yml'
 
 concurrency:
@@ -107,4 +108,52 @@ jobs:
 
       - run: npm test
 
-      - run: npm run site
+  buzzer-client-js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tools/buzzer-bridge/package-lock.json
+
+      # The tests run the client against the bridge's simulator.
+      - run: npm ci
+        working-directory: tools/buzzer-bridge
+
+      - run: npm test
+        working-directory: tools/buzzer-client-js
+
+  buzzer-client-python:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          # macOS ships Python 3.9 as python3; ubuntu-24.04 still offers it.
+          - { python: '3.9', os: ubuntu-24.04 }
+          - { python: '3.13', os: ubuntu-latest }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tools/buzzer-bridge/package-lock.json
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The tests run the client against the bridge's simulator.
+      - run: npm ci
+        working-directory: tools/buzzer-bridge
+
+      - run: pip install ./tools/buzzer-client-python
+
+      - run: python -m unittest discover -s tests
+        working-directory: tools/buzzer-client-python

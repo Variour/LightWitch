@@ -1,3 +1,16 @@
+# src/sound
+
+Two kinds of sound output:
+
+- The piezo of Buzzerboard rev 2 (docs/sound.md): `Cues.h` (the 24
+  built-in sounds), `ToneSequencer.h` (plays steps against the clock),
+  `Loudness.h` (volume and EQ to the pulse width), `SoundRules.h` (when a
+  device plays), `PiezoDriver.h` (LEDC on two pins, own task),
+  `SoundPlayer.h` (volume in NVS, the rules, the driver), `PiezoPins.h`.
+  The game sounds are in `src/game/GameSounds.h`.
+- The ES8311 codec of the Waveshare S3 audio board: WAV files from the SD
+  card (`Es8311Driver`, `SoundDriver.h`, playlists).
+
 ## Why no external ES8311 library
 
 The codec bring-up in `Es8311Driver.cpp` is an original implementation

@@ -14,16 +14,12 @@
   "scripts": {
     "start": "node bin/buzzer-bridge.js",
     "sim": "node bin/buzzer-bridge.js --simulate 12",
-    "test": "node --test test/*.test.js",
-    "site": "node scripts/build-site.mjs"
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "ws": "^8.23.1"
   },
   "optionalDependencies": {
     "serialport": "^13.0.0"
-  },
-  "devDependencies": {
-    "marked": "^18.4.0"
   }
 }

@@ -26,6 +26,11 @@ struct HubDev {
     uint16_t pseudo;  // shown for an anonymous device in place of its name
     char name[13];    // display name ("Wal"), empty: unknown or anonymous
     uint16_t nameNo;  // number in the device name ("buzzer-12-koi": 12), 0 = none
+    // The figure the player picked (owner, 2026-12-08: neutral devices), 0 =
+    // none or anonymous. Shown in place of nameNo and n where set.
+    uint8_t avatar;
+    uint8_t pickAt;  // pick round: the figure under its frame, 0 = none
+    uint8_t mark;    // pick round: its frame's colour mark (QuizMarks), game::kNoMark = none
     State state;
     bool inSession;
     bool teacher;
@@ -135,6 +140,16 @@ struct HubView {
     uint8_t orderCount = 0;
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
 
+    // Pick round (owner, 2026-12-08): the figures 1-pickCount on a grid of
+    // pickCols columns, a frame per device (HubDev pickAt, mark).
+    bool pick = false;
+    uint8_t pickCount = 0, pickCols = 0;
+    uint16_t picked = 0;  // members with a figure
+    // Setting "Avatare": players pick a figure at the start of the hub's
+    // session (true) or keep the device's own (false).
+    bool avatarsPick = false;
+    bool pickReady = false;  // figures known (HubGame::setFigures)
+
     // Quiz mode (HubQuiz, owner 2026-12-07)
     static constexpr uint8_t kQuizAll = 0xFF;  // every category
     static constexpr uint8_t kQuizCats = 64;
@@ -208,6 +223,9 @@ struct HubView {
         valueSum = 0;
         valueCount = 0;
         memset(counts, 0, sizeof(counts));
+        pick = false;
+        pickCount = pickCols = 0;
+        picked = 0;
         if (!isBridge || !b.active() || b.ending()) return;
         session = true;
         sessionId = b.sessionId();
@@ -239,6 +257,9 @@ struct HubView {
         min = r.min;
         max = r.max;
         rainbow = r.rainbow;
+        pick = r.pick;
+        pickCount = r.pickCount;
+        pickCols = r.pickCols;
 
         // Values of the members (teachers play along but never count).
         struct Arr {
@@ -251,6 +272,7 @@ struct HubView {
             bool here = now - d->seenAt < kPresentMs;
             bool value = d->hasValue && d->value != game::kNoValue;
             if (value && here) answered++;
+            if (d->avatar) picked++;
             if (value && d->value <= kMaxValue) {
                 counts[d->value]++;
                 valueSum += d->value;
@@ -338,6 +360,10 @@ struct HubCmd {
         QuizReset,  // a: category id; its played questions come again
         GroupPick,  // a: index in HubView::groups, 0xFF = no group
         GroupNew,   // a new folder "Gruppe N", picked at once
+        Avatars,    // a: 1 players pick a figure at session start, 0 devices keep their own
+        PickStart,  // a pick round now (players pick or change their figure)
+        UpdateAll,  // `update` to every outdated device (HubDevices::updateOutdated)
+        Equip,      // mac; a: caps::kEquip* entry, b: value
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

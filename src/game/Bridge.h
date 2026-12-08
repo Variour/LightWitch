@@ -18,7 +18,10 @@ namespace game {
 // keeps the latest value per device for the echo, and hands everything to
 // the USB link through Listener and the device table (gateway protocol v0).
 // In a move round it passes each key press on once, through a queue the
-// link drains (firmware spec "Lage v0").
+// link drains (firmware spec "Lage v0"). Scenes and direct mode (Buzzer API
+// levels 2 and 3): a round's display rules, scene looks at rest, flashes,
+// the devices in direct mode with their pixels, beats and holds, and their
+// raw key edges and rated presses.
 //
 // Plain C++: radio and channel come in through Io, so this runs on the host.
 class Bridge {
@@ -92,8 +95,11 @@ class Bridge {
         bool answerTaken;    // race: the value is the answering device's answer
         uint16_t pseudonym;  // its number in this round's lines, 0 = none yet
         uint8_t mark;        // move round: its colour mark, kNoMark = none yet
+        uint8_t avatar;      // its avatar for the session, kNoAvatar = none
+        uint8_t at;          // pick round: the avatar under its frame, 0 = not placed yet
         bool dirtyValue;
         bool dirtyDevice;
+        bool dirtyPick;   // pick round: frame or avatar changed since the last `pick` line
         uint32_t seenAt;  // bridge time of its last frame (hub display)
     };
 
@@ -139,7 +145,55 @@ class Bridge {
         bool tilt = false;      // scale whose value comes from the device's tilt
         bool hasStart = false;  // zone scale: the value before the first tap
         uint8_t start = 0;
+        // A pick round (link type pick, owner 2026-12-08): a move round on
+        // the radio whose presses the bridge takes itself, to move each
+        // player's frame over the avatars 1-pickCount on a grid of pickCols
+        // columns and to give the avatar under it at Enter.
+        bool pick = false;
+        uint8_t pickCount = 0;
+        uint8_t pickCols = 0;
+        bool hasShow = false;  // link field `show`: sent as QuizShow
+        QuizShowMsg show{};    // header filled at send
     };
+
+    // Devices a scene or a flash is for: every device but the teacher
+    // device, or the numbers in map (targetHas).
+    struct Targets {
+        bool all = false;
+        uint8_t map[kTargetBytes] = {};
+    };
+
+    // A key edge, an orientation change or a rated press of a device in
+    // direct mode (QuizRaw), waiting for its USB line.
+    struct RawEvent {
+        uint16_t n;
+        RawKind kind;
+        uint8_t key;     // Key of an edge or a press
+        uint8_t value;   // Key: 1 down, 0 up; Lage: the Lage; Beat: BeatRating
+        int16_t offset;  // Beat: ms from the full moment
+        uint16_t beat;   // Beat: the full moment
+        uint16_t period;
+    };
+
+    // `game beat`: period 0 ends the beat.
+    struct BeatCmd {
+        uint16_t period = 0;
+        uint16_t perfect = 0, good = 0;
+        uint8_t rgb[3] = {};
+        uint16_t keys = 0;  // bit = (uint8_t)Key
+        bool restart = false;
+    };
+
+    // The keys of a pick round: the four directions move the frame, Enter
+    // takes the avatar under it; all light white.
+    static void pickKeys(RoundCmd& c) {
+        c.keyMask = 0;
+        memset(c.keyColor, 0, sizeof(c.keyColor));
+        for (Key k : {Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter}) {
+            c.keyMask |= (uint16_t)(1u << (uint8_t)k);
+            setKeyColor(c.keyColor, (uint8_t)k, (uint8_t)Color::White);
+        }
+    }
 
     struct StateInfo {
         uint16_t round;
@@ -159,7 +213,9 @@ class Bridge {
         RoundFixed,
         BadPhase,
         NoMemory,
-        Full
+        Full,
+        Anonymous,
+        Taken  // the avatar belongs to another device
     };
 
     ~Bridge() {
@@ -167,6 +223,10 @@ class Bridge {
         delete[] _admits;
         delete[] _keys;
         delete[] _live;
+        delete[] _looks;
+        delete[] _directs;
+        delete[] _raw;
+        delete[] _avatarLooks;
     }
 
     void begin(const Io& io, Listener* listener) {
@@ -183,7 +243,9 @@ class Bridge {
             if (!_admits) _admits = new (std::nothrow) PendingAdmit[kMaxPendingAdmits]();
             if (!_keys) _keys = new (std::nothrow) KeyEvent[kKeyQueueBridge]();
             if (!_live) _live = new (std::nothrow) LiveEvent[kLiveQueueBridge]();
-            if (!_devs || !_admits || !_keys || !_live) return Err::NoMemory;
+            if (!_looks) _looks = new (std::nothrow) Look[kSceneLooks]();
+            if (!_raw) _raw = new (std::nothrow) RawEvent[kRawQueueBridge]();
+            if (!_devs || !_admits || !_keys || !_live || !_looks || !_raw) return Err::NoMemory;
             if (!_quiet) {
                 _quiet = true;
                 if (_io.enterQuiet) _io.enterQuiet();
@@ -193,6 +255,14 @@ class Bridge {
             _keyCount = 0;
             _liveHead = 0;
             _liveCount = 0;
+            _rawHead = 0;
+            _rawCount = 0;
+            _clearLooks();
+            _directCount = 0;
+            _tiltPending = false;
+            _ledsNext = 0;
+            _directUsed = false;
+            _effectLeft = 0;
             _active = true;
             _session = id;
             _channel = channel;
@@ -205,6 +275,7 @@ class Bridge {
             _review = false;
             _ask = false;
             _askAnon = false;
+            _soundLeft = 0;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -275,7 +346,10 @@ class Bridge {
         for (uint16_t i = 0; i < _admitCount; i++)
             if (memcmp(_admits[i].mac, mac, 6) == 0) _removeAdmit(i--);
         for (uint16_t n = 1; n <= _maxNumber; n++)
-            if (_devs[n].macKnown && memcmp(_devs[n].mac, mac, 6) == 0) _clearDevice(n);
+            if (_devs[n].macKnown && memcmp(_devs[n].mac, mac, 6) == 0) {
+                _clearDevice(n);
+                _removeDirect(n);
+            }
         _serviceReleases(now);
         return Err::None;
     }
@@ -312,8 +386,18 @@ class Bridge {
             r.tilt = c.tilt;
             r.hasStart = c.hasStart;
             r.start = c.start;
+            r.pick = c.pick && c.type == RoundType::Move;
+            r.pickCount = r.pick ? c.pickCount : 0;
+            r.pickCols = r.pick ? c.pickCols : 0;
+            r.hasShow = c.hasShow;
+            if (c.hasShow) r.show = c.show;
+            // A scene lasts until the next round other than idle.
+            if (r.type != RoundType::Idle) _clearLooks();
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
             for (uint16_t n = 1; n <= _maxNumber; n++) _clearValue(n);
+            if (r.pick)
+                for (uint16_t n = 1; n <= _maxNumber; n++)
+                    if (_devs[n].macKnown) _placeFrame(n);
             _arrivals = 0;
             changed = true;
             _markStateChanged(now);
@@ -324,7 +408,10 @@ class Bridge {
             c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
             c.hold != r.hold || c.allow != r.allow || c.firstOnly != r.firstOnly ||
             c.rainbow != r.rainbow || c.anonymous != r.anonymous || c.ended != r.ended ||
-            !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start)
+            !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart ||
+            c.start != r.start || !_sameShow(c, r) ||
+            (c.pick && c.type == RoundType::Move) != r.pick ||
+            (r.pick && (c.pickCount != r.pickCount || c.pickCols != r.pickCols)))
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
@@ -374,6 +461,31 @@ class Bridge {
         return Err::None;
     }
 
+    // A sound for the devices with a piezo (docs/sound.md): a cue, or
+    // stepCount steps (cue 0), for the targets. One QuizSound, kSoundRepeats
+    // times. Full when the targets and the steps do not fit one frame.
+    // Fields validated by the link.
+    Err sound(const Targets& t, uint8_t cue, const sound::Step* steps, uint8_t stepCount,
+              uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        QuizSoundMsg& m = _sound;
+        m = QuizSoundMsg{};
+        m.cue = cue;
+        m.count = cue ? 0 : stepCount;
+        m.flags = t.all ? kTargetAll : 0;
+        m.mapBytes = t.all ? 0 : _mapBytes(t.map);
+        if (m.count > sound::kMaxSteps || soundFrameLen(m.mapBytes, m.count) > sizeof(m))
+            return Err::Full;
+        memcpy(m.data, t.map, m.mapBytes);
+        memcpy(m.data + m.mapBytes, steps, (size_t)m.count * sizeof(sound::Step));
+        _soundSeq = (uint8_t)(_soundSeq % 255 + 1);
+        m.seq = _soundSeq;
+        _soundLeft = kSoundRepeats;
+        _soundNextAt = now;
+        if (!_offChannel) _serviceSound(now);
+        return Err::None;
+    }
+
     // The answer review for every device (owner, 2026-11-10): released
     // until switched off or the session ends, across rounds.
     Err review(bool on, uint32_t now) {
@@ -382,6 +494,244 @@ class Bridge {
         _review = on;
         _round.seq++;
         _markStateChanged(now);
+        return Err::None;
+    }
+
+    // The avatar of device n (owner, 2026-12-08), kNoAvatar to take it away.
+    // Each avatar belongs to at most one device; n need not have joined yet
+    // (a console that restores the avatars after the bridge restarted).
+    Err setAvatar(uint16_t n, uint8_t avatar, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (n < 1 || n > kMaxNumber || avatar > kMaxAvatar) return Err::Full;
+        uint16_t holder = avatarHolder(avatar);
+        if (avatar != kNoAvatar && holder != 0 && holder != n) return Err::Taken;
+        uint32_t seen = n <= _maxNumber ? _devs[n].seenAt : 0;
+        _noteNumber(n);
+        _devs[n].seenAt = seen;  // set by the link, not heard on the radio
+        Device& d = _devs[n];
+        if (d.avatar == avatar) return Err::None;
+        d.avatar = avatar;
+        if (d.macKnown && d.hasStatus) _setDirtyDevice(n);
+        if (_round.pick && d.at) _setDirtyPick(n);
+        _markStateChanged(now);
+        return Err::None;
+    }
+
+    // A scene look for the targets while no round runs (count 0: back to
+    // rest), repeated after every QuizState until the next round other than
+    // idle. Each device shows the newest look that names it.
+    Err scene(const Targets& t, const ShowLayer* layers, uint8_t count, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (_round.type != RoundType::Idle) return count == 0 ? Err::None : Err::BadPhase;
+        Look* into = nullptr;
+        if (t.all) {
+            _clearLooks();
+            into = &_looks[0];
+        } else {
+            // An explicit look with the same layers takes the targets, else a
+            // free one, else one these targets empty.
+            for (uint8_t i = 0; i < kSceneLooks && !into; i++) {
+                Look& l = _looks[i];
+                if (l.used && !l.all && l.count == count &&
+                    memcmp(l.layers, layers, count * sizeof(ShowLayer)) == 0)
+                    into = &l;
+            }
+            for (uint8_t i = 0; i < kSceneLooks && !into; i++) {
+                Look& l = _looks[i];
+                bool covered = !l.all;
+                for (uint8_t b = 0; b < kTargetBytes && covered; b++)
+                    covered = (l.map[b] & (uint8_t)~t.map[b]) == 0;
+                if (!l.used || covered) into = &l;
+            }
+            if (!into) return Err::Full;
+            for (uint8_t i = 0; i < kSceneLooks; i++) {
+                Look& l = _looks[i];
+                if (!l.used || l.all) continue;
+                bool empty = true;
+                for (uint8_t b = 0; b < kTargetBytes; b++) {
+                    l.map[b] &= (uint8_t)~t.map[b];
+                    if (l.map[b]) empty = false;
+                }
+                if (empty) l.used = false;
+            }
+        }
+        if (!into->used) {
+            *into = Look{};
+            into->used = true;
+            into->all = t.all;
+            into->count = count;
+            memcpy(into->layers, layers, count * sizeof(ShowLayer));
+        }
+        for (uint8_t b = 0; b < kTargetBytes; b++) into->map[b] |= t.map[b];
+        into->gen = ++_sceneGen;
+        _markStateChanged(now);
+        return Err::None;
+    }
+
+    // The number that has avatar a, 0 = none.
+    uint16_t avatarHolder(uint8_t a) const {
+        if (!_devs || a == kNoAvatar) return 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++)
+            if (_devs[n].avatar == a) return n;
+        return 0;
+    }
+
+    // The look a device shows for avatar a (owner, 2026-12-08: colours and
+    // pulsing of the figure), from the application; it stays until the
+    // bridge restarts or the application sets it again. style carries the
+    // Pattern and Tempo bits only.
+    Err setLook(uint8_t a, const QuizLook& look) {
+        if (a == kNoAvatar || a > kMaxAvatar) return Err::Full;
+        if (!_avatarLooks) _avatarLooks = new (std::nothrow) QuizLook[kMaxAvatar + 1]();
+        if (!_avatarLooks) return Err::NoMemory;
+        _avatarLooks[a] = look;
+        _avatarLooks[a].style = (uint8_t)(look.style & 0x3F);
+        _avatarLookSet[a / 8] |= (uint8_t)(1u << (a % 8));
+        return Err::None;
+    }
+    void clearLook(uint8_t a) {
+        if (a == kNoAvatar || a > kMaxAvatar) return;
+        _avatarLookSet[a / 8] &= static_cast<uint8_t>(~(1u << (a % 8)));
+    }
+    bool hasLook(uint8_t a) const {
+        return _avatarLooks && a != kNoAvatar && a <= kMaxAvatar &&
+               (_avatarLookSet[a / 8] & (1u << (a % 8)));
+    }
+    const QuizLook* lookOf(uint8_t a) const { return hasLook(a) ? &_avatarLooks[a] : nullptr; }
+
+    // What device n shows now (QuizLooksMsg): in a pick round the look of the
+    // avatar under its frame, its own (kLookOwn) or another (kLookPreview);
+    // otherwise the look of its own avatar. Style 0: none.
+    QuizLook lookFor(uint16_t n) const {
+        QuizLook l{};
+        if (!_devs || n < 1 || n > _maxNumber) return l;
+        const Device& d = _devs[n];
+        uint8_t a = _round.pick && d.at ? d.at : d.avatar;
+        if (!hasLook(a)) return l;
+        l = _avatarLooks[a];
+        l.style = (uint8_t)(l.style | (a == d.avatar ? kLookOwn : kLookPreview));
+        return l;
+    }
+
+    // A flash of rgb for ms over whatever the targets show, kEffectRepeats
+    // times with one seq.
+    Err effect(const Targets& t, const uint8_t* rgb, uint16_t ms, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        QuizEffectMsg& m = _effect;
+        m = QuizEffectMsg{};
+        _effectSeq = (uint8_t)(_effectSeq % 255 + 1);
+        m.seq = _effectSeq;
+        m.effect = kEffectFlash;
+        memcpy(m.rgb, rgb, 3);
+        m.flags = t.all ? kTargetAll : 0;
+        m.mapBytes = t.all ? 0 : _mapBytes(t.map);
+        memcpy(m.targets, t.map, m.mapBytes);
+        _effectMs = ms;
+        _effectAt = now;
+        _effectNextAt = now;
+        _effectLeft = kEffectRepeats;
+        if (!_offChannel) _serviceEffect(now);
+        return Err::None;
+    }
+
+    // Direct mode on or off for device n (Buzzer API level 3): only a device
+    // that plays visibly, or the teacher device. Its round input stops
+    // counting: a value it holds goes out as released. The table of devices
+    // in direct mode takes its memory with the first one.
+    Err direct(uint16_t n, bool on, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (on && !d) {
+            if (selfAnonymous(n)) return Err::Anonymous;
+            if (_directCount >= kDirectMax) return Err::Full;
+            if (!_directs) _directs = new (std::nothrow) Direct[kDirectMax]();
+            if (!_directs) return Err::NoMemory;
+            d = &_directs[_directCount++];
+            *d = Direct{};
+            d->n = n;
+            d->local.number = n;
+            d->local.holdKey = kNoHoldKey;
+            // A gateway that restarted counts beats and tilts anew; a random
+            // start keeps a device from taking a new one for one it already ran.
+            d->local.beatGen = (uint8_t)_random(1, 255);
+            d->local.tiltGen = (uint8_t)_random(1, 255);
+            if (n <= _maxNumber) {
+                Device& dv = _devs[n];
+                if (dv.hasValue && dv.value != kNoValue) {
+                    dv.value = kNoValue;
+                    dv.answerTaken = false;
+                    _setDirtyValue(n);
+                }
+                dv.vseqReset = true;
+                dv.keySeq = kNoKeySeq;
+            }
+        } else if (!on && d) {
+            _removeDirect(n);
+        }
+        _directUsed = _directUsed || on;
+        _markStateChanged(now);
+        return Err::None;
+    }
+
+    // The picture of device n in direct mode, sent at once and after every
+    // QuizState.
+    Err leds(uint16_t n, const uint8_t (*rgb)[3]) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        memcpy(d->leds.rgb, rgb, sizeof(d->leds.rgb));
+        d->hasPicture = true;
+        d->pending = true;
+        if (!_offChannel) _serviceLeds();
+        return Err::None;
+    }
+
+    // The beat of device n in direct mode: sent at once, kLocalRepeats times,
+    // and after every QuizState.
+    Err beat(uint16_t n, const BeatCmd& b, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        LocalEntry& e = d->local;
+        e.beatGen = (uint8_t)(e.beatGen % 255 + 1);
+        e.flags = (uint8_t)((e.flags & ~kBeatRestart) | (b.restart ? kBeatRestart : 0));
+        e.period = b.period;
+        e.perfect = b.perfect;
+        e.good = b.good;
+        memcpy(e.beatRgb, b.rgb, 3);
+        e.beatKeys = b.keys;
+        _localChanged(*d, now);
+        return Err::None;
+    }
+
+    // The hold of device n in direct mode; key kNoHoldKey ends it.
+    Err hold(uint16_t n, uint8_t key, uint16_t ms, const uint8_t* rgb, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        LocalEntry& e = d->local;
+        e.holdKey = key;
+        e.holdMs = key == kNoHoldKey ? 0 : ms;
+        if (rgb) memcpy(e.holdRgb, rgb, 3);
+        _localChanged(*d, now);
+        return Err::None;
+    }
+
+    // The tilt of device n in direct mode: hz kTiltHzMin-kTiltHzMax, 0 ends
+    // it. The device zeroes when the tilt starts or with zero. Full: already
+    // kTiltDevicesMax devices with tilt.
+    Err tilt(uint16_t n, uint8_t hz, bool zero, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        LocalEntry& e = d->local;
+        bool was = e.tiltHz != 0;
+        if (hz && !was && _tiltCount() >= kTiltDevicesMax) return Err::Full;
+        e.tiltGen = (uint8_t)(e.tiltGen % 255 + 1);
+        e.flags = (uint8_t)((e.flags & ~kTiltZero) | (hz && (zero || !was) ? kTiltZero : 0));
+        e.tiltHz = hz;
+        if (!hz) d->tiltPending = false;
+        _localChanged(*d, now);
         return Err::None;
     }
 
@@ -417,6 +767,14 @@ class Bridge {
             QuizLiveMsg m;
             decodeFrame(d, len, kMsgQuizLive, m);
             _onLive(m);
+        } else if (h.type == kMsgQuizRaw && h.proto == kProto) {
+            QuizRawMsg m;
+            decodeFrame(d, len, kMsgQuizRaw, m);
+            _onRaw(m);
+        } else if (h.type == kMsgQuizTilt && h.proto == kProto) {
+            QuizTiltMsg m;
+            decodeFrame(d, len, kMsgQuizTilt, m);
+            _onTilt(m);
         }
     }
 
@@ -433,6 +791,8 @@ class Bridge {
                 _ending = false;
                 _clearTable();
                 _round = RoundModel{};
+                _directCount = 0;
+                _tiltPending = false;
                 if (_listener) _listener->onSessionEnded(_endId);
                 return;
             }
@@ -459,6 +819,10 @@ class Bridge {
             }
         }
         if ((int32_t)(now - _nextStateAt) >= 0) _sendState(now);
+        _serviceEffect(now);
+        _serviceSound(now);
+        _serviceLeds();
+        _serviceLocal(now);
         _serviceAdmits(now);
         _serviceReleases(now);
         if (_login && !_pendingChannel) {
@@ -549,8 +913,10 @@ class Bridge {
     // 2026-12-07): in a move round each device that plays under a pseudonym,
     // that is every device but the teacher device in an anonymous move round
     // and each device that plays anonymously by its own choice in any other.
+    // In a pick round every device has one, its frame on the screen takes it.
     bool wantsMark(uint16_t n) const {
         if (_round.type != RoundType::Move) return false;
+        if (_round.pick) return true;
         const Device& d = _devs[n];
         if (d.hasStatus && d.teacher) return false;
         return _round.anonymous || selfAnonymous(n);
@@ -596,6 +962,8 @@ class Bridge {
         bool tilt = false;
         bool hasStart = false;
         uint8_t start = 0;
+        bool hasShow = false;
+        QuizShowMsg show{};      // its frame, header filled at send
         uint16_t answering = 0;  // race: the number answering now
         uint16_t answerMs = 0;
         uint32_t answerAt = 0;  // bridge time its answer time began
@@ -603,6 +971,9 @@ class Bridge {
         uint32_t openAt = 0;  // bridge time of the round start (open + openInMs)
         bool closedValid = false;
         int32_t closedAtMs = 0;
+        bool pick = false;  // a move round where each frame picks an avatar
+        uint8_t pickCount = 0;
+        uint8_t pickCols = 0;
     };
     const RoundModel& roundModel() const { return _round; }
 
@@ -626,6 +997,25 @@ class Bridge {
         _liveHead = (uint8_t)((_liveHead + 1) % kLiveQueueBridge);
         _liveCount--;
     }
+    // Devices with tilt whose report came since clearTilts(): f(n, x, y)
+    // for each, newest report only.
+    bool tiltPending() const { return _tiltPending; }
+    template <typename F>
+    void forEachTilt(F f) const {
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].tiltPending) f(_directs[i].n, _directs[i].tiltX, _directs[i].tiltY);
+    }
+    void clearTilts() {
+        for (uint8_t i = 0; i < _directCount; i++) _directs[i].tiltPending = false;
+        _tiltPending = false;
+    }
+    // Raw events of devices in direct mode waiting for their USB line, oldest first.
+    uint8_t rawCount() const { return _rawCount; }
+    const RawEvent& rawFront() const { return _raw[_rawHead]; }
+    void popRaw() {
+        _rawHead = (uint8_t)((_rawHead + 1) % kRawQueueBridge);
+        _rawCount--;
+    }
     uint8_t keyCount() const { return _keyCount; }
     const KeyEvent& keyFront() const { return _keys[_keyHead]; }
     void popKey() {
@@ -646,6 +1036,12 @@ class Bridge {
             _dirtyCount--;
         }
     }
+    void clearDirtyPick(uint16_t n) {
+        if (_devs[n].dirtyPick) {
+            _devs[n].dirtyPick = false;
+            _dirtyCount--;
+        }
+    }
 
     // Link (re)connected: report every participant and every value again.
     void markAllDirty() {
@@ -653,6 +1049,7 @@ class Bridge {
         for (uint16_t n = 1; n <= _maxNumber; n++) {
             if (_devs[n].macKnown && _devs[n].hasStatus) _setDirtyDevice(n);
             if (_devs[n].hasValue) _setDirtyValue(n);
+            if (_round.pick && _devs[n].at) _setDirtyPick(n);
         }
     }
 
@@ -685,6 +1082,10 @@ class Bridge {
     bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
     bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
+    QuizSoundMsg _sound{};  // the sound going out (kSoundRepeats times)
+    uint8_t _soundSeq = 0;
+    uint8_t _soundLeft = 0;
+    uint32_t _soundNextAt = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
     uint32_t _rxFrames = 0;
@@ -728,6 +1129,51 @@ class Bridge {
     PendingRelease _releases[kMaxPendingReleases];
     uint8_t _releaseCount = 0;
     uint32_t _seed = 1;
+    QuizLook* _avatarLooks = nullptr;  // per avatar, kMaxAvatar + 1, allocated on the first setLook
+    uint8_t _avatarLookSet[kMaxAvatar / 8 + 1] = {};
+
+    // A scene look and the devices it is for (kTargetAll: every device but
+    // the teacher device).
+    struct Look {
+        bool used;
+        bool all;
+        uint16_t gen;
+        uint8_t count;
+        ShowLayer layers[kShowLayersMax];
+        uint8_t map[kTargetBytes];
+    };
+    Look* _looks = nullptr;  // kSceneLooks, allocated with the device table
+    uint16_t _sceneGen = 0;
+
+    // A device in direct mode, its picture, beat and hold.
+    struct Direct {
+        uint16_t n;
+        uint8_t rawSeq;        // last QuizRaw seq passed on, 0 = none
+        bool hasPicture;       // a `game leds` came
+        bool pending;          // its picture waits to go out at once
+        QuizLedsMsg leds;      // header filled at send
+        LocalEntry local;      // its beat, hold and tilt
+        uint8_t localLeft;     // sends of a new beat, hold or tilt still to go
+        uint32_t localNextAt;  // the next of them
+        int8_t tiltX, tiltY;   // its newest tilt report
+        bool tiltPending;      // waiting for its USB line
+    };
+    Direct* _directs = nullptr;  // kDirectMax, allocated with the first device in direct mode
+    uint8_t _directCount = 0;
+    bool _tiltPending = false;  // a Direct has tiltPending
+    uint8_t _ledsNext = 0;      // the picture to repeat first after the next QuizState
+    bool _directUsed = false;   // QuizDirect goes out after every QuizState
+    RawEvent* _raw = nullptr;   // kRawQueueBridge, allocated with the device table
+    uint8_t _rawHead = 0;
+    uint8_t _rawCount = 0;
+
+    // The flash going out (kEffectRepeats times).
+    QuizEffectMsg _effect{};
+    uint8_t _effectSeq = 0;
+    uint8_t _effectLeft = 0;
+    uint16_t _effectMs = 0;
+    uint32_t _effectAt = 0;
+    uint32_t _effectNextAt = 0;
 
     void _tune(uint8_t ch) {
         if (_io.setChannel) _io.setChannel(ch);
@@ -750,6 +1196,176 @@ class Bridge {
             r.closedValid = true;
             r.closedAtMs = (int32_t)(now - r.openAt);
         }
+    }
+
+    static bool _sameShow(const RoundCmd& c, const RoundModel& r) {
+        if (c.hasShow != r.hasShow) return false;
+        size_t from = offsetof(QuizShowMsg, count);
+        return !c.hasShow || memcmp((const uint8_t*)&c.show + from, (const uint8_t*)&r.show + from,
+                                    sizeof(QuizShowMsg) - from) == 0;
+    }
+
+    void _clearLooks() {
+        if (_looks)
+            for (uint8_t i = 0; i < kSceneLooks; i++) _looks[i].used = false;
+    }
+
+    // Bytes of a target map up to its highest number.
+    static uint8_t _mapBytes(const uint8_t* map) {
+        uint8_t n = kTargetBytes;
+        while (n > 0 && map[n - 1] == 0) n--;
+        return n;
+    }
+
+    Direct* _findDirect(uint16_t n) const {
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].n == n) return &_directs[i];
+        return nullptr;
+    }
+
+    void _removeDirect(uint16_t n) {
+        Direct* d = _findDirect(n);
+        if (d) *d = _directs[--_directCount];
+    }
+
+    void _serviceEffect(uint32_t now) {
+        if (_effectLeft == 0 || (int32_t)(now - _effectNextAt) < 0) return;
+        uint32_t used = now - _effectAt;
+        if (used >= _effectMs) {
+            _effectLeft = 0;
+            return;
+        }
+        _fillHeader(_effect.h, kMsgQuizEffect);
+        _effect.session = _session;
+        _effect.ms = (uint16_t)(_effectMs - used);
+        _send(&_effect, kQuizEffectHeadLen + _effect.mapBytes);
+        _effectLeft--;
+        _effectNextAt = now + kEffectRepeatMs;
+    }
+
+    void _serviceSound(uint32_t now) {
+        if (_soundLeft == 0 || (int32_t)(now - _soundNextAt) < 0) return;
+        _fillHeader(_sound.h, kMsgQuizSound);
+        _sound.session = _session;
+        _send(&_sound, soundFrameLen(_sound.mapBytes, _sound.count));
+        _soundLeft--;
+        _soundNextAt = now + kSoundRepeatMs;
+    }
+
+    void _sendLeds(Direct& d) {
+        _fillHeader(d.leds.h, kMsgQuizLeds);
+        d.leds.session = _session;
+        d.leds.number = d.n;
+        _send(&d.leds, sizeof(d.leds));
+        d.pending = false;
+    }
+
+    // Pictures of devices in direct mode: the new ones.
+    void _serviceLeds() {
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].hasPicture && _directs[i].pending) _sendLeds(_directs[i]);
+    }
+
+    // After a QuizState: up to kLedsPerState pictures, in turn.
+    void _repeatLeds() {
+        uint8_t sent = 0;
+        for (uint8_t k = 0; k < _directCount && sent < kLedsPerState; k++) {
+            Direct& d = _directs[(_ledsNext + k) % _directCount];
+            if (!d.hasPicture) continue;
+            _sendLeds(d);
+            sent++;
+        }
+        if (_directCount) _ledsNext = (uint8_t)((_ledsNext + kLedsPerState) % _directCount);
+    }
+
+    static bool _hasLocal(const LocalEntry& e) {
+        return e.period != 0 || e.holdKey != kNoHoldKey || e.tiltHz != 0;
+    }
+
+    uint8_t _tiltCount() const {
+        uint8_t c = 0;
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].local.tiltHz != 0) c++;
+        return c;
+    }
+
+    // Only a device in direct mode with tilt; the newest report waits for
+    // the next `tilt` line.
+    void _onTilt(const QuizTiltMsg& m) {
+        Direct* d = _findDirect(m.h.origin);
+        if (!d || d->local.tiltHz == 0) return;
+        d->tiltX = m.x;
+        d->tiltY = m.y;
+        d->tiltPending = true;
+        _tiltPending = true;
+    }
+
+    void _localChanged(Direct& d, uint32_t now) {
+        d.localLeft = kLocalRepeats;
+        d.localNextAt = now;
+        if (!_offChannel) _serviceLocal(now);
+    }
+
+    // Beats and holds in frames of kLocalPerFrame entries: the new ones
+    // that are due (all: every one that runs, after a QuizState).
+    void _serviceLocal(uint32_t now, bool all = false) {
+        QuizLocalMsg m{};
+        for (uint8_t i = 0; i <= _directCount; i++) {
+            if (i < _directCount) {
+                Direct& d = _directs[i];
+                bool due = d.localLeft > 0 && (int32_t)(now - d.localNextAt) >= 0;
+                if (!due && !(all && _hasLocal(d.local))) continue;
+                if (due) {
+                    d.localLeft--;
+                    d.localNextAt = now + kLocalRepeatMs;
+                }
+                m.entries[m.count++] = d.local;
+            }
+            if (m.count == kLocalPerFrame || (i == _directCount && m.count > 0)) {
+                _fillHeader(m.h, kMsgQuizLocal);
+                m.session = _session;
+                _send(&m, localFrameLen(m));
+                m.count = 0;
+            }
+        }
+    }
+
+    // After each QuizState: the round's display rules, every scene look, the
+    // devices in direct mode, a share of their pictures, every beat and hold.
+    void _sendScenes(uint32_t now) {
+        if (_round.hasShow) {
+            QuizShowMsg& sm = _round.show;
+            _fillHeader(sm.h, kMsgQuizShow);
+            sm.session = _session;
+            sm.roundId = _round.id;
+            _send(&sm, showFrameLen(sm));
+        }
+        for (uint8_t i = 0; i < kSceneLooks; i++) {
+            const Look& l = _looks[i];
+            if (!l.used) continue;
+            QuizSceneMsg m{};
+            _fillHeader(m.h, kMsgQuizScene);
+            m.session = _session;
+            m.roundId = _round.id;
+            m.gen = l.gen;
+            m.flags = l.all ? kTargetAll : 0;
+            m.count = l.count;
+            memcpy(m.layers, l.layers, sizeof(m.layers));
+            m.mapBytes = _mapBytes(l.map);
+            memcpy(m.targets, l.map, m.mapBytes);
+            _send(&m, kQuizSceneHeadLen + m.mapBytes);
+        }
+        if (!_directUsed) return;
+        QuizDirectMsg dm{};
+        _fillHeader(dm.h, kMsgQuizDirect);
+        dm.session = _session;
+        for (uint8_t i = 0; i < _directCount; i++)
+            dm.targets[_directs[i].n / 8] |= (uint8_t)(1 << (_directs[i].n % 8));
+        dm.mapBytes = _mapBytes(dm.targets);
+        _send(&dm, kQuizDirectHeadLen + dm.mapBytes);
+        _serviceLeds();
+        _repeatLeds();
+        _serviceLocal(now, /*all=*/true);
     }
 
     static bool _sameInput(const RoundCmd& c, const RoundModel& r) {
@@ -778,6 +1394,28 @@ class Bridge {
         mm.first = first;
         mm.count = count;
         _send(&mm, kQuizMarksHeadLen + count);
+    }
+
+    // The looks of the numbers first to first + count - 1, kLooksPerFrame to
+    // a frame, each frame only once any of its numbers has one.
+    void _sendLooks(uint16_t first, uint16_t count) {
+        if (!_avatarLooks) return;
+        for (uint16_t from = 0; from < count; from = (uint16_t)(from + kLooksPerFrame)) {
+            QuizLooksMsg lm{};
+            uint8_t k = (uint8_t)(count - from > kLooksPerFrame ? kLooksPerFrame : count - from);
+            bool any = false;
+            for (uint8_t i = 0; i < k; i++) {
+                lm.look[i] = lookFor((uint16_t)(first + from + i));
+                if (lm.look[i].style) any = true;
+            }
+            if (!any) continue;
+            _fillHeader(lm.h, kMsgQuizLooks);
+            lm.session = _session;
+            lm.roundId = _round.id;
+            lm.first = (uint16_t)(first + from);
+            lm.count = k;
+            _send(&lm, kQuizLooksHeadLen + (size_t)k * sizeof(QuizLook));
+        }
     }
 
     // Gives every device that wants a mark and has none a free one: the marks
@@ -895,6 +1533,7 @@ class Bridge {
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
             if (move) _sendMarks(first, count);
+            if (_round.type == RoundType::Idle || _round.pick) _sendLooks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
         if (_round.hasInput) {
@@ -904,6 +1543,7 @@ class Bridge {
             rm.roundId = _round.id;
             _send(&rm, sizeof(rm));
         }
+        _sendScenes(now);
 
         _lastStateAt = now;
         _stateSentOnce = true;
@@ -983,7 +1623,7 @@ class Bridge {
         uint16_t n = m.h.origin;
         if (n < 1 || n > kMaxNumber) return;
         if (m.roundId != _round.id || _round.type == RoundType::Idle ||
-            _round.type == RoundType::Move)
+            _round.type == RoundType::Move || _findDirect(n))
             return;
         _noteNumber(n);
         Device& dv = _devs[n];
@@ -1030,7 +1670,7 @@ class Bridge {
     void _onKeys(const QuizKeysMsg& m) {
         uint16_t n = m.h.origin;
         if (n < 1 || n > kMaxNumber) return;
-        if (m.roundId != _round.id || _round.type != RoundType::Move) return;
+        if (m.roundId != _round.id || _round.type != RoundType::Move || _findDirect(n)) return;
         for (uint8_t i = 0; i < m.count; i++)
             if (m.keys[i].kseq == kNoKeySeq || m.keys[i].key >= kKeySlots ||
                 !(_round.keyMask & (1u << m.keys[i].key)) || m.keys[i].lage >= kLageCount)
@@ -1040,6 +1680,12 @@ class Bridge {
         for (uint8_t i = 0; i < m.count; i++) {
             const QuizKey& p = m.keys[i];
             if (dv.keySeq != kNoKeySeq && !seq8Newer(p.kseq, dv.keySeq)) continue;
+            if (_round.pick) {
+                // Taken here, not passed on; only an admitted device's.
+                if (dv.macKnown && _round.phase == Phase::Open) _pickKey(n, (Key)p.key);
+                dv.keySeq = p.kseq;
+                continue;
+            }
             if (_keyCount >= kKeyQueueBridge) return;
             _keys[(_keyHead + _keyCount) % kKeyQueueBridge] =
                 KeyEvent{n,     _round.id, p.kseq,
@@ -1058,6 +1704,40 @@ class Bridge {
         if (_liveCount >= kLiveQueueBridge) popLive();
         _live[(_liveHead + _liveCount) % kLiveQueueBridge] = LiveEvent{n, m.keys, m.lage, m.pose};
         _liveCount++;
+    }
+
+    // Only a device in direct mode; each event once, in order, while the
+    // queue has room (the device repeats the rest).
+    void _onRaw(const QuizRawMsg& m) {
+        Direct* d = _findDirect(m.h.origin);
+        if (!d) return;
+        for (uint8_t i = 0; i < m.count; i++) {
+            const QuizRawEvent& e = m.events[i];
+            bool ok = false;
+            switch ((RawKind)e.kind) {
+                case RawKind::Key:
+                    ok = e.key < (uint8_t)Key::Power && e.value <= 1;
+                    break;
+                case RawKind::Lage:
+                    ok = e.value != 0 && e.value < kLageCount;
+                    break;
+                case RawKind::Beat:
+                    ok = e.key < (uint8_t)Key::Power && e.value < kBeatRatings && e.beat != 0;
+                    break;
+                default:
+                    break;
+            }
+            if (e.seq == 0 || !ok) return;
+        }
+        for (uint8_t i = 0; i < m.count; i++) {
+            const QuizRawEvent& e = m.events[i];
+            if (d->rawSeq != 0 && !seq8Newer(e.seq, d->rawSeq)) continue;
+            if (_rawCount >= kRawQueueBridge) return;
+            _raw[(_rawHead + _rawCount) % kRawQueueBridge] =
+                RawEvent{d->n, (RawKind)e.kind, e.key, e.value, e.offset, e.beat, e.period};
+            _rawCount++;
+            d->rawSeq = e.seq;
+        }
     }
 
     // Only an admitted teacher device, only held keys (since 2026-12-07 a
@@ -1081,8 +1761,12 @@ class Bridge {
         if (m.flags & kStatusJoin) {
             if (hasNumber && n <= _maxNumber && _devs[n].macKnown &&
                 memcmp(_devs[n].mac, m.mac, 6) == 0) {
-                // A device rejoining after a reboot restarts its valueSeq.
-                if (m.flags & kStatusRejoin) _devs[n].vseqReset = true;
+                // A device rejoining after a reboot restarts its valueSeq
+                // and its raw events.
+                if (m.flags & kStatusRejoin) {
+                    _devs[n].vseqReset = true;
+                    if (Direct* d = _findDirect(n)) d->rawSeq = 0;
+                }
                 // A joining device (it holds no round) restarts its press
                 // counter; a member's own report during login does not.
                 if (m.lastRoundId != _round.id) _devs[n].keySeq = kNoKeySeq;
@@ -1110,11 +1794,17 @@ class Bridge {
         }
         if (!hasNumber) return;
         _noteNumber(n);
-        // The MAC owns only this number now (renumbered or replaced device).
+        // The MAC owns only this number now (renumbered or replaced device);
+        // a renumbered device keeps its avatar.
+        uint8_t carry = kNoAvatar;
         for (uint16_t k = 1; k <= _maxNumber; k++)
-            if (k != n && _devs[k].macKnown && memcmp(_devs[k].mac, m.mac, 6) == 0) _clearDevice(k);
+            if (k != n && _devs[k].macKnown && memcmp(_devs[k].mac, m.mac, 6) == 0) {
+                if (_devs[k].avatar) carry = _devs[k].avatar;
+                _clearDevice(k);
+            }
         Device& dv = _devs[n];
         if (dv.macKnown && memcmp(dv.mac, m.mac, 6) != 0) _clearDevice(n);  // another device
+        if (carry && !dv.avatar) dv.avatar = carry;
         memcpy(dv.mac, m.mac, 6);
         dv.macKnown = true;
         dv.hasStatus = true;
@@ -1133,6 +1823,10 @@ class Bridge {
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
         _setDirtyDevice(n);
+        if (_round.pick && !dv.at) {
+            _placeFrame(n);
+            _markStateChanged(_rxNow);
+        }
         for (uint16_t i = 0; i < _admitCount; i++) {
             PendingAdmit& a = _admits[i];
             if (memcmp(a.mac, m.mac, 6) != 0 || a.n != n) continue;
@@ -1163,6 +1857,72 @@ class Bridge {
         _devs[n].dirtyDevice = true;
         _dirtyCount++;
     }
+    void _setDirtyPick(uint16_t n) {
+        if (_devs[n].dirtyPick) return;
+        _devs[n].dirtyPick = true;
+        _dirtyCount++;
+    }
+
+    // Puts device n's frame on its own avatar, or else on the first avatar
+    // that is neither taken nor under another frame, so every player starts
+    // apart from the others (owner, 2026-12-08).
+    void _placeFrame(uint16_t n) {
+        const RoundModel& r = _round;
+        Device& d = _devs[n];
+        uint8_t at = 0;
+        if (d.avatar >= 1 && d.avatar <= r.pickCount) at = d.avatar;
+        for (uint8_t a = 1; a <= r.pickCount && !at; a++) {
+            bool busy = avatarHolder(a) != 0;
+            for (uint16_t k = 1; k <= _maxNumber && !busy; k++)
+                if (k != n && _devs[k].at == a) busy = true;
+            if (!busy) at = a;
+        }
+        for (uint8_t a = 1; a <= r.pickCount && !at; a++)
+            if (avatarHolder(a) == 0) at = a;
+        if (!at) at = 1;
+        d.at = at;
+        _setDirtyPick(n);
+    }
+
+    // A press in an open pick round: a direction moves the frame one place
+    // on the grid and stops at its edges, Enter takes the avatar under it if
+    // no other device has it (the first one wins).
+    void _pickKey(uint16_t n, Key k) {
+        const RoundModel& r = _round;
+        Device& d = _devs[n];
+        if (!d.at) _placeFrame(n);
+        uint8_t i = (uint8_t)(d.at - 1);
+        uint8_t cols = r.pickCols ? r.pickCols : 1;
+        switch (k) {
+            case Key::Up:
+                if (i >= cols) i = (uint8_t)(i - cols);
+                break;
+            case Key::Down:
+                if (i + cols < r.pickCount) i = (uint8_t)(i + cols);
+                break;
+            case Key::Left:
+                if (i % cols) i--;
+                break;
+            case Key::Right:
+                if (i % cols < cols - 1 && i + 1 < r.pickCount) i++;
+                break;
+            case Key::Enter: {
+                uint16_t holder = avatarHolder(d.at);
+                if (holder != 0) return;  // its own already, or another's
+                d.avatar = d.at;
+                _setDirtyPick(n);
+                if (d.hasStatus) _setDirtyDevice(n);
+                _markStateChanged(_rxNow);
+                return;
+            }
+            default:
+                return;
+        }
+        if ((uint8_t)(i + 1) == d.at) return;
+        d.at = (uint8_t)(i + 1);
+        _setDirtyPick(n);
+        _markStateChanged(_rxNow);
+    }
 
     void _clearValue(uint16_t n) {
         clearDirtyValue(n);
@@ -1179,6 +1939,8 @@ class Bridge {
         dv.answerTaken = false;
         dv.pseudonym = 0;
         dv.mark = kNoMark;
+        dv.at = 0;
+        clearDirtyPick(n);
     }
 
     void _clearDevice(uint16_t n) {

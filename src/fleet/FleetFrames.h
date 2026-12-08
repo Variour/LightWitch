@@ -59,7 +59,10 @@ enum class Op : uint8_t {
     // arg: number of directions (1-kPairMax), 0 = stop; pr: the directions
     // after the centre key, 2 bits each from bit 0 (kPairUp...)
     Pair = 15,
-    // 16 is volume (docs/compatibility.md).
+    // arg: volume 0-10 of the piezo (stored, docs/sound.md), 0 = silent;
+    // devices without a piezo ignore it. Also reaches devices in a game
+    // session; answered with no FleetInfo.
+    Volume = 16,
     AutoUpdate = 17,  // arg: 1 on, 0 off (stored)
     Equip = 18,       // arg: caps::kEquip* entry; pr: value (stored)
 };

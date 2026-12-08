@@ -15,6 +15,10 @@ Examples: `web: add scene editor`, `mqtt: handle reconnect on timeout`, `ci: bum
 
 If a commit spans multiple scopes, use a more general scope, list both separated by a comma, or use `treewide`.
 
+## Repository scope
+
+LightWitch is the platform: firmware, interfaces and their docs, without content of an application (questions, figures, pictograms, logos, an organisation's colours). Follow `docs/repositories.md` for what goes where, shared numbers and vendored copies.
+
 ## General guidance
 - Never make assumptions, ask to clarify
 - Challenge requests if necessary, be critical

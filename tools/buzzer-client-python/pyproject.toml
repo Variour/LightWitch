@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lightwitch-buzzer-client"
+version = "0.1.0"
+description = "Python client for the Buzzer API v1 of the LightWitch quiz buzzers"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "GPL-3.0-or-later"
+dependencies = ["websockets>=12"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+lightwitch_buzzer = ["py.typed"]

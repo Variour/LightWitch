@@ -48,6 +48,9 @@
 #include "mesh/MeshLink.h"
 #include "mesh/MeshRoute.h"
 #include "mesh/MeshTestRender.h"
+#ifdef BOARD_BUZZERBOARD
+#include "sound/SoundPlayer.h"
+#endif
 #endif
 #ifndef FEATURE_DISPLAY
 #define FEATURE_DISPLAY 0
@@ -61,6 +64,7 @@
 #include "display/HubGroups.h"
 #include "display/HubLink.h"
 #include "display/HubLog.h"
+#include "display/HubLook.h"
 #include "display/HubQuiz.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
@@ -73,9 +77,11 @@ static display::HubQuiz* hubQuiz = nullptr;      // makeLarge()
 static display::HubLog* hubLog = nullptr;        // makeLarge()
 static display::HubGroups* hubGroups = nullptr;  // makeLarge()
 static display::HubLink* hubLink = nullptr;      // makeLarge()
+static display::HubLook* hubLook = nullptr;      // makeLarge()
 static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
+static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -126,6 +132,10 @@ static PowerManager power;
 // static DRAM segment.
 static GameManager& gameSession = *new GameManager();
 static FleetManager fleetManager;
+#ifdef BOARD_BUZZERBOARD
+// The piezo of Buzzerboard rev 2 (docs/sound.md); silent on every other board.
+static sound::SoundPlayer soundPlayer;
+#endif
 // Multi-hop forwarding, transmit power and the mesh test (src/mesh/MeshRoute.h).
 static meshnet::Router* meshRouter = nullptr;  // makeLarge()
 static meshnet::MeshLink meshLink;
@@ -926,7 +936,16 @@ void setup() {
         fleetManager.onFrame(mac, data, len, rssi);
         meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
     });
+#ifdef BOARD_BUZZERBOARD
+    soundPlayer.begin();
+#endif
     FleetManager::Io fio;
+#ifdef BOARD_BUZZERBOARD
+    if (soundPlayer.has()) {
+        fio.setVolume = [](uint8_t v) { soundPlayer.setVolume(v); };
+        fio.locate = [](uint32_t ms) { soundPlayer.locate(ms, millis()); };
+    }
+#endif
     fio.keysEnabled = [](bool enabled) {
         // A participant's keys belong to its session.
         bool on = enabled && !gameSession.ownsLeds();
@@ -1010,6 +1029,16 @@ void setup() {
     });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
+#ifdef BOARD_BUZZERBOARD
+    if (soundPlayer.has()) {
+        game::GameSounds::Out own;
+        own.play = [](sound::Cue c, uint32_t holdMs) { soundPlayer.playCue(c, holdMs); };
+        own.stop = [](sound::Cue c) { soundPlayer.stopCue(c); };
+        gameSession.setSounds(own, [](uint8_t cue, const sound::Step* steps, uint8_t count) {
+            soundPlayer.playApi(cue, steps, count, millis());
+        });
+    }
+#endif
     gameSession.begin(millis());
     meshLink.begin(meshRouter);
     linkChain.begin(fleetManager.linkExtension(), &meshLink);
@@ -1032,9 +1061,12 @@ void setup() {
         hubLink->begin(hubQuiz, hubGroups);
         hubLinkChain.begin(hubLink, &linkChain);
         gameSession.setLinkExtension(&hubLinkChain);
+        hubLook = makeLarge<display::HubLook>();
+        hubLook->begin([]() { return _sdCard.fs(); });
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
+    hubUi.setLook(hubLook);
     // The SD card after the display: on the C5 hub both share the SPI bus,
     // and the display's chip select is high from here on. Then a firmware
     // file on the card, with its progress on the display.
@@ -1511,6 +1543,26 @@ void loop() {
                             now - hubSessionAt, now);
         hubDevices.fill(hubView, b, now);
         hubGroups->tick();
+        hubLook->tick(hubView.type != game::RoundType::Idle &&
+                      hubView.phase != game::Phase::Closed);
+        if (hubLook->generation() != hubLookGen) {
+            // The card's figures: the pick round's grid and their LED looks.
+            hubLookGen = hubLook->generation();
+            uint16_t figures = hubLook->figureCount();
+            if (figures > game::kPickMaxCount) figures = game::kPickMaxCount;
+            hubGame.setFigures((uint8_t)figures, display::HubUi::pickCols(figures));
+            game::Bridge& bm = gameSession.bridgeMut();
+            for (uint16_t a = 1; a <= hubLook->figureCount() && a <= game::kMaxAvatar; a++) {
+                const display::HubLook::Figure* f = hubLook->figure(a);
+                if (!f) continue;
+                if (!f->hasLook)
+                    bm.clearLook((uint8_t)a);
+                else if (bm.setLook((uint8_t)a, f->look) != game::Bridge::Err::None) {
+                    Logger::w("[look] no memory for the LED looks");
+                    break;
+                }
+            }
+        }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
@@ -1518,7 +1570,12 @@ void loop() {
         hubGame.tick(now);
         hubUi.tick(hubView, now);
         display::HubCmd cmd;
-        while (hubUi.popCmd(cmd)) hubGame.handle(cmd, now);
+        while (hubUi.popCmd(cmd)) {
+            if (cmd.kind == display::HubCmd::Kind::UpdateAll)
+                hubDevices.updateOutdated(hubView, now);
+            else
+                hubGame.handle(cmd, now);
+        }
 #if FEATURE_USB_DRIVE
         usbDrive.tick(now);
 #endif
@@ -1526,6 +1583,10 @@ void loop() {
 #endif
     // Device states, fleet frames, update all, factory test (src/fleet/).
     fleetManager.tick(now);
+#ifdef BOARD_BUZZERBOARD
+    soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
+                         fleetManager.chargingMode());
+#endif
     // Charging mode and standby: no WiFi, AP, web, OTA, MQTT, time or
     // scene/playlist sync; channel search and fleet frames go on.
     const bool fleetInactive = fleetManager.radioInactive();
