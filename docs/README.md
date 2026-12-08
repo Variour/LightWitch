@@ -32,6 +32,7 @@ For developers:
 | [Compatibility registry](compatibility.md) | frame types, modules, fleet ops, capability words, boards, release files |
 | [Mesh compatibility](mesh-compatibility.md) | radio frames before 1.0 and their compatibility rules |
 | [Mesh routing](mesh-routing.md) | multi-hop forwarding, transmit power, mesh test of the game session |
+| [Technical log](techlog.md) | battery reports of the buzzers, runtime on the hub, the hub's technical log on the SD card |
 | [Game building blocks](game-building-blocks.md) | what the firmware holds for game mechanics |
 | [Sound](sound.md) | piezo of Buzzerboard rev 2: built-in sounds, game sounds, volume, rules |
 | [Remotes](remotes.md) | research on remote controls |

@@ -153,6 +153,43 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
 
+### Fields added at the end of frames
+
+A frame grows only at its end. Receivers read a shorter frame from older
+firmware with the added fields zero; the minimum length stays the length
+before the addition.
+
+| Frame | Added | Bytes | Minimum length | PR |
+|---|---|---|---|---|
+| 40 `QuizStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 47 | #544 |
+| 44 `FleetStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 20 | #544 |
+| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 12 | 30 | #544 |
+
+### FleetStatus flags
+
+`flags` of `FleetStatus` (type 44).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `usb` (USB power present) | |
+| 1 | `wifi` (a WiFi network configured) | |
+| 2 | `parked` | #527 |
+| 3 | `usbData` (a computer on the USB data lines) | #544 |
+| 4-7 | free | |
+
+### MeshBeacon flags
+
+`flags` of `MeshBeacon` (type 50).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `mobile` (never a parent) | #507 |
+| 1 | `powerMax` (root: whole mesh at full power) | #507 |
+| 2 | `usb` | #507 |
+| 3 | `roundOpen` | #507 |
+| 4 | `saving` (power saving, a parent only without a better way) | #544 |
+| 5-7 | free | |
+
 ## Fleet ops before 1.0
 
 `op` of `FleetCommand` (type 45).
@@ -178,6 +215,7 @@ Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 | 16 | `volume` | #536 |
 | 17 | `autoupdate` | #522 |
 | 18 | `equip` | #522 |
+| 19 | `save` | #544 |
 
 ## Core 1 modules
 

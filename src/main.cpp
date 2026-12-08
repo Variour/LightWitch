@@ -68,6 +68,7 @@
 #include "display/HubLook.h"
 #include "display/HubQuiz.h"
 #include "display/HubSync.h"
+#include "display/HubTechLog.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "update/SdUpdate.h"
@@ -85,6 +86,9 @@ static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
+
+// The technical log on the SD card (docs/techlog.md), makeLarge().
+static display::HubTechLog* hubTechLog = nullptr;
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -249,6 +253,7 @@ static bool _ledsDimmed = false;
 
 // A light's hardware brightness clamp (LightHardwareConfig::brightnessLimit/
 // brightnessScale): 0 while PowerManager blanks the LEDs, the limit at most
+// fleet::kSaveLevel while the device saves power (op save) and
 // fleet::kDimLevel in the dimmed mode.
 static void applyLedClamp(uint8_t i) {
     if (i >= MAX_LIGHTS || !_leds[i]) return;
@@ -259,6 +264,7 @@ static void applyLedClamp(uint8_t i) {
     const LightHardwareConfig& l = Config::get().lights[i];
     uint8_t limit = l.brightnessLimit;
 #if FEATURE_GAME
+    if (fleetManager.saveLevel() && limit > fleet::kSaveLevel) limit = fleet::kSaveLevel;
     if (_ledsDimmed && limit > fleet::kDimLevel) limit = fleet::kDimLevel;
 #endif
     _leds[i]->setBrightnessClamp(limit, l.brightnessScale);
@@ -1035,6 +1041,17 @@ void setup() {
     };
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.meshHops = []() { return meshRouter->hops(); };
+    // Light 0's brightness after its hardware clamp (applyLedClamp), without
+    // the dimmed mode, which the power report carries as a bit.
+    fio.brightness = []() -> uint8_t {
+        const LightHardwareConfig& l = Config::get().lights[0];
+        auto* g = Config::group(l.groupId);
+        uint32_t b = l.brightnessOverrideEnabled ? l.brightnessOverride
+                     : g                         ? g->light.brightness
+                                                 : 0;
+        b = b * l.brightnessScale / 255u;
+        return b < l.brightnessLimit ? (uint8_t)b : l.brightnessLimit;
+    };
     fio.updateBusy = []() {
         Updater::State s = Updater::status().state;
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
@@ -1098,6 +1115,7 @@ void setup() {
         h.charging = bs.present && bs.state == BatteryMonitor::State::Charging;
         return h;
     });
+    gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
 #ifdef BOARD_BUZZERBOARD
@@ -1125,6 +1143,14 @@ void setup() {
         hubGroups->begin([]() { return _sdCard.fs(); });
         hubLog = makeLarge<display::HubLog>();
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups);
+        hubTechLog = makeLarge<display::HubTechLog>();
+        hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
+        // Members' battery reports and press latency for the technical log.
+        gameSession.bridgeMut().setTechFns(
+            [](const uint8_t* m, const energy::Report& r, uint8_t pct) {
+                hubDevices.energy().feed(m, r, pct, millis());
+            },
+            [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
@@ -1614,6 +1640,7 @@ void loop() {
         if (bs.present) self.battery = bs.percent;
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
+        self.saving = fleetManager.saveLevel() != 0;
         meshRouter->setSelf(self);
         // The root: the gateway, or the hub running its own session; never a
         // tutor hub (docs/hub.md, "Several hubs").
@@ -1669,6 +1696,7 @@ void loop() {
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
+        hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
         hubSync->tick(hubView, gameSession.gatewayActive(), now);
@@ -1696,6 +1724,8 @@ void loop() {
         auto run = [now](const display::HubCmd& c) {
             if (c.kind == display::HubCmd::Kind::UpdateAll)
                 hubDevices.updateOutdated(hubView, now);
+            else if (c.kind == display::HubCmd::Kind::ShowWeakest)
+                hubDevices.showWeakest(hubView, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
             else if (c.kind == display::HubCmd::Kind::JoinStart)
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)

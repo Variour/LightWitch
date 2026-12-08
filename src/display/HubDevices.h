@@ -6,6 +6,8 @@
 
 #include "../fleet/FleetManager.h"
 #include "../game/GameManager.h"
+#include "HubEnergy.h"
+#include "HubPlan.h"
 #include "HubView.h"
 
 namespace display {
@@ -34,6 +36,7 @@ class HubDevices {
         memcpy(_own, ownMac, 6);
         _known = new (std::nothrow) Known[kMax]();
         if (!_known) Logger::e("[hub] out of memory for the device list");
+        if (!_energy.allocate()) Logger::e("[hub] out of memory for the battery list");
         if (!fleet->allocateTable()) Logger::e("[hub] out of memory for the fleet table");
         fleet->setInfoListener([this](const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi,
                                       uint32_t now) { _onInfo(mac, m, rssi, now); });
@@ -128,11 +131,39 @@ class HubDevices {
         all(fleet::Op::Pair, 0, now);
     }
 
+    // The devices' battery reports (the bridge's members feed it through
+    // game::Bridge::setTechFns, the others through their FleetStatus).
+    HubEnergy& energy() { return _energy; }
+    const HubEnergy& energy() const { return _energy; }
+
+    // How long the event still runs (HubCmd Need), 0 = not set; until the
+    // hub restarts.
+    void setNeed(uint16_t minutes) { _needMin = minutes; }
+
+    // The `count` devices on battery that run out first blink for `seconds`
+    // (op identify, also in a session), to bring them for charging. Devices
+    // without a runtime yet rank by their battery percent. Returns how many.
+    uint8_t showWeakest(const HubView& v, uint8_t count, uint8_t seconds, uint32_t now) {
+        uint8_t pick[fleet::kMaxTargets];
+        uint8_t n = weakestDevs(v, count < fleet::kMaxTargets ? count : fleet::kMaxTargets, pick);
+        if (!n) return 0;
+        uint8_t targets[fleet::kMaxTargets][6];
+        for (uint8_t j = 0; j < n; j++) memcpy(targets[j], v.dev[pick[j]].mac, 6);
+        return _fleet->command(fleet::Op::Identify, seconds, 0, targets, n, now) ? n : 0;
+    }
+
     // ── View ─────────────────────────────────────────────────────────────────
     // Fills the device list of v; call after HubView::fillSession().
     void fill(HubView& v, const game::Bridge& b, uint32_t now) {
         v.devCount = 0;
         v.members = v.present = v.lowBattery = v.nearby = 0;
+        v.weakestMin = 0;
+        v.weakest = -1;
+        v.storeTarget = 0;
+        v.fleetStoreMin = v.fleetEventMin = 0;
+        v.needMin = _needMin;
+        v.shortCount = 0;
+        uint16_t fleetMa = _energy.fleetSessionMa();
         const game::Bridge::RoundModel& r = b.roundModel();
         bool resolved = v.session && r.type == game::RoundType::Choice &&
                         r.phase == game::Phase::Closed && r.correct != 0;
@@ -154,6 +185,7 @@ class HubDevices {
                     h.mark = d->mark;
                 }
                 h.battery = d->hasStatus ? d->battery : fleet::kNoBattery;
+                h.usb = d->hasStatus && d->charging;
                 h.rssi = d->rssi;
                 h.lage = d->lage;
                 h.fw = d->fw;
@@ -184,9 +216,13 @@ class HubDevices {
                 h.n = s.number;
                 h.battery = s.battery;
                 h.usb = s.flags & fleet::kFlagUsb;
+                h.usbData = s.flags & fleet::kFlagUsbData;
                 h.rssi = e->rssi;
                 h.fw = s.fw;
                 h.errors = s.errors;
+                h.updErr = s.updateError;
+                h.chargeTarget = s.target <= (uint8_t)fleet::Target::Event ? s.target : 0xFF;
+                _energy.feed(e->mac, s.power, s.battery, e->heardMs);
                 bool updating = s.update == (uint8_t)fleet::Update::Checking ||
                                 s.update == (uint8_t)fleet::Update::Downloading ||
                                 s.update == (uint8_t)fleet::Update::Installing;
@@ -256,10 +292,46 @@ class HubDevices {
             if (h.battery != fleet::kNoBattery && h.battery < HubView::kLowBattery &&
                 h.state != HubDev::State::Gone)
                 v.lowBattery++;
+            bool onUsb = h.usb || h.usbData || h.state == HubDev::State::Charging;
+            if (!onUsb && h.battery != fleet::kNoBattery)
+                h.runtimeMin = _energy.runtimeMin(h.mac, h.battery);
+            h.drainMa = _energy.drainMa(h.mac);
+            if (const HubEnergy::Entry* en = _energy.find(h.mac)) {
+                h.capMah = en->capMah;
+                h.save = en->last.save <= fleet::kSaveMax ? en->last.save : 0;
+                for (uint8_t l = 1; l <= 2; l++)
+                    h.saveMin[l - 1] = savedRuntimeMin(h.runtimeMin, h.drainMa, h.save, l);
+                if (h.chargeTarget == 0xFF && en->last.seq)
+                    h.chargeTarget = (en->last.mode & energy::kModeEvent)
+                                         ? (uint8_t)fleet::Target::Event
+                                         : (uint8_t)fleet::Target::Store;
+            }
+            if (h.chargeTarget == (uint8_t)fleet::Target::Store && h.state != HubDev::State::Gone)
+                v.storeTarget++;
+            if (h.battery != fleet::kNoBattery) {
+                h.fullStoreMin = _energy.fullRuntimeMin(h.mac, 0, fleetMa);
+                h.fullEventMin = _energy.fullRuntimeMin(h.mac, 1, fleetMa);
+                if (h.state != HubDev::State::Gone && !h.teacher) {
+                    if (!v.fleetStoreMin || h.fullStoreMin < v.fleetStoreMin)
+                        v.fleetStoreMin = h.fullStoreMin;
+                    if (!v.fleetEventMin || h.fullEventMin < v.fleetEventMin)
+                        v.fleetEventMin = h.fullEventMin;
+                }
+            }
             if (!h.inSession && h.state == HubDev::State::Nearby) v.nearby++;
         }
         _markOutdated(v);
         _sort(v);
+        // The weakest device after sorting, so the index holds.
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& h = v.dev[i];
+            if (!h.runtimeMin || !plannedDev(v, h)) continue;
+            if (v.weakest < 0 || h.runtimeMin < v.weakestMin) {
+                v.weakest = (int16_t)i;
+                v.weakestMin = h.runtimeMin;
+            }
+        }
+        markWarnings(v, _needMin);
 
         v.pairing = _pairing;
         v.pairLen = (uint8_t)(1 + kPairDirections);
@@ -294,6 +366,8 @@ class HubDevices {
     uint8_t _own[6] = {};
     Known* _known = nullptr;
     uint32_t _lastAsk = 0;
+    HubEnergy _energy;
+    uint16_t _needMin = 0;
 
     bool _joinPending = false;
     uint8_t _joinMac[6] = {};
@@ -430,6 +504,7 @@ class HubDevices {
         memcpy(h.mac, mac, 6);
         h.battery = fleet::kNoBattery;
         h.hops = 0xFF;
+        h.chargeTarget = 0xFF;
         return h;
     }
 
