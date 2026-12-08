@@ -74,7 +74,10 @@ A round names its inputs and one rule per input group.
 ### 4. Sound
 
 Same rules as LEDs: `state -> sound, volume`. Sounds by number from the
-device's sound set (`src/sound/`).
+device's sound set (`src/sound/`). Built so far: the piezo of Buzzerboard
+rev 2 with 24 built-in sounds, fixed game sounds for the quiz and direct
+mode, `game sound` from the console and `fleet volume`
+([sound.md](sound.md)); sound rules per round state are not built yet.
 
 ### 5. Display (hub, `FEATURE_DISPLAY`)
 
@@ -268,17 +271,17 @@ once and 2 more times 40 ms apart, every entry after each `QuizState`:
 ```
 QuizHeader h            12
 uint16 session           2
-uint8  count             1   1-11
-Entry  entries[]        21 each
-                        15 + 21 per entry, at most 246 bytes
+uint8  count             1   1-10
+Entry  entries[]        23 each
+                        15 + 23 per entry, at most 245 bytes
 ```
 
-**Entry**, one per device in direct mode with a beat or a hold:
+**Entry**, one per device in direct mode with a beat, a hold or a tilt:
 
 ```
 uint16 number            2
 uint8  beatGen           1   +1 per `game beat` for the device
-uint8  beatFlags         1   bit 0: restart
+uint8  flags             1   bit 0: restart the beat; bit 1: zero the tilt
 uint16 period            2   ms, 333-2000; 0 = no beat
 uint16 perfect           2   ms on either side of the full moment
 uint16 good              2   ms, perfect to period / 2
@@ -287,7 +290,9 @@ uint16 beatKeys          2   bit per Key index: the keys that count
 uint8  holdKey           1   Key index, 0xFF = no hold
 uint16 holdMs            2   200-5000
 uint8  holdRgb[3]        3
-                        21 bytes
+uint8  tiltGen           1   +1 per `game tilt` for the device
+uint8  tiltHz            1   5-20 reports per second; 0 = no tilt
+                        23 bytes
 ```
 
 A device takes each `beatGen` once. A beat that is not running, or one with
@@ -311,7 +316,38 @@ It only shows; the game times a hold from the key edges.
 Beat and hold draw over the `QuizLeds` picture: the column of the hold
 while it runs, else the column of the beat; the ring of the beat at a full
 moment and after a press. A `QuizEffect` flash draws over everything.
-Leaving direct mode ends both.
+Leaving direct mode ends beat, hold and tilt.
+
+## Tilt: frame 65
+
+Link `game tilt`, cap `tilt` (2026-12-08). A device takes each `tiltGen`
+once (the bridge starts it at a random value per device and session). A
+tilt that is not running, or one with the zero bit, takes the posture at
+receipt as zero: the accelerometer's up direction, the right axis of the
+logical right key in the accepted orientation made level, and forward =
+up × right (out of the back of a device held upright, toward the top edge
+of one lying flat). A right axis close to vertical takes the orientation of
+the reading itself. Otherwise only the rate changes.
+
+The device reads the accelerometer every 40 ms, smooths over 50 ms and
+reports x = -asin(up · right) and y = -asin(up · forward) in units of
+0.45°, held at ±100. It sends a change of at least 2 at most `tiltHz` times
+a second and its tilt once a second while it stays; the first report after
+zeroing is 0, 0. At most 12 devices have tilt at once.
+
+**65 `QuizTilt`**, device in direct mode with tilt to the bridge, once per
+report:
+
+```
+QuizHeader h            12   origin = the device's number
+uint16 session           2
+int8   x                 1   -100..100, to the right
+int8   y                 1   -100..100, forward
+                        16 bytes
+```
+
+The bridge keeps the newest report per device and writes all that came in
+one `tilt` line per 50 ms.
 
 **How a device picks what it shows.** Top to bottom, the first that
 applies:

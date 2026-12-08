@@ -16,10 +16,12 @@ export class Simulator {
    * @param {number} [options.count] 1-200, default 1
    * @param {boolean|number} [options.named] true: plays visibly, false: chose anonymous, or the share 0-1 of visible ones
    * @param {boolean} [options.lead] add lead devices
+   * @param {string} [options.board] the board they report, default `sim`, e.g. `buzzerboard-rev2`
+   * @param {string[]} [options.caps] the capability words they report, default the board's
    * @returns {Promise<{added: number}>}
    */
-  add({ count, named, lead } = {}) {
-    return this._hub.cmd('sim.add', { count, named, lead });
+  add({ count, named, lead, board, caps } = {}) {
+    return this._hub.cmd('sim.add', { count, named, lead, board, caps });
   }
 
   /**
@@ -45,6 +47,18 @@ export class Simulator {
   }
 
   /**
+   * Leans a virtual buzzer (`sim.tilt`); with tilt on it reports this
+   * against its posture at zeroing.
+   * @param {number|string} player player number, or the mac of a virtual buzzer
+   * @param {number} x to the right, -100 to 100
+   * @param {number} y forward, -100 to 100
+   * @returns {Promise<object>}
+   */
+  tilt(player, x, y) {
+    return this._hub.cmd('sim.tilt', { player, x, y });
+  }
+
+  /**
    * Lets every player act once per round at a random moment (`sim.crowd`).
    * @param {object} [options]
    * @param {boolean} [options.on] default true
@@ -65,12 +79,12 @@ export class Simulator {
   }
 
   /**
-   * Turns a virtual buzzer (`sim.orient`).
+   * Turns a virtual buzzer (`sim.turn`).
    * @param {number} player player number
    * @param {'upright'|'sideways'|'sideways-left'|'flat'} orientation
    * @returns {Promise<object>}
    */
-  orient(player, orientation) {
-    return this._hub.cmd('sim.orient', { player, orientation });
+  turn(player, orientation) {
+    return this._hub.cmd('sim.turn', { player, orientation });
   }
 }

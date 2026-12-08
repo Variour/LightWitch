@@ -1,1 +1,1 @@
-const char* FW_VERSION = "2026.06.22.0";
+const char* FW_VERSION = "1.0.0-dev";

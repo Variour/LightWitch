@@ -344,6 +344,29 @@ export class Hub {
     return this.cmd('effect.play', { target, effect: 'flash', color, ms });
   }
 
+  /**
+   * Plays a sound on the buzzers with a piezo (`sound.play`, gateway feature
+   * `sound`). Buzzers without one (Buzzerboard rev 1) stay silent.
+   * @param {object} options either `sound` or `notes`
+   * @param {"all"|{players: number[]}} [options.target] default `"all"`
+   * @param {string} [options.sound] a built-in sound: lock, unlock, right, wrong, winner, buzz, join, leave, start, end, tick, hold, done, locate, beat, perfect, good, miss, hit, boom, charge, fail, alarm, pop
+   * @param {object[]} [options.notes] 1-16 notes `{hz, ms, to?, level?, toLevel?, noise?}`; hz 0 is a rest
+   * @returns {Promise<{players: "all"|number[]}>}
+   */
+  playSound({ target, sound, notes } = {}) {
+    return this.cmd('sound.play', { target, sound, notes });
+  }
+
+  /**
+   * Sets the volume of every buzzer with a piezo (`fleet.volume`), also
+   * during a session.
+   * @param {number} level 0-10, 0 = silent
+   * @returns {Promise<{level: number}>}
+   */
+  setVolume(level) {
+    return this.cmd('fleet.volume', { level });
+  }
+
   // ── Direct ─────────────────────────────────────────────────────────────
 
   /**
@@ -395,6 +418,20 @@ export class Hub {
    */
   hold(player, { key, ms, color } = {}) {
     return this.cmd('direct.hold', { player, key, ms, color });
+  }
+
+  /**
+   * Switches the tilt of a player in direct mode (`direct.tilt`): the buzzer
+   * takes its posture as zero and reports how far it leans from it, as
+   * `input.tilt` `{player, x, y}` (-100 to 100 for 45 degrees).
+   * @param {number} player number
+   * @param {object} options
+   * @param {number|null} options.hz 5-20 reports a second at most; null ends the tilt
+   * @param {boolean} [options.zero] the posture now becomes zero again
+   * @returns {Promise<object>}
+   */
+  tilt(player, { hz, zero } = {}) {
+    return this.cmd('direct.tilt', { player, hz, zero });
   }
 
   /**

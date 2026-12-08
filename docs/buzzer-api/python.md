@@ -145,13 +145,19 @@ as described in [Commands](commands.md).
 | `hub.start_buzz(**opts)` | preset `buzz` | a `Round` |
 | `hub.start_scale(**opts)` | preset `scale` | a `Round`, e.g. `start_scale(min=1, max=10)` |
 | `hub.start_scene(scene, **opts)` | preset `scene` | a `Round`, see [Scenes](scenes.md) |
+| `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
+| `hub.set_avatar(player, avatar)` | `player.avatar` | `{player, avatar}`; `avatar` None takes it away; `ApiError` with code `taken` if another player has it |
+| `hub.set_looks(looks)` | `avatar.looks` | `{looks}`; `looks` maps an avatar number to `{"a", "b", "pattern", "tempo"}` or None |
 | `hub.set_scene(show, target=None)` | `scene.set` | the reply; `target` is `"all"` or `{"players": [n, …]}` |
 | `hub.clear_scene(target=None)` | `scene.clear` | the reply |
 | `hub.flash(target=None, color=None, ms=None)` | `effect.play` with `effect: "flash"` | `{}` |
+| `hub.play_sound(sound=None, notes=None, target=None)` | `sound.play` ([Sound](sound.md)) | `{players}` |
+| `hub.set_volume(level)` | `fleet.volume` | `{level}` |
 | `hub.begin_direct(players)` | `direct.begin` | `{players, layout}`, see [Direct](direct.md) |
 | `hub.leds(player, *, fill=None, column=None, ring=None, dot=None, keys=None)` | `direct.leds` | `{}` |
 | `hub.beat(player, period, *, color=None, perfect=None, good=None, keys=None, restart=None)` | `direct.beat` | `{}`; `period` None ends the beat, see [Beat](direct.md#beat-directbeat) |
 | `hub.hold(player, ms, *, key=None, color=None)` | `direct.hold` | `{}`; `ms` None ends the hold |
+| `hub.tilt(player, hz, *, zero=None)` | `direct.tilt` | `{}`; `hz` None ends the tilt, see [Tilt](direct.md#tilt-directtilt) |
 | `hub.end_direct(players=None)` | `direct.end` | the reply; without `players` for everybody |
 | `hub.sim` | | the simulator commands, below |
 
@@ -199,12 +205,13 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 
 | Member | Command | Returns |
 |---|---|---|
-| `hub.sim.add(count=None, named=None, lead=None)` | `sim.add` | `{added}` |
+| `hub.sim.add(count=None, named=None, lead=None, board=None, caps=None)` | `sim.add` | `{added}` |
 | `hub.sim.press(player, key)` | `sim.press` | `{}`; `player` is a number or a buzzer's mac |
 | `hub.sim.key(player, key, edge)` | `sim.key` | `{}`; `edge` is `down` or `up` |
+| `hub.sim.tilt(player, x, y)` | `sim.tilt` | `{}` |
 | `hub.sim.crowd(on=None, min_ms=None, max_ms=None)` | `sim.crowd` | `{on, minMs, maxMs}` |
 | `hub.sim.list()` | `sim.list` | the list of virtual buzzers |
-| `hub.sim.orient(player, orientation)` | `sim.orient` | the reply |
+| `hub.sim.turn(player, orientation)` | `sim.turn` | the reply |
 
 ### `ApiError`
 

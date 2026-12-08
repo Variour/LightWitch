@@ -34,7 +34,9 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), and on a hub `"hub"` for the `game hub` lines (see "The
   hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
-  (hub as bridge)").
+  (hub as bridge)"). From firmware 1.0.0 the reply also carries the
+  gateway's own `ver`, `board` and `hw` (see "Version, board and
+  capabilities").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
   `hello`, a soft white pulse runs from the USB-C end down the column over the
   device's own colours (`config look`), or over blue without them.
@@ -61,13 +63,35 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `store_failed` | the WiFi list or the charge target could not be saved |
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
-| `session_active` | `fleet` (except `brightness`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 
 ## `game` (bridge): additions
 
 Additions to the gateway protocol v0 (firmware spec "Lage v0" and the
 owner's decisions of 2026-11-10). Everything else in `game` is as in the
 gateway protocol.
+
+### Version, board and capabilities (`ver`, `board`, `hw`, 2026-12-08)
+
+From firmware 1.0.0, `join` and `device` lines and the `link hello` reply
+carry the device's identity:
+
+- `ver`: the firmware version, `1.0.0` for a release, `1.0.0-pr.522.311`
+  for a PR build, `1.0.0-dev` for a local build.
+- `board`: `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`,
+  `hub-s3-lcd35` or `unknown`.
+- `hw`: the capability mask as a number; bit n is the word with bit n in
+  [compatibility.md](compatibility.md) ("Capability words"). It is the
+  board profile plus the device's equipment (`config equip`).
+
+A `join` or `device` line without these fields comes from firmware before
+1.0.0: treat that device as `buzzerboard-rev1` without `side`, and as
+outdated.
+
+`{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":0,"seq":1,"named":true,"chosen":false,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291}`
+
+On the radio: the last 15 bytes of `QuizStatus`
+([mesh-compatibility.md](mesh-compatibility.md)).
 
 ### Orientation (`lage`)
 
@@ -945,14 +969,16 @@ firmware for them.
 | `scene` | `show` in `game round`, `game scene`, `game effect` |
 | `direct` | `game direct`, `game leds`, the events `raw` and `sensor` |
 | `beat` | `game beat`, `game hold`, the event `timing`; `game effect` reaches devices in direct mode; up to 60 devices in direct mode |
+| `sound` | `game sound`, `fleet volume` ([sound.md](sound.md)) |
+| `tilt` | `game tilt`, the event `tilt` |
 
 A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
 with `show` fits; its lines to the computer stay below 320 bytes. A longer
 line gets `line_too_long`, "line longer than 2048 bytes".
 
-The radio frames behind these lines (message types 54-59 and 61) are in
-docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59" and
-"Beat and hold: frame 61".
+The radio frames behind these lines (message types 54-59, 61 and 65) are in
+docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59",
+"Beat and hold: frame 61" and "Tilt: frame 65".
 
 ### Layers
 
@@ -1042,6 +1068,33 @@ A flash of the whole device over whatever it shows, also during a round.
   leaves out one that comes sooner.
 - Errors: `bad_field` with `targets`, `effect`, `color` or `ms`;
   `no_session`. The reply echoes `targets`.
+
+### `game sound` (cap `sound`)
+
+A sound on the targeted devices that have a sounder (Buzzerboard rev 2,
+[sound.md](sound.md)); every other device ignores it.
+
+`{"ns":"game","cmd":"sound","id":8,"targets":null,"sound":"right"}` →
+`{"ns":"game","ev":"sound","id":8,"targets":null}`
+
+`{"ns":"game","cmd":"sound","id":9,"targets":[3,7],"notes":[{"hz":3000,"to":5000,"ms":200,"level":80},{"hz":0,"ms":50},{"hz":4000,"ms":300,"noise":true,"toLevel":0}]}`
+
+| Field | Values |
+|---|---|
+| `targets` | required, as in `game scene` |
+| `sound` | a built-in sound's name or number 1-24 (sound.md) |
+| `notes` | instead of `sound`: 1-16 notes |
+
+A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
+`to` 200-12000, a glide, not on a rest; `level`, `toLevel` 0-100 (default
+100 all through); `noise` boolean.
+
+- The bridge sends one `QuizSound` frame twice, 30 ms apart; a new sound
+  takes the place of the repeat of the one before.
+- Errors: `bad_field` with `targets`, `sound`, `notes`, `hz`, `to`, `ms`,
+  `level`, `toLevel` or `noise`; `too_long` (`notes`) when the targets
+  and the notes do not fit one radio frame; `no_session`. The reply echoes
+  `targets`.
 
 ### `game direct` (cap `direct`)
 
@@ -1166,6 +1219,35 @@ The beat of a device in direct mode, timed and rated on the device.
 - Comes in order with `raw` and `sensor`; the `raw` of the key edge comes as
   well.
 
+### `game tilt` (cap `tilt`)
+
+`{"ns":"game","cmd":"tilt","n":3,"hz":20,"zero":true}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode |
+| `hz` | required: 5-20 reports per second at most, or `null` to end the tilt |
+| `zero` | boolean, default false: true makes the posture now zero |
+
+- A device takes its posture as zero when the tilt starts and with `zero`;
+  a new `hz` while the tilt runs keeps the zero. At most 12 devices have
+  tilt at once (`busy`, "at most 12 devices with tilt at once").
+- Each line counts once on the device; the gateway sends it like `game
+  beat`. Reply only to a line with `id`: `{"ns":"game","ev":"tilt","id":12,"n":3}`.
+
+### Event `tilt` (cap `tilt`)
+
+`{"ns":"game","ev":"tilt","t":[[3,-12,40],[7,0,0]]}`
+
+- `t` lists `[n, x, y]` per device with tilt whose report came since the
+  last line: `x` leaning to the right, `y` forward, away from the player,
+  each -100 to 100 for 45° either way, against the posture at zeroing,
+  right and forward as the player sees the device in the orientation it had
+  then. The gateway writes at most one line per 50 ms, each device in it
+  once with its newest report.
+- A device reports `0, 0` first after zeroing, then a change of at least 2
+  at most `hz` times a second, and its tilt once a second while it stays.
+
 ## Device states (Buzzerboard, outside a game session)
 
 | State | When | Behaviour |
@@ -1248,11 +1330,13 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"config","cmd":"wifi","id":1,"networks":[{"ssid":"Office","pass":"…"}]}` | `{"ns":"config","ev":"wifi","id":1,"ok":true,"count":1}` |
 | `{"ns":"config","cmd":"charge","id":2,"target":"event"}` | `{"ns":"config","ev":"charge","id":2,"ok":true,"target":"event"}` |
 | `{"ns":"config","cmd":"ap","id":3,"minutes":10}` | `{"ns":"config","ev":"ap","id":3,"ok":true,"minutes":10}` |
-| `{"ns":"config","cmd":"get","id":4}` | `{"ns":"config","ev":"config","id":4,"wifiCount":1,"token":true,"target":"store","look":true,"name":"buzzer-12-koi","number":12,"fw":"4a45fc32","role":"player"}` |
+| `{"ns":"config","cmd":"get","id":4}` | `{"ns":"config","ev":"config","id":4,"wifiCount":1,"token":true,"target":"store","look":true,"name":"buzzer-12-koi","number":12,"fw":"4a45fc32","role":"player","ver":"1.0.0","board":"buzzerboard-rev1","hw":2291,"side":false,"autoUpdate":true}` |
 | `{"ns":"config","cmd":"token","id":5,"token":"github_pat_…"}` | `{"ns":"config","ev":"token","id":5,"ok":true,"token":true}` |
 | `{"ns":"config","cmd":"look","id":6,"leds":["#ffffff","#ff0800",…,"#ff0800"]}` | `{"ns":"config","ev":"look","id":6,"ok":true,"leds":24}` |
 | `{"ns":"config","cmd":"name","id":7,"name":"buzzer-12-koi"}` | `{"ns":"config","ev":"name","id":7,"ok":true,"name":"buzzer-12-koi"}` |
 | `{"ns":"config","cmd":"role","id":8,"role":"teacher"}` | `{"ns":"config","ev":"role","id":8,"ok":true,"role":"teacher"}` |
+| `{"ns":"config","cmd":"equip","id":9,"side":true}` | `{"ns":"config","ev":"equip","id":9,"ok":true,"side":true}` |
+| `{"ns":"config","cmd":"autoupdate","id":10,"on":false}` | `{"ns":"config","ev":"autoupdate","id":10,"ok":true,"on":false}` |
 
 - `wifi` replaces the whole list: 0-5 networks, `ssid` 1-32 bytes, `pass` `""`
   (open network) or 8-63 bytes. Passwords are never echoed or logged. Five
@@ -1286,8 +1370,21 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   the config file, it applies from the next restart. Without one a device is
   `light-` and the last 6 hex digits of its MAC.
 - `role`: `player` or `teacher` (the teacher device, see "Teacher device" above). Stored in NVS, default `player`. Outside a session it applies at once, in a session from the next one; `store_failed` if NVS does not take it.
+- `equip`: what the device has on top of its board. `side`: side keys
+  `l1`, `l2`, `r1`, `r2` fitted on a rev 1 board, at the places of rev 2.
+  Stored in NVS, kept across updates, applied at once; the capability
+  `side` follows in `hw` (a rev 2 board always has it). `store_failed` if
+  NVS does not take it.
+- `autoupdate`: `on` switches the automatic update of this Buzzerboard on
+  or off. Stored in NVS, default on. A device that runs a release looks for
+  a newer release with the same major version 10 minutes after the start
+  and then every 24 h, and installs it when it is in no session, standby
+  or test, is not the bridge, has had no key press for 10 minutes, and has
+  a WiFi network and USB or at least 3.5 V. From the download on, the LEDs
+  show the update as in `fleet update`. PR and local builds do not update
+  themselves.
 - `get`: `name` is the device name; `look` says whether own colours are set; `number` is `null` without a device number; `fw` is the firmware
-  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`.
+  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`; `ver`, `board`, `hw` as in "Version, board and capabilities"; `side` says whether side keys are fitted; `autoUpdate` whether the automatic update is on.
 
 ## `fleet` (bridge)
 
@@ -1299,6 +1396,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"fleet","cmd":"off","id":7}` | every device on battery enters ship mode; devices on USB ignore it |
 | `{"ns":"fleet","cmd":"ap","id":8,"mac":"02:00:00:00:00:11"}` | that device opens its maintenance AP for 10 minutes |
 | `{"ns":"fleet","cmd":"brightness","id":9,"level":8}` | every device sets its LED brightness |
+| `{"ns":"fleet","cmd":"volume","id":10,"level":6}` | every device with a sounder sets its volume (cap `sound`) |
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
@@ -1306,7 +1404,7 @@ devices act once per nonce within 30 s. Devices with a mesh route send the
 commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
 with a detected touch chip act on fleet commands, and every hub build acts
 on `update`, with its own firmware file. In a game session devices act only
-on `brightness`.
+on `brightness` and `volume`.
 
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
@@ -1345,6 +1443,10 @@ on `brightness`.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
+- `volume`: `level` 0-10 (0 silent, default 6), stored on each device with
+  a sounder ([sound.md](sound.md)); devices without one ignore it. Also
+  during a session, like `brightness`. A Buzzerboard bridge sets its own
+  volume too.
 - `brightness`: `level` 0-255, the scale of every LightWitch brightness (8 is
   about 3 %, the Buzzerboard default; one LED step is 1/255). Each device
   sets it as the brightness override of its LEDs, the same setting Up and

@@ -83,12 +83,16 @@ enum class MsgType : uint8_t {
     QuizRaw = 59,
     // Fleet: name, role and settings of a device for the hub (src/fleet/FleetFrames.h).
     FleetInfo = 60,
-    // Game session, beat and hold in direct mode (src/game/GameFrames.h).
+    // Game session, beat, hold and tilt in direct mode (src/game/GameFrames.h).
     QuizLocal = 61,
     // Game session: the colour marks of a move round (src/game/GameFrames.h).
     QuizMarks = 62,
+    // Game session: a sound for the devices with a piezo (src/game/GameFrames.h).
+    QuizSound = 63,
     // Game session: the avatar looks of the devices (src/game/GameFrames.h).
     QuizLooks = 64,
+    // Game session: the tilt of a device in direct mode (src/game/GameFrames.h).
+    QuizTilt = 65,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -109,7 +113,9 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw &&
                   (uint8_t)MsgType::QuizLocal == game::kMsgQuizLocal &&
                   (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks &&
-                  (uint8_t)MsgType::QuizLooks == game::kMsgQuizLooks,
+                  (uint8_t)MsgType::QuizSound == game::kMsgQuizSound &&
+                  (uint8_t)MsgType::QuizLooks == game::kMsgQuizLooks &&
+                  (uint8_t)MsgType::QuizTilt == game::kMsgQuizTilt,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

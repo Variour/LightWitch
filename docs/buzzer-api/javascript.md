@@ -216,6 +216,7 @@ Each resolves with the command's reply. See [Anonymity](anonymity.md) for
 | `hub.startBuzz(options)` | `{preset: 'buzz', ...options}` |
 | `hub.startScale(options)` | `{preset: 'scale', ...options}` |
 | `hub.startScene(scene, options)` | `{preset: 'scene', scene, ...options}` |
+| `hub.startPick(count, cols, options)` | `{preset: 'pick', count, cols, ...options}` |
 
 Each resolves with a `Round`. The presets and their options are in
 [Rounds](rounds.md).
@@ -260,6 +261,17 @@ session ended) gives its result at once. The result:
 with `hidden: true`, or not at all in the mode `secret`
 ([Anonymity](anonymity.md)).
 
+### Avatars
+
+| Method | Command |
+|---|---|
+| `hub.setAvatar(player, avatar)` | [`player.avatar`](commands.md#playeravatar); `avatar` null takes it away; rejects with code `taken` if another player has it |
+| `hub.setLooks(looks)` | [`avatar.looks`](commands.md#avatarlooks); resolves with `{looks}` |
+
+Players pick avatars in a [`pick`](rounds.md#pick-everyone-picks-an-avatar)
+round; each player in `hub.state.players` carries its `avatar`. These need a
+gateway with `'avatar'` in `hub.state.gateway.features`.
+
 ### Scenes
 
 | Method | Command |
@@ -267,6 +279,8 @@ with `hidden: true`, or not at all in the mode `secret`
 | `hub.setScene({target, show})` | `scene.set` |
 | `hub.clearScene(target?)` | `scene.clear` |
 | `hub.flash({target, color, ms})` | `effect.play` with `effect: 'flash'` |
+| `hub.playSound({target, sound, notes})` | `sound.play` ([Sound](sound.md)) |
+| `hub.setVolume(level)` | `fleet.volume` |
 
 `target` is `'all'` (the default) or `{players: [n, …]}`. Layers, zones and
 colours are described in [Scenes](scenes.md). Scenes need a gateway with
@@ -280,10 +294,11 @@ colours are described in [Scenes](scenes.md). Scenes need a gateway with
 | `hub.leds(player, zones)` | `direct.leds` with `zones` = `{fill, column, ring, dot, keys}` |
 | `hub.beat(player, {period, color, perfect, good, keys, restart})` | `direct.beat`; `period: null` ends the beat |
 | `hub.hold(player, {key, ms, color})` | `direct.hold`; `ms: null` ends the hold |
+| `hub.tilt(player, {hz, zero})` | `direct.tilt`; `hz: null` ends the tilt |
 | `hub.endDirect(players?)` | `direct.end`; without players for everybody in direct mode |
 
 Players in direct mode report `input.raw`, `input.sensor` and, with a
-beat, `input.beat`; see [Direct mode](direct.md). Direct mode needs a gateway with `'direct'` in
+beat, `input.beat`, with tilt, `input.tilt`; see [Direct mode](direct.md). Direct mode needs a gateway with `'direct'` in
 `hub.state.gateway.features`.
 
 ### Simulator
@@ -292,12 +307,13 @@ With the bridge running `--simulate` ([Simulator](simulator.md)):
 
 | Method | Command |
 |---|---|
-| `hub.sim.add({count, named, lead})` | `sim.add` |
+| `hub.sim.add({count, named, lead, board, caps})` | `sim.add` |
 | `hub.sim.press(player, key)` | `sim.press`; `player` is a number, or the mac of a virtual buzzer |
 | `hub.sim.key(player, key, edge)` | `sim.key`; `edge` is `'down'` or `'up'` |
+| `hub.sim.tilt(player, x, y)` | `sim.tilt` |
 | `hub.sim.crowd({on, minMs, maxMs})` | `sim.crowd` |
 | `hub.sim.list()` | `sim.list`; resolves with the list of virtual buzzers |
-| `hub.sim.orient(player, orientation)` | `sim.orient` |
+| `hub.sim.turn(player, orientation)` | `sim.turn` |
 
 ### `ApiError`
 

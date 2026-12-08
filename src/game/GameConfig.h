@@ -60,7 +60,7 @@ static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffe
 // firmware: USB receive buffer, two full lines.
 static constexpr uint16_t kUsbRxBufferBytes = 2 * kLineMax;
 // firmware: longest queued event line (hello, join and error lines stay well below).
-static constexpr uint16_t kEventLineMax = 320;
+static constexpr uint16_t kEventLineMax = 352;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
 // no value under its number. In choice and scale the link reports the sums of
 // these devices, and only while at least this many take part.
@@ -159,6 +159,10 @@ static constexpr uint8_t kTargetsMax = 60;
 // with one seq.
 static constexpr uint8_t kEffectRepeats = 3;
 static constexpr uint32_t kEffectRepeatMs = 50;
+// firmware: a sound goes out kSoundRepeats times, kSoundRepeatMs apart, with
+// one seq (docs/sound.md).
+static constexpr uint8_t kSoundRepeats = 2;
+static constexpr uint32_t kSoundRepeatMs = 30;
 // LedEffects rule (nothing blinks faster than 3 Hz): a flash starts at most
 // once per kFlashMinGapMs.
 static constexpr uint32_t kFlashMinGapMs = 333;
@@ -197,6 +201,21 @@ static constexpr uint32_t kHoldDoneMs = 300;
 // more, kLocalRepeatMs apart; every one again after each QuizState.
 static constexpr uint8_t kLocalRepeats = 3;
 static constexpr uint32_t kLocalRepeatMs = 40;
+// Buzzer API: tilt in direct mode, reports per second; at most
+// kTiltDevicesMax devices at once.
+static constexpr uint8_t kTiltHzMin = 5;
+static constexpr uint8_t kTiltHzMax = 20;
+static constexpr uint8_t kTiltDevicesMax = 12;
+// Buzzer API: 100 = kDirectTiltRangeDeg from the zero posture; a device
+// sends a change of at least kDirectTiltStep, and its tilt at least every
+// kDirectTiltRefreshMs.
+static constexpr float kDirectTiltRangeDeg = 45.0f;
+static constexpr uint8_t kDirectTiltStep = 2;
+static constexpr uint32_t kDirectTiltRefreshMs = 1000;
+// firmware: the accelerometer is read every kTiltReadMs and smoothed over
+// kDirectTiltSmoothMs; the gateway writes one `tilt` line per kTiltLineMs.
+static constexpr uint32_t kDirectTiltSmoothMs = 50;
+static constexpr uint32_t kTiltLineMs = 50;
 // firmware: layer pattern run, one run up the column per kShowRunMs.
 static constexpr uint32_t kShowRunMs = 1000;
 

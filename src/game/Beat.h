@@ -41,7 +41,7 @@ class Beat {
         _perfect = e.perfect;
         _good = e.good;
         _keys = e.beatKeys;
-        if ((e.beatFlags & kBeatRestart) || !_on) {
+        if ((e.flags & kBeatRestart) || !_on) {
             _on = true;
             _n = 0;
             _rated = 0;

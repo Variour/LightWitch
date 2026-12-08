@@ -5,6 +5,7 @@ export { GatewayLink } from './gateway-link.js';
 export { ManualClock, systemClock } from './clock.js';
 export { ApiError } from './errors.js';
 export { PRESETS } from './presets.js';
+export { BOARDS, BOARD_CAPS, CAP_WORDS, LEGACY_CAPS, playerCaps, requireCaps } from './caps.js';
 export { SimGateway } from '../sim/sim-gateway.js';
 
 import { BridgeCore } from './bridge.js';

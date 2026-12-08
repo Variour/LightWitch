@@ -5,9 +5,11 @@
 // Client: { send(message), name, role } — send gets plain objects.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
+import { BOARDS, CAP_WORDS } from './caps.js';
 import { ALL_KEYS, keyToGateway, orientationToGateway, ORIENTATIONS } from './names.js';
-import { fleetBrightness, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
+import { fleetBrightness, fleetVolume, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 import { hubQuestion } from './hub.js';
+import { soundPlay } from './sound.js';
 
 const ROLES = ['view', 'control'];
 
@@ -154,21 +156,30 @@ export class ApiHost {
       'fleet.off': c(() => fleetOff(core)),
       'fleet.maintenance': c((a) => fleetMaintenance(core, a)),
       'fleet.brightness': c((a) => fleetBrightness(core, a)),
+      'fleet.volume': c((a) => fleetVolume(core, a)),
       'hub.question': c((a) => hubQuestion(core, a)),
       'scene.set': c((a) => core.scenes.set(a)),
       'scene.clear': c((a) => core.scenes.clear(a)),
       'effect.play': c((a) => core.scenes.flash(a)),
+      'sound.play': c((a) => soundPlay(core, a)),
       'direct.begin': c((a) => core.direct.begin(a)),
       'direct.leds': c((a) => core.direct.leds(a)),
       'direct.end': c((a) => core.direct.end(a)),
       'direct.beat': c((a) => core.direct.beat(a)),
       'direct.hold': c((a) => core.direct.hold(a)),
+      'direct.tilt': c((a) => core.direct.tilt(a)),
       'sim.add': simCmd((a) => {
         const count = a.count ?? 1;
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
         const named = a.named ?? false;
         if (typeof named !== 'boolean' && !(typeof named === 'number' && named >= 0 && named <= 1)) throw bad('named must be a boolean or a share 0-1');
-        return { added: this.sim.add({ count, named, lead: a.lead === true }).length };
+        const board = a.board ?? 'sim';
+        if (!BOARDS.includes(board)) throw bad(`board must be one of ${BOARDS.join(', ')}`);
+        const caps = a.caps ?? null;
+        if (caps !== null && (!Array.isArray(caps) || caps.some((w) => !CAP_WORDS.includes(w)))) {
+          throw bad(`caps must be a list of ${CAP_WORDS.join(', ')}`);
+        }
+        return { added: this.sim.add({ count, named, lead: a.lead === true, board, caps: caps && [...new Set(caps)] }).length };
       }),
       'sim.press': simCmd((a) => {
         if (!ALL_KEYS.includes(a.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
@@ -195,10 +206,10 @@ export class ApiHost {
         if (!Number.isInteger(minMs) || !Number.isInteger(maxMs) || minMs < 0 || maxMs < minMs || maxMs > 120000) throw bad('0 <= minMs <= maxMs <= 120000');
         return this.sim.crowd({ on: a.on !== false, minMs, maxMs });
       }),
-      'sim.orient': simCmd((a) => {
-        const lage = orientationToGateway(a.orientation);
-        if (!lage) throw bad(`orientation must be one of ${ORIENTATIONS.join(', ')}`);
-        if (!this.sim.orient(a.player, lage)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
+      'sim.tilt': simCmd((a) => {
+        const ok = (v) => Number.isInteger(v) && v >= -100 && v <= 100;
+        if (!ok(a.x) || !ok(a.y)) throw bad('x and y must be -100 to 100');
+        if (!this.sim.tilt(a.player ?? a.mac, a.x, a.y)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
         return {};
       }),
       'sim.list': { role: 'view', sim: true, fn: () => ({ buzzers: this.sim.list() }) },

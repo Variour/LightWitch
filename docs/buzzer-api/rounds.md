@@ -1,6 +1,6 @@
 ---
 title: Rounds
-description: The round presets choice, scale, buzz, letgo, move, pause and custom with their options.
+description: The round presets choice, scale, buzz, letgo, move, pick, pause and custom with their options.
 audience: developer
 nav_order: 6
 ---
@@ -92,6 +92,40 @@ the bridge reports it.
   whole round, and their `input.key` events carry it as `mark`, one colour
   or two. Draw the player's figure in the same colours, so everyone finds
   their own. See [anonymity.md](anonymity.md#colour-marks-in-move).
+
+## `pick`: everyone picks an avatar
+
+`{"preset": "pick", "count": 24, "cols": 6}`
+
+For events with neutral buzzers that all look alike: every player picks an
+avatar, a figure of your game, before the game starts. Needs the gateway
+feature `avatar` (else `unsupported`).
+
+| Option | Values | Default |
+|---|---|---|
+| `count` | 1-100: the avatars 1 to `count` | required |
+| `cols` | 1-20: the columns of the grid you draw them on, row by row | required |
+
+- Draw the avatars 1 to `count` on a grid of `cols` columns, avatar 1 top
+  left. Each player has a frame on it: it starts on the player's own
+  avatar, else on the first one that nobody has and no other frame stands
+  on. The directions move the frame one place and stop at the edge, the
+  centre key takes the avatar under it unless another player has it (the
+  first one wins). The centre key on another free avatar swaps the
+  player's avatar.
+- Every move and every take is one [`input.pick`](events.md#inputpick)
+  event: `at` is the avatar under the frame, `avatar` the player's own,
+  `mark` the frame's colours. Draw each frame in its `mark` colours: every
+  buzzer's ring shows its mark for the whole round.
+- The avatar belongs to the player for the session, also when the number
+  changes, and ends with `player.release` or the session. Players carry it
+  as `avatar` (`player.joined`, `player.changed`, `state.get`). Set or take
+  it away yourself with [`player.avatar`](commands.md#playeravatar).
+- What an avatar is (name, picture, figure) is up to your game. The buzzers
+  can show its colours: with [`avatar.looks`](commands.md#avatarlooks) the
+  column shows the look of the avatar under the frame during the round, and
+  between rounds a buzzer whose player has an avatar lets its column breathe
+  softly in that look.
 
 ## `pause`
 

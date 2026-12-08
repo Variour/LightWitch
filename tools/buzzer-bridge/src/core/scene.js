@@ -56,7 +56,7 @@ export function colorHex(c) {
 // What a command needs from the gateway (gateway.features).
 export function needFeature(core, name) {
   if (core.features().includes(name)) return;
-  const what = { scene: 'cannot draw scenes yet', direct: 'has no direct mode yet', beat: 'has no beat and hold in direct mode yet' }[name];
+  const what = { scene: 'cannot draw scenes yet', direct: 'has no direct mode yet', beat: 'has no beat and hold in direct mode yet', tilt: 'has no tilt in direct mode yet', sound: 'cannot play sounds yet' }[name];
   throw new ApiError('unsupported', `the gateway firmware ${what}`);
 }
 
@@ -264,7 +264,7 @@ export function actionEvent(r, ev, key) {
 // ── The look at rest and effects ───────────────────────────────────────────
 // target: "all" (every player but the lead device), or {players: [n, …]}.
 // The gateway form: null, or the list.
-function targets(core, target) {
+export function targets(core, target) {
   if (target === undefined || target === 'all') return null;
   if (!isObj(target) || !Array.isArray(target.players) || !target.players.length || Object.keys(target).length !== 1)
     throw bad('target must be "all" or {"players": [numbers]}');

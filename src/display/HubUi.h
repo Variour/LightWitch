@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "../config/Identity.h"
 #include "../game/GameTypes.h"
 #include "../game/Lage.h"
 #include "../logging/Logger.h"
@@ -59,6 +60,7 @@ class HubUi {
         _text.begin(_px, W, H);
         _board.setBacklight(kBrightness[_brightness]);
         _ok = true;
+        caps::setTouch(_board.touchOk());
         Logger::i("[disp] hub display ready, touch %s", _board.touchOk() ? "found" : "missing");
         return true;
     }

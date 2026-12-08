@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "Beat.h"
+#include "DirectTilt.h"
 #include "GameConfig.h"
 #include "GameFrames.h"
 #include "GameTypes.h"
@@ -82,6 +83,10 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
+        // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
+        // or count steps with cue 0. Unset on devices without a piezo.
+        std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
+        std::function<caps::Ident()> ident;  // version, board, capabilities
     };
 
     struct Round {
@@ -252,6 +257,8 @@ class Participant {
                     _onLeds(d, len);
                 else if (h.type == kMsgQuizLocal)
                     _onLocal(d, len, now);
+                else if (h.type == kMsgQuizSound)
+                    _onSound(d, len);
                 else if (h.type == kMsgQuizLooks)
                     _onLooks(d, len, now);
                 break;
@@ -621,6 +628,23 @@ class Participant {
         _setValue(v, now, now, _reported && since < kTiltReportMs ? kTiltReportMs - since : 0);
     }
 
+    // Direct mode with tilt (link `game tilt`): the device feeds the
+    // accelerometer through onDirectTilt.
+    bool directTiltOn() const { return _state == State::Member && _direct && _directTilt.on(); }
+
+    // One accelerometer reading (g, all three axes) while directTiltOn():
+    // a report goes out once (QuizTilt) when DirectTilt says so.
+    void onDirectTilt(float x, float y, float z, uint32_t now) {
+        int8_t tx, ty;
+        if (!directTiltOn() || !_directTilt.sample(x, y, z, _reportedLage(), now, tx, ty)) return;
+        QuizTiltMsg m{};
+        _fillHeader(m.h, kMsgQuizTilt);
+        m.session = _session;
+        m.x = tx;
+        m.y = ty;
+        _send(&m, sizeof(m));
+    }
+
     // A letgo round (owner, 2026-11-10): before the start the buzzer held
     // is kLetgoHolding, let go kLetgoOff; a device that holds at the start
     // reports kLetgoReleased with the moment it lets go, once.
@@ -711,6 +735,8 @@ class Participant {
         return held < _holdMs + kHoldDoneMs ? kHoldDone : kHoldNone;
     }
     Rgb holdRgb() const { return {_holdRgb[0], _holdRgb[1], _holdRgb[2]}; }
+    // The hold's length in ms (QuizLocal), 0 = none.
+    uint16_t holdMs() const { return _holdKey < kKeySlots ? _holdMs : 0; }
 
     // Choice answer for a logical key: up 1, right 2, down 3, left 4 (gateway
     // protocol v0, "Erlaubte Tasten"), enter 5 (owner, 2026-11-10); 0 for
@@ -779,6 +805,7 @@ class Participant {
     QuizRulesMsg _rules{};  // the last QuizRules frame
     bool _rulesKnown = false;
     bool _markKnown = false;  // the last QuizMarks covered this device
+    uint8_t _soundSeq = 0;    // the last QuizSound played, 0 = none
     uint16_t _markRound = 0;  // the round of _mark
     uint8_t _mark = kNoMark;
     QuizLook _avatarLook{};         // the last QuizLooks entry of this device
@@ -850,6 +877,7 @@ class Participant {
     uint8_t _rawCount = 0, _rawSeq = 0, _rawLeft = 0;
     uint32_t _rawNextAt = 0;
     Beat _beat;
+    DirectTilt _directTilt;
     uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
     uint16_t _holdMs = 0;
     uint8_t _holdRgb[3] = {};
@@ -1153,6 +1181,21 @@ class Participant {
         }
     }
 
+    // A sound for the targets, each seq once. Reads the fields it knows
+    // from a longer frame too.
+    void _onSound(const uint8_t* d, size_t len) {
+        if (!_io.sound) return;
+        QuizSoundMsg m;
+        memset(&m, 0, sizeof(m));
+        memcpy(&m, d, len < sizeof(m) ? len : sizeof(m));
+        if (m.seq == _soundSeq || !_targeted(m.flags, m.data, m.mapBytes)) return;
+        _soundSeq = m.seq;
+        sound::Step steps[sound::kMaxSteps];
+        uint8_t count = m.count <= sound::kMaxSteps ? m.count : 0;
+        memcpy(steps, m.data + m.mapBytes, (size_t)count * sizeof(sound::Step));
+        _io.sound(m.cue, steps, count);
+    }
+
     void _onMarks(const uint8_t* d, size_t len) {
         QuizMarksMsg m;
         if (!decodeFrame(d, len, kMsgQuizMarks, m)) return;
@@ -1274,6 +1317,7 @@ class Participant {
         _rawLeft = 0;
         _beat.stop();
         _holdKey = kNoHoldKey;
+        _directTilt.stop();
     }
 
     void _onLeds(const uint8_t* d, size_t len) {
@@ -1282,7 +1326,7 @@ class Participant {
         memcpy(_pixels, m.rgb, sizeof(_pixels));
     }
 
-    // The beat and the hold of this device in direct mode.
+    // The beat, the hold and the tilt of this device in direct mode.
     void _onLocal(const uint8_t* d, size_t len, uint32_t now) {
         QuizLocalMsg m;
         if (!_direct || !decodeFrame(d, len, kMsgQuizLocal, m)) return;
@@ -1294,6 +1338,7 @@ class Participant {
             _holdKey = hold ? e.holdKey : kNoHoldKey;
             _holdMs = e.holdMs;
             memcpy(_holdRgb, e.holdRgb, 3);
+            _directTilt.apply(e);
             return;
         }
     }
@@ -1865,6 +1910,7 @@ class Participant {
         // the hub counts as that); high nibble: the key mapping in use
         // (hochkant until one is chosen).
         m.lage = (uint8_t)((uint8_t)_reportedLage() | (uint8_t)effectiveLage(inputLage()) << 4);
+        if (_io.ident) m.ident = _io.ident();
         _send(&m, sizeof(m));
     }
 

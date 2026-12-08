@@ -74,6 +74,7 @@ class Link : public Bridge::Listener {
 
     struct Io {
         std::function<uint32_t()> fwBuild;
+        std::function<caps::Ident()> ident;    // the gateway's version, board, capabilities
         std::function<uint16_t()> loadNumber;  // 0 = none
         std::function<void(uint16_t)> storeNumber;
         std::function<bool()> participantBusy;  // in a session as participant
@@ -217,22 +218,23 @@ class Link : public Bridge::Listener {
     // ── Bridge::Listener ─────────────────────────────────────────────────────
     void onJoin(const Bridge::JoinInfo& j) override {
         if (!_helloDone) return;
-        char mac[18], n[8], bat[8], lage[24], keymap[32];
+        char mac[18], n[8], bat[8], lage[24], keymap[32], ident[kIdentPartMax];
         formatMac(j.mac, mac);
         _numOrNull(n, j.n != 0, j.n);
         _numOrNull(bat, j.battery != kNoBattery, j.battery);
         _lagePart(lage, j.lage);
         _keymapPart(keymap, j.keymap);
+        _identPart(ident, j.ident);
         char line[kEventLineMax];
         int len =
             snprintf(line, sizeof(line),
                      "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
                      "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
-                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s%s}\n",
+                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s%s%s}\n",
                      mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
                      _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage, keymap,
                      j.teacher ? ",\"teacher\":true" : "",
-                     _io.hubJoin && _io.hubJoin(j.mac) ? ",\"hub\":true" : "");
+                     _io.hubJoin && _io.hubJoin(j.mac) ? ",\"hub\":true" : "", ident);
         _enqueueRaw(line, len);
     }
 
@@ -289,6 +291,7 @@ class Link : public Bridge::Listener {
     bool _hub = false;
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
+    uint32_t _tiltLineAt = 0;  // the last `tilt` line
     uint32_t _dropped = 0;
 
     Slot* _queue = nullptr;  // kEventQueueLines, allocated on the first hello
@@ -322,6 +325,19 @@ class Link : public Bridge::Listener {
             snprintf(out, 8, "%ld", v);
         else
             strcpy(out, "null");
+    }
+
+    // `,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291` when the device
+    // reported its identity, else empty. `hw`: the capability bits of
+    // docs/compatibility.md. out: kIdentPartMax bytes.
+    static constexpr size_t kIdentPartMax = 96;
+    static void _identPart(char* out, const caps::Ident& id) {
+        out[0] = 0;
+        if (!caps::known(id)) return;
+        char ver[40];
+        fwver::format(id.fw, ver, sizeof(ver));
+        snprintf(out, kIdentPartMax, ",\"ver\":\"%s\",\"board\":\"%s\",\"hw\":%lu", ver,
+                 caps::boardName(id.board), (unsigned long)id.caps);
     }
 
     // `,"belegung":"quer-links"`: the key mapping a device reports (firmware
@@ -404,6 +420,7 @@ class Link : public Bridge::Listener {
         if (!_flushKeys()) return;
         if (!_flushLive()) return;
         if (!_flushRaw()) return;
+        if (!_flushTilt()) return;
         if (!_flushBridgeTable()) return;
         if (_ext) _ext->flushTable(*this, _now);
     }
@@ -498,6 +515,26 @@ class Link : public Bridge::Listener {
             if (!_write(line, len)) return false;
             _bridge->popRaw();
         }
+        return true;
+    }
+
+    // One `tilt` line per kTiltLineMs with the newest report of each device
+    // whose report came since the last line.
+    bool _flushTilt() {
+        if (!_bridge->tiltPending() || _now - _tiltLineAt < kTiltLineMs) return true;
+        char line[kEventLineMax];
+        int len = snprintf(line, sizeof(line), "{\"ns\":\"game\",\"ev\":\"tilt\",\"t\":[");
+        uint8_t count = 0;
+        _bridge->forEachTilt([&](uint16_t n, int8_t x, int8_t y) {
+            if (len > (int)sizeof(line) - 24) return;  // kTiltDevicesMax entries fit
+            len += snprintf(line + len, sizeof(line) - len, "%s[%u,%d,%d]", count ? "," : "", n,
+                            (int)x, (int)y);
+            count++;
+        });
+        len += snprintf(line + len, sizeof(line) - len, "]}\n");
+        if (count && !_write(line, len)) return false;
+        _bridge->clearTilts();
+        _tiltLineAt = _now;
         return true;
     }
 
@@ -601,7 +638,7 @@ class Link : public Bridge::Listener {
             uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24], keymap[32], avatar[16];
+                char mac[18], bat[8], lage[24], keymap[32], avatar[16], ident[kIdentPartMax];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
@@ -610,15 +647,16 @@ class Link : public Bridge::Listener {
                     snprintf(avatar, sizeof(avatar), ",\"avatar\":%u", dv->avatar);
                 else
                     avatar[0] = 0;
+                _identPart(ident, dv->ident);
                 int len =
                     snprintf(line, sizeof(line),
                              "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                              "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
                              "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                             "\"chosen\":%s%s%s%s%s}\n",
+                             "\"chosen\":%s%s%s%s%s%s}\n",
                              n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
                              dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
-                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "", avatar);
+                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "", avatar, ident);
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -853,12 +891,23 @@ class Link : public Bridge::Listener {
             caps.add("direct");
             caps.add("scene");
             caps.add("beat");
+            caps.add("tilt");
+            // "sound": `game sound` for the devices with a piezo (2026-12-08).
+            caps.add("sound");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
             d["fw"] = fw;
             d["mac"] = mac;
             d["proto"] = kProto;
+            // The gateway's own version, board and capabilities (2026-12-08).
+            if (_io.ident) {
+                caps::Ident id = _io.ident();
+                char ver[40];
+                d["ver"] = fwver::format(id.fw, ver, sizeof(ver));
+                d["board"] = caps::boardName(id.board);
+                d["hw"] = id.caps;
+            }
             d["uptimeMs"] = now;
             _enqueue(d);
             // Replay: session, round state, participants, values.
@@ -910,11 +959,13 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "leds") == 0) return _cmdLeds(o, id);
         if (strcmp(cmd, "beat") == 0) return _cmdBeat(o, id, now);
         if (strcmp(cmd, "hold") == 0) return _cmdHold(o, id, now);
+        if (strcmp(cmd, "tilt") == 0) return _cmdTilt(o, id, now);
+        if (strcmp(cmd, "sound") == 0) return _cmdSound(o, id, now);
         if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, scene, effect, direct, leds, beat, hold, avatar, looks");
+               "review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1933,6 +1984,23 @@ class Link : public Bridge::Listener {
         _localReply(_bridge->hold((uint16_t)n, key, (uint16_t)ms, rgb, now), id, "hold", n);
     }
 
+    // The tilt of a device in direct mode; hz null ends it. Replies only to
+    // a line with an id.
+    void _cmdTilt(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n, hz;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "tilt", "n", "n must be 1-999");
+        Field fh = _int(o, "hz", kTiltHzMin, kTiltHzMax, hz);
+        if (fh == Field::Null)
+            return _localReply(_bridge->tilt((uint16_t)n, 0, false, now), id, "tilt", n);
+        if (fh != Field::Ok) return _badField(id, "tilt", "hz", "hz must be 5-20 or null");
+        JsonVariantConst zero = o["zero"];
+        if (!zero.isUnbound() && !zero.is<bool>())
+            return _badField(id, "tilt", "zero", "zero must be a boolean");
+        bool z = zero.is<bool>() && zero.as<bool>();
+        _localReply(_bridge->tilt((uint16_t)n, (uint8_t)hz, z, now), id, "tilt", n);
+    }
+
     void _localReply(Bridge::Err e, const ReqId& id, const char* cmd, long long n) {
         switch (e) {
             case Bridge::Err::None: {
@@ -1945,6 +2013,9 @@ class Link : public Bridge::Listener {
             }
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", cmd, nullptr, "n is not in direct mode");
+            case Bridge::Err::Full:
+                return _error(id, "busy", "game", cmd, nullptr,
+                              "at most 12 devices with tilt at once");
             default:
                 return _error(id, "no_session", "game", cmd, nullptr, "no active session");
         }
@@ -2090,6 +2161,84 @@ class Link : public Bridge::Listener {
         JsonDocument d;
         _head(d, "game", "review", id);
         d["on"] = on.as<bool>();
+        _enqueue(d);
+    }
+
+    // A sound on the devices with a piezo (docs/sound.md): targets (null =
+    // all) and either sound (a built-in sound's name or number) or notes
+    // (1-16 steps).
+    void _cmdSound(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        if (!_bridge->active() || _bridge->ending())
+            return _error(id, "no_session", "game", "sound", nullptr, "no active session");
+        Bridge::Targets t;
+        if (!_targets(o, id, "sound", t)) return;
+        JsonVariantConst cueV = o["sound"];
+        JsonVariantConst notes = o["notes"];
+        if (cueV.isUnbound() == notes.isUnbound())
+            return _badField(id, "sound", "sound", "give either sound or notes");
+        uint8_t cue = 0;
+        sound::Step steps[sound::kMaxSteps];
+        uint8_t stepCount = 0;
+        if (!cueV.isUnbound()) {
+            if (cueV.is<const char*>()) {
+                const char* name = cueV.as<const char*>();
+                for (uint8_t c = 1; c < sound::kCueCount && cue == 0; c++)
+                    if (strcmp(name, sound::cueDef((sound::Cue)c).name) == 0) cue = c;
+            } else if (cueV.is<long long>() && cueV.as<long long>() >= 1 &&
+                       cueV.as<long long>() < sound::kCueCount) {
+                cue = (uint8_t)cueV.as<long long>();
+            }
+            if (cue == 0)
+                return _badField(id, "sound", "sound",
+                                 "sound must be a built-in sound's name or number");
+        } else {
+            if (!notes.is<JsonArrayConst>() || notes.size() < 1 || notes.size() > sound::kMaxSteps)
+                return _badField(id, "sound", "notes", "notes must be an array of 1-16 notes");
+            for (JsonVariantConst v : notes.as<JsonArrayConst>()) {
+                if (!v.is<JsonObjectConst>())
+                    return _badField(id, "sound", "notes", "each note must be an object");
+                JsonObjectConst n = v.as<JsonObjectConst>();
+                long long hz, to = 0, ms, level = 100, toLevel = sound::kSameLevel;
+                if (_int(n, "hz", 0, sound::kMaxHz, hz) != Field::Ok ||
+                    (hz != 0 && hz < sound::kMinHz))
+                    return _badField(id, "sound", "hz", "hz must be 0 (rest) or 200-12000");
+                Field f = _int(n, "to", sound::kMinHz, sound::kMaxHz, to);
+                if ((f != Field::Ok && f != Field::Missing) || (f == Field::Ok && hz == 0))
+                    return _badField(id, "sound", "to", "to must be 200-12000, not on a rest");
+                if (_int(n, "ms", 1, sound::kMaxStepMs, ms) != Field::Ok)
+                    return _badField(id, "sound", "ms", "ms must be 1-5000");
+                f = _int(n, "level", 0, 100, level);
+                if (f != Field::Ok && f != Field::Missing)
+                    return _badField(id, "sound", "level", "level must be 0-100");
+                f = _int(n, "toLevel", 0, 100, toLevel);
+                if (f != Field::Ok && f != Field::Missing)
+                    return _badField(id, "sound", "toLevel", "toLevel must be 0-100");
+                JsonVariantConst noise = n["noise"];
+                if (!noise.isUnbound() && !noise.is<bool>())
+                    return _badField(id, "sound", "noise", "noise must be a boolean");
+                sound::Step& st = steps[stepCount++];
+                st.hz = (uint16_t)hz;
+                st.toHz = (uint16_t)to;
+                st.ms = (uint16_t)ms;
+                st.level = (uint8_t)level;
+                st.toLevel = (uint8_t)toLevel;
+                st.kind = (uint8_t)(noise.is<bool>() && noise.as<bool>() ? sound::StepKind::Noise
+                                                                         : sound::StepKind::Tone);
+            }
+        }
+        switch (_bridge->sound(t, cue, steps, stepCount, now)) {
+            case Bridge::Err::None:
+                break;
+            case Bridge::Err::Full:
+                return _error(id, "too_long", "game", "sound", "notes",
+                              "the targets and notes do not fit one radio frame");
+            default:
+                return _error(id, "no_session", "game", "sound", nullptr, "no active session");
+        }
+        // The reply echoes targets only, like `game effect`.
+        JsonDocument d;
+        _head(d, "game", "sound", id);
+        d["targets"] = o["targets"];
         _enqueue(d);
     }
 

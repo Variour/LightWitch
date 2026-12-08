@@ -1,10 +1,12 @@
 // Level 3 of the Buzzer API (docs/buzzer-api/direct.md): single buzzers
 // leave rounds and scenes, show the pixels the game sends and report raw key
 // edges and their orientation. Needs the gateway feature "direct"; the beat
-// and the hold, which the buzzer times and draws by itself, need "beat".
+// and the hold, which the buzzer times and draws by itself, need "beat", the
+// tilt "tilt".
 // Players who play anonymously take no part.
 import { ApiError, bad } from './errors.js';
-import { ALL_KEYS, keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
+import { requireCaps } from './caps.js';
+import { ALL_KEYS, KEYS, keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
 import { checkLine, colorHex, needFeature, PALETTE } from './scene.js';
 
 export const MAX_DIRECT = 60; // players in direct mode at once
@@ -12,6 +14,9 @@ export const BEAT_PERIOD_MIN = 333; // ms: 3 per second, the fastest anything bl
 export const BEAT_PERIOD_MAX = 2000;
 export const HOLD_MS_MIN = 200;
 export const HOLD_MS_MAX = 5000;
+export const TILT_HZ_MIN = 5;
+export const TILT_HZ_MAX = 20;
+export const MAX_TILT = 12; // players with tilt at once
 const RATINGS = ['perfect', 'good', 'miss', 'double'];
 export const LEDS_PER_SECOND = 20; // direct.leds per player
 const GAP_MS = 1000 / LEDS_PER_SECOND;
@@ -46,7 +51,7 @@ export class Direct {
     this.players = new Set();
     this.layout = null; // from the gateway's reply
     this.out = new Map(); // player -> { lastAt, pending, timer, last }
-    this.local = new Map(); // player -> { beat, hold }: the last `game beat` and `game hold`
+    this.local = new Map(); // player -> { beat, hold, tilt }: the last `game beat`, `game hold` and `game tilt`
   }
 
   list() {
@@ -151,6 +156,7 @@ export class Direct {
       if (!Array.isArray(keys) || keys.length < 1 || !keys.every((k) => ALL_KEYS.includes(k)) || new Set(keys).size !== keys.length)
         throw bad(`keys must list keys of ${ALL_KEYS.join(', ')}, each once`);
       if (args.restart !== undefined && typeof args.restart !== 'boolean') throw bad('restart must be a boolean');
+      this._needSide(n, keys, 'direct.beat');
       Object.assign(cmd, { period: p, color: color(args.color, 'color'), perfect: args.perfect, good: args.good, keys: keys.map(keyToGateway) });
       if (args.restart) cmd.restart = true;
     }
@@ -170,11 +176,35 @@ export class Direct {
     } else {
       if (!ALL_KEYS.includes(args.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
       if (!isInt(args.ms) || args.ms < HOLD_MS_MIN || args.ms > HOLD_MS_MAX) throw bad(`ms must be ${HOLD_MS_MIN}-${HOLD_MS_MAX}, or null to end the hold`);
+      this._needSide(n, [args.key], 'direct.hold');
       Object.assign(cmd, { key: keyToGateway(args.key), ms: args.ms, color: color(args.color ?? 'white', 'color') });
     }
     needFeature(this.core, 'beat');
     this.core.link.send(cmd);
     this._local(n).hold = cmd.ms === null ? null : cmd;
+    return {};
+  }
+
+  // The tilt of a player in direct mode: the buzzer zeroes on its posture
+  // when the tilt starts (and with zero) and reports how far it leans from
+  // it (input.tilt). hz null ends it.
+  tilt(args = {}) {
+    const n = this._player(args.player);
+    const cmd = { ns: 'game', cmd: 'tilt', n };
+    if (args.hz === null) {
+      cmd.hz = null;
+    } else {
+      if (!isInt(args.hz) || args.hz < TILT_HZ_MIN || args.hz > TILT_HZ_MAX) throw bad(`hz must be ${TILT_HZ_MIN}-${TILT_HZ_MAX}, or null to end the tilt`);
+      if (args.zero !== undefined && typeof args.zero !== 'boolean') throw bad('zero must be a boolean');
+      const others = [...this.local].filter(([m, l]) => m !== n && l.tilt).length;
+      if (others >= MAX_TILT) throw new ApiError('busy', `at most ${MAX_TILT} players with tilt at once`);
+      requireCaps(this.core.players.get(n), ['tilt'], 'direct.tilt');
+      cmd.hz = args.hz;
+      if (args.zero) cmd.zero = true;
+    }
+    needFeature(this.core, 'tilt');
+    this.core.link.send(cmd);
+    this._local(n).tilt = cmd.hz === null ? null : cmd;
     return {};
   }
 
@@ -187,9 +217,14 @@ export class Direct {
     return n;
   }
 
+  // The trigger keys need a board with side keys (capability `side`).
+  _needSide(n, keys, what) {
+    if (keys.some((k) => !KEYS.includes(k))) requireCaps(this.core.players.get(n), ['side'], what);
+  }
+
   _local(n) {
     let l = this.local.get(n);
-    if (!l) this.local.set(n, (l = { beat: null, hold: null }));
+    if (!l) this.local.set(n, (l = { beat: null, hold: null, tilt: null }));
     return l;
   }
 
@@ -240,6 +275,17 @@ export class Direct {
     this.core._event('input.beat', { player: ev.n, key: keyFromGateway(ev.key), offset: ev.offset, period: ev.period, rating: ev.rating, n: ev.beat });
   }
 
+  // The tilts of players with tilt on, bundled by the gateway (line `tilt`,
+  // `t` = [[n, x, y], …]).
+  onTilt(ev) {
+    if (!Array.isArray(ev.t)) return;
+    for (const e of ev.t) {
+      if (!Array.isArray(e) || e.length !== 3 || !e.every(isInt)) continue;
+      const [n, x, y] = e;
+      if (this._reporting(n) && this.local.get(n)?.tilt) this.core._event('input.tilt', { player: n, x, y });
+    }
+  }
+
   onSensor(ev) {
     const orientation = orientationFromGateway(ev.lage);
     if (!this._reporting(ev.n) || !orientation) return;
@@ -271,6 +317,8 @@ export class Direct {
         const local = this.local.get(n);
         if (local?.beat && this.core.features().includes('beat')) this.core.link.send({ ...local.beat, restart: undefined });
         if (local?.hold && this.core.features().includes('beat')) this.core.link.send(local.hold);
+        // A buzzer that still runs the tilt keeps its zero.
+        if (local?.tilt && this.core.features().includes('tilt')) this.core.link.send({ ...local.tilt, zero: undefined });
       } catch {
         this._drop(n);
         this._changed();

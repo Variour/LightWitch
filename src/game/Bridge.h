@@ -44,11 +44,12 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;      // plays visibly (playsVisibly)
-        bool chosen;     // the player chose name or anonymous
-        bool teacher;    // the teacher device (kStatusTeacher)
-        uint8_t lage;    // Lage it stands in, 0 = unknown
-        uint8_t keymap;  // Lage of its key mapping, 0 = not reported (older firmware)
+        bool named;         // plays visibly (playsVisibly)
+        bool chosen;        // the player chose name or anonymous
+        bool teacher;       // the teacher device (kStatusTeacher)
+        uint8_t lage;       // Lage it stands in, 0 = unknown
+        uint8_t keymap;     // Lage of its key mapping, 0 = not reported (older firmware)
+        caps::Ident ident;  // zero: not reported (older firmware)
     };
 
     struct Listener {
@@ -84,6 +85,7 @@ class Bridge {
         uint16_t lastSeq;
         uint8_t lage;        // from the last status, 0 = unknown
         uint8_t keymap;      // key mapping from the last status, 0 = not reported
+        caps::Ident ident;   // from the last status, zero = not reported
         bool named;          // from the last status: plays visibly (playsVisibly)
         bool chosen;         // from the last status: the player chose
         bool teacher;        // from the last status (kStatusTeacher)
@@ -257,6 +259,7 @@ class Bridge {
             _rawCount = 0;
             _clearLooks();
             _directCount = 0;
+            _tiltPending = false;
             _ledsNext = 0;
             _directUsed = false;
             _effectLeft = 0;
@@ -272,6 +275,7 @@ class Bridge {
             _review = false;
             _ask = false;
             _askAnon = false;
+            _soundLeft = 0;
             _tune(channel);
             _round = RoundModel{};
             _markStateChanged(now);
@@ -457,6 +461,31 @@ class Bridge {
         return Err::None;
     }
 
+    // A sound for the devices with a piezo (docs/sound.md): a cue, or
+    // stepCount steps (cue 0), for the targets. One QuizSound, kSoundRepeats
+    // times. Full when the targets and the steps do not fit one frame.
+    // Fields validated by the link.
+    Err sound(const Targets& t, uint8_t cue, const sound::Step* steps, uint8_t stepCount,
+              uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        QuizSoundMsg& m = _sound;
+        m = QuizSoundMsg{};
+        m.cue = cue;
+        m.count = cue ? 0 : stepCount;
+        m.flags = t.all ? kTargetAll : 0;
+        m.mapBytes = t.all ? 0 : _mapBytes(t.map);
+        if (m.count > sound::kMaxSteps || soundFrameLen(m.mapBytes, m.count) > sizeof(m))
+            return Err::Full;
+        memcpy(m.data, t.map, m.mapBytes);
+        memcpy(m.data + m.mapBytes, steps, (size_t)m.count * sizeof(sound::Step));
+        _soundSeq = (uint8_t)(_soundSeq % 255 + 1);
+        m.seq = _soundSeq;
+        _soundLeft = kSoundRepeats;
+        _soundNextAt = now;
+        if (!_offChannel) _serviceSound(now);
+        return Err::None;
+    }
+
     // The answer review for every device (owner, 2026-11-10): released
     // until switched off or the session ends, across rounds.
     Err review(bool on, uint32_t now) {
@@ -622,9 +651,10 @@ class Bridge {
             d->n = n;
             d->local.number = n;
             d->local.holdKey = kNoHoldKey;
-            // A gateway that restarted counts beats anew; a random start
-            // keeps a device from taking a new beat for one it already ran.
+            // A gateway that restarted counts beats and tilts anew; a random
+            // start keeps a device from taking a new one for one it already ran.
             d->local.beatGen = (uint8_t)_random(1, 255);
+            d->local.tiltGen = (uint8_t)_random(1, 255);
             if (n <= _maxNumber) {
                 Device& dv = _devs[n];
                 if (dv.hasValue && dv.value != kNoValue) {
@@ -664,7 +694,7 @@ class Bridge {
         if (!d) return Err::BadPhase;
         LocalEntry& e = d->local;
         e.beatGen = (uint8_t)(e.beatGen % 255 + 1);
-        e.beatFlags = b.restart ? kBeatRestart : 0;
+        e.flags = (uint8_t)((e.flags & ~kBeatRestart) | (b.restart ? kBeatRestart : 0));
         e.period = b.period;
         e.perfect = b.perfect;
         e.good = b.good;
@@ -683,6 +713,24 @@ class Bridge {
         e.holdKey = key;
         e.holdMs = key == kNoHoldKey ? 0 : ms;
         if (rgb) memcpy(e.holdRgb, rgb, 3);
+        _localChanged(*d, now);
+        return Err::None;
+    }
+
+    // The tilt of device n in direct mode: hz kTiltHzMin-kTiltHzMax, 0 ends
+    // it. The device zeroes when the tilt starts or with zero. Full: already
+    // kTiltDevicesMax devices with tilt.
+    Err tilt(uint16_t n, uint8_t hz, bool zero, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        LocalEntry& e = d->local;
+        bool was = e.tiltHz != 0;
+        if (hz && !was && _tiltCount() >= kTiltDevicesMax) return Err::Full;
+        e.tiltGen = (uint8_t)(e.tiltGen % 255 + 1);
+        e.flags = (uint8_t)((e.flags & ~kTiltZero) | (hz && (zero || !was) ? kTiltZero : 0));
+        e.tiltHz = hz;
+        if (!hz) d->tiltPending = false;
         _localChanged(*d, now);
         return Err::None;
     }
@@ -723,6 +771,10 @@ class Bridge {
             QuizRawMsg m;
             decodeFrame(d, len, kMsgQuizRaw, m);
             _onRaw(m);
+        } else if (h.type == kMsgQuizTilt && h.proto == kProto) {
+            QuizTiltMsg m;
+            decodeFrame(d, len, kMsgQuizTilt, m);
+            _onTilt(m);
         }
     }
 
@@ -740,6 +792,7 @@ class Bridge {
                 _clearTable();
                 _round = RoundModel{};
                 _directCount = 0;
+                _tiltPending = false;
                 if (_listener) _listener->onSessionEnded(_endId);
                 return;
             }
@@ -767,6 +820,7 @@ class Bridge {
         }
         if ((int32_t)(now - _nextStateAt) >= 0) _sendState(now);
         _serviceEffect(now);
+        _serviceSound(now);
         _serviceLeds();
         _serviceLocal(now);
         _serviceAdmits(now);
@@ -943,6 +997,18 @@ class Bridge {
         _liveHead = (uint8_t)((_liveHead + 1) % kLiveQueueBridge);
         _liveCount--;
     }
+    // Devices with tilt whose report came since clearTilts(): f(n, x, y)
+    // for each, newest report only.
+    bool tiltPending() const { return _tiltPending; }
+    template <typename F>
+    void forEachTilt(F f) const {
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].tiltPending) f(_directs[i].n, _directs[i].tiltX, _directs[i].tiltY);
+    }
+    void clearTilts() {
+        for (uint8_t i = 0; i < _directCount; i++) _directs[i].tiltPending = false;
+        _tiltPending = false;
+    }
     // Raw events of devices in direct mode waiting for their USB line, oldest first.
     uint8_t rawCount() const { return _rawCount; }
     const RawEvent& rawFront() const { return _raw[_rawHead]; }
@@ -1016,6 +1082,10 @@ class Bridge {
     bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
     bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
+    QuizSoundMsg _sound{};  // the sound going out (kSoundRepeats times)
+    uint8_t _soundSeq = 0;
+    uint8_t _soundLeft = 0;
+    uint32_t _soundNextAt = 0;
     uint16_t _maxNumber = 0;
     uint16_t _arrivals = 0;
     uint32_t _rxFrames = 0;
@@ -1082,15 +1152,18 @@ class Bridge {
         bool hasPicture;       // a `game leds` came
         bool pending;          // its picture waits to go out at once
         QuizLedsMsg leds;      // header filled at send
-        LocalEntry local;      // its beat and hold
-        uint8_t localLeft;     // sends of a new beat or hold still to go
+        LocalEntry local;      // its beat, hold and tilt
+        uint8_t localLeft;     // sends of a new beat, hold or tilt still to go
         uint32_t localNextAt;  // the next of them
+        int8_t tiltX, tiltY;   // its newest tilt report
+        bool tiltPending;      // waiting for its USB line
     };
     Direct* _directs = nullptr;  // kDirectMax, allocated with the first device in direct mode
     uint8_t _directCount = 0;
-    uint8_t _ledsNext = 0;     // the picture to repeat first after the next QuizState
-    bool _directUsed = false;  // QuizDirect goes out after every QuizState
-    RawEvent* _raw = nullptr;  // kRawQueueBridge, allocated with the device table
+    bool _tiltPending = false;  // a Direct has tiltPending
+    uint8_t _ledsNext = 0;      // the picture to repeat first after the next QuizState
+    bool _directUsed = false;   // QuizDirect goes out after every QuizState
+    RawEvent* _raw = nullptr;   // kRawQueueBridge, allocated with the device table
     uint8_t _rawHead = 0;
     uint8_t _rawCount = 0;
 
@@ -1170,6 +1243,15 @@ class Bridge {
         _effectNextAt = now + kEffectRepeatMs;
     }
 
+    void _serviceSound(uint32_t now) {
+        if (_soundLeft == 0 || (int32_t)(now - _soundNextAt) < 0) return;
+        _fillHeader(_sound.h, kMsgQuizSound);
+        _sound.session = _session;
+        _send(&_sound, soundFrameLen(_sound.mapBytes, _sound.count));
+        _soundLeft--;
+        _soundNextAt = now + kSoundRepeatMs;
+    }
+
     void _sendLeds(Direct& d) {
         _fillHeader(d.leds.h, kMsgQuizLeds);
         d.leds.session = _session;
@@ -1196,7 +1278,27 @@ class Bridge {
         if (_directCount) _ledsNext = (uint8_t)((_ledsNext + kLedsPerState) % _directCount);
     }
 
-    static bool _hasLocal(const LocalEntry& e) { return e.period != 0 || e.holdKey != kNoHoldKey; }
+    static bool _hasLocal(const LocalEntry& e) {
+        return e.period != 0 || e.holdKey != kNoHoldKey || e.tiltHz != 0;
+    }
+
+    uint8_t _tiltCount() const {
+        uint8_t c = 0;
+        for (uint8_t i = 0; i < _directCount; i++)
+            if (_directs[i].local.tiltHz != 0) c++;
+        return c;
+    }
+
+    // Only a device in direct mode with tilt; the newest report waits for
+    // the next `tilt` line.
+    void _onTilt(const QuizTiltMsg& m) {
+        Direct* d = _findDirect(m.h.origin);
+        if (!d || d->local.tiltHz == 0) return;
+        d->tiltX = m.x;
+        d->tiltY = m.y;
+        d->tiltPending = true;
+        _tiltPending = true;
+    }
 
     void _localChanged(Direct& d, uint32_t now) {
         d.localLeft = kLocalRepeats;
@@ -1686,6 +1788,7 @@ class Bridge {
             j.teacher = (m.flags & kStatusTeacher) != 0;
             j.lage = lage;
             j.keymap = keymap;
+            j.ident = m.ident;
             _listener->onJoin(j);
             return;
         }
@@ -1707,6 +1810,7 @@ class Bridge {
         dv.hasStatus = true;
         dv.seenAt = _rxNow;
         dv.fw = m.fwBuild;
+        dv.ident = m.ident;
         dv.proto = m.h.proto;
         dv.battery = m.battery;
         dv.charging = (m.flags & kStatusCharging) != 0;

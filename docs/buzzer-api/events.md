@@ -19,7 +19,7 @@ and a pseudonym as `player` (mode `secret`, level 3), see
 
 ### `bridge.status`
 
-The gateway connection changed: `{connected, simulated, port, firmware, mac, features, detail}`.
+The gateway connection changed: `{connected, simulated, port, firmware, version, board, mac, features, detail}`.
 
 | Field | Meaning |
 |---|---|
@@ -27,6 +27,8 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `simulated` | true for the simulator |
 | `port` | the serial port, or null |
 | `firmware` | the gateway's build, or null |
+| `version` | the gateway's firmware version such as `1.0.0`, or null before firmware 1.0.0 |
+| `board` | the gateway's board, see [Boards](../compatibility.md#boards), or null |
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
 | `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
@@ -43,6 +45,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `scene` | takes [scenes](scenes.md) |
 | `direct` | takes [direct mode](direct.md) |
 | `beat` | takes beat and hold in [direct mode](direct.md#beat-directbeat) |
+| `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, [`player.avatar`](commands.md#playeravatar) and [`avatar.looks`](commands.md#avatarlooks) |
 
 Later firmware may name more features; a client ignores names it does not
 know.
@@ -64,7 +67,7 @@ fleet the session invites (0: every buzzer), null without a session.
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware}`.
+A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps, avatar}`.
 
 | Field | Meaning |
 |---|---|
@@ -81,6 +84,10 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
 | `meets` | true or false: whether the player meets the orientation the running round or pause asks for; null when it asks for none (see [Rounds](rounds.md#orientation-hold-allow)) |
 | `firmware` | build id |
+| `version` | firmware version such as `1.0.0` or `1.0.0-pr.522.311`; null before firmware 1.0.0 |
+| `board` | `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`, `hub-s3-lcd35`, `sim` or `unknown`; null before firmware 1.0.0 |
+| `caps` | list of [capability words](../compatibility.md#capability-words) such as `["keys", "buzz", "tilt", …]`; null before firmware 1.0.0: treat such a player as `buzzerboard-rev1` without `side` |
+| `avatar` | the player's avatar 1-250 ([`pick`](rounds.md#pick-everyone-picks-an-avatar), [`player.avatar`](commands.md#playeravatar)), or null |
 
 ### `player.changed`
 
@@ -137,6 +144,7 @@ The round started or changed:
 | `adopted` | true for a round the bridge found running on the gateway after a restart, or one the hub started |
 | `hub` | true for a round the hub started from its own menu; the hub closes and resolves it |
 | `scene` | a `scene` round: the scene as given to `round.start` ([Scenes](scenes.md)); `answers` is null, a scene with `buzz` has `winner`, `verdict` and `answering` |
+| `pick` | a `pick` round: `{count, cols}` ([Rounds](rounds.md#pick-everyone-picks-an-avatar)) |
 
 ### `round.tally`
 
@@ -207,6 +215,14 @@ press once. `key` is as the player sees it (after the orientation). `mark`: the 
 (`["red"]`, `["red", "blue"]`), for every player under a pseudonym; see
 [anonymity.md](anonymity.md#colour-marks-in-move).
 
+### `input.pick`
+
+`{round, player, at, avatar, mark}`: a `pick` round. The player's frame
+moved to the avatar `at`, or the player took an avatar: `avatar` is the
+player's own, null while there is none. `mark`: the frame's colours, one or
+two (`["red"]`, `["red", "blue"]`), as on the player's ring. Every player
+gets one event when the round starts or they join during it.
+
 ### `input.action`
 
 `{player, key, hold}`: a key of the lead device held for 0.8 s (`hold` is
@@ -251,6 +267,12 @@ a key of its [beat](direct.md#beat-directbeat), rated by the buzzer.
 `good`, `miss`, or `double` for every further press in the same window.
 `n`: that full moment, counted from 1 since the beat (re)started. The key
 edge comes as [`input.raw`](#inputraw) as well.
+
+### `input.tilt`
+
+`{player, x, y}`: how far a player's buzzer leans from its posture at
+zeroing, with [tilt](direct.md#tilt-directtilt) on. `x` to the right, `y`
+forward (away from the player), each -100 to 100 for 45° either way.
 
 ### `input.sensor`
 

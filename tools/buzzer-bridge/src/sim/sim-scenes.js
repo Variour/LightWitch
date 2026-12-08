@@ -4,13 +4,15 @@
 // `raw` and `sensor`, and what each virtual buzzer shows (its look). Direct
 // mode with `game beat` and `game hold` (link hello cap "beat"): the beat,
 // its `timing` lines and the hold run on the virtual buzzer (sim-beat.js).
+// `game tilt` (cap "tilt"): the virtual buzzer reports its tilt (sim.tilt)
+// against the posture at zeroing, bundled into one `tilt` line per 50 ms.
 // Checks every line like the firmware: `bad_field` with `field`. No
 // animation: a look names its patterns.
 import { DIRECTION, HEX, MAX_LAYERS, PATTERNS, STATES, ZONES } from '../core/scene.js';
 import { keyFromGateway } from '../core/names.js';
 import { Beat, drawHold } from './sim-beat.js';
 
-export const CAPS = ['beat', 'direct', 'scene'];
+export const CAPS = ['beat', 'direct', 'scene', 'sound', 'tilt'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
 export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
@@ -25,6 +27,12 @@ const BEAT_PERIOD_MIN = 333; // 3 per second, the fastest anything blinks
 const BEAT_PERIOD_MAX = 2000;
 const HOLD_MS_MIN = 200;
 const HOLD_MS_MAX = 5000;
+const TILT_HZ_MIN = 5;
+const TILT_HZ_MAX = 20;
+const MAX_TILT = 12; // devices with tilt at once
+const TILT_LINE_MS = 50; // the gateway bundles tilts per this time
+const TILT_STEP = 2; // a device sends a change of at least this much
+const TILT_REFRESH_MS = 1000; // and its tilt at least this often
 const FLASH_GAP_MS = 333; // a device starts at most one flash per this time
 const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
 const DIR = { up: DIRECTION.up, right: DIRECTION.right, down: DIRECTION.down, left: DIRECTION.left, enter: DIRECTION.center };
@@ -136,6 +144,25 @@ export function cmdEffect(sim, c) {
   sim._reply(c, 'effect', { targets: c.targets });
 }
 
+// `game sound`: the targets play a built-in sound or notes. Every virtual
+// buzzer has a piezo; it keeps the last sound for sim.list.
+const SOUND_NAMES = ['lock', 'unlock', 'right', 'wrong', 'winner', 'buzz', 'join', 'leave', 'start', 'end', 'tick', 'hold', 'done', 'locate', 'beat', 'perfect', 'good', 'miss', 'hit', 'boom', 'charge', 'fail', 'alarm', 'pop'];
+export function cmdSound(sim, c) {
+  if (!activeSession(sim, c) || !targetsOk(sim, c)) return;
+  if ((c.sound === undefined) === (c.notes === undefined)) return sim._error(c, 'bad_field', 'give either sound or notes', 'sound');
+  let sound = null;
+  if (c.sound !== undefined) {
+    sound = typeof c.sound === 'string' ? c.sound : Number.isInteger(c.sound) ? SOUND_NAMES[c.sound - 1] : undefined;
+    if (!SOUND_NAMES.includes(sound)) return sim._error(c, 'bad_field', "sound must be a built-in sound's name or number", 'sound');
+  } else {
+    const ok = Array.isArray(c.notes) && c.notes.length >= 1 && c.notes.length <= 16 && c.notes.every((n) => n && Number.isInteger(n.hz) && (n.hz === 0 || (n.hz >= 200 && n.hz <= 12000)) && Number.isInteger(n.ms) && n.ms >= 1 && n.ms <= 5000);
+    if (!ok) return sim._error(c, 'bad_field', 'notes must be an array of 1-16 notes', 'notes');
+  }
+  const at = sim._now();
+  for (const d of targeted(sim, c.targets)) d.sound = sound ? { sound, at } : { notes: c.notes.map((n) => ({ ...n })), at };
+  sim._reply(c, 'sound', { targets: c.targets });
+}
+
 function dark() {
   return { column: Array(LAYOUT.column).fill(OFF), ring: Array(LAYOUT.ring).fill(OFF), dot: OFF, keys: Object.fromEntries(LED_KEYS.map((k) => [k, OFF])) };
 }
@@ -244,10 +271,62 @@ export function cmdHold(sim, c) {
   if (c.id !== undefined) sim._reply(c, 'hold', { n: d.n });
 }
 
+// `game tilt`: the device reports its tilt; it zeroes on its posture when
+// the tilt starts or with zero. hz null ends it. Replies only to a line with
+// an id.
+export function cmdTilt(sim, c) {
+  if (!activeSession(sim, c)) return;
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
+  if (c.hz === null) {
+    d.tilt = null;
+  } else {
+    if (!Number.isInteger(c.hz) || c.hz < TILT_HZ_MIN || c.hz > TILT_HZ_MAX)
+      return sim._error(c, 'bad_field', `hz must be ${TILT_HZ_MIN}-${TILT_HZ_MAX} or null`, 'hz');
+    if (c.zero !== undefined && typeof c.zero !== 'boolean') return sim._error(c, 'bad_field', 'zero must be a boolean', 'zero');
+    if (!d.tilt && sim.devices.filter((x) => x.tilt).length >= MAX_TILT)
+      return sim._error(c, 'busy', `at most ${MAX_TILT} devices with tilt at once`);
+    if (!d.tilt || c.zero === true) d.tilt = { zx: d.tiltRaw.x, zy: d.tiltRaw.y, sentAt: null, x: 0, y: 0 };
+    d.tilt.hz = c.hz;
+    tiltTimer(sim);
+  }
+  if (c.id !== undefined) sim._reply(c, 'tilt', { n: d.n });
+}
+
+const clampTilt = (v) => Math.max(-100, Math.min(100, v));
+
+// Every TILT_LINE_MS while a device has tilt: what each device sends (a
+// change of TILT_STEP at most hz times a second, else once a second), as
+// one `tilt` line.
+function tiltTimer(sim) {
+  if (sim.tiltTimer) return;
+  sim.tiltTimer = sim.clock.setTimeout(() => {
+    sim.tiltTimer = null;
+    const now = sim._now();
+    const t = [];
+    const on = sim.devices.filter((d) => d.tilt && d.direct && d.admitted);
+    for (const d of on) {
+      const s = d.tilt;
+      const x = clampTilt(d.tiltRaw.x - s.zx);
+      const y = clampTilt(d.tiltRaw.y - s.zy);
+      const since = s.sentAt === null ? Infinity : now - s.sentAt;
+      const moved = Math.abs(x - s.x) >= TILT_STEP || Math.abs(y - s.y) >= TILT_STEP;
+      if (since === Infinity || since >= TILT_REFRESH_MS || (moved && since >= 1000 / s.hz)) {
+        Object.assign(s, { x, y, sentAt: now });
+        t.push([d.n, x, y]);
+      }
+    }
+    if (t.length) sim._out({ ns: 'game', ev: 'tilt', t });
+    if (on.length) tiltTimer(sim);
+  }, TILT_LINE_MS);
+}
+
 function endDirect(d) {
   d.leds = null;
   d.beat = null;
   d.hold = null;
+  d.tilt = null;
 }
 
 // ── Device side ────────────────────────────────────────────────────────────
@@ -266,14 +345,6 @@ export function pressDirect(sim, d, key) {
   sim.clock.setTimeout(() => {
     if (d.direct && d.admitted) sim.key(d.n, key, 'up');
   }, RAW_UP_MS);
-}
-
-// A new orientation: the device's status, and `sensor` in direct mode.
-export function orient(sim, d, lage) {
-  if (d.lage === lage) return;
-  d.lage = lage;
-  sim._deviceLine(d);
-  if (d.direct) sim._out({ ns: 'game', ev: 'sensor', n: d.n, lage });
 }
 
 // Back to rest: after a release, a restart or the end of the session.

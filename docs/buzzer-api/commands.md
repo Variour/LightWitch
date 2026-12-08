@@ -134,6 +134,36 @@ taken).
 `{player}`: number. Lets one buzzer leave the session. The bridge ignores
 the buzzer's own lines for 5 s after that, then it may join again.
 
+### `player.avatar`
+
+`{player, avatar}`: gives a player an avatar 1-250, or takes it away with
+`avatar` null. The number need not have joined yet: this way an application
+restores the avatars of a session, for example after it restarted. Each
+avatar belongs to one player at most. Reply: `{player, avatar}`; a joined
+player's change comes as [`player.changed`](events.md#playerchanged).
+Errors: `taken` (another player has it), `bad_args`, `unsupported` (the
+gateway lacks the feature `avatar`). Players pick avatars themselves in a
+[`pick`](rounds.md#pick-everyone-picks-an-avatar) round.
+
+### `avatar.looks`
+
+`{looks}`: how avatars look on the buzzers' LEDs, an object from avatar
+number (1-250) to a look or null (drops that look). Avatars you leave out
+keep their look.
+
+```json
+{"looks": {"1": {"a": "#ff7000", "b": "#ffd000", "pattern": "breathe", "tempo": "slow"}, "2": null}}
+```
+
+| Field | Meaning |
+|---|---|
+| `a`, `b` | colours `#rrggbb`: `a` at both ends of the column, `b` in its middle |
+| `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
+| `tempo` | `slow`, `medium` or `fast`; default `medium` |
+
+Reply: `{looks}`, how many looks the bridge keeps. The bridge sends them
+again to a gateway that restarted. Errors: `bad_args`, `unsupported`.
+
 ## Rounds
 
 ### `round.start`
@@ -143,7 +173,7 @@ Starts a new round; the one before it ends. Arguments by preset are in
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene` | the kind of round |
+| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pick`, `pause`, `custom`, `scene` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
 | `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |
@@ -236,7 +266,7 @@ networks stored, charge target (`store` or `event`), device name, and
 Commands to every buzzer outside a game session, over the radio. They need
 the feature `fleet` (see [`bridge.status`](events.md#bridgestatus)), else
 the error `unsupported`. During a session the gateway refuses every one
-except `fleet.brightness` with `session_active`. Each reply comes once the
+except `fleet.brightness` and `fleet.volume` with `session_active`. Each reply comes once the
 gateway has queued the command; the buzzers report in
 [`fleet.status`](events.md#fleetstatus).
 
@@ -247,6 +277,7 @@ gateway has queued the command; the buzzers report in
 | `fleet.off` | | buzzers on battery switch off; those on USB stay on | `{}` |
 | `fleet.maintenance` | `buzzer`: its address | that buzzer opens its maintenance WiFi for 10 minutes | `{}` |
 | `fleet.brightness` | `level` 0-255 (8 is the buzzers' default) | the LED brightness of every buzzer, also of the players in a session | `{level}` |
+| `fleet.volume` | `level` 0-10 (0 silent, 6 the default) | the volume of every buzzer with a sounder, also in a session; needs the feature `sound` ([Sound](sound.md)) | `{level}` |
 
 ## Hub
 
@@ -296,6 +327,19 @@ with `show` null.
 buzzer over what it shows, also over a player in direct mode; `color`
 default `white`, `ms` 100-2000, default 300. Reply `{}`.
 
+## Sound
+
+See [Sound](sound.md). Needs `"sound"` in `gateway.features`.
+
+### `sound.play`
+
+`{target, sound, notes}`: `target` as for `scene.set`; either `sound`, a
+built-in sound (`lock`, `unlock`, `right`, `wrong`, `winner`, `buzz`,
+`join`, `leave`, `start`, `end`, `tick`, `hold`, `done`, `locate`, `beat`,
+`perfect`, `good`, `miss`, `hit`, `boom`, `charge`, `fail`, `alarm`,
+`pop`), or `notes`, 1-16 notes `{hz, ms, to, level, toLevel, noise}`.
+Buzzers without a sounder stay silent. Reply `{players}`.
+
 ## Direct mode
 
 See [Direct mode](direct.md). The commands need `"direct"` in
@@ -331,6 +375,15 @@ full moment. `period` null ends the beat. Needs `"beat"` in
 `ms` null ends it. Needs `"beat"` in `gateway.features`. Reply `{}`. See
 [Hold](direct.md#hold-directhold).
 
+### `direct.tilt`
+
+`{player, hz, zero}`: the buzzer takes its posture as zero and reports how
+far it leans from it, at most `hz` (5-20) times a second:
+[`input.tilt`](events.md#inputtilt). `zero` true makes the posture now
+zero again. `hz` null ends it. At most 12 players at once (`busy`). Needs
+`"tilt"` in `gateway.features`. Reply `{}`. See
+[Tilt](direct.md#tilt-directtilt).
+
 ### `direct.end`
 
 `{players}`: these players (default: all) go back to the running round or
@@ -343,13 +396,13 @@ Only when the bridge runs the simulator (`--simulate`); see
 
 | Command | Arguments | Reply |
 |---|---|---|
-| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean) | `{added}` |
+| `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean), `board` (default `sim`, or a board name), `caps` (list of capability words; default the board's) | `{added}` |
 | `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later; `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
 | `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
+| `sim.tilt` | `player` or `mac`, `x`, `y` (-100 to 100) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
-| `sim.orient` | `player`, `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 
 ## Errors
 
@@ -370,10 +423,9 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `bad_field` | the gateway refused a value, e.g. a pseudonym of another round; `field` names it |
 | `round_fixed` | the gateway refused to change a fixed field of a running round |
 | `gateway` | the gateway is not connected or did not answer |
-| `unsupported` | the gateway does not have the feature the command needs |
+| `unsupported` | the gateway does not have the feature the command needs, or a player lacks the capability (`caps`) it needs |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player, waiting buzzer or virtual buzzer |
-| `unsupported` | the gateway firmware lacks the feature (`gateway.features`) |
 | `anonymous` | the player plays anonymously and takes no part in direct mode |
 | `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
 

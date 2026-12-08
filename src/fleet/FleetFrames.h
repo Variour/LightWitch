@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../config/CapWords.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 
@@ -58,8 +59,14 @@ enum class Op : uint8_t {
     // arg: number of directions (1-kPairMax), 0 = stop; pr: the directions
     // after the centre key, 2 bits each from bit 0 (kPairUp...)
     Pair = 15,
+    // arg: volume 0-10 of the piezo (stored, docs/sound.md), 0 = silent;
+    // devices without a piezo ignore it. Also reaches devices in a game
+    // session; answered with no FleetInfo.
+    Volume = 16,
+    AutoUpdate = 17,  // arg: 1 on, 0 off (stored)
+    Equip = 18,       // arg: caps::kEquip* entry; pr: value (stored)
 };
-static constexpr uint8_t kOpLast = 15;
+static constexpr uint8_t kOpLast = 18;
 
 // Pair: the directions of the sequence, in the device's current key mapping.
 static constexpr uint8_t kPairUp = 0, kPairRight = 1, kPairDown = 2, kPairLeft = 3;
@@ -102,8 +109,13 @@ struct __attribute__((packed)) FleetInfoMsg {
     uint8_t battery;  // percent, kNoBattery = unknown
     uint32_t fw;
     char name[16];  // DeviceConfig::deviceName, cut, zero-padded
+    // Since 2026-12-08: version, board and capabilities; zero from older
+    // firmware, which sends the frame without it (kInfoLenNoIdent bytes).
+    caps::Ident ident;
 };
-static_assert(sizeof(FleetInfoMsg) == 38, "FleetInfoMsg layout");
+static_assert(sizeof(FleetInfoMsg) == 53, "FleetInfoMsg layout");
+static constexpr size_t kInfoLenNoIdent = offsetof(FleetInfoMsg, ident);
+static_assert(kInfoLenNoIdent == 38, "FleetInfoMsg before the identity");
 
 static constexpr uint8_t kInfoTeacher = 1u << 0;
 static constexpr uint8_t kInfoAnonymous = 1u << 1;  // plays anonymously in its session
@@ -112,6 +124,7 @@ static constexpr uint8_t kInfoParked = 1u << 3;
 static constexpr uint8_t kInfoSession = 1u << 4;   // in a game session as participant
 static constexpr uint8_t kInfoIdentify = 1u << 5;  // blinks now (op Identify)
 static constexpr uint8_t kInfoUsb = 1u << 6;
+static constexpr uint8_t kInfoAutoUpdate = 1u << 7;  // auto-update on
 
 inline bool isFleetType(uint8_t type) {
     return type == kMsgFleetStatus || type == kMsgFleetCommand;
@@ -120,15 +133,16 @@ inline bool isFleetType(uint8_t type) {
 // isFleetType ones).
 inline bool isFleetFrameType(uint8_t type) { return isFleetType(type) || type == kMsgFleetInfo; }
 
-// Strict framing: FleetStatus needs its exact size, FleetCommand its head
-// plus exactly targetCount MACs, targetCount <= kMaxTargets.
+// Strict framing: FleetStatus needs its exact size, FleetInfo its size with
+// or without the identity, FleetCommand its head plus exactly targetCount
+// MACs, targetCount <= kMaxTargets.
 inline bool fleetFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
         case kMsgFleetStatus:
             return len == sizeof(FleetStatusMsg);
         case kMsgFleetInfo:
-            return len == sizeof(FleetInfoMsg);
+            return len == sizeof(FleetInfoMsg) || len == kInfoLenNoIdent;
         case kMsgFleetCommand: {
             if (len < kCommandHeadLen) return false;
             uint8_t count = d[offsetof(FleetCommandMsg, targetCount)];

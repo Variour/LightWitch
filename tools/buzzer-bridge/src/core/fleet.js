@@ -93,6 +93,15 @@ export async function fleetBrightness(core, { level } = {}) {
   return { level };
 }
 
+// Volume 0-10 of every buzzer with a piezo (0 = silent), also during a
+// session; buzzers without one ignore it. Needs the gateway feature "sound".
+export async function fleetVolume(core, { level } = {}) {
+  if (!isInt(level) || level < 0 || level > 10) throw bad('level must be 0-10');
+  need(core, 'sound');
+  await fleet(core, { cmd: 'volume', level });
+  return { level };
+}
+
 // The gateway's fleet `status` line as the event fleet.status.
 export function fleetStatus(ev) {
   const num = (v) => (isInt(v) ? v : null);

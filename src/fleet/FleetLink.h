@@ -93,11 +93,16 @@ class FleetLink : public game::Link::Extension {
         std::function<bool(bool teacher)> setTeacher;
         std::function<bool()> teacher;
         std::function<uint32_t()> fwBuild;
+        // Equipment and auto-update (2026-12-08), stored on the device.
+        std::function<bool(bool fitted)> setSide;
+        std::function<bool(bool on)> setAutoUpdate;
+        std::function<bool()> autoUpdate;
+        std::function<caps::Ident()> ident;  // version, board, capabilities, side
         // fleet
         std::function<bool()> radioBusy;  // the bridge's radio belongs to a game session
         std::function<uint32_t()> nonce;
         // A command was queued for sending (the bridge applies `charge`,
-        // `brightness` and `update` to itself).
+        // `brightness`, `volume` and `update` to itself).
         std::function<void(const FleetCommandMsg&)> sent;
         // test
         std::function<void(TestInfo&)> testInfo;
@@ -230,6 +235,14 @@ class FleetLink : public game::Link::Extension {
         return i < count ? names[i] : "unknown";
     }
 
+    // A boolean field; false when it is missing or of another type.
+    static bool _bool(JsonObjectConst o, const char* key, bool& out) {
+        JsonVariantConst v = o[key];
+        if (!v.is<bool>()) return false;
+        out = v.as<bool>();
+        return true;
+    }
+
     static const char* _str(JsonObjectConst o, const char* key) {
         return o[key].is<const char*>() ? o[key].as<const char*>() : nullptr;
     }
@@ -258,6 +271,35 @@ class FleetLink : public game::Link::Extension {
             Link::head(d, "config", "role", id);
             _ok(d);
             d["role"] = kRoles[r];
+            link.emit(d);
+            return;
+        }
+        if (strcmp(cmd, "equip") == 0) {
+            // Equipment of this device: side keys fitted (rev 1).
+            bool side = false;
+            if (!_bool(o, "side", side))
+                return _badField(link, id, "config", cmd, "side", "side must be true or false");
+            if (!_io.setSide || !_io.setSide(side))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the equipment could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "equip", id);
+            _ok(d);
+            d["side"] = side;
+            link.emit(d);
+            return;
+        }
+        if (strcmp(cmd, "autoupdate") == 0) {
+            bool on = false;
+            if (!_bool(o, "on", on))
+                return _badField(link, id, "config", cmd, "on", "on must be true or false");
+            if (!_io.setAutoUpdate || !_io.setAutoUpdate(on))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the auto-update setting could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "autoupdate", id);
+            _ok(d);
+            d["on"] = on;
             link.emit(d);
             return;
         }
@@ -326,6 +368,15 @@ class FleetLink : public game::Link::Extension {
             char fw[9];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             d["fw"] = fw;
+            if (_io.ident) {
+                caps::Ident i = _io.ident();
+                char ver[40];
+                d["ver"] = fwver::format(i.fw, ver, sizeof(ver));
+                d["board"] = caps::boardName(i.board);
+                d["hw"] = i.caps;
+                d["side"] = (i.caps & caps::kSide) != 0;
+            }
+            d["autoUpdate"] = _io.autoUpdate ? _io.autoUpdate() : false;
             link.emit(d);
             return;
         }
@@ -469,12 +520,19 @@ class FleetLink : public game::Link::Extension {
                 return _badField(link, id, "fleet", cmd, "level", "level must be 0-255");
             m.op = (uint8_t)Op::Brightness;
             m.arg = (uint8_t)level;
+        } else if (strcmp(cmd, "volume") == 0) {
+            long long level;
+            if (Link::intField(o, "level", 0, 10, level) != Link::Field::Ok)
+                return _badField(link, id, "fleet", cmd, "level", "level must be 0-10");
+            m.op = (uint8_t)Op::Volume;
+            m.arg = (uint8_t)level;
         } else {
             return link.error(id, "unknown_cmd", "fleet", cmd, nullptr,
-                              "fleet commands: update, charge, off, ap, brightness");
+                              "fleet commands: update, charge, off, ap, brightness, volume");
         }
-        // `brightness` also reaches the devices of a running session.
-        if ((Op)m.op != Op::Brightness && _io.radioBusy && _io.radioBusy())
+        // `brightness` and `volume` also reach the devices of a running session.
+        if ((Op)m.op != Op::Brightness && (Op)m.op != Op::Volume && _io.radioBusy &&
+            _io.radioBusy())
             return link.error(id, "session_active", "fleet", cmd, nullptr,
                               "the radio belongs to the game session");
         m.nonce = _io.nonce ? _io.nonce() : now;

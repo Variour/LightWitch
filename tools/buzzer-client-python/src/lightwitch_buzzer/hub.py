@@ -445,6 +445,37 @@ class Hub:
             "effect.play", _given(target=target, effect="flash", color=color, ms=ms)
         )
 
+    def play_sound(
+        self,
+        sound: str | None = None,
+        notes: Sequence[dict[str, Any]] | None = None,
+        target: Any = None,
+    ) -> Any:
+        """Play a sound on the devices with a piezo (``sound.play``).
+
+        Either ``sound``, a built-in sound (lock, unlock, right, wrong, winner,
+        buzz, join, leave, start, end, tick, hold, done, locate, beat, perfect,
+        good, miss, hit, boom, charge, fail, alarm, pop), or ``notes``, 1-16
+        notes ``{hz, ms, to?, level?, toLevel?, noise?}`` (hz 0 is a rest).
+        ``target`` as for :meth:`set_scene`. Needs the gateway feature
+        ``sound``; devices without a piezo (Buzzerboard rev 1) stay silent.
+        """
+        return self.cmd(
+            "sound.play",
+            _given(
+                target=target,
+                sound=sound,
+                notes=list(notes) if notes is not None else None,
+            ),
+        )
+
+    def set_volume(self, level: int) -> Any:
+        """Set the volume 0-10 of every device with a piezo (``fleet.volume``).
+
+        0 is silent. Also works during a session.
+        """
+        return self.cmd("fleet.volume", {"level": level})
+
     # ── Direct ───────────────────────────────────────────────────────────────
     def begin_direct(self, players: Sequence[int]) -> dict[str, Any]:
         """Take ``players`` into direct mode (``direct.begin``), up to 60 at once.
@@ -525,6 +556,18 @@ class Hub:
         args: dict[str, Any] = {"player": player, "ms": ms}
         args.update(_given(key=key, color=color))
         return self.cmd("direct.hold", args)
+
+    def tilt(self, player: int, hz: int | None, *, zero: bool | None = None) -> Any:
+        """Switch the tilt of a player in direct mode (``direct.tilt``).
+
+        The buzzer takes its posture as zero and reports how far it leans
+        from it, at most ``hz`` (5-20) times a second, as ``input.tilt``
+        ``{player, x, y}`` (-100 to 100 for 45 degrees). ``zero`` True makes
+        the posture now zero again. ``hz`` None ends the tilt.
+        """
+        args: dict[str, Any] = {"player": player, "hz": hz}
+        args.update(_given(zero=zero))
+        return self.cmd("direct.tilt", args)
 
     def end_direct(self, players: Sequence[int] | None = None) -> Any:
         """End direct mode for ``players``, everybody by default (``direct.end``)."""
@@ -703,14 +746,21 @@ class Simulator:
         count: int | None = None,
         named: bool | float | None = None,
         lead: bool | None = None,
+        board: str | None = None,
+        caps: list[str] | None = None,
     ) -> dict[str, Any]:
         """Add virtual buzzers (``sim.add``). Returns ``{added}``.
 
         ``count`` 1-200; ``named`` True (plays visibly), False (chose
         anonymous) or the share 0-1 of visible players; ``lead`` adds lead
-        devices.
+        devices; ``board`` the board they report (default ``sim``, e.g.
+        ``buzzerboard-rev2``); ``caps`` the capability words they report
+        (default the board's).
         """
-        return self._hub.cmd("sim.add", _given(count=count, named=named, lead=lead))
+        return self._hub.cmd(
+            "sim.add",
+            _given(count=count, named=named, lead=lead, board=board, caps=caps),
+        )
 
     def press(self, player: int | str, key: str) -> dict[str, Any]:
         """Press ``key`` on a virtual buzzer (``sim.press``).
@@ -729,6 +779,14 @@ class Simulator:
         """
         return self._hub.cmd("sim.key", {"player": player, "key": key, "edge": edge})
 
+    def tilt(self, player: int | str, x: int, y: int) -> dict[str, Any]:
+        """Lean a virtual buzzer (``sim.tilt``).
+
+        ``x`` to the right, ``y`` forward, -100 to 100; with tilt on the
+        buzzer reports this against its posture at zeroing.
+        """
+        return self._hub.cmd("sim.tilt", {"player": player, "x": x, "y": y})
+
     def crowd(
         self,
         on: bool | None = None,
@@ -746,12 +804,12 @@ class Simulator:
         """Return the virtual buzzers (the ``buzzers`` of ``sim.list``)."""
         return self._hub.cmd("sim.list")["buzzers"]
 
-    def orient(self, player: int, orientation: str) -> Any:
-        """Turn a virtual buzzer (``sim.orient``).
+    def turn(self, player: int, orientation: str) -> Any:
+        """Turn a virtual buzzer (``sim.turn``).
 
         ``orientation``: ``upright``, ``sideways``, ``sideways-left`` or
         ``flat``.
         """
         return self._hub.cmd(
-            "sim.orient", {"player": player, "orientation": orientation}
+            "sim.turn", {"player": player, "orientation": orientation}
         )

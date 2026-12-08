@@ -113,6 +113,16 @@ test('flash', async (t) => {
   await assert.rejects(hub.flash({ ms: 50 }), { code: 'bad_args' });
 });
 
+test('sounds and volume', async (t) => {
+  const { hub, named } = await session(t, { named: 1 });
+  assert.ok(hub.state.gateway.features.includes('sound'));
+  assert.deepEqual(await hub.playSound({ sound: 'right' }), { players: 'all' });
+  assert.deepEqual(await hub.playSound({ target: { players: named }, notes: [{ hz: 3000, ms: 80 }, { hz: 0, ms: 40 }] }), { players: named });
+  await assert.rejects(hub.playSound({ sound: 'fanfare' }), { code: 'bad_args' });
+  assert.deepEqual(await hub.setVolume(4), { level: 4 });
+  await assert.rejects(hub.setVolume(11), { code: 'bad_args' });
+});
+
 test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
   const { hub, named, anonymous } = await session(t, { named: 2, anonymous: 1 });
   const [a, b] = named;
@@ -136,7 +146,7 @@ test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
   ]);
 
   const sensor = hub.waitFor('input.sensor', null, 2000);
-  await hub.sim.orient(a, 'sideways');
+  await hub.sim.turn(a, 'sideways');
   assert.deepEqual(await sensor, { player: a, orientation: 'sideways' });
 
   const left = hub.waitFor('direct.state', (d) => d.players.length === 0, 2000);
@@ -146,7 +156,7 @@ test('direct mode: begin, leds, raw keys, orientation, end', async (t) => {
 });
 
 test('direct mode: beat, hold, key edges and input.beat', async (t) => {
-  const { hub, named } = await session(t, { named: 2 });
+  const { hub, named } = await session(t, { named: 2, board: 'buzzerboard-rev2' });
   const [a, b] = named;
   assert.ok(hub.state.gateway.features.includes('beat'));
   await hub.beginDirect([a]);
@@ -180,5 +190,23 @@ test('direct mode: beat, hold, key edges and input.beat', async (t) => {
 
   assert.deepEqual(await hub.hold(a, { ms: null }), {});
   assert.deepEqual(await hub.beat(a, { period: null }), {});
+  await hub.endDirect();
+});
+
+test('direct mode: tilt', async (t) => {
+  const { hub, named } = await session(t, { named: 1 });
+  const [a] = named;
+  assert.ok(hub.state.gateway.features.includes('tilt'));
+  await hub.beginDirect([a]);
+  await assert.rejects(hub.tilt(a, { hz: 50 }), { code: 'bad_args' });
+  await hub.sim.tilt(a, 10, 10);
+  const tilts = collect(hub, 'input.tilt');
+  assert.deepEqual(await hub.tilt(a, { hz: 20 }), {});
+  await until(hub, () => tilts.length === 1);
+  assert.deepEqual(tilts[0], { player: a, x: 0, y: 0 }, 'the posture at the start is zero');
+  await hub.sim.tilt(a, 40, -20);
+  await until(hub, () => tilts.length === 2);
+  assert.deepEqual(tilts[1], { player: a, x: 30, y: -30 });
+  assert.deepEqual(await hub.tilt(a, { hz: null }), {});
   await hub.endDirect();
 });

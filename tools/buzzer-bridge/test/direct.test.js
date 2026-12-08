@@ -40,14 +40,14 @@ test('direct mode: begin, leds, raw keys, orientation, end', async () => {
   assert.deepEqual(t.events('input.choice').map((c) => c.player), [b]);
   assert.equal(lookOf(t, a).source, 'direct');
 
-  assert.deepEqual((await t.run('sim.orient', { player: a, orientation: 'sideways' })).data, {});
-  await t.run('sim.orient', { player: b, orientation: 'flat' });
+  assert.deepEqual((await t.run('sim.turn', { player: a, orientation: 'sideways' })).data, {});
+  await t.run('sim.turn', { player: b, orientation: 'flat' });
   await t.tick(20);
   assert.deepEqual(t.events('input.sensor'), [{ player: a, orientation: 'sideways' }]);
   assert.deepEqual(t.events('player.changed').slice(-2), [{ number: a, orientation: 'sideways' }, { number: b, orientation: 'flat' }]);
   assert.equal(t.bridge.sim.list().find((x) => x.number === b).orientation, 'flat');
-  assert.equal((await t.run('sim.orient', { player: a, orientation: 'upside-down' })).error.code, 'bad_args');
-  assert.equal((await t.run('sim.orient', { player: 77, orientation: 'flat' })).error.code, 'unknown_player');
+  assert.equal((await t.run('sim.turn', { player: a, orientation: 'upside-down' })).error.code, 'bad_args');
+  assert.equal((await t.run('sim.turn', { player: 77, orientation: 'flat' })).error.code, 'unknown_player');
 
   assert.equal((await t.run('direct.leds', { player: b, dot: 'red' })).error.code, 'bad_phase');
   assert.equal((await t.run('direct.leds', { player: a, column: Array(25).fill('red') })).error.code, 'bad_args');
