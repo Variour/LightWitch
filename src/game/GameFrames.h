@@ -42,6 +42,8 @@ static constexpr uint8_t kMsgQuizSound = 63;
 static constexpr uint8_t kMsgQuizLooks = 64;
 // A device's tilt in direct mode:
 static constexpr uint8_t kMsgQuizTilt = 65;
+// Several hubs on one mesh (HubSync*Msg below):
+static constexpr uint8_t kMsgHubSync = 66;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -562,6 +564,175 @@ struct __attribute__((packed)) QuizLooksMsg {
 static constexpr size_t kQuizLooksHeadLen = offsetof(QuizLooksMsg, look);
 static_assert(kQuizLooksHeadLen == 19, "QuizLooksMsg layout");
 
+// ── Several hubs (owner, 2026-12-08) ────────────────────────────────────────
+// One main hub runs the session and the mesh analysis. A tutor hub shows the
+// main hub's session live and sends the actions of its touch screen to the
+// main hub, which carries them out (docs/hub.md, "Several hubs"). One frame
+// type, the kind after the session. State, members and text leave the main
+// hub as its bridge's own frames (origin 0, the bridge's msgId), so the mesh
+// carries them down the tree in order with the session; announce and request
+// go upward (origin kNoNumber), to the root when there is a route. Receivers
+// take frames longer than they know and ignore the rest.
+enum class HubSyncKind : uint8_t {
+    Announce = 1,  // every hub, every few seconds: role, name, its session
+    State = 2,     // main hub in its session: session and round
+    Members = 3,   // main hub in its session: a page of the members
+    Text = 4,      // main hub in its session: a part of the round's question
+    Request = 5,   // tutor hub -> main hub: an action of its touch screen
+};
+static constexpr uint8_t kHubRoleMain = 0;
+static constexpr uint8_t kHubRoleTutor = 1;
+
+struct __attribute__((packed)) HubSyncHead {
+    QuizHeader h;
+    uint16_t session;  // the main hub's session, 0 = none
+    uint8_t kind;      // HubSyncKind
+    uint8_t hub[6];    // the hub that sends it
+};
+static_assert(sizeof(HubSyncHead) == 21, "HubSyncHead layout");
+
+// HubAnnounceMsg flags.
+static constexpr uint8_t kHubAnnConsole = 1 << 0;  // a console is connected
+
+struct __attribute__((packed)) HubAnnounceMsg {
+    HubSyncHead s;
+    uint8_t role;  // kHubRoleMain | kHubRoleTutor
+    uint8_t flags;
+    char name[16];  // device name, cut, zero-padded
+};
+static_assert(sizeof(HubAnnounceMsg) == 39, "HubAnnounceMsg layout");
+
+// HubStateMsg flags.
+static constexpr uint8_t kHubStLogin = 1 << 0;
+static constexpr uint8_t kHubStSecret = 1 << 1;  // anonymity "secret", else "hidden"
+static constexpr uint8_t kHubStAsk = 1 << 2;
+static constexpr uint8_t kHubStConsole = 1 << 3;
+static constexpr uint8_t kHubStOpened = 1 << 4;
+static constexpr uint8_t kHubStAnonymous = 1 << 5;
+static constexpr uint8_t kHubStRainbow = 1 << 6;
+static constexpr uint8_t kHubStWinnerWrong = 1 << 7;
+// HubStateMsg flags2.
+static constexpr uint8_t kHubSt2Verdict = 1 << 0;  // race: the winner was rated right
+static constexpr uint8_t kHubSt2Quiz = 1 << 1;     // the main hub's quiz mode is on
+static constexpr uint8_t kHubSt2Asking = 1 << 2;   // the round asks the quiz question
+static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
+
+static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
+static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
+
+// What the main hub's screen shows of its session and round: counts and
+// numbers only, never who answered what.
+struct __attribute__((packed)) HubStateMsg {
+    HubSyncHead s;
+    uint8_t flags;
+    uint8_t flags2;
+    uint8_t channel;
+    uint8_t type;   // RoundType
+    uint8_t phase;  // Phase
+    uint8_t correct;
+    uint16_t round;
+    uint16_t roundNo;
+    uint32_t sessionMs;
+    uint32_t countdownMs;
+    uint32_t remainingMs;  // at the moment of sending
+    uint16_t keyMask;
+    uint16_t members, present, answered, answering, winner;
+    uint8_t min, max;
+    uint8_t roundSeconds;
+    uint16_t quizNo;
+    uint8_t pickCount, pickCols;
+    uint16_t picked;
+    uint32_t valueSum;
+    uint16_t valueCount;
+    uint8_t orderCount;
+    uint16_t order[kHubOrder];
+    uint16_t counts[kHubValues];
+};
+static_assert(sizeof(HubStateMsg) == 137, "HubStateMsg layout");
+
+// HubMember flags.
+static constexpr uint8_t kHubMbTeacher = 1 << 0;
+static constexpr uint8_t kHubMbAnonymous = 1 << 1;
+static constexpr uint8_t kHubMbDark = 1 << 2;
+static constexpr uint8_t kHubMbAnswered = 1 << 3;
+static constexpr uint8_t kHubMbUsb = 1 << 4;
+static constexpr uint8_t kHubMbOutdated = 1 << 5;
+
+struct __attribute__((packed)) HubMember {
+    uint8_t mac[6];
+    uint16_t n;
+    uint16_t pseudo;
+    uint16_t nameNo;
+    uint8_t state;    // display::HubDev::State
+    uint8_t flags;    // kHubMb*
+    uint8_t outcome;  // 0 none, 1 right, 2 wrong, 3 no answer
+    uint8_t avatar;
+    uint8_t battery;
+    int8_t rssi;
+    char name[12];  // display name, cut, zero-padded; empty for an anonymous device
+};
+static_assert(sizeof(HubMember) == 30, "HubMember layout");
+
+static constexpr uint8_t kHubMembersPerFrame = 6;
+struct __attribute__((packed)) HubMembersMsg {
+    HubSyncHead s;
+    uint8_t total;  // members in the list
+    uint8_t first;  // index of member[0] in the list
+    uint8_t count;  // entries in member
+    HubMember member[kHubMembersPerFrame];
+};
+static constexpr size_t kHubMembersHeadLen = offsetof(HubMembersMsg, member);
+static_assert(kHubMembersHeadLen == 24, "HubMembersMsg layout");
+
+// The round's question as text: category, question, answers 1-4 and the
+// solution, each ended by 0x1F, cut into parts.
+static constexpr uint8_t kHubTextPart = 176;
+static constexpr uint8_t kHubTextParts = 5;
+static constexpr char kHubTextSep = 0x1F;
+struct __attribute__((packed)) HubTextMsg {
+    HubSyncHead s;
+    uint16_t round;  // the round the question belongs to
+    uint16_t hash;   // of the whole text: the parts of one text share it
+    uint8_t part;    // 0 to parts - 1
+    uint8_t parts;
+    uint8_t count;    // answers 0-4
+    uint8_t correct;  // the right answer 1-4, 0 = none
+    uint8_t len;      // bytes in text
+    char text[kHubTextPart];
+};
+static constexpr size_t kHubTextHeadLen = offsetof(HubTextMsg, text);
+static_assert(kHubTextHeadLen == 30, "HubTextMsg layout");
+
+// An action of a tutor hub's touch screen. cmd is the display::HubCmd::Kind
+// value (its values travel on the radio: append only).
+struct __attribute__((packed)) HubRequestMsg {
+    HubSyncHead s;   // hub: the tutor; session: the main hub's session it showed
+    uint16_t seq;    // per tutor, +1 per action; its repeats carry the same
+    uint16_t round;  // the round the tutor showed, 0 = none
+    uint8_t cmd;
+    uint8_t a;
+    uint16_t b;
+    uint8_t mac[6];
+};
+static_assert(sizeof(HubRequestMsg) == 35, "HubRequestMsg layout");
+
+// The fixed head each kind needs at least.
+inline size_t hubSyncMinLen(uint8_t kind) {
+    switch ((HubSyncKind)kind) {
+        case HubSyncKind::Announce:
+            return sizeof(HubAnnounceMsg);
+        case HubSyncKind::State:
+            return sizeof(HubStateMsg);
+        case HubSyncKind::Members:
+            return kHubMembersHeadLen;
+        case HubSyncKind::Text:
+            return kHubTextHeadLen;
+        case HubSyncKind::Request:
+            return sizeof(HubRequestMsg);
+    }
+    return 0;
+}
+
 static constexpr size_t kMaxFrameLen = sizeof(QuizStateMsg);
 static_assert(kMaxFrameLen <= 250, "ESP-NOW v1 payload limit");
 static_assert(sizeof(QuizKeysMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
@@ -572,13 +743,16 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
+static_assert(sizeof(HubStateMsg) <= kMaxFrameLen && sizeof(HubMembersMsg) <= kMaxFrameLen &&
+                  sizeof(HubTextMsg) <= kMaxFrameLen && sizeof(HubAnnounceMsg) <= kMaxFrameLen,
+              "RxRing slots hold every quiz frame");
 
 inline bool isQuizType(uint8_t type) {
     return (type >= kMsgQuizInvite && type <= kMsgQuizChannel) || type == kMsgQuizKeys ||
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
            (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal ||
            type == kMsgQuizMarks || type == kMsgQuizSound || type == kMsgQuizLooks ||
-           type == kMsgQuizTilt;
+           type == kMsgQuizTilt || type == kMsgHubSync;
 }
 
 // Strict framing: fixed frames need their exact size, QuizState needs its
@@ -589,7 +763,8 @@ inline bool isQuizType(uint8_t type) {
 // kShowLayersMax), QuizScene, QuizEffect and QuizDirect their head plus
 // mapBytes target bytes, QuizRaw its head plus count events (1 to
 // kRawDepth), QuizLocal its head plus count entries (1 to kLocalPerFrame),
-// QuizTilt x and y within -100..100.
+// QuizTilt x and y within -100..100. HubSync needs the head of its kind
+// at least (hubSyncMinLen); a longer frame carries fields added later.
 inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 1) return false;
     switch (d[0]) {
@@ -672,6 +847,11 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
             uint8_t count = d[offsetof(QuizLocalMsg, count)];
             return count >= 1 && count <= kLocalPerFrame &&
                    len == kQuizLocalHeadLen + (size_t)count * sizeof(LocalEntry);
+        }
+        case kMsgHubSync: {
+            if (len < sizeof(HubSyncHead)) return false;
+            size_t min = hubSyncMinLen(d[offsetof(HubSyncHead, kind)]);
+            return min != 0 && len >= min;
         }
         case kMsgQuizTilt: {
             if (len != sizeof(QuizTiltMsg)) return false;

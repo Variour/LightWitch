@@ -66,6 +66,7 @@
 #include "display/HubLog.h"
 #include "display/HubLook.h"
 #include "display/HubQuiz.h"
+#include "display/HubSync.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "update/SdUpdate.h"
@@ -73,6 +74,7 @@ static display::HubUi hubUi;
 static display::HubView hubView;
 static display::HubDevices hubDevices;
 static display::HubGame hubGame;
+static display::HubSync* hubSync = nullptr;      // makeLarge(); several hubs
 static display::HubQuiz* hubQuiz = nullptr;      // makeLarge()
 static display::HubLog* hubLog = nullptr;        // makeLarge()
 static display::HubGroups* hubGroups = nullptr;  // makeLarge()
@@ -991,6 +993,12 @@ void setup() {
             return mesh.unicastRouteFrame(mac, d, n);
         };
         rio.deliverQuiz = [](const uint8_t* d, size_t n, int8_t rssi) {
+#if FEATURE_DISPLAY
+            if (d[0] == game::kMsgHubSync) {
+                if (hubSync) hubSync->onFrame(d, n, millis());
+                return;
+            }
+#endif
             gameSession.onRadioFrame(d, (int)n, rssi);
         };
         rio.deliverFleet = [](const uint8_t* origin, const uint8_t* d, size_t n, int8_t rssi) {
@@ -1063,6 +1071,30 @@ void setup() {
         gameSession.setLinkExtension(&hubLinkChain);
         hubLook = makeLarge<display::HubLook>();
         hubLook->begin([]() { return _sdCard.fs(); });
+        // Several hubs: the role stays on the hub (NVS "hub"/"role").
+        display::HubSync::Io sio;
+        sio.sendUp = [](const uint8_t* d, size_t n) { meshRouter->sendQuiz(d, n, millis()); };
+        sio.sendDown = [](uint8_t* d, size_t n) {
+            return gameSession.isBridge() && gameSession.bridgeMut().sendHubSync(d, n);
+        };
+        sio.storeRole = [](uint8_t r) {
+            Preferences p;
+            if (!p.begin("hub", false)) return;
+            p.putUChar("role", r);
+            p.end();
+        };
+        uint8_t role = game::kHubRoleMain;
+        {
+            Preferences p;
+            if (p.begin("hub", true)) {
+                role = p.getUChar("role", game::kHubRoleMain);
+                p.end();
+            }
+        }
+        hubSync = makeLarge<display::HubSync>();
+        hubSync->begin(sio, mac, role, Config::get().deviceName, millis());
+        gameSession.setSessionRefusalFn([]() { return hubSync->refusal(millis()); });
+        meshLink.setTestRefusal([](bool start) { return hubSync->meshRefusal(start, millis()); });
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
@@ -1518,9 +1550,14 @@ void loop() {
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
         meshRouter->setSelf(self);
-        // The root: the gateway, or the hub running its own session.
-        meshRouter->setRoot(gameSession.gatewayActive() ||
-                            (gameSession.isBridge() && gameSession.bridge().active()));
+        // The root: the gateway, or the hub running its own session; never a
+        // tutor hub (docs/hub.md, "Several hubs").
+        bool root = gameSession.gatewayActive() ||
+                    (gameSession.isBridge() && gameSession.bridge().active());
+#if FEATURE_DISPLAY
+        if (hubSync && hubSync->tutor()) root = false;
+#endif
+        meshRouter->setRoot(root);
         // Below full power only while the session holds the radio or the mesh
         // test runs, and never with a WiFi connection.
         meshRouter->setAdaptiveAllowed((gameSession.radioQuiet() || meshRouter->testActive()) &&
@@ -1566,16 +1603,32 @@ void loop() {
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
+        // Several hubs: what this hub shows goes to the tutor hubs; a tutor
+        // hub shows the main hub's session instead.
+        hubSync->tick(hubView, gameSession.gatewayActive(), now);
+        hubSync->fillView(hubView, now);
         hubDevices.tick(now);
         hubGame.tick(now);
         hubUi.tick(hubView, now);
-        display::HubCmd cmd;
-        while (hubUi.popCmd(cmd)) {
-            if (cmd.kind == display::HubCmd::Kind::UpdateAll)
+        auto run = [now](const display::HubCmd& c) {
+            if (c.kind == display::HubCmd::Kind::UpdateAll)
                 hubDevices.updateOutdated(hubView, now);
             else
-                hubGame.handle(cmd, now);
+                hubGame.handle(c, now);
+        };
+        display::HubCmd cmd;
+        while (hubUi.popCmd(cmd)) {
+            if (cmd.kind == display::HubCmd::Kind::Role) {
+                hubSync->setRole(cmd.a, on || gameSession.gatewayActive());
+            } else if (hubSync->tutor() && display::HubSync::forwards(cmd.kind)) {
+                hubSync->forward(cmd, hubView.round, now);
+            } else if (hubSync->allowed(cmd, now)) {
+                run(cmd);
+            }
         }
+        // Actions of tutor hubs, as if tapped here.
+        while (hubSync->popRequest(cmd, hubView))
+            if (hubSync->allowed(cmd, now)) run(cmd);
 #if FEATURE_USB_DRIVE
         usbDrive.tick(now);
 #endif

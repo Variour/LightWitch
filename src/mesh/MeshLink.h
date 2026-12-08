@@ -40,6 +40,11 @@ class MeshLink : public game::Link::Extension {
     using ReqId = game::ReqId;
 
     void begin(Router* router) { _r = router; }
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    // Hub: why it refuses `mesh test` now, nullptr = it runs it. start: the
+    // test starts, else it ends.
+    void setTestRefusal(std::function<const char*(bool start)> f) { _refusal = f; }
+#endif
 
     Scope scope(const char* ns) const override {
         return strcmp(ns, "mesh") == 0 ? Scope::Device : Scope::None;
@@ -122,6 +127,9 @@ class MeshLink : public game::Link::Extension {
    private:
     Router* _r = nullptr;
     bool _replay = false;
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    std::function<const char*(bool start)> _refusal;
+#endif
 
     static const char* _b(bool v) { return v ? "true" : "false"; }
     static void _numOrNull(char* out, bool present, long v) {
@@ -155,6 +163,10 @@ class MeshLink : public game::Link::Extension {
         Link::Field f = Link::intField(o, "s", 10, kTestMaxS, s);
         if (f == Link::Field::Bad || f == Link::Field::Null)
             return link.error(id, "bad_field", "mesh", "test", "s", "s must be 10-3600");
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        if (const char* why = _refusal ? _refusal(m != TestMode::Off) : nullptr)
+            return link.error(id, "hub_role", "mesh", "test", nullptr, why);
+#endif
         _r->startTest(m, (uint16_t)s, now);
         if (m != TestMode::Off) _markAll();
         JsonDocument d;
