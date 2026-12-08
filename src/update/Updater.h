@@ -263,7 +263,7 @@ class Updater {
     template <void (*Run)()>
     static bool _spawn(const char* name) {
         if (xTaskCreate(_task<Run>, name, kTaskStack, nullptr, 1, nullptr) == pdPASS) return true;
-        char ram[96];
+        char ram[112];
         _ramText(ram, sizeof(ram));
         Logger::e("[upd] no memory for task %s (%s)", name, ram);
         return false;
@@ -310,7 +310,7 @@ class Updater {
             if (code > 0 && code < 500) return code;
             char tlsText[64] = "";
             int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
-            char ram[96];
+            char ram[112];
             _ramText(ram, sizeof(ram));
             Logger::w("[upd] %s, try %u/%u: %d %s, TLS %s0x%04x %s, %s", label, attempt,
                       kGetAttempts, code, code < 0 ? HTTPClient::errorToString(code).c_str() : "",
@@ -323,13 +323,15 @@ class Updater {
     }
 
     // Free internal RAM and the part of it DMA reaches (TLS's AES runs over
-    // DMA), each with its largest block.
+    // DMA), each with its largest block, and the least DMA RAM free since boot.
     static void _ramText(char* buf, size_t len) {
-        snprintf(buf, len, "internal RAM %u free, %u block, DMA %u free, %u block",
+        const uint32_t dma = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+        snprintf(buf, len, "internal RAM %u free, %u block, DMA %u free, %u block, %u least",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+                 (unsigned)heap_caps_get_free_size(dma),
+                 (unsigned)heap_caps_get_largest_free_block(dma),
+                 (unsigned)heap_caps_get_minimum_free_size(dma));
     }
 
     // Returns once WiFi has been connected for kWifiSettleMs, or after
@@ -389,7 +391,7 @@ class Updater {
         url += c.githubRepo;
         url += tag.isEmpty() ? "/releases/latest" : ("/releases/tags/" + tag);
 
-        char ram[96];
+        char ram[112];
         _ramText(ram, sizeof(ram));
         Logger::i("[upd] release lookup: %s (%s)", tag.isEmpty() ? "latest" : tag.c_str(), ram);
         WiFiClientSecure tls;
@@ -604,7 +606,10 @@ class Updater {
         http.end();
 
         if (total > 0 && part.written != total) {
-            Logger::e("[upd] %s download incomplete: %d of %d bytes", label, part.written, total);
+            char ram[112];
+            _ramText(ram, sizeof(ram));
+            Logger::e("[upd] %s download incomplete: %d of %d bytes (%s)", label, part.written,
+                      total, ram);
             broke = true;
             _status.error = "download incomplete";
             _status.fail = Fail::Download;
