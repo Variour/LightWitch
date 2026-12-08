@@ -125,8 +125,8 @@ class Beat {
         return (uint16_t)((uint32_t)columnCount * 256u * at / (span ? span : 1));
     }
 
-    // The ring at now: true with the rating of a press within kBeatRatedMs,
-    // else full true within kBeatFullMs of a full moment.
+    // The ring at now: true with the rating of a press within kBeatRatedMs.
+    // ringFull: true within kBeatFullMs of a full moment (the beat's click).
     bool ringRating(uint32_t now, BeatRating& r) const {
         if (!_on || !_ratedValid || now - _ratedAt >= kBeatRatedMs) return false;
         r = _rating;

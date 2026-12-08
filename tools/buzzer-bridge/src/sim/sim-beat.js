@@ -3,7 +3,7 @@
 // Participant.h, GameRender.h): the beat, the rating of presses against it,
 // and the hold. Times in ms of one clock; pure, no timers.
 
-export const BEAT_FULL_MS = 90; // the ring white at each full moment
+export const RING_TOP = [1, 2]; // ring corners upper left and right: the beat's target, white
 export const BEAT_RATED_MS = 220; // the ring in the rating colour after a press
 export const HOLD_DONE_MS = 300; // the column white once a hold is full
 // Firmware palette green and yellow; a miss shows in the orange red of a
@@ -93,15 +93,14 @@ export class Beat {
   }
 
   // What the beat shows at now: the share 0-1 of the column in its colour,
-  // and the ring colour (null: the picture's ring).
+  // and the rating colour for the whole ring after a press (null: the
+  // picture's ring with the upper corners white, RING_TOP).
   draw(now) {
     this.advance(now);
     const from = this.last ?? this.startAt;
     const fill = Math.min(1, Math.max(0, (now - from) / (this.next - from)));
-    let ring = null;
-    if (this.ratedAt !== null && now - this.ratedAt < BEAT_RATED_MS) ring = RATING_COLOR[this.rating];
-    else if (this.last !== null && now - this.last < BEAT_FULL_MS) ring = '#ffffff';
-    return { fill, color: this.color, ring };
+    const rated = this.ratedAt !== null && now - this.ratedAt < BEAT_RATED_MS;
+    return { fill, color: this.color, ring: rated ? RATING_COLOR[this.rating] : null };
   }
 }
 

@@ -302,9 +302,9 @@ colour, windows and keys at once. The bridge starts `beatGen` at a random
 value per device and session.
 
 **Beat.** The column fills from the bottom over each period and is full at
-the full moment; the ring shows white for 90 ms then. A press of a key in
-`beatKeys` belongs to the nearer full moment (the midpoint between two
-counts to the later one). The first press for a full moment is perfect
+the full moment. The upper ring corners light white as its target while the
+beat runs. A press of a key in `beatKeys` belongs to the nearer full moment
+(the midpoint between two counts to the later one). The first press for a full moment is perfect
 within `perfect`, good within `good`, else miss; every further press for
 it is double. The ring shows the rating for 220 ms: green, yellow, or the
 orange red of a wrong answer for miss and double.

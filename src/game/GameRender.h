@@ -712,8 +712,15 @@ inline Rgb beatRatingRgb(BeatRating r) {
     }
 }
 
+// The ring corners above the buzz key (upper left, upper right): the target
+// of the beat.
+static constexpr uint8_t kRingTop[2] = {1, 2};
+
 // Direct mode: the pixels of QuizLeds in the device's own frame; over them
-// the beat (column and ring) and over that the hold (column).
+// the beat (column and ring) and over that the hold (column). While the beat
+// runs the upper ring corners light white as the target the column fills
+// toward (owner, 2026-12-08: no flash of the whole ring at the full moment);
+// a press shows its rating on the whole ring.
 inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
     static_assert(kDirectPixels == kZones.columnCount + 4 + 1 + 5, "QuizLeds pixel order");
     const uint8_t* d = p.directPixels();
@@ -731,8 +738,8 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
         BeatRating r;
         if (b.ringRating(now, r))
             fillRing(kZones, px, beatRatingRgb(r));
-        else if (b.ringFull(now))
-            fillRing(kZones, px, colorRgb(Color::White));
+        else
+            for (uint8_t c : kRingTop) px[kZones.ring[c]] = colorRgb(Color::White);
     }
     uint16_t hold = p.holdFill(now, kZones.columnCount);
     if (hold == Participant::kHoldDone)
