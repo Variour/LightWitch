@@ -139,6 +139,16 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 id per line. On the ESP32-S3 hub eject the drive on the laptop before the
 session, so the hub can write to the card.
 
+## Technical log
+
+Every hub also writes a technical log to the SD card, one file per day in
+`/technik/`: per device and minute the battery, current, consumption,
+reception and mesh way, the latency of the presses per mesh depth, and
+events such as restarts, update errors and devices that went missing. It
+holds no answers. [Technical log](techlog.md) lists the columns and how the
+hub estimates the runtime left; `tools/techlog/techlog.py` turns the files
+into a forecast per use case.
+
 ## Quiz at the hub
 
 Without a laptop the hub plays questions from the quiz console's catalog,

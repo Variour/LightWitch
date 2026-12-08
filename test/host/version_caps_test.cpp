@@ -84,7 +84,9 @@ int main() {
     memcpy(raw, &st, sizeof(st));
     assert(game::quizFrameLenOk(raw, sizeof(st)));
     assert(game::quizFrameLenOk(raw, sizeof(st) + 4));
-    assert(!game::quizFrameLenOk(raw, sizeof(st) - 1));
+    // Without the power report (firmware before 2026-12-08): still read.
+    assert(game::quizFrameLenOk(raw, game::kStatusLenNoPower));
+    assert(!game::quizFrameLenOk(raw, game::kStatusLenNoPower - 1));
     game::QuizStatusMsg back{};
     assert(game::decodeFrame(raw, sizeof(st) + 4, game::kMsgQuizStatus, back));
     assert(caps::known(back.ident) && fwver::compare(back.ident.fw, id.fw) == 0);

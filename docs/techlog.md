@@ -1,0 +1,177 @@
+---
+title: Technical log
+description: "What the buzzers report about their battery, how the hub estimates the runtime left, and the hub's technical log on the SD card: files, columns, events."
+audience: developer
+---
+
+# Technical log
+
+The hub learns how much power each buzzer draws and writes what it sees to
+its SD card. From these files you can tell how long a device lasts in a
+quiz evening, a workshop day or two days in a row, per device and per
+charge target.
+
+Three parts work together:
+
+- Each buzzer with a charger (Buzzerboard) measures its battery current and
+  sends a power report with its status.
+- The hub keeps a running mean of each device's drain, learns its usable
+  capacity, and shows the runtime left.
+- The hub writes a CSV file per day to `/technik/` on its SD card.
+  `tools/techlog/techlog.py` turns the files into a forecast per use case.
+
+## Power report
+
+The device reads the battery current from the charger's ADC every 2 s
+(`PowerManager`, BQ25628 IBAT). `energy::Meter` (`src/power/PowerReport.h`)
+averages the readings between two reports and counts the charge taken out
+since the charger last reported the cell full. The count stays in RTC memory
+over a deep sleep and a restart; a cold start (battery out, ship mode) loses
+it until the next full charge.
+
+The report is 12 bytes at the end of `FleetStatus` (outside a session, every
+30 s, over the mesh to the root) and `QuizStatus` (in a session, every 15 s,
+to the bridge). Frames from older firmware end before it and read as
+`seq` 0 (see [Compatibility](compatibility.md#fields-added-at-the-end-of-frames)).
+
+| Field | Bytes | Meaning |
+|---|---|---|
+| `seq` | 1 | counts the reports 1-255; 0 = no report |
+| `ibatMa` | 2 | mean battery current in mA over `spanS`, positive while charging, -32768 = unknown |
+| `spanS` | 2 | seconds the mean covers |
+| `usedMah` | 2 | mAh taken out since the last full charge, charging counted back; 65535 = unknown |
+| `vbatMv` | 2 | battery voltage, 0 = unknown |
+| `level` | 1 | brightness of light 0 after its clamp (0-255) |
+| `mode` | 1 | bits below |
+| `save` | 1 | power saving level 0-2 (below) |
+
+| Bit | Mode |
+|---|---|
+| 0 | in a game session |
+| 1 | a round is open |
+| 2 | dimmed (after 10 min without input) |
+| 3 | LED supply off |
+| 4 | standby |
+| 5 | USB power |
+| 6 | a computer on the USB data lines |
+| 7 | charge target event (full); clear: store (about 80 %) |
+
+## Runtime on the hub
+
+`display::HubEnergy` (`src/display/HubEnergy.h`) takes each report once (by
+`seq` and arrival time) and keeps per device:
+
+- **Drain**: a running mean of the discharge current over about 10 minutes,
+  from reports on battery only. A second mean covers the reports from a
+  session.
+- **Capacity**: learned from `usedMah` once a device has used at least
+  300 mAh and its battery reads at least 15 points below where the last full
+  charge left it (100 % for the event target, 80 % for store):
+  `capacity = used × 100 / (top − battery)`, then smoothed (7/8 old, 1/8 new).
+  Until then 4500 mAh (two 2500 mAh cells, 90 % usable).
+- **Runtime left**: the charge left divided by the drain. The charge left is
+  the lower of the capacity times the battery percent and, once learned, the
+  capacity up to the target minus `usedMah`. No runtime on USB or below 5 mA
+  drain.
+- **Full-charge runtime per target**: capacity (80 % of it for store) divided
+  by the device's session drain, else the fleet's mean session drain, else
+  170 mA (an open round at 4 % brightness, from the data sheets).
+
+`HubView` carries the results for the display: per device `runtimeMin`,
+`drainMa`, `capMah`, `chargeTarget`, `fullStoreMin`, `fullEventMin` and
+`usbData`; for the hub `weakest`/`weakestMin` (the device with the least
+runtime, teachers left out, in a session only its members), `storeTarget`
+(devices on store) and `fleetStoreMin`/`fleetEventMin` (the weakest device's
+full-charge runtime per target).
+
+## Planning on the hub
+
+`src/display/HubPlan.h` works on the device list. It counts devices that
+are no teacher, heard and usable, and in a session only its members.
+
+- **Need**: `HubCmd::Kind::Need` (b: minutes the event still runs, 0 = not
+  set) sets `HubView::needMin` until the hub restarts.
+- **"!"** (`HubDev::warn`): bit 0 when the runtime left is below the need,
+  bit 1 when the learned capacity is below 75 % of the median of the
+  devices with one (from three devices on). `HubView::shortCount` counts
+  the devices below the need.
+- **Weakest to charge**: `HubCmd::Kind::ShowWeakest` (a: count, b: seconds)
+  makes the devices on battery that run out first blink (op `identify`,
+  also in a session). A device without a runtime yet ranks by its battery
+  percent with 4500 mAh and 170 mA.
+- **Charge target**: `HubCmd::Kind::ChargeAll` (a: 0 store, 1 event) sets
+  every device outside a session; one device with `HubDevOp::Charge`.
+- **Power saving**: `HubDevOp::Save` (b: level) sends fleet op `save` to one
+  device, also in a session. `HubDev::save` is the level from its report,
+  `HubDev::saveMin` the runtime left estimated for level 1 and 2
+  (`savedRuntimeMin`: 16 and 46 mA less drain, from the data sheets).
+
+## Power saving on the device
+
+Fleet op `save` (19) sets a level until USB power comes on or the device
+restarts:
+
+| Level | On the device | Less drain (4 %, quiz) |
+|---|---|---|
+| 0 | as configured | |
+| 1 | every LED channel at most 5/255 (2 %), dimmed 30 s after the last key, movement or round (`kSaveDimMs`), beacon flag bit 4: other devices take it as parent only without a better way (+2 ETX) | about 16 mA |
+| 2 | as 1, and the LED supply off while dimmed: dark until the next round, key or movement | about 46 mA |
+
+## Files on the SD card
+
+One file per day, `/technik/YYYY-MM-DD.csv`, or `/technik/ohne-datum.csv`
+while the hub has no clock. Semicolon-separated, UTF-8 with BOM, CRLF, like
+the session log. Every hub writes it, main or tutor, with or without a
+console on the cable. Lines collect in memory and go to the card every 10 s;
+without a card the hub keeps the newest minutes until one is there.
+
+| Column | Meaning |
+|---|---|
+| Uhrzeit | local time, empty without a clock |
+| Laufzeit s | seconds since the hub started |
+| Art | `messung`, `latenz` or an event (below) |
+| Gerät, Nr, MAC | the device's name and number; `anonym` for a device that plays anonymously |
+| Zustand | `dabei`, `bereit`, `lädt`, `Ruhe`, `geparkt`, `Update läuft`, `nicht erreichbar`, `weg` |
+| Akku % | battery percent |
+| Spannung mV | battery voltage of the last report |
+| Strom mA | mean battery current over the minute's reports, positive while charging |
+| Spanne s | seconds the current covers |
+| Verbraucht mAh | `usedMah` of the last report |
+| Kapazität mAh | learned capacity, empty until learned |
+| Restlaufzeit min | runtime left as the hub shows it |
+| Helligkeit | `level` of the last report |
+| Modus | words for the mode bits: `Runde`/`Sitzung`, `gedimmt`, `Ruhe`/`LEDs-aus`, `USB-Daten`/`USB`, `Ziel-voll`/`Ziel-80` |
+| Empfang dBm | RSSI at the hub or the device's parent |
+| Sprünge | mesh hops to the root |
+| Über | the parent: `Hub` or the relaying device's name |
+| Latenz mittel ms, Latenz max ms, Drucke | `latenz` rows only |
+| Firmware | build, 8 hex digits |
+| Text | the event in words |
+
+### Rows
+
+- `messung`: every minute, one row per device the hub heard.
+- `latenz`: every minute with presses, one row per mesh depth (1-5 hops,
+  `Weg unbekannt`): mean and highest time from a press to its arrival at the
+  bridge, and the number of presses. The rows name no device.
+- Events, at once: `hub` (hub started, reset reason, firmware), `sitzung`
+  (started, ended), `konsole` (connected, disconnected), `funk` (session
+  channel), `neu`, `weg`, `zurück`, `zustand`, `neustart` (uptime went back,
+  with the reset reason), `update` (firmware changed, update error such as
+  `rolled_back`), `fehler` (charger error bits changed).
+
+The log holds no answers. The latency rows are sums over all devices of a
+depth.
+
+## Forecast per use case
+
+```
+python3 tools/techlog/techlog.py /Volumes/HUB/technik/*.csv
+```
+
+prints per device the mean current per mode (session with an open round,
+session, outside a session, dimmed, standby), the learned capacity, and the
+hours a full charge lasts for each charge target in three cases: a quiz
+evening (1 h idle, 4 h session), a workshop day (3 h rounds, 6 h session
+between them, dimmed half of it) and two workshop days without charging.
+Devices without enough data use the fleet's means.

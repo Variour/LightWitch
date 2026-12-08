@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../config/CapWords.h"
+#include "../power/PowerReport.h"
 #include "../sound/Cues.h"
 #include "GameConfig.h"
 #include "GameTypes.h"
@@ -164,8 +165,14 @@ struct __attribute__((packed)) QuizStatusMsg {
     uint8_t lage;
     // Version, board and capabilities (always there from 1.0 on).
     caps::Ident ident;
+    // Since 2026-12-08: the battery's current and consumption
+    // (docs/techlog.md); zero (seq 0) from firmware that sends the frame
+    // without it (kStatusLenNoPower bytes).
+    energy::Report power;
 };
-static_assert(sizeof(QuizStatusMsg) == 47, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 59, "QuizStatusMsg layout");
+static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
+static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -778,7 +785,7 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         case kMsgQuizReport:
             return sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return sizeof(QuizStatusMsg);
+            return kStatusLenNoPower;
         case kMsgQuizAdmit:
             return sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:
@@ -874,13 +881,14 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
 
 // Copies the known part of a validated frame into its struct; the tail of
 // QuizStateMsg.echo past echoCount, of QuizMarksMsg.mark and of
-// QuizKeysMsg.keys past count stays zero. Returns false if the frame is not
-// of type T's kind.
+// QuizKeysMsg.keys past count stays zero, and so does the power report of a
+// QuizStatus without one. Returns false if the frame is not of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len)) return false;
     size_t need = quizFrameNeed(d, len);
     if (need > sizeof(T)) return false;
+    if (type == kMsgQuizStatus) need = len < sizeof(T) ? len : sizeof(T);
     memset(&out, 0, sizeof(T));
     memcpy(&out, d, need);
     return true;

@@ -80,6 +80,9 @@ static constexpr uint16_t kErrWeakSupply = 1u << 9;      // charging mode: USB c
 static constexpr uint8_t kFlagUsb = 1u << 0;     // USB power present (charger power good)
 static constexpr uint8_t kFlagWifi = 1u << 1;    // at least one WiFi network configured
 static constexpr uint8_t kFlagParked = 1u << 2;  // parked from the hub (op park)
+// A computer on the USB data lines (link traffic or USB frames from a host),
+// since 2026-12-08.
+static constexpr uint8_t kFlagUsbData = 1u << 3;
 
 static constexpr uint8_t kNoBattery = 0xFF;  // battery percent unknown
 

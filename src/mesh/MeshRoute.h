@@ -68,6 +68,8 @@ static constexpr uint8_t kFlagMobile = 1 << 0;    // never a parent (teacher dev
 static constexpr uint8_t kFlagPowerMax = 1 << 1;  // root: whole mesh at full power
 static constexpr uint8_t kFlagUsb = 1 << 2;       // on USB power
 static constexpr uint8_t kFlagRoundOpen = 1 << 3;
+static constexpr uint8_t kFlagSaving =
+    1 << 4;  // saves power (fleet op save): a parent only without another way
 
 enum class TestMode : uint8_t { Off = 0, Tree = 1, Slow = 2 };
 
@@ -133,9 +135,14 @@ struct __attribute__((packed)) FleetUpMsg {
     uint8_t origin[6];  // the device the status is from
     uint8_t fwd;        // relays so far
     int8_t rssi;        // the status as the origin's parent received it
+    // The status as the device sent it; without the power report from older
+    // firmware (kFleetUpLenNoPower bytes in all).
     fleet::FleetStatusMsg status;
 };
-static_assert(sizeof(FleetUpMsg) == 30, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 42, "FleetUpMsg layout");
+static constexpr size_t kFleetUpLenNoPower =
+    offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
+static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
@@ -149,7 +156,7 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len >= sizeof(FleetUpMsg) &&
+            return len >= kFleetUpLenNoPower &&
                    d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len >= sizeof(TraceMsg);
@@ -218,6 +225,7 @@ class Router {
         uint8_t battery = kNoBattery;
         bool usb = false;
         bool mobile = false;
+        bool saving = false;  // power saving from the hub (fleet op save)
     };
 
     struct Neighbor {
@@ -864,27 +872,27 @@ class Router {
     // so a copy passed on by a relay does not count twice. The device's
     // parent passes it on toward the root, with the MAC.
     void _onFleetStatus(const Rx& r, uint32_t now) {
-        uint32_t key = _hashFleet(r.mac, r.data);
+        FleetUpMsg m{};
+        memcpy(&m.status, r.data, r.len < sizeof(m.status) ? r.len : sizeof(m.status));
+        uint32_t key = _hashFleet(r.mac, (const uint8_t*)&m.status);
         if (isRoot()) {
             _remember(key, now);
             return;
         }
         if (!_forwardsUp(r) || _seenRecently(key, now)) return;
         _remember(key, now);
-        FleetUpMsg m{};
         m.type = kMsgFleetUp;
         m.ver = kVersion;
         memcpy(m.origin, r.mac, 6);
         m.rssi = r.rssi;
-        memcpy(&m.status, r.data, sizeof(m.status));
         _relayed++;
         _act(Act::FwdUp, now);
         _sendUp((const uint8_t*)&m, sizeof(m), now);
     }
 
     void _onFleetUp(const Rx& r, uint32_t now) {
-        FleetUpMsg m;
-        memcpy(&m, r.data, sizeof(m));
+        FleetUpMsg m{};
+        memcpy(&m, r.data, r.len < sizeof(m) ? r.len : sizeof(m));
         if (memcmp(m.origin, _mac, 6) == 0) return;
         uint32_t key = _hashFleet(m.origin, (const uint8_t*)&m.status);
         if (_seenRecently(key, now)) return;
@@ -1055,7 +1063,8 @@ class Router {
         }
         b.flags =
             (uint8_t)((_self.mobile ? kFlagMobile : 0) | (_powerMaxMesh() ? kFlagPowerMax : 0) |
-                      (_self.usb ? kFlagUsb : 0) | (roundOpen(now) ? kFlagRoundOpen : 0));
+                      (_self.usb ? kFlagUsb : 0) | (roundOpen(now) ? kFlagRoundOpen : 0) |
+                      (_self.saving ? kFlagSaving : 0));
         b.txDbm = _txDbm;
         b.children = _children;
         b.battery = _self.battery;
@@ -1163,7 +1172,9 @@ class Router {
             base = 32 + (-80 - rssiFull) * 64 / 12;
         int prr = n.prr < 40 ? 40 : n.prr;
         int c = base * 255 / prr;
-        if (n.battery != kNoBattery && n.battery < 15 && !(n.flags & kFlagUsb)) c += 32;
+        if ((n.battery != kNoBattery && n.battery < 15 && !(n.flags & kFlagUsb)) ||
+            (n.flags & kFlagSaving))
+            c += 32;
         if ((int32_t)(n.penaltyUntil - now) > 0) c += 64;
         return (uint16_t)(c > 0xFFF0 ? 0xFFF0 : c);
     }
