@@ -4,7 +4,7 @@
 
 namespace display {
 
-// Anti-aliased bitmap fonts for the hub display (fonts/OzFonts.h, made by
+// Anti-aliased bitmap fonts for the hub display (fonts/HubFonts.h, made by
 // scripts/hub_fonts.py): 4 bits of coverage per pixel, two pixels per byte,
 // row by row, every glyph starting on a byte.
 struct AaGlyph {
