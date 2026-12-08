@@ -27,6 +27,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `firmware` | the gateway's build, or null |
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
+| `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
 
 | Feature | The gateway |
@@ -35,6 +36,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, mac, fea
 | `countdown` | counts down on the buzzers (`round.countdown`) |
 | `fleet` | takes the [fleet commands](commands.md#fleet) |
 | `config` | takes `gateway.wifi` and `gateway.config` |
+| `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
 
 Later firmware may name more features; a client ignores names it does not
 know.
@@ -246,6 +248,14 @@ as usual. `done: false`: a wish for the client's next step.
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 
 A `did` for a round the bridge does not run is dropped.
+
+### `hub.group`
+
+`{name}`: the group picked at the hub, as a path below the hub's group
+folder such as `Schule/5A`, null for none. It comes once the hub names it
+after the gateway's hello and whenever it changes (only between sessions).
+The hub counts the questions of [`hub.question`](commands.md#hubquestion)
+as played in this group.
 
 ## Fleet
 

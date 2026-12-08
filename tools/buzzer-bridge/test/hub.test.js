@@ -122,3 +122,43 @@ test('hub did start: the hub round runs, a join from the hub is admitted with lo
   await t.tick(100);
   assert.ok(!t.players().some((p) => p.number === 4), 'without hub: not with login closed');
 });
+
+// The hub as the bridge: catalog questions for its log, the group picked at
+// the hub (namespace `hub`).
+test('hub.question goes to a hub within 512 bytes; hub.group follows the hub', async () => {
+  const known = new Set(['z-t-002']);
+  const t = await scriptedReady({
+    hello: { spaces: { link: 0, game: 0, hub: 0 }, caps: ['hub'] },
+    replay: [{ ns: 'hub', ev: 'group', name: 'Schule/5A' }, { ns: 'game', ev: 'session', session: 0, channel: 0, fleet: 0, login: false, active: false, anonymity: 'hidden', ask: false }],
+    answer: (c) => (c.ns === 'hub' && c.cmd === 'question' ? [{ ns: 'hub', ev: 'question', id: c.id, round: c.round, known: known.has(c.qid) }] : undefined),
+  });
+  await t.tick(2000);
+  const status = (await t.run('state.get')).data.gateway;
+  assert.ok(status.features.includes('hub'));
+  assert.equal(status.group, 'Schule/5A');
+  assert.deepEqual(t.events('hub.group'), [{ name: 'Schule/5A' }]);
+  let res = await t.run('hub.question', { round: 51234, qid: 'z-t-001', question: 'Frage eins?', answers: ['A', 'B', 'C'], correct: 2, category: 'Test', solution: 'Weil.' });
+  assert.deepEqual(res.data, { round: 51234, known: false });
+  assert.deepEqual(t.sent('hub', 'question').at(-1), { ns: 'hub', cmd: 'question', id: t.sent('hub', 'question').at(-1).id, round: 51234, qid: 'z-t-001', question: 'Frage eins?', answers: ['A', 'B', 'C'], correct: 2, category: 'Test', solution: 'Weil.' });
+  // Long texts: cut to what the hub keeps, without the solution, within 512 bytes.
+  const long = 'ä'.repeat(300);
+  res = await t.run('hub.question', { round: 51235, qid: 'z-t-002', question: long, answers: [long, long, long, long], correct: 1, solution: long });
+  assert.equal(res.data.known, true);
+  const line = t.sent('hub', 'question').at(-1);
+  assert.equal(line.solution, undefined);
+  assert.ok(new TextEncoder().encode(JSON.stringify(line)).length <= 512);
+  assert.ok(new TextEncoder().encode(line.question).length <= 203);
+  assert.equal(line.answers.length, 4);
+  assert.equal((await t.run('hub.question', { round: 51236, qid: 'x', question: 'F?', answers: ['nur eine'] })).error.code, 'bad_args');
+  t.push({ ns: 'hub', ev: 'group', name: null });
+  await t.tick(50);
+  assert.deepEqual(t.events('hub.group').at(-1), { name: null });
+  assert.equal((await t.run('state.get')).data.gateway.group, null);
+});
+
+test('hub.question needs a hub', async () => {
+  const t = await scriptedReady();
+  await t.tick(2000);
+  assert.equal((await t.run('hub.question', { round: 1, qid: 'a', question: 'F?', answers: ['A', 'B'] })).error.code, 'unsupported');
+  assert.equal((await t.run('state.get')).data.gateway.group, undefined);
+});
