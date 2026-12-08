@@ -6,6 +6,7 @@
 #include <esp_random.h>
 
 #include "../logging/Logger.h"
+#include "HubGroups.h"
 #include "HubView.h"
 
 namespace display {
@@ -15,8 +16,11 @@ namespace display {
 // twice. The catalog is the console's: the folder /fragen with its
 // buzzer-library/0 files. The hub plays the mechanics quiz, wahr-falsch and
 // schaetzen of the levels familie and standard (themen as in the console's
-// standard group). Played questions are kept on the card by the hash of their
-// round id (/fragen-gespielt.txt), so a new copy of the catalog keeps them.
+// standard group). With a group level (HubGroups) the questions of that level
+// and the levels above it come on top. A played question is noted by the
+// hash of its round id in the session's gespielt.txt (HubLog); the played
+// lists of the level, the levels below and the levels above count, so a new
+// copy of the catalog keeps them and deleting a session frees its questions.
 class HubQuiz {
    public:
     // Owner, 2026-12-07: Kinder = only entries with "kinder": true,
@@ -34,9 +38,13 @@ class HubQuiz {
 
     // fs: the card's file system while the firmware may use it, else nullptr.
     using FsFn = fs::FS* (*)();
+    // The running session's played file; false without a session.
+    using PlayedFn = bool (*)(char* out, size_t len);
 
-    void begin(FsFn fs) {
+    void begin(FsFn fs, const HubGroups* groups, PlayedFn played) {
         _fs = fs;
+        _groups = groups;
+        _playedFile = played;
         _entries = (Entry*)_big(sizeof(Entry) * kMaxEntries);
         _played = (uint32_t*)_big(sizeof(uint32_t) * kMaxPlayed);
         _q = (Question*)_big(sizeof(Question));
@@ -56,8 +64,10 @@ class HubQuiz {
     void tick(bool busy) {
         fs::FS* fs = _fs ? _fs() : nullptr;
         bool present = fs != nullptr;
-        if (present != _present) {
+        uint16_t gen = _groups ? _groups->generation() : 0;
+        if (present != _present || (present && gen != _gen)) {
             _present = present;
+            _gen = gen;
             if (present)
                 rescan();
             else
@@ -124,7 +134,9 @@ class HubQuiz {
                 e.flags |= kFlagBad;
                 continue;
             }
-            e.flags |= kFlagPlayed;
+            // Every copy of it (catalog and group) counts as played.
+            for (uint16_t i = 0; i < _count; i++)
+                if (_entries[i].idHash == e.idHash) _entries[i].flags |= kFlagPlayed;
             _markPlayed(*fs, e.idHash);
             _recent[_recentAt++ % 3] = e.cat;
             return true;
@@ -133,11 +145,23 @@ class HubQuiz {
     }
     const Question& question() const { return *_q; }
 
-    // The played questions of a category (kAll: every one) at a level come
-    // again.
-    void resetPlayed(uint8_t cat, Level l) {
+    static uint32_t hashId(const char* id) { return _hash(id); }
+    // A question asked elsewhere (the console): played in this group before?
+    bool known(uint32_t h) const { return _played && _findPlayed(h) >= 0; }
+    // Notes it as played in this session, also for the hub's own draw.
+    void markPlayed(uint32_t h) {
         fs::FS* fs = _fs ? _fs() : nullptr;
-        if (!fs) return;
+        if (!fs || !_played) return;
+        for (uint16_t i = 0; i < _count; i++)
+            if (_entries[i].idHash == h) _entries[i].flags |= kFlagPlayed;
+        _counted = false;
+        _markPlayed(*fs, h);
+    }
+
+    // The played questions of a category (kAll: every one) at a level come
+    // again, until the next restart or level change; the sessions' played
+    // lists stay as they are.
+    void resetPlayed(uint8_t cat, Level l) {
         _counted = false;
         for (uint16_t i = 0; i < _count; i++) {
             if (!_fits(_entries[i], cat, l)) continue;
@@ -147,22 +171,10 @@ class HubQuiz {
             memmove(&_played[at], &_played[at + 1], (_playedCount - at - 1) * sizeof(uint32_t));
             _playedCount--;
         }
-        File f = fs->open(kPlayedTmp, FILE_WRITE);
-        if (!f) return;
-        char line[12];
-        for (uint16_t i = 0; i < _playedCount; i++) {
-            snprintf(line, sizeof(line), "%08lx\n", (unsigned long)_played[i]);
-            f.write((const uint8_t*)line, 9);
-        }
-        f.close();
-        fs->remove(kPlayedFile);
-        fs->rename(kPlayedTmp, kPlayedFile);
     }
 
    private:
     static constexpr const char* kDir = "/fragen";
-    static constexpr const char* kPlayedFile = "/fragen-gespielt.txt";
-    static constexpr const char* kPlayedTmp = "/fragen-gespielt.tmp";
     static constexpr uint8_t kFlagKinder = 1 << 2;
     static constexpr uint8_t kFlagBad = 1 << 3;
     static constexpr uint8_t kFlagPlayed = 1 << 4;
@@ -189,10 +201,13 @@ class HubQuiz {
     };
 
     FsFn _fs = nullptr;
+    const HubGroups* _groups = nullptr;
+    PlayedFn _playedFile = nullptr;
+    uint16_t _gen = 0;
     bool _present = false;
     State _state = State::NoCard;
     bool _listed = false;
-    char _files[kMaxFiles][40] = {};
+    char _files[kMaxFiles][112] = {};  // full paths
     uint8_t _fileCount = 0, _filesDone = 0;
     Entry* _entries = nullptr;
     uint16_t _count = 0;
@@ -302,7 +317,9 @@ class HubQuiz {
 
     void _markPlayed(fs::FS& fs, uint32_t h) {
         _insertPlayed(h);
-        File f = fs.open(kPlayedFile, FILE_APPEND);
+        char path[288];
+        if (!_playedFile || !_playedFile(path, sizeof(path))) return;
+        File f = fs.open(path, FILE_APPEND);
         if (!f) return;
         char line[12];
         snprintf(line, sizeof(line), "%08lx\n", (unsigned long)h);
@@ -310,22 +327,74 @@ class HubQuiz {
         f.close();
     }
 
+    // The played lists that count at the current level: the sessions of the
+    // levels above it (their own folder only), of the level itself and of
+    // every level below it.
     void _loadPlayed(fs::FS& fs) {
         _playedCount = 0;
-        File f = fs.open(kPlayedFile, FILE_READ);
-        if (!f || !_played) return;
-        char line[12];
-        while (f.available()) {
-            size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
-            line[n] = 0;
-            if (n >= 8) _insertPlayed((uint32_t)strtoul(line, nullptr, 16));
+        if (!_played) return;
+        char dir[96];
+        if (!_groups) {
+            _readSessions(fs, "/sitzungen");
+            return;
         }
-        f.close();
+        const char* cur = _groups->current();
+        _groups->eachAncestorOrSelf([&](const char* level) {
+            if (strcmp(level, cur) == 0) return;
+            HubGroups::dirOf(level, dir, sizeof(dir));
+            strlcat(dir, "/sitzungen", sizeof(dir));
+            _readSessions(fs, dir);
+        });
+        HubGroups::dirOf(cur, dir, sizeof(dir));
+        strlcat(dir, "/sitzungen", sizeof(dir));
+        _readSessions(fs, dir);
+        _groups->eachDescendant([&](const char* level) {
+            HubGroups::dirOf(level, dir, sizeof(dir));
+            strlcat(dir, "/sitzungen", sizeof(dir));
+            _readSessions(fs, dir);
+        });
     }
 
+    // gespielt.txt of every session folder in `dir`.
+    void _readSessions(fs::FS& fs, const char* dir) {
+        File d = fs.open(dir);
+        if (!d || !d.isDirectory()) return;
+        char path[288], line[12];
+        for (File s = d.openNextFile(); s; s = d.openNextFile()) {
+            if (!s.isDirectory()) continue;
+            const char* base = strrchr(s.name(), '/');
+            base = base ? base + 1 : s.name();
+            if (base[0] == '.') continue;
+            snprintf(path, sizeof(path), "%s/%s/gespielt.txt", dir, base);
+            File f = fs.open(path, FILE_READ);
+            if (!f) continue;
+            while (f.available()) {
+                size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
+                line[n] = 0;
+                if (n >= 8) _insertPlayed((uint32_t)strtoul(line, nullptr, 16));
+            }
+            f.close();
+        }
+    }
+
+    // The questions of the current level and of every level above it; the
+    // top level's are the shared catalog in /fragen.
     void _listFiles(fs::FS& fs) {
         _fileCount = 0;
-        File dir = fs.open(kDir);
+        if (!_groups) {
+            _listDir(fs, kDir);
+            return;
+        }
+        char dir[96];
+        _groups->eachAncestorOrSelf([&](const char* level) {
+            HubGroups::dirOf(level, dir, sizeof(dir));
+            strlcat(dir, kDir, sizeof(dir));
+            _listDir(fs, dir);
+        });
+    }
+
+    void _listDir(fs::FS& fs, const char* path) {
+        File dir = fs.open(path);
         if (!dir || !dir.isDirectory()) return;
         for (File f = dir.openNextFile(); f && _fileCount < kMaxFiles; f = dir.openNextFile()) {
             if (f.isDirectory()) continue;
@@ -333,18 +402,15 @@ class HubQuiz {
             const char* base = strrchr(name, '/');
             base = base ? base + 1 : name;
             size_t len = strlen(base);
-            if (len < 6 || len >= sizeof(_files[0]) || strcmp(base + len - 5, ".json") != 0 ||
-                base[0] == '.')
-                continue;
-            strlcpy(_files[_fileCount++], base, sizeof(_files[0]));
+            if (len < 6 || strcmp(base + len - 5, ".json") != 0 || base[0] == '.') continue;
+            int n = snprintf(_files[_fileCount], sizeof(_files[0]), "%s/%s", path, base);
+            if (n > 0 && n < (int)sizeof(_files[0])) _fileCount++;
         }
     }
 
     // The whole file into PSRAM; nullptr when it cannot be read.
     char* _read(fs::FS& fs, uint8_t file, size_t& size) {
-        char path[56];
-        snprintf(path, sizeof(path), "%s/%s", kDir, _files[file]);
-        File f = fs.open(path, FILE_READ);
+        File f = fs.open(_files[file], FILE_READ);
         if (!f) return nullptr;
         size = f.size();
         if (size == 0 || size > kMaxFileBytes) return nullptr;

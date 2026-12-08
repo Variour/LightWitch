@@ -58,6 +58,8 @@
 #endif
 #include "display/HubDevices.h"
 #include "display/HubGame.h"
+#include "display/HubGroups.h"
+#include "display/HubLink.h"
 #include "display/HubLog.h"
 #include "display/HubQuiz.h"
 #include "display/HubUi.h"
@@ -67,8 +69,11 @@ static display::HubUi hubUi;
 static display::HubView hubView;
 static display::HubDevices hubDevices;
 static display::HubGame hubGame;
-static display::HubQuiz* hubQuiz = nullptr;  // makeLarge()
-static display::HubLog* hubLog = nullptr;    // makeLarge()
+static display::HubQuiz* hubQuiz = nullptr;      // makeLarge()
+static display::HubLog* hubLog = nullptr;        // makeLarge()
+static display::HubGroups* hubGroups = nullptr;  // makeLarge()
+static display::HubLink* hubLink = nullptr;      // makeLarge()
+static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 #endif
@@ -1015,11 +1020,18 @@ void setup() {
         uint8_t mac[6];
         WiFi.macAddress(mac);
         hubDevices.begin(&fleetManager, &gameSession, mac);
-        hubQuiz = makeLarge<display::HubQuiz>();
-        hubQuiz->begin([]() { return _sdCard.fs(); });
-        hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz);
+        hubGroups = makeLarge<display::HubGroups>();
+        hubGroups->begin([]() { return _sdCard.fs(); });
         hubLog = makeLarge<display::HubLog>();
-        hubLog->begin([]() { return _sdCard.fs(); });
+        hubLog->begin([]() { return _sdCard.fs(); }, hubGroups);
+        hubQuiz = makeLarge<display::HubQuiz>();
+        hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
+                       [](char* out, size_t len) { return hubLog->playedPath(out, len); });
+        hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz, hubGroups);
+        hubLink = makeLarge<display::HubLink>();
+        hubLink->begin(hubQuiz, hubGroups);
+        hubLinkChain.begin(hubLink, &linkChain);
+        gameSession.setLinkExtension(&hubLinkChain);
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
@@ -1498,7 +1510,9 @@ void loop() {
         hubView.fillSession(b, gameSession.isBridge(), gameSession.gatewayActive(),
                             now - hubSessionAt, now);
         hubDevices.fill(hubView, b, now);
+        hubGroups->tick();
         hubGame.fillView(hubView);
+        if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubLog->tick(hubView, now);
         hubDevices.tick(now);
         hubGame.tick(now);

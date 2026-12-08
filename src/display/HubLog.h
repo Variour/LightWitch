@@ -6,15 +6,18 @@
 
 #include "../logging/Logger.h"
 #include "../timesync/TimeSync.h"
+#include "HubGroups.h"
 #include "HubView.h"
 
 namespace display {
 
 // The session log on the SD card (owner, 2026-12-07): every session gets its
-// own file in /protokoll with one row per round, the result and, for a
-// question from the catalog, the question, its answers and the solution.
-// The file is named by date and content, for example
-// "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden.csv",
+// own folder in sitzungen of its group level (HubGroups; /sitzungen without a
+// group) with protokoll.csv, one row per round with the result and, for a
+// question from the catalog, the question, its answers and the solution, and
+// gespielt.txt, the questions it asked (HubQuiz). The folder is named by date
+// and content, for example
+// "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden",
 // and renamed as the session grows. Without a clock (no WLAN, no peer with
 // the time) the name starts with "Ohne Datum" and a running number.
 // Anonymous devices appear as "anonym"; the log holds sums, never who
@@ -23,8 +26,9 @@ class HubLog {
    public:
     using FsFn = fs::FS* (*)();
 
-    void begin(FsFn fs) {
+    void begin(FsFn fs, const HubGroups* groups) {
         _fs = fs;
+        _groups = groups;
         Preferences p;
         if (!p.begin(kNvs, true)) return;
         _seq = p.getUShort("seq", 0);
@@ -39,6 +43,7 @@ class HubLog {
             _lastId = p.getUShort("last", 0);
             _lastSig = p.getUInt("lsig", 0);
             p.getString("name", _name, sizeof(_name));
+            p.getString("dir", _dir, sizeof(_dir));
         }
         p.end();
     }
@@ -66,9 +71,22 @@ class HubLog {
         _trackRound(v, now);
     }
 
+    // The running session's gespielt.txt (its folder is made), false
+    // without a session or card.
+    bool playedPath(char* out, size_t len) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!_on || !fs) return false;
+        if (!_name[0]) {
+            _makeName(millis(), _name, sizeof(_name));
+            _save(millis());
+        }
+        snprintf(out, len, "%s/%s/gespielt.txt", _dir, _name);
+        HubGroups::makeDirs(*fs, out);
+        return true;
+    }
+
    private:
     static constexpr const char* kNvs = "hublog";
-    static constexpr const char* kDir = "/protokoll";
     static constexpr uint32_t kSettleMs = 60000;  // closed without a result: write
     static constexpr uint8_t kRace = 4;
 
@@ -104,6 +122,8 @@ class HubLog {
     };
 
     FsFn _fs = nullptr;
+    const HubGroups* _groups = nullptr;
+    char _dir[96] = "/sitzungen";  // the level's session folders
     bool _on = false;
     uint16_t _sessionId = 0;
     uint16_t _storedSession = 0;
@@ -118,7 +138,7 @@ class HubLog {
     bool _console = false;
     uint16_t _lastId = 0;  // last written round, with its signature
     uint32_t _lastSig = 0;
-    char _name[160] = "";  // file name in kDir, "" = not written yet
+    char _name[128] = "";  // the session's folder in _dir, "" = none yet
     Rec _rec = {};
     char _line[1600];
 
@@ -145,6 +165,8 @@ class HubLog {
         _rounds = 0;
         _console = v.console;
         _name[0] = 0;
+        HubGroups::dirOf(_groups ? _groups->current() : "", _dir, sizeof(_dir));
+        strlcat(_dir, "/sitzungen", sizeof(_dir));
         _lastId = 0;
         _lastSig = 0;
         _no = ++_seq;
@@ -180,6 +202,7 @@ class HubLog {
         p.putUShort("last", _lastId);
         p.putUInt("lsig", _lastSig);
         p.putString("name", _name);
+        p.putString("dir", _dir);
         p.end();
     }
 
@@ -200,8 +223,8 @@ class HubLog {
         r.correct = v.correct;
         r.keyMask = v.keyMask;
         r.anonymous = r.anonymous || v.anonymous;
-        if (!r.hasQ && v.quizAsking && v.quizQ) {
-            r.q = *v.quizQ;
+        if (!r.hasQ && v.roundQ) {
+            r.q = *v.roundQ;
             r.hasQ = true;
         }
         bool closed = v.phase == game::Phase::Closed;
@@ -424,9 +447,9 @@ class HubLog {
         fs::FS* fs = _fs ? _fs() : nullptr;
         if (!fs) return false;
         if (!_name[0]) _makeName(now, _name, sizeof(_name));
-        if (!fs->exists(kDir)) fs->mkdir(kDir);
-        char path[sizeof(_name) + 16];
-        snprintf(path, sizeof(path), "%s/%s", kDir, _name);
+        char path[sizeof(_name) + sizeof(_dir) + 16];
+        snprintf(path, sizeof(path), "%s/%s/protokoll.csv", _dir, _name);
+        HubGroups::makeDirs(*fs, path);
         bool fresh = !fs->exists(path);
         File f = fs->open(path, FILE_APPEND);
         if (!f) {
@@ -500,7 +523,7 @@ class HubLog {
         return true;
     }
 
-    // "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden.csv"
+    // "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden"
     void _makeName(uint32_t now, char* out, size_t len) const {
         char head[40];
         if (_startEpoch) {
@@ -517,12 +540,12 @@ class HubLog {
         else
             snprintf(people, sizeof(people), "%u Teilnehmende", _members);
         uint32_t min = (_elapsedS(now) + 30) / 60;
-        snprintf(out, len, "%s %s, %s, %lu min, %u %s.csv", head,
+        snprintf(out, len, "%s %s, %s, %lu min, %u %s", head,
                  _console ? "Konsolen-Sitzung" : "Standalone-Sitzung", people, (unsigned long)min,
                  _rounds, _rounds == 1 ? "Runde" : "Runden");
     }
 
-    // The file's name follows the session: date, people, length, rounds.
+    // The folder's name follows the session: date, people, length, rounds.
     void _rename() {
         if (!_name[0]) return;
         fs::FS* fs = _fs ? _fs() : nullptr;
@@ -530,9 +553,9 @@ class HubLog {
         char name[sizeof(_name)];
         _makeName(millis(), name, sizeof(name));
         if (strcmp(name, _name) == 0) return;
-        char from[sizeof(_name) + 16], to[sizeof(_name) + 16];
-        snprintf(from, sizeof(from), "%s/%s", kDir, _name);
-        snprintf(to, sizeof(to), "%s/%s", kDir, name);
+        char from[sizeof(_name) + sizeof(_dir) + 2], to[sizeof(_name) + sizeof(_dir) + 2];
+        snprintf(from, sizeof(from), "%s/%s", _dir, _name);
+        snprintf(to, sizeof(to), "%s/%s", _dir, name);
         if (fs->exists(to) || !fs->exists(from) || !fs->rename(from, to)) return;
         strlcpy(_name, name, sizeof(_name));
     }

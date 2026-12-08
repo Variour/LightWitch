@@ -19,13 +19,15 @@ esp32c5-hub, esp32s3-hub) have the link; the esp32c3 build does not.
 | `config` | 0 | any device | WiFi list, charge target, maintenance AP |
 | `test` | 0 | any device | factory test |
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
+| `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
 
 - `link hello` makes the device the bridge until its next restart. Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), and on a hub `"hub"` for the `game hub` lines (see "The
-  hub's own actions").
+  hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
+  (hub as bridge)").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
   `hello`, a soft white pulse runs from the USB-C end down the column over the
   device's own colours (`config look`), or over blue without them.
@@ -1113,6 +1115,35 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   returns the mean IBUS, IBAT and VBUS of the charger ADC samples; `ok`
   is `false` without samples.
 - The link closing ends a running test.
+
+## `hub` (hub as bridge)
+
+The hub logs every session on its SD card and keeps, per group, which
+catalog questions were played (docs/hub.md, "Groups on the SD card" and
+"Session log"). Send `hub question` for each catalog question a round asks:
+the hub logs the question with the round and counts it as played in the
+group picked at the hub.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"hub","cmd":"question","id":1,"round":51234,"qid":"z-x-001","question":"…","answers":["…","…","…"],"correct":2,"category":"…","solution":"…"}` | `{"ns":"hub","ev":"question","id":1,"round":51234,"known":false}` |
+| `{"ns":"hub","cmd":"group","id":2}` | `{"ns":"hub","ev":"group","id":2,"name":"Schule/5A"}` |
+
+- `question`: send it right before or after the `game round` of that round,
+  before the round closes. `round` is the id from `game round`, `qid` the
+  catalog's `round.id` (1-47 bytes). `question` and `answers` (2-4, in the
+  catalog's order) are required; `correct` (1 to the number of answers),
+  `category` and `solution` are optional. The hub logs the answers by
+  direction as the console's answer slots place them (two answers on Up and
+  Down). It keeps the texts for its log only and cuts them to 203 bytes
+  (question), 83 (each answer), 31 (category) and 127 (solution). Keep the
+  whole line within 512 bytes; leave `solution` out when it does not fit.
+- `known`: `true` when the picked group, a group above it or a group below
+  it already played the question. The hub counts it as played either way.
+- `group`: the level picked at the hub as a path below `/gruppen` on the
+  card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
+  event without `id` after `hello` and whenever the level changes; the level
+  changes only between sessions.
 
 ## `mesh` (any device)
 

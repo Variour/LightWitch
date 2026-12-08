@@ -143,6 +143,19 @@ struct HubView {
     QuizCat quizCats[kQuizCats] = {};
     uint8_t quizCatCount = 0;
     const QuizQuestion* quizQ = nullptr;
+    // The question the running round asks: the quiz mode's or the one the
+    // console sent (`hub question`), nullptr = unknown.
+    const QuizQuestion* roundQ = nullptr;
+
+    // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
+    // "" = the top level; every level with its last part and depth.
+    static constexpr uint8_t kGroups = 48;
+    const char* group = "";
+    bool groupCard = false;
+    uint8_t groupCount = 0;
+    const char* groups[kGroups] = {};
+    uint8_t groupDepth[kGroups] = {};
+    int16_t groupAt = -1;  // index of the current level, -1 = top level
 
     // Pairing (Lehrer anlernen)
     bool pairing = false;
@@ -311,6 +324,8 @@ struct HubCmd {
         QuizStop,
         QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
         QuizReset,  // a: category id; its played questions come again
+        GroupPick,  // a: index in HubView::groups, 0xFF = no group
+        GroupNew,   // a new folder "Gruppe N", picked at once
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

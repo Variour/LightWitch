@@ -67,13 +67,49 @@ Nein for a vote, Schnellrunde for buzzing, 3 or 4 answers for a question with
 options. The answers sit on the cross in the answer colours: up green, right
 blue, down red, left yellow.
 
-## Session log
+## Groups on the SD card
 
-The hub writes every session to the SD card, one file per session in the
-folder `protokoll`, named by date, kind and content:
+Pick a group before a session, for example one per school class, so that
+each group gets every question once. Groups are folders in `/gruppen` on the
+card and can sit inside each other, up to four levels deep:
 
 ```
-protokoll/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden.csv
+/fragen/                                   the catalog (top level)
+/sitzungen/<Sitzung>/                      sessions without a group
+/gruppen/Schule/fragen/                    the school's own questions
+/gruppen/Schule/sitzungen/<Sitzung>/       sessions of the whole school
+/gruppen/Schule/5A/fragen/                 the class's own questions
+/gruppen/Schule/5A/sitzungen/<Sitzung>/    the class's sessions
+/gruppen/Schule/5B/...
+```
+
+- On the Live tab tap the "Gruppe" line before "Sitzung starten" and pick a
+  level. "Ohne Gruppe" is the top level. "Neue Gruppe" makes a folder
+  "Gruppe N" inside the picked level; rename it on a computer.
+- The hub stays on the picked level after a restart. The level changes only
+  between sessions.
+- A level plays the questions in its own `fragen` folder and in the `fragen`
+  folders of every level above it: 5A plays the catalog, the school's
+  questions and its own.
+- A question counts as played at a level when a session of that level, of a
+  level above it or of a level below it asked it. A meeting of the whole
+  school ("Schule") gets no question that 5A or 5B has seen; 5A gets none that
+  the school asked; 5B still gets the questions only 5A played. "Ohne Gruppe"
+  counts every session on the card.
+- Delete a session's folder to bring its questions back, for example after a
+  test session.
+- Questions a console asks count the same way when the console sends them
+  to the hub (`hub question`, see [usb-link.md](usb-link.md)).
+
+## Session log
+
+The hub writes every session to the SD card, one folder per session in the
+`sitzungen` folder of the picked level, named by date, kind and content:
+
+```
+sitzungen/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden/
+    protokoll.csv
+    gespielt.txt
 ```
 
 The name grows with the session (participants, minutes, rounds) and says
@@ -81,15 +117,18 @@ The name grows with the session (participants, minutes, rounds) and says
 hub gets over WLAN or from a buzzer that has the time; without one the name
 starts with "Ohne Datum" and a running number instead of the date.
 
-Each round is one row (semicolon-separated, opens in Excel or Numbers): time,
-minute in the session, round, kind, anonymous, present, answered, the result
-(the count per direction, the scale's average, or who buzzed and the
-verdict), the right answer and how many had it. A question from the catalog
-adds its id, category, question, answers by direction and solution. A round
-appears twice when its right answer is set more than a minute after it
-closed: the lower row counts. Anonymous devices appear as "anonym"; the log
-holds sums, never who answered what. On the ESP32-S3 hub eject the drive on
-the laptop before the session, so the hub can write to the card.
+`protokoll.csv` holds one row per round (semicolon-separated, opens in Excel
+or Numbers): time, minute in the session, round, kind, anonymous, present,
+answered, the result (the count per direction, the scale's average, or who
+buzzed and the verdict), the right answer and how many had it. A question
+from the catalog adds its id, category, question, answers by direction and
+solution. A round appears twice when its right answer is set more than a
+minute after it closed: the lower row counts. Anonymous devices appear as
+"anonym"; the log holds sums, never who answered what.
+
+`gespielt.txt` lists the session's catalog questions, one hash of the round
+id per line. On the ESP32-S3 hub eject the drive on the laptop before the
+session, so the hub can write to the card.
 
 ## Quiz at the hub
 
@@ -99,7 +138,8 @@ runs its quizzes, and the hub hides the quiz mode.
 
 1. Copy the folder `fragen` of the quiz console into the top folder of the
    SD card (`/fragen` with its `.json` files) and switch the hub on. On the
-   ESP32-S3 hub copy it to the USB drive and eject the drive.
+   ESP32-S3 hub copy it to the USB drive and eject the drive. Put a group's
+   own questions (same format) into the group's `fragen` folder.
 2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
    rounds) or "Frage aus dem Katalog" in the round picker, pick the level
    and a category. "Alle Kategorien" mixes every
@@ -131,11 +171,11 @@ levels (`stufe`) `familie` and `standard`, without the themes religion,
 politik, drogen and sex and without questions that carry an end date
 (`gueltig_bis`).
 
-Every question comes once. The hub notes the played questions on the card in
-`/fragen-gespielt.txt` (one hash of the round id per line), so this holds
-after a restart and for a new copy of the catalog. When a category is played
-out, "Von vorn" brings its questions back; delete the file to bring all of
-them back.
+Every question comes once per group (see "Groups on the SD card"). The hub
+notes each question in the session's `gespielt.txt`, so this holds after a
+restart and for a new copy of the catalog. When a category is played out,
+"Von vorn" brings its questions back until the hub restarts or another group
+is picked; delete session folders to bring their questions back for good.
 
 ## Devices
 

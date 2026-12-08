@@ -7,6 +7,7 @@
 #include "../game/GameManager.h"
 #include "../mesh/MeshRoute.h"
 #include "HubDevices.h"
+#include "HubGroups.h"
 #include "HubQuiz.h"
 #include "HubView.h"
 
@@ -21,7 +22,9 @@ namespace display {
 // reported as `game hub` lines (`did`), next and back as wishes (`do`).
 class HubGame : public game::Bridge::Listener {
    public:
-    void begin(GameManager* game, HubDevices* devs, meshnet::Router* mesh, HubQuiz* quiz) {
+    void begin(GameManager* game, HubDevices* devs, meshnet::Router* mesh, HubQuiz* quiz,
+               HubGroups* groups) {
+        _groups = groups;
         _game = game;
         _devs = devs;
         _mesh = mesh;
@@ -128,6 +131,13 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::QuizLevel:
                 if (c.a <= (uint8_t)HubQuiz::Level::Hardcore) _setQuizLevel(c.a);
                 return;
+            case HubCmd::Kind::GroupPick:
+                // A session belongs to one group: pick it before the session.
+                if (_groups && !_session()) _groups->select(c.a);
+                return;
+            case HubCmd::Kind::GroupNew:
+                if (_groups && !_session()) _groups->create();
+                return;
             case HubCmd::Kind::QuizReset:
                 if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
                 _quizEmpty = false;
@@ -193,6 +203,7 @@ class HubGame : public game::Bridge::Listener {
     HubDevices* _devs = nullptr;
     meshnet::Router* _mesh = nullptr;
     HubQuiz* _quiz = nullptr;
+    HubGroups* _groups = nullptr;
 
     // Quiz mode: questions from the card until stopped (HubQuiz).
     bool _quizOn = false;
@@ -719,6 +730,16 @@ class HubGame : public game::Bridge::Listener {
     }
 
     void _fillQuiz(HubView& v) const {
+        v.group = _groups ? _groups->current() : "";
+        v.groupCard = _groups && _groups->cardPresent();
+        v.groupCount = 0;
+        v.groupAt = -1;
+        if (_groups)
+            for (uint8_t i = 0; i < _groups->count() && i < HubView::kGroups; i++) {
+                if (strcmp(_groups->path(i), v.group) == 0) v.groupAt = i;
+                v.groupDepth[v.groupCount] = _groups->depth(i);
+                v.groups[v.groupCount++] = _groups->name(i);
+            }
         v.quizOn = _quizOn;
         v.quizLevel = (uint8_t)_quizLevel;
         v.quizCat = _quizCat;
@@ -726,6 +747,7 @@ class HubGame : public game::Bridge::Listener {
         v.quizEmpty = _quizEmpty;
         v.quizAsking = _quizAsking();
         v.quizQ = _quiz && v.quizAsking ? &_quiz->question() : nullptr;
+        v.roundQ = v.quizQ;
         v.quizCatCount = 0;
         if (!_quiz) {
             v.quizState = 0;

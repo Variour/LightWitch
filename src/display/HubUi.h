@@ -189,6 +189,7 @@ class HubUi {
         Pair,
         Settings,
         Quiz,
+        Group,
     };
 
     enum class Act : uint8_t {
@@ -211,6 +212,7 @@ class HubUi {
         Card,
         PickAnon,
         QuizPage,
+        GroupPage,
     };
 
     struct Hit {
@@ -235,6 +237,7 @@ class HubUi {
     uint16_t _devPage = 0;
     uint16_t _meshPage = 0;
     uint8_t _quizPage = 0;
+    uint8_t _groupPage = 0;
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
     bool _dirty = true;
@@ -333,10 +336,12 @@ class HubUi {
                     _sheet = Sheet::None;
                     _page = Page::Live;
                 }
+                if (h.cmd.kind == HubCmd::Kind::GroupPick) _sheet = Sheet::None;
                 return;
             case Act::Sheet:
                 _sheet = (Sheet)h.a;
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
+                if (_sheet == Sheet::Group) _groupPage = 0;
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherList) {
@@ -364,6 +369,9 @@ class HubUi {
                 return;
             case Act::MeshPage:
                 _meshPage++;
+                return;
+            case Act::GroupPage:
+                _groupPage = h.a;
                 return;
             case Act::QuizPage:
                 _quizPage = h.a;
@@ -1025,6 +1033,9 @@ class HubUi {
             case Sheet::Quiz:
                 _drawQuizPick(v);
                 break;
+            case Sheet::Group:
+                _drawGroupPick(v);
+                break;
             default:
                 switch (_page) {
                     case Page::Devices:
@@ -1207,6 +1218,114 @@ class HubUi {
     }
 
     // "Lehrer: Wal (7)" with the double circle, as a button to add one.
+    // "Schule / 5A", "Ohne Gruppe" for the top level.
+    static void _groupText(const char* path, char* out, size_t len) {
+        if (!path[0]) {
+            strlcpy(out, "Ohne Gruppe", len);
+            return;
+        }
+        size_t at = 0;
+        for (const char* p = path; *p && at + 4 < len; p++) {
+            if (*p == '/') {
+                memcpy(out + at, " / ", 3);
+                at += 3;
+            } else {
+                out[at++] = *p;
+            }
+        }
+        out[at] = 0;
+    }
+
+    // Cuts `s` (UTF-8, room for 3 more bytes) until it fits `w` pixels,
+    // with "…" at the cut.
+    void _fitText(const AaFont& f, char* s, int16_t w) {
+        if (_w(f, s) <= w) return;
+        size_t l = strlen(s);
+        while (l > 0) {
+            do l--;
+            while (l > 0 && ((uint8_t)s[l] & 0xC0) == 0x80);
+            memcpy(s + l, "…", 4);
+            if (_w(f, s) <= w) return;
+        }
+    }
+
+    // The group's path for `w` pixels: "Schule / 5A", else only "5A".
+    void _groupFit(const AaFont& f, const char* path, char* out, size_t len, int16_t w) {
+        _groupText(path, out, len);
+        if (_w(f, out) <= w) return;
+        const char* leaf = strrchr(path, '/');
+        if (leaf) strlcpy(out, leaf + 1, len);
+        _fitText(f, out, w);
+    }
+
+    // A folder: tab and body.
+    void _folder(int16_t x, int16_t y, uint16_t c) {
+        _fill(x, y, 9, 3, c);
+        _rect(x, y + 3, 20, 13, c);
+        _rect(x + 1, y + 4, 18, 11, c);
+    }
+
+    // The group level the next session plays at (owner, 2026-12-07); picked
+    // before a session.
+    void _groupLine(const HubView& v, int16_t y, bool change) {
+        char buf[64];
+        _rect(kPad, y, W - 2 * kPad, 40, kLine);
+        _folder(kPad + 10, y + 12, v.group[0] ? kText2 : kGrey);
+        _label(kPad + 42, y + 17, "GRUPPE");
+        _groupFit(kOzBodyBold, v.group, buf, sizeof(buf) - 3, W - 2 * kPad - 42 - 80);
+        _textL(kOzBodyBold, kPad + 42, y + 34, buf, v.group[0] ? kText : kMuted);
+        if (!change) return;
+        _textR(kOzLabel, W - kPad - 12, y + 26, "ÄNDERN", kAmber, 1);
+        _hit(kPad, y, W - 2 * kPad, 40, Act::Sheet, (uint8_t)Sheet::Group);
+    }
+
+    // The group levels on the card, the top level first; tapping one picks it.
+    void _drawGroupPick(const HubView& v) {
+        char buf[64];
+        _title("Gruppe", true);
+        if (!v.groupCard) {
+            _textL(kOzBody, kPad, kBodyY + 96, "Keine SD-Karte.", kText);
+            _textL(kOzSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
+                   kMuted);
+            _textL(kOzSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", kMuted);
+            return;
+        }
+        _textL(kOzSmall, kPad, kBodyY + 60, "Gespielt zählt für die Ebene, darunter und darüber.",
+               kMuted);
+        const int16_t rowH = 36, step = 40, top = kBodyY + 70;
+        const uint8_t perPage = 5;
+        uint8_t count = (uint8_t)(v.groupCount + 1);
+        uint8_t pages = (uint8_t)((count + perPage - 1) / perPage);
+        if (_groupPage >= pages) _groupPage = 0;
+        for (uint8_t k = 0; k < perPage; k++) {
+            uint8_t at = (uint8_t)(_groupPage * perPage + k);
+            if (at >= count) break;
+            int16_t y = top + k * step;
+            bool cur = at == 0 ? v.groupAt < 0 : v.groupAt == at - 1;
+            uint8_t depth = at == 0 ? 0 : (uint8_t)(v.groupDepth[at - 1] + 1);
+            int16_t x = kPad + depth * 16;
+            bool down = _pressed(kPad, y, W - 2 * kPad, rowH);
+            _fill(kPad, y, W - 2 * kPad, rowH, down ? kLine2 : cur ? kPanel : kBg);
+            _rect(kPad, y, W - 2 * kPad, rowH, cur ? kAmber : kLine2);
+            _folder(x + 10, y + 10, cur ? kAmber : kText2);
+            strlcpy(buf, at == 0 ? "Ohne Gruppe" : v.groups[at - 1], sizeof(buf) - 3);
+            _fitText(kOzBodyBold, buf, W - kPad - x - 48);
+            _textL(kOzBodyBold, x + 40, y + 24, buf, kText);
+            Hit* h = _hit(kPad, y, W - 2 * kPad, rowH, Act::Cmd);
+            if (h) h->cmd = _cmd(HubCmd::Kind::GroupPick, at == 0 ? 0xFF : (uint8_t)(at - 1));
+        }
+        int16_t by = kTabY - 52;
+        int16_t nw = pages > 1 ? W - 2 * kPad - 136 : W - 2 * kPad;
+        _cmdButton(kPad, by, nw, 44, "Neue Gruppe", Btn::Secondary, _cmd(HubCmd::Kind::GroupNew));
+        if (pages > 1) {
+            _arrowButton(W - kPad - 128, by, 60, 44, 0, _groupPage > 0, (uint8_t)(_groupPage - 1),
+                         Act::GroupPage);
+            _arrowButton(W - kPad - 60, by, 60, 44, 2, _groupPage + 1 < pages,
+                         (uint8_t)(_groupPage + 1), Act::GroupPage);
+        }
+        _textL(kOzSmall, kPad, by - 8, "Neue Gruppe kommt in die gewählte Ebene.", kMuted);
+    }
+
     void _teacherLine(const HubView& v, int16_t y) {
         uint8_t count;
         const HubDev* t = _firstTeacher(v, count);
@@ -1234,22 +1353,23 @@ class HubUi {
 
     void _drawReady(const HubView& v) {
         char buf[48];
-        _logo(kOzLogoBig, kOzLogoBigSize, (W - kOzLogoBigSize) / 2, kBodyY + 18, kText2);
-        _textC(kOzTitle, W / 2, kBodyY + 176, "Bereit", kText);
+        _logo(kOzLogoBig, kOzLogoBigSize, (W - kOzLogoBigSize) / 2, kBodyY + 6, kText2);
+        _textC(kOzTitle, W / 2, kBodyY + 160, "Bereit", kText);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone) near++;
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
-        _textC(kOzBody, W / 2, kBodyY + 200, buf, kMuted);
-        _teacherLine(v, kBodyY + 220);
+        _textC(kOzBody, W / 2, kBodyY + 182, buf, kMuted);
+        _groupLine(v, kBodyY + 192, true);
+        _teacherLine(v, kBodyY + 238);
         if (v.console) {
-            _textC(kOzBody, W / 2, kBodyY + 292, "Die Konsole startet die Sitzung.", kMuted);
+            _textC(kOzBody, W / 2, kBodyY + 316, "Die Konsole startet die Sitzung.", kMuted);
         } else {
             int16_t qw = 116, sw = W - 2 * kPad - qw - 8;
-            _cmdButton(kPad, kBodyY + 274, sw, 64, "Sitzung starten", Btn::Primary,
+            _cmdButton(kPad, kBodyY + 286, sw, 56, "Sitzung starten", Btn::Primary,
                        _cmd(HubCmd::Kind::SessionStart));
-            _button(kPad + sw + 8, kBodyY + 274, qw, 64, "Quizmodus", Btn::Secondary, Act::Sheet,
+            _button(kPad + sw + 8, kBodyY + 286, qw, 56, "Quizmodus", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::Quiz);
         }
     }
@@ -1264,6 +1384,12 @@ class HubUi {
             snprintf(buf, sizeof(buf),
                      v.round ? "PAUSE NACH RUNDE %u" : "BEREIT FÜR DIE ERSTE RUNDE", v.roundNo);
             _label(kPad, y, buf);
+        }
+        if (v.group[0]) {
+            // The group level of the session, at the right.
+            char g[48];
+            _groupFit(kOzSmall, v.group, g, sizeof(g) - 3, 130);
+            _textR(kOzSmall, W - kPad, y, g, kMuted);
         }
         // Big count of who is in.
         snprintf(buf, sizeof(buf), "%u", v.present);
