@@ -66,7 +66,7 @@ class DirectTilt {
         if (m < kMinG) return false;
         int8_t nx = _value(_dot(_s, _r) / m), ny = _value(_dot(_s, _f) / m);
         uint32_t since = now - _sentAt;
-        bool moved = _abs(nx - _x) >= kDirectTiltStep || _abs(ny - _y) >= kDirectTiltStep;
+        bool moved = _dist(nx - _x) >= kDirectTiltStep || _dist(ny - _y) >= kDirectTiltStep;
         if (_sent && since < kDirectTiltRefreshMs && !(moved && since >= 1000u / _hz)) return false;
         _x = x = nx;
         _y = y = ny;
@@ -94,7 +94,7 @@ class DirectTilt {
     static float _dot(const float* a, const float* b) {
         return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     }
-    static int _abs(int v) { return v < 0 ? -v : v; }
+    static int _dist(int v) { return v < 0 ? -v : v; }
 
     // The logical right key's direction in sensor axes (Lage.h: as seen
     // from the front in hochkant, +X toward the left edge, +Y toward USB-C).
