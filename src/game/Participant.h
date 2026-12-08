@@ -86,6 +86,7 @@ class Participant {
         // A sound from the console (QuizSound, docs/sound.md): a sound::Cue,
         // or count steps with cue 0. Unset on devices without a piezo.
         std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)> sound;
+        std::function<caps::Ident()> ident;  // version, board, capabilities
     };
 
     struct Round {
@@ -1909,6 +1910,7 @@ class Participant {
         // the hub counts as that); high nibble: the key mapping in use
         // (hochkant until one is chosen).
         m.lage = (uint8_t)((uint8_t)_reportedLage() | (uint8_t)effectiveLage(inputLage()) << 4);
+        if (_io.ident) m.ident = _io.ident();
         _send(&m, sizeof(m));
     }
 

@@ -231,6 +231,14 @@ static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one 
 // shows this long or until a key press, long enough to walk past every device.
 static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;
 
+// Auto-update (owner, 2026-12-08, docs/protocol.md "Versions and updates"):
+// a Buzzerboard on release firmware with auto-update on looks for a newer
+// release kAutoFirstMs after the start, then every kAutoPeriodMs, and only
+// after kAutoIdleMs without a key press, outside a session and standby.
+static constexpr uint32_t kAutoFirstMs = 10UL * 60UL * 1000UL;
+static constexpr uint32_t kAutoPeriodMs = 24UL * 60UL * 60UL * 1000UL;
+static constexpr uint32_t kAutoIdleMs = 10UL * 60UL * 1000UL;
+
 // ── Standby radio ────────────────────────────────────────────────────────────
 // firmware: ESP-NOW listens kStandbyWakeWindowMs of every kStandbyWakeIntervalMs.
 static constexpr uint16_t kStandbyWakeIntervalMs = 1000;

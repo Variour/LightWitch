@@ -44,11 +44,12 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;      // plays visibly (playsVisibly)
-        bool chosen;     // the player chose name or anonymous
-        bool teacher;    // the teacher device (kStatusTeacher)
-        uint8_t lage;    // Lage it stands in, 0 = unknown
-        uint8_t keymap;  // Lage of its key mapping, 0 = not reported (older firmware)
+        bool named;         // plays visibly (playsVisibly)
+        bool chosen;        // the player chose name or anonymous
+        bool teacher;       // the teacher device (kStatusTeacher)
+        uint8_t lage;       // Lage it stands in, 0 = unknown
+        uint8_t keymap;     // Lage of its key mapping, 0 = not reported (older firmware)
+        caps::Ident ident;  // zero: not reported (older firmware)
     };
 
     struct Listener {
@@ -84,6 +85,7 @@ class Bridge {
         uint16_t lastSeq;
         uint8_t lage;        // from the last status, 0 = unknown
         uint8_t keymap;      // key mapping from the last status, 0 = not reported
+        caps::Ident ident;   // from the last status, zero = not reported
         bool named;          // from the last status: plays visibly (playsVisibly)
         bool chosen;         // from the last status: the player chose
         bool teacher;        // from the last status (kStatusTeacher)
@@ -1786,6 +1788,7 @@ class Bridge {
             j.teacher = (m.flags & kStatusTeacher) != 0;
             j.lage = lage;
             j.keymap = keymap;
+            j.ident = m.ident;
             _listener->onJoin(j);
             return;
         }
@@ -1807,6 +1810,7 @@ class Bridge {
         dv.hasStatus = true;
         dv.seenAt = _rxNow;
         dv.fw = m.fwBuild;
+        dv.ident = m.ident;
         dv.proto = m.h.proto;
         dv.battery = m.battery;
         dv.charging = (m.flags & kStatusCharging) != 0;

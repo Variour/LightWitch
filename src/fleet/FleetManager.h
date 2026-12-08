@@ -14,6 +14,7 @@
 #include "../buttons/ButtonRoles.h"
 #include "../config/BoardProfile.h"
 #include "../config/Config.h"
+#include "../config/Identity.h"
 #include "../config/LightLevel.h"
 #include "../game/GameManager.h"
 #include "../game/RxRing.h"
@@ -94,6 +95,7 @@ class FleetManager {
                 (l.count == 0 || l.count == fleet::kLookLeds))
                 _look = l;
             _parked = p.getBool(KEY_PARKED, false);
+            _autoUpdate = p.getBool(KEY_AUTO, true);
             p.end();
         }
     }
@@ -213,7 +215,10 @@ class FleetManager {
         // Dimmed mode: every press brings the brightness back; the press that
         // ends the dimmed mode does only that, as a standby wake.
         bool dimWake = pressed && _dim.dimmed();
-        if (pressed) _dim.wake(millis());
+        if (pressed) {
+            _dim.wake(millis());
+            _inputAt = millis();
+        }
         // R2, active and outside a session: the battery level for
         // kBatteryOverlayMs (Timo, 2026-11-09).
         if (k == game::Key::R2 && pressed && !dimWake && _led && _managed() &&
@@ -330,6 +335,7 @@ class FleetManager {
         _sender.tick(now);
         _tickSweep(now);
         _tickUpdate();
+        _tickAutoUpdate(now, session);
         if (_updResult != fleet::UpdateResult::None && (int32_t)(now - _updResultUntil) >= 0)
             _updResult = fleet::UpdateResult::None;
         if (sample) _testSample();
@@ -411,7 +417,7 @@ class FleetManager {
     // The hub's displays, drawn over a game session too: identify, pairing
     // progress, dark, parked.
     bool overridesLeds() const {
-        return _led && !_test.running() && !_upd.running &&
+        return _led && !_test.running() && !_updShowing() &&
                (_identifying() || _pairShowing() || _dark || _parked);
     }
 
@@ -419,7 +425,7 @@ class FleetManager {
     // charging, standby, switched off on USB, the battery overlay, the
     // device's own colours.
     bool ownsLeds() const {
-        return _led && (_test.running() || _upd.running || channelSweep() || overridesLeds() ||
+        return _led && (_test.running() || _updShowing() || channelSweep() || overridesLeds() ||
                         _updResult != fleet::UpdateResult::None ||
                         _ps.state() != fleet::State::Active || _levelShowing || _offLevel() ||
                         _batteryOverlay() || _gatewayShowing() || _lookShowing());
@@ -434,7 +440,7 @@ class FleetManager {
             _test.frame(
                 now, px,
                 _displayLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : _displayLevel());
-        else if (_upd.running || channelSweep())
+        else if (_updShowing() || channelSweep())
             fleet::renderUpdate(_upd.pct, now, px, _displayLevel());
         else if (_identifying())
             _renderIdentify(now, px);
@@ -506,6 +512,7 @@ class FleetManager {
     static constexpr const char* KEY_TARGET = "target";
     static constexpr const char* KEY_LOOK = "look";
     static constexpr const char* KEY_PARKED = "parked";
+    static constexpr const char* KEY_AUTO = "autoupd";
 
     Io _io;
     PowerManager* _power = nullptr;
@@ -590,6 +597,9 @@ class FleetManager {
     // The hub's device ops (owner, 2026-12-07).
     InfoFn _infoFn;
     bool _parked = false;         // NVS KEY_PARKED
+    bool _autoUpdate = true;      // NVS KEY_AUTO
+    uint32_t _autoAt = 0;         // next auto-update look, 0 = not planned yet
+    uint32_t _inputAt = 0;        // last key press
     bool _dark = false;           // op light 0, until op light 1 or a restart
     uint32_t _identifyUntil = 0;  // 0 = no identify blink
     uint32_t _identifyFrom = 0;
@@ -604,7 +614,8 @@ class FleetManager {
 
     struct UpdateRun {
         bool running = false;
-        bool launched = false;  // Updater::installSourceAsync() was called
+        bool launched = false;   // Updater::installSourceAsync() was called
+        bool automatic = false;  // auto-update: no result on the LEDs, quiet on errors
         fleet::Update state = fleet::Update::Idle;
         uint8_t pct = 0;
         fleet::UpdateError error = fleet::UpdateError::None;
@@ -1093,10 +1104,34 @@ class FleetManager {
                 _pairStart(m.arg, m.pr, now);
                 answer = false;
                 break;
+            case fleet::Op::AutoUpdate:
+                _storeAutoUpdate(m.arg != 0);
+                break;
+            case fleet::Op::Equip:
+                if (!caps::storeEquipment(m.arg, m.pr))
+                    Logger::e("[fleet] equipment %u could not be stored", m.arg);
+                else
+                    Logger::i("[fleet] equipment %u = %u from the hub", m.arg, m.pr);
+                break;
             default:
                 return;
         }
         if (answer) _infoSoon(now);
+    }
+
+    bool _storeAutoUpdate(bool on) {
+        if (on != _autoUpdate) {
+            Preferences p;
+            bool stored = p.begin(NVS_NS, false) && p.putBool(KEY_AUTO, on) > 0;
+            p.end();
+            if (!stored) {
+                Logger::e("[fleet] auto-update setting could not be stored");
+                return false;
+            }
+        }
+        _autoUpdate = on;
+        Logger::i("[fleet] auto-update %s", on ? "on" : "off");
+        return true;
     }
 
     void _setParked(bool on) {
@@ -1153,7 +1188,8 @@ class FleetManager {
                       (session && _game->playsAnonymously() ? fleet::kInfoAnonymous : 0) |
                       (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
                       (session ? fleet::kInfoSession : 0) |
-                      (_identifying() ? fleet::kInfoIdentify : 0) | (_usb() ? fleet::kInfoUsb : 0));
+                      (_identifying() ? fleet::kInfoIdentify : 0) | (_usb() ? fleet::kInfoUsb : 0) |
+                      (_autoUpdate ? fleet::kInfoAutoUpdate : 0));
         m.lage = (uint8_t)((uint8_t)_game->lage() | (uint8_t)_game->lageOverride() << 4);
         m.pair = _pairDone ? fleet::kPairDone : (_pairLen ? _pairStep : 0);
         m.resetReason = (uint8_t)esp_reset_reason();
@@ -1168,6 +1204,7 @@ class FleetManager {
         m.battery = _batteryPercent();
         m.fw = _game->fwBuild();
         strncpy(m.name, Config::get().deviceName, sizeof(m.name));
+        m.ident = caps::own();
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
     }
 
@@ -1279,20 +1316,52 @@ class FleetManager {
     }
 
     // ── Update all ───────────────────────────────────────────────────────────
-    void _startUpdate(fleet::Source src, uint16_t pr) {
+    void _startUpdate(fleet::Source src, uint16_t pr, bool automatic = false) {
         if (_upd.running) return;
-        _updResult = fleet::UpdateResult::None;
-        if (Config::wifiCount() == 0) return _updateFailed(fleet::UpdateError::NoWifi);
-        if (_power->updateBlockReason()) return _updateFailed(fleet::UpdateError::LowBattery);
+        if (!automatic) _updResult = fleet::UpdateResult::None;
+        if (Config::wifiCount() == 0) {
+            if (!automatic) _updateFailed(fleet::UpdateError::NoWifi);
+            return;
+        }
+        if (_power->updateBlockReason()) {
+            if (!automatic) _updateFailed(fleet::UpdateError::LowBattery);
+            return;
+        }
         String tag = src == fleet::Source::Pr ? String("pr-") + pr : String();
         _upd = UpdateRun{};
         _upd.running = true;
+        _upd.automatic = automatic;
         _upd.state = fleet::Update::Checking;
-        Logger::i("[fleet] update from %s", tag.isEmpty() ? "the latest release" : tag.c_str());
-        _wifi->requestTemporary([this, tag]() {
+        Logger::i("[fleet] %supdate from %s", automatic ? "auto-" : "",
+                  tag.isEmpty() ? "the latest release" : tag.c_str());
+        _wifi->requestTemporary([this, tag, automatic]() {
             _upd.launched = true;
-            Updater::installSourceAsync(tag);
+            Updater::installSourceAsync(tag, automatic);
         });
+    }
+
+    // Auto-update: a newer release with the same major version, see
+    // fleet::kAutoFirstMs.
+    // An update on the LEDs: an auto-update shows only once it downloads.
+    bool _updShowing() const {
+        return _upd.running && (!_upd.automatic || _upd.state >= fleet::Update::Downloading);
+    }
+
+    void _tickAutoUpdate(uint32_t now, bool session) {
+        // Buzzerboards only: a hub updates with "update all".
+        if (kHubBuild || !_autoUpdate || !_fleetDevice || _upd.running || session || _parked)
+            return;
+        if (fwver::channelOf(caps::own().fw) != fwver::Channel::Release) return;
+        if (_autoAt == 0) {
+            _autoAt = now + fleet::kAutoFirstMs;
+            return;
+        }
+        if ((int32_t)(now - _autoAt) < 0 || now - _inputAt < fleet::kAutoIdleMs) return;
+        if (_test.running() || _game->isBridge() ||
+            (_managed() && _ps.state() == fleet::State::Standby))
+            return;
+        _autoAt = now + fleet::kAutoPeriodMs;
+        _startUpdate(fleet::Source::Release, 0, true);
     }
 
     void _updateFailed(fleet::UpdateError e) {
@@ -1375,11 +1444,13 @@ class FleetManager {
                 _upd.state = fleet::Update::Installing;
                 _upd.pct = 100;
                 return;
-            case Updater::State::Idle:
+            case Updater::State::Idle: {
                 Logger::i("[fleet] update: this build is installed already");
+                bool automatic = _upd.automatic;
                 _upd = UpdateRun{};
-                _showResult(fleet::UpdateResult::Current, millis());
+                if (!automatic) _showResult(fleet::UpdateResult::Current, millis());
                 break;
+            }
             case Updater::State::Error: {
                 fleet::UpdateError e = fleet::UpdateError::Failed;
                 if (st.error && strcmp(st.error, "not connected to WiFi") == 0)
@@ -1393,7 +1464,10 @@ class FleetManager {
                 else if (st.fail == Updater::Fail::Download)
                     e = fleet::UpdateError::Download;
                 if (st.error) Logger::w("[fleet] update: %s", st.error);
-                _updateFailed(e);
+                if (_upd.automatic)
+                    _upd = UpdateRun{};
+                else
+                    _updateFailed(e);
                 break;
             }
         }
@@ -1480,6 +1554,14 @@ class FleetManager {
         io.number = [this]() { return _game->number(); };
         io.setTeacher = [this](bool t) { return _game->storeTeacher(t); };
         io.teacher = [this]() { return _game->teacher(); };
+        io.setSide = [this](bool fitted) {
+            if (!caps::storeEquipment(caps::kEquipSide, fitted)) return false;
+            _infoSoon(millis());
+            return true;
+        };
+        io.setAutoUpdate = [this](bool on) { return _storeAutoUpdate(on); };
+        io.autoUpdate = [this]() { return _autoUpdate; };
+        io.ident = []() { return caps::own(); };
         io.fwBuild = [this]() { return _game->fwBuild(); };
         io.radioBusy = [this]() { return _game->radioQuiet(); };
         io.nonce = []() { return (uint32_t)esp_random(); };

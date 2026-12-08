@@ -60,7 +60,7 @@ static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffe
 // firmware: USB receive buffer, two full lines.
 static constexpr uint16_t kUsbRxBufferBytes = 2 * kLineMax;
 // firmware: longest queued event line (hello, join and error lines stay well below).
-static constexpr uint16_t kEventLineMax = 320;
+static constexpr uint16_t kEventLineMax = 352;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
 // no value under its number. In choice and scale the link reports the sums of
 // these devices, and only while at least this many take part.

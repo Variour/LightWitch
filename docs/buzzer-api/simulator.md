@@ -24,7 +24,7 @@ anonymous. The virtual buzzers join by themselves while login is open.
 
 | Command | Effect |
 |---|---|
-| `sim.add` `{count, named, lead}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device |
+| `sim.add` `{count, named, lead, board, caps}` | more virtual buzzers: `named: true` plays visibly without a choice, `named: false` chose anonymous; `lead: true` adds a lead device; `board` and `caps` set what they report (default `sim` with the capabilities of a rev 1 buzzer), e.g. `{count: 2, board: "buzzerboard-rev2"}` |
 | `sim.press` `{player, key, hold}` | presses a key of player `player` (or of `mac`) and lets go; while the session asks (`session.ask`) Up and Down choose name or anonymous; `buzz` on a buzzer that has not joined lets it join; `hold: true` on the lead device sends its command (`input.action`) |
 | `sim.turn` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.press` with `center` takes it), the others keep it; [`player.changed`](events.md#playerchanged) follows, and [`input.sensor`](events.md#inputsensor) in direct mode |
 | `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r1`, `r2` in direct mode |

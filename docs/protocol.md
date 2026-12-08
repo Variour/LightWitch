@@ -212,29 +212,37 @@ are wired.
 
 ## Buzzer API
 
-`players[]` in `state.get` and `player.joined` carry `board`, `caps` (list
-of words), `fw` (version string) and `modules` (`{"quiz":"1.0", …}`).
-`player.updated` reports a change. The bridge rejects a command that needs a
-capability a player lacks, with an error that names the player. A player
-without `caps` runs firmware before 1.0: games treat it as
-`buzzerboard-rev1` without `side`. `sim.add` takes `board` and `caps`.
+`players[]` in `state.get` and `player.joined` carry `version` (firmware
+version), `board` and `caps` (list of capability words); `firmware` stays
+the build id. With the core frames they also carry `modules`
+(`{"quiz":"1.0", …}`). `player.changed` reports a change. The bridge
+rejects a command that needs a capability a player lacks, with the error
+`unsupported` that names the player. A player with `caps` `null` runs
+firmware before 1.0: games treat it as `buzzerboard-rev1` without `side`.
+`sim.add` takes `board` and `caps`.
 
 ## Versions and updates
 
-- Firmware versions are `MAJOR.MINOR.PATCH` from `version.txt`. A push to
-  `main` that changes the version publishes the release `vMAJOR.MINOR.PATCH`;
-  PR builds are `MAJOR.MINOR.PATCH-pr.N.RUN`. Versions compare as semantic
+- Firmware versions are `MAJOR.MINOR.PATCH` from `version.txt`. Raise it
+  before each release; a manual run of the firmware workflow on `main`
+  publishes the release `vMAJOR.MINOR.PATCH`. PR builds are
+  `MAJOR.MINOR.PATCH-pr.N.RUN`, other builds `MAJOR.MINOR.PATCH-dev`. Versions compare as semantic
   versions; PR builds of one version compare by run number.
 - The hub shows each device's version and marks it outdated when it is
-  older than the newest version the hub knows: its own, or the latest
-  release when the hub has WiFi. "Update all" on the hub sends `update` to
-  every outdated device.
-- Auto-update is a setting per device (on by default, set from the hub).
-  When it is on, the device checks for a newer release after the start and
-  every 24 h, and installs it only when it is not in a session and has had
-  no input for 10 minutes, runs on USB or above 3.5 V, has a known 2.4 GHz
-  network in range, and the release has the same core version. It never
-  installs PR builds.
+  older than the newest version the hub knows: its own or the newest one a
+  device reports. A device that reports no version runs firmware before
+  1.0 and counts as outdated. "Update all" on the hub sends `update` to
+  every outdated device, from the source of the newest version (release or
+  PR build), and the hub updates itself after it.
+- Auto-update is a setting per Buzzerboard (on by default, set from the
+  hub or with `config autoupdate`). It applies to devices that run a
+  release. When it is on, the device looks for a newer release 10 minutes
+  after the start and then every 24 h, and installs it only when it is not
+  in a session, standby or a test, is not the bridge, has had no key press
+  for 10 minutes, runs on USB or above 3.5 V, has a known 2.4 GHz network in
+  range, and the release has the same major version. It never installs PR
+  builds. The firmware major version is the core protocol's major
+  version.
 
 ## Migration from pre-1.0
 
