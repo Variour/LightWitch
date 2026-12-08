@@ -129,9 +129,9 @@ class Updater {
     }
 
     // Non-blocking update: spawns a task. Safe to call from web handler.
-    // Installs whatever the last successful check found — the latest
-    // tagged release, or the tracked PR's latest build if Config::prTrack
-    // is set (see class comment).
+    // Installs whatever the last successful lookup found — the latest
+    // tagged release, the tracked PR's latest build if Config::prTrack
+    // is set (see class comment), or the build a fleet update looked up.
     static void applyAsync() {
         if (_status.state == State::Downloading) return;
         if (!_status.hasUpdate) return;
@@ -431,6 +431,7 @@ class Updater {
         // Find asset IDs for firmware and filesystem
         _firmwareAssetId = 0;
         _fsAssetId = 0;
+        _assetTag = tag;
         for (JsonVariant asset : doc["assets"].as<JsonArray>()) {
             const char* name = asset["name"] | "";
             uint32_t id = asset["id"] | (uint32_t)0;
@@ -776,14 +777,17 @@ class Updater {
             }
         }
 
-        auto& c = Config::get();
-        bool tracking = c.prOtaEnabled && strlen(c.prTrack) > 0;
-        bool ok = _flashAndMaybeReboot(tracking ? String(c.prTrack) : String());
+        // From the release the last lookup found the files in: the tracked
+        // PR's, or the one a fleet update looked up.
+        String tag = _assetTag;
+        bool ok = _flashAndMaybeReboot(tag);
 
         if (ok) {
-            // If this device is tracking a PR, remember which build we just
-            // installed so the next check doesn't immediately re-offer it.
-            if (tracking) {
+            // A PR build: remember which build we just installed so the next
+            // check doesn't immediately re-offer it.
+            if (!tag.isEmpty()) {
+                auto& c = Config::get();
+                strlcpy(c.prTrack, tag.c_str(), sizeof(c.prTrack));
                 c.prTrackAssetId = _firmwareAssetId;
                 Config::save();
             }
@@ -1013,6 +1017,7 @@ class Updater {
 
     static uint32_t _firmwareAssetId;
     static uint32_t _fsAssetId;
+    static String _assetTag;  // the release of both ids ("" = the latest release)
     static char _errorBuf[48];
     static char _prListErrorBuf[48];
 };
@@ -1025,5 +1030,6 @@ inline bool Updater::_pendingOnlyNewer = false;
 inline Updater::StartGuard Updater::_startGuard = nullptr;
 inline uint32_t Updater::_firmwareAssetId = 0;
 inline uint32_t Updater::_fsAssetId = 0;
+inline String Updater::_assetTag;
 inline char Updater::_errorBuf[48] = {};
 inline char Updater::_prListErrorBuf[48] = {};
