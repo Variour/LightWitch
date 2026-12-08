@@ -8,6 +8,8 @@ audience: developer
 
 This document records the current compatibility contract for ESP-NOW mesh messages in `src/mesh/MeshTypes.h` / `src/mesh/MeshManager.h`.
 
+From firmware 1.0 the buzzer family (game session, fleet and mesh routing frames) speaks the core protocol in [Protocol](protocol.md), and numbers are assigned in the [compatibility registry](compatibility.md). This page describes the frames before 1.0 and the light mesh of the lamps.
+
 ## Policy statement
 
 LightWitch currently treats the mesh wire protocol as a **same-firmware protocol**.
