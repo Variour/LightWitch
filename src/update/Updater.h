@@ -15,6 +15,7 @@
 #include "../scenes/SceneManager.h"
 #include "../sound/PlaylistManager.h"
 #include "../version.h"
+#include "Version.h"
 
 // GitHub API-based OTA updater.
 //
@@ -224,7 +225,9 @@ class Updater {
     // ends Idle then. An explicit operator command naming its source, so it
     // does not need Config::prOtaEnabled; the start guard (battery) applies.
     // Checking while it looks up the release, Downloading once it flashes.
-    static void installSourceAsync(const String& tag) {
+    // onlyNewer (auto-update): the latest release only when it is newer than
+    // this firmware and has the same major version; otherwise it ends Idle.
+    static void installSourceAsync(const String& tag, bool onlyNewer = false) {
         if (_status.state == State::Checking || _status.state == State::Downloading) return;
         _status = Status{};
         if (WiFi.status() != WL_CONNECTED) {
@@ -238,6 +241,7 @@ class Updater {
             return;
         }
         _pendingTag = tag;
+        _pendingOnlyNewer = onlyNewer && tag.isEmpty();
         _status.state = State::Checking;
         if (!_spawn<_installSourceRun>("fw_source")) _noTask();
     }
@@ -247,6 +251,7 @@ class Updater {
     static PrListStatus _prListStatus;
     static std::atomic<bool> _triggerPending;
     static String _pendingTag;
+    static bool _pendingOnlyNewer;
     static StartGuard _startGuard;
 
     static constexpr const char* kNoTaskError = "no memory for the update task";
@@ -436,6 +441,16 @@ class Updater {
     // (the currently-tracked PR) when prOtaEnabled is on and a track is
     // set, otherwise behaves exactly as before: compares against the
     // latest tagged release.
+    // Whether a release version is newer than this firmware (semantic
+    // versions, src/update/Version.h); text that does not parse counts as
+    // newer when it differs.
+    static bool _newer(const String& version) {
+        fwver::Version own, other;
+        if (fwver::parse(FW_VERSION, own) && fwver::parse(version.c_str(), other))
+            return fwver::compare(other, own) > 0;
+        return version != FW_VERSION;
+    }
+
     static bool _checkForUpdate() {
         auto& c = Config::get();
         bool tracking = c.prOtaEnabled && strlen(c.prTrack) > 0;
@@ -448,8 +463,8 @@ class Updater {
             _status.latestVersion = (tagName[0] == 'v') ? tagName.substring(1) : tagName;
             // Only with this build's firmware in the release: a release
             // without it is not for this device.
-            _status.hasUpdate = _status.latestVersion != FW_VERSION && _firmwareAssetId != 0;
-            if (_status.latestVersion != FW_VERSION && !_firmwareAssetId)
+            _status.hasUpdate = _newer(_status.latestVersion) && _firmwareAssetId != 0;
+            if (_newer(_status.latestVersion) && !_firmwareAssetId)
                 Logger::w("[upd] release %s has no %s", tagName.c_str(), firmwareAssetName());
         } else {
             // Prerelease tags are stable ("pr-<n>") across pushes to the
@@ -775,6 +790,16 @@ class Updater {
         bool installed = tag.isEmpty() ? strlen(c.prTrack) == 0 && version == FW_VERSION
                                        : tag == c.prTrack && _firmwareAssetId != 0 &&
                                              _firmwareAssetId == c.prTrackAssetId;
+        if (_pendingOnlyNewer && !installed) {
+            fwver::Version own, latest;
+            bool newer = fwver::parse(FW_VERSION, own) && fwver::parse(version.c_str(), latest) &&
+                         fwver::channelOf(latest) == fwver::Channel::Release &&
+                         latest.major == own.major && fwver::compare(latest, own) > 0;
+            if (!newer) {
+                Logger::i("[upd] release %s is not newer than %s", version.c_str(), FW_VERSION);
+                installed = true;
+            }
+        }
         _status.latestVersion = tag.isEmpty() ? version : tag;
         if (installed) {
             Logger::i("[upd] %s already installed", tag.isEmpty() ? "latest release" : tag.c_str());
@@ -942,6 +967,7 @@ inline Updater::Status Updater::_status;
 inline Updater::PrListStatus Updater::_prListStatus;
 inline std::atomic<bool> Updater::_triggerPending{false};
 inline String Updater::_pendingTag;
+inline bool Updater::_pendingOnlyNewer = false;
 inline Updater::StartGuard Updater::_startGuard = nullptr;
 inline uint32_t Updater::_firmwareAssetId = 0;
 inline uint32_t Updater::_fsAssetId = 0;

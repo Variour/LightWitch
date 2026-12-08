@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../config/CapWords.h"
 #include "../game/Bridge.h"
 
 namespace display {
@@ -38,6 +39,13 @@ struct HubDev {
     uint8_t lage;     // game::Lage it stands in, 0 = unknown
     uint8_t lageSet;  // game::Lage set from the hub, 0 = the round decides
     uint32_t fw;
+    // Version, board and capabilities (2026-12-08), from the session status
+    // or the FleetInfo; reported: one of them came in. All zero with
+    // reported: firmware before 2026-12-08.
+    caps::Ident ident;
+    bool reported;
+    bool outdated;    // reported and older than HubView::newest (or no version)
+    bool autoUpdate;  // FleetInfo: auto-update on
     // Details (FleetInfo kind details), valid with detailsKnown.
     bool detailsKnown;
     uint32_t uptimeS;
@@ -93,8 +101,12 @@ struct HubView {
     // Devices, sorted: session numbers first, then the rest by number.
     uint8_t devCount = 0;
     HubDev dev[kMaxDevs];
-    uint16_t members = 0;  // in the session, teachers left out
-    uint16_t present = 0;  // members heard within kPresentMs
+    // The newest firmware the hub knows: its own or a newer one a device
+    // reports. "Update all" brings the outdated devices to it.
+    fwver::Version newest{};
+    uint16_t outdated = 0;  // devices marked outdated
+    uint16_t members = 0;   // in the session, teachers left out
+    uint16_t present = 0;   // members heard within kPresentMs
     uint16_t lowBattery = 0;
     uint16_t nearby = 0;  // heard, not in the session
 
@@ -348,6 +360,7 @@ enum class HubDevOp : uint8_t {
     Park = 11,  // b: 1 park, 0 back
     Reboot = 12,
     Info = 13,
+    AutoUpdate = 17,  // b: 1 on, 0 off
 };
 
 }  // namespace display

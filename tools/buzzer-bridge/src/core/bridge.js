@@ -20,6 +20,7 @@ import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { fleetStatus } from './fleet.js';
 import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } from './scene.js';
 import { Direct } from './direct.js';
+import { capsFromMask } from './caps.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause' };
@@ -29,7 +30,7 @@ const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's s
 const ADMISSION = ['auto', 'manual'];
 const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buzzer may report once more
 const ONLINE_MS = 40000; // a player heard from within this time is online
-const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'mapping', 'firmware'];
+const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'mapping', 'firmware', 'version', 'board', 'caps'];
 
 const isInt = (v) => Number.isInteger(v);
 // Wrap-aware "a is newer than b" for an 8-bit counter: (a - b) mod 256 in 1..127.
@@ -90,6 +91,8 @@ export class BridgeCore extends Emitter {
       simulated: !!this.link.port?.simulated,
       port: this.link.port?.path ?? null,
       firmware: h?.fw ?? null,
+      version: typeof h?.ver === 'string' ? h.ver : null,
+      board: typeof h?.board === 'string' ? h.board : null,
       mac: h?.mac ?? null,
       features: h ? gatewayFeatures(h) : [],
       ...(h && this.hubGroup !== undefined ? { group: this.hubGroup } : {}),
@@ -139,6 +142,9 @@ export class BridgeCore extends Emitter {
       mapping: p.mapping,
       meets: p.meets,
       firmware: p.firmware,
+      version: p.version,
+      board: p.board,
+      caps: p.caps,
     };
   }
 
@@ -808,6 +814,10 @@ export class BridgeCore extends Emitter {
       orientation: ev.lage !== undefined ? orientationFromGateway(ev.lage) : (prev?.orientation ?? null),
       mapping: ev.belegung !== undefined ? orientationFromGateway(ev.belegung) : (prev?.mapping ?? null),
       firmware: ev.fw ?? null,
+      // Firmware from 2026-12-08: version, board and capabilities (`hw` bits).
+      version: typeof ev.ver === 'string' ? ev.ver : (prev?.version ?? null),
+      board: typeof ev.board === 'string' ? ev.board : (prev?.board ?? null),
+      caps: isInt(ev.hw) && ev.hw >= 0 ? capsFromMask(ev.hw) : (prev?.caps ?? null),
     };
   }
 
@@ -833,7 +843,8 @@ export class BridgeCore extends Emitter {
       return;
     }
     const changed = {};
-    for (const [k, v] of Object.entries(data)) if (p[k] !== v) changed[k] = v;
+    const same = (a, b) => (Array.isArray(a) && Array.isArray(b) ? a.join() === b.join() : a === b);
+    for (const [k, v] of Object.entries(data)) if (!same(p[k], v)) changed[k] = v;
     Object.assign(p, data);
     const meets = this._meets(p);
     if (meets !== p.meets) changed.meets = p.meets = meets;

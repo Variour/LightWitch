@@ -83,6 +83,7 @@ class Participant {
         std::function<void()> restart;
         std::function<Health()> health;
         std::function<uint32_t()> fwBuild;
+        std::function<caps::Ident()> ident;  // version, board, capabilities
     };
 
     struct Round {
@@ -1838,6 +1839,7 @@ class Participant {
         // the hub counts as that); high nibble: the key mapping in use
         // (hochkant until one is chosen).
         m.lage = (uint8_t)((uint8_t)_reportedLage() | (uint8_t)effectiveLage(inputLage()) << 4);
+        if (_io.ident) m.ident = _io.ident();
         _send(&m, sizeof(m));
     }
 

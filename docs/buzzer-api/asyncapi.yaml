@@ -312,6 +312,8 @@ components:
         simulated: { type: boolean }
         port: { type: [string, 'null'] }
         firmware: { type: [string, 'null'] }
+        version: { type: [string, 'null'], description: 'firmware version, e.g. 1.0.0; null before firmware 1.0.0' }
+        board: { type: [string, 'null'] }
         mac: { type: [string, 'null'] }
         features:
           type: array
@@ -362,6 +364,17 @@ components:
         mapping: { $ref: '#/components/schemas/Orientation' }
         meets: { type: [boolean, 'null'], description: 'meets the orientation the round asks for; null when it asks for none' }
         firmware: { type: [string, 'null'] }
+        version: { type: [string, 'null'], description: 'firmware version, e.g. 1.0.0 or 1.0.0-pr.522.311; null before firmware 1.0.0' }
+        board:
+          oneOf:
+            - { type: string, enum: [buzzerboard-rev1, buzzerboard-rev2, hub-c5-lcd35, hub-s3-lcd35, sim, unknown] }
+            - { type: 'null' }
+        caps:
+          description: 'capability words (LightWitch docs/compatibility.md); null before firmware 1.0.0 - treat as buzzerboard-rev1 without side'
+          oneOf:
+            - type: array
+              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor] }
+            - { type: 'null' }
 
     RoundData:
       type: object

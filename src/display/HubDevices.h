@@ -45,6 +45,36 @@ class HubDevices {
     }
 
     // ── Ops ──────────────────────────────────────────────────────────────────
+    // "Update all": `update` to every outdated device of v, in batches of
+    // fleet::kMaxTargets, from the source of v.newest (its PR for a PR
+    // build, else the latest release). The hub updates itself after sending
+    // (FleetManager). False when nothing went out.
+    bool updateOutdated(const HubView& v, uint32_t now) {
+        fwver::Channel c = fwver::channelOf(v.newest);
+        if (c != fwver::Channel::Release && c != fwver::Channel::Pr) return false;
+        fleet::Source src = c == fwver::Channel::Pr ? fleet::Source::Pr : fleet::Source::Release;
+        uint16_t pr = c == fwver::Channel::Pr ? v.newest.pr : 0;
+        uint8_t macs[fleet::kMaxTargets][6];
+        uint8_t count = 0;
+        bool sent = false;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            if (!v.dev[i].outdated || v.dev[i].state == HubDev::State::Gone) continue;
+            memcpy(macs[count++], v.dev[i].mac, 6);
+            if (count == fleet::kMaxTargets) {
+                sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
+                count = 0;
+            }
+        }
+        if (count) sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
+        return sent;
+    }
+
+    // Equipment of one device (caps::kEquip*), stored on the device.
+    bool equip(const uint8_t* mac, uint8_t entry, uint16_t value, uint32_t now) {
+        const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
+        return _fleet->command(fleet::Op::Equip, entry, value, targets, 1, now);
+    }
+
     bool op(const uint8_t* mac, HubDevOp o, uint16_t arg, uint32_t now) {
         const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
         uint8_t a = arg > 255 ? 255 : (uint8_t)arg;
@@ -121,6 +151,10 @@ class HubDevices {
                 h.rssi = d->rssi;
                 h.lage = d->lage;
                 h.fw = d->fw;
+                if (d->hasStatus) {
+                    h.ident = d->ident;
+                    h.reported = true;
+                }
                 // Per device only for devices that play visibly, and never in
                 // an anonymous round: the hub's screen is seen by the room.
                 bool value = d->hasValue && d->value != game::kNoValue;
@@ -202,6 +236,9 @@ class HubDevices {
                 h.hops = m.hops;
                 h.txDbm = m.txDbm;
                 h.channel = m.channel;
+                h.autoUpdate = m.flags & fleet::kInfoAutoUpdate;
+                if (!caps::known(h.ident)) h.ident = m.ident;
+                h.reported = true;
             }
             if (h.anonymous) {
                 // A number per device and session in place of the name.
@@ -214,6 +251,7 @@ class HubDevices {
                 v.lowBattery++;
             if (!h.inSession && h.state == HubDev::State::Nearby) v.nearby++;
         }
+        _markOutdated(v);
         _sort(v);
 
         v.pairing = _pairing;
@@ -292,6 +330,24 @@ class HubDevices {
         memcpy(pick->mac, mac, 6);
         pick->infoAt = now;
         return pick;
+    }
+
+    // v.newest: this hub's version or a newer one a device reports. A device
+    // is outdated when it reported and is older, or reported no version.
+    static void _markOutdated(HubView& v) {
+        v.newest = caps::own().fw;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& h = v.dev[i];
+            if (caps::known(h.ident) && fwver::compare(h.ident.fw, v.newest) > 0)
+                v.newest = h.ident.fw;
+        }
+        v.outdated = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            HubDev& h = v.dev[i];
+            h.outdated =
+                h.reported && (!caps::known(h.ident) || fwver::compare(h.ident.fw, v.newest) < 0);
+            if (h.outdated && h.state != HubDev::State::Gone) v.outdated++;
+        }
     }
 
     void _onInfo(const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi, uint32_t now) {

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../config/CapWords.h"
 #include "GameConfig.h"
 #include "GameTypes.h"
 
@@ -156,8 +157,13 @@ struct __attribute__((packed)) QuizStatusMsg {
     // Low nibble: accepted Lage, 0 = unknown; high nibble: the Lage of the key
     // mapping in use (firmware from 2026-12-07, 0 before).
     uint8_t lage;
+    // Since 2026-12-08: version, board and capabilities; zero from older
+    // firmware, which sends the frame without it (kStatusLenNoIdent bytes).
+    caps::Ident ident;
 };
-static_assert(sizeof(QuizStatusMsg) == 32, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 47, "QuizStatusMsg layout");
+static constexpr size_t kStatusLenNoIdent = offsetof(QuizStatusMsg, ident);
+static_assert(kStatusLenNoIdent == 32, "QuizStatusMsg before the identity");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -528,7 +534,7 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgQuizReport:
             return len == sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return len == sizeof(QuizStatusMsg);
+            return len == sizeof(QuizStatusMsg) || len == kStatusLenNoIdent;
         case kMsgQuizAdmit:
             return len == sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:

@@ -5,6 +5,7 @@
 // Client: { send(message), name, role } — send gets plain objects.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
+import { BOARDS, CAP_WORDS } from './caps.js';
 import { ALL_KEYS, keyToGateway, orientationToGateway, ORIENTATIONS } from './names.js';
 import { fleetBrightness, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 import { hubQuestion } from './hub.js';
@@ -167,7 +168,13 @@ export class ApiHost {
         if (!Number.isInteger(count) || count < 1 || count > 200) throw bad('count must be 1-200');
         const named = a.named ?? false;
         if (typeof named !== 'boolean' && !(typeof named === 'number' && named >= 0 && named <= 1)) throw bad('named must be a boolean or a share 0-1');
-        return { added: this.sim.add({ count, named, lead: a.lead === true }).length };
+        const board = a.board ?? 'sim';
+        if (!BOARDS.includes(board)) throw bad(`board must be one of ${BOARDS.join(', ')}`);
+        const caps = a.caps ?? null;
+        if (caps !== null && (!Array.isArray(caps) || caps.some((w) => !CAP_WORDS.includes(w)))) {
+          throw bad(`caps must be a list of ${CAP_WORDS.join(', ')}`);
+        }
+        return { added: this.sim.add({ count, named, lead: a.lead === true, board, caps: caps && [...new Set(caps)] }).length };
       }),
       'sim.press': simCmd((a) => {
         if (!ALL_KEYS.includes(a.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);

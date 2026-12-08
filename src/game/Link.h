@@ -74,6 +74,7 @@ class Link : public Bridge::Listener {
 
     struct Io {
         std::function<uint32_t()> fwBuild;
+        std::function<caps::Ident()> ident;    // the gateway's version, board, capabilities
         std::function<uint16_t()> loadNumber;  // 0 = none
         std::function<void(uint16_t)> storeNumber;
         std::function<bool()> participantBusy;  // in a session as participant
@@ -186,22 +187,23 @@ class Link : public Bridge::Listener {
     // ── Bridge::Listener ─────────────────────────────────────────────────────
     void onJoin(const Bridge::JoinInfo& j) override {
         if (!_helloDone) return;
-        char mac[18], n[8], bat[8], lage[24], keymap[32];
+        char mac[18], n[8], bat[8], lage[24], keymap[32], ident[kIdentPartMax];
         formatMac(j.mac, mac);
         _numOrNull(n, j.n != 0, j.n);
         _numOrNull(bat, j.battery != kNoBattery, j.battery);
         _lagePart(lage, j.lage);
         _keymapPart(keymap, j.keymap);
+        _identPart(ident, j.ident);
         char line[kEventLineMax];
         int len =
             snprintf(line, sizeof(line),
                      "{\"ns\":\"game\",\"ev\":\"join\",\"mac\":\"%s\",\"n\":%s,\"fw\":\"%08lx\","
                      "\"proto\":%u,\"fleet\":%u,\"bat\":%s,\"chg\":%s,\"rssi\":%d,"
-                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s%s}\n",
+                     "\"pressed\":%s,\"rejoin\":%s,\"named\":%s,\"chosen\":%s%s%s%s%s%s}\n",
                      mac, n, (unsigned long)j.fw, j.proto, j.fleet, bat, _b(j.charging), j.rssi,
                      _b(j.pressed), _b(j.rejoin), _b(j.named), _b(j.chosen), lage, keymap,
                      j.teacher ? ",\"teacher\":true" : "",
-                     _io.hubJoin && _io.hubJoin(j.mac) ? ",\"hub\":true" : "");
+                     _io.hubJoin && _io.hubJoin(j.mac) ? ",\"hub\":true" : "", ident);
         _enqueueRaw(line, len);
     }
 
@@ -292,6 +294,19 @@ class Link : public Bridge::Listener {
             snprintf(out, 8, "%ld", v);
         else
             strcpy(out, "null");
+    }
+
+    // `,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291` when the device
+    // reported its identity, else empty. `hw`: the capability bits of
+    // docs/compatibility.md. out: kIdentPartMax bytes.
+    static constexpr size_t kIdentPartMax = 96;
+    static void _identPart(char* out, const caps::Ident& id) {
+        out[0] = 0;
+        if (!caps::known(id)) return;
+        char ver[40];
+        fwver::format(id.fw, ver, sizeof(ver));
+        snprintf(out, kIdentPartMax, ",\"ver\":\"%s\",\"board\":\"%s\",\"hw\":%lu", ver,
+                 caps::boardName(id.board), (unsigned long)id.caps);
     }
 
     // `,"belegung":"quer-links"`: the key mapping a device reports (firmware
@@ -592,20 +607,21 @@ class Link : public Bridge::Listener {
             uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24], keymap[32];
+                char mac[18], bat[8], lage[24], keymap[32], ident[kIdentPartMax];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
                 _keymapPart(keymap, dv->keymap);
+                _identPart(ident, dv->ident);
                 int len =
                     snprintf(line, sizeof(line),
                              "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                              "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
                              "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                             "\"chosen\":%s%s%s%s}\n",
+                             "\"chosen\":%s%s%s%s%s}\n",
                              n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
                              dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
-                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "");
+                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "", ident);
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -834,6 +850,14 @@ class Link : public Bridge::Listener {
             d["fw"] = fw;
             d["mac"] = mac;
             d["proto"] = kProto;
+            // The gateway's own version, board and capabilities (2026-12-08).
+            if (_io.ident) {
+                caps::Ident id = _io.ident();
+                char ver[40];
+                d["ver"] = fwver::format(id.fw, ver, sizeof(ver));
+                d["board"] = caps::boardName(id.board);
+                d["hw"] = id.caps;
+            }
             d["uptimeMs"] = now;
             _enqueue(d);
             // Replay: session, round state, participants, values.
