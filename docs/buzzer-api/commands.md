@@ -134,6 +134,36 @@ taken).
 `{player}`: number. Lets one buzzer leave the session. The bridge ignores
 the buzzer's own lines for 5 s after that, then it may join again.
 
+### `player.avatar`
+
+`{player, avatar}`: gives a player an avatar 1-250, or takes it away with
+`avatar` null. The number need not have joined yet: this way an application
+restores the avatars of a session, for example after it restarted. Each
+avatar belongs to one player at most. Reply: `{player, avatar}`; a joined
+player's change comes as [`player.changed`](events.md#playerchanged).
+Errors: `taken` (another player has it), `bad_args`, `unsupported` (the
+gateway lacks the feature `avatar`). Players pick avatars themselves in a
+[`pick`](rounds.md#pick-everyone-picks-an-avatar) round.
+
+### `avatar.looks`
+
+`{looks}`: how avatars look on the buzzers' LEDs, an object from avatar
+number (1-250) to a look or null (drops that look). Avatars you leave out
+keep their look.
+
+```json
+{"looks": {"1": {"a": "#ff7000", "b": "#ffd000", "pattern": "breathe", "tempo": "slow"}, "2": null}}
+```
+
+| Field | Meaning |
+|---|---|
+| `a`, `b` | colours `#rrggbb`: `a` at both ends of the column, `b` in its middle |
+| `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
+| `tempo` | `slow`, `medium` or `fast`; default `medium` |
+
+Reply: `{looks}`, how many looks the bridge keeps. The bridge sends them
+again to a gateway that restarted. Errors: `bad_args`, `unsupported`.
+
 ## Rounds
 
 ### `round.start`
@@ -143,7 +173,7 @@ Starts a new round; the one before it ends. Arguments by preset are in
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene` | the kind of round |
+| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pick`, `pause`, `custom`, `scene` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
 | `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |
