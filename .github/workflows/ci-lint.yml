@@ -76,10 +76,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install mbedTLS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmbedtls-dev
+
       - name: Build and run test/host
         run: |
           for t in test/host/*_test.cpp; do
-            g++ -std=c++17 -Wall -Wextra -Werror -I src "$t" -o /tmp/host_test
+            g++ -std=c++17 -Wall -Wextra -Werror -I src "$t" -lmbedcrypto -o /tmp/host_test
             /tmp/host_test
           done
 
