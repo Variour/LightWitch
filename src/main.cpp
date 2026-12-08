@@ -42,6 +42,7 @@
 #error "set FEATURE_GAME to 0 or 1 in the env's build_flags (platformio.ini)"
 #endif
 #if FEATURE_GAME
+#include "core/CoreManager.h"
 #include "fleet/DeepSleep.h"
 #include "fleet/FleetManager.h"
 #include "game/GameManager.h"
@@ -140,7 +141,10 @@ static sound::SoundPlayer soundPlayer;
 static meshnet::Router* meshRouter = nullptr;  // makeLarge()
 static meshnet::MeshLink meshLink;
 static meshnet::LinkChain linkChain;
-static LedDriver* meshTestLed = nullptr;  // the Buzzerboard's 34 LEDs
+// Core frames, the network key and pairing (src/core/, docs/protocol.md).
+static core::Manager* coreManager = nullptr;  // makeLarge()
+static meshnet::LinkChain coreLinkChain;      // core, then mesh
+static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's 34 LEDs
 static bool meshTestShown = false;
 #endif
 static bool _otaActive = false;
@@ -637,6 +641,7 @@ static void setupOta() {
 // tickUpdateTrial().
 static constexpr uint32_t UPDATE_TRIAL_MS = 20000;
 static bool _updateOnTrial = false;
+static bool _updateRolledBack = false;  // the last new firmware restarted during its trial
 
 extern "C" bool verifyRollbackLater() { return true; }
 
@@ -648,6 +653,18 @@ static void beginUpdateTrial() {
                      state == ESP_OTA_IMG_PENDING_VERIFY;
     if (_updateOnTrial)
         Logger::i("[upd] new firmware on trial for %lu s", (unsigned long)(UPDATE_TRIAL_MS / 1000));
+    // NVS "upd"/"trial": set while a new firmware runs on trial; found set by
+    // the previous firmware, the new one restarted during its trial.
+    Preferences p;
+    if (p.begin("upd", false)) {
+        if (_updateOnTrial) {
+            p.putUChar("trial", 1);
+        } else if (p.getUChar("trial", 0)) {
+            _updateRolledBack = true;
+            p.remove("trial");
+        }
+        p.end();
+    }
     // The PR build that was rolled back counts as not installed, so the next
     // update of that PR installs it again (Updater::installSourceAsync()).
     auto& c = Config::get();
@@ -680,6 +697,11 @@ static void tickUpdateTrial(uint32_t now) {
     if (!_updateOnTrial || now < UPDATE_TRIAL_MS) return;
     _updateOnTrial = false;
     esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    Preferences p;
+    if (p.begin("upd", false)) {
+        p.remove("trial");
+        p.end();
+    }
     if (err == ESP_OK)
         Logger::i("[upd] new firmware confirmed");
     else
@@ -721,6 +743,7 @@ void setup() {
     eventLog = makeLarge<EventLog>();
 #if FEATURE_GAME
     meshRouter = makeLarge<meshnet::Router>();
+    coreManager = makeLarge<core::Manager>();
 #endif
 
     // Bring up the device-wide I2C bus, if configured — shared by the sound
@@ -929,6 +952,43 @@ void setup() {
     mesh.setBatteryStatusProvider([]() { return battery.status(); });
 
 #if FEATURE_GAME
+    // Wire the core (src/core/): every buzzer-family frame goes through its
+    // link, sealed with the network key from NVS.
+    {
+        core::Manager::Io cio;
+        cio.build = []() { return gameSession.fwBuild(); };
+        cio.number = []() { return gameSession.number(); };
+        cio.battery = []() -> uint8_t {
+            const auto& bs = battery.status();
+            return bs.present ? bs.percent : 255;
+        };
+        cio.flags = []() {
+            return (uint8_t)((fleetManager.usbPowered() ? core::kInfoUsb : 0) |
+                             (gameSession.teacher() ? core::kInfoTeacher : 0) |
+                             (fleetManager.parked() ? core::kInfoParked : 0) |
+                             (gameSession.inSession() ? core::kInfoSession : 0) |
+                             (fleetManager.autoUpdateOn() ? core::kInfoAutoUpdate : 0));
+        };
+        cio.name = []() -> const char* { return Config::get().deviceName; };
+        cio.pairInput = [](uint16_t bits, uint8_t len) {
+            fleetManager.keyPairInput(bits, len, millis());
+        };
+        cio.pairEntered = []() { return fleetManager.keyPairEntered(); };
+        uint8_t mac[6];
+        WiFi.macAddress(mac);
+        coreManager->begin(&mesh, cio, mac, millis());
+    }
+    mesh.setOnCore([](const uint8_t* mac, bool toMe, const core::Received& r, int8_t rssi) {
+        coreManager->push(mac, toMe, r, rssi);
+    });
+    mesh.setOnPass([](const uint8_t* mac, bool toMe, const core::Received& r, int8_t rssi) {
+        meshRouter->pushPass(mac, toMe, r.h, r.body, r.len, rssi, millis());
+    });
+    // Devices before 1.0, heard through their FleetStatus and FleetInfo: in
+    // the device lists, to update them.
+    mesh.setOnLegacyFleet([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
+        fleetManager.onFrame(mac, data, len, rssi);
+    });
     // Wire the fleet package (src/fleet/): device states, fleet frames, USB
     // namespaces config/fleet/test on the game session's link. The mesh
     // router passes fleet frames on (src/mesh/MeshRoute.h).
@@ -980,7 +1040,7 @@ void setup() {
     };
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
-    if (_updateOnTrial) fleetManager.updateInstalled(millis());
+    fleetManager.updateAfterRestart(_updateOnTrial, _updateRolledBack, millis());
 
     // Wire the game session (src/game/): participant, bridge and their radio
     // frames, all through the mesh router (src/mesh/MeshRoute.h).
@@ -1002,6 +1062,9 @@ void setup() {
         };
         rio.randomRange = [](uint32_t lo, uint32_t hi) {
             return lo + esp_random() % (hi - lo + 1);
+        };
+        rio.pass = [](const core::Header& h, const uint8_t* d, size_t n, const uint8_t* mac) {
+            return mesh.sendPass(h, d, n, mac);
         };
         rio.parentChanged = [](const uint8_t* oldMac, const uint8_t* newMac) {
             static const uint8_t zero[6] = {};
@@ -1041,7 +1104,8 @@ void setup() {
 #endif
     gameSession.begin(millis());
     meshLink.begin(meshRouter);
-    linkChain.begin(fleetManager.linkExtension(), &meshLink);
+    coreLinkChain.begin(coreManager, &meshLink);
+    linkChain.begin(fleetManager.linkExtension(), &coreLinkChain);
     gameSession.setLinkExtension(&linkChain);
 #endif
 #if FEATURE_DISPLAY
@@ -1583,6 +1647,8 @@ void loop() {
 #endif
     // Device states, fleet frames, update all, factory test (src/fleet/).
     fleetManager.tick(now);
+    // Core messages, the key offer and pairing (src/core/).
+    coreManager->tick(now);
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
                          fleetManager.chargingMode());

@@ -18,6 +18,7 @@ import { answerKeys, buildRound } from './presets.js';
 import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, markOf, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { fleetStatus } from './fleet.js';
+import { networkPairOf } from './network.js';
 import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } from './scene.js';
 import { Direct } from './direct.js';
 import { capsFromMask } from './caps.js';
@@ -679,6 +680,11 @@ export class BridgeCore extends Emitter {
     }
     if (ev.ns === 'hub') {
       if (ev.ev === 'group') this._onHubGroup(ev);
+      return;
+    }
+    if (ev.ns === 'core') {
+      // A change of the gateway's pairing; a reply belongs to network.pair.
+      if (ev.ev === 'pair' && ev.id === undefined) this._event('network.pair', networkPairOf(ev));
       return;
     }
     if (ev.ns !== 'game') return;

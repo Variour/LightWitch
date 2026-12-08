@@ -368,17 +368,40 @@ class FleetManager {
     bool radioInactive() const { return _radioInactive; }
     // The fleet's USB namespaces, to chain more extensions behind them.
     game::Link::Extension* linkExtension() { return &_link; }
+    // Pairing for the network key (src/core/CoreManager.h): the same input
+    // and display as the hub's fleet `pair`; len 0 stops.
+    void keyPairInput(uint16_t bits, uint8_t len, uint32_t now) {
+        _pairStart(len, bits, now);
+        _keyPair = _pairLen != 0;
+        _keyPairEntered = false;
+    }
+    // True once after the person entered the whole sequence.
+    bool keyPairEntered() {
+        bool e = _keyPairEntered;
+        _keyPairEntered = false;
+        return e;
+    }
     // A fleet update runs: WifiElection keeps ticking for its connection,
     // also in charging mode.
     bool updateRunning() const { return _upd.running; }
     // The bridge sends `update` on the other channels (or is about to): the
     // main loop leaves the channel and the WiFi connection alone meanwhile.
     bool channelSweep() const { return _sweep.held() || _sweepLeaving || _sweep.active(); }
-    // The device restarted into a new firmware (main.cpp): the update result
-    // display shows it.
-    void updateInstalled(uint32_t now) {
-        Logger::i("[fleet] new firmware installed");
-        _showResult(fleet::UpdateResult::Installed, now);
+    // After the restart (main.cpp): the new firmware runs on trial, or the
+    // previous firmware runs again after the new one restarted during its
+    // trial. The update result display shows it, also an update that ended
+    // in a restart while it checked or downloaded.
+    void updateAfterRestart(bool trial, bool rolledBack, uint32_t now) {
+        bool ran = _takeUpdateMark();
+        if (trial) {
+            Logger::i("[fleet] new firmware installed");
+            _showResult(fleet::UpdateResult::Installed, now);
+        } else if (rolledBack || ran) {
+            Logger::w("[fleet] update ended in a restart (reset reason %d)",
+                      (int)esp_reset_reason());
+            _updateFailed(rolledBack ? fleet::UpdateError::RolledBack
+                                     : fleet::UpdateError::Restarted);
+        }
     }
     bool hasLight() const { return _led != nullptr; }
     // Standby: LEDs and LED rail off.
@@ -418,6 +441,10 @@ class FleetManager {
     }
     // Parked from the hub (op park): dark, no session, the keys do nothing.
     bool parked() const { return _parked; }
+    // On USB power (a Buzzerboard's charger reports it).
+    bool usbPowered() const { return _usb(); }
+    // Auto-update is on and this build installs releases.
+    bool autoUpdateOn() const { return kAutoUpdateBuild && _autoUpdate; }
     // The hub's displays, drawn over a game session too: identify, pairing
     // progress, dark, parked.
     bool overridesLeds() const {
@@ -621,6 +648,8 @@ class FleetManager {
     bool _pairDone = false;
     uint32_t _pairUntil = 0;
     uint32_t _pairKeyAt = 0;  // last key of the sequence
+    bool _keyPair = false;    // the sequence is for the network key
+    bool _keyPairEntered = false;
 
     struct UpdateRun {
         bool running = false;
@@ -1112,6 +1141,7 @@ class FleetManager {
                 break;
             case fleet::Op::Pair:
                 _pairStart(m.arg, m.pr, now);
+                _keyPair = false;
                 answer = false;
                 break;
 #ifdef BOARD_BUZZERBOARD
@@ -1181,6 +1211,7 @@ class FleetManager {
         if (_pairLen && (int32_t)(now - _pairUntil) >= 0) {
             _pairLen = 0;
             _pairStep = 0;
+            _keyPair = false;
         }
         if (_pairDone && now - _pairKeyAt >= fleet::kPairDoneShowMs && _infoAt == 0)
             _pairDone = false;
@@ -1259,6 +1290,8 @@ class FleetManager {
             _pairDone = true;
             _pairLen = 0;
             _pairStep = 0;
+            if (_keyPair) _keyPairEntered = true;
+            _keyPair = false;
             Logger::i("[fleet] pairing sequence complete");
         }
         if (_pairStep != before || _pairDone) _infoSoon(now);
@@ -1342,6 +1375,7 @@ class FleetManager {
             return;
         }
         String tag = src == fleet::Source::Pr ? String("pr-") + pr : String();
+        _setUpdateMark(true);
         _upd = UpdateRun{};
         _upd.running = true;
         _upd.automatic = automatic;
@@ -1379,6 +1413,26 @@ class FleetManager {
         _startUpdate(fleet::Source::Release, 0, true);
     }
 #endif
+
+    // NVS "upd"/"run": set while an update runs, so the restart that ends it
+    // without a new firmware shows as `restarted`.
+    static void _setUpdateMark(bool on) {
+        Preferences p;
+        if (!p.begin("upd", false)) return;
+        if (on)
+            p.putUChar("run", 1);
+        else
+            p.remove("run");
+        p.end();
+    }
+    static bool _takeUpdateMark() {
+        Preferences p;
+        if (!p.begin("upd", false)) return false;
+        bool on = p.getUChar("run", 0) != 0;
+        if (on) p.remove("run");
+        p.end();
+        return on;
+    }
 
     void _updateFailed(fleet::UpdateError e) {
         _upd = UpdateRun{};
@@ -1462,6 +1516,7 @@ class FleetManager {
                 return;
             case Updater::State::Idle: {
                 Logger::i("[fleet] update: this build is installed already");
+                _setUpdateMark(false);
                 bool automatic = _upd.automatic;
                 _upd = UpdateRun{};
                 if (!automatic) _showResult(fleet::UpdateResult::Current, millis());
@@ -1480,6 +1535,7 @@ class FleetManager {
                 else if (st.fail == Updater::Fail::Download)
                     e = fleet::UpdateError::Download;
                 if (st.error) Logger::w("[fleet] update: %s", st.error);
+                _setUpdateMark(false);
                 if (_upd.automatic)
                     _upd = UpdateRun{};
                 else

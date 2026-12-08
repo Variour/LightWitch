@@ -5,6 +5,7 @@
 
 #include <functional>
 
+#include "../core/CoreLink.h"
 #include "../fleet/FleetFrames.h"
 #include "../game/GameFrames.h"
 
@@ -41,6 +42,9 @@
 //   FleetCommand on, so it also reaches devices outside the tree (charging
 //   mode and standby send no beacons). The parent of a device passes its
 //   FleetStatus on to the root, wrapped with the device's MAC (FleetUpMsg).
+// - Core frames this firmware does not know (docs/protocol.md,
+//   "Forwarding"): `down` goes on as a broadcast from a node with children,
+//   `up` to the parent; each once within kDedupMs, at most kMaxHops.
 namespace meshnet {
 
 // MsgType values (src/mesh/MeshTypes.h mirrors them).
@@ -135,18 +139,20 @@ static_assert(sizeof(FleetUpMsg) == 30, "FleetUpMsg layout");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
+// A frame may be longer than its struct: later versions add fields at the
+// end, and receivers skip them.
 inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 2 || d[1] != kVersion) return false;
     switch (d[0]) {
         case kMsgBeacon:
-            return len == sizeof(BeaconMsg);
+            return len >= sizeof(BeaconMsg);
         case kMsgTopo:
-            return len == sizeof(TopoMsg);
+            return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len == sizeof(FleetUpMsg) &&
+            return len >= sizeof(FleetUpMsg) &&
                    d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
-            return len == sizeof(TraceMsg);
+            return len >= sizeof(TraceMsg);
         default:
             return false;
     }
@@ -201,6 +207,10 @@ class Router {
         std::function<uint32_t(uint32_t lo, uint32_t hi)> randomRange;
         // A known parent changed (old may be all zero): add/remove the ESP-NOW peer.
         std::function<void(const uint8_t* oldMac, const uint8_t* newMac)> parentChanged;
+        // Sends on a sealed core frame as it came in, hops + 1 (mac null:
+        // broadcast). False if it could not be queued.
+        std::function<bool(const core::Header& h, const uint8_t* d, size_t len, const uint8_t* mac)>
+            pass;
     };
 
     struct Self {
@@ -286,10 +296,36 @@ class Router {
         Rx& r = _rx[(_rxHead + _rxCount) % kRxSlots];
         memcpy(r.mac, mac, 6);
         r.toMe = toMe;
+        r.pass = false;
         r.len = (uint8_t)len;
         r.rssi = rssi;
         r.at = rxMs;
         memcpy(r.data, d, len);
+        _rxCount++;
+        _unlock();
+    }
+
+    // ESP-NOW receive callback (WiFi task): a new sealed core frame with
+    // `up` or `down` that the router does not handle itself
+    // (docs/protocol.md, "Forwarding"). Copy only.
+    void pushPass(const uint8_t* mac, bool toMe, const core::Header& h, const uint8_t* d,
+                  size_t len, int8_t rssi, uint32_t rxMs) {
+        if (len > game::kMaxFrameLen || !(h.flags & (core::kUp | core::kDown))) return;
+        _lock();
+        if (_rxCount >= kRxSlots) {
+            _rxOverflow++;
+            _unlock();
+            return;
+        }
+        Rx& r = _rx[(_rxHead + _rxCount) % kRxSlots];
+        memcpy(r.mac, mac, 6);
+        r.toMe = toMe;
+        r.pass = true;
+        r.head = h;
+        r.len = (uint8_t)len;
+        r.rssi = rssi;
+        r.at = rxMs;
+        if (len) memcpy(r.data, d, len);
         _rxCount++;
         _unlock();
     }
@@ -418,6 +454,8 @@ class Router {
     struct Rx {
         uint8_t mac[6];
         bool toMe;
+        bool pass;          // a frame to send on without knowing it
+        core::Header head;  // its core header, with pass
         uint8_t len;
         int8_t rssi;
         uint32_t at;
@@ -576,6 +614,10 @@ class Router {
         if (memcmp(r.mac, _mac, 6) == 0) return;
         Neighbor* n = _find(r.mac);
         if (n) n->heardMs = now;
+        if (r.pass) {
+            _onPass(r, now);
+            return;
+        }
         uint8_t type = r.data[0];
         if (type == kMsgBeacon) {
             if (!meshFrameLenOk(r.data, r.len)) return;
@@ -669,6 +711,23 @@ class Router {
         if (r.toMe) return true;
         const Neighbor* n = _findC(r.mac);
         return n && memcmp(n->parent, _mac, 6) == 0 && _fresh(*n, _now);
+    }
+
+    // A sealed core frame the router does not handle itself. The core link
+    // dropped copies already (replay window); this one goes on once.
+    void _onPass(const Rx& r, uint32_t now) {
+        const core::Header& h = r.head;
+        if (h.hops >= core::kMaxHops || !_io.pass) return;
+        if ((h.flags & core::kDown) && _children > 0 && !isRoot()) {
+            _relayed++;
+            _act(Act::FwdDown, now);
+            _io.pass(h, r.data, r.len, nullptr);
+        }
+        if ((h.flags & core::kUp) && !isRoot() && _forwardsUp(r)) {
+            _relayed++;
+            _act(Act::FwdUp, now);
+            if (!_io.pass(h, r.data, r.len, _nb[_parent].mac)) _io.pass(h, r.data, r.len, nullptr);
+        }
     }
 
     void _onBeacon(const uint8_t* mac, const BeaconMsg& b, int8_t rssi, uint32_t now) {

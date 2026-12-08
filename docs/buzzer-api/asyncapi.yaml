@@ -78,7 +78,7 @@ components:
             direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
             fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question,
-            player.avatar, avatar.looks]
+            player.avatar, avatar.looks, network.status, network.offer, network.pair]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
@@ -117,6 +117,8 @@ components:
           then: { properties: { args: { type: object, required: [level], properties: { level: { type: integer, minimum: 0, maximum: 10 } } } } }
         - if: { properties: { cmd: { const: hub.question } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubQuestionArgs' } } }
+        - if: { properties: { cmd: { const: network.pair } } }
+          then: { properties: { args: { type: object, required: [on], properties: { on: { type: boolean } } } } }
         - if: { properties: { cmd: { const: scene.set } } }
           then: { properties: { args: { $ref: '#/components/schemas/SceneSetArgs' } } }
         - if: { properties: { cmd: { const: scene.clear } } }
@@ -299,7 +301,7 @@ components:
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
             input.answer, input.hold, input.key, input.pick, input.action, scene.state, direct.state, input.raw, input.beat,
             input.tilt, input.sensor, hub.action, hub.group, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
-            gateway.error, fleet.status]
+            gateway.error, fleet.status, network.pair]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
@@ -333,6 +335,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/GatewayError' } } }
         - if: { properties: { ev: { const: fleet.status } } }
           then: { properties: { data: { $ref: '#/components/schemas/FleetStatus' } } }
+        - if: { properties: { ev: { const: network.pair } } }
+          then: { properties: { data: { $ref: '#/components/schemas/NetworkPair' } } }
         - if: { properties: { ev: { const: hub.action } } }
           then: { properties: { data: { $ref: '#/components/schemas/HubAction' } } }
         - if: { properties: { ev: { const: hub.group } } }
@@ -626,6 +630,47 @@ components:
         error: { type: [integer, 'null'], description: error bits, see docs/usb-link.md }
         rssi: { type: [integer, 'null'] }
         age: { type: [integer, 'null'], description: seconds since the report }
+
+    NetworkStatus:
+      type: object
+      required: [keyed, network, otherNetwork, offering, stats, keyless]
+      properties:
+        keyed: { type: boolean, description: the gateway has the network key }
+        network: { type: [string, 'null'], description: network id (4 hex digits), null without a key }
+        otherNetwork: { type: boolean, description: frames of another network heard in the last minute }
+        offering: { type: boolean, description: network.offer runs }
+        stats:
+          type: object
+          properties:
+            sent: { type: [integer, 'null'] }
+            taken: { type: [integer, 'null'] }
+            otherNetwork: { type: [integer, 'null'] }
+            failed: { type: [integer, 'null'], description: frames whose check failed }
+            repeated: { type: [integer, 'null'], description: frames taken before, also copies over another path }
+            refused: { type: [integer, 'null'], description: frames not sent }
+        keyless:
+          type: array
+          items:
+            type: object
+            properties:
+              buzzer: { type: [string, 'null'] }
+              name: { type: [string, 'null'] }
+              board: { type: [string, 'null'] }
+              version: { type: [string, 'null'] }
+              rssi: { type: [integer, 'null'] }
+              age: { type: [integer, 'null'], description: seconds since its info }
+
+    NetworkPair:
+      type: object
+      required: [phase, buzzer, name, directions]
+      properties:
+        phase: { type: [string, 'null'], enum: ['off', searching, showing, done, failed, null] }
+        buzzer: { type: [string, 'null'], description: the device being paired, with showing and done }
+        name: { type: [string, 'null'] }
+        directions:
+          type: [array, 'null']
+          description: with showing, the four directions to press on the device after its centre key
+          items: { type: string, enum: [up, right, down, left] }
 
     Color:
       type: string
