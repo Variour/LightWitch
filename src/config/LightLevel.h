@@ -20,3 +20,11 @@ inline uint8_t scaleToLevel(uint8_t v, uint8_t level) {
     uint8_t s = (uint8_t)((uint16_t)v * level / 255);
     return s == 0 ? 1 : s;
 }
+
+// scaleToLevel() with 8 fractional bits (0-65280 for 0-255, led/Dither.h):
+// at least one whole step while v is above 0.
+inline uint16_t scaleToLevelFine(uint8_t v, uint8_t level) {
+    if (v == 0) return 0;
+    uint32_t s = (uint32_t)v * level * 256 / 255;
+    return s < 256 ? (uint16_t)256 : (uint16_t)s;
+}

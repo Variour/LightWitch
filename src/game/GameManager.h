@@ -362,8 +362,8 @@ class GameManager {
         game::renderParticipant(_participant, now, px);
         uint8_t lvl = _showLevel();
         for (uint16_t i = 0; i < game::kLedCount; i++)
-            _led->setPixel(i, scaleToLevel(px[i].r, lvl), scaleToLevel(px[i].g, lvl),
-                           scaleToLevel(px[i].b, lvl));
+            _led->setPixelFine(i, scaleToLevelFine(px[i].r, lvl), scaleToLevelFine(px[i].g, lvl),
+                               scaleToLevelFine(px[i].b, lvl));
         _led->show();
     }
 
@@ -383,8 +383,9 @@ class GameManager {
         if (game::renderInviteOverlay(_participant, now, ring)) {
             uint8_t lvl = _showLevel();
             for (uint8_t i = 0; i < 4; i++)
-                _led->setPixel(game::kRingLeds[i], scaleToLevel(ring[i].r, lvl),
-                               scaleToLevel(ring[i].g, lvl), scaleToLevel(ring[i].b, lvl));
+                _led->setPixelFine(game::kRingLeds[i], scaleToLevelFine(ring[i].r, lvl),
+                                   scaleToLevelFine(ring[i].g, lvl),
+                                   scaleToLevelFine(ring[i].b, lvl));
             _led->show();
             _overlayOn = true;
             return Overlay::Drawn;
