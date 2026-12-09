@@ -169,19 +169,176 @@ inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, Rgb* px
     }
 }
 
-// The device's own colours: the look's colour per column LED from LED1, one
-// breath per kIdlePulseMs from lvl / 5 up to lvl and back, t = time since the
-// breath began. Ring and status dot stay dark.
 static_assert(kLookLeds == game::kScoreCount, "one look colour per column LED");
-inline void renderLook(const Look& look, uint32_t t, uint8_t lvl, Rgb* px) {
-    clearFrame(px);
-    if (look.count != kLookLeds) return;
-    uint16_t b = softPulse(t, kIdlePulseMs, (uint16_t)(dither::fine(lvl) / 5), dither::fine(lvl));
-    for (uint8_t i = 0; i < kLookLeds; i++) {
-        uint8_t led = columnLedFromLed1(i);
-        px[led] = levelFine(Rgb{look.rgb[i][0], look.rgb[i][1], look.rgb[i][2]}, b, led);
-    }
+
+// A pixel with 8 fractional bits per channel (0-65280 for 0-255, Dither.h),
+// for LedDriver::setPixelFine: the driver shows the fractions over time.
+struct RgbFine {
+    uint16_t r = 0, g = 0, b = 0;
+};
+
+// A fine frame as whole LED values, dithered by chain index (Dither.h).
+inline void wholeFrame(const RgbFine* f, Rgb* px) {
+    for (uint16_t i = 0; i < game::kLedCount; i++)
+        px[i] = {dither::channel(f[i].r, i), dither::channel(f[i].g, i),
+                 dither::channel(f[i].b, i)};
 }
+
+// The calm idle breath (Timo, 2026-12-09, FleetConfig.h kCalm*): a bar in
+// the middle of the column, as wide as the brightness says, breathing with
+// the battery's dynamics, its colours drifting at random between the
+// device's own two colours. Ring, keys and status dot stay dark. It keeps
+// its phase and drift between frames and follows a change of the battery
+// over kCalmFollowMs, so the picture glides instead of jumping. The frame
+// carries fractions of LED steps; the driver shows them over time.
+class CalmBreath {
+   public:
+    // The first breath starts dark at now. seed: per device, so devices side
+    // by side breathe and drift apart.
+    void restart(uint32_t now, uint32_t seed) {
+        _rng = _hash(seed ^ now) | 1u;
+        _seed = _next();
+        _last = now;
+        _start = now;
+        _off[0] = _off[1] = 0.0f;
+        _begun = false;
+    }
+
+    // a: the device's colour at the column's ends, b: in its middle.
+    // battery 0-100 or kNoBattery (counts as full), lvl: the brightness.
+    void frame(Rgb a, Rgb b, uint8_t battery, uint8_t lvl, uint32_t now, RgbFine* px) {
+        for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = RgbFine{};
+        float target = battery == kNoBattery ? 1.0f : (battery >= 100 ? 1.0f : battery / 100.0f);
+        if (!_begun) _dyn = target;
+        if (!_begun || (uint32_t)(now - _start) >= 2 * _period) {
+            _begin(now);
+        } else if ((uint32_t)(now - _start) >= _period) {
+            _begin(_start + _period);
+        }
+        float dt = (float)(uint32_t)(now - _last) / 1000.0f;
+        _last = now;
+        if (dt > 0.1f) dt = 0.1f;
+        _dyn += (target - _dyn) * dt * 1000.0f / kCalmFollowMs;
+
+        // Drift: two layers of smooth noise, each moving at a speed whose
+        // size and direction change at random about every kCalmTurnMs.
+        float vmax =
+            _lerp((float)kCalmDriftEmptyMilliLeds, (float)kCalmDriftFullMilliLeds, _dyn) / 1000.0f;
+        float tt = (float)now / (float)kCalmTurnMs;
+        for (uint8_t k = 0; k < 2; k++)
+            _off[k] += vmax * (2.0f * _noise(tt, _seed + 101u * (k + 1)) - 1.0f) * dt;
+        for (uint8_t k = 0; k < 2; k++)
+            if (_off[k] > 1.0e4f || _off[k] < -1.0e4f) _off[k] = 0.0f;
+
+        // Breath: raised cosine from the low point (dark at the start) up to
+        // the peak and back, eased in the square root, so it fades evenly
+        // to the eye.
+        float x = (float)(uint32_t)(now - _start) / (float)_period;
+        float s = 0.5f - 0.5f * cosf(6.2831853f * x);
+        float full = (float)dither::fine(lvl);
+        float hiLevel = full * _lerp(kCalmPeakEmptyPercent, kCalmPeakFullPercent, _dyn) / 100.0f;
+        float loLevel = full * _lerp(kCalmLowEmptyPercent, kCalmLowFullPercent, _dyn) / 100.0f;
+        float floorLevel = kCalmLowMinSteps * 256.0f;
+        if (floorLevel > hiLevel) floorLevel = hiLevel;
+        if (loLevel < floorLevel) loLevel = floorLevel;
+        float lo = sqrtf(loLevel);
+        float hi = sqrtf(hiLevel);
+        float level = lo + (hi - lo) * s;
+        level *= level;
+        if (level < 256.0f) level = 256.0f;  // at least one LED step
+
+        // Width: the brightness on a log scale from kCalmLevelMin to 255.
+        float h = halfWidth(lvl) *
+                  _lerp(kCalmSpreadEmptyPercent / 100.0f, kCalmSpreadFullPercent / 100.0f, _dyn);
+        h += (halfWidth(lvl) - h) * s;
+
+        const float mid = game::kScoreCount / 2.0f;
+        for (uint8_t i = 0; i < game::kScoreCount; i++) {
+            float d = fabsf((float)i + 0.5f - mid);
+            float cover = (h - d + 1.0f) / 2.0f;  // soft edge over two LEDs
+            if (cover <= 0.0f) continue;
+            if (cover > 1.0f) cover = 1.0f;
+            float m = 0.5f * (_noise(((float)i + _off[0]) / 7.0f, _seed) +
+                              _noise(((float)i + _off[1]) / 5.0f, _seed ^ 0x9e3779b9u));
+            m = 0.5f + 1.8f * (m - 0.5f);  // reach both colours
+            if (m < 0.0f) m = 0.0f;
+            if (m > 1.0f) m = 1.0f;
+            // An edge LED lights with at least kCalmEdgeMinSteps (at most
+            // the bar's level), so it never flickers in the lowest steps.
+            float v = level * cover;
+            float vmin = kCalmEdgeMinSteps * 256.0f;
+            if (vmin > level) vmin = level;
+            if (v < vmin) v = 2.0f * v >= vmin ? vmin : 0.0f;
+            if (v <= 0.0f) continue;
+            v /= 255.0f;
+            uint8_t led = columnLedFromLed1(i);
+            auto ch = [&](uint8_t ca, uint8_t cb) {
+                return (uint16_t)lroundf(_lerp(ca, cb, m) * v);
+            };
+            px[led] = {ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)};
+        }
+    }
+
+    // Half the bar's full width at brightness lvl, in LEDs.
+    static float halfWidth(uint8_t lvl) {
+        float w = 0.0f;
+        if (lvl > kCalmLevelMin)
+            w = logf((float)lvl / kCalmLevelMin) / logf(255.0f / kCalmLevelMin);
+        if (w > 1.0f) w = 1.0f;
+        return (kCalmWidthMinLeds + (game::kScoreCount - kCalmWidthMinLeds) * w) / 2.0f;
+    }
+
+    // The length of the running breath, for tests.
+    uint32_t period() const { return _period; }
+
+   private:
+    // One breath from t, its length from the battery's dynamics and at random.
+    void _begin(uint32_t t) {
+        _begun = true;
+        _start = t;
+        float base = _lerp((float)kCalmPeriodEmptyMs, (float)kCalmPeriodFullMs, _dyn);
+        float j = ((float)(_next() % 2001u) / 1000.0f - 1.0f) * kCalmJitterPercent / 100.0f;
+        _period = (uint32_t)(base * (1.0f + j));
+    }
+
+    static float _lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+    static uint32_t _hash(uint32_t x) {
+        x ^= x >> 16;
+        x *= 0x7feb352du;
+        x ^= x >> 15;
+        x *= 0x846ca68bu;
+        x ^= x >> 16;
+        return x;
+    }
+
+    // Smooth value noise 0-1 along x, one random value per whole x.
+    static float _noise(float x, uint32_t seed) {
+        float f0 = floorf(x);
+        int32_t k = (int32_t)f0;
+        float f = x - f0;
+        float u = f * f * (3.0f - 2.0f * f);
+        float v0 = (float)(_hash((uint32_t)k * 0x27d4eb2du + seed) >> 8) / 16777216.0f;
+        float v1 = (float)(_hash((uint32_t)(k + 1) * 0x27d4eb2du + seed) >> 8) / 16777216.0f;
+        return v0 + (v1 - v0) * u;
+    }
+
+    uint32_t _next() {
+        _rng ^= _rng << 13;
+        _rng ^= _rng >> 17;
+        _rng ^= _rng << 5;
+        return _rng;
+    }
+
+    uint32_t _rng = 1;
+    uint32_t _seed = 0;
+    uint32_t _last = 0;
+    uint32_t _start = 0;
+    uint32_t _period = kCalmPeriodFullMs;
+    float _dyn = 1.0f;
+    float _off[2] = {0.0f, 0.0f};
+    bool _begun = false;
+};
 
 // The gateway (the console's USB link): the device's own colours at lvl, or a
 // blue column without them, and a soft white pulse that runs from the USB-C

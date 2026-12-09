@@ -242,11 +242,12 @@ class FleetManager {
             _dim.wake(millis());
             _inputAt = millis();
         }
-        // R2, active and outside a session: the battery level for
-        // kBatteryOverlayMs (Timo, 2026-11-09).
-        if (k == game::Key::R2 && pressed && !dimWake && _led && _managed() &&
-            _ps.state() == fleet::State::Active && !_game->radioQuiet() && !_test.running() &&
-            !_upd.running && _batteryPercent() != fleet::kNoBattery)
+        // R2 (Timo, 2026-11-09) or the centre key (Timo, 2026-12-09: the
+        // battery level only on a key press, on every board), active and
+        // outside a session: the battery level for kBatteryOverlayMs.
+        if ((k == game::Key::R2 || k == game::Key::Enter) && pressed && !dimWake && _led &&
+            _managed() && _ps.state() == fleet::State::Active && !_game->radioQuiet() &&
+            !_test.running() && !_upd.running && _batteryPercent() != fleet::kNoBattery)
             _batteryOverlayUntil = millis() + fleet::kBatteryOverlayMs;
         if (pressed) {
             _keysDown |= bit;
@@ -375,7 +376,7 @@ class FleetManager {
         _link.tick(now);
         _tickHubOps(now);
         _tickCombo(now);
-        _tickIdleLevel(now);
+        _tickIdle(now);
         SoftAp::tick(now);
         _tickKeys(now);
 
@@ -518,13 +519,13 @@ class FleetManager {
     }
 
     // The fleet draws the light: factory test, update, update result,
-    // charging, standby, switched off on USB, the battery overlay, the
-    // device's own colours.
+    // charging, standby, switched off on USB, the battery overlay, the calm
+    // idle breath.
     bool ownsLeds() const {
-        return _led && (_test.running() || _updShowing() || channelSweep() || overridesLeds() ||
-                        _updResult != fleet::UpdateResult::None ||
-                        _ps.state() != fleet::State::Active || _levelShowing || _offLevel() ||
-                        _batteryOverlay() || _gatewayShowing() || _lookShowing());
+        return _led &&
+               (_test.running() || _updShowing() || channelSweep() || overridesLeds() ||
+                _updResult != fleet::UpdateResult::None || _ps.state() != fleet::State::Active ||
+                _offLevel() || _batteryOverlay() || _gatewayShowing() || _idle);
     }
 
     // Full frame while ownsLeds().
@@ -554,11 +555,10 @@ class FleetManager {
             fleet::renderCharging(_chargeView(now), now, px, _displayLevel());
         else if (_gatewayShowing())
             fleet::renderGateway(_look, now, _displayLevel(), px);
-        else if (_levelShowing)
-            fleet::renderLevel(_batteryPercent(), _ibatMa(), now, px, _displayLevel());
-        else if (_lookShowing())
-            fleet::renderLook(_look, now - (_levelNext - fleet::kIdlePulseMs), _displayLevel(), px);
-        else
+        else if (_idle) {
+            _renderCalm(now);
+            return;
+        } else
             fleet::clearFrame(px);
         _show(px);
     }
@@ -641,12 +641,10 @@ class FleetManager {
     uint16_t _errors = 0;
     bool _full = false;
     uint32_t _fullSince = 0;
-    bool _levelShowing = false;
-    bool _idle = false;                 // active and idle (see _tickIdleLevel)
+    bool _idle = false;                 // active and idle (see _tickIdle)
+    fleet::CalmBreath _calm;            // the idle display (see _tickIdle)
     fleet::Look _look;                  // the device's own colours (`config look`), count 0: none
     uint32_t _batteryOverlayUntil = 0;  // millis(); 0 = no overlay
-    uint32_t _levelUntil = 0;
-    uint32_t _levelNext = 0;
     bool _applied = false;
     bool _radioInactive = false;
     bool _standbyRadio = false;
@@ -812,19 +810,10 @@ class FleetManager {
         return _batteryOverlayUntil != 0 && (int32_t)(millis() - _batteryOverlayUntil) < 0;
     }
 
-    // After a brightness step: the battery level for kBatteryOverlayMs at the
-    // new brightness, as R2 shows it. None in charging mode (its display is
-    // the level) and none once the step switched the LEDs off (Timo,
-    // 2026-11-10).
-    void _showStep() {
-        if (_ledsSwitchedOff()) {
-            _batteryOverlayUntil = 0;
-            return;
-        }
-        if (_led && _managed() && _ps.state() != fleet::State::Charging && !_game->radioQuiet() &&
-            !_test.running() && !_upd.running && _batteryPercent() != fleet::kNoBattery)
-            _batteryOverlayUntil = millis() + fleet::kBatteryOverlayMs;
-    }
+    // After a brightness step the display shows the new brightness at once:
+    // idle, the calm breath's bar at its new width and intensity (Timo,
+    // 2026-12-09). A battery level on show ends.
+    void _showStep() { _batteryOverlayUntil = 0; }
 
     // The console's gateway, active and not switched off: renderGateway()
     // (Timo, 2026-11-09: any device can be the gateway, it shows that on its
@@ -834,10 +823,31 @@ class FleetManager {
                !_test.running() && !_upd.running && !_ledsSwitchedOff();
     }
 
-    bool _lookShowing() const { return _idle && !_levelShowing && _look.count == fleet::kLookLeds; }
+    // The calm idle breath (Timo, 2026-12-09) in the device's own colours:
+    // the column's end and middle colour of `config look`, else the colour
+    // of light 0's group.
+    void _renderCalm(uint32_t now) {
+        game::Rgb a, b;
+        if (_look.count == fleet::kLookLeds) {
+            const uint8_t* e = _look.rgb[fleet::kLookLeds - 1];
+            const uint8_t* m = _look.rgb[fleet::kLookLeds / 2];
+            a = {e[0], e[1], e[2]};
+            b = {m[0], m[1], m[2]};
+        } else {
+            const GroupConfig* g = Config::group(Config::get().lights[0].groupId);
+            a = g ? game::Rgb{g->light.color.r, g->light.color.g, g->light.color.b}
+                  : game::Rgb{255, 255, 255};
+            b = a;
+        }
+        fleet::RgbFine px[game::kLedCount];
+        _calm.frame(a, b, _batteryPercent(), _displayLevel(), now, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++)
+            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
+        _led->show();
+    }
 
     // Stores the device's own colours (count 0 removes them) and shows them
-    // from the next idle breath on.
+    // at once.
     bool _setLook(const fleet::Look& l) {
         Preferences p;
         bool stored = p.begin(NVS_NS, false);
@@ -871,27 +881,18 @@ class FleetManager {
     }
 
     // Active and idle (no session, invite, test, update or maintenance AP):
-    // kIdlePulseMs of the idle pattern, or of the device's own colours when
-    // it has them, then kIdleLevelMs of the battery level, in turn (see
-    // kIdlePulseMs). Without a battery only the first.
-    void _tickIdleLevel(uint32_t now) {
+    // the calm breath (_renderCalm), from a dark start each time the device
+    // becomes idle.
+    void _tickIdle(uint32_t now) {
         bool idle = _led && _ps.state() == fleet::State::Active && !_test.running() &&
                     !_upd.running && !_game->radioQuiet() && !_game->inviteVisible(now) &&
                     !SoftAp::maintenanceOpen() && !_ledsSwitchedOff();
-        if (!idle || !_idle) {
-            _idle = idle;
-            _levelShowing = false;
-            _levelNext = now + fleet::kIdlePulseMs;
-            return;
+        if (idle && !_idle) {
+            uint32_t seed = 0;
+            for (uint8_t i = 0; i < 6; i++) seed = seed * 131u + _mac[i];
+            _calm.restart(now, seed);
         }
-        if (_levelShowing) {
-            if ((int32_t)(now - _levelUntil) < 0) return;
-            _levelShowing = false;
-            _levelNext = now + fleet::kIdlePulseMs;
-        } else if (_batteryPercent() != fleet::kNoBattery && (int32_t)(now - _levelNext) >= 0) {
-            _levelShowing = true;
-            _levelUntil = now + fleet::kIdleLevelMs;
-        }
+        _idle = idle;
     }
 
     void _show(const game::Rgb* px) {
