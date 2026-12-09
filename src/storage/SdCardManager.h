@@ -14,6 +14,7 @@
     defined(SD_CARD_SPI_MOSI_PIN) && defined(SD_CARD_SPI_CS_PIN)
 #include <driver/sdspi_host.h>
 #include <driver/spi_common.h>
+#include <esp_private/spi_common_internal.h>
 #include <esp_vfs_fat.h>
 #include <vfs_api.h>
 
@@ -27,15 +28,16 @@ class SpiSdFs : public fs::FS {
     bool begin(const char* mountpoint, uint32_t khz, uint8_t maxFiles) {
         if (_card) return true;
         // The display starts the bus first; this covers a card without it.
-        spi_bus_config_t bus = {};
-        bus.mosi_io_num = SD_CARD_SPI_MOSI_PIN;
-        bus.miso_io_num = SD_CARD_SPI_MISO_PIN;
-        bus.sclk_io_num = SD_CARD_SPI_SCK_PIN;
-        bus.quadwp_io_num = -1;
-        bus.quadhd_io_num = -1;
-        bus.max_transfer_sz = 4096;
-        esp_err_t e = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
-        if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return false;
+        if (!spi_bus_get_attr(SPI2_HOST)) {
+            spi_bus_config_t bus = {};
+            bus.mosi_io_num = SD_CARD_SPI_MOSI_PIN;
+            bus.miso_io_num = SD_CARD_SPI_MISO_PIN;
+            bus.sclk_io_num = SD_CARD_SPI_SCK_PIN;
+            bus.quadwp_io_num = -1;
+            bus.quadhd_io_num = -1;
+            bus.max_transfer_sz = 4096;
+            if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return false;
+        }
         sdmmc_host_t host = SDSPI_HOST_DEFAULT();
         host.slot = SPI2_HOST;
         host.max_freq_khz = (int)khz;
@@ -45,7 +47,7 @@ class SpiSdFs : public fs::FS {
         esp_vfs_fat_mount_config_t m = {};
         m.format_if_mount_failed = false;
         m.max_files = maxFiles;
-        e = esp_vfs_fat_sdspi_mount(mountpoint, &host, &slot, &m, &_card);
+        esp_err_t e = esp_vfs_fat_sdspi_mount(mountpoint, &host, &slot, &m, &_card);
         if (e != ESP_OK) {
             _card = nullptr;
             return false;
