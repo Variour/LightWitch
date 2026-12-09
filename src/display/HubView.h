@@ -228,6 +228,7 @@ struct HubView {
     static constexpr uint8_t kGroups = 48;
     const char* group = "";
     bool groupCard = false;
+    bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};

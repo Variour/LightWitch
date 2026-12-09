@@ -1822,6 +1822,9 @@ void loop() {
                                 : -1;
         // Geräte > Alle Geräte > Gerät aufnehmen (core::Manager pairing).
         hubView.joinAvailable = coreManager != nullptr;
+#if FEATURE_USB_DRIVE
+        hubView.cardAtLaptop = usbDrive.hostHasCard();
+#endif
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
             hubView.joinKeyed = coreManager->keyed();

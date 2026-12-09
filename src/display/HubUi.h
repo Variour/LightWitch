@@ -2149,6 +2149,14 @@ class HubUi {
         return "BEREIT";
     }
 
+    // Where the SD card is, for the lines that need it.
+    static const char* _noCard(const HubView& v) {
+        return v.cardAtLaptop ? "Die SD-Karte ist am Laptop." : "Keine SD-Karte.";
+    }
+    static const char* _cardState(const HubView& v) {
+        return v.groupCard ? "steckt" : v.cardAtLaptop ? "am Laptop" : "keine";
+    }
+
     // The hub has the radio core but no network key: the devices do not
     // hear it (docs/protocol.md, "Security").
     static bool _noKey(const HubView& v) { return v.joinAvailable && !v.joinKeyed; }
@@ -2510,7 +2518,12 @@ class HubUi {
         char buf[64], up[48];
         _title("Gruppe", true);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
+            if (v.cardAtLaptop) {
+                _textL(kFontSmall, kPad, kBodyY + 120, "Dort auswerfen, dann liest der Hub sie.",
+                       _c.muted);
+                return;
+            }
             _textL(kFontSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
                    _c.muted);
             _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
@@ -2638,7 +2651,7 @@ class HubUi {
         _fitText(kFontTitle, buf, W - 2 * kPad - 56);
         _title(buf, true);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
             return;
         }
         if (waiting) {
@@ -2770,7 +2783,7 @@ class HubUi {
         int16_t bw = _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         _textL(kFontSmall, kPad + bw, kBodyY + 60, hint, _c.muted);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
             return;
         }
         if (!v.sessListed) {
@@ -3994,6 +4007,13 @@ class HubUi {
         const int16_t listY = kBodyY + 116;
         switch (v.quizState) {
             case 0:
+                if (v.cardAtLaptop) {
+                    _textL(kFontBody, kPad, kBodyY + 116, "Die SD-Karte ist am Laptop.", _c.text2);
+                    _textL(kFontSmall, kPad, kBodyY + 138, "Dort auswerfen, dann liest der Hub",
+                           _c.muted);
+                    _textL(kFontSmall, kPad, kBodyY + 156, "die Fragen.", _c.muted);
+                    return;
+                }
                 _textL(kFontBody, kPad, kBodyY + 116, "Keine SD-Karte im Hub.", _c.text2);
                 _textL(kFontSmall, kPad, kBodyY + 138, "Karte mit dem Ordner fragen einstecken,",
                        _c.muted);
@@ -5217,7 +5237,7 @@ class HubUi {
             _infoRow(y, "Sendeleistung", buf, _c.text);
         }
         _infoRow(y, "Strom", v.usbPower ? "Kabel" : "Akku", _c.text);
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
+        _infoRow(y, "SD-Karte", _cardState(v), _c.text);
         _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text);
         if (v.session) {
             snprintf(buf, sizeof(buf), "%lu / %lu", (unsigned long)v.rxFrames,
@@ -5466,7 +5486,7 @@ class HubUi {
                 strlcpy(buf, "fehlt", sizeof(buf));
             _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
         }
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
+        _infoRow(y, "SD-Karte", _cardState(v), _c.text);
         _infoRow(y, "Laptop", v.console ? "verbunden" : v.consoleWaits ? "wartet" : "–", _c.text);
     }
 
