@@ -1993,6 +1993,11 @@ class HubUi {
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
         _drawStrip(v);
+        if (v.keyInLen || v.keyInDone) {
+            _drawKeyIn(v);
+            _drawTabs();
+            return;
+        }
         switch (_sheet) {
             case Sheet::RoundPick:
                 _drawRoundPick(v);
@@ -5058,6 +5063,46 @@ class HubUi {
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
                 return;
+        }
+    }
+
+    // This hub joins another hub's network (owner, 2026-12-09: the hubs have
+    // no direction keys): Mitte and the four directions as buttons, in the
+    // order the other hub shows them, over every page until the sequence is
+    // in or the pairing ends.
+    void _drawKeyIn(const HubView& v) {
+        _title("Ins Funknetz", false);
+        if (v.keyInDone) {
+            _disc(kPad + 16, kBodyY + 66, 16, _c.right);
+            _check(kPad + 16, kBodyY + 66, 18, _c.text);
+            _textL(kFontHead, kPad + 42, kBodyY + 74, "Eingabe vollständig", _c.text);
+            _wrap(kFontBody, kPad, kBodyY + 112, W - 2 * kPad, 22,
+                  "Der Netzschlüssel kommt gleich vom anderen Hub.", _c.text2);
+            return;
+        }
+        int16_t tx = kPad + _mitteText(kFontBody, kPad, kBodyY + 66, _c.text2);
+        _textL(kFontBody, tx, kBodyY + 66, " tippen, dann die", _c.text2);
+        _textL(kFontBody, kPad, kBodyY + 86, "Richtungen vom anderen Hub.", _c.text2);
+        // One mark for Mitte, one per direction; filled as they come.
+        const uint8_t marks = (uint8_t)(v.keyInLen + 1);
+        const int16_t ms = 12, mg = 8, my = kBodyY + 100;
+        const int16_t mx = (W - marks * ms - (marks - 1) * mg) / 2;
+        for (uint8_t i = 0; i < marks; i++) {
+            int16_t x = mx + i * (ms + mg);
+            if (i < v.keyInStep)
+                _fill(x, my, ms, ms, _c.text2);
+            else
+                _rect(x, my, ms, ms, _c.line2);
+        }
+        // Mitte in the middle, up, right, down and left around it.
+        static const int8_t kAt[5][2] = {{0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+        static const game::Key kKey[5] = {game::Key::Buzz, game::Key::Up, game::Key::Right,
+                                          game::Key::Down, game::Key::Left};
+        const int16_t s = 64, gap = 8, cx = (W - s) / 2, cy = kBodyY + 124 + s + gap;
+        for (uint8_t i = 0; i < 5; i++) {
+            int16_t x = cx + kAt[i][0] * (s + gap), y = cy + kAt[i][1] * (s + gap);
+            _seqKey(x, y, s, (uint8_t)kKey[i], _pressed(x, y, s, s) ? 1 : 0);
+            if (Hit* t = _hit(x, y, s, s, Act::Cmd)) t->cmd = _cmd(HubCmd::Kind::KeyIn, i);
         }
     }
 

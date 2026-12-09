@@ -441,6 +441,22 @@ class FleetManager {
         _keyPairEntered = false;
         return e;
     }
+    // Hubs have no direction keys: the touch screen enters the sequence
+    // (HubCmd KeyIn), a: 0 Mitte, 1-4 up, right, down, left.
+    void keyPairTap(uint8_t a, uint32_t now) {
+        if (!_keyPair || !_pairLen || a > 4) return;
+        _pairInput(a == 0 ? game::Input::Enter
+                          : (game::Input)((uint8_t)game::Input::Up + (uint8_t)(a - 1)),
+                   now);
+    }
+    // For the hub's screen: the directions asked for the network key (0 =
+    // none), the step reached (0 none, 1 Mitte, then one per direction), and
+    // whether the whole sequence came in the last kPairDoneShowMs.
+    uint8_t keyPairLen() const { return _keyPair ? _pairLen : 0; }
+    uint8_t keyPairStep() const { return _keyPair ? _pairStep : 0; }
+    bool keyPairDone(uint32_t now) const {
+        return _keyDoneAt && now - _keyDoneAt < fleet::kPairDoneShowMs;
+    }
     // A fleet update runs: WifiElection keeps ticking for its connection,
     // also in charging mode.
     bool updateRunning() const { return _upd.running; }
@@ -722,6 +738,7 @@ class FleetManager {
     uint32_t _pairKeyAt = 0;  // last key of the sequence
     bool _keyPair = false;    // the sequence is for the network key
     bool _keyPairEntered = false;
+    uint32_t _keyDoneAt = 0;  // the network key's sequence complete, 0 = not lately
 
     struct UpdateRun {
         bool running = false;
@@ -1369,7 +1386,10 @@ class FleetManager {
 
     void _pairKey(game::Key k, uint32_t now) {
         game::Lage l = _game->inSession() ? _game->inputLage() : game::Lage::Hochkant;
-        game::Input in = game::logicalInput(l, k);
+        _pairInput(game::logicalInput(l, k), now);
+    }
+
+    void _pairInput(game::Input in, uint32_t now) {
         uint8_t before = _pairStep;
         if (in == game::Input::Enter) {
             _pairStep = 1;
@@ -1385,7 +1405,10 @@ class FleetManager {
             _pairDone = true;
             _pairLen = 0;
             _pairStep = 0;
-            if (_keyPair) _keyPairEntered = true;
+            if (_keyPair) {
+                _keyPairEntered = true;
+                _keyDoneAt = now;
+            }
             _keyPair = false;
             Logger::i("[fleet] pairing sequence complete");
         }

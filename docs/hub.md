@@ -287,7 +287,8 @@ Live says "Noch kein Funknetz":
 2. More devices later: Hub, Funknetz, "Schlüssel verteilen" offers the key
    again for 10 seconds.
 3. A device that has the key of another network: Geräte, Alle Geräte, Gerät
-   aufnehmen.
+   aufnehmen. A hub taken in this way shows Mitte and the four directions as
+   buttons; tap them in the order the other hub shows.
 
 When the hub heard another network in the last minute it creates no key of
 its own: take it into that network at the other hub with Gerät aufnehmen.

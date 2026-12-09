@@ -1797,6 +1797,9 @@ void loop() {
             hubView.netOffering = coreManager->offering();
             hubView.netOther = coreManager->otherNet(now);
             hubView.netKeyless = coreManager->keylessCount(now);
+            hubView.keyInLen = fleetManager.keyPairLen();
+            hubView.keyInStep = fleetManager.keyPairStep();
+            hubView.keyInDone = fleetManager.keyPairDone(now);
             hubView.joinPhase = (uint8_t)join.phase();
             if (join.phase() == core::pair::Hub::Phase::Showing)
                 memcpy(hubView.joinDirs, join.derived().dirs, sizeof(hubView.joinDirs));
@@ -1819,6 +1822,8 @@ void loop() {
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)
                 coreManager->pairStop();
+            else if (c.kind == display::HubCmd::Kind::KeyIn)
+                fleetManager.keyPairTap(c.a, now);
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
