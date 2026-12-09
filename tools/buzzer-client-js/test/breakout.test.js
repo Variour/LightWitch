@@ -45,6 +45,8 @@ test('breakout: plan in the state, a room client sees its room, report and end',
   assert.deepEqual(red.state.direct, [b]);
 
   assert.deepEqual(await red.reportRoom({ points: 7 }), { room: 'red' });
+  await until(hub, () => hub.state.breakout.rooms[0].report !== null);
+  assert.deepEqual(hub.state.breakout.rooms[0].report, { points: 7 });
   const end = await hub.endBreakout();
   assert.deepEqual(end.ended.find((r) => r.id === 'red').report, { points: 7 });
   await until(red, () => !red.state.breakout.active);

@@ -130,7 +130,7 @@ as described in [Commands](commands.md).
 
 | Member | Command | Returns |
 |---|---|---|
-| `hub.state` | | the `hello` reply (as `state.get`, plus `role`), kept current from `session.state`, `player.joined`, `player.changed`, `player.left`, `round.state`, `round.tally`, `control.changed`, `bridge.status`, `direct.state` and `breakout.changed`; each read gives a fresh copy |
+| `hub.state` | | the `hello` reply (as `state.get`, plus `role`), kept current from `session.state`, `player.joined`, `player.changed`, `player.left`, `round.state`, `round.tally`, `control.changed`, `bridge.status`, `direct.state`, `breakout.changed` and `breakout.report`; each read gives a fresh copy |
 | `hub.cmd(name, args=None)` | any | the reply's data; an error reply raises `ApiError` |
 | `hub.on(event, fn)` | | a function that unsubscribes; `fn(data, message)` runs for every `event`, `"*"` for every event; `message` is the whole `{ev, t, data}` |
 | `hub.wait_for(event, predicate=None, timeout=None)` | | the data of the next `event` whose data passes `predicate` (see [Threads](#threads)) |

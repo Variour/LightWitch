@@ -628,6 +628,9 @@ function applyEvent(state, ev, data) {
     case 'breakout.changed':
       state.breakout = { active: data.active, rooms: data.rooms };
       break;
+    case 'breakout.report':
+      if (state.breakout) state.breakout = { ...state.breakout, rooms: state.breakout.rooms.map((r) => (r.id === data.room ? { ...r, report: data.data } : r)) };
+      break;
     default:
   }
 }
