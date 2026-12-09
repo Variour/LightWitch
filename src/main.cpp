@@ -1117,8 +1117,8 @@ void setup() {
         auto put = [&r](const char* key, const display::HubUi::BenchStat& s) {
             JsonArray a = r[key].to<JsonArray>();
             uint16_t n = s.n ? s.n : 1;
-            for (uint32_t v : {s.drawSum / n, s.drawMax, s.sendSum / n, s.sendMax,
-                               s.screenSum / n, s.screenMax, s.rowsSum / n})
+            for (uint32_t v : {s.drawSum / n, s.drawMax, s.sendSum / n, s.sendMax, s.screenSum / n,
+                               s.screenMax, s.rowsSum / n})
                 a.add(v);
         };
         r["n"] = b.full.n;

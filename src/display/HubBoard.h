@@ -89,8 +89,7 @@ class HubBoard {
     bool queueRows(const uint16_t* frame, uint16_t y0, uint16_t y1) {
         if (!_spiOk) return false;
         const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
-        const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8),
-                                  (uint8_t)y1};
+        const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
         bool ok = _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) &&
                   _queue(1, raset, 4) && _queue(0, 0x2C);
         for (uint16_t y = y0; ok && y <= y1; y = (uint16_t)(y + kChunkRows)) {
@@ -392,9 +391,9 @@ class HubBoard {
         _cmdNow(0xC2, {0xA7});
         _cmdNow(0xC5, {0x18});
         _cmdNow(0xE0, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18,
-                      0x1B});
+                       0x1B});
         _cmdNow(0xE1, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2D, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17,
-                      0x1B});
+                       0x1B});
         _cmdNow(0xF0, {0x3C});
         _cmdNow(0xF0, {0x69});
         _cmdNow(0x21);

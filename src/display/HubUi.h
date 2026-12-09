@@ -222,8 +222,7 @@ class HubUi {
             "change to screen avg %u max %u ms (%u), tap to screen max %u ms, resent %u",
             frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
             _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
-            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax,
-            _statResent);
+            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax, _statResent);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
