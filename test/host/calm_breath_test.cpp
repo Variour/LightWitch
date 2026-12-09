@@ -118,7 +118,7 @@ int main() {
 
     // Smooth: from frame to frame (10 ms) no lit LED moves more than a few
     // steps, also when the battery changes. An LED switches on and off with
-    // at least kCalmEdgeMinSteps.
+    // at least kCalmEdgeMinSteps, below kCalmSoftEdgeLevel at the bar's level.
     for (uint8_t lvl : {(uint8_t)10, (uint8_t)255}) {
         fleet::CalmBreath c;
         c.restart(0, 9);
@@ -130,6 +130,10 @@ int main() {
             for (uint8_t i = 0; i < game::kScoreCount; i++) {
                 uint8_t led = fleet::columnLedFromLed1(i);
                 if (px[led].b) assert(px[led].b >= fleet::kCalmEdgeMinSteps);
+                // Hard edges below kCalmSoftEdgeLevel: every lit LED at the
+                // bar's level, at least the empty cell's peak.
+                if (px[led].b && lvl < fleet::kCalmSoftEdgeLevel)
+                    assert(px[led].b >= lvl * fleet::kCalmPeakEmptyPercent / 100);
                 int d = abs((int)px[led].b - (int)last[led].b);
                 if (px[led].b && last[led].b && d > 1 + lvl / 40) {
                     fprintf(stderr, "level %u, t %u, LED %u: %u -> %u\n", lvl, t, i + 1,

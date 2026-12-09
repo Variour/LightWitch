@@ -238,10 +238,13 @@ class CalmBreath {
                   _lerp(kCalmSpreadEmptyPercent / 100.0f, kCalmSpreadFullPercent / 100.0f, _dyn);
         h += (halfWidth(lvl) - h) * s;
 
+        // From kCalmSoftEdgeLevel on the edge fades over two LEDs, below it
+        // an LED is on or off.
+        const bool soft = lvl >= kCalmSoftEdgeLevel;
         const float mid = game::kScoreCount / 2.0f;
         for (uint8_t i = 0; i < game::kScoreCount; i++) {
             float d = fabsf((float)i + 0.5f - mid);
-            float cover = (h - d + 1.0f) / 2.0f;  // soft edge over two LEDs
+            float cover = soft ? (h - d + 1.0f) / 2.0f : (d <= h ? 1.0f : 0.0f);
             if (cover <= 0.0f) continue;
             if (cover > 1.0f) cover = 1.0f;
             float m = 0.5f * (_noise(((float)i + _off[0]) / 7.0f, _seed) +
