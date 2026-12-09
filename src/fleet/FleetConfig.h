@@ -239,17 +239,14 @@ static constexpr uint16_t kCalmDriftFullMilliLeds = 1000;  // colour drift per s
 static constexpr uint16_t kCalmDriftEmptyMilliLeds = 120;  // colour drift per second, empty cell
 static constexpr uint32_t kCalmTurnMs = 15000;   // drift directions change about this often
 static constexpr uint32_t kCalmFollowMs = 5000;  // follows a battery change this fast
-// Thread "LED-Ansteuerung unabhängig prüfen" (2026-12-09): an LED steps by
-// whole values, so a fade through its lowest steps crawls (1 -> 2 is +100 %).
-// The darkest point of a breath stays at kCalmLowMinSteps or more (at most
-// the peak): at a low brightness the bar breathes by its width rather than
-// darker. Below brightness kCalmSoftEdgeLevel the bar's edge is hard (an LED
-// on or off), from there on it fades over two LEDs, and an edge LED switches
-// on at kCalmEdgeMinSteps. Soft edges at a low brightness need temporal
-// dithering in the LED driver.
-static constexpr uint8_t kCalmLowMinSteps = 8;
-static constexpr uint8_t kCalmEdgeMinSteps = 4;
-static constexpr uint8_t kCalmSoftEdgeLevel = 64;  // the 25 % step
+// LED drive review (2026-12-09): the driver shows fractions of an LED step
+// over time (led/TemporalDither.h, 200 Hz); a breath fades smoothly from
+// about 6 steps at its darkest point. The darkest point stays at
+// kCalmLowMinSteps or more (at most the peak): at a low brightness the bar
+// breathes by its width rather than darker. An edge LED switches on at
+// kCalmEdgeMinSteps.
+static constexpr uint8_t kCalmLowMinSteps = 6;
+static constexpr uint8_t kCalmEdgeMinSteps = 2;
 // owner (2026-11-09): LEDs switched off with a key, on USB: only the column
 // shows the level at about 1 %, filling from LED1, red at LED1 to green at
 // the USB-C end.

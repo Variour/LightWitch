@@ -555,9 +555,10 @@ class FleetManager {
             fleet::renderCharging(_chargeView(now), now, px, _displayLevel());
         else if (_gatewayShowing())
             fleet::renderGateway(_look, now, _displayLevel(), px);
-        else if (_idle)
-            _renderCalm(now, px);
-        else
+        else if (_idle) {
+            _renderCalm(now);
+            return;
+        } else
             fleet::clearFrame(px);
         _show(px);
     }
@@ -825,7 +826,7 @@ class FleetManager {
     // The calm idle breath (Timo, 2026-12-09) in the device's own colours:
     // the column's end and middle colour of `config look`, else the colour
     // of light 0's group.
-    void _renderCalm(uint32_t now, game::Rgb* px) {
+    void _renderCalm(uint32_t now) {
         game::Rgb a, b;
         if (_look.count == fleet::kLookLeds) {
             const uint8_t* e = _look.rgb[fleet::kLookLeds - 1];
@@ -838,7 +839,11 @@ class FleetManager {
                   : game::Rgb{255, 255, 255};
             b = a;
         }
+        fleet::RgbFine px[game::kLedCount];
         _calm.frame(a, b, _batteryPercent(), _displayLevel(), now, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++)
+            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
+        _led->show();
     }
 
     // Stores the device's own colours (count 0 removes them) and shows them

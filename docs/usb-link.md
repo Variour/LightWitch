@@ -1338,10 +1338,10 @@ The beat of a device in direct mode, timed and rated on the device.
     random between the two colours, in changing directions, and each breath
     is up to 12 % longer or shorter, so devices side by side do not breathe
     in step.
-  - The darkest point of a breath stays at 8 LED steps or more (at most
-    the peak): at a low brightness the bar breathes by its width. Below the
-    25 % step the bar's edge is hard, from there on it fades over two LEDs
-    and an edge LED switches on at 4 steps or more.
+  - The frame carries fractions of LED steps, which the driver shows over
+    time. The darkest point of a breath stays at 6 LED steps or more (at
+    most the peak): at a low brightness the bar breathes by its width. The
+    edge fades over two LEDs, an edge LED switches on at 2 steps or more.
 - The battery level shows only on a key press: outside a session the centre
   key (every board) or R2 (side keys) shows it on the column for 3 s.
 - `standby` ends in ESP deep sleep once the battery is at 80 % or below

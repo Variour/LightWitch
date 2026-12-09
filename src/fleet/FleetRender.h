@@ -171,12 +171,26 @@ inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, Rgb* px
 
 static_assert(kLookLeds == game::kScoreCount, "one look colour per column LED");
 
+// A pixel with 8 fractional bits per channel (0-65280 for 0-255, Dither.h),
+// for LedDriver::setPixelFine: the driver shows the fractions over time.
+struct RgbFine {
+    uint16_t r = 0, g = 0, b = 0;
+};
+
+// A fine frame as whole LED values, dithered by chain index (Dither.h).
+inline void wholeFrame(const RgbFine* f, Rgb* px) {
+    for (uint16_t i = 0; i < game::kLedCount; i++)
+        px[i] = {dither::channel(f[i].r, i), dither::channel(f[i].g, i),
+                 dither::channel(f[i].b, i)};
+}
+
 // The calm idle breath (Timo, 2026-12-09, FleetConfig.h kCalm*): a bar in
 // the middle of the column, as wide as the brightness says, breathing with
 // the battery's dynamics, its colours drifting at random between the
 // device's own two colours. Ring, keys and status dot stay dark. It keeps
 // its phase and drift between frames and follows a change of the battery
-// over kCalmFollowMs, so the picture glides instead of jumping.
+// over kCalmFollowMs, so the picture glides instead of jumping. The frame
+// carries fractions of LED steps; the driver shows them over time.
 class CalmBreath {
    public:
     // The first breath starts dark at now. seed: per device, so devices side
@@ -192,8 +206,8 @@ class CalmBreath {
 
     // a: the device's colour at the column's ends, b: in its middle.
     // battery 0-100 or kNoBattery (counts as full), lvl: the brightness.
-    void frame(Rgb a, Rgb b, uint8_t battery, uint8_t lvl, uint32_t now, Rgb* px) {
-        clearFrame(px);
+    void frame(Rgb a, Rgb b, uint8_t battery, uint8_t lvl, uint32_t now, RgbFine* px) {
+        for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = RgbFine{};
         float target = battery == kNoBattery ? 1.0f : (battery >= 100 ? 1.0f : battery / 100.0f);
         if (!_begun) _dyn = target;
         if (!_begun || (uint32_t)(now - _start) >= 2 * _period) {
@@ -238,13 +252,10 @@ class CalmBreath {
                   _lerp(kCalmSpreadEmptyPercent / 100.0f, kCalmSpreadFullPercent / 100.0f, _dyn);
         h += (halfWidth(lvl) - h) * s;
 
-        // From kCalmSoftEdgeLevel on the edge fades over two LEDs, below it
-        // an LED is on or off.
-        const bool soft = lvl >= kCalmSoftEdgeLevel;
         const float mid = game::kScoreCount / 2.0f;
         for (uint8_t i = 0; i < game::kScoreCount; i++) {
             float d = fabsf((float)i + 0.5f - mid);
-            float cover = soft ? (h - d + 1.0f) / 2.0f : (d <= h ? 1.0f : 0.0f);
+            float cover = (h - d + 1.0f) / 2.0f;  // soft edge over two LEDs
             if (cover <= 0.0f) continue;
             if (cover > 1.0f) cover = 1.0f;
             float m = 0.5f * (_noise(((float)i + _off[0]) / 7.0f, _seed) +
@@ -253,8 +264,7 @@ class CalmBreath {
             if (m < 0.0f) m = 0.0f;
             if (m > 1.0f) m = 1.0f;
             // An edge LED lights with at least kCalmEdgeMinSteps (at most
-            // the bar's level), so it switches on once instead of crawling
-            // through the lowest steps.
+            // the bar's level), so it never flickers in the lowest steps.
             float v = level * cover;
             float vmin = kCalmEdgeMinSteps * 256.0f;
             if (vmin > level) vmin = level;
@@ -263,7 +273,7 @@ class CalmBreath {
             v /= 255.0f;
             uint8_t led = columnLedFromLed1(i);
             auto ch = [&](uint8_t ca, uint8_t cb) {
-                return dither::channel((uint16_t)lroundf(_lerp(ca, cb, m) * v), led);
+                return (uint16_t)lroundf(_lerp(ca, cb, m) * v);
             };
             px[led] = {ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)};
         }
