@@ -32,7 +32,8 @@ the [simulator](simulator.md) has them.
   `direct.leds` they are dark.
 - `direct.end {players}`: back to the running round or scene; without
   `players` everybody. Reply `{players}`: who is still in direct mode.
-- The end of the session ends direct mode. When the gateway links again
+- The end of the session ends direct mode, and so does the controlling
+  client when it disconnects. When the gateway links again
   (after a restart, or a new USB connection), the bridge sends direct mode
   and each player's last picture once more.
 - [`effect.play`](scenes.md#flash-effectplay) flashes buzzers in direct
