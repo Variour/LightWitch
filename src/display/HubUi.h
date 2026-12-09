@@ -295,6 +295,34 @@ class HubUi {
         return true;
     }
 
+    // `test screen` (src/fleet/FleetLink.h): row(y, px) for each row of the
+    // frame on the screen, or with info of the Info sheet drawn for it, in
+    // the panel's byte order (panel565). Drawing waits until it returns.
+    template <typename Row>
+    bool screen(bool info, Row row) {
+        if (!_started || _sdShowing) return false;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        const uint16_t* f = _shown;
+        if (info) {
+            const Sheet sheet = _sheet;
+            const uint8_t depth = _depth;
+            _sheet = Sheet::Info;
+            _depth = 0;
+            _now = millis();
+            _draw(_shared->v);
+            f = _px;
+            _sheet = sheet;
+            _depth = depth;
+            _dirty = true;
+        }
+        bool ok = true;
+        for (uint16_t y = 0; ok && y < H; y++) ok = row(y, f + (size_t)y * W);
+        xSemaphoreGive(_frameLock);
+        xSemaphoreGive(_viewLock);
+        return ok;
+    }
+
     // The columns of the pick round's grid for figures 1-count (for
     // HubGame::setFigures): the layout that shows them biggest on the Live
     // page, then the one with the fewest empty places, then the wider one.

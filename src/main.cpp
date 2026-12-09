@@ -1127,6 +1127,38 @@ void setup() {
         put("same", b.same);
         return true;
     };
+    // `test screen`: per 64 pixels of a row one line {"ns":"test","ev":
+    // "screen","y":…,"x":…,"px":"<base64>"}, RGB565 big-endian.
+    fio.displayScreen = [](game::Link& link, bool info) {
+        return hubUi.screen(info, [&link](uint16_t y, const uint16_t* row) {
+            static const char kB64[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            constexpr uint16_t kRun = 64;
+            for (uint16_t x = 0; x < display::HubBoard::kWidth; x += kRun) {
+                char line[96 + kRun * 8 / 3];
+                int n = snprintf(line, sizeof(line),
+                                 "{\"ns\":\"test\",\"ev\":\"screen\",\"y\":%u,\"x\":%u,\"px\":\"",
+                                 (unsigned)y, (unsigned)x);
+                const uint8_t* b = (const uint8_t*)(row + x);
+                for (uint16_t i = 0; i < kRun * 2; i += 3) {
+                    uint32_t v = (uint32_t)b[i] << 16 |
+                                 (i + 1 < kRun * 2 ? (uint32_t)b[i + 1] << 8 : 0) |
+                                 (i + 2 < kRun * 2 ? b[i + 2] : 0);
+                    line[n++] = kB64[v >> 18 & 63];
+                    line[n++] = kB64[v >> 12 & 63];
+                    line[n++] = i + 1 < kRun * 2 ? kB64[v >> 6 & 63] : '=';
+                    line[n++] = i + 2 < kRun * 2 ? kB64[v & 63] : '=';
+                }
+                n += snprintf(line + n, sizeof(line) - n, "\"}\n");
+                uint32_t t0 = millis();
+                while (!link.writeNow(line, (size_t)n)) {
+                    if (millis() - t0 > 1000) return false;
+                    delay(1);
+                }
+            }
+            return true;
+        });
+    };
 #endif
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());

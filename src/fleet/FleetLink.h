@@ -112,6 +112,9 @@ class FleetLink : public game::Link::Extension {
         // `test display` on a device with a display: fills the reply's
         // fields; false if it could not run.
         std::function<bool(JsonObject reply)> displayBench;
+        // `test screen`: writes the frame as `screen` lines (the Info sheet
+        // with info); false if it could not.
+        std::function<bool(Link& link, bool info)> displayScreen;
     };
 
     void begin(Link* link, const Io& io, FleetTable* table, CommandSender* sender,
@@ -188,7 +191,7 @@ class FleetLink : public game::Link::Extension {
         _now = now;
         if (strcmp(ns, "config") == 0) return _config(link, cmd, o, id);
         if (strcmp(ns, "fleet") == 0) return _fleet(link, cmd, o, id, now);
-        _testCmd(link, cmd, id, now);
+        _testCmd(link, cmd, o, id, now);
     }
 
     // One `fleet status` line with its newline; returns its length.
@@ -557,7 +560,7 @@ class FleetLink : public game::Link::Extension {
     }
 
     // ── test ─────────────────────────────────────────────────────────────────
-    void _testCmd(Link& link, const char* cmd, const ReqId& id, uint32_t now) {
+    void _testCmd(Link& link, const char* cmd, JsonObjectConst o, const ReqId& id, uint32_t now) {
         if (strcmp(cmd, "info") == 0) return _testInfo(link, id);
         if (strcmp(cmd, "reboot") == 0) {
             JsonDocument d;
@@ -579,6 +582,17 @@ class FleetLink : public game::Link::Extension {
             link.emit(d);
             return;
         }
+        if (strcmp(cmd, "screen") == 0) {
+            if (!_io.displayScreen)
+                return link.error(id, "no_display", "test", cmd, nullptr,
+                                  "this device has no display");
+            bool ok = _io.displayScreen(link, o["info"] | false);
+            JsonDocument d;
+            Link::head(d, "test", "screen", id);
+            d["ok"] = ok;
+            link.emit(d);
+            return;
+        }
         if (strcmp(cmd, "keys-end") == 0) {
             if (_test) _test->endKeys();
             JsonDocument d;
@@ -591,8 +605,9 @@ class FleetLink : public game::Link::Extension {
         bool keys = strcmp(cmd, "keys") == 0;
         bool charge = strcmp(cmd, "charge") == 0;
         if (!leds && !keys && !charge)
-            return link.error(id, "unknown_cmd", "test", cmd, nullptr,
-                              "test commands: info, leds, keys, keys-end, charge, reboot, display");
+            return link.error(
+                id, "unknown_cmd", "test", cmd, nullptr,
+                "test commands: info, leds, keys, keys-end, charge, reboot, display, screen");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");

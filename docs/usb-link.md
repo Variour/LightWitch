@@ -1572,6 +1572,7 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"charge","id":5}` | `{"ns":"test","ev":"charge","id":5,"ok":true,"samples":30,"ibus":441,"ibat":612,"vbus":4990}` after 10 s |
 | `{"ns":"test","cmd":"reboot","id":6}` | `{"ns":"test","ev":"reboot","id":6,"ok":true}`, then a restart into normal operation |
 | `{"ns":"test","cmd":"display","id":7}` | `display`, see below (hubs only) |
+| `{"ns":"test","cmd":"screen","id":8}` | `screen` lines, then `{"ns":"test","ev":"screen","id":8,"ok":true}` (hubs only) |
 
 - `info`:
   `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
@@ -1599,6 +1600,11 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   note in the header on and off, `same` draws the same frame again.
   `spiHz` is the panel's SPI clock. The hub draws its own page again
   afterwards.
+- `screen` (hubs): the frame on the screen, 64 pixels of a row per line,
+  RGB565 big-endian in base64, top row first:
+  `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines).
+  With `"info":true` the frame is the Info sheet, drawn for this; the screen
+  stays as it is. Read the lines as they come (about 0.5 MB).
 - The link closing ends a running test.
 
 ## `hub` (hub as bridge)
