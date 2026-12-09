@@ -721,9 +721,10 @@ class Bridge {
         if (!d) return Err::BadPhase;
         LocalEntry& e = d->local;
         e.beatGen = (uint8_t)(e.beatGen % 255 + 1);
-        e.flags = (uint8_t)((e.flags & kTiltZero) | (b.restart ? kBeatRestart : 0) |
-                            (b.center ? kBeatCenter : 0) |
-                            (uint8_t)((b.base > kBeatBaseMax ? kBeatBaseMax : b.base) << kBeatBaseShift));
+        e.flags =
+            (uint8_t)((e.flags & kTiltZero) | (b.restart ? kBeatRestart : 0) |
+                      (b.center ? kBeatCenter : 0) |
+                      (uint8_t)((b.base > kBeatBaseMax ? kBeatBaseMax : b.base) << kBeatBaseShift));
         e.period = b.period;
         e.perfect = b.perfect;
         e.good = b.good;

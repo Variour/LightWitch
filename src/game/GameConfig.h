@@ -97,9 +97,9 @@ static constexpr uint32_t kNoGatewaySearchMs = 10000;  // fixed v0: channel sear
 // normal by itself and joins the next session like any device. The gateway
 // sends its session at least every second while the hub runs.
 static constexpr uint32_t kAutoReleaseMs = 60000;     // leave after 60 s without the session
-static constexpr uint32_t kForeignSessionMs = 10000;  // leave on another session's invite after 10 s
-static constexpr uint32_t kSearchDwellMs = 600;     // mesh concept: about 0.6 s per channel
-static constexpr uint32_t kStatusPeriodMs = 15000;  // fixed v0: status about every 15 s
+static constexpr uint32_t kForeignSessionMs = 10000;  // leave on a foreign invite after 10 s
+static constexpr uint32_t kSearchDwellMs = 600;       // mesh concept: about 0.6 s per channel
+static constexpr uint32_t kStatusPeriodMs = 15000;    // fixed v0: status about every 15 s
 // firmware: the status interval is drawn from kStatusPeriodMs +- kStatusJitterMs.
 static constexpr uint32_t kStatusJitterMs = 1500;
 static constexpr uint32_t kAdmittedShowMs = 2000;  // fixed v0: ring green for 2 s
