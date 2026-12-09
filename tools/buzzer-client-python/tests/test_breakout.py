@@ -41,7 +41,10 @@ class BreakoutTest(BridgeTest):
         self.assertEqual((first["player"], first["room"]), (a, "red"))
         self.assertTrue(all(d["player"] != c for d in own.of("input.raw")))
 
+        reports = Recorder(self.hub, "breakout.report")
         self.assertEqual(red.report_room({"points": 7}), {"room": "red"})
+        reports.wait("breakout.report", lambda d: d["room"] == "red")
+        self.assertEqual(self.hub.state["breakout"]["rooms"][0]["report"], {"points": 7})
         end = self.hub.end_breakout()
         self.assertEqual(
             next(r for r in end["ended"] if r["id"] == "red")["report"],

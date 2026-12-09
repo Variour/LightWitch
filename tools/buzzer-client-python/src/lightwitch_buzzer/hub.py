@@ -782,6 +782,10 @@ class Hub:
                 "active": data.get("active"),
                 "rooms": copy.deepcopy(data.get("rooms")),
             }
+        elif ev == "breakout.report":
+            for r in st.get("breakout", {}).get("rooms", []):
+                if r.get("id") == data.get("room"):
+                    r["report"] = copy.deepcopy(data.get("data"))
 
 
 class Simulator:

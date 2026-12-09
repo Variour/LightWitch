@@ -165,7 +165,7 @@ hub keeps it current from events:
 | `control` | `control.changed` |
 | `gateway` | `bridge.status`; `gateway.features` lists what the gateway can do |
 | `direct` | `direct.state` |
-| `breakout` | `breakout.changed` (`{active, rooms}`) |
+| `breakout` | `breakout.changed` (`{active, rooms}`), `breakout.report` (the room's `report`) |
 
 ### `hub.cmd(name, args?)`
 
