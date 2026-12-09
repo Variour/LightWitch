@@ -205,6 +205,66 @@ class HubUi {
         _statTapMax = 0;
     }
 
+    // `test display` (src/fleet/FleetLink.h): three fixed loads, each frame
+    // drawn and sent kBenchFrames times, with the time of each step in µs.
+    // full: the pages Live, Geräte and Hub in turn (most of the screen
+    // changes); small: a note in the header on and off; same: nothing
+    // changes. From the loop task; the UI task waits meanwhile and draws its
+    // own page again afterwards.
+    struct BenchStat {
+        uint16_t n = 0;
+        uint32_t drawSum = 0, drawMax = 0;      // into the frame
+        uint32_t sendSum = 0, sendMax = 0;      // compare and hand to SPI
+        uint32_t screenSum = 0, screenMax = 0;  // draw start to the last pixel out
+        uint32_t rowsSum = 0;                   // rows sent
+    };
+    struct Bench {
+        BenchStat full, small, same;
+        uint32_t spiHz = 0;
+    };
+    bool bench(Bench& b) {
+        if (!_started || _sdShowing) return false;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        const HubView& v = _shared->v;
+        const Page page = _page;
+        const Sheet sheet = _sheet;
+        const uint8_t depth = _depth;
+        _sheet = Sheet::None;
+        _depth = 0;
+        _note[0] = 0;
+        _page = Page::Live;
+        _benchFrame(v, nullptr);
+        static constexpr Page kPages[3] = {Page::Devices, Page::Hub, Page::Live};
+        for (uint8_t i = 0; i < kBenchFrames; i++) {
+            _page = kPages[i % 3];
+            _benchFrame(v, &b.full);
+        }
+        _page = Page::Live;
+        _benchFrame(v, nullptr);
+        for (uint8_t i = 0; i < kBenchFrames; i++) {
+            if (i % 2 == 0)
+                _say("MESSUNG");
+            else
+                _note[0] = 0;
+            _benchFrame(v, &b.small);
+        }
+        _note[0] = 0;
+        _benchFrame(v, nullptr);
+        for (uint8_t i = 0; i < kBenchFrames; i++) _benchFrame(v, &b.same);
+        b.spiHz = _board.spiHz();
+        _page = page;
+        _sheet = sheet;
+        _depth = depth;
+        _dirty = true;
+        xSemaphoreGive(_frameLock);
+        xSemaphoreGive(_viewLock);
+        _benchLog("full", b.full);
+        _benchLog("small", b.small);
+        _benchLog("same", b.same);
+        return true;
+    }
+
     // The columns of the pick round's grid for figures 1-count (for
     // HubGame::setFigures): the layout that shows them biggest on the Live
     // page, then the one with the fewest empty places, then the wider one.
@@ -336,6 +396,7 @@ class HubUi {
     static constexpr UBaseType_t kInputPriority = 2, kUiPriority = 1;
     static constexpr uint32_t kPressShowMs = 180;
     static constexpr uint16_t kBandGap = 8;  // rows (_flush)
+    static constexpr uint8_t kBenchFrames = 12;
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
     static constexpr uint32_t kSdFailMs = 5000;
@@ -497,6 +558,7 @@ class HubUi {
     uint32_t _weakUntil = 0;
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
+    uint16_t _sentRows = 0;  // by the last _flush()
     bool _dirty = true;
     // Tasks: the loop's view (_shared, under _viewLock) and the UI task's
     // copy; _frameLock while the UI task draws or loads the look.
@@ -5289,11 +5351,48 @@ class HubUi {
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
+    // One frame of bench() into s (nullptr: drawn, not counted).
+    void _benchFrame(const HubView& v, BenchStat* s) {
+        _now = millis();
+        uint32_t t0 = micros();
+        _draw(v);
+        uint32_t t1 = micros();
+        _flush();
+        uint32_t t2 = micros();
+        _flushWait();
+        uint32_t t3 = micros();
+        if (!s) return;
+        s->n++;
+        s->drawSum += t1 - t0;
+        s->sendSum += t2 - t1;
+        s->screenSum += t3 - t0;
+        s->rowsSum += _sentRows;
+        if (t1 - t0 > s->drawMax) s->drawMax = t1 - t0;
+        if (t2 - t1 > s->sendMax) s->sendMax = t2 - t1;
+        if (t3 - t0 > s->screenMax) s->screenMax = t3 - t0;
+    }
+
+    static void _benchLog(const char* name, const BenchStat& s) {
+        if (!s.n) return;
+        Logger::i(
+            "[disp] bench %s: %u frames, draw avg %lu max %lu us, send avg %lu max %lu us, "
+            "screen avg %lu max %lu us, %lu rows per frame",
+            name, s.n, (unsigned long)(s.drawSum / s.n), (unsigned long)s.drawMax,
+            (unsigned long)(s.sendSum / s.n), (unsigned long)s.sendMax,
+            (unsigned long)(s.screenSum / s.n), (unsigned long)s.screenMax,
+            (unsigned long)(s.rowsSum / s.n));
+    }
+
+    // Until the last frame's pixels are out; _flush() sends them before it
+    // returns.
+    void _flushWait() {}
+
     // Each band of changed rows goes out on its own; bands closer than
     // kBandGap rows go out as one.
     void _flush() {
         const uint16_t* cur = _px;
         int32_t first = -1, last = -1;
+        _sentRows = 0;
         for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {
             bool diff = y < HubBoard::kHeight &&
                         memcmp(cur + (size_t)y * W, _last + (size_t)y * W, W * 2) != 0;
@@ -5304,6 +5403,7 @@ class HubUi {
             }
             if (first < 0 || (y < HubBoard::kHeight && y - last <= kBandGap)) continue;
             _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
+            _sentRows = (uint16_t)(_sentRows + (last - first + 1));
             memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
                    (size_t)(last - first + 1) * W * 2);
             first = last = -1;

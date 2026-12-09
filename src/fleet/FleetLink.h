@@ -109,6 +109,9 @@ class FleetLink : public game::Link::Extension {
         std::function<bool()> usbPower;
         std::function<bool()> participantBusy;  // in a session: LEDs and keys belong to it
         std::function<void()> reboot;
+        // `test display` on a device with a display: fills the reply's
+        // fields; false if it could not run.
+        std::function<bool(JsonObject reply)> displayBench;
     };
 
     void begin(Link* link, const Io& io, FleetTable* table, CommandSender* sender,
@@ -565,6 +568,17 @@ class FleetLink : public game::Link::Extension {
             _rebootAt = now + kTestRebootDelayMs;
             return;
         }
+        if (strcmp(cmd, "display") == 0) {
+            if (!_io.displayBench)
+                return link.error(id, "no_display", "test", cmd, nullptr,
+                                  "this device has no display");
+            JsonDocument d;
+            Link::head(d, "test", "display", id);
+            bool ok = _io.displayBench(d.as<JsonObject>());
+            d["ok"] = ok;
+            link.emit(d);
+            return;
+        }
         if (strcmp(cmd, "keys-end") == 0) {
             if (_test) _test->endKeys();
             JsonDocument d;
@@ -578,7 +592,7 @@ class FleetLink : public game::Link::Extension {
         bool charge = strcmp(cmd, "charge") == 0;
         if (!leds && !keys && !charge)
             return link.error(id, "unknown_cmd", "test", cmd, nullptr,
-                              "test commands: info, leds, keys, keys-end, charge, reboot");
+                              "test commands: info, leds, keys, keys-end, charge, reboot, display");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");

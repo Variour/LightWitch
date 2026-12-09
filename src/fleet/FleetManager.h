@@ -87,6 +87,8 @@ class FleetManager {
         std::function<uint8_t()> meshHops;
         // Light 0's brightness 0-255 for the power report.
         std::function<uint8_t()> brightness;
+        // `test display` (FleetLink::Io::displayBench); unset without a display.
+        std::function<bool(JsonObject reply)> displayBench;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -1804,6 +1806,7 @@ class FleetManager {
         io.testInfo = [this](FleetLink::TestInfo& t) { _testInfo(t); };
         io.usbPower = [this]() { return _usb(); };
         io.participantBusy = [this]() { return _game->ownsLeds(); };
+        io.displayBench = _io.displayBench;
         io.reboot = []() {
             Logger::i("[fleet] test reboot");
             ESP.restart();

@@ -82,6 +82,14 @@ class HubBoard {
         SPI.endTransaction();
     }
 
+    // The SPI clock the panel gets, in Hz (bench).
+    uint32_t spiHz() {
+        SPI.beginTransaction(SPISettings(kSpiHz, MSBFIRST, SPI_MODE0));
+        uint32_t hz = spiClockDivToFrequency(SPI.bus(), SPI.getClockDivider());
+        SPI.endTransaction();
+        return hz;
+    }
+
     // Touch point in panel coordinates (it can lie outside the panel); false
     // without a touch. Polled by the caller (HubUi's input task). C5: the
     // controller is read after an interrupt pulse, while INT is low and while

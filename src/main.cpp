@@ -1107,6 +1107,27 @@ void setup() {
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
                s == Updater::State::Done;
     };
+#if FEATURE_DISPLAY
+    // `test display`: the display's bench (HubUi::bench), times in µs.
+    fio.displayBench = [](JsonObject r) {
+        display::HubUi::Bench b;
+        if (!hubUi.bench(b)) return false;
+        r["spiHz"] = b.spiHz;
+        // Per load: draw, draw max, send, send max, screen, screen max, rows.
+        auto put = [&r](const char* key, const display::HubUi::BenchStat& s) {
+            JsonArray a = r[key].to<JsonArray>();
+            uint16_t n = s.n ? s.n : 1;
+            for (uint32_t v : {s.drawSum / n, s.drawMax, s.sendSum / n, s.sendMax,
+                               s.screenSum / n, s.screenMax, s.rowsSum / n})
+                a.add(v);
+        };
+        r["n"] = b.full.n;
+        put("full", b.full);
+        put("small", b.small);
+        put("same", b.same);
+        return true;
+    };
+#endif
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
     fleetManager.updateAfterRestart(_updateOnTrial, _updateRolledBack, millis());
