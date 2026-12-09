@@ -25,13 +25,15 @@ static_assert(SdCardManager::kRawAccess, "FEATURE_USB_DRIVE needs the SD card on
 // USB-C cable (ESP32-S3 hub: TinyUSB with CDC and mass storage). The
 // computer sees one USB device with a serial port and a drive.
 //
-// Who has the card:
-// - The firmware from boot until a computer has set up the USB device. It
-//   reads the card first (SD update, src/update/SdUpdate.h).
-// - Then the computer, until it ejects the drive or the USB power goes away
-//   (AXP2101). A computer that sleeps keeps it.
+// Who has the card (owner, 2026-12-10: the hub keeps it, so its quiz and
+// groups work while a laptop is connected):
+// - The firmware, from boot on. It reads the card first (SD update,
+//   src/update/SdUpdate.h).
+// - The computer after offer() (the hub's "An Laptop" while a computer is
+//   connected), until it ejects the drive or the USB connection or power
+//   goes away (AXP2101). A computer that sleeps keeps it.
 // - Then the firmware again: it mounts the card afresh and calls the release
-//   callback. The drive comes back with the next USB connection.
+//   callback.
 // Without a card at boot there is no drive.
 class UsbDrive {
    public:
@@ -62,16 +64,22 @@ class UsbDrive {
             _noPower = _powerLost && _powerLost();
         }
         const bool connected = tud_mounted() && !_noPower;
+        _connected = connected;
         if (!_exposed) {
-            if (!connected) _heldBack = false;
-            if (connected && !_heldBack && _sd->mounted()) _expose();
+            if (_wanted && connected && _sd->present()) _expose();
+            _wanted = false;
             return;
         }
-        if (_ejected.load() || !connected) _release(connected);
+        if (_ejected.load() || !connected) _release();
     }
 
     // The computer has the card.
     bool hostHasCard() const { return _exposed; }
+    // A computer is connected and the firmware has the card: offer() hands
+    // it over.
+    bool canOffer() const { return _connected && !_exposed && _sd && _sd->present(); }
+    // The computer gets the card at the next tick().
+    void offer() { _wanted = true; }
 
    private:
     static constexpr uint32_t kPollMs = 500;
@@ -86,7 +94,8 @@ class UsbDrive {
     uint32_t _polledAt = 0;
     bool _noPower = false;
     bool _exposed = false;
-    bool _heldBack = false;  // released while still connected: wait for the next connection
+    bool _connected = false;  // a computer has set up the USB device (last tick)
+    bool _wanted = false;     // offer() since the last tick
     std::atomic<bool> _ejected{false};
     uint16_t _sectorSize = 0;
 
@@ -109,12 +118,11 @@ class UsbDrive {
                   (unsigned long)sectors, _sectorSize);
     }
 
-    void _release(bool connected) {
+    void _release() {
         xSemaphoreTake(_lock, portMAX_DELAY);
         _msc.mediaPresent(false);
         _exposed = false;
         xSemaphoreGive(_lock);
-        _heldBack = connected;
         Logger::i("[usb] drive %s, the hub has the SD card again",
                   _ejected.load() ? "ejected" : "disconnected");
         _sd->setHostOwned(false);

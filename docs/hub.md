@@ -173,8 +173,8 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 "anonym"; the log holds sums, never who answered what.
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
-id per line. On the ESP32-S3 hub eject the drive on the laptop before the
-session, so the hub can write to the card.
+id per line. If the ESP32-S3 hub's card is on the laptop as a drive, eject
+it there before the session, so the hub can write to the card.
 
 ### Battery of the devices
 
@@ -219,7 +219,8 @@ runs its quizzes, and the hub hides the quiz mode.
 
 1. Copy the folder `fragen` of the quiz console into the top folder of the
    SD card (`/fragen` with its `.json` files) and switch the hub on. On the
-   ESP32-S3 hub copy it to the USB drive and eject the drive. Put a group's
+   ESP32-S3 hub tap "An Laptop" on the Hub tab, copy it to the USB drive and
+   eject the drive. Put a group's
    own questions (same format) into the group's `fragen` folder.
 2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
    rounds) or "Frage aus dem Katalog" in the round picker, pick the level
@@ -506,8 +507,8 @@ insert it before switching the hub on: the hub looks for the card at start.
    name exactly as it is.
 2. Copy it into the top folder of the SD card.
 3. ESP32-C5 hub: insert the card and switch the hub on.
-   ESP32-S3 hub: copy the file onto the hub's USB drive, then eject the
-   drive (or unplug the cable). The hub also installs it when it starts
+   ESP32-S3 hub: tap "An Laptop" on the Hub tab, copy the file onto the
+   hub's USB drive, then eject the drive (or unplug the cable). The hub also installs it when it starts
    with the file on the card.
 4. The display shows "Update von der SD-Karte" with the progress. Leave the
    hub on until it restarts and for 20 s after that. The hub deletes the
@@ -538,12 +539,13 @@ two things on that cable:
 
 - a serial port: the quiz console finds the hub there by itself
 - a drive with the contents of the SD card, for example the console for Mac
-  and Windows and the hub's firmware file
+  and Windows and the hub's firmware file, after you hand the card over
 
-The drive belongs to the laptop while it is mounted. The hub takes the card
-back when you eject the drive or unplug the cable, and checks it for a
-firmware file. To get the drive back on the laptop, unplug the cable and plug
-it in again.
+The hub keeps the card, so its quiz and groups work with the laptop
+plugged in. To get the drive on the laptop, tap "An Laptop" beside
+"SD-Karte" on the Hub tab. The drive then belongs to the laptop, and the hub
+shows "am Laptop". It takes the card back when you eject the drive or unplug
+the cable, and checks it for a firmware file.
 
 The drive runs at USB full speed, about 1 MB/s. Copy large programs to the
 laptop and start them there.

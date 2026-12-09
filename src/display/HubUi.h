@@ -5237,6 +5237,11 @@ class HubUi {
             _infoRow(y, "Sendeleistung", buf, _c.text);
         }
         _infoRow(y, "Strom", v.usbPower ? "Kabel" : "Akku", _c.text);
+        if (v.cardOffer)
+            // S3 hub at a laptop (owner, 2026-12-10): the hub keeps the card
+            // until this hands it over; ejecting it there gives it back.
+            _cmdButton(W - kPad - 112, y - 1, 112, kInfoStep - 2, "An Laptop", Btn::Secondary,
+                       _cmd(HubCmd::Kind::CardToLaptop, 0));
         _infoRow(y, "SD-Karte", _cardState(v), _c.text);
         _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text);
         if (v.session) {

@@ -69,14 +69,14 @@ VID 303a / PID 1001, with:
 
 Who has the card:
 
-1. The firmware from start until the computer has set up the USB device.
-   The firmware checks the card for an update first.
-2. The computer, while the drive is mounted. The firmware leaves the card
-   alone (`SdCardManager::present()` is false).
-3. The firmware again after an eject (SCSI START STOP UNIT) or when the
-   AXP2101 reports no USB power. It mounts the card afresh and checks it for
-   `firmware-esp32s3-hub.bin`. The drive returns with the next USB
-   connection.
+1. The firmware from start. It checks the card for an update first.
+2. The computer after "An Laptop" on the Hub tab (`UsbDrive::offer()`,
+   shown while a computer has set up the USB device), while the drive is
+   mounted. The firmware leaves the card alone (`SdCardManager::present()`
+   is false).
+3. The firmware again after an eject (SCSI START STOP UNIT), when the
+   computer goes away or when the AXP2101 reports no USB power. It mounts
+   the card afresh and checks it for `firmware-esp32s3-hub.bin`.
 
 Insert the card before the hub starts. The drive runs at USB full speed.
 

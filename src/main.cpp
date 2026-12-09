@@ -1824,6 +1824,7 @@ void loop() {
         hubView.joinAvailable = coreManager != nullptr;
 #if FEATURE_USB_DRIVE
         hubView.cardAtLaptop = usbDrive.hostHasCard();
+        hubView.cardOffer = usbDrive.canOffer();
 #endif
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
@@ -1862,6 +1863,10 @@ void loop() {
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+#if FEATURE_USB_DRIVE
+            } else if (c.kind == display::HubCmd::Kind::CardToLaptop) {
+                usbDrive.offer();
+#endif
             } else if (c.kind == display::HubCmd::Kind::HubName) {
                 // Shown at once here and on the other hubs; the host name
                 // follows at the next start.
