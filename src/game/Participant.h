@@ -201,7 +201,12 @@ class Participant {
         }
         uint16_t session;
         memcpy(&session, d + sizeof(QuizHeader), 2);
-        if (session != _session) return;
+        if (session != _session) {
+            // Its own session went silent and a gateway invites to another:
+            // leave, and join the new one like any device.
+            if (h.type == kMsgQuizInvite && now - _lastGatewayMs >= kForeignSessionMs) _leave(now);
+            return;
+        }
 
         switch (h.type) {
             case kMsgQuizInvite: {

@@ -93,7 +93,11 @@ static constexpr uint32_t kInviteVisibleMs = 10000;    // fixed v0: invite shown
 static constexpr uint32_t kRejoinListenMs = 10000;     // fixed v0 / proposal 15: wait 10 s at boot
 static constexpr uint32_t kNoGatewayWarnMs = 3000;     // fixed v0: "no connection" after 3 s
 static constexpr uint32_t kNoGatewaySearchMs = 10000;  // fixed v0: channel search after 10 s
-static constexpr uint32_t kAutoReleaseMs = 30UL * 60UL * 1000UL;  // decided: leave after 30 min
+// Owner (2026-12-09): a device whose session goes silent falls back to
+// normal by itself and joins the next session like any device. The gateway
+// sends its session at least every second while the hub runs.
+static constexpr uint32_t kAutoReleaseMs = 60000;     // leave after 60 s without the session
+static constexpr uint32_t kForeignSessionMs = 10000;  // leave on another session's invite after 10 s
 static constexpr uint32_t kSearchDwellMs = 600;     // mesh concept: about 0.6 s per channel
 static constexpr uint32_t kStatusPeriodMs = 15000;  // fixed v0: status about every 15 s
 // firmware: the status interval is drawn from kStatusPeriodMs +- kStatusJitterMs.
