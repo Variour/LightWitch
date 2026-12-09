@@ -53,10 +53,15 @@ static constexpr uint8_t kDimLevel = 1;
 static constexpr uint8_t kSaveLevel = 5;
 static constexpr uint32_t kSaveDimMs = 30000;
 static constexpr uint8_t kSaveMax = 2;
-// firmware: a movement for the dimmed mode. The acceleration moved this far
-// (vector length) from the reading at the last movement. The accelerometer
-// runs as in a game session (game::kLagePollMs). Not checked on hardware.
+// firmware: a movement for the dimmed mode (MotionDetect, Motion.h). Every
+// reading for kMotionHoldMs is this far (vector length) from the reading at
+// the last movement. The accelerometer runs as in a game session
+// (game::kLagePollMs, 100 ms), so a movement takes four readings in a row.
+// Not checked on hardware.
 static constexpr uint16_t kMotionMg = 100;
+// firmware: how long a movement lasts at least. Lifting or tilting the
+// device lasts longer; a knock or typing at the table passes sooner.
+static constexpr uint32_t kMotionHoldMs = 300;
 // owner: on battery without key, session, USB or host link for 8 h -> standby.
 // 8 h covers the breaks between talks on an event day.
 static constexpr uint32_t kInactiveMs = FLEET_INACTIVE_MS;
