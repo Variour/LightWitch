@@ -197,6 +197,14 @@ constexpr uint16_t kLedRefreshMs = 250;
 
 uint16_t boardLedRefreshMs() { return sDetected ? kLedRefreshMs : 0; }
 
+// 200 Hz output with temporal dithering: slow fades stay smooth down to
+// about 6/255 at the darkest point, and the dither ripple stays below about
+// 2 % (eye model, report "LED-Ansteuerung der Buzzer: weich im Dunkeln",
+// 2026-12-09). One frame of 34 LEDs takes about 1 ms on the wire.
+constexpr uint8_t kLedDitherMs = 5;
+
+uint8_t boardLedDitherMs() { return sDetected ? kLedDitherMs : 0; }
+
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) {
     if (!sDetected) return configuredMa;
     if (configuredMa == 0 || configuredMa > kLedCurrentLimitMa) return kLedCurrentLimitMa;
@@ -267,6 +275,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
 
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) { return configuredMa; }
 uint16_t boardLedRefreshMs() { return 0; }
+uint8_t boardLedDitherMs() { return 0; }
 bool boardDetected() { return sDetected; }
 
 int boardBrightnessStep(uint8_t, int) { return -1; }
@@ -279,6 +288,7 @@ void detectBoard() {}
 bool applyBoardProfile(DeviceConfig&) { return false; }
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) { return configuredMa; }
 uint16_t boardLedRefreshMs() { return 0; }
+uint8_t boardLedDitherMs() { return 0; }
 bool boardDetected() { return false; }
 int boardBrightnessStep(uint8_t, int) { return -1; }
 bool boardHasFallbackAp() { return true; }

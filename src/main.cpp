@@ -896,6 +896,14 @@ void setup() {
             drv = &_ws2812bPool[i];
             Logger::i("[led] light %u: WS2812B data=GPIO%d leds=%u group=%u", i, l.dataPin, numLeds,
                       l.groupId);
+#ifdef BOARD_BUZZERBOARD
+            if (uint8_t ms = boardLedDitherMs()) {
+                if (_ws2812bPool[i].startTemporalDither(ms))
+                    Logger::i("[led] light %u: temporal dithering, frame every %u ms", i, ms);
+                else
+                    Logger::e("[led] light %u: temporal dithering failed to start", i);
+            }
+#endif
         }
         drv->setBrightnessClamp(l.brightnessLimit, l.brightnessScale);
         drv->setCurrentLimitMa(boardLedCurrentLimitMa(l.currentLimitMa));
