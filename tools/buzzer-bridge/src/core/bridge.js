@@ -81,6 +81,10 @@ export class BridgeCore extends Emitter {
     this.hubLocal = false; // the hub runs a session started at the hub (`game hub` local)
     this.hubLocalEnded = false; // that session just ended: the next session line is its end
     this.gatewayFw = null; // build of the last hello
+    // The gateway's address and uptime from its last hello or pong: a hello
+    // with a lower uptime from the same gateway says it restarted.
+    this.gatewayUptime = null; // { mac, ms }
+    this.gatewayRestarted = false; // since this hello, until its replay is done
     this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
     this.scenes = new Scenes(this);
     this.direct = new Direct(this);
@@ -110,7 +114,7 @@ export class BridgeCore extends Emitter {
       ...(h && this.hubGroup !== undefined ? { group: this.hubGroup } : {}),
       // A hub that runs a session started at the hub: the game waits.
       ...(h && this.hubLocal ? { hubLocal: true } : {}),
-      detail: this.link.transportStatus || null,
+      detail: this.link.refusal || this.link.transportStatus || null,
     };
   }
 
@@ -138,8 +142,8 @@ export class BridgeCore extends Emitter {
   _sessionData() {
     const s = this.session;
     return s
-      ? { active: true, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, fleet: s.fleet }
-      : { active: false, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null };
+      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, fleet: s.fleet }
+      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null };
   }
 
   _playerData(p) {
@@ -649,6 +653,9 @@ export class BridgeCore extends Emitter {
   _onHello(h) {
     if (h.fw !== this.gatewayFw) this.scaleStart = null; // another build: ask again
     this.gatewayFw = h.fw;
+    const up = this.gatewayUptime;
+    this.gatewayRestarted = !!up && up.mac === h.mac && isInt(h.uptimeMs) && h.uptimeMs < up.ms;
+    this.gatewayUptime = isInt(h.uptimeMs) ? { mac: h.mac, ms: h.uptimeMs } : null;
     this.gatewayReady = false;
     this.stats = null;
     this.hubGroup = undefined;
@@ -662,6 +669,7 @@ export class BridgeCore extends Emitter {
   _replayDone() {
     this.clock.clearTimeout(this.replayTimer);
     this.replayTimer = null;
+    this.gatewayRestarted = false;
     if (this.gatewayReady || !this.link.connected) return;
     this.gatewayReady = true;
     this._event('bridge.status', this.status());
@@ -679,7 +687,10 @@ export class BridgeCore extends Emitter {
 
   _onGateway(ev) {
     if (ev.ns === 'link') {
-      if (ev.ev === 'pong') this.stats = statsOf(ev);
+      if (ev.ev === 'pong') {
+        this.stats = statsOf(ev);
+        if (this.gatewayUptime && isInt(ev.uptimeMs)) this.gatewayUptime.ms = ev.uptimeMs;
+      }
       // An error line that answers no command.
       else if (ev.ev === 'error' && ev.id === undefined) this._event('gateway.error', { code: ev.code ?? null, message: ev.msg ?? null, field: ev.field ?? null });
       return;
@@ -800,6 +811,13 @@ export class BridgeCore extends Emitter {
       // No session while the bridge has one: the gateway restarted, or the
       // hub's own session ended (no gateway.restarted then).
       if (!ev.active) return this._resendAll(!after);
+      if (ev.session === s.id && this.gatewayRestarted) {
+        // A hub restarted and resumed the session: it gets the session
+        // (the hub keeps it only for a client that still runs it), the
+        // avatars and the review; the round follows from its state line.
+        this.gatewayRestarted = false;
+        return this._resendAll(true, { round: false });
+      }
       if (ev.session === s.id) {
         const anonymity = ANONYMITY.includes(ev.anonymity) ? ev.anonymity : 'hidden';
         const differs = !!ev.login !== s.login || ev.channel !== s.channel || (isInt(ev.fleet) ? ev.fleet : 0) !== s.fleet ||
@@ -813,13 +831,14 @@ export class BridgeCore extends Emitter {
 
   // After a gateway restart: session and running round in one write, so the
   // gateway goes straight from no session to the running round; then the
-  // review if it was on.
-  _resendAll(restarted = true) {
+  // review if it was on. round false: the round goes out with the gateway's
+  // state line (_onState).
+  _resendAll(restarted = true, { round = true } = {}) {
     const r = this.round && !this.round.adopted ? this.round : null;
     const commands = [this._sessionCmd()];
     // The avatars before the round: a pick round sets each frame on its own.
     if (this.features().includes('avatar')) for (const [n, a] of this.avatars) commands.push({ ns: 'game', cmd: 'avatar', n, avatar: a });
-    if (r) commands.push(this._roundCmd(r));
+    if (r && round) commands.push(this._roundCmd(r));
     for (const p of this.link.requestAll(commands)) p.catch(() => {});
     if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
     if (restarted) this._event('gateway.restarted', { round: r ? r.id : null });
@@ -1288,8 +1307,22 @@ export class BridgeCore extends Emitter {
         out.anonymity = ev.anonymity;
         break;
       case 'end':
-        // The session line without a session follows: the session ends.
+        // The hub names the session it ended (firmware from 2026-12-08) and
+        // says it again after every hello: another session's end is not this one's.
+        if (isInt(ev.session) && ev.session !== this.session.id) return;
+        // The session line without a session follows: the session ends. After
+        // a hello it may come only once the hub's own session is over: the
+        // bridge ends it now.
         this.ending = true;
+        if (this.replayTimer !== null || this.hubLocal) {
+          then = () => {
+            this.session = null;
+            this._leaveSession();
+            this.direct.reset();
+            this.scenes.ended();
+            this._event('session.state', this._sessionData());
+          };
+        }
         break;
       case 'start': {
         const type = { choice: 'choice', buzz: 'race', scale: 'scale' }[ev.preset];
