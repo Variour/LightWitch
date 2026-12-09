@@ -44,6 +44,11 @@ TCA9554 IO expander at 0x20:
 | EXIO6 | AXP2101 SYS_OUT |
 | EXIO7 | speaker amplifier enable |
 
+`src/display/HubBoard.h` drives the panel with ESP-IDF's SPI master on SPI2
+at 80 MHz. The frames sit in PSRAM in the panel's byte order, and DMA sends
+the changed rows straight from there. The panel's chip select is fixed low,
+so the firmware pulses its reset after setting up the SPI pins.
+
 On the V1 board GPIO0 is the IMU interrupt; the firmware reads it as the BOOT
 key. The V1 schematic names the card lines MISO, MOSI and SCLK on the same
 GPIO 9, 10 and 11.

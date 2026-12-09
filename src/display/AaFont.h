@@ -23,9 +23,9 @@ struct AaFont {
     uint8_t ascent, descent;
 };
 
-// Draws UTF-8 text into an RGB565 frame (native byte order), blending each
-// glyph's coverage into what is there. Plain C++ so the hub pages render on
-// the host as well.
+// Draws UTF-8 text into an RGB565 frame in the panel's byte order (big-endian,
+// HubBoard), blending each glyph's coverage into what is there; colours come
+// in native order. Plain C++ so the hub pages render on the host as well.
 class AaText {
    public:
     void begin(uint16_t* frame, int16_t w, int16_t h) {
@@ -83,6 +83,8 @@ class AaText {
 
    private:
     uint16_t* _px = nullptr;
+
+    static uint16_t _swap(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
     int16_t _w = 0, _h = 0;
 
     static uint32_t _next(const char*& s) {
@@ -132,7 +134,7 @@ class AaText {
                 int16_t px = gx + c;
                 if (px < 0 || py < 0 || px >= _w || py >= _h) continue;
                 uint16_t& d = _px[(size_t)py * _w + px];
-                d = blend(d, color, a);
+                d = _swap(blend(_swap(d), color, a));
             }
         }
     }

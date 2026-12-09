@@ -53,19 +53,40 @@ constexpr uint16_t hex565(uint32_t c) {
 // draws. The loop hands over its view with publish() and takes the commands
 // with popCmd(); the UI draws from its own copy of the view.
 //
-// The frame is drawn into a PSRAM canvas; only the bands of rows that
-// changed since the last frame go out over SPI.
+// The frame is drawn into one of two PSRAM frames in the panel's byte order;
+// only the bands of rows that differ from the other one, the frame on the
+// screen, go out over SPI (DMA), then the two swap.
 
-// The frame's canvas. Filled areas go row by row: the canvas sits in PSRAM,
-// and a row is one run of addresses, so a fill streams through the cache
-// (Adafruit_GFX fills column by column, one cache line per pixel).
+// Swaps the bytes of an RGB565 colour: native order to the panel's.
+constexpr uint16_t panel565(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
+
+// The frame's canvas, on a frame from HubBoard::newFrame(). It stores every
+// colour in the panel's byte order (panel565), so DMA sends the frame as it
+// is. Filled areas go row by row: the frame sits in PSRAM, and a row is one
+// run of addresses, so a fill streams through the cache (Adafruit_GFX fills
+// column by column, one cache line per pixel).
 class RowCanvas : public GFXcanvas16 {
    public:
-    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h) {}
+    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h, false) {}
+
+    void setBuffer(uint16_t* b) { buffer = b; }
+
+    void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+        GFXcanvas16::drawPixel(x, y, panel565(color));
+    }
+    void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override {
+        GFXcanvas16::drawFastVLine(x, y, h, panel565(color));
+    }
+    void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override {
+        GFXcanvas16::drawFastHLine(x, y, w, panel565(color));
+    }
+    void fillScreen(uint16_t color) override { GFXcanvas16::fillScreen(panel565(color)); }
 
     void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
         uint16_t* buf = getBuffer();
+        // Through drawFastVLine, which swaps.
         if (!buf || getRotation() != 0) return GFXcanvas16::fillRect(x, y, w, h, color);
+        const uint16_t c = panel565(color);
         const int16_t cw = (int16_t)width(), ch = (int16_t)height();
         if (x < 0) {
             w += x;
@@ -80,7 +101,7 @@ class RowCanvas : public GFXcanvas16 {
         if (w <= 0 || h <= 0) return;
         for (int16_t r = 0; r < h; r++) {
             uint16_t* p = buf + (size_t)(y + r) * cw + x;
-            for (int16_t i = 0; i < w; i++) p[i] = color;
+            for (int16_t i = 0; i < w; i++) p[i] = c;
         }
     }
 };
@@ -90,16 +111,18 @@ class HubUi {
     enum class Page : uint8_t { Live, Devices, Hub };
 
     bool begin() {
-        _board.begin();
+        if (!_board.begin()) Logger::e("[disp] display board did not start");
         _frame = new RowCanvas(HubBoard::kWidth, HubBoard::kHeight);
-        size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
-        _last = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-        if (!_frame || !_frame->getBuffer() || !_last) {
-            Logger::e("[disp] no memory for the frame");
+        _px = HubBoard::newFrame();
+        _shown = HubBoard::newFrame();
+        if (!_frame || !_px || !_shown) {
+            Logger::e("[disp] no memory for the frames");
             return false;
         }
-        memset(_last, 0xA5, bytes);  // first frame goes out in full
-        _px = _frame->getBuffer();
+        size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
+        memset(_shown, 0xA5, bytes);  // first frame goes out in full
+        memset(_px, 0, bytes);
+        _frame->setBuffer(_px);
         _text.begin(_px, W, H);
         {
             // The brightness picked under Einstellungen stays after a restart.
@@ -172,7 +195,8 @@ class HubUi {
     }
 
     // From the loop: each tap and touch outside the panel, and once every
-    // kStatsMs the frame count and the longest draw and push.
+    // kStatsMs the frame count, the longest draw and push, and the frames
+    // sent in full after a failed transfer (resent).
     void logStats(uint32_t now) {
         if (_tapSeq != _tapLogged) {
             _tapLogged = _tapSeq;
@@ -190,10 +214,11 @@ class HubUi {
         uint16_t frames = _statFrames, lags = _statLags;
         Logger::i(
             "[disp] %u frames in %u s, draw avg %u max %u ms, push avg %u max %u ms, "
-            "change to screen avg %u max %u ms (%u), tap to screen max %u ms",
+            "change to screen avg %u max %u ms (%u), tap to screen max %u ms, resent %u",
             frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
             _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
-            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax);
+            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax,
+            _statResent);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
@@ -203,6 +228,7 @@ class HubUi {
         _statLagSum = 0;
         _statLagMax = 0;
         _statTapMax = 0;
+        _statResent = 0;
     }
 
     // `test display` (src/fleet/FleetLink.h): three fixed loads, each frame
@@ -354,6 +380,7 @@ class HubUi {
         }
         _draw(v);
     }
+    // The frame renderForTest() drew, in the panel's byte order (panel565).
     uint16_t* frameForTest() { return _px; }
     void pickForTest(uint8_t preset, uint8_t time) {
         _pickPreset = preset;
@@ -510,8 +537,8 @@ class HubUi {
     HubLook* _look = nullptr;
     uint16_t _lookGen = 0xFFFF;
     RowCanvas* _frame = nullptr;
-    uint16_t* _px = nullptr;
-    uint16_t* _last = nullptr;
+    uint16_t* _px = nullptr;     // the frame drawn into
+    uint16_t* _shown = nullptr;  // the frame on the screen
     AaText _text;
     bool _ok = false;
     uint32_t _now = 0;
@@ -583,7 +610,7 @@ class HubUi {
     // Written by the tasks, logged by the loop (logStats).
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
-    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0;
+    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0, _statResent = 0;
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
     volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0;
     volatile uint32_t _statLagSum = 0;
@@ -1394,7 +1421,7 @@ class HubUi {
     void _blend(int16_t x, int16_t y, uint16_t c, uint8_t a /*0-16*/) {
         if (a == 0 || x < 0 || y < 0 || x >= W || y >= H) return;
         uint16_t& d = _px[(size_t)y * W + x];
-        d = a >= 16 ? c : AaText::blend(d, c, (uint8_t)(a * 15 / 16));
+        d = panel565(a >= 16 ? c : AaText::blend(panel565(d), c, (uint8_t)(a * 15 / 16)));
     }
 
     static int32_t _clamp(int32_t v, int32_t lo, int32_t hi) {
@@ -5387,27 +5414,33 @@ class HubUi {
     // returns.
     void _flushWait() {}
 
-    // Each band of changed rows goes out on its own; bands closer than
-    // kBandGap rows go out as one.
+    // Each band of rows that differ from the screen goes out on its own;
+    // bands closer than kBandGap rows go out as one. The whole frame after a
+    // transfer that failed. Then the frame drawn becomes the one shown.
     void _flush() {
         const uint16_t* cur = _px;
+        const bool all = _board.takeDamage();
+        if (all) _statResent = (uint16_t)(_statResent + 1);
         int32_t first = -1, last = -1;
         _sentRows = 0;
         for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {
             bool diff = y < HubBoard::kHeight &&
-                        memcmp(cur + (size_t)y * W, _last + (size_t)y * W, W * 2) != 0;
+                        (all || memcmp(cur + (size_t)y * W, _shown + (size_t)y * W, W * 2) != 0);
             if (diff) {
                 if (first < 0) first = y;
                 last = y;
                 continue;
             }
             if (first < 0 || (y < HubBoard::kHeight && y - last <= kBandGap)) continue;
-            _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
+            _board.queueRows(cur, (uint16_t)first, (uint16_t)last);
             _sentRows = (uint16_t)(_sentRows + (last - first + 1));
-            memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
-                   (size_t)(last - first + 1) * W * 2);
             first = last = -1;
         }
+        _board.finish();
+        _px = _shown;
+        _shown = (uint16_t*)cur;
+        _frame->setBuffer(_px);
+        _text.begin(_px, W, H);
     }
 };
 

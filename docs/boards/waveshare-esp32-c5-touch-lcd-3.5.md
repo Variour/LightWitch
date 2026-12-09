@@ -29,13 +29,16 @@ Sources: Waveshare's board support package and Arduino examples
 The CH32V003 IO expander (0x24) drives the panel and touch resets, a power
 switch and the backlight PWM (`src/display/HubBoard.h`).
 
-## SD card
+## Display and SD card
 
-`SdCardManager` runs the card through the Arduino `SD` library at 20 MHz on
-the global `SPI` bus, set by `SD_CARD_SPI_*` in `env:esp32c5-hub`. The
-display starts first, so its chip select is high while the card starts. Both
-use SPI transactions, so web uploads from the async web server task and the
-display in `loop()` take turns on the bus.
+`src/display/HubBoard.h` drives the panel with ESP-IDF's SPI master on SPI2
+at 80 MHz (PLL_F160M / 2). The frames sit in PSRAM in the panel's byte
+order, and DMA sends the changed rows straight from there.
+
+`SdCardManager` mounts the card with ESP-IDF's `sdspi` driver at 20 MHz as a
+second device on that bus, set by `SD_CARD_SPI_*` in `env:esp32c5-hub`. The
+display starts first. The driver gives each device the bus in turn, so web
+uploads from the async web server task and the display take turns on it.
 
 ## Power
 

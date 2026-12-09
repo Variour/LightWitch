@@ -49,7 +49,9 @@ The ESP32-C5 has no SDMMC host. The Waveshare ESP32-C5-Touch-LCD-3.5 hub
 GPIO6, MISO GPIO2, MOSI GPIO7, CS GPIO9 (Waveshare's `03_SD_Card` example,
 which holds the display's CS, GPIO8, high while the card starts). The env
 sets `SD_CARD_SPI_SCK_PIN`/`_MISO_PIN`/`_MOSI_PIN`/`_CS_PIN`, and
-`SdCardManager` then runs the card through the Arduino `SD` library instead
+`SdCardManager` then mounts the card with ESP-IDF's `sdspi` driver
+(`esp_vfs_fat_sdspi_mount`) as a second device on the bus the display set up
+with ESP-IDF's SPI master (`src/display/HubBoard.h`, DMA from PSRAM), instead
 of `SD_MMC`. `main.cpp` starts the card after the hub display on both hubs.
 
 On both hubs `src/update/SdUpdate.h` installs a firmware file from the card,
