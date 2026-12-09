@@ -4,6 +4,7 @@
 // and the hold. Times in ms of one clock; pure, no timers.
 
 export const RING_TOP = [1, 2]; // ring corners upper left and right: the beat's target, white
+const BASE_STEPS = 31; // the base travels in 1/31 of the column
 export const BEAT_RATED_MS = 220; // the ring in the rating colour after a press
 export const HOLD_DONE_MS = 300; // the column white once a hold is full
 // Firmware palette green and yellow; a miss shows in the orange red of a
@@ -17,7 +18,8 @@ export class Beat {
   }
 
   // A `game beat` for this device: {gen, period, color, perfect, good, keys,
-  // restart}; period null ends the beat. The same gen again changes nothing.
+  // restart, fill, base}; period null ends the beat. The same gen again
+  // changes nothing.
   apply(cfg, now) {
     if (cfg.gen === this.gen) return;
     this.gen = cfg.gen;
@@ -26,6 +28,9 @@ export class Beat {
       return;
     }
     this.color = cfg.color;
+    this.center = cfg.fill === 'center';
+    // as on the device: in 1/31 of the column (GameFrames.h kBeatBaseMax)
+    this.base = Math.round(((cfg.base ?? 0) * BASE_STEPS) / 100) / BASE_STEPS;
     this.perfect = cfg.perfect;
     this.good = cfg.good;
     this.keys = cfg.keys;
@@ -92,15 +97,17 @@ export class Beat {
     return { key, offset, period, rating, n };
   }
 
-  // What the beat shows at now: the share 0-1 of the column in its colour,
-  // and the rating colour for the whole ring after a press (null: the
-  // picture's ring with the upper corners white, RING_TOP).
+  // What the beat shows at now: the share 0-1 of the column (of each half
+  // with center) in its colour, from the base to full, and the rating
+  // colour for the whole ring after a press (null: the picture's ring, with
+  // the upper corners white when the column fills upward, RING_TOP).
   draw(now) {
     this.advance(now);
     const from = this.last ?? this.startAt;
-    const fill = Math.min(1, Math.max(0, (now - from) / (this.next - from)));
+    const k = Math.min(1, Math.max(0, (now - from) / (this.next - from)));
+    const fill = this.base + (1 - this.base) * k;
     const rated = this.ratedAt !== null && now - this.ratedAt < BEAT_RATED_MS;
-    return { fill, color: this.color, ring: rated ? RATING_COLOR[this.rating] : null };
+    return { fill, center: this.center, color: this.color, ring: rated ? RATING_COLOR[this.rating] : null };
   }
 }
 

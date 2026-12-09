@@ -281,7 +281,9 @@ Entry  entries[]        23 each
 ```
 uint16 number            2
 uint8  beatGen           1   +1 per `game beat` for the device
-uint8  flags             1   bit 0: restart the beat; bit 1: zero the tilt
+uint8  flags             1   bit 0: restart the beat; bit 1: zero the tilt;
+                             bit 2: fill from both ends to the middle;
+                             bits 3-7: the base, 0-31 in 1/31 of the column
 uint16 period            2   ms, 333-2000; 0 = no beat
 uint16 perfect           2   ms on either side of the full moment
 uint16 good              2   ms, perfect to period / 2

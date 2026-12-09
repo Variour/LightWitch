@@ -183,6 +183,8 @@ class Bridge {
         uint8_t rgb[3] = {};
         uint16_t keys = 0;  // bit = (uint8_t)Key
         bool restart = false;
+        bool center = false;  // fill from both ends to the middle
+        uint8_t base = 0;     // 0-kBeatBaseMax: share of the column that stays lit
     };
 
     // The keys of a pick round: the four directions move the frame, Enter
@@ -719,7 +721,9 @@ class Bridge {
         if (!d) return Err::BadPhase;
         LocalEntry& e = d->local;
         e.beatGen = (uint8_t)(e.beatGen % 255 + 1);
-        e.flags = (uint8_t)((e.flags & ~kBeatRestart) | (b.restart ? kBeatRestart : 0));
+        e.flags = (uint8_t)((e.flags & kTiltZero) | (b.restart ? kBeatRestart : 0) |
+                            (b.center ? kBeatCenter : 0) |
+                            (uint8_t)((b.base > kBeatBaseMax ? kBeatBaseMax : b.base) << kBeatBaseShift));
         e.period = b.period;
         e.perfect = b.perfect;
         e.good = b.good;

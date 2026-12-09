@@ -2024,6 +2024,18 @@ class Link : public Bridge::Listener {
             if (!restart.isUnbound() && !restart.is<bool>())
                 return _badField(id, "beat", "restart", "restart must be a boolean");
             b.restart = restart.is<bool>() && restart.as<bool>();
+            JsonVariantConst fill = o["fill"];
+            if (!fill.isUnbound()) {
+                const char* f = _str(fill);
+                if (!f || (strcmp(f, "up") != 0 && strcmp(f, "center") != 0))
+                    return _badField(id, "beat", "fill", "fill must be up or center");
+                b.center = strcmp(f, "center") == 0;
+            }
+            long long base = 0;
+            Field fb = _int(o, "base", 0, 100, base);
+            if (fb != Field::Ok && fb != Field::Missing)
+                return _badField(id, "beat", "base", "base must be 0-100");
+            b.base = (uint8_t)((base * kBeatBaseMax + 50) / 100);
         }
         _localReply(_bridge->beat((uint16_t)n, b, now), id, "beat", n);
     }

@@ -461,12 +461,17 @@ static_assert(kQuizRawHeadLen == 15, "QuizRawMsg layout");
 // beat`, `game hold` and `game tilt`).
 static constexpr uint8_t kBeatRestart = 1 << 0;  // LocalEntry.flags: the beat starts anew
 static constexpr uint8_t kTiltZero = 1 << 1;     // LocalEntry.flags: the posture now is zero
+static constexpr uint8_t kBeatCenter = 1 << 2;   // LocalEntry.flags: fill from both ends to the middle
+// LocalEntry.flags bits 3-7: the base of the beat, the share of the column
+// that stays lit, in 1/kBeatBaseMax; each period fills from it to full.
+static constexpr uint8_t kBeatBaseShift = 3;
+static constexpr uint8_t kBeatBaseMax = 31;
 static constexpr uint8_t kNoHoldKey = 0xFF;      // LocalEntry.holdKey: no hold
 
 struct __attribute__((packed)) LocalEntry {
     uint16_t number;
     uint8_t beatGen;     // the bridge's count of `game beat` for this device; each counts once
-    uint8_t flags;       // kBeatRestart, kTiltZero
+    uint8_t flags;       // kBeatRestart, kTiltZero, kBeatCenter, the base (bits 3-7)
     uint16_t period;     // ms, kBeatPeriodMinMs-kBeatPeriodMaxMs; 0 = no beat
     uint16_t perfect;    // half window around the full moment, ms
     uint16_t good;       // half window, ms, perfect to period / 2

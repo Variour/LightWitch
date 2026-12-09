@@ -1205,10 +1205,14 @@ The beat of a device in direct mode, timed and rated on the device.
 | `perfect`, `good` | with a period, required: half window in ms, 1 ≤ `perfect` ≤ `good` ≤ period / 2 |
 | `keys` | the physical keys that count, 1-10 of `buzz`, `up`, `down`, `left`, `right`, `enter`, `l1`, `l2`, `r1`, `r2`; default `["buzz"]` |
 | `restart` | boolean, default false: true starts the beat anew now |
+| `fill` | `up` (default) or `center`: from LED1, or from both ends of the column to the middle |
+| `base` | 0-100, default 0: percent of the column that stays lit, kept in 1/31 steps |
 
-- The column fills from LED1 over each period in `color`, over the picture
-  of `game leds`. At each full moment the ring is white for 90 ms; after
-  each rated press it shows the rating for 220 ms (perfect green, good
+- The column fills over each period in `color` from `base` to full, over
+  the picture of `game leds`: from LED1, or with `center` from both ends to
+  the middle. The target is white: with `up` the upper ring corners, with
+  `center` the middle of the column until the fill reaches it. After each
+  rated press the ring shows the rating for 220 ms (perfect green, good
   yellow, miss and double the orange red of a wrong answer).
 - Without `restart` a running beat keeps the period of the column filling
   now and takes the new one from the next full moment; a beat that does not
