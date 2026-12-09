@@ -133,13 +133,14 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     // Idle look of the default group: violet breathing at about 4 %
     // brightness instead of full white (Timo, 2026-11-09). Violet is not one
     // of the game colours (blue invites, green joined, yellow race, red
-    // wrong).
+    // wrong). Without own colours (`config look`) the calm idle breath
+    // (fleet::CalmBreath) shows in this colour.
     LightConfig& idle = cfg.groups[0].light;
     idle.mode = GroupMode::Pattern;
     idle.pattern = PatternId::Breathing;
     idle.color = Color{140, 0, 255};
     idle.brightness = 10;  // 4 %, the third brightness step
-    idle.speed = 1.0f;     // 4 s per breath, fleet::kIdlePulseMs
+    idle.speed = 1.0f;     // 4 s per breath
 
     uint8_t i = 0;
     for (const KeyPin& k : kKeys) {

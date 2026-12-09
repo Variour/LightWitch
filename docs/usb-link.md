@@ -1320,11 +1320,26 @@ The beat of a device in direct mode, timed and rated on the device.
     presses, sessions, USB and host links only.
 - Up and Down step the brightness in every state outside a session, on the
   press: active, `charging` and `standby`. Down at the lowest step switches
-  the LEDs off, Up switches them on again. Except in `charging` the column
-  then shows the battery level for 3 s at the new brightness, as with R2. A
-  press that wakes the device (from `standby` or sleep) only wakes it, and
-  while a session invite shows Up and Down do nothing. On a participant in a
-  session Up and Down stay answer keys.
+  the LEDs off, Up switches them on again. The display shows the new
+  brightness at once; idle, the calm breath's bar is as wide and bright as
+  the new step. A press that wakes the device (from `standby` or sleep) only
+  wakes it, and while a session invite shows Up and Down do nothing. On a
+  participant in a session Up and Down stay answer keys.
+- Calm breath: active and idle outside a session (no invite, update, test or
+  maintenance AP), the column breathes calmly in the device's own colours
+  (`config look`: its end and middle colour; without them the colour of the
+  default group's idle pattern). Ring, keys and status dot stay dark.
+  - The brightness sets the bar's width and intensity: 4 LEDs in the middle
+    at the lowest step, the whole column at 100 %.
+  - The battery sets the dynamics: a full cell breathes about every 5 s,
+    deep, wide and at full intensity, its colours drift faster; an empty cell
+    about every 12 s, shallow and at 60 %, its colours barely move.
+  - Every breath spreads the bar out from the middle. The colours drift at
+    random between the two colours, in changing directions, and each breath
+    is up to 12 % longer or shorter, so devices side by side do not breathe
+    in step.
+- The battery level shows only on a key press: outside a session the centre
+  key (every board) or R2 (side keys) shows it on the column for 3 s.
 - `standby` ends in ESP deep sleep once the battery is at 80 % or below
   (without a battery percentage: VBAT at or below 4.02 V). In sleep the
   device wakes on BUZZ, UP, DOWN, LEFT, ENTER or POWER, and every 60 s on a
@@ -1405,8 +1420,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   status LED pulses blue slowly.
 - `look`: the device's own colours on the score column, 24 `"#rrggbb"`
   from LED1 to the USB-C end, or `[]` to remove them. Stored in NVS. Active
-  and idle, the column breathes these colours at the display brightness
-  instead of the idle pattern, in turn with the battery level.
+  and idle, the calm breath shows in these colours (see "Calm breath").
 - `name`: the device name, the same setting as the name in the web UI: the
   mDNS host (`<name>.local`), the maintenance AP's SSID and the MQTT client.
   1-31 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Stored in

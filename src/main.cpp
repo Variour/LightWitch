@@ -1968,7 +1968,7 @@ void loop() {
             fleetManager.render(now);
         } else {
             // The fleet's display ended: repaint from the config, the pattern
-            // from phase 0 (the idle breath starts dark, see kIdlePulseMs).
+            // from phase 0.
             if (fleetManager.takeLedsReleased()) {
                 applyAllLights();
                 for (uint8_t i = 0; i < MAX_LIGHTS; i++)
