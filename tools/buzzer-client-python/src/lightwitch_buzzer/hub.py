@@ -55,14 +55,16 @@ def connect(
     client: str | None = None,
     role: str = "control",
     force: bool = False,
+    room: str | None = None,
     token: str | None = None,
 ) -> Hub:
     """Connect to the bridge, say ``hello`` and return the :class:`Hub`.
 
     ``client`` is the name other clients see (up to 64 characters),
     ``role`` ``control`` or ``view``, ``force`` takes control from another
-    client, ``token`` goes to the URL as ``?token=``. Raises
-    :class:`ApiError` when the bridge refuses the hello.
+    client, ``room`` binds the client to a breakout room (with ``control``
+    it controls that room), ``token`` goes to the URL as ``?token=``.
+    Raises :class:`ApiError` when the bridge refuses the hello.
     """
     if token is not None:
         url = _with_token(url, token)
@@ -83,6 +85,8 @@ def connect(
         args["client"] = client
     if force:
         args["force"] = True
+    if room is not None:
+        args["room"] = room
     try:
         hub._request("hello", args, on_reply=hub._set_state)
     except BaseException:
@@ -345,6 +349,44 @@ class Hub:
     def release_player(self, player: int) -> dict[str, Any]:
         """Let one buzzer leave the session (``player.release``)."""
         return self.cmd("player.release", {"player": player})
+
+    # ── Breakouts ────────────────────────────────────────────────────────────
+    def start_breakout(
+        self,
+        rooms: Sequence[Mapping[str, Any]] | None = None,
+        split: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Split the players into rooms (``breakout.start``).
+
+        Give either ``rooms``, 1-8 rooms ``{id, name?, players?}``, or
+        ``split`` ``{count, players?}``: the players (default every player
+        but the lead device) dealt at random into rooms ``"1"`` …
+        ``"count"``. The plan replaces the one before. Returns ``{active,
+        rooms}``.
+        """
+        return self.cmd("breakout.start", _given(rooms=rooms, split=split))
+
+    def move_to_room(self, player: int, room: str | None) -> dict[str, Any]:
+        """Move one player into a room, or into the plenum with ``None``.
+
+        (``breakout.move``.) Returns ``{active, rooms}``.
+        """
+        return self.cmd("breakout.move", {"player": player, "room": room})
+
+    def end_breakout(self) -> dict[str, Any]:
+        """Bring everybody back into the plenum (``breakout.end``).
+
+        Returns ``{active, rooms, ended}``; ``ended`` lists the rooms as
+        they ended, with their reports.
+        """
+        return self.cmd("breakout.end")
+
+    def report_room(self, data: Any, room: str | None = None) -> dict[str, Any]:
+        """Hand in the result of a room, any JSON up to 16 KB (``breakout.report``).
+
+        The client of a room leaves ``room`` out. Returns ``{room}``.
+        """
+        return self.cmd("breakout.report", _given(room=room, data=data))
 
     # ── Rounds ───────────────────────────────────────────────────────────────
     def start_round(self, preset: str, **args: Any) -> Round:
@@ -735,6 +777,11 @@ class Hub:
             }
         elif ev == "direct.state":
             st["direct"] = copy.deepcopy(data.get("players"))
+        elif ev == "breakout.changed":
+            st["breakout"] = {
+                "active": data.get("active"),
+                "rooms": copy.deepcopy(data.get("rooms")),
+            }
 
 
 class Simulator:

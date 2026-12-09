@@ -60,6 +60,10 @@ controls; with `"force": true` it takes over, and every client gets
 `control.changed`. Control frees up when its client disconnects; buzzers in
 direct mode then leave it (see [direct mode](direct.md)).
 
+During a breakout, a client with `room` in `hello` controls (role
+`control`) or sees (role `view`) one room: its players, their inputs and the
+commands for them, see [Breakouts](breakouts.md#the-client-of-a-room).
+
 ## HTTP
 
 Every command except `hello` and `control.take` also works as a single HTTP

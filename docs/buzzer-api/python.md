@@ -108,7 +108,8 @@ bridge accepted it. One client controls the bridge at a time
 ([Transport](transport.md#hello-and-roles)): `force=True` takes control
 from another client, `role="view"` connects a screen that only reads. A
 bridge started with `--token` needs `token=`. Close the hub with
-`hub.close()`, or use it in a `with` block.
+`hub.close()`, or use it in a `with` block. `room="red"` binds the client
+to a [breakout room](breakouts.md#the-client-of-a-room).
 
 Every timeout in the library is in **seconds** (a float); `None` waits
 without limit.
@@ -123,13 +124,13 @@ as described in [Commands](commands.md).
 
 | Signature | Does |
 |---|---|
-| `connect(url="ws://127.0.0.1:8737/v1", *, client=None, role="control", force=False, token=None)` | connects, says `hello` and returns the `Hub`; a refused hello raises `ApiError` |
+| `connect(url="ws://127.0.0.1:8737/v1", *, client=None, role="control", force=False, room=None, token=None)` | connects, says `hello` and returns the `Hub`; a refused hello raises `ApiError` |
 
 ### `Hub`
 
 | Member | Command | Returns |
 |---|---|---|
-| `hub.state` | | the `hello` reply (as `state.get`, plus `role`), kept current from `session.state`, `player.joined`, `player.changed`, `player.left`, `round.state`, `round.tally`, `control.changed`, `bridge.status` and `direct.state`; each read gives a fresh copy |
+| `hub.state` | | the `hello` reply (as `state.get`, plus `role`), kept current from `session.state`, `player.joined`, `player.changed`, `player.left`, `round.state`, `round.tally`, `control.changed`, `bridge.status`, `direct.state` and `breakout.changed`; each read gives a fresh copy |
 | `hub.cmd(name, args=None)` | any | the reply's data; an error reply raises `ApiError` |
 | `hub.on(event, fn)` | | a function that unsubscribes; `fn(data, message)` runs for every `event`, `"*"` for every event; `message` is the whole `{ev, t, data}` |
 | `hub.wait_for(event, predicate=None, timeout=None)` | | the data of the next `event` whose data passes `predicate` (see [Threads](#threads)) |
@@ -159,6 +160,10 @@ as described in [Commands](commands.md).
 | `hub.hold(player, ms, *, key=None, color=None)` | `direct.hold` | `{}`; `ms` None ends the hold |
 | `hub.tilt(player, hz, *, zero=None)` | `direct.tilt` | `{}`; `hz` None ends the tilt, see [Tilt](direct.md#tilt-directtilt) |
 | `hub.end_direct(players=None)` | `direct.end` | the reply; without `players` for everybody |
+| `hub.start_breakout(rooms=None, split=None)` | `breakout.start` | `{active, rooms}`; give `rooms` (`[{"id", "name", "players"}]`) or `split` (`{"count", "players"}`), see [Breakouts](breakouts.md) |
+| `hub.move_to_room(player, room)` | `breakout.move` | `{active, rooms}`; `room` None is the plenum |
+| `hub.end_breakout()` | `breakout.end` | `{active, rooms, ended}` |
+| `hub.report_room(data, room=None)` | `breakout.report` | `{room}`; the client of a room leaves `room` out |
 | `hub.sim` | | the simulator commands, below |
 
 ### `Round`

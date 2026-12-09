@@ -78,7 +78,8 @@ components:
             direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
             fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question,
-            player.avatar, avatar.looks, network.status, network.offer, network.pair]
+            player.avatar, avatar.looks, network.status, network.offer, network.pair,
+            breakout.start, breakout.move, breakout.end, breakout.report]
         args: { type: object }
       allOf:
         - if: { properties: { cmd: { const: hello } } }
@@ -145,6 +146,14 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/SimTiltArgs' } } }
         - if: { properties: { cmd: { const: sim.turn } } }
           then: { properties: { args: { $ref: '#/components/schemas/SimTurnArgs' } } }
+        - if: { properties: { cmd: { const: control.take } } }
+          then: { properties: { args: { type: object, properties: { force: { type: boolean }, room: { $ref: '#/components/schemas/RoomId' } } } } }
+        - if: { properties: { cmd: { const: breakout.start } } }
+          then: { properties: { args: { $ref: '#/components/schemas/BreakoutStartArgs' } } }
+        - if: { properties: { cmd: { const: breakout.move } } }
+          then: { properties: { args: { $ref: '#/components/schemas/BreakoutMoveArgs' } } }
+        - if: { properties: { cmd: { const: breakout.report } } }
+          then: { properties: { args: { $ref: '#/components/schemas/BreakoutReportArgs' } } }
 
     Admission:
       type: string
@@ -238,6 +247,7 @@ components:
         client: { type: string, maxLength: 64 }
         role: { type: string, enum: [view, control], default: view }
         force: { type: boolean }
+        room: { $ref: '#/components/schemas/RoomId' }
 
     RoundStartArgs:
       type: object
@@ -301,7 +311,7 @@ components:
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
             input.answer, input.hold, input.key, input.pick, input.action, scene.state, direct.state, input.raw, input.beat,
             input.tilt, input.sensor, hub.action, hub.group, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
-            gateway.error, fleet.status, network.pair]
+            gateway.error, fleet.status, network.pair, breakout.changed, breakout.report]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
@@ -355,6 +365,10 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/InputTilt' } } }
         - if: { properties: { ev: { const: input.sensor } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputSensor' } } }
+        - if: { properties: { ev: { const: breakout.changed } } }
+          then: { properties: { data: { $ref: '#/components/schemas/BreakoutData' } } }
+        - if: { properties: { ev: { const: breakout.report } } }
+          then: { properties: { data: { type: object, required: [room, data], properties: { room: { $ref: '#/components/schemas/RoomId' }, data: {} } } } }
 
     GatewayStatus:
       type: object
@@ -489,6 +503,17 @@ components:
                 counts:
                   description: once complete, the answers that reached the bridge only as sums; null while open
                   oneOf: [{ type: object, additionalProperties: { type: integer } }, { type: 'null' }]
+        rooms:
+          description: only while a breakout runs; the counts per room
+          type: object
+          additionalProperties:
+            type: object
+            required: [answered, players, counts]
+            properties:
+              answered: { type: integer }
+              players: { type: integer }
+              counts: { type: object, additionalProperties: { type: integer } }
+        room: { $ref: '#/components/schemas/RoomId', description: 'only for the client of a room: the counts are its room''s' }
 
     InputChoice:
       type: object
@@ -958,3 +983,63 @@ components:
       properties:
         player: { type: integer, minimum: 1, maximum: 999 }
         orientation: { type: string, enum: [upright, sideways, sideways-left, flat] }
+
+    RoomId:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{1,16}$'
+
+    Room:
+      type: object
+      required: [id, name, players, control, report]
+      properties:
+        id: { $ref: '#/components/schemas/RoomId' }
+        name: { type: [string, 'null'], maxLength: 40 }
+        players: { type: array, items: { type: integer, minimum: 1, maximum: 999 } }
+        control: { type: [string, 'null'], description: name of the client that controls the room }
+        report: { description: the room's last result, or null }
+
+    BreakoutData:
+      type: object
+      required: [active, rooms]
+      properties:
+        active: { type: boolean }
+        rooms: { type: array, items: { $ref: '#/components/schemas/Room' }, maxItems: 8 }
+        ended: { type: array, items: { $ref: '#/components/schemas/Room' }, description: the rooms as they ended, with their reports }
+
+    BreakoutStartArgs:
+      type: object
+      oneOf:
+        - required: [rooms]
+        - required: [split]
+      properties:
+        rooms:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { $ref: '#/components/schemas/RoomId' }
+              name: { type: [string, 'null'], maxLength: 40 }
+              players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, uniqueItems: true }
+        split:
+          type: object
+          required: [count]
+          properties:
+            count: { type: integer, minimum: 1, maximum: 8 }
+            players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, uniqueItems: true }
+
+    BreakoutMoveArgs:
+      type: object
+      required: [player, room]
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        room: { oneOf: [{ $ref: '#/components/schemas/RoomId' }, { type: 'null' }] }
+
+    BreakoutReportArgs:
+      type: object
+      required: [data]
+      properties:
+        room: { $ref: '#/components/schemas/RoomId', description: the client of a room leaves it out }
+        data: { description: any JSON up to 16 KB }
