@@ -3,13 +3,15 @@
 
 #include "../config/Config.h"
 #include "Dither.h"
+#include "TemporalDither.h"
 
 // Abstract LED output interface. Swap this implementation when the hardware changes.
 //
-// setColor/setPixel are the single write boundary for every render path
-// (patterns, tests, future overrides/overlays) — they apply the per-light
-// hardware brightness clamp and hand the result to the hardware-specific
-// writeColor/writePixel, so no caller can bypass the clamp.
+// setColor/setPixel and their fine forms are the single write boundary for
+// every render path (patterns, tests, future overrides/overlays) — they
+// apply the per-light hardware brightness clamp and hand the result to the
+// hardware-specific writeColor/writePixel/writePixelFine, so no caller can
+// bypass the clamp.
 class LedDriver {
    public:
     virtual ~LedDriver() = default;
@@ -22,18 +24,31 @@ class LedDriver {
         _brightnessScale = scale;
     }
     // r, g, b: 0-255 linear (driver applies any gamma correction internally)
-    void setColor(uint8_t r, uint8_t g, uint8_t b) { writeColor(_clamp(r), _clamp(g), _clamp(b)); }
+    void setColor(uint8_t r, uint8_t g, uint8_t b) {
+        if (_fineOutput) {
+            setColorFine(dither::fine(r), dither::fine(g), dither::fine(b));
+            return;
+        }
+        writeColor(_clamp(r), _clamp(g), _clamp(b));
+    }
     void setPixel(uint16_t idx, uint8_t r, uint8_t g, uint8_t b) {
+        if (_fineOutput) {
+            setPixelFine(idx, dither::fine(r), dither::fine(g), dither::fine(b));
+            return;
+        }
         writePixel(idx, _clamp(r), _clamp(g), _clamp(b));
     }
-    // One colour on every pixel with 8 fractional bits per channel
-    // (0-65280 for 0-255), dithered by pixel position (Dither.h), then shown.
-    void setColorFine(uint16_t r, uint16_t g, uint16_t b) {
-        r = _clampFine(r);
-        g = _clampFine(g);
-        b = _clampFine(b);
-        for (uint16_t i = 0; i < pixelCount(); i++)
-            writePixel(i, dither::channel(r, i), dither::channel(g, i), dither::channel(b, i));
+    // A pixel with 8 fractional bits per channel (0-65280 for 0-255,
+    // Dither.h). Shown on the next show(). Out of line, like setColorFine:
+    // setPixel/setColor call it at every render site.
+    __attribute__((noinline)) void setPixelFine(uint16_t idx, uint16_t r, uint16_t g, uint16_t b) {
+        _clampFine(r, g, b);
+        writePixelFine(idx, r, g, b);
+    }
+    // One colour on every pixel with 8 fractional bits per channel, then shown.
+    __attribute__((noinline)) void setColorFine(uint16_t r, uint16_t g, uint16_t b) {
+        _clampFine(r, g, b);
+        for (uint16_t i = 0; i < pixelCount(); i++) writePixelFine(i, r, g, b);
         show();
     }
     virtual uint16_t pixelCount() const { return 1; }
@@ -59,13 +74,33 @@ class LedDriver {
     // Hardware-specific output — receives already-clamped values.
     virtual void writeColor(uint8_t r, uint8_t g, uint8_t b) = 0;
     virtual void writePixel(uint16_t idx, uint8_t r, uint8_t g, uint8_t b) {}
+    // Fine values: dithered by pixel position (Dither.h) unless the driver
+    // shows the fractions itself.
+    virtual void writePixelFine(uint16_t idx, uint16_t r, uint16_t g, uint16_t b) {
+        writePixel(idx, dither::channel(r, idx), dither::channel(g, idx), dither::channel(b, idx));
+    }
+
+    // Set by a driver that shows fine values itself (temporal dithering,
+    // Ws2812bDriver::startTemporalDither): every write goes through
+    // writePixelFine, and the clamp keeps each pixel's hue
+    // (dither::clampPixel).
+    bool _fineOutput = false;
 
    private:
     uint8_t _clamp(uint8_t v) const {
         uint16_t scaled = (uint16_t)v * _brightnessScale / 255;
         return scaled < _brightnessLimit ? (uint8_t)scaled : _brightnessLimit;
     }
-    uint16_t _clampFine(uint16_t v) const {
+    void _clampFine(uint16_t& r, uint16_t& g, uint16_t& b) const {
+        if (_fineOutput) {
+            dither::clampPixel(r, g, b, _brightnessScale, _brightnessLimit);
+            return;
+        }
+        r = _clampFineChannel(r);
+        g = _clampFineChannel(g);
+        b = _clampFineChannel(b);
+    }
+    uint16_t _clampFineChannel(uint16_t v) const {
         uint32_t scaled = (uint32_t)v * _brightnessScale / 255;
         uint32_t limit = (uint32_t)_brightnessLimit << 8;
         return (uint16_t)(scaled < limit ? scaled : limit);
