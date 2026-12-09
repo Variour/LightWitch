@@ -100,6 +100,10 @@ Releases every buzzer. The session is over once
 [`session.state`](events.md#sessionstate) says `"active": false`, about 5 s
 later.
 
+A buzzer that hears its session no more leaves it by itself: after 60 s,
+or after 10 s once a gateway invites to another session. It then joins the
+next session like any buzzer.
+
 ## Players
 
 ### Admission

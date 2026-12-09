@@ -69,6 +69,25 @@ test('direct mode: begin, leds, raw keys, orientation, end', async () => {
   assert.deepEqual((await t.run('state.get')).data.direct, []);
 });
 
+test('direct mode ends when the controlling client disconnects', async () => {
+  const t = await ready({ named: 2, anonymous: 0 });
+  const [a, b] = named(t);
+  await t.run('direct.begin', { players: [a, b] });
+  assert.equal(lookOf(t, a).source, 'direct');
+  const viewer = { name: 'screen', send: () => {} };
+  t.bridge.host.attach(viewer);
+  await t.run('hello', { role: 'view' }, viewer);
+  t.bridge.host.detach(viewer);
+  await t.tick(50);
+  assert.deepEqual((await t.run('state.get')).data.direct, [a, b], 'a viewer leaving changes nothing');
+  t.bridge.host.detach(t.client);
+  await t.tick(200);
+  assert.deepEqual(t.bridge.core.direct.list(), []);
+  assert.notEqual(lookOf(t, a).source, 'direct');
+  assert.notEqual(lookOf(t, b).source, 'direct');
+  assert.ok(t.bridge.core.session, 'the session stays');
+});
+
 test('direct mode takes no player who plays anonymously', async () => {
   const t = await ready({ named: 1, anonymous: 3, anonymity: 'hidden' });
   const visible = t.numberOf(true);

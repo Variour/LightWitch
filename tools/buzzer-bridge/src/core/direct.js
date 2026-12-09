@@ -12,6 +12,9 @@ import { checkLine, colorHex, needFeature, PALETTE } from './scene.js';
 export const MAX_DIRECT = 60; // players in direct mode at once
 export const BEAT_PERIOD_MIN = 333; // ms: 3 per second, the fastest anything blinks
 export const BEAT_PERIOD_MAX = 2000;
+// How the column fills over a period: from the bottom up, or from both ends
+// to the middle (for a buzzer held sideways).
+export const BEAT_FILLS = ['up', 'center'];
 export const HOLD_MS_MIN = 200;
 export const HOLD_MS_MAX = 5000;
 export const TILT_HZ_MIN = 5;
@@ -156,9 +159,13 @@ export class Direct {
       if (!Array.isArray(keys) || keys.length < 1 || !keys.every((k) => ALL_KEYS.includes(k)) || new Set(keys).size !== keys.length)
         throw bad(`keys must list keys of ${ALL_KEYS.join(', ')}, each once`);
       if (args.restart !== undefined && typeof args.restart !== 'boolean') throw bad('restart must be a boolean');
+      if (args.fill !== undefined && !BEAT_FILLS.includes(args.fill)) throw bad(`fill must be one of ${BEAT_FILLS.join(', ')}`);
+      if (args.base !== undefined && (!isInt(args.base) || args.base < 0 || args.base > 100)) throw bad('base must be 0-100 (percent of the column)');
       this._needSide(n, keys, 'direct.beat');
       Object.assign(cmd, { period: p, color: color(args.color, 'color'), perfect: args.perfect, good: args.good, keys: keys.map(keyToGateway) });
       if (args.restart) cmd.restart = true;
+      if (args.fill === 'center') cmd.fill = 'center';
+      if (args.base) cmd.base = args.base;
     }
     needFeature(this.core, 'beat');
     this.core.link.send(cmd);

@@ -16,6 +16,7 @@
 #include "../scenes/SceneManager.h"
 #include "../sound/PlaylistManager.h"
 #include "../version.h"
+#include "BodyRead.h"
 #include "Version.h"
 
 // GitHub API-based OTA updater.
@@ -34,13 +35,14 @@
 // picking up newer pushes to that PR through the ordinary "Check"/"Install
 // update" UI, without needing to reopen the PR picker each time.
 //
-// Every GitHub request gets kGetAttempts tries while the connection fails
-// or GitHub answers 5xx. A download that breaks off goes on where it broke
-// off (Range), until kGetAttempts tries in a row bring no new bytes. Each
-// failed try is logged with the HTTPClient and TLS error and the free
-// internal RAM. Before a retry, and before a fleet update's first request,
-// WiFi has to be up for kWifiSettleMs (_waitForWifi()). main.cpp puts
-// mbedTLS's memory in PSRAM where the board has it.
+// Every GitHub request gets kGetAttempts tries while the connection fails,
+// GitHub answers 5xx or a lookup's answer stops for kStallMs. A download
+// that breaks off goes on where it broke off (Range), until kGetAttempts
+// tries in a row bring no new bytes. Each failed try is logged with the
+// HTTPClient and TLS error and the free internal RAM. Before a retry, and
+// before a fleet update's first request, WiFi has to be up for
+// kWifiSettleMs (_waitForWifi()). main.cpp puts mbedTLS's memory in PSRAM
+// where the board has it.
 
 class Updater {
    public:
@@ -289,14 +291,19 @@ class Updater {
     // unauthenticated (fine for a public repo, just a lower rate limit). A
     // release download URL (api = false) goes out without either. from > 0
     // asks for the file from that byte on (Range). label names the request
-    // in the log.
+    // in the log. With `body`, a 200 answer is read into it (HTTP/1.0, so it
+    // ends at Content-Length or the close); a body that stops for kStallMs or
+    // ends early counts as a failed try (HTTPC_ERROR_READ_TIMEOUT).
     // tls/http are owned by the caller and must stay alive while the response body/stream is read.
     static int _httpGet(WiFiClientSecure& tls, HTTPClient& http, const String& url,
-                        const char* accept, const char* label, bool api = true, int from = 0) {
+                        const char* accept, const char* label, bool api = true, int from = 0,
+                        String* body = nullptr) {
         // The built-in bundle is src/update/CaBundle.S (certifi roots, see
         // scripts/gen_ca_bundle.py).
         tls.useBuiltinCACertBundle();
+        tls.setHandshakeTimeout(kHandshakeS);
         for (uint8_t attempt = 1;; attempt++) {
+            http.useHTTP10(body != nullptr);
             http.begin(tls, url);
             if (api && strlen(Config::get().githubToken) > 0) {
                 http.addHeader("Authorization", String("Bearer ") + Config::get().githubToken);
@@ -307,7 +314,10 @@ class Updater {
             http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
             http.setTimeout(15000);
             int code = http.GET();
-            if (code > 0 && code < 500) return code;
+            if (code > 0 && code < 500) {
+                if (code != HTTP_CODE_OK || !body || _readBody(http, *body, label)) return code;
+                code = HTTPC_ERROR_READ_TIMEOUT;
+            }
             char tlsText[64] = "";
             int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
             char ram[112];
@@ -332,6 +342,24 @@ class Updater {
                  (unsigned)heap_caps_get_free_size(dma),
                  (unsigned)heap_caps_get_largest_free_block(dma),
                  (unsigned)heap_caps_get_minimum_free_size(dma));
+    }
+
+    // The body of a 200 answer into `out`: false once it stops for kStallMs or
+    // ends before Content-Length.
+    static bool _readBody(HTTPClient& http, String& out, const char* label) {
+        out = String();
+        WiFiClient* stream = http.getStreamPtr();
+        if (!stream) return false;
+        int length = http.getSize();
+        if (length > 0) out.reserve(length);
+        upd::BodyRead r = upd::readBody(
+            *stream, length, [&out](const char* d, size_t n) { out.concat(d, n); }, kStallMs,
+            []() { return (uint32_t)millis(); }, []() { delay(10); });
+        if (r == upd::BodyRead::Done) return true;
+        Logger::w("[upd] %s: answer %s after %u of %d bytes", label,
+                  r == upd::BodyRead::Stalled ? "stalled" : "cut off", (unsigned)out.length(),
+                  length);
+        return false;
     }
 
     // Returns once WiFi has been connected for kWifiSettleMs, or after
@@ -396,15 +424,15 @@ class Updater {
         Logger::i("[upd] release lookup: %s (%s)", tag.isEmpty() ? "latest" : tag.c_str(), ram);
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json", "release lookup");
+        String body;
+        int code = _httpGet(tls, http, url, "application/vnd.github+json", "release lookup", true,
+                            0, &body);
         if (code != 200) {
             Logger::e("[upd] releases API returned %d", code);
             _getFailed("GitHub lookup", code, tls, Fail::Lookup);
             http.end();
             return false;
         }
-
-        String body = http.getString();
         http.end();
 
         // Keep only what is read below: a PR release lists many files.
@@ -963,7 +991,9 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json", "PR release");
+        String body;
+        int code =
+            _httpGet(tls, http, url, "application/vnd.github+json", "PR release", true, 0, &body);
         if (code == 404) {
             http.end();
             return false;
@@ -973,8 +1003,6 @@ class Updater {
             http.end();
             return false;
         }
-
-        String body = http.getString();
         http.end();
 
         JsonDocument doc;
@@ -1024,6 +1052,8 @@ class Updater {
     static constexpr uint32_t kWifiSettleMs = 3000;
     static constexpr uint32_t kWifiWaitMs = 25000;
     static constexpr uint32_t kWifiKickMs = 8000;
+    // TLS handshake of one try, in s (NetworkClientSecure's own default is 120).
+    static constexpr unsigned long kHandshakeS = 30;
     static constexpr uint32_t kTaskStack = 8192;
 
     static constexpr const char* kFsAssetName = "littlefs.bin";

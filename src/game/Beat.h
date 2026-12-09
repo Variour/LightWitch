@@ -9,9 +9,10 @@
 namespace game {
 
 // The beat of a device in direct mode (Buzzer API `direct.beat`, link `game
-// beat`, frame QuizLocal): the column fills over each period, and every
-// press of the beat's keys belongs to the nearer full moment and is rated
-// against it with the device's own clock. Only the period and the result go
+// beat`, frame QuizLocal): the column fills over each period, from its base
+// (a share that stays lit) to full, upward or from both ends to the middle,
+// and every press of the beat's keys belongs to the nearer full moment and
+// is rated against it with the device's own clock. Only the period and the result go
 // over the radio. Without restart a new period starts at the next full
 // moment, so the beat never jumps; the first full moment comes one period
 // after the start. Plain C++, times in ms of millis().
@@ -27,6 +28,8 @@ class Beat {
 
     bool on() const { return _on; }
     const uint8_t* rgb() const { return _rgb; }
+    // The column fills from both ends to the middle.
+    bool center() const { return _center; }
 
     // The beat of a QuizLocal entry; each beatGen counts once.
     void apply(const LocalEntry& e, uint32_t now) {
@@ -38,6 +41,8 @@ class Beat {
             return;
         }
         memcpy(_rgb, e.beatRgb, 3);
+        _center = (e.flags & kBeatCenter) != 0;
+        _base = (uint8_t)(e.flags >> kBeatBaseShift);
         _perfect = e.perfect;
         _good = e.good;
         _keys = e.beatKeys;
@@ -115,14 +120,18 @@ class Beat {
         return true;
     }
 
-    // The lit share of the column at now, in 1/256 LED: 0 to columnCount * 256.
+    // The lit share of columnCount LEDs at now, in 1/256 LED: from the base
+    // at the start of a period to columnCount * 256 at its full moment. With
+    // center() each half of the column fills this way: pass its LEDs.
     uint16_t fill(uint32_t now, uint8_t columnCount) const {
         uint32_t from, to;
         _interval(now, from, to);
         uint32_t span = to - from, at = now - from;
         if ((int32_t)(now - from) < 0) at = 0;
         if (at > span) at = span;
-        return (uint16_t)((uint32_t)columnCount * 256u * at / (span ? span : 1));
+        uint32_t all = (uint32_t)columnCount * 256u;
+        uint32_t base = all * _base / kBeatBaseMax;
+        return (uint16_t)(base + (all - base) * at / (span ? span : 1));
     }
 
     // The ring at now: true with the rating of a press within kBeatRatedMs.
@@ -142,6 +151,8 @@ class Beat {
 
    private:
     bool _on = false;
+    bool _center = false;
+    uint8_t _base = 0;  // 0-kBeatBaseMax
     bool _genKnown = false;
     uint8_t _gen = 0;
     uint8_t _rgb[3] = {};
