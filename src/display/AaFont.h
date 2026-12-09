@@ -2,6 +2,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// At -O2 like HubUi.h: blending runs per pixel.
+#pragma GCC push_options
+#pragma GCC optimize("O2")
+
 namespace display {
 
 // Anti-aliased bitmap fonts for the hub display (fonts/HubFonts.h, made by
@@ -141,3 +145,5 @@ class AaText {
 };
 
 }  // namespace display
+
+#pragma GCC pop_options

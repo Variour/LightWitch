@@ -25,6 +25,11 @@
 #include "HubView.h"
 #include "fonts/HubFonts.h"
 
+// The display code at -O2 (the rest of the firmware at -Os): drawing and
+// blending run per pixel.
+#pragma GCC push_options
+#pragma GCC optimize("O2")
+
 namespace display {
 using namespace fonts;
 
@@ -5445,3 +5450,5 @@ class HubUi {
 };
 
 }  // namespace display
+
+#pragma GCC pop_options
