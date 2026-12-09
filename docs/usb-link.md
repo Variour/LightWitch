@@ -1458,7 +1458,9 @@ on `brightness` and `volume`.
   WiFi for the update (also from charging mode), waits until the connection
   has held for 3 s, installs and restarts. A device that runs the requested
   build already stays as it is. Every request to GitHub gets up to three
-  tries, 2 s apart, while the connection fails or GitHub answers 5xx. A
+  tries, 2 s apart, while the connection fails, GitHub answers 5xx or the
+  answer to the release lookup stops for 30 s; then the update ends with
+  `lookup_failed`. A
   download that breaks off (30 s without data, or the connection ends early)
   goes on from the byte where it broke off, until three tries in a row bring
   no new bytes; before each new try WiFi has to hold for 3 s again. A
