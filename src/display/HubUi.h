@@ -2158,20 +2158,6 @@ class HubUi {
             snprintf(buf, sizeof(buf), "KEINE SITZUNG");
         bool sheet = v.session || v.quizOn;
         uint16_t ink = sheet ? _c.text2 : _c.muted;
-        int16_t x = _textL(kFontLabel, kPad, 26, buf, ink, 1) + kPad + 8;
-        if (sheet) {
-            // The session sheet opens from here, on every page.
-            _tri(x + 2, 20, 2, 9, ink);
-            x += 16;
-        }
-        if (v.role == game::kHubRoleTutor) {
-            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
-            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
-        } else if (v.console) {
-            _disc(x + 3, 21, 3, _c.text2);
-            x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
-        }
-        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         bool signal;
         const char* chip = _chip(v, signal);
         bool warn = !chip && _noKey(v);
@@ -2180,9 +2166,36 @@ class HubUi {
             chip = _note;
             signal = false;
         }
+        const int16_t lx = W - kPad - kHeadLogo;
+        const bool tutor = v.role == game::kHubRoleTutor;
+        // Outside a session the hub's name leads (owner, 2026-12-09);
+        // "KEINE SITZUNG" follows where it fits beside the rest.
+        int16_t x = kPad;
+        bool label = true;
+        if (!v.session && v.selfName[0]) {
+            x += _textL(kFontLabel, x, 26, v.selfName, _c.text, 1) + 10;
+            int16_t rest = _w(kFontLabel, buf, 1) + 8 + (sheet ? 16 : 0);
+            if (tutor || v.console) rest += _w(kFontLabel, tutor ? "TUTOR" : "KONSOLE", 1) + 10;
+            if (chip) rest += _w(kFontLabel, chip, 1) + 18;
+            label = x + rest <= lx - 10;
+            if (!label) x -= 2;
+        }
+        if (label) x += _textL(kFontLabel, x, 26, buf, ink, 1) + 8;
+        if (sheet) {
+            // The session sheet opens from here, on every page.
+            _tri(x + 2, 20, 2, 9, ink);
+            x += 16;
+        }
+        if (tutor) {
+            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
+            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
+        } else if (v.console) {
+            _disc(x + 3, 21, 3, _c.text2);
+            x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
+        }
+        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         // The card's small logo (or the neutral mark) at the right opens the
         // info sheet (owner, 2026-12-08).
-        const int16_t lx = W - kPad - kHeadLogo;
         _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true);
         _hit(lx - 12, 0, W - lx + 12, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
         if (chip) {
