@@ -442,6 +442,8 @@ class HubUi {
     // and a changed view, else every kIdleFrameMs.
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kIdleFrameMs = 1000;
+    // The whole frame goes out again at least this often (_flush).
+    static constexpr uint32_t kRefreshMs = 10000;
     static constexpr uint32_t kManualMs = 60000;
     // Input task: touch and BOOT key every kInputMs; a touch ends after
     // kReleasePolls polls without one.
@@ -571,6 +573,7 @@ class HubUi {
     RowCanvas* _frame = nullptr;
     uint16_t* _px = nullptr;     // the frame drawn into
     uint16_t* _shown = nullptr;  // the frame on the screen
+    uint32_t _fullAt = 0;        // the last frame sent whole
     AaText _text;
     bool _ok = false;
     uint32_t _now = 0;
@@ -891,7 +894,7 @@ class HubUi {
         uint32_t t0 = millis();
         _draw(v);
         uint32_t t1 = millis();
-        _flush();
+        _flush(true);
         uint32_t t2 = millis();
         xSemaphoreGive(_frameLock);
         _statFrames = (uint16_t)(_statFrames + 1);
@@ -5506,11 +5509,15 @@ class HubUi {
 
     // Each band of rows that differ from the screen goes out on its own;
     // bands closer than kBandGap rows go out as one. The whole frame after a
-    // transfer that failed. Then the frame drawn becomes the one shown.
-    void _flush() {
+    // transfer that failed and, with refresh, every kRefreshMs (owner,
+    // 2026-12-09: rows that never change get sent again). Then the frame
+    // drawn becomes the one shown.
+    void _flush(bool refresh = false) {
         const uint16_t* cur = _px;
-        const bool all = _board.takeDamage();
-        if (all) _statResent = (uint16_t)(_statResent + 1);
+        const bool resend = _board.takeDamage();
+        if (resend) _statResent = (uint16_t)(_statResent + 1);
+        const bool all = resend || (refresh && _now - _fullAt >= kRefreshMs);
+        if (all) _fullAt = _now;
         int32_t first = -1, last = -1;
         _sentRows = 0;
         for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {

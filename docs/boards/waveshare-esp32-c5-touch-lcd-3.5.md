@@ -33,12 +33,15 @@ switch and the backlight PWM (`src/display/HubBoard.h`).
 
 `src/display/HubBoard.h` drives the panel with ESP-IDF's SPI master on SPI2
 at 80 MHz (PLL_F160M / 2). The frames sit in PSRAM in the panel's byte
-order, and DMA sends the changed rows straight from there.
+order, and DMA sends the changed rows straight from there. A frame goes out
+as one write: the display holds the bus and keeps its chip select low from
+the first command to the last row. Every 10 s the whole frame goes out.
 
 `SdCardManager` mounts the card with ESP-IDF's `sdspi` driver at 20 MHz as a
 second device on that bus, set by `SD_CARD_SPI_*` in `env:esp32c5-hub`. The
 display starts first. The driver gives each device the bus in turn, so web
-uploads from the async web server task and the display take turns on it.
+uploads from the async web server task and the display take turns on it; the
+card waits while a frame goes out.
 
 ## Power
 

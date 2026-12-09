@@ -29,8 +29,10 @@ namespace display {
 // PSRAM in the panel's byte order (newFrame) and DMA reads them from there
 // (SOC_PSRAM_DMA_CAPABLE on both chips). queueRows() queues the transactions,
 // finish() waits until the rows are out; the task sleeps meanwhile and the
-// CPU is free. The C5 hub's microSD shares the bus: it mounts through the
-// same driver after begin() (SdCardManager).
+// CPU is free. A frame holds the bus and the panel's chip select from its
+// first row to finish(), as one write: the C5 hub's microSD shares the bus
+// (it mounts through the same driver after begin(), SdCardManager) and
+// waits until then.
 class HubBoard {
    public:
     static constexpr uint16_t kWidth = 320;
@@ -85,9 +87,14 @@ class HubBoard {
 
     // Queues rows y0..y1 of a frame from newFrame() in the panel's byte
     // order (RGB565 big-endian). The rows must stay as they are until
-    // finish(). Blocks only while every slot is taken.
+    // finish(). Blocks only while every slot is taken or another device
+    // has the bus.
     bool queueRows(const uint16_t* frame, uint16_t y0, uint16_t y1) {
         if (!_spiOk) return false;
+        if (!_held) {
+            if (spi_device_acquire_bus(_dev, portMAX_DELAY) != ESP_OK) return false;
+            _held = true;
+        }
         const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
         const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
         bool ok = _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) &&
@@ -102,9 +109,14 @@ class HubBoard {
     // Until every queued row is out; false after kWaitMs without progress
     // (takeDamage() is then true).
     bool finish() {
-        while (_inflight)
-            if (!_reclaim()) return false;
-        return true;
+        // NOP without SPI_TRANS_CS_KEEP_ACTIVE: the chip select goes high.
+        bool ok = !_held || _queue(0, 0x00, false);
+        while (ok && _inflight) ok = _reclaim();
+        if (_held) {
+            spi_device_release_bus(_dev);
+            _held = false;
+        }
+        return ok;
     }
 
     // Since the last call: a transfer failed or ran late, so the panel may
@@ -185,6 +197,7 @@ class HubBoard {
     spi_transaction_t _trans[kSlots] = {};
     uint8_t _head = 0, _inflight = 0;
     bool _damage = false;
+    bool _held = false;  // the frame has the bus (queueRows until finish)
 #if defined(BOARD_HUB_S3_LCD35)
     bool _blOk = false;
     uint8_t _ioOut = 0xFF;  // the expander's output register
@@ -282,6 +295,9 @@ class HubBoard {
 #else
         dev.spics_io_num = kCs;
 #endif
+        // Chip select two clocks before the first and after the last bit.
+        dev.cs_ena_pretrans = 2;
+        dev.cs_ena_posttrans = 2;
         dev.flags = SPI_DEVICE_HALFDUPLEX;
         dev.queue_size = kSlots;
         dev.pre_cb = _preTrans;
@@ -298,12 +314,13 @@ class HubBoard {
         gpio_set_level((gpio_num_t)kDc, (uint32_t)(uintptr_t)t->user);
     }
 
-    // Queues a command byte (dc 0) or up to 4 parameter bytes (dc 1).
-    bool _queue(uint8_t dc, uint8_t c) { return _queue(dc, &c, 1); }
-    bool _queue(uint8_t dc, const uint8_t* data, size_t len) {
+    // Queues a command byte (dc 0) or up to 4 parameter bytes (dc 1); the
+    // chip select stays low after it unless keep is false.
+    bool _queue(uint8_t dc, uint8_t c, bool keep = true) { return _queue(dc, &c, 1, keep); }
+    bool _queue(uint8_t dc, const uint8_t* data, size_t len, bool keep = true) {
         spi_transaction_t* t = _slot();
         if (!t) return false;
-        t->flags = SPI_TRANS_USE_TXDATA;
+        t->flags = SPI_TRANS_USE_TXDATA | (keep ? SPI_TRANS_CS_KEEP_ACTIVE : 0);
         t->length = len * 8;
         memcpy(t->tx_data, data, len);
         t->user = (void*)(uintptr_t)dc;
@@ -313,7 +330,8 @@ class HubBoard {
     bool _queuePixels(const void* px, size_t len) {
         spi_transaction_t* t = _slot();
         if (!t) return false;
-        t->flags = SPI_TRANS_DMA_USE_PSRAM | SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL;
+        t->flags =
+            SPI_TRANS_DMA_USE_PSRAM | SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL | SPI_TRANS_CS_KEEP_ACTIVE;
         t->length = len * 8;
         t->tx_buffer = px;
         t->user = (void*)(uintptr_t)1;
