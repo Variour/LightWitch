@@ -222,8 +222,13 @@ class CalmBreath {
         float x = (float)(uint32_t)(now - _start) / (float)_period;
         float s = 0.5f - 0.5f * cosf(6.2831853f * x);
         float full = (float)dither::fine(lvl);
-        float lo = sqrtf(full * _lerp(kCalmLowEmptyPercent, kCalmLowFullPercent, _dyn) / 100.0f);
-        float hi = sqrtf(full * _lerp(kCalmPeakEmptyPercent, kCalmPeakFullPercent, _dyn) / 100.0f);
+        float hiLevel = full * _lerp(kCalmPeakEmptyPercent, kCalmPeakFullPercent, _dyn) / 100.0f;
+        float loLevel = full * _lerp(kCalmLowEmptyPercent, kCalmLowFullPercent, _dyn) / 100.0f;
+        float floorLevel = kCalmLowMinSteps * 256.0f;
+        if (floorLevel > hiLevel) floorLevel = hiLevel;
+        if (loLevel < floorLevel) loLevel = floorLevel;
+        float lo = sqrtf(loLevel);
+        float hi = sqrtf(hiLevel);
         float level = lo + (hi - lo) * s;
         level *= level;
         if (level < 256.0f) level = 256.0f;  // at least one LED step
@@ -244,7 +249,15 @@ class CalmBreath {
             m = 0.5f + 1.8f * (m - 0.5f);  // reach both colours
             if (m < 0.0f) m = 0.0f;
             if (m > 1.0f) m = 1.0f;
-            float v = level * cover / 255.0f;
+            // An edge LED lights with at least kCalmEdgeMinSteps (at most
+            // the bar's level), so it switches on once instead of crawling
+            // through the lowest steps.
+            float v = level * cover;
+            float vmin = kCalmEdgeMinSteps * 256.0f;
+            if (vmin > level) vmin = level;
+            if (v < vmin) v = 2.0f * v >= vmin ? vmin : 0.0f;
+            if (v <= 0.0f) continue;
+            v /= 255.0f;
             uint8_t led = columnLedFromLed1(i);
             auto ch = [&](uint8_t ca, uint8_t cb) {
                 return dither::channel((uint16_t)lroundf(_lerp(ca, cb, m) * v), led);

@@ -90,6 +90,16 @@ int main() {
                full.period() <= fleet::kCalmPeriodFullMs + jitter);
     }
 
+    // At 4 % the darkest point of a breath stays at kCalmLowMinSteps in the
+    // middle of the bar.
+    {
+        fleet::CalmBreath c;
+        c.restart(0, 5);
+        c.frame(kA, kB, 100, 10, 0, px);
+        assert(px[fleet::columnLedFromLed1(11)].b >= fleet::kCalmLowMinSteps);
+        assert(px[fleet::columnLedFromLed1(12)].b >= fleet::kCalmLowMinSteps);
+    }
+
     // Colours stay between the device's two colours.
     {
         fleet::CalmBreath c;
@@ -106,8 +116,9 @@ int main() {
         }
     }
 
-    // Smooth: from frame to frame (10 ms) no LED moves more than a few
-    // steps, also when the battery and the brightness change.
+    // Smooth: from frame to frame (10 ms) no lit LED moves more than a few
+    // steps, also when the battery changes. An LED switches on and off with
+    // at least kCalmEdgeMinSteps.
     for (uint8_t lvl : {(uint8_t)10, (uint8_t)255}) {
         fleet::CalmBreath c;
         c.restart(0, 9);
@@ -118,8 +129,9 @@ int main() {
             c.frame(kA, kB, battery, lvl, t, px);
             for (uint8_t i = 0; i < game::kScoreCount; i++) {
                 uint8_t led = fleet::columnLedFromLed1(i);
+                if (px[led].b) assert(px[led].b >= fleet::kCalmEdgeMinSteps);
                 int d = abs((int)px[led].b - (int)last[led].b);
-                if (d > 1 + lvl / 40) {
+                if (px[led].b && last[led].b && d > 1 + lvl / 40) {
                     fprintf(stderr, "level %u, t %u, LED %u: %u -> %u\n", lvl, t, i + 1,
                             last[led].b, px[led].b);
                     assert(false);
