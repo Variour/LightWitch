@@ -43,6 +43,7 @@ enum class Kind : uint8_t {
     PairOpen = 6,
     PairConfirm = 7,
     PairKey = 8,
+    Hub = 9,
     Beacon = 50,
     Topo = 51,
     FleetUp = 52,
@@ -194,8 +195,9 @@ inline Verdict open(uint8_t* frame, size_t len, const Net& net, Frame& out) {
 }
 
 // Unsealed frames a device takes (docs/protocol.md, "Security"): the core
-// info, the key offer and pairing. A device without a key takes only these;
-// a device with a key also takes them, from devices without one.
+// info, the key offer, pairing and the hub's beacon. A device without a key
+// takes only these; a device with a key also takes them, from devices
+// without one.
 inline bool unsealedAllowed(const Header& h) {
     if (h.module != (uint8_t)Module::Core) return false;
     switch ((Kind)h.kind) {
@@ -206,6 +208,7 @@ inline bool unsealedAllowed(const Header& h) {
         case Kind::PairOpen:
         case Kind::PairConfirm:
         case Kind::PairKey:
+        case Kind::Hub:
             return true;
         default:
             return false;

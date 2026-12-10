@@ -6,6 +6,11 @@
 
 #include "../logging/Logger.h"
 #include "PeerRegistry.h"
+#if FEATURE_GAME
+#include <functional>
+
+#include "HubSeek.h"
+#endif
 
 // Coordinates the ESP-NOW radio channel so all mesh peers stay on the same channel.
 //
@@ -24,9 +29,43 @@
 //   SEARCH + 2 full cycles, no new peer → LOCKED (NVS unchanged, fall back to common ch 1)
 //   SEARCH + WiFi reconnects → LOCKED (channel saved to NVS)
 //   LOCKED + beginSearch()   → SEARCH (starting on the channel after the current one)
+//
+// Buzzer family (FEATURE_GAME): the channel follows the hubs instead
+// (HubSeek.h, docs/mesh-routing.md "Finding a hub"). Call setGame() before
+// begin() and tick() every loop pass outside a game session.
 
 class ChannelManager {
    public:
+#if FEATURE_GAME
+    struct GameIo {
+        std::function<hubseek::Env()> env;
+        // The hub's beacon, sent now on the radio's channel.
+        std::function<void(uint8_t home, uint8_t flags)> beacon;
+        // WiFi off for a search or a hub on another channel, and back on at
+        // this access point.
+        std::function<void()> wifiOff;
+        std::function<void(const char* ssid, const uint8_t* bssid, uint8_t channel)> wifiOn;
+    };
+
+    void setGame(bool hub, const GameIo& io) {
+        _gameHub = hub;
+        _io = io;
+    }
+
+    // A hub's beacon (core message `hub`).
+    void onHub(uint32_t origin, uint8_t channel, uint8_t flags, bool sealed) {
+        if (!_begun) return;
+        hubseek::Beacon b;
+        b.origin = origin;
+        b.channel = channel;
+        b.wifi = flags & hubseek::kFlagWifi;
+        b.keyed = flags & hubseek::kFlagKeyed;
+        b.sealed = sealed;
+        _seek.heard(b, _io.env(), millis());
+    }
+
+#endif
+
     // Called by MeshManager when a heartbeat is received, with the sender's
     // MAC. During SEARCH, signals that the current channel has a live peer —
     // unless that peer is one we already knew about before this search
@@ -37,6 +76,10 @@ class ChannelManager {
     // without ever reaching whatever bigger/different group this search was
     // actually meant to find (#321).
     void onPeerHeard(const uint8_t* mac) {
+#if FEATURE_GAME
+        (void)mac;
+        return;
+#endif
         if (_state != State::Searching) return;
         if (_isAlreadyKnown(mac)) return;
         uint8_t ch = _currentChannel();
@@ -49,6 +92,23 @@ class ChannelManager {
         _peers = peers;
         _loadChannel();
         _lastWifiState = WiFi.status();
+#if FEATURE_GAME
+        uint8_t home = _storedChannel;
+        if (WiFi.status() == WL_CONNECTED) {
+            home = (uint8_t)WiFi.channel();
+            _saveChannel(home);
+        }
+        uint8_t mac[6];
+        WiFi.macAddress(mac);
+        uint32_t origin = (uint32_t)mac[2] | (uint32_t)mac[3] << 8 | (uint32_t)mac[4] << 16 |
+                          (uint32_t)mac[5] << 24;
+        _seek.begin(_gameHub, origin, home, esp_random(), millis());
+        if (WiFi.status() != WL_CONNECTED) _applyChannel(_seek.home());
+        _begun = true;
+        Logger::i("[ch] %s on ch %u%s", _gameHub ? "hub" : "device", _seek.home(),
+                  WiFi.status() == WL_CONNECTED ? " (wifi)" : "");
+        return;
+#endif
 
         if (WiFi.status() == WL_CONNECTED) {
             uint8_t ch = (uint8_t)WiFi.channel();
@@ -63,6 +123,10 @@ class ChannelManager {
     }
 
     void tick() {
+#if FEATURE_GAME
+        if (_begun) _gameTick(millis());
+        return;
+#endif
         if (_state != State::Searching) {
             // Check for WiFi connecting while locked (or idle)
             if (WiFi.status() == WL_CONNECTED && _lastWifiState != WL_CONNECTED) {
@@ -130,13 +194,26 @@ class ChannelManager {
     // the one this device is currently on (see _buildSearchSeq) so a mesh
     // that's already split doesn't just immediately re-form the same islands.
     void beginSearch() {
+#if FEATURE_GAME
+        if (_begun) _seek.searchNow(millis());
+        return;
+#endif
         uint8_t leaveFrom = _currentChannel();
         Logger::i("[ch] manual re-search triggered, leaving ch %u", leaveFrom);
         _startSearch(leaveFrom);
     }
 
+#if FEATURE_GAME
+    uint8_t lockedChannel() const { return _seek.home(); }
+    bool isSearching() const { return _seek.searching(); }
+    // WiFi stays off for a search or a hub on another channel: run the WiFi
+    // election only for a temporary connection (update).
+    bool wifiParked() const { return _wifiParked; }
+#else
     uint8_t lockedChannel() const { return _lockedChannel; }
     bool isSearching() const { return _state == State::Searching; }
+    bool wifiParked() const { return false; }
+#endif
 
    private:
     static constexpr const char* NVS_NS = "bl";
@@ -176,6 +253,101 @@ class ChannelManager {
 
     uint32_t _dwellStart = 0;
     uint32_t _dwellMs = 0;
+
+#if FEATURE_GAME
+    hubseek::Seek _seek;
+    bool _gameHub = false;
+    bool _begun = false;
+    GameIo _io;
+    bool _called = false;  // the radio is on a call (hub)
+    // The WiFi connection the channel search ended, to connect again later.
+    bool _wifiParked = false;
+    char _parkSsid[33] = {};
+    uint8_t _parkBssid[6] = {};
+    uint8_t _parkChannel = 0;
+
+    void _gameTick(uint32_t now) {
+        hubseek::Env e = _io.env();
+        if (_wifiParked && e.wifi && e.free) {
+            // Connected again after an update: off again, back to the hub.
+            _io.wifiOff();
+            e.wifi = false;
+        }
+        // A hub follows a better hub with its WiFi off; without one, WiFi again.
+        if (_gameHub && _wifiParked && e.free && !_seek.hasHub(now)) {
+            Logger::i("[ch] no better hub, WiFi again");
+            _unparkWifi();
+            return;
+        }
+        bool wasSearching = _seek.searching();
+        hubseek::Step st = _seek.tick(e, now);
+        switch (st.act) {
+            case hubseek::Act::None:
+                return;
+            case hubseek::Act::Beacon:
+                _beacon(e);
+                return;
+            case hubseek::Act::Call:
+                _applyChannel(st.channel);
+                _beacon(e);
+                _called = true;
+                return;
+            case hubseek::Act::Tune:
+                if (!wasSearching) {
+                    Logger::i("[ch] no hub on ch %u, searching channels %u-%u", _seek.home(),
+                              hubseek::kFirstChannel, hubseek::kLastChannel);
+                    if (e.wifi) _parkWifi();
+                }
+                _applyChannel(st.channel);
+                return;
+            case hubseek::Act::Back:
+                if (wasSearching)
+                    Logger::i("[ch] no hub found, back on ch %u", st.channel);
+                else if (!_called)
+                    Logger::i("[ch] radio on ch %u, back to ch %u", e.radio, st.channel);
+                _called = false;
+                _applyChannel(st.channel);
+                if (wasSearching) _unparkWifi();
+                return;
+            case hubseek::Act::Settle:
+                _called = false;
+                if (e.wifi && e.radio == st.channel) {
+                    Logger::i("[ch] wifi on ch %u", st.channel);
+                } else {
+                    Logger::i("[ch] hub on ch %u", st.channel);
+                    if (e.wifi) _parkWifi();
+                    _applyChannel(st.channel);
+                    if (_wifiParked && st.channel == _parkChannel) _unparkWifi();
+                }
+                if (st.channel != _storedChannel) _saveChannel(st.channel);
+                return;
+        }
+    }
+
+    void _beacon(const hubseek::Env& e) {
+        if (!_io.beacon) return;
+        _io.beacon(_seek.home(), (uint8_t)((e.wifi ? hubseek::kFlagWifi : 0) |
+                                           (e.keyed ? hubseek::kFlagKeyed : 0)));
+    }
+
+    // WiFi off, its access point kept for later.
+    void _parkWifi() {
+        const uint8_t* bssid = WiFi.BSSID();
+        if (WiFi.status() != WL_CONNECTED || !bssid) return;
+        strlcpy(_parkSsid, WiFi.SSID().c_str(), sizeof(_parkSsid));
+        memcpy(_parkBssid, bssid, sizeof(_parkBssid));
+        _parkChannel = (uint8_t)WiFi.channel();
+        _wifiParked = true;
+        _io.wifiOff();
+    }
+
+    // WiFi again, first at the access point from before.
+    void _unparkWifi() {
+        if (!_wifiParked) return;
+        _wifiParked = false;
+        _io.wifiOn(_parkSsid, _parkBssid, _parkChannel);
+    }
+#endif
 
     void _loadChannel() {
         Preferences prefs;

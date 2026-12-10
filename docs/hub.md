@@ -424,8 +424,9 @@ left and the logo in ink. A main hub keeps the dark header; while a tutor
 hub follows it, an amber HAUPT tag stands before the session number.
 
 Keep one main hub per room and make every further hub a tutor hub. Connect
-the console to the main hub. Keep the hubs on the same radio channel (Hub,
-Funknetz shows it in a session): connect them to the same WLAN.
+the console to the main hub. Connect the hubs to the same WLAN. A hub without WiFi finds the channel
+of the others by itself ([Mesh routing](mesh-routing.md), "Finding a
+hub").
 
 A main hub that runs a session, its own or the console's, keeps its role:
 end the session first. A console on the cable without a session does not
