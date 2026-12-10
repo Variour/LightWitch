@@ -13,7 +13,7 @@ namespace display {
 struct HubDev {
     enum class State : uint8_t {
         Playing,   // in the session and heard
-        Away,      // in the session, not heard for HubView::kPresentMs
+        Away,      // in the session, switched off or not heard for HubView::kPresentMs
         Nearby,    // active, not in the session
         Charging,  // charging mode
         Standby,   // standby (LEDs off, radio low duty)
@@ -146,7 +146,7 @@ struct HubView {
     fwver::Version newest{};
     uint16_t outdated = 0;  // devices marked outdated
     uint16_t members = 0;   // in the session, teachers left out
-    uint16_t present = 0;   // members heard within kPresentMs
+    uint16_t present = 0;   // members heard within kPresentMs and not switched off
     uint16_t lowBattery = 0;
     uint16_t nearby = 0;  // heard, not in the session
     // The shortest runtime left among the heard devices on battery (in the
@@ -361,7 +361,7 @@ struct HubView {
         for (uint16_t n = 1; n <= b.maxNumber(); n++) {
             const game::Bridge::Device* d = b.device(n);
             if (!d || !d->macKnown || !d->hasStatus || d->teacher) continue;
-            bool here = now - d->seenAt < kPresentMs;
+            bool here = !d->off && now - d->seenAt < kPresentMs;
             bool value = d->hasValue && d->value != game::kNoValue;
             if (value && here) answered++;
             if (d->avatar) picked++;

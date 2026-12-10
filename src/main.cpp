@@ -838,6 +838,8 @@ void setup() {
         []() { return _otaActive || Updater::status().state == Updater::State::Downloading; });
     Updater::setStartGuard([]() { return power.updateBlockReason(); });
 #if FEATURE_GAME
+    // A member switched off says goodbye, so the console knows at once.
+    power.setBeforeOff([]() { gameSession.sayBye(/*off=*/true); });
     // The charger starts with the stored charge target (src/fleet/).
     fleetManager.loadStored();
     power.setChargeVoltageMv(fleetManager.vregMv());

@@ -363,7 +363,12 @@ class Participant {
                               (_round.keyMask & combo) == combo)) &&
             _round.phase != Phase::Closed)
             _comboFrom = now;
-        if (_comboHeld(now) || now - _lastGatewayMs >= kAutoReleaseMs) {
+        if (_comboHeld(now)) {
+            sayBye(/*off=*/false);
+            _leave(now);
+            return;
+        }
+        if (now - _lastGatewayMs >= kAutoReleaseMs) {
             _leave(now);
             return;
         }
@@ -504,6 +509,15 @@ class Participant {
         _inviteSession = session;
         _inviteChannel = channel;
         _joinFromInvite(now, /*pressed=*/false);
+    }
+
+    // Owner (2026-12-10): a member says goodbye, so the bridge knows at once.
+    // off: switched off (power key, fleet `off`); it keeps its session and
+    // comes back with it when switched on. Else it leaves with the leave
+    // combination. kByeRepeats statuses at once: the device is gone next.
+    void sayBye(bool off) {
+        if (_state != State::Member) return;
+        for (uint8_t i = 0; i < kByeRepeats; i++) _sendStatus(0, off ? kByeOff : kByeLeave);
     }
 
     // The hub makes this device play anonymously (fleet op `anonymous`).
@@ -1917,9 +1931,10 @@ class Participant {
         _teacherNextAt = now + kTeacherRepeatMs;
     }
 
-    void _sendStatus(uint8_t flags) {
+    void _sendStatus(uint8_t flags, uint8_t bye = 0) {
         QuizStatusMsg m{};
         _fillHeader(m.h, kMsgQuizStatus);
+        m.h.flags = bye;
         m.session = _session;
         memcpy(m.mac, _mac, 6);
         m.fwBuild = _io.fwBuild ? _io.fwBuild() : 0;

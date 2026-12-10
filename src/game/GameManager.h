@@ -291,6 +291,8 @@ class GameManager {
         return _participant.naming() == game::Participant::Naming::Anonymous;
     }
     void makeAnonymous(uint32_t now) { _participant.makeAnonymous(now); }
+    // A member says goodbye before it goes off (Participant::sayBye).
+    void sayBye(bool off) { _participant.sayBye(off); }
     void joinFromHub(uint16_t session, uint8_t channel, uint32_t now) {
         _participant.joinFromHub(session, channel, now);
     }
@@ -471,6 +473,10 @@ class GameManager {
         void onTeacher(uint16_t n, const uint8_t* mac, uint8_t key, bool hold) override {
             link->onTeacher(n, mac, key, hold);
             if (observer) observer->onTeacher(n, mac, key, hold);
+        }
+        void onBye(uint16_t n, const uint8_t* mac, bool off) override {
+            link->onBye(n, mac, off);
+            if (observer) observer->onBye(n, mac, off);
         }
     };
 

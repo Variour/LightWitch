@@ -426,6 +426,17 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since
 - The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
+### Goodbye from a device (`game` event `bye`, owner 2026-12-10)
+
+Login can stay open for the whole session: latecomers join with a press,
+and players come and go with the power key. A member that goes says so:
+
+- `{"ns":"game","ev":"bye","n":7,"mac":"aa:bb:cc:dd:ee:ff","off":true}`: switched off with the power key (or fleet `off`). The device keeps its number and its session; switched on while the session runs, it joins again by itself (`join` with `"rejoin":true`). Show it as away until then.
+- `{"ns":"game","ev":"bye","n":7,"mac":"aa:bb:cc:dd:ee:ff","off":false}`: it left the session at the device (buzz and Enter held 3 s). Its number is free; the gateway has dropped it from its table, as after a `release`.
+- One line per goodbye; the gateway drops the further copies. The hub counts a device switched off as away at once.
+- While a round is announced or open, or a device is in direct mode, the gateway leaves its channel for invites only every 3 s instead of every 300 ms.
+- On the radio the `QuizStatus` header `flags`, see [mesh-compatibility.md](mesh-compatibility.md).
+
 ### The hub's own actions (`game hub`, owner 2026-12-07)
 
 The hub runs a session and its rounds from its touch screen, with or

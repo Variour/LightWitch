@@ -104,10 +104,13 @@ class PowerManager {
 
     // Whether a firmware update is being written (see main.cpp).
     using UpdateBusyFn = std::function<bool()>;
+    // Right before ship mode is requested: the device is about to go off.
+    using BeforeOffFn = std::function<void()>;
 
     void setOnLedBlank(LedBlankFn fn) { _onLedBlank = fn; }
     void setOnLedRail(LedRailFn fn) { _onLedRail = fn; }
     void setUpdateBusy(UpdateBusyFn fn) { _updateBusy = fn; }
+    void setBeforeOff(BeforeOffFn fn) { _beforeOff = fn; }
 
     // Why a firmware update must not start now, or nullptr. Only a charger
     // that answers on battery power gives a reason. Called from other tasks
@@ -427,6 +430,7 @@ class PowerManager {
     LedBlankFn _onLedBlank;
     LedRailFn _onLedRail;
     UpdateBusyFn _updateBusy;
+    BeforeOffFn _beforeOff;
 
     void _connect(uint32_t now) {
         _lastProbeMs = now;
@@ -822,6 +826,7 @@ class PowerManager {
         _blank(true);
         Logger::w("[pwr] %s: entering ship mode (wake: hold the power key ~1 s or plug in USB)",
                   reason);
+        if (_beforeOff) _beforeOff();
         if (!_chg.requestShipMode()) {
             Logger::e("[pwr] ship mode request failed");
             _blank(false);
