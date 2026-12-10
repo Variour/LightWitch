@@ -26,8 +26,12 @@ Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd
 Each hub has a name: the title of its Hub tab and the name the other hubs
 show (`HubSync`). Outside a session it leads the header, followed by
 "KEINE SITZUNG" where that fits beside the rest of the header. A hub that still has the default
-`light-` name takes one of Hubi, Hubsi, HubiQui, Hubo, Hubert, Hubine,
-Hubbel and Hubertine at its next start, picked by the last byte of its MAC.
+`light-` name takes a name from the factory at its next start: one of
+Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
+Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
+Hubelino, picked by the last three bytes of its MAC, so hubs with
+neighbouring MACs get different names. A hub that kept the factory name of
+the firmware before 2026-12-10 takes its new one once.
 To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
 two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
 at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
