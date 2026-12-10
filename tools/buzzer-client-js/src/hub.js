@@ -24,6 +24,8 @@ const OPEN = 1;
  * @property {boolean} simulator
  * @property {string} role
  * @property {number[]} [direct] players in direct mode
+ * @property {{active: boolean, rooms: Array<object>}} breakout the room plan, rooms `{id, name, players, control, report}`
+ * @property {string} [room] the room this client is bound to; its state and events cover that room
  */
 
 /**
@@ -33,19 +35,20 @@ const OPEN = 1;
  * @param {string} [options.client] name shown to other clients (up to 64 characters)
  * @param {'control'|'view'} [options.role] default `control`
  * @param {boolean} [options.force] take control from another client
+ * @param {string} [options.room] bind the client to this breakout room: with role `control` it controls that room
  * @param {string} [options.token] the bridge's token (`--token`), sent as `?token=`
  * @param {Function} [options.WebSocket] a WebSocket class, e.g. from the `ws` package in Node 20; default `globalThis.WebSocket`
  * @returns {Promise<Hub>} the hub, with `hub.state` from the reply to `hello`
  * @throws {ApiError} the bridge's error when it refuses `hello`; code `closed` when the connection fails
  */
-export async function connect(url = 'ws://127.0.0.1:8737/v1', { client, role = 'control', force, token, WebSocket: Socket = globalThis.WebSocket } = {}) {
+export async function connect(url = 'ws://127.0.0.1:8737/v1', { client, role = 'control', force, room, token, WebSocket: Socket = globalThis.WebSocket } = {}) {
   if (typeof Socket !== 'function') throw new TypeError('this runtime has no WebSocket: pass the option WebSocket, e.g. from the ws package');
   const address = new URL(url);
   if (token !== undefined && token !== null) address.searchParams.set('token', token);
   const hub = new Hub(new Socket(address.href));
   await hub._opened;
   try {
-    await hub.cmd('hello', { api: 1, client, role, force });
+    await hub.cmd('hello', { api: 1, client, role, force, room });
   } catch (err) {
     await hub.close();
     throw err;
@@ -214,6 +217,48 @@ export class Hub {
    */
   releasePlayer(player) {
     return this.cmd('player.release', { player });
+  }
+
+  // ── Breakouts ──────────────────────────────────────────────────────────
+
+  /**
+   * Splits the players into rooms (`breakout.start`); the plan replaces the
+   * one before. Give either `rooms` or `split`.
+   * @param {object} plan
+   * @param {Array<{id: string, name?: string|null, players?: number[]}>} [plan.rooms] 1-8 rooms
+   * @param {{count: number, players?: number[]}} [plan.split] deal the players at random into rooms "1" … "count"; default every player but the lead device
+   * @returns {Promise<{active: boolean, rooms: Array<object>}>}
+   */
+  startBreakout({ rooms, split } = {}) {
+    return this.cmd('breakout.start', { rooms, split });
+  }
+
+  /**
+   * Moves one player into a room, or back into the plenum (`breakout.move`).
+   * @param {number} player number 1-999
+   * @param {string|null} room room id; null: the plenum
+   * @returns {Promise<{active: boolean, rooms: Array<object>}>}
+   */
+  moveToRoom(player, room) {
+    return this.cmd('breakout.move', { player, room });
+  }
+
+  /**
+   * Brings everybody back into the plenum (`breakout.end`).
+   * @returns {Promise<{active: boolean, rooms: Array<object>, ended?: Array<object>}>} `ended`: the rooms as they ended, with their reports
+   */
+  endBreakout() {
+    return this.cmd('breakout.end');
+  }
+
+  /**
+   * Hands in the result of a room (`breakout.report`), any JSON up to 16 KB.
+   * @param {*} data the result
+   * @param {string} [room] the room; the client of a room leaves it out
+   * @returns {Promise<{room: string}>}
+   */
+  reportRoom(data, room) {
+    return this.cmd('breakout.report', { room, data });
   }
 
   // ── Rounds ─────────────────────────────────────────────────────────────
@@ -579,6 +624,12 @@ function applyEvent(state, ev, data) {
       break;
     case 'direct.state':
       state.direct = data.players;
+      break;
+    case 'breakout.changed':
+      state.breakout = { active: data.active, rooms: data.rooms };
+      break;
+    case 'breakout.report':
+      if (state.breakout) state.breakout = { ...state.breakout, rooms: state.breakout.rooms.map((r) => (r.id === data.room ? { ...r, report: data.data } : r)) };
       break;
     default:
   }
