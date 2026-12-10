@@ -12,6 +12,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "RoomColor.h"
 
 namespace game {
 
@@ -198,6 +199,10 @@ class Link : public Bridge::Listener {
     bool secret() const { return !_hiddenWanted; }
     // A `game session` line without id, after the hub changed the session.
     void sendSession() { _sendSession(ReqId{}, false); }
+    // The room colour changed (at the hub): the session line names it.
+    void roomChanged() {
+        if (_helloDone) _sendSession(ReqId{}, false);
+    }
     // The hub runs a session it started itself (owner, 2026-12-08): the
     // console waits until it ends at the hub. Game commands answer
     // `hub_local`, game lines stay off the port, and a `game hub` line with
@@ -833,6 +838,8 @@ class Link : public Bridge::Listener {
         d["active"] = active;
         d["anonymity"] = _hiddenWanted ? "hidden" : "secret";
         d["ask"] = active && _bridge->asking();
+        // The room colour (owner, 2026-12-10), as the devices show it.
+        if (const char* c = room::apiName(_bridge->roomColor())) d["color"] = c;
         _enqueue(d);
     }
 
@@ -1015,6 +1022,9 @@ class Link : public Bridge::Listener {
             // and direct mode keep the channel, goodbyes come as `game bye`
             // (2026-12-10).
             caps.add("latejoin");
+            // "room": invites carry the room colour, the session line names it
+            // (`color`), a buzz press joins the nearest room (2026-12-10).
+            caps.add("room");
             if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));

@@ -1231,7 +1231,9 @@ class FleetManager {
                 Logger::i("[fleet] LEDs %s from the hub", _dark ? "dark" : "lit");
                 break;
             case fleet::Op::Role:
-                if (!_game->storeTeacher(m.arg != 0)) Logger::e("[fleet] role could not be stored");
+                // pr: the hub's room tag; the teacher joins its session.
+                if (!_game->storeTeacher(m.arg != 0, m.pr))
+                    Logger::e("[fleet] role could not be stored");
                 Logger::i("[fleet] role %s from the hub", m.arg ? "teacher" : "player");
                 break;
             case fleet::Op::Anonymous:

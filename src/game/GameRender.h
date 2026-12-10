@@ -64,11 +64,13 @@ inline Rgb chosenKeyRgb(const Participant& p, Rgb c, uint32_t now) {
     return blendRgb(white, c, softPulse(now - p.confirmedMs(), kPulsePeriodMs, 0, 255));
 }
 
-// Ring overlay over the normal light pattern while an invite is visible.
-// Returns false (and leaves ring untouched) when there is nothing to show.
+// Ring overlay over the normal light pattern while an invite is visible, in
+// the colour of the room a buzz press joins (owner, 2026-12-10; blue for an
+// invite without one). Returns false (and leaves ring untouched) when there
+// is nothing to show.
 inline bool renderInviteOverlay(const Participant& p, uint32_t now, Rgb* ring4) {
     if (p.state() != Participant::State::Normal || !p.inviteVisible(now)) return false;
-    Rgb c = scaleRgb(colorRgb(Color::Blue), pulseLevel(now));
+    Rgb c = scaleRgb(colorRgb(room::shown(p.inviteColor(now))), pulseLevel(now));
     for (uint8_t i = 0; i < 4; i++) ring4[i] = c;
     return true;
 }
@@ -799,7 +801,7 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
 }
 
 // Full frame while the device is in a session. px has kLedCount entries.
-inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
+inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) {
     allOff(kZones, px);
     using S = Participant::State;
     if (p.state() == S::Joining) {
@@ -964,14 +966,25 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     // Held centre key: the column shows the answer review instead.
     if (p.reviewShown()) renderReview(p, px);
 
-    // Admitted: ring green for 2 s. A required hold met: green for
-    // kLageFulfilledShowMs.
-    if (p.admittedAgeMs(now) < kAdmittedShowMs ||
-        (p.fulfilledSeen() && p.lageFulfilled() && now - p.fulfilledMs() < kLageFulfilledShowMs) ||
-        (p.avatarTakenMs() != 0 && now - p.avatarTakenMs() < kLookTakenRingMs))
+    // Admitted: ring for 2 s in the room colour (owner, 2026-12-10; green
+    // without one). A required hold met: green for kLageFulfilledShowMs.
+    bool admitted = p.admittedAgeMs(now) < kAdmittedShowMs;
+    if (admitted && room::valid(p.roomColor()))
+        fillRing(kZones, px, colorRgb((Color)p.roomColor()));
+    else if (admitted ||
+             (p.fulfilledSeen() && p.lageFulfilled() &&
+              now - p.fulfilledMs() < kLageFulfilledShowMs) ||
+             (p.avatarTakenMs() != 0 && now - p.avatarTakenMs() < kLookTakenRingMs))
         fillRing(kZones, px, colorRgb(Color::Green));
 
     renderHold(p, now, px);
+}
+
+// A member's light; the centre key between rounds shows the room colour on
+// the ring for kRoomFlashMs (owner, 2026-12-10), outside direct mode.
+inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
+    renderParticipantState(p, now, px);
+    if (p.roomFlashOn(now) && !p.direct()) fillRing(kZones, px, colorRgb((Color)p.roomColor()));
 }
 
 }  // namespace game

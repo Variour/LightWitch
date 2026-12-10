@@ -56,7 +56,7 @@ enum class Op : uint8_t {
     // Pair also reach devices in a game session.
     Identify = 6,   // arg: seconds the device blinks, 0 = stop
     Light = 7,      // arg: 0 LEDs dark, 1 lit again
-    Role = 8,       // arg: 1 teacher device, 0 player (stored)
+    Role = 8,       // arg: 1 teacher device, 0 player; pr: the hub's room tag (stored)
     Anonymous = 9,  // the device plays anonymously in its session
     Lage = 10,      // arg: game::Lage of the key mapping, 0 = the rounds decide
     Park = 11,      // arg: 1 parked (stored), 0 back

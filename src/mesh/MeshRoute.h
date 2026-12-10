@@ -257,8 +257,8 @@ class Router {
         uint16_t number;
         uint16_t session;  // of its route, 0 = none or unknown
         int16_t pl4;       // path loss, quarter dB (EWMA)
-        int8_t rssi;  // last beacon
-        uint8_t prr;  // beacon reception, 0-255 (EWMA)
+        int8_t rssi;       // last beacon
+        uint8_t prr;       // beacon reception, 0-255 (EWMA)
         uint8_t ackFails;
         uint32_t heardMs;   // any frame
         uint32_t beaconMs;  // last beacon

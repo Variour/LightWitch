@@ -84,7 +84,9 @@ class HubDevices {
         if (o == HubDevOp::Info) {
             if (Known* k = _find(mac)) k->askedAt = now;
         }
-        return _fleet->command((fleet::Op)o, a, 0, targets, 1, now);
+        // A teacher device follows this hub's sessions (its room tag).
+        uint16_t pr = o == HubDevOp::Role ? _game->roomTag() : 0;
+        return _fleet->command((fleet::Op)o, a, pr, targets, 1, now);
     }
 
     // To every device (count 0).

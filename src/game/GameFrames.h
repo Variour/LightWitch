@@ -100,8 +100,15 @@ struct __attribute__((packed)) QuizInviteMsg {
     uint16_t session;
     uint8_t channel;
     uint8_t inviteFlags;  // kInviteAskChoice | kInviteAskAnon
+    // Since 2026-12-10 (src/game/RoomColor.h): the bridge's room colour
+    // (game::Color, room::kNone = none) and its room tag (0 = none).
+    // Invites of older bridges end before them.
+    uint8_t color;
+    uint16_t room;
 };
-static_assert(sizeof(QuizInviteMsg) == 16, "QuizInviteMsg layout");
+static_assert(sizeof(QuizInviteMsg) == 19, "QuizInviteMsg layout");
+static constexpr size_t kInviteLenNoRoom = offsetof(QuizInviteMsg, color);
+static_assert(kInviteLenNoRoom == 16, "QuizInviteMsg before the room");
 
 struct __attribute__((packed)) QuizStateMsg {
     QuizHeader h;
@@ -187,8 +194,14 @@ struct __attribute__((packed)) QuizAdmitMsg {
     uint16_t session;
     uint8_t mac[6];
     uint16_t number;
+    // Since 2026-12-10: the bridge's room colour (src/game/RoomColor.h),
+    // also for a device the hub fetched while login is closed. Admits of
+    // older bridges end before it.
+    uint8_t color;
 };
-static_assert(sizeof(QuizAdmitMsg) == 22, "QuizAdmitMsg layout");
+static_assert(sizeof(QuizAdmitMsg) == 23, "QuizAdmitMsg layout");
+static constexpr size_t kAdmitLenNoRoom = offsetof(QuizAdmitMsg, color);
+static_assert(kAdmitLenNoRoom == 22, "QuizAdmitMsg before the room colour");
 
 struct __attribute__((packed)) QuizReleaseMsg {
     QuizHeader h;
@@ -789,7 +802,7 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
     if (len < 1) return 0;
     switch (d[0]) {
         case kMsgQuizInvite:
-            return sizeof(QuizInviteMsg);
+            return kInviteLenNoRoom;
         case kMsgQuizState: {
             if (len < kQuizStateHeadLen) return 0;
             uint8_t count = d[offsetof(QuizStateMsg, echoCount)];
@@ -800,7 +813,7 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         case kMsgQuizStatus:
             return kStatusLenNoPower;
         case kMsgQuizAdmit:
-            return sizeof(QuizAdmitMsg);
+            return kAdmitLenNoRoom;
         case kMsgQuizRelease:
             return sizeof(QuizReleaseMsg);
         case kMsgQuizChannel:
@@ -892,7 +905,8 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     return need != 0 && len >= need;
 }
 
-// Copies the known part of a validated frame into its struct; the tail of
+// Copies the known part of a validated frame into its struct (QuizStatus,
+// QuizInvite and QuizAdmit as far as the frame reaches); the tail of
 // QuizStateMsg.echo past echoCount, of QuizMarksMsg.mark and of
 // QuizKeysMsg.keys past count stays zero, and so does the power report of a
 // QuizStatus without one. Returns false if the frame is not of type T's kind.
@@ -901,7 +915,8 @@ inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len)) return false;
     size_t need = quizFrameNeed(d, len);
     if (need > sizeof(T)) return false;
-    if (type == kMsgQuizStatus) need = len < sizeof(T) ? len : sizeof(T);
+    if (type == kMsgQuizStatus || type == kMsgQuizInvite || type == kMsgQuizAdmit)
+        need = len < sizeof(T) ? len : sizeof(T);
     memset(&out, 0, sizeof(T));
     memcpy(&out, d, need);
     return true;
