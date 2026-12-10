@@ -46,7 +46,7 @@ TCA9554 IO expander at 0x20:
 
 `src/display/HubBoard.h` drives the panel with ESP-IDF's SPI master on SPI2
 at 80 MHz. The frames sit in PSRAM in the panel's byte order. The changed
-rows go out through two buffers of four rows in internal RAM: the CPU copies
+rows go out through two buffers of two rows in internal RAM: the CPU copies
 the next rows into one while DMA sends the other. Every 100 ms the next 48 rows go out
 again as they are, so the panel gets every row once a second.
 The panel's chip select is fixed low, so the firmware pulses its reset after

@@ -177,17 +177,17 @@ class HubBoard {
 #if defined(BOARD_HUB_S3_LCD35)
     // 80 MHz: APB / 1.
     static constexpr int kSpiHz = 80000000;
-    static constexpr spi_clock_source_t kSpiClk = SPI_CLK_SRC_DEFAULT;
 #else
-    // 48 MHz: the crystal, undivided, the clock the C5 hub's panel ran on with
-    // Arduino's SPI before #554. Keep the panel at or below it.
-    static constexpr int kSpiHz = 48000000;
-    static constexpr spi_clock_source_t kSpiClk = SPI_CLK_SRC_XTAL;
+    // 40 MHz: PLL_F160M / 2 (ESP-IDF's fixed pre-divider) / 2. ESP-IDF takes
+    // at most source / 2 into the SPI peripheral, so the C5's 48 MHz crystal
+    // gives 24 MHz at most and the PLL 80 or 40 MHz. Keep the C5 hub's panel
+    // at or below the 48 MHz it ran on with Arduino's SPI before #554.
+    static constexpr int kSpiHz = 40000000;
 #endif
     static constexpr uint8_t kTouchAddr = 0x38;
     // Pixels go out through kBounces buffers of kBounceRows rows in internal
     // RAM, one transfer each: the CPU fills one while DMA sends the other.
-    static constexpr uint16_t kBounceRows = 4;
+    static constexpr uint16_t kBounceRows = 2;
     static constexpr uint8_t kBounces = 2;
     static constexpr size_t kBounceBytes = (size_t)kBounceRows * kWidth * 2;
     // Frame start: a multiple of the PSRAM cache line.
@@ -298,7 +298,7 @@ class HubBoard {
         }
         spi_device_interface_config_t dev = {};
         dev.mode = 0;
-        dev.clock_source = kSpiClk;
+        dev.clock_source = SPI_CLK_SRC_DEFAULT;
         dev.clock_speed_hz = kSpiHz;
 #if defined(BOARD_HUB_S3_LCD35)
         dev.spics_io_num = -1;
