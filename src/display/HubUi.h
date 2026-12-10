@@ -21,6 +21,7 @@
 #include "HubLook.h"
 #include "HubName.h"
 #include "HubPlan.h"
+#include "HubSettings.h"
 #include "HubSync.h"
 #include "HubView.h"
 #include "fonts/HubFonts.h"
@@ -178,7 +179,7 @@ class HubUi {
         _publishedAt = now;
         xSemaphoreTake(_viewLock, portMAX_DELAY);
         _shared->v = v;
-        _ownQuestions(_shared->v, _shared->q);
+        _own(*_shared);
         uint32_t h = _contentHash(*_shared);
         if (h != _contentLast) {
             _contentLast = h;
@@ -517,6 +518,7 @@ class HubUi {
         GroupEdit,
         Sessions,
         Keyboard,
+        Console,  // the console's settings (HubView::settings)
     };
 
     enum class Act : uint8_t {
@@ -546,6 +548,7 @@ class HubUi {
         Key,      // a: Kb key code (_kbKey)
         KbWhere,  // a: 0 the top level, 1 inside _kbOffer
         KbDone,
+        SetPage,  // a: page of the console's settings
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName };
@@ -557,10 +560,11 @@ class HubUi {
         HubCmd cmd;
     };
 
-    // The view and the questions it points to, as one copy.
+    // The view with the questions and settings it points to, as one copy.
     struct Snapshot {
         HubView v;
         QuizQuestion q[2];
+        HubSettings s;
     };
     enum class InKind : uint8_t { Tap, BootShort, BootLong };
     struct Input {
@@ -601,6 +605,7 @@ class HubUi {
     uint8_t _brightness = 0;
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
+    uint8_t _setPage = 0;
     uint8_t _groupPage = 0;
     uint8_t _sessPage = 0;
     // The group edit sheet waits for the sessions of _editAt (0xFF = top
@@ -696,8 +701,14 @@ class HubUi {
         return p ? new (p) Snapshot() : nullptr;
     }
 
-    // Points the view's questions at q, copied.
-    static void _ownQuestions(HubView& v, QuizQuestion* q) {
+    // Points the view's questions and settings at copies in the snapshot.
+    static void _own(Snapshot& snap) {
+        HubView& v = snap.v;
+        QuizQuestion* q = snap.q;
+        if (v.settings) {
+            snap.s = *v.settings;
+            v.settings = &snap.s;
+        }
         const QuizQuestion* quiz = v.quizQ;
         const QuizQuestion* round = v.roundQ;
         if (quiz) {
@@ -780,7 +791,7 @@ class HubUi {
         if (_viewSeq == _mineSeq) return;
         xSemaphoreTake(_viewLock, portMAX_DELAY);
         _mine->v = _shared->v;
-        _ownQuestions(_mine->v, _mine->q);
+        _own(*_mine);
         _mineSeq = _viewSeq;
         _mineContentSeq = _contentSeq;
         _mineContentAt = _contentAt;
@@ -1086,6 +1097,7 @@ class HubUi {
             case Act::Sheet:
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
+                if (_sheet == Sheet::Console) _setPage = 0;
                 if (_sheet == Sheet::Group) _groupPage = _groupPageOf(v);
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
@@ -1126,6 +1138,9 @@ class HubUi {
                 return;
             case Act::QuizPage:
                 _quizPage = h.a;
+                return;
+            case Act::SetPage:
+                _setPage = h.a;
                 return;
             case Act::WeakCount:
                 _weakN = h.a;
@@ -2129,6 +2144,9 @@ class HubUi {
             case Sheet::Keyboard:
                 _drawKeyboard(v);
                 break;
+            case Sheet::Console:
+                _drawConsole(v);
+                break;
             default:
                 _drawPage(v);
                 break;
@@ -2207,7 +2225,12 @@ class HubUi {
         if (!v.session && v.selfName[0]) {
             x += _textL(kFontLabel, x, 26, v.selfName, _c.text, 1) + 10;
             int16_t rest = _w(kFontLabel, buf, 1) + 8 + (sheet ? 16 : 0);
-            if (tutor || v.console) rest += _w(kFontLabel, tutor ? "TUTOR" : "KONSOLE", 1) + 10;
+            if (tutor)
+                rest += _w(kFontLabel, "TUTOR", 1) + 10;
+            else if (_consoleSettings(v))
+                rest += 30;
+            else if (v.console)
+                rest += _w(kFontLabel, "KONSOLE", 1) + 10;
             if (chip) rest += _w(kFontLabel, chip, 1) + 18;
             label = x + rest <= lx - 10;
             if (!label) x -= 2;
@@ -2231,6 +2254,15 @@ class HubUi {
         if (tutor) {
             // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
             x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
+        } else if (_consoleSettings(v)) {
+            // The console's settings (owner, 2026-12-10): their mark opens
+            // them, in the room of "KONSOLE", so the round's state still fits.
+            const int16_t from = x;
+            _sliders(x, 12, _c.text2);
+            x += 30;
+            if (sheet) _hit(0, 0, from - 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
+            _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
+            sheet = false;
         } else if (v.console) {
             // The word only where the chip still fits beside it; else the dot.
             // The word ends at x + 10 + its width; the chip starts at its
@@ -2532,6 +2564,31 @@ class HubUi {
         _stroke(cx - 3, my + 3, cx + 6, my - 6, 4.2f, _c.accent);
         float tip[6] = {cx - 8, my + 8, cx - 6.2f, my + 2.2f, cx - 2.2f, my + 6.2f};
         _poly(tip, 3, _c.accent);
+    }
+
+    // The mark of the console's settings: three sliders in 20 x 16 px.
+    void _sliders(int16_t x, int16_t y, uint16_t c) {
+        static const int8_t knob[3] = {6, 14, 9};
+        for (uint8_t i = 0; i < 3; i++) {
+            int16_t ly = (int16_t)(y + 1 + i * 6);
+            _fill(x, ly, 20, kLine, c);
+            _disc(x + knob[i], ly + 1, 4, _c.bg);
+            _ring(x + knob[i], ly + 1, 4, 2, c);
+        }
+    }
+
+    // "KONSOLE" with the title of its settings; opens them.
+    void _consoleLine(const HubView& v, int16_t y) {
+        char buf[HubSettings::kTitle + 4];
+        bool down = _pressed(kPad, y, W - 2 * kPad, kRowH);
+        _panel(kPad, y, W - 2 * kPad, kRowH, down);
+        _sliders(kPad + 10, y + 12, _c.text2);
+        _label(kPad + 42, y + 17, "KONSOLE");
+        strlcpy(buf, v.settings->title, sizeof(buf) - 3);
+        _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48);
+        _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
+        _rowButton(W - kPad - 5, y + kRowH / 2, RowIcon::Pencil, down);
+        _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Console);
     }
 
     // The group level the next session plays at (owner, 2026-12-07); picked
@@ -3232,9 +3289,15 @@ class HubUi {
         if (v.console) {
             // Owner, 2026-12-08: with the laptop the console starts the
             // session; here it starts anyway, and the console waits.
-            say("Laptop verbunden",
-                "Starte die Sitzung in der Konsole am Laptop. Ohne Laptop geht es auch hier, "
-                "dann wartet die Konsole, bis du hier beendest.");
+            if (_consoleSettings(v)) {
+                // Two lines, so the console's settings fit below.
+                say("Laptop verbunden", "Starte die Sitzung in der Konsole am Laptop oder hier.");
+                _consoleLine(v, kBodyY + 146);
+            } else {
+                say("Laptop verbunden",
+                    "Starte die Sitzung in der Konsole am Laptop. Ohne Laptop geht es auch hier, "
+                    "dann wartet die Konsole, bis du hier beendest.");
+            }
             _groupLine(v, kBodyY + 192, true);
             _teacherLine(v, kBodyY + 238);
             _cmdButton(kPad, by, half, 56, "Sitzung hier", Btn::Secondary,
@@ -5393,6 +5456,143 @@ class HubUi {
                    _cmd(HubCmd::Kind::Avatars, 1));
         _textL(kFontSmall, kPad, kTabY - 16, "Taste BOOT: kurz der nächste Reiter, lang Live.",
                _c.muted);
+    }
+
+    // ── Settings of the console (owner, 2026-12-10) ──────────────────────────
+    // The console on the cable names its settings (`hub settings`); the hub
+    // shows them without knowing what they mean. A tap sends the new value to
+    // the console, which takes it; until it answers, the value shows grey.
+    static constexpr uint8_t kSetRows = 6;       // on one page
+    static constexpr uint8_t kSetRowsPaged = 5;  // per page, with the pager
+
+    bool _consoleSettings(const HubView& v) const {
+        return v.console && v.settings && v.settings->count;
+    }
+
+    // "Fragen je Runde" as "FRAGEN JE RUNDE": ASCII and ä, ö, ü.
+    static void _upper(const char* in, char* out, size_t len) {
+        size_t o = 0;
+        for (size_t i = 0; in[i] && o + 1 < len; i++) {
+            uint8_t c = (uint8_t)in[i];
+            if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32);
+            if (c == 0xC3 && in[i + 1] && o + 2 < len) {
+                uint8_t n = (uint8_t)in[i + 1];
+                if (n == 0xA4 || n == 0xB6 || n == 0xBC) n = (uint8_t)(n - 0x20);
+                out[o++] = (char)c;
+                out[o++] = (char)n;
+                i++;
+                continue;
+            }
+            out[o++] = (char)c;
+        }
+        out[o] = 0;
+    }
+
+    // The value as the row shows it.
+    static void _settingText(const HubSetting& s, int16_t val, char* out, size_t len) {
+        switch (s.type) {
+            case HubSetting::Type::Switch:
+                strlcpy(out, val ? "An" : "Aus", len);
+                return;
+            case HubSetting::Type::Choice:
+                strlcpy(out, val >= 0 && val < s.optCount ? s.options[val] : "", len);
+                return;
+            default:
+                snprintf(out, len, s.unit[0] ? "%d %s" : "%d", val, s.unit);
+                return;
+        }
+    }
+
+    HubCmd _settingCmd(const HubSettings& st, uint8_t i, int16_t val) {
+        HubCmd c = _cmd(HubCmd::Kind::Setting, i, (uint16_t)val);
+        c.mac[0] = (uint8_t)(st.gen & 0xFF);
+        c.mac[1] = (uint8_t)(st.gen >> 8);
+        return c;
+    }
+
+    // One setting: its name above its value, at the right a switch, or
+    // minus and plus (a number), or back and forth (a choice).
+    void _settingRow(const HubSettings& st, uint8_t i, int16_t y) {
+        const HubSetting& s = st.item[i];
+        char lab[2 * HubSetting::kLabel], buf[48];
+        const int16_t val = st.shown(i);
+        const bool sw = s.type == HubSetting::Type::Switch;
+        const int16_t bw = 36, bh = 30, xp = W - kPad - 6 - bw, xm = xp - 6 - bw;
+        const int16_t textW = (sw ? W - kPad - 66 : xm - 8) - (kPad + 12);
+        bool down = sw && _pressed(kPad, y, W - 2 * kPad, kRowH);
+        _panel(kPad, y, W - 2 * kPad, kRowH, down);
+        _upper(s.label, lab, sizeof(lab) - 3);
+        if (_w(kFontLabel, lab, 1) > textW) {
+            size_t l = strlen(lab);
+            while (l > 0) {
+                do l--;
+                while (l > 0 && ((uint8_t)lab[l] & 0xC0) == 0x80);
+                memcpy(lab + l, "…", 4);
+                if (_w(kFontLabel, lab, 1) <= textW) break;
+            }
+        }
+        _label(kPad + 12, y + 17, lab);
+        _settingText(s, val, buf, sizeof(buf) - 3);
+        _fitText(kFontBodyBold, buf, textW);
+        _textL(kFontBodyBold, kPad + 12, y + 34, buf, s.waiting ? _c.muted : _c.text);
+        if (sw) {
+            // A switch: amber with the knob at the right when on.
+            const int16_t tw = 46, th = 26, tx = W - kPad - 10 - tw, ty = y + (kRowH - th) / 2;
+            _frame->fillRoundRect(tx, ty, tw, th, th / 2, val ? _c.accent : _c.line2);
+            _disc(val ? tx + tw - th / 2 : tx + th / 2, ty + th / 2, th / 2 - 4,
+                  val ? _c.ink : _c.text2);
+            Hit* t = _hit(kPad, y, W - 2 * kPad, kRowH, Act::Cmd);
+            if (t) t->cmd = _settingCmd(st, i, val ? 0 : 1);
+            return;
+        }
+        const bool number = s.type == HubSetting::Type::Number;
+        for (int8_t dir = -1; dir <= 1; dir += 2) {
+            const int16_t bx = dir < 0 ? xm : xp, by = y + (kRowH - bh) / 2;
+            const int16_t next = st.stepped(i, dir);
+            const bool on = next != val;
+            const bool bdown = on && _pressed(bx - 3, y, bw + 6, kRowH);
+            const uint16_t ink = on ? _c.text : _c.grey;
+            if (on)
+                _frame->fillRoundRect(bx, by, bw, bh, kRadius, bdown ? _c.line2 : _c.line);
+            else
+                for (int16_t k = 0; k < kLine; k++)
+                    _frame->drawRoundRect(bx + k, by + k, bw - 2 * k, bh - 2 * k, kRadius - k,
+                                          _c.line);
+            const float cx = bx + bw / 2.0f, cy = by + bh / 2.0f;
+            if (!number) {
+                _tri(cx, cy, dir < 0 ? 3 : 1, 11, ink);
+            } else {
+                _stroke(cx - 7, cy, cx + 7, cy, 2.6f, ink);
+                if (dir > 0) _stroke(cx, cy - 7, cx, cy + 7, 2.6f, ink);
+            }
+            if (!on) continue;
+            Hit* t = _hit(bx - 3, y, bw + 6, kRowH, Act::Cmd);
+            if (t) t->cmd = _settingCmd(st, i, next);
+        }
+    }
+
+    void _drawConsole(const HubView& v) {
+        if (!_consoleSettings(v)) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        const HubSettings& st = *v.settings;
+        char buf[HubSettings::kTitle + 4];
+        strlcpy(buf, st.title, sizeof(buf) - 3);
+        _fitText(kFontTitle, buf, W - 2 * kPad - 52);
+        _title(buf, true);
+        _textL(kFontSmall, kPad, kSubY, "Die Konsole übernimmt jede Änderung.", _c.muted);
+        const bool paged = st.count > kSetRows;
+        const uint8_t per = paged ? kSetRowsPaged : kSetRows;
+        const uint8_t pages = (uint8_t)((st.count + per - 1) / per);
+        if (_setPage >= pages) _setPage = 0;
+        for (uint8_t k = 0; k < per; k++) {
+            uint8_t i = (uint8_t)(_setPage * per + k);
+            if (i >= st.count) break;
+            _settingRow(st, i, kTopY + k * kRowStep);
+        }
+        if (paged) _pager(kTabY - 44, 36, _setPage, pages, Act::SetPage);
     }
 
     // Hub > Funknetz, Live without a key (owner, 2026-12-08): the hub sets up

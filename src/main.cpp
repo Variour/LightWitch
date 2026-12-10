@@ -1824,6 +1824,9 @@ void loop() {
         hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
         hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;
         hubView.logFail = hubLog->failed();
+        // The console's settings on the screen (`hub settings`).
+        hubLink->tick(gameSession.gatewayActive(), now);
+        hubView.settings = hubLink->settings();
         hubLog->tick(hubView, now);
         // A row failed on the card the hub had: it may be pulled, look again.
         if (hubLog->takeRemount() && _sdCard.remount()) hubLog->retryNow();
@@ -1880,6 +1883,9 @@ void loop() {
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+            } else if (c.kind == display::HubCmd::Kind::Setting) {
+                hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
+                                     now);
             } else if (c.kind == display::HubCmd::Kind::HubName) {
                 // Shown at once here and on the other hubs; the host name
                 // follows at the next start.

@@ -21,6 +21,7 @@ import { fleetStatus } from './fleet.js';
 import { networkPairOf } from './network.js';
 import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } from './scene.js';
 import { Direct } from './direct.js';
+import { HubSettings } from './hub-settings.js';
 import { capsFromMask } from './caps.js';
 import { Breakout } from './breakout.js';
 
@@ -89,6 +90,7 @@ export class BridgeCore extends Emitter {
     this.scenes = new Scenes(this);
     this.direct = new Direct(this);
     this.breakout = new Breakout(this);
+    this.hubSettings = new HubSettings(this); // the client's settings on the hub's screen
 
     link.on('hello', (h) => this._onHello(h));
     link.on('event', (ev) => this._onGateway(ev));
@@ -661,6 +663,7 @@ export class BridgeCore extends Emitter {
     this.hubGroup = undefined;
     this.hubLocal = false; // the replay says it again
     this.hubLocalEnded = false;
+    this.hubSettings.linkDown();
     this.clock.clearTimeout(this.replayTimer);
     this.replayTimer = this.clock.setTimeout(() => this._replayDone(), REPLAY_WAIT_MS);
   }
@@ -674,6 +677,7 @@ export class BridgeCore extends Emitter {
     this.gatewayReady = true;
     this._event('bridge.status', this.status());
     this.scenes.relink().then(() => this.direct.relink());
+    this.hubSettings.relink();
     if (this.looks.size && this.features().includes('avatar')) this._sendLooks([...this.looks.keys()]).catch(() => {});
   }
 
@@ -683,6 +687,7 @@ export class BridgeCore extends Emitter {
     this.gatewayReady = false;
     this.stats = null;
     this.hubLocal = false;
+    this.hubSettings.linkDown();
   }
 
   _onGateway(ev) {
@@ -701,6 +706,11 @@ export class BridgeCore extends Emitter {
     }
     if (ev.ns === 'hub') {
       if (ev.ev === 'group') this._onHubGroup(ev);
+      // A value picked at the hub's screen; a reply has the command's id.
+      if (ev.ev === 'setting' && ev.id === undefined) {
+        const d = this.hubSettings.onPicked(ev);
+        if (d) this._event('hub.setting', d);
+      }
       return;
     }
     if (ev.ns === 'core') {
@@ -1263,6 +1273,7 @@ export class BridgeCore extends Emitter {
     this.hubLocal = on;
     this.hubLocalEnded = !on;
     if (this.gatewayReady) this._event('bridge.status', this.status());
+    if (!on) this.hubSettings.relink();
   }
 
   // The hub did something itself from its own menu (`did`), or wishes the

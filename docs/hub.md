@@ -305,6 +305,25 @@ Info names the program on the cable and offers "Laptop trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
+### Settings of the console
+
+A console that publishes its settings (owner, 2026-12-10, for example
+whether players vote for topics) shows them at the hub:
+
+- The header shows three sliders in place of "KONSOLE": a tap opens the
+  settings on every page. On Live without a session the line "KONSOLE" does
+  the same.
+- Each setting is a row with its name and value: a switch, or minus and plus
+  for a number, or arrows for a choice. Six rows fit on a page; with more,
+  the arrows below turn the pages.
+- A tap sends the new value to the console. The value stays grey until the
+  console takes it; if it does not, the console's value comes back after
+  3 s.
+
+The hub shows what the console names and stores none of it; the console
+keeps its settings. Without the console on the cable, the settings are gone
+from the hub ([usb-link.md](usb-link.md), "Settings of the client").
+
 ### Set up the network
 
 The devices take the hub's messages only with the same network key

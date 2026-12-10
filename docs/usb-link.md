@@ -27,7 +27,7 @@ do not.
 | `config` | 0 | any device | WiFi list, charge target, maintenance AP |
 | `test` | 0 | any device | factory test |
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
-| `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
+| `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub, the client's settings on the hub's screen |
 | `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
 - `link hello` makes the device the bridge until its next restart, except on
@@ -40,8 +40,8 @@ do not.
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
   open for the whole session (see "Goodbye"), and on a hub `"hub"` for the
-  `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
-  (hub as bridge)"). From firmware 1.0.0 the reply also carries the
+  `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
+  `"settings"` in `caps` (since 2026-12-10, see "`hub` (hub as bridge)"). From firmware 1.0.0 the reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
@@ -76,6 +76,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
+| `no_settings` | `hub setting` before a `hub settings` with a title |
 | `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
 | `link_closed` | `link hello` for 60 s after "Laptop trennen" at the hub; `msg` names the seconds left |
 
@@ -1681,6 +1682,43 @@ group picked at the hub.
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level
   changes only between sessions.
+
+### Settings of the client
+
+A client puts its own settings on the hub's screen, and the hub sends a
+value picked there back. The hub shows each setting by its label and type and
+does not know what it means; the client stays the owner of every value. A
+hub lists `"settings"` in `caps` of its reply to `link hello`.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"hub","cmd":"settings","id":3,"title":"Quiz"}` | `{"ns":"hub","ev":"settings","id":3}` |
+| `{"ns":"hub","cmd":"setting","id":4,"key":"voting","label":"Themenwahl","type":"switch","value":1}` | `{"ns":"hub","ev":"setting","id":4,"key":"voting","value":1}` |
+| `{"ns":"hub","cmd":"setting","id":5,"key":"perRound","label":"Fragen je Runde","type":"number","min":1,"max":20,"value":4}` | `{"ns":"hub","ev":"setting","id":5,"key":"perRound","value":4}` |
+| `{"ns":"hub","cmd":"setting","id":6,"key":"time","label":"Antwortzeit","type":"choice","options":["10 s","20 s","30 s"],"value":1}` | `{"ns":"hub","ev":"setting","id":6,"key":"time","value":1}` |
+| `{"ns":"hub","cmd":"setting","id":7,"key":"perRound","value":5}` | `{"ns":"hub","ev":"setting","id":7,"key":"perRound","value":5}` |
+
+- `settings` starts a new list under `title` (1-31 bytes) and takes the
+  previous one off the screen; `"title":null` takes the list off without a
+  new one. Send `settings` after every `hello`: the hub forgets the list on
+  `hello` and when the link closes.
+- `setting` adds a setting at the end of the list or changes the one with
+  the same `key` in place. The list shows up to 16 settings in the order the
+  client sent them. `key` has 1-23 letters, digits, `.`, `_` or `-`;
+  `label` has 1-31 bytes. `value` is an integer:
+  - `switch`: `0` (off) or `1` (on).
+  - `number`: from `min` to `max` (integers, `min` < `max`); the hub steps by
+    `step` (1 to `max` - `min`, default 1) and shows `unit` (0-7 bytes,
+    optional) after the number.
+  - `choice`: the index of the option in `options` (2-16 strings of 1-15
+    bytes each), from 0.
+- A `setting` with only `key` and `value` sets the value of a setting the
+  list already has.
+- A value picked at the hub arrives as an event without `id`:
+  `{"ns":"hub","ev":"setting","key":"perRound","value":5}`. The hub shows it
+  as waiting until the client sends the setting with its value; after 3 s
+  without that, the hub shows the client's value again. Send the setting
+  back with the value the client keeps, also when it keeps the old one.
 
 ## `core` (any device)
 

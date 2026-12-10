@@ -4,6 +4,7 @@
 
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
+#include "HubSettings.h"
 
 namespace display {
 
@@ -235,6 +236,9 @@ struct HubView {
     // The question the running round asks: the quiz mode's or the one the
     // console sent (`hub question`), nullptr = unknown.
     const QuizQuestion* roundQ = nullptr;
+    // The settings the console on the cable shows here (`hub settings`,
+    // owner 2026-12-10), nullptr = none.
+    const HubSettings* settings = nullptr;
 
     // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
     // "" = the top level; every level with its last part and depth.
@@ -496,6 +500,9 @@ struct HubCmd {
         QuizTime,       // a: seconds per quiz question, 0 = none
         LaptopOff,      // "Laptop trennen": the USB link closes for 60 s
         SdRemount,      // mounts the SD card again (pulled or put in)
+        // a: index in HubView::settings, b: the value picked (int16_t), mac[0]
+        // and mac[1]: the list's gen (low, high byte)
+        Setting,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

@@ -363,6 +363,7 @@ export class ApiHost {
       'fleet.brightness': c((a) => fleetBrightness(core, a)),
       'fleet.volume': c((a) => fleetVolume(core, a)),
       'hub.question': c((a) => hubQuestion(core, a)),
+      'hub.settings': c((a) => core.hubSettings.set(a)),
       'network.status': c(() => networkStatus(core)),
       'network.offer': c(() => networkOffer(core)),
       'network.pair': c((a) => networkPair(core, a)),

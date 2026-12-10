@@ -104,6 +104,7 @@ They are not hardware capabilities.
 | `beat` | beat and hold in direct mode | #528 |
 | `tilt` | tilt in direct mode | #528 |
 | `avatar` | avatar pick rounds | #534 |
+| `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
 
 ## Radio frame types before 1.0
 
