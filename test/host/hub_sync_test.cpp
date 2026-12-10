@@ -120,7 +120,9 @@ int main() {
         m.s.h.proto = game::kProto;
         m.s.kind = (uint8_t)game::HubSyncKind::Announce;
         assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
-        assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m) - 1));
+        // An older hub's announce, without the room colour.
+        assert(game::quizFrameLenOk((const uint8_t*)&m, game::kHubAnnounceLenNoColor));
+        assert(!game::quizFrameLenOk((const uint8_t*)&m, game::kHubAnnounceLenNoColor - 1));
         m.s.kind = 9;
         assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
     }

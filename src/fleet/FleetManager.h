@@ -91,6 +91,8 @@ class FleetManager {
         std::function<bool(JsonObject reply)> displayBench;
         // `test screen` (FleetLink::Io::displayScreen); unset without a display.
         std::function<bool(game::Link& link, bool info)> displayScreen;
+        // Deletes the network key (core::Manager::forget, fleet op Forget).
+        std::function<bool(uint32_t now)> forgetNetwork;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -1254,6 +1256,22 @@ class FleetManager {
                 break;
             case fleet::Op::Join:
                 if (!_parked) _game->joinFromHub(m.pr, m.arg, now);
+                answer = false;
+                break;
+            case fleet::Op::Move:
+                if (!_parked) _game->moveFromHub(m.pr, m.arg, now);
+                answer = false;
+                break;
+            case fleet::Op::Forget:
+                // Never to every device at once.
+                if (m.targetCount == 0 || !_io.forgetNetwork) return;
+                _game->leaveForRestart();
+                if (!_io.forgetNetwork(now)) {
+                    Logger::e("[fleet] network key could not be deleted");
+                    return;
+                }
+                Logger::i("[fleet] network key deleted from the hub, restart");
+                _rebootAt = now + fleet::kRebootDelayMs;
                 answer = false;
                 break;
             case fleet::Op::Pair:

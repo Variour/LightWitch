@@ -623,14 +623,23 @@ static_assert(sizeof(HubSyncHead) == 21, "HubSyncHead layout");
 
 // HubAnnounceMsg flags.
 static constexpr uint8_t kHubAnnConsole = 1 << 0;  // a console is connected
+// A main hub that keeps its own room beside other main hubs (owner,
+// 2026-12-10): it leads its session while they lead theirs.
+static constexpr uint8_t kHubAnnOwnRoom = 1 << 1;
 
 struct __attribute__((packed)) HubAnnounceMsg {
     HubSyncHead s;
     uint8_t role;  // kHubRoleMain | kHubRoleTutor
     uint8_t flags;
     char name[16];  // device name, cut, zero-padded
+    // Since 2026-12-10: the room colour (game::room, src/game/RoomColor.h;
+    // a tutor hub's is its main hub's), 0 = none. Older hubs send the frame
+    // without it (kHubAnnounceLenNoColor bytes).
+    uint8_t color;
 };
-static_assert(sizeof(HubAnnounceMsg) == 39, "HubAnnounceMsg layout");
+static_assert(sizeof(HubAnnounceMsg) == 40, "HubAnnounceMsg layout");
+static constexpr size_t kHubAnnounceLenNoColor = offsetof(HubAnnounceMsg, color);
+static_assert(kHubAnnounceLenNoColor == 39, "HubAnnounceMsg before the room colour");
 
 // HubStateMsg flags.
 static constexpr uint8_t kHubStLogin = 1 << 0;
@@ -750,7 +759,7 @@ static_assert(sizeof(HubRequestMsg) == 35, "HubRequestMsg layout");
 inline size_t hubSyncMinLen(uint8_t kind) {
     switch ((HubSyncKind)kind) {
         case HubSyncKind::Announce:
-            return sizeof(HubAnnounceMsg);
+            return kHubAnnounceLenNoColor;
         case HubSyncKind::State:
             return sizeof(HubStateMsg);
         case HubSyncKind::Members:

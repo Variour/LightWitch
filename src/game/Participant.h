@@ -572,6 +572,21 @@ class Participant {
         _joinSession(session, channel, room::kNone, /*pressed=*/false, now);
     }
 
+    // From another session to this one (fleet op Move, owner 2026-12-10): a
+    // device outside a session joins it at once; one in another session says
+    // goodbye there and restarts into this one, which admits it as a device
+    // back after its restart.
+    void moveFromHub(uint16_t session, uint8_t channel, uint32_t now) {
+        if (session == 0 || channel < kMinChannel || channel > kMaxChannel) return;
+        if (_state == State::Normal) return joinFromHub(session, channel, now);
+        if (_state == State::Leaving || session == _session) return;
+        sayBye(false);
+        if (_io.storeSession) _io.storeSession(session, channel);
+        if (_io.storeNaming) _io.storeNaming(Naming::None);
+        _state = State::Leaving;
+        _deadline = now + kLeaveRestartDelayMs;
+    }
+
     // Owner (2026-12-10): a member says goodbye, so the bridge knows at once.
     // off: switched off (power key, fleet `off`); it keeps its session and
     // comes back with it when switched on. Else it leaves with the leave

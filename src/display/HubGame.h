@@ -136,7 +136,7 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::Remove:
                 return _release(c.mac, now);
             case HubCmd::Kind::Add:
-                if (_session()) _devs->join(c.mac, b.sessionId(), b.channel(), now);
+                if (_session()) _devs->join(c.mac, b.sessionId(), b.channel(), now, c.b == 1);
                 return;
             case HubCmd::Kind::Mesh:
                 if (_mesh) _mesh->startTest((meshnet::TestMode)c.a, c.a ? kMeshTestS : 0, now);
@@ -227,6 +227,8 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::JoinStart:  // main.cpp: the radio core
             case HubCmd::Kind::JoinStop:
             case HubCmd::Kind::Role:  // main.cpp: it goes to HubSync
+            case HubCmd::Kind::RoomColor:
+            case HubCmd::Kind::OwnRoom:
             case HubCmd::Kind::None:
                 return;
         }

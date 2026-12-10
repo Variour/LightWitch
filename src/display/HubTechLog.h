@@ -421,6 +421,8 @@ class HubTechLog {
                 return "geparkt";
             case HubDev::State::Updating:
                 return "Update läuft";
+            case HubDev::State::Elsewhere:
+                return "spielt woanders";
             default:
                 return "weg";
         }

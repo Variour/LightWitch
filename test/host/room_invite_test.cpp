@@ -1,7 +1,8 @@
 // Host test for rooms (owner, 2026-12-10; src/game/RoomColor.h): a buzz
 // press joins the nearest room, the invite ring shows its colour, a teacher
-// device follows the hub that made it the teacher, and a member shows its
-// room colour when admitted and on the centre key between rounds.
+// device follows the hub that made it the teacher, a member shows its room
+// colour when admitted and on the centre key between rounds, and another
+// room's hub fetches a member.
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -159,6 +160,62 @@ void memberShowsRoom() {
     printf("  a member shows its room when admitted and on the centre key\n");
 }
 
+// The hub of another room fetches a member (fleet op Move): it says goodbye
+// in its session and restarts into the new one; outside a session it joins
+// at once.
+void moveToAnotherRoom() {
+    static int byes = 0, restarts = 0;
+    static uint16_t storedSession = 0;
+    static uint8_t storedChannel = 0;
+    byes = restarts = 0;
+    Participant p;
+    Participant::Io io;
+    io.send = [](const uint8_t* d, size_t len) {
+        QuizStatusMsg m;
+        if (decodeFrame(d, len, kMsgQuizStatus, m) && (m.h.flags & kByeLeave)) byes++;
+    };
+    io.setChannel = [](uint8_t) {};
+    io.randomRange = [](uint32_t lo, uint32_t) { return lo; };
+    io.restart = [] { restarts++; };
+    io.storeSession = [](uint16_t s, uint8_t ch) {
+        storedSession = s;
+        storedChannel = ch;
+    };
+    p.begin(io, kMac, 0, 0, 0, Participant::Naming::None, 0);
+    p.setCanJoin(true);
+    hear(p, invite(100, 6, kGreen, 0x1111, 0), -40, 1000);
+    press(p, 1100);
+    QuizAdmitMsg a{};
+    a.h.type = kMsgQuizAdmit;
+    a.h.proto = kProto;
+    a.session = 100;
+    memcpy(a.mac, kMac, 6);
+    a.number = 4;
+    a.color = kGreen;
+    p.onFrame((const uint8_t*)&a, sizeof(a), -40, 1200);
+    assert(p.state() == S::Member);
+    p.moveFromHub(100, 6, 1300);  // its own session: nothing
+    assert(p.state() == S::Member && byes == 0);
+    p.moveFromHub(200, 11, 1400);
+    assert(byes == kByeRepeats);
+    assert(p.state() == S::Leaving);
+    assert(storedSession == 200 && storedChannel == 11);
+    p.tick(1400 + kLeaveRestartDelayMs);
+    assert(restarts == 1);
+
+    // After the restart: back with the stored session, it waits for it.
+    Participant q;
+    q.begin(io, kMac, 4, storedSession, storedChannel, Participant::Naming::None, 0);
+    assert(q.state() == S::RejoinListen && q.session() == 200);
+
+    // Outside a session the move is a join.
+    Participant r;
+    start(r, 0);
+    r.moveFromHub(300, 6, 500);
+    assert(r.state() == S::Joining && r.session() == 300);
+    printf("  another room's hub fetches a member\n");
+}
+
 }  // namespace
 
 int main() {
@@ -170,6 +227,7 @@ int main() {
     teacherFollowsItsHub();
     teacherWithoutHub();
     memberShowsRoom();
+    moveToAnotherRoom();
     printf("ok\n");
     return 0;
 }

@@ -332,6 +332,15 @@ class GameManager {
     void joinFromHub(uint16_t session, uint8_t channel, uint32_t now) {
         _participant.joinFromHub(session, channel, now);
     }
+    void moveFromHub(uint16_t session, uint8_t channel, uint32_t now) {
+        _participant.moveFromHub(session, channel, now);
+    }
+    // A member says goodbye and the device restarts outside its session
+    // (fleet op Forget).
+    void leaveForRestart() {
+        _participant.sayBye(false);
+        _storeSession(0, 0);
+    }
     void setLageOverride(game::Lage l) { _participant.setLageOverride(l); }
     game::Lage lageOverride() const { return _participant.lageOverride(); }
     // The orientation the device stands in, and the key mapping in use.
