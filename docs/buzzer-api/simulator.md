@@ -44,7 +44,7 @@ bridge's clock like the firmware.
 
 Every admitted virtual buzzer reports its status every 10 s, so players stay
 `online`. The simulated gateway names the features `avatar`, `beat`, `config`,
-`direct`, `fleet`, `scene`, `sound` and `tilt` (`gateway.features`), checks every line like
+`direct`, `fleet`, `latejoin`, `scene`, `sound` and `tilt` (`gateway.features`), checks every line like
 the firmware and answers the [Gateway](commands.md#gateway) and
 [Fleet](commands.md#fleet) commands like the firmware. Outside a session it
 reports the fleet status of every virtual buzzer.

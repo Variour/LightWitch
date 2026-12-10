@@ -960,6 +960,10 @@ class Link : public Bridge::Listener {
             caps.add("tilt");
             // "sound": `game sound` for the devices with a piezo (2026-12-08).
             caps.add("sound");
+            // "latejoin": login may stay open for the whole session; rounds
+            // and direct mode keep the channel, goodbyes come as `game bye`
+            // (2026-12-10).
+            caps.add("latejoin");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);

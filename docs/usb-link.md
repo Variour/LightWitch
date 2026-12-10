@@ -36,8 +36,9 @@ do not.
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
-  `game round`"), and on a hub `"hub"` for the `game hub` lines (see "The
-  hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
+  `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
+  open for the whole session (see "Goodbye"), and on a hub `"hub"` for the
+  `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
   (hub as bridge)"). From firmware 1.0.0 the reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
@@ -436,6 +437,7 @@ and players come and go with the power key. A member that goes says so:
 - One line per goodbye; the gateway drops the further copies. The hub counts a device switched off as away at once.
 - While a round is announced or open, or a device is in direct mode, the gateway leaves its channel for invites only every 3 s instead of every 300 ms.
 - On the radio the `QuizStatus` header `flags`, see [mesh-compatibility.md](mesh-compatibility.md).
+- `link hello` lists `"latejoin"` in `caps`.
 
 ### The hub's own actions (`game hub`, owner 2026-12-07)
 

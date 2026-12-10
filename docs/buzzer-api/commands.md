@@ -80,9 +80,9 @@ Login can stay open for the whole session, so a latecomer joins at any time
 with one press of the big button. Close it for a fixed set of players, and
 while another session with open login runs within reach: a new buzzer
 joins the invite it saw last. While a round is open or a buzzer is in direct
-mode, the gateway leaves its channel for invites only every 3 s (firmware
-from 2026-12-10), so an open login costs rounds and games next to no
-airtime.
+mode, a gateway with `"latejoin"` in `gateway.features` leaves its channel
+for invites only every 3 s, so an open login costs rounds and games next to
+no airtime. Keep login open past the start only with such a gateway.
 
 ### `session.admission`
 
