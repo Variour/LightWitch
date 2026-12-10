@@ -1107,6 +1107,59 @@ void setup() {
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
                s == Updater::State::Done;
     };
+#if FEATURE_DISPLAY
+    // `test display`: the display's bench (HubUi::bench), times in µs.
+    fio.displayBench = [](JsonObject r) {
+        display::HubUi::Bench b;
+        if (!hubUi.bench(b)) return false;
+        r["spiHz"] = b.spiHz;
+        // Per load: draw, draw max, send, send max, screen, screen max, rows.
+        auto put = [&r](const char* key, const display::HubUi::BenchStat& s) {
+            JsonArray a = r[key].to<JsonArray>();
+            uint16_t n = s.n ? s.n : 1;
+            for (uint32_t v : {s.drawSum / n, s.drawMax, s.sendSum / n, s.sendMax, s.screenSum / n,
+                               s.screenMax, s.rowsSum / n})
+                a.add(v);
+        };
+        r["n"] = b.full.n;
+        put("full", b.full);
+        put("small", b.small);
+        put("same", b.same);
+        return true;
+    };
+    // `test screen`: per 64 pixels of a row one line {"ns":"test","ev":
+    // "screen","y":…,"x":…,"px":"<base64>"}, RGB565 big-endian.
+    fio.displayScreen = [](game::Link& link, bool info) {
+        return hubUi.screen(info, [&link](uint16_t y, const uint16_t* row) {
+            static const char kB64[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            constexpr uint16_t kRun = 64;
+            for (uint16_t x = 0; x < display::HubBoard::kWidth; x += kRun) {
+                char line[96 + kRun * 8 / 3];
+                int n = snprintf(line, sizeof(line),
+                                 "{\"ns\":\"test\",\"ev\":\"screen\",\"y\":%u,\"x\":%u,\"px\":\"",
+                                 (unsigned)y, (unsigned)x);
+                const uint8_t* b = (const uint8_t*)(row + x);
+                for (uint16_t i = 0; i < kRun * 2; i += 3) {
+                    uint32_t v = (uint32_t)b[i] << 16 |
+                                 (i + 1 < kRun * 2 ? (uint32_t)b[i + 1] << 8 : 0) |
+                                 (i + 2 < kRun * 2 ? b[i + 2] : 0);
+                    line[n++] = kB64[v >> 18 & 63];
+                    line[n++] = kB64[v >> 12 & 63];
+                    line[n++] = i + 1 < kRun * 2 ? kB64[v >> 6 & 63] : '=';
+                    line[n++] = i + 2 < kRun * 2 ? kB64[v & 63] : '=';
+                }
+                n += snprintf(line + n, sizeof(line) - n, "\"}\n");
+                uint32_t t0 = millis();
+                while (!link.writeNow(line, (size_t)n)) {
+                    if (millis() - t0 > 1000) return false;
+                    delay(1);
+                }
+            }
+            return true;
+        });
+    };
+#endif
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
     fleetManager.updateAfterRestart(_updateOnTrial, _updateRolledBack, millis());
@@ -1769,6 +1822,9 @@ void loop() {
                                 : -1;
         // Geräte > Alle Geräte > Gerät aufnehmen (core::Manager pairing).
         hubView.joinAvailable = coreManager != nullptr;
+#if FEATURE_USB_DRIVE
+        hubView.cardAtLaptop = usbDrive.hostHasCard();
+#endif
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
             hubView.joinKeyed = coreManager->keyed();
@@ -1776,6 +1832,9 @@ void loop() {
             hubView.netOffering = coreManager->offering();
             hubView.netOther = coreManager->otherNet(now);
             hubView.netKeyless = coreManager->keylessCount(now);
+            hubView.keyInLen = fleetManager.keyPairLen();
+            hubView.keyInStep = fleetManager.keyPairStep();
+            hubView.keyInDone = fleetManager.keyPairDone(now);
             hubView.joinPhase = (uint8_t)join.phase();
             if (join.phase() == core::pair::Hub::Phase::Showing)
                 memcpy(hubView.joinDirs, join.derived().dirs, sizeof(hubView.joinDirs));
@@ -1798,6 +1857,8 @@ void loop() {
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)
                 coreManager->pairStop();
+            else if (c.kind == display::HubCmd::Kind::KeyIn)
+                fleetManager.keyPairTap(c.a, now);
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);

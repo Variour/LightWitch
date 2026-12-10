@@ -25,6 +25,11 @@
 #include "HubView.h"
 #include "fonts/HubFonts.h"
 
+// The display code at -O2 (the rest of the firmware at -Os): drawing and
+// blending run per pixel.
+#pragma GCC push_options
+#pragma GCC optimize("O2")
+
 namespace display {
 using namespace fonts;
 
@@ -53,19 +58,40 @@ constexpr uint16_t hex565(uint32_t c) {
 // draws. The loop hands over its view with publish() and takes the commands
 // with popCmd(); the UI draws from its own copy of the view.
 //
-// The frame is drawn into a PSRAM canvas; only the bands of rows that
-// changed since the last frame go out over SPI.
+// The frame is drawn into one of two PSRAM frames in the panel's byte order;
+// only the bands of rows that differ from the other one, the frame on the
+// screen, go out over SPI (DMA), then the two swap.
 
-// The frame's canvas. Filled areas go row by row: the canvas sits in PSRAM,
-// and a row is one run of addresses, so a fill streams through the cache
-// (Adafruit_GFX fills column by column, one cache line per pixel).
+// Swaps the bytes of an RGB565 colour: native order to the panel's.
+constexpr uint16_t panel565(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
+
+// The frame's canvas, on a frame from HubBoard::newFrame(). It stores every
+// colour in the panel's byte order (panel565), so DMA sends the frame as it
+// is. Filled areas go row by row: the frame sits in PSRAM, and a row is one
+// run of addresses, so a fill streams through the cache (Adafruit_GFX fills
+// column by column, one cache line per pixel).
 class RowCanvas : public GFXcanvas16 {
    public:
-    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h) {}
+    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h, false) {}
+
+    void setBuffer(uint16_t* b) { buffer = b; }
+
+    void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+        GFXcanvas16::drawPixel(x, y, panel565(color));
+    }
+    void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override {
+        GFXcanvas16::drawFastVLine(x, y, h, panel565(color));
+    }
+    void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override {
+        GFXcanvas16::drawFastHLine(x, y, w, panel565(color));
+    }
+    void fillScreen(uint16_t color) override { GFXcanvas16::fillScreen(panel565(color)); }
 
     void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
         uint16_t* buf = getBuffer();
+        // Through drawFastVLine, which swaps.
         if (!buf || getRotation() != 0) return GFXcanvas16::fillRect(x, y, w, h, color);
+        const uint16_t c = panel565(color);
         const int16_t cw = (int16_t)width(), ch = (int16_t)height();
         if (x < 0) {
             w += x;
@@ -80,7 +106,7 @@ class RowCanvas : public GFXcanvas16 {
         if (w <= 0 || h <= 0) return;
         for (int16_t r = 0; r < h; r++) {
             uint16_t* p = buf + (size_t)(y + r) * cw + x;
-            for (int16_t i = 0; i < w; i++) p[i] = color;
+            for (int16_t i = 0; i < w; i++) p[i] = c;
         }
     }
 };
@@ -90,16 +116,18 @@ class HubUi {
     enum class Page : uint8_t { Live, Devices, Hub };
 
     bool begin() {
-        _board.begin();
+        if (!_board.begin()) Logger::e("[disp] display board did not start");
         _frame = new RowCanvas(HubBoard::kWidth, HubBoard::kHeight);
-        size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
-        _last = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-        if (!_frame || !_frame->getBuffer() || !_last) {
-            Logger::e("[disp] no memory for the frame");
+        _px = HubBoard::newFrame();
+        _shown = HubBoard::newFrame();
+        if (!_frame || !_px || !_shown) {
+            Logger::e("[disp] no memory for the frames");
             return false;
         }
-        memset(_last, 0xA5, bytes);  // first frame goes out in full
-        _px = _frame->getBuffer();
+        size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
+        memset(_shown, 0xA5, bytes);  // first frame goes out in full
+        memset(_px, 0, bytes);
+        _frame->setBuffer(_px);
         _text.begin(_px, W, H);
         {
             // The brightness picked under Einstellungen stays after a restart.
@@ -172,7 +200,8 @@ class HubUi {
     }
 
     // From the loop: each tap and touch outside the panel, and once every
-    // kStatsMs the frame count and the longest draw and push.
+    // kStatsMs the frame count, the longest draw and push, and the frames
+    // sent in full after a failed transfer (resent).
     void logStats(uint32_t now) {
         if (_tapSeq != _tapLogged) {
             _tapLogged = _tapSeq;
@@ -190,10 +219,10 @@ class HubUi {
         uint16_t frames = _statFrames, lags = _statLags;
         Logger::i(
             "[disp] %u frames in %u s, draw avg %u max %u ms, push avg %u max %u ms, "
-            "change to screen avg %u max %u ms (%u), tap to screen max %u ms",
+            "change to screen avg %u max %u ms (%u), tap to screen max %u ms, resent %u",
             frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
             _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
-            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax);
+            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax, _statResent);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
@@ -203,6 +232,95 @@ class HubUi {
         _statLagSum = 0;
         _statLagMax = 0;
         _statTapMax = 0;
+        _statResent = 0;
+    }
+
+    // `test display` (src/fleet/FleetLink.h): three fixed loads, each frame
+    // drawn and sent kBenchFrames times, with the time of each step in µs.
+    // full: the pages Live, Geräte and Hub in turn (most of the screen
+    // changes); small: a note in the header on and off; same: nothing
+    // changes. From the loop task; the UI task waits meanwhile and draws its
+    // own page again afterwards.
+    struct BenchStat {
+        uint16_t n = 0;
+        uint32_t drawSum = 0, drawMax = 0;      // into the frame
+        uint32_t sendSum = 0, sendMax = 0;      // compare and hand to SPI
+        uint32_t screenSum = 0, screenMax = 0;  // draw start to the last pixel out
+        uint32_t rowsSum = 0;                   // rows sent
+    };
+    struct Bench {
+        BenchStat full, small, same;
+        uint32_t spiHz = 0;
+    };
+    bool bench(Bench& b) {
+        if (!_started || _sdShowing) return false;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        const HubView& v = _shared->v;
+        const Page page = _page;
+        const Sheet sheet = _sheet;
+        const uint8_t depth = _depth;
+        _sheet = Sheet::None;
+        _depth = 0;
+        _note[0] = 0;
+        _page = Page::Live;
+        _benchFrame(v, nullptr);
+        static constexpr Page kPages[3] = {Page::Devices, Page::Hub, Page::Live};
+        for (uint8_t i = 0; i < kBenchFrames; i++) {
+            _page = kPages[i % 3];
+            _benchFrame(v, &b.full);
+        }
+        _page = Page::Live;
+        _benchFrame(v, nullptr);
+        for (uint8_t i = 0; i < kBenchFrames; i++) {
+            if (i % 2 == 0)
+                _say("MESSUNG");
+            else
+                _note[0] = 0;
+            _benchFrame(v, &b.small);
+        }
+        _note[0] = 0;
+        _benchFrame(v, nullptr);
+        for (uint8_t i = 0; i < kBenchFrames; i++) _benchFrame(v, &b.same);
+        b.spiHz = _board.spiHz();
+        _page = page;
+        _sheet = sheet;
+        _depth = depth;
+        _dirty = true;
+        xSemaphoreGive(_frameLock);
+        xSemaphoreGive(_viewLock);
+        _benchLog("full", b.full);
+        _benchLog("small", b.small);
+        _benchLog("same", b.same);
+        return true;
+    }
+
+    // `test screen` (src/fleet/FleetLink.h): row(y, px) for each row of the
+    // frame on the screen, or with info of the Info sheet drawn for it, in
+    // the panel's byte order (panel565). Drawing waits until it returns.
+    template <typename Row>
+    bool screen(bool info, Row row) {
+        if (!_started || _sdShowing) return false;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        const uint16_t* f = _shown;
+        if (info) {
+            const Sheet sheet = _sheet;
+            const uint8_t depth = _depth;
+            _sheet = Sheet::Info;
+            _depth = 0;
+            _now = millis();
+            _draw(_shared->v);
+            f = _px;
+            _sheet = sheet;
+            _depth = depth;
+            _dirty = true;
+        }
+        bool ok = true;
+        for (uint16_t y = 0; ok && y < H; y++) ok = row(y, f + (size_t)y * W);
+        xSemaphoreGive(_frameLock);
+        xSemaphoreGive(_viewLock);
+        return ok;
     }
 
     // The columns of the pick round's grid for figures 1-count (for
@@ -294,6 +412,7 @@ class HubUi {
         }
         _draw(v);
     }
+    // The frame renderForTest() drew, in the panel's byte order (panel565).
     uint16_t* frameForTest() { return _px; }
     void pickForTest(uint8_t preset, uint8_t time) {
         _pickPreset = preset;
@@ -323,6 +442,8 @@ class HubUi {
     // and a changed view, else every kIdleFrameMs.
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kIdleFrameMs = 1000;
+    // The whole frame goes out again at least this often (_flush).
+    static constexpr uint32_t kRefreshMs = 10000;
     static constexpr uint32_t kManualMs = 60000;
     // Input task: touch and BOOT key every kInputMs; a touch ends after
     // kReleasePolls polls without one.
@@ -336,6 +457,7 @@ class HubUi {
     static constexpr UBaseType_t kInputPriority = 2, kUiPriority = 1;
     static constexpr uint32_t kPressShowMs = 180;
     static constexpr uint16_t kBandGap = 8;  // rows (_flush)
+    static constexpr uint8_t kBenchFrames = 12;
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
     static constexpr uint32_t kSdFailMs = 5000;
@@ -449,8 +571,9 @@ class HubUi {
     HubLook* _look = nullptr;
     uint16_t _lookGen = 0xFFFF;
     RowCanvas* _frame = nullptr;
-    uint16_t* _px = nullptr;
-    uint16_t* _last = nullptr;
+    uint16_t* _px = nullptr;     // the frame drawn into
+    uint16_t* _shown = nullptr;  // the frame on the screen
+    uint32_t _fullAt = 0;        // the last frame sent whole
     AaText _text;
     bool _ok = false;
     uint32_t _now = 0;
@@ -497,6 +620,7 @@ class HubUi {
     uint32_t _weakUntil = 0;
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
+    uint16_t _sentRows = 0;  // by the last _flush()
     bool _dirty = true;
     // Tasks: the loop's view (_shared, under _viewLock) and the UI task's
     // copy; _frameLock while the UI task draws or loads the look.
@@ -521,7 +645,7 @@ class HubUi {
     // Written by the tasks, logged by the loop (logStats).
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
-    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0;
+    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0, _statResent = 0;
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
     volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0;
     volatile uint32_t _statLagSum = 0;
@@ -770,7 +894,7 @@ class HubUi {
         uint32_t t0 = millis();
         _draw(v);
         uint32_t t1 = millis();
-        _flush();
+        _flush(true);
         uint32_t t2 = millis();
         xSemaphoreGive(_frameLock);
         _statFrames = (uint16_t)(_statFrames + 1);
@@ -1332,7 +1456,7 @@ class HubUi {
     void _blend(int16_t x, int16_t y, uint16_t c, uint8_t a /*0-16*/) {
         if (a == 0 || x < 0 || y < 0 || x >= W || y >= H) return;
         uint16_t& d = _px[(size_t)y * W + x];
-        d = a >= 16 ? c : AaText::blend(d, c, (uint8_t)(a * 15 / 16));
+        d = panel565(a >= 16 ? c : AaText::blend(panel565(d), c, (uint8_t)(a * 15 / 16)));
     }
 
     static int32_t _clamp(int32_t v, int32_t lo, int32_t hi) {
@@ -1900,6 +2024,11 @@ class HubUi {
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
         _drawStrip(v);
+        if (v.keyInLen || v.keyInDone) {
+            _drawKeyIn(v);
+            _drawTabs();
+            return;
+        }
         switch (_sheet) {
             case Sheet::RoundPick:
                 _drawRoundPick(v);
@@ -2020,6 +2149,14 @@ class HubUi {
         return "BEREIT";
     }
 
+    // Where the SD card is, for the lines that need it.
+    static const char* _noCard(const HubView& v) {
+        return v.cardAtLaptop ? "Die SD-Karte ist am Laptop." : "Keine SD-Karte.";
+    }
+    static const char* _cardState(const HubView& v) {
+        return v.groupCard ? "steckt" : v.cardAtLaptop ? "am Laptop" : "keine";
+    }
+
     // The hub has the radio core but no network key: the devices do not
     // hear it (docs/protocol.md, "Security").
     static bool _noKey(const HubView& v) { return v.joinAvailable && !v.joinKeyed; }
@@ -2032,20 +2169,6 @@ class HubUi {
             snprintf(buf, sizeof(buf), "KEINE SITZUNG");
         bool sheet = v.session || v.quizOn;
         uint16_t ink = sheet ? _c.text2 : _c.muted;
-        int16_t x = _textL(kFontLabel, kPad, 26, buf, ink, 1) + kPad + 8;
-        if (sheet) {
-            // The session sheet opens from here, on every page.
-            _tri(x + 2, 20, 2, 9, ink);
-            x += 16;
-        }
-        if (v.role == game::kHubRoleTutor) {
-            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
-            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
-        } else if (v.console) {
-            _disc(x + 3, 21, 3, _c.text2);
-            x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
-        }
-        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         bool signal;
         const char* chip = _chip(v, signal);
         bool warn = !chip && _noKey(v);
@@ -2054,9 +2177,36 @@ class HubUi {
             chip = _note;
             signal = false;
         }
+        const int16_t lx = W - kPad - kHeadLogo;
+        const bool tutor = v.role == game::kHubRoleTutor;
+        // Outside a session the hub's name leads (owner, 2026-12-09);
+        // "KEINE SITZUNG" follows where it fits beside the rest.
+        int16_t x = kPad;
+        bool label = true;
+        if (!v.session && v.selfName[0]) {
+            x += _textL(kFontLabel, x, 26, v.selfName, _c.text, 1) + 10;
+            int16_t rest = _w(kFontLabel, buf, 1) + 8 + (sheet ? 16 : 0);
+            if (tutor || v.console) rest += _w(kFontLabel, tutor ? "TUTOR" : "KONSOLE", 1) + 10;
+            if (chip) rest += _w(kFontLabel, chip, 1) + 18;
+            label = x + rest <= lx - 10;
+            if (!label) x -= 2;
+        }
+        if (label) x += _textL(kFontLabel, x, 26, buf, ink, 1) + 8;
+        if (sheet) {
+            // The session sheet opens from here, on every page.
+            _tri(x + 2, 20, 2, 9, ink);
+            x += 16;
+        }
+        if (tutor) {
+            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
+            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
+        } else if (v.console) {
+            _disc(x + 3, 21, 3, _c.text2);
+            x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
+        }
+        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         // The card's small logo (or the neutral mark) at the right opens the
         // info sheet (owner, 2026-12-08).
-        const int16_t lx = W - kPad - kHeadLogo;
         _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true);
         _hit(lx - 12, 0, W - lx + 12, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
         if (chip) {
@@ -2368,7 +2518,12 @@ class HubUi {
         char buf[64], up[48];
         _title("Gruppe", true);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
+            if (v.cardAtLaptop) {
+                _textL(kFontSmall, kPad, kBodyY + 120, "Dort auswerfen, dann liest der Hub sie.",
+                       _c.muted);
+                return;
+            }
             _textL(kFontSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
                    _c.muted);
             _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
@@ -2496,7 +2651,7 @@ class HubUi {
         _fitText(kFontTitle, buf, W - 2 * kPad - 56);
         _title(buf, true);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
             return;
         }
         if (waiting) {
@@ -2628,7 +2783,7 @@ class HubUi {
         int16_t bw = _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         _textL(kFontSmall, kPad + bw, kBodyY + 60, hint, _c.muted);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
             return;
         }
         if (!v.sessListed) {
@@ -3852,6 +4007,13 @@ class HubUi {
         const int16_t listY = kBodyY + 116;
         switch (v.quizState) {
             case 0:
+                if (v.cardAtLaptop) {
+                    _textL(kFontBody, kPad, kBodyY + 116, "Die SD-Karte ist am Laptop.", _c.text2);
+                    _textL(kFontSmall, kPad, kBodyY + 138, "Dort auswerfen, dann liest der Hub",
+                           _c.muted);
+                    _textL(kFontSmall, kPad, kBodyY + 156, "die Fragen.", _c.muted);
+                    return;
+                }
                 _textL(kFontBody, kPad, kBodyY + 116, "Keine SD-Karte im Hub.", _c.text2);
                 _textL(kFontSmall, kPad, kBodyY + 138, "Karte mit dem Ordner fragen einstecken,",
                        _c.muted);
@@ -4968,6 +5130,46 @@ class HubUi {
         }
     }
 
+    // This hub joins another hub's network (owner, 2026-12-09: the hubs have
+    // no direction keys): Mitte and the four directions as buttons, in the
+    // order the other hub shows them, over every page until the sequence is
+    // in or the pairing ends.
+    void _drawKeyIn(const HubView& v) {
+        _title("Ins Funknetz", false);
+        if (v.keyInDone) {
+            _disc(kPad + 16, kBodyY + 66, 16, _c.right);
+            _check(kPad + 16, kBodyY + 66, 18, _c.text);
+            _textL(kFontHead, kPad + 42, kBodyY + 74, "Eingabe vollständig", _c.text);
+            _wrap(kFontBody, kPad, kBodyY + 112, W - 2 * kPad, 22,
+                  "Der Netzschlüssel kommt gleich vom anderen Hub.", _c.text2);
+            return;
+        }
+        int16_t tx = kPad + _mitteText(kFontBody, kPad, kBodyY + 66, _c.text2);
+        _textL(kFontBody, tx, kBodyY + 66, " tippen, dann die", _c.text2);
+        _textL(kFontBody, kPad, kBodyY + 86, "Richtungen vom anderen Hub.", _c.text2);
+        // One mark for Mitte, one per direction; filled as they come.
+        const uint8_t marks = (uint8_t)(v.keyInLen + 1);
+        const int16_t ms = 12, mg = 8, my = kBodyY + 100;
+        const int16_t mx = (W - marks * ms - (marks - 1) * mg) / 2;
+        for (uint8_t i = 0; i < marks; i++) {
+            int16_t x = mx + i * (ms + mg);
+            if (i < v.keyInStep)
+                _fill(x, my, ms, ms, _c.text2);
+            else
+                _rect(x, my, ms, ms, _c.line2);
+        }
+        // Mitte in the middle, up, right, down and left around it.
+        static const int8_t kAt[5][2] = {{0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+        static const game::Key kKey[5] = {game::Key::Buzz, game::Key::Up, game::Key::Right,
+                                          game::Key::Down, game::Key::Left};
+        const int16_t s = 64, gap = 8, cx = (W - s) / 2, cy = kBodyY + 124 + s + gap;
+        for (uint8_t i = 0; i < 5; i++) {
+            int16_t x = cx + kAt[i][0] * (s + gap), y = cy + kAt[i][1] * (s + gap);
+            _seqKey(x, y, s, (uint8_t)kKey[i], _pressed(x, y, s, s) ? 1 : 0);
+            if (Hit* t = _hit(x, y, s, s, Act::Cmd)) t->cmd = _cmd(HubCmd::Kind::KeyIn, i);
+        }
+    }
+
     // ── Hub ──────────────────────────────────────────────────────────────────
     // The hub itself: its role, radio, power, card and firmware.
     void _drawHub(const HubView& v) {
@@ -5035,7 +5237,7 @@ class HubUi {
             _infoRow(y, "Sendeleistung", buf, _c.text);
         }
         _infoRow(y, "Strom", v.usbPower ? "Kabel" : "Akku", _c.text);
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
+        _infoRow(y, "SD-Karte", _cardState(v), _c.text);
         _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text);
         if (v.session) {
             snprintf(buf, sizeof(buf), "%lu / %lu", (unsigned long)v.rxFrames,
@@ -5284,31 +5486,81 @@ class HubUi {
                 strlcpy(buf, "fehlt", sizeof(buf));
             _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
         }
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
+        _infoRow(y, "SD-Karte", _cardState(v), _c.text);
         _infoRow(y, "Laptop", v.console ? "verbunden" : v.consoleWaits ? "wartet" : "–", _c.text);
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
-    // Each band of changed rows goes out on its own; bands closer than
-    // kBandGap rows go out as one.
-    void _flush() {
+    // One frame of bench() into s (nullptr: drawn, not counted).
+    void _benchFrame(const HubView& v, BenchStat* s) {
+        _now = millis();
+        uint32_t t0 = micros();
+        _draw(v);
+        uint32_t t1 = micros();
+        _flush();
+        uint32_t t2 = micros();
+        _flushWait();
+        uint32_t t3 = micros();
+        if (!s) return;
+        s->n++;
+        s->drawSum += t1 - t0;
+        s->sendSum += t2 - t1;
+        s->screenSum += t3 - t0;
+        s->rowsSum += _sentRows;
+        if (t1 - t0 > s->drawMax) s->drawMax = t1 - t0;
+        if (t2 - t1 > s->sendMax) s->sendMax = t2 - t1;
+        if (t3 - t0 > s->screenMax) s->screenMax = t3 - t0;
+    }
+
+    static void _benchLog(const char* name, const BenchStat& s) {
+        if (!s.n) return;
+        Logger::i(
+            "[disp] bench %s: %u frames, draw avg %lu max %lu us, send avg %lu max %lu us, "
+            "screen avg %lu max %lu us, %lu rows per frame",
+            name, s.n, (unsigned long)(s.drawSum / s.n), (unsigned long)s.drawMax,
+            (unsigned long)(s.sendSum / s.n), (unsigned long)s.sendMax,
+            (unsigned long)(s.screenSum / s.n), (unsigned long)s.screenMax,
+            (unsigned long)(s.rowsSum / s.n));
+    }
+
+    // Until the last frame's pixels are out; _flush() sends them before it
+    // returns.
+    void _flushWait() {}
+
+    // Each band of rows that differ from the screen goes out on its own;
+    // bands closer than kBandGap rows go out as one. The whole frame after a
+    // transfer that failed and, with refresh, every kRefreshMs (owner,
+    // 2026-12-09: rows that never change get sent again). Then the frame
+    // drawn becomes the one shown.
+    void _flush(bool refresh = false) {
         const uint16_t* cur = _px;
+        const bool resend = _board.takeDamage();
+        if (resend) _statResent = (uint16_t)(_statResent + 1);
+        const bool all = resend || (refresh && _now - _fullAt >= kRefreshMs);
+        if (all) _fullAt = _now;
         int32_t first = -1, last = -1;
+        _sentRows = 0;
         for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {
             bool diff = y < HubBoard::kHeight &&
-                        memcmp(cur + (size_t)y * W, _last + (size_t)y * W, W * 2) != 0;
+                        (all || memcmp(cur + (size_t)y * W, _shown + (size_t)y * W, W * 2) != 0);
             if (diff) {
                 if (first < 0) first = y;
                 last = y;
                 continue;
             }
             if (first < 0 || (y < HubBoard::kHeight && y - last <= kBandGap)) continue;
-            _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
-            memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
-                   (size_t)(last - first + 1) * W * 2);
+            _board.queueRows(cur, (uint16_t)first, (uint16_t)last);
+            _sentRows = (uint16_t)(_sentRows + (last - first + 1));
             first = last = -1;
         }
+        _board.finish();
+        _px = _shown;
+        _shown = (uint16_t*)cur;
+        _frame->setBuffer(_px);
+        _text.begin(_px, W, H);
     }
 };
 
 }  // namespace display
+
+#pragma GCC pop_options

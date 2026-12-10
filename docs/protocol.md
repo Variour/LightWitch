@@ -144,7 +144,8 @@ without `up` and `down`.
    directions (0 up, 1 right, 2 down, 3 left).
 5. The hub shows the device's name and the directions. The person presses
    the centre key and then the directions on the device (in the key
-   mapping the device uses now), as for the fleet's `pair`.
+   mapping the device uses now), as for the fleet's `pair`. A hub being
+   paired shows Mitte and the four directions as buttons on its screen.
 6. The device sends `pairConfirm` every second: `session` and an AES-GCM
    tag under the pairing key over nothing (nonce `session`, `origin`,
    "CONF").

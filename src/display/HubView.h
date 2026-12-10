@@ -228,6 +228,7 @@ struct HubView {
     static constexpr uint8_t kGroups = 48;
     const char* group = "";
     bool groupCard = false;
+    bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -268,6 +269,11 @@ struct HubView {
     bool netOther = false;     // another network was heard in the last minute
     uint8_t netKeyless = 0;    // devices without a key heard in the last 2 min
     uint8_t netId[2] = {};     // the network's id, with joinKeyed
+    // This hub joins another hub's network (its "Gerät aufnehmen"): the
+    // person taps Mitte, then the directions that hub shows (HubCmd KeyIn).
+    uint8_t keyInLen = 0;    // directions asked for, 0 = no input
+    uint8_t keyInStep = 0;   // 0 none yet, 1 Mitte, then one per direction
+    bool keyInDone = false;  // the whole sequence came just now
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
@@ -473,6 +479,7 @@ struct HubCmd {
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
         HubName,        // this hub's name, to the name typed (HubUi::takeText)
+        KeyIn,          // a: 0 Mitte, 1-4 up, right, down, left (HubView keyIn*)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
