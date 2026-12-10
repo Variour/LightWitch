@@ -234,6 +234,17 @@ test('breakout: a renumbered player keeps its room; the plan ends with the sessi
   assert.equal((await t.run('breakout.start', { rooms: [{ id: 'a' }] })).error.code, 'no_session');
 });
 
+test('breakout: a player who leaves the session leaves its room', async () => {
+  const t = await ready({ named: 2, anonymous: 0 });
+  const [p1, p2] = named(t);
+  await t.run('breakout.start', { rooms: [{ id: 'a', players: [p1, p2] }] });
+  await t.run('player.release', { player: p1 });
+  await t.tick(100);
+  assert.deepEqual(t.events('player.left').at(-1), { number: p1, room: 'a' });
+  assert.deepEqual((await t.run('state.get')).data.breakout.rooms[0].players, [p2]);
+  assert.deepEqual(t.events('breakout.changed').at(-1).rooms[0].players, [p2]);
+});
+
 test('breakout: a client that views a room gets its tally', async () => {
   const t = await ready({ named: 3, anonymous: 0, anonymity: null });
   const [p1, p2, p3] = named(t);

@@ -827,7 +827,7 @@ export class BridgeCore extends Emitter {
 
   // Every player leaves; nobody waits any more.
   _dropBuzzers() {
-    for (const n of [...this.players.keys()]) this._removePlayer(n);
+    for (const n of [...this.players.keys()]) this._removePlayer(n, { keepRoom: true });
     this.admitting.clear();
     this.buzzers.clear();
     this.waiting.clear();
@@ -947,7 +947,7 @@ export class BridgeCore extends Emitter {
     for (const [m, num] of this.macs) if (num === n && m !== mac) this._removePlayer(n);
     const prevNumber = this.macs.get(mac);
     if (prevNumber !== undefined && prevNumber !== n) {
-      this._removePlayer(prevNumber);
+      this._removePlayer(prevNumber, { keepRoom: true });
       this.breakout.renumber(prevNumber, n);
     }
     const p = this.players.get(n);
@@ -1005,13 +1005,16 @@ export class BridgeCore extends Emitter {
     this.onlineTimer?.unref?.();
   }
 
-  _removePlayer(n) {
+  // keepRoom: the plan keeps the number (renumber takes it along, the
+  // session end clears the plan with its rooms as they were).
+  _removePlayer(n, { keepRoom = false } = {}) {
     const p = this.players.get(n);
     if (!p) return;
     this.players.delete(n);
     this.macs.delete(p.mac);
     this.avatars.delete(n);
     this._event('player.left', { number: n });
+    if (!keepRoom) this.breakout.leave(n);
     this.direct.check(n);
   }
 

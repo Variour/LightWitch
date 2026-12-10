@@ -142,6 +142,15 @@ export class Breakout {
     this._changed(ended);
   }
 
+  // A player left the session (player.left): its number leaves the plan, so
+  // a buzzer that gets the number later starts in the plenum.
+  leave(n) {
+    const id = this.roomOf(n);
+    if (id === null) return;
+    this.rooms.get(id).players.delete(n);
+    this._changed();
+  }
+
   // A player got another number (player.renumber): its place in the plan
   // goes with it.
   renumber(from, to) {
