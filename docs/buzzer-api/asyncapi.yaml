@@ -77,7 +77,7 @@ components:
             round.end, review.set, scene.set, scene.clear, effect.play, sound.play, direct.begin, direct.leds, direct.beat,
             direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
-            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question,
+            fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question, hub.settings,
             player.avatar, avatar.looks, network.status, network.offer, network.pair]
         args: { type: object }
       allOf:
@@ -117,6 +117,8 @@ components:
           then: { properties: { args: { type: object, required: [level], properties: { level: { type: integer, minimum: 0, maximum: 10 } } } } }
         - if: { properties: { cmd: { const: hub.question } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubQuestionArgs' } } }
+        - if: { properties: { cmd: { const: hub.settings } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubSettingsArgs' } } }
         - if: { properties: { cmd: { const: network.pair } } }
           then: { properties: { args: { type: object, required: [on], properties: { on: { type: boolean } } } } }
         - if: { properties: { cmd: { const: scene.set } } }
@@ -300,7 +302,7 @@ components:
           enum: [bridge.status, control.changed, session.state, player.joined, player.changed, player.left,
             player.live, round.state, round.tally, input.choice, input.release, input.value, input.buzz,
             input.answer, input.hold, input.key, input.pick, input.action, scene.state, direct.state, input.raw, input.beat,
-            input.tilt, input.sensor, hub.action, hub.group, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
+            input.tilt, input.sensor, hub.action, hub.group, hub.setting, buzzer.waiting, buzzer.pressed, gateway.restarted, gateway.key,
             gateway.error, fleet.status, network.pair]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
@@ -341,6 +343,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/HubAction' } } }
         - if: { properties: { ev: { const: hub.group } } }
           then: { properties: { data: { type: object, required: [name], properties: { name: { type: [string, 'null'] } } } } }
+        - if: { properties: { ev: { const: hub.setting } } }
+          then: { properties: { data: { type: object, required: [key, value], properties: { key: { type: string }, value: { type: [boolean, integer, string] } } } } }
         - if: { properties: { ev: { const: input.action } } }
           then: { properties: { data: { $ref: '#/components/schemas/InputAction' } } }
         - if: { properties: { ev: { const: scene.state } } }
@@ -370,7 +374,7 @@ components:
         features:
           type: array
           items: { type: string }
-          description: 'sorted; verdict, countdown, fleet, config, hub, lage2, scene, direct, beat, tilt, and more from later firmware'
+          description: 'sorted; verdict, countdown, fleet, config, hub, settings, lage2, scene, direct, beat, tilt, and more from later firmware'
         group: { type: [string, 'null'], description: 'a hub only, once it named it: the group picked at the hub, null for none' }
         hubLocal: { type: boolean, const: true, description: 'a hub only, present while the hub runs a session started at its screen; game commands answer hub_local until it ends there' }
         detail: { type: [string, 'null'] }
@@ -584,6 +588,39 @@ components:
         correct: { type: integer, minimum: 1, maximum: 4, description: 'only with answers' }
         category: { type: string }
         solution: { type: string }
+
+    HubSettingsArgs:
+      type: object
+      required: [title]
+      properties:
+        title: { type: [string, 'null'], description: '1-31 bytes; null takes the list off the hub' }
+        items:
+          type: array
+          maxItems: 16
+          description: 'in the order the hub shows them; each key once'
+          items:
+            type: object
+            required: [key, label, type, value]
+            properties:
+              key: { type: string, pattern: '^[A-Za-z0-9._-]{1,23}$' }
+              label: { type: string, description: '1-31 bytes' }
+              type: { type: string, enum: [switch, number, choice] }
+              value: { description: 'switch: boolean; number: integer from min to max; choice: the value of one of its options' }
+              min: { type: integer, minimum: -32768, maximum: 32767, description: 'number only' }
+              max: { type: integer, minimum: -32768, maximum: 32767, description: 'number only, greater than min' }
+              step: { type: integer, minimum: 1, description: 'number only, default 1, at most max - min' }
+              unit: { type: string, description: 'number only, 0-7 bytes' }
+              options:
+                type: array
+                minItems: 2
+                maxItems: 8
+                description: 'choice only; each value once'
+                items:
+                  type: object
+                  required: [value, label]
+                  properties:
+                    value: { type: [string, number, boolean] }
+                    label: { type: string, description: '1-15 bytes' }
 
     BuzzerWaiting:
       type: object
