@@ -93,8 +93,16 @@ static constexpr uint32_t kRetryMaxMs = 600;
 static constexpr uint32_t kRetryCapMs = 2000;      // fixed v0: doubling up to 2 s
 static constexpr uint32_t kJoinRepeatMinMs = 300;  // fixed v0: join request every 300-600 ms
 static constexpr uint32_t kJoinRepeatMaxMs = 600;
-static constexpr uint32_t kJoinTimeoutMs = 30000;      // fixed v0: give up joining after 30 s
-static constexpr uint32_t kInviteVisibleMs = 10000;    // fixed v0: invite shown 10 s after the last
+static constexpr uint32_t kJoinTimeoutMs = 30000;    // fixed v0: give up joining after 30 s
+static constexpr uint32_t kInviteVisibleMs = 10000;  // fixed v0: invite shown 10 s after the last
+// Owner (2026-12-10): with invites of several sessions a buzz press joins the
+// nearest room: invites heard within this time count, straight from the
+// bridge before relayed ones, then the strongest. A teacher device bound to
+// no hub waits this long after the first invite.
+static constexpr uint32_t kInviteCollectMs = 2500;
+// A member shows its room colour this long when it joins and on the centre
+// key between rounds.
+static constexpr uint32_t kRoomFlashMs = 1500;
 static constexpr uint32_t kRejoinListenMs = 10000;     // fixed v0 / proposal 15: wait 10 s at boot
 static constexpr uint32_t kNoGatewayWarnMs = 3000;     // fixed v0: "no connection" after 3 s
 static constexpr uint32_t kNoGatewaySearchMs = 10000;  // fixed v0: channel search after 10 s

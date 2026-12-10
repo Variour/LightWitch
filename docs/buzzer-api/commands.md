@@ -34,7 +34,7 @@ Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control,
 | `bridge` | the bridge's version |
 | `gateway` | `{connected, simulated, port, firmware, mac, features, detail}` as in [`bridge.status`](events.md#bridgestatus), plus `stats` |
 | `gateway.features` | the `features` of [`bridge.status`](events.md#bridgestatus), among them `"scene"` ([Scenes](scenes.md)), `"direct"` ([Direct mode](direct.md)) and `"beat"` (beat and hold in [direct mode](direct.md#beat-directbeat)); empty while no gateway is connected |
-| `session` | `{active, id, login, channel, anonymity, ask, admission, fleet}`, as in [`session.state`](events.md#sessionstate) |
+| `session` | `{active, id, login, channel, anonymity, ask, admission, fleet, color}`, as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
 | `waiting` | buzzers that wait for [`player.admit`](#playeradmit), as in [`buzzer.waiting`](events.md#buzzerwaiting) |
 | `round` | round data, or null |
@@ -72,7 +72,7 @@ while another client controls the room, unless `force` is true.
 Starts a session if none runs and opens login: buzzers in reach join when
 their player presses the big button. Every player plays visibly until they
 choose otherwise. Reply: session data `{active, id, login, channel,
-anonymity, ask, admission, fleet}`, as in [`session.state`](events.md#sessionstate).
+anonymity, ask, admission, fleet, color}`, as in [`session.state`](events.md#sessionstate).
 
 When the gateway is connected (`bridge.status`), the bridge already knows
 whether a session runs on it: `state.get` shows it. Send `session.open` to

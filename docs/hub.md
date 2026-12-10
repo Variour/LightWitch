@@ -338,9 +338,12 @@ Live says "Noch kein Funknetz":
    Every device without a key in radio reach takes it.
 2. More devices later: Hub, Funknetz, "Schlüssel verteilen" offers the key
    again for 10 seconds.
-3. A device that has the key of another network: Geräte, Alle Geräte, Gerät
-   aufnehmen. A hub taken in this way shows Mitte and the four directions as
-   buttons; tap them in the order the other hub shows.
+3. A device without a key: Geräte, Alle Geräte, Gerät aufnehmen. A hub
+   taken in this way shows Mitte and the four directions as buttons; tap
+   them in the order the other hub shows.
+4. A device that has the key of another network: at a hub of that network
+   tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
+   key and restarts without one; then take it in as in 3.
 
 When the hub heard another network in the last minute it creates no key of
 its own: take it into that network at the other hub with Gerät aufnehmen.
@@ -358,6 +361,7 @@ Tap a device on the Geräte tab:
 | Anonym | plays anonymously in this session |
 | Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
+| Herholen | shown for a device that plays in another room ("spielt bei Hubi (Gelb)"): after a confirmation it leaves the session there and joins this one ([Rooms](#rooms)) |
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
@@ -365,6 +369,7 @@ Tap a device on the Geräte tab:
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
 | Mehr > Ladeziel | charges to about 80 % or full, with how long a full charge lasts in a session; outside a session |
+| Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 The list shows each device's firmware version beside its name, and
@@ -406,12 +411,17 @@ with "Lehrer hinzufügen":
   shows, in that order, on the buzzer that should become the teacher
   device. A wrong key starts the sequence again.
 
+A teacher device belongs to the hub that made it the teacher (owner,
+2026-12-10): without a press it joins only that hub's sessions. A teacher
+device made by a console or an older hub joins the nearest room once it
+heard the invites for 2.5 s.
+
 ## Several hubs
 
 One hub leads, the others read along. Each hub has a role, kept over
 restarts. Set it on the Hub tab: tap the row "Rolle". With a second main
-hub in reach, Live offers "Dieses Gerät zum Tutor-Hub machen", and a tutor
-hub without a main hub offers "Zum Haupt-Hub machen".
+hub in reach, Live offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
+and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
 | Role | What it does |
 |---|---|
@@ -423,8 +433,8 @@ a light band in the look's ink, with TUTOR and the session number at the
 left and the logo in ink. A main hub keeps the dark header; while a tutor
 hub follows it, an amber HAUPT tag stands before the session number.
 
-Keep one main hub per room and make every further hub a tutor hub. Connect
-the console to the main hub. Connect the hubs to the same WLAN. A hub without WiFi finds the channel
+Keep one main hub per room and make every further hub in that room a tutor
+hub. Connect the console to the main hub. Connect the hubs to the same WLAN. A hub without WiFi finds the channel
 of the others by itself ([Mesh routing](mesh-routing.md), "Finding a
 hub").
 
@@ -471,8 +481,9 @@ block the change.
 
 | Case | What the hubs do |
 |---|---|
-| Two main hubs in reach, no session | neither starts a session, the quiz mode or the mesh analysis; Live names the other one and offers "Dieses Gerät zum Tutor-Hub machen" |
-| A second main hub comes into reach of a running session | the session goes on; the second hub starts none |
+| Two main hubs in reach, no session, neither with a room of its own | neither starts a session, the quiz mode or the mesh analysis; Live names the other one and offers "Tutor-Hub von …" and "Eigener Raum" |
+| A second main hub comes into reach of a running session | the session goes on; the second hub starts none until one of them keeps its own room |
+| Two main hubs, one with its own room | each leads its own session in its own colour; neither starts the mesh analysis while the other is in reach |
 | Console at a tutor hub | `game session` and `mesh test` answer `hub_role` ([usb-link.md](usb-link.md#errors)); connect the console to the main hub |
 | Console at the main hub | the console leads, the tutor hub shows its session as on the main hub |
 | Tutor hub without a main hub in reach | Live shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
@@ -481,6 +492,46 @@ block the change.
 
 Run one console or one hub session per room: a buzzer or lamp with a
 console at its USB port leads a session of its own as well.
+
+## Rooms
+
+Each main hub is a room with a colour of its own (owner, 2026-12-10). Two
+rooms of one kit can run side by side, for two halls or two groups behind a
+wall.
+
+- **Colour.** A hub's colour comes from its MAC; change it under Hub,
+  Einstellungen, Raumfarbe, outside a session. The header shows it as a
+  bar before the name or the session number. A tutor hub shows its main
+  hub's colour.
+- **On the devices.** The invite ring pulses in the colour of the room a
+  buzz press joins. A member shows its room's colour when it is admitted and
+  for 1.5 s when Mitte is pressed between rounds. A device of an older
+  bridge pulses blue.
+- **Which room a press joins.** A device collects the invites of 2.5 s:
+  one heard straight from its hub wins over one passed on by other devices,
+  then the stronger one. The last heard no longer decides.
+- **A second room.** With another main hub in reach, Live offers "Tutor-Hub
+  von …" (same room: this hub becomes that hub's tutor hub and follows only
+  it) and "Eigener Raum" (another room: this hub keeps its own room, kept
+  over restarts, and takes a colour no other room in reach has). Hub, Rolle
+  shows "Haupt-Hub · eigener Raum". Making the hub a tutor hub ends its own
+  room.
+- **Where a device plays.** While another room runs a session in reach,
+  each main hub sends its members, and the other hub shows such a device as
+  "spielt bei Hubi (Gelb)" in place of "bereit" or "weg". Bereit counts it
+  no more and names the other room: "nebenan Hubi (Gelb)".
+- **Fetch a device.** Herholen on such a device: it says goodbye in the
+  other session, restarts and joins this one. The other hub sees it leave at
+  once.
+- **Radio.** Each session uses its own route through the mesh: a device
+  forwards only its own session's frames and picks a parent in its own
+  session ([Mesh routing](mesh-routing.md)).
+
+| Case | What happens |
+|---|---|
+| A player walks into the other room | stays in its session while it hears its hub; after 10 s without its hub and with the other room's invite it leaves; a buzz press then joins the nearest room |
+| A device joined the wrong room | the right hub shows "spielt bei …"; Herholen brings it over, or Buzz and Mitte held 3 s on the device and a buzz press near the right hub |
+| A device of another kit | at a hub of that kit: Mehr, Netz abgeben; then Gerät aufnehmen here |
 
 ## Look and figures from the SD card
 

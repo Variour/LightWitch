@@ -21,6 +21,9 @@ struct HubDev {
         Parked,    // offline mode: dark, listens only to the hub
         Updating,  // fleet update running
         Gone,      // not heard for HubDevices::kGoneMs
+        // In another main hub's session (owner, 2026-12-10; HubSync, from
+        // that hub's member list): room = its index in HubView::rooms.
+        Elsewhere,
     };
     uint8_t mac[6];
     uint16_t n;       // number, 0 = none
@@ -30,6 +33,7 @@ struct HubDev {
     // The figure the player picked (owner, 2026-12-08: neutral devices), 0 =
     // none or anonymous. Shown in place of nameNo and n where set.
     uint8_t avatar;
+    uint8_t room;    // State::Elsewhere: index in HubView::rooms
     uint8_t pickAt;  // pick round: the figure under its frame, 0 = none
     uint8_t mark;    // pick round: its frame's colour mark (QuizMarks), game::kNoMark = none
     State state;
@@ -309,7 +313,25 @@ struct HubView {
     bool otherMain = false;    // main: another main hub is in reach
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
-    uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
+    // Rooms (owner, 2026-12-10; docs/hub.md "Rooms"): this hub's room colour
+    // (game::room, src/game/RoomColor.h; a tutor hub shows its main hub's),
+    // whether it keeps its own room beside other main hubs, and the other
+    // main hubs in reach, each a room. otherMain stays for a main hub in
+    // reach that is no room of its own while this one is none either.
+    struct Room {
+        uint8_t mac[6];
+        char name[16];
+        uint8_t color;     // game::room, 0 = an older hub
+        uint16_t session;  // 0 = none running
+        bool ownRoom;
+        bool followed;  // tutor: the main hub it follows
+    };
+    static constexpr uint8_t kRooms = 4;
+    uint8_t roomColor = 0;
+    bool ownRoom = false;
+    uint8_t roomCount = 0;
+    Room rooms[kRooms] = {};
+    uint8_t roleLock = 0;  // 0: the role may change, 1: a session runs on this hub
     // Main hub: the last call of a tutor hub (owner, 2026-12-10, "Zuruf"),
     // shown until tapped. callNo counts the calls (0 = none yet); call is
     // its HubCmd::Kind::Call value, 0 = none or the session ended.
@@ -468,7 +490,7 @@ struct HubCmd {
         Back,
         Device,  // mac; a: HubDevOp, b: argument
         Remove,  // mac: out of the session
-        Add,     // mac: into the session
+        Add,     // mac: into the session; b: 1 it plays in another main hub's session
         Mesh,    // a: meshnet::TestMode
         PairStart,
         PairStop,
@@ -490,7 +512,9 @@ struct HubCmd {
         Equip,      // mac; a: caps::kEquip* entry, b: value
         JoinStart,  // take in a device without the network key (HubView join*)
         JoinStop,
-        Role,      // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
+        // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync); mac: for
+        // the tutor role the main hub to follow, zero = the one in reach
+        Role,
         NetSetup,  // creates the network key if there is none, offers it for 10 s
         // a: fleet::Target, to every device outside a session (devices in a
         // session keep theirs)
@@ -512,6 +536,9 @@ struct HubCmd {
         // Tutor hub: a call to the main hub's screen (HubSync, HubView::call);
         // a: 1 Zeit!, 2 Pause?, 3 Technik, 4 Komm mal
         Call,
+        RoomColor,  // a: game::room colour of this hub's room (main hub)
+        // a: 1 this main hub keeps its own room beside other main hubs, 0 not
+        OwnRoom,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -537,6 +564,12 @@ enum class HubDevOp : uint8_t {
     Info = 13,
     AutoUpdate = 17,  // b: 1 on, 0 off
     Save = 19,        // b: power saving 0 off, 1 gentle, 2 strong; also in a session
+    // From another main hub's session into this hub's (HubDevices::join);
+    // the device says goodbye there first.
+    Move = 20,
+    // The device gives up the network key and restarts without one, for
+    // another kit to take it in (owner, 2026-12-10).
+    Forget = 21,
 };
 
 }  // namespace display

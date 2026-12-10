@@ -6,6 +6,7 @@
 #include <functional>
 
 #include "../game/GameFrames.h"
+#include "../game/RoomColor.h"
 #include "HubView.h"
 
 namespace display {
@@ -27,6 +28,12 @@ namespace display {
 //   on by then is dropped.
 // - A tutor hub's call ("Zuruf", owner 2026-12-10) shows on the main hub's
 //   screen until tapped there.
+// - Rooms (owner, 2026-12-10, docs/hub.md "Rooms"): every hub announces its
+//   room colour. A main hub may keep its own room beside other main hubs
+//   (stored); then each leads its own session. While another main hub is in
+//   reach, a main hub in its session sends its members too, so the other
+//   shows which devices play there. A tutor hub follows the main hub it was
+//   made the tutor of (stored), else the one in reach.
 class HubSync {
    public:
     struct Io {
@@ -36,6 +43,8 @@ class HubSync {
         // members and text of the main hub's session. False outside one.
         std::function<bool(uint8_t*, size_t)> sendDown;
         std::function<void(uint8_t role)> storeRole;
+        std::function<void(bool ownRoom)> storeOwnRoom;
+        std::function<void(const uint8_t* mac)> storeFollow;  // zero = the one in reach
     };
 
     static constexpr uint32_t kAnnounceMs = 2000;
@@ -52,6 +61,10 @@ class HubSync {
     static constexpr uint8_t kPeers = 4;
     static constexpr uint8_t kQueue = 8;
     static constexpr uint8_t kCalls = 4;  // HubCmd::Kind::Call values 1-4
+    // Devices in other main hubs' sessions: kept this long after their
+    // member list last named them.
+    static constexpr uint32_t kElsewhereMs = 10000;
+    static constexpr uint8_t kElsewhere = 24;
     static constexpr uint8_t kPages =
         (HubView::kMaxDevs + game::kHubMembersPerFrame - 1) / game::kHubMembersPerFrame;
 
@@ -62,14 +75,19 @@ class HubSync {
         uint8_t flags;  // game::kHubAnn*
         uint16_t session;
         char name[16];
+        uint8_t color;  // game::room, 0 = an older hub
         uint32_t at;
     };
 
-    void begin(const Io& io, const uint8_t* mac, uint8_t role, const char* name, uint32_t now) {
+    // ownRoom, follow: as stored (follow null = the main hub in reach).
+    void begin(const Io& io, const uint8_t* mac, uint8_t role, const char* name, uint32_t now,
+               bool ownRoom = false, const uint8_t* follow = nullptr) {
         _io = io;
         memcpy(_mac, mac, 6);
         _role = role == game::kHubRoleTutor ? game::kHubRoleTutor : game::kHubRoleMain;
         _copyName(_name, name);
+        _ownRoom = ownRoom;
+        if (follow) memcpy(_follow, follow, 6);
         _seq = (uint16_t)(now * 2654435761u >> 16);
         _reqSeq = _seq;
         _nextAnnounceAt = now + 300 + (mac[5] & 0x7F) * 4;
@@ -79,35 +97,76 @@ class HubSync {
     bool tutor() const { return _role == game::kHubRoleTutor; }
     // A new name for this hub: the next announce carries it.
     void setName(const char* name) { _copyName(_name, name); }
+    // This hub's room colour (game::room): the next announce carries it.
+    void setColor(uint8_t c) { _color = c; }
+    bool ownRoom() const { return _ownRoom; }
 
-    // A running session of this hub keeps it main (end it first).
-    bool setRole(uint8_t r, bool ownSession) {
+    // A running session of this hub keeps it main (end it first). follow:
+    // for the tutor role the main hub to follow, null = the one in reach.
+    bool setRole(uint8_t r, bool ownSession, const uint8_t* follow = nullptr) {
         if (r != game::kHubRoleMain && r != game::kHubRoleTutor) return false;
+        uint8_t f[6] = {};
+        if (r == game::kHubRoleTutor && follow) memcpy(f, follow, 6);
+        if (r == _role && memcmp(f, _follow, 6) == 0) return true;
+        if (r != _role && ownSession) return false;
+        if (memcmp(f, _follow, 6) != 0) {
+            memcpy(_follow, f, 6);
+            _clearMirror();
+            if (_io.storeFollow) _io.storeFollow(_follow);
+        }
         if (r == _role) return true;
-        if (ownSession) return false;
         _role = r;
         _call = 0;
         _clearMirror();
         if (_io.storeRole) _io.storeRole(r);
+        // A tutor hub keeps no room of its own.
+        if (tutor()) setOwnRoom(false);
         return true;
     }
 
+    // This main hub keeps its own room beside other main hubs (stored).
+    void setOwnRoom(bool on) {
+        if (on && tutor()) return;
+        if (on == _ownRoom) return;
+        _ownRoom = on;
+        if (_io.storeOwnRoom) _io.storeOwnRoom(on);
+        _nextAnnounceAt = 0;  // the others learn it at once
+    }
+
     // ── Rules ────────────────────────────────────────────────────────────────
+    // Another main hub in reach, one with a session first; for a tutor hub
+    // that follows one, only that one.
     const Peer* otherMain(uint32_t now) const {
+        const bool only = tutor() && _following();
         const Peer* best = nullptr;
-        for (const Peer& p : _peers)
-            if (_fresh(p, now) && p.role == game::kHubRoleMain && (!best || p.session)) best = &p;
+        for (const Peer& p : _peers) {
+            if (!_fresh(p, now) || p.role != game::kHubRoleMain) continue;
+            if (only && memcmp(p.mac, _follow, 6) != 0) continue;
+            if (!best || p.session) best = &p;
+        }
         return best;
     }
 
-    // This hub may start a session, take a console's session or start the
-    // mesh analysis: it is a main hub and no other main hub is in reach.
-    bool mayLead(uint32_t now) const { return !tutor() && !otherMain(now); }
+    // Another main hub in reach that is no room of its own while this one is
+    // none either: one of them leads.
+    const Peer* clashMain(uint32_t now) const {
+        if (_ownRoom) return nullptr;
+        for (const Peer& p : _peers)
+            if (_fresh(p, now) && p.role == game::kHubRoleMain && !(p.flags & game::kHubAnnOwnRoom))
+                return &p;
+        return nullptr;
+    }
+
+    // This hub may start a session or take a console's session: it is a main
+    // hub and no other main hub clashes with it.
+    bool mayLead(uint32_t now) const { return !tutor() && !clashMain(now); }
 
     // Why this hub refuses a console's session, nullptr = it takes it.
     const char* refusal(uint32_t now) const {
         if (tutor()) return "this hub is a tutor hub; connect the console to the main hub";
-        if (otherMain(now)) return "another main hub is in reach; make one of them a tutor hub";
+        if (clashMain(now))
+            return "another main hub is in reach; make one of them a tutor hub or give each its "
+                   "own room";
         return nullptr;
     }
 
@@ -126,7 +185,7 @@ class HubSync {
         if (tutor()) return !forwards(c.kind) && !mainOnly(c.kind);
         if (c.kind == HubCmd::Kind::SessionStart || c.kind == HubCmd::Kind::QuizStart)
             return mayLead(now);
-        if (c.kind == HubCmd::Kind::Mesh && c.a != 0) return mayLead(now);
+        if (c.kind == HubCmd::Kind::Mesh && c.a != 0) return !tutor() && !otherMain(now);
         return true;
     }
 
@@ -175,6 +234,8 @@ class HubSync {
             case HubCmd::Kind::SessionDelete:
             case HubCmd::Kind::Avatars:
             case HubCmd::Kind::UpdateAll:
+            case HubCmd::Kind::RoomColor:
+            case HubCmd::Kind::OwnRoom:
                 return true;
             default:
                 return false;
@@ -196,6 +257,7 @@ class HubSync {
                 p->role = m.role;
                 p->flags = m.flags;
                 p->session = m.s.session;
+                p->color = game::room::valid(m.color) ? m.color : game::room::kNone;
                 memcpy(p->name, m.name, sizeof(p->name));
                 p->name[sizeof(p->name) - 1] = 0;
                 return;
@@ -214,6 +276,7 @@ class HubSync {
                         p->flags &= (uint8_t)~game::kHubAnnConsole;
                 }
                 if (!tutor()) return;
+                if (_following() && memcmp(m.s.hub, _follow, 6) != 0) return;
                 if (_stAt && memcmp(m.s.hub, _st.s.hub, 6) != 0 && now - _stAt < kMirrorMs)
                     return;  // another main hub: keep the one followed
                 if (memcmp(m.s.hub, _st.s.hub, 6) != 0 || m.s.session != _st.s.session) {
@@ -226,7 +289,10 @@ class HubSync {
                 return;
             }
             case game::HubSyncKind::Members: {
-                if (!tutor() || !_mirrorOf(d, now)) return;
+                if (!tutor() || !_mirrorOf(d, now)) {
+                    _onElsewhere(d, len, now);
+                    return;
+                }
                 game::HubMembersMsg m;
                 _copy(m, d, len);
                 uint8_t count = m.count;
@@ -261,20 +327,25 @@ class HubSync {
         _ownSession = v.session && !tutor() ? v.sessionId : 0;
         if (!_ownSession) _call = 0;  // a call belongs to the session
         if ((int32_t)(now - _nextAnnounceAt) >= 0) {
-            _announce(console);
+            _announce(console, now);
             _nextAnnounceAt = now + kAnnounceMs - 150 + (now % 300);
         }
         _serviceRequests(now);
-        if (tutor() || !_ownSession || !_tutorHeard(now)) {
+        bool tutors = !tutor() && _ownSession && _tutorHeard(now);
+        // Another main hub learns from the members which devices play here.
+        bool rooms = !tutor() && _ownSession && otherMain(now);
+        if (!tutors) {
             // A tutor hub that comes (back) gets everything at once.
             _stSent = false;
-            memset(_pageSent, 0, sizeof(_pageSent));
             _txtSentHash = 0;
+        }
+        if (!tutors && !rooms) {
+            memset(_pageSent, 0, sizeof(_pageSent));
             return;
         }
-        _sendState(v, now);
+        if (tutors) _sendState(v, now);
         _sendMembers(v, now);
-        _sendText(v, now);
+        if (tutors) _sendText(v, now);
     }
 
     // ── Main hub: requests ───────────────────────────────────────────────────
@@ -326,6 +397,9 @@ class HubSync {
         v.otherMain = false;
         v.otherName[0] = 0;
         v.tutors = 0;
+        v.ownRoom = _ownRoom;
+        v.roomColor = _color;
+        _fillRooms(v, now);
         v.call = tutor() ? 0 : _call;
         v.callNo = _callNo;
         memcpy(v.callFrom, _callFrom, sizeof(v.callFrom));
@@ -333,10 +407,11 @@ class HubSync {
             if (_fresh(p, now) && p.role == game::kHubRoleTutor) v.tutors++;
         const Peer* m = otherMain(now);
         if (!tutor()) {
-            if (m) {
+            if (const Peer* c = clashMain(now)) {
                 v.otherMain = true;
-                memcpy(v.otherName, m->name, sizeof(v.otherName));
+                memcpy(v.otherName, c->name, sizeof(v.otherName));
             }
+            _markElsewhere(v, now);
             return;
         }
         // The main hub followed, else any in reach.
@@ -344,21 +419,38 @@ class HubSync {
             const Peer* f = _peerOf(_st.s.hub, now);
             if (f) m = f;
         }
-        if (!m) return;
+        if (!m) {
+            _markElsewhere(v, now);
+            return;
+        }
         v.mainHeard = true;
         memcpy(v.mainName, m->name, sizeof(v.mainName));
         v.mainConsole = (m->flags & game::kHubAnnConsole) != 0;
+        v.roomColor = m->color;
+        for (uint8_t i = 0; i < v.roomCount; i++)
+            v.rooms[i].followed = memcmp(v.rooms[i].mac, m->mac, 6) == 0;
         if (!_mirror(now)) {
             // Its own session never runs on a tutor hub: show none.
             v.session = false;
+            _markElsewhere(v, now);
             return;
         }
         _fillSession(v, now);
         _fillDevices(v);
+        _markElsewhere(v, now);
         v.roundQ = _questionRound && _questionRound == v.round ? &_question : nullptr;
     }
 
     const Peer* peers() const { return _peers; }
+    // The color this hub announces (a tutor hub: its main hub's).
+    uint8_t announcedColor(uint32_t now) const {
+        if (!tutor()) return _color;
+        const Peer* m = otherMain(now);
+        return m ? m->color : game::room::kNone;
+    }
+
+    // Tutor hub: the session of the main hub it shows, 0 = none.
+    uint16_t followedSession(uint32_t now) const { return _mirror(now) ? _st.s.session : 0; }
 
    private:
     struct Queued {
@@ -370,6 +462,12 @@ class HubSync {
         uint8_t mac[6];
         uint16_t seq;
     };
+    // A device another main hub's member list named.
+    struct Elsewhere {
+        uint8_t mac[6];
+        uint8_t hub[6];
+        uint32_t at;  // 0 = free
+    };
 
     Io _io;
     uint8_t _mac[6] = {};
@@ -380,6 +478,10 @@ class HubSync {
     uint16_t _ownSession = 0;
     uint32_t _nextAnnounceAt = 0;
     Peer _peers[kPeers] = {};
+    uint8_t _color = 0;       // game::room
+    bool _ownRoom = false;    // see setOwnRoom
+    uint8_t _follow[6] = {};  // tutor: the main hub it follows, zero = the one in reach
+    Elsewhere _else[kElsewhere] = {};
 
     // Main hub: what went out to the tutors.
     uint32_t _stHash = 0;
@@ -467,6 +569,10 @@ class HubSync {
     }
 
     bool _mainHeard(uint32_t now) const { return otherMain(now) != nullptr; }
+    bool _following() const {
+        static const uint8_t zero[6] = {};
+        return memcmp(_follow, zero, 6) != 0;
+    }
     bool _mirror(uint32_t now) const { return _stAt && now - _stAt < kMirrorMs; }
 
     bool _mirrorOf(const uint8_t* d, uint32_t now) const {
@@ -493,13 +599,15 @@ class HubSync {
         memcpy(s.hub, _mac, 6);
     }
 
-    void _announce(bool console) {
+    void _announce(bool console, uint32_t now) {
         game::HubAnnounceMsg m{};
         _head(m.s, game::HubSyncKind::Announce);
         m.s.session = _ownSession;
         m.role = _role;
-        m.flags = console ? game::kHubAnnConsole : 0;
+        m.flags =
+            (uint8_t)((console ? game::kHubAnnConsole : 0) | (_ownRoom ? game::kHubAnnOwnRoom : 0));
         memcpy(m.name, _name, sizeof(m.name));
+        m.color = announcedColor(now);
         if (_io.sendUp) _io.sendUp((const uint8_t*)&m, sizeof(m));
     }
 
@@ -562,6 +670,68 @@ class HubSync {
         q.cmd.b = m.b;
         memcpy(q.cmd.mac, m.mac, 6);
         q.round = m.round;
+    }
+
+    // ── Rooms ────────────────────────────────────────────────────────────────
+    // Another main hub's member list: which devices play there.
+    void _onElsewhere(const uint8_t* d, size_t len, uint32_t now) {
+        game::HubMembersMsg m;
+        _copy(m, d, len);
+        const Peer* p = _peerOf(m.s.hub, now);
+        if (!p || p->role != game::kHubRoleMain || !m.s.session) return;
+        uint8_t count = m.count;
+        size_t have = (len - game::kHubMembersHeadLen) / sizeof(game::HubMember);
+        if (count > have) count = (uint8_t)have;
+        if (count > game::kHubMembersPerFrame) count = game::kHubMembersPerFrame;
+        for (uint8_t i = 0; i < count; i++) {
+            Elsewhere* slot = nullptr;
+            Elsewhere* old = nullptr;
+            for (Elsewhere& e : _else) {
+                if (e.at && memcmp(e.mac, m.member[i].mac, 6) == 0) {
+                    slot = &e;
+                    break;
+                }
+                if (!old || !e.at || (old->at && (int32_t)(e.at - old->at) < 0)) old = &e;
+            }
+            if (!slot) slot = old;
+            memcpy(slot->mac, m.member[i].mac, 6);
+            memcpy(slot->hub, m.s.hub, 6);
+            slot->at = now ? now : 1;
+        }
+    }
+
+    // The other main hubs in reach, each a room.
+    void _fillRooms(HubView& v, uint32_t now) const {
+        v.roomCount = 0;
+        for (const Peer& p : _peers) {
+            if (!_fresh(p, now) || p.role != game::kHubRoleMain) continue;
+            if (v.roomCount >= HubView::kRooms) break;
+            HubView::Room& r = v.rooms[v.roomCount++];
+            memcpy(r.mac, p.mac, 6);
+            memcpy(r.name, p.name, sizeof(r.name));
+            r.color = p.color;
+            r.session = p.session;
+            r.ownRoom = (p.flags & game::kHubAnnOwnRoom) != 0;
+            r.followed = false;
+        }
+    }
+
+    // Devices that play in another main hub's session, and not here.
+    void _markElsewhere(HubView& v, uint32_t now) const {
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            HubDev& d = v.dev[i];
+            if (d.inSession) continue;
+            for (const Elsewhere& e : _else) {
+                if (!e.at || now - e.at >= kElsewhereMs || memcmp(e.mac, d.mac, 6) != 0) continue;
+                for (uint8_t r = 0; r < v.roomCount; r++) {
+                    if (memcmp(v.rooms[r].mac, e.hub, 6) != 0 || !v.rooms[r].session) continue;
+                    if (d.state == HubDev::State::Nearby && v.nearby) v.nearby--;
+                    d.state = HubDev::State::Elsewhere;
+                    d.room = r;
+                }
+                break;
+            }
+        }
     }
 
     // ── Main hub: what its screen shows ─────────────────────────────────────

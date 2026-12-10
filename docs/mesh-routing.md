@@ -13,9 +13,11 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
 
 ## Tree
 
-- Every device sends a beacon (`MeshBeacon`, 29 bytes) to its neighbours:
+- Every device sends a beacon (`MeshBeacon`, 31 bytes) to its neighbours:
   root, hops and path cost to the root, its parent, the transmit power of this
-  very beacon, number of children, battery, the mesh test state.
+  very beacon, number of children, battery, the mesh test state and, since
+  2026-12-10, the session of its route (a root: its own session; else its
+  parent's; 0 = none). Beacons of older firmware (29 bytes) carry no session.
 - Period: trickle from 0.5 s, doubling to 4 s while nothing changes; back to
   0.5 s when the device's route changes, it takes over a new test state or a
   neighbour without route shows up. 1 s during the mesh test, 4 s while a
@@ -29,7 +31,10 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
   [Technical log](techlog.md)), +4 ETX for 5 s after 3 unanswered
   unicasts. A new parent must be 0.75 ETX cheaper, at most one change per 2 s.
 - Never a parent: a device flagged mobile (teacher device), a device whose
-  parent is this one, a route of 6 hops or more.
+  parent is this one, a route of 6 hops or more, and for a device in a
+  session a neighbour whose route belongs to another session (owner,
+  2026-12-10: two rooms of one kit side by side). A device outside a session
+  and a neighbour without a session take any route.
 - A route ends when the parent is not heard for 3 beacon periods (at least
   3 s), when session frames flow but the parent stayed silent for 2.5 s, or
   when the root's beacon counter did not move for 20 s.
@@ -39,9 +44,11 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
 - Quiz frames with `origin` 0 (bridge to devices) go out as a broadcast.
   A device with children sends each new one on once, `hops` + 1, and adds the
   time the frame spent on the device to `openOffsetMs` of `QuizState`.
-  The game gets these frames in `msgId` order only: a frame not newer than
-  the last one is dropped, a step back of 256 or more or 3 s without a frame
-  counts as a restarted bridge.
+  The game gets these frames in `msgId` order only, per session: a frame not
+  newer than the last one of its session is dropped, a step back of 256 or
+  more or 3 s without a frame counts as a restarted bridge. A device in a
+  session sends on only frames of the session of its route; the frames of
+  another session it hears pass it by.
 - Quiz frames with another `origin` (devices to the bridge) and topology
   reports go to the parent as an ESP-NOW unicast (acknowledged and repeated by
   the radio). Without a parent, or when the unicast stays unanswered, the

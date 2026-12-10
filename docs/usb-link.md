@@ -39,7 +39,9 @@ do not.
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
-  open for the whole session (see "Goodbye"), and on a hub `"hub"` for the
+  open for the whole session (see "Goodbye"), `"room"` (since 2026-12-10)
+  for the room colour in the `session` line (see "Room colour"), and on a
+  hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"` in `caps` (since 2026-12-10, see "`hub` (hub as bridge)"). From firmware 1.0.0 the reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
@@ -74,7 +76,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
-| `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
+| `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
 | `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
@@ -347,6 +349,17 @@ own:
   carries its mark in its `key` lines with the number and `"hidden":true`.
 - On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
   `QuizState` page of the round.
+
+### Room colour (`color` in the `session` line, owner, 2026-12-10)
+
+Every device that can bridge a session has a room colour: from the factory
+out of its MAC, on a hub changeable under Hub, Einstellungen, Raumfarbe
+outside a session. The bridge's invites and admissions carry it; a device's
+invite ring pulses in it, a member shows it when it joins and on the centre
+key between rounds. The `session` line names it as `"color"`: `turquoise`,
+`green`, `yellow`, `orange`, `red`, `pink` or `blue`. The console cannot set
+it. When the hub changes it, a `session` line without `id` follows. Gateways
+before 2026-12-10 send no `color` and lack `"room"` in `caps`.
 
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
 

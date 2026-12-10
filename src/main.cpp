@@ -1157,6 +1157,7 @@ void setup() {
         applyAllLights();
     };
     fio.displayBusy = []() { return meshRouter->testActive(); };
+    fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
     fio.meshHops = []() { return meshRouter->hops(); };
     // Light 0's brightness after its hardware clamp (applyLedClamp), without
     // the dimmed mode, which the power report carries as a bit.
@@ -1345,16 +1346,34 @@ void setup() {
             p.putUChar("role", r);
             p.end();
         };
+        // Rooms (owner, 2026-12-10): its own room beside other main hubs, and
+        // the main hub a tutor hub follows (NVS "hub"/"ownroom", "follow").
+        sio.storeOwnRoom = [](bool on) {
+            Preferences p;
+            if (!p.begin("hub", false)) return;
+            p.putBool("ownroom", on);
+            p.end();
+        };
+        sio.storeFollow = [](const uint8_t* m) {
+            Preferences p;
+            if (!p.begin("hub", false)) return;
+            p.putBytes("follow", m, 6);
+            p.end();
+        };
         uint8_t role = game::kHubRoleMain;
+        bool ownRoom = false;
+        uint8_t follow[6] = {};
         {
             Preferences p;
             if (p.begin("hub", true)) {
                 role = p.getUChar("role", game::kHubRoleMain);
+                ownRoom = p.getBool("ownroom", false);
+                if (p.getBytesLength("follow") == 6) p.getBytes("follow", follow, 6);
                 p.end();
             }
         }
         hubSync = makeLarge<display::HubSync>();
-        hubSync->begin(sio, mac, role, Config::get().deviceName, millis());
+        hubSync->begin(sio, mac, role, Config::get().deviceName, millis(), ownRoom, follow);
         gameSession.setSessionRefusalFn([]() { return hubSync->refusal(millis()); });
         meshLink.setTestRefusal([](bool start) { return hubSync->meshRefusal(start, millis()); });
     }
@@ -1821,6 +1840,11 @@ void loop() {
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
         self.saving = fleetManager.saveLevel() != 0;
+        self.session = gameSession.routeSession();
+#if FEATURE_DISPLAY
+        // A tutor hub belongs to the main hub's session it shows.
+        if (hubSync && hubSync->tutor()) self.session = hubSync->followedSession(now);
+#endif
         meshRouter->setSelf(self);
         // The root: the gateway, or the hub running its own session; never a
         // tutor hub (docs/hub.md, "Several hubs").
@@ -1890,6 +1914,7 @@ void loop() {
         hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
+        hubSync->setColor(gameSession.roomColor());
         hubSync->tick(hubView, gameSession.gatewayActive(), now);
         hubSync->fillView(hubView, now);
         // A session on this hub, its own or the console's, keeps it main hub.
@@ -1953,6 +1978,23 @@ void loop() {
                     hubSync->setName(name);
                     Logger::i("[hub] name %s", name);
                 }
+            } else if (c.kind == display::HubCmd::Kind::RoomColor) {
+                if (!gameSession.storeRoomColor(c.a))
+                    Logger::e("[hub] room colour could not be stored");
+            } else if (c.kind == display::HubCmd::Kind::OwnRoom) {
+                hubSync->setOwnRoom(c.a != 0);
+                // Its own room in a colour no other room in reach has.
+                if (c.a) {
+                    uint8_t color = gameSession.roomColor();
+                    for (uint8_t tries = 0; tries < game::room::kCount; tries++) {
+                        bool taken = false;
+                        for (uint8_t i = 0; i < hubView.roomCount; i++)
+                            if (hubView.rooms[i].color == color) taken = true;
+                        if (!taken) break;
+                        color = game::room::next(color);
+                    }
+                    if (color != gameSession.roomColor()) gameSession.storeRoomColor(color);
+                }
             } else if (c.kind == display::HubCmd::Kind::LaptopOff)
                 gameSession.link()->closeFor(60000, now);
             else if (c.kind == display::HubCmd::Kind::SdRemount) {
@@ -1963,7 +2005,9 @@ void loop() {
         display::HubCmd cmd;
         while (hubUi.popCmd(cmd)) {
             if (cmd.kind == display::HubCmd::Kind::Role) {
-                hubSync->setRole(cmd.a, hubView.roleLock != 0);
+                static const uint8_t zero[6] = {};
+                hubSync->setRole(cmd.a, hubView.roleLock != 0,
+                                 memcmp(cmd.mac, zero, 6) != 0 ? cmd.mac : nullptr);
             } else if (hubSync->tutor() && display::HubSync::forwards(cmd.kind)) {
                 hubSync->forward(cmd, hubView.round, now);
             } else if (hubSync->allowed(cmd, now)) {

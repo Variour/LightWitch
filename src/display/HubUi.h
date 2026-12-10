@@ -1325,6 +1325,21 @@ class HubUi {
                          v.sessionId);
                 snprintf(_confirmKey, sizeof(_confirmKey), "Beenden");
                 return;
+            case HubCmd::Kind::Add: {
+                // From another room (owner, 2026-12-10).
+                const HubDev* d = v.byMac(c.mac);
+                char where[40];
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s herholen?", who);
+                if (d && d->state == HubDev::State::Elsewhere && d->room < v.roomCount)
+                    snprintf(where, sizeof(where), "bei %s", v.rooms[d->room].name);
+                else
+                    strlcpy(where, "woanders", sizeof(where));
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Es spielt gerade %s. Es verlässt die Sitzung dort und kommt in diese.",
+                         where);
+                snprintf(_confirmKey, sizeof(_confirmKey), "Herholen");
+                return;
+            }
             case HubCmd::Kind::Remove:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "%s rausnehmen?", who);
                 snprintf(_confirmText, sizeof(_confirmText),
@@ -1479,6 +1494,14 @@ class HubUi {
                 snprintf(_confirmText, sizeof(_confirmText),
                          "Dunkel und ohne Sitzung, bis der Hub es zurückholt.");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Parken");
+                return;
+            case HubDevOp::Forget:
+                // Owner, 2026-12-10: for another kit to take it in.
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s abgeben?", who);
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Es verlässt dieses Netz und startet neu. Ein anderer Hub nimmt es "
+                         "dann unter Geräte, Alle Geräte auf.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Netz abgeben");
                 return;
             default:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Sicher?");
@@ -1874,9 +1897,23 @@ class HubUi {
                 return "geparkt";
             case HubDev::State::Updating:
                 return "Update läuft";
+            case HubDev::State::Elsewhere:
+                return "spielt woanders";
             default:
                 return "weg";
         }
+    }
+
+    // The state in words; a device in another room names that room's hub
+    // and colour ("spielt bei Hubi (Gelb)").
+    static const char* _stateText(const HubView& v, const HubDev& d, char* buf, size_t len) {
+        if (d.state != HubDev::State::Elsewhere || d.room >= v.roomCount) return _stateText(d);
+        const HubView::Room& r = v.rooms[d.room];
+        if (game::room::valid(r.color))
+            snprintf(buf, len, "spielt bei %s (%s)", r.name, game::room::name(r.color));
+        else
+            snprintf(buf, len, "spielt bei %s", r.name);
+        return buf;
     }
 
     static const char* _lageText(uint8_t l) {
@@ -2251,6 +2288,12 @@ class HubUi {
         }
         if ((tutor || mainTag) && v.session) snprintf(buf, sizeof(buf), "%u", v.sessionId);
         int16_t x = kPad;
+        // The room colour first (owner, 2026-12-10): the devices of this
+        // room pulse and light up in it.
+        if (game::room::valid(v.roomColor)) {
+            _frame->fillRoundRect(x, 8, 10, 24, 3, hex565(game::room::screenRgb(v.roomColor)));
+            x += 18;
+        }
         if (tutor) {
             x += _textL(kFontLabel, x, 26, "TUTOR", _c.ink, 1) + 8;
         } else if (mainTag) {
@@ -3256,6 +3299,18 @@ class HubUi {
 
     // Live without a session: "Bereit" with the start buttons, or what keeps
     // this hub from starting one, with the button that changes it.
+    // Another room in reach: a main hub with its own room, or one beside
+    // this hub's own room; one running a session first. nullptr = none.
+    static const HubView::Room* _neighbour(const HubView& v) {
+        const HubView::Room* best = nullptr;
+        for (uint8_t i = 0; i < v.roomCount; i++) {
+            const HubView::Room& r = v.rooms[i];
+            if (r.followed || !(r.ownRoom || v.ownRoom)) continue;
+            if (!best || (r.session && !best->session)) best = &r;
+        }
+        return best;
+    }
+
     void _drawReady(const HubView& v) {
         char buf[160];
         const int16_t by = kBodyY + 286, half = (W - 2 * kPad - 8) / 2;
@@ -3317,13 +3372,23 @@ class HubUi {
         }
         if (v.otherMain) {
             // Owner, 2026-12-08: the button makes this hub the tutor hub.
+            // Owner, 2026-12-10: or each hub keeps its own room (two halls).
+            const HubView::Room* o = nullptr;
+            for (uint8_t i = 0; i < v.roomCount && !o; i++)
+                if (!v.rooms[i].ownRoom) o = &v.rooms[i];
             snprintf(buf, sizeof(buf),
-                     "Auch %s ist Haupt-Hub. Solange beide in Reichweite sind, startet keiner "
-                     "eine Sitzung.",
+                     "Auch %s ist Haupt-Hub. Arbeitet ihr im selben Raum, wird dieser Hub sein "
+                     "Tutor-Hub. Sonst bekommt jeder Hub einen eigenen Raum mit eigener Farbe.",
                      v.otherName);
             say("Zwei Haupt-Hubs", buf);
-            _cmdButton(kPad, by, W - 2 * kPad, 56, "Dieses Gerät zum Tutor-Hub machen",
-                       Btn::Primary, _cmd(HubCmd::Kind::Role, game::kHubRoleTutor));
+            char tutorLabel[40];
+            snprintf(tutorLabel, sizeof(tutorLabel), "Tutor-Hub von %s", v.otherName);
+            if (_w(kFontLabel, tutorLabel) > half - 16)
+                strlcpy(tutorLabel, "Tutor-Hub", sizeof(tutorLabel));
+            _cmdButton(kPad, by, half, 56, tutorLabel, Btn::Primary,
+                       _cmd(HubCmd::Kind::Role, game::kHubRoleTutor, 0, o ? o->mac : nullptr));
+            _cmdButton(kPad + half + 8, by, half, 56, "Eigener Raum", Btn::Secondary,
+                       _cmd(HubCmd::Kind::OwnRoom, 1));
             _groupLine(v, kBodyY + 192, true);
             _teacherLine(v, kBodyY + 238);
             return;
@@ -3351,9 +3416,19 @@ class HubUi {
         _textC(kFontTitle, W / 2, kBodyY + 72, "Bereit", _c.text);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
-            if (v.dev[i].state != HubDev::State::Gone) near++;
+            if (v.dev[i].state != HubDev::State::Gone && v.dev[i].state != HubDev::State::Elsewhere)
+                near++;
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
+        // Other rooms in reach (owner, 2026-12-10): their hub and colour.
+        if (const HubView::Room* r = _neighbour(v)) {
+            size_t l = strlen(buf);
+            if (game::room::valid(r->color))
+                snprintf(buf + l, sizeof(buf) - l, ", nebenan %s (%s)", r->name,
+                         game::room::name(r->color));
+            else
+                snprintf(buf + l, sizeof(buf) - l, ", nebenan %s", r->name);
+        }
         _textC(kFontBody, W / 2, kBodyY + 98, buf, _c.muted);
         _groupLine(v, kBodyY + 116, true);
         _teacherLine(v, kBodyY + 162);
@@ -4585,7 +4660,8 @@ class HubUi {
                          d.battery);
         }
         // State line, up to the text at the right.
-        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(d));
+        char where[40];
+        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, d, where, sizeof(where)));
         if (d.teacher && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
         if (d.dark && len < sizeof(buf))
@@ -4760,7 +4836,8 @@ class HubUi {
         _badge(x + 16, kBodyY + 26, 15, *d);
         _textL(kFontTitle, x + 40, kBodyY + 37, who, _c.text);
         // Facts.
-        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(*d));
+        char where[40];
+        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, *d, where, sizeof(where)));
         if (d->teacher) len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
         if (d->anonymous && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · anonym");
@@ -4865,6 +4942,9 @@ class HubUi {
             put(1, "In Sitzung", Btn::Off, HubCmd{}, false);
         else if (d->inSession)
             put(1, "Rausnehmen", Btn::Secondary, _cmd(HubCmd::Kind::Remove, 0, 0, d->mac), true);
+        else if (d->state == HubDev::State::Elsewhere)
+            // From another room (owner, 2026-12-10): it leaves that session.
+            put(1, "Herholen", Btn::Secondary, _cmd(HubCmd::Kind::Add, 0, 1, d->mac), true);
         else
             put(1, "Reinholen", on, _cmd(HubCmd::Kind::Add, 0, 0, d->mac), false);
         y += step;
@@ -4993,12 +5073,19 @@ class HubUi {
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Gerät", _c.text);
         _textL(kFontSmall, kPad, kSubY, who, _c.muted);
+        // Two by two; the fourth gives the device up for another kit (owner,
+        // 2026-12-10): it leaves its session, forgets the network and restarts.
+        const int16_t gw = (W - 2 * kPad - 8) / 2;
         for (uint8_t i = 0; i < 3; i++) {
-            int16_t y = kBodyY + 78 + i * 52;
-            _button(kPad, y, W - 2 * kPad, 44, kNames[i], Btn::Secondary, Act::Sheet,
-                    (uint8_t)kSheets[i]);
-            _tri(W - kPad - 18, y + 22, 1, 10, _c.text2);
+            int16_t bx = kPad + (i % 2) * (gw + 8), y = kBodyY + 78 + (i / 2) * 52;
+            _button(bx, y, gw, 44, kNames[i], Btn::Secondary, Act::Sheet, (uint8_t)kSheets[i]);
+            _tri(bx + gw - 18, y + 22, 1, 10, _c.text2);
         }
+        if (_reach(*d))
+            _confirmButton(kPad + gw + 8, kBodyY + 130, gw, 44, "Netz abgeben", Btn::Secondary,
+                           _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Forget, 0, d->mac));
+        else
+            _button(kPad + gw + 8, kBodyY + 130, gw, 44, "Netz abgeben", Btn::Off, Act::Cmd);
         // Charge target of this device (owner, 2026-12-08): about 80 % or
         // full, with how long a full charge lasts in a session.
         if (d->battery == game::kNoBattery) return;
@@ -5573,6 +5660,8 @@ class HubUi {
                 strlcpy(buf, "Haupt-Hub (Sitzung)", sizeof(buf));
             else if (!tutor && v.tutors)
                 snprintf(buf, sizeof(buf), "Haupt-Hub · %u Tutor", v.tutors);
+            else if (!tutor && v.ownRoom && v.roomCount)
+                strlcpy(buf, "Haupt-Hub · eigener Raum", sizeof(buf));
             else
                 strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
             Hit* h = _choiceRow(y, "ROLLE", buf, _c.text, RowIcon::Pencil, change, Act::Confirm);
@@ -5643,8 +5732,33 @@ class HubUi {
                        v.avatarsPick ? Btn::Primary : Btn::Secondary,
                        _cmd(HubCmd::Kind::Avatars, 1));
         }
+        _roomColorRow(v, kTopY + 156);
         _textL(kFontSmall, kPad, kTabY - 16, "Taste BOOT: kurz der nächste Reiter, lang Live.",
                _c.muted);
+    }
+
+    // The room colour (owner, 2026-12-10): the devices that join here pulse
+    // and light up in it. Picked outside a session; a tutor hub has its main
+    // hub's.
+    void _roomColorRow(const HubView& v, int16_t y) {
+        const bool tutor = v.role == game::kHubRoleTutor;
+        _label(kPad, y, "RAUMFARBE");
+        const char* note = tutor       ? "die des Haupt-Hubs"
+                           : v.session ? "nach der Sitzung änderbar"
+                                       : game::room::name(v.roomColor);
+        _textR(kFontSmall, W - kPad, y, note, _c.muted);
+        const int16_t gap = 6, n = game::room::kCount, sw = (W - 2 * kPad - gap * (n - 1)) / n,
+                      sy = y + 12;
+        for (uint8_t i = 0; i < n; i++) {
+            const uint8_t c = game::room::kColors[i];
+            const int16_t x = kPad + i * (sw + gap);
+            const bool on = c == v.roomColor;
+            if (on) _frame->fillRoundRect(x - 3, sy - 3, sw + 6, kRowH + 6, 6, _c.text);
+            _frame->fillRoundRect(x, sy, sw, kRowH, 4, hex565(game::room::screenRgb(c)));
+            if (tutor || v.session || on) continue;
+            if (Hit* t = _hit(x, sy, sw, kRowH, Act::Cmd))
+                t->cmd = _cmd(HubCmd::Kind::RoomColor, c);
+        }
     }
 
     // ── Settings of the console (owner, 2026-12-10) ──────────────────────────
@@ -5825,8 +5939,11 @@ class HubUi {
             _textL(kFontBodyBold, kPad, y + 14, buf, _c.accent);
             y += 24;
         }
-        _wrap(kFontSmall, kPad, by - 30, W - 2 * kPad, 17,
-              "Ein Gerät aus einem anderen Netz nimmst du unter Geräte, Alle Geräte auf.",
+        // A device of another kit keeps its key until that kit gives it up
+        // (owner, 2026-12-10, fleet op Forget).
+        _wrap(kFontSmall, kPad, by - 64, W - 2 * kPad, 17,
+              "Ein Gerät aus einem anderen Netz gibt dort zuerst sein Netz ab: am Hub das "
+              "Gerät antippen, Netz abgeben. Dann nimmst du es unter Geräte, Alle Geräte auf.",
               _c.muted);
         if (v.netOffering)
             _button(kPad, by, W - 2 * kPad, 52, "Wird verteilt …", Btn::Off, Act::Cmd);

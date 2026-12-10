@@ -912,6 +912,13 @@ class Bridge {
     bool ending() const { return _ending; }
     bool quiet() const { return _quiet; }
     uint16_t sessionId() const { return _session; }
+    // The room colour and tag the invites carry (src/game/RoomColor.h).
+    void setRoom(uint8_t color, uint16_t tag) {
+        _roomColor = color;
+        _roomTag = tag;
+    }
+    uint8_t roomColor() const { return _roomColor; }
+    uint16_t roomTag() const { return _roomTag; }
     uint8_t channel() const { return _pendingChannel ? _pendingChannel : _channel; }
     uint16_t fleet() const { return _fleet; }
     bool login() const { return _login; }
@@ -1148,6 +1155,8 @@ class Bridge {
     bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
     bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
     uint16_t _msgId = 0;
+    uint8_t _roomColor = 0;
+    uint16_t _roomTag = 0;
     QuizSoundMsg _sound{};  // the sound going out (kSoundRepeats times)
     uint8_t _soundSeq = 0;
     uint8_t _soundLeft = 0;
@@ -1640,6 +1649,8 @@ class Bridge {
         m.session = _session;
         m.channel = _channel;
         m.inviteFlags = (uint8_t)((_ask ? kInviteAskChoice : 0) | (_askAnon ? kInviteAskAnon : 0));
+        m.color = _roomColor;
+        m.room = _roomTag;
         _send(&m, sizeof(m));
     }
 
@@ -1666,6 +1677,7 @@ class Bridge {
             m.session = _session;
             memcpy(m.mac, a.mac, 6);
             m.number = a.n;
+            m.color = _roomColor;
             _send(&m, sizeof(m));
             a.nextAt = now + kAdmitRepeatMs;
         }

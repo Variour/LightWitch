@@ -63,8 +63,8 @@ know.
 
 ### `session.state`
 
-`{active, id, login, channel, anonymity, ask, admission, fleet}` whenever
-one of them changes. `id`: the session's number on the gateway (1-65535),
+`{active, id, login, channel, anonymity, ask, admission, fleet, color}`
+whenever one of them changes. `id`: the session's number on the gateway (1-65535),
 the same after a restart of the bridge or the client while the gateway keeps
 the session; a client compares it to continue its own state. Null without a
 session. `anonymity`: `hidden` or `secret`, null without a session.
@@ -72,6 +72,10 @@ session. `anonymity`: `hidden` or `secret`, null without a session.
 ([`session.ask`](commands.md#sessionask)). `admission`: `auto` or `manual`
 ([Admission](commands.md#admission)), null without a session. `fleet`: the
 fleet the session invites (0: every buzzer), null without a session.
+`color`: the room colour of the hub that runs the session (`turquoise`,
+`green`, `yellow`, `orange`, `red`, `pink` or `blue`), as the buzzers of
+that room show it; null without a session or from a gateway without the
+`room` feature ([USB link](../usb-link.md#room-colour-color-in-the-session-line-owner-2026-12-10)).
 
 ## Players
 

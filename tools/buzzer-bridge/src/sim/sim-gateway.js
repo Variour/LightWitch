@@ -420,7 +420,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', 'latejoin', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', 'room', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -538,6 +538,7 @@ export class SimGateway extends Emitter {
       active,
       anonymity: s && !s.hidden ? 'secret' : 'hidden',
       ask: active && !!s.ask,
+      color: 'green',
     });
   }
 

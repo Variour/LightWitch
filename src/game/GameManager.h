@@ -106,6 +106,8 @@ class GameManager {
             _storedChannel = p.getUChar(KEY_CHANNEL, 0);
             _storedNaming = (game::Participant::Naming)p.getUChar(KEY_NAMING, 0);
             _teacher = p.getBool(KEY_TEACHER, false);
+            _teacherRoom = p.getUShort(KEY_TEACHER_ROOM, 0);
+            _roomColor = p.getUChar(KEY_ROOM_COLOR, game::room::kNone);
             p.end();
         }
         if (_number > game::kMaxNumber) _number = 0;
@@ -161,7 +163,7 @@ class GameManager {
 #endif
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
         _syncCanJoin();
-        _participant.setTeacher(_teacher);
+        _participant.setTeacher(_teacher, _teacherRoom);
 
         game::Bridge::Io bio;
         bio.send = [this](const uint8_t* d, size_t n) { _sendFrame(d, n); };
@@ -176,6 +178,8 @@ class GameManager {
         bio.randomRange = pio.randomRange;
         _tee.link = &_link;
         _bridge.begin(bio, &_tee);
+        if (!game::room::valid(_roomColor)) _roomColor = game::room::factory(_mac);
+        _bridge.setRoom(_roomColor, game::room::tag(_mac));
 
         game::Link::Io lio;
         lio.fwBuild = [this]() { return _fwBuild(); };
@@ -267,20 +271,52 @@ class GameManager {
     // Teacher device (USB `config role`, fleet op `role`); applies at once,
     // in a session from the next status on.
     bool teacher() const { return _teacher; }
-    bool storeTeacher(bool t) {
+    // room: the room tag of the hub that makes it the teacher, 0 = none
+    // (USB `config role`): it joins that hub's session without a press
+    // (owner, 2026-12-10; Participant::setTeacher).
+    bool storeTeacher(bool t, uint16_t room = 0) {
+        if (!t) room = 0;
         Preferences p;
         if (!p.begin(NVS_NS, false)) return false;
         bool ok = p.putBool(KEY_TEACHER, t) > 0;
+        if (ok && (room || p.isKey(KEY_TEACHER_ROOM))) ok = p.putUShort(KEY_TEACHER_ROOM, room) > 0;
         p.end();
         if (!ok) return false;
         _teacher = t;
-        _participant.setTeacher(t);
+        _teacherRoom = room;
+        _participant.setTeacher(t, room);
         return true;
     }
+
+    // The room colour of this device's sessions (src/game/RoomColor.h):
+    // stored, else from the factory; the room tag names this device.
+    uint8_t roomColor() const { return _roomColor; }
+    uint16_t roomTag() const { return game::room::tag(_mac); }
+    bool storeRoomColor(uint8_t c) {
+        if (!game::room::valid(c)) return false;
+        Preferences p;
+        if (!p.begin(NVS_NS, false)) return false;
+        bool ok = p.putUChar(KEY_ROOM_COLOR, c) > 0;
+        p.end();
+        if (!ok) return false;
+        _roomColor = c;
+        _bridge.setRoom(c, game::room::tag(_mac));
+        _link.roomChanged();
+        return true;
+    }
+    // The invites this device hears in normal operation (the hub: other
+    // sessions in reach).
+    const game::Participant& participant() const { return _participant; }
 
     // ── For the hub's fleet ops (src/fleet/FleetManager.h) ──────────────────
     // In a session as participant (joined or joining).
     bool inSession() const { return _participant.inSession(); }
+    // The session this device bridges or plays in, 0 = none: the mesh takes
+    // a route to that session's bridge only (meshnet::Router::Self).
+    uint16_t routeSession() const {
+        if (_isBridge && _bridge.active()) return _bridge.sessionId();
+        return _participant.inSession() ? _participant.session() : 0;
+    }
     // A member with a round announced or open.
     bool roundRunning() const {
         const game::Participant::Round& r = _participant.round();
@@ -295,6 +331,15 @@ class GameManager {
     void sayBye(bool off) { _participant.sayBye(off); }
     void joinFromHub(uint16_t session, uint8_t channel, uint32_t now) {
         _participant.joinFromHub(session, channel, now);
+    }
+    void moveFromHub(uint16_t session, uint8_t channel, uint32_t now) {
+        _participant.moveFromHub(session, channel, now);
+    }
+    // A member says goodbye and the device restarts outside its session
+    // (fleet op Forget).
+    void leaveForRestart() {
+        _participant.sayBye(false);
+        _storeSession(0, 0);
     }
     void setLageOverride(game::Lage l) { _participant.setLageOverride(l); }
     game::Lage lageOverride() const { return _participant.lageOverride(); }
@@ -404,6 +449,8 @@ class GameManager {
     static constexpr const char* KEY_CHANNEL = "sch";
     static constexpr const char* KEY_NAMING = "named";
     static constexpr const char* KEY_TEACHER = "teacher";
+    static constexpr const char* KEY_TEACHER_ROOM = "troom";
+    static constexpr const char* KEY_ROOM_COLOR = "rcolor";
 
 #if !ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
     // TinyUSB (S3 hub): through a send queue, see UsbCdcTx.h.
@@ -509,6 +556,8 @@ class GameManager {
     bool _updating = false;
     bool _isBridge = false;
     bool _teacher = false;
+    uint16_t _teacherRoom = 0;
+    uint8_t _roomColor = game::room::kNone;
     bool _overlayOn = false;
     bool _hasImu = false;  // the board has the orientation sensor
     bool _imuOn = false;

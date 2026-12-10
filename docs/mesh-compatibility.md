@@ -97,11 +97,11 @@ All current `MsgType` payloads were audited against `MeshManager::_onRecv`.
 | `StopAudio` | `StopAudioMsg` fixed-size | `len >= sizeof(StopAudioMsg)` | Raw fixed struct. |
 | `GenericEvent` | `GenericEventMsg` fixed-size | `len >= sizeof(GenericEventMsg)` | Raw fixed struct. `eventType` is opaque to the mesh layer; no versioning. |
 | `Hello` | `HelloMsg` fixed-size | exact `sizeof(HelloMsg)` | **The one deliberate cross-firmware exception** — see below. |
-| `QuizInvite` | `QuizInviteMsg` fixed-size, 16 bytes | exact `sizeof(QuizInviteMsg)` | Game session, see below. Bridge to all, also on foreign channels while login is open. |
+| `QuizInvite` | `QuizInviteMsg` fixed-size, 19 bytes (16 bytes before 2026-12-10, without room colour and room tag) | at least 16 bytes | Game session, see below. Bridge to all, also on foreign channels while login is open. |
 | `QuizState` | `QuizStateMsg` variable-length (48-byte head + `echoCount` echo bytes) | head must be present, `echoCount <= 200`, and `len` must equal head + `echoCount` | Game session. Bridge to all; carries the round's `hold` and the race's answering device; the echo is paged by `echoFirst`/`echoCount`. |
 | `QuizReport` | `QuizReportMsg` fixed-size, 25 bytes | exact `sizeof(QuizReportMsg)` | Game session. Device to bridge; carries the input's `lage`. |
 | `QuizStatus` | `QuizStatusMsg` fixed-size, 47 bytes | 47, or 32 from firmware before 1.0.0 | Game session. Device to bridge; with flag bit 1 it is a join request; carries the device's `lage`. |
-| `QuizAdmit` | `QuizAdmitMsg` fixed-size, 22 bytes | exact `sizeof(QuizAdmitMsg)` | Game session. Bridge to one device, target filtering after parse. |
+| `QuizAdmit` | `QuizAdmitMsg` fixed-size, 23 bytes (22 bytes before 2026-12-10, without room colour) | at least 22 bytes | Game session. Bridge to one device, target filtering after parse. |
 | `QuizRelease` | `QuizReleaseMsg` fixed-size, 20 bytes | exact `sizeof(QuizReleaseMsg)` | Game session. Bridge to one device or all (`ff:ff:ff:ff:ff:ff`). |
 | `QuizChannel` | `QuizChannelMsg` fixed-size, 17 bytes | exact `sizeof(QuizChannelMsg)` | Game session. Bridge to all, announces a channel change. |
 | `FleetStatus` | `FleetStatusMsg` fixed-size, 20 bytes | exact `sizeof(FleetStatusMsg)` | Fleet package, see below. Every device to all, about every 30 s and on a change. |
@@ -120,7 +120,7 @@ All current `MsgType` payloads were audited against `MeshManager::_onRecv`.
 | `QuizMarks` | `QuizMarksMsg` variable-length (19-byte head + `count` mark bytes) | head must be present, `count <= 200`, and `len` must equal head + `count` | Game session, type 62, move rounds. Bridge to all after each `QuizState` page once a device of that page has a colour mark. |
 | `QuizLooks` | `QuizLooksMsg` variable-length (19-byte head + `count` looks of 7 bytes) | head must be present, `count <= 32`, and `len` must equal head + 7 × `count` | Game session, type 64, idle states and pick rounds. Bridge to all after each `QuizState` page once a device of that page has a look. |
 | `QuizTilt` | `QuizTiltMsg` fixed 16 bytes | `len` must be exactly 16, `x` and `y` within -100..100 | Game session, type 65. Device in direct mode with tilt to bridge: its newest tilt, once per report. |
-| `MeshBeacon` | `BeaconMsg` fixed-size, 29 bytes, `ver` 1 | exact `sizeof(BeaconMsg)` and `ver == 1` | Mesh routing (docs/mesh-routing.md). Every game build to its neighbours, never relayed. |
+| `MeshBeacon` | `BeaconMsg` fixed-size, 31 bytes, `ver` 1 (29 bytes before 2026-12-10, without the route's session) | at least 29 bytes and `ver == 1` | Mesh routing (docs/mesh-routing.md). Every game build to its neighbours, never relayed. |
 | `MeshTopo` | `TopoMsg` fixed-size, 36 bytes, `ver` 1 | exact `sizeof(TopoMsg)` and `ver == 1` | Mesh routing. Device to the root over the tree. |
 | `MeshFleetUp` | `FleetUpMsg` fixed-size, 30 bytes, `ver` 1 | exact `sizeof(FleetUpMsg)`, `ver == 1` and a `FleetStatus` inside | Mesh routing. A device's `FleetStatus` with its MAC, from its parent to the root over the tree. |
 | `MeshTrace` | `TraceMsg` fixed-size, 7 bytes, `ver` 1 | exact `sizeof(TraceMsg)` and `ver == 1` | Mesh test. Root to all over the tree. |
