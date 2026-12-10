@@ -76,6 +76,14 @@ start a new one or to open login in the running one.
 Closes login and ends the asking. Admitted players stay; a player whose
 buzzer restarts joins again by itself. Reply: session data.
 
+Login can stay open for the whole session, so a latecomer joins at any time
+with one press of the big button. Close it for a fixed set of players, and
+while another session with open login runs within reach: a new buzzer
+joins the invite it saw last. While a round is open or a buzzer is in direct
+mode, the gateway leaves its channel for invites only every 3 s (firmware
+from 2026-12-10), so an open login costs rounds and games next to no
+airtime.
+
 ### `session.admission`
 
 `{mode}`: `auto` or `manual`. Switching to `auto` while login is open admits
@@ -426,6 +434,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.tilt` | `player` or `mac`, `x`, `y` (-100 to 100) | `{}` |
+| `sim.power` | `player` or `mac`, `on` (boolean) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
 

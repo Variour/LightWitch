@@ -314,6 +314,7 @@ With the bridge running `--simulate` ([Simulator](simulator.md)):
 | `hub.sim.crowd({on, minMs, maxMs})` | `sim.crowd` |
 | `hub.sim.list()` | `sim.list`; resolves with the list of virtual buzzers |
 | `hub.sim.turn(player, orientation)` | `sim.turn` |
+| `hub.sim.power(player, on)` | `sim.power` |
 
 ### `ApiError`
 

@@ -79,6 +79,18 @@ export class Simulator {
   }
 
   /**
+   * Switches a virtual buzzer off or on with its power key (`sim.power`).
+   * Off, a player is offline at once and keeps its number; on, it comes
+   * back into the session.
+   * @param {number|string} player player number, or the mac of a virtual buzzer
+   * @param {boolean} on
+   * @returns {Promise<object>}
+   */
+  power(player, on) {
+    return this._hub.cmd('sim.power', { player, on });
+  }
+
+  /**
    * Turns a virtual buzzer (`sim.turn`).
    * @param {number} player player number
    * @param {'upright'|'sideways'|'sideways-left'|'flat'} orientation
