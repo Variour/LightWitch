@@ -54,8 +54,10 @@ The controlling client sets the plan:
   plenum. Its reply and its `breakout.changed` list the rooms as they ended,
   with their reports, as `ended`.
 
-The plan keeps numbers. A player who joins later, or whose buzzer restarts,
-is in the room its number is in; `player.renumber` takes the place along.
+The plan keeps numbers. A player who joins later, or whose buzzer restarts
+or goes offline, is in the room its number is in; `player.renumber` takes the
+place along. A player who leaves the session (`player.left`) leaves its room
+too: a buzzer that gets the number later starts in the plenum.
 The lead device stays in the plenum unless a plan names it.
 
 ## Polls and rounds per room
