@@ -55,6 +55,13 @@ static constexpr uint8_t kInfoKeyed = 1u << 5;
 static constexpr uint8_t kEntryName = 1;
 static constexpr uint8_t kReasonModule = 1, kReasonMajor = 2, kReasonKind = 3;
 
+// The hub's beacon (docs/protocol.md, "Core messages", kind 9 `hub`).
+struct __attribute__((packed)) HubBody {
+    uint8_t channel;  // the hub's own channel
+    uint8_t flags;    // hubseek::kFlag*
+};
+static_assert(sizeof(HubBody) == 2, "core::HubBody layout");
+
 class Manager : public game::Link::Extension {
    public:
     using Link_ = game::Link;
@@ -72,6 +79,8 @@ class Manager : public game::Link::Extension {
         void (*pairInput)(uint16_t bits, uint8_t len) = nullptr;
         // True once after the person entered the whole sequence.
         bool (*pairEntered)() = nullptr;
+        // A hub's beacon: its origin, the body and whether it came sealed.
+        void (*hub)(uint32_t origin, const HubBody& body, bool sealed) = nullptr;
     };
 
     // A device without a key, from its unsealed info.
@@ -151,6 +160,15 @@ class Manager : public game::Link::Extension {
     }
 
     // ── Gateway and hub ──────────────────────────────────────────────────────
+    // The hub's beacon, naming its own channel: sealed for its network when
+    // it has a key (with `down`, so a mesh tree carries it to devices out of
+    // the hub's reach), and unsealed for devices without one.
+    void sendHub(uint8_t channel, uint8_t flags) {
+        HubBody b{channel, flags};
+        if (_keyed) _mesh->sendCore(Kind::Hub, kDown, (const uint8_t*)&b, sizeof(b));
+        _mesh->sendOpen(Kind::Hub, (const uint8_t*)&b, sizeof(b));
+    }
+
     enum class OfferErr : uint8_t { None, OtherNet, Store };
 
     // Sends the network key to every device without one for 10 s; creates
@@ -388,6 +406,13 @@ class Manager : public game::Link::Extension {
                 return _onPairConfirm(x, now);
             case Kind::PairKey:
                 return _onPairKey(x, now);
+            case Kind::Hub:
+                if (_io.hub && x.len >= sizeof(HubBody)) {
+                    HubBody b;
+                    memcpy(&b, x.body, sizeof(b));
+                    _io.hub(x.h.origin, b, x.sealed);
+                }
+                return;
             default:
                 return;
         }

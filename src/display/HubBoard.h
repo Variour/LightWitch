@@ -1,7 +1,9 @@
 #pragma once
 #include <Arduino.h>
-#include <SPI.h>
 #include <Wire.h>
+#include <driver/gpio.h>
+#include <driver/spi_master.h>
+#include <esp_heap_caps.h>
 
 #include "../power/Axp2101.h"
 
@@ -22,6 +24,15 @@ namespace display {
 //   schematic and the Arduino examples (waveshareteam/ESP32-S3-Touch-LCD-3.5:
 //   hardware/schematic/ESP32-S3-Touch-LCD-3.5-V2-Schematic.pdf,
 //   examples/arduino/examples/08_gfx_helloworld, 11_lvgl_arduino_v8).
+//
+// The panel runs on ESP-IDF's SPI master driver at kSpiHz: frames sit in
+// PSRAM in the panel's byte order (newFrame). queueRows() copies the rows,
+// kBounceRows at a time, into kBounces small buffers in internal RAM, and DMA
+// sends them from there; DMA never reads the panel's data from PSRAM, whose
+// bus the flash and the CPU share. finish() waits until the rows are out. A
+// frame holds the bus and the panel's chip select from its first row to
+// finish(), as one write: the C5 hub's microSD shares the bus (it mounts
+// through the same driver after begin(), SdCardManager) and waits until then.
 class HubBoard {
    public:
     static constexpr uint16_t kWidth = 320;
@@ -32,13 +43,12 @@ class HubBoard {
         Wire.setClock(400000);
         _pmu.begin(Wire);
         _ioOk = _initExpander();
-        SPI.begin(kSclk, kMiso, kMosi, -1);
-#if !defined(BOARD_HUB_S3_LCD35)
-        pinMode(kCs, OUTPUT);
-        digitalWrite(kCs, HIGH);
-#endif
         pinMode(kDc, OUTPUT);
-        _initPanel();
+        _spiOk = _initBus();
+#if defined(BOARD_HUB_S3_LCD35)
+        if (_ioOk) _resetPanel();
+#endif
+        if (_spiOk) _initPanel();
 #if defined(BOARD_HUB_S3_LCD35)
         _blOk = ledcAttach(kBacklight, kBacklightHz, 8);
 #else
@@ -48,14 +58,14 @@ class HubBoard {
         pinMode(kBootKey, INPUT_PULLUP);
         Wire.beginTransmission(kTouchAddr);
         _touchOk = Wire.endTransmission() == 0;
-        return _ioOk;
+        return _ioOk && _spiOk;
     }
 
     bool touchOk() const { return _touchOk; }
 
     // The AXP2101 reports no USB power at the board's USB-C port; false
     // without an AXP2101.
-    bool usbPowerLost() { return _pmu.online() && !_pmu.vbusGood(); }
+    bool usbPowerLost() { return _pmu.vbusAbsent(); }
 
     // 0-100 %.
     void setBacklight(uint8_t percent) {
@@ -68,18 +78,57 @@ class HubBoard {
 #endif
     }
 
-    // Rows y0..y1 of a 320-wide RGB565 frame (native byte order).
-    void pushRows(const uint16_t* frame, uint16_t y0, uint16_t y1) {
-        SPI.beginTransaction(SPISettings(kSpiHz, MSBFIRST, SPI_MODE0));
-        _select(true);
-        _cmd(0x2A, {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)});
-        _cmd(0x2B, {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1});
-        digitalWrite(kDc, LOW);
-        SPI.write(0x2C);
-        digitalWrite(kDc, HIGH);
-        SPI.writePixels(frame + (size_t)y0 * kWidth, (uint32_t)(y1 - y0 + 1) * kWidth * 2);
-        _select(false);
-        SPI.endTransaction();
+    // A frame for queueRows(): kWidth x kHeight RGB565 in PSRAM, aligned for
+    // DMA; nullptr without the memory.
+    static uint16_t* newFrame() {
+        return (uint16_t*)heap_caps_aligned_alloc(kAlign, (size_t)kWidth * kHeight * 2,
+                                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+
+    // Queues rows y0..y1 of a frame from newFrame() in the panel's byte
+    // order (RGB565 big-endian). The rows are copied out before it returns.
+    // Blocks while both pixel buffers are on their way or another device has
+    // the bus.
+    bool queueRows(const uint16_t* frame, uint16_t y0, uint16_t y1) {
+        if (!_spiOk) return false;
+        if (!_held) {
+            if (spi_device_acquire_bus(_dev, portMAX_DELAY) != ESP_OK) return false;
+            _held = true;
+        }
+        const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
+        const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
+        return _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) && _queue(1, raset, 4) &&
+               _queue(0, 0x2C) &&
+               _queuePixels((const uint8_t*)(frame + (size_t)y0 * kWidth),
+                            (size_t)(y1 - y0 + 1) * kWidth * 2);
+    }
+
+    // Until every queued row is out; false after kWaitMs without progress
+    // (takeDamage() is then true).
+    bool finish() {
+        // NOP without SPI_TRANS_CS_KEEP_ACTIVE: the chip select goes high.
+        bool ok = !_held || _queue(0, 0x00, false);
+        while (ok && _inflight) ok = _reclaim();
+        if (_held) {
+            spi_device_release_bus(_dev);
+            _held = false;
+        }
+        return ok;
+    }
+
+    // Since the last call: a transfer failed or ran late, so the panel may
+    // not show the last frame. Send the next one in full.
+    bool takeDamage() {
+        bool d = _damage;
+        _damage = false;
+        return d;
+    }
+
+    // The panel's SPI clock in Hz.
+    uint32_t spiHz() const {
+        int khz = 0;
+        if (!_spiOk || spi_device_get_actual_freq(_dev, &khz) != ESP_OK) return 0;
+        return (uint32_t)khz * 1000U;
     }
 
     // Touch point in panel coordinates (it can lie outside the panel); false
@@ -125,28 +174,49 @@ class HubBoard {
     static constexpr uint8_t kRegMode = 0x02, kRegOut = 0x03, kRegPwm = 0x05;
     static constexpr uint8_t kTouchRst = 0, kLcdRst = 1, kPower = 5;
 #endif
-    static constexpr uint32_t kSpiHz = 60000000;
+#if defined(BOARD_HUB_S3_LCD35)
+    // 80 MHz: APB / 1.
+    static constexpr int kSpiHz = 80000000;
+#else
+    // 40 MHz: PLL_F160M / 2 (ESP-IDF's fixed pre-divider) / 2. ESP-IDF takes
+    // at most source / 2 into the SPI peripheral, so the C5's 48 MHz crystal
+    // gives 24 MHz at most and the PLL 80 or 40 MHz. Keep the C5 hub's panel
+    // at or below the 48 MHz it ran on with Arduino's SPI before #554.
+    static constexpr int kSpiHz = 40000000;
+#endif
     static constexpr uint8_t kTouchAddr = 0x38;
+    // Pixels go out through kBounces buffers of kBounceRows rows in internal
+    // RAM, one transfer each: the CPU fills one while DMA sends the other.
+    static constexpr uint16_t kBounceRows = 2;
+    static constexpr uint8_t kBounces = 2;
+    static constexpr size_t kBounceBytes = (size_t)kBounceRows * kWidth * 2;
+    // Frame start: a multiple of the PSRAM cache line.
+    static constexpr size_t kAlign = 64;
+    static constexpr uint8_t kSlots = 16;  // transactions in the queue
+    static constexpr uint32_t kWaitMs = 500;
 
     Axp2101 _pmu;
     bool _ioOk = false;
+    bool _spiOk = false;
     bool _touchOk = false;
+    spi_device_handle_t _dev = nullptr;
+    // Queued transactions: a ring, oldest at (_head - _inflight).
+    spi_transaction_t _trans[kSlots] = {};
+    uint8_t _head = 0, _inflight = 0;
+    uint8_t* _bounce[kBounces] = {};
+    bool _bounceBusy[kBounces] = {};  // queued, not back yet
+    uint8_t _bounceNext = 0;
+    bool _damage = false;
+    bool _held = false;  // the frame has the bus (queueRows until finish)
 #if defined(BOARD_HUB_S3_LCD35)
     bool _blOk = false;
+    uint8_t _ioOut = 0xFF;  // the expander's output register
 #else
     static inline volatile bool _touchPulse = false;
     bool _touchHeld = false;
 
     static void IRAM_ATTR _onTouchInt() { _touchPulse = true; }
 #endif
-
-    void _select(bool on) {
-#if defined(BOARD_HUB_S3_LCD35)
-        (void)on;
-#else
-        digitalWrite(kCs, on ? LOW : HIGH);
-#endif
-    }
 
     bool _readTouchPoint(uint16_t& x, uint16_t& y) {
         if (!_touchOk) return false;
@@ -175,18 +245,25 @@ class HubBoard {
     }
 
 #if defined(BOARD_HUB_S3_LCD35)
-    // EXIO1 as output, panel reset pulse as in Waveshare's lcd_reset(): high,
-    // low, high with 10/10/200 ms. The other expander lines stay inputs.
+    // EXIO1 as output, high. The other expander lines stay inputs.
     bool _initExpander() {
         uint8_t out = 0xFF, cfg = 0xFF;
         _readRegs(kIoAddr, kRegOut, &out, 1);
         _readRegs(kIoAddr, kRegConfig, &cfg, 1);
         const uint8_t rst = (uint8_t)(1U << kLcdRst);
-        if (!(_writeReg(kRegOut, out | rst) && _writeReg(kRegConfig, cfg & ~rst))) return false;
+        _ioOut = (uint8_t)(out | rst);
+        return _writeReg(kRegOut, _ioOut) && _writeReg(kRegConfig, cfg & ~rst);
+    }
+    // Panel reset pulse as in Waveshare's lcd_reset(): low, high with 10/200
+    // ms. After the SPI pins are set up: with its chip select fixed low the
+    // panel counts every clock edge, so none may come between reset and the
+    // first command.
+    void _resetPanel() {
+        const uint8_t rst = (uint8_t)(1U << kLcdRst);
+        _writeReg(kRegOut, (uint8_t)(_ioOut & ~rst));
         delay(10);
-        _writeReg(kRegOut, out & ~rst);
-        delay(10);
-        return _writeReg(kRegOut, out | rst) && (delay(200), true);
+        _writeReg(kRegOut, _ioOut);
+        delay(200);
     }
 #else
     // Same order as Waveshare's Board_IO_Init: outputs for both resets and
@@ -204,46 +281,180 @@ class HubBoard {
     }
 #endif
 
-    void _cmd(uint8_t c, std::initializer_list<uint8_t> data = {}) {
-        digitalWrite(kDc, LOW);
-        SPI.write(c);
-        digitalWrite(kDc, HIGH);
-        for (uint8_t b : data) SPI.write(b);
+    // SPI2 with DMA. The C5 hub's bus also carries the microSD (MISO there).
+    bool _initBus() {
+        spi_bus_config_t bus = {};
+        bus.mosi_io_num = kMosi;
+        bus.miso_io_num = kMiso;
+        bus.sclk_io_num = kSclk;
+        bus.quadwp_io_num = -1;
+        bus.quadhd_io_num = -1;
+        bus.max_transfer_sz = kBounceBytes;
+        bus.flags = SPICOMMON_BUSFLAG_MASTER;
+        esp_err_t e = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+        if (e != ESP_OK) {
+            log_e("hub display: SPI bus %s", esp_err_to_name(e));
+            return false;
+        }
+        spi_device_interface_config_t dev = {};
+        dev.mode = 0;
+        dev.clock_source = SPI_CLK_SRC_DEFAULT;
+        dev.clock_speed_hz = kSpiHz;
+#if defined(BOARD_HUB_S3_LCD35)
+        dev.spics_io_num = -1;
+#else
+        dev.spics_io_num = kCs;
+#endif
+        // Chip select two clocks before the first and after the last bit.
+        dev.cs_ena_pretrans = 2;
+        dev.cs_ena_posttrans = 2;
+        dev.flags = SPI_DEVICE_HALFDUPLEX;
+        dev.queue_size = kSlots;
+        dev.pre_cb = _preTrans;
+        e = spi_bus_add_device(SPI2_HOST, &dev, &_dev);
+        if (e != ESP_OK) {
+            log_e("hub display: SPI device %s", esp_err_to_name(e));
+            return false;
+        }
+        for (uint8_t i = 0; i < kBounces; i++) {
+            _bounce[i] =
+                (uint8_t*)heap_caps_malloc(kBounceBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+            if (!_bounce[i]) {
+                log_e("hub display: no internal RAM for the pixel buffers");
+                return false;
+            }
+        }
+        return true;
     }
 
-    void _cmdTx(uint8_t c, std::initializer_list<uint8_t> data = {}) {
-        SPI.beginTransaction(SPISettings(kSpiHz, MSBFIRST, SPI_MODE0));
-        _select(true);
-        _cmd(c, data);
-        _select(false);
-        SPI.endTransaction();
+    // Before each transaction (SPI interrupt): the D/C line, from .user.
+    static void _preTrans(spi_transaction_t* t) {
+        gpio_set_level((gpio_num_t)kDc, (uint32_t)(uintptr_t)t->user);
+    }
+
+    // Queues a command byte (dc 0) or up to 4 parameter bytes (dc 1); the
+    // chip select stays low after it unless keep is false.
+    bool _queue(uint8_t dc, uint8_t c, bool keep = true) { return _queue(dc, &c, 1, keep); }
+    bool _queue(uint8_t dc, const uint8_t* data, size_t len, bool keep = true) {
+        spi_transaction_t* t = _slot();
+        if (!t) return false;
+        t->flags = SPI_TRANS_USE_TXDATA | (keep ? SPI_TRANS_CS_KEEP_ACTIVE : 0);
+        t->length = len * 8;
+        memcpy(t->tx_data, data, len);
+        t->user = (void*)(uintptr_t)dc;
+        return _submit(t);
+    }
+    // Queues pixels from the frame, a pixel buffer at a time: each one is
+    // filled once its last transfer is back.
+    bool _queuePixels(const uint8_t* px, size_t len) {
+        while (len) {
+            const size_t n = len < kBounceBytes ? len : kBounceBytes;
+            const uint8_t i = _bounceNext;
+            while (_bounceBusy[i])
+                if (!_reclaim()) return false;
+            spi_transaction_t* t = _slot();
+            if (!t) return false;
+            memcpy(_bounce[i], px, n);
+            t->flags = SPI_TRANS_CS_KEEP_ACTIVE;
+            t->length = n * 8;
+            t->tx_buffer = _bounce[i];
+            t->user = (void*)(uintptr_t)1;
+            if (!_submit(t)) return false;
+            _bounceBusy[i] = true;
+            _bounceNext = (uint8_t)((i + 1) % kBounces);
+            px += n;
+            len -= n;
+        }
+        return true;
+    }
+
+    // The next free transaction, after the oldest one is done if all are
+    // queued; nullptr when none came back within kWaitMs.
+    spi_transaction_t* _slot() {
+        if (_inflight >= kSlots && !_reclaim()) return nullptr;
+        spi_transaction_t* t = &_trans[_head];
+        memset(t, 0, sizeof(*t));
+        return t;
+    }
+
+    bool _submit(spi_transaction_t* t) {
+        esp_err_t e = spi_device_queue_trans(_dev, t, pdMS_TO_TICKS(kWaitMs));
+        if (e != ESP_OK) {
+            log_e("hub display: queue %s", esp_err_to_name(e));
+            _damage = true;
+            return false;
+        }
+        _head = (uint8_t)((_head + 1) % kSlots);
+        _inflight++;
+        return true;
+    }
+
+    // Takes back the oldest queued transaction and its pixel buffer; false
+    // after kWaitMs without one. A transaction that comes back with an error
+    // is back all the same: it counts as returned and marks the damage.
+    bool _reclaim() {
+        spi_transaction_t* t = nullptr;
+        const esp_err_t e = spi_device_get_trans_result(_dev, &t, pdMS_TO_TICKS(kWaitMs));
+        if (!t) {
+            log_e("hub display: no transfer done in %u ms", (unsigned)kWaitMs);
+            _damage = true;
+            return false;
+        }
+        _inflight--;
+        if (!(t->flags & SPI_TRANS_USE_TXDATA))
+            for (uint8_t i = 0; i < kBounces; i++)
+                if (t->tx_buffer == _bounce[i]) _bounceBusy[i] = false;
+        if (e != ESP_OK) {
+            log_e("hub display: transfer %s", esp_err_to_name(e));
+            _damage = true;
+        }
+        return true;
+    }
+
+    // Init sequence only (nothing queued): a command and its parameters.
+    void _cmdNow(uint8_t c, std::initializer_list<uint8_t> data = {}) {
+        spi_transaction_t t = {};
+        t.flags = SPI_TRANS_USE_TXDATA;
+        t.length = 8;
+        t.tx_data[0] = c;
+        t.user = (void*)(uintptr_t)0;
+        spi_device_polling_transmit(_dev, &t);
+        if (!data.size()) return;
+        uint8_t buf[16];
+        size_t n = data.size() < sizeof(buf) ? data.size() : sizeof(buf);
+        memcpy(buf, data.begin(), n);
+        spi_transaction_t p = {};
+        p.length = n * 8;
+        p.tx_buffer = buf;
+        p.user = (void*)(uintptr_t)1;
+        spi_device_polling_transmit(_dev, &p);
     }
 
     // ST7796 sequence of Waveshare's C5 BSP; the S3 examples drive the same
     // panel with the same orientation (MADCTL 0x48) and inversion.
     void _initPanel() {
-        _cmdTx(0x01);
+        _cmdNow(0x01);
         delay(20);
-        _cmdTx(0x11);
+        _cmdNow(0x11);
         delay(100);
-        _cmdTx(0x36, {0x48});
-        _cmdTx(0x3A, {0x55});
-        _cmdTx(0xF0, {0xC3});
-        _cmdTx(0xF0, {0x96});
-        _cmdTx(0xB4, {0x01});
-        _cmdTx(0xB7, {0xC6});
-        _cmdTx(0xE8, {0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33});
-        _cmdTx(0xC1, {0x06});
-        _cmdTx(0xC2, {0xA7});
-        _cmdTx(0xC5, {0x18});
-        _cmdTx(0xE0, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18,
-                      0x1B});
-        _cmdTx(0xE1, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2D, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17,
-                      0x1B});
-        _cmdTx(0xF0, {0x3C});
-        _cmdTx(0xF0, {0x69});
-        _cmdTx(0x21);
-        _cmdTx(0x29);
+        _cmdNow(0x36, {0x48});
+        _cmdNow(0x3A, {0x55});
+        _cmdNow(0xF0, {0xC3});
+        _cmdNow(0xF0, {0x96});
+        _cmdNow(0xB4, {0x01});
+        _cmdNow(0xB7, {0xC6});
+        _cmdNow(0xE8, {0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33});
+        _cmdNow(0xC1, {0x06});
+        _cmdNow(0xC2, {0xA7});
+        _cmdNow(0xC5, {0x18});
+        _cmdNow(0xE0, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18,
+                       0x1B});
+        _cmdNow(0xE1, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2D, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17,
+                       0x1B});
+        _cmdNow(0xF0, {0x3C});
+        _cmdNow(0xF0, {0x69});
+        _cmdNow(0x21);
+        _cmdNow(0x29);
         delay(120);
     }
 };

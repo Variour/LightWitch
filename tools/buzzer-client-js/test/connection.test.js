@@ -15,7 +15,7 @@ test('connect: hello gives the state, the role and the one controlling client', 
   assert.equal(hub.state.simulator, true);
   assert.equal(hub.state.gateway.connected, true);
   assert.equal(hub.state.gateway.simulated, true);
-  assert.deepEqual(hub.state.session, { active: false, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null });
+  assert.deepEqual(hub.state.session, { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null });
   assert.deepEqual(hub.state.players, []);
   assert.equal(hub.state.round, null);
 

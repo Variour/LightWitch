@@ -13,6 +13,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "RoomColor.h"
 #include "Tilt.h"
 
 namespace game {
@@ -178,16 +179,26 @@ class Participant {
     void setCanJoin(bool can) { _canJoin = can; }
 
     // Teacher device (owner, 2026-11-18, lehrer-geraet-hub-und-sitzung.md):
-    // joins every session it is invited to without a press. Since 2026-12-07
-    // it plays in rounds like any device, so the teacher can show them; the
-    // gateway counts its answers nowhere. A key held kTeacherHoldMs goes to
-    // the bridge as a QuizTeacher frame (the centre key excepted, which takes
-    // an answer back as on every device).
-    void setTeacher(bool t) { _teacher = t; }
+    // joins a session it is invited to without a press. A remote, not a
+    // player (owner, 2026-12-08, variant A): it answers in no round; every
+    // press goes to the bridge at once as a QuizTeacher frame (hold 0, for
+    // the hub), and a key other than the centre key held kTeacherHoldMs once
+    // more (hold 1, for the console). Owner (2026-12-10): room, the room tag
+    // of the hub that made it the teacher (0 = none): without a press it
+    // joins only that hub's session; without a room it joins the nearest
+    // room kInviteCollectMs after the first invite.
+    void setTeacher(bool t, uint16_t room = 0) {
+        _teacher = t;
+        _teacherRoom = t ? room : 0;
+        _teacherWaitFrom = 0;
+    }
     bool teacher() const { return _teacher; }
+    uint16_t teacherRoom() const { return _teacherRoom; }
     bool keyDown(Key k) const { return (uint8_t)k < kKeySlots && _down[(uint8_t)k]; }
     // Teacher: the key whose hold went out while it is still held, else None.
     Key teacherHeldKey() const { return _teacherHeld ? _teacherDown : Key::None; }
+    // Teacher: when the last press went out, 0 = none yet.
+    uint32_t teacherPressMs() const { return _teacherPressMs; }
 
     void onFrame(const uint8_t* d, size_t len, int8_t rssi, uint32_t now) {
         if (!quizFrameLenOk(d, len)) return;
@@ -196,7 +207,7 @@ class Participant {
         if (h.proto != kProto || h.origin != 0) return;  // bridge frames only
         if (_state == State::Leaving) return;
         if (_state == State::Normal) {
-            if (h.type == kMsgQuizInvite) _onInviteNormal(d, len, now);
+            if (h.type == kMsgQuizInvite) _onInviteNormal(d, len, rssi, now);
             return;
         }
         uint16_t session;
@@ -212,6 +223,7 @@ class Participant {
             case kMsgQuizInvite: {
                 QuizInviteMsg m;
                 decodeFrame(d, len, kMsgQuizInvite, m);
+                if (room::valid(m.color)) _roomColor = m.color;
                 _followChannel(m.channel);
                 _loginOpenUntil = now + kLoginOpenHoldMs;
                 if (m.inviteFlags & kInviteAskChoice) _askUntil = now + kLoginOpenHoldMs;
@@ -306,7 +318,10 @@ class Participant {
             return;
         }
         bool player = _state == State::Member;
-        if (player && _teacher) _teacherEdge(k, pressed, ms);
+        if (player && _teacher) {
+            _teacherEdge(k, pressed, ms, now);
+            return;
+        }
         if (player && k == Key::Buzz && letgoRound()) {
             _letgoKey(pressed, ms, now);
             return;
@@ -331,6 +346,7 @@ class Participant {
         if (_state != State::Normal && _state != State::Leaving) _tickLage(now);
         switch (_state) {
             case State::Normal:
+                _serviceTeacherJoin(now);
                 return;
             case State::Leaving:
                 if ((int32_t)(now - _deadline) >= 0) {
@@ -392,8 +408,55 @@ class Participant {
     // ── View for rendering and the bridge glue ──────────────────────────────
     State state() const { return _state; }
     bool inSession() const { return _state != State::Normal; }
-    bool inviteVisible(uint32_t now) const {
-        return _canJoin && _inviteValid && now - _inviteMs < kInviteVisibleMs;
+    bool inviteVisible(uint32_t now) const { return _canJoin && bestInvite(now) != nullptr; }
+
+    // Invites heard in normal operation, one entry per session (owner,
+    // 2026-12-10).
+    struct Invite {
+        bool used;
+        uint16_t session;
+        uint8_t channel;
+        uint8_t color;      // room::kNone = none (an older bridge)
+        uint16_t room;      // room tag, 0 = none
+        int8_t rssi;        // smoothed while it keeps coming
+        uint32_t at;        // last heard
+        uint32_t directAt;  // last heard straight from its bridge (hops 0), 0 = never
+    };
+    static constexpr uint8_t kInvites = 4;
+    const Invite* invites() const { return _invites; }
+    // The invite a buzz press joins, nullptr = none: of those heard within
+    // kInviteCollectMs (else within kInviteVisibleMs), one heard straight
+    // from its bridge before a relayed one, then the strongest.
+    const Invite* bestInvite(uint32_t now) const {
+        const Invite* best = nullptr;
+        bool bestFresh = false, bestDirect = false;
+        for (const Invite& e : _invites) {
+            if (!e.used || now - e.at >= kInviteVisibleMs) continue;
+            bool fresh = now - e.at < kInviteCollectMs;
+            bool direct = e.directAt && now - e.directAt < kInviteCollectMs;
+            bool better = !best || (fresh && !bestFresh) ||
+                          (fresh == bestFresh && ((direct && !bestDirect) ||
+                                                  (direct == bestDirect && e.rssi > best->rssi)));
+            if (better) {
+                best = &e;
+                bestFresh = fresh;
+                bestDirect = direct;
+            }
+        }
+        return best;
+    }
+    // The colour the invite ring shows: the room a buzz press joins.
+    uint8_t inviteColor(uint32_t now) const {
+        const Invite* b = bestInvite(now);
+        return b ? b->color : room::kNone;
+    }
+    // A member's room colour (room::kNone = not known yet), and whether it
+    // shows now: kRoomFlashMs after the centre key between rounds (the ring
+    // of the admission shows it too, GameRender.h).
+    uint8_t roomColor() const { return _roomColor; }
+    bool roomFlashOn(uint32_t now) const {
+        return _state == State::Member && room::valid(_roomColor) && _roomFlashAt != 0 &&
+               now - _roomFlashAt < kRoomFlashMs;
     }
     uint16_t number() const { return _number; }
     uint16_t session() const { return _session; }
@@ -506,9 +569,22 @@ class Participant {
         if (_state != State::Normal || !_canJoin || session == 0 || channel < kMinChannel ||
             channel > kMaxChannel)
             return;
-        _inviteSession = session;
-        _inviteChannel = channel;
-        _joinFromInvite(now, /*pressed=*/false);
+        _joinSession(session, channel, room::kNone, /*pressed=*/false, now);
+    }
+
+    // From another session to this one (fleet op Move, owner 2026-12-10): a
+    // device outside a session joins it at once; one in another session says
+    // goodbye there and restarts into this one, which admits it as a device
+    // back after its restart.
+    void moveFromHub(uint16_t session, uint8_t channel, uint32_t now) {
+        if (session == 0 || channel < kMinChannel || channel > kMaxChannel) return;
+        if (_state == State::Normal) return joinFromHub(session, channel, now);
+        if (_state == State::Leaving || session == _session) return;
+        sayBye(false);
+        if (_io.storeSession) _io.storeSession(session, channel);
+        if (_io.storeNaming) _io.storeNaming(Naming::None);
+        _state = State::Leaving;
+        _deadline = now + kLeaveRestartDelayMs;
     }
 
     // Owner (2026-12-10): a member says goodbye, so the bridge knows at once.
@@ -796,11 +872,12 @@ class Participant {
     uint16_t _number = 0;  // 0 = none
     uint16_t _msgId = 0;
 
-    // Invite seen in normal operation.
-    bool _inviteValid = false;
-    uint32_t _inviteMs = 0;
-    uint16_t _inviteSession = 0;
-    uint8_t _inviteChannel = 0;
+    // Invites seen in normal operation.
+    Invite _invites[kInvites] = {};
+    uint16_t _teacherRoom = 0;      // see setTeacher
+    uint32_t _teacherWaitFrom = 0;  // teacher without a room: the first invite, 0 = none
+    uint8_t _roomColor = room::kNone;
+    uint32_t _roomFlashAt = 0;
 
     // Session.
     uint16_t _session = 0;
@@ -859,7 +936,9 @@ class Participant {
     bool _teacherHeld = false;  // its hold went out
     uint8_t _teacherSeq = 0;
     uint8_t _teacherKey = 0, _teacherLeft = 0;
+    bool _teacherHold = false;
     uint32_t _teacherNextAt = 0;
+    uint32_t _teacherPressMs = 0;
     bool _peeked = false;  // anonymous result shown on Enter (kPeekMs)
     uint32_t _peekMs = 0;
     bool _sendArmed = false;
@@ -944,25 +1023,67 @@ class Participant {
         if (_io.storeNaming) _io.storeNaming(_naming);
     }
 
-    void _onInviteNormal(const uint8_t* d, size_t len, uint32_t now) {
+    void _onInviteNormal(const uint8_t* d, size_t len, int8_t rssi, uint32_t now) {
         QuizInviteMsg m;
         if (!decodeFrame(d, len, kMsgQuizInvite, m)) return;
         if (m.h.fleet != 0 && m.h.fleet != kDeviceFleet) return;
         if (m.session == 0 || m.channel < kMinChannel || m.channel > kMaxChannel) return;
-        _inviteValid = true;
-        _inviteMs = now;
-        _inviteSession = m.session;
-        _inviteChannel = m.channel;
-        if (_teacher && _canJoin) _joinFromInvite(now);
+        Invite* e = nullptr;
+        Invite* spare = nullptr;
+        for (Invite& x : _invites) {
+            if (x.used && x.session == m.session) {
+                e = &x;
+                break;
+            }
+            if (!spare || (spare->used && (!x.used || (int32_t)(x.at - spare->at) < 0))) spare = &x;
+        }
+        bool fresh = e && now - e->at < kInviteCollectMs;
+        if (!e) {
+            e = spare;
+            memset(e, 0, sizeof(*e));
+            e->used = true;
+            e->session = m.session;
+        }
+        e->channel = m.channel;
+        e->color = m.color;
+        e->room = m.room;
+        e->rssi = fresh ? (int8_t)((e->rssi * 3 + rssi) / 4) : rssi;
+        e->at = now;
+        if (m.h.hops == 0) e->directAt = now;
+        if (!_teacher || !_canJoin) return;
+        if (_teacherRoom) {
+            if (m.room == _teacherRoom) _joinSession(m.session, m.channel, m.color, true, now);
+        } else if (!_teacherWaitFrom) {
+            _teacherWaitFrom = now;
+        }
     }
 
+    // A teacher device without a room joins the nearest room once the
+    // invites had kInviteCollectMs to come in.
+    void _serviceTeacherJoin(uint32_t now) {
+        if (!_teacherWaitFrom || now - _teacherWaitFrom < kInviteCollectMs) return;
+        _teacherWaitFrom = 0;
+        if (_teacher && !_teacherRoom && _canJoin) _joinFromInvite(now);
+    }
+
+    // A buzz press (or a teacher device without a room): the nearest room.
     void _joinFromInvite(uint32_t now, bool pressed = true) {
+        const Invite* b = bestInvite(now);
+        if (b) _joinSession(b->session, b->channel, b->color, pressed, now);
+    }
+
+    void _joinSession(uint16_t session, uint8_t channel, uint8_t color, bool pressed,
+                      uint32_t now) {
         if (_io.enterQuiet) _io.enterQuiet();
-        _session = _inviteSession;
-        _sessionChannel = _inviteChannel;
+        _session = session;
+        _sessionChannel = channel;
+        _roomColor = room::valid(color) ? color : room::kNone;
+        _roomFlashAt = 0;
+        _teacherWaitFrom = 0;
+        memset(_invites, 0, sizeof(_invites));
         _naming = Naming::None;
         _reviewCount = 0;
-        _tune(_inviteChannel);
+        _tune(channel);
         _lastGatewayMs = now;
         _startJoin(pressed, /*rejoin=*/false, now);
     }
@@ -1004,6 +1125,7 @@ class Participant {
             _number = m.number;
             if (_io.storeNumber) _io.storeNumber(_number);
         }
+        if (room::valid(m.color)) _roomColor = m.color;
         if (_state == State::Joining) {
             _state = State::Member;
             _admittedAt = now;
@@ -1521,6 +1643,9 @@ class Participant {
             return;
         }
         if (locked()) return;
+        // Between rounds the centre key shows the room colour (owner, 2026-12-10).
+        if (phys == Key::Enter && (!_round.known || _round.type == RoundType::Idle))
+            _roomFlashAt = now;
         Key k = roundKey(logicalInput(inputLage(), phys));
         if (namingOpen(now) && (k == Key::Up || k == Key::Down)) {
             _setNaming(k == Key::Up ? Naming::Named : Naming::Anonymous, now);
@@ -1886,10 +2011,9 @@ class Participant {
         h.flags = 0;
     }
 
-    // Teacher: the key that may become a hold. Not the centre key (it takes
-    // an answer back), and not a key a running letgo, move or stepping scale
-    // round uses, which a player may hold as part of the round.
-    void _teacherEdge(Key k, bool pressed, uint32_t ms) {
+    // Teacher: a press goes out at once; a key other than the centre key
+    // may become a hold.
+    void _teacherEdge(Key k, bool pressed, uint32_t ms, uint32_t now) {
         if (!pressed) {
             if (k == _teacherDown) {
                 _teacherDown = Key::None;
@@ -1897,34 +2021,43 @@ class Participant {
             }
             return;
         }
-        bool roundKey =
-            _round.known && _round.phase != Phase::Closed &&
-            ((_round.type == RoundType::Letgo && k == Key::Buzz) ||
-             (_round.type == RoundType::Move && (_round.keyMask & (1u << (uint8_t)k))) ||
-             (_rule.mode == InputMode::Counter && _rule.repeat && _isDirection(k)));
-        if (k == Key::Enter || roundKey) return;
+        _teacherPressMs = now;
+        _teacherCommand(k, false, now);
+        if (k == Key::Enter) return;
         _teacherDown = k;
         _teacherDownAt = ms;
         _teacherHeld = false;
     }
 
-    // Teacher: a held key sends its hold once after kTeacherHoldMs.
+    // Teacher: a held key sends its hold once after kTeacherHoldMs; each
+    // command goes out kTeacherRepeats times.
     void _serviceTeacher(uint32_t now) {
         if (!_teacher) return;
         if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs) {
             _teacherHeld = true;
             _holdDoneMs = now;
-            _teacherSeq = (uint8_t)(_teacherSeq % 255 + 1);
-            _teacherKey = (uint8_t)_teacherDown;
-            _teacherLeft = kTeacherRepeats;
-            _teacherNextAt = now;
+            _teacherCommand(_teacherDown, true, now);
         }
         if (_teacherLeft == 0 || (int32_t)(now - _teacherNextAt) < 0) return;
+        _sendTeacher(now);
+    }
+
+    // A new command replaces the repeats of the last one; its first copy
+    // goes out now.
+    void _teacherCommand(Key k, bool hold, uint32_t now) {
+        _teacherSeq = (uint8_t)(_teacherSeq % 255 + 1);
+        _teacherKey = (uint8_t)k;
+        _teacherHold = hold;
+        _teacherLeft = kTeacherRepeats;
+        _sendTeacher(now);
+    }
+
+    void _sendTeacher(uint32_t now) {
         QuizTeacherMsg m{};
         _fillHeader(m.h, kMsgQuizTeacher);
         m.session = _session;
         m.key = _teacherKey;
-        m.hold = 1;
+        m.hold = _teacherHold ? 1 : 0;
         m.seq = _teacherSeq;
         _send(&m, sizeof(m));
         _teacherLeft--;

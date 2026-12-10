@@ -12,6 +12,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "RoomColor.h"
 
 namespace game {
 
@@ -61,6 +62,8 @@ class Link : public Bridge::Listener {
         virtual const char* names() const = 0;
         // Adds its namespace versions to the `hello` reply.
         virtual void addSpaces(JsonObject spaces) = 0;
+        // Adds its features to the `caps` of the `hello` reply.
+        virtual void addCaps(JsonArray caps) { (void)caps; }
         virtual void command(Link& link, const char* ns, const char* cmd, JsonObjectConst o,
                              const ReqId& id, uint32_t now) = 0;
         // After a successful hello: replay its tables.
@@ -196,6 +199,10 @@ class Link : public Bridge::Listener {
     bool secret() const { return !_hiddenWanted; }
     // A `game session` line without id, after the hub changed the session.
     void sendSession() { _sendSession(ReqId{}, false); }
+    // The room colour changed (at the hub): the session line names it.
+    void roomChanged() {
+        if (_helloDone) _sendSession(ReqId{}, false);
+    }
     // The hub runs a session it started itself (owner, 2026-12-08): the
     // console waits until it ends at the hub. Game commands answer
     // `hub_local`, game lines stay off the port, and a `game hub` line with
@@ -213,6 +220,28 @@ class Link : public Bridge::Listener {
         if (!on) _sendSession(ReqId{}, false);
     }
     bool hubLocal() const { return _hubLocal; }
+    // A session of the console's that ended at the hub (owner, 2026-12-08),
+    // 0 = none: after every `link hello` its `did end` comes before the
+    // session line, so a console that comes back ends it too.
+    void setEndedSession(uint16_t id) { _endedSession = id; }
+    // `game session` commands taken since boot: a console that sends one
+    // still runs the session.
+    uint32_t sessionCmds() const { return _sessionCmds; }
+    // The program on the cable, as its `link hello` names it (`client`);
+    // "" when it names none.
+    const char* client() const { return _client; }
+    // "Laptop trennen" at the hub (owner, 2026-12-08): the link closes now
+    // and `link hello` gets `link_closed` for ms.
+    void closeFor(uint32_t ms, uint32_t now) {
+        _closedUntil = now + ms;
+        if (!_closedUntil) _closedUntil = 1;
+        if (_active) _close();
+    }
+    // ms until the link takes `link hello` again, 0 = it takes it now.
+    uint32_t closedMs(uint32_t now) const {
+        if (!_closedUntil || (int32_t)(_closedUntil - now) <= 0) return 0;
+        return _closedUntil - now;
+    }
 
     // ── For extensions ───────────────────────────────────────────────────────
     void emit(JsonDocument& d) { _enqueue(d); }
@@ -267,8 +296,9 @@ class Link : public Bridge::Listener {
         _enqueueRaw(line, len);
     }
 
+    // The console gets the holds only; a short press is the hub's (variant A).
     void onTeacher(uint16_t n, const uint8_t* mac, uint8_t key, bool hold) override {
-        if (!_gameOpen()) return;
+        if (!hold || !_gameOpen()) return;
         JsonDocument d;
         _head(d, "game", "teacher", ReqId{});
         char m[18];
@@ -332,7 +362,11 @@ class Link : public Bridge::Listener {
     bool _helloDone = false;
     bool _everBridge = false;
     bool _hub = false;
-    bool _hubLocal = false;  // setHubLocal
+    bool _hubLocal = false;      // setHubLocal
+    uint16_t _endedSession = 0;  // setEndedSession
+    uint32_t _sessionCmds = 0;   // sessionCmds()
+    uint32_t _closedUntil = 0;   // closeFor(), 0 = open
+    char _client[24] = "";       // client()
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _tiltLineAt = 0;  // the last `tilt` line
@@ -425,6 +459,14 @@ class Link : public Bridge::Listener {
         JsonDocument d;
         _head(d, "game", "hub", ReqId{});
         d["local"] = _hubLocal;
+        _enqueue(d);
+    }
+
+    void _sendEnded() {
+        JsonDocument d;
+        _head(d, "game", "hub", ReqId{});
+        d["did"] = "end";
+        d["session"] = _endedSession;
         _enqueue(d);
     }
 
@@ -796,6 +838,8 @@ class Link : public Bridge::Listener {
         d["active"] = active;
         d["anonymity"] = _hiddenWanted ? "hidden" : "secret";
         d["ask"] = active && _bridge->asking();
+        // The room colour (owner, 2026-12-10), as the devices show it.
+        if (const char* c = room::apiName(_bridge->roomColor())) d["color"] = c;
         _enqueue(d);
     }
 
@@ -927,6 +971,20 @@ class Link : public Bridge::Listener {
                 _error(id, "version", "link", "hello", nullptr, "supported link version: 0");
                 return;
             }
+            if (uint32_t left = closedMs(now)) {
+                char msg[72];
+                snprintf(msg, sizeof(msg), "the link was closed at the hub; it opens in %lu s",
+                         (unsigned long)((left + 999) / 1000));
+                _error(id, "link_closed", "link", "hello", nullptr, msg);
+                return;
+            }
+            // The program on the cable names itself (owner, 2026-12-08).
+            JsonVariantConst client = o["client"];
+            const char* name = client.is<const char*>() ? client.as<const char*>() : "";
+            size_t n = 0;
+            for (; name[n] && n < sizeof(_client) - 1; n++)
+                _client[n] = name[n] >= 0x20 && name[n] < 0x7F ? name[n] : '?';
+            _client[n] = '\0';
             // A participant in a session keeps its role: the link answers,
             // but the device does not become the bridge (a laptop it charges
             // on, say). Leaving the session restarts it.
@@ -964,6 +1022,10 @@ class Link : public Bridge::Listener {
             // and direct mode keep the channel, goodbyes come as `game bye`
             // (2026-12-10).
             caps.add("latejoin");
+            // "room": invites carry the room colour, the session line names it
+            // (`color`), a buzz press joins the nearest room (2026-12-10).
+            caps.add("room");
+            if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
@@ -982,6 +1044,8 @@ class Link : public Bridge::Listener {
             _enqueue(d);
             // The hub runs a session of its own: the console waits.
             if (_hubLocal) _sendHubLocal();
+            // A session of the console's ended at the hub: before the session line.
+            if (_endedSession) _sendEnded();
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
             if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
@@ -1082,6 +1146,7 @@ class Link : public Bridge::Listener {
         switch (_bridge->session((uint16_t)session, (uint8_t)channel, (uint16_t)fleet,
                                  login.as<bool>(), now)) {
             case Bridge::Err::None:
+                _sessionCmds++;
                 _hiddenMode();  // the running round keeps its mode
                 _hiddenWanted = hidden;
                 _bridge->setAsk(login.as<bool>() && ask.is<bool>() && ask.as<bool>());

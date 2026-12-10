@@ -24,9 +24,14 @@ Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd
 ### The hub's name
 
 Each hub has a name: the title of its Hub tab and the name the other hubs
-show (`HubSync`). A hub that still has the default
-`light-` name takes one of Hubi, Hubsi, HubiQui, Hubo, Hubert, Hubine,
-Hubbel and Hubertine at its next start, picked by the last byte of its MAC.
+show (`HubSync`). Outside a session it leads the header, followed by
+"KEINE SITZUNG" where that fits beside the rest of the header. A hub that still has the default
+`light-` name takes a name from the factory at its next start: one of
+Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
+Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
+Hubelino, picked by the last three bytes of its MAC, so hubs with
+neighbouring MACs get different names. A hub that kept the factory name of
+the firmware before 2026-12-10 takes its new one once.
 To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
 two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
 at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
@@ -55,10 +60,15 @@ round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
 a button sent something. At the far right sits the logo (the card's, else
 the ring); tapping it opens Info: what the hub does, its firmware, role,
-network, SD card and whether a laptop is connected. Rows that open a choice
+network, SD card and which program is on the cable (Konsole, Brücke, or the
+name it gives). SD! left of the logo says that the session log could not
+write a row; Info then shows "steckt, Fehler". Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
 from the card ("Löwe"), else the name from their network name.
+
+A tap frames what it hit in white at once; the page with the result
+follows right after.
 
 The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. With figures on the SD card (see
@@ -83,7 +93,10 @@ for a teacher device. Anonymous devices stay neutral with their number.
 
 The hub counts its rounds 1, 2, 3 in the session. It stores the session:
 after a restart it continues the same session, the devices come back with
-their numbers and the rounds go on counting.
+their numbers and the rounds go on counting. When within a minute after
+the restart no device of the session comes back and no console sends it,
+the hub ends the session and closes its folder in the session log (owner,
+2026-12-08).
 
 For a spontaneous session without prepared questions, ask the question
 aloud or write the answers on the board and pick the matching round: Ja /
@@ -175,6 +188,10 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 id per line. On the ESP32-S3 hub eject the drive on the laptop before the
 session, so the hub can write to the card.
 
+When a row cannot be written, the header shows SD! and the hub tries again
+every 5 seconds; after the first failure it mounts the card again. A card
+put in while the hub runs: Info, "SD neu einlesen".
+
 ### Battery of the devices
 
 Each device row shows the battery: on battery the percent and the runtime
@@ -225,16 +242,23 @@ runs its quizzes, and the hub hides the quiz mode.
    and a category. "Alle Kategorien" mixes every
    category except the IT specialist ones and skips the last three
    categories asked.
-3. A new session first opens the login: players press a key, then "Erste
-   Frage".
+3. Between two questions the hub shows the question it offers next with
+   its answers, how many questions are still open, and the time per
+   question (ohne, 15 s, 30 s or 60 s; it applies to every question until
+   changed and runs out by closing the question). "Frage stellen" asks it.
+   A new session first opens the login: players press a key.
 4. The hub shows the question and the answers on the cross at their
    directions and colours (up green, right blue, down red, left yellow), to
    read out or to draw on the board. The centre counts who has answered.
 5. "Auflösen" closes the question and shows the right answer and the
    solution, "Nächste Frage" asks the next one, "Andere Runde" picks a round
    of another kind (and ends the quiz mode), "Stopp" ends the quiz mode and
-   keeps the session. Held on the teacher device: buzz = Auflösen, Right =
-   Nächste Frage.
+   keeps the session. The teacher device runs the same steps, see "Teacher
+   device".
+
+A question counts as played once it was asked and the hub went on after
+it closed. A question offered and passed over, or taken back while open,
+stays open.
 
 | Level | Questions |
 |---|---|
@@ -272,9 +296,37 @@ only as a power supply. While that session runs:
   lines stay off the cable ([usb-link.md](usb-link.md), "The hub's own
   session")
 - "Sitzung beenden" at the hub ends it. The console then takes the cable
-  again with its own session, if it has one.
+  again with its own session, if it has one, and opens login for the
+  devices.
 
 A session the hub started keeps this after a restart of the hub.
+
+"Sitzung beenden" at the hub also ends a session the console started, and
+the hub keeps that end: a console that was away (cable out, laptop asleep)
+ends the session when it comes back instead of opening it again.
+
+Info names the program on the cable and offers "Laptop trennen": the cable
+stays closed for 60 seconds, for example when a forgotten program on the
+laptop holds it. Close that program on the laptop within that time.
+
+### Settings of the console
+
+A console that publishes its settings (owner, 2026-12-10, for example
+whether players vote for topics) shows them at the hub:
+
+- The header shows three sliders in place of "KONSOLE": a tap opens the
+  settings on every page. On Live without a session the line "KONSOLE" does
+  the same.
+- Each setting is a row with its name and value: a switch, or minus and plus
+  for a number, or arrows for a choice. Six rows fit on a page; with more,
+  the arrows below turn the pages.
+- A tap sends the new value to the console. The value stays grey until the
+  console takes it; if it does not, the console's value comes back after
+  3 s.
+
+The hub shows what the console names and stores none of it; the console
+keeps its settings. Without the console on the cable, the settings are gone
+from the hub ([usb-link.md](usb-link.md), "Settings of the client").
 
 ### Set up the network
 
@@ -286,8 +338,12 @@ Live says "Noch kein Funknetz":
    Every device without a key in radio reach takes it.
 2. More devices later: Hub, Funknetz, "Schlüssel verteilen" offers the key
    again for 10 seconds.
-3. A device that has the key of another network: Geräte, Alle Geräte, Gerät
-   aufnehmen.
+3. A device without a key: Geräte, Alle Geräte, Gerät aufnehmen. A hub
+   taken in this way shows Mitte and the four directions as buttons; tap
+   them in the order the other hub shows.
+4. A device that has the key of another network: at a hub of that network
+   tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
+   key and restarts without one; then take it in as in 3.
 
 When the hub heard another network in the last minute it creates no key of
 its own: take it into that network at the other hub with Gerät aufnehmen.
@@ -305,6 +361,7 @@ Tap a device on the Geräte tab:
 | Anonym | plays anonymously in this session |
 | Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
+| Herholen | shown for a device that plays in another room ("spielt bei Hubi (Gelb)"): after a confirmation it leaves the session there and joins this one ([Rooms](#rooms)) |
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
@@ -312,6 +369,7 @@ Tap a device on the Geräte tab:
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
 | Mehr > Ladeziel | charges to about 80 % or full, with how long a full charge lasts in a session; outside a session |
+| Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 The list shows each device's firmware version beside its name, and
@@ -328,11 +386,23 @@ it visible.
 
 ## Teacher device
 
-The teacher device plays in rounds like every device and counts nowhere.
-Held for 0.8 s its keys run the session: Right = the same kind of round
-again, buzz = close the round, a direction in a closed round with answers =
-that answer is right. With the console connected the console decides what
-the held keys do. Add one
+The teacher device is the hub's remote (owner, 2026-12-08). It plays in no
+round. Without a console each press acts at once; Buzz leads a question
+through four stages and the centre key (Mitte) goes one stage back:
+
+| Stage | Devices | Buzz | Mitte | Directions |
+|---|---|---|---|---|
+| Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Buzz startet" on Live) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
+| Offen | the round | close it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | – |
+| Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
+| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | – |
+
+On the teacher device the keys that act light white: Buzz, Left and Right
+in Bereit, Mitte in a round, and in a closed choice without its answer the
+answer keys in their colours. Each press flashes the column. A key held for
+0.8 s goes to the console (see usb-link.md, "Teacher device"); the column
+fills while it is held. With the console connected the console decides what
+the held keys do and the hub leaves the presses alone. Add one
 with "Lehrer hinzufügen":
 
 - from the list,
@@ -341,21 +411,32 @@ with "Lehrer hinzufügen":
   shows, in that order, on the buzzer that should become the teacher
   device. A wrong key starts the sequence again.
 
+A teacher device belongs to the hub that made it the teacher (owner,
+2026-12-10): without a press it joins only that hub's sessions. A teacher
+device made by a console or an older hub joins the nearest room once it
+heard the invites for 2.5 s.
+
 ## Several hubs
 
 One hub leads, the others read along. Each hub has a role, kept over
 restarts. Set it on the Hub tab: tap the row "Rolle". With a second main
-hub in reach, Live offers "Dieses Gerät zum Tutor-Hub machen", and a tutor
-hub without a main hub offers "Zum Haupt-Hub machen".
+hub in reach, Live offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
+and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
 | Role | What it does |
 |---|---|
 | Haupt-Hub (main hub, the default) | starts the session, the quiz mode and the mesh analysis, takes the console's session, is the root of the mesh, writes the session log |
 | Tutor-Hub | shows the main hub's session live and sends its actions to the main hub |
 
-Keep one main hub per room and make every further hub a tutor hub. Connect
-the console to the main hub. Keep the hubs on the same radio channel (Hub,
-Funknetz shows it in a session): connect them to the same WLAN.
+The role shows at first sight. A tutor hub draws its header and tab bar as
+a light band in the look's ink, with TUTOR and the session number at the
+left and the logo in ink. A main hub keeps the dark header; while a tutor
+hub follows it, an amber HAUPT tag stands before the session number.
+
+Keep one main hub per room and make every further hub in that room a tutor
+hub. Connect the console to the main hub. Connect the hubs to the same WLAN. A hub without WiFi finds the channel
+of the others by itself ([Mesh routing](mesh-routing.md), "Finding a
+hub").
 
 A main hub that runs a session, its own or the console's, keeps its role:
 end the session first. A console on the cable without a session does not
@@ -367,8 +448,8 @@ block the change.
   members and, when the main hub has one, the round's question. After the
   members come the devices only the tutor hub hears. Anonymous devices come
   without name and figure, as on the main hub.
-- The header shows TUTOR. Before the main hub's session starts, Live shows
-  the main hub's name.
+- The header and tab bar are the light band of the tutor hub. Before the
+  main hub's session starts, Live shows the main hub's name.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
   Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
@@ -377,7 +458,20 @@ block the change.
   for a round that has moved on by then is dropped, so two people tapping at
   once start one round, not two.
 - Only the main hub ends the session, switches Verborgen and Geheim and
-  Figuren, starts the quiz mode, picks a group and updates all devices.
+  Figuren, starts the quiz mode, picks a group and updates all devices. The
+  tutor hub leaves out these buttons; the session sheet and Einstellungen
+  show the main hub's choice as text.
+- In their place the tutor hub has its own:
+  - "Wer fehlt" lists the session's players out of reach and, in an open
+    round that is not anonymous, the ones in reach without an answer.
+    "Blinken" lets a device blink for 20 s. Live shows it beside "Runde
+    starten" and "Runde schließen" with the count; tapping "… fehlt" under
+    the count opens it too.
+  - "Zuruf an …" sends Zeit!, Pause?, Technik or Komm mal to the main hub.
+    The main hub shows it with the tutor hub's name in amber over the
+    device strip until someone taps it there; a new call replaces it, the
+    end of the session takes it down. With the console, Live has "Zuruf"
+    beside "Eigene Runde".
 - Light on or off for all, pairing and a device's equipment act from the
   tutor hub directly.
 - Geräte, Alle Geräte shows the mesh analysis the main hub runs; its tree
@@ -387,8 +481,9 @@ block the change.
 
 | Case | What the hubs do |
 |---|---|
-| Two main hubs in reach, no session | neither starts a session, the quiz mode or the mesh analysis; Live names the other one and offers "Dieses Gerät zum Tutor-Hub machen" |
-| A second main hub comes into reach of a running session | the session goes on; the second hub starts none |
+| Two main hubs in reach, no session, neither with a room of its own | neither starts a session, the quiz mode or the mesh analysis; Live names the other one and offers "Tutor-Hub von …" and "Eigener Raum" |
+| A second main hub comes into reach of a running session | the session goes on; the second hub starts none until one of them keeps its own room |
+| Two main hubs, one with its own room | each leads its own session in its own colour; neither starts the mesh analysis while the other is in reach |
 | Console at a tutor hub | `game session` and `mesh test` answer `hub_role` ([usb-link.md](usb-link.md#errors)); connect the console to the main hub |
 | Console at the main hub | the console leads, the tutor hub shows its session as on the main hub |
 | Tutor hub without a main hub in reach | Live shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
@@ -397,6 +492,46 @@ block the change.
 
 Run one console or one hub session per room: a buzzer or lamp with a
 console at its USB port leads a session of its own as well.
+
+## Rooms
+
+Each main hub is a room with a colour of its own (owner, 2026-12-10). Two
+rooms of one kit can run side by side, for two halls or two groups behind a
+wall.
+
+- **Colour.** A hub's colour comes from its MAC; change it under Hub,
+  Einstellungen, Raumfarbe, outside a session. The header shows it as a
+  bar before the name or the session number. A tutor hub shows its main
+  hub's colour.
+- **On the devices.** The invite ring pulses in the colour of the room a
+  buzz press joins. A member shows its room's colour when it is admitted and
+  for 1.5 s when Mitte is pressed between rounds. A device of an older
+  bridge pulses blue.
+- **Which room a press joins.** A device collects the invites of 2.5 s:
+  one heard straight from its hub wins over one passed on by other devices,
+  then the stronger one. The last heard no longer decides.
+- **A second room.** With another main hub in reach, Live offers "Tutor-Hub
+  von …" (same room: this hub becomes that hub's tutor hub and follows only
+  it) and "Eigener Raum" (another room: this hub keeps its own room, kept
+  over restarts, and takes a colour no other room in reach has). Hub, Rolle
+  shows "Haupt-Hub · eigener Raum". Making the hub a tutor hub ends its own
+  room.
+- **Where a device plays.** While another room runs a session in reach,
+  each main hub sends its members, and the other hub shows such a device as
+  "spielt bei Hubi (Gelb)" in place of "bereit" or "weg". Bereit counts it
+  no more and names the other room: "nebenan Hubi (Gelb)".
+- **Fetch a device.** Herholen on such a device: it says goodbye in the
+  other session, restarts and joins this one. The other hub sees it leave at
+  once.
+- **Radio.** Each session uses its own route through the mesh: a device
+  forwards only its own session's frames and picks a parent in its own
+  session ([Mesh routing](mesh-routing.md)).
+
+| Case | What happens |
+|---|---|
+| A player walks into the other room | stays in its session while it hears its hub; after 10 s without its hub and with the other room's invite it leaves; a buzz press then joins the nearest room |
+| A device joined the wrong room | the right hub shows "spielt bei …"; Herholen brings it over, or Buzz and Mitte held 3 s on the device and a buzz press near the right hub |
+| A device of another kit | at a hub of that kit: Mehr, Netz abgeben; then Gerät aufnehmen here |
 
 ## Look and figures from the SD card
 

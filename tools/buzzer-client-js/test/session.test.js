@@ -8,8 +8,11 @@ test('session: players join and hub.state follows the events', async (t) => {
   const hub = await open(bridge.url);
   t.after(() => hub.close());
   assert.deepEqual(await hub.sim.add({ count: 3, named: true }), { added: 3 });
-  assert.deepEqual(await hub.openSession({ channel: 3 }), { active: true, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0 });
-  assert.deepEqual(hub.state.session, { active: true, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0 });
+  const opened = await hub.openSession({ channel: 3 });
+  const id = opened.id;
+  assert.ok(Number.isInteger(id) && id > 0, 'the session names its number');
+  assert.deepEqual(opened, { active: true, id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green' });
+  assert.deepEqual(hub.state.session, { active: true, id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green' });
   const players = await joined(hub, 3);
   assert.deepEqual(
     players.map((p) => p.number),
@@ -22,7 +25,7 @@ test('session: players join and hub.state follows the events', async (t) => {
   assert.equal(hub.state.session.login, false);
   assert.equal((await hub.setAnonymity('secret')).anonymity, 'secret');
   assert.equal(hub.state.session.anonymity, 'secret');
-  assert.deepEqual(await hub.ask(true), { active: true, login: true, channel: 3, anonymity: 'secret', ask: true, admission: 'auto', fleet: 0 });
+  assert.deepEqual(await hub.ask(true), { active: true, id, login: true, channel: 3, anonymity: 'secret', ask: true, admission: 'auto', fleet: 0, color: 'green' });
   const changed = hub.waitFor('player.changed', (d) => d.number === 2, 2000);
   await hub.sim.press(2, 'down');
   assert.deepEqual(await changed, { number: 2, named: false, chosen: true });

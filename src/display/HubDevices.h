@@ -84,7 +84,9 @@ class HubDevices {
         if (o == HubDevOp::Info) {
             if (Known* k = _find(mac)) k->askedAt = now;
         }
-        return _fleet->command((fleet::Op)o, a, 0, targets, 1, now);
+        // A teacher device follows this hub's sessions (its room tag).
+        uint16_t pr = o == HubDevOp::Role ? _game->roomTag() : 0;
+        return _fleet->command((fleet::Op)o, a, pr, targets, 1, now);
     }
 
     // To every device (count 0).
@@ -93,9 +95,13 @@ class HubDevices {
     }
 
     // Asks a device to join the session; its join line carries "hub":true.
-    bool join(const uint8_t* mac, uint16_t session, uint8_t channel, uint32_t now) {
+    // move: it plays in another main hub's session and leaves that first
+    // (fleet op Move, owner 2026-12-10).
+    bool join(const uint8_t* mac, uint16_t session, uint8_t channel, uint32_t now,
+              bool move = false) {
         const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
-        if (!_fleet->command(fleet::Op::Join, channel, session, targets, 1, now)) return false;
+        fleet::Op o = move ? fleet::Op::Move : fleet::Op::Join;
+        if (!_fleet->command(o, channel, session, targets, 1, now)) return false;
         memcpy(_joinMac, mac, 6);
         _joinAt = now;
         _joinPending = true;

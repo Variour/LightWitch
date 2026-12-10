@@ -56,7 +56,7 @@ enum class Op : uint8_t {
     // Pair also reach devices in a game session.
     Identify = 6,   // arg: seconds the device blinks, 0 = stop
     Light = 7,      // arg: 0 LEDs dark, 1 lit again
-    Role = 8,       // arg: 1 teacher device, 0 player (stored)
+    Role = 8,       // arg: 1 teacher device, 0 player; pr: the hub's room tag (stored)
     Anonymous = 9,  // the device plays anonymously in its session
     Lage = 10,      // arg: game::Lage of the key mapping, 0 = the rounds decide
     Park = 11,      // arg: 1 parked (stored), 0 back
@@ -78,8 +78,16 @@ enum class Op : uint8_t {
     // dimmed). Until USB power comes on or the device restarts; also
     // reaches devices in a game session.
     Save = 19,
+    // pr: session, arg: channel. As Join, also from another session of the
+    // network: a member says goodbye there and joins this one after its
+    // restart (owner, 2026-12-10, a device that went to another room).
+    Move = 20,
+    // To listed devices only: the device leaves its session, deletes the
+    // network key and restarts without one, for another kit to take it in
+    // (owner, 2026-12-10). Also reaches devices in a game session.
+    Forget = 21,
 };
-static constexpr uint8_t kOpLast = 19;
+static constexpr uint8_t kOpLast = 21;
 
 // Pair: the directions of the sequence, in the device's current key mapping.
 static constexpr uint8_t kPairUp = 0, kPairRight = 1, kPairDown = 2, kPairLeft = 3;

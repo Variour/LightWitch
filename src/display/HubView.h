@@ -4,6 +4,7 @@
 
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
+#include "HubSettings.h"
 
 namespace display {
 
@@ -20,6 +21,9 @@ struct HubDev {
         Parked,    // offline mode: dark, listens only to the hub
         Updating,  // fleet update running
         Gone,      // not heard for HubDevices::kGoneMs
+        // In another main hub's session (owner, 2026-12-10; HubSync, from
+        // that hub's member list): room = its index in HubView::rooms.
+        Elsewhere,
     };
     uint8_t mac[6];
     uint16_t n;       // number, 0 = none
@@ -29,6 +33,7 @@ struct HubDev {
     // The figure the player picked (owner, 2026-12-08: neutral devices), 0 =
     // none or anonymous. Shown in place of nameNo and n where set.
     uint8_t avatar;
+    uint8_t room;    // State::Elsewhere: index in HubView::rooms
     uint8_t pickAt;  // pick round: the figure under its frame, 0 = none
     uint8_t mark;    // pick round: its frame's colour mark (QuizMarks), game::kNoMark = none
     State state;
@@ -132,6 +137,11 @@ struct HubView {
     // console on the cable waits until it ends (consoleWaits; console false).
     bool local = false;
     bool consoleWaits = false;
+    // The program on the cable, as its `link hello` names it ("" = none named).
+    char linkClient[24] = "";
+    uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
+    uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
+    bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -188,6 +198,10 @@ struct HubView {
     uint16_t order[kOrder] = {};  // race: numbers by arrival
     uint8_t orderCount = 0;
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
+    uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
+    // Ready, no quiz: the kind of round the teacher device starts next
+    // (HubPreset), 0xFF = the hub does not take the teacher's keys.
+    uint8_t teacherOffer = 0xFF;
 
     // Pick round (owner, 2026-12-08): the figures 1-pickCount on a grid of
     // pickCols columns, a frame per device (HubDev pickAt, mark).
@@ -209,7 +223,11 @@ struct HubView {
     uint8_t quizCat = kQuizAll;
     uint16_t quizNo = 0;      // questions asked in this quiz
     bool quizAsking = false;  // the round shows the quiz question quizQ
+    // Ready between two questions (owner, 2026-12-08): quizQ is the question
+    // offered next, not asked yet.
+    bool quizOffer = false;
     bool quizEmpty = false;   // no question left for the category and level
+    uint8_t quizSeconds = 0;  // time per quiz question, 0 = none
     struct QuizCat {
         uint8_t id;
         uint16_t open, total;  // at quizLevel: not played yet, all
@@ -222,12 +240,16 @@ struct HubView {
     // The question the running round asks: the quiz mode's or the one the
     // console sent (`hub question`), nullptr = unknown.
     const QuizQuestion* roundQ = nullptr;
+    // The settings the console on the cable shows here (`hub settings`,
+    // owner 2026-12-10), nullptr = none.
+    const HubSettings* settings = nullptr;
 
     // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
     // "" = the top level; every level with its last part and depth.
     static constexpr uint8_t kGroups = 48;
     const char* group = "";
     bool groupCard = false;
+    bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -268,6 +290,11 @@ struct HubView {
     bool netOther = false;     // another network was heard in the last minute
     uint8_t netKeyless = 0;    // devices without a key heard in the last 2 min
     uint8_t netId[2] = {};     // the network's id, with joinKeyed
+    // This hub joins another hub's network (its "Gerät aufnehmen"): the
+    // person taps Mitte, then the directions that hub shows (HubCmd KeyIn).
+    uint8_t keyInLen = 0;    // directions asked for, 0 = no input
+    uint8_t keyInStep = 0;   // 0 none yet, 1 Mitte, then one per direction
+    bool keyInDone = false;  // the whole sequence came just now
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
@@ -286,7 +313,31 @@ struct HubView {
     bool otherMain = false;    // main: another main hub is in reach
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
-    uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
+    // Rooms (owner, 2026-12-10; docs/hub.md "Rooms"): this hub's room colour
+    // (game::room, src/game/RoomColor.h; a tutor hub shows its main hub's),
+    // whether it keeps its own room beside other main hubs, and the other
+    // main hubs in reach, each a room. otherMain stays for a main hub in
+    // reach that is no room of its own while this one is none either.
+    struct Room {
+        uint8_t mac[6];
+        char name[16];
+        uint8_t color;     // game::room, 0 = an older hub
+        uint16_t session;  // 0 = none running
+        bool ownRoom;
+        bool followed;  // tutor: the main hub it follows
+    };
+    static constexpr uint8_t kRooms = 4;
+    uint8_t roomColor = 0;
+    bool ownRoom = false;
+    uint8_t roomCount = 0;
+    Room rooms[kRooms] = {};
+    uint8_t roleLock = 0;  // 0: the role may change, 1: a session runs on this hub
+    // Main hub: the last call of a tutor hub (owner, 2026-12-10, "Zuruf"),
+    // shown until tapped. callNo counts the calls (0 = none yet); call is
+    // its HubCmd::Kind::Call value, 0 = none or the session ended.
+    uint8_t callNo = 0;
+    uint8_t call = 0;
+    char callFrom[16] = {};  // the tutor hub's name
     // The hub's own update runs (GameManager::updating): no session starts.
     bool updating = false;
     int8_t updatePct = -1;  // download progress 0-100, -1 before the download
@@ -439,7 +490,7 @@ struct HubCmd {
         Back,
         Device,  // mac; a: HubDevOp, b: argument
         Remove,  // mac: out of the session
-        Add,     // mac: into the session
+        Add,     // mac: into the session; b: 1 it plays in another main hub's session
         Mesh,    // a: meshnet::TestMode
         PairStart,
         PairStop,
@@ -461,7 +512,9 @@ struct HubCmd {
         Equip,      // mac; a: caps::kEquip* entry, b: value
         JoinStart,  // take in a device without the network key (HubView join*)
         JoinStop,
-        Role,      // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync)
+        // a: game::kHubRoleMain | game::kHubRoleTutor (HubSync); mac: for
+        // the tutor role the main hub to follow, zero = the one in reach
+        Role,
         NetSetup,  // creates the network key if there is none, offers it for 10 s
         // a: fleet::Target, to every device outside a session (devices in a
         // session keep theirs)
@@ -473,6 +526,19 @@ struct HubCmd {
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
         HubName,        // this hub's name, to the name typed (HubUi::takeText)
+        KeyIn,          // a: 0 Mitte, 1-4 up, right, down, left (HubView keyIn*)
+        QuizTime,       // a: seconds per quiz question, 0 = none
+        LaptopOff,      // "Laptop trennen": the USB link closes for 60 s
+        SdRemount,      // mounts the SD card again (pulled or put in)
+        // a: index in HubView::settings, b: the value picked (int16_t), mac[0]
+        // and mac[1]: the list's gen (low, high byte)
+        Setting,
+        // Tutor hub: a call to the main hub's screen (HubSync, HubView::call);
+        // a: 1 Zeit!, 2 Pause?, 3 Technik, 4 Komm mal
+        Call,
+        RoomColor,  // a: game::room colour of this hub's room (main hub)
+        // a: 1 this main hub keeps its own room beside other main hubs, 0 not
+        OwnRoom,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -498,6 +564,12 @@ enum class HubDevOp : uint8_t {
     Info = 13,
     AutoUpdate = 17,  // b: 1 on, 0 off
     Save = 19,        // b: power saving 0 off, 1 gentle, 2 strong; also in a session
+    // From another main hub's session into this hub's (HubDevices::join);
+    // the device says goodbye there first.
+    Move = 20,
+    // The device gives up the network key and restarts without one, for
+    // another kit to take it in (owner, 2026-12-10).
+    Forget = 21,
 };
 
 }  // namespace display

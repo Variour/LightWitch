@@ -2,11 +2,14 @@
 #include <Adafruit_NeoPixel.h>
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <vector>
 
+#include "FlashGuard.h"
 #include "LedDriver.h"
+#include "TemporalDither.h"
 
 class Ws2812bDriver : public LedDriver {
    public:
@@ -20,6 +23,9 @@ class Ws2812bDriver : public LedDriver {
     // frame, so a bright frame after a dark one (or after the LED rail comes
     // up) ramps up over a few frames instead of one step.
     static constexpr uint32_t CAP_SLEW_MA_PER_FRAME = 50;
+    // With temporal dithering, the same ramp per millisecond as 50 mA per
+    // frame at 100 Hz.
+    static constexpr uint32_t CAP_SLEW_MA_PER_MS = 5;
 
     void setup(uint8_t dataPin, uint16_t numLeds, ColorOrder order = ColorOrder::GRB) {
         _pin = dataPin;
@@ -37,9 +43,39 @@ class Ws2812bDriver : public LedDriver {
         _neo->show();
     }
 
+    // Temporal dithering (TemporalDither.h): from now on a task of its own
+    // sends the frame every periodMs, each channel's fraction spread over
+    // the frames, and show() only hands the drawn frame to that task. The
+    // task also applies the current cap, sends again after the rail comes
+    // back and every setRefreshMs(), and takes turns with flash operations
+    // (FlashGuard.h). Call once, after begin().
+    bool startTemporalDither(uint8_t periodMs) {
+        if (_task || !_neo || periodMs == 0 || !flashguard::begin()) return false;
+        size_t n = (size_t)_numLeds * 3;
+        _back.assign(n, 0);
+        _front.assign(n, 0);
+        _work.assign(n, 0);
+        _acc.resize(n);
+        for (uint16_t i = 0; i < _numLeds; i++)
+            for (uint8_t c = 0; c < 3; c++) _acc[(size_t)i * 3 + c] = dither::temporalStart(i);
+        _periodMs = periodMs;
+        _fineOutput = true;
+        if (xTaskCreate(_outputTask, "led_out", kOutputStack, this, kOutputPriority, &_task) !=
+            pdPASS) {
+            _fineOutput = false;
+            _task = nullptr;
+            return false;
+        }
+        return true;
+    }
+
     // While the LED rail is down, the frame stays in the buffer and goes out
     // with the show() after setRailPowered(true).
     void show() override {
+        if (_fineOutput) {
+            _publish();
+            return;
+        }
         _shownSinceService = true;
         if (!_railPowered) return;
         _syncCurrentLimit();
@@ -49,6 +85,11 @@ class Ws2812bDriver : public LedDriver {
     }
 
     void off() override {
+        if (_fineOutput) {
+            std::fill(_back.begin(), _back.end(), 0);
+            _publish();
+            return;
+        }
         _syncCurrentLimit();
         if (_limitMa) memset(_frame.data(), 0, _frame.size());
         _shownCounts = 0;
@@ -59,12 +100,13 @@ class Ws2812bDriver : public LedDriver {
 
     void setRailPowered(bool powered) override {
         _railPowered = powered;
-        if (!powered) _shownCounts = 0;
+        if (!powered && !_fineOutput) _shownCounts = 0;
     }
 
     // Continues a slew-limited ramp for frames that are not redrawn (static
     // patterns), one step per render tick.
     void service() override {
+        if (_fineOutput) return;
         if (_rampPending && _railPowered && !_shownSinceService)
             show();
         else if (_refreshMs && _railPowered && millis() - _lastShowMs >= _refreshMs)
@@ -76,10 +118,15 @@ class Ws2812bDriver : public LedDriver {
 
     uint16_t pixelCount() const override { return _numLeds; }
 
-    void setColorOrder(ColorOrder order) override { _order = order; }
+    void setColorOrder(ColorOrder order) override {
+        portENTER_CRITICAL(&_mux);
+        _order = order;
+        portEXIT_CRITICAL(&_mux);
+    }
 
     // Safe to call from any task: the new cap takes effect on the next write
-    // or show(), which run on the render (loop) task.
+    // or show(), which run on the render (loop) task, or with temporal
+    // dithering on the next output frame.
     void setCurrentLimitMa(uint16_t mA) override { _requestedLimitMa.store(mA); }
 
    protected:
@@ -114,6 +161,17 @@ class Ws2812bDriver : public LedDriver {
         _neo->setPixelColor(idx, a, bb, c);
     }
 
+    void writePixelFine(uint16_t idx, uint16_t r, uint16_t g, uint16_t b) override {
+        if (!_fineOutput) {
+            LedDriver::writePixelFine(idx, r, g, b);
+            return;
+        }
+        if (idx >= _numLeds) return;
+        _back[(size_t)idx * 3] = r;
+        _back[(size_t)idx * 3 + 1] = g;
+        _back[(size_t)idx * 3 + 2] = b;
+    }
+
    private:
     uint8_t _pin = 25;
     uint16_t _numLeds = 1;
@@ -132,9 +190,91 @@ class Ws2812bDriver : public LedDriver {
     uint32_t _shownCounts = 0;
     bool _rampPending = false;
     bool _shownSinceService = false;
-    bool _railPowered = true;
+    std::atomic<bool> _railPowered{true};
     uint16_t _refreshMs = 0;
     uint32_t _lastShowMs = 0;
+
+    // Temporal dithering (startTemporalDither). The render task draws into
+    // _back (RGB, 8.8) and show() copies it to _front; the output task copies
+    // _front to _work, caps it and sends it. _mux guards _front and _order.
+    static constexpr uint32_t kOutputStack = 4096;
+    static constexpr UBaseType_t kOutputPriority = 3;  // above loop(): steady timing
+    TaskHandle_t _task = nullptr;
+    portMUX_TYPE _mux = portMUX_INITIALIZER_UNLOCKED;
+    uint8_t _periodMs = 0;
+    std::vector<uint16_t> _back;
+    std::vector<uint16_t> _front;
+    std::vector<uint16_t> _work;  // output task only
+    std::vector<uint8_t> _acc;    // output task only: sigma-delta error per channel
+    uint32_t _shownFine = 0;      // output task only: channel sum shown, 8.8
+    bool _sent = false;           // output task only: the LEDs hold the NeoPixel buffer
+
+    void _publish() {
+        portENTER_CRITICAL(&_mux);
+        memcpy(_front.data(), _back.data(), _back.size() * sizeof(uint16_t));
+        portEXIT_CRITICAL(&_mux);
+    }
+
+    static void _outputTask(void* arg) {
+        auto* self = static_cast<Ws2812bDriver*>(arg);
+        TickType_t period = pdMS_TO_TICKS(self->_periodMs);
+        if (period == 0) period = 1;
+        TickType_t last = xTaskGetTickCount();
+        for (;;) {
+            self->_outputFrame();
+            vTaskDelayUntil(&last, period);
+        }
+    }
+
+    // One output frame: nothing while the rail is down; else the cap, one
+    // sigma-delta step per channel, and a send when a value changed, after
+    // the rail came back, or every _refreshMs. While a flash operation holds
+    // the turn, the send waits for the next frame.
+    void _outputFrame() {
+        portENTER_CRITICAL(&_mux);
+        memcpy(_work.data(), _front.data(), _front.size() * sizeof(uint16_t));
+        ColorOrder order = _order;
+        portEXIT_CRITICAL(&_mux);
+        if (!_railPowered) {
+            _shownFine = 0;
+            _sent = false;
+            return;
+        }
+        uint16_t limitMa = _requestedLimitMa.load();
+        if (limitMa) {
+            constexpr uint32_t kFinePerMa = 255u * 256u / CHANNEL_FULL_SCALE_MA;
+            uint32_t cap = (uint32_t)limitMa * kFinePerMa;
+            uint32_t slewed = _shownFine + CAP_SLEW_MA_PER_MS * _periodMs * kFinePerMa;
+            _shownFine = dither::capFrame(_work.data(), _work.size(), slewed < cap ? slewed : cap);
+        } else {
+            _shownFine = 0;
+            for (uint16_t v : _work) _shownFine += v;
+        }
+        uint8_t* p = _neo->getPixels();
+        bool changed = !_sent;
+        for (uint16_t i = 0; i < _numLeds; i++) {
+            size_t k = (size_t)i * 3;
+            uint8_t r = dither::temporal(_work[k], i, _acc[k]);
+            uint8_t g = dither::temporal(_work[k + 1], i, _acc[k + 1]);
+            uint8_t b = dither::temporal(_work[k + 2], i, _acc[k + 2]);
+            uint8_t a, bb, c;
+            applyColorOrder(order, r, g, b, a, bb, c);
+            if (p[k] != a || p[k + 1] != bb || p[k + 2] != c) changed = true;
+            p[k] = a;
+            p[k + 1] = bb;
+            p[k + 2] = c;
+        }
+        uint32_t now = millis();
+        if (!changed && !(_refreshMs && now - _lastShowMs >= _refreshMs)) return;
+        if (!flashguard::take()) {
+            _sent = false;
+            return;
+        }
+        _neo->show();
+        flashguard::give();
+        _lastShowMs = now;
+        _sent = true;
+    }
 
     // Applies a cap change from setCurrentLimitMa() on the render task. The
     // NeoPixel buffer holds 3 bytes per pixel in call (= wire) order for

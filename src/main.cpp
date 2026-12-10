@@ -160,6 +160,10 @@ static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's 34 LEDs
 static bool meshTestShown = false;
 #endif
 static bool _otaActive = false;
+#if FEATURE_GAME
+static constexpr uint32_t HUB_SEEK_TICK_MS = 10;
+static uint32_t _lastHubSeekMs = 0;
+#endif
 
 // Last-published battery reading, so mqtt/mesh-telemetry pushes only fire on
 // an actual change instead of every slow tick.
@@ -634,6 +638,43 @@ static void leaveGameQuiet() {
 }
 #endif
 
+#if FEATURE_GAME
+// Finding a hub on any channel (src/mesh/HubSeek.h): what the radio may do now.
+static hubseek::Env hubSeekEnv() {
+    hubseek::Env e;
+    uint8_t ch = 0;
+    wifi_second_chan_t second;
+    if (esp_wifi_get_channel(&ch, &second) == ESP_OK) e.radio = ch;
+    e.wifi = WiFi.status() == WL_CONNECTED;
+    e.keyed = coreManager && coreManager->keyed();
+    e.stay = gameSession.gatewayActive();
+    const Updater::State upd = Updater::status().state;
+    const bool apClient = (WiFi.getMode() & WIFI_MODE_AP) && WiFi.softAPgetStationNum() > 0;
+    e.free = !wifiElection.isAttempting() && !wifiElection.awaitingApConfirm() &&
+             !wifiElection.holding() && !_otaActive &&
+             (upd == Updater::State::Idle || upd == Updater::State::Error) &&
+             !gameSession.updating() && !fleetManager.updateRunning() &&
+             !(meshRouter && meshRouter->testActive()) && !SoftAp::maintenanceOpen() && !apClient;
+    return e;
+}
+
+static void setupHubSeek() {
+    ChannelManager::GameIo io;
+    io.env = hubSeekEnv;
+    io.beacon = [](uint8_t home, uint8_t flags) {
+        // The update's TLS download gets the AES unit to itself.
+        const Updater::State upd = Updater::status().state;
+        if (upd == Updater::State::Checking || upd == Updater::State::Downloading) return;
+        coreManager->sendHub(home, flags);
+    };
+    io.wifiOff = []() { wifiElection.suspend(); };
+    io.wifiOn = [](const char* ssid, const uint8_t* bssid, uint8_t ch) {
+        wifiElection.resumeAt(ssid, bssid, ch);
+    };
+    channelMgr.setGame(FEATURE_DISPLAY != 0, io);
+}
+#endif
+
 // mDNS under the host name from the device name (src/config/HostName.h).
 static void startMdns() {
     char host[sizeof(DeviceConfig::deviceName) * 2];
@@ -775,15 +816,25 @@ void setup() {
     Config::load();
 #if FEATURE_DISPLAY
     // A hub gets a name from display::hubname in place of the default
-    // "light-" name (owner, 2026-12-08); a name given by hand stays.
+    // "light-" name (owner, 2026-12-08); a name given by hand stays. Once
+    // per hub, the first factory name gives way to the current one (NVS
+    // hubname/v).
     {
         uint8_t mac[6] = {};
         esp_read_mac(mac, ESP_MAC_BASE);
         char def[sizeof(DeviceConfig::deviceName)];
         snprintf(def, sizeof(def), "light-%02x%02x%02x", mac[3], mac[4], mac[5]);
-        if (strcmp(Config::get().deviceName, def) == 0) {
-            strlcpy(Config::get().deviceName, display::hubname::factoryName(mac),
-                    sizeof(Config::get().deviceName));
+        bool renew = false;
+        Preferences p;
+        if (p.begin("hubname", false)) {
+            renew = p.getUChar("v", 0) < 2;
+            if (renew) p.putUChar("v", 2);
+            p.end();
+        }
+        if (const char* name =
+                display::hubname::startName(Config::get().deviceName, def, mac, renew)) {
+            Logger::i("[hub] name %s in place of %s", name, Config::get().deviceName);
+            strlcpy(Config::get().deviceName, name, sizeof(Config::get().deviceName));
             Config::save();
         }
     }
@@ -879,6 +930,9 @@ void setup() {
     setupWifi();
 #endif
     TimeSync::begin(Config::get().timezone);
+#if FEATURE_GAME
+    setupHubSeek();
+#endif
     if (!gameQuietBoot) channelMgr.begin(&mesh.peers);
 
     // Initialise one driver + runner per configured light
@@ -898,6 +952,14 @@ void setup() {
             drv = &_ws2812bPool[i];
             Logger::i("[led] light %u: WS2812B data=GPIO%d leds=%u group=%u", i, l.dataPin, numLeds,
                       l.groupId);
+#ifdef BOARD_BUZZERBOARD
+            if (uint8_t ms = boardLedDitherMs()) {
+                if (_ws2812bPool[i].startTemporalDither(ms))
+                    Logger::i("[led] light %u: temporal dithering, frame every %u ms", i, ms);
+                else
+                    Logger::e("[led] light %u: temporal dithering failed to start", i);
+            }
+#endif
         }
         drv->setBrightnessClamp(l.brightnessLimit, l.brightnessScale);
         drv->setCurrentLimitMa(boardLedCurrentLimitMa(l.currentLimitMa));
@@ -1034,6 +1096,9 @@ void setup() {
             fleetManager.keyPairInput(bits, len, millis());
         };
         cio.pairEntered = []() { return fleetManager.keyPairEntered(); };
+        cio.hub = [](uint32_t origin, const core::HubBody& b, bool sealed) {
+            channelMgr.onHub(origin, b.channel, b.flags, sealed);
+        };
         uint8_t mac[6];
         WiFi.macAddress(mac);
         coreManager->begin(&mesh, cio, mac, millis());
@@ -1092,6 +1157,7 @@ void setup() {
         applyAllLights();
     };
     fio.displayBusy = []() { return meshRouter->testActive(); };
+    fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
     fio.meshHops = []() { return meshRouter->hops(); };
     // Light 0's brightness after its hardware clamp (applyLedClamp), without
     // the dimmed mode, which the power report carries as a bit.
@@ -1109,6 +1175,59 @@ void setup() {
         return _otaActive || s == Updater::State::Checking || s == Updater::State::Downloading ||
                s == Updater::State::Done;
     };
+#if FEATURE_DISPLAY
+    // `test display`: the display's bench (HubUi::bench), times in µs.
+    fio.displayBench = [](JsonObject r) {
+        display::HubUi::Bench b;
+        if (!hubUi.bench(b)) return false;
+        r["spiHz"] = b.spiHz;
+        // Per load: draw, draw max, send, send max, screen, screen max, rows.
+        auto put = [&r](const char* key, const display::HubUi::BenchStat& s) {
+            JsonArray a = r[key].to<JsonArray>();
+            uint16_t n = s.n ? s.n : 1;
+            for (uint32_t v : {s.drawSum / n, s.drawMax, s.sendSum / n, s.sendMax, s.screenSum / n,
+                               s.screenMax, s.rowsSum / n})
+                a.add(v);
+        };
+        r["n"] = b.full.n;
+        put("full", b.full);
+        put("small", b.small);
+        put("same", b.same);
+        return true;
+    };
+    // `test screen`: per 64 pixels of a row one line {"ns":"test","ev":
+    // "screen","y":…,"x":…,"px":"<base64>"}, RGB565 big-endian.
+    fio.displayScreen = [](game::Link& link, bool info) {
+        return hubUi.screen(info, [&link](uint16_t y, const uint16_t* row) {
+            static const char kB64[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            constexpr uint16_t kRun = 64;
+            for (uint16_t x = 0; x < display::HubBoard::kWidth; x += kRun) {
+                char line[96 + kRun * 8 / 3];
+                int n = snprintf(line, sizeof(line),
+                                 "{\"ns\":\"test\",\"ev\":\"screen\",\"y\":%u,\"x\":%u,\"px\":\"",
+                                 (unsigned)y, (unsigned)x);
+                const uint8_t* b = (const uint8_t*)(row + x);
+                for (uint16_t i = 0; i < kRun * 2; i += 3) {
+                    uint32_t v = (uint32_t)b[i] << 16 |
+                                 (i + 1 < kRun * 2 ? (uint32_t)b[i + 1] << 8 : 0) |
+                                 (i + 2 < kRun * 2 ? b[i + 2] : 0);
+                    line[n++] = kB64[v >> 18 & 63];
+                    line[n++] = kB64[v >> 12 & 63];
+                    line[n++] = i + 1 < kRun * 2 ? kB64[v >> 6 & 63] : '=';
+                    line[n++] = i + 2 < kRun * 2 ? kB64[v & 63] : '=';
+                }
+                n += snprintf(line + n, sizeof(line) - n, "\"}\n");
+                uint32_t t0 = millis();
+                while (!link.writeNow(line, (size_t)n)) {
+                    if (millis() - t0 > 1000) return false;
+                    delay(1);
+                }
+            }
+            return true;
+        });
+    };
+#endif
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
     fleetManager.updateAfterRestart(_updateOnTrial, _updateRolledBack, millis());
@@ -1227,16 +1346,34 @@ void setup() {
             p.putUChar("role", r);
             p.end();
         };
+        // Rooms (owner, 2026-12-10): its own room beside other main hubs, and
+        // the main hub a tutor hub follows (NVS "hub"/"ownroom", "follow").
+        sio.storeOwnRoom = [](bool on) {
+            Preferences p;
+            if (!p.begin("hub", false)) return;
+            p.putBool("ownroom", on);
+            p.end();
+        };
+        sio.storeFollow = [](const uint8_t* m) {
+            Preferences p;
+            if (!p.begin("hub", false)) return;
+            p.putBytes("follow", m, 6);
+            p.end();
+        };
         uint8_t role = game::kHubRoleMain;
+        bool ownRoom = false;
+        uint8_t follow[6] = {};
         {
             Preferences p;
             if (p.begin("hub", true)) {
                 role = p.getUChar("role", game::kHubRoleMain);
+                ownRoom = p.getBool("ownroom", false);
+                if (p.getBytesLength("follow") == 6) p.getBytes("follow", follow, 6);
                 p.end();
             }
         }
         hubSync = makeLarge<display::HubSync>();
-        hubSync->begin(sio, mac, role, Config::get().deviceName, millis());
+        hubSync->begin(sio, mac, role, Config::get().deviceName, millis(), ownRoom, follow);
         gameSession.setSessionRefusalFn([]() { return hubSync->refusal(millis()); });
         meshLink.setTestRefusal([](bool start) { return hubSync->meshRefusal(start, millis()); });
     }
@@ -1703,6 +1840,11 @@ void loop() {
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
         self.saving = fleetManager.saveLevel() != 0;
+        self.session = gameSession.routeSession();
+#if FEATURE_DISPLAY
+        // A tutor hub belongs to the main hub's session it shows.
+        if (hubSync && hubSync->tutor()) self.session = hubSync->followedSession(now);
+#endif
         meshRouter->setSelf(self);
         // The root: the gateway, or the hub running its own session; never a
         // tutor hub (docs/hub.md, "Several hubs").
@@ -1757,10 +1899,22 @@ void loop() {
         }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
+        // Who is on the cable, the SD card and the session log (Info, header).
+        strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));
+        uint32_t linkClosed = gameSession.link()->closedMs(now);
+        hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
+        hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;
+        hubView.logFail = hubLog->failed();
+        // The console's settings on the screen (`hub settings`).
+        hubLink->tick(gameSession.gatewayActive(), now);
+        hubView.settings = hubLink->settings();
         hubLog->tick(hubView, now);
+        // A row failed on the card the hub had: it may be pulled, look again.
+        if (hubLog->takeRemount() && _sdCard.remount()) hubLog->retryNow();
         hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
+        hubSync->setColor(gameSession.roomColor());
         hubSync->tick(hubView, gameSession.gatewayActive(), now);
         hubSync->fillView(hubView, now);
         // A session on this hub, its own or the console's, keeps it main hub.
@@ -1771,6 +1925,9 @@ void loop() {
                                 : -1;
         // Geräte > Alle Geräte > Gerät aufnehmen (core::Manager pairing).
         hubView.joinAvailable = coreManager != nullptr;
+#if FEATURE_USB_DRIVE
+        hubView.cardAtLaptop = usbDrive.hostHasCard();
+#endif
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
             hubView.joinKeyed = coreManager->keyed();
@@ -1778,6 +1935,9 @@ void loop() {
             hubView.netOffering = coreManager->offering();
             hubView.netOther = coreManager->otherNet(now);
             hubView.netKeyless = coreManager->keylessCount(now);
+            hubView.keyInLen = fleetManager.keyPairLen();
+            hubView.keyInStep = fleetManager.keyPairStep();
+            hubView.keyInDone = fleetManager.keyPairDone(now);
             hubView.joinPhase = (uint8_t)join.phase();
             if (join.phase() == core::pair::Hub::Phase::Showing)
                 memcpy(hubView.joinDirs, join.derived().dirs, sizeof(hubView.joinDirs));
@@ -1800,9 +1960,14 @@ void loop() {
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)
                 coreManager->pairStop();
+            else if (c.kind == display::HubCmd::Kind::KeyIn)
+                fleetManager.keyPairTap(c.a, now);
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+            } else if (c.kind == display::HubCmd::Kind::Setting) {
+                hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
+                                     now);
             } else if (c.kind == display::HubCmd::Kind::HubName) {
                 // Shown at once here and on the other hubs; the host name
                 // follows at the next start.
@@ -1813,13 +1978,36 @@ void loop() {
                     hubSync->setName(name);
                     Logger::i("[hub] name %s", name);
                 }
+            } else if (c.kind == display::HubCmd::Kind::RoomColor) {
+                if (!gameSession.storeRoomColor(c.a))
+                    Logger::e("[hub] room colour could not be stored");
+            } else if (c.kind == display::HubCmd::Kind::OwnRoom) {
+                hubSync->setOwnRoom(c.a != 0);
+                // Its own room in a colour no other room in reach has.
+                if (c.a) {
+                    uint8_t color = gameSession.roomColor();
+                    for (uint8_t tries = 0; tries < game::room::kCount; tries++) {
+                        bool taken = false;
+                        for (uint8_t i = 0; i < hubView.roomCount; i++)
+                            if (hubView.rooms[i].color == color) taken = true;
+                        if (!taken) break;
+                        color = game::room::next(color);
+                    }
+                    if (color != gameSession.roomColor()) gameSession.storeRoomColor(color);
+                }
+            } else if (c.kind == display::HubCmd::Kind::LaptopOff)
+                gameSession.link()->closeFor(60000, now);
+            else if (c.kind == display::HubCmd::Kind::SdRemount) {
+                if (_sdCard.remount()) hubLog->retryNow();
             } else
                 hubGame.handle(c, now);
         };
         display::HubCmd cmd;
         while (hubUi.popCmd(cmd)) {
             if (cmd.kind == display::HubCmd::Kind::Role) {
-                hubSync->setRole(cmd.a, hubView.roleLock != 0);
+                static const uint8_t zero[6] = {};
+                hubSync->setRole(cmd.a, hubView.roleLock != 0,
+                                 memcmp(cmd.mac, zero, 6) != 0 ? cmd.mac : nullptr);
             } else if (hubSync->tutor() && display::HubSync::forwards(cmd.kind)) {
                 hubSync->forward(cmd, hubView.round, now);
             } else if (hubSync->allowed(cmd, now)) {
@@ -1847,6 +2035,13 @@ void loop() {
     const bool fleetInactive = fleetManager.radioInactive();
     const bool fleetUpdate = fleetManager.updateRunning();
     const bool fleetSweep = fleetManager.channelSweep();
+    // The channel follows the hubs (src/mesh/HubSeek.h), every 10 ms: a hub's
+    // call lasts 60 ms. The bridge's channel sweep (fleet `update`) sets the
+    // channel itself.
+    if (!gameQuiet && !fleetSweep && !_otaActive && now - _lastHubSeekMs >= HUB_SEEK_TICK_MS) {
+        _lastHubSeekMs = now;
+        channelMgr.tick();
+    }
 #else
     const bool gameQuiet = false;
     const bool fleetInactive = false;
@@ -1904,11 +2099,15 @@ void loop() {
     _lastUpdateState = updState;
 
     if (!_otaActive && slowTick) {
-        // The bridge's channel sweep (fleet `update`) sets the channel itself.
-        if (!gameQuiet && !fleetSweep) channelMgr.tick();
+#if !FEATURE_GAME
+        channelMgr.tick();
+#endif
         mesh.tick();
-        // A fleet update connects WiFi also from charging mode.
-        if (!gameQuiet && !fleetSweep && (!fleetInactive || fleetUpdate)) wifiElection.tick();
+        // A fleet update connects WiFi also from charging mode. WiFi stays off
+        // while the channel search keeps it parked, except for an update.
+        if (!gameQuiet && !fleetSweep && (!fleetInactive || fleetUpdate) &&
+            (!channelMgr.wifiParked() || wifiElection.holding()))
+            wifiElection.tick();
         if (!radioIdle) {
             if (_startupUpdateCheckPending && wifiElection.isAdvertisableConnected()) {
                 _startupUpdateCheckPending = false;
@@ -1970,7 +2169,7 @@ void loop() {
             fleetManager.render(now);
         } else {
             // The fleet's display ended: repaint from the config, the pattern
-            // from phase 0 (the idle breath starts dark, see kIdlePulseMs).
+            // from phase 0.
             if (fleetManager.takeLedsReleased()) {
                 applyAllLights();
                 for (uint8_t i = 0; i < MAX_LIGHTS; i++)

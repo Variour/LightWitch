@@ -104,6 +104,7 @@ They are not hardware capabilities.
 | `beat` | beat and hold in direct mode | #528 |
 | `tilt` | tilt in direct mode | #528 |
 | `avatar` | avatar pick rounds | #534 |
+| `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
 
 ## Radio frame types before 1.0
 
@@ -216,6 +217,8 @@ before the addition.
 | 17 | `autoupdate` | #522 |
 | 18 | `equip` | #522 |
 | 19 | `save` | #544 |
+| 20 | `move` (join from another session of the network) | #565 |
+| 21 | `forget` (give up the network key, listed devices only) | #565 |
 
 ## Core 1 modules
 
@@ -249,7 +252,8 @@ below.
 | 6 | `pairOpen` |
 | 7 | `pairConfirm` |
 | 8 | `pairKey` |
-| 9-49 | free |
+| 9 | `hub` |
+| 10-49 | free |
 | 50-53 | mesh tree, types 50-53 above |
 | 54-255 | free |
 

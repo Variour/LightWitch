@@ -133,13 +133,14 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     // Idle look of the default group: violet breathing at about 4 %
     // brightness instead of full white (Timo, 2026-11-09). Violet is not one
     // of the game colours (blue invites, green joined, yellow race, red
-    // wrong).
+    // wrong). Without own colours (`config look`) the calm idle breath
+    // (fleet::CalmBreath) shows in this colour.
     LightConfig& idle = cfg.groups[0].light;
     idle.mode = GroupMode::Pattern;
     idle.pattern = PatternId::Breathing;
     idle.color = Color{140, 0, 255};
     idle.brightness = 10;  // 4 %, the third brightness step
-    idle.speed = 1.0f;     // 4 s per breath, fleet::kIdlePulseMs
+    idle.speed = 1.0f;     // 4 s per breath
 
     uint8_t i = 0;
     for (const KeyPin& k : kKeys) {
@@ -196,6 +197,14 @@ int8_t boardImuIntPin() { return sDetected ? (int8_t)kImuIntPin : -1; }
 constexpr uint16_t kLedRefreshMs = 250;
 
 uint16_t boardLedRefreshMs() { return sDetected ? kLedRefreshMs : 0; }
+
+// 200 Hz output with temporal dithering: slow fades stay smooth down to
+// about 6/255 at the darkest point, and the dither ripple stays below about
+// 2 % (eye model, report "LED-Ansteuerung der Buzzer: weich im Dunkeln",
+// 2026-12-09). One frame of 34 LEDs takes about 1 ms on the wire.
+constexpr uint8_t kLedDitherMs = 5;
+
+uint8_t boardLedDitherMs() { return sDetected ? kLedDitherMs : 0; }
 
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) {
     if (!sDetected) return configuredMa;
@@ -267,6 +276,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
 
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) { return configuredMa; }
 uint16_t boardLedRefreshMs() { return 0; }
+uint8_t boardLedDitherMs() { return 0; }
 bool boardDetected() { return sDetected; }
 
 int boardBrightnessStep(uint8_t, int) { return -1; }
@@ -279,6 +289,7 @@ void detectBoard() {}
 bool applyBoardProfile(DeviceConfig&) { return false; }
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa) { return configuredMa; }
 uint16_t boardLedRefreshMs() { return 0; }
+uint8_t boardLedDitherMs() { return 0; }
 bool boardDetected() { return false; }
 int boardBrightnessStep(uint8_t, int) { return -1; }
 bool boardHasFallbackAp() { return true; }

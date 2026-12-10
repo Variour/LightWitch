@@ -87,6 +87,12 @@ class FleetManager {
         std::function<uint8_t()> meshHops;
         // Light 0's brightness 0-255 for the power report.
         std::function<uint8_t()> brightness;
+        // `test display` (FleetLink::Io::displayBench); unset without a display.
+        std::function<bool(JsonObject reply)> displayBench;
+        // `test screen` (FleetLink::Io::displayScreen); unset without a display.
+        std::function<bool(game::Link& link, bool info)> displayScreen;
+        // Deletes the network key (core::Manager::forget, fleet op Forget).
+        std::function<bool(uint32_t now)> forgetNetwork;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -242,11 +248,12 @@ class FleetManager {
             _dim.wake(millis());
             _inputAt = millis();
         }
-        // R2, active and outside a session: the battery level for
-        // kBatteryOverlayMs (Timo, 2026-11-09).
-        if (k == game::Key::R2 && pressed && !dimWake && _led && _managed() &&
-            _ps.state() == fleet::State::Active && !_game->radioQuiet() && !_test.running() &&
-            !_upd.running && _batteryPercent() != fleet::kNoBattery)
+        // R2 (Timo, 2026-11-09) or the centre key (Timo, 2026-12-09: the
+        // battery level only on a key press, on every board), active and
+        // outside a session: the battery level for kBatteryOverlayMs.
+        if ((k == game::Key::R2 || k == game::Key::Enter) && pressed && !dimWake && _led &&
+            _managed() && _ps.state() == fleet::State::Active && !_game->radioQuiet() &&
+            !_test.running() && !_upd.running && _batteryPercent() != fleet::kNoBattery)
             _batteryOverlayUntil = millis() + fleet::kBatteryOverlayMs;
         if (pressed) {
             _keysDown |= bit;
@@ -375,7 +382,7 @@ class FleetManager {
         _link.tick(now);
         _tickHubOps(now);
         _tickCombo(now);
-        _tickIdleLevel(now);
+        _tickIdle(now);
         SoftAp::tick(now);
         _tickKeys(now);
 
@@ -438,6 +445,22 @@ class FleetManager {
         bool e = _keyPairEntered;
         _keyPairEntered = false;
         return e;
+    }
+    // Hubs have no direction keys: the touch screen enters the sequence
+    // (HubCmd KeyIn), a: 0 Mitte, 1-4 up, right, down, left.
+    void keyPairTap(uint8_t a, uint32_t now) {
+        if (!_keyPair || !_pairLen || a > 4) return;
+        _pairInput(a == 0 ? game::Input::Enter
+                          : (game::Input)((uint8_t)game::Input::Up + (uint8_t)(a - 1)),
+                   now);
+    }
+    // For the hub's screen: the directions asked for the network key (0 =
+    // none), the step reached (0 none, 1 Mitte, then one per direction), and
+    // whether the whole sequence came in the last kPairDoneShowMs.
+    uint8_t keyPairLen() const { return _keyPair ? _pairLen : 0; }
+    uint8_t keyPairStep() const { return _keyPair ? _pairStep : 0; }
+    bool keyPairDone(uint32_t now) const {
+        return _keyDoneAt && now - _keyDoneAt < fleet::kPairDoneShowMs;
     }
     // A fleet update runs: WifiElection keeps ticking for its connection,
     // also in charging mode.
@@ -518,13 +541,13 @@ class FleetManager {
     }
 
     // The fleet draws the light: factory test, update, update result,
-    // charging, standby, switched off on USB, the battery overlay, the
-    // device's own colours.
+    // charging, standby, switched off on USB, the battery overlay, the calm
+    // idle breath.
     bool ownsLeds() const {
-        return _led && (_test.running() || _updShowing() || channelSweep() || overridesLeds() ||
-                        _updResult != fleet::UpdateResult::None ||
-                        _ps.state() != fleet::State::Active || _levelShowing || _offLevel() ||
-                        _batteryOverlay() || _gatewayShowing() || _lookShowing());
+        return _led &&
+               (_test.running() || _updShowing() || channelSweep() || overridesLeds() ||
+                _updResult != fleet::UpdateResult::None || _ps.state() != fleet::State::Active ||
+                _offLevel() || _batteryOverlay() || _gatewayShowing() || _idle);
     }
 
     // Full frame while ownsLeds().
@@ -554,11 +577,10 @@ class FleetManager {
             fleet::renderCharging(_chargeView(now), now, px, _displayLevel());
         else if (_gatewayShowing())
             fleet::renderGateway(_look, now, _displayLevel(), px);
-        else if (_levelShowing)
-            fleet::renderLevel(_batteryPercent(), _ibatMa(), now, px, _displayLevel());
-        else if (_lookShowing())
-            fleet::renderLook(_look, now - (_levelNext - fleet::kIdlePulseMs), _displayLevel(), px);
-        else
+        else if (_idle) {
+            _renderCalm(now);
+            return;
+        } else
             fleet::clearFrame(px);
         _show(px);
     }
@@ -641,12 +663,10 @@ class FleetManager {
     uint16_t _errors = 0;
     bool _full = false;
     uint32_t _fullSince = 0;
-    bool _levelShowing = false;
-    bool _idle = false;                 // active and idle (see _tickIdleLevel)
+    bool _idle = false;                 // active and idle (see _tickIdle)
+    fleet::CalmBreath _calm;            // the idle display (see _tickIdle)
     fleet::Look _look;                  // the device's own colours (`config look`), count 0: none
     uint32_t _batteryOverlayUntil = 0;  // millis(); 0 = no overlay
-    uint32_t _levelUntil = 0;
-    uint32_t _levelNext = 0;
     bool _applied = false;
     bool _radioInactive = false;
     bool _standbyRadio = false;
@@ -720,6 +740,7 @@ class FleetManager {
     uint32_t _pairKeyAt = 0;  // last key of the sequence
     bool _keyPair = false;    // the sequence is for the network key
     bool _keyPairEntered = false;
+    uint32_t _keyDoneAt = 0;  // the network key's sequence complete, 0 = not lately
 
     struct UpdateRun {
         bool running = false;
@@ -812,19 +833,10 @@ class FleetManager {
         return _batteryOverlayUntil != 0 && (int32_t)(millis() - _batteryOverlayUntil) < 0;
     }
 
-    // After a brightness step: the battery level for kBatteryOverlayMs at the
-    // new brightness, as R2 shows it. None in charging mode (its display is
-    // the level) and none once the step switched the LEDs off (Timo,
-    // 2026-11-10).
-    void _showStep() {
-        if (_ledsSwitchedOff()) {
-            _batteryOverlayUntil = 0;
-            return;
-        }
-        if (_led && _managed() && _ps.state() != fleet::State::Charging && !_game->radioQuiet() &&
-            !_test.running() && !_upd.running && _batteryPercent() != fleet::kNoBattery)
-            _batteryOverlayUntil = millis() + fleet::kBatteryOverlayMs;
-    }
+    // After a brightness step the display shows the new brightness at once:
+    // idle, the calm breath's bar at its new width and intensity (Timo,
+    // 2026-12-09). A battery level on show ends.
+    void _showStep() { _batteryOverlayUntil = 0; }
 
     // The console's gateway, active and not switched off: renderGateway()
     // (Timo, 2026-11-09: any device can be the gateway, it shows that on its
@@ -834,10 +846,31 @@ class FleetManager {
                !_test.running() && !_upd.running && !_ledsSwitchedOff();
     }
 
-    bool _lookShowing() const { return _idle && !_levelShowing && _look.count == fleet::kLookLeds; }
+    // The calm idle breath (Timo, 2026-12-09) in the device's own colours:
+    // the column's end and middle colour of `config look`, else the colour
+    // of light 0's group.
+    void _renderCalm(uint32_t now) {
+        game::Rgb a, b;
+        if (_look.count == fleet::kLookLeds) {
+            const uint8_t* e = _look.rgb[fleet::kLookLeds - 1];
+            const uint8_t* m = _look.rgb[fleet::kLookLeds / 2];
+            a = {e[0], e[1], e[2]};
+            b = {m[0], m[1], m[2]};
+        } else {
+            const GroupConfig* g = Config::group(Config::get().lights[0].groupId);
+            a = g ? game::Rgb{g->light.color.r, g->light.color.g, g->light.color.b}
+                  : game::Rgb{255, 255, 255};
+            b = a;
+        }
+        fleet::RgbFine px[game::kLedCount];
+        _calm.frame(a, b, _batteryPercent(), _displayLevel(), now, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++)
+            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
+        _led->show();
+    }
 
     // Stores the device's own colours (count 0 removes them) and shows them
-    // from the next idle breath on.
+    // at once.
     bool _setLook(const fleet::Look& l) {
         Preferences p;
         bool stored = p.begin(NVS_NS, false);
@@ -871,27 +904,18 @@ class FleetManager {
     }
 
     // Active and idle (no session, invite, test, update or maintenance AP):
-    // kIdlePulseMs of the idle pattern, or of the device's own colours when
-    // it has them, then kIdleLevelMs of the battery level, in turn (see
-    // kIdlePulseMs). Without a battery only the first.
-    void _tickIdleLevel(uint32_t now) {
+    // the calm breath (_renderCalm), from a dark start each time the device
+    // becomes idle.
+    void _tickIdle(uint32_t now) {
         bool idle = _led && _ps.state() == fleet::State::Active && !_test.running() &&
                     !_upd.running && !_game->radioQuiet() && !_game->inviteVisible(now) &&
                     !SoftAp::maintenanceOpen() && !_ledsSwitchedOff();
-        if (!idle || !_idle) {
-            _idle = idle;
-            _levelShowing = false;
-            _levelNext = now + fleet::kIdlePulseMs;
-            return;
+        if (idle && !_idle) {
+            uint32_t seed = 0;
+            for (uint8_t i = 0; i < 6; i++) seed = seed * 131u + _mac[i];
+            _calm.restart(now, seed);
         }
-        if (_levelShowing) {
-            if ((int32_t)(now - _levelUntil) < 0) return;
-            _levelShowing = false;
-            _levelNext = now + fleet::kIdlePulseMs;
-        } else if (_batteryPercent() != fleet::kNoBattery && (int32_t)(now - _levelNext) >= 0) {
-            _levelShowing = true;
-            _levelUntil = now + fleet::kIdleLevelMs;
-        }
+        _idle = idle;
     }
 
     void _show(const game::Rgb* px) {
@@ -1209,7 +1233,9 @@ class FleetManager {
                 Logger::i("[fleet] LEDs %s from the hub", _dark ? "dark" : "lit");
                 break;
             case fleet::Op::Role:
-                if (!_game->storeTeacher(m.arg != 0)) Logger::e("[fleet] role could not be stored");
+                // pr: the hub's room tag; the teacher joins its session.
+                if (!_game->storeTeacher(m.arg != 0, m.pr))
+                    Logger::e("[fleet] role could not be stored");
                 Logger::i("[fleet] role %s from the hub", m.arg ? "teacher" : "player");
                 break;
             case fleet::Op::Anonymous:
@@ -1230,6 +1256,22 @@ class FleetManager {
                 break;
             case fleet::Op::Join:
                 if (!_parked) _game->joinFromHub(m.pr, m.arg, now);
+                answer = false;
+                break;
+            case fleet::Op::Move:
+                if (!_parked) _game->moveFromHub(m.pr, m.arg, now);
+                answer = false;
+                break;
+            case fleet::Op::Forget:
+                // Never to every device at once.
+                if (m.targetCount == 0 || !_io.forgetNetwork) return;
+                _game->leaveForRestart();
+                if (!_io.forgetNetwork(now)) {
+                    Logger::e("[fleet] network key could not be deleted");
+                    return;
+                }
+                Logger::i("[fleet] network key deleted from the hub, restart");
+                _rebootAt = now + fleet::kRebootDelayMs;
                 answer = false;
                 break;
             case fleet::Op::Pair:
@@ -1367,7 +1409,10 @@ class FleetManager {
 
     void _pairKey(game::Key k, uint32_t now) {
         game::Lage l = _game->inSession() ? _game->inputLage() : game::Lage::Hochkant;
-        game::Input in = game::logicalInput(l, k);
+        _pairInput(game::logicalInput(l, k), now);
+    }
+
+    void _pairInput(game::Input in, uint32_t now) {
         uint8_t before = _pairStep;
         if (in == game::Input::Enter) {
             _pairStep = 1;
@@ -1383,7 +1428,10 @@ class FleetManager {
             _pairDone = true;
             _pairLen = 0;
             _pairStep = 0;
-            if (_keyPair) _keyPairEntered = true;
+            if (_keyPair) {
+                _keyPairEntered = true;
+                _keyDoneAt = now;
+            }
             _keyPair = false;
             Logger::i("[fleet] pairing sequence complete");
         }
@@ -1804,6 +1852,8 @@ class FleetManager {
         io.testInfo = [this](FleetLink::TestInfo& t) { _testInfo(t); };
         io.usbPower = [this]() { return _usb(); };
         io.participantBusy = [this]() { return _game->ownsLeds(); };
+        io.displayBench = _io.displayBench;
+        io.displayScreen = _io.displayScreen;
         io.reboot = []() {
             Logger::i("[fleet] test reboot");
             ESP.restart();

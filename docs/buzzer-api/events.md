@@ -10,6 +10,11 @@ nav_order: 5
 Every client gets every event after its `hello`:
 `{"ev": "<name>", "t": <ms since the bridge started>, "data": {…}}`.
 
+A client bound to a [breakout room](breakouts.md#the-client-of-a-room)
+gets the events of its room. While a breakout runs, every event about one
+player carries `room`: its room id, or null for the plenum (not with
+`"anonymous": true`).
+
 Fields that are unknown stay `null`. Inputs of anonymous players carry the
 number and `"hidden": true` (mode `hidden`, level 2), or `"anonymous": true`
 and a pseudonym as `player` (mode `secret`, level 3), see
@@ -33,7 +38,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `features` | sorted list of what the gateway can do, see below |
 | `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
 | `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
-| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
+| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101", or the gateway's answer while it refuses the connection (a hub after "Laptop trennen") |
 
 | Feature | The gateway |
 |---|---|
@@ -42,6 +47,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `fleet` | takes the [fleet commands](commands.md#fleet) |
 | `config` | takes `gateway.wifi` and `gateway.config` |
 | `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
+| `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings), [`hub.setting`](#hubsetting)) |
 | `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
 | `scene` | takes [scenes](scenes.md) |
 | `direct` | takes [direct mode](direct.md) |
@@ -57,12 +63,19 @@ know.
 
 ### `session.state`
 
-`{active, login, channel, anonymity, ask, admission, fleet}` whenever one
-of them changes. `anonymity`: `hidden` or `secret`, null without a session.
+`{active, id, login, channel, anonymity, ask, admission, fleet, color}`
+whenever one of them changes. `id`: the session's number on the gateway (1-65535),
+the same after a restart of the bridge or the client while the gateway keeps
+the session; a client compares it to continue its own state. Null without a
+session. `anonymity`: `hidden` or `secret`, null without a session.
 `ask`: true while the players are asked to choose name or anonymous
 ([`session.ask`](commands.md#sessionask)). `admission`: `auto` or `manual`
 ([Admission](commands.md#admission)), null without a session. `fleet`: the
 fleet the session invites (0: every buzzer), null without a session.
+`color`: the room colour of the hub that runs the session (`turquoise`,
+`green`, `yellow`, `orange`, `red`, `pink` or `blue`), as the buzzers of
+that room show it; null without a session or from a gateway without the
+`room` feature ([USB link](../usb-link.md#room-colour-color-in-the-session-line-owner-2026-12-10)).
 
 ## Players
 
@@ -165,6 +178,10 @@ The counts of a `choice` or `scale` round, whenever they change:
 | `counts` | answer (1-5) or scale value to the number of players holding it |
 | `complete` | true once the round is closed: `counts` then includes the anonymous answers |
 | `anonymous` | null, or `{scope, answered, counts}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously, hidden or secret); `answered` how many of them answered; `counts`, once `complete`, the counts of the answers that reached the bridge only as sums (mode `secret`, or an anonymous round), null while open |
+| `rooms` | only while a [breakout](breakouts.md#polls-and-rounds-per-room) runs: room id to `{answered, players, counts}`, counted like the round; answers that came only as sums count in `anonymous` |
+
+The client of a breakout room gets `{round, room, answered, players, counts, complete}`,
+the counts of its room.
 
 While the round is open, `counts` holds only the answers of visible players;
 anonymous answers count in `answered` only. Late answers do not count.
@@ -180,9 +197,10 @@ of the press in ms since the round opened, measured on the buzzer) and
 `input.hold` carry `orientation` (as in `player.joined`) when the gateway
 reports how the buzzer was held, never with `anonymous`.
 
-The lead device plays in rounds like every buzzer, so the presenter can
-show them. Its inputs carry `"lead": true`; leave them out of every count,
-score, race and result. `round.tally` leaves them out, `rank` is null.
+The lead device is a remote and gives no answers (firmware from
+2026-12-08). Inputs of older firmware carry `"lead": true`; leave them out
+of every count, score, race and result. `round.tally` leaves them out,
+`rank` is null.
 
 ### `input.choice`
 
@@ -233,9 +251,8 @@ gets one event when the round starts or they join during it.
 ### `input.action`
 
 `{player, key, hold}`: a key of the lead device held for 0.8 s (`hold` is
-true; a short press is an input with `lead`). The center key sends none, nor
-does a key the running round uses: buzz in a `letgo`, the round's keys in a
-`move`, the directions in a stepping `scale`. Suggested meaning: right next,
+true; short presses go to the hub only). The center key sends none.
+Suggested meaning: right next,
 left back, buzz closes the open round, a direction held in a closed `choice`
 marks that answer correct and reveals it.
 
@@ -244,6 +261,20 @@ In a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)):
 pseudonym as `player`) for every press of a bound key, in order per player.
 `name` is the binding's name; `round` tells it apart from a key of the lead
 device.
+
+## Breakouts
+
+### `breakout.changed`
+
+`{active, rooms}` on every change of the room plan: `rooms` lists
+`{id, name, players, control, report}`, see
+[Breakouts](breakouts.md#the-plan). When rooms end (`breakout.end`, or the
+session ends), `ended` lists them as they ended, with their reports.
+
+### `breakout.report`
+
+`{room, data}`: a room handed in its result with
+[`breakout.report`](commands.md#breakoutreport).
 
 ## Scenes and direct mode
 
@@ -290,9 +321,10 @@ orientation (`upright`, `sideways`, `sideways-left`, `flat`).
 
 ### `gateway.restarted`
 
-`{round}`: the gateway restarted and lost the session. The bridge has sent
-the session and the running round again (`round`: its id, or null) and the
-review if it was on. Treat a buzz ranking of that round as invalid.
+`{round}`: the gateway restarted. It lost the session, or took it up again
+from its memory without the running round. The bridge has sent the session
+and the running round again (`round`: its id, or null) and the review if it
+was on. Treat a buzz ranking of that round as invalid.
 
 ### `gateway.key`
 
@@ -322,7 +354,7 @@ as usual. `done: false`: a wish for the client's next step.
 | `login` | true | `on`: the hub opened or closed login |
 | `ask` | true | `on`: the hub asks the anonymous buzzers for name or anonymous (a player leaves anonymous only by its own press; asking opens login), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
-| `end` | true | the hub ended the session after its own confirmation |
+| `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
 | `start` | true | `round`, `preset` (`choice` with 2-4 answers, `buzz`, `scale` 1-10), `answers` (choice), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 
@@ -335,6 +367,15 @@ folder such as `Schule/5A`, null for none. It comes once the hub names it
 after the gateway's hello and whenever it changes (only between sessions).
 The hub counts the questions of [`hub.question`](commands.md#hubquestion)
 as played in this group.
+
+### `hub.setting`
+
+`{key, value}`: someone picked this value at the hub for a setting of
+[`hub.settings`](commands.md#hubsettings), in the form the client gave it
+(`switch` true or false, `number` an integer, `choice` the option's
+`value`). The client decides: it sends `hub.settings` again with the value
+it keeps. Until then the hub shows the picked value as waiting, and after
+3 s it shows the client's value again.
 
 ## Fleet
 

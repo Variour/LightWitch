@@ -71,6 +71,19 @@ class HubLog {
         _trackRound(v, now);
     }
 
+    // A row of the session could not be written (no card, card full or
+    // pulled): true until the next row is written (owner, 2026-12-08).
+    bool failed() const { return _failed; }
+    // True once after a write failed on a card the hub had: the card may be
+    // gone, so mount it again (SdCardManager::remount).
+    bool takeRemount() {
+        bool r = _remount;
+        _remount = false;
+        return r;
+    }
+    // The card was mounted again: the next row tries at once.
+    void retryNow() { _failedAt = millis() - kRetryMs; }
+
     // The running session's gespielt.txt (its folder is made), false
     // without a session or card.
     bool playedPath(char* out, size_t len) {
@@ -89,6 +102,7 @@ class HubLog {
     static constexpr const char* kNvs = "hublog";
     static constexpr uint32_t kSettleMs = 60000;  // closed without a result: write
     static constexpr uint8_t kRace = 4;
+    static constexpr uint32_t kRetryMs = 5000;  // after a failed write
 
     struct Rec {
         uint16_t id;  // round id, 0 = none
@@ -138,7 +152,10 @@ class HubLog {
     bool _console = false;
     uint16_t _lastId = 0;  // last written round, with its signature
     uint32_t _lastSig = 0;
-    char _name[128] = "";  // the session's folder in _dir, "" = none yet
+    char _name[128] = "";   // the session's folder in _dir, "" = none yet
+    bool _failed = false;   // failed()
+    bool _remount = false;  // takeRemount()
+    uint32_t _failedAt = 0;
     Rec _rec = {};
     char _line[1600];
 
@@ -155,6 +172,7 @@ class HubLog {
         _startMs = now;
         _clockCheckAt = now;
         _rec = {};
+        _failed = false;
         if (v.sessionId == _storedSession) {
             // The same session after a restart: same file, counts go on.
             Logger::i("[log] session %u continues in %s", v.sessionId, _name);
@@ -210,6 +228,8 @@ class HubLog {
     void _trackRound(const HubView& v, uint32_t now) {
         bool live = v.type != game::RoundType::Idle && v.round != 0;
         if (!live || v.round != _rec.id) {
+            // A round taken back while open counts nowhere.
+            if (_rec.id && _rec.id == v.withdrawn) _rec = {};
             _finishRound(now);
             if (!live) return;
             _openRound(v, now);
@@ -310,8 +330,16 @@ class HubLog {
 
     void _writeIfChanged(uint32_t now) {
         if (_rec.written && _rec.writtenSig == _sig()) return;
+        if (_failed && now - _failedAt < kRetryMs) return;
         bool first = !_rec.written;
-        if (!_writeRow(now)) return;
+        bool card = _fs && _fs();
+        if (!_writeRow(now)) {
+            if (card && !_failed) _remount = true;
+            _failed = true;
+            _failedAt = now;
+            return;
+        }
+        _failed = false;
         _rec.written = true;
         _rec.writtenSig = _sig();
         _lastId = _rec.id;

@@ -95,6 +95,20 @@ test('hub did login, mode and end: the bridge keeps the session of the hub, send
   assert.equal(t.sent('game', 'session').length, sessions, 'the ended session was not sent again');
 });
 
+test('the hub changes its room colour: session.state names it, no session goes out again', async () => {
+  const t = await withPlayers();
+  const sessions = t.sent('game', 'session').length;
+  assert.equal(t.bridge.core.session.color, null, 'a gateway line without the colour');
+  const line = (fields) => ({ ns: 'game', ev: 'session', session: t.bridge.core.session.id, channel: t.bridge.core.session.channel, fleet: 0, login: t.bridge.core.session.login, active: true, anonymity: t.bridge.core.session.anonymity, ask: false, ...fields });
+  t.push(line({ color: 'yellow' }));
+  await t.tick(50);
+  assert.equal(t.events('session.state').at(-1).color, 'yellow');
+  t.push(line({ color: 'violet' }));
+  await t.tick(50);
+  assert.equal(t.events('session.state').at(-1).color, null, 'an unknown colour is none');
+  assert.equal(t.sent('game', 'session').length, sessions, 'the colour is the hub\'s');
+});
+
 test('hub did start: the hub round runs, a join from the hub is admitted with login closed', async () => {
   const t = await withPlayers();
   t.push(hub({ did: 'start', round: 7000, preset: 'scale', anonymous: true, seconds: 20 }));

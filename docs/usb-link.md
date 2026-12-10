@@ -27,19 +27,23 @@ do not.
 | `config` | 0 | any device | WiFi list, charge target, maintenance AP |
 | `test` | 0 | any device | factory test |
 | `fleet` | 0 | bridge | fleet commands to the mesh, status of every device |
-| `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub |
+| `hub` | 0 | hub as bridge | catalog questions for the hub's session log, the group picked at the hub, the client's settings on the hub's screen |
 | `core` | 0 | any device | network key, key offer, pairing ([Protocol](protocol.md#security)) |
 
 - `link hello` makes the device the bridge until its next restart, except on
   a participant in a session: its link answers, it stays a participant (a
-  laptop it charges on cannot take it over). Its reply
+  laptop it charges on cannot take it over). A hub shows the program's name
+  from `"client":"game-console"` (printable ASCII, up to 23 characters) in its
+  Info sheet. Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
-  open for the whole session (see "Goodbye"), and on a hub `"hub"` for the
-  `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` (see "`hub`
-  (hub as bridge)"). From firmware 1.0.0 the reply also carries the
+  open for the whole session (see "Goodbye"), `"room"` (since 2026-12-10)
+  for the room colour in the `session` line (see "Room colour"), and on a
+  hub `"hub"` for the
+  `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
+  `"settings"` in `caps` (since 2026-12-10, see "`hub` (hub as bridge)"). From firmware 1.0.0 the reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
@@ -72,9 +76,11 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
 | `no_usb` | `test charge` without USB power and a charger |
 | `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
-| `hub_role` | `game session` and `mesh test` on a tutor hub, and starting either on a main hub while another main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
+| `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
+| `no_settings` | `hub setting` before a `hub settings` with a title |
 | `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
+| `link_closed` | `link hello` for 60 s after "Laptop trennen" at the hub; `msg` names the seconds left |
 
 ## `game` (bridge): additions
 
@@ -344,6 +350,17 @@ own:
 - On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
   `QuizState` page of the round.
 
+### Room colour (`color` in the `session` line, owner, 2026-12-10)
+
+Every device that can bridge a session has a room colour: from the factory
+out of its MAC, on a hub changeable under Hub, Einstellungen, Raumfarbe
+outside a session. The bridge's invites and admissions carry it; a device's
+invite ring pulses in it, a member shows it when it joins and on the centre
+key between rounds. The `session` line names it as `"color"`: `turquoise`,
+`green`, `yellow`, `orange`, `red`, `pink` or `blue`. The console cannot set
+it. When the hub changes it, a `session` line without `id` follows. Gateways
+before 2026-12-10 send no `color` and lack `"room"` in `caps`.
+
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
 
 `game session` takes `"anonymity":"hidden"` (absent: hidden) or
@@ -417,15 +434,15 @@ choice) in two lines. `scope` says which group: `round` or `self`.
 
 ### Teacher device (`game` event `teacher`)
 
-Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-07 it plays in rounds like any device, so the teacher can show them, stays easy to spot, and works as a remote by holding keys.
+Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-08 it is a remote and plays in no round (it sends no `value` lines); it stays easy to spot.
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
-- A short press is an answer as on every device: its `value` lines end with `"teacher":true` and carry `"arr":0` (it takes no place in the arrival order). Leave it out of every count, score, race and result. `tally` lines leave it out.
-- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none (held, it releases an answer), nor does a key the running round uses held: buzz in a `letgo`, the round's keys in a `move`, the directions in a stepping `scale`.
+- Firmware before 2026-12-08 still answers: its `value` lines end with `"teacher":true` and carry `"arr":0`. Leave them out of every count, score, race and result. `tally` lines leave them out.
+- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
-- On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### Goodbye from a device (`game` event `bye`, owner 2026-12-10)
 
@@ -443,9 +460,8 @@ and players come and go with the power key. A member that goes says so:
 
 The hub runs a session and its rounds from its touch screen, with or
 without a console. Without a console the hub leads: it admits devices, runs
-its rounds and acts on the teacher device's held keys (Right = the same
-round again, buzz = close, a direction in a closed `choice` = correct). It
-stores the session and picks it up again after a restart.
+its rounds and takes the teacher device as its remote (hub.md, "Teacher
+device"). It stores the session and picks it up again after a restart.
 
 With a console connected and a session the console started, the console
 leads. The hub applies its actions to
@@ -464,7 +480,7 @@ carry them out in the console.
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
 | `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
 | `{"ns":"game","ev":"hub","did":"mode","anonymity":"secret"}` | set the anonymity mode (`hidden` or `secret`) |
-| `{"ns":"game","ev":"hub","did":"end"}` | ended the session, after a confirmation on the hub |
+| `{"ns":"game","ev":"hub","did":"end","session":4711}` | ended session 4711, after a confirmation on the hub or one minute after a restart without a device or console coming back |
 | `{"ns":"game","ev":"hub","do":"next"}` | Weiter pressed |
 | `{"ns":"game","ev":"hub","do":"back"}` | Zurück pressed |
 
@@ -487,6 +503,17 @@ Presets of `did start`:
 - A device the hub asked to join (its device menu "Reinholen") has
   `"hub":true` at the end of its `join` line. The hub admits it itself when
   it leads; with a console, admit it like any device.
+- `did end` (owner, 2026-12-08): the hub keeps the end of a session it did
+  not start. After every `link hello` it sends `did end` again, before the
+  `session` line, until another session of a console runs: a console that
+  still has that session ends it as well. Firmware before 2026-12-08 sends
+  `did end` without `session`.
+- After a restart the hub picks up its stored session (`session` line with
+  `"active":true`) without its round. A console that still has that session
+  sends `game session` again; the hub ends a picked-up session after one
+  minute in which neither a device of it came back nor a `game session`
+  arrived. Compare `uptimeMs` of the `link hello` reply with the last one to
+  see the restart.
 - `did ask` (owner, 2026-12-07): a device that plays anonymously becomes
   visible only by a press on that device. While the hub asks, those devices
   offer the choice during login (bit 1 of `inviteFlags`, see
@@ -1319,10 +1346,11 @@ The beat of a device in direct mode, timed and rated on the device.
   everything lit stays faintly lit. The device stays `active` (FleetStatus
   and `fleet status` report no state of their own for it).
   - Back to the set brightness: a key press (that press only wakes, as from
-    `standby`), a movement (the accelerometer, 0.1 g away from the reading
-    at the last movement), a session invite, a change of the session's state
-    (joining, admitted, a new round, a phase or result of the round) and the
-    console's `brightness`.
+    `standby`), a movement (the accelerometer at least 0.1 g away from the
+    reading at the last movement for 300 ms: lifting or tilting the device,
+    a knock or typing at the table passes sooner), a session invite, a
+    change of the session's state (joining, admitted, a new round, a phase
+    or result of the round) and the console's `brightness`.
   - The brightness holds while USB power or a host link is present, an
     update or factory test runs, an invite shows, a round is announced or
     open, the console asks for named or anonymous (`ask`) or the mesh test
@@ -1333,11 +1361,30 @@ The beat of a device in direct mode, timed and rated on the device.
     presses, sessions, USB and host links only.
 - Up and Down step the brightness in every state outside a session, on the
   press: active, `charging` and `standby`. Down at the lowest step switches
-  the LEDs off, Up switches them on again. Except in `charging` the column
-  then shows the battery level for 3 s at the new brightness, as with R2. A
-  press that wakes the device (from `standby` or sleep) only wakes it, and
-  while a session invite shows Up and Down do nothing. On a participant in a
-  session Up and Down stay answer keys.
+  the LEDs off, Up switches them on again. The display shows the new
+  brightness at once; idle, the calm breath's bar is as wide and bright as
+  the new step. A press that wakes the device (from `standby` or sleep) only
+  wakes it, and while a session invite shows Up and Down do nothing. On a
+  participant in a session Up and Down stay answer keys.
+- Calm breath: active and idle outside a session (no invite, update, test or
+  maintenance AP), the column breathes calmly in the device's own colours
+  (`config look`: its end and middle colour; without them the colour of the
+  default group's idle pattern). Ring, keys and status dot stay dark.
+  - The brightness sets the bar's width and intensity: 4 LEDs in the middle
+    at the lowest step, the whole column at 100 %.
+  - The battery sets the dynamics: a full cell breathes about every 5 s,
+    deep, wide and at full intensity, its colours drift faster; an empty cell
+    about every 12 s, shallow and at 60 %, its colours barely move.
+  - Every breath spreads the bar out from the middle. The colours drift at
+    random between the two colours, in changing directions, and each breath
+    is up to 12 % longer or shorter, so devices side by side do not breathe
+    in step.
+  - The frame carries fractions of LED steps, which the driver shows over
+    time. The darkest point of a breath stays at 6 LED steps or more (at
+    most the peak): at a low brightness the bar breathes by its width. The
+    edge fades over two LEDs, an edge LED switches on at 2 steps or more.
+- The battery level shows only on a key press: outside a session the centre
+  key (every board) or R2 (side keys) shows it on the column for 3 s.
 - `standby` ends in ESP deep sleep once the battery is at 80 % or below
   (without a battery percentage: VBAT at or below 4.02 V). In sleep the
   device wakes on BUZZ, UP, DOWN, LEFT, ENTER or POWER, and every 60 s on a
@@ -1418,8 +1465,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   status LED pulses blue slowly.
 - `look`: the device's own colours on the score column, 24 `"#rrggbb"`
   from LED1 to the USB-C end, or `[]` to remove them. Stored in NVS. Active
-  and idle, the column breathes these colours at the display brightness
-  instead of the idle pattern, in turn with the battery level.
+  and idle, the calm breath shows in these colours (see "Calm breath").
 - `name`: the device name, the same setting as the name in the web UI: the
   mDNS host (`<name>.local`), the maintenance AP's SSID and the MQTT client.
   1-31 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Stored in
@@ -1584,6 +1630,8 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"keys-end","id":4}` | `{"ns":"test","ev":"keys-end","id":4,"ok":true}` |
 | `{"ns":"test","cmd":"charge","id":5}` | `{"ns":"test","ev":"charge","id":5,"ok":true,"samples":30,"ibus":441,"ibat":612,"vbus":4990}` after 10 s |
 | `{"ns":"test","cmd":"reboot","id":6}` | `{"ns":"test","ev":"reboot","id":6,"ok":true}`, then a restart into normal operation |
+| `{"ns":"test","cmd":"display","id":7}` | `display`, see below (hubs only) |
+| `{"ns":"test","cmd":"screen","id":8}` | `screen` lines, then `{"ns":"test","ev":"screen","id":8,"ok":true}` (hubs only) |
 
 - `info`:
   `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
@@ -1600,6 +1648,22 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 - `charge`: charges at the `event` target for 10 s with the LEDs dark and
   returns the mean IBUS, IBAT and VBUS of the charger ADC samples; `ok`
   is `false` without samples.
+- `display` (hubs): draws and sends three fixed loads `n` frames each and
+  answers with the times per frame in µs:
+  `{"ns":"test","ev":"display","id":7,"ok":true,"spiHz":48000000,"n":12,"full":[81234,90321,52011,55120,133245,144010,431],"small":[…],"same":[…]}`.
+  Each load lists draw (average, maximum), send (average, maximum), screen
+  (average, maximum) and the rows sent per frame. Draw is the time to draw
+  the frame, send to compare it with the last one and hand the changed rows
+  to SPI, screen from the start of drawing until the last pixel is out.
+  `full` switches between the pages Live, Geräte and Hub, `small` turns a
+  note in the header on and off, `same` draws the same frame again.
+  `spiHz` is the panel's SPI clock. The hub draws its own page again
+  afterwards.
+- `screen` (hubs): the frame on the screen, 64 pixels of a row per line,
+  RGB565 big-endian in base64, top row first:
+  `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines).
+  With `"info":true` the frame is the Info sheet, drawn for this; the screen
+  stays as it is. Read the lines as they come (about 0.5 MB).
 - The link closing ends a running test.
 
 ## `hub` (hub as bridge)
@@ -1631,6 +1695,43 @@ group picked at the hub.
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level
   changes only between sessions.
+
+### Settings of the client
+
+A client puts its own settings on the hub's screen, and the hub sends a
+value picked there back. The hub shows each setting by its label and type and
+does not know what it means; the client stays the owner of every value. A
+hub lists `"settings"` in `caps` of its reply to `link hello`.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"hub","cmd":"settings","id":3,"title":"Quiz"}` | `{"ns":"hub","ev":"settings","id":3}` |
+| `{"ns":"hub","cmd":"setting","id":4,"key":"voting","label":"Themenwahl","type":"switch","value":1}` | `{"ns":"hub","ev":"setting","id":4,"key":"voting","value":1}` |
+| `{"ns":"hub","cmd":"setting","id":5,"key":"perRound","label":"Fragen je Runde","type":"number","min":1,"max":20,"value":4}` | `{"ns":"hub","ev":"setting","id":5,"key":"perRound","value":4}` |
+| `{"ns":"hub","cmd":"setting","id":6,"key":"time","label":"Antwortzeit","type":"choice","options":["10 s","20 s","30 s"],"value":1}` | `{"ns":"hub","ev":"setting","id":6,"key":"time","value":1}` |
+| `{"ns":"hub","cmd":"setting","id":7,"key":"perRound","value":5}` | `{"ns":"hub","ev":"setting","id":7,"key":"perRound","value":5}` |
+
+- `settings` starts a new list under `title` (1-31 bytes) and takes the
+  previous one off the screen; `"title":null` takes the list off without a
+  new one. Send `settings` after every `hello`: the hub forgets the list on
+  `hello` and when the link closes.
+- `setting` adds a setting at the end of the list or changes the one with
+  the same `key` in place. The list shows up to 16 settings in the order the
+  client sent them. `key` has 1-23 letters, digits, `.`, `_` or `-`;
+  `label` has 1-31 bytes. `value` is an integer:
+  - `switch`: `0` (off) or `1` (on).
+  - `number`: from `min` to `max` (integers, `min` < `max`); the hub steps by
+    `step` (1 to `max` - `min`, default 1) and shows `unit` (0-7 bytes,
+    optional) after the number.
+  - `choice`: the index of the option in `options` (2-16 strings of 1-15
+    bytes each), from 0.
+- A `setting` with only `key` and `value` sets the value of a setting the
+  list already has.
+- A value picked at the hub arrives as an event without `id`:
+  `{"ns":"hub","ev":"setting","key":"perRound","value":5}`. The hub shows it
+  as waiting until the client sends the setting with its value; after 3 s
+  without that, the hub shows the client's value again. Send the setting
+  back with the value the client keeps, also when it keeps the old one.
 
 ## `core` (any device)
 

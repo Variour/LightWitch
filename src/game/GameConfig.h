@@ -93,8 +93,16 @@ static constexpr uint32_t kRetryMaxMs = 600;
 static constexpr uint32_t kRetryCapMs = 2000;      // fixed v0: doubling up to 2 s
 static constexpr uint32_t kJoinRepeatMinMs = 300;  // fixed v0: join request every 300-600 ms
 static constexpr uint32_t kJoinRepeatMaxMs = 600;
-static constexpr uint32_t kJoinTimeoutMs = 30000;      // fixed v0: give up joining after 30 s
-static constexpr uint32_t kInviteVisibleMs = 10000;    // fixed v0: invite shown 10 s after the last
+static constexpr uint32_t kJoinTimeoutMs = 30000;    // fixed v0: give up joining after 30 s
+static constexpr uint32_t kInviteVisibleMs = 10000;  // fixed v0: invite shown 10 s after the last
+// Owner (2026-12-10): with invites of several sessions a buzz press joins the
+// nearest room: invites heard within this time count, straight from the
+// bridge before relayed ones, then the strongest. A teacher device bound to
+// no hub waits this long after the first invite.
+static constexpr uint32_t kInviteCollectMs = 2500;
+// A member shows its room colour this long when it joins and on the centre
+// key between rounds.
+static constexpr uint32_t kRoomFlashMs = 1500;
 static constexpr uint32_t kRejoinListenMs = 10000;     // fixed v0 / proposal 15: wait 10 s at boot
 static constexpr uint32_t kNoGatewayWarnMs = 3000;     // fixed v0: "no connection" after 3 s
 static constexpr uint32_t kNoGatewaySearchMs = 10000;  // fixed v0: channel search after 10 s
@@ -266,7 +274,7 @@ static constexpr uint8_t kLevelShowMin = 2;
 // answer). Confirmed, the ring glows steadily in the answer's colour:
 // direction colour, the scale value's zone colour, blue for a race. The
 // result of a closed round shows as before. GameManager scales every level
-// to the brightness with at least one LED step above 0 (scaleToLevel), so
+// to the brightness with at least one LED step above 0 (scaleToLevelFine), so
 // kLevelFree stays visible at the lowest brightness.
 static constexpr uint8_t kLevelFree = 102;
 static constexpr uint32_t kPulsePeriodMs = 1000;  // firmware: one pulse per second
@@ -340,16 +348,17 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // Anonymous round after the resolution: no result colours, the given key at
 // kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
 // shows the result for kPeekMs when pressed.
-// Teacher device (owner, 2026-11-18; 2026-12-07: plays like any device): a
-// key held kTeacherHoldMs sends a hold, kTeacherRepeats times
-// kTeacherRepeatMs apart; a short press is an answer like on every device.
-// Its status dot flashes twice (kTeacherFlashMs on, off, on) every
-// kTeacherMarkMs.
+// Teacher device (owner, 2026-11-18; 2026-12-08: the hub's remote, it plays
+// in no round): each press goes out at once, a key held kTeacherHoldMs sends
+// a hold, each kTeacherRepeats times kTeacherRepeatMs apart; a press flashes
+// the column for kTeacherPressShowMs. Its status dot flashes twice
+// (kTeacherFlashMs on, off, on) every kTeacherMarkMs.
 static constexpr uint32_t kTeacherHoldMs = 800;
 static constexpr uint8_t kTeacherRepeats = 3;
 static constexpr uint32_t kTeacherRepeatMs = 40;
 static constexpr uint32_t kTeacherMarkMs = 2000;
 static constexpr uint32_t kTeacherFlashMs = 80;
+static constexpr uint32_t kTeacherPressShowMs = 150;
 // A hold that went off (centre key release, teacher command): the column
 // flashes white this long.
 static constexpr uint32_t kHoldDoneShowMs = 300;

@@ -53,10 +53,15 @@ static constexpr uint8_t kDimLevel = 1;
 static constexpr uint8_t kSaveLevel = 5;
 static constexpr uint32_t kSaveDimMs = 30000;
 static constexpr uint8_t kSaveMax = 2;
-// firmware: a movement for the dimmed mode. The acceleration moved this far
-// (vector length) from the reading at the last movement. The accelerometer
-// runs as in a game session (game::kLagePollMs). Not checked on hardware.
+// firmware: a movement for the dimmed mode (MotionDetect, Motion.h). Every
+// reading for kMotionHoldMs is this far (vector length) from the reading at
+// the last movement. The accelerometer runs as in a game session
+// (game::kLagePollMs, 100 ms), so a movement takes four readings in a row.
+// Not checked on hardware.
 static constexpr uint16_t kMotionMg = 100;
+// firmware: how long a movement lasts at least. Lifting or tilting the
+// device lasts longer; a knock or typing at the table passes sooner.
+static constexpr uint32_t kMotionHoldMs = 300;
 // owner: on battery without key, session, USB or host link for 8 h -> standby.
 // 8 h covers the breaks between talks on an event day.
 static constexpr uint32_t kInactiveMs = FLEET_INACTIVE_MS;
@@ -83,10 +88,10 @@ static constexpr uint32_t kKeyQuietMs = 500;
 // game session: active, in charging mode and in standby. The fleet runs the
 // key's own short-press step (config/BoardProfile.cpp) on the press and
 // takes the key, so it steps once per press without waiting for
-// ButtonManager. Down to 0 switches the LEDs off, Up from 0 on again. Except
-// in charging mode (its display is the level) the battery level then shows
-// for kBatteryOverlayMs at the new brightness. A participant in a session
-// keeps Up and Down as answer keys.
+// ButtonManager. Down to 0 switches the LEDs off, Up from 0 on again. The
+// display shows the new brightness at once (Timo, 2026-12-09: idle, the calm
+// breath's width and intensity). A participant in a session keeps Up and
+// Down as answer keys.
 // decided (2026-11-10, review): a press that wakes the device (from standby
 // or sleep) only wakes it, and while an invite shows Up and Down do nothing
 // (the screen asks for them right after the join).
@@ -212,11 +217,41 @@ static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from th
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowLeds = 3;      // owner (2026-11-10)
-// owner (2026-11-09): when active and idle, one breath of the idle pattern,
-// then the level on the column, in turn. kIdlePulseMs matches the idle
-// pattern's period (config/BoardProfile.cpp, Breathing at speed 1.0).
-static constexpr uint32_t kIdlePulseMs = 4000;
-static constexpr uint32_t kIdleLevelMs = 3000;  // firmware
+// Timo (2026-12-09): active and idle, the column breathes calmly in the
+// device's own colours, with no turns to the battery level (R2 shows it).
+// Two dimensions: the brightness sets the bar's width and intensity, from
+// kCalmWidthMinLeds in the middle at the lowest step to the whole column at
+// 100 %; the battery sets the dynamics. A full cell breathes faster, deeper
+// and wider, a bit brighter, and its colours drift faster; an empty one
+// breathes slowly, shallowly and darker, its colours barely move. Every
+// breath spreads the bar out from the middle of the column. The colours
+// drift at random between the device's own two colours (the column's end
+// and middle), in changing directions. Each breath is a little longer or
+// shorter at random, so devices side by side do not breathe in step.
+// Firmware values, provisional until Timo has seen them on the devices.
+static constexpr uint8_t kCalmWidthMinLeds = 4;            // at brightness kCalmLevelMin
+static constexpr uint8_t kCalmLevelMin = 3;                // the lowest brightness step
+static constexpr uint32_t kCalmPeriodFullMs = 5000;        // one breath, full cell
+static constexpr uint32_t kCalmPeriodEmptyMs = 12000;      // one breath, empty cell
+static constexpr uint8_t kCalmJitterPercent = 12;          // random change of each breath
+static constexpr uint8_t kCalmPeakFullPercent = 100;       // brightest point, of the brightness
+static constexpr uint8_t kCalmPeakEmptyPercent = 60;       // brightest point, empty cell
+static constexpr uint8_t kCalmLowFullPercent = 30;         // darkest point, of the brightness
+static constexpr uint8_t kCalmLowEmptyPercent = 45;        // darkest point, empty cell
+static constexpr uint8_t kCalmSpreadFullPercent = 50;      // narrowest bar, of its width
+static constexpr uint8_t kCalmSpreadEmptyPercent = 90;     // narrowest bar, empty cell
+static constexpr uint16_t kCalmDriftFullMilliLeds = 1000;  // colour drift per second, at most
+static constexpr uint16_t kCalmDriftEmptyMilliLeds = 120;  // colour drift per second, empty cell
+static constexpr uint32_t kCalmTurnMs = 15000;   // drift directions change about this often
+static constexpr uint32_t kCalmFollowMs = 5000;  // follows a battery change this fast
+// LED drive review (2026-12-09): the driver shows fractions of an LED step
+// over time (led/TemporalDither.h, 200 Hz); a breath fades smoothly from
+// about 6 steps at its darkest point. The darkest point stays at
+// kCalmLowMinSteps or more (at most the peak): at a low brightness the bar
+// breathes by its width rather than darker. An edge LED switches on at
+// kCalmEdgeMinSteps.
+static constexpr uint8_t kCalmLowMinSteps = 6;
+static constexpr uint8_t kCalmEdgeMinSteps = 2;
 // owner (2026-11-09): LEDs switched off with a key, on USB: only the column
 // shows the level at about 1 %, filling from LED1, red at LED1 to green at
 // the USB-C end.
@@ -226,7 +261,9 @@ static constexpr uint8_t kOffLevel = 2;       // about 0.8 %
 static constexpr uint8_t kOffTipLevel = 5;    // firmware: pulse peak, about 2 %
 static constexpr uint32_t kTipGlowMs = 3000;  // firmware: one glow of the last LED
 // owner (2026-11-09): the bottom-right side key (R2) shows the battery level
-// on the column for this long, active and outside a session.
+// on the column for this long, active and outside a session. Timo
+// (2026-12-09): the battery level only on a key press; the centre key does
+// the same, so every board has one.
 static constexpr uint32_t kBatteryOverlayMs = 3000;  // firmware
 // owner (2026-11-09): any device can be the gateway. While it is, a soft white
 // pulse runs from the USB-C end down the column over its own colours, once

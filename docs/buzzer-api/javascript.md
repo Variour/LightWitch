@@ -105,7 +105,7 @@ await hub.close();
 ## Connecting
 
 ```js
-const hub = await connect(url, { client, role, force, token, WebSocket });
+const hub = await connect(url, { client, role, force, room, token, WebSocket });
 ```
 
 | Option | Meaning |
@@ -114,6 +114,7 @@ const hub = await connect(url, { client, role, force, token, WebSocket });
 | `client` | name shown to other clients, up to 64 characters |
 | `role` | `control` (default) runs the game; `view` only reads, for screens and logs |
 | `force` | `true` takes control from another client |
+| `room` | binds the client to a [breakout room](breakouts.md#the-client-of-a-room): with `control` it controls that room |
 | `token` | the bridge's `--token`, sent as `?token=` |
 | `WebSocket` | the WebSocket class to use, default `globalThis.WebSocket` |
 
@@ -164,6 +165,7 @@ hub keeps it current from events:
 | `control` | `control.changed` |
 | `gateway` | `bridge.status`; `gateway.features` lists what the gateway can do |
 | `direct` | `direct.state` |
+| `breakout` | `breakout.changed` (`{active, rooms}`), `breakout.report` (the room's `report`) |
 
 ### `hub.cmd(name, args?)`
 
@@ -300,6 +302,18 @@ colours are described in [Scenes](scenes.md). Scenes need a gateway with
 Players in direct mode report `input.raw`, `input.sensor` and, with a
 beat, `input.beat`, with tilt, `input.tilt`; see [Direct mode](direct.md). Direct mode needs a gateway with `'direct'` in
 `hub.state.gateway.features`.
+
+### Breakouts
+
+| Method | Command |
+|---|---|
+| `hub.startBreakout({rooms})` or `hub.startBreakout({split: {count, players?}})` | `breakout.start`; resolves with `{active, rooms}` |
+| `hub.moveToRoom(player, room)` | `breakout.move`; `room: null` is the plenum |
+| `hub.endBreakout()` | `breakout.end`; resolves with `{active, rooms, ended}` |
+| `hub.reportRoom(data, room?)` | `breakout.report`; the client of a room leaves `room` out |
+
+A client connected with `room` acts on the players of its room and gets
+their events, see [Breakouts](breakouts.md#the-client-of-a-room).
 
 ### Simulator
 

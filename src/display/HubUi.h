@@ -21,9 +21,15 @@
 #include "HubLook.h"
 #include "HubName.h"
 #include "HubPlan.h"
+#include "HubSettings.h"
 #include "HubSync.h"
 #include "HubView.h"
 #include "fonts/HubFonts.h"
+
+// The display code at -O2 (the rest of the firmware at -Os): drawing and
+// blending run per pixel.
+#pragma GCC push_options
+#pragma GCC optimize("O2")
 
 namespace display {
 using namespace fonts;
@@ -53,19 +59,41 @@ constexpr uint16_t hex565(uint32_t c) {
 // draws. The loop hands over its view with publish() and takes the commands
 // with popCmd(); the UI draws from its own copy of the view.
 //
-// The frame is drawn into a PSRAM canvas; only the bands of rows that
-// changed since the last frame go out over SPI.
+// The frame is drawn into a PSRAM frame in the panel's byte order; only the
+// bands of rows whose hash changed since the last frame go out over SPI
+// (DMA). Besides, a few rows go out again as they are every kRefreshMs
+// (_refreshRows), so the panel gets every row once a second.
 
-// The frame's canvas. Filled areas go row by row: the canvas sits in PSRAM,
-// and a row is one run of addresses, so a fill streams through the cache
-// (Adafruit_GFX fills column by column, one cache line per pixel).
+// Swaps the bytes of an RGB565 colour: native order to the panel's.
+constexpr uint16_t panel565(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
+
+// The frame's canvas, on a frame from HubBoard::newFrame(). It stores every
+// colour in the panel's byte order (panel565), so DMA sends the frame as it
+// is. Filled areas go row by row: the frame sits in PSRAM, and a row is one
+// run of addresses, so a fill streams through the cache (Adafruit_GFX fills
+// column by column, one cache line per pixel).
 class RowCanvas : public GFXcanvas16 {
    public:
-    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h) {}
+    RowCanvas(uint16_t w, uint16_t h) : GFXcanvas16(w, h, false) {}
+
+    void setBuffer(uint16_t* b) { buffer = b; }
+
+    void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+        GFXcanvas16::drawPixel(x, y, panel565(color));
+    }
+    void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override {
+        GFXcanvas16::drawFastVLine(x, y, h, panel565(color));
+    }
+    void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override {
+        GFXcanvas16::drawFastHLine(x, y, w, panel565(color));
+    }
+    void fillScreen(uint16_t color) override { GFXcanvas16::fillScreen(panel565(color)); }
 
     void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
         uint16_t* buf = getBuffer();
+        // Through drawFastVLine, which swaps.
         if (!buf || getRotation() != 0) return GFXcanvas16::fillRect(x, y, w, h, color);
+        const uint16_t c = panel565(color);
         const int16_t cw = (int16_t)width(), ch = (int16_t)height();
         if (x < 0) {
             w += x;
@@ -80,7 +108,7 @@ class RowCanvas : public GFXcanvas16 {
         if (w <= 0 || h <= 0) return;
         for (int16_t r = 0; r < h; r++) {
             uint16_t* p = buf + (size_t)(y + r) * cw + x;
-            for (int16_t i = 0; i < w; i++) p[i] = color;
+            for (int16_t i = 0; i < w; i++) p[i] = c;
         }
     }
 };
@@ -90,16 +118,17 @@ class HubUi {
     enum class Page : uint8_t { Live, Devices, Hub };
 
     bool begin() {
-        _board.begin();
+        if (!_board.begin()) Logger::e("[disp] display board did not start");
         _frame = new RowCanvas(HubBoard::kWidth, HubBoard::kHeight);
-        size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
-        _last = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-        if (!_frame || !_frame->getBuffer() || !_last) {
+        _px = HubBoard::newFrame();
+        _rowHash = (uint64_t*)heap_caps_calloc(HubBoard::kHeight, sizeof(uint64_t),
+                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!_frame || !_px || !_rowHash) {
             Logger::e("[disp] no memory for the frame");
             return false;
         }
-        memset(_last, 0xA5, bytes);  // first frame goes out in full
-        _px = _frame->getBuffer();
+        memset(_px, 0, (size_t)HubBoard::kWidth * HubBoard::kHeight * 2);
+        _frame->setBuffer(_px);
         _text.begin(_px, W, H);
         {
             // The brightness picked under Einstellungen stays after a restart.
@@ -151,7 +180,7 @@ class HubUi {
         _publishedAt = now;
         xSemaphoreTake(_viewLock, portMAX_DELAY);
         _shared->v = v;
-        _ownQuestions(_shared->v, _shared->q);
+        _own(*_shared);
         uint32_t h = _contentHash(*_shared);
         if (h != _contentLast) {
             _contentLast = h;
@@ -172,7 +201,9 @@ class HubUi {
     }
 
     // From the loop: each tap and touch outside the panel, and once every
-    // kStatsMs the frame count and the longest draw and push.
+    // kStatsMs the frame count, the longest draw and push, the frames sent
+    // in full after a failed transfer (resent) and the rows sent again
+    // (_refreshRows) with their time on the bus.
     void logStats(uint32_t now) {
         if (_tapSeq != _tapLogged) {
             _tapLogged = _tapSeq;
@@ -186,14 +217,18 @@ class HubUi {
         _statsAt = now;
         if (!_started) return;
         // Per frame: drawing, pushing; per change of the view and per tap:
-        // the time until the frame showing it was out.
-        uint16_t frames = _statFrames, lags = _statLags;
+        // the time until the frame showing it was out; per tap: the time
+        // until its frame around the hit was out (_ackTap).
+        uint16_t frames = _statFrames, lags = _statLags, refreshes = _statRefreshes;
         Logger::i(
             "[disp] %u frames in %u s, draw avg %u max %u ms, push avg %u max %u ms, "
-            "change to screen avg %u max %u ms (%u), tap to screen max %u ms",
+            "change to screen avg %u max %u ms (%u), tap to screen max %u ms, "
+            "tap frame max %u ms, resent %u, refresh %u x avg %u max %u us",
             frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
             _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
-            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax);
+            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax, _statAckMax,
+            _statResent, refreshes, refreshes ? (unsigned)(_statRefreshSum / refreshes) : 0,
+            (unsigned)_statRefreshMax);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
@@ -203,6 +238,99 @@ class HubUi {
         _statLagSum = 0;
         _statLagMax = 0;
         _statTapMax = 0;
+        _statAckMax = 0;
+        _statResent = 0;
+        _statRefreshes = 0;
+        _statRefreshSum = 0;
+        _statRefreshMax = 0;
+    }
+
+    // `test display` (src/fleet/FleetLink.h): three fixed loads, each frame
+    // drawn and sent kBenchFrames times, with the time of each step in µs.
+    // full: the pages Live, Geräte and Hub in turn (most of the screen
+    // changes); small: a note in the header on and off; same: nothing
+    // changes. From the loop task; the UI task waits meanwhile and draws its
+    // own page again afterwards.
+    struct BenchStat {
+        uint16_t n = 0;
+        uint32_t drawSum = 0, drawMax = 0;      // into the frame
+        uint32_t sendSum = 0, sendMax = 0;      // compare and hand to SPI
+        uint32_t screenSum = 0, screenMax = 0;  // draw start to the last pixel out
+        uint32_t rowsSum = 0;                   // rows sent
+    };
+    struct Bench {
+        BenchStat full, small, same;
+        uint32_t spiHz = 0;
+    };
+    bool bench(Bench& b) {
+        if (!_started || _sdShowing) return false;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        const HubView& v = _shared->v;
+        const Page page = _page;
+        const Sheet sheet = _sheet;
+        const uint8_t depth = _depth;
+        _sheet = Sheet::None;
+        _depth = 0;
+        _note[0] = 0;
+        _page = Page::Live;
+        _benchFrame(v, nullptr);
+        static constexpr Page kPages[3] = {Page::Devices, Page::Hub, Page::Live};
+        for (uint8_t i = 0; i < kBenchFrames; i++) {
+            _page = kPages[i % 3];
+            _benchFrame(v, &b.full);
+        }
+        _page = Page::Live;
+        _benchFrame(v, nullptr);
+        for (uint8_t i = 0; i < kBenchFrames; i++) {
+            if (i % 2 == 0)
+                _say("MESSUNG");
+            else
+                _note[0] = 0;
+            _benchFrame(v, &b.small);
+        }
+        _note[0] = 0;
+        _benchFrame(v, nullptr);
+        for (uint8_t i = 0; i < kBenchFrames; i++) _benchFrame(v, &b.same);
+        b.spiHz = _board.spiHz();
+        _page = page;
+        _sheet = sheet;
+        _depth = depth;
+        _dirty = true;
+        xSemaphoreGive(_frameLock);
+        xSemaphoreGive(_viewLock);
+        _benchLog("full", b.full);
+        _benchLog("small", b.small);
+        _benchLog("same", b.same);
+        return true;
+    }
+
+    // `test screen` (src/fleet/FleetLink.h): row(y, px) for each row of the
+    // frame on the screen, or with info of the Info sheet drawn for it, in
+    // the panel's byte order (panel565). Drawing waits until it returns.
+    template <typename Row>
+    bool screen(bool info, Row row) {
+        if (!_started || _sdShowing) return false;
+        xSemaphoreTake(_viewLock, portMAX_DELAY);
+        xSemaphoreTake(_frameLock, portMAX_DELAY);
+        // Outside the UI task's frame the frame drawn is the one on the screen.
+        const uint16_t* f = _px;
+        if (info) {
+            const Sheet sheet = _sheet;
+            const uint8_t depth = _depth;
+            _sheet = Sheet::Info;
+            _depth = 0;
+            _now = millis();
+            _draw(_shared->v);
+            _sheet = sheet;
+            _depth = depth;
+            _dirty = true;
+        }
+        bool ok = true;
+        for (uint16_t y = 0; ok && y < H; y++) ok = row(y, f + (size_t)y * W);
+        xSemaphoreGive(_frameLock);
+        xSemaphoreGive(_viewLock);
+        return ok;
     }
 
     // The columns of the pick round's grid for figures 1-count (for
@@ -294,6 +422,7 @@ class HubUi {
         }
         _draw(v);
     }
+    // The frame renderForTest() drew, in the panel's byte order (panel565).
     uint16_t* frameForTest() { return _px; }
     void pickForTest(uint8_t preset, uint8_t time) {
         _pickPreset = preset;
@@ -323,6 +452,12 @@ class HubUi {
     // and a changed view, else every kIdleFrameMs.
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kIdleFrameMs = 1000;
+    // Every kRefreshMs the next kRefreshRows rows go out again (_refreshRows):
+    // the whole frame once a second, kRefreshRows * kWidth * 2 bytes (6 ms at
+    // 40 MHz on the C5 hub, 3 ms at 80 MHz on the S3 hub) at a time.
+    static constexpr uint16_t kRefreshRows = 48;
+    static constexpr uint32_t kRefreshMs = 100;
+    static_assert(HubBoard::kHeight % kRefreshRows == 0, "the refresh covers every row");
     static constexpr uint32_t kManualMs = 60000;
     // Input task: touch and BOOT key every kInputMs; a touch ends after
     // kReleasePolls polls without one.
@@ -336,6 +471,7 @@ class HubUi {
     static constexpr UBaseType_t kInputPriority = 2, kUiPriority = 1;
     static constexpr uint32_t kPressShowMs = 180;
     static constexpr uint16_t kBandGap = 8;  // rows (_flush)
+    static constexpr uint8_t kBenchFrames = 12;
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
     static constexpr uint32_t kSdFailMs = 5000;
@@ -392,6 +528,9 @@ class HubUi {
         GroupEdit,
         Sessions,
         Keyboard,
+        Console,  // the console's settings (HubView::settings)
+        Missing,  // tutor hub: who is missing (owner, 2026-12-10)
+        Call,     // tutor hub: a call to the main hub (owner, 2026-12-10)
     };
 
     enum class Act : uint8_t {
@@ -421,6 +560,8 @@ class HubUi {
         Key,      // a: Kb key code (_kbKey)
         KbWhere,  // a: 0 the top level, 1 inside _kbOffer
         KbDone,
+        SetPage,  // a: page of the console's settings
+        CallOk,   // main hub: the tutor hub's call was seen
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName };
@@ -432,10 +573,11 @@ class HubUi {
         HubCmd cmd;
     };
 
-    // The view and the questions it points to, as one copy.
+    // The view with the questions and settings it points to, as one copy.
     struct Snapshot {
         HubView v;
         QuizQuestion q[2];
+        HubSettings s;
     };
     enum class InKind : uint8_t { Tap, BootShort, BootLong };
     struct Input {
@@ -449,8 +591,14 @@ class HubUi {
     HubLook* _look = nullptr;
     uint16_t _lookGen = 0xFFFF;
     RowCanvas* _frame = nullptr;
-    uint16_t* _px = nullptr;
-    uint16_t* _last = nullptr;
+    uint16_t* _px = nullptr;  // the frame, from HubBoard::newFrame()
+    // The hash of each row on the screen (_flush), kHeight of them in PSRAM;
+    // the first frame goes out in full.
+    uint64_t* _rowHash = nullptr;
+    bool _pushAll = true;
+    // The first row of the next refresh (_refreshRows) and when the last went.
+    uint16_t _refreshY = 0;
+    uint32_t _refreshAt = 0;
     AaText _text;
     bool _ok = false;
     uint32_t _now = 0;
@@ -469,9 +617,12 @@ class HubUi {
     // The device asked to blink (HubDevOp::Identify) and until when.
     uint8_t _identMac[6] = {};
     uint32_t _identUntil = 0;
+    // Main hub: the tutor hub's call tapped away (HubView::callNo).
+    uint8_t _callSeen = 0;
     uint8_t _brightness = 0;
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
+    uint8_t _setPage = 0;
     uint8_t _groupPage = 0;
     uint8_t _sessPage = 0;
     // The group edit sheet waits for the sessions of _editAt (0xFF = top
@@ -497,6 +648,7 @@ class HubUi {
     uint32_t _weakUntil = 0;
     uint32_t _lastDraw = 0;
     uint32_t _lastInput = 0;
+    uint16_t _sentRows = 0;  // by the last _flush()
     bool _dirty = true;
     // Tasks: the loop's view (_shared, under _viewLock) and the UI task's
     // copy; _frameLock while the UI task draws or loads the look.
@@ -521,10 +673,12 @@ class HubUi {
     // Written by the tasks, logged by the loop (logStats).
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
-    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0;
+    volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0, _statResent = 0;
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
-    volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0;
+    volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0, _statAckMax = 0;
     volatile uint32_t _statLagSum = 0;
+    volatile uint16_t _statRefreshes = 0;
+    volatile uint32_t _statRefreshSum = 0, _statRefreshMax = 0;  // µs
     uint32_t _tapLogged = 0, _outsideLogged = 0, _statsAt = 0;
     // The view's content (publish): its hash, a count of its changes and the
     // moment of the last one (loop); the change the UI task drew last, and
@@ -549,6 +703,11 @@ class HubUi {
     uint8_t _hitCount = 0;
     int16_t _pressX = -1, _pressY = -1;
     uint32_t _pressAt = 0;
+    // The hit the last tap acted on, framed on the screen before the next
+    // frame (_ackTap); its tap's time.
+    int16_t _ackX = 0, _ackY = 0, _ackW = 0, _ackH = 0;
+    bool _ackPending = false;
+    uint32_t _ackTapAt = 0;
 
     HubCmd _cmds[8];
     uint8_t _cmdCount = 0;
@@ -561,8 +720,14 @@ class HubUi {
         return p ? new (p) Snapshot() : nullptr;
     }
 
-    // Points the view's questions at q, copied.
-    static void _ownQuestions(HubView& v, QuizQuestion* q) {
+    // Points the view's questions and settings at copies in the snapshot.
+    static void _own(Snapshot& snap) {
+        HubView& v = snap.v;
+        QuizQuestion* q = snap.q;
+        if (v.settings) {
+            snap.s = *v.settings;
+            v.settings = &snap.s;
+        }
         const QuizQuestion* quiz = v.quizQ;
         const QuizQuestion* round = v.roundQ;
         if (quiz) {
@@ -645,7 +810,7 @@ class HubUi {
         if (_viewSeq == _mineSeq) return;
         xSemaphoreTake(_viewLock, portMAX_DELAY);
         _mine->v = _shared->v;
-        _ownQuestions(_mine->v, _mine->q);
+        _own(*_mine);
         _mineSeq = _viewSeq;
         _mineContentSeq = _contentSeq;
         _mineContentAt = _contentAt;
@@ -717,7 +882,7 @@ class HubUi {
 
     // UI task: input, then a frame: at once after input or a changed view,
     // else at most every kFrameMs while something moves (_moving), every
-    // kIdleFrameMs otherwise.
+    // kIdleFrameMs otherwise; then the rows due again (_refreshRows).
     void _step(uint32_t now) {
         _takeView();
         const HubView& v = _mine->v;
@@ -729,6 +894,7 @@ class HubUi {
                 _tapWaitAt = e.at;
             }
             if (e.kind == InKind::Tap) {
+                _ackTapAt = e.at;
                 _tap(v, e.x, e.y, now);
                 _tapX = (uint16_t)e.x;
                 _tapY = (uint16_t)e.y;
@@ -753,12 +919,17 @@ class HubUi {
             _depth = 0;
             _dirty = true;
         }
-        if (_sdShowing) return;
+        if (_sdShowing) {
+            _ackPending = false;
+            return;
+        }
         xSemaphoreTake(_frameLock, portMAX_DELAY);
+        if (_ackPending) _ackTap();
         if (_look) _look->tick(v.type != game::RoundType::Idle && v.phase != game::Phase::Closed);
         bool changed =
             _mineContentSeq != _drawnContentSeq || (_look && _look->generation() != _lookGen);
         if (!_dirty && !changed && now - _lastDraw < (_moving(now) ? kFrameMs : kIdleFrameMs)) {
+            _refreshRows(now);
             xSemaphoreGive(_frameLock);
             return;
         }
@@ -772,6 +943,7 @@ class HubUi {
         uint32_t t1 = millis();
         _flush();
         uint32_t t2 = millis();
+        _refreshRows(t2);
         xSemaphoreGive(_frameLock);
         _statFrames = (uint16_t)(_statFrames + 1);
         _statDrawSum = _statDrawSum + (t1 - t0);
@@ -810,6 +982,7 @@ class HubUi {
     // What the header says after a button sent c: the devices and the
     // console answer later or only in the room.
     void _noteFor(const HubView& v, const HubCmd& c) {
+        if (c.kind == HubCmd::Kind::Call) return _say("ZURUF GESENDET");
         if (v.role == game::kHubRoleTutor && HubSync::forwards(c.kind)) {
             // A tutor hub's actions run on the main hub.
             if (c.kind != HubCmd::Kind::Device || c.a != (uint8_t)HubDevOp::Identify)
@@ -891,6 +1064,11 @@ class HubUi {
             _pressY = y;
             _pressAt = now;
             _actAt = now;
+            _ackX = h.x;
+            _ackY = h.y;
+            _ackW = h.w;
+            _ackH = h.h;
+            _ackPending = true;
             _act(v, h);
             return;
         }
@@ -919,6 +1097,7 @@ class HubUi {
                 }
                 if (h.cmd.kind == HubCmd::Kind::PairStop) _leaveTeacherFlow();
                 if (h.cmd.kind == HubCmd::Kind::JoinStop) _closeSheet();
+                if (h.cmd.kind == HubCmd::Kind::Call) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::SessionEnd ||
                     h.cmd.kind == HubCmd::Kind::QuizStop) {
                     _sheet = Sheet::None;
@@ -941,6 +1120,7 @@ class HubUi {
             case Act::Sheet:
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
+                if (_sheet == Sheet::Console) _setPage = 0;
                 if (_sheet == Sheet::Group) _groupPage = _groupPageOf(v);
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
@@ -981,6 +1161,12 @@ class HubUi {
                 return;
             case Act::QuizPage:
                 _quizPage = h.a;
+                return;
+            case Act::SetPage:
+                _setPage = h.a;
+                return;
+            case Act::CallOk:
+                _callSeen = v.callNo;
                 return;
             case Act::WeakCount:
                 _weakN = h.a;
@@ -1155,6 +1341,21 @@ class HubUi {
                          v.sessionId);
                 snprintf(_confirmKey, sizeof(_confirmKey), "Beenden");
                 return;
+            case HubCmd::Kind::Add: {
+                // From another room (owner, 2026-12-10).
+                const HubDev* d = v.byMac(c.mac);
+                char where[40];
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s herholen?", who);
+                if (d && d->state == HubDev::State::Elsewhere && d->room < v.roomCount)
+                    snprintf(where, sizeof(where), "bei %s", v.rooms[d->room].name);
+                else
+                    strlcpy(where, "woanders", sizeof(where));
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Es spielt gerade %s. Es verlässt die Sitzung dort und kommt in diese.",
+                         where);
+                snprintf(_confirmKey, sizeof(_confirmKey), "Herholen");
+                return;
+            }
             case HubCmd::Kind::Remove:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "%s rausnehmen?", who);
                 snprintf(_confirmText, sizeof(_confirmText),
@@ -1310,6 +1511,14 @@ class HubUi {
                          "Dunkel und ohne Sitzung, bis der Hub es zurückholt.");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Parken");
                 return;
+            case HubDevOp::Forget:
+                // Owner, 2026-12-10: for another kit to take it in.
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s abgeben?", who);
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Es verlässt dieses Netz und startet neu. Ein anderer Hub nimmt es "
+                         "dann unter Geräte, Alle Geräte auf.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Netz abgeben");
+                return;
             default:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Sicher?");
                 _confirmText[0] = 0;
@@ -1332,7 +1541,7 @@ class HubUi {
     void _blend(int16_t x, int16_t y, uint16_t c, uint8_t a /*0-16*/) {
         if (a == 0 || x < 0 || y < 0 || x >= W || y >= H) return;
         uint16_t& d = _px[(size_t)y * W + x];
-        d = a >= 16 ? c : AaText::blend(d, c, (uint8_t)(a * 15 / 16));
+        d = panel565(a >= 16 ? c : AaText::blend(panel565(d), c, (uint8_t)(a * 15 / 16)));
     }
 
     static int32_t _clamp(int32_t v, int32_t lo, int32_t hi) {
@@ -1525,9 +1734,10 @@ class HubUi {
     // right edge: scaled down to fit (owner, 2026-12-08: the start page's
     // logo ran over the strip and "Bereit"), never up. Colour index 0 in c,
     // 1-15 the file's colours; a scaled pixel averages the coverage of the
-    // pixels it covers and takes the colour that covers most.
+    // pixels it covers and takes the colour that covers most; mono draws
+    // every pixel in c.
     void _logo(const HubLook::Logo& l, int16_t bx, int16_t by, int16_t bw, int16_t bh, bool right,
-               uint16_t c) {
+               uint16_t c, bool mono = false) {
         int16_t dw = (int16_t)l.w, dh = (int16_t)l.h;
         if (dw > bw || dh > bh) {
             if ((int32_t)l.w * bh > (int32_t)l.h * bw) {
@@ -1561,16 +1771,17 @@ class HubUi {
                 uint8_t id = 0;
                 for (uint8_t k = 1; k < 16; k++)
                     if (cover[k] > cover[id]) id = k;
-                _blend(x0 + x, y0 + y, id ? _look->logoColour(id) : c, a > 16 ? 16 : a);
+                _blend(x0 + x, y0 + y, id && !mono ? _look->logoColour(id) : c, a > 16 ? 16 : a);
             }
         }
     }
 
     // Logo i of the card in the box (centred, or at its right edge), else
     // the neutral mark: a ring with a dot, the buzzer seen from above.
-    void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false) {
+    void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false,
+                     bool mono = false) {
         const HubLook::Logo* l = _look ? _look->logo(i) : nullptr;
-        if (l) return _logo(*l, x, y, w, h, right, _c.text2);
+        if (l) return _logo(*l, x, y, w, h, right, _c.text2, mono);
         int16_t r = (w < h ? w : h) / 2 - 2, cx = right ? x + w - r - 2 : x + w / 2, cy = y + h / 2;
         _ring(cx, cy, r, r - (r > 20 ? 7 : 3), _c.line2);
         _disc(cx, cy, r / 3, _c.grey);
@@ -1702,9 +1913,23 @@ class HubUi {
                 return "geparkt";
             case HubDev::State::Updating:
                 return "Update läuft";
+            case HubDev::State::Elsewhere:
+                return "spielt woanders";
             default:
                 return "weg";
         }
+    }
+
+    // The state in words; a device in another room names that room's hub
+    // and colour ("spielt bei Hubi (Gelb)").
+    static const char* _stateText(const HubView& v, const HubDev& d, char* buf, size_t len) {
+        if (d.state != HubDev::State::Elsewhere || d.room >= v.roomCount) return _stateText(d);
+        const HubView::Room& r = v.rooms[d.room];
+        if (game::room::valid(r.color))
+            snprintf(buf, len, "spielt bei %s (%s)", r.name, game::room::name(r.color));
+        else
+            snprintf(buf, len, "spielt bei %s", r.name);
+        return buf;
     }
 
     static const char* _lageText(uint8_t l) {
@@ -1899,7 +2124,15 @@ class HubUi {
         _hitCount = 0;
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
-        _drawStrip(v);
+        if (v.call && v.callNo != _callSeen)
+            _drawCallBanner(v);
+        else
+            _drawStrip(v);
+        if (v.keyInLen || v.keyInDone) {
+            _drawKeyIn(v);
+            _drawTabs(v);
+            return;
+        }
         switch (_sheet) {
             case Sheet::RoundPick:
                 _drawRoundPick(v);
@@ -1979,11 +2212,20 @@ class HubUi {
             case Sheet::Keyboard:
                 _drawKeyboard(v);
                 break;
+            case Sheet::Console:
+                _drawConsole(v);
+                break;
+            case Sheet::Missing:
+                _drawMissing(v);
+                break;
+            case Sheet::Call:
+                _drawCallPick(v);
+                break;
             default:
                 _drawPage(v);
                 break;
         }
-        _drawTabs();
+        _drawTabs(v);
     }
 
     void _drawPage(const HubView& v) {
@@ -2020,6 +2262,14 @@ class HubUi {
         return "BEREIT";
     }
 
+    // Where the SD card is, for the lines that need it.
+    static const char* _noCard(const HubView& v) {
+        return v.cardAtLaptop ? "Die SD-Karte ist am Laptop." : "Keine SD-Karte.";
+    }
+    static const char* _cardState(const HubView& v) {
+        return v.groupCard ? "steckt" : v.cardAtLaptop ? "am Laptop" : "keine";
+    }
+
     // The hub has the radio core but no network key: the devices do not
     // hear it (docs/protocol.md, "Security").
     static bool _noKey(const HubView& v) { return v.joinAvailable && !v.joinKeyed; }
@@ -2032,20 +2282,6 @@ class HubUi {
             snprintf(buf, sizeof(buf), "KEINE SITZUNG");
         bool sheet = v.session || v.quizOn;
         uint16_t ink = sheet ? _c.text2 : _c.muted;
-        int16_t x = _textL(kFontLabel, kPad, 26, buf, ink, 1) + kPad + 8;
-        if (sheet) {
-            // The session sheet opens from here, on every page.
-            _tri(x + 2, 20, 2, 9, ink);
-            x += 16;
-        }
-        if (v.role == game::kHubRoleTutor) {
-            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
-            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
-        } else if (v.console) {
-            _disc(x + 3, 21, 3, _c.text2);
-            x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
-        }
-        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         bool signal;
         const char* chip = _chip(v, signal);
         bool warn = !chip && _noKey(v);
@@ -2054,19 +2290,97 @@ class HubUi {
             chip = _note;
             signal = false;
         }
+        const int16_t lx = W - kPad - kHeadLogo;
+        // The role at first sight (owner, 2026-12-10): a tutor hub's header
+        // and tab bar are a light band in ink, a main hub with tutors
+        // carries an amber HAUPT tag; the role word takes SITZUNG's place.
+        const bool tutor = v.role == game::kHubRoleTutor;
+        const bool mainTag = !tutor && v.tutors;
+        const Colours keep = _c;
+        if (tutor) {
+            _fill(0, 0, W, kHeadH, _c.text2);
+            _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
+            ink = _c.ink;
+        }
+        if ((tutor || mainTag) && v.session) snprintf(buf, sizeof(buf), "%u", v.sessionId);
+        int16_t x = kPad;
+        // The room colour first (owner, 2026-12-10): the devices of this
+        // room pulse and light up in it.
+        if (game::room::valid(v.roomColor)) {
+            _frame->fillRoundRect(x, 8, 10, 24, 3, hex565(game::room::screenRgb(v.roomColor)));
+            x += 18;
+        }
+        if (tutor) {
+            x += _textL(kFontLabel, x, 26, "TUTOR", _c.ink, 1) + 8;
+        } else if (mainTag) {
+            const int16_t tw = _w(kFontLabel, "HAUPT", 1) + 14;
+            _frame->fillRoundRect(x, 8, tw, 24, 4, _c.accent);
+            _textL(kFontLabel, x + 7, 26, "HAUPT", _c.ink, 1);
+            x += tw + 8;
+        }
+        // Outside a session the hub's name leads (owner, 2026-12-09);
+        // "KEINE SITZUNG" follows where it fits beside the rest.
+        bool label = true;
+        if (!v.session && v.selfName[0]) {
+            x += _textL(kFontLabel, x, 26, v.selfName, _c.text, 1) + 10;
+            int16_t rest = _w(kFontLabel, buf, 1) + 8 + (sheet ? 16 : 0);
+            if (!tutor && _consoleSettings(v))
+                rest += 30;
+            else if (!tutor && v.console)
+                rest += _w(kFontLabel, "KONSOLE", 1) + 10;
+            if (chip) rest += _w(kFontLabel, chip, 1) + 18;
+            label = x + rest <= lx - 10;
+            if (!label) x -= 2;
+        }
+        if (label) x += _textL(kFontLabel, x, 26, buf, ink, 1) + 8;
+        if (sheet) {
+            // The session sheet opens from here, on every page.
+            _tri(x + 2, 20, 2, 9, ink);
+            x += 16;
+        }
         // The card's small logo (or the neutral mark) at the right opens the
         // info sheet (owner, 2026-12-08).
-        const int16_t lx = W - kPad - kHeadLogo;
-        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true);
-        _hit(lx - 12, 0, W - lx + 12, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
+        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
+        int16_t right = lx - 10;
+        if (v.session && v.logFail) {
+            // A row of the session log failed (owner, 2026-12-08); Info says more.
+            right -=
+                _textL(kFontLabel, right - _w(kFontLabel, "SD!", 1), 26, "SD!", _c.accent, 1) + 10;
+        }
+        _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
+        if (tutor) {
+            // A tutor hub: the main hub leads and has the console
+            // (docs/hub.md, "Several hubs").
+        } else if (_consoleSettings(v)) {
+            // The console's settings (owner, 2026-12-10): their mark opens
+            // them, in the room of "KONSOLE", so the round's state still fits.
+            const int16_t from = x;
+            _sliders(x, 12, _c.text2);
+            x += 30;
+            if (sheet) _hit(0, 0, from - 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
+            _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
+            sheet = false;
+        } else if (v.console) {
+            // The word only where the chip still fits beside it; else the dot.
+            // The word ends at x + 10 + its width; the chip starts at its
+            // width (and the signal dot) left of `right`; 8 px between them.
+            int16_t need = 10 + _w(kFontLabel, "KONSOLE", 1) +
+                           (chip ? 8 + _w(kFontLabel, chip, 0) + (signal ? 16 : 0) : 0);
+            _disc(x + 3, 21, 3, _c.text2);
+            if (x + need <= right)
+                x += _textL(kFontLabel, x + 10, 26, "KONSOLE", _c.text2, 1) + 10;
+            else
+                x += 10;
+        }
+        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         if (chip) {
-            int16_t right = lx - 10;
             int8_t tr = _w(kFontLabel, chip, 1) <= right - x - 18 ? 1 : 0;
             int16_t tx = right - _w(kFontLabel, chip, tr);
             if (signal) _disc(tx - 11, 21, 5, _c.accent);
             _textL(kFontLabel, tx, 26, chip, chip == _note || warn ? _c.accent : _c.text, tr);
         }
-        _hline(0, kHeadH - kLine, W, _c.line);
+        if (!tutor) _hline(0, kHeadH - kLine, W, _c.line);
+        _c = keep;
     }
 
     // One device as a tile of t px at x/y: its mark; around it a ring when
@@ -2201,16 +2515,19 @@ class HubUi {
         }
     }
 
-    void _drawTabs() {
+    // The tab bar; on a tutor hub the same light band as its header.
+    void _drawTabs(const HubView& v) {
         static const char* kNames[3] = {"Live", "Geräte", "Hub"};
-        _fill(0, kTabY, W, kTabH, _c.bg);
-        _hline(0, kTabY, W, _c.line);
+        const bool band = v.role == game::kHubRoleTutor;
+        _fill(0, kTabY, W, kTabH, band ? _c.text2 : _c.bg);
+        if (!band) _hline(0, kTabY, W, _c.line);
+        const uint16_t on = band ? _c.ink : _c.text, off = band ? _c.grey : _c.muted;
         const int16_t tw = W / 3;
         for (uint8_t i = 0; i < 3; i++) {
             bool active = (uint8_t)_page == i;
             int16_t x = i * tw, w = i == 2 ? W - 2 * tw : tw;
             if (active) _fill(x + 20, kTabY, w - 40, 4, _c.accent);
-            _textC(kFontHead, x + w / 2, kTabY + 34, kNames[i], active ? _c.text : _c.muted);
+            _textC(kFontHead, x + w / 2, kTabY + 34, kNames[i], active ? on : off);
             _hit(x, kTabY, w, kTabH, Act::Tab, i);
         }
     }
@@ -2244,9 +2561,12 @@ class HubUi {
     }
 
     // The frame of what is picked: kLine px in the accent, rounded.
-    void _picked(int16_t x, int16_t y, int16_t w, int16_t h) {
+    void _picked(int16_t x, int16_t y, int16_t w, int16_t h) { _frameRect(x, y, w, h, _c.accent); }
+
+    // A frame kLine px wide in c, rounded.
+    void _frameRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) {
         for (int16_t i = 0; i < kLine; i++)
-            _frame->drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, kRadius - i, _c.accent);
+            _frame->drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, kRadius - i, c);
     }
 
     // ── Live ─────────────────────────────────────────────────────────────────
@@ -2347,6 +2667,31 @@ class HubUi {
         _poly(tip, 3, _c.accent);
     }
 
+    // The mark of the console's settings: three sliders in 20 x 16 px.
+    void _sliders(int16_t x, int16_t y, uint16_t c) {
+        static const int8_t knob[3] = {6, 14, 9};
+        for (uint8_t i = 0; i < 3; i++) {
+            int16_t ly = (int16_t)(y + 1 + i * 6);
+            _fill(x, ly, 20, kLine, c);
+            _disc(x + knob[i], ly + 1, 4, _c.bg);
+            _ring(x + knob[i], ly + 1, 4, 2, c);
+        }
+    }
+
+    // "KONSOLE" with the title of its settings; opens them.
+    void _consoleLine(const HubView& v, int16_t y) {
+        char buf[HubSettings::kTitle + 4];
+        bool down = _pressed(kPad, y, W - 2 * kPad, kRowH);
+        _panel(kPad, y, W - 2 * kPad, kRowH, down);
+        _sliders(kPad + 10, y + 12, _c.text2);
+        _label(kPad + 42, y + 17, "KONSOLE");
+        strlcpy(buf, v.settings->title, sizeof(buf) - 3);
+        _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48);
+        _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
+        _rowButton(W - kPad - 5, y + kRowH / 2, RowIcon::Pencil, down);
+        _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Console);
+    }
+
     // The group level the next session plays at (owner, 2026-12-07); picked
     // before a session.
     void _groupLine(const HubView& v, int16_t y, bool change) {
@@ -2368,7 +2713,12 @@ class HubUi {
         char buf[64], up[48];
         _title("Gruppe", true);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
+            if (v.cardAtLaptop) {
+                _textL(kFontSmall, kPad, kBodyY + 120, "Dort auswerfen, dann liest der Hub sie.",
+                       _c.muted);
+                return;
+            }
             _textL(kFontSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
                    _c.muted);
             _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
@@ -2496,7 +2846,7 @@ class HubUi {
         _fitText(kFontTitle, buf, W - 2 * kPad - 56);
         _title(buf, true);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
             return;
         }
         if (waiting) {
@@ -2628,7 +2978,7 @@ class HubUi {
         int16_t bw = _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         _textL(kFontSmall, kPad + bw, kBodyY + 60, hint, _c.muted);
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine SD-Karte.", _c.text);
+            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
             return;
         }
         if (!v.sessListed) {
@@ -2881,8 +3231,19 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "%s +%u", who, count - 1);
             else
                 snprintf(buf, sizeof(buf), "%s", who);
+            // Ready: the kind of round the teacher device's Buzz starts
+            // (Left and Right pick another).
+            int16_t offerW = 0;
+            if (v.teacherOffer < kHubPresetCount) {
+                static const char* kOffer[kHubPresetCount] = {
+                    "Ja / Nein", "3 Antworten", "4 Antworten", "Schnellrunde", "Skala 1–10"};
+                int16_t xr = W - kPad - 48;
+                _textR(kFontSmall, xr, y + 17, "BUZZ STARTET", _c.muted);
+                _textR(kFontBodyBold, xr, y + 34, kOffer[v.teacherOffer], _c.text);
+                offerW = 112;
+            }
             _label(kPad + 42, y + 17, "LEHRER");
-            _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48);
+            _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48 - offerW);
             _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
         } else {
             _textL(kFontBody, kPad + 42, y + 26, "Kein Lehrer-Gerät", _c.muted);
@@ -2954,6 +3315,18 @@ class HubUi {
 
     // Live without a session: "Bereit" with the start buttons, or what keeps
     // this hub from starting one, with the button that changes it.
+    // Another room in reach: a main hub with its own room, or one beside
+    // this hub's own room; one running a session first. nullptr = none.
+    static const HubView::Room* _neighbour(const HubView& v) {
+        const HubView::Room* best = nullptr;
+        for (uint8_t i = 0; i < v.roomCount; i++) {
+            const HubView::Room& r = v.rooms[i];
+            if (r.followed || !(r.ownRoom || v.ownRoom)) continue;
+            if (!best || (r.session && !best->session)) best = &r;
+        }
+        return best;
+    }
+
     void _drawReady(const HubView& v) {
         char buf[160];
         const int16_t by = kBodyY + 286, half = (W - 2 * kPad - 8) / 2;
@@ -3015,13 +3388,23 @@ class HubUi {
         }
         if (v.otherMain) {
             // Owner, 2026-12-08: the button makes this hub the tutor hub.
+            // Owner, 2026-12-10: or each hub keeps its own room (two halls).
+            const HubView::Room* o = nullptr;
+            for (uint8_t i = 0; i < v.roomCount && !o; i++)
+                if (!v.rooms[i].ownRoom) o = &v.rooms[i];
             snprintf(buf, sizeof(buf),
-                     "Auch %s ist Haupt-Hub. Solange beide in Reichweite sind, startet keiner "
-                     "eine Sitzung.",
+                     "Auch %s ist Haupt-Hub. Arbeitet ihr im selben Raum, wird dieser Hub sein "
+                     "Tutor-Hub. Sonst bekommt jeder Hub einen eigenen Raum mit eigener Farbe.",
                      v.otherName);
             say("Zwei Haupt-Hubs", buf);
-            _cmdButton(kPad, by, W - 2 * kPad, 56, "Dieses Gerät zum Tutor-Hub machen",
-                       Btn::Primary, _cmd(HubCmd::Kind::Role, game::kHubRoleTutor));
+            char tutorLabel[40];
+            snprintf(tutorLabel, sizeof(tutorLabel), "Tutor-Hub von %s", v.otherName);
+            if (_w(kFontLabel, tutorLabel) > half - 16)
+                strlcpy(tutorLabel, "Tutor-Hub", sizeof(tutorLabel));
+            _cmdButton(kPad, by, half, 56, tutorLabel, Btn::Primary,
+                       _cmd(HubCmd::Kind::Role, game::kHubRoleTutor, 0, o ? o->mac : nullptr));
+            _cmdButton(kPad + half + 8, by, half, 56, "Eigener Raum", Btn::Secondary,
+                       _cmd(HubCmd::Kind::OwnRoom, 1));
             _groupLine(v, kBodyY + 192, true);
             _teacherLine(v, kBodyY + 238);
             return;
@@ -3029,9 +3412,15 @@ class HubUi {
         if (v.console) {
             // Owner, 2026-12-08: with the laptop the console starts the
             // session; here it starts anyway, and the console waits.
-            say("Laptop verbunden",
-                "Starte die Sitzung in der Konsole am Laptop. Ohne Laptop geht es auch hier, "
-                "dann wartet die Konsole, bis du hier beendest.");
+            if (_consoleSettings(v)) {
+                // Two lines, so the console's settings fit below.
+                say("Laptop verbunden", "Starte die Sitzung in der Konsole am Laptop oder hier.");
+                _consoleLine(v, kBodyY + 146);
+            } else {
+                say("Laptop verbunden",
+                    "Starte die Sitzung in der Konsole am Laptop. Ohne Laptop geht es auch hier, "
+                    "dann wartet die Konsole, bis du hier beendest.");
+            }
             _groupLine(v, kBodyY + 192, true);
             _teacherLine(v, kBodyY + 238);
             _cmdButton(kPad, by, half, 56, "Sitzung hier", Btn::Secondary,
@@ -3043,9 +3432,19 @@ class HubUi {
         _textC(kFontTitle, W / 2, kBodyY + 72, "Bereit", _c.text);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
-            if (v.dev[i].state != HubDev::State::Gone) near++;
+            if (v.dev[i].state != HubDev::State::Gone && v.dev[i].state != HubDev::State::Elsewhere)
+                near++;
         snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
                  near);
+        // Other rooms in reach (owner, 2026-12-10): their hub and colour.
+        if (const HubView::Room* r = _neighbour(v)) {
+            size_t l = strlen(buf);
+            if (game::room::valid(r->color))
+                snprintf(buf + l, sizeof(buf) - l, ", nebenan %s (%s)", r->name,
+                         game::room::name(r->color));
+            else
+                snprintf(buf + l, sizeof(buf) - l, ", nebenan %s", r->name);
+        }
         _textC(kFontBody, W / 2, kBodyY + 98, buf, _c.muted);
         _groupLine(v, kBodyY + 116, true);
         _teacherLine(v, kBodyY + 162);
@@ -3060,29 +3459,41 @@ class HubUi {
     // with the console Weiter and Zurück, else the next round and the quiz
     // mode (or, in the quiz, its end). The second row is h2 high.
     // A tutor hub sends them to the main hub, which alone ends the session
-    // and runs the quiz mode.
+    // and runs the quiz mode: in their place the tutor hub has its own
+    // (owner, 2026-12-10), the call to the main hub and who is missing.
     void _sessionButtons(const HubView& v, int16_t y, int16_t h2) {
         const int16_t y2 = y + 52, half = (W - 2 * kPad - 8) / 2;
-        const Btn endStyle = v.role == game::kHubRoleTutor ? Btn::Off : Btn::Secondary;
+        const bool tutor = v.role == game::kHubRoleTutor;
         if (v.console) {
-            int16_t third = (W - 2 * kPad - 16) / 3;
+            const int16_t third = (W - 2 * kPad - 16) / 3;
             _cmdButton(kPad, y, third, 44, v.login ? "Anmeldung zu" : "Anmeldung", Btn::Secondary,
                        _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
             _button(kPad + third + 8, y, third, 44, "Eigene Runde", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::RoundPick);
-            _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", endStyle,
-                           _cmd(HubCmd::Kind::SessionEnd));
+            if (tutor)
+                _button(kPad + 2 * (third + 8), y, third, 44, "Zuruf", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::Call);
+            else
+                _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", Btn::Secondary,
+                               _cmd(HubCmd::Kind::SessionEnd));
             _cmdButton(kPad, y2, 96, h2, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
             _cmdButton(kPad + 104, y2, W - 2 * kPad - 104, h2, "Weiter", Btn::Primary,
                        _cmd(HubCmd::Kind::Next));
             return;
         }
-        bool tutor = v.role == game::kHubRoleTutor;
         _cmdButton(kPad, y, half, 44, v.login ? "Anmeldung schließen" : "Anmeldung öffnen",
                    Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
-        _confirmButton(kPad + half + 8, y, half, 44,
-                       tutor ? "Beenden am Haupt-Hub" : "Sitzung beenden", endStyle,
-                       _cmd(HubCmd::Kind::SessionEnd));
+        if (tutor) {
+            char call[32];
+            snprintf(call, sizeof(call), "Zuruf an %s", v.mainName);
+            if (!v.mainName[0] || _w(kFontLabel, call) > half - 8)
+                strlcpy(call, "Zuruf", sizeof(call));
+            _button(kPad + half + 8, y, half, 44, call, Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Call);
+        } else {
+            _confirmButton(kPad + half + 8, y, half, 44, "Sitzung beenden", Btn::Secondary,
+                           _cmd(HubCmd::Kind::SessionEnd));
+        }
         if (v.quizOn) {
             _cmdButton(kPad, y2, half, h2, "Quiz beenden", Btn::Secondary,
                        _cmd(HubCmd::Kind::QuizStop));
@@ -3092,8 +3503,11 @@ class HubUi {
         }
         _button(kPad, y2, half, h2, v.round ? "Nächste Runde" : "Runde starten", Btn::Primary,
                 Act::Sheet, (uint8_t)Sheet::RoundPick);
-        _button(kPad + half + 8, y2, half, h2, tutor ? "Quiz am Haupt-Hub" : "Quiz starten",
-                endStyle, Act::Sheet, (uint8_t)Sheet::Quiz);
+        if (tutor)
+            _missingButton(v, kPad + half + 8, y2, half, h2);
+        else
+            _button(kPad + half + 8, y2, half, h2, "Quiz starten", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Quiz);
     }
 
     // "12 dabei · Wal fehlt", the low batteries after it; returns the x
@@ -3150,8 +3564,14 @@ class HubUi {
         int16_t px = _presence(v, nx, y + 74, false);
         if (px == nx && v.login)
             _textL(kFontSmall, nx, y + 74, "Pfeiltaste drücken, dann dabei", _c.muted);
-        // Who is missing: the Geräte page lists them.
-        if (px != nx) _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Tab, (uint8_t)Page::Devices);
+        // Who is missing: the Geräte page lists them, on a tutor hub its
+        // own sheet.
+        if (px != nx) {
+            if (v.role == game::kHubRoleTutor)
+                _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Sheet, (uint8_t)Sheet::Missing);
+            else
+                _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Tab, (uint8_t)Page::Devices);
+        }
         _teacherLine(v, kBodyY + 132);
         _powerLine(v, kBodyY + 178);
         _sessionButtons(v, kBodyY + 224, 48);
@@ -3193,28 +3613,147 @@ class HubUi {
         y = ry + 128;
         _label(kPad, y, "ANONYM HEISST");
         _textR(kFontSmall, W - kPad, y, v.secret ? "nur Summen" : "nicht angezeigt", _c.muted);
-        int16_t half = (W - 2 * kPad - 8) / 2;
-        bool tutor = v.role == game::kHubRoleTutor;  // the main hub's mode
-        _cmdButton(kPad, y + 8, half, 36, "Verborgen",
-                   tutor      ? Btn::Off
-                   : v.secret ? Btn::Secondary
-                              : Btn::Primary,
-                   _cmd(HubCmd::Kind::Mode, 0));
-        _cmdButton(kPad + half + 8, y + 8, half, 36, "Geheim",
-                   tutor      ? Btn::Off
-                   : v.secret ? Btn::Primary
-                              : Btn::Secondary,
-                   _cmd(HubCmd::Kind::Mode, 1));
+        // The mode is the main hub's: a tutor hub shows it without buttons.
+        int16_t ay = y + 8;
+        if (v.role != game::kHubRoleTutor) {
+            int16_t half = (W - 2 * kPad - 8) / 2;
+            _cmdButton(kPad, ay, half, 36, "Verborgen", v.secret ? Btn::Secondary : Btn::Primary,
+                       _cmd(HubCmd::Kind::Mode, 0));
+            _cmdButton(kPad + half + 8, ay, half, 36, "Geheim",
+                       v.secret ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Mode, 1));
+            ay += 44;
+        }
         uint16_t anon = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
         if (v.ask) {
             snprintf(buf, sizeof(buf), "Frage läuft · noch %u anonym", anon);
-            _button(kPad, y + 52, W - 2 * kPad, 36, buf, Btn::Off, Act::Cmd);
+            _button(kPad, ay, W - 2 * kPad, 36, buf, Btn::Off, Act::Cmd);
         } else {
-            _cmdButton(kPad, y + 52, W - 2 * kPad, 36, "Anonyme fragen, ob sichtbar",
-                       Btn::Secondary, _cmd(HubCmd::Kind::Ask));
+            _cmdButton(kPad, ay, W - 2 * kPad, 36, "Anonyme fragen, ob sichtbar", Btn::Secondary,
+                       _cmd(HubCmd::Kind::Ask));
         }
+    }
+
+    // ── Tutor hub: who is missing, the call (owner, 2026-12-10) ─────────────
+    // The session's players out of reach and, in an open round that shows
+    // who answered, the ones in reach without a value: those first. Up to
+    // max of them into idx (indices in v.dev); returns how many there are.
+    static uint8_t _missing(const HubView& v, uint8_t* idx = nullptr, uint8_t max = 0) {
+        const bool open = v.phase == game::Phase::Open && !v.anonymous;
+        uint8_t n = 0;
+        for (uint8_t pass = 0; pass < 2; pass++)
+            for (uint8_t i = 0; i < v.devCount; i++) {
+                const HubDev& d = v.dev[i];
+                if (!d.inSession || d.teacher) continue;
+                bool reach = _reach(d);
+                if (pass == 0 ? !(reach && open && !d.anonymous && !d.answered) : reach) continue;
+                if (idx && n < max) idx[n] = i;
+                n++;
+            }
+        return n;
+    }
+
+    void _missingButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        char buf[24];
+        uint8_t n = _missing(v);
+        if (n)
+            snprintf(buf, sizeof(buf), "Wer fehlt · %u", n);
+        else
+            strlcpy(buf, "Wer fehlt", sizeof(buf));
+        _button(x, y, w, h, buf, Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Missing);
+    }
+
+    // Each one missing with why, the ones in reach with a button to let
+    // them blink.
+    void _drawMissing(const HubView& v) {
+        if (!v.session || v.role != game::kHubRoleTutor) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        _title("Wer fehlt", true);
+        char buf[48];
+        const bool open = v.phase == game::Phase::Open;
+        if (open)
+            snprintf(buf, sizeof(buf), v.anonymous ? "Runde %u · anonym" : "Runde %u", v.roundNo);
+        else
+            snprintf(buf, sizeof(buf), "Sitzung %u", v.sessionId);
+        _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
+        const int16_t top = kBodyY + 70, bottom = kTabY - 8;
+        const uint8_t rows = (uint8_t)((bottom - top) / kRowStep);
+        uint8_t idx[HubView::kMaxDevs];
+        uint8_t n = _missing(v, idx, HubView::kMaxDevs);
+        if (!n) {
+            _textL(kFontBody, kPad, top + 28,
+                   open && !v.anonymous ? "Alle haben abgegeben." : "Alle sind da.", _c.text2);
+            return;
+        }
+        const uint8_t shown = n > rows ? rows - 1 : n;
+        int16_t y = top;
+        for (uint8_t k = 0; k < shown; k++) {
+            const HubDev& d = v.dev[idx[k]];
+            const bool reach = _reach(d);
+            _badge(kPad + 17, y + kRowStep / 2, 13, d);
+            _shortName(d, buf, sizeof(buf));
+            _fitText(kFontBodyBold, buf, W - 2 * kPad - 44 - 124);
+            _textL(kFontBodyBold, kPad + 44, y + 20, buf, _c.text);
+            _textL(kFontSmall, kPad + 44, y + 37, reach ? "noch keine Antwort" : _stateText(d),
+                   reach ? _c.muted : _c.accent);
+            _hit(0, y, W - kPad - 124, kRowStep, Act::Dev, idx[k]);
+            if (reach) {
+                if (uint32_t left = _blinkLeft(d)) {
+                    snprintf(buf, sizeof(buf), "Stopp · %lu s", (unsigned long)left);
+                    _cmdButton(W - kPad - 112, y + 6, 112, 34, buf, Btn::Primary,
+                               _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, 0, d.mac));
+                } else {
+                    _cmdButton(
+                        W - kPad - 112, y + 6, 112, 34, "Blinken", Btn::Secondary,
+                        _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, kIdentifyS, d.mac));
+                }
+            }
+            y += kRowStep;
+        }
+        if (n > shown) {
+            snprintf(buf, sizeof(buf), "+%u weitere unter Geräte", n - shown);
+            _textL(kFontSmall, kPad, y + 24, buf, _c.muted);
+            _hit(0, y, W, kRowStep, Act::Tab, (uint8_t)Page::Devices);
+        }
+    }
+
+    static constexpr const char* kCallText[HubSync::kCalls] = {"Zeit!", "Pause?", "Technik",
+                                                               "Komm mal"};
+
+    // The calls to the main hub, one tap each.
+    void _drawCallPick(const HubView& v) {
+        if (!v.session || v.role != game::kHubRoleTutor) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        char buf[40];
+        snprintf(buf, sizeof(buf), "Zuruf an %s", v.mainName[0] ? v.mainName : "Haupt-Hub");
+        _fitText(kFontTitle, buf, W - 2 * kPad - 48);
+        _title(buf, true);
+        _wrap(kFontBody, kPad, kBodyY + 64, W - 2 * kPad, 20,
+              "Steht am Haupt-Hub oben, bis dort jemand tippt.", _c.muted);
+        const int16_t half = (W - 2 * kPad - 8) / 2, top = kBodyY + 112, bh = 88;
+        for (uint8_t i = 0; i < HubSync::kCalls; i++)
+            _cmdButton(kPad + (i % 2) * (half + 8), top + (i / 2) * (bh + 8), half, bh,
+                       kCallText[i], Btn::Secondary, _cmd(HubCmd::Kind::Call, i + 1));
+    }
+
+    // Main hub: the tutor hub's call over the device strip, until tapped.
+    void _drawCallBanner(const HubView& v) {
+        char buf[48];
+        snprintf(buf, sizeof(buf), "%s: %s", v.callFrom,
+                 v.call <= HubSync::kCalls ? kCallText[v.call - 1] : "");
+        _fill(0, kStripY, W, kStripH, _c.accent);
+        _fitText(kFontHead, buf, W - 2 * kPad - 64);
+        _textL(kFontHead, kPad, kStripY + 29, buf, _c.ink);
+        _frame->fillRoundRect(W - kPad - 52, kStripY + 6, 52, 28, kRadius, _c.ink);
+        _textC(kFontLabel, W - kPad - 26, kStripY + 26, "OK", _c.accent, 1);
+        _hit(0, kStripY, W, kStripH, Act::CallOk);
     }
 
     // The teachers: each with its state and a button to make it a player
@@ -3453,8 +3992,7 @@ class HubUi {
             case game::RoundType::Choice:
                 _drawCross(v, closed, resolved);
                 if (!closed)
-                    _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
-                               _cmd(HubCmd::Kind::RoundClose));
+                    _closeRound(v, by);
                 else if (!resolved) {
                     _wrap(kFontBody, kPad, by + 20, W - 2 * kPad - 150, 20,
                           "Richtige Antwort oben antippen", _c.accent);
@@ -3466,25 +4004,35 @@ class HubUi {
             case game::RoundType::Scale:
                 if (closed) _drawScale(v, kPad, kRingY + 66, W - 2 * kPad, by - 12 - (kRingY + 66));
                 if (!closed)
-                    _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
-                               _cmd(HubCmd::Kind::RoundClose));
+                    _closeRound(v, by);
                 else
                     _afterRound(v, by);
                 break;
             case game::RoundType::Race:
                 _textC(kFontTitle, W / 2, kBodyY + 214,
                        v.answered ? "Gedrückt!" : "Wer drückt zuerst?", _c.text);
-                _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
-                           _cmd(HubCmd::Kind::RoundClose));
+                _closeRound(v, by);
                 break;
             default:
                 if (!closed)
-                    _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
-                               _cmd(HubCmd::Kind::RoundClose));
+                    _closeRound(v, by);
                 else
                     _afterRound(v, by);
                 break;
         }
+    }
+
+    // "Runde schließen"; on a tutor hub beside "Wer fehlt".
+    void _closeRound(const HubView& v, int16_t by) {
+        if (v.role != game::kHubRoleTutor) {
+            _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
+                       _cmd(HubCmd::Kind::RoundClose));
+            return;
+        }
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        _cmdButton(kPad, by, half, 48, "Runde schließen", Btn::Primary,
+                   _cmd(HubCmd::Kind::RoundClose));
+        _missingButton(v, kPad + half + 8, by, half, 48);
     }
 
     // After a round: the session sheet and the next step.
@@ -3747,6 +4295,7 @@ class HubUi {
         const QuizQuestion* q = v.quizQ;
         const int16_t by = kTabY - 56;
         const bool asking = v.quizAsking && q;
+        if (!asking && v.quizOffer && q) return _drawQuizOffer(v, *q);
         // Row 1: the question's number, the level switch.
         if (asking)
             snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo);
@@ -3844,6 +4393,69 @@ class HubUi {
         }
     }
 
+    // Ready between two questions (owner, 2026-12-08): the question offered
+    // next with its answers, the time per question; the teacher device's
+    // Left and Right offer another one, Buzz asks it.
+    void _drawQuizOffer(const HubView& v, const QuizQuestion& q) {
+        char buf[48];
+        const int16_t by = kTabY - 56;
+        _label(kPad, kBodyY + 24, v.quizNo ? "NÄCHSTE FRAGE" : "ERSTE FRAGE");
+        _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
+        _textL(kFontSmall, kPad, kBodyY + 48, q.category, _c.muted);
+        const HubView::QuizCat* cat = &v.quizAll;
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizCats[i].id == v.quizCat) cat = &v.quizCats[i];
+        snprintf(buf, sizeof(buf), "noch %u offen", cat->open);
+        _textR(kFontSmall, W - kPad, kBodyY + 48, buf, _c.muted);
+        static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
+        static const int16_t kQH[3] = {25, 20, 16};
+        _textBox(q.question, kPad, kBodyY + 56, W - 2 * kPad, 72, _c.text, false, kQ, kQH, 3);
+        // The cross as the devices will show it.
+        const int16_t top = kBodyY + 134, rowH = 40, gap = 3;
+        uint8_t slotOf[5] = {};
+        for (uint8_t k = 1; k <= q.count; k++) slotOf[quizSlot(q.count, k)] = k;
+        for (uint8_t slot = 1; slot <= 4; slot++) {
+            uint8_t k = slotOf[slot];
+            if (!k) continue;
+            bool wide = q.count == 2;
+            int16_t x = kPad, w = W / 2 - 17 - kPad, y = top + rowH + gap;
+            if (slot == 1 || slot == 3) {
+                x = wide ? kPad : 48;
+                w = wide ? W - 2 * kPad : W - 96;
+                y = slot == 1 ? top : top + 2 * (rowH + gap);
+            } else if (slot == 2) {
+                x = W / 2 + 17;
+            }
+            _answerBox(x, y, w, rowH, slot, q.answers[k - 1], false, false, false, 0);
+        }
+        snprintf(buf, sizeof(buf), "%u", v.present);
+        _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
+        // Time per question, for every question until changed.
+        _label(kPad, by - 12, "ZEIT");
+        _timeSwitch(v, kPad + 52, by - 30, W - 2 * kPad - 52, 24);
+        _cmdButton(kPad, by, 88, 48, "Beenden", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
+        _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Frage stellen", Btn::Primary,
+                   _cmd(HubCmd::Kind::QuizNext));
+    }
+
+    void _timeSwitch(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        static const char* kNames[4] = {"ohne", "15 s", "30 s", "60 s"};
+        int16_t seg = w / 4;
+        for (uint8_t i = 0; i < 4; i++) {
+            int16_t sx = x + i * seg, sw = i == 3 ? w - 3 * seg : seg;
+            bool on = v.quizSeconds == kTimes[i];
+            bool down = _pressed(sx, y, sw, h);
+            _fill(sx, y, sw, h, on ? _c.accent : down ? _c.line2 : _c.panel);
+            _rect(sx, y, sw, h, on ? _c.accent : _c.line2);
+            _textC(kFontSmall, sx + sw / 2, y + (h + AaText::capHeight(kFontSmall)) / 2, kNames[i],
+                   on ? _c.ink : _c.text2);
+            if (!on) {
+                Hit* t = _hit(sx, y, sw, h, Act::Cmd);
+                if (t) t->cmd = _cmd(HubCmd::Kind::QuizTime, (uint8_t)kTimes[i]);
+            }
+        }
+    }
+
     // Quizmodus: level, then a category; it starts at once.
     void _drawQuizPick(const HubView& v) {
         char buf[64];
@@ -3852,6 +4464,13 @@ class HubUi {
         const int16_t listY = kBodyY + 116;
         switch (v.quizState) {
             case 0:
+                if (v.cardAtLaptop) {
+                    _textL(kFontBody, kPad, kBodyY + 116, "Die SD-Karte ist am Laptop.", _c.text2);
+                    _textL(kFontSmall, kPad, kBodyY + 138, "Dort auswerfen, dann liest der Hub",
+                           _c.muted);
+                    _textL(kFontSmall, kPad, kBodyY + 156, "die Fragen.", _c.muted);
+                    return;
+                }
                 _textL(kFontBody, kPad, kBodyY + 116, "Keine SD-Karte im Hub.", _c.text2);
                 _textL(kFontSmall, kPad, kBodyY + 138, "Karte mit dem Ordner fragen einstecken,",
                        _c.muted);
@@ -4057,7 +4676,8 @@ class HubUi {
                          d.battery);
         }
         // State line, up to the text at the right.
-        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(d));
+        char where[40];
+        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, d, where, sizeof(where)));
         if (d.teacher && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
         if (d.dark && len < sizeof(buf))
@@ -4232,7 +4852,8 @@ class HubUi {
         _badge(x + 16, kBodyY + 26, 15, *d);
         _textL(kFontTitle, x + 40, kBodyY + 37, who, _c.text);
         // Facts.
-        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(*d));
+        char where[40];
+        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, *d, where, sizeof(where)));
         if (d->teacher) len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
         if (d->anonymous && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · anonym");
@@ -4337,6 +4958,9 @@ class HubUi {
             put(1, "In Sitzung", Btn::Off, HubCmd{}, false);
         else if (d->inSession)
             put(1, "Rausnehmen", Btn::Secondary, _cmd(HubCmd::Kind::Remove, 0, 0, d->mac), true);
+        else if (d->state == HubDev::State::Elsewhere)
+            // From another room (owner, 2026-12-10): it leaves that session.
+            put(1, "Herholen", Btn::Secondary, _cmd(HubCmd::Kind::Add, 0, 1, d->mac), true);
         else
             put(1, "Reinholen", on, _cmd(HubCmd::Kind::Add, 0, 0, d->mac), false);
         y += step;
@@ -4465,12 +5089,19 @@ class HubUi {
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Gerät", _c.text);
         _textL(kFontSmall, kPad, kSubY, who, _c.muted);
+        // Two by two; the fourth gives the device up for another kit (owner,
+        // 2026-12-10): it leaves its session, forgets the network and restarts.
+        const int16_t gw = (W - 2 * kPad - 8) / 2;
         for (uint8_t i = 0; i < 3; i++) {
-            int16_t y = kBodyY + 78 + i * 52;
-            _button(kPad, y, W - 2 * kPad, 44, kNames[i], Btn::Secondary, Act::Sheet,
-                    (uint8_t)kSheets[i]);
-            _tri(W - kPad - 18, y + 22, 1, 10, _c.text2);
+            int16_t bx = kPad + (i % 2) * (gw + 8), y = kBodyY + 78 + (i / 2) * 52;
+            _button(bx, y, gw, 44, kNames[i], Btn::Secondary, Act::Sheet, (uint8_t)kSheets[i]);
+            _tri(bx + gw - 18, y + 22, 1, 10, _c.text2);
         }
+        if (_reach(*d))
+            _confirmButton(kPad + gw + 8, kBodyY + 130, gw, 44, "Netz abgeben", Btn::Secondary,
+                           _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Forget, 0, d->mac));
+        else
+            _button(kPad + gw + 8, kBodyY + 130, gw, 44, "Netz abgeben", Btn::Off, Act::Cmd);
         // Charge target of this device (owner, 2026-12-08): about 80 % or
         // full, with how long a full charge lasts in a session.
         if (d->battery == game::kNoBattery) return;
@@ -4968,6 +5599,46 @@ class HubUi {
         }
     }
 
+    // This hub joins another hub's network (owner, 2026-12-09: the hubs have
+    // no direction keys): Mitte and the four directions as buttons, in the
+    // order the other hub shows them, over every page until the sequence is
+    // in or the pairing ends.
+    void _drawKeyIn(const HubView& v) {
+        _title("Ins Funknetz", false);
+        if (v.keyInDone) {
+            _disc(kPad + 16, kBodyY + 66, 16, _c.right);
+            _check(kPad + 16, kBodyY + 66, 18, _c.text);
+            _textL(kFontHead, kPad + 42, kBodyY + 74, "Eingabe vollständig", _c.text);
+            _wrap(kFontBody, kPad, kBodyY + 112, W - 2 * kPad, 22,
+                  "Der Netzschlüssel kommt gleich vom anderen Hub.", _c.text2);
+            return;
+        }
+        int16_t tx = kPad + _mitteText(kFontBody, kPad, kBodyY + 66, _c.text2);
+        _textL(kFontBody, tx, kBodyY + 66, " tippen, dann die", _c.text2);
+        _textL(kFontBody, kPad, kBodyY + 86, "Richtungen vom anderen Hub.", _c.text2);
+        // One mark for Mitte, one per direction; filled as they come.
+        const uint8_t marks = (uint8_t)(v.keyInLen + 1);
+        const int16_t ms = 12, mg = 8, my = kBodyY + 100;
+        const int16_t mx = (W - marks * ms - (marks - 1) * mg) / 2;
+        for (uint8_t i = 0; i < marks; i++) {
+            int16_t x = mx + i * (ms + mg);
+            if (i < v.keyInStep)
+                _fill(x, my, ms, ms, _c.text2);
+            else
+                _rect(x, my, ms, ms, _c.line2);
+        }
+        // Mitte in the middle, up, right, down and left around it.
+        static const int8_t kAt[5][2] = {{0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+        static const game::Key kKey[5] = {game::Key::Buzz, game::Key::Up, game::Key::Right,
+                                          game::Key::Down, game::Key::Left};
+        const int16_t s = 64, gap = 8, cx = (W - s) / 2, cy = kBodyY + 124 + s + gap;
+        for (uint8_t i = 0; i < 5; i++) {
+            int16_t x = cx + kAt[i][0] * (s + gap), y = cy + kAt[i][1] * (s + gap);
+            _seqKey(x, y, s, (uint8_t)kKey[i], _pressed(x, y, s, s) ? 1 : 0);
+            if (Hit* t = _hit(x, y, s, s, Act::Cmd)) t->cmd = _cmd(HubCmd::Kind::KeyIn, i);
+        }
+    }
+
     // ── Hub ──────────────────────────────────────────────────────────────────
     // The hub itself: its role, radio, power, card and firmware.
     void _drawHub(const HubView& v) {
@@ -5005,6 +5676,8 @@ class HubUi {
                 strlcpy(buf, "Haupt-Hub (Sitzung)", sizeof(buf));
             else if (!tutor && v.tutors)
                 snprintf(buf, sizeof(buf), "Haupt-Hub · %u Tutor", v.tutors);
+            else if (!tutor && v.ownRoom && v.roomCount)
+                strlcpy(buf, "Haupt-Hub · eigener Raum", sizeof(buf));
             else
                 strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
             Hit* h = _choiceRow(y, "ROLLE", buf, _c.text, RowIcon::Pencil, change, Act::Confirm);
@@ -5035,7 +5708,7 @@ class HubUi {
             _infoRow(y, "Sendeleistung", buf, _c.text);
         }
         _infoRow(y, "Strom", v.usbPower ? "Kabel" : "Akku", _c.text);
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
+        _infoRow(y, "SD-Karte", _cardState(v), _c.text);
         _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text);
         if (v.session) {
             snprintf(buf, sizeof(buf), "%lu / %lu", (unsigned long)v.rxFrames,
@@ -5065,20 +5738,180 @@ class HubUi {
                : v.avatarsPick ? "Wahl zu Beginn jeder Sitzung"
                                : "jedes Gerät zeigt seine eigene",
                _c.muted);
-        int16_t half = (W - 2 * kPad - 8) / 2;
-        bool tutorHub = v.role == game::kHubRoleTutor;  // the main hub's setting
-        _cmdButton(kPad, y + 12, half, kRowH, "Fest",
-                   tutorHub        ? Btn::Off
-                   : v.avatarsPick ? Btn::Secondary
-                                   : Btn::Primary,
-                   _cmd(HubCmd::Kind::Avatars, 0));
-        _cmdButton(kPad + half + 8, y + 12, half, kRowH, "Wählen",
-                   tutorHub        ? Btn::Off
-                   : v.avatarsPick ? Btn::Primary
-                                   : Btn::Secondary,
-                   _cmd(HubCmd::Kind::Avatars, 1));
+        // The main hub's setting: a tutor hub shows it without buttons.
+        if (v.role != game::kHubRoleTutor) {
+            int16_t half = (W - 2 * kPad - 8) / 2;
+            _cmdButton(kPad, y + 12, half, kRowH, "Fest",
+                       v.avatarsPick ? Btn::Secondary : Btn::Primary,
+                       _cmd(HubCmd::Kind::Avatars, 0));
+            _cmdButton(kPad + half + 8, y + 12, half, kRowH, "Wählen",
+                       v.avatarsPick ? Btn::Primary : Btn::Secondary,
+                       _cmd(HubCmd::Kind::Avatars, 1));
+        }
+        _roomColorRow(v, kTopY + 156);
         _textL(kFontSmall, kPad, kTabY - 16, "Taste BOOT: kurz der nächste Reiter, lang Live.",
                _c.muted);
+    }
+
+    // The room colour (owner, 2026-12-10): the devices that join here pulse
+    // and light up in it. Picked outside a session; a tutor hub has its main
+    // hub's.
+    void _roomColorRow(const HubView& v, int16_t y) {
+        const bool tutor = v.role == game::kHubRoleTutor;
+        _label(kPad, y, "RAUMFARBE");
+        const char* note = tutor       ? "die des Haupt-Hubs"
+                           : v.session ? "nach der Sitzung änderbar"
+                                       : game::room::name(v.roomColor);
+        _textR(kFontSmall, W - kPad, y, note, _c.muted);
+        const int16_t gap = 6, n = game::room::kCount, sw = (W - 2 * kPad - gap * (n - 1)) / n,
+                      sy = y + 12;
+        for (uint8_t i = 0; i < n; i++) {
+            const uint8_t c = game::room::kColors[i];
+            const int16_t x = kPad + i * (sw + gap);
+            const bool on = c == v.roomColor;
+            if (on) _frame->fillRoundRect(x - 3, sy - 3, sw + 6, kRowH + 6, 6, _c.text);
+            _frame->fillRoundRect(x, sy, sw, kRowH, 4, hex565(game::room::screenRgb(c)));
+            if (tutor || v.session || on) continue;
+            if (Hit* t = _hit(x, sy, sw, kRowH, Act::Cmd))
+                t->cmd = _cmd(HubCmd::Kind::RoomColor, c);
+        }
+    }
+
+    // ── Settings of the console (owner, 2026-12-10) ──────────────────────────
+    // The console on the cable names its settings (`hub settings`); the hub
+    // shows them without knowing what they mean. A tap sends the new value to
+    // the console, which takes it; until it answers, the value shows grey.
+    static constexpr uint8_t kSetRows = 6;       // on one page
+    static constexpr uint8_t kSetRowsPaged = 5;  // per page, with the pager
+
+    bool _consoleSettings(const HubView& v) const {
+        return v.console && v.settings && v.settings->count;
+    }
+
+    // "Fragen je Runde" as "FRAGEN JE RUNDE": ASCII and ä, ö, ü.
+    static void _upper(const char* in, char* out, size_t len) {
+        size_t o = 0;
+        for (size_t i = 0; in[i] && o + 1 < len; i++) {
+            uint8_t c = (uint8_t)in[i];
+            if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32);
+            if (c == 0xC3 && in[i + 1] && o + 2 < len) {
+                uint8_t n = (uint8_t)in[i + 1];
+                if (n == 0xA4 || n == 0xB6 || n == 0xBC) n = (uint8_t)(n - 0x20);
+                out[o++] = (char)c;
+                out[o++] = (char)n;
+                i++;
+                continue;
+            }
+            out[o++] = (char)c;
+        }
+        out[o] = 0;
+    }
+
+    // The value as the row shows it.
+    static void _settingText(const HubSetting& s, int16_t val, char* out, size_t len) {
+        switch (s.type) {
+            case HubSetting::Type::Switch:
+                strlcpy(out, val ? "An" : "Aus", len);
+                return;
+            case HubSetting::Type::Choice:
+                strlcpy(out, val >= 0 && val < s.optCount ? s.options[val] : "", len);
+                return;
+            default:
+                snprintf(out, len, s.unit[0] ? "%d %s" : "%d", val, s.unit);
+                return;
+        }
+    }
+
+    HubCmd _settingCmd(const HubSettings& st, uint8_t i, int16_t val) {
+        HubCmd c = _cmd(HubCmd::Kind::Setting, i, (uint16_t)val);
+        c.mac[0] = (uint8_t)(st.gen & 0xFF);
+        c.mac[1] = (uint8_t)(st.gen >> 8);
+        return c;
+    }
+
+    // One setting: its name above its value, at the right a switch, or
+    // minus and plus (a number), or back and forth (a choice).
+    void _settingRow(const HubSettings& st, uint8_t i, int16_t y) {
+        const HubSetting& s = st.item[i];
+        char lab[2 * HubSetting::kLabel], buf[48];
+        const int16_t val = st.shown(i);
+        const bool sw = s.type == HubSetting::Type::Switch;
+        const int16_t bw = 36, bh = 30, xp = W - kPad - 6 - bw, xm = xp - 6 - bw;
+        const int16_t textW = (sw ? W - kPad - 66 : xm - 8) - (kPad + 12);
+        bool down = sw && _pressed(kPad, y, W - 2 * kPad, kRowH);
+        _panel(kPad, y, W - 2 * kPad, kRowH, down);
+        _upper(s.label, lab, sizeof(lab) - 3);
+        if (_w(kFontLabel, lab, 1) > textW) {
+            size_t l = strlen(lab);
+            while (l > 0) {
+                do l--;
+                while (l > 0 && ((uint8_t)lab[l] & 0xC0) == 0x80);
+                memcpy(lab + l, "…", 4);
+                if (_w(kFontLabel, lab, 1) <= textW) break;
+            }
+        }
+        _label(kPad + 12, y + 17, lab);
+        _settingText(s, val, buf, sizeof(buf) - 3);
+        _fitText(kFontBodyBold, buf, textW);
+        _textL(kFontBodyBold, kPad + 12, y + 34, buf, s.waiting ? _c.muted : _c.text);
+        if (sw) {
+            // A switch: amber with the knob at the right when on.
+            const int16_t tw = 46, th = 26, tx = W - kPad - 10 - tw, ty = y + (kRowH - th) / 2;
+            _frame->fillRoundRect(tx, ty, tw, th, th / 2, val ? _c.accent : _c.line2);
+            _disc(val ? tx + tw - th / 2 : tx + th / 2, ty + th / 2, th / 2 - 4,
+                  val ? _c.ink : _c.text2);
+            Hit* t = _hit(kPad, y, W - 2 * kPad, kRowH, Act::Cmd);
+            if (t) t->cmd = _settingCmd(st, i, val ? 0 : 1);
+            return;
+        }
+        const bool number = s.type == HubSetting::Type::Number;
+        for (int8_t dir = -1; dir <= 1; dir += 2) {
+            const int16_t bx = dir < 0 ? xm : xp, by = y + (kRowH - bh) / 2;
+            const int16_t next = st.stepped(i, dir);
+            const bool on = next != val;
+            const bool bdown = on && _pressed(bx - 3, y, bw + 6, kRowH);
+            const uint16_t ink = on ? _c.text : _c.grey;
+            if (on)
+                _frame->fillRoundRect(bx, by, bw, bh, kRadius, bdown ? _c.line2 : _c.line);
+            else
+                for (int16_t k = 0; k < kLine; k++)
+                    _frame->drawRoundRect(bx + k, by + k, bw - 2 * k, bh - 2 * k, kRadius - k,
+                                          _c.line);
+            const float cx = bx + bw / 2.0f, cy = by + bh / 2.0f;
+            if (!number) {
+                _tri(cx, cy, dir < 0 ? 3 : 1, 11, ink);
+            } else {
+                _stroke(cx - 7, cy, cx + 7, cy, 2.6f, ink);
+                if (dir > 0) _stroke(cx, cy - 7, cx, cy + 7, 2.6f, ink);
+            }
+            if (!on) continue;
+            Hit* t = _hit(bx - 3, y, bw + 6, kRowH, Act::Cmd);
+            if (t) t->cmd = _settingCmd(st, i, next);
+        }
+    }
+
+    void _drawConsole(const HubView& v) {
+        if (!_consoleSettings(v)) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        const HubSettings& st = *v.settings;
+        char buf[HubSettings::kTitle + 4];
+        strlcpy(buf, st.title, sizeof(buf) - 3);
+        _fitText(kFontTitle, buf, W - 2 * kPad - 52);
+        _title(buf, true);
+        _textL(kFontSmall, kPad, kSubY, "Die Konsole übernimmt jede Änderung.", _c.muted);
+        const bool paged = st.count > kSetRows;
+        const uint8_t per = paged ? kSetRowsPaged : kSetRows;
+        const uint8_t pages = (uint8_t)((st.count + per - 1) / per);
+        if (_setPage >= pages) _setPage = 0;
+        for (uint8_t k = 0; k < per; k++) {
+            uint8_t i = (uint8_t)(_setPage * per + k);
+            if (i >= st.count) break;
+            _settingRow(st, i, kTopY + k * kRowStep);
+        }
+        if (paged) _pager(kTabY - 44, 36, _setPage, pages, Act::SetPage);
     }
 
     // Hub > Funknetz, Live without a key (owner, 2026-12-08): the hub sets up
@@ -5122,8 +5955,11 @@ class HubUi {
             _textL(kFontBodyBold, kPad, y + 14, buf, _c.accent);
             y += 24;
         }
-        _wrap(kFontSmall, kPad, by - 30, W - 2 * kPad, 17,
-              "Ein Gerät aus einem anderen Netz nimmst du unter Geräte, Alle Geräte auf.",
+        // A device of another kit keeps its key until that kit gives it up
+        // (owner, 2026-12-10, fleet op Forget).
+        _wrap(kFontSmall, kPad, by - 64, W - 2 * kPad, 17,
+              "Ein Gerät aus einem anderen Netz gibt dort zuerst sein Netz ab: am Hub das "
+              "Gerät antippen, Netz abgeben. Dann nimmst du es unter Geräte, Alle Geräte auf.",
               _c.muted);
         if (v.netOffering)
             _button(kPad, by, W - 2 * kPad, 52, "Wird verteilt …", Btn::Off, Act::Cmd);
@@ -5269,8 +6105,16 @@ class HubUi {
     void _drawInfo(const HubView& v) {
         char buf[48];
         _title("Info", true);
-        _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
-        int16_t y = _wrap(kFontBody, kPad, kBodyY + 142, W - 2 * kPad, 22,
+        bool laptop = v.console || v.consoleWaits;
+        const bool atLaptop = v.sdState == 2 || v.cardAtLaptop;
+        bool sdAgain = !atLaptop && (!v.sdState || v.logFail);
+        // With buttons the logo stays in the header: they fit above the tabs.
+        int16_t ty = kSubY + 6;
+        if (!laptop && !sdAgain) {
+            _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
+            ty = kBodyY + 142;
+        }
+        int16_t y = _wrap(kFontBody, kPad, ty, W - 2 * kPad, 22,
                           "Der Hub steuert die Buzzer per Funk. Sitzung, Runden und Quiz startest "
                           "du hier oder am Laptop in der Konsole.",
                           _c.text2);
@@ -5284,31 +6128,157 @@ class HubUi {
                 strlcpy(buf, "fehlt", sizeof(buf));
             _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
         }
-        _infoRow(y, "SD-Karte", v.groupCard ? "steckt" : "keine", _c.text);
-        _infoRow(y, "Laptop", v.console ? "verbunden" : v.consoleWaits ? "wartet" : "–", _c.text);
+        // The session log could not write a row (owner, 2026-12-08).
+        const char* sd = atLaptop     ? "am Laptop"
+                         : !v.sdState ? "keine"
+                         : v.logFail  ? "steckt, Fehler"
+                                      : "steckt";
+        _infoRow(y, "SD-Karte", sd, v.logFail ? _c.accent : _c.text);
+        // The program on the cable (link hello `client`) and "Laptop trennen".
+        if (v.linkClosedS)
+            snprintf(buf, sizeof(buf), "getrennt, noch %u s", v.linkClosedS);
+        else if (v.console)
+            snprintf(buf, sizeof(buf), "%s", _clientName(v.linkClient));
+        else if (v.consoleWaits)
+            snprintf(buf, sizeof(buf), "%s wartet", _clientName(v.linkClient));
+        else
+            strlcpy(buf, "–", sizeof(buf));
+        _infoRow(y, "Laptop", buf, _c.text);
+        if (!laptop && !sdAgain) return;
+        int16_t by = y + 8, full = W - 2 * kPad, half = (full - 8) / 2;
+        int16_t bx = kPad;
+        if (laptop) {
+            _cmdButton(bx, by, sdAgain ? half : full, kRowH, "Laptop trennen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::LaptopOff));
+            bx += half + 8;
+        }
+        if (sdAgain)
+            _cmdButton(bx, by, laptop ? half : full, kRowH, "SD neu einlesen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::SdRemount));
+    }
+
+    // The program at the other end of the cable, as its link hello names it.
+    static const char* _clientName(const char* c) {
+        if (!c || !c[0]) return "Programm ohne Namen";
+        if (strcmp(c, "game-console") == 0) return "Konsole";
+        if (strcmp(c, "buzzer-bridge") == 0) return "Brücke";
+        return c;
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
-    // Each band of changed rows goes out on its own; bands closer than
-    // kBandGap rows go out as one.
+    // One frame of bench() into s (nullptr: drawn, not counted).
+    void _benchFrame(const HubView& v, BenchStat* s) {
+        _now = millis();
+        uint32_t t0 = micros();
+        _draw(v);
+        uint32_t t1 = micros();
+        _flush();
+        uint32_t t2 = micros();
+        _flushWait();
+        uint32_t t3 = micros();
+        if (!s) return;
+        s->n++;
+        s->drawSum += t1 - t0;
+        s->sendSum += t2 - t1;
+        s->screenSum += t3 - t0;
+        s->rowsSum += _sentRows;
+        if (t1 - t0 > s->drawMax) s->drawMax = t1 - t0;
+        if (t2 - t1 > s->sendMax) s->sendMax = t2 - t1;
+        if (t3 - t0 > s->screenMax) s->screenMax = t3 - t0;
+    }
+
+    static void _benchLog(const char* name, const BenchStat& s) {
+        if (!s.n) return;
+        Logger::i(
+            "[disp] bench %s: %u frames, draw avg %lu max %lu us, send avg %lu max %lu us, "
+            "screen avg %lu max %lu us, %lu rows per frame",
+            name, s.n, (unsigned long)(s.drawSum / s.n), (unsigned long)s.drawMax,
+            (unsigned long)(s.sendSum / s.n), (unsigned long)s.sendMax,
+            (unsigned long)(s.screenSum / s.n), (unsigned long)s.screenMax,
+            (unsigned long)(s.rowsSum / s.n));
+    }
+
+    // Until the last frame's pixels are out; _flush() sends them before it
+    // returns.
+    void _flushWait() {}
+
+    // Each band of rows whose hash changed goes out on its own; bands closer
+    // than kBandGap rows go out as one. The whole frame after a transfer
+    // that failed.
     void _flush() {
-        const uint16_t* cur = _px;
+        const bool resend = _board.takeDamage();
+        if (resend) _statResent = (uint16_t)(_statResent + 1);
+        const bool all = _pushAll || resend;
         int32_t first = -1, last = -1;
-        for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {
-            bool diff = y < HubBoard::kHeight &&
-                        memcmp(cur + (size_t)y * W, _last + (size_t)y * W, W * 2) != 0;
+        _sentRows = 0;
+        for (uint16_t y = 0; y <= H; y++) {
+            bool diff = false;
+            if (y < H) {
+                uint64_t h = _hashRow(y);
+                diff = all || h != _rowHash[y];
+                _rowHash[y] = h;
+            }
             if (diff) {
                 if (first < 0) first = y;
                 last = y;
                 continue;
             }
-            if (first < 0 || (y < HubBoard::kHeight && y - last <= kBandGap)) continue;
-            _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
-            memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
-                   (size_t)(last - first + 1) * W * 2);
+            if (first < 0 || (y < H && y - last <= kBandGap)) continue;
+            _board.queueRows(_px, (uint16_t)first, (uint16_t)last);
+            _sentRows = (uint16_t)(_sentRows + (last - first + 1));
             first = last = -1;
         }
+        _board.finish();
+        _pushAll = false;
+    }
+
+    // Row y of the frame as a hash (_flush): FNV-1a over its 32-bit words,
+    // 64 bit. A single changed word always changes it.
+    uint64_t _hashRow(uint16_t y) const {
+        typedef uint32_t __attribute__((__may_alias__)) Word;
+        const Word* p = (const Word*)(_px + (size_t)y * W);
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint16_t i = 0; i < W / 2; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+        return h;
+    }
+
+    // Every kRefreshMs the next kRefreshRows rows of the frame on the screen go
+    // out again as they are, top to bottom and over again: the panel gets
+    // every row once a second, rows that never change too (owner,
+    // 2026-12-10). The rows are not drawn or hashed for it. Under
+    // _frameLock, with the frame the screen shows.
+    void _refreshRows(uint32_t now) {
+        if (now - _refreshAt < kRefreshMs) return;
+        _refreshAt = now;
+        const uint32_t t0 = micros();
+        _board.queueRows(_px, _refreshY, (uint16_t)(_refreshY + kRefreshRows - 1));
+        _board.finish();
+        const uint32_t us = micros() - t0;
+        _refreshY = (uint16_t)((_refreshY + kRefreshRows) % H);
+        _statRefreshes = (uint16_t)(_statRefreshes + 1);
+        _statRefreshSum = _statRefreshSum + us;
+        if (us > _statRefreshMax) _statRefreshMax = us;
+    }
+
+    // The tap's answer before its frame: a frame in the text colour around
+    // the hit it acted on, drawn over the frame on the screen; only its rows
+    // go out. The next frame draws the result.
+    void _ackTap() {
+        _ackPending = false;
+        if (_pushAll) return;
+        int16_t x0 = _ackX < 0 ? 0 : _ackX, y0 = _ackY < 0 ? 0 : _ackY;
+        int16_t x1 = _ackX + _ackW > W ? W : _ackX + _ackW;
+        int16_t y1 = _ackY + _ackH > H ? H : _ackY + _ackH;
+        if (x1 - x0 < 4 * kLine || y1 - y0 < 4 * kLine) return;
+        _frameRect(x0, y0, x1 - x0, y1 - y0, _c.text);
+        _board.queueRows(_px, (uint16_t)y0, (uint16_t)(y1 - 1));
+        _board.finish();
+        for (int16_t y = y0; y < y1; y++) _rowHash[y] = _hashRow((uint16_t)y);
+        uint32_t lag = millis() - _ackTapAt;
+        if (lag > _statAckMax) _statAckMax = (uint16_t)(lag > 0xFFFF ? 0xFFFF : lag);
     }
 };
 
 }  // namespace display
+
+#pragma GCC pop_options
