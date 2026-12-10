@@ -591,10 +591,10 @@ inline void renderHold(const Participant& p, uint32_t now, Rgb* px) {
                 colorRgb(Color::White), rev);
 }
 
-// Teacher device (owner, 2026-12-07): it plays like any device, so the
-// teacher can show the rounds, and stays easy to spot. The status dot flashes
-// twice every kTeacherMarkMs (warnings first); between rounds every fourth
-// column LED that is off glows faintly. A key whose hold went out is white.
+// Teacher device (owner, 2026-12-07): it stays easy to spot. The status dot
+// flashes twice every kTeacherMarkMs (warnings first); between rounds every
+// fourth column LED that is off glows faintly. A key whose hold went out is
+// white.
 inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
     bool warn =
         p.gatewayAgeMs(now) >= kNoGatewayWarnMs || (p.lageRequested() && !p.lageFulfilled());
@@ -610,6 +610,33 @@ inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
     Key held = p.teacherHeldKey();
     if (held != Key::None && kZones.keyLed(held) != kNoLed)
         px[kZones.keyLed(held)] = colorRgb(Color::White);
+}
+
+// Teacher device as the hub's remote (owner, 2026-12-08, variant A): it shows
+// no round. The keys that act at the hub light white: Buzz, and Left and
+// Right between rounds (another question), the centre key in a round (one
+// stage back); in a closed choice without its answer the answer keys too, in
+// their colours. Each press flashes the column for kTeacherPressShowMs.
+inline void renderTeacherKeys(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    auto lit = [&](Key k, Rgb c) {
+        if (kZones.keyLed(k) != kNoLed) px[kZones.keyLed(k)] = c;
+    };
+    bool ready = !r.known || r.type == RoundType::Idle;
+    lit(Key::Buzz, freeKeyRgb());
+    if (ready) {
+        lit(Key::Left, freeKeyRgb());
+        lit(Key::Right, freeKeyRgb());
+    } else {
+        lit(Key::Enter, freeKeyRgb());
+    }
+    if (!ready && r.type == RoundType::Choice && r.phase == Phase::Closed && !r.correct)
+        for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left})
+            if (r.keyMask & (1u << (uint8_t)k))
+                lit(k, scaleRgb(colorRgb((Color)getKeyColor(r.keyColor, (uint8_t)k)), kLevelFree));
+    uint32_t t = p.teacherPressMs();
+    if (t != 0 && now - t < kTeacherPressShowMs)
+        fillColumn(kZones, px, kZones.columnCount, freeKeyRgb(), false);
 }
 
 // ── Scenes and direct mode (Buzzer API levels 2 and 3) ──────────────────────
@@ -787,6 +814,19 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
 
     const Participant::Round& r = p.round();
     const Participant::LageAnim& anim = p.lageAnim();
+    if (p.teacher()) {
+        // A look the console sends to the teacher device by its number
+        // still shows.
+        if (anim.on)
+            renderLageAnim(anim, now, px);
+        else if (p.lookShown())
+            renderLayers(p, p.look(), p.lookCount(), false, now, px);
+        else
+            renderTeacherKeys(p, now, px);
+        renderHold(p, now, px);
+        renderTeacherMark(p, now, px);
+        return;
+    }
     Lage l = p.inputLage();
     bool rev = columnReversed(l);
     uint8_t val = p.value();
@@ -909,7 +949,6 @@ inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
         fillRing(kZones, px, colorRgb(Color::Green));
 
     renderHold(p, now, px);
-    if (p.teacher()) renderTeacherMark(p, now, px);
 }
 
 }  // namespace game

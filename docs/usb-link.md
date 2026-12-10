@@ -416,23 +416,22 @@ choice) in two lines. `scope` says which group: `round` or `self`.
 
 ### Teacher device (`game` event `teacher`)
 
-Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-07 it plays in rounds like any device, so the teacher can show them, stays easy to spot, and works as a remote by holding keys.
+Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-08 it is a remote and plays in no round (it sends no `value` lines); it stays easy to spot.
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
-- A short press is an answer as on every device: its `value` lines end with `"teacher":true` and carry `"arr":0` (it takes no place in the arrival order). Leave it out of every count, score, race and result. `tally` lines leave it out.
-- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none (held, it releases an answer), nor does a key the running round uses held: buzz in a `letgo`, the round's keys in a `move`, the directions in a stepping `scale`.
+- Firmware before 2026-12-08 still answers: its `value` lines end with `"teacher":true` and carry `"arr":0`. Leave them out of every count, score, race and result. `tally` lines leave them out.
+- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device shows rounds like every device. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
-- On the radio type 48 `QuizTeacher` (now only with `hold` 1) and bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
+- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### The hub's own actions (`game hub`, owner 2026-12-07)
 
 The hub runs a session and its rounds from its touch screen, with or
 without a console. Without a console the hub leads: it admits devices, runs
-its rounds and acts on the teacher device's held keys (Right = the same
-round again, buzz = close, a direction in a closed `choice` = correct). It
-stores the session and picks it up again after a restart.
+its rounds and takes the teacher device as its remote (hub.md, "Teacher
+device"). It stores the session and picks it up again after a restart.
 
 With a console connected and a session the console started, the console
 leads. The hub applies its actions to
