@@ -63,6 +63,50 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
   of a device in charging mode or standby reaches the bridge directly only.
 - LightWitch messages are not forwarded.
 
+## Finding a hub
+
+`src/mesh/HubSeek.h`, run by `ChannelManager` outside a game session in
+every build with `FEATURE_GAME=1`: the hubs decide the radio channel of
+buzzers and hubs. The lamps keep the channel search of `ChannelManager`.
+
+- A hub sends its beacon (core message `hub`, [Protocol](protocol.md),
+  "Hub beacon") once per second on its channel. A hub without WiFi also
+  calls on the other channels in turn, one per second: it tunes to the
+  channel for 60 ms and sends the beacon there, naming its own channel.
+  It reaches all 12 other channels in 24 s.
+- A device that hears a beacon naming its own channel has a hub. A device
+  without a hub follows a beacon naming another channel at once and stores
+  that channel. A device follows its own hub when the hub's beacon names a
+  new channel.
+- A device that heard no hub for 20 s (3 s after the start) listens on each
+  other channel for 1.5 s until it hears a beacon. Without one it goes
+  back to its channel and searches again after 60 s, 120 s, then every
+  240 s, each plus up to a quarter at random. **Search devices** (web UI)
+  and the mesh-wide search start a search at once on a device without a
+  hub.
+- Hub ranking: a network key first, then a WiFi connection, then the lower
+  `origin`. A hub follows a better hub like a device follows a hub. It
+  answers a worse hub's call from another channel at once with its beacon,
+  so the calling hub hears it before it tunes back. Hubs never search.
+- Network: a device with a network key follows only sealed beacons, that is
+  hubs of its own network. A device without a key follows the unsealed copy
+  of any hub. A hub with a key also answers the calls of hubs without one.
+- WiFi: while a device stays connected, the WiFi channel is its channel,
+  and a hub with WiFi does not call. A search turns WiFi off and connects
+  again to the same access point when it ends without a hub. A device that
+  follows a hub to another channel keeps WiFi off until it loses that hub;
+  an update connects for its duration, then the device goes back to the
+  hub. A hub that follows a better hub this way connects again once it
+  heard no better hub for 20 s.
+- The radio leaves its channel only while nothing else needs it: no WiFi
+  connection attempt or temporary connection, no update or ArduinoOTA
+  transfer, no mesh test, no maintenance AP and no station on the AP. A
+  device whose USB link to the console is open (`link hello`) keeps its
+  channel; a hub follows a better hub also then.
+- In a mesh tree the sealed beacon goes on with `down`, so devices out of
+  the hub's reach have a hub too.
+- A hub's fallback AP opens on the current channel.
+
 ## Transmit power
 
 - Wanted level at the far end: -67 dBm. A device sends with
