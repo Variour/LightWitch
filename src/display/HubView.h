@@ -229,7 +229,6 @@ struct HubView {
     const char* group = "";
     bool groupCard = false;
     bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
-    bool cardOffer = false;     // S3 hub: a computer is connected and can get the card
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -481,7 +480,6 @@ struct HubCmd {
         GroupDelete,    // a: level (index) with its sessions
         HubName,        // this hub's name, to the name typed (HubUi::takeText)
         KeyIn,          // a: 0 Mitte, 1-4 up, right, down, left (HubView keyIn*)
-        CardToLaptop,   // S3 hub: the connected computer gets the SD card (HubView cardOffer)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
