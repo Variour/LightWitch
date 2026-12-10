@@ -61,7 +61,8 @@ constexpr uint16_t hex565(uint32_t c) {
 //
 // The frame is drawn into a PSRAM frame in the panel's byte order; only the
 // bands of rows whose hash changed since the last frame go out over SPI
-// (DMA).
+// (DMA). Besides, a few rows go out again as they are every kRefreshMs
+// (_refreshRows), so the panel gets every row once a second.
 
 // Swaps the bytes of an RGB565 colour: native order to the panel's.
 constexpr uint16_t panel565(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
@@ -200,8 +201,9 @@ class HubUi {
     }
 
     // From the loop: each tap and touch outside the panel, and once every
-    // kStatsMs the frame count, the longest draw and push, and the frames
-    // sent in full after a failed transfer (resent).
+    // kStatsMs the frame count, the longest draw and push, the frames sent
+    // in full after a failed transfer (resent) and the rows sent again
+    // (_refreshRows) with their time on the bus.
     void logStats(uint32_t now) {
         if (_tapSeq != _tapLogged) {
             _tapLogged = _tapSeq;
@@ -217,15 +219,16 @@ class HubUi {
         // Per frame: drawing, pushing; per change of the view and per tap:
         // the time until the frame showing it was out; per tap: the time
         // until its frame around the hit was out (_ackTap).
-        uint16_t frames = _statFrames, lags = _statLags;
+        uint16_t frames = _statFrames, lags = _statLags, refreshes = _statRefreshes;
         Logger::i(
             "[disp] %u frames in %u s, draw avg %u max %u ms, push avg %u max %u ms, "
             "change to screen avg %u max %u ms (%u), tap to screen max %u ms, "
-            "tap frame max %u ms, resent %u",
+            "tap frame max %u ms, resent %u, refresh %u x avg %u max %u us",
             frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
             _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
             lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax, _statAckMax,
-            _statResent);
+            _statResent, refreshes, refreshes ? (unsigned)(_statRefreshSum / refreshes) : 0,
+            (unsigned)_statRefreshMax);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
@@ -237,6 +240,9 @@ class HubUi {
         _statTapMax = 0;
         _statAckMax = 0;
         _statResent = 0;
+        _statRefreshes = 0;
+        _statRefreshSum = 0;
+        _statRefreshMax = 0;
     }
 
     // `test display` (src/fleet/FleetLink.h): three fixed loads, each frame
@@ -446,8 +452,12 @@ class HubUi {
     // and a changed view, else every kIdleFrameMs.
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kIdleFrameMs = 1000;
-    // The whole frame goes out again at least this often (_flush).
-    static constexpr uint32_t kRefreshMs = 10000;
+    // Every kRefreshMs the next kRefreshRows rows go out again (_refreshRows):
+    // the whole frame once a second, kRefreshRows * kWidth * 2 bytes (3 ms at
+    // 80 MHz) at a time.
+    static constexpr uint16_t kRefreshRows = 48;
+    static constexpr uint32_t kRefreshMs = 100;
+    static_assert(HubBoard::kHeight % kRefreshRows == 0, "the refresh covers every row");
     static constexpr uint32_t kManualMs = 60000;
     // Input task: touch and BOOT key every kInputMs; a touch ends after
     // kReleasePolls polls without one.
@@ -586,7 +596,9 @@ class HubUi {
     // the first frame goes out in full.
     uint64_t* _rowHash = nullptr;
     bool _pushAll = true;
-    uint32_t _fullAt = 0;  // the last frame sent whole
+    // The first row of the next refresh (_refreshRows) and when the last went.
+    uint16_t _refreshY = 0;
+    uint32_t _refreshAt = 0;
     AaText _text;
     bool _ok = false;
     uint32_t _now = 0;
@@ -665,6 +677,8 @@ class HubUi {
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
     volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0, _statAckMax = 0;
     volatile uint32_t _statLagSum = 0;
+    volatile uint16_t _statRefreshes = 0;
+    volatile uint32_t _statRefreshSum = 0, _statRefreshMax = 0;  // µs
     uint32_t _tapLogged = 0, _outsideLogged = 0, _statsAt = 0;
     // The view's content (publish): its hash, a count of its changes and the
     // moment of the last one (loop); the change the UI task drew last, and
@@ -868,7 +882,7 @@ class HubUi {
 
     // UI task: input, then a frame: at once after input or a changed view,
     // else at most every kFrameMs while something moves (_moving), every
-    // kIdleFrameMs otherwise.
+    // kIdleFrameMs otherwise; then the rows due again (_refreshRows).
     void _step(uint32_t now) {
         _takeView();
         const HubView& v = _mine->v;
@@ -915,6 +929,7 @@ class HubUi {
         bool changed =
             _mineContentSeq != _drawnContentSeq || (_look && _look->generation() != _lookGen);
         if (!_dirty && !changed && now - _lastDraw < (_moving(now) ? kFrameMs : kIdleFrameMs)) {
+            _refreshRows(now);
             xSemaphoreGive(_frameLock);
             return;
         }
@@ -926,8 +941,9 @@ class HubUi {
         uint32_t t0 = millis();
         _draw(v);
         uint32_t t1 = millis();
-        _flush(true);
+        _flush();
         uint32_t t2 = millis();
+        _refreshRows(t2);
         xSemaphoreGive(_frameLock);
         _statFrames = (uint16_t)(_statFrames + 1);
         _statDrawSum = _statDrawSum + (t1 - t0);
@@ -6188,13 +6204,11 @@ class HubUi {
 
     // Each band of rows whose hash changed goes out on its own; bands closer
     // than kBandGap rows go out as one. The whole frame after a transfer
-    // that failed and, with refresh, every kRefreshMs (owner, 2026-12-09:
-    // rows that never change get sent again).
-    void _flush(bool refresh = false) {
+    // that failed.
+    void _flush() {
         const bool resend = _board.takeDamage();
         if (resend) _statResent = (uint16_t)(_statResent + 1);
-        const bool all = _pushAll || resend || (refresh && _now - _fullAt >= kRefreshMs);
-        if (all) _fullAt = _now;
+        const bool all = _pushAll || resend;
         int32_t first = -1, last = -1;
         _sentRows = 0;
         for (uint16_t y = 0; y <= H; y++) {
@@ -6226,6 +6240,24 @@ class HubUi {
         uint64_t h = 0xcbf29ce484222325ull;
         for (uint16_t i = 0; i < W / 2; i++) h = (h ^ p[i]) * 0x100000001b3ull;
         return h;
+    }
+
+    // Every kRefreshMs the next kRefreshRows rows of the frame on the screen go
+    // out again as they are, top to bottom and over again: the panel gets
+    // every row once a second, rows that never change too (owner,
+    // 2026-12-10). The rows are not drawn or hashed for it. Under
+    // _frameLock, with the frame the screen shows.
+    void _refreshRows(uint32_t now) {
+        if (now - _refreshAt < kRefreshMs) return;
+        _refreshAt = now;
+        const uint32_t t0 = micros();
+        _board.queueRows(_px, _refreshY, (uint16_t)(_refreshY + kRefreshRows - 1));
+        _board.finish();
+        const uint32_t us = micros() - t0;
+        _refreshY = (uint16_t)((_refreshY + kRefreshRows) % H);
+        _statRefreshes = (uint16_t)(_statRefreshes + 1);
+        _statRefreshSum = _statRefreshSum + us;
+        if (us > _statRefreshMax) _statRefreshMax = us;
     }
 
     // The tap's answer before its frame: a frame in the text colour around

@@ -35,7 +35,8 @@ switch and the backlight PWM (`src/display/HubBoard.h`).
 at 80 MHz (PLL_F160M / 2). The frames sit in PSRAM in the panel's byte
 order, and DMA sends the changed rows straight from there. A frame goes out
 as one write: the display holds the bus and keeps its chip select low from
-the first command to the last row. Every 10 s the whole frame goes out.
+the first command to the last row. Every 100 ms the next 48 rows go out
+again as they are, so the panel gets every row once a second.
 
 `SdCardManager` mounts the card with ESP-IDF's `sdspi` driver at 20 MHz as a
 second device on that bus, set by `SD_CARD_SPI_*` in `env:esp32c5-hub`. The
