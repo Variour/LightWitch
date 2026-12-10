@@ -22,6 +22,7 @@ import { networkPairOf } from './network.js';
 import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } from './scene.js';
 import { Direct } from './direct.js';
 import { capsFromMask } from './caps.js';
+import { Breakout } from './breakout.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
@@ -87,6 +88,7 @@ export class BridgeCore extends Emitter {
     this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
     this.scenes = new Scenes(this);
     this.direct = new Direct(this);
+    this.breakout = new Breakout(this);
 
     link.on('hello', (h) => this._onHello(h));
     link.on('event', (ev) => this._onGateway(ev));
@@ -133,6 +135,7 @@ export class BridgeCore extends Emitter {
       round: this.round ? this._roundData() : null,
       tally: this.round && this._tallyType() ? this._tallyData() : null,
       direct: this.direct.list(),
+      breakout: this.breakout.data(),
     };
   }
 
@@ -644,7 +647,7 @@ export class BridgeCore extends Emitter {
 
   // ── Gateway events ───────────────────────────────────────────────────────
   _event(name, data) {
-    this.emit('event', { ev: name, t: this.clock.now() - this.startedAt, data });
+    this.emit('event', { ev: name, t: this.clock.now() - this.startedAt, data: this.breakout.tag(name, data) });
   }
 
   _onHello(h) {
@@ -795,6 +798,7 @@ export class BridgeCore extends Emitter {
     this.avatars.clear();
     if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
     this.round = null;
+    this.breakout.clear();
   }
 
   // A session line nobody asked for (the replay after a hello). The bridge
@@ -844,7 +848,7 @@ export class BridgeCore extends Emitter {
 
   // Every player leaves; nobody waits any more.
   _dropBuzzers() {
-    for (const n of [...this.players.keys()]) this._removePlayer(n);
+    for (const n of [...this.players.keys()]) this._removePlayer(n, { keepRoom: true });
     this.admitting.clear();
     this.buzzers.clear();
     this.waiting.clear();
@@ -963,7 +967,10 @@ export class BridgeCore extends Emitter {
     if (data.avatar === undefined) data = { ...data, avatar: this.avatars.get(n) ?? null };
     for (const [m, num] of this.macs) if (num === n && m !== mac) this._removePlayer(n);
     const prevNumber = this.macs.get(mac);
-    if (prevNumber !== undefined && prevNumber !== n) this._removePlayer(prevNumber);
+    if (prevNumber !== undefined && prevNumber !== n) {
+      this._removePlayer(prevNumber, { keepRoom: true });
+      this.breakout.renumber(prevNumber, n);
+    }
     const p = this.players.get(n);
     if (!p) {
       this._noteAvatar(n, data.avatar);
@@ -1032,13 +1039,16 @@ export class BridgeCore extends Emitter {
     this._event('player.changed', { number: p.number, online: false });
   }
 
-  _removePlayer(n) {
+  // keepRoom: the plan keeps the number (renumber takes it along, the
+  // session end clears the plan with its rooms as they were).
+  _removePlayer(n, { keepRoom = false } = {}) {
     const p = this.players.get(n);
     if (!p) return;
     this.players.delete(n);
     this.macs.delete(p.mac);
     this.avatars.delete(n);
     this._event('player.left', { number: n });
+    if (!keepRoom) this.breakout.leave(n);
     this.direct.check(n);
   }
 
@@ -1235,6 +1245,7 @@ export class BridgeCore extends Emitter {
         : hidden
           ? { scope: 'players', answered: hidden, counts: closed ? {} : null }
           : null,
+      ...(this.breakout.active() ? { rooms: this.breakout.tallies(r, closed) } : {}),
     };
   }
 

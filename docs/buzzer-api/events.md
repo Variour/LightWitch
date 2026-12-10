@@ -10,6 +10,11 @@ nav_order: 5
 Every client gets every event after its `hello`:
 `{"ev": "<name>", "t": <ms since the bridge started>, "data": {…}}`.
 
+A client bound to a [breakout room](breakouts.md#the-client-of-a-room)
+gets the events of its room. While a breakout runs, every event about one
+player carries `room`: its room id, or null for the plenum (not with
+`"anonymous": true`).
+
 Fields that are unknown stay `null`. Inputs of anonymous players carry the
 number and `"hidden": true` (mode `hidden`, level 2), or `"anonymous": true`
 and a pseudonym as `player` (mode `secret`, level 3), see
@@ -168,6 +173,10 @@ The counts of a `choice` or `scale` round, whenever they change:
 | `counts` | answer (1-5) or scale value to the number of players holding it |
 | `complete` | true once the round is closed: `counts` then includes the anonymous answers |
 | `anonymous` | null, or `{scope, answered, counts}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously, hidden or secret); `answered` how many of them answered; `counts`, once `complete`, the counts of the answers that reached the bridge only as sums (mode `secret`, or an anonymous round), null while open |
+| `rooms` | only while a [breakout](breakouts.md#polls-and-rounds-per-room) runs: room id to `{answered, players, counts}`, counted like the round; answers that came only as sums count in `anonymous` |
+
+The client of a breakout room gets `{round, room, answered, players, counts, complete}`,
+the counts of its room.
 
 While the round is open, `counts` holds only the answers of visible players;
 anonymous answers count in `answered` only. Late answers do not count.
@@ -247,6 +256,20 @@ In a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)):
 pseudonym as `player`) for every press of a bound key, in order per player.
 `name` is the binding's name; `round` tells it apart from a key of the lead
 device.
+
+## Breakouts
+
+### `breakout.changed`
+
+`{active, rooms}` on every change of the room plan: `rooms` lists
+`{id, name, players, control, report}`, see
+[Breakouts](breakouts.md#the-plan). When rooms end (`breakout.end`, or the
+session ends), `ended` lists them as they ended, with their reports.
+
+### `breakout.report`
+
+`{room, data}`: a room handed in its result with
+[`breakout.report`](commands.md#breakoutreport).
 
 ## Scenes and direct mode
 

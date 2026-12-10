@@ -1,8 +1,10 @@
 // The message layer of the Buzzer API v1: envelopes, client roles, the one
-// controlling client, and the command table. Transport-free: the Node server
-// (src/node/server.js) and the browser playground attach clients to it.
+// controlling client, the clients that control one room of a breakout, and
+// the command table. Transport-free: the Node server (src/node/server.js)
+// and the browser playground attach clients to it.
 //
-// Client: { send(message), name, role } — send gets plain objects.
+// Client: { send(message), name, role, room } — send gets plain objects;
+// room: the breakout room the client is bound to, or null.
 import { ApiError, bad } from './errors.js';
 import { API_VERSION } from './bridge.js';
 import { BOARDS, CAP_WORDS } from './caps.js';
@@ -11,8 +13,31 @@ import { fleetBrightness, fleetVolume, fleetCharge, fleetMaintenance, fleetOff, 
 import { hubQuestion } from './hub.js';
 import { networkOffer, networkPair, networkStatus } from './network.js';
 import { soundPlay } from './sound.js';
+import { isRoomId, needInRoom } from './breakout.js';
 
 const ROLES = ['view', 'control'];
+// Events a client bound to a room gets in full. Inputs and the other events
+// about one player reach it for the players of its room only.
+const ROOM_ALWAYS = new Set([
+  'bridge.status',
+  'control.changed',
+  'session.state',
+  'round.state',
+  'breakout.changed',
+  'breakout.report',
+  'gateway.restarted',
+  'player.joined',
+  'player.changed',
+  'player.left',
+]);
+const isInt = (v) => Number.isInteger(v);
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// A round.tally as a room's client gets it: the counts of its room.
+function roomTally(t, room) {
+  const own = t.rooms?.[room];
+  return own ? { round: t.round, room, ...own, complete: t.complete } : null;
+}
 
 export class ApiHost {
   constructor(core, { sim = null } = {}) {
@@ -20,6 +45,7 @@ export class ApiHost {
     this.sim = sim;
     this.clients = new Set();
     this.controller = null;
+    this.roomControl = new Map(); // room id -> the client that controls it
     core.on('event', (e) => this.broadcast(e));
     this.commands = this._commands();
   }
@@ -27,6 +53,7 @@ export class ApiHost {
   attach(client) {
     client.hello = false;
     client.role = null;
+    client.room = null;
     this.clients.add(client);
   }
 
@@ -35,19 +62,77 @@ export class ApiHost {
     if (this.controller === client) {
       this.controller = null;
       this.broadcast(this._controlEvent());
-      this._endDirect();
+      this._endDirect(null);
+    }
+    const room = this._heldRoom(client);
+    if (room !== null) {
+      this._dropRoom(room);
+      this._endDirect(room);
     }
   }
 
-  // The controlling client is gone: its buzzers in direct mode go back to
-  // the session, since nobody draws them any more.
-  _endDirect() {
-    if (!this.core.session || this.core.direct.list().length === 0) return;
-    this.core.direct.end().catch(() => {});
+  // A controlling client is gone: the buzzers it drew in direct mode go back
+  // to the session. The controlling client draws the plenum and every room
+  // without a client of its own (room null); a room's client its room.
+  _endDirect(room) {
+    const core = this.core;
+    if (!core.session) return;
+    const mine = (n) => {
+      const r = core.breakout.roomOf(n);
+      return room === null ? r === null || !this.roomControl.has(r) : r === room;
+    };
+    const players = core.direct.list().filter(mine);
+    if (players.length) core.direct.end({ players }).catch(() => {});
   }
 
   broadcast(event) {
-    for (const c of this.clients) if (c.hello) c.send(event);
+    for (const c of this.clients) {
+      if (!c.hello) continue;
+      const e = this._viewFor(c, event);
+      if (e) c.send(e);
+    }
+  }
+
+  // The event as client c gets it: a client bound to a room gets the events
+  // of its room (ROOM_ALWAYS in full).
+  _viewFor(c, event) {
+    const room = c.room;
+    if (!room || ROOM_ALWAYS.has(event.ev)) return event;
+    const d = event.data ?? {};
+    const inRoom = (n) => this.core.breakout.roomOf(n) === room;
+    switch (event.ev) {
+      case 'round.tally': {
+        const t = roomTally(d, room);
+        return t ? { ...event, data: t } : null;
+      }
+      case 'direct.state':
+        return { ...event, data: { players: d.players.filter(inRoom) } };
+      case 'scene.state': {
+        if (!Array.isArray(d.players)) return event;
+        const players = d.players.filter(inRoom);
+        return players.length ? { ...event, data: { ...d, players } } : null;
+      }
+      default:
+        return isInt(d.player) && d.room === room ? event : null;
+    }
+  }
+
+  // The state as client c sees it (state.get, hello).
+  _stateFor(c) {
+    const state = { ...this.core.snapshot(), control: this.controller?.name ?? null, simulator: !!this.sim };
+    if (!c.room) return state;
+    const inRoom = (n) => this.core.breakout.roomOf(n) === c.room;
+    return { ...state, waiting: [], direct: state.direct.filter(inRoom), tally: state.tally && roomTally(state.tally, c.room), room: c.room };
+  }
+
+  _heldRoom(client) {
+    for (const [id, c] of this.roomControl) if (c === client) return id;
+    return null;
+  }
+
+  _dropRoom(id) {
+    this.roomControl.delete(id);
+    this.core.breakout.setControl(id, null);
   }
 
   _controlEvent() {
@@ -81,34 +166,137 @@ export class ApiHost {
     const spec = this.commands[cmd];
     if (!spec) throw new ApiError('unknown_cmd', `unknown command ${cmd}`);
     if (cmd !== 'hello' && !client.hello && !client.http) throw new ApiError('no_hello', 'send hello first');
-    if (spec.role === 'control') this._needControl(client);
+    const room = spec.role === 'control' ? this._needControl(client, cmd, spec) : null;
     if (spec.sim && !this.sim) throw new ApiError('no_simulator', 'the bridge runs without the simulator');
-    return spec.fn(args, client);
+    if (room === null) return spec.fn(args, client);
+    const scoped = spec.room(args, room);
+    if (!isObj(scoped) || !('args' in scoped)) return scoped; // answered without the gateway
+    const data = await spec.fn(scoped.args, client);
+    return spec.reply ? spec.reply(data, room) : data;
   }
 
-  _needControl(client) {
+  // Whether client may send a command of the role control: null for the
+  // controlling client (and HTTP), the room id for a client that controls a
+  // room and sends a command it may send for its room.
+  _needControl(client, cmd, spec) {
     if (client.http) {
       if (this.controller) throw new ApiError('control_taken', `${this.controller.name} controls the bridge`);
-      return;
+      return null;
     }
     if (client.role !== 'control') throw new ApiError('not_allowed', 'this client has the role view');
+    if (client.room) {
+      const holder = this.roomControl.get(client.room);
+      if (holder !== client) throw new ApiError('room_taken', `${holder?.name ?? 'no client'} controls room ${client.room}; send control.take with the room`);
+      if (!spec.room) throw new ApiError('not_allowed', `${cmd} belongs to the client that controls the bridge, not to the client of a room`);
+      return client.room;
+    }
     if (this.controller !== client) throw new ApiError('control_taken', `${this.controller?.name ?? 'another client'} controls the bridge; send control.take`);
+    return null;
   }
 
-  _take(client, force) {
-    if (this.controller && this.controller !== client && !force)
-      throw new ApiError('control_taken', `${this.controller.name} controls the bridge; send control.take with force true`);
-    if (this.controller !== client) {
-      this.controller = client;
-      this.broadcast(this._controlEvent());
+  // Makes client the controlling one (room null) or the client of a room;
+  // it gives up what it controlled before.
+  _take(client, force, room = null) {
+    if (room === null) {
+      if (this.controller && this.controller !== client && !force)
+        throw new ApiError('control_taken', `${this.controller.name} controls the bridge; send control.take with force true`);
+      this._releaseRoom(client);
+      if (this.controller !== client) {
+        this.controller = client;
+        this.broadcast(this._controlEvent());
+      }
+      return;
     }
+    const holder = this.roomControl.get(room);
+    if (holder && holder !== client && !force) throw new ApiError('room_taken', `${holder.name} controls room ${room}; send control.take with force true`);
+    this._releaseBridge(client);
+    if (this._heldRoom(client) !== room) this._releaseRoom(client);
+    this.roomControl.set(room, client);
+    this.core.breakout.setControl(room, client.name);
+  }
+
+  _releaseBridge(client) {
+    if (this.controller !== client) return;
+    this.controller = null;
+    this.broadcast(this._controlEvent());
+  }
+
+  _releaseRoom(client) {
+    const held = this._heldRoom(client);
+    if (held !== null) this._dropRoom(held);
+  }
+
+  // The commands a client of a room may send, and how its room scopes them:
+  // each returns {args} to run, or the answer itself.
+  _roomScopes() {
+    const core = this.core;
+    const inRoom = (room, list) => needInRoom(core, room, list.filter(isInt));
+    const players = (a, room) => {
+      if (Array.isArray(a.players)) inRoom(room, a.players);
+      return { args: a };
+    };
+    const player = (a, room) => {
+      if (isInt(a.player)) inRoom(room, [a.player]);
+      return { args: a };
+    };
+    // sim.* name the player by number: a room's client may not use mac.
+    const simPlayer = (a, room) => {
+      if (a.mac !== undefined) throw bad('the client of a room names the player by number');
+      return player(a, room);
+    };
+    // "all" (or no target) is every player of the room but the lead device.
+    const target = (empty) => (a, room) => {
+      const t = a.target;
+      if (t === undefined || t === 'all') {
+        const list = core.breakout.playersOf(room).filter((n) => core.players.has(n) && !core.players.get(n).lead);
+        return list.length ? { args: { ...a, target: { players: list } } } : empty(a);
+      }
+      if (isObj(t) && Array.isArray(t.players)) inRoom(room, t.players);
+      return { args: a };
+    };
+    const own = (room) => (n) => core.breakout.roomOf(n) === room;
+    const directReply = (data, room) => ({ ...data, players: data.players.filter(own(room)) });
+    return {
+      'direct.begin': { room: players, reply: directReply },
+      'direct.leds': { room: player },
+      'direct.beat': { room: player },
+      'direct.hold': { room: player },
+      'direct.tilt': { room: player },
+      'direct.end': {
+        room: (a, room) => {
+          if (a.players !== undefined) return players(a, room);
+          const list = core.direct.list().filter(own(room));
+          return list.length ? { args: { players: list } } : { players: [] };
+        },
+        reply: directReply,
+      },
+      'scene.set': { room: target((a) => ({ players: [], show: a.show ?? null })) },
+      'scene.clear': { room: target(() => ({ players: [], show: null })) },
+      'effect.play': { room: target(() => ({})) },
+      'sound.play': { room: target(() => ({ players: [] })) },
+      'breakout.report': {
+        room: (a, room) => {
+          if (a.room !== undefined && a.room !== room) throw new ApiError('not_in_room', `this client reports for room ${room}`);
+          return { args: { ...a, room } };
+        },
+      },
+      'sim.press': { room: simPlayer },
+      'sim.key': { room: simPlayer },
+      'sim.tilt': { room: simPlayer },
+      'sim.turn': { room: player },
+    };
   }
 
   _commands() {
     const core = this.core;
     const c = (fn) => ({ role: 'control', fn });
     const simCmd = (fn) => ({ role: 'control', sim: true, fn });
-    return {
+    const roomArg = (args) => {
+      const room = args.room ?? null;
+      if (room !== null && !isRoomId(room)) throw bad('room must be 1-16 letters, digits, _ or -');
+      return room;
+    };
+    const commands = {
       hello: {
         role: null,
         fn: (args, client) => {
@@ -116,27 +304,35 @@ export class ApiHost {
           const role = args.role ?? 'view';
           if (!ROLES.includes(role)) throw bad('role must be view or control');
           if (args.client !== undefined && (typeof args.client !== 'string' || args.client.length > 64)) throw bad('client must be a name of up to 64 characters');
+          const room = roomArg(args);
           client.name = args.client || client.name || 'client';
-          if (role === 'control') this._take(client, args.force === true);
-          else if (this.controller === client) {
-            this.controller = null;
-            this.broadcast(this._controlEvent());
+          if (role === 'control') this._take(client, args.force === true, room);
+          else {
+            this._releaseBridge(client);
+            this._releaseRoom(client);
           }
           client.role = role;
+          client.room = room;
           client.hello = true;
-          return { ...core.snapshot(), role, control: this.controller?.name ?? null, simulator: !!this.sim };
+          return { ...this._stateFor(client), role };
         },
       },
-      'state.get': { role: 'view', fn: () => ({ ...core.snapshot(), control: this.controller?.name ?? null, simulator: !!this.sim }) },
+      'state.get': { role: 'view', fn: (args, client) => this._stateFor(client) },
       'control.take': {
         role: 'view',
         fn: (args, client) => {
           if (client.http) throw new ApiError('not_allowed', 'control.take needs a WebSocket client');
+          const room = roomArg(args);
+          this._take(client, args.force === true, room);
           client.role = 'control';
-          this._take(client, args.force === true);
-          return { control: client.name };
+          client.room = room;
+          return room === null ? { control: client.name } : { room, control: client.name };
         },
       },
+      'breakout.start': c((a) => core.breakout.start(a)),
+      'breakout.move': c((a) => core.breakout.move(a)),
+      'breakout.end': c(() => core.breakout.end()),
+      'breakout.report': c((a) => core.breakout.report(a.room, a.data)),
       'session.open': c((a) => core.sessionOpen(a)),
       'session.close': c(() => core.sessionClose()),
       'session.anonymity': c((a) => core.sessionAnonymity(a)),
@@ -231,6 +427,8 @@ export class ApiHost {
       }),
       'sim.list': { role: 'view', sim: true, fn: () => ({ buzzers: this.sim.list() }) },
     };
+    for (const [cmd, scope] of Object.entries(this._roomScopes())) Object.assign(commands[cmd], scope);
+    return commands;
   }
 }
 

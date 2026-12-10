@@ -19,13 +19,14 @@ is the object described under [`round.state`](events.md#roundstate).
 | `api` | 1 | API version the client speaks |
 | `client` | string, up to 64 | name shown to other clients |
 | `role` | `view` or `control` | default `view` |
-| `force` | boolean | take control from another client |
+| `force` | boolean | take control from another client, or the room from its client |
+| `room` | room id | bind the client to this [breakout room](breakouts.md#the-client-of-a-room): with `control` it controls the room, with `view` it sees the room |
 
 Reply: the state (as `state.get`) plus `role`.
 
 ### `state.get`
 
-Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control, simulator}`:
+Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control, simulator, direct, breakout}`:
 
 | Field | Content |
 |---|---|
@@ -41,6 +42,8 @@ Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control,
 | `control` | name of the controlling client, or null |
 | `simulator` | true when the bridge runs the simulator |
 | `direct` | numbers of the players in direct mode |
+| `breakout` | the room plan `{active, rooms}`, see [Breakouts](breakouts.md#the-plan) |
+| `room` | only for the client of a room: its room id. `direct`, `tally` and `waiting` then cover its room, see [Breakouts](breakouts.md#the-client-of-a-room) |
 
 `gateway.stats`: `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the
 gateway's counters from the last ping (every 2 s), or null. They come only
@@ -48,7 +51,11 @@ here, not with an event.
 
 ### `control.take`
 
-`{force}`. Makes this WebSocket client the controlling one. Reply: `{control}`.
+`{force, room}`. Makes this WebSocket client the controlling one, or with
+`room` the client that controls that [breakout room](breakouts.md#the-client-of-a-room).
+A client controls the bridge or one room; it gives up what it controlled
+before. Reply: `{control}`, with `room` `{room, control}`; `room_taken`
+while another client controls the room, unless `force` is true.
 
 ## Session
 
@@ -334,6 +341,38 @@ hub keeps (question 203 bytes, each answer 83, category 31, solution 127)
 and keeps the line within 512 bytes: without the solution, then with
 shorter texts. Reply: `{round, known}`; `known` is true when the picked
 group, a group above it or one below it played the question already.
+## Breakouts
+
+See [Breakouts](breakouts.md). The plan needs a session; it ends with the
+session. Each command replies with the plan `{active, rooms}`, as in
+[`breakout.changed`](events.md#breakoutchanged).
+
+### `breakout.start`
+
+`{rooms}` or `{split}`; the plan replaces the one before.
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `rooms` | 1-8 rooms `{id, name, players}` | `id` 1-16 letters, digits, `_` or `-`; `name` up to 40 characters or null; `players` numbers 1-999, each in one room at most |
+| `split` | `{count, players}` | deal `players` (default: every player but the lead device) at random into `count` (1-8) rooms `"1"` … `"count"` of equal size |
+
+### `breakout.move`
+
+`{player, room}`: the player into room `room`, or into the plenum with
+`room` null.
+
+### `breakout.end`
+
+Everybody back into the plenum. Reply `{active, rooms, ended}`: `ended`
+lists the rooms as they ended, with their reports.
+
+### `breakout.report`
+
+`{room, data}`: the result of a room, any JSON up to 16 KB. It stays with
+the room until the plan ends and reaches every client as
+[`breakout.report`](events.md#breakoutreport). The client of a room leaves
+`room` out. Reply `{room}`.
+
 ## Scenes
 
 Rounds with `"preset": "scene"` are in [Scenes](scenes.md). Scene rounds
@@ -450,6 +489,8 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `bad_args` | an argument is missing or out of range; `message` names it |
 | `not_allowed` | the client's role does not allow the command |
 | `control_taken` | another client controls the bridge |
+| `room_taken` | another client controls this breakout room |
+| `not_in_room` | the player is not in the room of this client |
 | `no_session` | no session runs |
 | `no_round` | no round runs, or the bridge does not know it (after a restart: start a new one) |
 | `bad_round` | the command does not go with this round's preset |
