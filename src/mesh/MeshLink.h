@@ -256,6 +256,10 @@ class LinkChain : public game::Link::Extension {
         if (_a) _a->addSpaces(spaces);
         if (_b) _b->addSpaces(spaces);
     }
+    void addCaps(JsonArray caps) override {
+        if (_a) _a->addCaps(caps);
+        if (_b) _b->addCaps(caps);
+    }
     void command(game::Link& link, const char* ns, const char* cmd, JsonObjectConst o,
                  const game::ReqId& id, uint32_t now) override {
         if (_a && _a->scope(ns) != Scope::None) return _a->command(link, ns, cmd, o, id, now);

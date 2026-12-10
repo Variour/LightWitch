@@ -1755,6 +1755,9 @@ void loop() {
         }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
+        // The console's settings on the screen (`hub settings`).
+        hubLink->tick(gameSession.gatewayActive(), now);
+        hubView.settings = hubLink->settings();
         hubLog->tick(hubView, now);
         hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
@@ -1801,6 +1804,9 @@ void loop() {
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+            } else if (c.kind == display::HubCmd::Kind::Setting) {
+                hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
+                                     now);
             } else if (c.kind == display::HubCmd::Kind::HubName) {
                 // Shown at once here and on the other hubs; the host name
                 // follows at the next start.

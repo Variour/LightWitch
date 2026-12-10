@@ -5,6 +5,7 @@
 #include "../game/Link.h"
 #include "HubGroups.h"
 #include "HubQuiz.h"
+#include "HubSettings.h"
 #include "HubView.h"
 
 namespace display {
@@ -13,7 +14,9 @@ namespace display {
 // the hub which catalog question a round asks, so the hub logs it with the
 // session and counts it as played in the group picked at the hub (the same
 // list the hub's quiz mode draws from). `group` tells the console that group.
-// See docs/usb-link.md, "The hub namespace".
+// `settings` and `setting` (owner, 2026-12-10) put the client's settings on
+// the hub's screen (HubSettings); a change there goes back as `setting`.
+// See docs/usb-link.md, "`hub` (hub as bridge)".
 class HubLink : public game::Link::Extension {
    public:
     using Link = game::Link;
@@ -30,18 +33,53 @@ class HubLink : public game::Link::Extension {
     }
     const char* names() const override { return "hub"; }
     void addSpaces(JsonObject spaces) override { spaces["hub"] = kVersion; }
-    void onHello() override { _groupSent = false; }
+    // "settings": `hub settings` and `hub setting` (2026-12-10).
+    void addCaps(JsonArray caps) override { caps.add("settings"); }
+    // A new client publishes its own settings.
+    void onHello() override {
+        _groupSent = false;
+        _clearSettings();
+    }
 
-    // The `hub group` line after hello and whenever the group changes.
+    // From the loop: the link's state (a closed link takes the client's
+    // settings off the screen) and picks the client did not answer.
+    void tick(bool linkUp, uint32_t now) {
+        if (_linkUp && !linkUp) _clearSettings();
+        _linkUp = linkUp;
+        _set.expire(now);
+    }
+
+    // The settings for the screen; nullptr while no client published any.
+    const HubSettings* settings() const { return _set.on ? &_set : nullptr; }
+
+    // A value picked at the hub (HubCmd Setting) for setting i of the list
+    // of generation gen; goes to the client with the next flush.
+    void pickSetting(uint8_t i, uint16_t gen, int16_t value, uint32_t now) {
+        if (!_set.on || gen != _set.gen || !_set.pick(i, value, now)) return;
+        _tell |= (uint16_t)(1u << i);
+    }
+
+    // The `hub group` line after hello and whenever the group changes; a
+    // `hub setting` line for each value picked at the hub.
     void flushTable(Link& link, uint32_t now) override {
         (void)now;
         uint16_t gen = _groups ? _groups->generation() : 0;
-        if (_groupSent && gen == _sentGen) return;
-        char line[96];
-        int len = _groupLine(line, sizeof(line), ReqId{});
-        if (len <= 0 || len >= (int)sizeof(line) || !link.writeNow(line, (size_t)len)) return;
-        _groupSent = true;
-        _sentGen = gen;
+        if (!_groupSent || gen != _sentGen) {
+            char line[96];
+            int len = _groupLine(line, sizeof(line), ReqId{});
+            if (len <= 0 || len >= (int)sizeof(line) || !link.writeNow(line, (size_t)len)) return;
+            _groupSent = true;
+            _sentGen = gen;
+        }
+        for (uint8_t i = 0; i < _set.count && _tell; i++) {
+            if (!(_tell & (1u << i))) continue;
+            char line[96];
+            int len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"hub\",\"ev\":\"setting\",\"key\":\"%s\",\"value\":%d}\n",
+                               _set.item[i].key, _set.shown(i));
+            if (len <= 0 || len >= (int)sizeof(line) || !link.writeNow(line, (size_t)len)) return;
+            _tell = (uint16_t)(_tell & ~(1u << i));
+        }
     }
 
     void command(Link& link, const char* ns, const char* cmd, JsonObjectConst o, const ReqId& id,
@@ -49,13 +87,15 @@ class HubLink : public game::Link::Extension {
         (void)ns;
         (void)now;
         if (strcmp(cmd, "question") == 0) return _question(link, o, id);
+        if (strcmp(cmd, "settings") == 0) return _settings(link, o, id);
+        if (strcmp(cmd, "setting") == 0) return _setting(link, o, id);
         if (strcmp(cmd, "group") == 0) {
             char line[112];
             int len = _groupLine(line, sizeof(line), id);
             if (len > 0 && len < (int)sizeof(line)) link.emitLine(line, len);
             return;
         }
-        link.error(id, "unknown_cmd", "hub", cmd, nullptr, "question or group");
+        link.error(id, "unknown_cmd", "hub", cmd, nullptr, "question, group, settings or setting");
     }
 
     // The question the console sent for round `round`, nullptr = none.
@@ -70,6 +110,14 @@ class HubLink : public game::Link::Extension {
     uint16_t _sentGen = 0;
     uint16_t _round = 0;
     QuizQuestion _q = {};
+    HubSettings _set;
+    uint16_t _tell = 0;  // settings picked at the hub, bit i = item i
+    bool _linkUp = false;
+
+    void _clearSettings() {
+        _set.clear();
+        _tell = 0;
+    }
 
     int _groupLine(char* out, size_t size, const ReqId& id) const {
         char idPart[32] = "";
@@ -162,6 +210,117 @@ class HubLink : public game::Link::Extension {
         d["round"] = _round;
         d["known"] = known;
         link.emit(d);
+    }
+
+    // ── Settings of the client ───────────────────────────────────────────────
+    // A text of 1 to size-1 bytes, or false.
+    static bool _plain(JsonVariantConst v, char* out, size_t size, bool empty = false) {
+        const char* t = v.as<const char*>();
+        if (!v.is<const char*>() || !t || (!empty && !t[0]) || strlen(t) >= size) return false;
+        strlcpy(out, t, size);
+        return true;
+    }
+
+    // A key: letters, digits, '.', '_' and '-', so it needs no escaping.
+    static bool _keyOk(const char* k) {
+        if (!k[0]) return false;
+        for (const char* p = k; *p; p++)
+            if (!isalnum((unsigned char)*p) && *p != '.' && *p != '_' && *p != '-') return false;
+        return true;
+    }
+
+    void _settingReply(Link& link, const ReqId& id, uint8_t i) {
+        JsonDocument d;
+        Link::head(d, "hub", "setting", id);
+        d["key"] = _set.item[i].key;
+        d["value"] = _set.item[i].value;
+        link.emit(d);
+    }
+
+    // `settings`: a new list with this title (1-31 bytes), or none (null).
+    void _settings(Link& link, JsonObjectConst o, const ReqId& id) {
+        JsonVariantConst t = o["title"];
+        char title[HubSettings::kTitle];
+        if (t.isUnbound() || (!t.isNull() && !_plain(t, title, sizeof(title))))
+            return link.error(id, "bad_field", "hub", "settings", "title",
+                              "title must be a string of 1-31 bytes, or null");
+        _clearSettings();
+        if (!t.isNull()) {
+            strlcpy(_set.title, title, sizeof(_set.title));
+            _set.on = true;
+        }
+        JsonDocument d;
+        Link::head(d, "hub", "settings", id);
+        link.emit(d);
+    }
+
+    // `setting`: one setting of the list, new or changed; with only `key`
+    // and `value` the value of a known one.
+    void _setting(Link& link, JsonObjectConst o, const ReqId& id) {
+        auto bad = [&](const char* field, const char* msg) {
+            link.error(id, "bad_field", "hub", "setting", field, msg);
+        };
+        char key[HubSetting::kKey];
+        if (!_plain(o["key"], key, sizeof(key)) || !_keyOk(key))
+            return bad("key", "key must be 1-23 letters, digits, '.', '_' or '-'");
+        if (!_set.on)
+            return link.error(id, "no_settings", "hub", "setting", nullptr,
+                              "send hub settings with a title first");
+        int16_t at = _set.indexOf(key);
+        long long value;
+        if (o["label"].isUnbound()) {
+            if (at < 0) return bad("label", "a new key needs label, type and value");
+            HubSetting& s = _set.item[at];
+            if (Link::intField(o, "value", -32768, 32767, value) != Link::Field::Ok ||
+                HubSettings::clamp(s, value) != value)
+                return bad("value", "value must be within the setting's range");
+            _set.confirm((uint8_t)at, (int16_t)value);
+            return _settingReply(link, id, (uint8_t)at);
+        }
+        if (at < 0 && _set.count >= HubSettings::kMax) return bad("key", "16 settings at most");
+        HubSetting s = {};
+        strlcpy(s.key, key, sizeof(s.key));
+        if (!_plain(o["label"], s.label, sizeof(s.label)))
+            return bad("label", "label must be a string of 1-31 bytes");
+        const char* type = o["type"].as<const char*>();
+        if (!type) return bad("type", "type must be switch, number or choice");
+        if (strcmp(type, "switch") == 0) {
+            s.type = HubSetting::Type::Switch;
+        } else if (strcmp(type, "number") == 0) {
+            s.type = HubSetting::Type::Number;
+            long long lo, hi, step = 1;
+            if (Link::intField(o, "min", -32768, 32767, lo) != Link::Field::Ok ||
+                Link::intField(o, "max", -32768, 32767, hi) != Link::Field::Ok || lo >= hi)
+                return bad("max", "min and max must be integers with min < max");
+            Link::Field sf = Link::intField(o, "step", 1, hi - lo, step);
+            if (sf == Link::Field::Bad || sf == Link::Field::Null)
+                return bad("step", "step must be 1 to max - min");
+            s.min = (int16_t)lo;
+            s.max = (int16_t)hi;
+            s.step = (int16_t)step;
+            JsonVariantConst u = o["unit"];
+            if (!u.isUnbound() && !_plain(u, s.unit, sizeof(s.unit), true))
+                return bad("unit", "unit must be a string of 0-7 bytes");
+        } else if (strcmp(type, "choice") == 0) {
+            s.type = HubSetting::Type::Choice;
+            JsonArrayConst a = o["options"].as<JsonArrayConst>();
+            if (a.isNull() || a.size() < 2 || a.size() > HubSetting::kOptions)
+                return bad("options", "options must list 2-8 strings");
+            for (JsonVariantConst v : a)
+                if (!_plain(v, s.options[s.optCount++], HubSetting::kOption))
+                    return bad("options", "each option must be a string of 1-15 bytes");
+        } else {
+            return bad("type", "type must be switch, number or choice");
+        }
+        if (Link::intField(o, "value", -32768, 32767, value) != Link::Field::Ok ||
+            HubSettings::clamp(s, value) != value)
+            return bad("value", "value must be within the setting's range");
+        s.value = (int16_t)value;
+        if (at < 0) at = _set.count++;
+        _set.item[at] = s;
+        _tell = (uint16_t)(_tell & ~(1u << at));
+        _set.gen++;
+        _settingReply(link, id, (uint8_t)at);
     }
 };
 

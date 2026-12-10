@@ -4,6 +4,7 @@
 
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
+#include "HubSettings.h"
 
 namespace display {
 
@@ -222,6 +223,9 @@ struct HubView {
     // The question the running round asks: the quiz mode's or the one the
     // console sent (`hub question`), nullptr = unknown.
     const QuizQuestion* roundQ = nullptr;
+    // The settings the console on the cable shows here (`hub settings`,
+    // owner 2026-12-10), nullptr = none.
+    const HubSettings* settings = nullptr;
 
     // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
     // "" = the top level; every level with its last part and depth.
@@ -473,6 +477,9 @@ struct HubCmd {
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
         HubName,        // this hub's name, to the name typed (HubUi::takeText)
+        // a: index in HubView::settings, b: the value picked (int16_t), mac[0]
+        // and mac[1]: the list's gen (low, high byte)
+        Setting,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
