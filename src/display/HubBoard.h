@@ -65,7 +65,7 @@ class HubBoard {
 
     // The AXP2101 reports no USB power at the board's USB-C port; false
     // without an AXP2101.
-    bool usbPowerLost() { return _pmu.online() && !_pmu.vbusGood(); }
+    bool usbPowerLost() { return _pmu.vbusAbsent(); }
 
     // 0-100 %.
     void setBacklight(uint8_t percent) {

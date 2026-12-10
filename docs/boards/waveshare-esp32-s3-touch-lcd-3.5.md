@@ -74,9 +74,9 @@ Who has the card:
 2. The computer, while the drive is mounted. The firmware leaves the card
    alone (`SdCardManager::present()` is false).
 3. The firmware again after an eject (SCSI START STOP UNIT) or when the
-   AXP2101 reports no USB power. It mounts the card afresh and checks it for
-   `firmware-esp32s3-hub.bin`. The drive returns with the next USB
-   connection.
+   AXP2101 reports no USB power three times in a row (1.5 s). It mounts the
+   card afresh and checks it for `firmware-esp32s3-hub.bin`. The drive
+   returns with the next USB connection.
 
 Insert the card before the hub starts. The drive runs at USB full speed.
 

@@ -58,8 +58,11 @@ class UsbDrive {
     void tick(uint32_t now) {
         if (!_sd || !_lock) return;
         if (now - _polledAt >= kPollMs) {
+            // No USB power counts after kLostPolls readings in a row that
+            // say so; a failed reading says nothing (HubBoard::usbPowerLost).
             _polledAt = now;
-            _noPower = _powerLost && _powerLost();
+            _lostPolls = _powerLost && _powerLost() ? (uint8_t)(_lostPolls + 1) : 0;
+            _noPower = _lostPolls >= kLostPolls;
         }
         const bool connected = tud_mounted() && !_noPower;
         if (!_exposed) {
@@ -67,7 +70,7 @@ class UsbDrive {
             if (connected && !_heldBack && _sd->mounted()) _expose();
             return;
         }
-        if (_ejected.load() || !connected) _release(connected);
+        if (_ejected.load() || !connected) _release(connected, _noPower);
     }
 
     // The computer has the card.
@@ -75,6 +78,7 @@ class UsbDrive {
 
    private:
     static constexpr uint32_t kPollMs = 500;
+    static constexpr uint8_t kLostPolls = 3;
 
     inline static USBMSC _msc;  // registers the drive before USB starts (core main.cpp)
     inline static UsbDrive* _self = nullptr;
@@ -85,6 +89,7 @@ class UsbDrive {
     SemaphoreHandle_t _lock = nullptr;
     uint32_t _polledAt = 0;
     bool _noPower = false;
+    uint8_t _lostPolls = 0;
     bool _exposed = false;
     bool _heldBack = false;  // released while still connected: wait for the next connection
     std::atomic<bool> _ejected{false};
@@ -109,14 +114,15 @@ class UsbDrive {
                   (unsigned long)sectors, _sectorSize);
     }
 
-    void _release(bool connected) {
+    void _release(bool connected, bool noPower) {
         xSemaphoreTake(_lock, portMAX_DELAY);
         _msc.mediaPresent(false);
         _exposed = false;
         xSemaphoreGive(_lock);
         _heldBack = connected;
-        Logger::i("[usb] drive %s, the hub has the SD card again",
-                  _ejected.load() ? "ejected" : "disconnected");
+        Logger::i("[usb] drive %s, the hub has the SD card again", _ejected.load() ? "ejected"
+                                                                   : noPower ? "without USB power"
+                                                                             : "disconnected");
         _sd->setHostOwned(false);
         if (_onReleased) _onReleased();
     }
