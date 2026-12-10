@@ -1685,9 +1685,10 @@ class HubUi {
     // right edge: scaled down to fit (owner, 2026-12-08: the start page's
     // logo ran over the strip and "Bereit"), never up. Colour index 0 in c,
     // 1-15 the file's colours; a scaled pixel averages the coverage of the
-    // pixels it covers and takes the colour that covers most.
+    // pixels it covers and takes the colour that covers most; mono draws
+    // every pixel in c.
     void _logo(const HubLook::Logo& l, int16_t bx, int16_t by, int16_t bw, int16_t bh, bool right,
-               uint16_t c) {
+               uint16_t c, bool mono = false) {
         int16_t dw = (int16_t)l.w, dh = (int16_t)l.h;
         if (dw > bw || dh > bh) {
             if ((int32_t)l.w * bh > (int32_t)l.h * bw) {
@@ -1721,16 +1722,17 @@ class HubUi {
                 uint8_t id = 0;
                 for (uint8_t k = 1; k < 16; k++)
                     if (cover[k] > cover[id]) id = k;
-                _blend(x0 + x, y0 + y, id ? _look->logoColour(id) : c, a > 16 ? 16 : a);
+                _blend(x0 + x, y0 + y, id && !mono ? _look->logoColour(id) : c, a > 16 ? 16 : a);
             }
         }
     }
 
     // Logo i of the card in the box (centred, or at its right edge), else
     // the neutral mark: a ring with a dot, the buzzer seen from above.
-    void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false) {
+    void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false,
+                     bool mono = false) {
         const HubLook::Logo* l = _look ? _look->logo(i) : nullptr;
-        if (l) return _logo(*l, x, y, w, h, right, _c.text2);
+        if (l) return _logo(*l, x, y, w, h, right, _c.text2, mono);
         int16_t r = (w < h ? w : h) / 2 - 2, cx = right ? x + w - r - 2 : x + w / 2, cy = y + h / 2;
         _ring(cx, cy, r, r - (r > 20 ? 7 : 3), _c.line2);
         _disc(cx, cy, r / 3, _c.grey);
@@ -2062,7 +2064,7 @@ class HubUi {
         _drawStrip(v);
         if (v.keyInLen || v.keyInDone) {
             _drawKeyIn(v);
-            _drawTabs();
+            _drawTabs(v);
             return;
         }
         switch (_sheet) {
@@ -2151,7 +2153,7 @@ class HubUi {
                 _drawPage(v);
                 break;
         }
-        _drawTabs();
+        _drawTabs(v);
     }
 
     void _drawPage(const HubView& v) {
@@ -2217,19 +2219,36 @@ class HubUi {
             signal = false;
         }
         const int16_t lx = W - kPad - kHeadLogo;
+        // The role at first sight (owner, 2026-12-10): a tutor hub's header
+        // and tab bar are a light band in ink, a main hub with tutors
+        // carries an amber HAUPT tag; the role word takes SITZUNG's place.
         const bool tutor = v.role == game::kHubRoleTutor;
+        const bool mainTag = !tutor && v.tutors;
+        const Colours keep = _c;
+        if (tutor) {
+            _fill(0, 0, W, kHeadH, _c.text2);
+            _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
+            ink = _c.ink;
+        }
+        if ((tutor || mainTag) && v.session) snprintf(buf, sizeof(buf), "%u", v.sessionId);
+        int16_t x = kPad;
+        if (tutor) {
+            x += _textL(kFontLabel, x, 26, "TUTOR", _c.ink, 1) + 8;
+        } else if (mainTag) {
+            const int16_t tw = _w(kFontLabel, "HAUPT", 1) + 14;
+            _frame->fillRoundRect(x, 8, tw, 24, 4, _c.accent);
+            _textL(kFontLabel, x + 7, 26, "HAUPT", _c.ink, 1);
+            x += tw + 8;
+        }
         // Outside a session the hub's name leads (owner, 2026-12-09);
         // "KEINE SITZUNG" follows where it fits beside the rest.
-        int16_t x = kPad;
         bool label = true;
         if (!v.session && v.selfName[0]) {
             x += _textL(kFontLabel, x, 26, v.selfName, _c.text, 1) + 10;
             int16_t rest = _w(kFontLabel, buf, 1) + 8 + (sheet ? 16 : 0);
-            if (tutor)
-                rest += _w(kFontLabel, "TUTOR", 1) + 10;
-            else if (_consoleSettings(v))
+            if (!tutor && _consoleSettings(v))
                 rest += 30;
-            else if (v.console)
+            else if (!tutor && v.console)
                 rest += _w(kFontLabel, "KONSOLE", 1) + 10;
             if (chip) rest += _w(kFontLabel, chip, 1) + 18;
             label = x + rest <= lx - 10;
@@ -2243,7 +2262,7 @@ class HubUi {
         }
         // The card's small logo (or the neutral mark) at the right opens the
         // info sheet (owner, 2026-12-08).
-        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true);
+        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
         int16_t right = lx - 10;
         if (v.session && v.logFail) {
             // A row of the session log failed (owner, 2026-12-08); Info says more.
@@ -2252,8 +2271,8 @@ class HubUi {
         }
         _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Info);
         if (tutor) {
-            // A tutor hub: the main hub leads (docs/hub.md, "Several hubs").
-            x += _textL(kFontLabel, x, 26, "TUTOR", _c.accent, 1) + 10;
+            // A tutor hub: the main hub leads and has the console
+            // (docs/hub.md, "Several hubs").
         } else if (_consoleSettings(v)) {
             // The console's settings (owner, 2026-12-10): their mark opens
             // them, in the room of "KONSOLE", so the round's state still fits.
@@ -2282,7 +2301,8 @@ class HubUi {
             if (signal) _disc(tx - 11, 21, 5, _c.accent);
             _textL(kFontLabel, tx, 26, chip, chip == _note || warn ? _c.accent : _c.text, tr);
         }
-        _hline(0, kHeadH - kLine, W, _c.line);
+        if (!tutor) _hline(0, kHeadH - kLine, W, _c.line);
+        _c = keep;
     }
 
     // One device as a tile of t px at x/y: its mark; around it a ring when
@@ -2417,16 +2437,19 @@ class HubUi {
         }
     }
 
-    void _drawTabs() {
+    // The tab bar; on a tutor hub the same light band as its header.
+    void _drawTabs(const HubView& v) {
         static const char* kNames[3] = {"Live", "Geräte", "Hub"};
-        _fill(0, kTabY, W, kTabH, _c.bg);
-        _hline(0, kTabY, W, _c.line);
+        const bool band = v.role == game::kHubRoleTutor;
+        _fill(0, kTabY, W, kTabH, band ? _c.text2 : _c.bg);
+        if (!band) _hline(0, kTabY, W, _c.line);
+        const uint16_t on = band ? _c.ink : _c.text, off = band ? _c.grey : _c.muted;
         const int16_t tw = W / 3;
         for (uint8_t i = 0; i < 3; i++) {
             bool active = (uint8_t)_page == i;
             int16_t x = i * tw, w = i == 2 ? W - 2 * tw : tw;
             if (active) _fill(x + 20, kTabY, w - 40, 4, _c.accent);
-            _textC(kFontHead, x + w / 2, kTabY + 34, kNames[i], active ? _c.text : _c.muted);
+            _textC(kFontHead, x + w / 2, kTabY + 34, kNames[i], active ? on : off);
             _hit(x, kTabY, w, kTabH, Act::Tab, i);
         }
     }
@@ -3326,29 +3349,31 @@ class HubUi {
     // with the console Weiter and Zurück, else the next round and the quiz
     // mode (or, in the quiz, its end). The second row is h2 high.
     // A tutor hub sends them to the main hub, which alone ends the session
-    // and runs the quiz mode.
+    // and runs the quiz mode: the tutor shows only what it can do
+    // (owner, 2026-12-10), each button wider.
     void _sessionButtons(const HubView& v, int16_t y, int16_t h2) {
-        const int16_t y2 = y + 52, half = (W - 2 * kPad - 8) / 2;
-        const Btn endStyle = v.role == game::kHubRoleTutor ? Btn::Off : Btn::Secondary;
+        const int16_t y2 = y + 52, half = (W - 2 * kPad - 8) / 2, full = W - 2 * kPad;
+        const bool tutor = v.role == game::kHubRoleTutor;
         if (v.console) {
-            int16_t third = (W - 2 * kPad - 16) / 3;
-            _cmdButton(kPad, y, third, 44, v.login ? "Anmeldung zu" : "Anmeldung", Btn::Secondary,
+            const int16_t third = (W - 2 * kPad - 16) / 3, bw = tutor ? half : third;
+            _cmdButton(kPad, y, bw, 44, v.login ? "Anmeldung zu" : "Anmeldung", Btn::Secondary,
                        _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
-            _button(kPad + third + 8, y, third, 44, "Eigene Runde", Btn::Secondary, Act::Sheet,
+            _button(kPad + bw + 8, y, bw, 44, "Eigene Runde", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::RoundPick);
-            _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", endStyle,
-                           _cmd(HubCmd::Kind::SessionEnd));
+            if (!tutor)
+                _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", Btn::Secondary,
+                               _cmd(HubCmd::Kind::SessionEnd));
             _cmdButton(kPad, y2, 96, h2, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
             _cmdButton(kPad + 104, y2, W - 2 * kPad - 104, h2, "Weiter", Btn::Primary,
                        _cmd(HubCmd::Kind::Next));
             return;
         }
-        bool tutor = v.role == game::kHubRoleTutor;
-        _cmdButton(kPad, y, half, 44, v.login ? "Anmeldung schließen" : "Anmeldung öffnen",
-                   Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
-        _confirmButton(kPad + half + 8, y, half, 44,
-                       tutor ? "Beenden am Haupt-Hub" : "Sitzung beenden", endStyle,
-                       _cmd(HubCmd::Kind::SessionEnd));
+        _cmdButton(kPad, y, tutor ? full : half, 44,
+                   v.login ? "Anmeldung schließen" : "Anmeldung öffnen", Btn::Secondary,
+                   _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
+        if (!tutor)
+            _confirmButton(kPad + half + 8, y, half, 44, "Sitzung beenden", Btn::Secondary,
+                           _cmd(HubCmd::Kind::SessionEnd));
         if (v.quizOn) {
             _cmdButton(kPad, y2, half, h2, "Quiz beenden", Btn::Secondary,
                        _cmd(HubCmd::Kind::QuizStop));
@@ -3356,10 +3381,11 @@ class HubUi {
                     (uint8_t)Sheet::RoundPick);
             return;
         }
-        _button(kPad, y2, half, h2, v.round ? "Nächste Runde" : "Runde starten", Btn::Primary,
-                Act::Sheet, (uint8_t)Sheet::RoundPick);
-        _button(kPad + half + 8, y2, half, h2, tutor ? "Quiz am Haupt-Hub" : "Quiz starten",
-                endStyle, Act::Sheet, (uint8_t)Sheet::Quiz);
+        _button(kPad, y2, tutor ? full : half, h2, v.round ? "Nächste Runde" : "Runde starten",
+                Btn::Primary, Act::Sheet, (uint8_t)Sheet::RoundPick);
+        if (!tutor)
+            _button(kPad + half + 8, y2, half, h2, "Quiz starten", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Quiz);
     }
 
     // "12 dabei · Wal fehlt", the low batteries after it; returns the x
@@ -3459,27 +3485,25 @@ class HubUi {
         y = ry + 128;
         _label(kPad, y, "ANONYM HEISST");
         _textR(kFontSmall, W - kPad, y, v.secret ? "nur Summen" : "nicht angezeigt", _c.muted);
-        int16_t half = (W - 2 * kPad - 8) / 2;
-        bool tutor = v.role == game::kHubRoleTutor;  // the main hub's mode
-        _cmdButton(kPad, y + 8, half, 36, "Verborgen",
-                   tutor      ? Btn::Off
-                   : v.secret ? Btn::Secondary
-                              : Btn::Primary,
-                   _cmd(HubCmd::Kind::Mode, 0));
-        _cmdButton(kPad + half + 8, y + 8, half, 36, "Geheim",
-                   tutor      ? Btn::Off
-                   : v.secret ? Btn::Primary
-                              : Btn::Secondary,
-                   _cmd(HubCmd::Kind::Mode, 1));
+        // The mode is the main hub's: a tutor hub shows it without buttons.
+        int16_t ay = y + 8;
+        if (v.role != game::kHubRoleTutor) {
+            int16_t half = (W - 2 * kPad - 8) / 2;
+            _cmdButton(kPad, ay, half, 36, "Verborgen", v.secret ? Btn::Secondary : Btn::Primary,
+                       _cmd(HubCmd::Kind::Mode, 0));
+            _cmdButton(kPad + half + 8, ay, half, 36, "Geheim",
+                       v.secret ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Mode, 1));
+            ay += 44;
+        }
         uint16_t anon = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
         if (v.ask) {
             snprintf(buf, sizeof(buf), "Frage läuft · noch %u anonym", anon);
-            _button(kPad, y + 52, W - 2 * kPad, 36, buf, Btn::Off, Act::Cmd);
+            _button(kPad, ay, W - 2 * kPad, 36, buf, Btn::Off, Act::Cmd);
         } else {
-            _cmdButton(kPad, y + 52, W - 2 * kPad, 36, "Anonyme fragen, ob sichtbar",
-                       Btn::Secondary, _cmd(HubCmd::Kind::Ask));
+            _cmdButton(kPad, ay, W - 2 * kPad, 36, "Anonyme fragen, ob sichtbar", Btn::Secondary,
+                       _cmd(HubCmd::Kind::Ask));
         }
     }
 
@@ -5442,18 +5466,16 @@ class HubUi {
                : v.avatarsPick ? "Wahl zu Beginn jeder Sitzung"
                                : "jedes Gerät zeigt seine eigene",
                _c.muted);
-        int16_t half = (W - 2 * kPad - 8) / 2;
-        bool tutorHub = v.role == game::kHubRoleTutor;  // the main hub's setting
-        _cmdButton(kPad, y + 12, half, kRowH, "Fest",
-                   tutorHub        ? Btn::Off
-                   : v.avatarsPick ? Btn::Secondary
-                                   : Btn::Primary,
-                   _cmd(HubCmd::Kind::Avatars, 0));
-        _cmdButton(kPad + half + 8, y + 12, half, kRowH, "Wählen",
-                   tutorHub        ? Btn::Off
-                   : v.avatarsPick ? Btn::Primary
-                                   : Btn::Secondary,
-                   _cmd(HubCmd::Kind::Avatars, 1));
+        // The main hub's setting: a tutor hub shows it without buttons.
+        if (v.role != game::kHubRoleTutor) {
+            int16_t half = (W - 2 * kPad - 8) / 2;
+            _cmdButton(kPad, y + 12, half, kRowH, "Fest",
+                       v.avatarsPick ? Btn::Secondary : Btn::Primary,
+                       _cmd(HubCmd::Kind::Avatars, 0));
+            _cmdButton(kPad + half + 8, y + 12, half, kRowH, "Wählen",
+                       v.avatarsPick ? Btn::Primary : Btn::Secondary,
+                       _cmd(HubCmd::Kind::Avatars, 1));
+        }
         _textL(kFontSmall, kPad, kTabY - 16, "Taste BOOT: kurz der nächste Reiter, lang Live.",
                _c.muted);
     }
