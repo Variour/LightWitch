@@ -5807,10 +5807,10 @@ class HubUi {
             _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
         }
         // The session log could not write a row (owner, 2026-12-08).
-        const char* sd = atLaptop       ? "am Laptop"
-                         : !v.sdState   ? "keine"
-                         : v.logFail    ? "steckt, Fehler"
-                                        : "steckt";
+        const char* sd = atLaptop     ? "am Laptop"
+                         : !v.sdState ? "keine"
+                         : v.logFail  ? "steckt, Fehler"
+                                      : "steckt";
         _infoRow(y, "SD-Karte", sd, v.logFail ? _c.accent : _c.text);
         // The program on the cable (link hello `client`) and "Laptop trennen".
         if (v.linkClosedS)
