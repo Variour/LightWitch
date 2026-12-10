@@ -1319,10 +1319,11 @@ The beat of a device in direct mode, timed and rated on the device.
   everything lit stays faintly lit. The device stays `active` (FleetStatus
   and `fleet status` report no state of their own for it).
   - Back to the set brightness: a key press (that press only wakes, as from
-    `standby`), a movement (the accelerometer, 0.1 g away from the reading
-    at the last movement), a session invite, a change of the session's state
-    (joining, admitted, a new round, a phase or result of the round) and the
-    console's `brightness`.
+    `standby`), a movement (the accelerometer at least 0.1 g away from the
+    reading at the last movement for 300 ms: lifting or tilting the device,
+    a knock or typing at the table passes sooner), a session invite, a
+    change of the session's state (joining, admitted, a new round, a phase
+    or result of the round) and the console's `brightness`.
   - The brightness holds while USB power or a host link is present, an
     update or factory test runs, an invite shows, a round is announced or
     open, the console asks for named or anonymous (`ask`) or the mesh test

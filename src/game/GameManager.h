@@ -563,7 +563,7 @@ class GameManager {
         _lagePollAt = now;
         float g[3];
         if (!fleet::Imu::readAccel(g)) return;
-        if (_motion.feed(g)) _motions++;
+        if (_motion.feed(g, now)) _motions++;
         if (!session) return;
         game::Lage raw = game::lageFromAccel(g[0], g[1], g[2]);
         if (raw != _lageRaw) {
