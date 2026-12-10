@@ -47,6 +47,12 @@ class Axp2101 {
         uint8_t s = 0;
         return _ok && _read(kRegStatus1, s) && (s & 0x20);
     }
+    // The status register was read and says no USB power; false when the
+    // read fails.
+    bool vbusAbsent() {
+        uint8_t s = 0;
+        return _ok && _read(kRegStatus1, s) && !(s & 0x20);
+    }
 
    private:
     static constexpr uint8_t kAddress = 0x34;

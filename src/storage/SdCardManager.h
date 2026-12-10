@@ -12,14 +12,76 @@
 #define BL_SD_FS SD_MMC
 #elif defined(SD_CARD_SPI_SCK_PIN) && defined(SD_CARD_SPI_MISO_PIN) && \
     defined(SD_CARD_SPI_MOSI_PIN) && defined(SD_CARD_SPI_CS_PIN)
-// The SD library is in the lib_deps of the env that sets these pins. The
-// include goes through a macro so PlatformIO's dependency finder does not add
-// the library to every other env (esp32dev has no static RAM to spare).
-#define BL_SD_SPI_HEADER <SD.h>
-#include BL_SD_SPI_HEADER
-#include <SPI.h>
+#include <driver/sdspi_host.h>
+#include <driver/spi_common.h>
+#include <esp_private/spi_common_internal.h>
+#include <esp_vfs_fat.h>
+#include <vfs_api.h>
+
+// The card on the C5 hub display's SPI bus, through ESP-IDF's sdspi driver:
+// a second device on the bus the display set up (src/display/HubBoard.h,
+// ESP-IDF SPI master with DMA). Same file system layer as SD and SD_MMC.
+class SpiSdFs : public fs::FS {
+   public:
+    SpiSdFs() : fs::FS(fs::FSImplPtr(new VFSImpl())) {}
+
+    bool begin(const char* mountpoint, uint32_t khz, uint8_t maxFiles) {
+        if (_card) return true;
+        // The display starts the bus first; this covers a card without it.
+        if (!spi_bus_get_attr(SPI2_HOST)) {
+            spi_bus_config_t bus = {};
+            bus.mosi_io_num = SD_CARD_SPI_MOSI_PIN;
+            bus.miso_io_num = SD_CARD_SPI_MISO_PIN;
+            bus.sclk_io_num = SD_CARD_SPI_SCK_PIN;
+            bus.quadwp_io_num = -1;
+            bus.quadhd_io_num = -1;
+            bus.max_transfer_sz = 4096;
+            if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) return false;
+        }
+        sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+        host.slot = SPI2_HOST;
+        host.max_freq_khz = (int)khz;
+        sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+        slot.host_id = SPI2_HOST;
+        slot.gpio_cs = (gpio_num_t)SD_CARD_SPI_CS_PIN;
+        esp_vfs_fat_mount_config_t m = {};
+        m.format_if_mount_failed = false;
+        m.max_files = maxFiles;
+        esp_err_t e = esp_vfs_fat_sdspi_mount(mountpoint, &host, &slot, &m, &_card);
+        if (e != ESP_OK) {
+            _card = nullptr;
+            return false;
+        }
+        _impl->mountpoint(mountpoint);
+        return true;
+    }
+
+    void end() {
+        if (!_card) return;
+        esp_vfs_fat_sdcard_unmount(_impl->mountpoint(), _card);
+        _impl->mountpoint(NULL);
+        _card = nullptr;
+    }
+
+    uint64_t totalBytes() {
+        uint64_t total = 0, free = 0;
+        if (!_card || esp_vfs_fat_info(_impl->mountpoint(), &total, &free) != ESP_OK) return 0;
+        return total;
+    }
+
+    uint64_t usedBytes() {
+        uint64_t total = 0, free = 0;
+        if (!_card || esp_vfs_fat_info(_impl->mountpoint(), &total, &free) != ESP_OK) return 0;
+        return total - free;
+    }
+
+   private:
+    sdmmc_card_t* _card = nullptr;
+};
+
+inline SpiSdFs SdSpi;
 #define BL_SD_CARD_HW 2
-#define BL_SD_FS SD
+#define BL_SD_FS SdSpi
 #else
 #define BL_SD_CARD_HW 0
 #endif
@@ -37,9 +99,8 @@
 //   sector access, for the hub's USB drive (src/storage/UsbDrive.h).
 // - SPI (SD_CARD_SPI_SCK_PIN/_MISO_PIN/_MOSI_PIN/_CS_PIN): the
 //   ESP32-C5-Touch-LCD-3.5 hub (env:esp32c5-hub). The ESP32-C5 has no SDMMC
-//   host. The card shares the global SPI bus with the hub display; start the
-//   display first (src/main.cpp), so its chip select is high while the card
-//   starts.
+//   host. The card is a second device on the hub display's SPI bus, through
+//   ESP-IDF's sdspi driver (SpiSdFs); start the display first (src/main.cpp).
 //
 // <SD_MMC.h> itself is only meaningful on chips with an SDMMC host peripheral
 // (it's guarded upstream by SOC_SDMMC_HOST_SUPPORTED and compiles to nothing
@@ -71,9 +132,7 @@ class SdCardManager {
         SD_MMC.setPins(SD_CARD_CLK_PIN, SD_CARD_CMD_PIN, SD_CARD_D0_PIN);
         _mounted = SD_MMC.begin(kMountPoint, /*mode1bit=*/true, /*format_if_mount_failed=*/false);
 #elif BL_SD_CARD_HW == 2
-        SPI.begin(SD_CARD_SPI_SCK_PIN, SD_CARD_SPI_MISO_PIN, SD_CARD_SPI_MOSI_PIN, -1);
-        _mounted = SD.begin(SD_CARD_SPI_CS_PIN, SPI, kSpiHz, kMountPoint, /*max_files=*/5,
-                            /*format_if_empty=*/false);
+        _mounted = SdSpi.begin(kMountPoint, kSpiKhz, /*maxFiles=*/5);
 #endif
 #if BL_SD_CARD_HW
         if (_mounted) {
@@ -255,7 +314,7 @@ class SdCardManager {
    private:
     static constexpr const char* kMountPoint = "/sdcard";
 #if BL_SD_CARD_HW == 2
-    static constexpr uint32_t kSpiHz = 20000000;
+    static constexpr uint32_t kSpiKhz = 20000;
 #endif
     bool _mounted = false;
     bool _hostOwned = false;
