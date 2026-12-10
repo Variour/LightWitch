@@ -88,6 +88,7 @@ class SessionTest(BridgeTest):
                 "ask": False,
                 "admission": "auto",
                 "fleet": 0,
+                "color": "green",
             },
         )
         joined = self.hub.wait_for("player.joined", timeout=TIMEOUT)

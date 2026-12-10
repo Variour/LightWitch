@@ -29,6 +29,8 @@ export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
 const HOLD_STATES = ['out', 'holding', 'released'];
 const ANONYMITY = ['hidden', 'secret'];
+// The room colour of the hub that runs the session (gateway cap `room`).
+const ROOM_COLORS = ['turquoise', 'green', 'yellow', 'orange', 'red', 'pink', 'blue'];
 const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's state is known after this
 const ADMISSION = ['auto', 'manual'];
 const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buzzer may report once more
@@ -144,8 +146,8 @@ export class BridgeCore extends Emitter {
   _sessionData() {
     const s = this.session;
     return s
-      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, fleet: s.fleet }
-      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null };
+      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, fleet: s.fleet, color: s.color }
+      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null };
   }
 
   _playerData(p) {
@@ -789,6 +791,7 @@ export class BridgeCore extends Emitter {
         anonymity: ANONYMITY.includes(ev.anonymity) ? ev.anonymity : 'hidden',
         ask: ev.ask === true,
         admission: admission ?? (same ? s.admission : 'auto'),
+        color: ROOM_COLORS.includes(ev.color) ? ev.color : null,
       };
     } else {
       this.session = null;
@@ -831,6 +834,12 @@ export class BridgeCore extends Emitter {
         return this._resendAll(true, { round: false });
       }
       if (ev.session === s.id) {
+        // The room colour is the hub's: the bridge takes it as it comes.
+        const color = ROOM_COLORS.includes(ev.color) ? ev.color : null;
+        if (color !== s.color) {
+          s.color = color;
+          this._event('session.state', this._sessionData());
+        }
         const anonymity = ANONYMITY.includes(ev.anonymity) ? ev.anonymity : 'hidden';
         const differs = !!ev.login !== s.login || ev.channel !== s.channel || (isInt(ev.fleet) ? ev.fleet : 0) !== s.fleet ||
           anonymity !== s.anonymity || (ev.ask === true) !== s.ask;
