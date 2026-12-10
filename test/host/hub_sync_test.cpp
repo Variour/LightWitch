@@ -245,6 +245,34 @@ int main() {
     run({&a, &t}, {&va, &vt}, 600);
     assert(a.sync.popRequest(c, va) && c.kind == HubCmd::Kind::Login && c.a == 1);
     assert(!a.sync.popRequest(c, va));
+    // A call of the tutor hub shows on the main hub with the tutor's name
+    // and is no action to carry out; an unknown call is dropped.
+    assert(t.sync.forward(cmd(HubCmd::Kind::Call, 2), 5, now));
+    run({&a, &t}, {&va, &vt}, 600);
+    assert(!a.sync.popRequest(c, va));
+    {
+        HubView vc = va;
+        a.sync.fillView(vc, now);
+        assert(vc.call == 2 && vc.callNo == 1 && strcmp(vc.callFrom, "hub-b") == 0);
+        assert(t.sync.forward(cmd(HubCmd::Kind::Call, 9), 5, now));
+        run({&a, &t}, {&va, &vt}, 600);
+        a.sync.fillView(vc, now);
+        assert(vc.call == 2 && vc.callNo == 1);
+        assert(t.sync.forward(cmd(HubCmd::Kind::Call, 4), 5, now));
+        run({&a, &t}, {&va, &vt}, 600);
+        a.sync.fillView(vc, now);
+        assert(vc.call == 4 && vc.callNo == 2);
+        HubView vtc = own;
+        t.sync.fillView(vtc, now);
+        assert(vtc.call == 0);
+        // The end of the session takes it down.
+        HubView ended = va;
+        ended.session = false;
+        a.sync.tick(ended, false, now);
+        a.sync.fillView(ended, now);
+        assert(ended.call == 0 && ended.callNo == 2);
+        a.sync.tick(va, false, now);
+    }
     // The main hub takes only the actions a tutor hub sends.
     {
         game::HubRequestMsg m{};

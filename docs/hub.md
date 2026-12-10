@@ -418,6 +418,11 @@ hub without a main hub offers "Zum Haupt-Hub machen".
 | Haupt-Hub (main hub, the default) | starts the session, the quiz mode and the mesh analysis, takes the console's session, is the root of the mesh, writes the session log |
 | Tutor-Hub | shows the main hub's session live and sends its actions to the main hub |
 
+The role shows at first sight. A tutor hub draws its header and tab bar as
+a light band in the look's ink, with TUTOR and the session number at the
+left and the logo in ink. A main hub keeps the dark header; while a tutor
+hub follows it, an amber HAUPT tag stands before the session number.
+
 Keep one main hub per room and make every further hub a tutor hub. Connect
 the console to the main hub. Connect the hubs to the same WLAN. A hub without WiFi finds the channel
 of the others by itself ([Mesh routing](mesh-routing.md), "Finding a
@@ -433,8 +438,8 @@ block the change.
   members and, when the main hub has one, the round's question. After the
   members come the devices only the tutor hub hears. Anonymous devices come
   without name and figure, as on the main hub.
-- The header shows TUTOR. Before the main hub's session starts, Live shows
-  the main hub's name.
+- The header and tab bar are the light band of the tutor hub. Before the
+  main hub's session starts, Live shows the main hub's name.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
   Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
@@ -443,7 +448,20 @@ block the change.
   for a round that has moved on by then is dropped, so two people tapping at
   once start one round, not two.
 - Only the main hub ends the session, switches Verborgen and Geheim and
-  Figuren, starts the quiz mode, picks a group and updates all devices.
+  Figuren, starts the quiz mode, picks a group and updates all devices. The
+  tutor hub leaves out these buttons; the session sheet and Einstellungen
+  show the main hub's choice as text.
+- In their place the tutor hub has its own:
+  - "Wer fehlt" lists the session's players out of reach and, in an open
+    round that is not anonymous, the ones in reach without an answer.
+    "Blinken" lets a device blink for 20 s. Live shows it beside "Runde
+    starten" and "Runde schließen" with the count; tapping "… fehlt" under
+    the count opens it too.
+  - "Zuruf an …" sends Zeit!, Pause?, Technik or Komm mal to the main hub.
+    The main hub shows it with the tutor hub's name in amber over the
+    device strip until someone taps it there; a new call replaces it, the
+    end of the session takes it down. With the console, Live has "Zuruf"
+    beside "Eigene Runde".
 - Light on or off for all, pairing and a device's equipment act from the
   tutor hub directly.
 - Geräte, Alle Geräte shows the mesh analysis the main hub runs; its tree

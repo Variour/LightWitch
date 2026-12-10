@@ -25,6 +25,8 @@ namespace display {
 //   session's actions of its touch screen to the main hub, which carries
 //   them out as if tapped there. An action made for a round that has moved
 //   on by then is dropped.
+// - A tutor hub's call ("Zuruf", owner 2026-12-10) shows on the main hub's
+//   screen until tapped there.
 class HubSync {
    public:
     struct Io {
@@ -49,6 +51,7 @@ class HubSync {
     static constexpr uint32_t kRequestGapMs = 150;
     static constexpr uint8_t kPeers = 4;
     static constexpr uint8_t kQueue = 8;
+    static constexpr uint8_t kCalls = 4;  // HubCmd::Kind::Call values 1-4
     static constexpr uint8_t kPages =
         (HubView::kMaxDevs + game::kHubMembersPerFrame - 1) / game::kHubMembersPerFrame;
 
@@ -83,6 +86,7 @@ class HubSync {
         if (r == _role) return true;
         if (ownSession) return false;
         _role = r;
+        _call = 0;
         _clearMirror();
         if (_io.storeRole) _io.storeRole(r);
         return true;
@@ -145,6 +149,7 @@ class HubSync {
             case HubCmd::Kind::QuizNext:
             case HubCmd::Kind::QuizStop:
             case HubCmd::Kind::PickStart:
+            case HubCmd::Kind::Call:
                 return true;
             default:
                 return false;
@@ -254,6 +259,7 @@ class HubSync {
     // connected here.
     void tick(const HubView& v, bool console, uint32_t now) {
         _ownSession = v.session && !tutor() ? v.sessionId : 0;
+        if (!_ownSession) _call = 0;  // a call belongs to the session
         if ((int32_t)(now - _nextAnnounceAt) >= 0) {
             _announce(console);
             _nextAnnounceAt = now + kAnnounceMs - 150 + (now % 300);
@@ -320,6 +326,9 @@ class HubSync {
         v.otherMain = false;
         v.otherName[0] = 0;
         v.tutors = 0;
+        v.call = tutor() ? 0 : _call;
+        v.callNo = _callNo;
+        memcpy(v.callFrom, _callFrom, sizeof(v.callFrom));
         for (const Peer& p : _peers)
             if (_fresh(p, now) && p.role == game::kHubRoleTutor) v.tutors++;
         const Peer* m = otherMain(now);
@@ -389,6 +398,8 @@ class HubSync {
     Queued _q[kQueue] = {};
     uint8_t _qCount = 0;
     Seen _seen[kPeers] = {};
+    uint8_t _call = 0, _callNo = 0;  // the last call of a tutor hub (HubView::call)
+    char _callFrom[16] = {};
 
     // Tutor hub: the main hub's session.
     game::HubStateMsg _st{};
@@ -535,6 +546,14 @@ class HubSync {
         slot->seq = m.seq;
         Peer* p = _peer(m.s.hub, now);
         if (p) p->role = game::kHubRoleTutor;
+        if ((HubCmd::Kind)m.cmd == HubCmd::Kind::Call) {
+            // Shown on this hub's screen until tapped there.
+            if (m.a < 1 || m.a > kCalls) return;
+            _call = m.a;
+            if (++_callNo == 0) _callNo = 1;
+            _copyName(_callFrom, p && p->name[0] ? p->name : "Tutor-Hub");
+            return;
+        }
         if (_qCount >= kQueue) return;
         Queued& q = _q[_qCount++];
         q.cmd = HubCmd{};

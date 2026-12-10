@@ -310,6 +310,12 @@ struct HubView {
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
     uint8_t roleLock = 0;      // 0: the role may change, 1: a session runs on this hub
+    // Main hub: the last call of a tutor hub (owner, 2026-12-10, "Zuruf"),
+    // shown until tapped. callNo counts the calls (0 = none yet); call is
+    // its HubCmd::Kind::Call value, 0 = none or the session ended.
+    uint8_t callNo = 0;
+    uint8_t call = 0;
+    char callFrom[16] = {};  // the tutor hub's name
     // The hub's own update runs (GameManager::updating): no session starts.
     bool updating = false;
     int8_t updatePct = -1;  // download progress 0-100, -1 before the download
@@ -503,6 +509,9 @@ struct HubCmd {
         // a: index in HubView::settings, b: the value picked (int16_t), mac[0]
         // and mac[1]: the list's gen (low, high byte)
         Setting,
+        // Tutor hub: a call to the main hub's screen (HubSync, HubView::call);
+        // a: 1 Zeit!, 2 Pause?, 3 Technik, 4 Komm mal
+        Call,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
