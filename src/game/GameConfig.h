@@ -266,7 +266,7 @@ static constexpr uint8_t kLevelShowMin = 2;
 // answer). Confirmed, the ring glows steadily in the answer's colour:
 // direction colour, the scale value's zone colour, blue for a race. The
 // result of a closed round shows as before. GameManager scales every level
-// to the brightness with at least one LED step above 0 (scaleToLevel), so
+// to the brightness with at least one LED step above 0 (scaleToLevelFine), so
 // kLevelFree stays visible at the lowest brightness.
 static constexpr uint8_t kLevelFree = 102;
 static constexpr uint32_t kPulsePeriodMs = 1000;  // firmware: one pulse per second

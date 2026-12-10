@@ -23,6 +23,11 @@ uint16_t boardLedCurrentLimitMa(uint16_t configuredMa);
 // firmware seeing it, so the LEDs come back; elsewhere 0.
 uint16_t boardLedRefreshMs();
 
+// Frame period of temporal dithering (ms, 0 = off;
+// Ws2812bDriver::startTemporalDither): on a detected Buzzerboard 5 (200 Hz);
+// elsewhere 0.
+uint8_t boardLedDitherMs();
+
 // Whether detectBoard() found the board this build targets at this boot (the
 // Buzzerboard on esp32c5 builds; false on every other build).
 bool boardDetected();
