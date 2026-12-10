@@ -160,6 +160,10 @@ static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's 34 LEDs
 static bool meshTestShown = false;
 #endif
 static bool _otaActive = false;
+#if FEATURE_GAME
+static constexpr uint32_t HUB_SEEK_TICK_MS = 10;
+static uint32_t _lastHubSeekMs = 0;
+#endif
 
 // Last-published battery reading, so mqtt/mesh-telemetry pushes only fire on
 // an actual change instead of every slow tick.
@@ -634,6 +638,43 @@ static void leaveGameQuiet() {
 }
 #endif
 
+#if FEATURE_GAME
+// Finding a hub on any channel (src/mesh/HubSeek.h): what the radio may do now.
+static hubseek::Env hubSeekEnv() {
+    hubseek::Env e;
+    uint8_t ch = 0;
+    wifi_second_chan_t second;
+    if (esp_wifi_get_channel(&ch, &second) == ESP_OK) e.radio = ch;
+    e.wifi = WiFi.status() == WL_CONNECTED;
+    e.keyed = coreManager && coreManager->keyed();
+    e.stay = gameSession.gatewayActive();
+    const Updater::State upd = Updater::status().state;
+    const bool apClient = (WiFi.getMode() & WIFI_MODE_AP) && WiFi.softAPgetStationNum() > 0;
+    e.free = !wifiElection.isAttempting() && !wifiElection.awaitingApConfirm() &&
+             !wifiElection.holding() && !_otaActive &&
+             (upd == Updater::State::Idle || upd == Updater::State::Error) &&
+             !gameSession.updating() && !fleetManager.updateRunning() &&
+             !(meshRouter && meshRouter->testActive()) && !SoftAp::maintenanceOpen() && !apClient;
+    return e;
+}
+
+static void setupHubSeek() {
+    ChannelManager::GameIo io;
+    io.env = hubSeekEnv;
+    io.beacon = [](uint8_t home, uint8_t flags) {
+        // The update's TLS download gets the AES unit to itself.
+        const Updater::State upd = Updater::status().state;
+        if (upd == Updater::State::Checking || upd == Updater::State::Downloading) return;
+        coreManager->sendHub(home, flags);
+    };
+    io.wifiOff = []() { wifiElection.suspend(); };
+    io.wifiOn = [](const char* ssid, const uint8_t* bssid, uint8_t ch) {
+        wifiElection.resumeAt(ssid, bssid, ch);
+    };
+    channelMgr.setGame(FEATURE_DISPLAY != 0, io);
+}
+#endif
+
 // mDNS under the host name from the device name (src/config/HostName.h).
 static void startMdns() {
     char host[sizeof(DeviceConfig::deviceName) * 2];
@@ -877,6 +918,9 @@ void setup() {
     setupWifi();
 #endif
     TimeSync::begin(Config::get().timezone);
+#if FEATURE_GAME
+    setupHubSeek();
+#endif
     if (!gameQuietBoot) channelMgr.begin(&mesh.peers);
 
     // Initialise one driver + runner per configured light
@@ -1032,6 +1076,9 @@ void setup() {
             fleetManager.keyPairInput(bits, len, millis());
         };
         cio.pairEntered = []() { return fleetManager.keyPairEntered(); };
+        cio.hub = [](uint32_t origin, const core::HubBody& b, bool sealed) {
+            channelMgr.onHub(origin, b.channel, b.flags, sealed);
+        };
         uint8_t mac[6];
         WiFi.macAddress(mac);
         coreManager->begin(&mesh, cio, mac, millis());
@@ -1845,6 +1892,13 @@ void loop() {
     const bool fleetInactive = fleetManager.radioInactive();
     const bool fleetUpdate = fleetManager.updateRunning();
     const bool fleetSweep = fleetManager.channelSweep();
+    // The channel follows the hubs (src/mesh/HubSeek.h), every 10 ms: a hub's
+    // call lasts 60 ms. The bridge's channel sweep (fleet `update`) sets the
+    // channel itself.
+    if (!gameQuiet && !fleetSweep && !_otaActive && now - _lastHubSeekMs >= HUB_SEEK_TICK_MS) {
+        _lastHubSeekMs = now;
+        channelMgr.tick();
+    }
 #else
     const bool gameQuiet = false;
     const bool fleetInactive = false;
@@ -1902,11 +1956,15 @@ void loop() {
     _lastUpdateState = updState;
 
     if (!_otaActive && slowTick) {
-        // The bridge's channel sweep (fleet `update`) sets the channel itself.
-        if (!gameQuiet && !fleetSweep) channelMgr.tick();
+#if !FEATURE_GAME
+        channelMgr.tick();
+#endif
         mesh.tick();
-        // A fleet update connects WiFi also from charging mode.
-        if (!gameQuiet && !fleetSweep && (!fleetInactive || fleetUpdate)) wifiElection.tick();
+        // A fleet update connects WiFi also from charging mode. WiFi stays off
+        // while the channel search keeps it parked, except for an update.
+        if (!gameQuiet && !fleetSweep && (!fleetInactive || fleetUpdate) &&
+            (!channelMgr.wifiParked() || wifiElection.holding()))
+            wifiElection.tick();
         if (!radioIdle) {
             if (_startupUpdateCheckPending && wifiElection.isAdvertisableConnected()) {
                 _startupUpdateCheckPending = false;

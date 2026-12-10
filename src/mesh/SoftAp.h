@@ -16,11 +16,12 @@ class SoftAp {
    public:
     static bool fallbackAllowed() { return boardHasFallbackAp(); }
 
-    // Every place where WiFi gives up on a station connection.
+    // Every place where WiFi gives up on a station connection. On the current
+    // radio channel, so ESP-NOW stays where it is.
     static void startFallback() {
         if (!fallbackAllowed()) return;
         auto& c = Config::get();
-        WiFi.softAP(c.deviceName, c.apPassword, 1);
+        WiFi.softAP(c.deviceName, c.apPassword, _channel());
         WiFi.setTxPower(WIFI_TX_POWER);
     }
 
@@ -35,7 +36,7 @@ class SoftAp {
         if (fallbackAllowed()) {
             if (!WiFi.isConnected()) {
                 auto& c = Config::get();
-                WiFi.softAP(c.deviceName, c.apPassword, 1);
+                WiFi.softAP(c.deviceName, c.apPassword, _channel());
                 Logger::i("[wifi] AP password updated live");
             }
             return;
@@ -82,10 +83,15 @@ class SoftAp {
 
     static void _startMaintenance() {
         auto& c = Config::get();
+        WiFi.softAP(c.deviceName, c.apPassword, _channel());
+        WiFi.setTxPower(WIFI_TX_POWER);
+    }
+
+    // The radio's channel now, 1 when unknown.
+    static uint8_t _channel() {
         uint8_t ch = 0;
         wifi_second_chan_t second;
         if (esp_wifi_get_channel(&ch, &second) != ESP_OK || ch == 0) ch = 1;
-        WiFi.softAP(c.deviceName, c.apPassword, ch);
-        WiFi.setTxPower(WIFI_TX_POWER);
+        return ch;
     }
 };

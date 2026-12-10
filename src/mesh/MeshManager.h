@@ -627,8 +627,8 @@ class MeshManager {
         return n && esp_now_send(mac ? mac : _bcast, out, n) == ESP_OK;
     }
 
-    // A core message that always goes out unsealed: the key offer and the
-    // pairing messages.
+    // A core message that always goes out unsealed: the key offer, the
+    // pairing messages and the hub's beacon.
     bool sendOpen(core::Kind kind, const uint8_t* body, size_t len) {
         if (!_ready || !_core) return false;
         uint8_t out[core::kFrameMax];

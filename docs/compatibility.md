@@ -249,7 +249,8 @@ below.
 | 6 | `pairOpen` |
 | 7 | `pairConfirm` |
 | 8 | `pairKey` |
-| 9-49 | free |
+| 9 | `hub` |
+| 10-49 | free |
 | 50-53 | mesh tree, types 50-53 above |
 | 54-255 | free |
 
