@@ -217,8 +217,8 @@ before the addition.
 | 17 | `autoupdate` | #522 |
 | 18 | `equip` | #522 |
 | 19 | `save` | #544 |
-| 20 | `move` (join from another session of the network) | #564 |
-| 21 | `forget` (give up the network key, listed devices only) | #564 |
+| 20 | `move` (join from another session of the network) | #565 |
+| 21 | `forget` (give up the network key, listed devices only) | #565 |
 
 ## Core 1 modules
 
