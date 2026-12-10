@@ -74,7 +74,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 |---|---|
 | `number` | 1-999 |
 | `buzzer` | the buzzer's address: stays the same when numbers change |
-| `online` | true: heard from within the last 40 s |
+| `online` | true: heard from within the last 40 s; false at once when the buzzer is switched off (firmware from 2026-12-10) |
 | `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode). A buzzer whose firmware has no anonymity levels plays visibly |
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
@@ -97,10 +97,16 @@ or `{"number": 4, "online": false}`.
 In the mode `hidden`, `"named": true` lifts the hiding of all that player's
 answers of the session, and `"named": false` hides them again.
 
+A buzzer switched off with its power key reports `"online": false` at once
+and keeps its number. Switched on again while the session runs, it comes
+back by itself with `"online": true`, without a press (firmware from
+2026-12-10; older firmware goes offline after 40 s).
+
 ### `player.left`
 
 `{number}`: released, renumbered (the new number follows as
-`player.joined`), or the session ended.
+`player.joined`), left at the buzzer (buzz and centre held 3 s, firmware
+from 2026-12-10), or the session ended.
 
 ### `buzzer.waiting`
 

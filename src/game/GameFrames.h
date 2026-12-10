@@ -57,7 +57,7 @@ struct __attribute__((packed)) QuizHeader {
     uint8_t dist;     // 0 bridge, 1 device
     uint8_t flags;    // QuizState: kStateFirstOnly | kStateWinnerWrong | kStateRainbow |
                       // kStateAnonymous | kStateEnded | kStateReview | kStateTilt |
-                      // kStateStart; else 0
+                      // kStateStart; QuizStatus: kByeOff | kByeLeave; else 0
 };
 static_assert(sizeof(QuizHeader) == 12, "QuizHeader layout");
 
@@ -148,6 +148,14 @@ struct __attribute__((packed)) QuizReportMsg {
     uint8_t lage;           // Lage the input was read in, 0 = unknown
 };
 static_assert(sizeof(QuizReportMsg) == 25, "QuizReportMsg layout");
+
+// QuizStatus header flags (owner, 2026-12-10): a member says goodbye. Older
+// firmware sends 0, and an older bridge reads such a status as any other.
+// kByeOff: switched off with the power key (or fleet `off`); it keeps its
+// session and comes back with it when switched on. kByeLeave: it left the
+// session at the device (leave combination) and does not come back by itself.
+static constexpr uint8_t kByeOff = 1 << 0;
+static constexpr uint8_t kByeLeave = 1 << 1;
 
 struct __attribute__((packed)) QuizStatusMsg {
     QuizHeader h;

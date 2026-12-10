@@ -37,6 +37,11 @@ static constexpr uint32_t kReleaseOneMs = 2000;    // fixed v0: single release f
 static constexpr uint32_t kAdmitRepeatMs = 250;    // fixed v0: admit every 250 ms
 static constexpr uint32_t kAdmitTimeoutMs = 5000;  // fixed v0: at most 5 s
 static constexpr uint32_t kChannelAnnounceMs = 2000;  // fixed v0: announce a channel change 2 s
+// Owner (2026-12-10): login may stay open for the whole session. While a
+// round is open or a device is in direct mode, the bridge visits the next
+// foreign channel only this often (about 1 % of the time off its channel);
+// on its own channel it invites every second as before.
+static constexpr uint32_t kInviteHopBusyPeriodMs = 3000;
 // firmware: repeat interval inside the release and channel-change bursts.
 static constexpr uint32_t kBurstRepeatMs = 250;
 // firmware: pending admits the bridge tracks at once.
@@ -104,6 +109,9 @@ static constexpr uint32_t kStatusPeriodMs = 15000;    // fixed v0: status about 
 static constexpr uint32_t kStatusJitterMs = 1500;
 static constexpr uint32_t kAdmittedShowMs = 2000;  // fixed v0: ring green for 2 s
 static constexpr uint32_t kLeaveComboMs = 3000;    // proposal 14: BUZZ + ENTER held 3 s
+// Owner (2026-12-10): a member switched off or leaving with the combination
+// says goodbye with this many statuses at once (kByeOff, kByeLeave).
+static constexpr uint8_t kByeRepeats = 3;
 // firmware: a member treats login as open while invites arrived this recently
 // (the bridge sends one per second on the session channel).
 static constexpr uint32_t kLoginOpenHoldMs = 2500;

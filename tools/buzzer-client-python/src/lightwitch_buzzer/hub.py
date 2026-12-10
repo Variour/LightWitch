@@ -810,6 +810,14 @@ class Simulator:
         """Return the virtual buzzers (the ``buzzers`` of ``sim.list``)."""
         return self._hub.cmd("sim.list")["buzzers"]
 
+    def power(self, player: int | str, on: bool) -> dict[str, Any]:
+        """Switch a virtual buzzer off or on with its power key (``sim.power``).
+
+        Off, a player is offline at once and keeps its number; on, it comes
+        back into the session.
+        """
+        return self._hub.cmd("sim.power", {"player": player, "on": on})
+
     def turn(self, player: int, orientation: str) -> Any:
         """Turn a virtual buzzer (``sim.turn``).
 

@@ -725,6 +725,8 @@ export class BridgeCore extends Emitter {
         return this._onTally(ev);
       case 'teacher':
         return this._onTeacher(ev);
+      case 'bye':
+        return this._onBye(ev);
       case 'hub':
         return this._onHub(ev);
       case 'live':
@@ -996,6 +998,19 @@ export class BridgeCore extends Emitter {
     }, Math.max(0, next - this.clock.now()));
     // Never keeps a Node process alive.
     this.onlineTimer?.unref?.();
+  }
+
+  // A player said goodbye at its buzzer (firmware from 2026-12-10). Switched
+  // off: offline at once; it keeps its number and comes back by itself when
+  // switched on. Left with the leave combination: gone.
+  _onBye(ev) {
+    if (!this.session || !isNumber(ev.n)) return;
+    const p = this.players.get(ev.n);
+    if (!p || (typeof ev.mac === 'string' && ev.mac !== p.mac)) return;
+    if (ev.off !== true) return this._removePlayer(p.number);
+    if (!p.online) return;
+    p.online = false;
+    this._event('player.changed', { number: p.number, online: false });
   }
 
   _removePlayer(n) {

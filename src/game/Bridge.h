@@ -61,6 +61,13 @@ class Bridge {
         virtual void onSessionEnded(const ReqId& id) = 0;
         // A key of a teacher device (QuizTeacher), each command once.
         virtual void onTeacher(uint16_t n, const uint8_t* mac, uint8_t key, bool hold) = 0;
+        // A member said goodbye (kByeOff, kByeLeave), once: off = switched
+        // off, it keeps its number; else it left and its number is free.
+        virtual void onBye(uint16_t n, const uint8_t* mac, bool off) {
+            (void)n;
+            (void)mac;
+            (void)off;
+        }
     };
 
     // Per device number, the latest value of the running round and the last status.
@@ -102,6 +109,7 @@ class Bridge {
         bool dirtyDevice;
         bool dirtyPick;   // pick round: frame or avatar changed since the last `pick` line
         uint32_t seenAt;  // bridge time of its last frame (hub display)
+        bool off;         // said goodbye switched off (kByeOff), until heard again
     };
 
     // A key press of a move round waiting for its USB line.
@@ -295,6 +303,7 @@ class Bridge {
             _markStateChanged(now);
             _nextInviteAt = now;
             _nextHopAt = now + kInviteHopPeriodMs;
+            _lastHopAt = now;
             _hopIdx = channel;
             return Err::None;
         }
@@ -864,7 +873,8 @@ class Bridge {
                 _sendInvite();
                 _nextInviteAt = now + kInviteSessionPeriodMs;
             }
-            if ((int32_t)(now - _nextHopAt) >= 0) {
+            if ((int32_t)(now - _nextHopAt) >= 0 &&
+                !(_hopBusy() && now - _lastHopAt < kInviteHopBusyPeriodMs)) {
                 // Proposal 13: visit the next foreign channel, invite twice, return.
                 _hopIdx = (uint8_t)(_hopIdx % kMaxChannel + 1);
                 if (_hopIdx == _channel) _hopIdx = (uint8_t)(_hopIdx % kMaxChannel + 1);
@@ -873,6 +883,7 @@ class Bridge {
                 _offChannel = true;
                 _hopReturnAt = now + kInviteHopDwellMs;
                 _nextHopAt = now + kInviteHopPeriodMs;
+                _lastHopAt = now;
             }
         }
     }
@@ -1139,6 +1150,7 @@ class Bridge {
 
     // Invites and channel hops.
     uint32_t _nextInviteAt = 0;
+    uint32_t _lastHopAt = 0;
     uint32_t _nextHopAt = 0;
     uint8_t _hopIdx = 0;
     bool _offChannel = false;
@@ -1797,6 +1809,10 @@ class Bridge {
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
         if (m.power.seq && _powerFn) _powerFn(m.mac, m.power, m.battery);
+        if (m.h.flags & (kByeOff | kByeLeave)) {
+            _onBye(m);
+            return;
+        }
         uint16_t n = m.h.origin;
         bool hasNumber = n >= 1 && n <= kMaxNumber;
         // Low nibble: the orientation it stands in; high nibble: its key
@@ -1889,6 +1905,33 @@ class Bridge {
             _maxNumber = n;
         }
         _devs[n].seenAt = _rxNow;
+        _devs[n].off = false;
+    }
+
+    // A member says goodbye (owner, 2026-12-10). Switched off, it keeps its
+    // number and place and counts as away until it is heard again; left at
+    // the device, it is gone as after a release. Only from the device that
+    // holds the number; the copies after the first change nothing.
+    void _onBye(const QuizStatusMsg& m) {
+        uint16_t n = m.h.origin;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown || memcmp(_devs[n].mac, m.mac, 6) != 0)
+            return;
+        bool off = (m.h.flags & kByeOff) != 0;
+        if (off) {
+            if (_devs[n].off) return;
+            _devs[n].off = true;
+        } else {
+            _clearDevice(n);
+            _removeDirect(n);
+        }
+        if (_listener) _listener->onBye(n, m.mac, off);
+    }
+
+    // A round announced or open, or a device in direct mode: the bridge
+    // leaves its channel for invites only every kInviteHopBusyPeriodMs.
+    bool _hopBusy() const {
+        return _directCount > 0 ||
+               (_round.type != RoundType::Idle && _round.phase != Phase::Closed);
     }
 
     void _setDirtyValue(uint16_t n) {

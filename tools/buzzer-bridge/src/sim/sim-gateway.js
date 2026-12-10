@@ -168,6 +168,27 @@ export class SimGateway extends Emitter {
     return true;
   }
 
+  // Switches buzzer n (or the buzzer with that mac) off or on with its power
+  // key (firmware from 2026-12-10). Off: a player says goodbye (`bye` with
+  // off) and falls silent. On: it comes back into the session it was in.
+  power(who, on) {
+    const d = typeof who === 'string' ? this.devices.find((x) => x.mac === who) : this.devices.find((x) => x.storedN === who && (x.admitted || x.off));
+    if (!d) return false;
+    if (!on === !!d.off) return true;
+    d.off = !on;
+    const s = this.session;
+    const live = s && !s.ending;
+    if (!on) {
+      if (d.admitted && live) this._out({ ns: 'game', ev: 'bye', n: d.n, mac: d.mac, off: true });
+      d.admitted = false;
+      this._clearValue(d);
+      resetLook(d);
+    } else if (live && d.storedN) {
+      this._join(d, { rejoin: true });
+    }
+    return true;
+  }
+
   crowd({ on = true, minMs = 800, maxMs = 6000 } = {}) {
     this.crowdCfg = { on: !!on, minMs, maxMs: Math.max(minMs, maxMs) };
     this._cancelCrowd();
@@ -212,6 +233,7 @@ export class SimGateway extends Emitter {
       mac: d.mac,
       number: d.n || null,
       admitted: d.admitted,
+      off: !!d.off,
       named: d.named,
       chosen: d.chosen,
       lead: d.lead,
@@ -228,7 +250,7 @@ export class SimGateway extends Emitter {
   // reports this against its posture at zeroing.
   tilt(who, x, y) {
     const d = this._find(who);
-    if (!d || !this.session || this.session.ending) return false;
+    if (!d || d.off || !this.session || this.session.ending) return false;
     d.tiltRaw = { x, y };
     return true;
   }
@@ -238,7 +260,7 @@ export class SimGateway extends Emitter {
   // r1, r2. hold: the key was held 0.8 s (a command of the lead device).
   press(who, key, { hold = false } = {}) {
     const d = this._find(who);
-    if (!d || !ALL_KEY_NAMES.includes(key)) return false;
+    if (!d || d.off || !ALL_KEY_NAMES.includes(key)) return false;
     const s = this.session;
     if (!s || s.ending) return false;
     if (d.admitted && d.direct) {
@@ -253,7 +275,7 @@ export class SimGateway extends Emitter {
   // a press, and in a letgo round the buzz key going up lets go.
   key(who, key, edge) {
     const d = this._find(who);
-    if (!d || !ALL_KEY_NAMES.includes(key) || (edge !== 'down' && edge !== 'up')) return false;
+    if (!d || d.off || !ALL_KEY_NAMES.includes(key) || (edge !== 'down' && edge !== 'up')) return false;
     const s = this.session;
     if (!s || s.ending) return false;
     d.downAt ??= {};
@@ -398,7 +420,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -566,7 +588,7 @@ export class SimGateway extends Emitter {
   }
 
   _scheduleJoin(d) {
-    if (d.asked) return;
+    if (d.asked || d.off) return;
     d.asked = true;
     this.clock.setTimeout(() => {
       d.asked = false;
@@ -574,11 +596,11 @@ export class SimGateway extends Emitter {
     }, 150 + Math.floor(this.random() * 1200));
   }
 
-  _join(d) {
+  _join(d, { rejoin = false } = {}) {
     if (!this.session) return;
     const line = {
       ns: 'game', ev: 'join', mac: d.mac, n: d.storedN || null, fw: FW, proto: 2, fleet: 0, bat: d.bat, chg: false,
-      rssi: d.rssi, pressed: !d.lead, rejoin: false, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
+      rssi: d.rssi, pressed: !d.lead && !rejoin, rejoin, named: d.named, chosen: d.chosen, lage: d.lage, belegung: d.belegung,
       ver: VERSION, board: d.board, hw: maskFromCaps(d.caps),
     };
     if (d.lead) line.teacher = true;

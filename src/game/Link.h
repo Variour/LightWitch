@@ -280,6 +280,20 @@ class Link : public Bridge::Listener {
         _enqueue(d);
     }
 
+    // A member said goodbye (owner, 2026-12-10): off = switched off, it
+    // keeps its number; else it left the session at the device.
+    void onBye(uint16_t n, const uint8_t* mac, bool off) override {
+        if (!_gameOpen()) return;
+        JsonDocument d;
+        _head(d, "game", "bye", ReqId{});
+        char m[18];
+        formatMac(mac, m);
+        d["n"] = n;
+        d["mac"] = m;
+        d["off"] = off;
+        _enqueue(d);
+    }
+
     void onAdmitted(const ReqId& id, const uint8_t* mac, uint16_t n) override {
         if (!_gameOpen()) return;
         JsonDocument d;
@@ -946,6 +960,10 @@ class Link : public Bridge::Listener {
             caps.add("tilt");
             // "sound": `game sound` for the devices with a piezo (2026-12-08).
             caps.add("sound");
+            // "latejoin": login may stay open for the whole session; rounds
+            // and direct mode keep the channel, goodbyes come as `game bye`
+            // (2026-12-10).
+            caps.add("latejoin");
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);

@@ -174,7 +174,7 @@ class HubDevices {
                 HubDev& h = _add(v, d->mac);
                 h.n = n;
                 h.inSession = true;
-                bool here = now - d->seenAt < HubView::kPresentMs;
+                bool here = !d->off && now - d->seenAt < HubView::kPresentMs;
                 h.state = here ? HubDev::State::Playing : HubDev::State::Away;
                 h.teacher = d->hasStatus && d->teacher;
                 h.anonymous = !h.teacher && b.selfAnonymous(n);

@@ -224,6 +224,11 @@ export class ApiHost {
         if (!this.sim.tilt(a.player ?? a.mac, a.x, a.y)) throw new ApiError('unknown_player', 'no such virtual buzzer, or no session');
         return {};
       }),
+      'sim.power': simCmd((a) => {
+        if (typeof a.on !== 'boolean') throw bad('on must be a boolean');
+        if (!this.sim.power(a.player ?? a.mac, a.on)) throw new ApiError('unknown_player', 'no such virtual buzzer');
+        return {};
+      }),
       'sim.list': { role: 'view', sim: true, fn: () => ({ buzzers: this.sim.list() }) },
     };
   }

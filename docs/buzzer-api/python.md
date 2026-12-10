@@ -212,6 +212,7 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 | `hub.sim.crowd(on=None, min_ms=None, max_ms=None)` | `sim.crowd` | `{on, minMs, maxMs}` |
 | `hub.sim.list()` | `sim.list` | the list of virtual buzzers |
 | `hub.sim.turn(player, orientation)` | `sim.turn` | the reply |
+| `hub.sim.power(player, on)` | `sim.power` | `{}` |
 
 ### `ApiError`
 
