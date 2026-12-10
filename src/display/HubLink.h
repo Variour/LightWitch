@@ -305,7 +305,7 @@ class HubLink : public game::Link::Extension {
             s.type = HubSetting::Type::Choice;
             JsonArrayConst a = o["options"].as<JsonArrayConst>();
             if (a.isNull() || a.size() < 2 || a.size() > HubSetting::kOptions)
-                return bad("options", "options must list 2-8 strings");
+                return bad("options", "options must list 2-16 strings");
             for (JsonVariantConst v : a)
                 if (!_plain(v, s.options[s.optCount++], HubSetting::kOption))
                     return bad("options", "each option must be a string of 1-15 bytes");

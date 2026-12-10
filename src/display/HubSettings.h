@@ -14,7 +14,7 @@ namespace display {
 struct HubSetting {
     enum class Type : uint8_t { Switch, Number, Choice };
     static constexpr uint8_t kKey = 24, kLabel = 32, kUnit = 8;
-    static constexpr uint8_t kOptions = 8, kOption = 16;
+    static constexpr uint8_t kOptions = 16, kOption = 16;
     char key[kKey];
     char label[kLabel];
     char unit[kUnit];  // after a number ("s", "min"), may be empty

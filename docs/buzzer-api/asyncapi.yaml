@@ -613,7 +613,7 @@ components:
               options:
                 type: array
                 minItems: 2
-                maxItems: 8
+                maxItems: 16
                 description: 'choice only; each value once'
                 items:
                   type: object

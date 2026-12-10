@@ -1647,7 +1647,7 @@ hub lists `"settings"` in `caps` of its reply to `link hello`.
   - `number`: from `min` to `max` (integers, `min` < `max`); the hub steps by
     `step` (1 to `max` - `min`, default 1) and shows `unit` (0-7 bytes,
     optional) after the number.
-  - `choice`: the index of the option in `options` (2-8 strings of 1-15
+  - `choice`: the index of the option in `options` (2-16 strings of 1-15
     bytes each), from 0.
 - A `setting` with only `key` and `value` sets the value of a setting the
   list already has.

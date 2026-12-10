@@ -39,7 +39,7 @@ function checkItem(it, i) {
     wire = it.value;
   } else {
     const o = it.options;
-    if (!Array.isArray(o) || o.length < 2 || o.length > 8) throw bad(`${at}.options must list 2-8 options`);
+    if (!Array.isArray(o) || o.length < 2 || o.length > 16) throw bad(`${at}.options must list 2-16 options`);
     for (const [k, x] of o.entries()) {
       if (!x || typeof x !== 'object' || !isScalar(x.value) || !text(x.label, 1, 15)) throw bad(`${at}.options[${k}] must be { value, label } with a label of 1-15 bytes`);
     }

@@ -342,7 +342,7 @@ off the hub. `items` lists up to 16 settings in the order the hub shows them:
 | `type` | `switch`, `number` or `choice` |
 | `value` | `switch`: true or false; `number`: an integer from `min` to `max`; `choice`: the `value` of one of its options |
 | `min`, `max`, `step`, `unit` | `number` only: integers from -32768 to 32767 with `min` < `max`; `step` 1 to `max` - `min` (default 1); `unit` 0-7 bytes, shown after the number |
-| `options` | `choice` only: 2-8 entries `{value, label}`; `value` a text, number or boolean, each once; `label` 1-15 bytes |
+| `options` | `choice` only: 2-16 entries `{value, label}`; `value` a text, number or boolean, each once; `label` 1-15 bytes |
 
 Send the whole list again whenever a value changes, also after a
 `hub.setting` the client turns down: the bridge sends the hub only what
