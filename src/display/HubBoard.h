@@ -26,13 +26,13 @@ namespace display {
 //   examples/arduino/examples/08_gfx_helloworld, 11_lvgl_arduino_v8).
 //
 // The panel runs on ESP-IDF's SPI master driver at kSpiHz: frames sit in
-// PSRAM in the panel's byte order (newFrame) and DMA reads them from there
-// (SOC_PSRAM_DMA_CAPABLE on both chips). queueRows() queues the transactions,
-// finish() waits until the rows are out; the task sleeps meanwhile and the
-// CPU is free. A frame holds the bus and the panel's chip select from its
-// first row to finish(), as one write: the C5 hub's microSD shares the bus
-// (it mounts through the same driver after begin(), SdCardManager) and
-// waits until then.
+// PSRAM in the panel's byte order (newFrame). queueRows() copies the rows,
+// kBounceRows at a time, into kBounces small buffers in internal RAM, and DMA
+// sends them from there; DMA never reads the panel's data from PSRAM, whose
+// bus the flash and the CPU share. finish() waits until the rows are out. A
+// frame holds the bus and the panel's chip select from its first row to
+// finish(), as one write: the C5 hub's microSD shares the bus (it mounts
+// through the same driver after begin(), SdCardManager) and waits until then.
 class HubBoard {
    public:
     static constexpr uint16_t kWidth = 320;
@@ -86,9 +86,9 @@ class HubBoard {
     }
 
     // Queues rows y0..y1 of a frame from newFrame() in the panel's byte
-    // order (RGB565 big-endian). The rows must stay as they are until
-    // finish(). Blocks only while every slot is taken or another device
-    // has the bus.
+    // order (RGB565 big-endian). The rows are copied out before it returns.
+    // Blocks while both pixel buffers are on their way or another device has
+    // the bus.
     bool queueRows(const uint16_t* frame, uint16_t y0, uint16_t y1) {
         if (!_spiOk) return false;
         if (!_held) {
@@ -97,13 +97,10 @@ class HubBoard {
         }
         const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
         const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
-        bool ok = _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) &&
-                  _queue(1, raset, 4) && _queue(0, 0x2C);
-        for (uint16_t y = y0; ok && y <= y1; y = (uint16_t)(y + kChunkRows)) {
-            uint16_t rows = (uint16_t)(y1 - y + 1 < kChunkRows ? y1 - y + 1 : kChunkRows);
-            ok = _queuePixels(frame + (size_t)y * kWidth, (size_t)rows * kWidth * 2);
-        }
-        return ok;
+        return _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) && _queue(1, raset, 4) &&
+               _queue(0, 0x2C) &&
+               _queuePixels((const uint8_t*)(frame + (size_t)y0 * kWidth),
+                            (size_t)(y1 - y0 + 1) * kWidth * 2);
     }
 
     // Until every queued row is out; false after kWaitMs without progress
@@ -177,13 +174,23 @@ class HubBoard {
     static constexpr uint8_t kRegMode = 0x02, kRegOut = 0x03, kRegPwm = 0x05;
     static constexpr uint8_t kTouchRst = 0, kLcdRst = 1, kPower = 5;
 #endif
-    // 80 MHz: PLL_F160M / 2 on the C5, APB / 1 on the S3.
+#if defined(BOARD_HUB_S3_LCD35)
+    // 80 MHz: APB / 1.
     static constexpr int kSpiHz = 80000000;
+#else
+    // 40 MHz: PLL_F160M / 2 (ESP-IDF's fixed pre-divider) / 2. ESP-IDF takes
+    // at most source / 2 into the SPI peripheral, so the C5's 48 MHz crystal
+    // gives 24 MHz at most and the PLL 80 or 40 MHz. Keep the C5 hub's panel
+    // at or below the 48 MHz it ran on with Arduino's SPI before #554.
+    static constexpr int kSpiHz = 40000000;
+#endif
     static constexpr uint8_t kTouchAddr = 0x38;
-    // One DMA transfer: at most SPI_LL_DMA_MAX_BIT_LEN (32 KB), whole rows.
-    static constexpr uint16_t kChunkRows = 32768 / (kWidth * 2);
-    // Frame start and every transfer: a multiple of the PSRAM cache line and
-    // the DMA's alignment for external memory.
+    // Pixels go out through kBounces buffers of kBounceRows rows in internal
+    // RAM, one transfer each: the CPU fills one while DMA sends the other.
+    static constexpr uint16_t kBounceRows = 2;
+    static constexpr uint8_t kBounces = 2;
+    static constexpr size_t kBounceBytes = (size_t)kBounceRows * kWidth * 2;
+    // Frame start: a multiple of the PSRAM cache line.
     static constexpr size_t kAlign = 64;
     static constexpr uint8_t kSlots = 16;  // transactions in the queue
     static constexpr uint32_t kWaitMs = 500;
@@ -196,6 +203,9 @@ class HubBoard {
     // Queued transactions: a ring, oldest at (_head - _inflight).
     spi_transaction_t _trans[kSlots] = {};
     uint8_t _head = 0, _inflight = 0;
+    uint8_t* _bounce[kBounces] = {};
+    bool _bounceBusy[kBounces] = {};  // queued, not back yet
+    uint8_t _bounceNext = 0;
     bool _damage = false;
     bool _held = false;  // the frame has the bus (queueRows until finish)
 #if defined(BOARD_HUB_S3_LCD35)
@@ -279,7 +289,7 @@ class HubBoard {
         bus.sclk_io_num = kSclk;
         bus.quadwp_io_num = -1;
         bus.quadhd_io_num = -1;
-        bus.max_transfer_sz = kChunkRows * kWidth * 2;
+        bus.max_transfer_sz = kBounceBytes;
         bus.flags = SPICOMMON_BUSFLAG_MASTER;
         esp_err_t e = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
         if (e != ESP_OK) {
@@ -306,6 +316,14 @@ class HubBoard {
             log_e("hub display: SPI device %s", esp_err_to_name(e));
             return false;
         }
+        for (uint8_t i = 0; i < kBounces; i++) {
+            _bounce[i] =
+                (uint8_t*)heap_caps_malloc(kBounceBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+            if (!_bounce[i]) {
+                log_e("hub display: no internal RAM for the pixel buffers");
+                return false;
+            }
+        }
         return true;
     }
 
@@ -326,16 +344,28 @@ class HubBoard {
         t->user = (void*)(uintptr_t)dc;
         return _submit(t);
     }
-    // Queues pixels straight from PSRAM.
-    bool _queuePixels(const void* px, size_t len) {
-        spi_transaction_t* t = _slot();
-        if (!t) return false;
-        t->flags =
-            SPI_TRANS_DMA_USE_PSRAM | SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL | SPI_TRANS_CS_KEEP_ACTIVE;
-        t->length = len * 8;
-        t->tx_buffer = px;
-        t->user = (void*)(uintptr_t)1;
-        return _submit(t);
+    // Queues pixels from the frame, a pixel buffer at a time: each one is
+    // filled once its last transfer is back.
+    bool _queuePixels(const uint8_t* px, size_t len) {
+        while (len) {
+            const size_t n = len < kBounceBytes ? len : kBounceBytes;
+            const uint8_t i = _bounceNext;
+            while (_bounceBusy[i])
+                if (!_reclaim()) return false;
+            spi_transaction_t* t = _slot();
+            if (!t) return false;
+            memcpy(_bounce[i], px, n);
+            t->flags = SPI_TRANS_CS_KEEP_ACTIVE;
+            t->length = n * 8;
+            t->tx_buffer = _bounce[i];
+            t->user = (void*)(uintptr_t)1;
+            if (!_submit(t)) return false;
+            _bounceBusy[i] = true;
+            _bounceNext = (uint8_t)((i + 1) % kBounces);
+            px += n;
+            len -= n;
+        }
+        return true;
     }
 
     // The next free transaction, after the oldest one is done if all are
@@ -359,16 +389,25 @@ class HubBoard {
         return true;
     }
 
-    // Takes back the oldest queued transaction; false after kWaitMs.
+    // Takes back the oldest queued transaction and its pixel buffer; false
+    // after kWaitMs without one. A transaction that comes back with an error
+    // is back all the same: it counts as returned and marks the damage.
     bool _reclaim() {
         spi_transaction_t* t = nullptr;
-        if (spi_device_get_trans_result(_dev, &t, pdMS_TO_TICKS(kWaitMs)) != ESP_OK) {
+        const esp_err_t e = spi_device_get_trans_result(_dev, &t, pdMS_TO_TICKS(kWaitMs));
+        if (!t) {
             log_e("hub display: no transfer done in %u ms", (unsigned)kWaitMs);
             _damage = true;
             return false;
         }
         _inflight--;
-        if (t->flags & SPI_TRANS_DMA_TX_FAIL) _damage = true;  // PSRAM too slow for the DMA
+        if (!(t->flags & SPI_TRANS_USE_TXDATA))
+            for (uint8_t i = 0; i < kBounces; i++)
+                if (t->tx_buffer == _bounce[i]) _bounceBusy[i] = false;
+        if (e != ESP_OK) {
+            log_e("hub display: transfer %s", esp_err_to_name(e));
+            _damage = true;
+        }
         return true;
     }
 

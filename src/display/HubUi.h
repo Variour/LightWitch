@@ -453,8 +453,8 @@ class HubUi {
     static constexpr uint32_t kFrameMs = 200;
     static constexpr uint32_t kIdleFrameMs = 1000;
     // Every kRefreshMs the next kRefreshRows rows go out again (_refreshRows):
-    // the whole frame once a second, kRefreshRows * kWidth * 2 bytes (3 ms at
-    // 80 MHz) at a time.
+    // the whole frame once a second, kRefreshRows * kWidth * 2 bytes (6 ms at
+    // 40 MHz on the C5 hub, 3 ms at 80 MHz on the S3 hub) at a time.
     static constexpr uint16_t kRefreshRows = 48;
     static constexpr uint32_t kRefreshMs = 100;
     static_assert(HubBoard::kHeight % kRefreshRows == 0, "the refresh covers every row");

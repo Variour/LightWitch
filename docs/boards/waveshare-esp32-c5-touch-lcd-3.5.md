@@ -32,10 +32,10 @@ switch and the backlight PWM (`src/display/HubBoard.h`).
 ## Display and SD card
 
 `src/display/HubBoard.h` drives the panel with ESP-IDF's SPI master on SPI2
-at 80 MHz (PLL_F160M / 2). The frames sit in PSRAM in the panel's byte
-order, and DMA sends the changed rows straight from there. A frame goes out
-as one write: the display holds the bus and keeps its chip select low from
-the first command to the last row. Every 100 ms the next 48 rows go out
+at 40 MHz (PLL_F160M / 4). The frames sit in PSRAM in the panel's byte
+order. The changed rows go out through two buffers of two rows in internal
+RAM: the CPU copies the next rows into one while DMA sends the other. A frame goes out as one write: the display holds the bus and keeps its
+chip select low from the first command to the last row. Every 100 ms the next 48 rows go out
 again as they are, so the panel gets every row once a second.
 
 `SdCardManager` mounts the card with ESP-IDF's `sdspi` driver at 20 MHz as a
