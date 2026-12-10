@@ -42,6 +42,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `fleet` | takes the [fleet commands](commands.md#fleet) |
 | `config` | takes `gateway.wifi` and `gateway.config` |
 | `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
+| `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings), [`hub.setting`](#hubsetting)) |
 | `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
 | `scene` | takes [scenes](scenes.md) |
 | `direct` | takes [direct mode](direct.md) |
@@ -329,6 +330,15 @@ folder such as `Schule/5A`, null for none. It comes once the hub names it
 after the gateway's hello and whenever it changes (only between sessions).
 The hub counts the questions of [`hub.question`](commands.md#hubquestion)
 as played in this group.
+
+### `hub.setting`
+
+`{key, value}`: someone picked this value at the hub for a setting of
+[`hub.settings`](commands.md#hubsettings), in the form the client gave it
+(`switch` true or false, `number` an integer, `choice` the option's
+`value`). The client decides: it sends `hub.settings` again with the value
+it keeps. Until then the hub shows the picked value as waiting, and after
+3 s it shows the client's value again.
 
 ## Fleet
 

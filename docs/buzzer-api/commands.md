@@ -326,6 +326,32 @@ hub keeps (question 203 bytes, each answer 83, category 31, solution 127)
 and keeps the line within 512 bytes: without the solution, then with
 shorter texts. Reply: `{round, known}`; `known` is true when the picked
 group, a group above it or one below it played the question already.
+
+### `hub.settings`
+
+`{title, items}`: the client's settings on the hub's screen. The hub shows
+each item by its label and sends a value picked there as
+[`hub.setting`](events.md#hubsetting); it knows nothing about what a
+setting means. `title` (1-31 bytes) names the list; `"title": null` takes it
+off the hub. `items` lists up to 16 settings in the order the hub shows them:
+
+| Field | |
+|---|---|
+| `key` | 1-23 letters, digits, `.`, `_` or `-`; each key once |
+| `label` | 1-31 bytes |
+| `type` | `switch`, `number` or `choice` |
+| `value` | `switch`: true or false; `number`: an integer from `min` to `max`; `choice`: the `value` of one of its options |
+| `min`, `max`, `step`, `unit` | `number` only: integers from -32768 to 32767 with `min` < `max`; `step` 1 to `max` - `min` (default 1); `unit` 0-7 bytes, shown after the number |
+| `options` | `choice` only: 2-16 entries `{value, label}`; `value` a text, number or boolean, each once; `label` 1-15 bytes |
+
+Send the whole list again whenever a value changes, also after a
+`hub.setting` the client turns down: the bridge sends the hub only what
+changed, and the hub shows a picked value as waiting until the list carries
+it. The bridge keeps the list and sends it again after every hello of the
+gateway and once the hub's own session ends. Reply: `{shown}`; `shown` is
+true when the hub shows the list now. A gateway without the feature
+`settings` shows nothing; the bridge sends the list once a gateway with it
+connects.
 ## Scenes
 
 Rounds with `"preset": "scene"` are in [Scenes](scenes.md). Scene rounds

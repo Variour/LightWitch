@@ -61,6 +61,8 @@ class Link : public Bridge::Listener {
         virtual const char* names() const = 0;
         // Adds its namespace versions to the `hello` reply.
         virtual void addSpaces(JsonObject spaces) = 0;
+        // Adds its features to the `caps` of the `hello` reply.
+        virtual void addCaps(JsonArray caps) { (void)caps; }
         virtual void command(Link& link, const char* ns, const char* cmd, JsonObjectConst o,
                              const ReqId& id, uint32_t now) = 0;
         // After a successful hello: replay its tables.
@@ -946,6 +948,7 @@ class Link : public Bridge::Listener {
             caps.add("tilt");
             // "sound": `game sound` for the devices with a piezo (2026-12-08).
             caps.add("sound");
+            if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);
