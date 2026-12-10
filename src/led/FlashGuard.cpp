@@ -18,8 +18,9 @@ DRAM_ATTR esp_flash_os_functions_t sHooks;
 DRAM_ATTR const esp_flash_os_functions_t* sOrig = nullptr;
 DRAM_ATTR bool sHeld = false;
 
-// Runs with the cache on, before the original start turns it off.
-esp_err_t guardedStart(void* arg, uint32_t flags) {
+// Entered with the cache on; the original start turns it off, so what
+// follows that call runs from IRAM and touches only DRAM.
+IRAM_ATTR esp_err_t guardedStart(void* arg, uint32_t flags) {
     bool held = false;
     if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && !xPortInIsrContext())
         held = xSemaphoreTake(sTurn, kFlashWaitTicks) == pdTRUE;
