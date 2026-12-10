@@ -340,16 +340,17 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // Anonymous round after the resolution: no result colours, the given key at
 // kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
 // shows the result for kPeekMs when pressed.
-// Teacher device (owner, 2026-11-18; 2026-12-07: plays like any device): a
-// key held kTeacherHoldMs sends a hold, kTeacherRepeats times
-// kTeacherRepeatMs apart; a short press is an answer like on every device.
-// Its status dot flashes twice (kTeacherFlashMs on, off, on) every
-// kTeacherMarkMs.
+// Teacher device (owner, 2026-11-18; 2026-12-08: the hub's remote, it plays
+// in no round): each press goes out at once, a key held kTeacherHoldMs sends
+// a hold, each kTeacherRepeats times kTeacherRepeatMs apart; a press flashes
+// the column for kTeacherPressShowMs. Its status dot flashes twice
+// (kTeacherFlashMs on, off, on) every kTeacherMarkMs.
 static constexpr uint32_t kTeacherHoldMs = 800;
 static constexpr uint8_t kTeacherRepeats = 3;
 static constexpr uint32_t kTeacherRepeatMs = 40;
 static constexpr uint32_t kTeacherMarkMs = 2000;
 static constexpr uint32_t kTeacherFlashMs = 80;
+static constexpr uint32_t kTeacherPressShowMs = 150;
 // A hold that went off (centre key release, teacher command): the column
 // flashes white this long.
 static constexpr uint32_t kHoldDoneShowMs = 300;

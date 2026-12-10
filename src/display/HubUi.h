@@ -3060,8 +3060,19 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "%s +%u", who, count - 1);
             else
                 snprintf(buf, sizeof(buf), "%s", who);
+            // Ready: the kind of round the teacher device's Buzz starts
+            // (Left and Right pick another).
+            int16_t offerW = 0;
+            if (v.teacherOffer < kHubPresetCount) {
+                static const char* kOffer[kHubPresetCount] = {
+                    "Ja / Nein", "3 Antworten", "4 Antworten", "Schnellrunde", "Skala 1–10"};
+                int16_t xr = W - kPad - 48;
+                _textR(kFontSmall, xr, y + 17, "BUZZ STARTET", _c.muted);
+                _textR(kFontBodyBold, xr, y + 34, kOffer[v.teacherOffer], _c.text);
+                offerW = 112;
+            }
             _label(kPad + 42, y + 17, "LEHRER");
-            _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48);
+            _fitText(kFontBodyBold, buf, W - 2 * kPad - 42 - 48 - offerW);
             _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
         } else {
             _textL(kFontBody, kPad + 42, y + 26, "Kein Lehrer-Gerät", _c.muted);
@@ -3926,6 +3937,7 @@ class HubUi {
         const QuizQuestion* q = v.quizQ;
         const int16_t by = kTabY - 56;
         const bool asking = v.quizAsking && q;
+        if (!asking && v.quizOffer && q) return _drawQuizOffer(v, *q);
         // Row 1: the question's number, the level switch.
         if (asking)
             snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo);
@@ -4020,6 +4032,69 @@ class HubUi {
                     (uint8_t)Sheet::Session);
             _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Nächste Frage", Btn::Primary,
                        _cmd(HubCmd::Kind::QuizNext));
+        }
+    }
+
+    // Ready between two questions (owner, 2026-12-08): the question offered
+    // next with its answers, the time per question; the teacher device's
+    // Left and Right offer another one, Buzz asks it.
+    void _drawQuizOffer(const HubView& v, const QuizQuestion& q) {
+        char buf[48];
+        const int16_t by = kTabY - 56;
+        _label(kPad, kBodyY + 24, v.quizNo ? "NÄCHSTE FRAGE" : "ERSTE FRAGE");
+        _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
+        _textL(kFontSmall, kPad, kBodyY + 48, q.category, _c.muted);
+        const HubView::QuizCat* cat = &v.quizAll;
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizCats[i].id == v.quizCat) cat = &v.quizCats[i];
+        snprintf(buf, sizeof(buf), "noch %u offen", cat->open);
+        _textR(kFontSmall, W - kPad, kBodyY + 48, buf, _c.muted);
+        static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
+        static const int16_t kQH[3] = {25, 20, 16};
+        _textBox(q.question, kPad, kBodyY + 56, W - 2 * kPad, 72, _c.text, false, kQ, kQH, 3);
+        // The cross as the devices will show it.
+        const int16_t top = kBodyY + 134, rowH = 40, gap = 3;
+        uint8_t slotOf[5] = {};
+        for (uint8_t k = 1; k <= q.count; k++) slotOf[quizSlot(q.count, k)] = k;
+        for (uint8_t slot = 1; slot <= 4; slot++) {
+            uint8_t k = slotOf[slot];
+            if (!k) continue;
+            bool wide = q.count == 2;
+            int16_t x = kPad, w = W / 2 - 17 - kPad, y = top + rowH + gap;
+            if (slot == 1 || slot == 3) {
+                x = wide ? kPad : 48;
+                w = wide ? W - 2 * kPad : W - 96;
+                y = slot == 1 ? top : top + 2 * (rowH + gap);
+            } else if (slot == 2) {
+                x = W / 2 + 17;
+            }
+            _answerBox(x, y, w, rowH, slot, q.answers[k - 1], false, false, false, 0);
+        }
+        snprintf(buf, sizeof(buf), "%u", v.present);
+        _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
+        // Time per question, for every question until changed.
+        _label(kPad, by - 12, "ZEIT");
+        _timeSwitch(v, kPad + 52, by - 30, W - 2 * kPad - 52, 24);
+        _cmdButton(kPad, by, 88, 48, "Beenden", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
+        _cmdButton(kPad + 96, by, W - 2 * kPad - 96, 48, "Frage stellen", Btn::Primary,
+                   _cmd(HubCmd::Kind::QuizNext));
+    }
+
+    void _timeSwitch(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        static const char* kNames[4] = {"ohne", "15 s", "30 s", "60 s"};
+        int16_t seg = w / 4;
+        for (uint8_t i = 0; i < 4; i++) {
+            int16_t sx = x + i * seg, sw = i == 3 ? w - 3 * seg : seg;
+            bool on = v.quizSeconds == kTimes[i];
+            bool down = _pressed(sx, y, sw, h);
+            _fill(sx, y, sw, h, on ? _c.accent : down ? _c.line2 : _c.panel);
+            _rect(sx, y, sw, h, on ? _c.accent : _c.line2);
+            _textC(kFontSmall, sx + sw / 2, y + (h + AaText::capHeight(kFontSmall)) / 2, kNames[i],
+                   on ? _c.ink : _c.text2);
+            if (!on) {
+                Hit* t = _hit(sx, y, sw, h, Act::Cmd);
+                if (t) t->cmd = _cmd(HubCmd::Kind::QuizTime, (uint8_t)kTimes[i]);
+            }
         }
     }
 

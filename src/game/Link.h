@@ -267,8 +267,9 @@ class Link : public Bridge::Listener {
         _enqueueRaw(line, len);
     }
 
+    // The console gets the holds only; a short press is the hub's (variant A).
     void onTeacher(uint16_t n, const uint8_t* mac, uint8_t key, bool hold) override {
-        if (!_gameOpen()) return;
+        if (!hold || !_gameOpen()) return;
         JsonDocument d;
         _head(d, "game", "teacher", ReqId{});
         char m[18];

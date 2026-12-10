@@ -178,16 +178,18 @@ class Participant {
     void setCanJoin(bool can) { _canJoin = can; }
 
     // Teacher device (owner, 2026-11-18, lehrer-geraet-hub-und-sitzung.md):
-    // joins every session it is invited to without a press. Since 2026-12-07
-    // it plays in rounds like any device, so the teacher can show them; the
-    // gateway counts its answers nowhere. A key held kTeacherHoldMs goes to
-    // the bridge as a QuizTeacher frame (the centre key excepted, which takes
-    // an answer back as on every device).
+    // joins every session it is invited to without a press. A remote, not a
+    // player (owner, 2026-12-08, variant A): it answers in no round; every
+    // press goes to the bridge at once as a QuizTeacher frame (hold 0, for
+    // the hub), and a key other than the centre key held kTeacherHoldMs once
+    // more (hold 1, for the console).
     void setTeacher(bool t) { _teacher = t; }
     bool teacher() const { return _teacher; }
     bool keyDown(Key k) const { return (uint8_t)k < kKeySlots && _down[(uint8_t)k]; }
     // Teacher: the key whose hold went out while it is still held, else None.
     Key teacherHeldKey() const { return _teacherHeld ? _teacherDown : Key::None; }
+    // Teacher: when the last press went out, 0 = none yet.
+    uint32_t teacherPressMs() const { return _teacherPressMs; }
 
     void onFrame(const uint8_t* d, size_t len, int8_t rssi, uint32_t now) {
         if (!quizFrameLenOk(d, len)) return;
@@ -306,7 +308,10 @@ class Participant {
             return;
         }
         bool player = _state == State::Member;
-        if (player && _teacher) _teacherEdge(k, pressed, ms);
+        if (player && _teacher) {
+            _teacherEdge(k, pressed, ms, now);
+            return;
+        }
         if (player && k == Key::Buzz && letgoRound()) {
             _letgoKey(pressed, ms, now);
             return;
@@ -859,7 +864,9 @@ class Participant {
     bool _teacherHeld = false;  // its hold went out
     uint8_t _teacherSeq = 0;
     uint8_t _teacherKey = 0, _teacherLeft = 0;
+    bool _teacherHold = false;
     uint32_t _teacherNextAt = 0;
+    uint32_t _teacherPressMs = 0;
     bool _peeked = false;  // anonymous result shown on Enter (kPeekMs)
     uint32_t _peekMs = 0;
     bool _sendArmed = false;
@@ -1886,10 +1893,9 @@ class Participant {
         h.flags = 0;
     }
 
-    // Teacher: the key that may become a hold. Not the centre key (it takes
-    // an answer back), and not a key a running letgo, move or stepping scale
-    // round uses, which a player may hold as part of the round.
-    void _teacherEdge(Key k, bool pressed, uint32_t ms) {
+    // Teacher: a press goes out at once; a key other than the centre key
+    // may become a hold.
+    void _teacherEdge(Key k, bool pressed, uint32_t ms, uint32_t now) {
         if (!pressed) {
             if (k == _teacherDown) {
                 _teacherDown = Key::None;
@@ -1897,34 +1903,43 @@ class Participant {
             }
             return;
         }
-        bool roundKey =
-            _round.known && _round.phase != Phase::Closed &&
-            ((_round.type == RoundType::Letgo && k == Key::Buzz) ||
-             (_round.type == RoundType::Move && (_round.keyMask & (1u << (uint8_t)k))) ||
-             (_rule.mode == InputMode::Counter && _rule.repeat && _isDirection(k)));
-        if (k == Key::Enter || roundKey) return;
+        _teacherPressMs = now;
+        _teacherCommand(k, false, now);
+        if (k == Key::Enter) return;
         _teacherDown = k;
         _teacherDownAt = ms;
         _teacherHeld = false;
     }
 
-    // Teacher: a held key sends its hold once after kTeacherHoldMs.
+    // Teacher: a held key sends its hold once after kTeacherHoldMs; each
+    // command goes out kTeacherRepeats times.
     void _serviceTeacher(uint32_t now) {
         if (!_teacher) return;
         if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs) {
             _teacherHeld = true;
             _holdDoneMs = now;
-            _teacherSeq = (uint8_t)(_teacherSeq % 255 + 1);
-            _teacherKey = (uint8_t)_teacherDown;
-            _teacherLeft = kTeacherRepeats;
-            _teacherNextAt = now;
+            _teacherCommand(_teacherDown, true, now);
         }
         if (_teacherLeft == 0 || (int32_t)(now - _teacherNextAt) < 0) return;
+        _sendTeacher(now);
+    }
+
+    // A new command replaces the repeats of the last one; its first copy
+    // goes out now.
+    void _teacherCommand(Key k, bool hold, uint32_t now) {
+        _teacherSeq = (uint8_t)(_teacherSeq % 255 + 1);
+        _teacherKey = (uint8_t)k;
+        _teacherHold = hold;
+        _teacherLeft = kTeacherRepeats;
+        _sendTeacher(now);
+    }
+
+    void _sendTeacher(uint32_t now) {
         QuizTeacherMsg m{};
         _fillHeader(m.h, kMsgQuizTeacher);
         m.session = _session;
         m.key = _teacherKey;
-        m.hold = 1;
+        m.hold = _teacherHold ? 1 : 0;
         m.seq = _teacherSeq;
         _send(&m, sizeof(m));
         _teacherLeft--;

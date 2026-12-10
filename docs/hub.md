@@ -229,16 +229,23 @@ runs its quizzes, and the hub hides the quiz mode.
    and a category. "Alle Kategorien" mixes every
    category except the IT specialist ones and skips the last three
    categories asked.
-3. A new session first opens the login: players press a key, then "Erste
-   Frage".
+3. Between two questions the hub shows the question it offers next with
+   its answers, how many questions are still open, and the time per
+   question (ohne, 15 s, 30 s or 60 s; it applies to every question until
+   changed and runs out by closing the question). "Frage stellen" asks it.
+   A new session first opens the login: players press a key.
 4. The hub shows the question and the answers on the cross at their
    directions and colours (up green, right blue, down red, left yellow), to
    read out or to draw on the board. The centre counts who has answered.
 5. "Auflösen" closes the question and shows the right answer and the
    solution, "Nächste Frage" asks the next one, "Andere Runde" picks a round
    of another kind (and ends the quiz mode), "Stopp" ends the quiz mode and
-   keeps the session. Held on the teacher device: buzz = Auflösen, Right =
-   Nächste Frage.
+   keeps the session. The teacher device runs the same steps, see "Teacher
+   device".
+
+A question counts as played once it was asked and the hub went on after
+it closed. A question offered and passed over, or taken back while open,
+stays open.
 
 | Level | Questions |
 |---|---|
@@ -333,11 +340,23 @@ it visible.
 
 ## Teacher device
 
-The teacher device plays in rounds like every device and counts nowhere.
-Held for 0.8 s its keys run the session: Right = the same kind of round
-again, buzz = close the round, a direction in a closed round with answers =
-that answer is right. With the console connected the console decides what
-the held keys do. Add one
+The teacher device is the hub's remote (owner, 2026-12-08). It plays in no
+round. Without a console each press acts at once; Buzz leads a question
+through four stages and the centre key (Mitte) goes one stage back:
+
+| Stage | Devices | Buzz | Mitte | Directions |
+|---|---|---|---|---|
+| Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Buzz startet" on Live) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
+| Offen | the round | close it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | – |
+| Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
+| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | – |
+
+On the teacher device the keys that act light white: Buzz, Left and Right
+in Bereit, Mitte in a round, and in a closed choice without its answer the
+answer keys in their colours. Each press flashes the column. A key held for
+0.8 s goes to the console (see usb-link.md, "Teacher device"); the column
+fills while it is held. With the console connected the console decides what
+the held keys do and the hub leaves the presses alone. Add one
 with "Lehrer hinzufügen":
 
 - from the list,

@@ -481,6 +481,25 @@ class Bridge {
         return Err::None;
     }
 
+    // The running round open again (owner, 2026-12-08, the hub's teacher
+    // remote: the centre key steps back from closed to open). The values
+    // stay, the result and the answer time go. Not part of the link protocol.
+    Err reopen(uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        RoundModel& r = _round;
+        if (r.type == RoundType::Idle || r.phase != Phase::Closed) return Err::BadPhase;
+        r.phase = Phase::Open;
+        r.correct = 0;
+        r.winner = 0;
+        r.winnerWrong = false;
+        r.answering = 0;
+        r.answerMs = 0;
+        r.closedValid = false;
+        r.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+
     // A countdown for every device without an answer (ms 0 = none): an open
     // choice or scale.
     Err countdown(uint16_t ms, uint32_t now) {
@@ -1800,7 +1819,7 @@ class Bridge {
     // short press is an answer); each seq once.
     void _onTeacher(const QuizTeacherMsg& m) {
         uint16_t n = m.h.origin;
-        if (n < 1 || n > _maxNumber || m.seq == 0 || m.key >= kKeySlots || m.hold == 0) return;
+        if (n < 1 || n > _maxNumber || m.seq == 0 || m.key >= kKeySlots || m.hold > 1) return;
         Device& dv = _devs[n];
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
