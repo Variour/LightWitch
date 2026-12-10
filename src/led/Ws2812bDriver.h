@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 
+#include "FlashGuard.h"
 #include "LedDriver.h"
 #include "TemporalDither.h"
 
@@ -46,9 +47,10 @@ class Ws2812bDriver : public LedDriver {
     // sends the frame every periodMs, each channel's fraction spread over
     // the frames, and show() only hands the drawn frame to that task. The
     // task also applies the current cap, sends again after the rail comes
-    // back and every setRefreshMs(). Call once, after begin().
+    // back and every setRefreshMs(), and takes turns with flash operations
+    // (FlashGuard.h). Call once, after begin().
     bool startTemporalDither(uint8_t periodMs) {
-        if (_task || !_neo || periodMs == 0) return false;
+        if (_task || !_neo || periodMs == 0 || !flashguard::begin()) return false;
         size_t n = (size_t)_numLeds * 3;
         _back.assign(n, 0);
         _front.assign(n, 0);
@@ -226,7 +228,8 @@ class Ws2812bDriver : public LedDriver {
 
     // One output frame: nothing while the rail is down; else the cap, one
     // sigma-delta step per channel, and a send when a value changed, after
-    // the rail came back, or every _refreshMs.
+    // the rail came back, or every _refreshMs. While a flash operation holds
+    // the turn, the send waits for the next frame.
     void _outputFrame() {
         portENTER_CRITICAL(&_mux);
         memcpy(_work.data(), _front.data(), _front.size() * sizeof(uint16_t));
@@ -263,7 +266,12 @@ class Ws2812bDriver : public LedDriver {
         }
         uint32_t now = millis();
         if (!changed && !(_refreshMs && now - _lastShowMs >= _refreshMs)) return;
+        if (!flashguard::take()) {
+            _sent = false;
+            return;
+        }
         _neo->show();
+        flashguard::give();
         _lastShowMs = now;
         _sent = true;
     }
