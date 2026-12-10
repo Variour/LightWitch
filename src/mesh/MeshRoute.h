@@ -27,8 +27,12 @@
 //   or after a failed unicast, the frame goes out as a broadcast as before.
 // - From the root (quiz frames with origin 0, the trace): broadcast. A node
 //   with children sends each new frame on once, hops + 1. Downstream quiz
-//   frames reach the game only in msgId order, so a late relayed copy never
-//   rolls the round back.
+//   frames reach the game only in msgId order, counted per session (one
+//   bridge each), so a late relayed copy never rolls the round back.
+// - Several sessions of one network in reach (owner, 2026-12-10): the beacon
+//   carries the session its route leads to. A device in a session takes
+//   only a parent whose route leads to its own session, and a node relays
+//   downstream only the frames of its route's session.
 // - Transmit power: just loud enough for the parent and the children with a
 //   reserve (kTargetRssi), full power without a route, while helping a lost
 //   neighbour and while the session's login is open.
@@ -91,8 +95,13 @@ struct __attribute__((packed)) BeaconMsg {
     uint16_t testNonce;  // newer nonce wins
     uint8_t testMode;    // TestMode
     uint16_t testLeftS;  // seconds left
+    // Since 2026-12-10: the session the route leads to (the root's), 0 =
+    // none or unknown. Beacons from older firmware end before it.
+    uint16_t session;
 };
-static_assert(sizeof(BeaconMsg) == 29, "BeaconMsg layout");
+static_assert(sizeof(BeaconMsg) == 31, "BeaconMsg layout");
+static constexpr size_t kBeaconLenNoSession = offsetof(BeaconMsg, session);
+static_assert(kBeaconLenNoSession == 29, "BeaconMsg before the session");
 
 struct __attribute__((packed)) TopoMsg {
     uint8_t type;  // kMsgTopo
@@ -152,7 +161,7 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 2 || d[1] != kVersion) return false;
     switch (d[0]) {
         case kMsgBeacon:
-            return len >= sizeof(BeaconMsg);
+            return len >= kBeaconLenNoSession;
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
@@ -226,6 +235,9 @@ class Router {
         bool usb = false;
         bool mobile = false;
         bool saving = false;  // power saving from the hub (fleet op save)
+        // The session this device plays in (joining or member) or bridges, 0
+        // = none: it takes a parent of that session's route only.
+        uint16_t session = 0;
     };
 
     struct Neighbor {
@@ -243,7 +255,8 @@ class Router {
         uint16_t intervalMs;
         uint16_t seq;
         uint16_t number;
-        int16_t pl4;  // path loss, quarter dB (EWMA)
+        uint16_t session;  // of its route, 0 = none or unknown
+        int16_t pl4;       // path loss, quarter dB (EWMA)
         int8_t rssi;  // last beacon
         uint8_t prr;  // beacon reception, 0-255 (EWMA)
         uint8_t ackFails;
@@ -361,9 +374,7 @@ class Router {
         _act(Act::TxOwn, now);
         if (h.origin == 0) {
             // Bridge: its own copy counts as delivered, so a relayed echo is old.
-            _downSeen = true;
-            _downLast = h.msgId;
-            _downAt = now;
+            _downNew(_quizSession(d, len), h.msgId, now);
             _bcast(d, len);
         } else {
             _remember(_hashUp(d, len), now);
@@ -416,6 +427,10 @@ class Router {
     bool isRoot() const { return _bridgeRoot || _testInitiator; }
     bool hasRoute() const { return isRoot() || _parent >= 0; }
     uint8_t hops() const { return isRoot() ? 0 : _parent >= 0 ? _hops : kNoHops; }
+    // The session the route in use leads to, 0 = none or unknown.
+    uint16_t routeSession() const {
+        return isRoot() ? _self.session : _parent >= 0 ? _nb[_parent].session : 0;
+    }
     uint16_t cost() const { return isRoot() ? 0 : _parent >= 0 ? _cost : kNoCost; }
     const Neighbor* parent() const { return _parent >= 0 ? &_nb[_parent] : nullptr; }
     int8_t txDbm() const { return _txDbm; }
@@ -538,10 +553,18 @@ class Router {
     uint16_t _beaconSeq = 0;
     uint32_t _lastTrickleReset = 0;
 
-    // Game traffic seen.
+    // Game traffic seen: of the route's session, and per session (one bridge
+    // each) the last msgId delivered.
     bool _downSeen = false;
-    uint16_t _downLast = 0;
     uint32_t _downAt = 0;
+    struct DownSeen {
+        bool used;
+        uint16_t session;
+        uint16_t last;
+        uint32_t at;
+    };
+    static constexpr uint8_t kDownSlots = 4;
+    DownSeen _downs[kDownSlots] = {};
     bool _roundOpenSeen = false;
     uint32_t _roundOpenAt = 0;
     bool _loginSeen = false;
@@ -629,8 +652,8 @@ class Router {
         uint8_t type = r.data[0];
         if (type == kMsgBeacon) {
             if (!meshFrameLenOk(r.data, r.len)) return;
-            BeaconMsg b;
-            memcpy(&b, r.data, sizeof(b));
+            BeaconMsg b{};
+            memcpy(&b, r.data, r.len < sizeof(b) ? r.len : sizeof(b));
             _onBeacon(r.mac, b, r.rssi, now);
             return;
         }
@@ -666,21 +689,56 @@ class Router {
             _onQuizUp(r, h, now);
     }
 
-    void _onQuizDown(const Rx& r, const game::QuizHeader& h, uint32_t now) {
-        // In msgId order only: a frame not newer than the last delivered one
-        // is a copy or a late relay. A big step back or a long pause is a
-        // restarted bridge.
-        if (_downSeen && now - _downAt < 3000) {
-            uint16_t back = (uint16_t)(_downLast - h.msgId);
-            if (!seqNewer(h.msgId, _downLast) && back < 256) return;
+    // The session a quiz frame belongs to (every frame of a bridge names it
+    // after the header), 0 = none.
+    static uint16_t _quizSession(const uint8_t* d, size_t len) {
+        if (len < sizeof(game::QuizHeader) + 2 || d[0] == game::kMsgQuizReport) return 0;
+        uint16_t s;
+        memcpy(&s, d + sizeof(game::QuizHeader), 2);
+        return s;
+    }
+
+    // In msgId order only, per session: a frame not newer than the last
+    // delivered one of its bridge is a copy or a late relay. A big step back
+    // or a long pause is a restarted bridge. True for a new frame.
+    bool _downNew(uint16_t session, uint16_t msgId, uint32_t now) {
+        DownSeen* slot = nullptr;
+        DownSeen* spare = nullptr;
+        for (DownSeen& d : _downs) {
+            if (d.used && d.session == session) {
+                slot = &d;
+                break;
+            }
+            if (!spare || (spare->used && (!d.used || (int32_t)(d.at - spare->at) < 0))) spare = &d;
         }
-        _downSeen = true;
-        _downLast = h.msgId;
-        _downAt = now;
+        if (slot && now - slot->at < 3000) {
+            uint16_t back = (uint16_t)(slot->last - msgId);
+            if (!seqNewer(msgId, slot->last) && back < 256) return false;
+        }
+        if (!slot) slot = spare;
+        slot->used = true;
+        slot->session = session;
+        slot->last = msgId;
+        slot->at = now;
+        uint16_t rs = routeSession();
+        if (!rs || rs == session) {
+            _downSeen = true;
+            _downAt = now;
+        }
+        return true;
+    }
+
+    void _onQuizDown(const Rx& r, const game::QuizHeader& h, uint32_t now) {
+        uint16_t session = _quizSession(r.data, r.len);
+        if (!_downNew(session, h.msgId, now)) return;
         _noteQuiz(r.data, r.len, now);
         if (_parent >= 0 && memcmp(r.mac, _nb[_parent].mac, 6) == 0) _act(Act::RxDown, now);
         if (_io.deliverQuiz) _io.deliverQuiz(r.data, r.len, r.rssi);
         if (_children == 0 || isRoot() || h.hops >= kMaxHops) return;
+        // A node relays only its route's session: another session's devices
+        // take no parent here.
+        uint16_t rs = routeSession();
+        if (rs && session != rs) return;
         uint8_t out[game::kMaxFrameLen];
         memcpy(out, r.data, r.len);
         out[offsetof(game::QuizHeader, hops)] = (uint8_t)(h.hops + 1);
@@ -764,6 +822,7 @@ class Router {
         n->intervalMs = (uint16_t)(b.intervalDs * 100);
         n->seq = b.seq;
         n->number = b.number;
+        n->session = b.session;
         n->rssi = rssi;
         n->heardMs = now;
         n->beaconMs = now;
@@ -1076,6 +1135,7 @@ class Router {
         b.testMode = (uint8_t)_testMode;
         uint32_t left = testLeftMs(now) / 1000;
         b.testLeftS = (uint16_t)(left > 0xFFFF ? 0xFFFF : left);
+        b.session = routeSession();
         _bcast((const uint8_t*)&b, sizeof(b));
         // Trickle: double the period while nothing changes.
         if (_interval < kBeaconMaxMs) _interval *= 2;
@@ -1184,6 +1244,8 @@ class Router {
         if (n.hops == kNoHops || n.hops >= kMaxHops || n.cost == kNoCost) return false;
         if (n.flags & kFlagMobile) return false;
         if (memcmp(n.parent, _mac, 6) == 0) return false;  // my child
+        // In a session: only a route to its own bridge.
+        if (_self.session && n.session && n.session != _self.session) return false;
         return true;
     }
 

@@ -351,6 +351,9 @@ class HubSync {
 
     const Peer* peers() const { return _peers; }
 
+    // Tutor hub: the session of the main hub it shows, 0 = none.
+    uint16_t followedSession(uint32_t now) const { return _mirror(now) ? _st.s.session : 0; }
+
    private:
     struct Queued {
         HubCmd cmd;

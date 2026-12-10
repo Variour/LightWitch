@@ -1821,6 +1821,11 @@ void loop() {
         self.mobile = gameSession.teacher();
         self.usb = power.online() && power.status().powerGood();
         self.saving = fleetManager.saveLevel() != 0;
+        self.session = gameSession.routeSession();
+#if FEATURE_DISPLAY
+        // A tutor hub belongs to the main hub's session it shows.
+        if (hubSync && hubSync->tutor()) self.session = hubSync->followedSession(now);
+#endif
         meshRouter->setSelf(self);
         // The root: the gateway, or the hub running its own session; never a
         // tutor hub (docs/hub.md, "Several hubs").

@@ -281,6 +281,12 @@ class GameManager {
     // ── For the hub's fleet ops (src/fleet/FleetManager.h) ──────────────────
     // In a session as participant (joined or joining).
     bool inSession() const { return _participant.inSession(); }
+    // The session this device bridges or plays in, 0 = none: the mesh takes
+    // a route to that session's bridge only (meshnet::Router::Self).
+    uint16_t routeSession() const {
+        if (_isBridge && _bridge.active()) return _bridge.sessionId();
+        return _participant.inSession() ? _participant.session() : 0;
+    }
     // A member with a round announced or open.
     bool roundRunning() const {
         const game::Participant::Round& r = _participant.round();
