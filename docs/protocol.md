@@ -110,8 +110,8 @@ in NVS. It survives updates.
   already taken. Unsealed frames go through a filter that drops the same
   (`origin`, `seq`) within 4 s.
 - A device without a key sends and takes only unsealed core messages with
-  `net` 0: `info`, `keyOffer` and the pairing messages. It takes `update`
-  only over USB. A device with a key also takes these unsealed messages,
+  `net` 0: `info`, `keyOffer`, the pairing messages and `hub`. It takes
+  `update` only over USB. A device with a key also takes these unsealed messages,
   from devices without one.
 - `keyOffer` (migration to 1.0, owner decision 2026-12-08): the gateway
   sends the network key unsealed, every 500 ms for 10 s (USB `core offer`,
@@ -172,6 +172,7 @@ Module 0, major 1.
 | 6 | `pairOpen` | hub, unsealed | `session`, `target` (the device's `origin`), hub's X25519 public key |
 | 7 | `pairConfirm` | device, unsealed | `session`, tag (8 bytes) |
 | 8 | `pairKey` | hub, unsealed | `session`, `target`, network key encrypted (16 bytes), tag (8 bytes) |
+| 9 | `hub` | hub, `down`, and unsealed | `channel` (the hub's own channel), `flags` (bit 0: `channel` is the hub's WiFi channel, bit 1: the hub has a network key) |
 | 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)), as the pre-1.0 frame |
 | 51 | `topo` | device | mesh topology report, as the pre-1.0 frame |
 | 52 | `fleetUp` | device | fleet status on its way to the root, as the pre-1.0 frame |
@@ -182,6 +183,16 @@ The mesh tree's messages 50-53 are module messages in the sense of
 
 A device answers `unsupported` only to a frame with `reply` that was sent
 to it alone (unicast), never to a broadcast.
+
+### Hub beacon
+
+A hub sends `hub` once per second on its channel: sealed with `down` when
+it has a network key, so a mesh tree carries it on, and always an unsealed
+copy for devices without a key. A hub without WiFi also sends it on one
+other channel per second, in turn on channels 1-13. Buzzers and hubs find
+the hub's channel with it ([Mesh routing](mesh-routing.md), "Finding a
+hub"). Firmware without `hub` ignores it and sends the sealed copy on like
+any sealed frame with `down`.
 
 ### Device info
 

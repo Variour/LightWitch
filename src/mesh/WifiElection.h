@@ -458,6 +458,9 @@ class WifiElection {
 
     bool isConnected() const { return WiFi.status() == WL_CONNECTED; }
 
+    // A temporary connection (requestTemporary()) is pending or in use.
+    bool holding() const { return _otaHold; }
+
     // True while a WifiConnectAttempt is actually in flight (WiFi.begin()
     // issued, waiting on the result) — either this device's own election
     // turn or a temporary OTA connect. Broadcast in PresenceMsg so the
