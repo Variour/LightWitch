@@ -21,7 +21,7 @@ test('HTTP commands, state, the playground and the origin check', async () => {
   try {
     const open = await post(base, 'session.open', { channel: 3 });
     assert.equal(open.status, 200);
-    assert.deepEqual(open.body.data, { active: true, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0 });
+    assert.deepEqual(open.body.data, { active: true, id: open.body.data.id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0 });
     await new Promise((r) => setTimeout(r, 1600));
     const state = await fetch(`http://${base}/v1/state`).then((r) => r.json());
     assert.equal(state.data.players.length, 4);

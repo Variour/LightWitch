@@ -33,7 +33,7 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `features` | sorted list of what the gateway can do, see below |
 | `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
 | `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
-| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101" |
+| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101", or the gateway's answer while it refuses the connection (a hub after "Laptop trennen") |
 
 | Feature | The gateway |
 |---|---|
@@ -57,8 +57,11 @@ know.
 
 ### `session.state`
 
-`{active, login, channel, anonymity, ask, admission, fleet}` whenever one
-of them changes. `anonymity`: `hidden` or `secret`, null without a session.
+`{active, id, login, channel, anonymity, ask, admission, fleet}` whenever
+one of them changes. `id`: the session's number on the gateway (1-65535),
+the same after a restart of the bridge or the client while the gateway keeps
+the session; a client compares it to continue its own state. Null without a
+session. `anonymity`: `hidden` or `secret`, null without a session.
 `ask`: true while the players are asked to choose name or anonymous
 ([`session.ask`](commands.md#sessionask)). `admission`: `auto` or `manual`
 ([Admission](commands.md#admission)), null without a session. `fleet`: the
@@ -290,9 +293,10 @@ orientation (`upright`, `sideways`, `sideways-left`, `flat`).
 
 ### `gateway.restarted`
 
-`{round}`: the gateway restarted and lost the session. The bridge has sent
-the session and the running round again (`round`: its id, or null) and the
-review if it was on. Treat a buzz ranking of that round as invalid.
+`{round}`: the gateway restarted. It lost the session, or took it up again
+from its memory without the running round. The bridge has sent the session
+and the running round again (`round`: its id, or null) and the review if it
+was on. Treat a buzz ranking of that round as invalid.
 
 ### `gateway.key`
 
@@ -322,7 +326,7 @@ as usual. `done: false`: a wish for the client's next step.
 | `login` | true | `on`: the hub opened or closed login |
 | `ask` | true | `on`: the hub asks the anonymous buzzers for name or anonymous (a player leaves anonymous only by its own press; asking opens login), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
-| `end` | true | the hub ended the session after its own confirmation |
+| `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
 | `start` | true | `round`, `preset` (`choice` with 2-4 answers, `buzz`, `scale` 1-10), `answers` (choice), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 

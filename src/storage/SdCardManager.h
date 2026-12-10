@@ -172,6 +172,17 @@ class SdCardManager {
         begin();
     }
 
+    // Mounts the card again while the firmware runs: after it was pulled or
+    // put in (the hub's session log). Not while a computer has it.
+    bool remount() {
+        if (_hostOwned) return false;
+#if BL_SD_CARD_HW
+        if (_mounted) BL_SD_FS.end();
+#endif
+        _mounted = false;
+        return begin();
+    }
+
     // The card's file system while the firmware may use it, else nullptr.
     // For folders on the card (the hub's quiz catalog in /fragen).
     fs::FS* fs() {

@@ -56,7 +56,9 @@ round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
 a button sent something. At the far right sits the logo (the card's, else
 the ring); tapping it opens Info: what the hub does, its firmware, role,
-network, SD card and whether a laptop is connected. Rows that open a choice
+network, SD card and which program is on the cable (Konsole, Brücke, or the
+name it gives). SD! left of the logo says that the session log could not
+write a row; Info then shows "steckt, Fehler". Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
 from the card ("Löwe"), else the name from their network name.
@@ -87,7 +89,10 @@ for a teacher device. Anonymous devices stay neutral with their number.
 
 The hub counts its rounds 1, 2, 3 in the session. It stores the session:
 after a restart it continues the same session, the devices come back with
-their numbers and the rounds go on counting.
+their numbers and the rounds go on counting. When within a minute after
+the restart no device of the session comes back and no console sends it,
+the hub ends the session and closes its folder in the session log (owner,
+2026-12-08).
 
 For a spontaneous session without prepared questions, ask the question
 aloud or write the answers on the board and pick the matching round: Ja /
@@ -178,6 +183,10 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 `gespielt.txt` lists the session's catalog questions, one hash of the round
 id per line. On the ESP32-S3 hub eject the drive on the laptop before the
 session, so the hub can write to the card.
+
+When a row cannot be written, the header shows SD! and the hub tries again
+every 5 seconds; after the first failure it mounts the card again. A card
+put in while the hub runs: Info, "SD neu einlesen".
 
 ### Battery of the devices
 
@@ -283,9 +292,18 @@ only as a power supply. While that session runs:
   lines stay off the cable ([usb-link.md](usb-link.md), "The hub's own
   session")
 - "Sitzung beenden" at the hub ends it. The console then takes the cable
-  again with its own session, if it has one.
+  again with its own session, if it has one, and opens login for the
+  devices.
 
 A session the hub started keeps this after a restart of the hub.
+
+"Sitzung beenden" at the hub also ends a session the console started, and
+the hub keeps that end: a console that was away (cable out, laptop asleep)
+ends the session when it comes back instead of opening it again.
+
+Info names the program on the cable and offers "Laptop trennen": the cable
+stays closed for 60 seconds, for example when a forgotten program on the
+laptop holds it. Close that program on the laptop within that time.
 
 ### Set up the network
 

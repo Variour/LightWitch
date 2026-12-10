@@ -1818,7 +1818,15 @@ void loop() {
         }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
+        // Who is on the cable, the SD card and the session log (Info, header).
+        strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));
+        uint32_t linkClosed = gameSession.link()->closedMs(now);
+        hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
+        hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;
+        hubView.logFail = hubLog->failed();
         hubLog->tick(hubView, now);
+        // A row failed on the card the hub had: it may be pulled, look again.
+        if (hubLog->takeRemount() && _sdCard.remount()) hubLog->retryNow();
         hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
@@ -1882,6 +1890,10 @@ void loop() {
                     hubSync->setName(name);
                     Logger::i("[hub] name %s", name);
                 }
+            } else if (c.kind == display::HubCmd::Kind::LaptopOff)
+                gameSession.link()->closeFor(60000, now);
+            else if (c.kind == display::HubCmd::Kind::SdRemount) {
+                if (_sdCard.remount()) hubLog->retryNow();
             } else
                 hubGame.handle(c, now);
         };
