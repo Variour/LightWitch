@@ -311,6 +311,13 @@ Info names the program on the cable and offers "Laptop trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
+When the laptop leaves a session of the console's (owner, 2026-12-11: cable
+out, console or bridge closed, 10 s without a line), every page shows
+"Laptop getrennt" with the seconds left on a ring. The hub ends the session
+after 30 s. "Offen halten" keeps it: the hub leads it until the laptop is
+back. "Sofort beenden" ends it at once. A laptop that comes back within the
+30 s takes the session again.
+
 ### Settings of the console
 
 A console that publishes its settings (owner, 2026-12-10, for example

@@ -142,6 +142,10 @@ struct HubView {
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
+    // The laptop left a session of the console's (owner, 2026-12-11):
+    // seconds until the hub ends it, 0 = no laptop left.
+    static constexpr uint8_t kLaptopGoneS = 30;
+    uint8_t laptopGoneS = 0;
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -539,6 +543,7 @@ struct HubCmd {
         RoomColor,  // a: game::room colour of this hub's room (main hub)
         // a: 1 this main hub keeps its own room beside other main hubs, 0 not
         OwnRoom,
+        KeepOpen,  // the laptop left: the session goes on at the hub (laptopGoneS)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

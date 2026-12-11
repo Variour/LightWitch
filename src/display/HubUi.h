@@ -2128,6 +2128,11 @@ class HubUi {
             _drawCallBanner(v);
         else
             _drawStrip(v);
+        if (v.laptopGoneS) {
+            _drawLaptopGone(v);
+            _drawTabs(v);
+            return;
+        }
         if (v.keyInLen || v.keyInDone) {
             _drawKeyIn(v);
             _drawTabs(v);
@@ -5309,6 +5314,33 @@ class HubUi {
         Hit* h = _button(kPad + half + 8, kTabY - 72, half, 56, _confirmKey,
                          gone ? Btn::Wrong : Btn::Primary, Act::Cmd);
         if (h) h->cmd = _confirmCmd;
+    }
+
+    // The laptop left a session of the console's (owner, 2026-12-11): over
+    // every page and sheet the seconds to the session's end on a ring, until
+    // a key is tapped or the laptop is back.
+    void _drawLaptopGone(const HubView& v) {
+        char buf[72];
+        _textL(kFontTitle, kPad, kBodyY + 36, "Laptop getrennt", _c.text);
+        snprintf(buf, sizeof(buf), "Kommt der Laptop nicht zurück, endet Sitzung %u von selbst.",
+                 v.sessionId);
+        _wrap(kFontBody, kPad, kSubY + 4, W - 2 * kPad, 22, buf, _c.text2);
+        const int16_t cx = W / 2, cy = kBodyY + 166, out = 58, in = 48;
+        const uint8_t full = HubView::kLaptopGoneS;
+        const uint8_t lit = (uint8_t)((8U * v.laptopGoneS + full - 1) / full);
+        for (uint8_t i = 0; i < 8; i++)
+            _segment(cx, cy, out, in, i * 45.0f + 7, i * 45.0f + 38, i < lit ? _c.accent : _c.line);
+        snprintf(buf, sizeof(buf), "%u", v.laptopGoneS);
+        _textC(kFontNum, cx, cy + 10, buf, _c.text);
+        _textC(kFontSmall, cx, cy + 32, "Sekunden", _c.muted);
+        _wrap(kFontSmall, kPad, cy + 86, W - 2 * kPad, 18,
+              "Offen halten: Der Hub führt die Sitzung weiter, bis der Laptop zurück ist.",
+              _c.muted);
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        _cmdButton(kPad, kTabY - 72, half, 56, "Sofort beenden", Btn::Secondary,
+                   _cmd(HubCmd::Kind::SessionEnd));
+        _cmdButton(kPad + half + 8, kTabY - 72, half, 56, "Offen halten", Btn::Primary,
+                   _cmd(HubCmd::Kind::KeepOpen));
     }
 
     // ── Teacher ──────────────────────────────────────────────────────────────

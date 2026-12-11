@@ -54,6 +54,11 @@ do not.
 - `game` and `fleet` need a `hello` first; without it they get the error `no_hello`.
 - While the link is open, log lines stay off the port. The link closes after
   10 s without a line; send `link ping` every few seconds to keep it open.
+- A hub ends a session of the console's 30 s after the link closed (`link
+  bye`, 10 s without a line, "Laptop trennen"), unless the console sends
+  `link hello` again or "Offen halten" at the hub keeps it (owner,
+  2026-12-11). End the session with `game end` before `link bye` when the
+  console quits on purpose.
 - At boot the device sends `{"ns":"link","ev":"boot"}` once, on a line of
   its own. Its link is closed then: a host that kept the port open across the
   restart sends `link hello` again.
@@ -480,7 +485,7 @@ carry them out in the console.
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
 | `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
 | `{"ns":"game","ev":"hub","did":"mode","anonymity":"secret"}` | set the anonymity mode (`hidden` or `secret`) |
-| `{"ns":"game","ev":"hub","did":"end","session":4711}` | ended session 4711, after a confirmation on the hub or one minute after a restart without a device or console coming back |
+| `{"ns":"game","ev":"hub","did":"end","session":4711}` | ended session 4711, after a confirmation on the hub, one minute after a restart without a device or console coming back, or 30 s after the link closed |
 | `{"ns":"game","ev":"hub","do":"next"}` | Weiter pressed |
 | `{"ns":"game","ev":"hub","do":"back"}` | Zurück pressed |
 
