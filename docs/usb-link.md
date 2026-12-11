@@ -1385,6 +1385,10 @@ The beat of a device in direct mode, timed and rated on the device.
     edge fades over two LEDs, an edge LED switches on at 2 steps or more.
 - The battery level shows only on a key press: outside a session the centre
   key (every board) or R2 (side keys) shows it on the column for 3 s.
+- Every view of the battery level (key press, charging, full, switched off)
+  runs as one even gradient from red at LED1 to green, at every brightness:
+  it shows at 4 LED steps or more, and each LED shows its colour as it is
+  (fractions on the output grid of the temporal dithering).
 - `standby` ends in ESP deep sleep once the battery is at 80 % or below
   (without a battery percentage: VBAT at or below 4.02 V). In sleep the
   device wakes on BUZZ, UP, DOWN, LEFT, ENTER or POWER, and every 60 s on a

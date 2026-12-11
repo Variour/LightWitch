@@ -5,6 +5,7 @@
 #include "../game/GameConfig.h"
 #include "../game/GameTypes.h"
 #include "../led/Dither.h"
+#include "../led/TemporalDither.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 
@@ -17,10 +18,9 @@
 // Fades (the idle breath of the own colours, the charging glow, the gateway
 // pulse) run at a fine level with 8 fractional bits and are dithered by
 // chain index (led/Dither.h), so at low brightness they glide instead of
-// stepping (Timo, 2026-11-10). The level's colours rest at whole LED values,
-// rounded per channel, so its hue runs in order from LED1 at every
-// brightness (columnColor()); a glow fades between two such values, dithered,
-// so it starts and ends on the LEDs' resting values.
+// stepping (Timo, 2026-11-10). The battery level carries fractions of an LED
+// step on the output grid of the temporal dithering (dither::onGrid), so it
+// runs as one even gradient from LED1 at every brightness (columnFine()).
 namespace fleet {
 
 using game::Rgb;
@@ -68,11 +68,6 @@ struct ChargeView {
     int16_t ibatMa = 0;      // charge current, + = charging
 };
 
-inline Rgb levelRounded(Rgb c, uint8_t lvl) {
-    return {(uint8_t)((c.r * lvl + 127) / 255), (uint8_t)((c.g * lvl + 127) / 255),
-            (uint8_t)((c.b * lvl + 127) / 255)};
-}
-
 // Raised cosine from lo up to hi and back, one cycle per period, as a fine
 // level (led/Dither.h).
 inline uint16_t softPulse(uint32_t now, uint32_t period, uint16_t lo, uint16_t hi) {
@@ -88,12 +83,17 @@ inline Rgb levelFine(Rgb c, uint16_t lvl, uint8_t led) {
             dither::channel(dither::scale(c.b, lvl), led)};
 }
 
-// From a at w = 0 to b at w = 256, per channel, dithered on chain LED led.
-inline Rgb blendFine(Rgb a, Rgb b, uint16_t w, uint8_t led) {
-    auto ch = [&](uint8_t x, uint8_t y) {
-        return dither::channel((uint16_t)((int32_t)x * 256 + ((int32_t)y - x) * w), led);
-    };
-    return {ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)};
+// A pixel with 8 fractional bits per channel (0-65280 for 0-255, Dither.h),
+// for LedDriver::setPixelFine: the driver shows the fractions over time.
+struct RgbFine {
+    uint16_t r = 0, g = 0, b = 0;
+};
+
+// c with whole LED values as a fine pixel.
+inline RgbFine whole(Rgb c) { return {dither::fine(c.r), dither::fine(c.g), dither::fine(c.b)}; }
+
+inline void clearFrame(RgbFine* px) {
+    for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = RgbFine{};
 }
 
 // Level LED n (0 = the first LED of the level): red through yellow to green.
@@ -103,79 +103,96 @@ inline Rgb columnGradient(uint8_t n) {
     return Rgb{(uint8_t)(510 - t), 255, 0};
 }
 
-// Level LED n at lvl: columnGradient(n) rounded per channel, so along the
-// level each channel changes in order, at every brightness (Timo,
-// 2026-12-08).
-inline Rgb columnColor(uint8_t n, uint8_t lvl) { return levelRounded(columnGradient(n), lvl); }
+// Level LED n at the fine level lvl: columnGradient(n), each channel on the
+// output grid (dither::onGrid), so every LED shows its colour as it is and
+// along the level each channel changes in order (Timo, 2026-12-08 and
+// 2026-12-11).
+inline RgbFine columnFine(uint8_t n, uint16_t lvl) {
+    Rgb c = columnGradient(n);
+    return {dither::onGrid(dither::scale(c.r, lvl)), dither::onGrid(dither::scale(c.g, lvl)), 0};
+}
 
-// percent of lvl, at least min.
-inline uint8_t shareOf(uint8_t lvl, uint8_t percent, uint8_t min) {
-    uint8_t v = (uint8_t)((uint16_t)lvl * percent / 100);
+// From a at w = 0 to b at w = 256, each channel on the output grid.
+inline RgbFine blendFine(RgbFine a, RgbFine b, uint16_t w) {
+    auto ch = [&](uint16_t x, uint16_t y) {
+        return dither::onGrid((uint16_t)((int32_t)x + (((int32_t)y - x) * w) / 256));
+    };
+    return {ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)};
+}
+
+// percent of lvl as a fine level, at least min.
+inline uint16_t shareOf(uint8_t lvl, uint8_t percent, uint16_t min) {
+    uint16_t v = (uint16_t)((uint32_t)dither::fine(lvl) * percent / 100);
     return v < min ? min : v;
 }
 
-// The level while not charging: kLevelBarPercent of lvl, at least 1.
-inline uint8_t barLevel(uint8_t lvl) { return shareOf(lvl, kLevelBarPercent, 1); }
+// The fewest steps any view of the level shows (kLevelMinSteps), fine.
+static constexpr uint16_t kLevelMin = (uint16_t)(kLevelMinSteps << 8);
+
+// The level while not charging: kLevelBarPercent of lvl, at least kLevelMin.
+inline uint16_t barLevel(uint8_t lvl) { return shareOf(lvl, kLevelBarPercent, kLevelMin); }
 
 // The charged LEDs while charging and when full: kChargeFillPercent of lvl,
-// at least 1.
-inline uint8_t chargeFillLevel(uint8_t lvl) { return shareOf(lvl, kChargeFillPercent, 1); }
+// at least kLevelMin.
+inline uint16_t chargeFillLevel(uint8_t lvl) { return shareOf(lvl, kChargeFillPercent, kLevelMin); }
 
 // Peak of the glowing LEDs while charging: kChargeGlowPercent of lvl, at
 // least one step above the fill.
-inline uint8_t chargeGlowLevel(uint8_t lvl) {
-    return shareOf(lvl, kChargeGlowPercent, (uint8_t)(chargeFillLevel(lvl) + 1));
+inline uint16_t chargeGlowLevel(uint8_t lvl) {
+    return shareOf(lvl, kChargeGlowPercent, (uint16_t)(chargeFillLevel(lvl) + 256));
+}
+
+// The switched-off view: kOffLevel, at least kLevelMin.
+inline uint16_t offLevel() {
+    return dither::fine(kOffLevel) < kLevelMin ? kLevelMin : dither::fine(kOffLevel);
+}
+
+// Peak of its last LED while charging: kOffTipLevel, at least one step above.
+inline uint16_t offTipLevel() {
+    uint16_t min = (uint16_t)(offLevel() + 256);
+    return dither::fine(kOffTipLevel) < min ? min : dither::fine(kOffTipLevel);
 }
 
 // Battery level on the column at barLevel(lvl), filling from LED1, red at
-// LED1 to green at the USB-C end (columnColor), status dot at barLevel(lvl)
+// LED1 to green at the USB-C end (columnFine), status dot at barLevel(lvl)
 // in the colour of the level's last LED. While the battery charges with at
 // least kFlowMinMa, the level shows at chargeFillLevel(lvl) and its last
 // kChargeGlowLeds LEDs glow up together to chargeGlowLevel(lvl) once per
 // kTipGlowMs.
-inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, Rgb* px, uint8_t lvl) {
+inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px, uint8_t lvl) {
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     if (n == 0) return;
     bool charging = ibatMa >= kFlowMinMa;
-    uint8_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
-    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnColor(i, fill);
+    uint16_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
+    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnFine(i, fill);
     if (charging) {
         uint16_t w = softPulse(now, kTipGlowMs, 0, 256);
-        uint8_t glow = chargeGlowLevel(lvl);
+        uint16_t glow = chargeGlowLevel(lvl);
         uint8_t from = n > kChargeGlowLeds ? (uint8_t)(n - kChargeGlowLeds) : 0;
-        for (uint8_t i = from; i < n; i++) {
-            uint8_t led = columnLedFromLed1(i);
-            px[led] = blendFine(columnColor(i, fill), columnColor(i, glow), w, led);
-        }
+        for (uint8_t i = from; i < n; i++)
+            px[columnLedFromLed1(i)] = blendFine(columnFine(i, fill), columnFine(i, glow), w);
     }
-    px[game::kStatusDot] = levelRounded(columnGradient(n - 1), barLevel(lvl));
+    px[game::kStatusDot] = columnFine(n - 1, barLevel(lvl));
 }
 
 // LEDs switched off with a key, on USB: the level on the column at
-// kOffLevel, filling from LED1 towards USB-C, red at LED1 to green at the
+// offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
 // USB-C end (Timo, 2026-11-09). While charging, the last LED of the level
-// pulses up to kOffTipLevel. Ring and status dot stay dark.
-inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, Rgb* px) {
+// pulses up to offTipLevel(). Ring and status dot stay dark.
+inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, RgbFine* px) {
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
-    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnColor(i, kOffLevel);
-    if (charging && n > 0) {
-        uint8_t led = columnLedFromLed1(n - 1);
-        px[led] = blendFine(columnColor(n - 1, kOffLevel), columnColor(n - 1, kOffTipLevel),
-                            softPulse(now, kTipGlowMs, 0, 256), led);
-    }
+    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnFine(i, offLevel());
+    if (charging && n > 0)
+        px[columnLedFromLed1(n - 1)] =
+            blendFine(columnFine(n - 1, offLevel()), columnFine(n - 1, offTipLevel()),
+                      softPulse(now, kTipGlowMs, 0, 256));
 }
 
 static_assert(kLookLeds == game::kScoreCount, "one look colour per column LED");
-
-// A pixel with 8 fractional bits per channel (0-65280 for 0-255, Dither.h),
-// for LedDriver::setPixelFine: the driver shows the fractions over time.
-struct RgbFine {
-    uint16_t r = 0, g = 0, b = 0;
-};
 
 // A fine frame as whole LED values, dithered by chain index (Dither.h).
 inline void wholeFrame(const RgbFine* f, Rgb* px) {
@@ -364,30 +381,29 @@ inline void renderGateway(const Look& look, uint32_t now, uint8_t lvl, Rgb* px) 
 }
 
 // Charging mode at lvl. Charging: renderLevel(). Full: whole column in
-// columnGradient at chargeFillLevel(lvl), status dot green at lvl, after
+// columnFine at chargeFillLevel(lvl), status dot green at lvl, after
 // kFullColumnMs only the dot.
 // Fault: ring blinks red, column off, status dot red.
-inline void renderCharging(const ChargeView& v, uint32_t now, Rgb* px, uint8_t lvl) {
+inline void renderCharging(const ChargeView& v, uint32_t now, RgbFine* px, uint8_t lvl) {
     using game::Color;
     clearFrame(px);
     if (v.charge == Charge::Fault) {
-        Rgb red = level(game::colorRgb(Color::Red), lvl);
+        RgbFine red = whole(level(game::colorRgb(Color::Red), lvl));
         if (now % kFaultBlinkMs < kFaultBlinkMs / 2)
             for (uint8_t i : game::kRingLeds) px[i] = red;
         px[game::kStatusDot] = red;
         return;
     }
     if (v.charge == Charge::Full) {
-        Rgb green = level(game::colorRgb(Color::Green), lvl);
         if (v.fullForMs < kFullColumnMs)
             for (uint8_t i = 0; i < game::kScoreCount; i++)
-                px[columnLedFromLed1(i)] = columnColor(i, chargeFillLevel(lvl));
-        px[game::kStatusDot] = green;
+                px[columnLedFromLed1(i)] = columnFine(i, chargeFillLevel(lvl));
+        px[game::kStatusDot] = whole(level(game::colorRgb(Color::Green), lvl));
         return;
     }
     if (v.battery == kNoBattery) {
         px[game::kStatusDot] =
-            level(game::colorRgb(Color::White), slowPulse(now, kTipPulseMs, lvl));
+            whole(level(game::colorRgb(Color::White), slowPulse(now, kTipPulseMs, lvl)));
         return;
     }
     renderLevel(v.battery, v.ibatMa, now, px, lvl);

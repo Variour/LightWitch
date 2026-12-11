@@ -569,13 +569,22 @@ class FleetManager {
             fleet::clearFrame(px);
         else if (_updResult != fleet::UpdateResult::None)
             fleet::renderUpdateResult(_updResult, (uint8_t)_upd.error, now, px, _displayLevel());
-        else if (_batteryOverlay())
-            fleet::renderLevel(_batteryPercent(), _ibatMa(), now, px, _displayLevel());
-        else if (_offLevel())
-            fleet::renderOffLevel(_batteryPercent(), _charge == fleet::Charge::Charging, now, px);
-        else if (_ps.state() == fleet::State::Charging && !_weakNow() && !_ledsSwitchedOff())
-            fleet::renderCharging(_chargeView(now), now, px, _displayLevel());
-        else if (_gatewayShowing())
+        else if (_batteryOverlay()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderLevel(_batteryPercent(), _ibatMa(), now, f, _displayLevel());
+            _showFine(f);
+            return;
+        } else if (_offLevel()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderOffLevel(_batteryPercent(), _charge == fleet::Charge::Charging, now, f);
+            _showFine(f);
+            return;
+        } else if (_ps.state() == fleet::State::Charging && !_weakNow() && !_ledsSwitchedOff()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderCharging(_chargeView(now), now, f, _displayLevel());
+            _showFine(f);
+            return;
+        } else if (_gatewayShowing())
             fleet::renderGateway(_look, now, _displayLevel(), px);
         else if (_idle) {
             _renderCalm(now);
@@ -864,9 +873,7 @@ class FleetManager {
         }
         fleet::RgbFine px[game::kLedCount];
         _calm.frame(a, b, _batteryPercent(), _displayLevel(), now, px);
-        for (uint16_t i = 0; i < game::kLedCount; i++)
-            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
-        _led->show();
+        _showFine(px);
     }
 
     // Stores the device's own colours (count 0 removes them) and shows them
@@ -920,6 +927,12 @@ class FleetManager {
 
     void _show(const game::Rgb* px) {
         for (uint16_t i = 0; i < game::kLedCount; i++) _led->setPixel(i, px[i].r, px[i].g, px[i].b);
+        _led->show();
+    }
+
+    void _showFine(const fleet::RgbFine* px) {
+        for (uint16_t i = 0; i < game::kLedCount; i++)
+            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
         _led->show();
     }
 

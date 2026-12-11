@@ -210,9 +210,14 @@ static constexpr uint32_t kTipPulseMs = 2000;  // firmware: slow pulse of the co
 // kChargeGlowLeds LEDs glow up together per kTipGlowMs to kChargeGlowPercent
 // of lvl. A full column shows at the fill level.
 // Timo (2026-11-28): the level shows at kLevelBarPercent of lvl, as bright as
-// the free answer keys (game::kLevelFree). Every share is at least one LED
-// step, the glow one step above the fill.
+// the free answer keys (game::kLevelFree). The glow peaks one step above the
+// fill.
+// Timo (2026-12-11): the level looks the same at every brightness, one even
+// run from red to green. Every view of it (R2 or centre key, charging, full,
+// switched off) shows at least kLevelMinSteps LED steps: from there the 24
+// LEDs show at least 22 shades of the run (dither::onGrid).
 static constexpr uint8_t kLevelBarPercent = 40;
+static constexpr uint8_t kLevelMinSteps = 4;
 static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from this current
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
@@ -256,7 +261,7 @@ static constexpr uint8_t kCalmEdgeMinSteps = 2;
 // shows the level at about 1 %, filling from LED1, red at LED1 to green at
 // the USB-C end.
 // While charging, the last LED of the level pulses slowly. 1/255 is the
-// smallest step of the LEDs.
+// smallest step of the LEDs. The view shows at least kLevelMinSteps.
 static constexpr uint8_t kOffLevel = 2;       // about 0.8 %
 static constexpr uint8_t kOffTipLevel = 5;    // firmware: pulse peak, about 2 %
 static constexpr uint32_t kTipGlowMs = 3000;  // firmware: one glow of the last LED
