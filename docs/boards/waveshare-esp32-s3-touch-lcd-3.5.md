@@ -66,19 +66,20 @@ VID 303a / PID 1001, with:
   by the vendor ID, as before. The link writes through its own 4 KB queue
   (`src/game/UsbCdcTx.h`) because TinyUSB's CDC send FIFO is 64 bytes on the
   ESP32-S3, and it does not need DTR.
-- a mass storage drive with the raw sectors of the SD card
+- a read-only mass storage drive with the raw sectors of the SD card
   (`src/storage/UsbDrive.h`, `FEATURE_USB_DRIVE`).
 
 Who has the card:
 
-1. The firmware from start until the computer has set up the USB device.
-   The firmware checks the card for an update first.
-2. The computer, while the drive is mounted. The firmware leaves the card
-   alone (`SdCardManager::present()` is false).
-3. The firmware again after an eject (SCSI START STOP UNIT) or when the
-   AXP2101 reports no USB power three times in a row (1.5 s). It mounts the
-   card afresh and checks it for `firmware-esp32s3-hub.bin`. The drive
-   returns with the next USB connection.
+1. The firmware from start. It checks the card for an update first.
+2. The computer after "An Laptop" on the Hub tab (`UsbDrive::offer()`,
+   shown while a computer has set up the USB device), while the drive is
+   mounted. The firmware leaves the card alone (`SdCardManager::present()`
+   is false).
+3. The firmware again after an eject (SCSI START STOP UNIT), when the
+   computer goes away or when the AXP2101 reports no USB power three times
+   in a row (1.5 s). It mounts the card afresh. The card stays with the
+   firmware until the next "An Laptop".
 
 Insert the card before the hub starts. The drive runs at USB full speed.
 

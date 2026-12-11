@@ -259,6 +259,7 @@ struct HubView {
     const char* group = "";
     bool groupCard = false;
     bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
+    bool cardOffer = false;     // S3 hub: a computer is connected and can get the card
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -559,6 +560,7 @@ struct HubCmd {
         // a: 1 this main hub keeps its own room beside other main hubs, 0 not
         OwnRoom,
         KeepOpen,  // the laptop left: the session goes on at the hub (laptopGoneS)
+        CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

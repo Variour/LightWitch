@@ -56,8 +56,8 @@ of `SD_MMC`. `main.cpp` starts the card after the hub display on both hubs.
 
 On both hubs `src/update/SdUpdate.h` installs a firmware file from the card,
 and on the S3 hub `src/storage/UsbDrive.h` lends the card's raw sectors to a
-computer as a USB drive (`SdCardManager::setHostOwned()`, `readSector()`,
-`writeSector()`: SDMMC only).
+computer as a read-only USB drive (`SdCardManager::setHostOwned()`,
+`readSector()`: SDMMC only).
 
 ## Scope: storage only, WAV only, flat layout
 

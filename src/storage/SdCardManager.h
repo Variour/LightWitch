@@ -120,7 +120,7 @@ inline SpiSdFs SdSpi;
 class SdCardManager {
    public:
     static constexpr bool kHwSupported = BL_SD_CARD_HW != 0;
-    // Raw sectors (readSector/writeSector) are there.
+    // Raw sectors (readSector) are there.
     static constexpr bool kRawAccess = BL_SD_CARD_HW == 1;
 
     // Attempts to mount the card. Safe to call unconditionally: a no-op
@@ -305,16 +305,6 @@ class SdCardManager {
     bool readSector(uint32_t sector, uint8_t* buf) {
 #if BL_SD_CARD_HW == 1
         return _mounted && SD_MMC.readRAW(buf, sector);
-#else
-        (void)sector;
-        (void)buf;
-        return false;
-#endif
-    }
-
-    bool writeSector(uint32_t sector, uint8_t* buf) {
-#if BL_SD_CARD_HW == 1
-        return _mounted && SD_MMC.writeRAW(buf, sector);
 #else
         (void)sector;
         (void)buf;
