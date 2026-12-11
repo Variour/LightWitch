@@ -269,6 +269,7 @@ with `hidden: true`, or not at all in the mode `secret`
 |---|---|
 | `hub.setAvatar(player, avatar)` | [`player.avatar`](commands.md#playeravatar); `avatar` null takes it away; rejects with code `taken` if another player has it |
 | `hub.setLooks(looks)` | [`avatar.looks`](commands.md#avatarlooks); resolves with `{looks}` |
+| `hub.setRole(player, {operator, kid})` | [`player.role`](commands.md#playerrole); a role left out stays; resolves with `{player, operator, kid}`, rejects with code `anonymous` for an operator who plays anonymously |
 
 Players pick avatars in a [`pick`](rounds.md#pick-everyone-picks-an-avatar)
 round; each player in `hub.state.players` carries its `avatar`. These need a

@@ -450,6 +450,24 @@ class Hub:
         """
         return self.cmd("player.avatar", {"player": player, "avatar": avatar})
 
+    # ── Roles ────────────────────────────────────────────────────────────────
+    def set_role(
+        self, player: int, *, operator: bool | None = None, kid: bool | None = None
+    ) -> dict[str, Any]:
+        """Set the roles of ``player`` for the session (``player.role``).
+
+        ``operator`` operates the application between rounds, ``kid`` marks
+        a child the application balances for; ``None`` keeps a role. Raises
+        :class:`ApiError` with code ``anonymous`` for an operator who plays
+        anonymously.
+        """
+        args: dict[str, Any] = {"player": player}
+        if operator is not None:
+            args["operator"] = operator
+        if kid is not None:
+            args["kid"] = kid
+        return self.cmd("player.role", args)
+
     def set_looks(self, looks: Mapping[int | str, Mapping[str, Any] | None]) -> Any:
         """Set how avatars look on the LEDs (``avatar.looks``).
 
