@@ -50,7 +50,7 @@ The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Live | the session: login, rounds, results; "Sitzung starten" and "Quiz starten" outside a session |
+| Live | the session: login, rounds, results; outside a session "Sitzung starten" and "Quiz starten", which start a session of the hub's own without a laptop ("Startet hier am Hub, auch ohne Laptop.") |
 | Geräte | every device in reach and in the session, with its state; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
 | Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness (kept after a restart) and Figuren (Fest or Wählen) |
 
@@ -58,7 +58,8 @@ The header names the session and opens its sheet (login, teachers, end,
 what anonymous means: Verborgen or Geheim). At the right it shows the
 round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
-a button sent something. At the far right sits the logo (the card's, else
+a button sent something. LAPTOP beside the session says that a program
+talks to the hub over the cable (console, bridge). At the far right sits the logo (the card's, else
 the ring); tapping it opens Info: what the hub does, its firmware, role,
 network, SD card and which program is on the cable (Konsole, Brücke, or the
 name it gives). SD! left of the logo says that the session log could not
@@ -237,7 +238,7 @@ runs its quizzes, and the hub hides the quiz mode.
    SD card (`/fragen` with its `.json` files) and switch the hub on. On the
    ESP32-S3 hub copy it to the USB drive and eject the drive. Put a group's
    own questions (same format) into the group's `fragen` folder.
-2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
+2. On the Live tab tap "Quiz starten" (next to "Sitzung starten" or between
    rounds) or "Frage aus dem Katalog" in the round picker, pick the level
    and a category. "Alle Kategorien" mixes every
    category except the IT specialist ones and skips the last three
@@ -252,8 +253,8 @@ runs its quizzes, and the hub hides the quiz mode.
    read out or to draw on the board. The centre counts who has answered.
 5. "Auflösen" closes the question and shows the right answer and the
    solution, "Nächste Frage" asks the next one, "Andere Runde" picks a round
-   of another kind (and ends the quiz mode), "Stopp" ends the quiz mode and
-   keeps the session. The teacher device runs the same steps, see "Teacher
+   of another kind (and ends the quiz mode), "Quiz beenden" ends the quiz mode
+   and keeps the session. The teacher device runs the same steps, see "Teacher
    device".
 
 A question counts as played once it was asked and the hub went on after
@@ -286,8 +287,8 @@ session in the group's sheet (see "Groups on the SD card").
 ### At the laptop
 
 With the console connected (owner, 2026-12-08), Live says "Laptop
-verbunden": start the session in the console on the laptop. "Sitzung hier"
-and "Quiz hier" start one at the hub anyway, for example with the laptop
+verbunden": the console on the laptop starts its session. "Sitzung am Hub"
+and "Quiz am Hub" start one at the hub anyway, for example with the laptop
 only as a power supply. While that session runs:
 
 - the hub leads it as without a laptop; Live says "Der Laptop wartet, bis
@@ -314,7 +315,7 @@ laptop holds it. Close that program on the laptop within that time.
 A console that publishes its settings (owner, 2026-12-10, for example
 whether players vote for topics) shows them at the hub:
 
-- The header shows three sliders in place of "KONSOLE": a tap opens the
+- The header shows three sliders in place of "LAPTOP": a tap opens the
   settings on every page. On Live without a session the line "KONSOLE" does
   the same.
 - Each setting is a row with its name and value: a switch, or minus and plus
@@ -357,9 +358,9 @@ Tap a device on the Geräte tab:
 |---|---|
 | Blinken | blinks amber for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
-| Als Lehrer / Als Spieler | becomes the teacher device, or a player again |
-| Anonym | plays anonymously in this session |
-| Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again |
+| Als Lehrer / Wieder Spieler | becomes the teacher device, or a player again |
+| Anonym schalten | plays anonymously in this session |
+| Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again ("Lage: wie Runde") |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
 | Herholen | shown for a device that plays in another room ("spielt bei Hubi (Gelb)"): after a confirmation it leaves the session there and joins this one ([Rooms](#rooms)) |
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
