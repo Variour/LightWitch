@@ -56,10 +56,16 @@ const base = `${host.includes(':') ? `[${host}]` : host}:${addr.port}`;
 console.log(`Buzzer API v1 on ws://${base}/v1 and http://${base}/v1/cmd/<name>`);
 console.log(`Playground: http://${base}/`);
 
+let stopping = false;
 const shutdown = async () => {
+  if (stopping) return;
+  stopping = true;
   await bridge.stop();
   await srv.close();
   process.exit(0);
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// Closing the terminal window: end the link with `link bye` as well, so the
+// hub shows at once that the laptop left.
+process.on('SIGHUP', shutdown);
