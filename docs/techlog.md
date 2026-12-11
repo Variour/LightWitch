@@ -156,7 +156,10 @@ without a card the hub keeps the newest minutes until one is there.
 - `latenz`: every minute with presses, one row per mesh depth (1-5 hops,
   `Weg unbekannt`): mean and highest time from a press to its arrival at the
   bridge, and the number of presses. The rows name no device.
-- Events, at once: `hub` (hub started, reset reason, firmware), `sitzung`
+- Events, at once: `hub` (hub started, reset reason, firmware), `absturz`
+  (S3 hub after a panic: reason, core and PC, then the backtrace, 8
+  addresses a row; decode them with `xtensa-esp32s3-elf-addr2line -pfiaC -e
+  firmware.elf` of the same build), `sitzung`
   (started, ended), `konsole` (connected, disconnected), `funk` (session
   channel), `neu`, `weg`, `zurück`, `zustand`, `neustart` (uptime went back,
   with the reset reason), `update` (firmware changed, update error such as

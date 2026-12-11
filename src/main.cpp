@@ -95,6 +95,8 @@ static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
 
 // The technical log on the SD card (docs/techlog.md), makeLarge().
 static display::HubTechLog* hubTechLog = nullptr;
+// The last panic over the restart, for the technical log (HubCrash.h).
+RTC_NOINIT_ATTR display::HubCrash display::hubCrash;
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -802,6 +804,9 @@ void setup() {
 #endif
     Serial.begin(115200);
     Logger::addSink(serialSink);
+#if FEATURE_DISPLAY
+    display::hubCrashBegin();
+#endif
 
     if (!LittleFS.begin(true, "/littlefs", 10, "littlefs")) {
         Logger::e("[fs] mount failed");
