@@ -64,8 +64,10 @@ static constexpr uint8_t kIdMaxLen = 16;           // fixed v0: string `id` leng
 static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffer of about 4 KB
 // firmware: USB receive buffer, two full lines.
 static constexpr uint16_t kUsbRxBufferBytes = 2 * kLineMax;
-// firmware: longest queued event line (hello, join and error lines stay well below).
-static constexpr uint16_t kEventLineMax = 352;
+// firmware: longest queued event line. The hub's `link hello` reply is the
+// longest (about 370 bytes with all its namespaces and caps); keep it at
+// least 64 bytes below (test/host/link_hello_test.cpp).
+static constexpr uint16_t kEventLineMax = 512;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
 // no value under its number. In choice and scale the link reports the sums of
 // these devices, and only while at least this many take part.
