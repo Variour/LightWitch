@@ -1027,7 +1027,7 @@ export class BridgeCore extends Emitter {
     const p = this.players.get(n);
     if (!p) {
       this._noteAvatar(n, data.avatar);
-    const role = this.roles.get(mac);
+      const role = this.roles.get(mac);
       const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now(), operator: !!role?.operator && data.named && !data.lead, kid: !!role?.kid };
       player.meets = this._meets(player);
       this.players.set(n, player);
