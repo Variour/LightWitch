@@ -21,6 +21,9 @@ struct HubSetting {
     // What the setting does, in a sentence or two (owner, 2026-12-11); a tap
     // on the label shows it. May be empty.
     char help[kHelp];
+    // Shown on the first page beside the session too (owner, 2026-12-11:
+    // anonymity, turning there); the hub shows the first kPinned of them.
+    bool pin;
     char options[kOptions][kOption];
     Type type;
     uint8_t optCount;
@@ -34,6 +37,7 @@ struct HubSetting {
 struct HubSettings {
     static constexpr uint8_t kMax = 16;
     static constexpr uint8_t kTitle = 32;
+    static constexpr uint8_t kPinned = 2;
     static constexpr uint32_t kWaitMs = 3000;
     // A list is shown: the client sent `hub settings` with a title.
     bool on = false;

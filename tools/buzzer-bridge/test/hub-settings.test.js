@@ -138,3 +138,13 @@ test('hub.settings: help goes with the setting; a new help sends the setting who
   const r = await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], help: 'ä'.repeat(96) }] });
   assert.equal(r.error.code, 'bad_args');
 });
+
+test('hub.settings: pin goes with the setting only when true', async () => {
+  const t = await hub();
+  await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], pin: true }, { ...ITEMS[1], pin: false }] });
+  const defs = t.sent('hub').filter((c) => c.cmd === 'setting').map(noId);
+  assert.equal(defs[0].pin, true);
+  assert.equal('pin' in defs[1], false);
+  const r = await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], pin: 'ja' }] });
+  assert.equal(r.error.code, 'bad_args');
+});

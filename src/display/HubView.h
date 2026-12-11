@@ -168,6 +168,8 @@ struct HubView {
     // dev, -1 = none.
     uint16_t weakestMin = 0;
     int16_t weakest = -1;
+    // The same devices with less than kWarnMin left: the first page warns.
+    uint8_t lowRuntime = 0;
     uint16_t storeTarget = 0;  // heard devices that charge to the store target only
     // The weakest heard device's minutes from a full charge to the store /
     // event target, 0 = no device.
@@ -349,6 +351,8 @@ struct HubView {
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
     static constexpr uint8_t kLowBattery = 20;
+    // Owner, 2026-12-11: below 90 min left someone has to act.
+    static constexpr uint16_t kWarnMin = 90;
 
     // Session and round from the bridge; devices come from HubDevices.
     void fillSession(const game::Bridge& b, bool isBridge, bool consoleUp, uint32_t sessionMsIn,

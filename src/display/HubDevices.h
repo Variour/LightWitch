@@ -165,6 +165,7 @@ class HubDevices {
         v.members = v.present = v.lowBattery = v.nearby = 0;
         v.weakestMin = 0;
         v.weakest = -1;
+        v.lowRuntime = 0;
         v.storeTarget = 0;
         v.fleetStoreMin = v.fleetEventMin = 0;
         v.needMin = _needMin;
@@ -332,6 +333,7 @@ class HubDevices {
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& h = v.dev[i];
             if (!h.runtimeMin || !plannedDev(v, h)) continue;
+            if (h.runtimeMin < HubView::kWarnMin) v.lowRuntime++;
             if (v.weakest < 0 || h.runtimeMin < v.weakestMin) {
                 v.weakest = (int16_t)i;
                 v.weakestMin = h.runtimeMin;

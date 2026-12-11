@@ -285,6 +285,9 @@ class HubLink : public game::Link::Extension {
         JsonVariantConst help = o["help"];
         if (!help.isUnbound() && !_plain(help, s.help, sizeof(s.help), true))
             return bad("help", "help must be a string of 0-191 bytes");
+        JsonVariantConst pin = o["pin"];
+        if (!pin.isUnbound() && !pin.is<bool>()) return bad("pin", "pin must be true or false");
+        s.pin = pin.is<bool>() && pin.as<bool>();
         const char* type = o["type"].as<const char*>();
         if (!type) return bad("type", "type must be switch, number or choice");
         if (strcmp(type, "switch") == 0) {

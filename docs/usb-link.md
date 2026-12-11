@@ -1660,7 +1660,7 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   (average, maximum) and the rows sent per frame. Draw is the time to draw
   the frame, send to compare it with the last one and hand the changed rows
   to SPI, screen from the start of drawing until the last pixel is out.
-  `full` switches between the pages Live, Geräte and Hub, `small` turns a
+  `full` switches between the pages Sitzung, Geräte and Hub, `small` turns a
   note in the header on and off, `same` draws the same frame again.
   `spiHz` is the panel's SPI clock. The hub draws its own page again
   afterwards.
@@ -1725,7 +1725,9 @@ hub lists `"settings"` in `caps` of its reply to `link hello`.
   client sent them. `key` has 1-23 letters, digits, `.`, `_` or `-`;
   `label` has 1-31 bytes. `help` (optional, 0-191 bytes) says what the
   setting does in a sentence or two; a tap on the label shows it with the
-  setting. `value` is an integer:
+  setting. `pin` (optional, `true`) shows the setting on the hub's session
+  page too, beside the session's own state; the hub shows the first two
+  pinned settings there. `value` is an integer:
   - `switch`: `0` (off) or `1` (on).
   - `number`: from `min` to `max` (integers, `min` < `max`); the hub steps by
     `step` (1 to `max` - `min`, default 1) and shows `unit` (0-7 bytes,
