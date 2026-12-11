@@ -1446,13 +1446,15 @@ class FleetManager {
         for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = c;
     }
 
-    // Pairing: the column fills white step by step; done: green.
+    // Pairing: the column fills white step by step; done: green, the green
+    // of every other done state (joined, installed, full).
     void _renderPair(uint32_t now, game::Rgb* px) {
         (void)now;
         fleet::clearFrame(px);
         uint8_t lvl = showLevel();
         if (_pairDone) {
-            fleet::fillColumn(px, game::kScoreCount, fleet::level(game::Rgb{0, 255, 64}, lvl));
+            fleet::fillColumn(px, game::kScoreCount,
+                              fleet::level(game::colorRgb(game::Color::Green), lvl));
             return;
         }
         uint8_t n = (uint8_t)((uint16_t)_pairStep * game::kScoreCount / (_pairLen + 1));
