@@ -2318,18 +2318,27 @@ class HubUi {
             _textL(kFontLabel, x + 7, 26, "HAUPT", _c.ink, 1);
             x += tw + 8;
         }
-        // Outside a session the hub's name leads (owner, 2026-12-09);
-        // "KEINE SITZUNG" follows where it fits beside the rest.
+        // The hub's name leads (owner, 2026-12-09; in a session too since
+        // 2026-12-11), then "KEINE SITZUNG" or "SITZUNG 4711" where it fits
+        // beside the rest; in a session else the number alone. The word
+        // LAPTOP in a session only where room is left.
         bool label = true;
-        if (!v.session && v.selfName[0]) {
-            x += _textL(kFontLabel, x, 26, v.selfName, _c.text, 1) + 10;
-            int16_t rest = _w(kFontLabel, buf, 1) + 8 + (sheet ? 16 : 0);
+        if (v.selfName[0]) {
+            int16_t rest = 8 + (sheet ? 16 : 0);
             if (!tutor && _consoleSettings(v))
                 rest += 30;
             else if (!tutor && v.console)
-                rest += _w(kFontLabel, "LAPTOP", 1) + 10;
+                rest += v.session ? 10 : _w(kFontLabel, "LAPTOP", 1) + 10;
             if (chip) rest += _w(kFontLabel, chip, 1) + 18;
-            label = x + rest <= lx - 10;
+            char name[sizeof(v.selfName) + 4];
+            strlcpy(name, v.selfName, sizeof(name));
+            const int16_t room = lx - 10 - x - rest;
+            // Tracked type is about 1 px wider per character.
+            _fitText(kFontLabel, name, room - 10 - (int16_t)strlen(name));
+            x += _textL(kFontLabel, x, 26, name, _c.text, 1) + 10;
+            if (v.session && x + _w(kFontLabel, buf, 1) + rest > lx - 10)
+                snprintf(buf, sizeof(buf), "%u", v.sessionId);
+            label = x + _w(kFontLabel, buf, 1) + rest <= lx - 10;
             if (!label) x -= 2;
         }
         if (label) x += _textL(kFontLabel, x, 26, buf, ink, 1) + 8;

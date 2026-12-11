@@ -24,8 +24,9 @@ Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd
 ### The hub's name
 
 Each hub has a name: the title of its Hub tab and the name the other hubs
-show (`HubSync`). Outside a session it leads the header, followed by
-"KEINE SITZUNG" where that fits beside the rest of the header. A hub that still has the default
+show (`HubSync`). It leads the header, followed by "KEINE SITZUNG" or
+"SITZUNG 4711" where that fits beside the rest of the header; in a session
+at least the session's number follows. A hub that still has the default
 `light-` name takes a name from the factory at its next start: one of
 Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
 Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
