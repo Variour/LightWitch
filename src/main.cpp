@@ -95,6 +95,8 @@ static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
 
 // The technical log on the SD card (docs/techlog.md), makeLarge().
 static display::HubTechLog* hubTechLog = nullptr;
+// The last panic over the restart, for the technical log (HubCrash.h).
+RTC_NOINIT_ATTR display::HubCrash display::hubCrash;
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -802,6 +804,9 @@ void setup() {
 #endif
     Serial.begin(115200);
     Logger::addSink(serialSink);
+#if FEATURE_DISPLAY
+    display::hubCrashBegin();
+#endif
 
     if (!LittleFS.begin(true, "/littlefs", 10, "littlefs")) {
         Logger::e("[fs] mount failed");
@@ -1927,6 +1932,7 @@ void loop() {
         hubView.joinAvailable = coreManager != nullptr;
 #if FEATURE_USB_DRIVE
         hubView.cardAtLaptop = usbDrive.hostHasCard();
+        hubView.cardOffer = usbDrive.canOffer();
 #endif
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
@@ -1968,6 +1974,10 @@ void loop() {
             } else if (c.kind == display::HubCmd::Kind::Setting) {
                 hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
                                      now);
+#if FEATURE_USB_DRIVE
+            } else if (c.kind == display::HubCmd::Kind::CardToLaptop) {
+                usbDrive.offer();
+#endif
             } else if (c.kind == display::HubCmd::Kind::HubName) {
                 // Shown at once here and on the other hubs; the host name
                 // follows at the next start.
@@ -2151,7 +2161,7 @@ void loop() {
             // Mesh test: the device's place in the tree over everything else.
             game::Rgb px[game::kLedCount];
             meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardA0Zones, now, px);
-            uint8_t lvl = GameManager::_showLevel();
+            uint8_t lvl = showLevel();
             for (uint16_t i = 0; i < game::kLedCount; i++)
                 meshTestLed->setPixel(i, scaleToLevel(px[i].r, lvl), scaleToLevel(px[i].g, lvl),
                                       scaleToLevel(px[i].b, lvl));

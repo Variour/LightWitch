@@ -54,6 +54,11 @@ do not.
 - `game` and `fleet` need a `hello` first; without it they get the error `no_hello`.
 - While the link is open, log lines stay off the port. The link closes after
   10 s without a line; send `link ping` every few seconds to keep it open.
+- A hub ends a session of the console's 30 s after the link closed (`link
+  bye`, 10 s without a line, "Laptop trennen"), unless the console sends
+  `link hello` again or "Offen halten" at the hub keeps it (owner,
+  2026-12-11). End the session with `game end` before `link bye` when the
+  console quits on purpose.
 - At boot the device sends `{"ns":"link","ev":"boot"}` once, on a line of
   its own. Its link is closed then: a host that kept the port open across the
   restart sends `link hello` again.
@@ -480,7 +485,7 @@ carry them out in the console.
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
 | `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
 | `{"ns":"game","ev":"hub","did":"mode","anonymity":"secret"}` | set the anonymity mode (`hidden` or `secret`) |
-| `{"ns":"game","ev":"hub","did":"end","session":4711}` | ended session 4711, after a confirmation on the hub or one minute after a restart without a device or console coming back |
+| `{"ns":"game","ev":"hub","did":"end","session":4711}` | ended session 4711, after a confirmation on the hub, one minute after a restart without a device or console coming back, or 30 s after the link closed |
 | `{"ns":"game","ev":"hub","do":"next"}` | Weiter pressed |
 | `{"ns":"game","ev":"hub","do":"back"}` | Zurück pressed |
 
@@ -1385,6 +1390,10 @@ The beat of a device in direct mode, timed and rated on the device.
     edge fades over two LEDs, an edge LED switches on at 2 steps or more.
 - The battery level shows only on a key press: outside a session the centre
   key (every board) or R2 (side keys) shows it on the column for 3 s.
+- Every view of the battery level (key press, charging, full, switched off)
+  runs as one even gradient from red at LED1 to green, at every brightness:
+  it shows at 4 LED steps or more, and each LED shows its colour as it is
+  (fractions on the output grid of the temporal dithering).
 - `standby` ends in ESP deep sleep once the battery is at 80 % or below
   (without a battery percentage: VBAT at or below 4.02 V). In sleep the
   device wakes on BUZZ, UP, DOWN, LEFT, ENTER or POWER, and every 60 s on a
@@ -1655,7 +1664,7 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   (average, maximum) and the rows sent per frame. Draw is the time to draw
   the frame, send to compare it with the last one and hand the changed rows
   to SPI, screen from the start of drawing until the last pixel is out.
-  `full` switches between the pages Live, Geräte and Hub, `small` turns a
+  `full` switches between the pages Sitzung, Geräte and Hub, `small` turns a
   note in the header on and off, `same` draws the same frame again.
   `spiHz` is the panel's SPI clock. The hub draws its own page again
   afterwards.
@@ -1718,7 +1727,11 @@ hub lists `"settings"` in `caps` of its reply to `link hello`.
 - `setting` adds a setting at the end of the list or changes the one with
   the same `key` in place. The list shows up to 16 settings in the order the
   client sent them. `key` has 1-23 letters, digits, `.`, `_` or `-`;
-  `label` has 1-31 bytes. `value` is an integer:
+  `label` has 1-31 bytes. `help` (optional, 0-191 bytes) says what the
+  setting does in a sentence or two; a tap on the label shows it with the
+  setting. `pin` (optional, `true`) shows the setting on the hub's session
+  page too, beside the session's own state; the hub shows the first two
+  pinned settings there. `value` is an integer:
   - `switch`: `0` (off) or `1` (on).
   - `number`: from `min` to `max` (integers, `min` < `max`); the hub steps by
     `step` (1 to `max` - `min`, default 1) and shows `unit` (0-7 bytes,

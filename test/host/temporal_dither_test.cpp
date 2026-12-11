@@ -92,6 +92,30 @@ static void testDarkPeriod() {
     for (uint32_t v = 512; v <= 65280; v++) assert(dither::temporalBits((uint16_t)v) == 3);
 }
 
+// A value on the output grid shows as it is on every LED, and the grid keeps
+// the order of the values.
+static void testOnGrid() {
+    uint16_t last = 0;
+    for (uint32_t v = 0; v <= 65280; v++) {
+        uint16_t g = dither::onGrid((uint16_t)v);
+        assert(dither::onGrid(g) == g);
+        assert(g >= last);
+        last = g;
+        double quantum = 256.0 / (1 << dither::temporalBits((uint16_t)v));
+        assert(fabs((double)g - (double)v) <= quantum / 2);
+    }
+    for (uint32_t v = 0; v <= 65280; v += 7) {
+        uint16_t g = dither::onGrid((uint16_t)v);
+        for (uint16_t i = 0; i < kLeds; i++) {
+            double m = meanOf(g, i, 8 * 32);
+            if (fabs(m - g / 256.0) > 1e-9) {
+                fprintf(stderr, "grid value %u LED %u: mean %.4f\n", g, i, m);
+                assert(false);
+            }
+        }
+    }
+}
+
 static void testClampPixel() {
     // No clamp: unchanged.
     uint16_t r = 1000, g = 30000, b = 65280;
@@ -143,6 +167,7 @@ int main() {
     testWholeSteady();
     testMeans();
     testMonotonic();
+    testOnGrid();
     testClampPixel();
     testCap();
     printf("temporal_dither_test: ok\n");

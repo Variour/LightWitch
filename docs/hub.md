@@ -24,8 +24,9 @@ Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd
 ### The hub's name
 
 Each hub has a name: the title of its Hub tab and the name the other hubs
-show (`HubSync`). Outside a session it leads the header, followed by
-"KEINE SITZUNG" where that fits beside the rest of the header. A hub that still has the default
+show (`HubSync`). It leads the header, followed by "KEINE SITZUNG" or
+"SITZUNG 4711" where that fits beside the rest of the header; in a session
+at least the session's number follows. A hub that still has the default
 `light-` name takes a name from the factory at its next start: one of
 Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
 Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
@@ -50,15 +51,16 @@ The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Live | the session: login, rounds, results; "Sitzung starten" and "Quiz starten" outside a session |
-| Geräte | every device in reach and in the session, with its state; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
+| Sitzung | everything to run a session: login, rounds, results, what holds in the session (Anonym, and the console's pinned settings such as Drehen) and a battery warning; outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" and "Quiz starten" at the hub ("Hier am Hub, auch ohne Laptop") |
+| Geräte | the teachers and the battery at the top, then every device in reach and in the session with its state, teachers first; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
 | Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness (kept after a restart) and Figuren (Fest or Wählen) |
 
 The header names the session and opens its sheet (login, teachers, end,
 what anonymous means: Verborgen or Geheim). At the right it shows the
 round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
-a button sent something. At the far right sits the logo (the card's, else
+a button sent something. LAPTOP beside the session says that a program
+talks to the hub over the cable (console, bridge). At the far right sits the logo (the card's, else
 the ring); tapping it opens Info: what the hub does, its firmware, role,
 network, SD card and which program is on the cable (Konsole, Brücke, or the
 name it gives). SD! left of the logo says that the session log could not
@@ -120,8 +122,10 @@ card and can sit inside each other, up to four levels deep:
 /gruppen/Schule/5B/...
 ```
 
-- On the Live tab tap the "Gruppe" line before "Sitzung starten" and pick a
-  level. "Ohne Gruppe" is the top level.
+- Tap "Quiz starten" on the Sitzung tab, then the "Gruppe" line at its top,
+  and pick a level. "Ohne Gruppe" is the top level. The group holds for
+  the next session: pick it before "Sitzung starten" too, if that session's
+  log belongs to a group.
 - "Neue Gruppe" asks for a name on the keyboard and where the group goes:
   "Oberste Ebene" or inside the picked group. The new group is picked at
   once.
@@ -185,8 +189,8 @@ minute after it closed: the lower row counts. Anonymous devices appear as
 "anonym"; the log holds sums, never who answered what.
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
-id per line. On the ESP32-S3 hub eject the drive on the laptop before the
-session, so the hub can write to the card.
+id per line. If the ESP32-S3 hub's card is on the laptop as a drive, eject
+it there before the session, so the hub can write to the card.
 
 When a row cannot be written, the header shows SD! and the hub tries again
 every 5 seconds; after the first failure it mounts the card again. A card
@@ -199,8 +203,10 @@ left ("35 min", "3:20 h"), "LÄDT" on a charger, "USB-MODE" with a computer
 on its data lines. "!" marks a device that will not last as long as the
 event still runs, or whose cell holds clearly less than the others'.
 
-Live shows the device that runs out first ("Rose hält noch 1:29 h").
-Tapping the row opens the sheet "Akku":
+Geräte shows the device that runs out first in the tile "Akku" ("Rose
+1:29 h"). The Sitzung tab warns in amber once a device has less than 90 min
+left, or a need set below does not last ("Rose hält noch 1:12 h"). Tapping
+either opens the sheet "Akku":
 
 - **Wie lange läuft es noch?**: 1 h, 2 h, 4 h, 8 h, 1 Tag or Offen. The
   hub then names the devices that fall short and marks them with "!". The
@@ -234,12 +240,11 @@ one after the other until you stop. With the console connected the console
 runs its quizzes, and the hub hides the quiz mode.
 
 1. Copy the folder `fragen` of the quiz console into the top folder of the
-   SD card (`/fragen` with its `.json` files) and switch the hub on. On the
-   ESP32-S3 hub copy it to the USB drive and eject the drive. Put a group's
-   own questions (same format) into the group's `fragen` folder.
-2. On the Live tab tap "Quizmodus" (next to "Sitzung starten" or between
-   rounds) or "Frage aus dem Katalog" in the round picker, pick the level
-   and a category. "Alle Kategorien" mixes every
+   SD card (`/fragen` with its `.json` files) and switch the hub on. Put a
+   group's own questions (same format) into the group's `fragen` folder.
+2. On the Sitzung tab tap "Quiz starten" (next to "Sitzung starten" or
+   between rounds) or "Frage aus dem Katalog" in the round picker, check
+   the group at the top (outside a session), pick the level and a category. "Alle Kategorien" mixes every
    category except the IT specialist ones and skips the last three
    categories asked.
 3. Between two questions the hub shows the question it offers next with
@@ -252,8 +257,8 @@ runs its quizzes, and the hub hides the quiz mode.
    read out or to draw on the board. The centre counts who has answered.
 5. "Auflösen" closes the question and shows the right answer and the
    solution, "Nächste Frage" asks the next one, "Andere Runde" picks a round
-   of another kind (and ends the quiz mode), "Stopp" ends the quiz mode and
-   keeps the session. The teacher device runs the same steps, see "Teacher
+   of another kind (and ends the quiz mode), "Quiz beenden" ends the quiz mode
+   and keeps the session. The teacher device runs the same steps, see "Teacher
    device".
 
 A question counts as played once it was asked and the hub went on after
@@ -285,12 +290,12 @@ session in the group's sheet (see "Groups on the SD card").
 
 ### At the laptop
 
-With the console connected (owner, 2026-12-08), Live says "Laptop
-verbunden": start the session in the console on the laptop. "Sitzung hier"
-and "Quiz hier" start one at the hub anyway, for example with the laptop
+With the console connected (owner, 2026-12-08), the Sitzung tab says "Laptop
+verbunden": the console on the laptop starts its session. "Sitzung am Hub"
+and "Quiz am Hub" start one at the hub anyway, for example with the laptop
 only as a power supply. While that session runs:
 
-- the hub leads it as without a laptop; Live says "Der Laptop wartet, bis
+- the hub leads it as without a laptop; the Sitzung tab says "Der Laptop wartet, bis
   du hier beendest."
 - the console's commands for the game answer `hub_local`, and the game's
   lines stay off the cable ([usb-link.md](usb-link.md), "The hub's own
@@ -309,20 +314,32 @@ Info names the program on the cable and offers "Laptop trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
+When the laptop leaves a session of the console's (owner, 2026-12-11: cable
+out, console or bridge closed, 10 s without a line), every page shows
+"Laptop getrennt" with the seconds left on a ring. The hub ends the session
+after 30 s. "Offen halten" keeps it: the hub leads it until the laptop is
+back. "Sofort beenden" ends it at once. A laptop that comes back within the
+30 s takes the session again.
+
 ### Settings of the console
 
 A console that publishes its settings (owner, 2026-12-10, for example
 whether players vote for topics) shows them at the hub:
 
-- The header shows three sliders in place of "KONSOLE": a tap opens the
-  settings on every page. On Live without a session the line "KONSOLE" does
-  the same.
+- The header shows three sliders in place of "LAPTOP": a tap opens the
+  settings on every page. On the Sitzung tab without a session the line
+  "KONSOLE" does the same.
 - Each setting is a row with its name and value: a switch, or minus and plus
   for a number, or arrows for a choice. Six rows fit on a page; with more,
   the arrows below turn the pages.
 - A tap sends the new value to the console. The value stays grey until the
   console takes it; if it does not, the console's value comes back after
   3 s.
+- A small "i" after a name says the console explains the setting: a tap on
+  the name shows the explanation with the setting.
+- Settings the console pins (for example Drehen) show on the Sitzung tab
+  during a session too, beside "Anonym"; a tap there opens the explanation
+  with the setting.
 
 The hub shows what the console names and stores none of it; the console
 keeps its settings. Without the console on the cable, the settings are gone
@@ -332,7 +349,7 @@ from the hub ([usb-link.md](usb-link.md), "Settings of the client").
 
 The devices take the hub's messages only with the same network key
 ([protocol.md](protocol.md)). Without a key the header says KEIN NETZ and
-Live says "Noch kein Funknetz":
+the Sitzung tab says "Noch kein Funknetz":
 
 1. "Netz einrichten": the hub creates a key and offers it for 10 seconds.
    Every device without a key in radio reach takes it.
@@ -357,9 +374,9 @@ Tap a device on the Geräte tab:
 |---|---|
 | Blinken | blinks amber for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
-| Als Lehrer / Als Spieler | becomes the teacher device, or a player again |
-| Anonym | plays anonymously in this session |
-| Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again |
+| Als Lehrer / Wieder Spieler | becomes the teacher device, or a player again |
+| Anonym schalten | plays anonymously in this session |
+| Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again ("Lage: wie Runde") |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
 | Herholen | shown for a device that plays in another room ("spielt bei Hubi (Gelb)"): after a confirmation it leaves the session there and joins this one ([Rooms](#rooms)) |
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
@@ -392,7 +409,7 @@ through four stages and the centre key (Mitte) goes one stage back:
 
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
-| Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Buzz startet" on Live) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
+| Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Lehrer-Buzzer startet" on the Sitzung tab) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
 | Offen | the round | close it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | – |
 | Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
 | Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | – |
@@ -420,7 +437,7 @@ heard the invites for 2.5 s.
 
 One hub leads, the others read along. Each hub has a role, kept over
 restarts. Set it on the Hub tab: tap the row "Rolle". With a second main
-hub in reach, Live offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
+hub in reach, the Sitzung tab offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
 and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
 | Role | What it does |
@@ -444,12 +461,12 @@ block the change.
 
 ### At the tutor hub
 
-- Live and Geräte show the main hub's session: the round, its results, the
+- The Sitzung tab and Geräte show the main hub's session: the round, its results, the
   members and, when the main hub has one, the round's question. After the
   members come the devices only the tutor hub hears. Anonymous devices come
   without name and figure, as on the main hub.
 - The header and tab bar are the light band of the tutor hub. Before the
-  main hub's session starts, Live shows the main hub's name.
+  main hub's session starts, the Sitzung tab shows the main hub's name.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
   Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
@@ -464,13 +481,13 @@ block the change.
 - In their place the tutor hub has its own:
   - "Wer fehlt" lists the session's players out of reach and, in an open
     round that is not anonymous, the ones in reach without an answer.
-    "Blinken" lets a device blink for 20 s. Live shows it beside "Runde
+    "Blinken" lets a device blink for 20 s. The Sitzung tab shows it beside "Runde
     starten" and "Runde schließen" with the count; tapping "… fehlt" under
     the count opens it too.
   - "Zuruf an …" sends Zeit!, Pause?, Technik or Komm mal to the main hub.
     The main hub shows it with the tutor hub's name in amber over the
     device strip until someone taps it there; a new call replaces it, the
-    end of the session takes it down. With the console, Live has "Zuruf"
+    end of the session takes it down. With the console, the Sitzung tab has "Zuruf"
     beside "Eigene Runde".
 - Light on or off for all, pairing and a device's equipment act from the
   tutor hub directly.
@@ -481,12 +498,12 @@ block the change.
 
 | Case | What the hubs do |
 |---|---|
-| Two main hubs in reach, no session, neither with a room of its own | neither starts a session, the quiz mode or the mesh analysis; Live names the other one and offers "Tutor-Hub von …" and "Eigener Raum" |
+| Two main hubs in reach, no session, neither with a room of its own | neither starts a session, the quiz mode or the mesh analysis; the Sitzung tab names the other one and offers "Tutor-Hub von …" and "Eigener Raum" |
 | A second main hub comes into reach of a running session | the session goes on; the second hub starts none until one of them keeps its own room |
 | Two main hubs, one with its own room | each leads its own session in its own colour; neither starts the mesh analysis while the other is in reach |
 | Console at a tutor hub | `game session` and `mesh test` answer `hub_role` ([usb-link.md](usb-link.md#errors)); connect the console to the main hub |
 | Console at the main hub | the console leads, the tutor hub shows its session as on the main hub |
-| Tutor hub without a main hub in reach | Live shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
+| Tutor hub without a main hub in reach | The Sitzung tab shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
 | The main hub goes off or out of reach | after 5 s the tutor hub shows no session |
 | Outside a session | hubs hear each other in direct reach only; in a session the tutor hub follows the main hub anywhere in the mesh |
 
@@ -510,7 +527,7 @@ wall.
 - **Which room a press joins.** A device collects the invites of 2.5 s:
   one heard straight from its hub wins over one passed on by other devices,
   then the stronger one. The last heard no longer decides.
-- **A second room.** With another main hub in reach, Live offers "Tutor-Hub
+- **A second room.** With another main hub in reach, the Sitzung tab offers "Tutor-Hub
   von …" (same room: this hub becomes that hub's tutor hub and follows only
   it) and "Eigener Raum" (another room: this hub keeps its own room, kept
   over restarts, and takes a colour no other room in reach has). Hub, Rolle
@@ -617,7 +634,7 @@ events with devices that all look alike.
 
 1. "Runde starten", then "Figuren wählen". With Einstellungen > Figuren
    "Wählen" every session the hub starts begins with it.
-2. Live shows the card's figures (1 to the highest `nr`, at most 100) on a
+2. The Sitzung tab shows the card's figures (1 to the highest `nr`, at most 100) on a
    grid. Each device has a frame on it in its colour mark, the colours its
    ring shows. A direction key moves the frame, Mitte takes the figure
    under it. A figure that belongs to another device is faded; the holder's
@@ -638,17 +655,13 @@ insert it before switching the hub on: the hub looks for the card at start.
 1. Download the hub's firmware file from the release (table above). Keep its
    name exactly as it is.
 2. Copy it into the top folder of the SD card.
-3. ESP32-C5 hub: insert the card and switch the hub on.
-   ESP32-S3 hub: copy the file onto the hub's USB drive, then eject the
-   drive (or unplug the cable). The hub also installs it when it starts
-   with the file on the card.
+3. Insert the card and switch the hub on.
 4. The display shows "Update von der SD-Karte" with the progress. Leave the
    hub on until it restarts and for 20 s after that. The hub deletes the
    file afterwards.
 
-Eject the drive outside a quiz session: during a session the file waits for
-the next start. The hub installs the firmware only; its web interface files
-come with the internet update.
+The hub installs the firmware only; its web interface files come with the
+internet update.
 
 ## Update over the internet
 
@@ -658,7 +671,7 @@ internet access on 2.4 GHz.
 
 The console's update for all devices updates the hub too when the hub is
 the bridge: the hub sends the update to the buzzers, restarts, installs its
-own file and restarts again. Until then Live shows "Update läuft" with the
+own file and restarts again. Until then the Sitzung tab shows "Update läuft" with the
 download's progress, and the hub starts no session. The start for the
 update runs without the web interface; an update that ends without a new
 firmware restarts the hub into normal operation. Enter the hub's WiFi over USB with `config wifi`
@@ -670,16 +683,18 @@ Plug the ESP32-S3 hub into the laptop with one USB-C cable. The laptop sees
 two things on that cable:
 
 - a serial port: the quiz console finds the hub there by itself
-- a drive with the contents of the SD card, for example the console for Mac
-  and Windows and the hub's firmware file
+- a read-only drive with the contents of the SD card, for example the
+  console for Mac and Windows, after you hand the card over
 
-The drive belongs to the laptop while it is mounted. The hub takes the card
-back when you eject the drive or unplug the cable, and checks it for a
-firmware file. To get the drive back on the laptop, unplug the cable and plug
-it in again.
+The hub keeps the card, so its quiz, groups and logs work with the laptop
+plugged in. To get the drive on the laptop, tap "An Laptop" beside
+"SD-Karte" on the Hub tab. The drive then belongs to the laptop, and the hub
+shows "am Laptop". Copy the programs to the laptop, start them there and
+eject the drive. The hub takes the card back when you eject the drive or
+unplug the cable, and keeps it until the next "An Laptop".
 
-The drive runs at USB full speed, about 1 MB/s. Copy large programs to the
-laptop and start them there.
+The drive runs at USB full speed, about 1 MB/s. To put files onto the card,
+insert it into a card reader at the laptop or use an update.
 
 ## Battery
 

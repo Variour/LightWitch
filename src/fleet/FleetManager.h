@@ -45,6 +45,8 @@ static_assert(fleet::kNameMax + 1 == sizeof(DeviceConfig::deviceName),
               "config name takes as long a name as Config stores");
 static_assert(fleet::kEventVregMv <= PowerManager::CHARGE_VOLTAGE_MV,
               "the event target stays at or below the board's charge voltage");
+static_assert(fleet::kUsbSleepHoldMs == PowerManager::LOW_BATTERY_HOLD_MS,
+              "the sleep on USB waits as long as the low-battery cut-off");
 static_assert(MAX_BUTTONS <= 16, "the muted-key mask holds one bit per button");
 
 // The battery count since the last full charge over a deep sleep and a
@@ -556,11 +558,10 @@ class FleetManager {
         _ledsOwned = true;
         game::Rgb px[game::kLedCount];
         if (_test.running())
-            _test.frame(
-                now, px,
-                _displayLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : _displayLevel());
+            _test.frame(now, px,
+                        showLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : showLevel());
         else if (_updShowing() || channelSweep())
-            fleet::renderUpdate(_upd.pct, now, px, _displayLevel());
+            fleet::renderUpdate(_upd.pct, now, px, showLevel());
         else if (_identifying())
             _renderIdentify(now, px);
         else if (_pairShowing())
@@ -568,15 +569,24 @@ class FleetManager {
         else if (_dark || _parked)
             fleet::clearFrame(px);
         else if (_updResult != fleet::UpdateResult::None)
-            fleet::renderUpdateResult(_updResult, (uint8_t)_upd.error, now, px, _displayLevel());
-        else if (_batteryOverlay())
-            fleet::renderLevel(_batteryPercent(), _ibatMa(), now, px, _displayLevel());
-        else if (_offLevel())
-            fleet::renderOffLevel(_batteryPercent(), _charge == fleet::Charge::Charging, now, px);
-        else if (_ps.state() == fleet::State::Charging && !_weakNow() && !_ledsSwitchedOff())
-            fleet::renderCharging(_chargeView(now), now, px, _displayLevel());
-        else if (_gatewayShowing())
-            fleet::renderGateway(_look, now, _displayLevel(), px);
+            fleet::renderUpdateResult(_updResult, (uint8_t)_upd.error, now, px, showLevel());
+        else if (_batteryOverlay()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderLevel(_batteryPercent(), _ibatMa(), now, f, showLevel());
+            _showFine(f);
+            return;
+        } else if (_offLevel()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderOffLevel(_batteryPercent(), _charge == fleet::Charge::Charging, now, f);
+            _showFine(f);
+            return;
+        } else if (_ps.state() == fleet::State::Charging && !_weakNow() && !_ledsSwitchedOff()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderCharging(_chargeView(now), now, f, showLevel());
+            _showFine(f);
+            return;
+        } else if (_gatewayShowing())
+            fleet::renderGateway(_look, now, showLevel(), px);
         else if (_idle) {
             _renderCalm(now);
             return;
@@ -593,7 +603,7 @@ class FleetManager {
         if (!_led) return Overlay::None;
         if (SoftAp::maintenanceOpen() && _ps.state() == fleet::State::Active) {
             game::Rgb c = fleet::level(game::colorRgb(game::Color::Blue),
-                                       fleet::slowPulse(now, fleet::kApPulseMs, _displayLevel()));
+                                       fleet::slowPulse(now, fleet::kApPulseMs, showLevel()));
             _led->setPixel(game::kStatusDot, c.r, c.g, c.b);
             _led->show();
             _overlayOn = true;
@@ -609,7 +619,7 @@ class FleetManager {
         if (!_led) return;
         _ledsOwned = true;
         game::Rgb px[game::kLedCount];
-        fleet::renderUpdate(percent, now, px, _displayLevel());
+        fleet::renderUpdate(percent, now, px, showLevel());
         _show(px);
     }
 
@@ -822,13 +832,6 @@ class FleetManager {
         return l.brightnessOverrideEnabled && l.brightnessOverride == 0;
     }
 
-    // The brightness of every fleet display: what light 0 renders at, at
-    // least kOffLevel (Timo, 2026-11-09).
-    uint8_t _displayLevel() const {
-        uint8_t b = currentLightLevel(0);
-        return b < fleet::kOffLevel ? fleet::kOffLevel : b;
-    }
-
     bool _batteryOverlay() const {
         return _batteryOverlayUntil != 0 && (int32_t)(millis() - _batteryOverlayUntil) < 0;
     }
@@ -863,10 +866,8 @@ class FleetManager {
             b = a;
         }
         fleet::RgbFine px[game::kLedCount];
-        _calm.frame(a, b, _batteryPercent(), _displayLevel(), now, px);
-        for (uint16_t i = 0; i < game::kLedCount; i++)
-            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
-        _led->show();
+        _calm.frame(a, b, _batteryPercent(), showLevel(), now, px);
+        _showFine(px);
     }
 
     // Stores the device's own colours (count 0 removes them) and shows them
@@ -920,6 +921,12 @@ class FleetManager {
 
     void _show(const game::Rgb* px) {
         for (uint16_t i = 0; i < game::kLedCount; i++) _led->setPixel(i, px[i].r, px[i].g, px[i].b);
+        _led->show();
+    }
+
+    void _showFine(const fleet::RgbFine* px) {
+        for (uint16_t i = 0; i < game::kLedCount; i++)
+            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
         _led->show();
     }
 
@@ -1448,18 +1455,19 @@ class FleetManager {
     // Identify: the whole device blinks amber (signal colour).
     void _renderIdentify(uint32_t now, game::Rgb* px) {
         bool on = ((now - _identifyFrom) / fleet::kIdentifyBlinkMs) % 2 == 0;
-        game::Rgb c =
-            on ? fleet::level(game::Rgb{255, 176, 0}, _displayLevel()) : game::Rgb{0, 0, 0};
+        game::Rgb c = on ? fleet::level(game::Rgb{255, 176, 0}, showLevel()) : game::Rgb{0, 0, 0};
         for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = c;
     }
 
-    // Pairing: the column fills white step by step; done: green.
+    // Pairing: the column fills white step by step; done: green, the green
+    // of every other done state (joined, installed, full).
     void _renderPair(uint32_t now, game::Rgb* px) {
         (void)now;
         fleet::clearFrame(px);
-        uint8_t lvl = _displayLevel();
+        uint8_t lvl = showLevel();
         if (_pairDone) {
-            fleet::fillColumn(px, game::kScoreCount, fleet::level(game::Rgb{0, 255, 64}, lvl));
+            fleet::fillColumn(px, game::kScoreCount,
+                              fleet::level(game::colorRgb(game::Color::Green), lvl));
             return;
         }
         uint8_t n = (uint8_t)((uint16_t)_pairStep * game::kScoreCount / (_pairLen + 1));

@@ -12,6 +12,7 @@
 #include "../mesh/MeshRoute.h"
 #include "../timesync/TimeSync.h"
 #include "../update/Version.h"
+#include "HubCrash.h"
 #include "HubEnergy.h"
 #include "HubGroups.h"
 #include "HubView.h"
@@ -54,6 +55,11 @@ class HubTechLog {
             _event(now, "hub", nullptr, "Hub gestartet, Grund %s, Firmware %s",
                    _reason((uint8_t)esp_reset_reason()),
                    fwver::format(caps::own().fw, fw, sizeof(fw)));
+            if (const HubCrash* c = hubCrashTake()) {
+                _crashEvents(now, *c);
+                _crashPending = true;
+                _flush(now);
+            }
         }
         if (now - _checkAt >= kCheckMs) {
             _checkAt = now;
@@ -91,6 +97,7 @@ class HubTechLog {
     char _buf[kBuf];
     size_t _len = 0;
     bool _cardWarned = false;
+    bool _crashPending = false;  // the panic record waits for the card
 
     // ── Events ───────────────────────────────────────────────────────────────
     void _hubEvents(const HubView& v, uint32_t now) {
@@ -245,6 +252,21 @@ class HubTechLog {
         _field(text, true);
     }
 
+    // The panic before this start (HubCrash): reason, core and PC, then the
+    // backtrace, 8 addresses a row (decode with addr2line and the build's ELF).
+    void _crashEvents(uint32_t now, const HubCrash& c) {
+        _event(now, "absturz", nullptr, "%s, Kern %ld, PC 0x%08lx%s", c.reason, (long)c.core,
+               (unsigned long)c.pc, c.corrupt ? ", Stapel unvollständig" : "");
+        for (uint8_t i = 0; i < c.depth; i += 8) {
+            char bt[100];
+            size_t l = 0;
+            for (uint8_t k = i; k < c.depth && k < i + 8 && l < sizeof(bt); k++)
+                l += snprintf(bt + l, sizeof(bt) - l, "%s0x%08lx", k > i ? " " : "",
+                              (unsigned long)c.bt[k]);
+            _event(now, "absturz", nullptr, "Backtrace %s", bt);
+        }
+    }
+
     // Uhrzeit;Laufzeit s;Art;Gerät;Nr;MAC;Zustand; false while the buffer
     // has no room for a whole line (until the next flush).
     bool _begin(uint32_t now, const char* kind, const HubDev* d, const char* state) {
@@ -362,6 +384,8 @@ class HubTechLog {
         f.write((const uint8_t*)_buf, _len);
         f.close();
         _len = 0;
+        if (_crashPending) hubCrashDone();
+        _crashPending = false;
     }
 
     // ── Devices ──────────────────────────────────────────────────────────────

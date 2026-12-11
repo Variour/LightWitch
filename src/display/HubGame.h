@@ -48,6 +48,7 @@ class HubGame : public game::Bridge::Listener {
             _resume(now);
         }
         _tickResumed(now);
+        _tickLaptopGone(now);
         _tickPendingStart(now);
         _tickTimeLimit(now);
         _tickQuiz(now);
@@ -87,6 +88,7 @@ class HubGame : public game::Bridge::Listener {
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         v.avatarsPick = _avatarsPick;
         v.pickReady = _pickCount != 0;
+        v.laptopGoneS = _goneS;
         v.local = _local && _session();
         if (v.local) {
             // The console waits; the hub's screen works as without one.
@@ -104,6 +106,11 @@ class HubGame : public game::Bridge::Listener {
                 return _startSession(now);
             case HubCmd::Kind::SessionEnd:
                 return _end(now);
+            case HubCmd::Kind::KeepOpen:
+                if (_gone) Logger::i("[hub] session %u kept open", _game->bridge().sessionId());
+                _gone = false;
+                _goneS = 0;
+                return;
             case HubCmd::Kind::Login:
                 return _setLogin(c.a != 0, now);
             case HubCmd::Kind::RoundStart:
@@ -302,6 +309,7 @@ class HubGame : public game::Bridge::Listener {
     static constexpr const char* NVS_NS = "hub";
     static constexpr uint32_t kSaveCheckMs = 1000;
     static constexpr uint32_t kResumeWaitMs = 60000;  // _tickResumed
+    static constexpr uint32_t kLaptopGoneMs = HubView::kLaptopGoneS * 1000UL;
     static constexpr uint16_t kMeshTestS = 600;
     // A new round waits at most this long for the values of the last one to
     // go out to the console.
@@ -359,6 +367,12 @@ class HubGame : public game::Bridge::Listener {
     uint32_t _resumedAt = 0;
     uint32_t _resumedCmds = 0;   // Link::sessionCmds() at the resume
     uint16_t _endedSession = 0;  // _markEnded
+    // _tickLaptopGone: the console's link was open at the last tick; the
+    // laptop left at _goneAt, _goneS seconds to the end.
+    bool _linkSeen = false;
+    bool _gone = false;
+    uint32_t _goneAt = 0;
+    uint8_t _goneS = 0;
     uint16_t _storedSession = 0;
     uint8_t _storedChannel = 0;
     bool _storedLogin = false;
@@ -468,6 +482,8 @@ class HubGame : public game::Bridge::Listener {
         _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"end\",\"session\":%u}\n", id);
         if (!_local) _markEnded(id);
         _resumed = false;
+        _gone = false;
+        _goneS = 0;
         b.end(game::ReqId{}, now);
     }
 
@@ -510,6 +526,37 @@ class HubGame : public game::Bridge::Listener {
         if (now - _resumedAt < kResumeWaitMs) return;
         Logger::i("[hub] session %u ended: nobody came back within %lu s", b.sessionId(),
                   (unsigned long)(kResumeWaitMs / 1000));
+        _end(now);
+    }
+
+    // The laptop left a session of the console's (owner, 2026-12-11): its
+    // link closed (`link bye`, kLinkTimeoutMs of silence, "Laptop trennen").
+    // The hub ends the session after kLaptopGoneMs unless the laptop comes
+    // back or "Offen halten" keeps it (HubCmd KeepOpen).
+    void _tickLaptopGone(uint32_t now) {
+        const bool up = _game->gatewayActive();
+        const bool left = _linkSeen && !up;
+        _linkSeen = up;
+        if (up || _local || !_session()) {
+            _gone = false;
+            _goneS = 0;
+            return;
+        }
+        const game::Bridge& b = _game->bridge();
+        if (left) {
+            _gone = true;
+            _goneAt = now;
+            Logger::i("[hub] laptop left session %u, it ends in %lu s", b.sessionId(),
+                      (unsigned long)(kLaptopGoneMs / 1000));
+        }
+        if (!_gone) return;
+        const uint32_t past = now - _goneAt;
+        if (past < kLaptopGoneMs) {
+            _goneS = (uint8_t)((kLaptopGoneMs - past + 999) / 1000);
+            return;
+        }
+        Logger::i("[hub] session %u ended: the laptop did not come back within %lu s",
+                  b.sessionId(), (unsigned long)(kLaptopGoneMs / 1000));
         _end(now);
     }
 

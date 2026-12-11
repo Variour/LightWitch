@@ -25,13 +25,18 @@ static_assert(SdCardManager::kRawAccess, "FEATURE_USB_DRIVE needs the SD card on
 // USB-C cable (ESP32-S3 hub: TinyUSB with CDC and mass storage). The
 // computer sees one USB device with a serial port and a drive.
 //
-// Who has the card:
-// - The firmware from boot until a computer has set up the USB device. It
-//   reads the card first (SD update, src/update/SdUpdate.h).
-// - Then the computer, until it ejects the drive or the USB power goes away
-//   (AXP2101). A computer that sleeps keeps it.
+// The drive is read-only (owner, 2026-12-12): the computer copies from it.
+// Files go onto the card through a card reader or an update.
+//
+// Who has the card (owner, 2026-12-12: the cable carries the serial link,
+// the drive only on request at the hub):
+// - The firmware, from boot on. It reads the card first (SD update,
+//   src/update/SdUpdate.h).
+// - The computer after offer() (the hub's "An Laptop" while a computer is
+//   connected), until it ejects the drive or the USB connection or power
+//   goes away (AXP2101). A computer that sleeps keeps it.
 // - Then the firmware again: it mounts the card afresh and calls the release
-//   callback. The drive comes back with the next USB connection.
+//   callback.
 // Without a card at boot there is no drive.
 class UsbDrive {
    public:
@@ -50,7 +55,7 @@ class UsbDrive {
         _msc.onRead(_onRead);
         _msc.onWrite(_onWrite);
         _msc.onStartStop(_onStartStop);
-        _msc.isWritable(true);
+        _msc.isWritable(false);
         _msc.mediaPresent(false);
     }
 
@@ -65,16 +70,22 @@ class UsbDrive {
             _noPower = _lostPolls >= kLostPolls;
         }
         const bool connected = tud_mounted() && !_noPower;
+        _connected = connected;
         if (!_exposed) {
-            if (!connected) _heldBack = false;
-            if (connected && !_heldBack && _sd->mounted()) _expose();
+            if (_wanted && connected && _sd->present()) _expose();
+            _wanted = false;
             return;
         }
-        if (_ejected.load() || !connected) _release(connected, _noPower);
+        if (_ejected.load() || !connected) _release(_noPower);
     }
 
     // The computer has the card.
     bool hostHasCard() const { return _exposed; }
+    // A computer is connected and the firmware has the card: offer() hands
+    // it over.
+    bool canOffer() const { return _connected && !_exposed && _sd && _sd->present(); }
+    // The computer gets the card at the next tick().
+    void offer() { _wanted = true; }
 
    private:
     static constexpr uint32_t kPollMs = 500;
@@ -91,7 +102,8 @@ class UsbDrive {
     bool _noPower = false;
     uint8_t _lostPolls = 0;
     bool _exposed = false;
-    bool _heldBack = false;  // released while still connected: wait for the next connection
+    bool _connected = false;  // a computer has set up the USB device (last tick)
+    bool _wanted = false;     // offer() since the last tick
     std::atomic<bool> _ejected{false};
     uint16_t _sectorSize = 0;
 
@@ -114,12 +126,11 @@ class UsbDrive {
                   (unsigned long)sectors, _sectorSize);
     }
 
-    void _release(bool connected, bool noPower) {
+    void _release(bool noPower) {
         xSemaphoreTake(_lock, portMAX_DELAY);
         _msc.mediaPresent(false);
         _exposed = false;
         xSemaphoreGive(_lock);
-        _heldBack = connected;
         Logger::i("[usb] drive %s, the hub has the SD card again", _ejected.load() ? "ejected"
                                                                    : noPower ? "without USB power"
                                                                              : "disconnected");
@@ -129,12 +140,11 @@ class UsbDrive {
 
     // TinyUSB task. offset is 0: the class buffer holds whole sectors.
     static int32_t _onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize) {
-        return _self ? _self->_transfer(lba, offset, (uint8_t*)buffer, bufsize, false) : -1;
+        return _self ? _self->_read(lba, offset, (uint8_t*)buffer, bufsize) : -1;
     }
 
-    static int32_t _onWrite(uint32_t lba, uint32_t offset, uint8_t* buffer, uint32_t bufsize) {
-        return _self ? _self->_transfer(lba, offset, buffer, bufsize, true) : -1;
-    }
+    // USBMSC::begin() needs a write callback; the drive is read-only.
+    static int32_t _onWrite(uint32_t, uint32_t, uint8_t*, uint32_t) { return -1; }
 
     // Eject from the computer (START STOP UNIT with load/eject, stop).
     static bool _onStartStop(uint8_t, bool start, bool loadEject) {
@@ -142,14 +152,12 @@ class UsbDrive {
         return true;
     }
 
-    int32_t _transfer(uint32_t lba, uint32_t offset, uint8_t* buf, uint32_t size, bool write) {
+    int32_t _read(uint32_t lba, uint32_t offset, uint8_t* buf, uint32_t size) {
         if (offset != 0 || !_sectorSize || size % _sectorSize != 0) return -1;
         xSemaphoreTake(_lock, portMAX_DELAY);
         bool ok = _exposed;
-        for (uint32_t i = 0; ok && i < size / _sectorSize; i++) {
-            uint8_t* p = buf + i * _sectorSize;
-            ok = write ? _sd->writeSector(lba + i, p) : _sd->readSector(lba + i, p);
-        }
+        for (uint32_t i = 0; ok && i < size / _sectorSize; i++)
+            ok = _sd->readSector(lba + i, buf + i * _sectorSize);
         xSemaphoreGive(_lock);
         return ok ? (int32_t)size : -1;
     }

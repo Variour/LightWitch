@@ -84,6 +84,12 @@ static constexpr uint32_t kHostDetectMs = 200;
 // every key has been up this long: ButtonManager fires a short press
 // DOUBLE_CLICK_WINDOW_MS (350 ms) after the release.
 static constexpr uint32_t kKeyQuietMs = 500;
+// owner (Timo, 2026-11-28): the Buzzerboard's brightness steps for Up and
+// Down (config/BoardProfile.cpp): 1, 2, 4, 8, 15, 25, 40, 50, 75 and 100 % of
+// 255. Down from the lowest step switches the LEDs off.
+static constexpr uint8_t kBrightnessSteps[] = {3, 5, 10, 20, 38, 64, 102, 128, 191, 255};
+// owner (2026-12-04): the brightness from the factory, 4 %, the third step.
+static constexpr uint8_t kDefaultBrightness = kBrightnessSteps[2];
 // owner (2026-11-10): Up and Down step the brightness at any time outside a
 // game session: active, in charging mode and in standby. The fleet runs the
 // key's own short-press step (config/BoardProfile.cpp) on the press and
@@ -114,7 +120,8 @@ static constexpr int16_t kWeakIbatMa = 40;  // firmware: above the IBAT noise ar
 // state): deep sleep, the charger charges on. A timer wake on USB boots
 // again from kUsbWakeMv (firmware: hysteresis).
 static constexpr uint16_t kUsbSleepMv = 3300;
-static constexpr uint32_t kUsbSleepHoldMs = 30000;  // firmware: like the low-battery cut-off
+static constexpr uint32_t kUsbSleepHoldMs =
+    30000;  // firmware: = PowerManager::LOW_BATTERY_HOLD_MS (checked in FleetManager.h)
 static constexpr uint16_t kUsbWakeMv = 3500;
 
 // ── Charge target (charger VREG) ─────────────────────────────────────────────
@@ -194,7 +201,8 @@ static constexpr uint8_t kApMinutesMax = 60;      // firmware: longest `config a
 
 // ── LED display (charging mode, update) ──────────────────────────────────────
 // owner (2026-11-09): every display follows the brightness light 0 renders at
-// (its brightness override, else its group's brightness), at least kOffLevel.
+// (its brightness override, else its group's brightness), at least
+// game::kLevelShowMin (showLevel(), config/LightLevel.h).
 // owner (2026-11-10): the breath, the charging glow and the gateway pulse
 // fade very smoothly: they run at a fine level, dithered over the LEDs
 // (led/Dither.h, FleetRender.h; the idle pattern in patterns/Breathing.h),
@@ -210,9 +218,14 @@ static constexpr uint32_t kTipPulseMs = 2000;  // firmware: slow pulse of the co
 // kChargeGlowLeds LEDs glow up together per kTipGlowMs to kChargeGlowPercent
 // of lvl. A full column shows at the fill level.
 // Timo (2026-11-28): the level shows at kLevelBarPercent of lvl, as bright as
-// the free answer keys (game::kLevelFree). Every share is at least one LED
-// step, the glow one step above the fill.
+// the free answer keys (game::kLevelFree). The glow peaks one step above the
+// fill.
+// Timo (2026-12-11): the level looks the same at every brightness, one even
+// run from red to green. Every view of it (R2 or centre key, charging, full,
+// switched off) shows at least kLevelMinSteps LED steps: from there the 24
+// LEDs show at least 22 shades of the run (dither::onGrid).
 static constexpr uint8_t kLevelBarPercent = 40;
+static constexpr uint8_t kLevelMinSteps = 4;
 static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from this current
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
@@ -229,18 +242,18 @@ static constexpr uint8_t kChargeGlowLeds = 3;      // owner (2026-11-10)
 // and middle), in changing directions. Each breath is a little longer or
 // shorter at random, so devices side by side do not breathe in step.
 // Firmware values, provisional until Timo has seen them on the devices.
-static constexpr uint8_t kCalmWidthMinLeds = 4;            // at brightness kCalmLevelMin
-static constexpr uint8_t kCalmLevelMin = 3;                // the lowest brightness step
-static constexpr uint32_t kCalmPeriodFullMs = 5000;        // one breath, full cell
-static constexpr uint32_t kCalmPeriodEmptyMs = 12000;      // one breath, empty cell
-static constexpr uint8_t kCalmJitterPercent = 12;          // random change of each breath
-static constexpr uint8_t kCalmPeakFullPercent = 100;       // brightest point, of the brightness
-static constexpr uint8_t kCalmPeakEmptyPercent = 60;       // brightest point, empty cell
-static constexpr uint8_t kCalmLowFullPercent = 30;         // darkest point, of the brightness
-static constexpr uint8_t kCalmLowEmptyPercent = 45;        // darkest point, empty cell
-static constexpr uint8_t kCalmSpreadFullPercent = 50;      // narrowest bar, of its width
-static constexpr uint8_t kCalmSpreadEmptyPercent = 90;     // narrowest bar, empty cell
-static constexpr uint16_t kCalmDriftFullMilliLeds = 1000;  // colour drift per second, at most
+static constexpr uint8_t kCalmWidthMinLeds = 4;                // at brightness kCalmLevelMin
+static constexpr uint8_t kCalmLevelMin = kBrightnessSteps[0];  // the lowest brightness step
+static constexpr uint32_t kCalmPeriodFullMs = 5000;            // one breath, full cell
+static constexpr uint32_t kCalmPeriodEmptyMs = 12000;          // one breath, empty cell
+static constexpr uint8_t kCalmJitterPercent = 12;              // random change of each breath
+static constexpr uint8_t kCalmPeakFullPercent = 100;           // brightest point, of the brightness
+static constexpr uint8_t kCalmPeakEmptyPercent = 60;           // brightest point, empty cell
+static constexpr uint8_t kCalmLowFullPercent = 30;             // darkest point, of the brightness
+static constexpr uint8_t kCalmLowEmptyPercent = 45;            // darkest point, empty cell
+static constexpr uint8_t kCalmSpreadFullPercent = 50;          // narrowest bar, of its width
+static constexpr uint8_t kCalmSpreadEmptyPercent = 90;         // narrowest bar, empty cell
+static constexpr uint16_t kCalmDriftFullMilliLeds = 1000;      // colour drift per second, at most
 static constexpr uint16_t kCalmDriftEmptyMilliLeds = 120;  // colour drift per second, empty cell
 static constexpr uint32_t kCalmTurnMs = 15000;   // drift directions change about this often
 static constexpr uint32_t kCalmFollowMs = 5000;  // follows a battery change this fast
@@ -256,7 +269,7 @@ static constexpr uint8_t kCalmEdgeMinSteps = 2;
 // shows the level at about 1 %, filling from LED1, red at LED1 to green at
 // the USB-C end.
 // While charging, the last LED of the level pulses slowly. 1/255 is the
-// smallest step of the LEDs.
+// smallest step of the LEDs. The view shows at least kLevelMinSteps.
 static constexpr uint8_t kOffLevel = 2;       // about 0.8 %
 static constexpr uint8_t kOffTipLevel = 5;    // firmware: pulse peak, about 2 %
 static constexpr uint32_t kTipGlowMs = 3000;  // firmware: one glow of the last LED

@@ -1,5 +1,6 @@
 #pragma once
 #include <Adafruit_NeoPixel.h>
+#include <esp32-hal-rmt.h>
 #include <string.h>
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 
 #include "FlashGuard.h"
 #include "LedDriver.h"
+#include "SpiLedOutput.h"
 #include "TemporalDither.h"
 
 class Ws2812bDriver : public LedDriver {
@@ -46,11 +48,21 @@ class Ws2812bDriver : public LedDriver {
     // Temporal dithering (TemporalDither.h): from now on a task of its own
     // sends the frame every periodMs, each channel's fraction spread over
     // the frames, and show() only hands the drawn frame to that task. The
-    // task also applies the current cap, sends again after the rail comes
-    // back and every setRefreshMs(), and takes turns with flash operations
-    // (FlashGuard.h). Call once, after begin().
+    // task also applies the current cap and sends again after the rail
+    // comes back and every setRefreshMs(). It sends through SPI with DMA
+    // (SpiLedOutput.h), so no interrupt has to refill the frame on the
+    // wire; without SPI it sends through the RMT and takes turns with flash
+    // operations (FlashGuard.h). Call once, after begin().
     bool startTemporalDither(uint8_t periodMs) {
-        if (_task || !_neo || periodMs == 0 || !flashguard::begin()) return false;
+        if (_task || !_neo || periodMs == 0) return false;
+        // Send through SPI with DMA: the frame streams from RAM, where the
+        // RMT of begin() refills one LED every 29 us from an interrupt.
+        rmtDeinit(_pin);
+        _spiOutput = _spi.begin(_pin, (size_t)_numLeds * 3);
+        if (!_spiOutput) {
+            _rmtBack();
+            if (!flashguard::begin()) return false;
+        }
         size_t n = (size_t)_numLeds * 3;
         _back.assign(n, 0);
         _front.assign(n, 0);
@@ -64,6 +76,11 @@ class Ws2812bDriver : public LedDriver {
             pdPASS) {
             _fineOutput = false;
             _task = nullptr;
+            if (_spiOutput) {
+                _spi.end();
+                _spiOutput = false;
+                _rmtBack();
+            }
             return false;
         }
         return true;
@@ -208,6 +225,11 @@ class Ws2812bDriver : public LedDriver {
     std::vector<uint8_t> _acc;    // output task only: sigma-delta error per channel
     uint32_t _shownFine = 0;      // output task only: channel sum shown, 8.8
     bool _sent = false;           // output task only: the LEDs hold the NeoPixel buffer
+    SpiLedOutput _spi;            // the output task's wire (startTemporalDither)
+    bool _spiOutput = false;      // the output task sends through _spi, else the RMT
+
+    // Back to the RMT channel Adafruit NeoPixel set up in begin().
+    void _rmtBack() { rmtInit(_pin, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000); }
 
     void _publish() {
         portENTER_CRITICAL(&_mux);
@@ -228,8 +250,8 @@ class Ws2812bDriver : public LedDriver {
 
     // One output frame: nothing while the rail is down; else the cap, one
     // sigma-delta step per channel, and a send when a value changed, after
-    // the rail came back, or every _refreshMs. While a flash operation holds
-    // the turn, the send waits for the next frame.
+    // the rail came back, or every _refreshMs. On the RMT, while a flash
+    // operation holds the turn, the send waits for the next frame.
     void _outputFrame() {
         portENTER_CRITICAL(&_mux);
         memcpy(_work.data(), _front.data(), _front.size() * sizeof(uint16_t));
@@ -266,14 +288,18 @@ class Ws2812bDriver : public LedDriver {
         }
         uint32_t now = millis();
         if (!changed && !(_refreshMs && now - _lastShowMs >= _refreshMs)) return;
-        if (!flashguard::take()) {
-            _sent = false;
-            return;
+        if (_spiOutput) {
+            _sent = _spi.send(_neo->getPixels());
+        } else {
+            if (!flashguard::take()) {
+                _sent = false;
+                return;
+            }
+            _neo->show();
+            flashguard::give();
+            _sent = true;
         }
-        _neo->show();
-        flashguard::give();
         _lastShowMs = now;
-        _sent = true;
     }
 
     // Applies a cap change from setCurrentLimitMa() on the render task. The

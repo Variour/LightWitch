@@ -27,6 +27,15 @@ inline uint8_t temporalBits(uint16_t v) {
     return whole == 0 ? 1 : whole == 1 ? 2 : 3;
 }
 
+// The fine value nearest v that temporal() shows as it is on every LED: a
+// fraction at the resolution of temporalBits(). A picture drawn on these
+// values keeps its order from LED to LED at every brightness.
+inline uint16_t onGrid(uint16_t v) {
+    uint32_t q = 1u << (8 - temporalBits(v));
+    uint32_t r = ((uint32_t)v + q / 2) / q * q;
+    return r > 65280u ? (uint16_t)65280u : (uint16_t)r;
+}
+
 // Start value of the error accumulators of chain LED i: the spatial
 // threshold, so LEDs with the same fraction take turns.
 inline uint8_t temporalStart(uint16_t i) { return threshold(i); }

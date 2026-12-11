@@ -498,7 +498,7 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
     bool rev = columnReversed(l);
-    const Key answers[4] = {Key::Up, Key::Right, Key::Down, Key::Left};
+    const auto& answers = kAnswerKeys;
     auto inMask = [&](Key k) { return (r.keyMask & (1u << (uint8_t)k)) != 0; };
     uint8_t val = p.value();
     bool given = val >= 1 && val <= 4;
@@ -578,11 +578,11 @@ inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb*
 
 // A running hold (owner, 2026-12-07: a hold shows at once how far it is):
 // the column fills white in reading direction over the hold time; when the
-// hold goes off, the whole column flashes white for kHoldDoneShowMs.
+// hold goes off, the whole column flashes white for kHoldDoneMs.
 inline void renderHold(const Participant& p, uint32_t now, Rgb* px) {
     bool rev = columnReversed(p.inputLage());
     uint32_t done = p.holdDoneMs();
-    if (done != 0 && now - done < kHoldDoneShowMs) {
+    if (done != 0 && now - done < kHoldDoneMs) {
         fillColumn(kZones, px, kZones.columnCount, colorRgb(Color::White), rev);
         return;
     }

@@ -10,6 +10,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#include "../fleet/FleetConfig.h"
+#include "../game/GameConfig.h"
 #include "../logging/Logger.h"
 #include "../power/Bq25628.h"
 
@@ -53,7 +55,7 @@ constexpr uint8_t kImuIntPin = 25;
 // WS2812B driver. GRB: the 24-bit word goes out G7..G0, R7..R0, B7..B0
 // (OPSCO SK6812MINI-E datasheet Rev. 04, §15).
 constexpr uint8_t kLedDataPin = 8;
-constexpr uint16_t kLedCount = 34;
+using game::kLedCount;
 
 // LED current cap for the whole chain. The LEDs hang on the charger's PMID
 // node, which the charger cannot regulate: on a default USB source the input
@@ -70,9 +72,8 @@ constexpr uint16_t kLedCount = 34;
 // the LEDs dark and at the cap on a 500 mA USB port.
 constexpr uint16_t kLedCurrentLimitMa = 300;
 
-// Up / Down brightness steps (Timo, 2026-11-28): 1, 2, 4, 8, 15, 25, 40, 50,
-// 75 and 100 % of 255. Down from the lowest step switches the LEDs off.
-constexpr uint8_t kBrightnessSteps[] = {3, 5, 10, 20, 38, 64, 102, 128, 191, 255};
+// Up / Down step through fleet::kBrightnessSteps (FleetConfig.h).
+using fleet::kBrightnessSteps;
 constexpr int kBrightnessStep = 1;  // the direction, Up +1 / Down -1
 
 bool sDetected = false;
@@ -139,8 +140,8 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     idle.mode = GroupMode::Pattern;
     idle.pattern = PatternId::Breathing;
     idle.color = Color{140, 0, 255};
-    idle.brightness = 10;  // 4 %, the third brightness step
-    idle.speed = 1.0f;     // 4 s per breath
+    idle.brightness = fleet::kDefaultBrightness;
+    idle.speed = 1.0f;  // 4 s per breath
 
     uint8_t i = 0;
     for (const KeyPin& k : kKeys) {

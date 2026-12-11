@@ -96,6 +96,9 @@ struct HubDev {
     // The level the hub offers at "!" (saveOffer): 1, or 2 when level 1
     // does not reach the need (owner, 2026-12-08); 0 = none.
     uint8_t saveOffer;
+
+    // On a cable: USB power, a computer on its data lines or charging mode.
+    bool onUsb() const { return usb || usbData || state == State::Charging; }
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -142,6 +145,10 @@ struct HubView {
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
+    // The laptop left a session of the console's (owner, 2026-12-11):
+    // seconds until the hub ends it, 0 = no laptop left.
+    static constexpr uint8_t kLaptopGoneS = 30;
+    uint8_t laptopGoneS = 0;
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -164,6 +171,8 @@ struct HubView {
     // dev, -1 = none.
     uint16_t weakestMin = 0;
     int16_t weakest = -1;
+    // The same devices with less than kWarnMin left: the first page warns.
+    uint8_t lowRuntime = 0;
     uint16_t storeTarget = 0;  // heard devices that charge to the store target only
     // The weakest heard device's minutes from a full charge to the store /
     // event target, 0 = no device.
@@ -250,6 +259,7 @@ struct HubView {
     const char* group = "";
     bool groupCard = false;
     bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
+    bool cardOffer = false;     // S3 hub: a computer is connected and can get the card
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -345,6 +355,16 @@ struct HubView {
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
     static constexpr uint8_t kLowBattery = 20;
+    // Owner, 2026-12-11: below 90 min left someone has to act.
+    static constexpr uint16_t kWarnMin = 90;
+
+    // A device that runs low: on battery below kLowBattery, and not gone.
+    // The header's count, the amber battery in the device list and the
+    // tutor hubs' count take this one rule.
+    static bool batteryLow(const HubDev& d) {
+        return !d.onUsb() && d.state != HubDev::State::Gone && d.battery != game::kNoBattery &&
+               d.battery < kLowBattery;
+    }
 
     // Session and round from the bridge; devices come from HubDevices.
     void fillSession(const game::Bridge& b, bool isBridge, bool consoleUp, uint32_t sessionMsIn,
@@ -539,6 +559,8 @@ struct HubCmd {
         RoomColor,  // a: game::room colour of this hub's room (main hub)
         // a: 1 this main hub keeps its own room beside other main hubs, 0 not
         OwnRoom,
+        KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
+        CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

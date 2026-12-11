@@ -7,56 +7,112 @@
 
 #include "../../src/fleet/FleetRender.h"
 
-using game::Rgb;
+using fleet::RgbFine;
 
-// Along the level from LED1, red never rises, green never falls, blue stays 0.
-static void checkOrder(const Rgb* px, uint8_t n, const char* what, int lvl) {
-    for (uint8_t i = 1; i < n; i++) {
-        Rgb a = px[fleet::columnLedFromLed1(i - 1)];
-        Rgb b = px[fleet::columnLedFromLed1(i)];
-        if (b.r > a.r || b.g < a.g || b.b != 0) {
+static bool same(RgbFine a, RgbFine b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+
+static bool onGrid(RgbFine c) {
+    return dither::onGrid(c.r) == c.r && dither::onGrid(c.g) == c.g && dither::onGrid(c.b) == c.b;
+}
+
+// Along the level from LED1, red never rises, green never falls, blue stays
+// 0, every channel sits on the output grid, LED1 shows at least
+// kLevelMinSteps, and a full column shows at least 22 shades.
+static void checkLevel(const RgbFine* px, uint8_t n, const char* what, int lvl) {
+    RgbFine first = px[fleet::columnLedFromLed1(0)];
+    if (first.r < fleet::kLevelMin) {
+        fprintf(stderr, "%s, level %d: LED1 red %u\n", what, lvl, first.r);
+        assert(false);
+    }
+    int shades = 1;
+    for (uint8_t i = 0; i < n; i++) {
+        RgbFine b = px[fleet::columnLedFromLed1(i)];
+        if (!onGrid(b) || b.b != 0) {
+            fprintf(stderr, "%s, level %d: LED %u (%u,%u,%u) off the grid\n", what, lvl,
+                    (unsigned)i + 1, b.r, b.g, b.b);
+            assert(false);
+        }
+        if (i == 0) continue;
+        RgbFine a = px[fleet::columnLedFromLed1(i - 1)];
+        if (b.r > a.r || b.g < a.g) {
             fprintf(stderr, "%s, level %d: LED %u (%u,%u,%u) after (%u,%u,%u)\n", what, lvl,
                     (unsigned)i + 1, b.r, b.g, b.b, a.r, a.g, a.b);
             assert(false);
         }
+        if (!same(a, b)) shades++;
+    }
+    if (n == game::kScoreCount && shades < 22) {
+        fprintf(stderr, "%s, level %d: %d shades\n", what, lvl, shades);
+        assert(false);
     }
 }
 
 int main() {
-    Rgb px[game::kLedCount];
+    RgbFine px[game::kLedCount];
 
     // Every brightness, at rest: charging (glow at its low point), not
     // charging, full, switched off on USB.
     for (int lvl = 1; lvl <= 255; lvl++) {
         fleet::renderLevel(100, fleet::kFlowMinMa, 0, px, (uint8_t)lvl);
-        checkOrder(px, game::kScoreCount, "charging", lvl);
+        checkLevel(px, game::kScoreCount, "charging", lvl);
         fleet::renderLevel(100, 0, 0, px, (uint8_t)lvl);
-        checkOrder(px, game::kScoreCount, "level", lvl);
+        checkLevel(px, game::kScoreCount, "level", lvl);
+        assert(same(px[game::kStatusDot],
+                    fleet::columnFine(game::kScoreCount - 1, fleet::barLevel((uint8_t)lvl))));
         fleet::ChargeView full;
         full.charge = fleet::Charge::Full;
         fleet::renderCharging(full, 0, px, (uint8_t)lvl);
-        checkOrder(px, game::kScoreCount, "full", lvl);
+        checkLevel(px, game::kScoreCount, "full", lvl);
     }
     fleet::renderOffLevel(100, false, 0, px);
-    checkOrder(px, game::kScoreCount, "off", fleet::kOffLevel);
+    checkLevel(px, game::kScoreCount, "off", fleet::kOffLevel);
 
-    // The glow starts and ends on the resting values and peaks at the glow
-    // level.
+    // A part of the level shows the same colours as the full column.
+    RgbFine whole[game::kLedCount];
+    for (int lvl = 1; lvl <= 255; lvl++)
+        for (uint8_t b = 1; b <= 100; b++) {
+            fleet::renderLevel(100, 0, 0, whole, (uint8_t)lvl);
+            fleet::renderLevel(b, 0, 0, px, (uint8_t)lvl);
+            uint8_t n = fleet::columnCount(b);
+            checkLevel(px, n, "part", lvl);
+            for (uint8_t i = 0; i < game::kScoreCount; i++) {
+                uint8_t led = fleet::columnLedFromLed1(i);
+                assert(same(px[led], i < n ? whole[led] : RgbFine{}));
+            }
+        }
+
+    // The glow starts and ends on the resting values, peaks at the glow
+    // level and stays on the grid on its way.
     for (int lvl = 1; lvl <= 255; lvl++) {
-        Rgb rest[game::kLedCount], peak[game::kLedCount];
+        RgbFine rest[game::kLedCount], peak[game::kLedCount];
         fleet::renderLevel(50, fleet::kFlowMinMa, 0, rest, (uint8_t)lvl);
         fleet::renderLevel(50, fleet::kFlowMinMa, fleet::kTipGlowMs / 2, peak, (uint8_t)lvl);
         uint8_t n = fleet::columnCount(50);
-        uint8_t fill = fleet::chargeFillLevel((uint8_t)lvl);
-        uint8_t glow = fleet::chargeGlowLevel((uint8_t)lvl);
+        uint16_t fill = fleet::chargeFillLevel((uint8_t)lvl);
+        uint16_t glow = fleet::chargeGlowLevel((uint8_t)lvl);
+        assert(glow >= fill + 256);
         for (uint8_t i = 0; i < n; i++) {
             uint8_t led = fleet::columnLedFromLed1(i);
-            Rgb r = fleet::columnColor(i, fill);
-            assert(rest[led].r == r.r && rest[led].g == r.g && rest[led].b == r.b);
-            Rgb p = i + fleet::kChargeGlowLeds >= n ? fleet::columnColor(i, glow) : r;
-            assert(peak[led].r == p.r && peak[led].g == p.g && peak[led].b == p.b);
+            RgbFine r = fleet::columnFine(i, fill);
+            assert(same(rest[led], r));
+            RgbFine p = i + fleet::kChargeGlowLeds >= n ? fleet::columnFine(i, glow) : r;
+            assert(same(peak[led], p));
+        }
+        for (uint32_t t = 0; t < fleet::kTipGlowMs; t += 37) {
+            fleet::renderLevel(50, fleet::kFlowMinMa, t, px, (uint8_t)lvl);
+            for (uint8_t i = 0; i < n; i++) assert(onGrid(px[fleet::columnLedFromLed1(i)]));
         }
     }
+
+    // Switched off and charging: the last LED glows a step or more above
+    // the rest, on the grid.
+    for (uint32_t t = 0; t < fleet::kTipGlowMs; t += 37) {
+        fleet::renderOffLevel(50, true, t, px);
+        uint8_t n = fleet::columnCount(50);
+        checkLevel(px, (uint8_t)(n - 1), "off charging", fleet::kOffLevel);
+        assert(onGrid(px[fleet::columnLedFromLed1(n - 1)]));
+    }
+    assert(fleet::offTipLevel() >= fleet::offLevel() + 256);
 
     printf("fleet render: ok\n");
     return 0;
