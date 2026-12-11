@@ -81,7 +81,7 @@ that room show it; null without a session or from a gateway without the
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps, avatar}`.
+A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps, avatar, operator, kid}`.
 
 | Field | Meaning |
 |---|---|
@@ -102,6 +102,8 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `board` | `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`, `hub-s3-lcd35`, `sim` or `unknown`; null before firmware 1.0.0 |
 | `caps` | list of [capability words](../compatibility.md#capability-words) such as `["keys", "buzz", "tilt", …]`; null before firmware 1.0.0: treat such a player as `buzzerboard-rev1` without `side` |
 | `avatar` | the player's avatar 1-250 ([`pick`](rounds.md#pick-everyone-picks-an-avatar), [`player.avatar`](commands.md#playeravatar)), or null |
+| `operator` | true: the player operates the application between rounds ([`player.role`](commands.md#playerrole)) |
+| `kid` | true: a child plays, the application balances for it ([`player.role`](commands.md#playerrole)) |
 
 ### `player.changed`
 

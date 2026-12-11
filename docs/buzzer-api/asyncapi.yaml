@@ -78,7 +78,7 @@ components:
             direct.hold, direct.tilt, direct.end, sim.add, sim.press, sim.key, sim.tilt, sim.turn, sim.crowd, sim.list,
             session.admission, player.admit, player.renumber, gateway.number, gateway.wifi, gateway.config,
             fleet.update, fleet.charge, fleet.off, fleet.maintenance, fleet.brightness, fleet.volume, hub.question, hub.settings,
-            player.avatar, avatar.looks, network.status, network.offer, network.pair,
+            player.avatar, player.role, avatar.looks, network.status, network.offer, network.pair,
             breakout.start, breakout.move, breakout.end, breakout.report]
         args: { type: object }
       allOf:
@@ -96,6 +96,8 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/PlayerRenumberArgs' } } }
         - if: { properties: { cmd: { const: player.avatar } } }
           then: { properties: { args: { $ref: '#/components/schemas/PlayerAvatarArgs' } } }
+        - if: { properties: { cmd: { const: player.role } } }
+          then: { properties: { args: { $ref: '#/components/schemas/PlayerRoleArgs' } } }
         - if: { properties: { cmd: { const: avatar.looks } } }
           then: { properties: { args: { $ref: '#/components/schemas/AvatarLooksArgs' } } }
         - if: { properties: { cmd: { const: round.open } } }
@@ -201,6 +203,15 @@ components:
         avatar:
           description: null takes it away
           oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
+
+    PlayerRoleArgs:
+      type: object
+      required: [player]
+      minProperties: 2
+      properties:
+        player: { type: integer, minimum: 1, maximum: 999 }
+        operator: { type: boolean, description: 'operates the application between rounds; only a player who plays visibly, never the lead device' }
+        kid: { type: boolean, description: 'a child plays: the application balances for it' }
 
     Avatar:
       description: an avatar of the application, picked in a pick round or set with player.avatar
@@ -439,6 +450,8 @@ components:
         avatar:
           description: the player's avatar, null while there is none
           oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
+        operator: { type: boolean, description: 'operates the application between rounds (player.role)' }
+        kid: { type: boolean, description: 'a child plays (player.role)' }
         version: { type: [string, 'null'], description: 'firmware version, e.g. 1.0.0 or 1.0.0-pr.522.311; null before firmware 1.0.0' }
         board:
           oneOf:

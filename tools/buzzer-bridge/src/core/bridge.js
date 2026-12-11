@@ -72,6 +72,9 @@ export class BridgeCore extends Emitter {
     this.onlineTimer = null;
     this.round = null;
     this.avatars = new Map(); // number -> avatar, as the gateway has them
+    // mac -> { operator, kid }: the roles of player.role, for the session.
+    // They stay with the buzzer when it gets another number.
+    this.roles = new Map();
     this.looks = new Map(); // avatar -> look, sent again after every gateway hello
     this.nextRoundId = 1 + Math.floor(random() * 60000);
     this.tallyQueued = false;
@@ -169,6 +172,8 @@ export class BridgeCore extends Emitter {
       board: p.board,
       caps: p.caps,
       avatar: p.avatar ?? null,
+      operator: p.operator === true,
+      kid: p.kid === true,
     };
   }
 
@@ -385,6 +390,34 @@ export class BridgeCore extends Emitter {
       this._event('player.changed', { number: player, avatar });
     }
     return { player, avatar };
+  }
+
+  // The roles of a player for the session: `operator` (operates the
+  // application between rounds, like the lead device) and `kid` (a child
+  // plays: the application balances for it). Only a player who plays
+  // visibly operates; the lead device operates anyway. The bridge keeps
+  // both and tells every client; the buzzers know nothing of them.
+  playerRole({ player, operator, kid } = {}) {
+    this._needSession();
+    if (!isInt(player)) throw bad('player must be a number');
+    const p = this.players.get(player);
+    if (!p) throw new ApiError('unknown_player', `no player ${player}`);
+    if (operator === undefined && kid === undefined) throw bad('give operator, kid or both');
+    if (operator !== undefined && typeof operator !== 'boolean') throw bad('operator must be true or false');
+    if (kid !== undefined && typeof kid !== 'boolean') throw bad('kid must be true or false');
+    if (operator && p.lead) throw bad('the lead device operates anyway');
+    if (operator && !p.named) throw new ApiError('anonymous', `player ${player} plays anonymously and does not operate`, 'operator');
+    const changed = {};
+    if (operator !== undefined && operator !== (p.operator === true)) changed.operator = p.operator = operator;
+    if (kid !== undefined && kid !== (p.kid === true)) changed.kid = p.kid = kid;
+    this._noteRole(p);
+    if (Object.keys(changed).length) this._event('player.changed', { number: player, ...changed });
+    return { player, operator: p.operator === true, kid: p.kid === true };
+  }
+
+  _noteRole(p) {
+    if (p.operator || p.kid) this.roles.set(p.mac, { operator: p.operator === true, kid: p.kid === true });
+    else this.roles.delete(p.mac);
   }
 
   // The looks of avatars on the buzzers' LEDs: { "<avatar>": look | null }.
@@ -809,6 +842,7 @@ export class BridgeCore extends Emitter {
     this.review = false;
     this._dropBuzzers();
     this.avatars.clear();
+    this.roles.clear();
     if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
     this.round = null;
     this.breakout.clear();
@@ -993,7 +1027,8 @@ export class BridgeCore extends Emitter {
     const p = this.players.get(n);
     if (!p) {
       this._noteAvatar(n, data.avatar);
-    const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now() };
+      const role = this.roles.get(mac);
+      const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now(), operator: !!role?.operator && data.named && !data.lead, kid: !!role?.kid };
       player.meets = this._meets(player);
       this.players.set(n, player);
       this.macs.set(mac, n);
@@ -1007,6 +1042,11 @@ export class BridgeCore extends Emitter {
     const same = (a, b) => (Array.isArray(a) && Array.isArray(b) ? a.join() === b.join() : a === b);
     for (const [k, v] of Object.entries(data)) if (!same(p[k], v)) changed[k] = v;
     Object.assign(p, data);
+    // A player who turns anonymous or becomes the lead device stops operating.
+    if (p.operator && (!p.named || p.lead)) {
+      changed.operator = p.operator = false;
+      this._noteRole(p);
+    }
     const meets = this._meets(p);
     if (meets !== p.meets) changed.meets = p.meets = meets;
     if (Object.keys(changed).length) this._event('player.changed', { number: n, ...changed });
@@ -1066,6 +1106,7 @@ export class BridgeCore extends Emitter {
     this.players.delete(n);
     this.macs.delete(p.mac);
     this.avatars.delete(n);
+    if (!keepRoom) this.roles.delete(p.mac);
     this._event('player.left', { number: n });
     if (!keepRoom) this.breakout.leave(n);
     this.direct.check(n);

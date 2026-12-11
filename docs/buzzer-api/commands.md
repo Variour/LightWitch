@@ -164,6 +164,26 @@ Errors: `taken` (another player has it), `bad_args`, `unsupported` (the
 gateway lacks the feature `avatar`). Players pick avatars themselves in a
 [`pick`](rounds.md#pick-everyone-picks-an-avatar) round.
 
+### `player.role`
+
+`{player, operator, kid}`: the roles of a player for the session. Give
+`operator`, `kid` or both as true or false; a role left out stays.
+
+| Field | Meaning |
+|---|---|
+| `operator` | the player operates the application between rounds, like the lead device: moves its frame, starts what it marks. Only a player who plays visibly; the lead device operates anyway |
+| `kid` | a child plays: the application balances its games and questions for it |
+
+The bridge keeps the roles for the session and reports them in
+[`player.joined`](events.md#playerjoined) and
+[`player.changed`](events.md#playerchanged); the buzzers know nothing of
+them. They stay with the buzzer when it gets another number and end when
+it leaves or the session ends. A player who turns anonymous stops
+operating. What an operator may do is the application's choice: it reads
+the operators' keys in [direct mode](direct.md) between rounds. Reply:
+`{player, operator, kid}`. Errors: `unknown_player`, `anonymous` (operator
+for a player who plays anonymously), `bad_args`.
+
 ### `avatar.looks`
 
 `{looks}`: how avatars look on the buzzers' LEDs, an object from avatar
@@ -528,7 +548,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `unsupported` | the gateway does not have the feature the command needs, or a player lacks the capability (`caps`) it needs |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player, waiting buzzer or virtual buzzer |
-| `anonymous` | the player plays anonymously and takes no part in direct mode |
+| `anonymous` | the player plays anonymously and takes no part in direct mode or as operator |
 | `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
 
 Any other refusal of the gateway keeps the gateway's code, e.g.

@@ -148,6 +148,7 @@ as described in [Commands](commands.md).
 | `hub.start_scene(scene, **opts)` | preset `scene` | a `Round`, see [Scenes](scenes.md) |
 | `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
 | `hub.set_avatar(player, avatar)` | `player.avatar` | `{player, avatar}`; `avatar` None takes it away; `ApiError` with code `taken` if another player has it |
+| `hub.set_role(player, operator=None, kid=None)` | `player.role` | `{player, operator, kid}`; None keeps a role; `ApiError` with code `anonymous` for an operator who plays anonymously |
 | `hub.set_looks(looks)` | `avatar.looks` | `{looks}`; `looks` maps an avatar number to `{"a", "b", "pattern", "tempo"}` or None |
 | `hub.set_scene(show, target=None)` | `scene.set` | the reply; `target` is `"all"` or `{"players": [n, …]}` |
 | `hub.clear_scene(target=None)` | `scene.clear` | the reply |

@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ready } from './helpers.js';
+
+const err = (r) => r.error?.code;
+const visible = (t) => t.players().filter((p) => p.named && !p.lead).map((p) => p.number).sort((x, y) => x - y);
+
+test('player.role: operator and kid reach every client and stay for the session', async () => {
+  const t = await ready({ named: 2, anonymous: 1, anonymity: 'hidden' });
+  const [a, b] = visible(t);
+  assert.deepEqual(t.events('player.joined').map((p) => [p.operator, p.kid]).filter(([o, k]) => o || k), [], 'nobody has a role at first');
+
+  assert.deepEqual(await t.run('player.role', { player: a, operator: true }), { data: { player: a, operator: true, kid: false } });
+  assert.deepEqual(t.events('player.changed').at(-1), { number: a, operator: true });
+  assert.deepEqual(await t.run('player.role', { player: b, kid: true }), { data: { player: b, operator: false, kid: true } });
+  assert.deepEqual(t.events('player.changed').at(-1), { number: b, kid: true });
+
+  const changes = t.events('player.changed').length;
+  assert.deepEqual(await t.run('player.role', { player: b, kid: true }), { data: { player: b, operator: false, kid: true } });
+  assert.equal(t.events('player.changed').length, changes, 'no event without a change');
+
+  const snap = await t.run('state.get');
+  const of = (n) => snap.data.players.find((p) => p.number === n);
+  assert.deepEqual([of(a).operator, of(a).kid, of(b).operator, of(b).kid], [true, false, false, true]);
+
+  // A new number keeps the roles.
+  await t.run('player.renumber', { player: a, number: 40 });
+  assert.deepEqual(t.events('player.joined').at(-1).number, 40);
+  assert.equal(t.events('player.joined').at(-1).operator, true);
+
+  // The session end forgets them.
+  await t.run('session.end');
+  await t.tick(200);
+  assert.equal(t.bridge.core.roles.size, 0);
+});
+
+test('player.role: only a visible player operates, the lead device never gets the role', async () => {
+  const t = await ready({ named: 1, anonymous: 1, lead: 1, anonymity: 'hidden' });
+  const [a] = visible(t);
+  const anon = t.players().find((p) => !p.named).number;
+  const lead = t.players().find((p) => p.lead).number;
+  assert.equal(err(await t.run('player.role', { player: anon, operator: true })), 'anonymous');
+  assert.deepEqual((await t.run('player.role', { player: anon, kid: true })).data, { player: anon, operator: false, kid: true }, 'a child may play anonymously');
+  assert.equal(err(await t.run('player.role', { player: lead, operator: true })), 'bad_args');
+  assert.equal(err(await t.run('player.role', { player: a })), 'bad_args');
+  assert.equal(err(await t.run('player.role', { player: a, operator: 'yes' })), 'bad_args');
+  assert.equal(err(await t.run('player.role', { player: 999, kid: true })), 'unknown_player');
+
+  // A player who turns anonymous stops operating.
+  await t.run('player.role', { player: a, operator: true });
+  const p = t.bridge.core.players.get(a);
+  t.bridge.sim._out({ ns: 'game', ev: 'device', n: a, mac: p.mac, fw: p.firmware, proto: 2, bat: 80, chg: false, rssi: -50, round: 0, seq: 1, named: false, chosen: true });
+  await t.tick(50);
+  const last = t.events('player.changed').filter((c) => c.number === a).at(-1);
+  assert.deepEqual([last.named, last.operator], [false, false]);
+  assert.equal(t.bridge.core.roles.has(p.mac), false);
+});
+
+test('player.role: a player who leaves loses the roles, also when the buzzer comes back', async () => {
+  const t = await ready({ named: 1, anonymous: 0 });
+  const [a] = visible(t);
+  await t.run('player.role', { player: a, operator: true, kid: true });
+  await t.run('player.release', { player: a });
+  assert.equal(t.bridge.core.roles.size, 0);
+  await t.tick(7000);
+  const back = t.events('player.joined').at(-1);
+  assert.deepEqual([back.operator, back.kid], [false, false]);
+});

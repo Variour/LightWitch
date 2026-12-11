@@ -346,6 +346,21 @@ export class Hub {
     return this.cmd('player.avatar', { player, avatar });
   }
 
+  // ── Roles ──────────────────────────────────────────────────────────────
+
+  /**
+   * Sets the roles of a player for the session (`player.role`): `operator`
+   * operates the application between rounds, `kid` marks a child the
+   * application balances for. Leave a role out to keep it. Rejects with
+   * code `anonymous` for an operator who plays anonymously.
+   * @param {number} player number 1-999
+   * @param {{operator?: boolean, kid?: boolean}} roles
+   * @returns {Promise<{player: number, operator: boolean, kid: boolean}>}
+   */
+  setRole(player, roles) {
+    return this.cmd('player.role', { player, ...roles });
+  }
+
   /**
    * Sets how avatars look on the buzzers' LEDs (`avatar.looks`); null drops a look.
    * @param {Object<string, {a: string, b: string, pattern: string, tempo?: string}|null>} looks avatar number to look
