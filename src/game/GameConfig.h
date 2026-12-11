@@ -263,7 +263,8 @@ static constexpr uint8_t kLevelFaint = 13;
 // owner (2026-11-09): the session scales these to the brightness light 0
 // renders at (its brightness override, else its group's brightness), so
 // kLevelBright shows at that brightness. At least kLevelShowMin, so a
-// session stays visible with the LEDs switched off.
+// session stays visible with the LEDs switched off. The fleet's displays use
+// the same brightness (showLevel(), config/LightLevel.h).
 static constexpr uint8_t kLevelShowMin = 2;
 // owner (2026-11-10): in an open round the keys that take an answer glow
 // white at kLevelFree (40 %): the choice answers, Up and Down of a scale,

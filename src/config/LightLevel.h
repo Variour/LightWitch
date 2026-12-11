@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 
+#include "../game/GameConfig.h"
 #include "Config.h"
 
 // The brightness light `index` renders at now: its brightness override when
@@ -11,6 +12,15 @@ inline uint8_t currentLightLevel(uint8_t index) {
     if (l.brightnessOverrideEnabled) return l.brightnessOverride;
     const GroupConfig* g = Config::group(l.groupId);
     return g ? g->light.brightness : 255;
+}
+
+// The brightness of every Buzzerboard display, the game session's and the
+// fleet's (owner, 2026-11-09): what light 0 renders at, at least
+// game::kLevelShowMin, so a session, an update or the level on USB stays
+// visible with the LEDs switched off.
+inline uint8_t showLevel() {
+    uint8_t b = currentLightLevel(0);
+    return b < game::kLevelShowMin ? game::kLevelShowMin : b;
 }
 
 // A channel value designed for full brightness, scaled to `level`: at least 1

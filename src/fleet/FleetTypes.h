@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../game/GameTypes.h"
 #include "FleetConfig.h"
 
 // Shared enums and pure helpers of the fleet package. Plain C++ with no
@@ -84,7 +85,7 @@ static constexpr uint8_t kFlagParked = 1u << 2;  // parked from the hub (op park
 // since 2026-12-08.
 static constexpr uint8_t kFlagUsbData = 1u << 3;
 
-static constexpr uint8_t kNoBattery = 0xFF;  // battery percent unknown
+using game::kNoBattery;  // battery percent unknown, one value for every frame
 
 // What the charger reports, as plain facts (filled from Bq25628::Status).
 struct ChargerFacts {
