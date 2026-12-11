@@ -1955,9 +1955,7 @@ class HubUi {
         }
     }
 
-    static bool _low(const HubDev& d) {
-        return d.battery != game::kNoBattery && d.battery < HubView::kLowBattery && !d.usb;
-    }
+    static bool _low(const HubDev& d) { return HubView::batteryLow(d); }
 
     // ── Widgets ──────────────────────────────────────────────────────────────
     enum class Btn : uint8_t { Primary, Secondary, Quiet, Right, Wrong, Off };

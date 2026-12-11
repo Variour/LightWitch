@@ -96,6 +96,9 @@ struct HubDev {
     // The level the hub offers at "!" (saveOffer): 1, or 2 when level 1
     // does not reach the need (owner, 2026-12-08); 0 = none.
     uint8_t saveOffer;
+
+    // On a cable: USB power, a computer on its data lines or charging mode.
+    bool onUsb() const { return usb || usbData || state == State::Charging; }
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -353,6 +356,14 @@ struct HubView {
     static constexpr uint8_t kLowBattery = 20;
     // Owner, 2026-12-11: below 90 min left someone has to act.
     static constexpr uint16_t kWarnMin = 90;
+
+    // A device that runs low: on battery below kLowBattery, and not gone.
+    // The header's count, the amber battery in the device list and the
+    // tutor hubs' count take this one rule.
+    static bool batteryLow(const HubDev& d) {
+        return !d.onUsb() && d.state != HubDev::State::Gone && d.battery != game::kNoBattery &&
+               d.battery < kLowBattery;
+    }
 
     // Session and round from the bridge; devices come from HubDevices.
     void fillSession(const game::Bridge& b, bool isBridge, bool consoleUp, uint32_t sessionMsIn,

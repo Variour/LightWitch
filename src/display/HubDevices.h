@@ -296,11 +296,8 @@ class HubDevices {
                 for (uint8_t j = 0; j < 6; j++) x = (x ^ h.mac[j]) * 16777619u;
                 h.pseudo = (uint16_t)(1000 + x % 9000);
             }
-            if (h.battery != fleet::kNoBattery && h.battery < HubView::kLowBattery &&
-                h.state != HubDev::State::Gone)
-                v.lowBattery++;
-            bool onUsb = h.usb || h.usbData || h.state == HubDev::State::Charging;
-            if (!onUsb && h.battery != fleet::kNoBattery)
+            if (HubView::batteryLow(h)) v.lowBattery++;
+            if (!h.onUsb() && h.battery != fleet::kNoBattery)
                 h.runtimeMin = _energy.runtimeMin(h.mac, h.battery);
             h.drainMa = _energy.drainMa(h.mac);
             if (const HubEnergy::Entry* en = _energy.find(h.mac)) {

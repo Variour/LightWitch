@@ -65,7 +65,7 @@ inline bool isMeshType(uint8_t t) {
 static constexpr uint8_t kNoHops = 0xFF;
 static constexpr uint16_t kNoCost = 0xFFFF;
 static constexpr uint8_t kMaxHops = 6;
-static constexpr uint8_t kNoBattery = 0xFF;
+using game::kNoBattery;
 
 // Beacon flags.
 static constexpr uint8_t kFlagMobile = 1 << 0;    // never a parent (teacher device)

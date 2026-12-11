@@ -50,13 +50,14 @@ struct InputRule {
     bool confirmed() const { return confirmKey != Key::None; }
 };
 
-// Choice answer per logical key: up 1, right 2, down 3, left 4 (gateway
-// protocol v0, "Erlaubte Tasten"), enter 5 (owner, 2026-11-10).
+// The logical keys of the choice answers 1-4 (gateway protocol v0, "Erlaubte
+// Tasten"): up 1, right 2, down 3, left 4. Every module that maps an answer
+// to its key takes this order (GameRender.h, the hub's quizSlot).
+static constexpr Key kAnswerKeys[4] = {Key::Up, Key::Right, Key::Down, Key::Left};
+
+// Choice answer per logical key: kAnswerKeys, enter 5 (owner, 2026-11-10).
 inline void setChoiceValues(InputRule& r) {
-    r.keyValue[(uint8_t)Key::Up] = 1;
-    r.keyValue[(uint8_t)Key::Right] = 2;
-    r.keyValue[(uint8_t)Key::Down] = 3;
-    r.keyValue[(uint8_t)Key::Left] = 4;
+    for (uint8_t i = 0; i < 4; i++) r.keyValue[(uint8_t)kAnswerKeys[i]] = (uint8_t)(i + 1);
     r.keyValue[(uint8_t)Key::Enter] = 5;
 }
 
@@ -109,11 +110,7 @@ inline InputRule presetRule(RoundType type, uint16_t keyMask, uint8_t min, uint8
         case RoundType::Move:
             // The directions, and enter and buzz when the round frees them.
             r.mode = InputMode::Log;
-            r.keyValue[(uint8_t)Key::Up] = 1;
-            r.keyValue[(uint8_t)Key::Right] = 2;
-            r.keyValue[(uint8_t)Key::Down] = 3;
-            r.keyValue[(uint8_t)Key::Left] = 4;
-            r.keyValue[(uint8_t)Key::Enter] = 5;
+            setChoiceValues(r);
             r.keyValue[(uint8_t)Key::Buzz] = 6;
             break;
         default:

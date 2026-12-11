@@ -1048,8 +1048,7 @@ class HubSync {
             d.rssi = e.rssi;
             memset(d.name, 0, sizeof(d.name));
             memcpy(d.name, e.name, sizeof(e.name));
-            if (!d.usb && d.battery != game::kNoBattery && d.battery < HubView::kLowBattery)
-                v.lowBattery++;
+            if (HubView::batteryLow(d)) v.lowBattery++;
         }
         for (uint8_t i = 0; i < ownCount && v.devCount < HubView::kMaxDevs; i++) {
             bool member = false;
