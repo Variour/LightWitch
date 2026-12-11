@@ -2151,7 +2151,7 @@ void loop() {
             // Mesh test: the device's place in the tree over everything else.
             game::Rgb px[game::kLedCount];
             meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardA0Zones, now, px);
-            uint8_t lvl = GameManager::_showLevel();
+            uint8_t lvl = showLevel();
             for (uint16_t i = 0; i < game::kLedCount; i++)
                 meshTestLed->setPixel(i, scaleToLevel(px[i].r, lvl), scaleToLevel(px[i].g, lvl),
                                       scaleToLevel(px[i].b, lvl));

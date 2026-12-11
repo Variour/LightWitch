@@ -213,7 +213,8 @@ static constexpr uint16_t kBeatPeriodMaxMs = 2000;
 static constexpr uint32_t kBeatFullMs = 90;
 static constexpr uint32_t kBeatRatedMs = 220;
 // Buzzer API: time a hold takes to fill the column; once full the column is
-// white for kHoldDoneMs (the house way of showing a hold).
+// white for kHoldDoneMs (the house way of showing a hold; owner, 2026-12-07:
+// every hold shows at once how far it is, see renderHold in GameRender.h).
 static constexpr uint16_t kHoldMinMs = 200;
 static constexpr uint16_t kHoldMaxMs = 5000;
 static constexpr uint32_t kHoldDoneMs = 300;
@@ -263,7 +264,8 @@ static constexpr uint8_t kLevelFaint = 13;
 // owner (2026-11-09): the session scales these to the brightness light 0
 // renders at (its brightness override, else its group's brightness), so
 // kLevelBright shows at that brightness. At least kLevelShowMin, so a
-// session stays visible with the LEDs switched off.
+// session stays visible with the LEDs switched off. The fleet's displays use
+// the same brightness (showLevel(), config/LightLevel.h).
 static constexpr uint8_t kLevelShowMin = 2;
 // owner (2026-11-10): in an open round the keys that take an answer glow
 // white at kLevelFree (40 %): the choice answers, Up and Down of a scale,
@@ -360,8 +362,7 @@ static constexpr uint32_t kTeacherMarkMs = 2000;
 static constexpr uint32_t kTeacherFlashMs = 80;
 static constexpr uint32_t kTeacherPressShowMs = 150;
 // A hold that went off (centre key release, teacher command): the column
-// flashes white this long.
-static constexpr uint32_t kHoldDoneShowMs = 300;
+// flashes white for kHoldDoneMs, as a hold of direct mode.
 static constexpr uint8_t kLevelGiven = 230;
 static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehension test
 static constexpr uint8_t kLevelRight = 153;
