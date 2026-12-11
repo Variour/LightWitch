@@ -142,6 +142,10 @@ struct HubView {
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
+    // The laptop left a session of the console's (owner, 2026-12-11):
+    // seconds until the hub ends it, 0 = no laptop left.
+    static constexpr uint8_t kLaptopGoneS = 30;
+    uint8_t laptopGoneS = 0;
     uint8_t channel = 0;
     bool login = false;
     bool secret = false;     // anonymity "secret" (only sums); false = "hidden"
@@ -164,6 +168,8 @@ struct HubView {
     // dev, -1 = none.
     uint16_t weakestMin = 0;
     int16_t weakest = -1;
+    // The same devices with less than kWarnMin left: the first page warns.
+    uint8_t lowRuntime = 0;
     uint16_t storeTarget = 0;  // heard devices that charge to the store target only
     // The weakest heard device's minutes from a full charge to the store /
     // event target, 0 = no device.
@@ -345,6 +351,8 @@ struct HubView {
     static constexpr uint32_t kPresentMs = 2 * game::kStatusPeriodMs + 2 * game::kStatusJitterMs;
     static constexpr int8_t kWeakRssi = -80;
     static constexpr uint8_t kLowBattery = 20;
+    // Owner, 2026-12-11: below 90 min left someone has to act.
+    static constexpr uint16_t kWarnMin = 90;
 
     // Session and round from the bridge; devices come from HubDevices.
     void fillSession(const game::Bridge& b, bool isBridge, bool consoleUp, uint32_t sessionMsIn,
@@ -539,6 +547,7 @@ struct HubCmd {
         RoomColor,  // a: game::room colour of this hub's room (main hub)
         // a: 1 this main hub keeps its own room beside other main hubs, 0 not
         OwnRoom,
+        KeepOpen,  // the laptop left: the session goes on at the hub (laptopGoneS)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

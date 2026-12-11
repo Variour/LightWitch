@@ -13,11 +13,17 @@ namespace display {
 // sends it back, and falls back to the client's value after kWaitMs.
 struct HubSetting {
     enum class Type : uint8_t { Switch, Number, Choice };
-    static constexpr uint8_t kKey = 24, kLabel = 32, kUnit = 8;
+    static constexpr uint8_t kKey = 24, kLabel = 32, kUnit = 8, kHelp = 192;
     static constexpr uint8_t kOptions = 16, kOption = 16;
     char key[kKey];
     char label[kLabel];
     char unit[kUnit];  // after a number ("s", "min"), may be empty
+    // What the setting does, in a sentence or two (owner, 2026-12-11); a tap
+    // on the label shows it. May be empty.
+    char help[kHelp];
+    // Shown on the first page beside the session too (owner, 2026-12-11:
+    // anonymity, turning there); the hub shows the first kPinned of them.
+    bool pin;
     char options[kOptions][kOption];
     Type type;
     uint8_t optCount;
@@ -31,6 +37,7 @@ struct HubSetting {
 struct HubSettings {
     static constexpr uint8_t kMax = 16;
     static constexpr uint8_t kTitle = 32;
+    static constexpr uint8_t kPinned = 2;
     static constexpr uint32_t kWaitMs = 3000;
     // A list is shown: the client sent `hub settings` with a title.
     bool on = false;

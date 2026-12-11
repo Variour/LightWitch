@@ -121,3 +121,30 @@ test('hub.settings: checks every item', async () => {
   assert.equal(await bad(Array.from({ length: 17 }, (_, i) => ({ ...ITEMS[0], key: `k${i}` }))), 'bad_args');
   assert.equal(t.sent('hub').length, 0);
 });
+
+test('hub.settings: help goes with the setting; a new help sends the setting whole', async () => {
+  const t = await hub();
+  const help = 'Nach jedem Zwischenstand stimmen alle über die Themen ab.';
+  const items = [{ ...ITEMS[0], help }];
+  await t.run('hub.settings', { title: 'Quiz', items });
+  assert.deepEqual(t.sent('hub').map(noId).slice(-1), [
+    { ns: 'hub', cmd: 'setting', key: 'voting', label: 'Themenwahl', type: 'switch', help, value: 1 },
+  ]);
+  const before = t.sent('hub').length;
+  await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], help: 'Anders erklärt.' }] });
+  assert.deepEqual(t.sent('hub').slice(before).map(noId), [
+    { ns: 'hub', cmd: 'setting', key: 'voting', label: 'Themenwahl', type: 'switch', help: 'Anders erklärt.', value: 1 },
+  ]);
+  const r = await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], help: 'ä'.repeat(96) }] });
+  assert.equal(r.error.code, 'bad_args');
+});
+
+test('hub.settings: pin goes with the setting only when true', async () => {
+  const t = await hub();
+  await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], pin: true }, { ...ITEMS[1], pin: false }] });
+  const defs = t.sent('hub').filter((c) => c.cmd === 'setting').map(noId);
+  assert.equal(defs[0].pin, true);
+  assert.equal('pin' in defs[1], false);
+  const r = await t.run('hub.settings', { title: 'Quiz', items: [{ ...ITEMS[0], pin: 'ja' }] });
+  assert.equal(r.error.code, 'bad_args');
+});
