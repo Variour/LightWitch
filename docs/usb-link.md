@@ -1723,7 +1723,9 @@ hub lists `"settings"` in `caps` of its reply to `link hello`.
 - `setting` adds a setting at the end of the list or changes the one with
   the same `key` in place. The list shows up to 16 settings in the order the
   client sent them. `key` has 1-23 letters, digits, `.`, `_` or `-`;
-  `label` has 1-31 bytes. `value` is an integer:
+  `label` has 1-31 bytes. `help` (optional, 0-191 bytes) says what the
+  setting does in a sentence or two; a tap on the label shows it with the
+  setting. `value` is an integer:
   - `switch`: `0` (off) or `1` (on).
   - `number`: from `min` to `max` (integers, `min` < `max`); the hub steps by
     `step` (1 to `max` - `min`, default 1) and shows `unit` (0-7 bytes,

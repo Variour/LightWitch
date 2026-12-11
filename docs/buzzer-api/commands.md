@@ -354,6 +354,7 @@ off the hub. `items` lists up to 16 settings in the order the hub shows them:
 |---|---|
 | `key` | 1-23 letters, digits, `.`, `_` or `-`; each key once |
 | `label` | 1-31 bytes |
+| `help` | optional, 0-191 bytes: what the setting does, in a sentence or two; a tap on the label at the hub shows it |
 | `type` | `switch`, `number` or `choice` |
 | `value` | `switch`: true or false; `number`: an integer from `min` to `max`; `choice`: the `value` of one of its options |
 | `min`, `max`, `step`, `unit` | `number` only: integers from -32768 to 32767 with `min` < `max`; `step` 1 to `max` - `min` (default 1); `unit` 0-7 bytes, shown after the number |

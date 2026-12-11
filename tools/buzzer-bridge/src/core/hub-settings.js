@@ -23,7 +23,9 @@ function checkItem(it, i) {
   if (typeof it.key !== 'string' || !KEY.test(it.key)) throw bad(`${at}.key must be 1-23 letters, digits, '.', '_' or '-'`);
   if (!text(it.label, 1, 31)) throw bad(`${at}.label must be a text of 1-31 bytes`);
   if (!TYPES.includes(it.type)) throw bad(`${at}.type must be one of ${TYPES.join(', ')}`);
+  if (it.help !== undefined && !text(it.help, 0, 191)) throw bad(`${at}.help must be a text of 0-191 bytes`);
   const def = { key: it.key, label: it.label, type: it.type };
+  if (it.help) def.help = it.help;
   let wire;
   if (it.type === 'switch') {
     if (typeof it.value !== 'boolean') throw bad(`${at}.value must be true or false`);

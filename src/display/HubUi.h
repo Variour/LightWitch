@@ -531,6 +531,7 @@ class HubUi {
         Console,  // the console's settings (HubView::settings)
         Missing,  // tutor hub: who is missing (owner, 2026-12-10)
         Call,     // tutor hub: a call to the main hub (owner, 2026-12-10)
+        SetInfo,  // one console setting with what it does (owner, 2026-12-11)
     };
 
     enum class Act : uint8_t {
@@ -562,6 +563,7 @@ class HubUi {
         KbDone,
         SetPage,  // a: page of the console's settings
         CallOk,   // main hub: the tutor hub's call was seen
+        SetInfo,  // a: index in HubView::settings; opens its explanation
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName };
@@ -623,6 +625,7 @@ class HubUi {
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
     uint8_t _setPage = 0;
+    char _setInfoKey[HubSetting::kKey] = "";  // Sheet::SetInfo: the setting shown
     uint8_t _groupPage = 0;
     uint8_t _sessPage = 0;
     // The group edit sheet waits for the sessions of _editAt (0xFF = top
@@ -1167,6 +1170,11 @@ class HubUi {
                 return;
             case Act::CallOk:
                 _callSeen = v.callNo;
+                return;
+            case Act::SetInfo:
+                if (!v.settings || h.a >= v.settings->count) return;
+                strlcpy(_setInfoKey, v.settings->item[h.a].key, sizeof(_setInfoKey));
+                _open(Sheet::SetInfo);
                 return;
             case Act::WeakCount:
                 _weakN = h.a;
@@ -1802,8 +1810,8 @@ class HubUi {
         return AaText::width(f, s, tr);
     }
     // Section label: caps, tracked, muted (as on the console).
-    void _label(int16_t x, int16_t y, const char* s, uint16_t c = _c.muted) {
-        _textL(kFontLabel, x, y, s, c, 1);
+    int16_t _label(int16_t x, int16_t y, const char* s, uint16_t c = _c.muted) {
+        return _textL(kFontLabel, x, y, s, c, 1);
     }
 
     // Greedy word wrap; returns the baseline after the last line.
@@ -2225,6 +2233,9 @@ class HubUi {
                 break;
             case Sheet::Call:
                 _drawCallPick(v);
+                break;
+            case Sheet::SetInfo:
+                _drawSetInfo(v);
                 break;
             default:
                 _drawPage(v);
@@ -5880,15 +5891,20 @@ class HubUi {
     }
 
     // One setting: its name above its value, at the right a switch, or
-    // minus and plus (a number), or back and forth (a choice).
-    void _settingRow(const HubSettings& st, uint8_t i, int16_t y) {
+    // minus and plus (a number), or back and forth (a choice). With a help
+    // text, a tap on the name opens it (owner, 2026-12-11); `info`: the row
+    // on that sheet, without the tap.
+    void _settingRow(const HubSettings& st, uint8_t i, int16_t y, bool info = false) {
         const HubSetting& s = st.item[i];
         char lab[2 * HubSetting::kLabel], buf[48];
         const int16_t val = st.shown(i);
         const bool sw = s.type == HubSetting::Type::Switch;
+        const bool help = s.help[0] && !info;
         const int16_t bw = 36, bh = 30, xp = W - kPad - 6 - bw, xm = xp - 6 - bw;
-        const int16_t textW = (sw ? W - kPad - 66 : xm - 8) - (kPad + 12);
-        bool down = sw && _pressed(kPad, y, W - 2 * kPad, kRowH);
+        const int16_t textW = (sw ? W - kPad - 66 : xm - 8) - (kPad + 12) - (help ? 18 : 0);
+        const int16_t textEnd = sw ? W - kPad - 66 : xm - 4;
+        bool down = (sw && !help && _pressed(kPad, y, W - 2 * kPad, kRowH)) ||
+                    (help && _pressed(kPad, y, textEnd - kPad, kRowH));
         _panel(kPad, y, W - 2 * kPad, kRowH, down);
         _upper(s.label, lab, sizeof(lab) - 3);
         if (_w(kFontLabel, lab, 1) > textW) {
@@ -5900,7 +5916,15 @@ class HubUi {
                 if (_w(kFontLabel, lab, 1) <= textW) break;
             }
         }
-        _label(kPad + 12, y + 17, lab);
+        const int16_t lw = _label(kPad + 12, y + 17, lab);
+        if (help) {
+            // A small "i" after the name: the tap explains.
+            const int16_t cx = kPad + 12 + lw + 10, cy = y + 11;
+            _ring(cx, cy, 7, 6, _c.muted);
+            _fill(cx - 1, cy - 4, 2, 2, _c.muted);
+            _fill(cx - 1, cy - 1, 2, 5, _c.muted);
+            _hit(kPad, y, textEnd - kPad, kRowH, Act::SetInfo, i);
+        }
         _settingText(s, val, buf, sizeof(buf) - 3);
         _fitText(kFontBodyBold, buf, textW);
         _textL(kFontBodyBold, kPad + 12, y + 34, buf, s.waiting ? _c.muted : _c.text);
@@ -5910,7 +5934,8 @@ class HubUi {
             _frame->fillRoundRect(tx, ty, tw, th, th / 2, val ? _c.accent : _c.line2);
             _disc(val ? tx + tw - th / 2 : tx + th / 2, ty + th / 2, th / 2 - 4,
                   val ? _c.ink : _c.text2);
-            Hit* t = _hit(kPad, y, W - 2 * kPad, kRowH, Act::Cmd);
+            const int16_t hx = help ? textEnd : kPad;
+            Hit* t = _hit(hx, y, W - kPad - hx, kRowH, Act::Cmd);
             if (t) t->cmd = _settingCmd(st, i, val ? 0 : 1);
             return;
         }
@@ -5951,7 +5976,12 @@ class HubUi {
         strlcpy(buf, st.title, sizeof(buf) - 3);
         _fitText(kFontTitle, buf, W - 2 * kPad - 52);
         _title(buf, true);
-        _textL(kFontSmall, kPad, kSubY, "Die Konsole übernimmt jede Änderung.", _c.muted);
+        bool help = false;
+        for (uint8_t i = 0; i < st.count; i++) help = help || st.item[i].help[0];
+        _textL(kFontSmall, kPad, kSubY,
+               help ? "Tippe auf einen Namen für die Erklärung."
+                    : "Die Konsole übernimmt jede Änderung.",
+               _c.muted);
         const bool paged = st.count > kSetRows;
         const uint8_t per = paged ? kSetRowsPaged : kSetRows;
         const uint8_t pages = (uint8_t)((st.count + per - 1) / per);
@@ -5962,6 +5992,27 @@ class HubUi {
             _settingRow(st, i, kTopY + k * kRowStep);
         }
         if (paged) _pager(kTabY - 44, 36, _setPage, pages, Act::SetPage);
+    }
+
+    // One console setting with its explanation above the same row (owner,
+    // 2026-12-11: say what each setting does).
+    void _drawSetInfo(const HubView& v) {
+        const int16_t at = _consoleSettings(v) ? v.settings->indexOf(_setInfoKey) : -1;
+        if (at < 0) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        const HubSettings& st = *v.settings;
+        const HubSetting& s = st.item[at];
+        char buf[HubSetting::kLabel + 4];
+        const int16_t x = _back();
+        strlcpy(buf, s.label, sizeof(buf) - 3);
+        _fitText(kFontHead, buf, W - kPad - x);
+        _textL(kFontHead, x, kBodyY + 34, buf, _c.text);
+        int16_t y = _wrap(kFontBody, kPad, kBodyY + 76, W - 2 * kPad, 24, s.help, _c.text2);
+        _settingRow(st, (uint8_t)at, y + 8, true);
+        _textL(kFontSmall, kPad, kTabY - 16, "Die Konsole übernimmt jede Änderung.", _c.muted);
     }
 
     // Hub > Funknetz, Live without a key (owner, 2026-12-08): the hub sets up

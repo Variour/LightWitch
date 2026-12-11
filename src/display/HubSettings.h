@@ -13,11 +13,14 @@ namespace display {
 // sends it back, and falls back to the client's value after kWaitMs.
 struct HubSetting {
     enum class Type : uint8_t { Switch, Number, Choice };
-    static constexpr uint8_t kKey = 24, kLabel = 32, kUnit = 8;
+    static constexpr uint8_t kKey = 24, kLabel = 32, kUnit = 8, kHelp = 192;
     static constexpr uint8_t kOptions = 16, kOption = 16;
     char key[kKey];
     char label[kLabel];
     char unit[kUnit];  // after a number ("s", "min"), may be empty
+    // What the setting does, in a sentence or two (owner, 2026-12-11); a tap
+    // on the label shows it. May be empty.
+    char help[kHelp];
     char options[kOptions][kOption];
     Type type;
     uint8_t optCount;
