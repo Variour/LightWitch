@@ -559,7 +559,7 @@ struct HubCmd {
         RoomColor,  // a: game::room colour of this hub's room (main hub)
         // a: 1 this main hub keeps its own room beside other main hubs, 0 not
         OwnRoom,
-        KeepOpen,  // the laptop left: the session goes on at the hub (laptopGoneS)
+        KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
         CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
     };
     Kind kind = Kind::None;
