@@ -17,6 +17,19 @@ parts with the same words as the tables next to them.
   of the docs. The code name is the name in frames, the Buzzer API and the
   source.
 
+## Writing
+
+Rules for screens, manuals, slides and pictures:
+
+- No middle dots (·) and no vertical bars (|) as separators in titles,
+  headers, footers, labels or lists. Show what belongs apart through
+  layout: separate lines, columns, spacing. A colon joins two parts that
+  belong together ("Anhang: Minispiele", "Runde 2: Schätzen").
+- A page reference never stands in a heading or a label line. It sits at
+  the bottom right of its box or row and links to the page.
+- Manuals count pages ("Seite 12"); a step number is page and step
+  ("12.3").
+
 ## Buzzer
 
 | German | English | Code | What it is |
@@ -79,7 +92,7 @@ examples fill gaps and serve demos.
 | German | English | Code | What it is |
 |---|---|---|---|
 | Direkt | direct | `direct` | the hub alone, no computer: free questions, scales with a chosen range, questions from the catalog, a quiz block in between |
-| PowerPoint | PowerPoint | `powerpoint` | questions on slides of the presenter's own presentation |
+| Präsentation | presentation | `presentation` | question slides in the presenter's own presentation, designed in the presentation program (PowerPoint today; Keynote and LibreOffice Impress planned); the console runs alongside |
 | Showtime | showtime | `showtime` | quizzes, rounds and games in real time on a browser screen at the projector |
 | API | API | `api` | the presenter's own program over the Buzzer API |
 
@@ -110,7 +123,7 @@ examples fill gaps and serve demos.
 
 | German | English | Code | What it is |
 |---|---|---|---|
-| Konsole | console | | the program on the computer for the browser screen and PowerPoint |
+| Konsole | console | | the program on the computer for the browser screen and the presentation program |
 | Leinwand | screen | | the browser page on the projector |
 | Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
 | Spielwiese | playground | | the bridge's test page in the browser |
@@ -148,7 +161,7 @@ Who:
 
 - in Direkt the hub, its Lehrer-Buzzer and a Tutor-Hub; the hub that leads
   the session orders the corrections, the last one counts
-- in PowerPoint and Showtime the console and the hub next to it
+- in Präsentation and Showtime the console and the hub next to it
 - in API the presenter's program
 
 What follows:
