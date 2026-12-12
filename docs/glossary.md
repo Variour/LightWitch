@@ -42,10 +42,13 @@ parts with the same words as the tables next to them.
 | Hub | hub | | the device with the touch screen that runs sessions and the radio network |
 | Kopfzeile | header | | the top line: session name, mode, round state, hints such as KEIN NETZ |
 | Geräteleiste | device strip | | the circles under the header, one per device in the session |
-| Reiter Sitzung, Geräte, Hub | tabs | | the three tabs at the bottom; the owner considers „Einstellungen“ for „Hub“ (#590) |
+| Reiter Sitzung, Geräte, Hub | tabs | | the three tabs at the bottom; proposal: Sitzung, Regie, Geräte, with the hub's settings behind the logo (#590) |
+| Regie | director tab | | proposal (#593): what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice |
+| Als Nächstes | up next | | proposal (#593): the list of coming items on Regie; started items are locked |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Runde starten“ |
 | Info | info sheet | | opens with the logo at the right of the header |
+| Einstellungen | settings sheet | | proposal (#590): opens with the logo (gear) and holds name, role, radio network, USB drive, display, info, later WLAN and reset; replaces the tab Hub |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
 
 ## Pictures
