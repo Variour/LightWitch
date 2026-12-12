@@ -19,6 +19,10 @@ If a commit spans multiple scopes, use a more general scope, list both separated
 
 LightWitch is the platform: firmware, interfaces and their docs, without content of an application (questions, figures, pictograms, logos, an organisation's colours). Follow `docs/repositories.md` for what goes where, shared numbers and vendored copies.
 
+## Names
+
+Parts, screens, buttons and modes have one name each, listed in `docs/glossary.md`. Use those names on screens, in docs and in pictures; add or rename a term there first.
+
 ## General guidance
 - Never make assumptions, ask to clarify
 - Challenge requests if necessary, be critical
