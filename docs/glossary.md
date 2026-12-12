@@ -51,15 +51,16 @@ parts with the same words as the tables next to them.
 ## Modes
 
 How the buzzers are used. The hub shows the mode in its header, and the
-session log and the session report name it. The names below are a proposal
-and wait for the owner's choice.
+session log and the session report name it. Every mode works with the
+presenter's own questions, slides, quizzes and games; the kit's catalog and
+examples fill gaps and serve demos.
 
 | German | English | Code | What it is |
 |---|---|---|---|
-| Hub-Modus | hub mode | `hub` | the hub alone, no computer: ask freely, show results, pull questions from the catalog |
-| Folien-Modus | slides mode | `slides` | questions on slides of the presenter's own presentation |
-| Leinwand-Modus | screen mode | `screen` | quiz, rounds and games on a browser screen at the projector |
-| Eigenbau-Modus | build mode | `build` | the presenter's own program over the Buzzer API |
+| Direkt | direct | `direct` | the hub alone, no computer: free questions, scales with a chosen range, questions from the catalog, a quiz block in between |
+| PowerPoint | PowerPoint | `powerpoint` | questions on slides of the presenter's own presentation |
+| Showtime | showtime | `showtime` | quizzes, rounds and games in real time on a browser screen at the projector |
+| API | API | `api` | the presenter's own program over the Buzzer API |
 
 ## Session
 
@@ -77,6 +78,11 @@ and wait for the owner's choice.
 | Spieler | player | `player` | a person with a buzzer in the session |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
+| Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right; the target of a Skala or Schätzen |
+| Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
+| Auflösung | reveal | `reveal` | showing what was right, on every buzzer or only at the hub |
+| Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
+| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
 | Sichtbar, Verborgen, Geheim | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)) |
 
 ## Programs and networks
@@ -90,3 +96,47 @@ and wait for the owner's choice.
 | Funknetz | radio network | `net` | the encrypted network of hub and buzzers |
 | Netzschlüssel | network key | | the key of that network |
 | WLAN | WiFi | | the router's network, for updates only |
+
+## Corrections
+
+A mistake in a round can be put right at any time and on every path, and
+the record keeps both the mistake and the correction. The rule holds for
+every mode, every round kind, every device and every program.
+
+What can be corrected:
+
+- the Richtige Antwort of an Auswahl or Ja / Nein, and the target of a
+  Skala or Schätzen
+- the Urteil on each player of a Schnellrunde, also on players who came
+  before the current one
+- the Auflösung: shown, taken back, on every buzzer or only at the hub
+- whether the round counts: Streichen, and taking a Streichen back
+
+The players' own presses stay as they were.
+
+When:
+
+- from the moment a round is set up: before it opens, while it is open,
+  after it closes and after the Auflösung
+- for every earlier round of the session, also after later rounds
+- after the session ended, in the hub's or the console's list of sessions;
+  a correction after „Ergebnis freigeben“ needs a new release, which
+  replaces the released files
+
+Who:
+
+- in Direkt the hub, its Lehrer-Buzzer and a Tutor-Hub; the hub that leads
+  the session orders the corrections, the last one counts
+- in PowerPoint and Showtime the console and the hub next to it
+- in API the presenter's program
+
+What follows:
+
+- buzzers that show the Auflösung show the corrected one
+- points, standings, awards, slides and the screen follow at once
+- the session log gets a line of its own for each correction: time,
+  round, old value, new value and where it came from (`hub`, `teacher`,
+  `tutor`, `console`, `api`); no line is changed or deleted
+- the session report, its table and every program that reads the log use
+  the last value of each round and mark the round as corrected; a struck
+  round shows as struck and counts nowhere
