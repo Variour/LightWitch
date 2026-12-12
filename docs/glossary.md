@@ -26,7 +26,8 @@ Rules for screens, manuals, slides and pictures:
   layout: separate lines, columns, spacing. A colon joins two parts that
   belong together ("Anhang: Minispiele", "Runde 2: Schätzen").
 - A page reference never stands in a heading or a label line. It sits at
-  the bottom right of its box or row and links to the page.
+  the bottom right of its box or row and links to the page; in running
+  text it is a link too.
 - Manuals count pages ("Seite 12"); a step number is page and step
   ("12.3").
 
@@ -46,6 +47,7 @@ Rules for screens, manuals, slides and pictures:
 | Ein-Taste | power key | | switches the buzzer on and off |
 | RESET | reset | | restarts the buzzer; press with a thin pen |
 | Ladebuchse | USB-C port | | charging and the cable to a computer |
+| Hochkant, Quer, Liegend | upright, sideways, flat | `hochkant`, `quer`, `liegend` | how a buzzer is held: hochkant is the default for every question; quer (big button right) only when the screen or a game asks, as in all minigames ([USB link](usb-link.md)) |
 | Lehrer-Buzzer | teacher device | role `teacher` | a buzzer that runs the session instead of playing |
 
 ## Hub
@@ -112,12 +114,23 @@ examples fill gaps and serve demos.
 | Spieler | player | `player` | a person with a buzzer in the session |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
+| Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |
 | Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right; the target of a Skala or Schätzen |
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer or only at the hub |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
 | Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
 | Sichtbar, Verborgen, Geheim | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)) |
+
+## Kit papers
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Anleitung | manual | | the same printed guide in every kit, without fields that change per kit |
+| Rückmeldebogen | feedback form | | page of the Anleitung with tick boxes, filled in by the borrower |
+| Verleihbogen | lending form | | a sheet of its own, kept by the lender: devices, to whom, when, where, out and return |
+| Ladekabel | charging cable | | grey, charges only |
+| Datenkabel | data cable | | blue, connects the hub to a computer |
 
 ## Programs and networks
 
