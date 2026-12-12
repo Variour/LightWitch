@@ -42,11 +42,29 @@ parts with the same words as the tables next to them.
 | Hub | hub | | the device with the touch screen that runs sessions and the radio network |
 | Kopfzeile | header | | the top line: session name, mode, round state, hints such as KEIN NETZ |
 | Geräteleiste | device strip | | the circles under the header, one per device in the session |
-| Reiter Sitzung, Geräte, Hub | tabs | | the three tabs at the bottom |
+| Reiter Sitzung, Geräte, Hub | tabs | | the three tabs at the bottom; the owner considers „Einstellungen“ for „Hub“ (#590) |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Runde starten“ |
 | Info | info sheet | | opens with the logo at the right of the header |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
+
+## Pictures
+
+One picture of the buzzer serves Rev 1 and Rev 2, on every screen, in every
+manual, on slides and in games. Copies elsewhere follow these files.
+
+| File | What it shows |
+|---|---|
+| [pictures/buzzer.svg](pictures/buzzer.svg) | the whole buzzer from above: Säule, Ring, Großer Knopf, Kreuz |
+| [pictures/cross.svg](pictures/cross.svg) | the Kreuz alone, for key mappings next to a screen or a slide |
+
+- Element ids for labels and highlights: `body`, `column`, `ring`, `buzz`,
+  `cross`, `up`, `right`, `down`, `left`, `enter`.
+- Label a key with its name from the Buzzer table or with what it does in
+  this moment ("richtig", "weiter", "zurück"), next to the key and joined
+  by a thin line.
+- Show the keys that do nothing in the moment grey or leave them out; keep
+  the layout.
 
 ## Modes
 

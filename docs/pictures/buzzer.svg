@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 680" width="440" height="680" role="img" aria-label="Buzzer von oben: Großer Knopf mit Ring, darunter das Kreuz, links die Säule">
+  <!-- One picture of the buzzer for Rev 1 and Rev 2 (docs/glossary.md, "Pictures").
+       Ids for labels and highlights: body, column, ring, buzz, cross (up, right, down, left, enter). -->
+  <rect id="body" x="10" y="10" width="420" height="660" rx="32" fill="#2b2c36"/>
+  <g id="column" fill="#4a4b57">
+    <rect x="44" y="58" width="22" height="28" rx="3"/><rect x="44" y="94" width="22" height="28" rx="3"/>
+    <rect x="44" y="130" width="22" height="28" rx="3"/><rect x="44" y="166" width="22" height="28" rx="3"/>
+    <rect x="44" y="202" width="22" height="28" rx="3"/><rect x="44" y="238" width="22" height="28" rx="3"/>
+    <rect x="44" y="274" width="22" height="28" rx="3"/><rect x="44" y="310" width="22" height="28" rx="3"/>
+    <rect x="44" y="346" width="22" height="28" rx="3"/><rect x="44" y="382" width="22" height="28" rx="3"/>
+    <rect x="44" y="418" width="22" height="28" rx="3"/><rect x="44" y="454" width="22" height="28" rx="3"/>
+    <rect x="44" y="490" width="22" height="28" rx="3"/><rect x="44" y="526" width="22" height="28" rx="3"/>
+    <rect x="44" y="562" width="22" height="28" rx="3"/><rect x="44" y="598" width="22" height="28" rx="3"/>
+  </g>
+  <circle id="ring" cx="250" cy="170" r="116" fill="none" stroke="#e8edf8" stroke-width="10"/>
+  <g id="buzz"><circle cx="250" cy="170" r="96" fill="#d9dde6"/><circle cx="250" cy="170" r="80" fill="#e8edf8"/></g>
+  <g id="cross" transform="translate(130 350)">
+    <path id="up" d="M120 12 L160 80 L80 80 Z" fill="#3f9b63"/>
+    <path id="right" d="M228 120 L160 160 L160 80 Z" fill="#3d6fd0"/>
+    <path id="down" d="M120 228 L80 160 L160 160 Z" fill="#c8463d"/>
+    <path id="left" d="M12 120 L80 80 L80 160 Z" fill="#e3b21b"/>
+    <g id="enter">
+      <rect x="88" y="88" width="64" height="64" rx="10" fill="#e07aa8"/>
+      <path d="M106 106 L134 134 M134 106 L106 134" stroke="#2b2c36" stroke-width="7" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>
