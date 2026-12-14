@@ -225,6 +225,18 @@ static void installFromSdCard() {
     }
     sdupdate::installFromCard(_sdCard, [](int percent) { hubUi.showSdUpdate(percent); });
 }
+
+// PWR held through the hub's countdown (HubCmd PowerOff, #597): the SD card
+// comes off first, then the AXP2101 switches the board off.
+static void hubPowerOff() {
+    Logger::i("[hub] switching off");
+    hubUi.lockLook();  // the UI task leaves the card alone
+    _sdCard.end();
+    hubUi.powerOff();
+    Logger::e("[hub] did not switch off");
+    _sdCard.remount();
+    hubUi.unlockLook();
+}
 #endif
 
 // Reassembly buffer for incoming config push chunks
@@ -2009,6 +2021,8 @@ void loop() {
                 gameSession.link()->closeFor(60000, now);
             else if (c.kind == display::HubCmd::Kind::SdRemount) {
                 if (_sdCard.remount()) hubLog->retryNow();
+            } else if (c.kind == display::HubCmd::Kind::PowerOff) {
+                hubPowerOff();
             } else
                 hubGame.handle(c, now);
         };

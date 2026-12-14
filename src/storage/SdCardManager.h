@@ -183,6 +183,17 @@ class SdCardManager {
         return begin();
     }
 
+    // Unmounts the card before the board switches off (the hub's PWR key).
+    // A card a computer has stays with it.
+    void end() {
+        if (_hostOwned || !_mounted) return;
+#if BL_SD_CARD_HW
+        BL_SD_FS.end();
+#endif
+        _mounted = false;
+        Logger::i("[sd] card unmounted");
+    }
+
     // The card's file system while the firmware may use it, else nullptr.
     // For folders on the card (the hub's quiz catalog in /fragen).
     fs::FS* fs() {
