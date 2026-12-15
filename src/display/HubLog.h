@@ -135,6 +135,16 @@ class HubLog {
         uint8_t raceCount;
         char firstNames[3][28];
         uint8_t firstCount;
+        // Melden (owner, 2026-12-15): hands raised, the ones called on in
+        // raceName with how long they waited, and the line last seen.
+        bool raise;
+        uint16_t hands;
+        uint16_t callWaitS[kRace];
+        uint16_t calls;
+        uint16_t lastCalled;
+        uint16_t line[HubView::kOrder];
+        uint16_t lineWaitS[HubView::kOrder];
+        uint8_t lineCount;
         bool decided;
         bool written;
         uint32_t writtenSig;
@@ -262,8 +272,9 @@ class HubLog {
             r.closed = true;
             r.closedAt = now;
         }
+        if (r.raise) _trackRaise(v);
         if (!closed) return;
-        if (r.type == game::RoundType::Race) _trackRace(v);
+        if (r.type == game::RoundType::Race && !r.raise) _trackRace(v);
         bool result = (r.type == game::RoundType::Choice && r.correct) ||
                       (r.type == game::RoundType::Race && r.decided) ||
                       r.type == game::RoundType::Scale;
@@ -278,6 +289,7 @@ class HubLog {
         r.type = v.type;
         r.min = v.min;
         r.max = v.max;
+        r.raise = v.raise;
         r.atS = _elapsedS(now);
         struct tm t;
         if (TimeSync::getLocalTime(t)) strftime(r.clock, sizeof(r.clock), "%H:%M:%S", &t);
@@ -290,7 +302,7 @@ class HubLog {
 
     // The round is over (next round, pause or end): write what it has.
     void _finishRound(uint32_t now) {
-        if (_rec.id && (_rec.answered || _rec.closed)) _writeIfChanged(now);
+        if (_rec.id && (_rec.answered || _rec.closed || _rec.hands)) _writeIfChanged(now);
         _rec = {};
     }
 
@@ -331,9 +343,37 @@ class HubLog {
         if (!v.orderCount) r.decided = true;  // nobody pressed
     }
 
+    // Melden: a hand new in the line counts, a device called on goes in the
+    // list with the time it waited.
+    void _trackRaise(const HubView& v) {
+        Rec& r = _rec;
+        for (uint8_t i = 0; i < v.orderCount; i++) {
+            bool known = false;
+            for (uint8_t k = 0; k < r.lineCount && !known; k++) known = r.line[k] == v.order[i];
+            if (!known) r.hands++;
+        }
+        if (v.answering && v.answering != r.lastCalled) {
+            r.calls++;
+            if (r.raceCount < kRace) {
+                uint8_t k = r.raceCount++;
+                r.raceNo[k] = v.answering;
+                _who(v.byNumber(v.answering), v.answering, r.raceName[k], sizeof(r.raceName[0]));
+                r.callWaitS[k] = 0;
+                for (uint8_t j = 0; j < r.lineCount; j++)
+                    if (r.line[j] == v.answering) r.callWaitS[k] = r.lineWaitS[j];
+            }
+        }
+        r.lastCalled = v.answering;
+        r.lineCount = v.orderCount;
+        memcpy(r.line, v.order, sizeof(r.line));
+        memcpy(r.lineWaitS, v.orderWaitS, sizeof(r.lineWaitS));
+    }
+
     uint32_t _sig() const {
         const Rec& r = _rec;
         uint32_t s = r.correct | (uint32_t)r.answered << 8 | (uint32_t)r.decided << 24;
+        s = s * 31 + r.hands;
+        s = s * 31 + r.calls;
         for (uint8_t i = 0; i < r.raceCount; i++) s = s * 31 + r.raceVerdict[i] + 1;
         return s;
     }
@@ -403,7 +443,7 @@ class HubLog {
         uint8_t n = _keys(r.keyMask, values);
         switch (r.type) {
             case game::RoundType::Race:
-                snprintf(out, len, "Schnellrunde");
+                snprintf(out, len, "%s", r.raise ? "Melden" : "Schnellrunde");
                 return;
             case game::RoundType::Scale:
                 snprintf(out, len, "Skala %u-%u", r.min, r.max);
@@ -453,6 +493,18 @@ class HubLog {
                 return;
             }
             case game::RoundType::Race: {
+                if (r.raise) {
+                    if (!r.hands) {
+                        add("%s", "keine Meldung");
+                        return;
+                    }
+                    add(r.hands == 1 ? "%u Meldung" : "%u Meldungen", r.hands);
+                    for (uint8_t i = 0; i < r.raceCount; i++)
+                        add("%s%s nach %u s", i ? ", " : ", drangenommen: ", r.raceName[i],
+                            r.callWaitS[i]);
+                    if (r.calls > r.raceCount) add(" und %u weitere", r.calls - r.raceCount);
+                    return;
+                }
                 if (!r.firstCount && !r.raceCount) {
                     add("%s", "niemand gedrückt");
                     return;

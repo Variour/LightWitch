@@ -209,6 +209,7 @@ class HubSync {
             case HubCmd::Kind::QuizStop:
             case HubCmd::Kind::PickStart:
             case HubCmd::Kind::Call:
+            case HubCmd::Kind::CallOn:
                 return true;
             default:
                 return false;
@@ -633,6 +634,7 @@ class HubSync {
             case HubCmd::Kind::Back:
             case HubCmd::Kind::QuizNext:
             case HubCmd::Kind::PickStart:
+            case HubCmd::Kind::CallOn:
                 return true;
             default:
                 return false;

@@ -549,6 +549,10 @@ class GameManager {
             link->onBye(n, mac, off);
             if (observer) observer->onBye(n, mac, off);
         }
+        void onHelp(uint16_t n, const uint8_t* mac, uint8_t seq) override {
+            link->onHelp(n, mac, seq);
+            if (observer) observer->onHelp(n, mac, seq);
+        }
     };
 
     game::Participant _participant;
