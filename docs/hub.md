@@ -186,8 +186,11 @@ or Numbers): time, minute in the session, round, kind, anonymous, present,
 answered, the result (the count per direction, the scale's average, or who
 buzzed and the verdict), the right answer and how many had it. A question
 from the catalog adds its id, category, question, answers by direction and
-solution. A round appears twice when its right answer is set more than a
-minute after it closed: the lower row counts. Anonymous devices appear as
+solution. Every given answer counts (owner, 2026-12-15): a device that
+answered and then went out of reach stays in "present" and "answered", so
+right, wrong and without an answer add up to "present", on the screen
+("8 von 9") and in the log. A round appears twice when its right answer is
+set more than a minute after it closed: the lower row counts. Anonymous devices appear as
 "anonym"; the log holds sums, never who answered what.
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round

@@ -686,8 +686,14 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t orderCount;
     uint16_t order[kHubOrder];
     uint16_t counts[kHubValues];
+    // Since 2026-12-15: members out of reach that gave an answer in the
+    // round (HubView::answeredAway); 0 from older firmware, which sends the
+    // frame without it (kHubStateLenNoAway bytes).
+    uint16_t answeredAway;
 };
-static_assert(sizeof(HubStateMsg) == 137, "HubStateMsg layout");
+static_assert(sizeof(HubStateMsg) == 139, "HubStateMsg layout");
+static constexpr size_t kHubStateLenNoAway = offsetof(HubStateMsg, answeredAway);
+static_assert(kHubStateLenNoAway == 137, "HubStateMsg before answeredAway");
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;
@@ -762,7 +768,7 @@ inline size_t hubSyncMinLen(uint8_t kind) {
         case HubSyncKind::Announce:
             return kHubAnnounceLenNoColor;
         case HubSyncKind::State:
-            return sizeof(HubStateMsg);
+            return kHubStateLenNoAway;
         case HubSyncKind::Members:
             return kHubMembersHeadLen;
         case HubSyncKind::Text:

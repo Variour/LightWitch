@@ -4025,10 +4025,10 @@ class HubUi {
             return;
         }
         uint8_t n = 0;
-        if (v.present) {
-            n = (uint8_t)((8UL * right + v.present / 2) / v.present);
+        if (v.inRound()) {
+            n = (uint8_t)((8UL * right + v.inRound() / 2) / v.inRound());
             if (right > 0 && n == 0) n = 1;
-            if (right < v.present && n == 8) n = 7;
+            if (right < v.inRound() && n == 8) n = 7;
         }
         _ringSegments(n, _c.right, _c.line2);
         snprintf(buf, sizeof(buf), "%u", right);
@@ -4055,13 +4055,13 @@ class HubUi {
         int16_t tx = 128;
         snprintf(buf, sizeof(buf), "%u", v.answered);
         int16_t w = _textL(kFontNum, tx, kRingY + 2, buf, _c.text);
-        snprintf(buf, sizeof(buf), " von %u", v.present);
+        snprintf(buf, sizeof(buf), " von %u", v.inRound());
         _textL(kFontHead, tx + w, kRingY + 2, buf, _c.text2);
         _textL(kFontBody, tx, kRingY + 26,
                v.type == game::RoundType::Race ? "gedrückt" : "abgegeben", _c.muted);
         if (resolved) {
             uint16_t wrong = v.valueCount > right ? (uint16_t)(v.valueCount - right) : 0;
-            uint16_t none = v.present > v.answered ? (uint16_t)(v.present - v.answered) : 0;
+            uint16_t none = v.inRound() > v.answered ? (uint16_t)(v.inRound() - v.answered) : 0;
             // Below the ring, left of the cross.
             _fill(kPad, kRingY + 60, 10, 10, _c.wrong);
             snprintf(buf, sizeof(buf), "%u daneben", wrong);
@@ -4463,7 +4463,7 @@ class HubUi {
                        resolved && v.correct == slot, resolved, v.counts[slot]);
         }
         // Middle: answers so far.
-        snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.present);
+        snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.inRound());
         _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
 
         if (!closed) {

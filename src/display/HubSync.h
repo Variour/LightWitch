@@ -766,6 +766,7 @@ class HubSync {
         m.members = v.members;
         m.present = v.present;
         m.answered = v.answered;
+        m.answeredAway = v.answeredAway;
         m.answering = v.answering;
         m.winner = v.winner;
         m.min = v.min;
@@ -982,6 +983,7 @@ class HubSync {
         v.keyMask = m.keyMask;
         v.anonymous = (m.flags & game::kHubStAnonymous) != 0;
         v.answered = m.answered;
+        v.answeredAway = m.answeredAway;
         v.answering = m.answering;
         v.winner = m.winner;
         v.winnerWrong = (m.flags & game::kHubStWinnerWrong) != 0;
