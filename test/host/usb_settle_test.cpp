@@ -3,10 +3,10 @@
 // Build and run from the repository root:
 //   g++ -std=c++17 -Wall -Wextra -I src test/host/usb_settle_test.cpp -o /tmp/us
 //   /tmp/us
-#include "../../src/fleet/UsbSettle.h"
-
 #include <assert.h>
 #include <stdio.h>
+
+#include "../../src/fleet/UsbSettle.h"
 
 using fleet::kUsbSettleMs;
 using fleet::UsbSettle;
