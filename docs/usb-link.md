@@ -1776,12 +1776,15 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"sound-end","id":13}` | `{"ns":"test","ev":"sound-end","id":13,"ok":true,"stopped":true}` |
 
 - `info`:
-  `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
+  `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","led":"spi","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
   Voltages in mV, currents in mA (`ibat` positive while charging), `ts` in %
   of the TS bias and `tsC` in °C (USB only, else `null`), `tdie` in °C,
   `charger.fault` the charger's FAULT_Status_0 register, `imu.id` the
   WHO_AM_I value (106 = 0x6A), `imu.g` one accelerometer reading in g.
   Without a charger reading the measurements are `null`; without an IMU `imu` is `null`.
+  `led` names the wire light 0's frames go out on: `spi` (SPI with DMA),
+  `rmt` (the RMT fallback) or `direct` (no temporal dithering); `null` for a
+  WS2801 light. The start log says the same in its `[led] light 0` line.
 - `leds`: all LEDs (34 on rev 1, 36 on rev 2) white, red, green, blue at the display brightness, at least 8 (0.6 s each),
   then one white LED runs along the chain (60 ms per LED).
 - `keys`: each key lights an LED while the test runs: BUZZ the ring, the

@@ -987,7 +987,8 @@ void setup() {
 #ifdef BOARD_BUZZERBOARD
             if (uint8_t ms = boardLedDitherMs()) {
                 if (_ws2812bPool[i].startTemporalDither(ms))
-                    Logger::i("[led] light %u: temporal dithering, frame every %u ms", i, ms);
+                    Logger::i("[led] light %u: temporal dithering, frame every %u ms, output %s", i,
+                              ms, _ws2812bPool[i].outputPath());
                 else
                     Logger::e("[led] light %u: temporal dithering failed to start", i);
             }
@@ -1226,6 +1227,11 @@ void setup() {
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
     fio.meshHops = []() { return meshRouter->hops(); };
+    fio.ledOutput = []() -> const char* {
+        const LightHardwareConfig& l = Config::get().lights[0];
+        if (!_leds[0] || l.ledType == LedType::WS2801) return nullptr;
+        return _ws2812bPool[0].outputPath();
+    };
     // Light 0's brightness after its hardware clamp (applyLedClamp), without
     // the dimmed mode, which the power report carries as a bit.
     fio.brightness = []() -> uint8_t {

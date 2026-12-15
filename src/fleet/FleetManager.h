@@ -89,6 +89,8 @@ class FleetManager {
         std::function<uint8_t()> meshHops;
         // Light 0's brightness 0-255 for the power report.
         std::function<uint8_t()> brightness;
+        // Light 0's LED output for `test info` (Ws2812bDriver::outputPath).
+        std::function<const char*()> ledOutput;
         // `test display` (FleetLink::Io::displayBench); unset without a display.
         std::function<bool(JsonObject reply)> displayBench;
         // `test screen` (FleetLink::Io::displayScreen); unset without a display.
@@ -1833,6 +1835,7 @@ class FleetManager {
 
     void _testInfo(fleet::FleetLink::TestInfo& t) {
         WiFi.macAddress(t.mac);
+        if (_io.ledOutput) t.ledOutput = _io.ledOutput();
         t.fw = _game->fwBuild();
         t.number = _game->number();
         t.chargerFound = _managed();

@@ -66,6 +66,9 @@ class FleetLink : public game::Link::Extension {
         uint8_t imuId = 0;
         bool accelValid = false;
         float accelG[3] = {};
+        // Light 0's LED output: "spi", "rmt" or "direct"; nullptr without a
+        // WS2812B light (Ws2812bDriver::outputPath).
+        const char* ledOutput = nullptr;
     };
 
     struct Io {
@@ -846,6 +849,10 @@ class FleetLink : public game::Link::Extension {
                 d[k] = nullptr;
         }
         d["chg"] = kChargeNames[(uint8_t)t.charge];
+        if (t.ledOutput)
+            d["led"] = t.ledOutput;
+        else
+            d["led"] = nullptr;
         if (t.imuFound) {
             JsonObject imu = d["imu"].to<JsonObject>();
             imu["id"] = t.imuId;
