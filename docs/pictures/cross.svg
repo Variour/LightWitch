@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Kreuz: Hoch grün, Rechts blau, Runter rot, Links gelb, Mitte pink">
+  <!-- One picture of the cross for every screen, manual and game (docs/glossary.md, "Pictures").
+       Ids for labels and highlights: up, right, down, left, enter. -->
+  <path id="up" d="M120 12 L160 80 L80 80 Z" fill="#3f9b63"/>
+  <path id="right" d="M228 120 L160 160 L160 80 Z" fill="#3d6fd0"/>
+  <path id="down" d="M120 228 L80 160 L160 160 Z" fill="#c8463d"/>
+  <path id="left" d="M12 120 L80 80 L80 160 Z" fill="#e3b21b"/>
+  <g id="enter">
+    <rect x="88" y="88" width="64" height="64" rx="10" fill="#e07aa8"/>
+    <path d="M106 106 L134 134 M134 106 L106 134" stroke="#2b2c36" stroke-width="7" stroke-linecap="round"/>
+  </g>
+</svg>
