@@ -292,8 +292,11 @@ class HubDevices {
                 h.reported = true;
             }
             if (h.anonymous) {
-                // A number per device and session in place of the name.
+                // A number per device and round in place of the name (owner,
+                // 2026-12-15: new with every round, as the bridge's pseudonyms).
                 uint32_t x = 2166136261u ^ v.sessionId;
+                x = (x ^ (uint8_t)v.round) * 16777619u;
+                x = (x ^ (uint8_t)(v.round >> 8)) * 16777619u;
                 for (uint8_t j = 0; j < 6; j++) x = (x ^ h.mac[j]) * 16777619u;
                 h.pseudo = (uint16_t)(1000 + x % 9000);
             }

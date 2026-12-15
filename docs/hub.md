@@ -79,6 +79,8 @@ pictogram, else it is neutral with the device's number. The circle gets a
 white ring when the device has answered, a green or copper ring for a right
 or wrong answer, a dashed ring when it is out of reach, and a second ring
 for a teacher device. Anonymous devices stay neutral with their number.
+In the lists an anonymous device goes by "Anonym" and a number that is new
+in every round, as in the bridge's lines.
 
 1. "Sitzung starten", then "Anmeldung öffnen". Each player presses a direction
    key on their buzzer and is in.
