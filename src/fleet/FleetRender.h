@@ -365,7 +365,7 @@ inline void renderGateway(const Look& look, uint32_t now, uint8_t lvl, Rgb* px) 
     float k = (float)dither::fine(lvl) / 255.0f;  // full scale -> fine level
     for (uint8_t i = 0; i < kLookLeds; i++) {
         Rgb c = look.count == kLookLeds ? Rgb{look.rgb[i][0], look.rgb[i][1], look.rgb[i][2]}
-                                        : Rgb{0, 48, 255};
+                                        : game::colorRgb(game::Color::Blue);
         float d = fabsf((float)i - pos);
         float w = d < 2.5f ? 0.7f * (1.0f - d / 2.5f) : 0.0f;
         uint8_t led = columnLedFromLed1(i);

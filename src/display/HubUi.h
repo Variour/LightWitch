@@ -497,8 +497,11 @@ class HubUi {
     static inline Colours _c = kNeutral;
     // The keys' LED colours (Timo, 2026-11-28): up green, right blue, down
     // red, left yellow, as on the devices and the console.
-    static constexpr uint16_t kKeyCol[4] = {hex565(0x35d07f), hex565(0x4aa8ff), hex565(0xff5a52),
-                                            hex565(0xffb000)};
+    static constexpr uint16_t kKeyCol[4] = {
+        hex565(game::room::screenRgb((uint8_t)game::Color::Green)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Blue)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Red)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Yellow))};
 
     enum class Sheet : uint8_t {
         None,
@@ -3946,24 +3949,8 @@ class HubUi {
 
     // The LED colours of the marks (game::Color) on the screen.
     static uint16_t _markColour(game::Color c) {
-        switch (c) {
-            case game::Color::Green:
-                return kKeyCol[0];
-            case game::Color::Blue:
-                return kKeyCol[1];
-            case game::Color::Red:
-                return kKeyCol[2];
-            case game::Color::Yellow:
-                return kKeyCol[3];
-            case game::Color::Magenta:
-                return hex565(0xff5fd2);
-            case game::Color::Cyan:
-                return hex565(0x3fe0e8);
-            case game::Color::Orange:
-                return hex565(0xff8a2a);
-            default:
-                return _c.text;
-        }
+        uint32_t rgb = game::room::screenRgb((uint8_t)c);
+        return rgb == game::room::kNoScreenRgb ? _c.text : hex565(rgb);
     }
 
     // One device's frame: the arc from a0 over `arc` degrees in its mark's

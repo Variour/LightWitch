@@ -372,7 +372,7 @@ Tap a device on the Geräte tab:
 
 | Button | The device |
 |---|---|
-| Blinken | blinks amber for a few seconds |
+| Blinken | blinks yellow for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
 | Als Lehrer / Wieder Spieler | becomes the teacher device, or a player again |
 | Anonym schalten | plays anonymously in this session |

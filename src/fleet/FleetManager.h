@@ -1452,10 +1452,11 @@ class FleetManager {
         return _pairLen && _pairStep > 0 && since < fleet::kPairShowMs;
     }
 
-    // Identify: the whole device blinks amber (signal colour).
+    // Identify: the whole device blinks yellow.
     void _renderIdentify(uint32_t now, game::Rgb* px) {
         bool on = ((now - _identifyFrom) / fleet::kIdentifyBlinkMs) % 2 == 0;
-        game::Rgb c = on ? fleet::level(game::Rgb{255, 176, 0}, showLevel()) : game::Rgb{0, 0, 0};
+        game::Rgb c = on ? fleet::level(game::colorRgb(game::Color::Yellow), showLevel())
+                         : game::Rgb{0, 0, 0};
         for (uint16_t i = 0; i < game::kLedCount; i++) px[i] = c;
     }
 

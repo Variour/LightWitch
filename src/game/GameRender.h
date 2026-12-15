@@ -36,13 +36,13 @@ inline uint8_t logicalLed(Lage l, Key logical) {
 inline Rgb directionRgb(Key logical) {
     switch (logical) {
         case Key::Up:
-            return {0, 255, 0};
+            return colorRgb(Color::Green);
         case Key::Right:
-            return {0, 40, 255};
+            return colorRgb(Color::Blue);
         case Key::Down:
-            return {255, 0, 0};
+            return colorRgb(Color::Red);
         case Key::Left:
-            return {255, 170, 0};
+            return colorRgb(Color::Yellow);
         case Key::Enter:  // owner (2026-11-10): the centre key as answer 5, rose
             return {255, 40, 150};
         default:
