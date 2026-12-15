@@ -8,6 +8,13 @@
 // "firmware" values are not set by the contract docs and were chosen here.
 namespace game {
 
+// The two hold times of every key hold (owner, 2026-12-15): short for the
+// centre key taking an answer back, a teacher device's command and R2
+// bringing the brightness back; long for leaving the session, the
+// maintenance AP and switching off. Each hold fills the column while held.
+static constexpr uint32_t kShortHoldMs = 1000;
+static constexpr uint32_t kLongHoldMs = 3000;
+
 // ── Radio protocol ───────────────────────────────────────────────────────────
 // `proto` in every frame header: 1 in v0, 2 since QuizState carries the
 // race's answering device (owner, 2026-11-10).
@@ -42,6 +49,10 @@ static constexpr uint32_t kChannelAnnounceMs = 2000;  // fixed v0: announce a ch
 // foreign channel only this often (about 1 % of the time off its channel);
 // on its own channel it invites every second as before.
 static constexpr uint32_t kInviteHopBusyPeriodMs = 3000;
+// firmware: what goes with a QuizState and changes only with the round (rules,
+// display rules, scene looks, colour marks, avatar looks) goes with every
+// state of a burst and then with one state every kCompanionRefreshMs.
+static constexpr uint32_t kCompanionRefreshMs = 2000;
 // firmware: repeat interval inside the release and channel-change bursts.
 static constexpr uint32_t kBurstRepeatMs = 250;
 // firmware: pending admits the bridge tracks at once.
@@ -90,6 +101,16 @@ static constexpr uint32_t kScaleCommitMs = 1000;
 // kScaleRepeatDelayMs once per kScaleRepeatMs.
 static constexpr uint32_t kScaleRepeatDelayMs = 400;
 static constexpr uint32_t kScaleRepeatMs = 120;
+// Owner (2026-11-14, "LED-Leiste: eine Logik für beide Boards"): the column
+// counts kColumnValues places (0-20), on every board. Rev 2 shows them one per
+// LED; rev 1 spreads them over its 24 column LEDs (columnGroup(),
+// LedEffects.h).
+static constexpr uint8_t kColumnValues = 21;
+// Owner (2026-11-14, "LED-Leiste: Werte verteilen"): a scale has at most 41
+// values (max - min + 1). Up to the column's LED count each value lights its
+// group of LEDs; with more, a value between two LEDs lights the nearer one
+// and the other one at kLevelBetween (scaleSpot(), GameRender.h).
+static constexpr uint8_t kScaleMaxSteps = 41;
 static constexpr uint32_t kRetryMinMs = 300;  // fixed v0: resend after 300-600 ms
 static constexpr uint32_t kRetryMaxMs = 600;
 static constexpr uint32_t kRetryCapMs = 2000;      // fixed v0: doubling up to 2 s
@@ -117,8 +138,14 @@ static constexpr uint32_t kSearchDwellMs = 600;       // mesh concept: about 0.6
 static constexpr uint32_t kStatusPeriodMs = 15000;    // fixed v0: status about every 15 s
 // firmware: the status interval is drawn from kStatusPeriodMs +- kStatusJitterMs.
 static constexpr uint32_t kStatusJitterMs = 1500;
-static constexpr uint32_t kAdmittedShowMs = 2000;  // fixed v0: ring green for 2 s
-static constexpr uint32_t kLeaveComboMs = 3000;    // proposal 14: BUZZ + ENTER held 3 s
+static constexpr uint32_t kAdmittedShowMs = 2000;       // fixed v0: ring green for 2 s
+static constexpr uint32_t kLeaveComboMs = kLongHoldMs;  // proposal 14: BUZZ + ENTER held
+// The help key (owner, 2026-12-15, #603, src/fleet/HelpKey.h): the status
+// carries a mark's running number this long; in a session a member sends a
+// QuizStatus at once and kHelpRepeats more, kHelpRepeatMs apart.
+static constexpr uint32_t kHelpReportMs = 60000;
+static constexpr uint8_t kHelpRepeats = 2;
+static constexpr uint32_t kHelpRepeatMs = 400;
 // Owner (2026-12-10): a member switched off or leaving with the combination
 // says goodbye with this many statuses at once (kByeOff, kByeLeave).
 static constexpr uint8_t kByeRepeats = 3;
@@ -133,6 +160,9 @@ static constexpr bool kPulseUntilConfirmed = true;
 
 // ── Orientation and move rounds (firmware spec "Lage v0") ────────────────────
 static constexpr uint32_t kLageSettleMs = 2000;  // decided: a new orientation counts after 2 s
+// owner (2026-12-11, "Voll automatisch"): with hold auto a new orientation
+// counts after 1 s; the other holds keep kLageSettleMs.
+static constexpr uint32_t kLageAutoSettleMs = 1000;
 // owner (2026-11-28): the orientation comes from the accelerometer, read every
 // kLagePollMs in a session (Lage.h lageFromAccel). It counts only when clear:
 // at least kLageTiltMinG of gravity in the front's plane (30 degrees out of
@@ -151,7 +181,7 @@ static constexpr uint32_t kLageOfferRunMs = 1400;
 static constexpr uint32_t kLageFulfilledShowMs = 1000;
 // owner (2026-12-07): the centre key takes an answer back only when held this
 // long; a tap does nothing to it.
-static constexpr uint32_t kReleaseHoldMs = 1000;
+static constexpr uint32_t kReleaseHoldMs = kShortHoldMs;
 static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a device keeps
 // firmware: accepted presses the bridge holds until their USB line is written.
 static constexpr uint8_t kKeyQueueBridge = 64;
@@ -169,6 +199,13 @@ static constexpr uint32_t kLageAnimColumnMs = 720;
 // firmware: status dot pulse while the device does not meet a required hold
 // (0.5 Hz).
 static constexpr uint32_t kLockPulseMs = 2000;
+// owner (2026-12-11, LightWitch #575): a device that does not stand in the
+// orientation a round or pause requires shows the turn: one white light runs
+// around the ring toward it, once per kLageOfferRunMs, like an offered
+// orientation; to or from flat the ring pulses white once per kLockPulseMs.
+// Once it stands in it between rounds, Enter pulses white until it is
+// pressed (the console's turn message takes the centre key as the
+// confirmation).
 
 // ── Scenes and direct mode (Buzzer API levels 2 and 3, 2026-12-07) ───────────
 // firmware: different scene looks the bridge keeps at once; each goes out as
@@ -194,12 +231,17 @@ static constexpr uint8_t kDirectMax = 60;
 // firmware: pictures of devices in direct mode the bridge repeats after each
 // QuizState, in turn; a new picture goes out at once.
 static constexpr uint8_t kLedsPerState = 10;
+// firmware: the list form of `game direct` names at most this many devices
+// it could not switch, so its reply stays one short line.
+static constexpr uint8_t kDirectFailedMax = 8;
 // firmware: a device leaves direct mode once no QuizDirect named it for this
 // long (the bridge sends one after every QuizState).
 static constexpr uint32_t kDirectHoldMs = 5000;
 // firmware: a device in direct mode keeps its newest kRawDepth key edges and
-// orientation changes and sends them with every new one, kRawRepeats times
-// kRawRepeatMs apart (as the teacher device).
+// orientation changes and sends them with every new one: once while its
+// radio confirms frames to its parent (MeshRoute::upAcked; an unconfirmed
+// frame goes out again as a broadcast), else kRawRepeats times kRawRepeatMs
+// apart.
 static constexpr uint8_t kRawDepth = 4;
 static constexpr uint8_t kRawRepeats = 3;
 static constexpr uint32_t kRawRepeatMs = 40;
@@ -220,9 +262,10 @@ static constexpr uint32_t kBeatRatedMs = 220;
 static constexpr uint16_t kHoldMinMs = 200;
 static constexpr uint16_t kHoldMaxMs = 5000;
 static constexpr uint32_t kHoldDoneMs = 300;
-// firmware: a new beat or hold goes out at once and kLocalRepeats - 1 times
-// more, kLocalRepeatMs apart; every one again after each QuizState.
-static constexpr uint8_t kLocalRepeats = 3;
+// firmware: a new beat or hold goes out at once, kLocalRepeats times
+// kLocalRepeatMs apart; every one again after each QuizState (4 times a
+// second while a round is open).
+static constexpr uint8_t kLocalRepeats = 1;
 static constexpr uint32_t kLocalRepeatMs = 40;
 // Buzzer API: tilt in direct mode, reports per second; at most
 // kTiltDevicesMax devices at once.
@@ -242,27 +285,80 @@ static constexpr uint32_t kTiltLineMs = 50;
 // firmware: layer pattern run, one run up the column per kShowRunMs.
 static constexpr uint32_t kShowRunMs = 1000;
 
-// ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────
-// One chain of 34 SK6812MINI-E. Verified against the routed board
+// ── LEDs ─────────────────────────────────────────────────────────────────────
+// The Buzzerboard's LED chain, one SK6812MINI-E chain per board; chain index
+// = LEDn - 1. The column runs from LED1 at the bottom to the USB-C edge, the
+// ring runs clockwise from its lower left.
+//
+// Owner (2026-11-14, "Buzzer-Ring"; SYSTEM.md v7): every board draws the ring
+// as kRingPlaces places, 45 degrees apart, place 0 at the top (the USB-C
+// edge), clockwise seen from the front. Rev 2 has one LED per place. On rev 1
+// each corner shows two places, clockwise from the upper right: upper right
+// 0 and 1, lower right 2 and 3, lower left 4 and 5, upper left 6 and 7.
+// Moving light (a point, a wave) follows the angle of the LEDs
+// (kRingAngles) and spreads over the two LEDs around it.
+static constexpr uint8_t kRingPlaces = 8;
+#if defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+// Rev 2: 36 LEDs. Verified against buzzerboard 729aae0
+// (buzzerboard-rev2.kicad_pcb positions, gen/place_rev2.py ENTER_LEDS).
+static constexpr uint16_t kLedCount = 36;
+static constexpr uint8_t kScoreFirst = 0;  // LED1-21: score column, bottom to top
+static constexpr uint8_t kScoreCount = 21;
+// LED22-29: buzzer ring, lower left, left, upper left, top, upper right,
+// right, lower right, bottom.
+static constexpr uint8_t kRingCount = 8;
+static constexpr uint8_t kRingLeds[kRingCount] = {21, 22, 23, 24, 25, 26, 27, 28};
+// Angle of each ring LED in kRingLeds order, degrees clockwise from the top.
+static constexpr uint16_t kRingAngles[kRingCount] = {225, 270, 315, 0, 45, 90, 135, 180};
+// The ring LED (index into kRingLeds) of each place, from place 0.
+static constexpr uint8_t kRingPlaceLed[kRingPlaces] = {3, 4, 5, 6, 7, 0, 1, 2};
+static constexpr uint8_t kLedUp = 29;         // LED30
+static constexpr uint8_t kLedLeft = 30;       // LED31
+static constexpr uint8_t kStatusDot = 31;     // LED32: ENTER's window, the status dot
+static constexpr uint8_t kLedEnter = 32;      // LED33: ENTER's side LEDs, LED33 and
+static constexpr uint8_t kLedEnterTwin = 33;  // LED34, show the same
+static constexpr uint8_t kLedRight = 34;      // LED35
+static constexpr uint8_t kLedDown = 35;       // LED36
+#else
+// Rev 1 (rev A0): 34 LEDs. Verified against the routed board
 // (buzzerboard.kicad_pcb: LEDn DIN = LED_D(n-1), positions) and
-// hardware/gen/buzzer.py ROLES: chain index = LEDn - 1.
+// hardware/gen/buzzer.py ROLES.
 static constexpr uint16_t kLedCount = 34;
 static constexpr uint8_t kScoreFirst = 0;  // LED1-24: score column, bottom to top
 static constexpr uint8_t kScoreCount = 24;
 // LED25-28: buzzer ring corners (lower left, upper left, upper right, lower right).
-static constexpr uint8_t kRingLeds[4] = {24, 25, 26, 27};
-static constexpr uint8_t kStatusDot = 28;  // LED29: switch window, the status dot
-static constexpr uint8_t kLedUp = 29;      // LED30
-static constexpr uint8_t kLedLeft = 30;    // LED31
-static constexpr uint8_t kLedEnter = 31;   // LED32
-static constexpr uint8_t kLedRight = 32;   // LED33
-static constexpr uint8_t kLedDown = 33;    // LED34
+static constexpr uint8_t kRingCount = 4;
+static constexpr uint8_t kRingLeds[kRingCount] = {24, 25, 26, 27};
+// Angle of each corner in kRingLeds order, degrees clockwise from the top
+// (owner, 2026-11-14: 34 degrees beside the vertical at the top, 139 at the
+// bottom).
+static constexpr uint16_t kRingAngles[kRingCount] = {221, 326, 34, 139};
+// The corner (index into kRingLeds) of each place, from place 0.
+static constexpr uint8_t kRingPlaceLed[kRingPlaces] = {2, 2, 3, 3, 0, 0, 1, 1};
+static constexpr uint8_t kStatusDot = 28;       // LED29: switch window, the status dot
+static constexpr uint8_t kLedUp = 29;           // LED30
+static constexpr uint8_t kLedLeft = 30;         // LED31
+static constexpr uint8_t kLedEnter = 31;        // LED32
+static constexpr uint8_t kLedEnterTwin = 0xFF;  // none
+static constexpr uint8_t kLedRight = 32;        // LED33
+static constexpr uint8_t kLedDown = 33;         // LED34
+#endif
 
 // Brightness levels ("hell", "gedimmt" ~20 %, "schwach" ~5 %). The light's
 // brightness clamp and the driver's current budget still apply on top.
 static constexpr uint8_t kLevelBright = 255;
 static constexpr uint8_t kLevelDimmed = 51;
 static constexpr uint8_t kLevelFaint = 13;
+// owner (2026-11-14, farben-standard "Aufglimmen"): a dark key pressed, or the
+// buzz key while the ring is dark, glows white at kLevelGlow (~12 %) for
+// kGlowMs and goes dark again; the press counts for nothing. The device shows
+// it is on and that the key does nothing right now.
+static constexpr uint8_t kLevelGlow = 31;
+static constexpr uint32_t kGlowMs = 350;
+// owner (2026-12-15, Video begleiten): in a scene round of presses (link
+// `show` over the move rule `log`) the device is in state `chosen` for
+// kPressShownMs after each own press, so the buzzer confirms a press by itself.
+static constexpr uint32_t kPressShownMs = 600;
 // owner (2026-11-09): the session scales these to the brightness light 0
 // renders at (its brightness override, else its group's brightness), so
 // kLevelBright shows at that brightness. At least kLevelShowMin, so a
@@ -346,9 +442,17 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // Closed: the given key at kLevelDimmed, the ring warm white for
 // kClosedShowMs. Resolution: the right key steady at kLevelRight, the own key
 // pulses in its colour. Right or wrong shows on the ring and the column, never
-// on the keys (green and red are answer colours there): right celebrates,
-// then the ring stays green; wrong runs a wave around the ring for
-// kWrongWaveMs, then the ring stays kWrongRgb; no answer: ring kNotGivenRgb.
+// on the keys (green and red are answer colours there): right celebrates on
+// the column; the ring shows the result (below) until the next state.
+// Result on the ring (owner, 2026-11-14 "Buzzer-Ring", SYSTEM.md v7):
+// clockwise means good or on, counterclockwise no or nothing. A flash of
+// kRingFlashMs in the full target colour fades over kRingFlashFadeMs into a
+// wave that stays: right green at kLevelWaveBase with two heads at
+// kLevelWavePeak clockwise, one turn per kRightWaveMs, each LED swaying
+// slightly (kRightSwayMs); wrong kWrongRgb (half as bright as green) at the
+// same levels, one head counterclockwise per kWrongWaveMs; no answer
+// kNotGivenRgb at kLevelNoneBase with one head at kLevelNonePeak, slowly
+// counterclockwise per kNoneWaveMs.
 // Anonymous round after the resolution: no result colours, the given key at
 // kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
 // shows the result for kPeekMs when pressed.
@@ -357,7 +461,7 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // a hold, each kTeacherRepeats times kTeacherRepeatMs apart; a press flashes
 // the column for kTeacherPressShowMs. Its status dot flashes twice
 // (kTeacherFlashMs on, off, on) every kTeacherMarkMs.
-static constexpr uint32_t kTeacherHoldMs = 800;
+static constexpr uint32_t kTeacherHoldMs = kShortHoldMs;
 static constexpr uint8_t kTeacherRepeats = 3;
 static constexpr uint32_t kTeacherRepeatMs = 40;
 static constexpr uint32_t kTeacherMarkMs = 2000;
@@ -369,8 +473,24 @@ static constexpr uint8_t kLevelGiven = 230;
 static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehension test
 static constexpr uint8_t kLevelRight = 153;
 static constexpr uint32_t kClosedShowMs = 2000;
-static constexpr uint32_t kWrongWaveMs = 1200;
+static constexpr uint32_t kRingFlashMs = 80;
+static constexpr uint32_t kRingFlashFadeMs = 300;
+static constexpr uint8_t kLevelWaveBase = 128;  // about 50 %
+static constexpr uint8_t kLevelWavePeak = 191;  // about 75 %
+static constexpr uint32_t kRightWaveMs = 1000;
+static constexpr uint32_t kRightSwayMs = 1300;
+static constexpr uint32_t kWrongWaveMs = 3200;
+static constexpr uint8_t kLevelNoneBase = 102;  // about 40 %
+static constexpr uint8_t kLevelNonePeak = 153;  // about 60 %
+static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
 static constexpr uint32_t kBreathMs = 3000;
+// Owner (2026-11-14, "LED-Leiste: Darstellung"): the column of a scale
+// glows very dark in the colour of each value (kLevelScale, about 10 %), the
+// own value at kLevelSelect (about 50 %), a value between two LEDs lights
+// the neighbour at kLevelBetween (about 25 %).
+static constexpr uint8_t kLevelScale = 26;
+static constexpr uint8_t kLevelBetween = 64;
+static constexpr uint8_t kLevelSelect = 128;
 
 }  // namespace game

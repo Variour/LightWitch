@@ -65,6 +65,8 @@ int main() {
     assert(caps::maskFor(caps::kBoardBuzzerRev1, side, false) & caps::kSide);
     uint32_t r2 = caps::maskFor(caps::kBoardBuzzerRev2, none, false);
     assert((r2 & caps::kSide) && (r2 & caps::kHall) && (r2 & caps::kSound));
+    // Every buzzer has the help key (rev 2: R1; rev 1: Up + Down held).
+    assert((r1 & caps::kHelp) && (r2 & caps::kHelp) && caps::bitOf("help") == 14);
     assert(caps::maskFor(caps::kBoardHubC5, none, true) == (caps::kDisplay | caps::kTouch));
     assert(caps::maskFor(caps::kBoardHubS3, none, false) == (caps::kDisplay | caps::kBattery));
     assert(caps::maskFor(caps::kBoardUnknown, side, true) == 0);

@@ -42,10 +42,13 @@ An application:
   lists what an application can bring and where it shows;
 - asks the bridge for `features` and the devices for their capabilities and
   uses only what they report;
-- keeps the Buzzer API client or the bridge as a vendored copy with a sync
-  script and a `SOURCE` line that names the LightWitch commit. Change the
-  copy only by syncing; make changes in LightWitch. The clients and the
-  bridge are GPL-3.0-or-later.
+- keeps the Buzzer API client, the bridge or the
+  buzzer picture (`tools/buzzer-picture`) as a vendored copy
+  with a sync script and a `SOURCE` line that names the LightWitch commit.
+  Change the copy only by syncing; make changes in LightWitch. The clients,
+  the bridge and the picture are GPL-3.0-or-later;
+- draws the buzzer only with the buzzer picture, its look from the
+  application's design.
 
 Firmware changes that an application needs go into LightWitch as their own
 pull request, with the interface and its docs.

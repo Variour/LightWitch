@@ -23,17 +23,21 @@ Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd
 
 ### The hub's name
 
-Each hub has a name: the title of its Hub tab and the name the other hubs
-show (`HubSync`). It leads the header, followed by "KEINE SITZUNG" or
-"SITZUNG 4711" where that fits beside the rest of the header; in a session
-at least the session's number follows. A hub that still has the default
+Each hub has a name: the first row of its Einstellungen and the name the
+other hubs show (`HubSync`). It leads the header, followed by the mode and
+"KEINE SITZUNG" or "SITZUNG 4711" where they fit beside the rest of the
+header. A hub that still has the default
 `light-` name takes a name from the factory at its next start: one of
 Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
 Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
 Hubelino, picked by the last three bytes of its MAC, so hubs with
 neighbouring MACs get different names. A hub that kept the factory name of
 the firmware before 2026-12-10 takes its new one once.
-To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
+An SD card can bring a list of names of its own (`namen` in
+[`stil.json`](#look-and-figures-from-the-sd-card)): the hub then takes the
+name for its MAC from that list, the same way, in place of the default
+name, the factory name or a name an earlier card gave it.
+To change it, tap "Name" in Einstellungen: up to 15 bytes (umlauts count
 two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
 at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
 space as "-" (`src/config/HostName.h`, for every device).
@@ -51,20 +55,39 @@ The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Sitzung | everything to run a session: login, rounds, results, what holds in the session (Anonym, and the console's pinned settings such as Drehen) and a battery warning; outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" and "Quiz starten" at the hub ("Hier am Hub, auch ohne Laptop") |
+| Sitzung | everything to run a session: login, rounds, results, what holds in the session (Anonym, and the console's pinned settings such as Drehen) and a battery warning; outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" and "Quiz starten" at the hub ("Hier am Hub, auch ohne Laptop"), "Ergebnisse löschen" for the picked group ([Groups on the SD card](#groups-on-the-sd-card)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
+| Regie | what comes next (owner, 2026-12-12). In Direkt: "Erlaubte Kategorien" with the level, then the question running now (locked, led on Sitzung) or the question offered next, whole, with "Überspringen" and "Stellen" ([Quiz at the hub](#quiz-at-the-hub)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 | Geräte | the teachers and the battery at the top, then every device in reach and in the session with its state, teachers first; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
-| Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness (kept after a restart) and Figuren (Fest or Wählen) |
+
+The logo at the top right sits on a gear (owner, 2026-12-12): a tap opens
+Einstellungen, everything of the hub itself. Page "Hub": Name, Rolle
+([Several hubs](#several-hubs)), Funknetz ([Set up the network](#set-up-the-network)),
+Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
+mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
+display brightness (kept after a restart), Figuren (Fest or Wählen),
+Raumfarbe ([Rooms](#rooms)) and the radio's channel.
+Einstellungen hang from the gear (owner, 2026-12-15): the gear turns amber,
+an amber band runs under the header in place of the strip and the tabs give
+way, also for the sheets opened from there (Funknetz, Name, Rolle). The
+cross or the gear again closes them.
+
+Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
+program on the cable, or a session the hub leads; with a program it is the
+mode the program names in `link hello` ([usb-link.md](usb-link.md)):
+Präsentation, Showtime, or API for any other program.
 
 The header names the session and opens its sheet (login, teachers, end,
 what anonymous means: Verborgen or Geheim). At the right it shows the
 round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
-a button sent something. LAPTOP beside the session says that a program
-talks to the hub over the cable (console, bridge). At the far right sits the logo (the card's, else
-the ring); tapping it opens Info: what the hub does, its firmware, role,
-network, SD card and which program is on the cable (Konsole, Brücke, or the
-name it gives). SD! left of the logo says that the session log could not
-write a row; Info then shows "steckt, Fehler". Rows that open a choice
+a button sent something. The mode follows the session as an amber tag
+(DIREKT, PRÄSENTATION, SHOWTIME, API) where it fits; in a session it takes
+the session's number's place first. At the far right sits the logo (the
+card's, else the ring) on its gear; tapping it opens Einstellungen. Left of
+the logo sits the hub's own battery ([Battery](#battery)); it opens
+Einstellungen too and gives way only to the hub's name (a low battery stays).
+SD! left of the battery says that the session log could not write a row;
+Einstellungen then shows "Fehler" at SD-Karte. Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
 from the card ("Löwe"), else the name from their network name.
@@ -79,18 +102,26 @@ pictogram, else it is neutral with the device's number. The circle gets a
 white ring when the device has answered, a green or copper ring for a right
 or wrong answer, a dashed ring when it is out of reach, and a second ring
 for a teacher device. Anonymous devices stay neutral with their number.
+In the lists an anonymous device goes by "Anonym" and a number that is new
+in every round, as in the bridge's lines.
 
 1. "Sitzung starten", then "Anmeldung öffnen". Each player presses a direction
    key on their buzzer and is in.
 2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
-   Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
-   Anonym if wanted. "Frage aus dem Katalog" asks a question from the SD
+   Schnellrunde (buzz), Skala 1-10 or [Melden](#melden), the time (ohne,
+   15, 30 or 60 s; not for Melden) and Anonym if wanted (Auswahl and
+   Skala). "Frage aus dem Katalog" asks a question from the SD
    card ([Quiz at the hub](#quiz-at-the-hub)). "Figuren wählen" starts a
    [pick round](#pick-a-figure).
-3. "Runde schließen" ends the round, or the time limit does. In an
-   Auswahl tap the right answer, or go on without one for a vote; in a
-   Schnellrunde answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein
-   moves to the next fastest.
+3. While an Auswahl is open, tap the right answer at the cross if you know
+   it: only the hubs show the tick, the buzzers show nothing. Tap it again
+   to take it out. "Runde schließen" ends the round, or the time limit does;
+   with a ticked answer the round shows its result at once. Otherwise tap
+   the right answer now, or go on without one for a vote. To correct the
+   result, tap another answer; tap the right one again to take the
+   Auflösung back (#589). In a Schnellrunde
+   answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein moves to the next
+   fastest.
 4. "Nächste Runde" picks the next one, of any kind.
 
 The hub counts its rounds 1, 2, 3 in the session. It stores the session:
@@ -99,6 +130,46 @@ their numbers and the rounds go on counting. When within a minute after
 the restart no device of the session comes back and no console sends it,
 the hub ends the session and closes its folder in the session log (owner,
 2026-12-08).
+
+### Melden
+
+Melden (owner, 2026-12-15) is raising hands in a normal lesson: start it
+as a round ("Runde starten", Melden), and it stays open until the next
+round.
+
+- A player raises the hand with the big button. The ring turns white,
+  then yellow once the hub has it; the next in line also lights the
+  column yellow. Holding the centre key for 1 s puts the hand down; raised
+  again, it goes to the end of the line.
+- The hub lists the hands in line with how long each waits; the next one
+  is marked in amber. Tap a hand to call that player on ("Drannehmen"):
+  the hand goes down, the player's buzzer shows green, and the row "DRAN"
+  names the player until "Fertig". The others keep their places.
+- "Alle runter" takes every hand down and goes on with Melden; "Beenden"
+  ends it, the buzzers go blank.
+- The teacher device's Buzz calls on the next in line, the centre key
+  ends Melden.
+- The session log has one row for it: how many hands went up, and whom
+  the hub called on after how many seconds.
+
+With a laptop the console starts Melden and calls players on; the hub
+shows the line.
+
+### Help key
+
+The help key (owner, 2026-12-15, #603) reports a problem or an emergency
+from any device, in a session or outside one: on the Buzzerboard Rev 2
+the small round side key at the bottom edge (R1, red with a yellow
+collar), on Rev 1 Up and Down held together for 2 s. The device's ring
+blinks amber twice; a second press within 10 s makes no new call.
+
+Every hub in reach shows "Wal braucht Hilfe" in red over the device strip,
+on every page, until someone taps it; more calls wait behind it ("+1"),
+the oldest first. The call names the device even when it plays
+anonymously: it is no answer. The [technical log](#technical-log) writes
+a row `problem` for each call, and a console gets it as an
+[`input`](buzzer-api/events.md#input) of type `help`. R1 is never a game
+key.
 
 For a spontaneous session without prepared questions, ask the question
 aloud or write the answers on the board and pick the matching round: Ja /
@@ -134,6 +205,8 @@ card and can sit inside each other, up to four levels deep:
   - Sitzungen: its sessions, newest first, with date, people, minutes,
     rounds and the catalog questions each played. Tap one to delete it with
     its log; its questions count as not played again.
+    "Ergebnisse löschen" on the Sitzung tab opens the same list for the
+    picked group, outside a session.
   - Untergruppen: the groups inside it; the plus makes one there.
   - Eigene Fragen: the files in its own `fragen` folder.
   - Gruppe löschen: deletes it with its sessions; when it was picked, the
@@ -165,16 +238,19 @@ card and can sit inside each other, up to four levels deep:
 ## Session log
 
 The hub writes every session to the SD card, one folder per session in the
-`sitzungen` folder of the picked level, named by date, kind and content:
+`sitzungen` folder of the picked level, named by date, mode and content:
 
 ```
-sitzungen/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden/
+sitzungen/2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden/
     protokoll.csv
     gespielt.txt
 ```
 
-The name grows with the session (participants, minutes, rounds) and says
-"Konsolen-Sitzung" once a console led it. A second session with the same
+The name grows with the session (participants, minutes, rounds) and names
+the mode: Direkt for a session the hub leads, else the mode of the program
+that led it (Präsentation, Showtime, API). Folders from before the mode say
+"Standalone-Sitzung" or "Konsolen-Sitzung"; the hub lists them as Direkt and
+Showtime. A second session with the same
 name gets " (2)" at the end. The date comes from the clock the
 hub gets over WLAN or from a buzzer that has the time; without one the name
 starts with "Ohne Datum" and a running number instead of the date.
@@ -184,9 +260,22 @@ or Numbers): time, minute in the session, round, kind, anonymous, present,
 answered, the result (the count per direction, the scale's average, or who
 buzzed and the verdict), the right answer and how many had it. A question
 from the catalog adds its id, category, question, answers by direction and
-solution. A round appears twice when its right answer is set more than a
-minute after it closed: the lower row counts. Anonymous devices appear as
-"anonym"; the log holds sums, never who answered what.
+solution. Every given answer counts (owner, 2026-12-15): a device that
+answered and then went out of reach stays in "present" and "answered", so
+right, wrong and without an answer add up to "present", on the screen
+("8 von 9") and in the log. Anonymous devices appear as "anonym"; the log
+holds sums, never who answered what.
+
+The last four columns follow the rule for corrections (`docs/glossary.md`,
+"Corrections", #589). "Eintrag" says "Runde" for a round's first row. Each
+later change of its result (another right answer, the Auflösung taken back,
+another verdict, new answers after the round opened again) adds a row
+"Korrektur" with the round's number and the new values; no row is changed
+or deleted. Read the last row of each round. "Geändert" is the time of the correction, "Vorher"
+the value it replaces (the right answer, or else the result; "keine" when
+there was none), "Quelle" where the result came from: `hub` (the hub's
+screen), `teacher` (its Lehrer-Buzzer), `tutor` (a Tutor-Hub), `console` (the
+console in Präsentation and Showtime) or `api` (a program in API).
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
 id per line. If the ESP32-S3 hub's card is on the laptop as a drive, eject
@@ -199,8 +288,9 @@ put in while the hub runs: Info, "SD neu einlesen".
 ### Battery of the devices
 
 Each device row shows the battery: on battery the percent and the runtime
-left ("35 min", "3:20 h"), "LÄDT" on a charger, "USB-MODE" with a computer
-on its data lines. "!" marks a device that will not last as long as the
+left ("35 min", "3:20 h"); on a cable "LÄDT" while current flows into the
+battery and "VOLL" without it (the same rule as on the devices: at least
+20 mA), "USB-MODE" with a computer on its data lines. "!" marks a device that will not last as long as the
 event still runs, or whose cell holds clearly less than the others'.
 
 Geräte shows the device that runs out first in the tile "Akku" ("Rose
@@ -261,6 +351,13 @@ runs its quizzes, and the hub hides the quiz mode.
    and keeps the session. The teacher device runs the same steps, see "Teacher
    device".
 
+The Regie tab steers the quiz while it runs (owner, 2026-12-12): tap
+"Erlaubte Kategorien" to pick the category and level the next questions come
+from; the question asked now stays. Below it shows the question offered next,
+whole with its answers, only on the hub: "Überspringen" offers another one,
+"Stellen" asks it. While a question runs, Regie shows it locked; Sitzung
+leads it.
+
 A question counts as played once it was asked and the hub went on after
 it closed. A question offered and passed over, or taken back while open,
 stays open.
@@ -279,6 +376,16 @@ The hub plays the mechanics `quiz`, `wahr-falsch` and `schaetzen` of the
 levels (`stufe`) `familie` and `standard`, without the themes religion,
 politik, drogen and sex and without questions that carry an end date
 (`gueltig_bis`).
+
+Bonus (owner, 2026-12-12): a category whose questions carry any other level
+is listed below the regular ones under "Bonus" with the note "Vorsicht,
+nicht für jede Zielgruppe". Each one is off until you tap it; then it shows
+"an" and its questions count, themes included. Tap a switched-on category
+to take its questions, tap "an" to switch it off. "Alle Kategorien" never
+takes Bonus questions, except those of the level `albern` once their
+category is on. At the level Kinder the Bonus categories are locked, and
+every one is off again after the hub starts and when a session ends. The
+catalog keeps each category either regular or Bonus.
 
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
@@ -310,7 +417,7 @@ A session the hub started keeps this after a restart of the hub.
 the hub keeps that end: a console that was away (cable out, laptop asleep)
 ends the session when it comes back instead of opening it again.
 
-Info names the program on the cable and offers "Laptop trennen": the cable
+Einstellungen names the program on the cable and offers "Trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
@@ -361,6 +468,13 @@ the Sitzung tab says "Noch kein Funknetz":
 4. A device that has the key of another network: at a hub of that network
    tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
    key and restarts without one; then take it in as in 3.
+5. A new key for the whole kit, for example after lending it out (#586):
+   Hub, Funknetz, "Neues Netz für alle", outside a session and after a
+   confirmation. The hub sends the new key to every device of its network
+   in reach, sealed under the current one, for 10 seconds; 11 seconds after
+   the start all of them and the hub use it. Devices that were off or out of
+   reach keep the old key and show up as another network; they come back in
+   over the cable.
 
 When the hub heard another network in the last minute it creates no key of
 its own: take it into that network at the other hub with Gerät aufnehmen.
@@ -372,9 +486,9 @@ Tap a device on the Geräte tab:
 
 | Button | The device |
 |---|---|
-| Blinken | blinks amber for a few seconds |
+| Blinken | blinks yellow for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
-| Als Lehrer / Wieder Spieler | becomes the teacher device, or a player again |
+| Rolle | Teilnehmer, Bediener or Lehrer (the teacher device), and Kind Ja or Nein. Bediener and Kind hold for the session; only the main hub sets them, a Tutor-Hub sets the Lehrer. Anonymous devices do not operate ([Operators](#operators)) |
 | Anonym schalten | plays anonymously in this session |
 | Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again ("Lage: wie Runde") |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
@@ -410,14 +524,14 @@ through four stages and the centre key (Mitte) goes one stage back:
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
 | Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Lehrer-Buzzer startet" on the Sitzung tab) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
-| Offen | the round | close it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | – |
+| Offen | the round | close it; with an answer ticked at the hub, resolve with it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | in a choice: tick that answer at the hubs, the same again takes it out |
 | Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
-| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | – |
+| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
 On the teacher device the keys that act light white: Buzz, Left and Right
-in Bereit, Mitte in a round, and in a closed choice without its answer the
-answer keys in their colours. Each press flashes the column. A key held for
-0.8 s goes to the console (see usb-link.md, "Teacher device"); the column
+in Bereit, Mitte in a round, and in a choice the answer keys in their
+colours. Each press flashes the column. A key held for
+1 s goes to the console (see usb-link.md, "Teacher device"); the column
 fills while it is held. With the console connected the console decides what
 the held keys do and the hub leaves the presses alone. Add one
 with "Lehrer hinzufügen":
@@ -433,10 +547,40 @@ A teacher device belongs to the hub that made it the teacher (owner,
 device made by a console or an older hub joins the nearest room once it
 heard the invites for 2.5 s.
 
+## Operators
+
+Besides the hub and its teacher device, players can move the hub's own
+session on between rounds (owner, 2026-12-11, #573). The tile "Bedienen" on
+the Sitzung sheet (tap the session in the header) sets who:
+
+| Bedienen | Who moves the session on |
+|---|---|
+| Nur Lehrer | the hub and the teacher device; each session starts with it |
+| Mit Bedienern | also the devices with the role Bediener |
+| Alle | also every device that plays with its name |
+
+Operators act in Bereit while the hub leads its session (no laptop leads).
+Their Left and Right keys light white, the ring faintly: Buzz asks the
+question offered or starts the kind of round offered, Left and Right offer
+another, as on the teacher device. After a press the other operators wait
+1 s, and a press of the teacher device goes first. The header shows
+"WEITER · NAME" for 2 s. While operators may act, the hub shows the next
+question only by its category and number, on Sitzung and on Regie.
+
+Closing, the Auflösung, verdicts and the right answer of a spontaneous
+round stay with the hub and the teacher device. In Bereit an operator's
+device is in direct mode: it shows the operator keys in place of the last
+round's result.
+
+The device list shows a check mark at the upper right of an operator's
+circle (Bediener-Haken) and a "K" at the lower right for a Kind. With a
+laptop the console reads the roles from the bridge (`player.set`,
+`operator`, `kid`) and decides what operators do there.
+
 ## Several hubs
 
 One hub leads, the others read along. Each hub has a role, kept over
-restarts. Set it on the Hub tab: tap the row "Rolle". With a second main
+restarts. Set it in Einstellungen: tap the row "Rolle". With a second main
 hub in reach, the Sitzung tab offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
 and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
@@ -559,8 +703,8 @@ whenever the card comes back; each file is optional, and whatever is
 missing stays neutral.
 
 ```
-/stil/stil.json           colours of the screen
-/stil/logo.bin            logo for the Info sheet and the header
+/stil/stil.json           colours of the screen, names of the hubs
+/stil/logo.bin            logo for the header
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
 /figuren/icons-20.bin
@@ -577,8 +721,15 @@ figure with its device number.
 {"format":"hub-stil/1","farben":{"hintergrund":"#16191e","flaeche":"#22262d",
  "linie":"#353b45","linie2":"#4b5360","text":"#ffffff","text2":"#e6e8eb",
  "gedaempft":"#a3a9b3","grau":"#666d78","akzent":"#f5a524","tinte":"#1d2026",
- "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"}}
+ "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"},
+ "namen":["Stage left","Stage right","Back office"]}
 ```
+
+`namen` (optional) lists up to 64 hub names, each 1 to 15 bytes without a
+space at either end; the hub skips any other entry. It picks the name for
+its MAC from the list ([The hub's name](#the-hubs-name)). A name given by
+hand in Einstellungen stays; NVS `hubname`/`list` keeps the last name a card
+gave, so the next card may replace it.
 
 | Key | Used for |
 |---|---|
@@ -603,9 +754,10 @@ figure with its device number.
 | 3 × C | the colours as R, G, B |
 | per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
 
-Image 0 is the Info sheet's logo (at most 280 × 120 px), image 1 the
-header's (at most 60 × 30 px). The hub scales a logo down to fit its place:
-296 × 64 px in Info, 28 × 28 px in the header.
+Image 0 is the large logo (at most 280 × 120 px), image 1 the header's (at
+most 60 × 30 px). The hub scales a logo down to fit its place: 28 × 28 px in
+the header. The firmware shows image 0 nowhere since Info went into
+Einstellungen (2026-12-12); keep it in the file for a later page.
 
 `figuren.json`:
 
@@ -654,7 +806,8 @@ insert it before switching the hub on: the hub looks for the card at start.
 
 1. Download the hub's firmware file from the release (table above). Keep its
    name exactly as it is.
-2. Copy it into the top folder of the SD card.
+2. Copy it into the top folder of the SD card with a card reader. A Mac
+   adds a file with the same name and `._` in front; the hub leaves it alone.
 3. Insert the card and switch the hub on.
 4. The display shows "Update von der SD-Karte" with the progress. Leave the
    hub on until it restarts and for 20 s after that. The hub deletes the
@@ -688,7 +841,10 @@ two things on that cable:
 
 The hub keeps the card, so its quiz, groups and logs work with the laptop
 plugged in. To get the drive on the laptop, tap "An Laptop" beside
-"SD-Karte" on the Hub tab. The drive then belongs to the laptop, and the hub
+"SD-Karte" in Einstellungen, or on the Sitzung tab outside a session. The
+button shows while a computer is awake on the cable and the port has USB
+power (AXP2101, three readings in a row 0.5 s apart). The
+drive then belongs to the laptop, and the hub
 shows "am Laptop". Copy the programs to the laptop, start them there and
 eject the drive. The hub takes the card back when you eject the drive or
 unplug the cable, and keeps it until the next "An Laptop".
@@ -711,3 +867,31 @@ Use a cell with a protection circuit, or put a 1S protection board
 (DW01A + FS8205A) between an unprotected cell and the hub. A switch in the
 positive lead keeps the cell full in storage. Measure the polarity of the
 battery plug before the first connection.
+
+### Battery level
+
+With a cell the header shows it left of the logo: the cell's level and its
+percent, amber below 20 % or with less than 90 min left, a bolt while it
+charges. The cell gives way only to the hub's name; a low battery keeps it.
+The percent shows where room is left after the mode and the session.
+"Strom" in Einstellungen says more:
+
+| Shown | Meaning |
+|---|---|
+| Akku 78 % · 3:20 h | on battery, with the runtime left |
+| Akku 78 % | on battery, the runtime still unknown |
+| Kabel, lädt · 64 % | on the cable, the cell charges |
+| Kabel · 100 % | on the cable, the cell is full |
+| Kabel | on the cable, no cell |
+
+The hub reads the cell every 5 s. The power chip measures no current, so
+the hub takes the runtime from how fast the percent falls: it shows one
+after at least 10 min and 2 % on battery, from the last 30 min. Each time
+the hub goes on battery it starts over.
+
+### Switch off
+
+Hold PWR: the hub counts down 3, 2, 1 over every page, then closes the SD
+card and switches itself off, in a session too. Let go before the end to
+keep it on. PWR switches it on again. Held for 10 s, PWR switches the board
+off in hardware whatever the firmware does.

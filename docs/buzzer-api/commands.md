@@ -10,6 +10,23 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
+The API has 29 commands: one per subject, and one `*.set` per subject
+that takes every field it changes in one go.
+
+| Subject | Commands |
+|---|---|
+| connection | [`hello`](#hello), [`state.get`](#stateget) |
+| session | [`session.open`](#sessionopen), [`session.set`](#sessionset), [`session.end`](#sessionend) |
+| players | [`player.admit`](#playeradmit), [`player.set`](#playerset), [`player.release`](#playerrelease) |
+| rounds | [`round.start`](#roundstart), [`round.set`](#roundset) |
+| light and sound | [`show`](#show), [`sound.play`](#soundplay) |
+| direct mode | [`direct.set`](#directset) |
+| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest) |
+| network | [`network.offer`](#network), [`network.pair`](#network) |
+| hub | [`hub.question`](#hubquestion), [`hub.settings`](#hubsettings) |
+| breakouts | [`breakout.set`](#breakoutset), [`breakout.end`](#breakoutend), [`breakout.report`](#breakoutreport) |
+| simulator | [`sim.add`, `sim.key`, `sim.pose`, `sim.power`, `sim.crowd`, `sim.list`](#simulator) |
+
 ## Connection
 
 ### `hello`
@@ -24,38 +41,43 @@ is the object described under [`round.state`](events.md#roundstate).
 
 Reply: the state (as `state.get`) plus `role`.
 
+Send `hello` again to change the role: with `role` `control` the client
+takes control of the bridge, or with `room` of that room, and gives up
+what it controlled before. `control_taken` while another client controls
+the bridge, `room_taken` while another client controls the room, unless
+`force` is true.
+
 ### `state.get`
 
-Reply: `{api, bridge, gateway, session, players, waiting, round, tally, control, simulator, direct, breakout}`:
+`{gateway}`: with `gateway` true the bridge also reads the device on the
+cable (its settings, its network and its place in the mesh); the client of
+a room reads the state without it.
+
+Reply: `{api, bridge, gateway, session, players, round, tally, simulator, direct, devices, breakout}`:
 
 | Field | Content |
 |---|---|
 | `api` | 1 |
 | `bridge` | the bridge's version |
-| `gateway` | `{connected, simulated, port, firmware, mac, features, detail}` as in [`bridge.status`](events.md#bridgestatus), plus `stats` |
-| `gateway.features` | the `features` of [`bridge.status`](events.md#bridgestatus), among them `"scene"` ([Scenes](scenes.md)), `"direct"` ([Direct mode](direct.md)) and `"beat"` (beat and hold in [direct mode](direct.md#beat-directbeat)); empty while no gateway is connected |
-| `session` | `{active, id, login, channel, anonymity, ask, admission, fleet, color}`, as in [`session.state`](events.md#sessionstate) |
+| `gateway` | as in [`bridge.status`](events.md#bridgestatus): `{connected, simulated, port, firmware, version, board, mac, features, stats, detail, control}`, and `group` and `hubLocal` from a hub |
+| `session` | as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
-| `waiting` | buzzers that wait for [`player.admit`](#playeradmit), as in [`buzzer.waiting`](events.md#buzzerwaiting) |
 | `round` | round data, or null |
 | `tally` | the running round's counts, as in [`round.tally`](events.md#roundtally), or null |
-| `control` | name of the controlling client, or null |
 | `simulator` | true when the bridge runs the simulator |
 | `direct` | numbers of the players in direct mode |
+| `devices` | every buzzer the gateway reported, player or not, as in [`device.changed`](events.md#devicechanged); among them those that wait for [`player.admit`](#playeradmit) |
 | `breakout` | the room plan `{active, rooms}`, see [Breakouts](breakouts.md#the-plan) |
-| `room` | only for the client of a room: its room id. `direct`, `tally` and `waiting` then cover its room, see [Breakouts](breakouts.md#the-client-of-a-room) |
+| `room` | only for the client of a room: its room id. `direct` and `tally` then cover its room, `devices` is empty, see [Breakouts](breakouts.md#the-client-of-a-room) |
 
-`gateway.stats`: `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the
-gateway's counters from the last ping (every 2 s), or null. They come only
-here, not with an event.
+With `gateway` true, `gateway` also has `config` and `mesh`, and the reply
+has `network`; each is null when the gateway does not give it:
 
-### `control.take`
-
-`{force, room}`. Makes this WebSocket client the controlling one, or with
-`room` the client that controls that [breakout room](breakouts.md#the-client-of-a-room).
-A client controls the bridge or one room; it gives up what it controlled
-before. Reply: `{control}`, with `room` `{room, control}`; `room_taken`
-while another client controls the room, unless `force` is true.
+| Field | Content |
+|---|---|
+| `gateway.config` | the stored settings of the device on the cable: `{number, wifiCount, target, name, look, role, side, autoUpdate}`: stored number, WiFi networks stored, charge target (`store` or `event`), device name, whether it has its own look, `player` or `teacher`, side keys fitted, automatic updates. Fields the gateway does not give are null |
+| `gateway.mesh` | its place in the mesh: `{root, hops, parent, parentRssi, tx, txMax, powerMax, children, roundOpen, test, testLeft, sent, relayed, failed, switches, overflow, neighbors}`; each neighbor `{buzzer, number, hops, rssi, loss, prr, age}` ([mesh-routing.md](../mesh-routing.md)) |
+| `network` | the network key of the device on the cable: `{keyed, network, otherNetwork, offering, stats, keyless}`, see [Network](#network) |
 
 ## Session
 
@@ -65,49 +87,42 @@ while another client controls the room, unless `force` is true.
 |---|---|---|
 | `channel` | 1-13 | radio channel for a new session (default 6) |
 | `anonymity` | `hidden` or `secret` | default: as before, else `hidden`, see [Anonymity](anonymity.md#the-anonymity-mode) |
-| `ask` | boolean | default false, see `session.ask` |
+| `ask` | boolean | default false, see [`session.set`](#sessionset) |
 | `admission` | `auto` or `manual` | default: as before, else `auto`, see [Admission](#admission) |
 | `fleet` | 0-65535 | the fleet the session invites; default: as before, else 0 (every buzzer) |
 
 Starts a session if none runs and opens login: buzzers in reach join when
 their player presses the big button. Every player plays visibly until they
-choose otherwise. Reply: session data `{active, id, login, channel,
-anonymity, ask, admission, fleet, color}`, as in [`session.state`](events.md#sessionstate).
+choose otherwise. Reply: session data, as in
+[`session.state`](events.md#sessionstate).
 
 When the gateway is connected (`bridge.status`), the bridge already knows
 whether a session runs on it: `state.get` shows it. Send `session.open` to
 start a new one or to open login in the running one.
 
-### `session.close`
+### `session.set`
 
-Closes login and ends the asking. Admitted players stay; a player whose
-buzzer restarts joins again by itself. Reply: session data.
+Changes the running session; give the fields to change. Reply: session data.
 
-Login can stay open for the whole session, so a latecomer joins at any time
-with one press of the big button. Close it for a fixed set of players, and
-while another session with open login runs within reach: a new buzzer
-joins the invite it saw last. While a round is open or a buzzer is in direct
-mode, a gateway with `"latejoin"` in `gateway.features` leaves its channel
-for invites only every 3 s, so an open login costs rounds and games next to
-no airtime. Keep login open past the start only with such a gateway.
+| Argument | Type | Meaning |
+|---|---|---|
+| `login` | boolean | false closes login and ends the asking; true opens it |
+| `admission` | `auto` or `manual` | see [Admission](#admission); `auto` while login is open admits every waiting buzzer |
+| `anonymity` | `hidden` or `secret` | the anonymity mode from the next round on; the running round keeps its mode |
+| `ask` | boolean | true asks every player to choose name (Up) or anonymous (Down) now and opens login; false ends the asking and leaves login as it is. Players choose while no round runs. See [Anonymity](anonymity.md#choosing) |
+| `review` | boolean | while true, a player holding the center key between rounds sees the last questions on the buzzer's column, one light per question; until false or the end of the session. Anonymous rounds do not show there |
 
-### `session.admission`
+`login` false with `ask` true is `bad_args`.
 
-`{mode}`: `auto` or `manual`. Switching to `auto` while login is open admits
-every waiting buzzer. Reply: session data.
-
-### `session.anonymity`
-
-`{mode}`: `hidden` or `secret`. Changes the anonymity mode from the next
-round on; the running round keeps its mode. Login and the asking stay as
-they are. Reply: session data.
-
-### `session.ask`
-
-`{on}`: boolean. `true` asks every player to choose name (Up) or anonymous
-(Down) now and opens login; `false` ends the asking and leaves login as it
-is. Players choose while no round runs. See
-[Anonymity](anonymity.md#choosing). Reply: session data.
+With login closed, admitted players stay; a player whose buzzer restarts
+joins again by itself. Login can stay open for the whole session, so a
+latecomer joins at any time with one press of the big button. Close it for
+a fixed set of players, and while another session with open login runs
+within reach: a new buzzer joins the invite it saw last. While a round is
+open or a buzzer is in direct mode, a gateway with firmware from 2026-12-10
+leaves its channel for invites only every 3 s, so an open login costs
+rounds and games next to no airtime. Keep login open past the start only
+with such a gateway.
 
 ### `session.end`
 
@@ -126,11 +141,11 @@ next session like any buzzer.
 The bridge admits at any time, login open or closed, a buzzer that is a
 player of the session, a buzzer that restarted and lost its admission, the
 lead device, and a buzzer the hub took into the session from its own menu.
-While login is open it admits every other buzzer that
-joins (admission `auto`), or lets it wait for `player.admit` (`manual`,
-event [`buzzer.waiting`](events.md#buzzerwaiting)). A new player gets its
-stored number if free, else the lowest free one. Each admitted buzzer
-arrives as [`player.joined`](events.md#playerjoined).
+While login is open it admits every other buzzer that joins (admission
+`auto`), or lets it wait for `player.admit` (`manual`: a
+[`device.changed`](events.md#devicechanged) with `waiting`). A new player
+gets its stored number if free, else the lowest free one. Each admitted
+buzzer arrives as [`player.joined`](events.md#playerjoined).
 
 ### `player.admit`
 
@@ -140,48 +155,39 @@ free, else the lowest free one. Reply: `{number}` once the gateway confirms.
 Errors: `unknown_player` (no such buzzer waits), `bad_args` (the number is
 taken), `admit_timeout` (the buzzer did not confirm).
 
-### `player.renumber`
+### `player.set`
 
-`{player, number}`: gives a player another free number 1-999. Reply:
-`{number}`; [`player.left`](events.md#playerleft) for the old number and
-[`player.joined`](events.md#playerjoined) for the new one come with it.
-`buzzer` stays the same. Errors: `unknown_player`, `bad_args` (the number is
-taken).
+`{player, number, avatar, operator, kid}`: changes a player; give at least
+one of `number`, `avatar`, `operator` and `kid`. Reply:
+`{player, avatar, operator, kid}` with the player's number after the
+change.
+
+| Argument | Meaning |
+|---|---|
+| `number` | another free number 1-999. [`player.left`](events.md#playerleft) for the old number and [`player.joined`](events.md#playerjoined) for the new one come with it; `buzzer` stays the same |
+| `avatar` | an avatar 1-250, or null to take it away. The number need not have joined yet: this way an application restores the avatars of a session, for example after it restarted. Each avatar belongs to one player at most; a joined player's change comes as [`player.changed`](events.md#playerchanged). Players pick avatars themselves in a [`pick`](rounds.md#pick-everyone-picks-an-avatar) round |
+| `operator` | true: the player operates the application between rounds, like the lead device: moves its frame, starts what it marks. Only a joined player who plays visibly; the lead device operates anyway |
+| `kid` | true: a child plays, the application balances its games and questions for it |
+
+The bridge keeps `operator` and `kid` for the session and reports them in
+[`player.joined`](events.md#playerjoined) and
+[`player.changed`](events.md#playerchanged); the buzzers know nothing of
+them. A hub as gateway keeps them too and shows them; roles set on the
+hub's device card come as [`player.changed`](events.md#playerchanged)
+(#573). They stay with the buzzer when it gets another number and end when
+it leaves or the session ends. A player who turns anonymous stops
+operating. What an operator may do is the application's choice: it reads
+the operators' keys in [direct mode](direct.md) between rounds.
+
+Errors: `unknown_player`, `taken` (another player has the avatar),
+`anonymous` (`operator` for a player who plays anonymously), `bad_args`
+(the number is taken, a value is out of range, or `operator` for the lead
+device), `unsupported` (a gateway with older firmware, without avatars).
 
 ### `player.release`
 
 `{player}`: number. Lets one buzzer leave the session. The bridge ignores
 the buzzer's own lines for 5 s after that, then it may join again.
-
-### `player.avatar`
-
-`{player, avatar}`: gives a player an avatar 1-250, or takes it away with
-`avatar` null. The number need not have joined yet: this way an application
-restores the avatars of a session, for example after it restarted. Each
-avatar belongs to one player at most. Reply: `{player, avatar}`; a joined
-player's change comes as [`player.changed`](events.md#playerchanged).
-Errors: `taken` (another player has it), `bad_args`, `unsupported` (the
-gateway lacks the feature `avatar`). Players pick avatars themselves in a
-[`pick`](rounds.md#pick-everyone-picks-an-avatar) round.
-
-### `avatar.looks`
-
-`{looks}`: how avatars look on the buzzers' LEDs, an object from avatar
-number (1-250) to a look or null (drops that look). Avatars you leave out
-keep their look.
-
-```json
-{"looks": {"1": {"a": "#ff7000", "b": "#ffd000", "pattern": "breathe", "tempo": "slow"}, "2": null}}
-```
-
-| Field | Meaning |
-|---|---|
-| `a`, `b` | colours `#rrggbb`: `a` at both ends of the column, `b` in its middle |
-| `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
-| `tempo` | `slow`, `medium` or `fast`; default `medium` |
-
-Reply: `{looks}`, how many looks the bridge keeps. The bridge sends them
-again to a gateway that restarted. Errors: `bad_args`, `unsupported`.
 
 ## Rounds
 
@@ -193,7 +199,7 @@ Starts a new round; the one before it ends. Arguments by preset are in
 | Argument | Type | Meaning |
 |---|---|---|
 | `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pick`, `pause`, `custom`, `scene` | the kind of round |
-| `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.open` |
+| `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.set` with `open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
 | `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |
 | `allow` | list of `upright`, `sideways`, `sideways-left`, `flat` | the orientations that count, with `hold` `choose`, `auto`, `upright`, `sideways` or `flat` |
@@ -201,114 +207,120 @@ Starts a new round; the one before it ends. Arguments by preset are in
 
 Reply: round data.
 
-### `round.open`
+`round.start` with the preset `pause` ends the running round without a
+new one: the buzzers go to rest. With `ended: true` they show that a block
+of the game ended.
 
-`{startInMs}`: opens an announced round. `startInMs` (0-5000, default 0):
-the round starts this long after the command, the same moment for every
-buzzer. Reply: round data.
+### `round.set`
 
-### `round.close`
+Changes the running round; give the fields to change. The bridge applies
+them in the order of the table. Reply: round data.
 
-Closes the round: the buzzers take no more input. Anonymous counts follow in
-`round.tally`. Reply: round data.
+| Argument | Type | Meaning |
+|---|---|---|
+| `open` | boolean | true opens an announced round (else `bad_phase`); false closes the round: the buzzers take no more input, anonymous counts follow in `round.tally` |
+| `startInMs` | 0-5000 | with `open` true: the round starts this long after the command, the same moment for every buzzer; default 0 |
+| `reveal` | 1-5, a key name, 1-21, or null | the right answer (1-5, or its key name such as `"right"`) of a `choice` round, or the right step (1-21) of a rainbow scale. Closes the round if it is open. Each buzzer shows whether its own answer was right. Send it again with another answer to correct it; null takes the Auflösung back: the round stays closed and the buzzers show their own answers again |
+| `winner` | number, pseudonym or null | in a `buzz` round, the winner (null for none) |
+| `verdict` | `right` or `wrong` | with `winner`, default `right`. Right celebrates on the winner's buzzer; wrong shows the wrong mark. Set `answering` for the next in line after a wrong answer |
+| `answering` | number, pseudonym or null | in a `buzz` round, the player who answers now; null ends it. In a round with `answers`, only this player's answer keys light up, and the answer arrives as [`input`](events.md#input) with type `answer`. In a `raise` round, the player called on: its hand goes down ([Rounds](rounds.md#raise-raising-hands-melden)) |
+| `seconds` | 0-60 | with `answering`: the time to answer, 0 for no limit |
+| `countdown` | 0-60 | in an open `choice` or `scale`, a countdown of 1-60 s on every buzzer without an answer; 0 ends it. Close the round yourself when it runs out |
 
-### `round.reveal`
+```json
+{"cmd": "round.set", "args": {"open": false, "reveal": 2}}
+```
 
-`{correct}`: the right answer (1-5, or its key name such as `"right"`) of a
-`choice` round, or the right step (1-24) of a rainbow scale. Closes the round
-if it is open. Each buzzer shows whether its own answer was right. Reply:
-round data.
+## Devices
 
-### `round.winner`
+`device.set` and `device.do` reach the device on the USB cable (the hub, or
+a buzzer that serves as the gateway) and the buzzers over the radio, in
+and outside a session. `devices` names them:
 
-`{player, verdict}`: in a `buzz` round, the winner (number or pseudonym, null
-for none) and `right` (default) or `wrong`. Right celebrates on the winner's
-buzzer; wrong shows the wrong mark. Send `round.answering` for the next in
-line after a wrong answer. Reply: round data.
+| `devices` | Means |
+|---|---|
+| `"gateway"` | the device on the cable |
+| `"all"` | every buzzer in radio range |
+| a list of 1-32 addresses | those buzzers, e.g. `["02:00:00:00:00:11"]` |
 
-### `round.answering`
+Each reply comes once the gateway has the command. The buzzers report
+what they did in [`device.changed`](events.md#devicechanged): `status` from
+time to time outside a session, `info` after every command but `reboot`,
+`join`, `move` and `forget`. A gateway with older firmware answers a field
+or action it does not take with `unsupported`.
 
-`{player, seconds}`: in a `buzz` round, the player (number or pseudonym)
-who answers now, with 1-60 seconds or 0 for no limit; null ends it. In a
-round with `answers`, only this player's answer keys light up, and the
-answer arrives as [`input.answer`](events.md#inputanswer). Reply: round data.
+### `device.set`
 
-### `round.countdown`
+`{devices, …}`: settings; give the fields to change. Reply: the fields as
+applied.
 
-`{seconds}`: in an open `choice` or `scale`, a countdown of 1-60 s on every
-buzzer without an answer; 0 ends it. Close the round yourself when it runs
-out. Reply: `{seconds}`.
+| Field | `"gateway"` | `"all"` | list | Value |
+|---|---|---|---|---|
+| `number` | ✓ | | | the stored number 1-999 of the device on the cable, null clears it |
+| `wifi` | ✓ | | | `{ssid, password}`: one WiFi network in place of the ones before, for the next update. `ssid` 1-32 bytes; `password` empty (open network) or 8-63 printable ASCII characters. The password goes to the device only: no event, reply or log of the bridge shows it. Reply: `{count}`, the networks stored |
+| `name` | ✓ | | | the device name: 1-31 of `a-z`, `0-9` and `-`, not starting or ending with `-` |
+| `look` | ✓ | | | the device's own look: 24 colours `#rrggbb` from LED 1 on, or `[]` for none |
+| `role` | ✓ | | ✓ | `player` or `teacher` (the lead device) |
+| `side` | ✓ | ✓ | ✓ | true: side keys fitted |
+| `autoUpdate` | ✓ | ✓ | ✓ | true: the device installs new releases by itself |
+| `target` | ✓ | ✓ | | the charge target: `store` (80 %) or `event` (100 %); for `"all"` outside a session |
+| `brightness` | | ✓ | | the LED brightness 0-255 (8 is the default), also of the players in a session |
+| `volume` | | ✓ | | 0-10 (0 silent, 6 the default), every buzzer with a sounder, also in a session ([Sound](sound.md)) |
+| `orientation` | | ✓ | ✓ | the orientation the buzzer counts as standing in (`upright`, `sideways`, `sideways-left`, `flat`), null: the rounds decide |
+| `save` | | ✓ | ✓ | power saving: `off`, `gentle` or `strong` |
+| `anonymous` | | ✓ | ✓ | only `true`: the buzzer plays anonymously in its session. Only the player takes it back, at the buzzer |
 
-### `round.end`
+The network key stays at the cable: [`network.offer`](#network) and
+[`network.pair`](#network) hand it on.
 
-`{ended}`: ends the running round without a new one: the buzzers go to
-rest. With `ended: true` they show that a block of the game ended. Same as
-`round.start` with the preset `pause`.
+```json
+{"cmd": "device.set", "args": {"devices": "all", "brightness": 32, "volume": 4}}
+```
 
-### `review.set`
+### `device.do`
 
-`{on}`: while on, a player holding the center key between rounds sees the
-last questions on the buzzer's column, one light per question. Stays on
-until off or the end of the session. Anonymous rounds do not show there.
-Reply: `{on}`.
+`{devices, action, …}`: something buzzers do once; `"gateway"` takes no
+action. Reply `{}`.
 
-## Gateway
+| `action` | `"all"` | list | Options | Effect |
+|---|---|---|---|---|
+| `update` | ✓ | | `pr` 1-65535 | every buzzer installs the newest release, or the build of PR `pr`; a buzzer needs a stored WiFi network for it (`status.wifi`). Outside a session |
+| `off` | ✓ | | | buzzers on battery switch off; those on USB stay on. Outside a session |
+| `maintenance` | | one | | that buzzer opens its maintenance WiFi for 10 minutes. Outside a session |
+| `identify` | ✓ | ✓ | `seconds` 0-255, default 10 | the buzzers blink so you find them; 0 stops |
+| `light` | ✓ | ✓ | `on` | false: the buzzers go dark; true: lit again |
+| `park` | ✓ | ✓ | `on` | true: the buzzers take no part until parked off again |
+| `reboot` | ✓ | ✓ | | the buzzers restart |
+| `info` | ✓ | ✓ | | the buzzers report `info` |
+| `join` | | ✓ | | the buzzers join the running session without a key press (`no_session` without one) |
+| `move` | | ✓ | | as `join`, also from another session, which they leave first |
+| `forget` | | ✓ | | the buzzers delete their network key and restart; pair them again with [`network.pair`](#network) |
 
-The device on the USB cable: the hub, or a buzzer that serves as the
-gateway. `gateway.wifi` and `gateway.config` need the feature `config`
-(see [`bridge.status`](events.md#bridgestatus)), else the error
-`unsupported`.
+```json
+{"cmd": "device.do", "args": {"devices": ["02:00:00:00:00:11"], "action": "identify", "seconds": 5}}
+```
 
-### `gateway.number`
+### `mesh.test`
 
-`{number}`: the stored number of the device on the cable. Without `number`
-it reads the number, `null` clears it, 1-999 sets it. Reply: `{number}`
-(null for none).
-
-### `gateway.wifi`
-
-`{ssid, password}`: stores one WiFi network on the device on the cable, in
-place of the ones before. `ssid` 1-32 bytes; `password` empty (open
-network) or 8-63 printable ASCII characters. The device uses it for its
-next update. The password goes to the device only: no event, reply or log
-of the bridge shows it. Reply: `{count}`, the networks stored.
-
-### `gateway.config`
-
-Reads the configuration of the device on the cable. Reply: `{firmware,
-number, wifiCount, target, name, role}`: build, stored number, WiFi
-networks stored, charge target (`store` or `event`), device name, and
-`player` or `teacher`. Fields the gateway does not give are null.
-
-## Fleet
-
-Commands to every buzzer outside a game session, over the radio. They need
-the feature `fleet` (see [`bridge.status`](events.md#bridgestatus)), else
-the error `unsupported`. During a session the gateway refuses every one
-except `fleet.brightness` and `fleet.volume` with `session_active`. Each reply comes once the
-gateway has queued the command; the buzzers report in
-[`fleet.status`](events.md#fleetstatus).
-
-| Command | Arguments | Effect | Reply |
-|---|---|---|---|
-| `fleet.update` | `pr` (optional, 1-65535) | every buzzer installs the newest release, or the build of PR `pr`; a buzzer needs a stored WiFi network for it (`wifi` in `fleet.status`) | `{}` |
-| `fleet.charge` | `target`: `store` (80 %) or `event` (100 %) | the charge target of every buzzer | `{}` |
-| `fleet.off` | | buzzers on battery switch off; those on USB stay on | `{}` |
-| `fleet.maintenance` | `buzzer`: its address | that buzzer opens its maintenance WiFi for 10 minutes | `{}` |
-| `fleet.brightness` | `level` 0-255 (8 is the buzzers' default) | the LED brightness of every buzzer, also of the players in a session | `{level}` |
-| `fleet.volume` | `level` 0-10 (0 silent, 6 the default) | the volume of every buzzer with a sounder, also in a session; needs the feature `sound` ([Sound](sound.md)) | `{level}` |
+`{mode, seconds}`: every device in reach shows its place in the mesh on its
+LEDs ([mesh-routing.md](../mesh-routing.md)). `mode` `tree` (default),
+`slow` or `off`; `seconds` 10-3600, default 300. Reply `{mode, seconds}`;
+the gateway's table of the devices comes as
+[`device.changed`](events.md#devicechanged) with `mesh`. The gateway
+refuses it while another main hub is in reach (`hub_role`).
 
 ## Network
 
 From firmware 1.0 the buzzers seal every radio frame with the network key
 ([protocol](../protocol.md#security)). These commands work on the key of
-the device on the cable. They need the feature `core` (see
-[`bridge.status`](events.md#bridgestatus)), else the error `unsupported`.
-No reply and no event carries the key.
+the device on the cable; a gateway before firmware 1.0 answers
+`unsupported`. No reply and no event carries the key.
+[`state.get`](#stateget) with `gateway` true reads the gateway's network
+and the devices in radio range that have no key as `network`:
+`{keyed, network, otherNetwork, offering, stats, keyless}`.
 
 | Command | Arguments | Effect | Reply |
 |---|---|---|---|
-| `network.status` | | the gateway's network and the devices in radio range that have no key | `{keyed, network, otherNetwork, offering, stats, keyless}` |
 | `network.offer` | | for 10 s every device in radio range without a key takes the gateway's key; a gateway without one creates it first. Use it once, at home, when the buzzers move to 1.0 | `{created, network, seconds}` |
 | `network.pair` | `on`: true or false | starts or ends pairing a later device: the gateway finds a device without a key in radio range and shows four directions in [`network.pair`](events.md#networkpair); the person presses the centre key and then these directions on that device | `{phase, buzzer, name, directions}` |
 
@@ -322,9 +334,8 @@ no new key (`other_net`): pair it at a hub of that network instead.
 ## Hub
 
 A hub on the USB cable logs every session on its SD card and keeps, per
-group, which catalog questions were played. `hub.question` needs the
-feature `hub` (see [`bridge.status`](events.md#bridgestatus)), else the
-error `unsupported`.
+group, which catalog questions were played. A gateway that is no hub
+answers `hub.question` with `unsupported`.
 
 ### `hub.question`
 
@@ -335,8 +346,8 @@ are required. `answers` (2-4 texts, in the catalog's order) and `correct`
 (1 to the number of answers) go with a question that has answers; leave
 both out for one without, such as an estimate on a scale. `category` and
 `solution` are optional. The hub logs it with the
-round and counts it as played in the group picked at the hub
-([`hub.group`](events.md#hubgroup)). The bridge cuts the texts to what the
+round and counts it as played in the group picked at the hub (`group` in
+[`bridge.status`](events.md#bridgestatus)). The bridge cuts the texts to what the
 hub keeps (question 203 bytes, each answer 83, category 31, solution 127)
 and keeps the line within 512 bytes: without the solution, then with
 shorter texts. Reply: `{round, known}`; `known` is true when the picked
@@ -346,7 +357,7 @@ group, a group above it or one below it played the question already.
 
 `{title, items}`: the client's settings on the hub's screen. The hub shows
 each item by its label and sends a value picked there as
-[`hub.setting`](events.md#hubsetting); it knows nothing about what a
+[`hub.action`](events.md#hubaction) `setting`; it knows nothing about what a
 setting means. `title` (1-31 bytes) names the list; `"title": null` takes it
 off the hub. `items` lists up to 16 settings in the order the hub shows them:
 
@@ -362,13 +373,13 @@ off the hub. `items` lists up to 16 settings in the order the hub shows them:
 | `options` | `choice` only: 2-16 entries `{value, label}`; `value` a text, number or boolean, each once; `label` 1-15 bytes |
 
 Send the whole list again whenever a value changes, also after a
-`hub.setting` the client turns down: the bridge sends the hub only what
+picked value the client turns down: the bridge sends the hub only what
 changed, and the hub shows a picked value as waiting until the list carries
 it. The bridge keeps the list and sends it again after every hello of the
 gateway and once the hub's own session ends. Reply: `{shown}`; `shown` is
-true when the hub shows the list now. A gateway without the feature
-`settings` shows nothing; the bridge sends the list once a gateway with it
-connects.
+true when the hub shows the list now. A gateway without settings (no hub,
+or older firmware) shows nothing; the bridge sends the list once a gateway
+with them connects.
 
 ## Breakouts
 
@@ -376,19 +387,17 @@ See [Breakouts](breakouts.md). The plan needs a session; it ends with the
 session. Each command replies with the plan `{active, rooms}`, as in
 [`breakout.changed`](events.md#breakoutchanged).
 
-### `breakout.start`
+### `breakout.set`
 
-`{rooms}` or `{split}`; the plan replaces the one before.
+`{rooms}` or `{split}`: a new plan in place of the one before; or
+`{player, room}`: one player into room `room`, or into the plenum with
+`room` null.
 
 | Argument | Type | Meaning |
 |---|---|---|
 | `rooms` | 1-8 rooms `{id, name, players}` | `id` 1-16 letters, digits, `_` or `-`; `name` up to 40 characters or null; `players` numbers 1-999, each in one room at most |
 | `split` | `{count, players}` | deal `players` (default: every player but the lead device) at random into `count` (1-8) rooms `"1"` … `"count"` of equal size |
-
-### `breakout.move`
-
-`{player, room}`: the player into room `room`, or into the plenum with
-`room` null.
+| `player`, `room` | number, room id or null | move one player |
 
 ### `breakout.end`
 
@@ -398,97 +407,82 @@ lists the rooms as they ended, with their reports.
 ### `breakout.report`
 
 `{room, data}`: the result of a room, any JSON up to 16 KB. It stays with
-the room until the plan ends and reaches every client as
-[`breakout.report`](events.md#breakoutreport). The client of a room leaves
-`room` out. Reply `{room}`.
+the room until the plan ends and reaches every client in
+[`breakout.changed`](events.md#breakoutchanged) as the room's `report`.
+The client of a room leaves `room` out. Reply `{room}`.
 
-## Scenes
+## Light and sound
 
-Rounds with `"preset": "scene"` are in [Scenes](scenes.md). Scene rounds
-take `round.reveal` (choose), `round.winner` and `round.answering` (buzz),
-and `round.countdown` (choose, adjust). The commands below need `"scene"`
-in `gateway.features`.
+### `show`
 
-### `scene.set`
+What the buzzers' LEDs show besides the rounds, in one of four forms. Give
+exactly one of `layers`, `flash`, `pixels` and `looks`.
 
-`{target, show}`: the targeted buzzers show `show` (0-4 layers) until
-`scene.clear` or the next round other than `pause`. Only while no round
-runs. `target`: `"all"` (default: every player but the lead device) or
-`{"players": [numbers]}` (up to 60). Up to 8 different looks stand at once.
-Reply `{players, show}`, as in [`scene.state`](events.md#scenestate).
+| Form | With | Effect | Reply |
+|---|---|---|---|
+| `layers`: 0-4 layers, or null | `target` | the targeted buzzers show the layers until `layers` null or the next round other than `pause`. Only while no round runs (`bad_phase`). Up to 8 different looks stand at once (`busy`). See [Scenes](scenes.md#look-between-rounds-show-with-layers) | `{players, layers}`, as in [`show.state`](events.md#showstate) |
+| `flash`: `{color, ms}` | `target` | a flash of the whole buzzer over what it shows, also over a player in direct mode; `color` default `white`, `ms` 100-2000, default 300 | `{}` |
+| `pixels`: `{fill, column, ring, dot, keys}` | `player` | the whole picture of a player in direct mode (`bad_phase` for another). At most 20 updates per second per player reach the buzzer; a faster one replaces the one still waiting. See [Direct mode](direct.md#leds-show-with-pixels) | `{}` |
+| `looks`: avatar number to a look, or null | | how avatars look on the buzzers' LEDs; null drops that look, avatars you leave out keep theirs | `{looks}`: how many looks the bridge keeps |
 
-### `scene.clear`
+`target`: `"all"` (default: every player but the lead device) or
+`{"players": [numbers]}` (up to 60).
 
-`{target}`: the targeted buzzers go back to rest. Reply `{players, show}`
-with `show` null.
+A look of `looks`:
 
-### `effect.play`
+```json
+{"looks": {"1": {"a": "#ff7000", "b": "#ffd000", "pattern": "breathe", "tempo": "slow"}, "2": null}}
+```
 
-`{target, effect, color, ms}`: `effect` `flash`, a flash of the whole
-buzzer over what it shows, also over a player in direct mode; `color`
-default `white`, `ms` 100-2000, default 300. Reply `{}`.
+| Field | Meaning |
+|---|---|
+| `a`, `b` | colours `#rrggbb`: `a` at both ends of the column, `b` in its middle |
+| `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
+| `tempo` | `slow`, `medium` or `fast`; default `medium` |
 
-## Sound
-
-See [Sound](sound.md). Needs `"sound"` in `gateway.features`.
+The bridge sends the looks again to a gateway that restarted. Avatars and
+their looks need firmware with avatars (`unsupported`); only the client
+that controls the bridge sets looks.
 
 ### `sound.play`
 
-`{target, sound, notes}`: `target` as for `scene.set`; either `sound`, a
-built-in sound (`lock`, `unlock`, `right`, `wrong`, `winner`, `buzz`,
-`join`, `leave`, `start`, `end`, `tick`, `hold`, `done`, `locate`, `beat`,
-`perfect`, `good`, `miss`, `hit`, `boom`, `charge`, `fail`, `alarm`,
-`pop`), or `notes`, 1-16 notes `{hz, ms, to, level, toLevel, noise}`.
-Buzzers without a sounder stay silent. Reply `{players}`.
+`{target, sound, notes}`, see [Sound](sound.md): `target` as for `show`;
+either `sound`, a built-in sound (`lock`, `unlock`, `right`, `wrong`,
+`winner`, `buzz`, `join`, `leave`, `start`, `end`, `tick`, `hold`, `done`,
+`locate`, `beat`, `perfect`, `good`, `miss`, `hit`, `boom`, `charge`,
+`fail`, `alarm`, `pop`), or `notes`, 1-16 notes `{hz, ms, to, level,
+toLevel, noise}`. Buzzers without a sounder stay silent. Reply
+`{players}`. The volume is [`device.set`](#deviceset) `volume`.
 
 ## Direct mode
 
-See [Direct mode](direct.md). The commands need `"direct"` in
-`gateway.features`.
+See [Direct mode](direct.md).
 
-### `direct.begin`
+### `direct.set`
 
-`{players}`: 1-60 players who play visibly, or the lead device; at most 60
-in direct mode at once. Reply `{players, layout}`: everybody in direct mode
-and `{column: 24, ring: 4, dot: 1, keys: ["up","right","down","left","center"]}`.
+`{players, on, beat, hold, tilt}`: who is in direct mode, and what their
+buzzers do by themselves. Reply `{players, layout}`: everybody in direct
+mode and `{column: 21, ring: 8, dot: 1, keys: ["up","right","down","left","center"]}`
+(null before the gateway named it), plus `failed` when the gateway refused
+some players.
 
-### `direct.leds`
+| Argument | Meaning |
+|---|---|
+| `players` | the players it is about, 1-60 numbers. They play visibly, or are the lead device; at most 60 in direct mode at once |
+| `on` | true takes `players` into direct mode, in one gateway line for all of them; false lets `players` (default: everyone) go back to the running round or scene |
+| `beat` | `{period, color, perfect, good, keys, restart, fill, base}`, null ends it: the buzzer fills its column over each `period` (333-2000 ms) in `color` and rates every press of `keys` (default `["buzz"]`) against the full moment itself, as [`input`](events.md#input) with type `beat`. `perfect` and `good`: half the width of each window in ms, 1 ≤ `perfect` ≤ `good` ≤ half the period. `restart` true starts the beat anew now; without it a new period starts at the next full moment. `fill` `up` or `center`, `base` 0-100. See [Beat](direct.md#beat) |
+| `hold` | `{key, ms, color}`, null ends it: while `key` is held the column fills over `ms` (200-5000) in `color` (default `white`), then flashes white for 0.3 s. See [Hold](direct.md#hold) |
+| `tilt` | `{hz, zero}`, null ends it: the buzzer takes its posture as zero and reports how far it leans from it, at most `hz` (5-20) times a second, as [`input`](events.md#input) with type `tilt`. `zero` true makes the posture now zero again. At most 12 players at once (`busy`). See [Tilt](direct.md#tilt) |
 
-`{player, fill, column, ring, dot, keys}`: the whole picture of a player in
-direct mode. At most 20 updates per second per player reach the buzzer; a
-faster one replaces the one still waiting. Reply `{}`.
+`beat`, `hold` and `tilt` go with players in direct mode (`bad_phase` for
+another), with `on` true or on their own; not with `on` false.
 
-### `direct.beat`
+`failed` lists `{player, code}` for each player the gateway refused, e.g.
+`busy`; the others are in direct mode.
 
-`{player, period, color, perfect, good, keys, restart}`: the buzzer fills
-its column over each `period` (333-2000 ms) in `color` and rates every press
-of `keys` (default `["buzz"]`) against the full moment itself:
-[`input.beat`](events.md#inputbeat). `perfect` and `good`: half the width of
-each window in ms, 1 ≤ `perfect` ≤ `good` ≤ half the period. `restart`
-true starts the beat anew now; without it a new period starts at the next
-full moment. `period` null ends the beat. Needs `"beat"` in
-`gateway.features`. Reply `{}`. See [Beat](direct.md#beat-directbeat).
-
-### `direct.hold`
-
-`{player, key, ms, color}`: while `key` is held the column fills over `ms`
-(200-5000) in `color` (default `white`), then flashes white for 0.3 s.
-`ms` null ends it. Needs `"beat"` in `gateway.features`. Reply `{}`. See
-[Hold](direct.md#hold-directhold).
-
-### `direct.tilt`
-
-`{player, hz, zero}`: the buzzer takes its posture as zero and reports how
-far it leans from it, at most `hz` (5-20) times a second:
-[`input.tilt`](events.md#inputtilt). `zero` true makes the posture now
-zero again. `hz` null ends it. At most 12 players at once (`busy`). Needs
-`"tilt"` in `gateway.features`. Reply `{}`. See
-[Tilt](direct.md#tilt-directtilt).
-
-### `direct.end`
-
-`{players}`: these players (default: all) go back to the running round or
-scene. Reply `{players}`: who is still in direct mode.
+```json
+{"cmd": "direct.set", "args": {"players": [1, 2, 3], "on": true, "beat": {"period": 600, "color": "cyan", "perfect": 50, "good": 150}}}
+```
 
 ## Simulator
 
@@ -498,10 +492,8 @@ Only when the bridge runs the simulator (`--simulate`); see
 | Command | Arguments | Reply |
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean), `board` (default `sim`, or a board name), `caps` (list of capability words; default the board's) | `{added}` |
-| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later; `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
-| `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
-| `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
-| `sim.tilt` | `player` or `mac`, `x`, `y` (-100 to 100) | `{}` |
+| `sim.key` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`); without `edge` a press: down, up 80 ms later, `hold` true holds it 1 s (a command of the lead device); with `edge` (`down` or `up`) only that edge | `{}` |
+| `sim.pose` | `player` or `mac`, and `orientation` (`upright`, `sideways`, `sideways-left`, `flat`; with `player` only) or `x` and `y` (-100 to 100: the tilt), or both | `{}` |
 | `sim.power` | `player` or `mac`, `on` (boolean) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |
 | `sim.list` | | `{buzzers: [{mac, number, admitted, named, chosen, lead, orientation, look}]}` |
@@ -527,11 +519,11 @@ Only when the bridge runs the simulator (`--simulate`); see
 | `bad_field` | the gateway refused a value, e.g. a pseudonym of another round; `field` names it |
 | `round_fixed` | the gateway refused to change a fixed field of a running round |
 | `gateway` | the gateway is not connected or did not answer |
-| `unsupported` | the gateway does not have the feature the command needs, or a player lacks the capability (`caps`) it needs |
+| `unsupported` | the gateway's firmware does not take the command or field, or a player lacks the capability (`caps`) it needs |
 | `no_simulator` | `sim.*` without the simulator |
 | `unknown_player` | no such player, waiting buzzer or virtual buzzer |
 | `anonymous` | the player plays anonymously and takes no part in direct mode |
-| `busy` | the gateway holds no more: 8 different looks of `scene.set`, or 60 buzzers in direct mode |
+| `busy` | the gateway holds no more: 8 different looks of `show` with `layers`, 60 buzzers in direct mode, or 12 with tilt |
 
 Any other refusal of the gateway keeps the gateway's code, e.g.
 `session_active`, `admit_timeout`, `store_failed` or `hub_role` (the

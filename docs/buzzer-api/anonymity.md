@@ -20,7 +20,7 @@ computer itself (level 3).
 |---|---|---|
 | 1 visible | every player without a choice (the default) and every player who chose the name | input events with the number |
 | 2 hidden | a player who chose anonymous, in the anonymity mode `hidden` (the default) | input events with the number and `"hidden": true` |
-| 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous round | sums, and pseudonyms in buzz, letgo and move |
+| 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous round | sums, and pseudonyms in buzz, letgo, move and action scenes |
 
 - Level 2 is the regular anonymity of a game. The computer knows who
   pressed what and does not show it. The player can lift it at any time by
@@ -33,7 +33,7 @@ computer itself (level 3).
 
 - Without a choice a player plays visibly. The buzzers offer no choice
   until the presenter asks.
-- [`session.ask`](commands.md#sessionask) `{"on": true}` asks every player
+- [`session.set`](commands.md#sessionset) `{"ask": true}` asks every player
   to choose now: Up plays with the device's name, Down anonymously. It
   opens login, since the buzzers learn it from the login invites. Players
   choose while no round runs; ask between rounds.
@@ -42,9 +42,8 @@ computer itself (level 3).
   ([`player.joined`](events.md#playerjoined) and
   [`player.changed`](events.md#playerchanged) carry `chosen`). Ask everybody
   to decide actively.
-- Ask again whenever players may change their choice; `session.ask`
-  `{"on": false}` or [`session.close`](commands.md#sessionclose) ends the
-  asking. A new session starts without choices.
+- Ask again whenever players may change their choice; `session.set`
+  `{"ask": false}` or `{"login": false}` ends the asking. A new session starts without choices.
 - Ask only when the presenter wants it. A regular game does not ask, and
   everybody plays visibly.
 
@@ -58,7 +57,7 @@ Example texts for the slide:
 
 The session has one anonymity mode. Set it with
 [`session.open`](commands.md#sessionopen) (`"anonymity"`, default `hidden`)
-or change it with [`session.anonymity`](commands.md#sessionanonymity); a
+or change it with [`session.set`](commands.md#sessionset) `anonymity`; a
 change applies from the next round. [`session.state`](events.md#sessionstate)
 always says which mode applies.
 
@@ -77,8 +76,9 @@ always says which mode applies.
 ## Two ways to be anonymous
 
 - **Anonymous round**: `round.start` with `"anonymous": true` (`choice`,
-  `scale` and `move`). It holds for every player of that round, always at
-  level 3; in `move` the lead device keeps its number.
+  `scale`, `move`, and [scenes](scenes.md) with choose, adjust or action).
+  It holds for every player of that round, always at level 3; in `move` and
+  action scenes the lead device keeps its number.
 - **Anonymous player**: a player who chose Down while the presenter asked.
   It holds for the session until the player chooses again.
 
@@ -101,13 +101,13 @@ Every input event of an anonymous player carries the player's number and
 
 | Round | Visible player | Anonymous player or anonymous round |
 |---|---|---|
-| `choice`, `scale` | `input.choice` / `input.value` with the number | no input event; the answer counts in `round.tally`: in `answered` while open, in `counts` once closed |
-| `buzz`, `letgo`, `move` | input events with the number | input events with a **pseudonym**: a random number 1000-9999, new in every round, with `"anonymous": true` and without orientation, signal or battery |
+| `choice`, `scale` | `input` of type `choice` or `value` with the number | no input event; the answer counts in `round.tally`: in `answered` while open, in `counts` once closed |
+| `buzz`, `letgo`, `move`, action scenes | input events with the number | input events with a **pseudonym**: a random number 1000-9999, new in every round, with `"anonymous": true` and without orientation, signal or battery |
 
 - Sums of anonymous players need at least 3 anonymous players in the
   session. With fewer, their answers stay on the buzzers (each player still
   sees their own answer and result).
-- `round.winner` and `round.answering` take the pseudonym; the gateway puts
+- `winner` and `answering` of `round.set` take the pseudonym; the gateway puts
   the right buzzer on the radio.
 - Keep no score for a pseudonym beyond its round: a new round draws new
   pseudonyms.
@@ -120,12 +120,12 @@ Every input event of an anonymous player carries the player's number and
 In a `move` round the screen draws one figure per player, so an anonymous
 player needs a way to find their own figure. Every player under a
 pseudonym gets a colour mark for the round: the ring of their buzzer lights
-in it, and their [`input.key`](events.md#inputkey) events carry it:
+in it, and their [`input`](events.md#input) events of type `key` carry it:
 
-`{"round": 51234, "player": 4711, "anonymous": true, "key": "up", "mark": ["red", "blue"]}`
+`{"type": "key", "source": "buzzer", "round": 51234, "player": 4711, "anonymous": true, "key": "up", "mark": ["red", "blue"]}`
 
 - `mark` holds one colour or two of `red`, `green`, `yellow`, `blue`,
-  `magenta`, `cyan`. With two, the ring shows them on opposite corners:
+  `magenta`, `cyan`. With two, the ring shows them in opposite quarters:
   draw the figure in both.
 - The gateway gives each colour alone first, then pairs, unique in the round
   (21 marks), at random and in random order, so a mark says nothing about
@@ -135,6 +135,9 @@ in it, and their [`input.key`](events.md#inputkey) events carry it:
 - The mark shows on the buzzer, so anybody who looks at it knows the
   player's figure. It is meant for moods and warm-ups, where the room sees
   the picture and nobody's name.
+- An action scene with its own `show` draws its layers in place of the
+  mark: give the states of the scene layers when the screen draws no
+  figures, so anonymous players look like everybody else.
 
 ## Why counts come only after closing
 

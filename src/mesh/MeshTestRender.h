@@ -85,6 +85,7 @@ inline void renderMeshTest(const Router& r, const game::LedZones& z, uint32_t no
         for (uint8_t n = 0; n < nb && n < z.columnCount; n++)
             px[z.columnLed(n, false)] = {120, 0, 0};
         px[z.dot] = red;
+        game::showTwin(z, px);
         return;
     }
 
@@ -140,6 +141,7 @@ inline void renderMeshTest(const Router& r, const game::LedZones& z, uint32_t no
         for (uint8_t i = 0; i < game::kKeySlots; i++)
             if (z.key[i] != game::kNoLed) px[z.key[i]] = game::blendRgb(px[z.key[i]], c, lvl);
     }
+    game::showTwin(z, px);
 }
 
 }  // namespace meshnet

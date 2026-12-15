@@ -56,11 +56,12 @@ inline uint16_t volumePermille(uint8_t volume) {
 }
 
 // Pulse width in ticks (0-kPhaseMax) for a pitch, a step loudness (0-1000)
-// and the device volume (0-10).
-inline uint16_t phaseTicks(uint16_t hz, uint16_t amp, uint8_t volume) {
+// and the device volume (0-10). eq = false leaves out kEq (`test sound`,
+// to measure the piezo's own curve).
+inline uint16_t phaseTicks(uint16_t hz, uint16_t amp, uint8_t volume, bool eq = true) {
     if (hz == 0 || amp == 0 || volume == 0) return 0;
     uint32_t a = (uint32_t)amp * volumePermille(volume) / 1000;
-    a = a * eqPermille(hz) / 1000;
+    if (eq) a = a * eqPermille(hz) / 1000;
     if (a == 0) return 0;
     if (a >= 1000) return kPhaseMax;
     // sin(pi * t / 1024) = a / 1000

@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "../game/GameConfig.h"
+
 // Every tunable of the fleet package (src/fleet/) in one place: device
 // states, transport protection, charge target, fleet status and commands,
 // maintenance AP, LED display and factory test. "owner" marks a value the
@@ -195,9 +197,9 @@ static constexpr uint16_t kMaxFleetDevices = 128;  // firmware: the oldest entry
 static constexpr uint8_t kRxQueue = 16;            // firmware: fleet frames between loop() passes
 
 // ── Maintenance AP ───────────────────────────────────────────────────────────
-static constexpr uint32_t kApComboMs = 3000;      // owner: L1 + R1 held 3 s
-static constexpr uint8_t kApMinutesDefault = 10;  // owner: 10 min
-static constexpr uint8_t kApMinutesMax = 60;      // firmware: longest `config ap`
+static constexpr uint32_t kApComboMs = game::kLongHoldMs;  // owner: L1 + R2 held (#603)
+static constexpr uint8_t kApMinutesDefault = 10;           // owner: 10 min
+static constexpr uint8_t kApMinutesMax = 60;               // firmware: longest `config ap`
 
 // ── LED display (charging mode, update) ──────────────────────────────────────
 // owner (2026-11-09): every display follows the brightness light 0 renders at
@@ -230,6 +232,12 @@ static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from th
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowLeds = 3;      // owner (2026-11-10)
+
+// The one rule for "charging" on the devices and the hub (owner,
+// 2026-12-15): at least kFlowMinMa flow into the battery. On the cable
+// without that current the battery counts as full. energy::kNoCurrent
+// (unknown) is below kFlowMinMa.
+inline bool charging(int16_t ibatMa) { return ibatMa >= kFlowMinMa; }
 // Timo (2026-12-09): active and idle, the column breathes calmly in the
 // device's own colours, with no turns to the battery level (R2 shows it).
 // Two dimensions: the brightness sets the bar's width and intensity, from
@@ -283,7 +291,8 @@ static constexpr uint32_t kBatteryOverlayMs = 3000;  // firmware
 // per kGatewayFlowMs.
 static constexpr uint32_t kGatewayFlowMs = 2500;  // firmware
 static constexpr uint32_t kFaultBlinkMs = 1000;   // firmware: ring blinks at 1 Hz
-static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one step per 150 ms
+static constexpr uint32_t kRingChaseMs =
+    150;  // firmware: update ring, one place (45 degrees) per 150 ms
 // firmware: the update result (green: installed or current, red: failed)
 // shows this long or until a key press, long enough to walk past every device.
 static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;

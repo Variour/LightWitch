@@ -13,15 +13,20 @@ namespace game {
 
 // ── Levels over time ─────────────────────────────────────────────────────────
 
-// Triangle between lo and hi, one cycle per periodMs.
-inline uint8_t softPulse(uint32_t now, uint32_t periodMs, uint8_t lo, uint8_t hi) {
-    uint32_t ph = now % periodMs;
-    uint32_t half = periodMs / 2;
-    uint32_t tri = ph < half ? ph : periodMs - ph;  // 0..half
-    return (uint8_t)(lo + (uint32_t)(hi - lo) * tri / half);
+// The one pulse shape of the firmware (owner, 2026-12-15: every pulse runs
+// smooth): a raised cosine from 0 at the start of each period up to 1 in the
+// middle and back, gentle at both ends.
+inline float pulseWave(uint32_t now, uint32_t periodMs) {
+    float x = (float)(now % periodMs) / (float)periodMs;
+    return 0.5f - 0.5f * cosf(6.2831853f * x);
 }
 
-// Triangle between kLevelDimmed and kLevelBright, one cycle per kPulsePeriodMs.
+// pulseWave between lo and hi, one cycle per periodMs.
+inline uint8_t softPulse(uint32_t now, uint32_t periodMs, uint8_t lo, uint8_t hi) {
+    return (uint8_t)(lo + lroundf((float)(hi - lo) * pulseWave(now, periodMs)));
+}
+
+// softPulse between kLevelDimmed and kLevelBright, one cycle per kPulsePeriodMs.
 inline uint8_t pulseLevel(uint32_t now) {
     return softPulse(now, kPulsePeriodMs, kLevelDimmed, kLevelBright);
 }
@@ -44,7 +49,96 @@ inline void allOff(const LedZones& z, Rgb* px) {
 }
 
 inline void fillRing(const LedZones& z, Rgb* px, Rgb c) {
-    for (uint8_t i : z.ring) px[i] = c;
+    for (uint8_t i = 0; i < z.ringCount; i++) px[z.ring[i]] = c;
+}
+
+// ── Ring (GameConfig.h "LEDs": places and angles) ───────────────────────────
+
+// The ring places in mask (bit k = place k) in c. An LED lights when one of
+// its places does (rev 1: a corner for either of its two).
+inline void ringPlaces(const LedZones& z, Rgb* px, uint8_t mask, Rgb c) {
+    for (uint8_t k = 0; k < kRingPlaces; k++)
+        if (mask & (1u << k)) px[z.ringPlaceLed(k)] = c;
+}
+
+// The first lit places clockwise from the top in c: the round's clock and
+// the timer (SYSTEM.md v7; rev 1 thus lights ceil(lit / 2) corners).
+inline void ringClock(const LedZones& z, Rgb* px, uint8_t lit, Rgb c) {
+    ringPlaces(z, px, lit >= kRingPlaces ? 0xFF : (uint8_t)((1u << lit) - 1), c);
+}
+
+// Places of the clock for left of dur: ceil(kRingPlaces * left / dur). The
+// hub draws its ring with the same count.
+inline uint8_t ringClockPlaces(int32_t left, uint32_t dur) {
+    if (dur == 0) return kRingPlaces;
+    if (left <= 0) return 0;
+    if ((uint32_t)left >= dur) return kRingPlaces;
+    return (uint8_t)((kRingPlaces * (uint32_t)left + dur - 1) / dur);
+}
+
+// Adds a light at angle a (degrees clockwise from the top) to w, one share
+// per ring LED: it spreads over the two LEDs around its angle and fades from
+// one to the other, so it keeps its speed by angle on both boards (owner,
+// 2026-11-14).
+inline void ringShare(const LedZones& z, float a, float* w) {
+    a = fmodf(a, 360.0f);
+    if (a < 0.0f) a += 360.0f;
+    for (uint8_t i = 0; i < z.ringCount; i++) {
+        uint8_t j = (uint8_t)((i + 1) % z.ringCount);
+        float from = (float)z.ringAngle[i];
+        float span = fmodf((float)z.ringAngle[j] - from + 360.0f, 360.0f);
+        float d = fmodf(a - from + 360.0f, 360.0f);
+        if (d < span) {
+            w[i] += 1.0f - d / span;
+            w[j] += d / span;
+            return;
+        }
+    }
+}
+
+// Wave (owner, 2026-11-14 "Welle"): the ring in base, heads brighter spots
+// in peak evenly around it, the first at angle a.
+inline void ringWave(const LedZones& z, Rgb* px, float a, uint8_t heads, Rgb base, Rgb peak) {
+    float w[kMaxRingLeds] = {};
+    for (uint8_t h = 0; h < heads; h++) ringShare(z, a + 360.0f * h / heads, w);
+    for (uint8_t i = 0; i < z.ringCount; i++)
+        px[z.ring[i]] = blendRgb(base, peak, (uint8_t)(255.0f * (w[i] < 1.0f ? w[i] : 1.0f)));
+}
+
+// ── Column ───────────────────────────────────────────────────────────────────
+
+// The column LEDs [first, end) in reading direction that show one value.
+struct ColumnSpan {
+    uint8_t first;
+    uint8_t end;
+};
+
+// LEDs of value v (0 = the first) of values values on a column of count LEDs
+// (owner, 2026-11-14, "Werte verteilen"): every LED shows a value, the groups
+// differ by at most one LED and the larger ones spread evenly. With
+// zeroAlone (a scale from 0) the first value has the first LED to itself and
+// the others share the rest. values <= count.
+inline ColumnSpan columnGroup(uint8_t count, uint8_t values, bool zeroAlone, uint8_t v) {
+    if (zeroAlone && values > 1) {
+        if (v == 0) return {0, 1};
+        ColumnSpan s =
+            columnGroup((uint8_t)(count - 1), (uint8_t)(values - 1), false, (uint8_t)(v - 1));
+        return {(uint8_t)(s.first + 1), (uint8_t)(s.end + 1)};
+    }
+    auto edge = [&](uint32_t k) { return (uint8_t)((2u * k * count + values) / (2u * values)); };
+    return {edge(v), edge(v + 1u)};
+}
+
+// The value that column LED n shows (columnGroup()).
+inline uint8_t columnValueAt(uint8_t count, uint8_t values, bool zeroAlone, uint8_t n) {
+    for (uint8_t v = 0; v + 1 < values; v++)
+        if (n < columnGroup(count, values, zeroAlone, v).end) return v;
+    return values ? (uint8_t)(values - 1) : 0;
+}
+
+// The column LEDs of s in c, in reading direction.
+inline void fillGroup(const LedZones& z, Rgb* px, ColumnSpan s, Rgb c, bool reversed) {
+    for (uint8_t n = s.first; n < s.end && n < z.columnCount; n++) px[z.columnLed(n, reversed)] = c;
 }
 
 // Bar: the first count column LEDs in reading direction.

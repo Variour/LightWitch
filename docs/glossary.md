@@ -1,0 +1,229 @@
+---
+title: Glossary
+description: "One name for each part, screen and mode of the buzzer family: the German terms on screens and in manuals, the English terms in docs and the names in code."
+audience: user
+---
+
+# Glossary
+
+Every part, screen, button and mode has exactly one name. Screens, docs,
+manuals, slides and games use the names in this file, and pictures label
+parts with the same words as the tables next to them.
+
+- Add a new term here before it appears on a screen or in a manual.
+- Rename a term here first, then everywhere it appears, in the same pull
+  request or in one that this file's change links.
+- German is the language of the screens and manuals, English the language
+  of the docs. The code name is the name in frames, the Buzzer API and the
+  source.
+
+## Writing
+
+Rules for screens, manuals, slides and pictures:
+
+- No middle dots (·) and no vertical bars (|) as separators in titles,
+  headers, footers, labels or lists. Show what belongs apart through
+  layout: separate lines, columns, spacing. A colon joins two parts that
+  belong together ("Anhang: Minispiele", "Runde 2: Schätzen").
+- A page reference never stands in a heading or a label line. It sits at
+  the bottom right of its box or row and links to the page; in running
+  text it is a link too.
+- Manuals count pages ("Seite 12"); a step number is page and step
+  ("12.3").
+
+## Buzzer
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Buzzer | buzzer | participant | the device in a player's hand |
+| Großer Knopf | big button | `buzz` | the round button on top; joins a session, answers a Schnellrunde |
+| Ring | ring | `ring` | the light ring around the big button: invitation, time, status |
+| Kreuz | cross | | the five keys below the big button |
+| Hoch, Rechts, Runter, Links | up, right, down, left | `up`, `right`, `down`, `left` | the four directions of the cross, always green, blue, red, yellow |
+| Mitte | centre | `enter` | the key in the middle of the cross, pink; held 1 s it takes an answer back |
+| Säule | column | `column` | the row of lights along the side: brightness, battery, charging, update |
+| Punkt | status dot | `dot` | the single status light |
+| Seitentasten L1, L2, R2 | side keys | `l1`, `l2`, `r2` | keys on the sides, where fitted; R1 is the Hilfe-Taste |
+| Hilfe-Taste | help key | `r1`, cap `help` | the small round key at the bottom edge (Rev 2), red in a yellow ring; one press marks a problem or calls for help, in every state, and is never a game key. Rev 1: Hoch and Runter held together for 2 s (owner, 2026-12-15, #603) |
+| Ein-Taste | power key | | switches the buzzer on and off |
+| RESET | reset | | restarts the buzzer; press with a thin pen |
+| Ladebuchse | USB-C port | | charging and the cable to a computer |
+| Hochkant, Quer, Liegend | upright, sideways, flat | `hochkant`, `quer`, `liegend` | how a buzzer is held: hochkant is the default for every question; quer (big button right) only when the screen or a game asks, as in all minigames ([USB link](usb-link.md)) |
+| Lehrer-Buzzer | teacher device | role `teacher` | a buzzer that runs the session instead of playing |
+
+## Hub
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Hub | hub | | the device with the touch screen that runs sessions and the radio network |
+| Kopfzeile | header | | the top line: session name, mode, round state, hints such as KEIN NETZ |
+| Geräteleiste | device strip | | the circles under the header, one per device in the session |
+| Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
+| Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12, #590) |
+| Regie | director tab | | what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice (#593) |
+| Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593). The hub's firmware shows the next catalog question in Direkt; the list of a console comes with #593 |
+| Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
+| Knopf | button | | a tappable field; manuals write its label in quotes: „Runde starten“ |
+| Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
+| Hilferuf | help call | `input` type `help` | the red strip over every tab after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
+| Einstellungen | settings sheet | | opens with the logo at the right of the header, shown as a gear; holds name, role, radio network, USB drive, power, firmware, display, info, later WLAN and the delete levels; replaces the tab Hub (#590) |
+| USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
+
+## Pictures
+
+One picture of the buzzer serves Rev 1 and Rev 2, on every screen, in every
+manual, on slides and in games. `tools/buzzer-picture`
+draws it from a state (pose, keys, ring, column, labels) and a look (the
+design's colours, Rev 1 or Rev 2, side keys). Applications keep a copy of
+that file and draw no buzzer of their own.
+
+| File | What it shows |
+|---|---|
+| [pictures/buzzer.svg](pictures/buzzer.svg) | the whole buzzer hochkant from above: Säule, Ring, Großer Knopf, Kreuz |
+| [pictures/buzzer-quer.svg](pictures/buzzer-quer.svg) | the same held quer |
+| [pictures/buzzer-parts.svg](pictures/buzzer-parts.svg) | hochkant with every part named |
+| [pictures/buzzer-quer-parts.svg](pictures/buzzer-quer-parts.svg) | quer with the parts a game names |
+| [pictures/cross.svg](pictures/cross.svg) | the Kreuz alone, for key mappings next to a screen or a slide |
+
+- Keys are square caps in their colour with an equilateral triangle at the
+  outer edge; the Mitte is a pink cap with an X without its middle (owner,
+  2026-12-15).
+- Key colours: on a dark ground the hub's screen tones (green, blue, red,
+  yellow, magenta in `src/game/RoomColor.h`), on a light ground darker
+  tones of the same colours. A design changes the device, never the key
+  colours: they are the colours of the LEDs.
+- A key is off (grey cap, kept in its place), on (its colour) or chosen
+  (white with a border in its colour). Held quer, each key takes the colour
+  of the direction the player sees. Where a game lights a key in its own
+  colour (direct mode), the picture shows that colour.
+- Ring: 8 places from the top clockwise; Rev 1 shows them on its 4 corners,
+  two places a corner from the top right. Säule: 21 places from the bottom.
+- Element ids for labels and highlights: `body`, `column`, `ring`, `buzz`,
+  `dot`, `cross`, `up`, `right`, `down`, `left`, `enter`, `l1`, `l2`,
+  `r1`, `r2`; every part also carries `data-part`.
+- Label a key with its name from the Buzzer table or with what it does in
+  this moment ("richtig", "weiter", "zurück"), next to the key and joined
+  by a thin line.
+- Name keys by words in every manual, never by numbers, and never map
+  numbers to keys ("Antwort 1 ist Hoch"). The line ends on the key, the
+  label stands on the key's side and carries a mark in the key's shape and
+  colour: Hoch green triangle, Rechts blue, Runter red, Links yellow, Mitte
+  pink square with a cross (owner, 2026-12-15). A label for the Kreuz as
+  a whole ends on the key left of the Mitte and carries a plus.
+- Show the keys that do nothing in the moment grey; keep the layout.
+
+## Modes
+
+How the buzzers are used. The hub shows the mode in its header, and the
+session log and the session report name it. Every mode works with the
+presenter's own questions, slides, quizzes and games; the kit's catalog and
+examples fill gaps and serve demos.
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Direkt | direct | `direct` | the hub alone, no computer: free questions, scales with a chosen range, questions from the catalog, a quiz block in between |
+| Präsentation | presentation | `presentation` | question slides in the presenter's own presentation, designed in the presentation program (PowerPoint today; Keynote and LibreOffice Impress planned); the console runs alongside |
+| Showtime | showtime | `showtime` | quizzes, rounds and games in real time on a browser screen at the projector |
+| API | API | `api` | the presenter's own program over the Buzzer API |
+
+## Session
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Sitzung | session | `session` | everything from the start to the end, with its login and its rounds |
+| Anmeldung | login | `login` | players join with a key press |
+| Runde | round | `round` | one question or task with its answers |
+| Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position, Melden, Video begleiten |
+| Melden | raise | preset `raise` | hands up in a normal lesson: the big button raises a hand, Mitte takes it down; the hub lists the hands in their order with the time each waits, the first marked; no points, no verdict, no end time |
+| Drannehmen | call on | `answering` | the presenter picks a raised hand: that buzzer shows it is its turn, its hand goes down |
+| Alle runter | all hands down | | starts the Melden round afresh: every hand goes down |
+| Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
+| Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
+| Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
+| Eigene Fragen | own questions | | questions the presenter writes |
+| Gruppe | group | | a class or team that gets each catalog question once |
+| Spielleitung | presenter | | the person who runs the session |
+| Spieler | player | `player` | a person with a buzzer in the session |
+| Rolle | role | | what a device does in the session: Teilnehmer, Bediener or Lehrer-Buzzer; set on its card at the hub (#573) |
+| Teilnehmer | participant | | the role of a Spieler who plays and answers; the default |
+| Bediener | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
+| Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
+| Bedienen | operating | | the session's setting on the hub: Nur Lehrer, Mit Bedienern, Alle; who besides the hub and the Lehrer-Buzzer moves the session on in „Bereit“ (#573) |
+| Ergebnis | result | | what one session produced |
+| Bericht | session report | | the result as slides, web page and table |
+| Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |
+| Video begleiten | follow a video | `video` | a round as long as a video: every press of the Großer Knopf marks the moment of the video (owner, 2026-12-15) |
+| Zeitkurve | time curve | | the result of Video begleiten: how many players pressed in each stretch of the video, and per topic of the Videoskript |
+| Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
+| Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right; the target of a Skala or Schätzen |
+| Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
+| Auflösung | reveal | `reveal` | showing what was right, on every buzzer or only at the hub |
+| Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
+| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
+| Sichtbar, Verborgen, Geheim | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)) |
+
+## Kit papers
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Anleitung | manual | | the same printed guide in every kit, without fields that change per kit |
+| Rückmeldebogen | feedback form | | page of the Anleitung with tick boxes, filled in by the borrower |
+| Verleihbogen | lending form | | a sheet of its own, kept by the lender: devices, to whom, when, where, out and return |
+| Ladekabel | charging cable | | grey, charges only |
+| Datenkabel | data cable | | blue, connects the hub to a computer |
+
+## Programs and networks
+
+| German | English | Code | What it is |
+|---|---|---|---|
+| Konsole | console | | the program on the computer for the browser screen and the presentation program |
+| Leinwand | screen | | the browser page on the projector |
+| Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
+| Spielwiese | playground | | the bridge's test page in the browser |
+| Funknetz | radio network | `net` | the encrypted network of hub and buzzers |
+| Netzschlüssel | network key | | the key of that network |
+| WLAN | WiFi | | the router's network, for updates only |
+
+## Corrections
+
+A mistake in a round can be put right at any time and on every path, and
+the record keeps both the mistake and the correction. The rule holds for
+every mode, every round kind, every device and every program.
+
+What can be corrected:
+
+- the Richtige Antwort of an Auswahl or Ja / Nein, and the target of a
+  Skala or Schätzen
+- the Urteil on each player of a Schnellrunde, also on players who came
+  before the current one
+- the Auflösung: shown, taken back, on every buzzer or only at the hub
+- whether the round counts: Streichen, and taking a Streichen back
+
+The players' own presses stay as they were.
+
+When:
+
+- from the moment a round is set up: before it opens, while it is open,
+  after it closes and after the Auflösung
+- for every earlier round of the session, also after later rounds
+- after the session ended, in the hub's or the console's list of sessions;
+  a correction after „Ergebnis freigeben“ needs a new release, which
+  replaces the released files
+
+Who:
+
+- in Direkt the hub, its Lehrer-Buzzer and a Tutor-Hub; the hub that leads
+  the session orders the corrections, the last one counts
+- in Präsentation and Showtime the console and the hub next to it
+- in API the presenter's program
+
+What follows:
+
+- buzzers that show the Auflösung show the corrected one
+- points, standings, awards, slides and the screen follow at once
+- the session log gets a line of its own for each correction: time,
+  round, old value, new value and where it came from (`hub`, `teacher`,
+  `tutor`, `console`, `api`); no line is changed or deleted
+- the session report, its table and every program that reads the log use
+  the last value of each round and mark the round as corrected; a struck
+  round shows as struck and counts nowhere

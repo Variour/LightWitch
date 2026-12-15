@@ -6,6 +6,7 @@
 
 #include "../game/Link.h"
 #include "../logging/Logger.h"
+#include "HubName.h"
 
 namespace display {
 
@@ -14,8 +15,8 @@ namespace display {
 // figures (colour and pictogram per number). See docs/hub.md, "Look and
 // figures from the SD card".
 //
-//   /stil/stil.json          colours of the screen (hub-stil/1)
-//   /stil/logo.bin           logo for the Info sheet and the header
+//   /stil/stil.json          colours of the screen and hub names (hub-stil/1)
+//   /stil/logo.bin           logo for the header
 //   /figuren/figuren.json    colour, ink and LED look per figure (buzzer-figuren-sd/1)
 //   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
 class HubLook {
@@ -24,6 +25,7 @@ class HubLook {
     static constexpr uint16_t kMaxFigures = 200;
     static constexpr uint8_t kMaxSizes = 4;
     static constexpr uint8_t kMaxLogoColours = 15;
+    static constexpr uint8_t kMaxNames = 64;
     static constexpr uint16_t kLogoMaxW[2] = {280, 60};
     static constexpr uint16_t kLogoMaxH[2] = {120, 30};
 
@@ -73,8 +75,8 @@ class HubLook {
         _loadStyle(*fs);
         _loadLogo(*fs);
         _loadFigures(*fs);
-        Logger::i("[look] %u colours, %u logos, %u figures, %u icon sizes", _colourCount(),
-                  _logoCount, _figureCount, _sizeCount);
+        Logger::i("[look] %u colours, %u names, %u logos, %u figures, %u icon sizes",
+                  _colourCount(), _nameCount, _logoCount, _figureCount, _sizeCount);
         _gen++;
     }
 
@@ -87,6 +89,11 @@ class HubLook {
         out = _colours[i];
         return true;
     }
+
+    // The hub names of the card (stil.json "namen"), valid ones only;
+    // nameCount() 0 = the card has none.
+    const char* const* names() const { return _namePtrs; }
+    uint8_t nameCount() const { return _nameCount; }
 
     // Figure nr (1 = first), nullptr when the card has none.
     const Figure* figure(uint16_t nr) const {
@@ -109,8 +116,8 @@ class HubLook {
         return nullptr;
     }
 
-    // 0: the Info sheet's logo, 1: the header's; nullptr when the card has
-    // none.
+    // 0: the large logo (shown nowhere since Info went into Einstellungen),
+    // 1: the header's; nullptr when the card has none.
     const Logo* logo(uint8_t i) const { return i < _logoCount ? &_logos[i] : nullptr; }
     // Colour index 1-15 of the logo file.
     uint16_t logoColour(uint8_t index) const {
@@ -134,6 +141,9 @@ class HubLook {
     uint16_t _gen = 0;
     uint16_t _colours[kColourCount] = {};
     uint16_t _colourSet = 0;
+    char _names[kMaxNames][hubname::kMax + 1] = {};
+    const char* _namePtrs[kMaxNames] = {};
+    uint8_t _nameCount = 0;
     Logo _logos[2] = {};
     uint8_t _logoCount = 0;
     uint16_t _logoColours[kMaxLogoColours] = {};
@@ -170,6 +180,7 @@ class HubLook {
 
     void _clear() {
         _colourSet = 0;
+        _nameCount = 0;
         for (uint8_t i = 0; i < _logoCount; i++) heap_caps_free((void*)_logos[i].px);
         _logoCount = 0;
         _logoColourCount = 0;
@@ -215,6 +226,13 @@ class HubLook {
         JsonObjectConst c = doc["farben"];
         for (uint8_t i = 0; i < kColourCount; i++)
             if (_hex(c[kColourKeys[i]] | "", _colours[i])) _colourSet |= 1u << i;
+        for (JsonVariantConst v : doc["namen"].as<JsonArrayConst>()) {
+            const char* n = v | "";
+            if (_nameCount >= kMaxNames || !hubname::valid(n)) continue;
+            strlcpy(_names[_nameCount], n, sizeof(_names[0]));
+            _namePtrs[_nameCount] = _names[_nameCount];
+            _nameCount++;
+        }
     }
 
     // "LWLG", version 1, colour count, image count, 0; the colours as RGB;

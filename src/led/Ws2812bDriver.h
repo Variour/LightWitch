@@ -86,6 +86,14 @@ class Ws2812bDriver : public LedDriver {
         return true;
     }
 
+    // The wire the frames go out on: "spi" (SPI with DMA) or "rmt" (the RMT
+    // fallback with FlashGuard) once temporal dithering runs, otherwise
+    // "direct" (show() sends through the RMT itself).
+    const char* outputPath() const {
+        if (!_fineOutput) return "direct";
+        return _spiOutput ? "spi" : "rmt";
+    }
+
     // While the LED rail is down, the frame stays in the buffer and goes out
     // with the show() after setRailPowered(true).
     void show() override {

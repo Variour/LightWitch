@@ -185,6 +185,8 @@ class HubDevices {
                 h.state = here ? HubDev::State::Playing : HubDev::State::Away;
                 h.teacher = d->hasStatus && d->teacher;
                 h.anonymous = !h.teacher && b.selfAnonymous(n);
+                h.operates = d->operates;
+                h.kid = d->kid;
                 // Its figure like its name: not for a device that plays anonymously.
                 h.avatar = h.anonymous ? 0 : d->avatar;
                 if (r.pick) {
@@ -192,10 +194,12 @@ class HubDevices {
                     h.mark = d->mark;
                 }
                 h.battery = d->hasStatus ? d->battery : fleet::kNoBattery;
-                h.usb = d->hasStatus && d->charging;
+                h.charging = d->hasStatus && d->charging;
+                h.usb = h.charging;
                 h.rssi = d->rssi;
                 h.lage = d->lage;
                 h.fw = d->fw;
+                h.help = d->help;
                 if (d->hasStatus) {
                     h.ident = d->ident;
                     h.reported = true;
@@ -228,6 +232,7 @@ class HubDevices {
                 h.fw = s.fw;
                 h.errors = s.errors;
                 h.updErr = s.updateError;
+                h.help = s.help;
                 h.chargeTarget = s.target <= (uint8_t)fleet::Target::Event ? s.target : 0xFF;
                 _energy.feed(e->mac, s.power, s.battery, e->heardMs);
                 bool updating = s.update == (uint8_t)fleet::Update::Checking ||
@@ -291,16 +296,28 @@ class HubDevices {
                 h.reported = true;
             }
             if (h.anonymous) {
-                // A number per device and session in place of the name.
+                // A number per device and round in place of the name (owner,
+                // 2026-12-15: new with every round, as the bridge's pseudonyms).
                 uint32_t x = 2166136261u ^ v.sessionId;
+                x = (x ^ (uint8_t)v.round) * 16777619u;
+                x = (x ^ (uint8_t)(v.round >> 8)) * 16777619u;
                 for (uint8_t j = 0; j < 6; j++) x = (x ^ h.mac[j]) * 16777619u;
                 h.pseudo = (uint16_t)(1000 + x % 9000);
+            }
+            // On the cable and charging (owner, 2026-12-15: one rule): its
+            // last report says USB power and how much current flows into
+            // the battery (fleet::charging); in a session its status says
+            // whether it charges.
+            const HubEnergy::Entry* en = _energy.find(h.mac);
+            if (en && en->last.seq) {
+                if (en->last.mode & energy::kModeUsb) h.usb = true;
+                if (!h.inSession) h.charging = h.onUsb() && fleet::charging(en->last.ibatMa);
             }
             if (HubView::batteryLow(h)) v.lowBattery++;
             if (!h.onUsb() && h.battery != fleet::kNoBattery)
                 h.runtimeMin = _energy.runtimeMin(h.mac, h.battery);
             h.drainMa = _energy.drainMa(h.mac);
-            if (const HubEnergy::Entry* en = _energy.find(h.mac)) {
+            if (en) {
                 h.capMah = en->capMah;
                 h.save = en->last.save <= fleet::kSaveMax ? en->last.save : 0;
                 for (uint8_t l = 1; l <= 2; l++)
@@ -337,6 +354,7 @@ class HubDevices {
             }
         }
         markWarnings(v, _needMin);
+        _helpCalls(v, now);
 
         v.pairing = _pairing;
         v.pairLen = (uint8_t)(1 + kPairDirections);
@@ -352,8 +370,29 @@ class HubDevices {
             if (_pairBest && memcmp(v.dev[i].mac, _pairMac, 6) == 0) v.pairBestDev = i;
     }
 
+    // The help call of this device was seen at the hub (HubCmd HelpOk).
+    void helpOk(const uint8_t* mac) {
+        for (uint8_t i = 0; i < _callCount; i++) {
+            if (memcmp(_calls[i].mac, mac, 6) != 0) continue;
+            for (uint8_t k = i; k + 1 < _callCount; k++) _calls[k] = _calls[k + 1];
+            _callCount--;
+            return;
+        }
+    }
+
    private:
     static constexpr uint32_t kJoinHoldMs = 10000;
+    // Help calls kept open at once; a further one replaces the oldest.
+    static constexpr uint8_t kCalls = 4;
+
+    struct HelpSeen {
+        uint8_t mac[6];
+        uint8_t seq;
+    };
+    struct HelpCall {
+        uint8_t mac[6];
+        uint32_t at;
+    };
 
     struct Known {
         bool used;
@@ -373,6 +412,11 @@ class HubDevices {
     uint32_t _lastAsk = 0;
     HubEnergy _energy;
     uint16_t _needMin = 0;
+
+    HelpSeen _helpSeen[kMax] = {};
+    uint8_t _helpSeenCount = 0;
+    HelpCall _calls[kCalls] = {};
+    uint8_t _callCount = 0;
 
     bool _joinPending = false;
     uint8_t _joinMac[6] = {};
@@ -501,6 +545,45 @@ class HubDevices {
         if (!count) return;
         _lastAsk = now;
         _fleet->command(fleet::Op::Info, 0, 0, targets, count, now);
+    }
+
+    // A new help mark (its running number not seen before) opens a call; a
+    // device calling again while its call is open keeps its place.
+    void _helpCalls(HubView& v, uint32_t now) {
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& h = v.dev[i];
+            if (!h.help) continue;
+            HelpSeen* seen = nullptr;
+            for (uint8_t k = 0; k < _helpSeenCount && !seen; k++)
+                if (memcmp(_helpSeen[k].mac, h.mac, 6) == 0) seen = &_helpSeen[k];
+            if (seen && seen->seq == h.help) continue;
+            if (!seen) {
+                seen = &_helpSeen[_helpSeenCount < kMax ? _helpSeenCount++ : now % kMax];
+                memcpy(seen->mac, h.mac, 6);
+            }
+            seen->seq = h.help;
+            Logger::w("[hub] help call from %02x:%02x:%02x:%02x:%02x:%02x (%u)", h.mac[0], h.mac[1],
+                      h.mac[2], h.mac[3], h.mac[4], h.mac[5], h.help);
+            bool open = false;
+            for (uint8_t k = 0; k < _callCount; k++)
+                if (memcmp(_calls[k].mac, h.mac, 6) == 0) open = true;
+            if (open) continue;
+            if (_callCount == kCalls) helpOk(_calls[0].mac);
+            memcpy(_calls[_callCount].mac, h.mac, 6);
+            _calls[_callCount++].at = now;
+        }
+        v.helpCount = _callCount;
+        if (!_callCount) return;
+        memcpy(v.helpMac, _calls[0].mac, 6);
+        v.helpAgeS = (uint16_t)((now - _calls[0].at) / 1000);
+        const HubDev* d = v.byMac(_calls[0].mac);
+        if (d && d->name[0])
+            snprintf(v.helpName, sizeof(v.helpName), "%s", d->name);
+        else if (d && d->n)
+            snprintf(v.helpName, sizeof(v.helpName), "Gerät %u", d->n);
+        else
+            snprintf(v.helpName, sizeof(v.helpName), "Gerät %02X%02X", _calls[0].mac[4],
+                     _calls[0].mac[5]);
     }
 
     static HubDev& _add(HubView& v, const uint8_t* mac) {

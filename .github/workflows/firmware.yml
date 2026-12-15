@@ -5,7 +5,7 @@ on:
     inputs:
       environments:
         description: 'PlatformIO environments to build (comma-separated)'
-        default: 'esp32dev,esp32c3,esp32s3,esp32c5,esp32c5-hub,esp32s3-hub'
+        default: 'esp32dev,esp32c3,esp32s3,esp32c5,esp32c6,esp32c5-hub,esp32s3-hub'
         required: true
   pull_request:
     paths:
@@ -36,7 +36,7 @@ jobs:
     steps:
       - id: matrix
         run: |
-          ENVIRONMENTS="${{ github.event_name == 'pull_request' && 'esp32dev,esp32c3,esp32s3,esp32c5,esp32c5-hub,esp32s3-hub' || github.event.inputs.environments || 'esp32dev,esp32c3,esp32s3,esp32c5,esp32c5-hub,esp32s3-hub' }}"
+          ENVIRONMENTS="${{ github.event_name == 'pull_request' && 'esp32dev,esp32c3,esp32s3,esp32c5,esp32c6,esp32c5-hub,esp32s3-hub' || github.event.inputs.environments || 'esp32dev,esp32c3,esp32s3,esp32c5,esp32c6,esp32c5-hub,esp32s3-hub' }}"
           JSON=$(echo "$ENVIRONMENTS" \
             | tr ',' '\n' | sed 's/[[:space:]]//g' | jq -R . | jq -sc .)
           echo "value={\"env\":${JSON}}" >> "$GITHUB_OUTPUT"
@@ -100,6 +100,7 @@ jobs:
       - name: Build firmware (${{ matrix.env }})
         run: pio run -e ${{ matrix.env }}
 
+      # firmware.elf decodes the backtraces of a crash log for this build.
       - uses: actions/upload-artifact@v7
         with:
           name: firmware-${{ matrix.env }}
@@ -107,6 +108,7 @@ jobs:
             .pio/build/${{ matrix.env }}/firmware.bin
             .pio/build/${{ matrix.env }}/bootloader.bin
             .pio/build/${{ matrix.env }}/partitions.bin
+            .pio/build/${{ matrix.env }}/firmware.elf
 
   build-fs:
     needs: setup
@@ -185,11 +187,11 @@ jobs:
             littlefs.bin
           generate_release_notes: true
 
-  # Publishes every PR's esp32dev, esp32s3, esp32c5 and hub builds as a prerelease so
-  # they can be installed via OTA from the device's "install from PR" picker (see
-  # src/update/Updater.h). The hubs also get their bootloader and the partition
-  # table, under the names of the main release, so a hub can be flashed from
-  # scratch without a login. Re-running this on a later push to the same PR
+  # Publishes every PR's esp32dev, esp32s3, esp32c5, esp32c6 and hub builds as a
+  # prerelease so they can be installed via OTA from the device's "install from PR"
+  # picker (see src/update/Updater.h). The hubs and Buzzerboard rev 2 (esp32c6) also
+  # get their bootloader and the partition table, under the names of the main
+  # release, so they can be flashed from scratch without a login. Re-running this on a later push to the same PR
   # updates the existing pr-<number> release/assets in place.
   publish-pr-build:
     if: github.event_name == 'pull_request'
@@ -208,15 +210,22 @@ jobs:
           cp artifacts/firmware-esp32dev/firmware.bin firmware-esp32dev.bin
           cp artifacts/firmware-esp32s3/firmware.bin firmware-esp32s3.bin
           cp artifacts/firmware-esp32c5/firmware.bin firmware-esp32c5.bin
+          cp artifacts/firmware-esp32c6/firmware.bin firmware-esp32c6.bin
+          cp artifacts/firmware-esp32c6/bootloader.bin bootloader-esp32c6.bin
           cp artifacts/firmware-esp32c5-hub/firmware.bin firmware-esp32c5-hub.bin
           cp artifacts/firmware-esp32s3-hub/firmware.bin firmware-esp32s3-hub.bin
           cp artifacts/firmware-esp32c5-hub/bootloader.bin bootloader-esp32c5-hub.bin
           cp artifacts/firmware-esp32s3-hub/bootloader.bin bootloader-esp32s3-hub.bin
-          # Both hubs use partitions-esp32c5.csv: one table for the buzzer and the hubs.
+          # Both buzzer revisions and both hubs use partitions-esp32c5.csv: one table for all.
           cp artifacts/firmware-esp32c5/partitions.bin partitions-esp32c5.bin
+          cmp artifacts/firmware-esp32c6/partitions.bin partitions-esp32c5.bin
           cmp artifacts/firmware-esp32c5-hub/partitions.bin partitions-esp32c5.bin
           cmp artifacts/firmware-esp32s3-hub/partitions.bin partitions-esp32c5.bin
           cp artifacts/littlefs/littlefs.bin littlefs.bin
+          # The hubs write their last panic into the technical log: their ELF
+          # decodes its backtrace.
+          gzip -9 -c artifacts/firmware-esp32c5-hub/firmware.elf > firmware-esp32c5-hub.elf.gz
+          gzip -9 -c artifacts/firmware-esp32s3-hub/firmware.elf > firmware-esp32s3-hub.elf.gz
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -228,9 +237,13 @@ jobs:
             firmware-esp32dev.bin
             firmware-esp32s3.bin
             firmware-esp32c5.bin
+            firmware-esp32c6.bin
             firmware-esp32c5-hub.bin
             firmware-esp32s3-hub.bin
+            bootloader-esp32c6.bin
             bootloader-esp32c5-hub.bin
             bootloader-esp32s3-hub.bin
             partitions-esp32c5.bin
             littlefs.bin
+            firmware-esp32c5-hub.elf.gz
+            firmware-esp32s3-hub.elf.gz

@@ -20,9 +20,9 @@ gateway protocol v0).
 | `GameTypes.h` `RoundType` | Race, Scale, Choice, Move as closed list |
 | `Participant::_onMemberPress` | one input rule per round type: race takes Buzz once, choice maps Up/Right/Down/Left/Enter to 1-5 (first or last counts), scale counts Up/Down with "first tap sets the middle" and optional Enter confirm, move logs direction presses |
 | `Participant` | answering device of a race, countdown only for choice and plain scale, naming phase with Up/Down |
-| `GameRender.h` `renderParticipant` | one LED picture per round type and phase: free keys white, chosen pulse, confirmed ring colour, scale zones red/yellow/green, rainbow scale, race winner celebration, answer timer, wrong answer orange red |
+| `GameRender.h` `renderParticipant` | one LED picture per round type and phase: free keys white, chosen pulse, confirmed ring colour, scale column in each value's colour, rainbow scale, race winner celebration, answer timer, wrong answer orange red |
 | `GameFrames.h` header flags | `firstOnly`, `winnerWrong`, `rainbow` carry game meaning instead of display or input parameters |
-| `GameTypes.h` | 9 colour palette, 24 rainbow steps, wrong colour, direction colours |
+| `GameTypes.h` | 9 colour palette, 21 rainbow steps, wrong colour, direction colours |
 | `GameConfig.h` | Buzzerboard rev A0 LED indices (column, ring, dot, keys) inside the game module |
 
 Session handling (invite, join, admit, release, channel change, status, echo,
@@ -62,11 +62,24 @@ A round names its inputs and one rule per input group.
 
 - **Zones** from the board profile: `column`, `ring`, `dot`, `keys` (per
   logical key, follows orientation). A lamp has one zone `all`.
+  Buzzerboard rev 1: a column of 24 LEDs, 4 ring corners, the dot in the
+  switch window, one LED per key. Rev 2: a column of 21 LEDs, 8 ring LEDs
+  (the corners and one between each two), the dot in ENTER's window, ENTER
+  lit by its two side LEDs. Both show the same picture (owner, 2026-11-14):
+  the column counts 21 places and each board spreads values over its own
+  LEDs (`columnGroup()`: groups differ by at most one LED, a scale from 0
+  gives the 0 its own LED; up to 41 values with the nearest LED and its
+  neighbour at a quarter, `scaleSpot()`); the ring has 8 places 45° apart, clockwise
+  from the top, rev 1 shows two on each corner; moving light follows the
+  LEDs' angles and fades between the two LEDs around it (`ringWave()`).
+  Clockwise means good or on, counterclockwise no or nothing
+  (`src/game/GameConfig.h` "LEDs", `src/game/LedEffects.h`).
 - **Effects** per zone: `off`, `fill`, `bar` (n of m steps, reading
   direction), `pulse`, `blink` (max 3 Hz), `run` (head up the column),
   `timer` (runs down over the turn time, colour fades).
-- **Colours:** palette index, direction colour, RGB, a colour table by value
-  (zones, rainbow) or "colour of the value".
+- **Colours:** palette index, direction colour, RGB, a colour per value
+  (a scale's `colors`, `QuizPalette`; default lilac for 0 and red to blue)
+  or "colour of the value".
 - **Display rules:** a short list `state -> zone, effect, colour`. The
   device draws the first rule that matches. The console sends them with the
   round, the firmware brings presets for the v0 round types.
@@ -225,10 +238,10 @@ one repeats every few seconds with 60 devices:
 QuizHeader h            12
 uint16 session           2
 uint16 number            2
-uint8  rgb[34][3]      102   column LED1 (bottom) to LED24, ring lower left,
-                             upper left, upper right, lower right, status
+uint8  rgb[35][3]      105   the column's 21 places from the bottom, the
+                             ring's 8 places from the top clockwise, status
                              dot, keys up, right, down, left, enter
-                       118 bytes
+                       121 bytes
 ```
 
 **59 `QuizRaw`**, device in direct mode to the bridge, at once and 2 more
@@ -304,8 +317,8 @@ colour, windows and keys at once. The bridge starts `beatGen` at a random
 value per device and session.
 
 **Beat.** The column fills from the bottom over each period and is full at
-the full moment. The upper ring corners light white as its target while the
-beat runs. A press of a key in `beatKeys` belongs to the nearer full moment
+the full moment. The ring LEDs above the buzz key light white as its target
+while the beat runs. A press of a key in `beatKeys` belongs to the nearer full moment
 (the midpoint between two counts to the later one). The first press for a full moment is perfect
 within `perfect`, good within `good`, else miss; every further press for
 it is double. The ring shows the rating for 220 ms: green, yellow, or the
@@ -361,8 +374,8 @@ applies:
    no part in the round and sends no reports, no `QuizLive`. It leaves
    direct mode when a `QuizDirect` no longer lists it or none came for 5 s.
 2. The teacher device shows its own display unless a look names it.
-3. The change animation, a device locked by the round's hold (dark), the
-   name choice.
+3. The change animation, a device locked by the round's hold (keys and
+   column dark, the ring shows the turn), the name choice.
 4. A scene look: while an idle round runs, the look with the newest `gen`
    that names the device. A round other than idle and a bridge restart end
    it.
@@ -390,7 +403,8 @@ the column from where it starts in reading direction: `level` of it, or
 before the first tap). `run` sends a head up the column once per second over
 the layers below. `timer` shows the share left of the console's countdown,
 or of the device's own answer time while it answers, on the column or as
-ring corners clockwise from the upper right; full without one. `$choice`
+ring places clockwise from the top (rev 1: corners from the upper right);
+full without one. `$choice`
 takes the direction colour of the own answer's key (no own answer: the layer
 draws nothing), `$key` each key in its direction colour. Zone `keys` lights
 the round's keys among up, right, down, left and enter, all five in a look;
@@ -403,9 +417,9 @@ device's own frame.
 | v0 | Input | Display rules (short) |
 | --- | --- | --- |
 | race | `once` Buzz | free: ring white; chosen: ring white; confirmed: ring blue; turn: timer; winner: run, then green |
-| choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys white; chosen: key pulse; confirmed: ring in key colour; right: run; wrong: column orange red |
-| scale | `counter` Up/Down, optional Enter | free: Up/Down white; value: bar in zone colour |
-| scale rainbow | `counter` 1-24 | value: bar in rainbow colour |
+| choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys white; chosen: key pulse; confirmed: ring in key colour; right: run, green waves clockwise; wrong: orange red wave counterclockwise; none: violet wave slowly counterclockwise |
+| scale | `counter` Up/Down, optional Enter | free: Up/Down white, the scale dark in each value's colour; value: its group at half brightness, marked or filled, optional gaps |
+| scale rainbow | `counter` 1-21 | as scale, in the rainbow colours, marked |
 | move | `log` directions | per press: key flash |
 
 ## Order of the pull requests

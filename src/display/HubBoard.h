@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 
 #include "../power/Axp2101.h"
+#include "HubBattery.h"
 
 namespace display {
 
@@ -33,10 +34,13 @@ namespace display {
 // frame holds the bus and the panel's chip select from its first row to
 // finish(), as one write: the C5 hub's microSD shares the bus (it mounts
 // through the same driver after begin(), SdCardManager) and waits until then.
+// The S3 hub keeps the bus from its first frame on (kHoldBus).
 class HubBoard {
    public:
     static constexpr uint16_t kWidth = 320;
     static constexpr uint16_t kHeight = 480;
+    // PWR held this long switches the board off in hardware (AXP2101).
+    static constexpr uint32_t kKeyOffMs = Axp2101::kKeyOffS * 1000UL;
 
     bool begin() {
         Wire.begin(kSda, kScl);
@@ -63,9 +67,29 @@ class HubBoard {
 
     bool touchOk() const { return _touchOk; }
 
-    // The AXP2101 reports no USB power at the board's USB-C port; false
-    // without an AXP2101.
-    bool usbPowerLost() { return _pmu.vbusAbsent(); }
+    // USB power at the board's USB-C port (AXP2101); false without an AXP2101
+    // or when the read failed.
+    bool usbPower(bool& present) { return _pmu.vbus(present); }
+
+    // The hub's own battery (AXP2101); false without one or when the read
+    // failed.
+    bool battery(HubBattery::Reading& r) {
+        Axp2101::Battery b;
+        if (!_pmu.battery(b)) return false;
+        r.present = b.present;
+        r.usb = b.usb;
+        r.charging = b.charging;
+        r.percent = b.percent;
+        r.mv = b.mv;
+        return true;
+    }
+
+    // The PWR key's edges since the last call (AXP2101); false when the
+    // status could not be read.
+    bool powerKey(bool& pressed, bool& released) { return _pmu.keyEdges(pressed, released); }
+
+    // Switches the board off (AXP2101); false when it could not.
+    bool powerOff() { return _pmu.powerOff(); }
 
     // 0-100 %.
     void setBacklight(uint8_t percent) {
@@ -95,6 +119,7 @@ class HubBoard {
             if (spi_device_acquire_bus(_dev, portMAX_DELAY) != ESP_OK) return false;
             _held = true;
         }
+        _open = true;
         const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
         const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
         return _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) && _queue(1, raset, 4) &&
@@ -107,9 +132,10 @@ class HubBoard {
     // (takeDamage() is then true).
     bool finish() {
         // NOP without SPI_TRANS_CS_KEEP_ACTIVE: the chip select goes high.
-        bool ok = !_held || _queue(0, 0x00, false);
+        bool ok = !_open || _queue(0, 0x00, false);
         while (ok && _inflight) ok = _reclaim();
-        if (_held) {
+        _open = false;
+        if (_held && !kHoldBus) {
             spi_device_release_bus(_dev);
             _held = false;
         }
@@ -193,6 +219,16 @@ class HubBoard {
     // Frame start: a multiple of the PSRAM cache line.
     static constexpr size_t kAlign = 64;
     static constexpr uint8_t kSlots = 16;  // transactions in the queue
+    // The S3 hub's panel is the only device on its bus: it keeps the bus from
+    // the first frame on. On two cores, release the bus only with an ESP-IDF
+    // whose spi_bus_lock.c bg_exit_core reads the bus owner once (master
+    // does, 5.5 reads it twice; S3 hub crash in spi_intr, 2026-12-15). The C5
+    // has one core and shares its bus with the microSD.
+#if defined(BOARD_HUB_S3_LCD35)
+    static constexpr bool kHoldBus = true;
+#else
+    static constexpr bool kHoldBus = false;
+#endif
     static constexpr uint32_t kWaitMs = 500;
 
     Axp2101 _pmu;
@@ -207,7 +243,8 @@ class HubBoard {
     bool _bounceBusy[kBounces] = {};  // queued, not back yet
     uint8_t _bounceNext = 0;
     bool _damage = false;
-    bool _held = false;  // the frame has the bus (queueRows until finish)
+    bool _held = false;  // this device has the bus
+    bool _open = false;  // a frame is under way (queueRows until finish)
 #if defined(BOARD_HUB_S3_LCD35)
     bool _blOk = false;
     uint8_t _ioOut = 0xFF;  // the expander's output register

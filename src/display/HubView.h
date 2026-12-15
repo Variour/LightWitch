@@ -39,11 +39,14 @@ struct HubDev {
     State state;
     bool inSession;
     bool teacher;
+    bool operates;    // operates the session between rounds (#573)
+    bool kid;         // a kid plays (#573)
     bool anonymous;   // plays anonymously
     bool dark;        // light switched off from the hub
     bool answered;    // the open round has its value
     uint8_t outcome;  // resolved round: 0 none, 1 right, 2 wrong, 3 no answer
     bool usb;
+    bool charging;    // on the cable with current into the battery (fleet::charging)
     uint8_t battery;  // percent, game::kNoBattery = unknown
     int8_t rssi;
     uint8_t lage;     // game::Lage it stands in, 0 = unknown
@@ -96,6 +99,9 @@ struct HubDev {
     // The level the hub offers at "!" (saveOffer): 1, or 2 when level 1
     // does not reach the need (owner, 2026-12-08); 0 = none.
     uint8_t saveOffer;
+    // Its last help mark (owner, 2026-12-15, #603): the running number
+    // 1-255 while the device reports it, 0 = none.
+    uint8_t help;
 
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
@@ -122,6 +128,22 @@ inline uint8_t quizSlot(uint8_t count, uint8_t k) {
     return k;
 }
 
+// The modes in the order of HubView::mode (docs/glossary.md "Modes").
+enum class HubMode : uint8_t { Direct = 0, Presentation = 1, Showtime = 2, Api = 3 };
+// The mode's name on the screen and in the session log.
+inline const char* hubModeName(uint8_t m) {
+    static const char* const kNames[4] = {"Direkt", "Präsentation", "Showtime", "API"};
+    return m < 4 ? kNames[m] : kNames[0];
+}
+
+// Bedienen (#573): who operates the hub's session between rounds besides the
+// hub and the Lehrer-Buzzer.
+enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
+
+// Who changed a round's result (#589, docs/glossary.md "Corrections"): the
+// program on the cable, the hub's screen, its Lehrer-Buzzer or a Tutor-Hub.
+enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -142,6 +164,10 @@ struct HubView {
     bool consoleWaits = false;
     // The program on the cable, as its `link hello` names it ("" = none named).
     char linkClient[24] = "";
+    // How the buzzers are used (owner, 2026-12-12, docs/glossary.md
+    // "Modes"): Direkt without a program on the cable, else the mode the
+    // program names in its link hello (HubMode).
+    uint8_t mode = 0;
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
@@ -193,12 +219,32 @@ struct HubView {
     uint32_t remainingMs = 0;
     uint16_t keyMask = 0;
     bool anonymous = false;
-    uint16_t answered = 0;  // present members with a value
+    // Every given answer counts (owner, 2026-12-15): members with a value,
+    // also those out of reach since; answeredAway of them out of reach.
+    uint16_t answered = 0;
+    uint16_t answeredAway = 0;
+    // The members that count in the round: those in reach and those that
+    // answered before they went out of reach. right + wrong + without an
+    // answer add up to it.
+    uint16_t inRound() const { return present + answeredAway; }
     uint16_t answering = 0;
     uint16_t winner = 0;
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
     uint8_t correct = 0;        // choice: right key value 1-5, 0 = none
+    // Choice, open (owner, 2026-12-12, Direkt): the right answer marked at
+    // the hub during the question, 1-4, 0 = none. Only hubs show it; closing
+    // the round resolves with it.
+    uint8_t preCorrect = 0;
+    // HubSrc of the round's result as it stands (HubLog).
+    uint8_t resultSrc = 0;
+    // Bedienen (#573, docs/glossary.md): who operates the hub's session
+    // between rounds, HubOperate; operating: operators can act now (Bereit),
+    // the hub hides the question offered; operatedBy: the device that acted
+    // last, for the header, 0 = none.
+    uint8_t operate = 0;
+    bool operating = false;
+    uint16_t operatedBy = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
     uint16_t counts[kMaxValue + 1] = {};  // index = value
@@ -206,6 +252,11 @@ struct HubView {
     uint16_t valueCount = 0;
     uint16_t order[kOrder] = {};  // race: numbers by arrival
     uint8_t orderCount = 0;
+    // Melden (owner, 2026-12-15): a race round where the big button raises
+    // the hand; order holds the hands up in line, orderWaitS how long each
+    // waits in seconds.
+    bool raise = false;
+    uint16_t orderWaitS[kOrder] = {};
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
     uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
     // Ready, no quiz: the kind of round the teacher device starts next
@@ -241,8 +292,11 @@ struct HubView {
         uint8_t id;
         uint16_t open, total;  // at quizLevel: not played yet, all
         const char* name;
+        // Bonus (#592): 0 a regular category, 1 Bonus switched off, 2 on.
+        // quizCats lists the regular ones first.
+        uint8_t bonus;
     };
-    QuizCat quizAll = {kQuizAll, 0, 0, ""};
+    QuizCat quizAll = {kQuizAll, 0, 0, "", 0};
     QuizCat quizCats[kQuizCats] = {};
     uint8_t quizCatCount = 0;
     const QuizQuestion* quizQ = nullptr;
@@ -299,6 +353,7 @@ struct HubView {
     bool netOffering = false;  // the hub offers its key to devices without one
     bool netOther = false;     // another network was heard in the last minute
     uint8_t netKeyless = 0;    // devices without a key heard in the last 2 min
+    uint8_t netRekeyS = 0;     // s until the new key for all takes over, 0 = none (#586)
     uint8_t netId[2] = {};     // the network's id, with joinKeyed
     // This hub joins another hub's network (its "Gerät aufnehmen"): the
     // person taps Mitte, then the directions that hub shows (HubCmd KeyIn).
@@ -308,11 +363,9 @@ struct HubView {
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
-    bool offChannel = false;
 
     // The hub
     uint32_t fw = 0;
-    bool usbPower = true;
 
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
     char selfName[16] = {};    // this hub's name (display/HubName.h)
@@ -348,6 +401,14 @@ struct HubView {
     uint8_t callNo = 0;
     uint8_t call = 0;
     char callFrom[16] = {};  // the tutor hub's name
+    // Help calls (owner, 2026-12-15, #603): a device's help key was pressed;
+    // shown over the device strip on every page until tapped
+    // (HubCmd::Kind::HelpOk). helpCount open calls, the oldest first:
+    // helpMac, helpAgeS seconds ago; helpName its name, "" = unknown.
+    uint8_t helpCount = 0;
+    uint8_t helpMac[6] = {};
+    uint16_t helpAgeS = 0;
+    char helpName[16] = {};
     // The hub's own update runs (GameManager::updating): no session starts.
     bool updating = false;
     int8_t updatePct = -1;  // download progress 0-100, -1 before the download
@@ -379,10 +440,16 @@ struct HubView {
         roundNo = 0;
         opened = false;
         countdownMs = remainingMs = 0;
-        answered = answering = winner = 0;
+        answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
         correct = 0;
+        preCorrect = 0;
+        resultSrc = 0;
+        operate = 0;
+        operating = false;
+        operatedBy = 0;
         orderCount = 0;
+        raise = false;
         valueSum = 0;
         valueCount = 0;
         memset(counts, 0, sizeof(counts));
@@ -397,7 +464,6 @@ struct HubView {
         sessionMs = sessionMsIn;
         rxFrames = b.rxFrames();
         txFrames = b.txFrames();
-        offChannel = b.offChannel();
 
         const game::Bridge::RoundModel& r = b.roundModel();
         game::Bridge::StateInfo s = b.stateInfo(now);
@@ -407,6 +473,7 @@ struct HubView {
         roundNo = r.id;
         opened = s.sinceOpenValid;
         answering = r.answering;
+        raise = r.raise;
         keyMask = r.keyMask;
         anonymous = r.anonymous;
         if (r.phase == game::Phase::Open && r.answerMs) {
@@ -427,6 +494,7 @@ struct HubView {
         // Values of the members (teachers play along but never count).
         struct Arr {
             uint16_t n, arr;
+            int32_t t;
         } arrivals[kOrder];
         uint8_t arrCount = 0;
         for (uint16_t n = 1; n <= b.maxNumber(); n++) {
@@ -434,7 +502,8 @@ struct HubView {
             if (!d || !d->macKnown || !d->hasStatus || d->teacher) continue;
             bool here = !d->off && now - d->seenAt < kPresentMs;
             bool value = d->hasValue && d->value != game::kNoValue;
-            if (value && here) answered++;
+            if (value) answered++;
+            if (value && !here) answeredAway++;
             if (d->avatar) picked++;
             if (value && d->value <= kMaxValue) {
                 counts[d->value]++;
@@ -448,16 +517,20 @@ struct HubView {
                 if (at < kOrder) {
                     uint8_t last = arrCount < kOrder ? arrCount : kOrder - 1;
                     for (uint8_t k = last; k > at; k--) arrivals[k] = arrivals[k - 1];
-                    arrivals[at] = {n, d->arr};
+                    arrivals[at] = {n, d->arr, d->t};
                     if (arrCount < kOrder) arrCount++;
                 }
             }
         }
-        for (uint8_t i = 0; i < arrCount; i++) order[i] = arrivals[i].n;
+        for (uint8_t i = 0; i < arrCount; i++) {
+            order[i] = arrivals[i].n;
+            int32_t wait = s.sinceOpenMs - arrivals[i].t;
+            orderWaitS[i] = raise && wait > 0 ? (uint16_t)(wait / 1000) : 0;
+        }
         orderCount = arrCount;
 
         // Race, closed: winner is the one to rate now ("Ist X richtig?").
-        if (type == game::RoundType::Race && phase == game::Phase::Closed) {
+        if (type == game::RoundType::Race && phase == game::Phase::Closed && !raise) {
             uint16_t ask = 0;
             if (r.winner && !r.winnerWrong) {
                 ask = r.winner;
@@ -536,6 +609,7 @@ struct HubCmd {
         // the tutor role the main hub to follow, zero = the one in reach
         Role,
         NetSetup,  // creates the network key if there is none, offers it for 10 s
+        NetRekey,  // Neues Netz für alle: a new key for every device in reach (#586)
         // a: fleet::Target, to every device outside a session (devices in a
         // session keep theirs)
         ChargeAll,
@@ -561,15 +635,37 @@ struct HubCmd {
         OwnRoom,
         KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
         CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
+        PowerOff,      // PWR held through the countdown: this hub switches itself off
+        QuizSkip,      // Regie: another question offered in place of the one offered
+        QuizCat,       // Regie: a: category id the next questions come from
+        QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
+        // #573: mac; a: 0 Teilnehmer, 1 Bediener, 2 Lehrer (HubDevOp::Role)
+        PlayerRole,
+        Kid,      // mac; a: 1 a kid plays, 0 not (#573)
+        Operate,  // a: HubOperate (#573)
+        // Melden: b: the number called on (game::Bridge::answering), 0 = nobody
+        CallOn,
+        // mac: the help call of this device was seen (HubView helpMac); not
+        // sent to the main hub, each hub shows its own
+        HelpOk,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
     uint8_t a = 0;
     uint16_t b = 0;
+    bool tutor = false;  // sent by a Tutor-Hub (HubSync::popRequest)
 };
 
-enum class HubPreset : uint8_t { YesNo = 0, Choice3 = 1, Choice4 = 2, Race = 3, Scale = 4 };
-static constexpr uint8_t kHubPresetCount = 5;
+// Raise: Melden (owner, 2026-12-15), a race round where Buzz raises the hand.
+enum class HubPreset : uint8_t {
+    YesNo = 0,
+    Choice3 = 1,
+    Choice4 = 2,
+    Race = 3,
+    Scale = 4,
+    Raise = 5
+};
+static constexpr uint8_t kHubPresetCount = 6;
 static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymous round
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).

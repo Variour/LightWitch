@@ -42,7 +42,7 @@ name never changes.
 | Board | File |
 |---|---|
 | `buzzerboard-rev1` | `firmware-esp32c5.bin` |
-| `buzzerboard-rev2` | `firmware-esp32c6.bin` (#504) |
+| `buzzerboard-rev2` | `firmware-esp32c6.bin` |
 | `hub-c5-lcd35` | `firmware-esp32c5-hub.bin` |
 | `hub-s3-lcd35` | `firmware-esp32s3-hub.bin` |
 
@@ -73,7 +73,7 @@ as `buzzerboard-rev1` without `side`.
 |---|---|---|---|---|---|
 | 0 | `keys` | direction cross with centre key: `up`, `right`, `down`, `left`, `enter` | yes | yes | no |
 | 1 | `buzz` | buzz key `buzz` | yes | yes | no |
-| 2 | `side` | side keys `l1`, `l2`, `r1`, `r2` as game keys | when equipped | yes | no |
+| 2 | `side` | side keys `l1`, `l2`, `r2` as game keys (`r1` is the help key) | when equipped | yes | no |
 | 3 | `hall` | `l1` and `l2` also report travel 0-255 | no | yes | no |
 | 4 | `tilt` | orientation sensor | yes | yes | no |
 | 5 | `ring` | LED ring | yes | yes | no |
@@ -85,6 +85,7 @@ as `buzzerboard-rev1` without `side`.
 | 11 | `battery` | battery with level | yes | yes | S3 only |
 | 12 | `vibration` | vibration motor | when equipped | when equipped | no |
 | 13 | `motor` | stepper motor | when equipped | when equipped | no |
+| 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
 
 Key names are the same on every board, after the rev 2 layout. Hall keys
 also send presses, so a game that does not read travel uses them like
@@ -105,6 +106,7 @@ They are not hardware capabilities.
 | `tilt` | tilt in direct mode | #528 |
 | `avatar` | avatar pick rounds | #534 |
 | `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
+| `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 
 ## Radio frame types before 1.0
 
@@ -150,6 +152,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 | 65 | `QuizTilt` | direct | #528 | direct |
 | 66 | `HubSync` | hub | #541 | quiz |
+| 67 | `QuizPalette` | quiz | #609 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
@@ -165,6 +168,9 @@ before the addition.
 | 40 `QuizStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 47 | #544 |
 | 44 `FleetStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 20 | #544 |
 | 52 `MeshFleetUp` | carries the longer `FleetStatus` | 12 | 30 | #544 |
+| 40 `QuizStatus` | `help`: running number of the last [help key](hub.md#help-key) press, for 60 s, else 0 | 1 | 47 | #615 |
+| 44 `FleetStatus` | `help`, as in `QuizStatus` | 1 | 20 | #615 |
+| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 1 | 30 | #615 |
 
 ### FleetStatus flags
 
@@ -177,6 +183,15 @@ before the addition.
 | 2 | `parked` | #527 |
 | 3 | `usbData` (a computer on the USB data lines) | #544 |
 | 4-7 | free | |
+
+### QuizState flags2
+
+`flags2` of `QuizState` (type 38), the byte that was spare before.
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
+| 1-7 | free | |
 
 ### MeshBeacon flags
 
@@ -268,3 +283,5 @@ A sealed body holds 226 bytes. These frames were cut for 1.0:
 | `QuizLocal` | 10 entries, 245 bytes | 9 entries, 222 bytes |
 | `QuizLooks` | 32 looks | 29 looks, 222 bytes |
 | `QuizSound` | 229 bytes of targets and steps | 207 bytes, 226 bytes in all |
+| `QuizLeds` | 34 pixels in the rev 1 layout, 118 bytes | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
+| `QuizState` scale | `redMax`, `greenMin`, at most 21 values | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |

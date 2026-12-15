@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from support import TIMEOUT, BridgeTest, Recorder
+from support import TIMEOUT, BridgeTest, Recorder, typed
 
 from lightwitch_buzzer import ApiError
 
@@ -19,7 +19,7 @@ class ChoiceTest(BridgeTest):
         self.assertEqual((rnd.data["preset"], rnd.data["phase"]), ("choice", "open"))
         self.assertEqual(rnd.data["answers"], ["up", "right", "down", "left"])
         self.assertEqual(self.hub.state["round"]["round"], rnd.id)
-        self.assertEqual(rnd.countdown(20), {"seconds": 20})
+        self.assertEqual(rnd.countdown(20)["round"], rnd.id)
 
         for player, key in ((1, "up"), (2, "right"), (3, "up")):
             self.hub.sim.press(player, key)
@@ -47,13 +47,13 @@ class ChoiceTest(BridgeTest):
         )
         self.assertEqual(
             [
-                (i["ev"], i["round"], i["player"], i["answer"], i["key"])
+                (i["type"], i["source"], i["round"], i["player"], i["answer"], i["key"])
                 for i in result["inputs"]
             ],
             [
-                ("input.choice", rnd.id, 1, 1, "up"),
-                ("input.choice", rnd.id, 2, 2, "right"),
-                ("input.choice", rnd.id, 3, 1, "up"),
+                ("choice", "buzzer", rnd.id, 1, 1, "up"),
+                ("choice", "buzzer", rnd.id, 2, 2, "right"),
+                ("choice", "buzzer", rnd.id, 3, 1, "up"),
             ],
         )
         self.assertIs(self.hub.state["tally"]["complete"], True)
@@ -102,7 +102,7 @@ class ChoiceTest(BridgeTest):
         rnd = self.hub.start_scale(min=1, max=5)
         self.assertEqual(rnd.data["scale"]["max"], 5)
         self.hub.sim.press(1, "up")
-        value = self.hub.wait_for("input.value", timeout=TIMEOUT)
+        value = self.hub.wait_for("input", typed("value"), timeout=TIMEOUT)
         self.assertEqual((value["player"], value["value"]), (1, 3))
         rnd.close()
         result = rnd.result(timeout=TIMEOUT)
@@ -124,11 +124,7 @@ class AnonymityTest(BridgeTest):
         self.inputs = Recorder(self.hub)
 
     def numbers_in_inputs(self) -> set:
-        return {
-            m["data"].get("player")
-            for m in self.inputs.messages
-            if m["ev"].startswith("input.")
-        }
+        return {d.get("player") for d in self.inputs.of("input")}
 
     def test_players_who_play_anonymously_give_no_number(self) -> None:
         rnd = self.hub.start_choice(4)
@@ -138,7 +134,9 @@ class AnonymityTest(BridgeTest):
         rnd.close()
         result = rnd.result(timeout=TIMEOUT)
         self.assertEqual(result["counts"], {"3": 5})
-        self.assertEqual(result["anonymous"], {"scope": "players", "answered": 3, "counts": {"3": 3}})
+        self.assertEqual(
+            result["anonymous"], {"scope": "players", "answered": 3, "counts": {"3": 3}}
+        )
         self.assertEqual(
             sorted(i["player"] for i in result["inputs"]), sorted(self.named)
         )
@@ -156,7 +154,9 @@ class AnonymityTest(BridgeTest):
         rnd.close()
         result = rnd.result(timeout=TIMEOUT)
         self.assertEqual(result["counts"], {"4": 5})
-        self.assertEqual(result["anonymous"], {"scope": "round", "answered": 5, "counts": {"4": 5}})
+        self.assertEqual(
+            result["anonymous"], {"scope": "round", "answered": 5, "counts": {"4": 5}}
+        )
         self.assertEqual(result["inputs"], [])
         self.assertEqual(self.numbers_in_inputs(), set())
 
@@ -164,17 +164,38 @@ class AnonymityTest(BridgeTest):
 class BuzzTest(BridgeTest):
     bridge_args = ("--simulate", "2", "--named", "1")
 
+    def test_raise_round_calls_on(self) -> None:
+        self.join(2)
+        rnd = self.hub.start_raise()
+        self.assertEqual(rnd.data["preset"], "raise")
+        self.hub.sim.press(2, "buzz")
+        self.hub.sim.press(1, "buzz")
+        first = self.hub.wait_for("input", typed("raise"), timeout=TIMEOUT)
+        self.assertEqual(first["player"], 2)
+        self.hub.wait_for(
+            "input", typed("raise", lambda d: d["player"] == 1), timeout=TIMEOUT
+        )
+        self.assertEqual(rnd.answering(2)["answering"], 2)
+        rnd.close()
+        result = rnd.result(timeout=TIMEOUT)
+        self.assertEqual(
+            [(x["type"], x["player"]) for x in result["inputs"]],
+            [("raise", 2), ("raise", 1), ("release", 2)],
+        )
+
     def test_buzz_round_with_winner(self) -> None:
         self.join(2)
         rnd = self.hub.start_buzz(answers=4)
         self.assertEqual(rnd.data["preset"], "buzz")
         self.hub.sim.press(2, "buzz")
         self.hub.sim.press(1, "buzz")
-        self.hub.wait_for("input.buzz", lambda d: d["player"] == 1, timeout=TIMEOUT)
+        self.hub.wait_for(
+            "input", typed("buzz", lambda d: d["player"] == 1), timeout=TIMEOUT
+        )
 
         self.assertEqual(rnd.answering(2, 10)["answering"], 2)
         self.hub.sim.press(2, "left")
-        answer = self.hub.wait_for("input.answer", timeout=TIMEOUT)
+        answer = self.hub.wait_for("input", typed("answer"), timeout=TIMEOUT)
         self.assertEqual(
             (answer["player"], answer["answer"], answer["key"]), (2, 4, "left")
         )
@@ -196,8 +217,8 @@ class BuzzTest(BridgeTest):
             ("buzz", None, None, None, 2),
         )
         self.assertEqual(
-            [(i["ev"], i["player"], i.get("rank")) for i in result["inputs"]],
-            [("input.buzz", 2, 1), ("input.buzz", 1, 2), ("input.answer", 2, None)],
+            [(i["type"], i["player"], i.get("rank")) for i in result["inputs"]],
+            [("buzz", 2, 1), ("buzz", 1, 2), ("answer", 2, None)],
         )
 
 
@@ -211,7 +232,10 @@ class RoundEventTest(BridgeTest):
         first.on("*", lambda data, message: of_first.append(message))
         choices_first = []
         first.on(
-            "input.choice", lambda data, message: choices_first.append(data["player"])
+            "input",
+            lambda data, message: (
+                data["type"] == "choice" and choices_first.append(data["player"])
+            ),
         )
 
         self.hub.sim.press(1, "up")
@@ -229,10 +253,11 @@ class RoundEventTest(BridgeTest):
         choices_second = []
 
         def on_second(data, message):
-            choices_second.append(data["player"])
-            seen_second.set()
+            if data["type"] == "choice":
+                choices_second.append(data["player"])
+                seen_second.set()
 
-        second.on("input.choice", on_second)
+        second.on("input", on_second)
         self.hub.sim.press(2, "right")
         self.assertTrue(seen_second.wait(TIMEOUT))
 

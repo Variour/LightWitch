@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptedReady } from './helpers.js';
 
+// bridge.status names a restart of the gateway once.
+const restarts = (t) => t.events('bridge.status').filter((s) => s.restarted).map((s) => s.restarted);
+
 // The hub acts from its own menu (game hub): `did` reports what it did, the
 // bridge takes the new state and keeps the gateway's round; `do` wishes the
 // client's next or previous step.
@@ -114,7 +117,7 @@ test('hub did start: the hub round runs, a join from the hub is admitted with lo
   t.push(hub({ did: 'start', round: 7000, preset: 'scale', anonymous: true, seconds: 20 }));
   await t.tick(50);
   const sc = t.events('round.state').at(-1);
-  assert.deepEqual([sc.preset, sc.anonymous, sc.scale.min, sc.scale.max, sc.scale.red, sc.scale.green], ['scale', true, 1, 10, 3, 8]);
+  assert.deepEqual([sc.preset, sc.anonymous, sc.scale.min, sc.scale.max, sc.scale.colors, sc.scale.show], ['scale', true, 1, 10, null, 'mark']);
   assert.deepEqual(t.events('hub.action').at(-1), { action: 'start', done: true, round: 7000, preset: 'scale', anonymous: true, seconds: 20 });
   await t.run('round.start', { preset: 'pause' });
   t.push(hub({ did: 'start', round: 7001, preset: 'choice', answers: 3 }), { ns: 'game', ev: 'state', round: 7001, seq: 1, type: 'choice', phase: 'open', changed: true, sinceOpenMs: 0, closedAtMs: null });
@@ -126,9 +129,9 @@ test('hub did start: the hub round runs, a join from the hub is admitted with lo
   // A value in the hub's round counts like any.
   t.push({ ns: 'game', ev: 'value', n: 1, round: 7001, v: 2, vseq: 1, t: 900, arr: 1, late: false, rssi: -50, bat: 80 });
   await t.tick(50);
-  assert.equal(t.events('input.choice').at(-1).answer, 2);
+  assert.equal(t.inputs('choice').at(-1).answer, 2);
   // Login closed, a buzzer the hub took in: admitted.
-  assert.equal((await t.run('session.close')).error, undefined);
+  assert.equal((await t.run('session.set', { login: false })).error, undefined);
   t.push(join(3, { hub: true }));
   await t.tick(100);
   assert.ok(t.players().some((p) => p.number === 3));
@@ -139,7 +142,7 @@ test('hub did start: the hub round runs, a join from the hub is admitted with lo
 
 // The hub as the bridge: catalog questions for its log, the group picked at
 // the hub (namespace `hub`).
-test('hub.question goes to a hub within 512 bytes; hub.group follows the hub', async () => {
+test('hub.question goes to a hub within 512 bytes; the group in bridge.status follows the hub', async () => {
   const known = new Set(['z-t-002']);
   const t = await scriptedReady({
     hello: { spaces: { link: 0, game: 0, hub: 0 }, caps: ['hub'] },
@@ -148,9 +151,8 @@ test('hub.question goes to a hub within 512 bytes; hub.group follows the hub', a
   });
   await t.tick(2000);
   const status = (await t.run('state.get')).data.gateway;
-  assert.ok(status.features.includes('hub'));
   assert.equal(status.group, 'Schule/5A');
-  assert.deepEqual(t.events('hub.group'), [{ name: 'Schule/5A' }]);
+  assert.equal(t.events('bridge.status').at(-1).group, 'Schule/5A');
   let res = await t.run('hub.question', { round: 51234, qid: 'z-t-001', question: 'Frage eins?', answers: ['A', 'B', 'C'], correct: 2, category: 'Test', solution: 'Weil.' });
   assert.deepEqual(res.data, { round: 51234, known: false });
   assert.deepEqual(t.sent('hub', 'question').at(-1), { ns: 'hub', cmd: 'question', id: t.sent('hub', 'question').at(-1).id, round: 51234, qid: 'z-t-001', question: 'Frage eins?', answers: ['A', 'B', 'C'], correct: 2, category: 'Test', solution: 'Weil.' });
@@ -172,7 +174,7 @@ test('hub.question goes to a hub within 512 bytes; hub.group follows the hub', a
   assert.equal((await t.run('hub.question', { round: 51238, qid: 'x', question: 'F?', correct: 1 })).error.code, 'bad_args');
   t.push({ ns: 'hub', ev: 'group', name: null });
   await t.tick(50);
-  assert.deepEqual(t.events('hub.group').at(-1), { name: null });
+  assert.equal(t.events('bridge.status').at(-1).group, null);
   assert.equal((await t.run('state.get')).data.gateway.group, null);
 });
 
@@ -229,9 +231,34 @@ test('hub local during the bridge session: it waits, then goes out again with it
   assert.equal(t.sent('game', 'round').length, rounds + 1, 'and its round');
   assert.equal(t.sent('game', 'round').at(-1).round, start.data.round);
   assert.equal(t.events('bridge.status').at(-1).hubLocal, undefined);
-  assert.equal(t.events('gateway.restarted').length, 0, 'the gateway did not restart');
+  assert.equal(restarts(t).length, 0, 'the gateway did not restart');
   // A real restart later still says so.
   t.push(NO_SESSION);
   await t.tick(50);
-  assert.equal(t.events('gateway.restarted').length, 1);
+  assert.equal(restarts(t).length, 1);
+});
+
+test('hub did start raise and did call: the hand line and the turn from the hub', async () => {
+  const t = await withPlayers();
+  t.push(hub({ did: 'start', round: 7100, preset: 'raise' }), { ns: 'game', ev: 'state', round: 7100, seq: 1, type: 'race', raise: true, phase: 'open', changed: true, sinceOpenMs: 0, closedAtMs: null });
+  await t.tick(50);
+  const st = t.events('round.state').at(-1);
+  assert.deepEqual([st.round, st.preset, st.answering, st.hub], [7100, 'raise', null, true]);
+  t.push({ ns: 'game', ev: 'value', n: 2, round: 7100, v: 1, vseq: 1, t: 900, arr: 1, late: false, rssi: -50, bat: 80 });
+  await t.tick(50);
+  assert.deepEqual(t.inputs('raise').map((i) => [i.player, i.rank]), [[2, 1]]);
+  t.push(hub({ did: 'call', round: 7100, n: 2 }), { ns: 'game', ev: 'value', n: 2, round: 7100, v: null, vseq: 2, t: 900, arr: 0, late: false, rssi: -50, bat: 80 });
+  await t.tick(50);
+  assert.deepEqual(t.events('hub.action').at(-1), { action: 'call', done: true, round: 7100, player: 2 });
+  assert.equal(t.events('round.state').at(-1).answering, 2);
+  assert.deepEqual(t.inputs('release').map((i) => i.player), [2]);
+});
+
+test('help key: a game help line and a fleet status with help, each number once', async () => {
+  const t = await withPlayers();
+  t.push({ ns: 'game', ev: 'help', n: 1, mac: MAC(1), seq: 9 }, { ns: 'game', ev: 'help', n: 1, mac: MAC(1), seq: 9 });
+  t.push({ ns: 'fleet', ev: 'status', mac: MAC(7), n: null, state: 'active', bat: 50, help: 3 }, { ns: 'fleet', ev: 'status', mac: MAC(7), n: null, state: 'active', bat: 50, help: 3 });
+  t.push({ ns: 'fleet', ev: 'status', mac: MAC(8), n: null, state: 'active', bat: 50, help: 0 });
+  await t.tick(50);
+  assert.deepEqual(t.inputs('help'), [{ buzzer: MAC(1), player: 1 }, { buzzer: MAC(7), player: null }]);
 });

@@ -14,7 +14,7 @@ see "Scenes and direct mode"). Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
-Builds with `FEATURE_GAME=1` (esp32c5 and the hubs esp32c5-hub,
+Builds with `FEATURE_GAME=1` (esp32c5, esp32c6 and the hubs esp32c5-hub,
 esp32s3-hub) have the link; the lamp builds esp32c3, esp32dev and esp32s3
 do not.
 
@@ -34,14 +34,22 @@ do not.
   a participant in a session: its link answers, it stays a participant (a
   laptop it charges on cannot take it over). A hub shows the program's name
   from `"client":"game-console"` (printable ASCII, up to 23 characters) in its
-  Info sheet. Its reply
+  Einstellungen. `"mode"` (since 2026-12-12, optional) names how the program
+  uses the devices ([glossary](glossary.md), "Modes"): `"presentation"`,
+  `"showtime"` or `"api"`; a quiz console sends `presentation` or `showtime`,
+  any other program `api`. The hub reads `"powerpoint"` as `presentation`,
+  and a hello without a known mode as `api`, or as `showtime` from the
+  client `game-console`. It shows the mode in its header
+  and writes it into the session log's folder name ([hub.md](hub.md),
+  "Session log"). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
   open for the whole session (see "Goodbye"), `"room"` (since 2026-12-10)
-  for the room colour in the `session` line (see "Room colour"), and on a
-  hub `"hub"` for the
+  for the room colour in the `session` line (see "Room colour"), `"raise"`
+  (since 2026-12-15) for `raise` in `game round` and the `help` line (see
+  "Melden" and "Help key"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"` in `caps` (since 2026-12-10, see "`hub` (hub as bridge)"). From firmware 1.0.0 the reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
@@ -77,10 +85,14 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 |---|---|
 | `no_hello` | `game` or `fleet` without a `link hello` |
 | `unsupported` | `config ap` on a device that runs a fallback AP (every board except the Buzzerboard) |
-| `store_failed` | the WiFi list or the charge target could not be saved |
-| `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
+| `store_failed` | the WiFi list, the charge target or a Hall calibration could not be saved |
+| `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs, the key is still being measured (`hall-cal`) or a test sound plays (`sound`) |
 | `no_usb` | `test charge` without USB power and a charger |
-| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `no_hall` | `test hall` and `hall-cal` on a device without Hall keys, or for a key whose sensor does not answer |
+| `no_sound` | `test sound` on a device without a piezo |
+| `no_readings` | `test hall-cal`: the sensor stopped delivering readings for 15 s |
+| `cal_incomplete` | `test hall-cal` `save` before `rest` and `pressed` were measured on this link |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/hall/hall-cal/sound` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
@@ -201,7 +213,7 @@ device sends none.
 |---|---|
 | `frei` (default, may be left out) | keep the key mapping in use; they never offer or switch by themselves |
 | `waehlen` | offer a new orientation, Enter takes it (see above) |
-| `auto` | follow their orientation by themselves after 2 s; `liegend` keeps the mapping |
+| `auto` | follow their orientation by themselves after 1 s; `liegend` keeps the mapping |
 | `hochkant`, `quer`, `liegend` | every device takes this orientation's key mapping at once, without turning or Enter (owner, 2026-12-07: the console sets it for everyone, e.g. "lay down" or "take it in your hand"). Until a device stands in it, it is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer` and takes its own mapping. |
 | `fest` | the key mapping in use when the round opens stays for the whole round |
 
@@ -220,11 +232,15 @@ device sends none.
   devices down. Like type, keys and scale, `hold` and `allow` are fixed for a
   running round (`round_fixed`); a new request takes a new round id.
 - A device that does not stand in the requested orientation, also between
-  rounds: the status dot pulses slowly white. While a round is announced or
-  open it is locked as well: key LEDs, ring and column off (provisional). A
-  closed round shows its result in any orientation. The moment it comes to
-  stand in it, the ring glows green for 1 s. The console sees who meets the
-  request from `lage` in the `device` lines.
+  rounds: the status dot pulses slowly white, and one white light runs
+  around the ring once per 1.4 s in the direction to turn the device
+  (clockwise from `hochkant` to `quer`); to or from `liegend` the ring
+  pulses white. While a round is announced or open it is locked as well:
+  key LEDs and column off. A closed round shows its result in any
+  orientation. The moment it comes to stand in it, the ring glows green for
+  1 s; between rounds Enter then pulses white until it is pressed, as the
+  confirmation for the console's turn message. The console sees who meets
+  the request from `lage` in the `device` lines.
 - Only a known orientation that does not match locks a device. A device
   without a known orientation (no sensor, or none accepted yet) is never
   locked; its inputs carry no `lage`.
@@ -258,8 +274,8 @@ device sends none.
 
 Optional. Sets the round's input rule instead of the preset of `type`
 (docs/game-building-blocks.md). The bridge sends it to the devices as
-`QuizRules` (message type 47) after each `QuizState`; devices without it
-run the preset.
+`QuizRules` (message type 47) with each `QuizState` of a burst and every
+2 s after one; devices without it run the preset.
 
 `{"ns":"game","cmd":"round","round":23424,"type":"choice","phase":"open","keys":{"buzz":"white","enter":"white"},"input":{"mode":"pick","values":{"buzz":1,"enter":2}}}`
 
@@ -342,8 +358,9 @@ own:
 
 `{"ns":"game","ev":"key","n":4711,"anon":true,"round":23417,"key":"up","kseq":3,"mark":["red","blue"]}`
 
-- `mark` lists one colour, or two: then the ring shows the first on the lower
-  left and upper right corner, the second on the other two. Draw such a pill
+- `mark` lists one colour, or two: then the ring shows the first on its
+  upper right and lower left quarter (rev 1: those corners), the second on
+  the other two. Draw such a pill
   in both colours.
 - Colours: `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`. The bridge
   gives each colour alone first, then pairs of two, unique in the round; past
@@ -352,8 +369,8 @@ own:
   round, like the pseudonym.
 - In the mode `hidden` a device that plays anonymously by its own choice
   carries its mark in its `key` lines with the number and `"hidden":true`.
-- On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
-  `QuizState` page of the round.
+- On the radio the bridge sends the marks as `QuizMarks` (type 62) with each
+  `QuizState` page of a burst and every 2 s after one.
 
 ### Room colour (`color` in the `session` line, owner, 2026-12-10)
 
@@ -444,9 +461,9 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
 - Firmware before 2026-12-08 still answers: its `value` lines end with `"teacher":true` and carry `"arr":0`. Leave them out of every count, score, race and result. `tally` lines leave them out.
-- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
+- A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### Goodbye from a device (`game` event `bye`, owner 2026-12-10)
@@ -460,6 +477,41 @@ and players come and go with the power key. A member that goes says so:
 - While a round is announced or open, or a device is in direct mode, the gateway leaves its channel for invites only every 3 s instead of every 300 ms.
 - On the radio the `QuizStatus` header `flags`, see [mesh-compatibility.md](mesh-compatibility.md).
 - `link hello` lists `"latejoin"` in `caps`.
+
+### Melden (`raise` in `game round`, owner 2026-12-15)
+
+Raising hands in a normal lesson: a race round with `"raise":true`, the
+key `buzz` alone, without `firstOnly` and `input`; anything else gets
+`bad_field` `raise` ("only for race with keys buzz alone").
+
+`{"ns":"game","cmd":"round","round":812,"type":"race","phase":"open","keys":{"buzz":"white"},"raise":true}`
+
+- Buzz raises the hand: a `value` line with `"v":1` and `arr`, the place
+  in the order of arrival. The centre key held 1 s puts it down: `"v":null`,
+  `"arr":0`. Raised again, it gets a new `arr` at the end of the line.
+- `game answering` calls a device on: its hand goes down (`"v":null`), it
+  shows green and raises no hand until `answering` names another device
+  or 0. `ms` is not needed.
+- The device shows a raised hand white until the gateway echoes it, then
+  yellow; the next in line also lights the column yellow. The others show
+  a dim yellow ring.
+- The `state` line carries `"raise":true`. On the radio bit 0 of `flags2`
+  in `QuizState`; the echo of a raised hand is its place in line, 1-126
+  (1 = next), see [compatibility.md](compatibility.md#quizstate-flags2).
+- A new round takes every hand down.
+
+### Help key (`game help`, owner 2026-12-15)
+
+A device's help key (R1 on Rev 2, Up and Down held 2 s on Rev 1, see
+[hub.md](hub.md#help-key)) marks a problem with a running number 1-255.
+
+- A member of the session: one line per number,
+  `{"ns":"game","ev":"help","n":7,"mac":"aa:bb:cc:dd:ee:ff","seq":12}`.
+- Outside the session the device's fleet `status` line carries `help`
+  (see "`status` event").
+- The device sends the number in its status for 60 s, at once and twice
+  more in a session; a second press within 10 s makes no new number. Take
+  each number of a device once.
 
 ### The hub's own actions (`game hub`, owner 2026-12-07)
 
@@ -481,6 +533,7 @@ carry them out in the console.
 | `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
 | `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round |
 | `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
+| `{"ns":"game","ev":"hub","did":"call","round":51234,"n":7}` | called number 7 on in a `raise` round (`game answering`); `"n":0` for nobody |
 | `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
 | `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
@@ -497,6 +550,7 @@ Presets of `did start`:
 | `choice`, `answers` 3 | Up green, Right blue, Down red |
 | `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
 | `buzz` | race on the buzz key (white); never `anonymous` |
+| `raise` | Melden: race on the buzz key with `raise` (see "Melden"); never `anonymous`, no `seconds` |
 | `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
 | `pick`, `count`, `cols` | a pick round over the figures on the hub's card (see "Pick rounds and avatars"); the hub does not count it as a round |
 
@@ -643,11 +697,55 @@ While it runs:
   Enter glows white at 40 % once a value is set; the ring shows the
   confirmed value as in every scale. Without Enter no value goes out. On the
   radio the scale's `keyMask` holds Enter as well.
-  `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"confirm":"enter"}`
+  `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"confirm":"enter"}`
+
+### The scale's column (`colors`, `mark`, `gaps` in `game round`)
+
+Owner, 2026-11-14 ("LED-Leiste"). They replace `redMax` and `greenMin` of
+the gateway protocol.
+
+`{"ns":"game","cmd":"round","round":23419,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"colors":[{"from":0,"to":10,"color":["#ff0000","#00ff00"]}],"gaps":true}`
+
+| Field | Values | Left out |
+|---|---|---|
+| `min`, `max` | `min` 0-98, `max` above it and at most 99, at most 41 values (`bad_field`, "max - min + 1 must be <= 41") | required |
+| `colors` | 1 zone up to one per value: `{"from","to","color"}` within `min`-`max` without overlaps; `color` one `#rrggbb` or a list of 1-41 spread evenly from `from` to `to` | lilac (RGB 160, 0, 255) for the 0 of a scale from 0, the other values the rainbow below spread from red to blue |
+| `mark` | `true`: only the own value lights; `false`: every value up to it | `false` for `min` 0, else `true` |
+| `gaps` | `true`: the first LED of each group of two or more LEDs stays dark | `false` |
+
+- `bad_field` for `colors`: "colors must be a list of zones {from, to,
+  color}", "colors takes 1 zone up to one per value", "a zone is {from, to,
+  color}", "a zone runs from min-max to from-max", "color must be #rrggbb or
+  a list of them", "color lists 1-41 colours", "zones overlap"; with
+  `display` `rainbow` "rainbow takes its own colours". `mark` and `gaps`:
+  "mark must be true or false", "gaps must be true or false". All four only
+  for `scale` (`bad_field`, "only for scale"); fixed for a running round
+  like the other scale fields (`round_fixed`).
+- A value outside every zone keeps its default colour. The gateway raises
+  every colour to full strength (its largest channel to 255): dark and
+  bright come from the levels below, so a gradient differs by hue and
+  white.
+- Column, every scale: each value glows in its colour at 10 % (with
+  `gaps` the first LED of each group dark), the own value at 50 %, pulsing
+  down to 25 % until confirmed. A scale from 0 gives the 0 its own LED
+  (LED1 in reading direction); it lights at 50 % while 0 is the value and
+  stays at 10 % once a value above it is chosen, also when filling. With
+  `mark` false every value below the own one lights at 50 % in its own
+  colour.
+- Up to as many values as the column has LEDs (21 on rev 2, 24 on rev 1)
+  each value lights its group of LEDs, the groups differ by at most one
+  LED. With more values (up to 41) the value sits at value · (LEDs - 1) /
+  (values - 1): the nearest LED lights at 50 % and, while the value lies
+  between two LEDs, the neighbour on its side at 25 % (0-30 on 21 LEDs:
+  LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to the
+  value at 50 %, the upper one of the two around it at 25 %.
+- On the radio: `QuizState` `scaleLook` (bit 0 mark, bit 1 gaps, bit 2 own
+  colours) and, with `colors`, a `QuizPalette` frame with one colour per
+  value after each state (see mesh-compatibility.md).
 
 ### Start value of a scale (`start` in `game round`)
 
-`{"ns":"game","cmd":"round","round":23424,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"start":0}`
+`{"ns":"game","cmd":"round","round":23424,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"start":0}`
 
 | `start` | First tap |
 |---|---|
@@ -657,8 +755,8 @@ While it runs:
 - Only for a zone scale with keys (`bad_field`, "only for scale with keys
   and zones"), within `min`-`max` (`bad_field`, "start must be min-max").
   Fixed for a running round like the other scale fields (`round_fixed`).
-- Before the first tap the column shows `start` steadily in its zone
-  colour; the device reports nothing until a tap. Count a device without a
+- Before the first tap the column shows `start` steadily in its colour;
+  the device reports nothing until a tap. Count a device without a
   value as `start`.
 - With `"confirm":"enter"`, Enter glows from the open on and logs in the
   value shown, also `start` itself.
@@ -667,72 +765,73 @@ While it runs:
 
 ### Rainbow scale (`display` in `game round`)
 
-`{"ns":"game","cmd":"round","round":23420,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":1,"max":24,"display":"rainbow"}`
+`{"ns":"game","cmd":"round","round":23420,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":1,"max":21,"display":"rainbow"}`
 
 | `display` | Scale |
 |---|---|
-| `zones` (default, may be left out) | as in the gateway protocol: `redMax` and `greenMin`, the column in the zone colour |
-| `rainbow` | 24 steps in the rainbow colours below, for estimates: `min` 1 and `max` 24, no `redMax` and `greenMin` |
+| `zones` (default, may be left out) | `min`-`max` with `colors`, `mark` and `gaps` (see "The scale's column") |
+| `rainbow` | 21 steps in the rainbow colours below, for estimates: `min` 1 and `max` 21, no `colors` |
 
 - Only for `scale` (`bad_field`, "only for scale"; "display must be zones or
-  rainbow"). `rainbow` takes `min` 1 and `max` 24 (`bad_field`, "rainbow
-  takes min 1 and max 24") and no `redMax` or `greenMin` (`bad_field`,
-  "omit redMax and greenMin for rainbow"). Fixed for a running round like
-  the other scale fields.
-- The value is the step, 1-24; step 1 is where the column starts in reading
-  direction (from LED1 in `hochkant`).
-- Resolution: `correct` 1-24 in phase `closed`, the right step (`bad_field`,
-  "correct must be 1-24, in phase closed").
+  rainbow"). `rainbow` takes `min` 1 and `max` 21 (`bad_field`, "rainbow
+  takes min 1 and max 21") and no `colors` (`bad_field`, "rainbow takes its
+  own colours"); `mark` (default true) and `gaps` as in every scale. Fixed
+  for a running round like the other scale fields.
+- The value is the step, 1-21; step 1 is where the column starts in reading
+  direction (from LED1 in `hochkant`). Each step lights its group of column
+  LEDs: one on rev 2, one or two on rev 1 (21 steps over 24 LEDs).
+- Resolution: `correct` 1-21 in phase `closed`, the right step (`bad_field`,
+  "correct must be 1-21, in phase closed").
 - On the radio: bit 2 of the `QuizState` header `flags`; `correct` carries
   the right step.
-- Device, open: the whole column shows the rainbow at 20 % of the
+- Device, open: the whole column shows the rainbow at 10 % of the
   brightness, Up and Down white at 40 %. Before the first tap no step is
-  chosen; the first tap sets step 13 (Up) or 12 (Down), as in every scale.
+  chosen; the first tap sets step 11, the middle, as in every scale.
   Holding Up or Down steps on after 400 ms, once per 120 ms (in every scale
-  round). The chosen step shows like a chosen answer: steady white until
-  confirmed, then a pulse between white and its colour, and the ring in its
-  colour. `firstOnly` works as in every scale.
+  round). The chosen step shows like a chosen answer at 50 %: steady white
+  until confirmed, then a pulse between white and its colour, and the ring
+  in its colour. `firstOnly` works as in every scale.
 - Device, result: the right step pulses between white and its colour. On
-  the right step the device celebrates (see the display below), then its
-  ring stays green. One step off: the own step in its colour and one soft
+  the right step the device celebrates (see the display below), and its
+  ring shows the right result (green waves clockwise). One step off: the own step in its colour and one soft
   green pulse of the ring. Further off: the own step in orange red (the
   "wrong" colour).
 
-The 24 colours (RGB at full brightness; the device scales them to its
-brightness, the console's screen and the slides use them as they are):
+The 21 colours, hue 0-230° (red to blue) in even steps (owner,
+2026-11-14; RGB at full brightness; the device scales them to its
+brightness, the console's screen and the slides use them as they are). A
+scale's default colours follow the same rule for its number of values:
+value k of n at hue 230 · k / (n - 1), the 0 of a scale from 0 lilac.
 
 | Step | RGB | Hex |
 |---|---|---|
 | 1 | 255, 0, 0 | `#ff0000` |
-| 2 | 255, 52, 0 | `#ff3400` |
-| 3 | 255, 103, 0 | `#ff6700` |
-| 4 | 255, 155, 0 | `#ff9b00` |
-| 5 | 255, 207, 0 | `#ffcf00` |
-| 6 | 251, 255, 0 | `#fbff00` |
-| 7 | 200, 255, 0 | `#c8ff00` |
-| 8 | 148, 255, 0 | `#94ff00` |
-| 9 | 96, 255, 0 | `#60ff00` |
-| 10 | 44, 255, 0 | `#2cff00` |
-| 11 | 0, 255, 7 | `#00ff07` |
-| 12 | 0, 255, 59 | `#00ff3b` |
-| 13 | 0, 255, 111 | `#00ff6f` |
-| 14 | 0, 255, 163 | `#00ffa3` |
-| 15 | 0, 255, 214 | `#00ffd6` |
-| 16 | 0, 244, 255 | `#00f4ff` |
-| 17 | 0, 192, 255 | `#00c0ff` |
-| 18 | 0, 140, 255 | `#008cff` |
-| 19 | 0, 89, 255 | `#0059ff` |
-| 20 | 0, 37, 255 | `#0025ff` |
-| 21 | 15, 0, 255 | `#0f00ff` |
-| 22 | 67, 0, 255 | `#4300ff` |
-| 23 | 118, 0, 255 | `#7600ff` |
-| 24 | 170, 0, 255 | `#aa00ff` |
+| 2 | 255, 49, 0 | `#ff3100` |
+| 3 | 255, 98, 0 | `#ff6200` |
+| 4 | 255, 147, 0 | `#ff9300` |
+| 5 | 255, 196, 0 | `#ffc400` |
+| 6 | 255, 244, 0 | `#fff400` |
+| 7 | 217, 255, 0 | `#d9ff00` |
+| 8 | 168, 255, 0 | `#a8ff00` |
+| 9 | 119, 255, 0 | `#77ff00` |
+| 10 | 70, 255, 0 | `#46ff00` |
+| 11 | 21, 255, 0 | `#15ff00` |
+| 12 | 0, 255, 28 | `#00ff1c` |
+| 13 | 0, 255, 77 | `#00ff4d` |
+| 14 | 0, 255, 125 | `#00ff7d` |
+| 15 | 0, 255, 174 | `#00ffae` |
+| 16 | 0, 255, 223 | `#00ffdf` |
+| 17 | 0, 238, 255 | `#00eeff` |
+| 18 | 0, 189, 255 | `#00bdff` |
+| 19 | 0, 140, 255 | `#008cff` |
+| 20 | 0, 91, 255 | `#005bff` |
+| 21 | 0, 42, 255 | `#002aff` |
 
 ### Tilt as the source of a scale (`via` in `game round`)
 
-`{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":24,"display":"rainbow"}`
+`{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":21,"display":"rainbow"}`
 
-`{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10,"redMax":3,"greenMin":7}`
+`{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10}`
 
 | `via` | Value |
 |---|---|
@@ -743,7 +842,7 @@ brightness, the console's screen and the slides use them as they are):
   tilt"). With `tilt`, `keys` is the empty object `{}` (`bad_field`,
   "scale with via tilt takes no keys"), without `confirm` (`bad_field`,
   "only for scale with keys") and without `"firstOnly":true` (`bad_field`,
-  "not with via tilt"). Zones and rainbow work as in every scale. Fixed for
+  "not with via tilt"). Colours and rainbow work as in every scale. Fixed for
   a running round like the other scale fields (`round_fixed`).
 - Hold the device upright in front of you and turn it in its own plane
   like a steering wheel: fully left (-90 degrees) is `min`, fully right
@@ -760,10 +859,9 @@ brightness, the console's screen and the slides use them as they are):
 - The orientation at the open stays for the round, as with `hold` `fest`:
   no change animation, the column keeps its reading direction.
 - Display, open: the whole column glows at 20 % in the colour of the own
-  value (its rainbow step, or its zone colour), a white LED marks the
-  value's place (the rainbow step, or the top of the zone scale's fill), and
-  the ring takes the colour once the bridge confirmed the value. Closed: as
-  in every scale.
+  value, white LEDs mark the value's place (its group, or the nearest LED
+  with more values than LEDs), and the ring takes the colour once the
+  bridge confirmed the value. Closed: as in every scale.
 - Devices without an orientation sensor take no part.
 - The key mapping in use at the open stays for the round, and the device
   offers no new orientation (hold `frei`) while it runs.
@@ -813,10 +911,11 @@ without a choice.
   again changes nothing. Send it again after a bridge restart. Release it
   where the players should look, e.g. on the standings slide.
 - Device: while released and no round is open, holding the centre key shows
-  the device's last questions on its column, one LED per question: the
-  oldest where the column starts in reading direction (LED1 in `hochkant`),
-  the newest on top. Letting go shows the normal display again. With more
-  questions than the 24 LEDs of the column it shows the newest 24. In an
+  the device's last questions on its column, one of its 21 places per
+  question (rev 2: one LED, rev 1: one or two of its 24): the oldest where
+  the column starts in reading direction (LED1 in `hochkant`), the newest
+  on top. Letting go shows the normal display again. With more than 21
+  questions it shows the newest 21. In an
   open round, and on the race device that answers, the centre key works as
   before. While the device offers a new orientation (hold `waehlen`), the
   centre key only takes it when let go, and the review does not show. The
@@ -850,28 +949,34 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
-| `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
+| `choice` | answer keys white at 40 %; the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
+| `scale` | Up and Down white at 40 %; the column shows the scale at 10 % | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at 50 %; the ring glows steadily in its colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
 - With `firstOnly` the other answer keys (Up and Down in `scale`) go dark
   once the device has sent its answer.
 - `choice` after closing: the given key yellow at 20 %, the ring warm white
   (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key steady
-  green at 60 %; the own key pulses green (right, with the celebration) or
-  orange red (wrong, one wave around the ring); without an answer the ring
-  shows violet (RGB 120, 0, 255). The countdown no longer runs on the
-  column in `choice`.
+  green at 60 %; the own key pulses in its colour. The ring shows the
+  result until the next state, the same on every board (owner, 2026-11-14;
+  clockwise means good, counterclockwise no or nothing): 80 ms in the full
+  colour, then over 0.3 s into a wave. Right: green at 50 %, two brighter
+  spots at 75 % turn clockwise once per second, each LED sways slightly
+  (after the celebration). Wrong: orange red, half as bright, one spot
+  counterclockwise once per 3.2 s. No answer: violet (RGB 120, 0, 255) at
+  40 %, one spot at 60 % slowly counterclockwise once per 4 s. A moving
+  spot follows the angle of the ring LEDs and fades between the two LEDs
+  around it. The countdown no longer runs on the column in `choice`.
 - The chosen key and the ring stay after the round closes, until the result:
-  `winner` in `race` (the winner's ring and column
-  green, or the column "wrong" with `verdict` `wrong`).
+  `winner` in `race` (the winner's column green and the right result on
+  the ring, or the column "wrong" with `verdict` `wrong`).
 - "Wrong" (a wrong answer, a race winner rated wrong) is no punishment: the
   column shows orange red, RGB 128, 40, 0 (`#802800`), half as bright as the
   green of a right answer (RGB 0, 255, 0), both scaled to the brightness.
 - Celebration: a device that answered right (`choice` with `correct`) and
   the race winner celebrate for 2 s: a bright head runs up the column twice
   (once per second, in reading direction) and leaves it green, the ring
-  pulses softly between green and white. Then the result shows.
+  shows the right result. Then the result shows.
 - Race start: no countdown. With `openInMs` the device stays dark until the
   announced start, then the ring lights. Use `openInMs` of at least 200 ms
   (the bridge repeats a new state after 50 and 150 ms): every device then
@@ -1025,10 +1130,29 @@ colours and pulsing), up to 6 per line:
   under the frame (dimmed while it is not the device's own), the ring the
   frame's colour mark. Taking an avatar lights the ring green for 1 s and
   the look at full brightness. Between rounds a device with an avatar and a
-  look lets its column breathe softly in that look.
+  look lets its column breathe softly in that look; a device without one
+  breathes in its own colours as in standby (owner, 2026-12-15).
 - On the radio the bridge sends the looks as `QuizLooks` (type 64) after
-  each `QuizState` page of an idle state or a pick round.
+  each `QuizState` page of a pick round; in an idle state with each page of
+  a burst, every 2 s and after a look changed.
 - `link hello` lists `"avatar"` in `caps`.
+
+## Roles (`caps` "role")
+
+The roles of a device for the session (#573, docs/glossary.md: Bediener,
+Kind), from the bridge's `player.set` or from the hub's device card:
+
+`{"ns":"game","cmd":"role","n":7,"operator":true,"kid":false}` → `{"ns":"game","ev":"role","n":7,"operator":true,"kid":false}`
+
+- `operator` and `kid` are each optional; one left out stays.
+- Only a device that plays visibly and is not the teacher device operates;
+  else `bad_field` on `operator`. A device that turns anonymous or becomes
+  the teacher device stops operating.
+- `device` lines carry `"operator":true` and `"kid":true`, left out while
+  false; a role set at the hub comes as a new `device` line.
+- The roles stay with the device through renumbering and end with its
+  release or the session.
+- `link hello` lists `"role"` in `caps`.
 
 ## Scenes and direct mode (`caps`)
 
@@ -1066,7 +1190,7 @@ drawn bottom to top over a dark device (`[]` keeps every LED dark):
 | Field | Values |
 |---|---|
 | `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys among `up`, `right`, `down`, `left`, `enter`; all five in `game scene`. `all`: column, ring, dot and those keys |
-| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring corners clockwise from the upper right: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
+| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring places clockwise from the top: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
 | `color` | `#rrggbb` (either case). In `game round` also `$choice` (the direction colour of the own answer's key; nothing without an own answer) and `$key` (zone `keys` only: each key in its direction colour, see "Answer keys") |
 | `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: (value - min + 1) / (max - min + 1) for the device's value, before the first tap its start value |
 
@@ -1175,7 +1299,7 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
 ### `game direct` (cap `direct`)
 
 `{"ns":"game","cmd":"direct","id":8,"n":3,"on":true}` →
-`{"ns":"game","ev":"direct","id":8,"n":3,"on":true,"layout":{"column":24,"ring":4,"dot":1,"keys":["up","right","down","left","enter"]}}`
+`{"ns":"game","ev":"direct","id":8,"n":3,"on":true,"layout":{"column":21,"ring":8,"dot":1,"keys":["up","right","down","left","enter"]}}`
 
 | Field | Values |
 |---|---|
@@ -1196,7 +1320,22 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
   session, a release and a gateway restart end direct mode too (a device
   leaves it 5 s after the gateway last named it); the bridge sends it again
   after `link hello`.
-- `layout`: the zones of the device, `keys` in the order of `game leds`.
+- `layout`: the zones of `game leds`, `keys` in its order. The layout is
+  the same on every board: the column's 21 places and the ring's 8 places.
+  Rev 2 shows one place per LED; rev 1 spreads the 21 places over its 24
+  column LEDs and shows two ring places on each corner (their mean).
+
+Many devices at once: `n` as a list of 1-60 numbers, one line for all of
+them.
+
+`{"ns":"game","cmd":"direct","id":9,"n":[3,4,7],"on":true}` →
+`{"ns":"game","ev":"direct","id":9,"on":true,"failed":[{"n":7,"code":"anonymous"}],"count":2,"layout":{…}}`
+
+- Each device as with one `n`; `count` the devices switched, `failed` up to
+  8 devices with their error code (`anonymous`, `busy`, `no_session`).
+- Without a session the whole line gets `no_session`.
+- `layout` as for one device: every device in direct mode has the same
+  zones.
 
 ### `game leds` (cap `direct`)
 
@@ -1208,8 +1347,8 @@ The whole picture of a device in direct mode.
 |---|---|
 | `n` | required: a device in direct mode (`bad_phase`, "n is not in direct mode") |
 | `fill` | `#rrggbb` for every LED |
-| `column` | `#rrggbb`, or a list of 1-24 from LED1 at the bottom |
-| `ring` | `#rrggbb`, or a list of 1-4: lower left, upper left, upper right, lower right |
+| `column` | `#rrggbb`, or a list of 1-21 places from the bottom |
+| `ring` | `#rrggbb`, or a list of 1-8 places, 45° apart: 0 at the top, then clockwise (rev 1: 0 and 1 upper right, 2 and 3 lower right, 4 and 5 lower left, 6 and 7 upper left) |
 | `dot` | `#rrggbb` |
 | `keys` | object `up`, `right`, `down`, `left`, `enter` → `#rrggbb` |
 
@@ -1255,7 +1394,7 @@ The beat of a device in direct mode, timed and rated on the device.
 
 - The column fills over each period in `color` from `base` to full, over
   the picture of `game leds`: from LED1, or with `center` from both ends to
-  the middle. The target is white: with `up` the upper ring corners, with
+  the middle. The target is white: with `up` the ring LEDs above the buzz key, with
   `center` the middle of the column until the fill reaches it. After each
   rated press the ring shows the rating for 220 ms (perfect green, good
   yellow, miss and double the orange red of a wrong answer).
@@ -1263,8 +1402,8 @@ The beat of a device in direct mode, timed and rated on the device.
   now and takes the new one from the next full moment; a beat that does not
   run starts now. Its first full moment comes one period after the start.
 - Each line counts once on the device, also when the gateway repeats it.
-  The gateway sends it at once, twice more 40 ms apart, and with every
-  beat and hold after every `QuizState`.
+  The gateway sends it at once and with every beat and hold after every
+  `QuizState`.
 - `bad_field` names the field. Reply only to a line with `id`:
   `{"ns":"game","ev":"beat","id":10,"n":3}`.
 
@@ -1390,6 +1529,15 @@ The beat of a device in direct mode, timed and rated on the device.
     edge fades over two LEDs, an edge LED switches on at 2 steps or more.
 - The battery level shows only on a key press: outside a session the centre
   key (every board) or R2 (side keys) shows it on the column for 3 s.
+- Every key hold fills the column white while it is held (owner,
+  2026-12-15), in two lengths: 1 s for the centre key taking an answer back,
+  a teacher device's command and R2 bringing the configured brightness back;
+  3 s for Buzz + centre key leaving the session and L1 + R2 opening the
+  maintenance AP. In a session it fills in reading direction, otherwise from
+  LED1. When a hold goes off the column shows white for 0.3 s.
+- The power key held on battery counts down instead (owner, 2026-12-15): the
+  whole column lights white and shrinks from both ends to the middle over
+  3 s; then the LEDs stay dark and letting go switches the device off.
 - Every view of the battery level (key press, charging, full, switched off)
   runs as one even gradient from red at LED1 to green, at every brightness:
   it shows at 4 LED steps or more, and each LED shows its colour as it is
@@ -1469,7 +1617,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   and not reported as an error (up to 4.25 V).
 - `ap`: the maintenance AP (SSID = device name, password = the AP password
   from the device config) for `minutes` (1-60, default 10), on the current
-  radio channel. Buzzerboard only; it has no fallback AP. Holding L1 + R1 for
+  radio channel. Buzzerboard only; it has no fallback AP. Holding L1 + R2 for
   3 s in active state opens it for 10 minutes as well. While it is open the
   status LED pulses blue slowly.
 - `look`: the device's own colours on the score column, 24 `"#rrggbb"`
@@ -1508,6 +1656,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"fleet","cmd":"ap","id":8,"mac":"02:00:00:00:00:11"}` | that device opens its maintenance AP for 10 minutes |
 | `{"ns":"fleet","cmd":"brightness","id":9,"level":8}` | every device sets its LED brightness |
 | `{"ns":"fleet","cmd":"volume","id":10,"level":6}` | every device with a sounder sets its volume (cap `sound`) |
+| `{"ns":"fleet","cmd":"op","id":11,"op":"identify","arg":10,"targets":["02:00:00:00:00:11"]}` | a device op of the hub's menus, to the listed devices or every device |
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
@@ -1515,7 +1664,7 @@ devices act once per nonce within 30 s. Devices with a mesh route send the
 commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
 with a detected touch chip act on fleet commands, and every hub build acts
 on `update`, with its own firmware file. In a game session devices act only
-on `brightness` and `volume`.
+on `brightness`, `volume` and `op`.
 
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
@@ -1580,6 +1729,42 @@ on `brightness` and `volume`.
   follows the brightness, at least 2) and the reply is `sent` as well; the
   other fleet commands still get `session_active`. Devices outside the
   session only get it while they listen on that channel.
+- `op`: the device ops the hub sends from its device menus, with the same
+  frame. `op` one of `identify` (`arg` seconds of blinking, 0 stops),
+  `light` (`arg` 0 dark, 1 lit), `role` (`arg` 1 teacher device, 0 player;
+  the device follows this gateway's room), `anonymous` (the device plays
+  anonymously in its session), `lage` (`arg` 1 `hochkant`, 2 `quer`,
+  3 `quer-links`, 4 `liegend`, 0 the rounds decide), `park` (`arg` 1
+  parked, 0 back), `reboot`, `info`, `autoupdate` (`arg` 1 on, 0 off),
+  `equip` (`arg` the entry, 1 side keys; `value` 1 fitted, 0 not), `save`
+  (`arg` power saving 0 off, 1 gentle, 2 strong), `join` (the device joins
+  this bridge's session without a key press), `move` (as `join`, also from
+  another session, which it leaves first) or `forget` (the device deletes
+  its network key and restarts). `arg` 0-255 and `value` 0-65535, both
+  default 0. `targets`: up to 32 MACs, without it every device; `join`,
+  `move` and `forget` only with `targets`, `join` and `move` only in a
+  session (`no_session`). Also during a session. The bridge does not
+  apply an op to itself. The devices answer every op but `reboot`, `join`,
+  `move` and `forget` with an `info` line.
+
+### `info` event
+
+What a device reports about itself: its answer to an `op`, and once 2-6 s
+after it starts. Only from devices in radio range of the bridge.
+
+`{"ns":"fleet","ev":"info","mac":"02:00:00:00:00:11","n":12,"name":"Kiwi","teacher":false,"anonymous":false,"dark":false,"parked":false,"session":true,"identify":false,"usb":false,"autoUpdate":true,"lage":"hochkant","lageSet":null,"uptimeS":812,"heapKb":104,"channel":6,"txDbm":20,"hops":1,"bat":64,"fw":"4a45fc32","ver":"1.0.0-pr.570.463","board":"buzzerboard-rev1","hw":31,"rssi":-52}`
+
+| Field | Meaning |
+|---|---|
+| `n` | device number, `null` without one |
+| `name` | the device name |
+| `teacher`, `anonymous`, `dark`, `parked`, `session`, `identify`, `usb`, `autoUpdate` | its state |
+| `lage` | the orientation it stands in, `lageSet` the one set with `op lage`; `null` for none |
+| `uptimeS`, `heapKb`, `channel`, `txDbm` | uptime in s, free internal heap in KB, WiFi channel, transmit power |
+| `hops` | mesh hops to the gateway, `null` without a route |
+| `bat` | battery percent, `null` without a battery |
+| `fw` | firmware build; `ver`, `board`, `hw` from firmware 1.0.0 |
+| `rssi` | signal strength at the bridge |
 
 ### `status` event
 
@@ -1587,7 +1772,7 @@ One line per device that sent a FleetStatus frame, the latest value per
 device (like `game value`): after every new frame, and all of them again
 after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 
-`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"usbData":false,"ibat":412,"used":0,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"rssi":-48,"age":2}`
+`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"usbData":false,"ibat":412,"used":0,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"help":0,"rssi":-48,"age":2}`
 
 | Field | Meaning |
 |---|---|
@@ -1608,6 +1793,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `pct` | update progress 0-100 |
 | `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
+| `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none or from older firmware. Take each number of a device once |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
 
@@ -1641,15 +1827,23 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"reboot","id":6}` | `{"ns":"test","ev":"reboot","id":6,"ok":true}`, then a restart into normal operation |
 | `{"ns":"test","cmd":"display","id":7}` | `display`, see below (hubs only) |
 | `{"ns":"test","cmd":"screen","id":8}` | `screen` lines, then `{"ns":"test","ev":"screen","id":8,"ok":true}` (hubs only) |
+| `{"ns":"test","cmd":"hall","id":9}` | `hall`, then `field` lines, see below (Hall keys only) |
+| `{"ns":"test","cmd":"hall-end","id":10}` | `{"ns":"test","ev":"hall-end","id":10,"ok":true}` |
+| `{"ns":"test","cmd":"hall-cal","key":"l1","step":"rest","id":11}` | `hall-cal` with the mean, see below |
+| `{"ns":"test","cmd":"sound","step":"cues","id":12}` | `tone` lines, then `{"ns":"test","ev":"sound","id":12,"ok":true,"step":"cues","n":24}` (piezo only) |
+| `{"ns":"test","cmd":"sound-end","id":13}` | `{"ns":"test","ev":"sound-end","id":13,"ok":true,"stopped":true}` |
 
 - `info`:
-  `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
+  `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","led":"spi","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
   Voltages in mV, currents in mA (`ibat` positive while charging), `ts` in %
   of the TS bias and `tsC` in °C (USB only, else `null`), `tdie` in °C,
   `charger.fault` the charger's FAULT_Status_0 register, `imu.id` the
   WHO_AM_I value (106 = 0x6A), `imu.g` one accelerometer reading in g.
   Without a charger reading the measurements are `null`; without an IMU `imu` is `null`.
-- `leds`: all 34 LEDs white, red, green, blue at the display brightness, at least 8 (0.6 s each),
+  `led` names the wire light 0's frames go out on: `spi` (SPI with DMA),
+  `rmt` (the RMT fallback) or `direct` (no temporal dithering); `null` for a
+  WS2801 light. The start log says the same in its `[led] light 0` line.
+- `leds`: all LEDs (34 on rev 1, 36 on rev 2) white, red, green, blue at the display brightness, at least 8 (0.6 s each),
   then one white LED runs along the chain (60 ms per LED).
 - `keys`: each key lights an LED while the test runs: BUZZ the ring, the
   D-pad keys their own LED, L1, L2, R1, R2 and POWER every other column LED
@@ -1664,15 +1858,49 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   (average, maximum) and the rows sent per frame. Draw is the time to draw
   the frame, send to compare it with the last one and hand the changed rows
   to SPI, screen from the start of drawing until the last pixel is out.
-  `full` switches between the pages Sitzung, Geräte and Hub, `small` turns a
+  `full` switches between the tabs Sitzung, Regie and Geräte, `small` turns a
   note in the header on and off, `same` draws the same frame again.
   `spiHz` is the panel's SPI clock. The hub draws its own page again
   afterwards.
 - `screen` (hubs): the frame on the screen, 64 pixels of a row per line,
   RGB565 big-endian in base64, top row first:
   `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines).
-  With `"info":true` the frame is the Info sheet, drawn for this; the screen
+  With `"info":true` the frame is Einstellungen (page Hub), drawn for this; the screen
   stays as it is. Read the lines as they come (about 0.5 MB).
+- `hall` (Buzzerboard rev 2, [hall-keys.md](hall-keys.md)): the keys and
+  their calibration, then every `ms` (20-1000, default 50) one `field` line
+  until `hall-end`:
+  `{"ns":"test","ev":"hall","id":9,"ok":true,"ms":50,"keys":[{"key":"l1","found":true,"rangeMt":133,"cal":{"rest":[12,-40,1530],"pressed":[20,-35,3120],"press":55,"release":35}},{"key":"l2","found":true,"rangeMt":133,"cal":null}]}`,
+  `{"ns":"test","ev":"field","ms":51230,"l1":{"raw":[14,-41,2310],"t":125,"down":false},"l2":{"raw":[3,8,1475],"t":null,"down":false}}`.
+  `raw` is X, Y, Z in counts (`rangeMt` mT = 32768), `t` the travel 0-255
+  (`null` without a calibration), `ms` the device's uptime. A key without a
+  sensor is missing from `field`. Keys keep working meanwhile.
+- `hall-cal`: `key` `l1` or `l2`, `step`:
+  - `rest` (key released) or `pressed` (key held fully down): averages `n`
+    readings (10-1000, default 100, 100 per second) and answers
+    `{"ns":"test","ev":"hall-cal","id":11,"ok":true,"key":"l1","step":"rest","n":100,"mean":[12,-40,1530],"sd":[3.1,2.8,1.9],"mt":[0.049,-0.162,6.217]}`
+    (`sd` in counts, `mt` the mean in mT). The link keeps both until it
+    closes; a later `rest` or `pressed` replaces its own.
+  - `save`: checks rest and pressed of this link session and stores them,
+    with `press` and `release` in % (defaults 55 and 35):
+    `{"ns":"test","ev":"hall-cal","id":14,"ok":true,"key":"l1","step":"save","spanMt":6.46,"noiseMt":0.0081,"ratio":797,"press":55,"release":35}`.
+    A calibration that fails a check answers `"ok":false` with `error`
+    `cal_span`, `cal_noise` or `cal_thresholds` and stays unstored.
+  - `clear`: removes the stored calibration; the key stays up until the next
+    `save`.
+- `sound` (Buzzerboard rev 2, [sound.md](sound.md)): plays test sounds one
+  after the other, whatever the sound rules say:
+  - `cues`: the 24 built-in sounds, 0.8 s apart;
+  - `sweep`: 1000 to 8000 Hz in steps of 250 Hz, 0.4 s each, 0.3 s apart;
+  - `levels`: 4000 Hz at volume 1 to 10;
+  - `tone`: one tone, `hz` 200-12000, `ms` 50-3000 (default 400).
+
+  `volume` 1-10 (default: the device's stored volume; `levels` sets its own)
+  and `eq` (default `true`; `false` leaves out the pitch correction to
+  measure the piezo itself). Per sound one line as it starts:
+  `{"ns":"test","ev":"tone","i":3,"n":29,"hz":1750,"volume":6,"eq":false,"ok":true}`
+  (`cue` instead of `hz` for a built-in sound). The stored volume stays as
+  it is. `sound-end` stops early.
 - The link closing ends a running test.
 
 ## `hub` (hub as bridge)

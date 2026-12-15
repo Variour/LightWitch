@@ -99,8 +99,9 @@ static constexpr LageKeys kLageKeys[kLageCount] = {
     {Key::Up, Key::Right, Key::Down, Key::Left, Key::None, Key::None},
     // quer: the device turned a quarter clockwise
     {Key::Left, Key::Up, Key::Right, Key::Down, Key::L2, Key::L1},
-    // quer-links: a quarter counter-clockwise
-    {Key::Right, Key::Down, Key::Left, Key::Up, Key::R1, Key::R2},
+    // quer-links: a quarter counter-clockwise. R1 is the help key and never
+    // a game key (owner, 2026-12-15, #603): R2 is the only shoulder key.
+    {Key::Right, Key::Down, Key::Left, Key::Up, Key::None, Key::R2},
     // liegend
     {Key::Up, Key::Right, Key::Down, Key::Left, Key::None, Key::None},
 };
@@ -237,6 +238,7 @@ inline uint32_t lageAnimMs(Lage from, Lage to) {
 // from the front in hochkant:
 //   +X = toward the left edge (the LED column), +Y = toward USB-C,
 //   +Z = out of the back.
+// fleet::Imu returns rev 2's readings in these axes as well.
 //
 // Owner (2026-11-28): a turn counts only when it is clear. The device stands
 // on an edge when at least kLageTiltMinG of gravity lies in the front's
@@ -261,9 +263,10 @@ inline Lage lageFromAccel(float x, float y, float z) {
     return x > 0 ? Lage::Quer : Lage::QuerLinks;  // LED column up / down
 }
 
-// Accepts a new orientation once the sensor reported it for kLageSettleMs
-// without a change. Unknown (upside down, front down, no position) is no
-// orientation: the accepted one stays, a pending one is dropped.
+// Accepts a new orientation once the sensor reported it for settleMs
+// (kLageSettleMs, kLageAutoSettleMs with hold auto) without a change.
+// Unknown (upside down, front down, no position) is no orientation: the
+// accepted one stays, a pending one is dropped.
 class LageFilter {
    public:
     void onRaw(Lage raw, uint32_t now) {
@@ -278,8 +281,8 @@ class LageFilter {
     }
 
     // True once when the pending orientation is accepted.
-    bool tick(uint32_t now) {
-        if (_candidate == Lage::Unknown || now - _since < kLageSettleMs) return false;
+    bool tick(uint32_t now, uint32_t settleMs = kLageSettleMs) {
+        if (_candidate == Lage::Unknown || now - _since < settleMs) return false;
         _accepted = _candidate;
         _candidate = Lage::Unknown;
         return true;

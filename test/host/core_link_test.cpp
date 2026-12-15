@@ -89,6 +89,15 @@ static void testTypes() {
     uint8_t big[core::kBodyMaxSealed + 1] = {38};
     CHECK(a.link.wrap(big, sizeof(big), frame) == 0);
     CHECK(a.link.wrap(big, core::kBodyMaxSealed, frame) == core::kFrameMax);
+    // The new key for every device (#586): a sealed core message that goes on.
+    uint8_t rekey[18] = {};
+    len = a.link.wrapCore(core::Kind::Rekey, core::kDown, rekey, sizeof(rekey), frame);
+    CHECK(len > 0);
+    core::Received r = b.link.unwrap(frame, len, 1);
+    CHECK(r.what == What::Core && r.sealed && r.h.kind == (uint8_t)core::Kind::Rekey);
+    CHECK(core::relayed(r.h));
+    // Never unsealed.
+    CHECK(a.link.wrapOpen(core::Kind::Rekey, rekey, sizeof(rekey), frame) == 0);
 }
 
 static void testKeyless() {

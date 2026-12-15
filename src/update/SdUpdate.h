@@ -19,6 +19,7 @@
 // write to is not installed from and every file is tried once: after a good
 // install the hub deletes it and restarts, a file that fails becomes
 // <name>.failed. Only the firmware; the web interface's filesystem stays.
+// Files whose names start with "._" (macOS metadata) are never installed.
 namespace sdupdate {
 
 // percent 0-100 while installing, -1 when the install failed.
@@ -28,6 +29,11 @@ using ProgressFn = void (*)(int percent);
 // the install failed.
 inline bool installFromCard(SdCardManager& sd, ProgressFn progress) {
     const String name = Updater::firmwareAssetName();
+    // macOS writes an AppleDouble file "._<name>" next to every file it
+    // copies onto a FAT card. It holds Finder metadata, never firmware: the
+    // hub takes only the exact name and says so in the log.
+    if (sd.exists("._" + name))
+        Logger::i("[upd] ._%s on the SD card is macOS metadata, ignored", name.c_str());
     if (!sd.exists(name)) return false;
     if (const char* why = Updater::startBlockReason()) {
         Logger::w("[upd] %s on the SD card waits: %s", name.c_str(), why);

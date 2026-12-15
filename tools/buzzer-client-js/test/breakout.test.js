@@ -8,7 +8,7 @@ test('breakout: plan in the state, a room client sees its room, report and end',
   const [a, b, c] = named;
   assert.deepEqual(hub.state.breakout, { active: false, rooms: [] });
 
-  const plan = await hub.startBreakout({ rooms: [{ id: 'red', name: 'Rot', players: [a, b] }, { id: 'blue', players: [c] }] });
+  const plan = await hub.setBreakout({ rooms: [{ id: 'red', name: 'Rot', players: [a, b] }, { id: 'blue', players: [c] }] });
   assert.deepEqual(
     plan.rooms.map((r) => [r.id, r.players]),
     [
@@ -27,12 +27,12 @@ test('breakout: plan in the state, a room client sees its room, report and end',
   // The room's client acts on its room only and gets its inputs only.
   const own = [];
   const all = [];
-  red.on('input.raw', (x) => x.edge === 'down' && own.push(x));
-  hub.on('input.raw', (x) => x.edge === 'down' && all.push(x));
-  assert.deepEqual((await red.beginDirect([a, b])).players, [a, b]);
-  await assert.rejects(red.beginDirect([c]), { code: 'not_in_room' });
+  red.on('input', (x) => x.type === 'key' && x.edge === 'down' && own.push(x));
+  hub.on('input', (x) => x.type === 'key' && x.edge === 'down' && all.push(x));
+  assert.deepEqual((await red.setDirect({ players: [a, b], on: true })).players, [a, b]);
+  await assert.rejects(red.setDirect({ players: [c], on: true }), { code: 'not_in_room' });
   await assert.rejects(red.startChoice(), { code: 'not_allowed' });
-  await hub.beginDirect([c]);
+  await hub.setDirect({ players: [c], on: true });
   await hub.sim.press(a, 'up');
   await hub.sim.press(c, 'down');
   await until(hub, () => all.length === 2);
@@ -40,9 +40,9 @@ test('breakout: plan in the state, a room client sees its room, report and end',
   assert.deepEqual([own[0].player, own[0].room], [a, 'red']);
 
   // A move keeps direct mode: room blue gets a as it is.
-  await hub.moveToRoom(a, 'blue');
+  await hub.setBreakout({ player: a, room: 'blue' });
   await until(red, () => red.state.breakout.rooms[1].players.includes(a));
-  assert.deepEqual(red.state.direct, [b]);
+  assert.deepEqual((await red.cmd('state.get')).direct, [b]);
 
   assert.deepEqual(await red.reportRoom({ points: 7 }), { room: 'red' });
   await until(hub, () => hub.state.breakout.rooms[0].report !== null);

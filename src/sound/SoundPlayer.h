@@ -102,14 +102,51 @@ class SoundPlayer {
         _driver.play(s);
     }
 
+    // Switched on (main.cpp, on battery): the greeting once, under the rules
+    // of the device's own sounds.
+    bool greet() {
+        if (!mayPlay(Source::Game, _ctx)) return false;
+        ToneSequencer::Sound s;
+        constexpr uint8_t n = (uint8_t)(sizeof(detail::kGreeting) / sizeof(detail::kGreeting[0]));
+        for (uint8_t i = 0; i < n; i++) s.steps[i] = detail::kGreeting[i];
+        s.count = n;
+        s.rank = Rank::Input;
+        s.tag = kTagGreet;
+        return _driver.play(s);
+    }
+
     void stopAll() {
         if (_ctx.sounder) _driver.stop(0);
+    }
+
+    // A test sound over USB (`test sound`, docs/usb-link.md): count steps at
+    // volume 1-10, with or without the pitch correction (eq), whatever the
+    // rules say. endTest() stops it and goes back to the stored volume.
+    bool playTest(const Step* steps, uint8_t count, uint8_t volume, bool eq) {
+        if (!_ctx.sounder || count == 0 || count > kMaxSteps || volume > kVolumeMax) return false;
+        ToneSequencer::Sound s;
+        for (uint8_t i = 0; i < count; i++) {
+            if (!stepOk(steps[i])) return false;
+            s.steps[i] = steps[i];
+        }
+        s.count = count;
+        s.rank = Rank::Locate;
+        s.tag = kTagTest;
+        return _driver.setVolume(volume) && _driver.setEq(eq) && _driver.play(s);
+    }
+    void endTest() {
+        if (!_ctx.sounder) return;
+        _driver.stop(kTagTest);
+        _driver.setVolume(_ctx.volume);
+        _driver.setEq(true);
     }
 
    private:
     static constexpr const char* kNvsNs = "sound";
     static constexpr const char* kKeyVolume = "vol";
     static constexpr uint8_t kTagSteps = 0xFE;  // steps from the console
+    static constexpr uint8_t kTagTest = 0xFD;   // `test sound`
+    static constexpr uint8_t kTagGreet = 0xFC;  // greet()
 
     PiezoDriver _driver;
     Context _ctx;

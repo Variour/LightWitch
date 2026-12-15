@@ -1,4 +1,5 @@
-// Host test: the battery level on the column (fleet/FleetRender.h).
+// Host test: the battery level, holds, the power key and pulses on the column
+// (fleet/FleetRender.h).
 // Build and run from the repository root:
 //   g++ -std=c++17 -Wall -Wextra -I src test/host/fleet_render_test.cpp -o /tmp/frt
 //   /tmp/frt
@@ -6,6 +7,7 @@
 #include <stdio.h>
 
 #include "../../src/fleet/FleetRender.h"
+#include "../../src/power/PowerReport.h"
 
 using fleet::RgbFine;
 
@@ -107,12 +109,112 @@ int main() {
     // Switched off and charging: the last LED glows a step or more above
     // the rest, on the grid.
     for (uint32_t t = 0; t < fleet::kTipGlowMs; t += 37) {
-        fleet::renderOffLevel(50, true, t, px);
+        fleet::renderOffLevel(50, fleet::kFlowMinMa, t, px);
         uint8_t n = fleet::columnCount(50);
         checkLevel(px, (uint8_t)(n - 1), "off charging", fleet::kOffLevel);
         assert(onGrid(px[fleet::columnLedFromLed1(n - 1)]));
     }
     assert(fleet::offTipLevel() >= fleet::offLevel() + 256);
+
+    // One rule for charging: below kFlowMinMa (on the cable, full) neither
+    // view glows; unknown current counts as not charging.
+    assert(fleet::charging(fleet::kFlowMinMa) && !fleet::charging(fleet::kFlowMinMa - 1));
+    assert(!fleet::charging(energy::kNoCurrent));
+    {
+        uint8_t n = fleet::columnCount(50);
+        RgbFine still[game::kLedCount];
+        fleet::renderOffLevel(50, fleet::kFlowMinMa - 1, 0, still);
+        for (uint32_t t = 0; t < fleet::kTipGlowMs; t += 37) {
+            fleet::renderOffLevel(50, fleet::kFlowMinMa - 1, t, px);
+            for (uint8_t i = 0; i < n; i++) {
+                uint8_t led = fleet::columnLedFromLed1(i);
+                assert(same(px[led], still[led]));
+            }
+            fleet::renderLevel(50, fleet::kFlowMinMa - 1, t, px, 128);
+            RgbFine first[game::kLedCount];
+            fleet::renderLevel(50, fleet::kFlowMinMa - 1, 0, first, 128);
+            for (uint8_t i = 0; i < n; i++) {
+                uint8_t led = fleet::columnLedFromLed1(i);
+                assert(same(px[led], first[led]));
+            }
+        }
+    }
+
+    // A hold fills the column from LED1 in proportion to the time held, full
+    // at the end; nothing else lights.
+    {
+        const uint8_t lvl = 100;
+        const uint16_t top = dither::fine(lvl);
+        fleet::renderHold(0, 1000, lvl, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++) assert(same(px[i], RgbFine{}));
+        fleet::renderHold(500, 1000, lvl, px);
+        for (uint8_t i = 0; i < game::kScoreCount; i++) {
+            RgbFine c = px[fleet::columnLedFromLed1(i)];
+            assert(c.r == c.g && c.g == c.b);
+            assert(c.r == (i < game::kScoreCount / 2 ? top : 0));
+        }
+        fleet::renderHold(1250, 1000, lvl, px);  // past the end: full
+        for (uint8_t i = 0; i < game::kScoreCount; i++)
+            assert(px[fleet::columnLedFromLed1(i)].r == top);
+        assert(same(px[game::kStatusDot], RgbFine{}));
+        // A part of an LED: 1/48 of the time lights half of LED1.
+        fleet::renderHold(1000, 48000, lvl, px);
+        assert(px[fleet::columnLedFromLed1(0)].r == top / 2);
+        assert(px[fleet::columnLedFromLed1(1)].r == 0);
+    }
+
+    // The power key counts down: the whole column at first, shrinking from
+    // both ends to the middle in proportion to the time held, mirrored around
+    // the middle, dark at the end; nothing else lights.
+    {
+        const uint8_t lvl = 100;
+        const uint16_t top = dither::fine(lvl);
+        const uint8_t n = game::kScoreCount;
+        fleet::renderPowerOff(0, 3000, lvl, px);
+        for (uint8_t i = 0; i < n; i++) assert(px[fleet::columnLedFromLed1(i)].r == top);
+        assert(same(px[game::kStatusDot], RgbFine{}));
+        fleet::renderPowerOff(1500, 3000, lvl, px);  // the middle half
+        uint32_t lit = 0;
+        for (uint8_t i = 0; i < n; i++) {
+            RgbFine c = px[fleet::columnLedFromLed1(i)];
+            assert(c.r == c.g && c.g == c.b);
+            lit += c.r;
+            if (i < n / 4 || i >= n - n / 4) assert(c.r < top);
+            if (i >= n / 4 + 1 && i < n - n / 4 - 1) assert(c.r == top);
+        }
+        assert(lit >= (uint32_t)top * n / 2 - top && lit <= (uint32_t)top * n / 2 + top);
+        RgbFine prev[game::kLedCount];
+        fleet::renderPowerOff(0, 3000, lvl, prev);
+        for (uint32_t t = 10; t < 3000; t += 10) {
+            fleet::renderPowerOff(t, 3000, lvl, px);
+            for (uint8_t i = 0; i < n; i++) {
+                RgbFine c = px[fleet::columnLedFromLed1(i)];
+                assert(same(c, px[fleet::columnLedFromLed1((uint8_t)(n - 1 - i))]));
+                assert(c.r <= prev[fleet::columnLedFromLed1(i)].r);
+            }
+            for (uint16_t i = 0; i < game::kLedCount; i++) prev[i] = px[i];
+        }
+        fleet::renderPowerOff(3000, 3000, lvl, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++) assert(same(px[i], RgbFine{}));
+        fleet::renderPowerOff(5000, 3000, lvl, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++) assert(same(px[i], RgbFine{}));
+    }
+
+    // One pulse shape: game::softPulse and fleet::softPulse start at lo,
+    // peak at half the period, mirror around it and ease in at both ends.
+    {
+        const uint32_t period = 1000;
+        assert(game::softPulse(0, period, 10, 200) == 10);
+        assert(game::softPulse(period / 2, period, 10, 200) == 200);
+        assert(fleet::softPulse(0, period, 0, 256) == 0);
+        assert(fleet::softPulse(period / 2, period, 0, 256) == 256);
+        for (uint32_t t = 1; t < period / 2; t++)
+            assert(game::softPulse(t, period, 0, 255) == game::softPulse(period - t, period, 0, 255));
+        // Gentle at the ends: the first tenth rises less than a tenth of the way.
+        assert(game::softPulse(period / 10, period, 0, 255) < 255 / 10);
+        assert(fleet::slowPulse(0, period, 200) == 50);
+        assert(fleet::slowPulse(period / 2, period, 200) == 200);
+    }
 
     printf("fleet render: ok\n");
     return 0;

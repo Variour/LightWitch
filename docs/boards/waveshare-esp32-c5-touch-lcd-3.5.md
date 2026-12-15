@@ -54,8 +54,18 @@ AXP2101 at 0x34 on the I2C bus. `src/power/Axp2101.h` sets at every start:
 | 0x62 charge current | 1000 mA (code 16) |
 | 0x64 charge voltage | 4.2 V (code 3) |
 | 0x50, 0x30 bit 1 | TS pin as external input, TS measurement off (as in `06_axp2101_example`) |
+| 0x30 bit 0, 0x68 bit 0 | battery voltage measurement and battery detection on |
+| 0x27 bits 3:2 | PWR held 10 s switches the board off in hardware (code 3) |
+| 0x41 bits 1:0 | PWRON edges latched in 0x49 |
 
-The log shows the values read back: `[pmu] AXP2101 set: power-off 3000 mV, …`.
+The log shows the values read back: `[pmu] AXP2101 set: power-off 3000 mV, …, key off 10 s`.
+
+The PWR key is the AXP2101's PWRON; its interrupt line goes to EXIO3, so
+the hub polls the key in 0x49 every 50 ms (falling edge: pressed, rising
+edge: let go). After 3 s held it switches off through 0x10 bit 0. The hub
+reads its battery every 5 s: 0x00 (bit 5 USB power, bit 3 cell present),
+0x01 bits 6:5 (01 charging), 0xA4 (fuel gauge in %), 0x34/0x35 (cell
+voltage in mV).
 
 ## Flash
 

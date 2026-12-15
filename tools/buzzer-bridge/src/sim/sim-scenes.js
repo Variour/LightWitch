@@ -4,7 +4,7 @@
 // `raw` and `sensor`, and what each virtual buzzer shows (its look). Direct
 // mode with `game beat` and `game hold` (link hello cap "beat"): the beat,
 // its `timing` lines and the hold run on the virtual buzzer (sim-beat.js).
-// `game tilt` (cap "tilt"): the virtual buzzer reports its tilt (sim.tilt)
+// `game tilt` (cap "tilt"): the virtual buzzer reports its tilt (sim.pose x, y)
 // against the posture at zeroing, bundled into one `tilt` line per 50 ms.
 // Checks every line like the firmware: `bad_field` with `field`. No
 // animation: a look names its patterns.
@@ -14,10 +14,10 @@ import { Beat, drawHold, RING_TOP } from './sim-beat.js';
 
 export const CAPS = ['beat', 'direct', 'scene', 'sound', 'tilt'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
-export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
+export const LAYOUT = { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
 const OFF = '#000000';
-const RAW_UP_MS = 80; // sim.press: the key goes up this long after it went down
+const RAW_UP_MS = 80; // sim.key: the key goes up this long after it went down
 const MAX_LOOKS = 8; // different looks at rest at once (firmware: QuizScene slots)
 const MAX_TARGETS = 60; // numbers per target list
 const MAX_DIRECT = 60; // devices in direct mode at once
@@ -167,23 +167,47 @@ function dark() {
   return { column: Array(LAYOUT.column).fill(OFF), ring: Array(LAYOUT.ring).fill(OFF), dot: OFF, keys: Object.fromEntries(LED_KEYS.map((k) => [k, OFF])) };
 }
 
-// `game direct`: device n leaves rounds and scenes (on) or comes back (off).
-export function cmdDirect(sim, c) {
-  if (!activeSession(sim, c)) return;
-  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
-  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
-  if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
-  if (c.on && !d.named && !d.lead) return sim._error(c, 'anonymous', `${d.n} plays anonymously and takes no part in direct mode`);
-  if (c.on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT)
-    return sim._error(c, 'busy', `at most ${MAX_DIRECT} devices in direct mode at once`);
-  if (c.on && !d.direct) {
+// One device into direct mode (on) or back: null, or the error code and message.
+function switchDirect(sim, d, on) {
+  if (on && !d.named && !d.lead) return ['anonymous', `${d.n} plays anonymously and takes no part in direct mode`];
+  if (on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT) return ['busy', `at most ${MAX_DIRECT} devices in direct mode at once`];
+  if (on && !d.direct) {
     d.leds = dark();
     d.beat = new Beat();
     d.beatGen = 0;
     d.hold = null;
   }
-  if (!c.on) endDirect(d);
-  d.direct = c.on;
+  if (!on) endDirect(d);
+  d.direct = on;
+  return null;
+}
+
+const FAILED_MAX = 8; // the list form names at most this many devices it did not switch
+
+// `game direct`: device n leaves rounds and scenes (on) or comes back (off);
+// `n` may list up to 60 devices.
+export function cmdDirect(sim, c) {
+  if (!activeSession(sim, c)) return;
+  if (Array.isArray(c.n)) {
+    if (c.n.length < 1 || c.n.length > MAX_DIRECT) return sim._error(c, 'bad_field', 'n must list 1-60 devices', 'n');
+    if (!c.n.every((n) => Number.isInteger(n) && n >= 1 && n <= 999)) return sim._error(c, 'bad_field', 'n must list devices 1-999', 'n');
+    if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
+    let count = 0;
+    const failed = [];
+    for (const n of c.n) {
+      const d = sim._dev(n);
+      // An unknown device: the gateway turns it on as a number without a buzzer.
+      const err = d ? switchDirect(sim, d, c.on) : null;
+      if (!err) count++;
+      else if (failed.length < FAILED_MAX) failed.push({ n, code: err[0] });
+    }
+    return sim._reply(c, 'direct', { on: c.on, failed, count, layout: LAYOUT });
+  }
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
+  const err = switchDirect(sim, d, c.on);
+  if (err) return sim._error(c, err[0], err[1]);
   sim._reply(c, 'direct', { n: d.n, on: c.on, layout: LAYOUT });
 }
 
@@ -199,8 +223,8 @@ export function cmdLeds(sim, c) {
   if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
   if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
   if (c.fill !== undefined && !isHex(c.fill)) return sim._error(c, 'bad_field', 'fill must be #rrggbb', 'fill');
-  if (c.column !== undefined && !zoneOk(c.column, LAYOUT.column)) return sim._error(c, 'bad_field', 'column must be #rrggbb or a list of 1-24', 'column');
-  if (c.ring !== undefined && !zoneOk(c.ring, LAYOUT.ring)) return sim._error(c, 'bad_field', 'ring must be #rrggbb or a list of 1-4', 'ring');
+  if (c.column !== undefined && !zoneOk(c.column, LAYOUT.column)) return sim._error(c, 'bad_field', 'column must be #rrggbb or a list of 1-21', 'column');
+  if (c.ring !== undefined && !zoneOk(c.ring, LAYOUT.ring)) return sim._error(c, 'bad_field', 'ring must be #rrggbb or a list of 1-8', 'ring');
   if (c.dot !== undefined && !isHex(c.dot)) return sim._error(c, 'bad_field', 'dot must be #rrggbb', 'dot');
   if (c.keys !== undefined && (!isObj(c.keys) || !Object.entries(c.keys).every(([k, v]) => LED_KEYS.includes(k) && isHex(v))))
     return sim._error(c, 'bad_field', `keys: ${LED_KEYS.join(', ')} to #rrggbb`, 'keys');
@@ -341,7 +365,7 @@ export function keyDirect(sim, d, key, edge) {
   if (t) sim._out({ ns: 'game', ev: 'timing', n: d.n, key, offset: t.offset, period: t.period, rating: t.rating, beat: t.n });
 }
 
-// sim.press on a device in direct mode: down now, up RAW_UP_MS later.
+// sim.key on a device in direct mode: down now, up RAW_UP_MS later.
 export function pressDirect(sim, d, key) {
   sim.key(d.n, key, 'down');
   sim.clock.setTimeout(() => {
@@ -366,7 +390,7 @@ export function clearScenes(sim) {
 // ── Look ───────────────────────────────────────────────────────────────────
 // What device d shows: {source, state, layers?, leds?, flash?}. source:
 // house (the firmware's own look in a round), scene-round (the round's show
-// for the device's state), scene (scene.set), direct, rest.
+// for the device's state), scene (show with layers), direct, rest.
 export function look(sim, d) {
   const out = lookOf(sim, d);
   if (d.flash && sim._now() < d.flash.until) out.flash = d.flash.color;
@@ -397,9 +421,14 @@ function lookOf(sim, d) {
   const r = sim.round;
   if (r && r.type !== 'idle') {
     if (d.lead) return { source: 'house', state: null };
-    const state = deviceState(d, r);
+    const state = deviceState(d, r, sim._now());
     const layers = r.show?.[state];
-    if (layers) return { source: 'scene-round', state, layers: layers.map((l) => resolve(d, r, l)) };
+    if (layers) {
+      const out = { source: 'scene-round', state, layers: layers.map((l) => resolve(d, r, l)) };
+      // A press shows for a while: look again soon.
+      if (state === 'chosen' && r.type === 'move') out.moving = true;
+      return out;
+    }
     return { source: 'house', state };
   }
   if (d.scene) return { source: 'scene', state: null, layers: d.scene.map((l) => resolve(d, null, l)) };
@@ -428,8 +457,12 @@ function fillCenter(column, share, color) {
 
 const apiKeys = (keys) => Object.fromEntries(Object.entries(keys).map(([k, v]) => [keyFromGateway(k), v]));
 
+// A round of presses shows chosen this long after each own press
+// (GameConfig.h kPressShownMs).
+export const PRESS_SHOWN_MS = 600;
+
 // The device's state in round r (docs/buzzer-api/scenes.md, "States").
-function deviceState(d, r) {
+function deviceState(d, r, now) {
   if (r.phase === 'announced') return 'announced';
   if (r.type === 'race' && r.winner && r.winner === d.n) return r.verdict === 'wrong' ? 'wrong' : 'right';
   if (r.type === 'race' && r.answering && r.answering === d.n) return 'turn';
@@ -438,7 +471,8 @@ function deviceState(d, r) {
     if (r.type === 'choice' && r.correct && given) return d.value === r.correct ? 'right' : 'wrong';
     return 'closed';
   }
-  return given && r.type !== 'move' ? 'chosen' : 'open';
+  if (r.type === 'move') return d.pressedAt !== undefined && d.pressedRound === r.id && now - d.pressedAt < PRESS_SHOWN_MS ? 'chosen' : 'open';
+  return given ? 'chosen' : 'open';
 }
 
 // A layer with its colours as #rrggbb; zones keys and all list their lit
@@ -477,7 +511,7 @@ function valueLevel(d, r) {
 }
 
 // The LEDs of a look ({column, ring, dot, keys}, #rrggbb or null for dark),
-// for drawing it: the layers bottom to top, a bar lights level · 24 LEDs.
+// for drawing it: the layers bottom to top, a bar lights level · 21 places.
 export function lookPixels(lk) {
   if (lk.leds) return lk.leds;
   const px = { column: Array(LAYOUT.column).fill(null), ring: Array(LAYOUT.ring).fill(null), dot: null, keys: {} };

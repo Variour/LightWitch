@@ -92,5 +92,7 @@ card or over the internet ([Hub](../hub.md)).
 ## Power
 
 AXP2101 at 0x34, same settings as on the C5 hub: 1000 mA, 4.2 V, power-off
-at 3.0 V, TS measurement off (`src/power/Axp2101.h`). The board also has a
-10 kΩ NTC on the TS pin.
+at 3.0 V, TS measurement off, PWR off in hardware after 10 s, battery and
+PWR read as on the C5 hub (`src/power/Axp2101.h`). The board also has a
+10 kΩ NTC on the TS pin. The PWR key is the AXP2101's PWRON; its interrupt
+line goes to EXIO5.

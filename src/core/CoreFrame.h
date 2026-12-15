@@ -44,6 +44,7 @@ enum class Kind : uint8_t {
     PairConfirm = 7,
     PairKey = 8,
     Hub = 9,
+    Rekey = 10,  // a new network key for every device, sealed under the current one
     Beacon = 50,
     Topo = 51,
     FleetUp = 52,

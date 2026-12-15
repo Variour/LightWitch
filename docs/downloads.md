@@ -17,7 +17,7 @@ connect the device by USB, add each file at its address and click
 [First install from a GitHub release](../README.md#first-install-from-a-github-release-no-tools-required).
 A device that runs LightWitch already updates itself over WiFi from its web UI.
 
-### Buzzerboard (quiz buzzer)
+### Buzzerboard rev 1 (quiz buzzer)
 
 ESP32-C5. Erase the flash once before the first install.
 
@@ -26,6 +26,17 @@ ESP32-C5. Erase the flash once before the first install.
 | `0x2000` | [bootloader-esp32c5.bin](https://github.com/Variour/LightWitch/releases/latest/download/bootloader-esp32c5.bin) |
 | `0x8000` | [partitions-esp32c5.bin](https://github.com/Variour/LightWitch/releases/latest/download/partitions-esp32c5.bin) |
 | `0x10000` | [firmware-esp32c5.bin](https://github.com/Variour/LightWitch/releases/latest/download/firmware-esp32c5.bin) |
+| `0x7B0000` | [littlefs.bin](https://github.com/Variour/LightWitch/releases/latest/download/littlefs.bin) |
+
+### Buzzerboard rev 2 (quiz buzzer)
+
+ESP32-C6. Erase the flash once before the first install.
+
+| Address | File |
+|---|---|
+| `0x0` | [bootloader-esp32c6.bin](https://github.com/Variour/LightWitch/releases/latest/download/bootloader-esp32c6.bin) |
+| `0x8000` | [partitions-esp32c5.bin](https://github.com/Variour/LightWitch/releases/latest/download/partitions-esp32c5.bin) |
+| `0x10000` | [firmware-esp32c6.bin](https://github.com/Variour/LightWitch/releases/latest/download/firmware-esp32c6.bin) |
 | `0x7B0000` | [littlefs.bin](https://github.com/Variour/LightWitch/releases/latest/download/littlefs.bin) |
 
 ### Hub with ESP32-C5

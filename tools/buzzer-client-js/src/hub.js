@@ -15,15 +15,15 @@ const OPEN = 1;
  * @typedef {object} HubState
  * @property {number} api
  * @property {string} bridge
- * @property {object} gateway `{connected, simulated, port, firmware, detail, features}`
- * @property {object} session `{active, login, channel, anonymity, ask}`
+ * @property {object} gateway as in `bridge.status`: `{connected, simulated, port, firmware, version, board, mac, stats, control, detail}`
+ * @property {object} session as in `session.state`: `{active, id, login, channel, anonymity, ask, admission, review, fleet, color}`
  * @property {Array<object>} players sorted by number
  * @property {object|null} round round data of the running round
  * @property {object|null} tally the running round's last `round.tally`
- * @property {string|null} control name of the controlling client
  * @property {boolean} simulator
  * @property {string} role
  * @property {number[]} [direct] players in direct mode
+ * @property {Array<object>} [devices] every buzzer the gateway hears, as in `device.changed`
  * @property {{active: boolean, rooms: Array<object>}} breakout the room plan, rooms `{id, name, players, control, report}`
  * @property {string} [room] the room this client is bound to; its state and events cover that room
  */
@@ -127,7 +127,7 @@ export class Hub {
 
   /**
    * Calls fn for every event with this name, or for every event with `"*"`.
-   * @param {string} event event name, e.g. `input.choice`, or `"*"`
+   * @param {string} event event name, e.g. `input`, or `"*"`
    * @param {(data: object, message: {ev: string, t: number, data: object}) => void} fn
    * @returns {() => void} unsubscribe
    */
@@ -169,36 +169,27 @@ export class Hub {
    * @param {number} [options.channel] radio channel 1-13 for a new session
    * @param {'hidden'|'secret'} [options.anonymity] the anonymity mode
    * @param {boolean} [options.ask] ask the players to choose name or anonymous
-   * @returns {Promise<object>} `{active, login, channel, anonymity, ask}`
+   * @param {'auto'|'manual'} [options.admission] `manual`: buzzers wait for `player.admit`
+   * @returns {Promise<object>} the session as in `session.state`
    */
-  openSession({ channel, anonymity, ask } = {}) {
-    return this.cmd('session.open', { channel, anonymity, ask });
+  openSession({ channel, anonymity, ask, admission } = {}) {
+    return this.cmd('session.open', { channel, anonymity, ask, admission });
   }
 
   /**
-   * Closes login and ends the asking (`session.close`).
-   * @returns {Promise<object>} `{active, login, channel, anonymity, ask}`
+   * Changes the running session (`session.set`): `{login: false}` closes
+   * login, `{ask: true}` asks every player to choose name (Up) or anonymous
+   * (Down), `{anonymity}` applies from the next round on.
+   * @param {object} fields
+   * @param {boolean} [fields.login]
+   * @param {'auto'|'manual'} [fields.admission]
+   * @param {'hidden'|'secret'} [fields.anonymity]
+   * @param {boolean} [fields.ask]
+   * @param {boolean} [fields.review] the answer review on the buzzers between rounds
+   * @returns {Promise<object>} the session as in `session.state`
    */
-  closeSession() {
-    return this.cmd('session.close');
-  }
-
-  /**
-   * Asks every player to choose name (Up) or anonymous (Down), or stops asking (`session.ask`).
-   * @param {boolean} on
-   * @returns {Promise<object>} `{active, login, channel, anonymity, ask}`
-   */
-  ask(on) {
-    return this.cmd('session.ask', { on });
-  }
-
-  /**
-   * Sets the anonymity mode from the next round on (`session.anonymity`).
-   * @param {'hidden'|'secret'} mode
-   * @returns {Promise<object>} `{active, login, channel, anonymity, ask}`
-   */
-  setAnonymity(mode) {
-    return this.cmd('session.anonymity', { mode });
+  setSession(fields = {}) {
+    return this.cmd('session.set', fields);
   }
 
   /**
@@ -208,6 +199,24 @@ export class Hub {
    */
   endSession() {
     return this.cmd('session.end');
+  }
+
+  /**
+   * Gives a player another number, an avatar or roles for the session
+   * (`player.set`). For the avatar the number need not have joined yet, so
+   * an application can restore the avatars of a session. Rejects with code
+   * `taken` if another player has the number or the avatar, `anonymous` for
+   * an operator who plays anonymously.
+   * @param {number} player number 1-999
+   * @param {object} fields
+   * @param {number} [fields.number] the new number 1-999
+   * @param {number|null} [fields.avatar] 1-250, null takes it away
+   * @param {boolean} [fields.operator] operates the application between rounds
+   * @param {boolean} [fields.kid] a child plays
+   * @returns {Promise<{player: number, avatar: number|null, operator: boolean, kid: boolean}>}
+   */
+  setPlayer(player, { number, avatar, operator, kid } = {}) {
+    return this.cmd('player.set', { player, number, avatar, operator, kid });
   }
 
   /**
@@ -222,25 +231,17 @@ export class Hub {
   // ── Breakouts ──────────────────────────────────────────────────────────
 
   /**
-   * Splits the players into rooms (`breakout.start`); the plan replaces the
-   * one before. Give either `rooms` or `split`.
-   * @param {object} plan
+   * Splits the players into rooms, or moves one player (`breakout.set`). A
+   * new plan replaces the one before.
+   * @param {object} plan `{rooms}`, `{split}` or `{player, room}`
    * @param {Array<{id: string, name?: string|null, players?: number[]}>} [plan.rooms] 1-8 rooms
    * @param {{count: number, players?: number[]}} [plan.split] deal the players at random into rooms "1" … "count"; default every player but the lead device
+   * @param {number} [plan.player] number 1-999 of the player to move
+   * @param {string|null} [plan.room] its room id; null: the plenum
    * @returns {Promise<{active: boolean, rooms: Array<object>}>}
    */
-  startBreakout({ rooms, split } = {}) {
-    return this.cmd('breakout.start', { rooms, split });
-  }
-
-  /**
-   * Moves one player into a room, or back into the plenum (`breakout.move`).
-   * @param {number} player number 1-999
-   * @param {string|null} room room id; null: the plenum
-   * @returns {Promise<{active: boolean, rooms: Array<object>}>}
-   */
-  moveToRoom(player, room) {
-    return this.cmd('breakout.move', { player, room });
+  setBreakout(plan = {}) {
+    return this.cmd('breakout.set', plan);
   }
 
   /**
@@ -301,6 +302,16 @@ export class Hub {
   }
 
   /**
+   * Starts a `raise` round (Melden): the big button raises the hand, the
+   * center key held puts it down; `round.answering(player)` calls one on.
+   * @param {object} [options] more arguments of `round.start`, e.g. `{meta: …}`
+   * @returns {Promise<Round>}
+   */
+  startRaise(options = {}) {
+    return this.startRound({ ...options, preset: 'raise' });
+  }
+
+  /**
    * Starts a `scale` round.
    * @param {object} [options] more arguments of `round.start`, e.g. `{min: 1, max: 10}`
    * @returns {Promise<Round>}
@@ -322,7 +333,7 @@ export class Hub {
   /**
    * Starts a pick round (`preset: "pick"`): every player moves a frame over
    * the avatars 1-`count` on a grid of `cols` columns and takes one with the
-   * centre key. The round's events are `input.pick`.
+   * centre key. The round's inputs have the type `pick`.
    * @param {number} count 1-100
    * @param {number} cols 1-20
    * @param {object} [options] more arguments of `round.start`, e.g. `{announce: true}`
@@ -332,61 +343,18 @@ export class Hub {
     return this.startRound({ ...options, preset: 'pick', count, cols });
   }
 
-  // ── Avatars ────────────────────────────────────────────────────────────
+  // ── Light and sound ────────────────────────────────────────────────────
 
   /**
-   * Gives a player an avatar or takes it away (`player.avatar`). The number
-   * need not have joined yet, so an application can restore the avatars of
-   * a session. Rejects with code `taken` if another player has it.
-   * @param {number} player number 1-999
-   * @param {number|null} avatar 1-250, null takes it away
-   * @returns {Promise<{player: number, avatar: number|null}>}
-   */
-  setAvatar(player, avatar) {
-    return this.cmd('player.avatar', { player, avatar });
-  }
-
-  /**
-   * Sets how avatars look on the buzzers' LEDs (`avatar.looks`); null drops a look.
-   * @param {Object<string, {a: string, b: string, pattern: string, tempo?: string}|null>} looks avatar number to look
-   * @returns {Promise<{looks: number}>} how many looks the bridge keeps
-   */
-  setLooks(looks) {
-    return this.cmd('avatar.looks', { looks });
-  }
-
-  // ── Scenes ─────────────────────────────────────────────────────────────
-
-  /**
-   * Shows layers on buzzers while no round runs (`scene.set`).
-   * @param {object} options
-   * @param {"all"|{players: number[]}} [options.target] default `"all"`
-   * @param {Array<object>} options.show layers `{zone, pattern, color, level?}`
+   * Shows something on the buzzers' LEDs (`show`), one form at a time:
+   * `{target?, layers}` while no round runs (null takes them away),
+   * `{target?, flash: {color?, ms?}}`, `{player, pixels}` for a player in
+   * direct mode, or `{looks}` for how avatars look.
+   * @param {object} args
    * @returns {Promise<object>}
    */
-  setScene({ target, show } = {}) {
-    return this.cmd('scene.set', { target, show });
-  }
-
-  /**
-   * Takes a scene away (`scene.clear`).
-   * @param {"all"|{players: number[]}} [target] default `"all"`
-   * @returns {Promise<object>}
-   */
-  clearScene(target) {
-    return this.cmd('scene.clear', { target });
-  }
-
-  /**
-   * Flashes whole buzzers once (`effect.play` with `effect: "flash"`).
-   * @param {object} [options]
-   * @param {"all"|{players: number[]}} [options.target] default `"all"`
-   * @param {string} [options.color] palette name or `#rrggbb`, default white
-   * @param {number} [options.ms] 100-2000, default 300
-   * @returns {Promise<object>}
-   */
-  flash({ target, color, ms } = {}) {
-    return this.cmd('effect.play', { target, effect: 'flash', color, ms });
+  show(args) {
+    return this.cmd('show', args);
   }
 
   /**
@@ -402,92 +370,55 @@ export class Hub {
     return this.cmd('sound.play', { target, sound, notes });
   }
 
-  /**
-   * Sets the volume of every buzzer with a piezo (`fleet.volume`), also
-   * during a session.
-   * @param {number} level 0-10, 0 = silent
-   * @returns {Promise<{level: number}>}
-   */
-  setVolume(level) {
-    return this.cmd('fleet.volume', { level });
-  }
-
   // ── Direct ─────────────────────────────────────────────────────────────
 
   /**
-   * Takes players into direct mode (`direct.begin`).
-   * @param {number[]} players numbers of players who play visibly, or the lead device; up to 60 in direct mode at once
-   * @returns {Promise<{players: number[], layout: object}>}
+   * Direct mode (`direct.set`): `{players, on: true}` takes players into it
+   * (up to 60 at once, in one gateway line), `{on: false}` ends it for the
+   * players or everyone; `beat`, `hold` and `tilt` set what the buzzers of
+   * the players do themselves (null ends each).
+   * @param {object} args `{players?, on?, beat?, hold?, tilt?}`
+   * @returns {Promise<{players: number[], layout: object|null, failed?: Array<{player: number, code: string}>}>}
    */
-  beginDirect(players) {
-    return this.cmd('direct.begin', { players });
+  setDirect(args) {
+    return this.cmd('direct.set', args);
+  }
+
+  // ── Devices ────────────────────────────────────────────────────────────
+
+  /**
+   * Settings of the device on the cable (`"gateway"`), of every buzzer
+   * (`"all"`) or of listed ones (their addresses) (`device.set`).
+   * @param {"gateway"|"all"|string[]} devices
+   * @param {object} fields e.g. `{brightness: 64}` or `{orientation: "flat"}`
+   * @returns {Promise<object>} the fields applied
+   */
+  setDevices(devices, fields = {}) {
+    return this.cmd('device.set', { ...fields, devices });
   }
 
   /**
-   * Sets the LEDs of a player in direct mode (`direct.leds`).
-   * @param {number} player number
-   * @param {object} zones `{fill?, column?, ring?, dot?, keys?}`
+   * Something buzzers do once (`device.do`), e.g. `identify`, `park`,
+   * `info`, `update`; their answers come as `device.changed`.
+   * @param {"all"|string[]} devices
+   * @param {string} action
+   * @param {object} [options] e.g. `{seconds: 10}` for identify, `{on: true}` for park
    * @returns {Promise<object>}
    */
-  leds(player, zones = {}) {
-    return this.cmd('direct.leds', { ...zones, player });
+  doDevices(devices, action, options = {}) {
+    return this.cmd('device.do', { ...options, devices, action });
   }
 
   /**
-   * Sets the beat of a player in direct mode (`direct.beat`): the buzzer
-   * fills its column over each period and rates presses itself, reported as
-   * `input.beat`.
-   * @param {number} player number
-   * @param {object} options
-   * @param {number|null} options.period 333-2000 ms; null ends the beat
-   * @param {string} [options.color] palette name or `#rrggbb`; needed with a period
-   * @param {number} [options.perfect] ms on either side of the full moment
-   * @param {number} [options.good] ms, perfect to half the period
-   * @param {string[]} [options.keys] keys that count, default `['buzz']`
-   * @param {boolean} [options.restart] start anew now
-   * @param {'up'|'center'} [options.fill] from the bottom (default), or from both ends to the middle
-   * @param {number} [options.base] 0-100: percent of the column that stays lit
-   * @returns {Promise<object>}
+   * Runs the mesh test (`mesh.test`): every device shows its place in the
+   * mesh on its LEDs; the table comes as `device.changed` with `mesh`.
+   * @param {object} [options]
+   * @param {'tree'|'slow'|'off'} [options.mode] default `tree`
+   * @param {number} [options.seconds] 10-3600, default 300
+   * @returns {Promise<{mode: string, seconds: number}>}
    */
-  beat(player, { period, color, perfect, good, keys, restart, fill, base } = {}) {
-    return this.cmd('direct.beat', { player, period, color, perfect, good, keys, restart, fill, base });
-  }
-
-  /**
-   * Shows a hold on a player in direct mode (`direct.hold`): while `key` is
-   * held the column fills over `ms`.
-   * @param {number} player number
-   * @param {object} options
-   * @param {string} [options.key] the key; needed with ms
-   * @param {number|null} options.ms 200-5000; null ends the hold
-   * @param {string} [options.color] default white
-   * @returns {Promise<object>}
-   */
-  hold(player, { key, ms, color } = {}) {
-    return this.cmd('direct.hold', { player, key, ms, color });
-  }
-
-  /**
-   * Switches the tilt of a player in direct mode (`direct.tilt`): the buzzer
-   * takes its posture as zero and reports how far it leans from it, as
-   * `input.tilt` `{player, x, y}` (-100 to 100 for 45 degrees).
-   * @param {number} player number
-   * @param {object} options
-   * @param {number|null} options.hz 5-20 reports a second at most; null ends the tilt
-   * @param {boolean} [options.zero] the posture now becomes zero again
-   * @returns {Promise<object>}
-   */
-  tilt(player, { hz, zero } = {}) {
-    return this.cmd('direct.tilt', { player, hz, zero });
-  }
-
-  /**
-   * Ends direct mode (`direct.end`).
-   * @param {number[]} [players] default: every player in direct mode
-   * @returns {Promise<object>}
-   */
-  endDirect(players) {
-    return this.cmd('direct.end', { players });
+  meshTest({ mode, seconds } = {}) {
+    return this.cmd('mesh.test', { mode, seconds });
   }
 
   // ── Internals ──────────────────────────────────────────────────────────
@@ -535,7 +466,7 @@ export class Hub {
   _onEvent(message) {
     if (this.state) applyEvent(this.state, message.ev, message.data ?? {});
     const id = message.data?.round;
-    if (Number.isInteger(id) && (message.ev.startsWith('round.') || message.ev.startsWith('input.'))) this._roundEvent(id, message);
+    if (Number.isInteger(id) && (message.ev.startsWith('round.') || message.ev === 'input')) this._roundEvent(id, message);
     emit(this._handlers, message);
     for (const w of [...this._waiters]) {
       let value;
@@ -596,9 +527,18 @@ function applyEvent(state, ev, data) {
     case 'player.joined':
       state.players = [...state.players.filter((p) => p.number !== data.number), data].sort((a, b) => a.number - b.number);
       break;
-    case 'player.changed':
-      state.players = state.players.map((p) => (p.number === data.number ? { ...p, ...data } : p));
+    case 'player.changed': {
+      const { direct } = data;
+      const rest = { ...data };
+      delete rest.direct;
+      delete rest.live;
+      state.players = state.players.map((p) => (p.number === data.number ? { ...p, ...rest } : p));
+      if (direct !== undefined && Array.isArray(state.direct)) {
+        const list = state.direct.filter((n) => n !== data.number);
+        state.direct = direct ? [...list, data.number].sort((a, b) => a - b) : list;
+      }
       break;
+    }
     case 'player.left':
       state.players = state.players.filter((p) => p.number !== data.number);
       break;
@@ -616,20 +556,17 @@ function applyEvent(state, ev, data) {
     case 'round.tally':
       if (state.round?.round === data.round) state.tally = data;
       break;
-    case 'control.changed':
-      state.control = data.client;
+    case 'bridge.status': {
+      const gateway = { ...data };
+      delete gateway.restarted;
+      state.gateway = { ...state.gateway, ...gateway };
       break;
-    case 'bridge.status':
-      state.gateway = { ...state.gateway, ...data };
-      break;
-    case 'direct.state':
-      state.direct = data.players;
+    }
+    case 'device.changed':
+      if (Array.isArray(state.devices)) state.devices = [...state.devices.filter((d) => d.buzzer !== data.buzzer), data].sort((a, b) => (a.buzzer < b.buzzer ? -1 : 1));
       break;
     case 'breakout.changed':
       state.breakout = { active: data.active, rooms: data.rooms };
-      break;
-    case 'breakout.report':
-      if (state.breakout) state.breakout = { ...state.breakout, rooms: state.breakout.rooms.map((r) => (r.id === data.room ? { ...r, report: data.data } : r)) };
       break;
     default:
   }

@@ -14,7 +14,7 @@ so that it works without sound. Firmware details: [Sound](../sound.md).
 
 | Needs | |
 |---|---|
-| `sound.play`, `fleet.volume` | firmware that lists `"sound"` in `gateway.features` ([`state.get`](commands.md#stateget)), else `unsupported`; the [simulator](simulator.md) has it |
+| `sound.play`, `device.set` with `volume` | gateway firmware with sound, else `unsupported`; the [simulator](simulator.md) has it |
 
 ## Play a sound (`sound.play`)
 
@@ -61,11 +61,11 @@ can get lost on a busy radio.
 | `beat`, `perfect`, `good`, `miss` | rhythm |
 | `hit`, `boom`, `charge`, `fail`, `alarm`, `pop` | game effects |
 
-## Volume (`fleet.volume`)
+## Volume (`device.set` with `volume`)
 
-`{"cmd": "fleet.volume", "args": {"level": 4}}`: 0-10 (0 silent, default 6)
-on every buzzer with a sounder, stored on the buzzer, also during a
-session. Reply `{level}`.
+`{"cmd": "device.set", "args": {"devices": "all", "volume": 4}}`: 0-10 (0
+silent, default 6) on every buzzer with a sounder, stored on the buzzer,
+also during a session. Reply `{volume}`.
 
 ## Rules on the buzzer
 

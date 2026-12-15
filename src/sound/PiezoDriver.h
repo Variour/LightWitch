@@ -88,6 +88,13 @@ class PiezoDriver {
         c.arg = volume > kVolumeMax ? kVolumeMax : volume;
         return _post(c);
     }
+    // With or without the pitch correction kEq (Loudness.h); on by default.
+    bool setEq(bool on) {
+        Cmd c;
+        c.kind = CmdKind::Eq;
+        c.arg = on ? 1 : 0;
+        return _post(c);
+    }
 
    private:
     static constexpr ledc_mode_t kMode = LEDC_LOW_SPEED_MODE;
@@ -99,7 +106,7 @@ class PiezoDriver {
     static constexpr UBaseType_t kPriority = 3;  // above loop(): steady timing
     static constexpr uint32_t kIdleWaitMs = 1000;
 
-    enum class CmdKind : uint8_t { Play, Stop, Volume };
+    enum class CmdKind : uint8_t { Play, Stop, Volume, Eq };
     struct Cmd {
         CmdKind kind;
         uint8_t arg;
@@ -110,6 +117,7 @@ class PiezoDriver {
     TaskHandle_t _task = nullptr;
     bool _ready = false;
     uint8_t _volume = kVolumeDefault;
+    bool _eq = true;
     // Task side.
     ToneSequencer _seq;
     uint16_t _hz = 0;
@@ -144,10 +152,13 @@ class PiezoDriver {
                     case CmdKind::Volume:
                         _volume = c.arg;
                         break;
+                    case CmdKind::Eq:
+                        _eq = c.arg != 0;
+                        break;
                 }
             }
             ToneSequencer::Output o = _seq.at(millis());
-            _apply(o.hz, phaseTicks(o.hz, o.amp, _volume));
+            _apply(o.hz, phaseTicks(o.hz, o.amp, _volume, _eq));
         }
     }
 

@@ -45,7 +45,7 @@ with connect(client="mini-quiz") as hub:
     if hub.state["simulator"]:
         hub.sim.crowd(min_ms=500, max_ms=4000)  # virtual players answer by themselves
     input("Players join with the big button. Press Enter to start.\n")
-    hub.close_session()
+    hub.set_session(login=False)
 
     points = {}
     for question, answers, right in QUESTIONS:
@@ -70,9 +70,9 @@ with connect(client="mini-quiz") as hub:
         for i in result["inputs"]:
             if i.get("hidden") or i.get("late"):
                 continue  # leave anonymous and late answers out of the points
-            if i["ev"] == "input.choice":
+            if i["type"] == "choice":
                 final[i["player"]] = i["key"]
-            elif i["ev"] == "input.release":
+            elif i["type"] == "release":
                 final.pop(i["player"], None)
         for player, key in final.items():
             if key == right:
@@ -92,8 +92,8 @@ What it shows:
   `reveal` closes it. `result` waits for the complete
   [`round.tally`](events.md#roundtally), which holds the anonymous answers
   too.
-- `result["inputs"]` lists the round's input events in order. A player may
-  change the answer, so the last `input.choice` counts. Answers with
+- `result["inputs"]` lists the round's inputs in order. A player may
+  change the answer, so the last input of type `choice` counts. Answers with
   `hidden` belong to players who play anonymously: keep them out of names
   and points ([Anonymity](anonymity.md)).
 
@@ -130,38 +130,30 @@ as described in [Commands](commands.md).
 
 | Member | Command | Returns |
 |---|---|---|
-| `hub.state` | | the `hello` reply (as `state.get`, plus `role`), kept current from `session.state`, `player.joined`, `player.changed`, `player.left`, `round.state`, `round.tally`, `control.changed`, `bridge.status`, `direct.state`, `breakout.changed` and `breakout.report`; each read gives a fresh copy |
+| `hub.state` | | the `hello` reply (as `state.get`, plus `role`), kept current from `session.state`, `player.joined`, `player.changed` (`direct` keeps `direct`, `live` stays out), `player.left`, `round.state`, `round.tally`, `bridge.status` (`gateway`, with `control`; `restarted` stays out), `device.changed` (`devices`) and `breakout.changed`; each read gives a fresh copy |
 | `hub.cmd(name, args=None)` | any | the reply's data; an error reply raises `ApiError` |
 | `hub.on(event, fn)` | | a function that unsubscribes; `fn(data, message)` runs for every `event`, `"*"` for every event; `message` is the whole `{ev, t, data}` |
 | `hub.wait_for(event, predicate=None, timeout=None)` | | the data of the next `event` whose data passes `predicate` (see [Threads](#threads)) |
 | `hub.close()` | | closes the connection |
-| `hub.open_session(channel=None, anonymity=None, ask=None)` | `session.open` | `{active, login, channel, anonymity, ask}` |
-| `hub.close_session()` | `session.close` | as above |
-| `hub.ask(on)` | `session.ask` | as above |
-| `hub.set_anonymity(mode)` | `session.anonymity` | as above |
+| `hub.open_session(channel=None, anonymity=None, ask=None, admission=None)` | `session.open` | the session data, as in [`session.state`](events.md#sessionstate) |
+| `hub.set_session(**fields)` | `session.set` | as above; e.g. `set_session(login=False)`, `set_session(ask=True)`, `set_session(anonymity="secret")` |
 | `hub.end_session()` | `session.end` | as above; the session is over once `session.state` says `"active": false` |
+| `hub.set_player(player, *, number=None, avatar=…, operator=None, kid=None)` | `player.set` | `{player, avatar, operator, kid}`; `avatar=None` takes it away, `None` keeps a role; `ApiError` with code `taken` if another player has the avatar, `anonymous` for an operator who plays anonymously |
 | `hub.release_player(player)` | `player.release` | `{}` |
 | `hub.start_round(preset, **args)` | `round.start` | a `Round`; `args` with their API names, e.g. `answers=4`, `anonymous=True`, `firstOnly=True`, `startInMs=500`, `meta={…}` |
 | `hub.start_choice(answers=4, **opts)` | `round.start`, preset `choice` | a `Round` |
 | `hub.start_buzz(**opts)` | preset `buzz` | a `Round` |
+| `hub.start_raise(**opts)` | preset `raise` | a `Round` |
 | `hub.start_scale(**opts)` | preset `scale` | a `Round`, e.g. `start_scale(min=1, max=10)` |
 | `hub.start_scene(scene, **opts)` | preset `scene` | a `Round`, see [Scenes](scenes.md) |
 | `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
-| `hub.set_avatar(player, avatar)` | `player.avatar` | `{player, avatar}`; `avatar` None takes it away; `ApiError` with code `taken` if another player has it |
-| `hub.set_looks(looks)` | `avatar.looks` | `{looks}`; `looks` maps an avatar number to `{"a", "b", "pattern", "tempo"}` or None |
-| `hub.set_scene(show, target=None)` | `scene.set` | the reply; `target` is `"all"` or `{"players": [n, …]}` |
-| `hub.clear_scene(target=None)` | `scene.clear` | the reply |
-| `hub.flash(target=None, color=None, ms=None)` | `effect.play` with `effect: "flash"` | `{}` |
+| `hub.show(**args)` | `show` | one form: `layers=[…]` (None takes them away) or `flash={"color", "ms"}`, each with `target="all"` or `{"players": [n, …]}`; `player=n, pixels={…}` for a player in direct mode; `looks={avatar: {"a", "b", "pattern", "tempo"} or None}`. See [`show`](commands.md#show) |
 | `hub.play_sound(sound=None, notes=None, target=None)` | `sound.play` ([Sound](sound.md)) | `{players}` |
-| `hub.set_volume(level)` | `fleet.volume` | `{level}` |
-| `hub.begin_direct(players)` | `direct.begin` | `{players, layout}`, see [Direct](direct.md) |
-| `hub.leds(player, *, fill=None, column=None, ring=None, dot=None, keys=None)` | `direct.leds` | `{}` |
-| `hub.beat(player, period, *, color=None, perfect=None, good=None, keys=None, restart=None)` | `direct.beat` | `{}`; `period` None ends the beat, see [Beat](direct.md#beat-directbeat) |
-| `hub.hold(player, ms, *, key=None, color=None)` | `direct.hold` | `{}`; `ms` None ends the hold |
-| `hub.tilt(player, hz, *, zero=None)` | `direct.tilt` | `{}`; `hz` None ends the tilt, see [Tilt](direct.md#tilt-directtilt) |
-| `hub.end_direct(players=None)` | `direct.end` | the reply; without `players` for everybody |
-| `hub.start_breakout(rooms=None, split=None)` | `breakout.start` | `{active, rooms}`; give `rooms` (`[{"id", "name", "players"}]`) or `split` (`{"count", "players"}`), see [Breakouts](breakouts.md) |
-| `hub.move_to_room(player, room)` | `breakout.move` | `{active, rooms}`; `room` None is the plenum |
+| `hub.set_direct(**args)` | `direct.set` | `{players, layout}`, plus `failed`; `players=[…], on=True` takes them in, `on=False` lets them go (without `players` everybody), `beat={…}`, `hold={…}`, `tilt={…}` set what the buzzers do, None ends each. See [Direct mode](direct.md) |
+| `hub.set_devices(devices, **fields)` | `device.set` | the fields applied; `devices` is `"gateway"`, `"all"` or a list of addresses, e.g. `set_devices("all", volume=4)` |
+| `hub.do_devices(devices, action, **options)` | `device.do` | `{}`; e.g. `do_devices(["02:00:00:00:00:11"], "identify", seconds=5)` |
+| `hub.mesh_test(mode=None, seconds=None)` | `mesh.test` | `{mode, seconds}` |
+| `hub.set_breakout(**plan)` | `breakout.set` | `{active, rooms}`; give `rooms=[{"id", "name", "players"}]`, `split={"count", "players"}`, or `player=` and `room=` (None is the plenum), see [Breakouts](breakouts.md) |
 | `hub.end_breakout()` | `breakout.end` | `{active, rooms, ended}` |
 | `hub.report_room(data, room=None)` | `breakout.report` | `{room}`; the client of a room leaves `room` out |
 | `hub.sim` | | the simulator commands, below |
@@ -176,13 +168,14 @@ has ended raises `ApiError` with the code `no_round`.
 |---|---|---|
 | `rnd.id` | | the round id |
 | `rnd.data` | | the latest [round data](events.md#roundstate), as a copy |
-| `rnd.open()` | `round.open` | round data |
-| `rnd.close()` | `round.close` | round data |
-| `rnd.reveal(correct)` | `round.reveal` | round data; `correct` is 1-5 or a key name |
-| `rnd.winner(player, verdict=None)` | `round.winner` | round data; `player` None for none, `verdict` `right` or `wrong` |
-| `rnd.answering(player, seconds=None)` | `round.answering` | round data; `player` None ends the answering |
-| `rnd.countdown(seconds)` | `round.countdown` | `{seconds}` |
-| `rnd.end()` | `round.end` | the data of the pause that follows |
+| `rnd.set(**fields)` | `round.set` | round data; any of its fields, e.g. `set(open=False, reveal=2)` |
+| `rnd.open(start_in_ms=None)` | `round.set` with `open=True` | round data |
+| `rnd.close()` | `round.set` with `open=False` | round data |
+| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5 or a key name |
+| `rnd.winner(player, verdict=None)` | `round.set` with `winner` | round data; `player` None for none, `verdict` `right` or `wrong` |
+| `rnd.answering(player, seconds=None)` | `round.set` with `answering` | round data; `player` None ends the answering; in a `raise` round it calls the player on |
+| `rnd.countdown(seconds)` | `round.set` with `countdown` | round data |
+| `rnd.end(ended=None)` | `round.start` with the preset `pause` | the data of the pause that follows |
 | `rnd.on(event, fn)` | | like `hub.on`, for the events of this round only (`"*"` for all of them) |
 | `rnd.wait_closed(timeout=None)` | | round data, once the phase is `closed` or `ended` |
 | `rnd.result(timeout=None)` | | the result, see below |
@@ -201,7 +194,7 @@ ended without closing. It returns:
 | `answered` | players with an answer, from the last `round.tally`; None without tally |
 | `players` | players in the session, without the lead device |
 | `anonymous` | `anonymous` of the last `round.tally`; None without tally |
-| `inputs` | the `input.*` events of the round in order, each as `{"ev": "input.choice", **data}` |
+| `inputs` | the data of the round's `input` events in order, each with its `type` and `source` |
 
 ### `hub.sim`
 
@@ -211,12 +204,11 @@ The commands of the [Simulator](simulator.md), for a bridge started with
 | Member | Command | Returns |
 |---|---|---|
 | `hub.sim.add(count=None, named=None, lead=None, board=None, caps=None)` | `sim.add` | `{added}` |
-| `hub.sim.press(player, key)` | `sim.press` | `{}`; `player` is a number or a buzzer's mac |
+| `hub.sim.press(player, key, *, hold=None)` | `sim.key` without `edge` | `{}`; `player` is a number or a buzzer's mac |
 | `hub.sim.key(player, key, edge)` | `sim.key` | `{}`; `edge` is `down` or `up` |
-| `hub.sim.tilt(player, x, y)` | `sim.tilt` | `{}` |
+| `hub.sim.pose(player, orientation=None, x=None, y=None)` | `sim.pose` | `{}` |
 | `hub.sim.crowd(on=None, min_ms=None, max_ms=None)` | `sim.crowd` | `{on, minMs, maxMs}` |
 | `hub.sim.list()` | `sim.list` | the list of virtual buzzers |
-| `hub.sim.turn(player, orientation)` | `sim.turn` | the reply |
 | `hub.sim.power(player, on)` | `sim.power` | `{}` |
 
 ### `ApiError`

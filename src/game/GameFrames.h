@@ -45,6 +45,8 @@ static constexpr uint8_t kMsgQuizLooks = 64;
 static constexpr uint8_t kMsgQuizTilt = 65;
 // Several hubs on one mesh (HubSync*Msg below):
 static constexpr uint8_t kMsgHubSync = 66;
+// The colours of a scale round with colours of its own:
+static constexpr uint8_t kMsgQuizPalette = 67;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -67,7 +69,7 @@ static constexpr uint8_t kStateFirstOnly = 1 << 0;
 // QuizState header flag: the quizmaster rated the race winner's answer wrong
 // (link `game round` field verdict).
 static constexpr uint8_t kStateWinnerWrong = 1 << 1;
-// QuizState header flag: a scale of 24 steps shown as the rainbow (link
+// QuizState header flag: a scale of 21 steps shown as the rainbow (link
 // `game round` field display "rainbow"); `correct` is then the right step.
 static constexpr uint8_t kStateRainbow = 1 << 2;
 // QuizState header flag: an anonymous round (link `game round` field
@@ -86,6 +88,26 @@ static constexpr uint8_t kStateTilt = 1 << 6;
 // start before the first tap (link `game round` field start); `correct`
 // carries the start value.
 static constexpr uint8_t kStateStart = 1 << 7;
+
+// QuizState flags2 (the byte was spare and 0 until 2026-12-15):
+// kState2Raise: a race round is Melden (owner, 2026-12-15): the big button
+// raises the hand, the centre key held takes it down, the echo carries each
+// raised hand's place in line (1 = next) and the device with the turn
+// (`turn`) is called on, its hand goes down. Devices before this flag show
+// it as a race round.
+static constexpr uint8_t kState2Raise = 1 << 0;
+// Places in line the echo carries in a Melden round; later places read as
+// the last one.
+static constexpr uint8_t kRaisePlaceMax = 126;
+
+// QuizState scaleLook (owner, 2026-11-14, "LED-Leiste: Darstellung"): how
+// the column shows a scale. kScaleMark: only the own value lights (else
+// every value up to it, "fill"). kScaleGaps: the first LED of each group of
+// two or more stays dark. kScaleOwnColors: the round has colours of its own
+// (QuizPalette); until they arrive the device shows the default colours.
+static constexpr uint8_t kScaleMark = 1 << 0;
+static constexpr uint8_t kScaleGaps = 1 << 1;
+static constexpr uint8_t kScaleOwnColors = 1 << 2;
 
 // QuizInvite flag: the console asks every player to choose name or
 // anonymous now (owner, 2026-12-04); a member offers the choice only then.
@@ -121,11 +143,11 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t keyColor[5];  // 4-bit Color per key: byte k = key 2k low nibble, 2k+1 high nibble
     uint8_t scaleMin;
     uint8_t scaleMax;
-    uint8_t redMax;
-    uint8_t greenMin;
+    uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
+    uint8_t flags2;        // kState2Raise; 0 from bridges before 2026-12-15
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
-    uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none;
+    uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
                            // with kStateStart the zone scale's start value
     uint8_t hold;          // Hold in the low nibble, allowed Lage bits in the high one (Lage.h)
     // The number that has the turn, 0 = none: only its keys take input
@@ -184,10 +206,16 @@ struct __attribute__((packed)) QuizStatusMsg {
     // (docs/techlog.md); zero (seq 0) from firmware that sends the frame
     // without it (kStatusLenNoPower bytes).
     energy::Report power;
+    // Since 2026-12-15 (LightWitch #603): the running number 1-255 of the
+    // device's last help mark while it is younger than fleet::kHelpReportMs,
+    // else 0. Older firmware sends the frame without it (kStatusLenNoHelp).
+    uint8_t help;
 };
-static_assert(sizeof(QuizStatusMsg) == 59, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 60, "QuizStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
 static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
+static constexpr size_t kStatusLenNoHelp = offsetof(QuizStatusMsg, help);
+static_assert(kStatusLenNoHelp == 59, "QuizStatusMsg before the help mark");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -365,6 +393,24 @@ static constexpr size_t kQuizShowHeadLen = offsetof(QuizShowMsg, layers);
 static_assert(kQuizShowHeadLen == 23, "QuizShowMsg layout");
 static_assert(sizeof(QuizShowMsg) == 219, "QuizShowMsg layout");
 
+// Bridge -> devices, right after each QuizState of a scale with colours of
+// its own (link `game round` field colors): one colour per value, min first,
+// each raised to full strength (fullRgb()).
+struct __attribute__((packed)) QuizPaletteMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;
+    uint8_t count;  // values, at most kScaleMaxSteps
+    uint8_t rgb[kScaleMaxSteps][3];
+};
+static constexpr size_t kQuizPaletteHeadLen = offsetof(QuizPaletteMsg, rgb);
+static_assert(kQuizPaletteHeadLen == 17, "QuizPaletteMsg layout");
+static_assert(sizeof(QuizPaletteMsg) == 140, "QuizPaletteMsg layout");
+
+inline size_t paletteFrameLen(const QuizPaletteMsg& m) {
+    return kQuizPaletteHeadLen + (size_t)(m.count <= kScaleMaxSteps ? m.count : kScaleMaxSteps) * 3;
+}
+
 inline uint8_t showLayerCount(const uint8_t* count) {
     uint8_t n = 0;
     for (uint8_t s = 0; s < kShowStates; s++) n = (uint8_t)(n + count[s]);
@@ -430,10 +476,13 @@ static constexpr size_t kQuizDirectHeadLen = offsetof(QuizDirectMsg, targets);
 static_assert(kQuizDirectHeadLen == 15, "QuizDirectMsg layout");
 static_assert(sizeof(QuizDirectMsg) == 140, "QuizDirectMsg layout");
 
-// Pixels of QuizLeds, in the device's own frame: the column from LED1
-// (bottom), the ring corners (lower left, upper left, upper right, lower
-// right), the status dot, then the keys of kLitKeys.
-static constexpr uint8_t kDirectPixels = kScoreCount + 4 + 1 + 5;
+// Pixels of QuizLeds, in the device's own frame, the same on every board
+// (owner, 2026-11-14): the column's 21 places from the bottom, the ring's 8
+// places from the top clockwise, the status dot, then the keys of kLitKeys.
+// Each board shows the places on its own LEDs (GameRender.h renderDirect()).
+static constexpr uint8_t kDirectColumn = 21;
+static constexpr uint8_t kDirectRing = 8;
+static constexpr uint8_t kDirectPixels = kDirectColumn + kDirectRing + 1 + 5;
 
 // Bridge -> one device in direct mode: its picture (link `game leds`), at
 // once and after each QuizState.
@@ -443,7 +492,7 @@ struct __attribute__((packed)) QuizLedsMsg {
     uint16_t number;
     uint8_t rgb[kDirectPixels][3];
 };
-static_assert(sizeof(QuizLedsMsg) == 118, "QuizLedsMsg layout");
+static_assert(sizeof(QuizLedsMsg) == 121, "QuizLedsMsg layout");
 
 // What a QuizRawEvent reports: a key edge, an orientation change, or a press
 // rated against the beat (QuizLocal).
@@ -467,8 +516,8 @@ struct __attribute__((packed)) QuizRawEvent {
 static_assert(sizeof(QuizRawEvent) == 10, "QuizRawEvent layout");
 
 // Device in direct mode -> bridge: its newest key edges, orientation
-// changes and rated presses, oldest first, sent kRawRepeats times with each
-// new one.
+// changes and rated presses, oldest first, sent with each new one: once
+// toward a parent that confirms frames, else kRawRepeats times.
 struct __attribute__((packed)) QuizRawMsg {
     QuizHeader h;
     uint16_t session;
@@ -655,6 +704,10 @@ static constexpr uint8_t kHubSt2Verdict = 1 << 0;  // race: the winner was rated
 static constexpr uint8_t kHubSt2Quiz = 1 << 1;     // the main hub's quiz mode is on
 static constexpr uint8_t kHubSt2Asking = 1 << 2;   // the round asks the quiz question
 static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
+// Bedienen (#573): display::HubOperate in bits 4-5, operators can act now.
+static constexpr uint8_t kHubSt2OperateShift = 4;
+static constexpr uint8_t kHubSt2Operate = 3 << kHubSt2OperateShift;
+static constexpr uint8_t kHubSt2Operating = 1 << 6;
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
@@ -668,6 +721,8 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t channel;
     uint8_t type;   // RoundType
     uint8_t phase;  // Phase
+    // Choice: the right key value 1-5; while open the answer the main hub
+    // marked ahead (since 2026-12-15), 0 = none.
     uint8_t correct;
     uint16_t round;
     uint16_t roundNo;
@@ -686,8 +741,14 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t orderCount;
     uint16_t order[kHubOrder];
     uint16_t counts[kHubValues];
+    // Since 2026-12-15: members out of reach that gave an answer in the
+    // round (HubView::answeredAway); 0 from older firmware, which sends the
+    // frame without it (kHubStateLenNoAway bytes).
+    uint16_t answeredAway;
 };
-static_assert(sizeof(HubStateMsg) == 137, "HubStateMsg layout");
+static_assert(sizeof(HubStateMsg) == 139, "HubStateMsg layout");
+static constexpr size_t kHubStateLenNoAway = offsetof(HubStateMsg, answeredAway);
+static_assert(kHubStateLenNoAway == 137, "HubStateMsg before answeredAway");
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;
@@ -696,6 +757,11 @@ static constexpr uint8_t kHubMbDark = 1 << 2;
 static constexpr uint8_t kHubMbAnswered = 1 << 3;
 static constexpr uint8_t kHubMbUsb = 1 << 4;
 static constexpr uint8_t kHubMbOutdated = 1 << 5;
+static constexpr uint8_t kHubMbCharging = 1 << 6;  // since 2026-12-15
+static constexpr uint8_t kHubMbOperator = 1 << 7;  // since #573
+// HubMember outcome: the outcome in the low bits, kHubMbKid on top (#573).
+static constexpr uint8_t kHubMbOutcome = 0x03;
+static constexpr uint8_t kHubMbKid = 1 << 7;
 
 struct __attribute__((packed)) HubMember {
     uint8_t mac[6];
@@ -704,7 +770,7 @@ struct __attribute__((packed)) HubMember {
     uint16_t nameNo;
     uint8_t state;    // display::HubDev::State
     uint8_t flags;    // kHubMb*
-    uint8_t outcome;  // 0 none, 1 right, 2 wrong, 3 no answer
+    uint8_t outcome;  // kHubMbOutcome: 0 none, 1 right, 2 wrong, 3 no answer; kHubMbKid
     uint8_t avatar;
     uint8_t battery;
     int8_t rssi;
@@ -761,7 +827,7 @@ inline size_t hubSyncMinLen(uint8_t kind) {
         case HubSyncKind::Announce:
             return kHubAnnounceLenNoColor;
         case HubSyncKind::State:
-            return sizeof(HubStateMsg);
+            return kHubStateLenNoAway;
         case HubSyncKind::Members:
             return kHubMembersHeadLen;
         case HubSyncKind::Text:
@@ -781,7 +847,8 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizEffectMsg) <= kMaxFrameLen && sizeof(QuizLedsMsg) <= kMaxFrameLen &&
                   sizeof(QuizDirectMsg) <= kMaxFrameLen && sizeof(QuizRawMsg) <= kMaxFrameLen &&
                   sizeof(QuizLocalMsg) <= kMaxFrameLen && sizeof(QuizMarksMsg) <= kMaxFrameLen &&
-                  sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen,
+                  sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen &&
+                  sizeof(QuizPaletteMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(HubStateMsg) <= kMaxFrameLen && sizeof(HubMembersMsg) <= kMaxFrameLen &&
@@ -793,7 +860,7 @@ inline bool isQuizType(uint8_t type) {
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
            (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal ||
            type == kMsgQuizMarks || type == kMsgQuizSound || type == kMsgQuizLooks ||
-           type == kMsgQuizTilt || type == kMsgHubSync;
+           type == kMsgQuizTilt || type == kMsgHubSync || type == kMsgQuizPalette;
 }
 
 // Framing: the length of the part of a frame this firmware knows, 0 when
@@ -804,7 +871,8 @@ inline bool isQuizType(uint8_t type) {
 // QuizScene, QuizEffect and QuizDirect their head plus mapBytes target bytes,
 // QuizRaw its head plus count events (1 to kRawDepth), QuizLocal its head
 // plus count entries (1 to kLocalPerFrame), QuizTilt x and y within
-// -100..100, HubSync the head of its kind (hubSyncMinLen). A frame may be
+// -100..100, HubSync the head of its kind (hubSyncMinLen), QuizPalette its
+// head plus 3 bytes per value (count at most kScaleMaxSteps). A frame may be
 // longer: later versions of the module add fields at the end
 // (docs/protocol.md, "Modules"), and receivers skip them.
 inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
@@ -899,6 +967,11 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         }
         case kMsgHubSync:
             return len >= sizeof(HubSyncHead) ? hubSyncMinLen(d[offsetof(HubSyncHead, kind)]) : 0;
+        case kMsgQuizPalette: {
+            if (len < kQuizPaletteHeadLen) return 0;
+            uint8_t count = d[offsetof(QuizPaletteMsg, count)];
+            return count <= kScaleMaxSteps ? kQuizPaletteHeadLen + (size_t)count * 3 : 0;
+        }
         case kMsgQuizTilt: {
             if (len < sizeof(QuizTiltMsg)) return 0;
             int8_t x = (int8_t)d[offsetof(QuizTiltMsg, x)], y = (int8_t)d[offsetof(QuizTiltMsg, y)];

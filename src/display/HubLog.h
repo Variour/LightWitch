@@ -17,11 +17,10 @@ namespace display {
 // question from the catalog, the question, its answers and the solution, and
 // gespielt.txt, the questions it asked (HubQuiz). The folder is named by date
 // and content, for example
-// "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden",
-// and renamed as the session grows. Without a clock (no WLAN, no peer with
-// the time) the name starts with "Ohne Datum" and a running number.
-// Anonymous devices appear as "anonym"; the log holds sums, never who
-// answered what.
+// "2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden" (the mode,
+// docs/glossary.md "Modes"), and renamed as the session grows. Without a clock (no WLAN, no peer
+// with the time) the name starts with "Ohne Datum" and a running number. Anonymous devices appear
+// as "anonym"; the log holds sums, never who answered what.
 class HubLog {
    public:
     using FsFn = fs::FS* (*)();
@@ -39,6 +38,8 @@ class HubLog {
             _members = p.getUShort("memb", 0);
             _rounds = p.getUShort("rnds", 0);
             _console = p.getBool("cons", false);
+            // Logs from before the mode: a console's session was Showtime.
+            _mode = p.getUChar("mode", (uint8_t)(_console ? HubMode::Showtime : HubMode::Direct));
             _no = p.getUShort("no", 0);
             _lastId = p.getUShort("last", 0);
             _lastSig = p.getUInt("lsig", 0);
@@ -60,6 +61,12 @@ class HubLog {
         }
         if (v.members > _members) _members = v.members;
         if (v.console) _console = true;
+        // A program that led the session names its mode (owner, 2026-12-12).
+        if (v.mode != (uint8_t)HubMode::Direct && v.mode != _mode) {
+            _mode = v.mode;
+            _rename();
+            _save(now);
+        }
         if (!_startEpoch && now - _clockCheckAt >= 1000) {
             _clockCheckAt = now;
             if (_clockKnown()) {
@@ -128,11 +135,23 @@ class HubLog {
         uint8_t raceCount;
         char firstNames[3][28];
         uint8_t firstCount;
+        // Melden (owner, 2026-12-15): hands raised, the ones called on in
+        // raceName with how long they waited, and the line last seen.
+        bool raise;
+        uint16_t hands;
+        uint16_t callWaitS[kRace];
+        uint16_t calls;
+        uint16_t lastCalled;
+        uint16_t line[HubView::kOrder];
+        uint16_t lineWaitS[HubView::kOrder];
+        uint8_t lineCount;
         bool decided;
         bool written;
         uint32_t writtenSig;
         bool hasQ;
         QuizQuestion q;
+        uint8_t src;   // HubSrc of the result as it stands
+        uint8_t mode;  // HubMode of the session
     };
 
     FsFn _fs = nullptr;
@@ -150,6 +169,7 @@ class HubLog {
     uint16_t _members = 0;
     uint16_t _rounds = 0;
     bool _console = false;
+    uint8_t _mode = 0;     // HubMode of the session
     uint16_t _lastId = 0;  // last written round, with its signature
     uint32_t _lastSig = 0;
     char _name[128] = "";   // the session's folder in _dir, "" = none yet
@@ -157,7 +177,12 @@ class HubLog {
     bool _remount = false;  // takeRemount()
     uint32_t _failedAt = 0;
     Rec _rec = {};
-    char _line[1600];
+    char _line[2400];
+    // Ergebnis and Richtig of the row being written, and of the round's
+    // last row for the next row's Vorher (#589); _wroteKnown: of _rec.
+    char _curResult[400], _wroteResult[400];
+    char _curRight[200], _wroteRight[200];
+    bool _wroteKnown = false;
 
     static bool _clockKnown() {
         struct tm t;
@@ -182,6 +207,7 @@ class HubLog {
         _members = v.members;
         _rounds = 0;
         _console = v.console;
+        _mode = v.mode;
         _name[0] = 0;
         HubGroups::dirOf(_groups ? _groups->current() : "", _dir, sizeof(_dir));
         strlcat(_dir, "/sitzungen", sizeof(_dir));
@@ -216,6 +242,7 @@ class HubLog {
         p.putUShort("memb", _members);
         p.putUShort("rnds", _rounds);
         p.putBool("cons", _console);
+        p.putUChar("mode", _mode);
         p.putUShort("no", _no);
         p.putUShort("last", _lastId);
         p.putUInt("lsig", _lastSig);
@@ -235,13 +262,15 @@ class HubLog {
             _openRound(v, now);
         }
         Rec& r = _rec;
-        r.present = v.present;
+        r.present = v.inRound();
         r.answered = v.answered;
         memcpy(r.counts, v.counts, sizeof(r.counts));
         r.valueSum = v.valueSum;
         r.valueCount = v.valueCount;
         r.correct = v.correct;
         r.keyMask = v.keyMask;
+        r.src = v.resultSrc;
+        r.mode = v.mode;
         r.anonymous = r.anonymous || v.anonymous;
         if (!r.hasQ && v.roundQ) {
             r.q = *v.roundQ;
@@ -252,8 +281,9 @@ class HubLog {
             r.closed = true;
             r.closedAt = now;
         }
+        if (r.raise) _trackRaise(v);
         if (!closed) return;
-        if (r.type == game::RoundType::Race) _trackRace(v);
+        if (r.type == game::RoundType::Race && !r.raise) _trackRace(v);
         bool result = (r.type == game::RoundType::Choice && r.correct) ||
                       (r.type == game::RoundType::Race && r.decided) ||
                       r.type == game::RoundType::Scale;
@@ -262,12 +292,14 @@ class HubLog {
 
     void _openRound(const HubView& v, uint32_t now) {
         _rec = {};
+        _wroteKnown = false;
         Rec& r = _rec;
         r.id = v.round;
         r.no = v.roundNo;
         r.type = v.type;
         r.min = v.min;
         r.max = v.max;
+        r.raise = v.raise;
         r.atS = _elapsedS(now);
         struct tm t;
         if (TimeSync::getLocalTime(t)) strftime(r.clock, sizeof(r.clock), "%H:%M:%S", &t);
@@ -280,7 +312,7 @@ class HubLog {
 
     // The round is over (next round, pause or end): write what it has.
     void _finishRound(uint32_t now) {
-        if (_rec.id && (_rec.answered || _rec.closed)) _writeIfChanged(now);
+        if (_rec.id && (_rec.answered || _rec.closed || _rec.hands)) _writeIfChanged(now);
         _rec = {};
     }
 
@@ -321,9 +353,37 @@ class HubLog {
         if (!v.orderCount) r.decided = true;  // nobody pressed
     }
 
+    // Melden: a hand new in the line counts, a device called on goes in the
+    // list with the time it waited.
+    void _trackRaise(const HubView& v) {
+        Rec& r = _rec;
+        for (uint8_t i = 0; i < v.orderCount; i++) {
+            bool known = false;
+            for (uint8_t k = 0; k < r.lineCount && !known; k++) known = r.line[k] == v.order[i];
+            if (!known) r.hands++;
+        }
+        if (v.answering && v.answering != r.lastCalled) {
+            r.calls++;
+            if (r.raceCount < kRace) {
+                uint8_t k = r.raceCount++;
+                r.raceNo[k] = v.answering;
+                _who(v.byNumber(v.answering), v.answering, r.raceName[k], sizeof(r.raceName[0]));
+                r.callWaitS[k] = 0;
+                for (uint8_t j = 0; j < r.lineCount; j++)
+                    if (r.line[j] == v.answering) r.callWaitS[k] = r.lineWaitS[j];
+            }
+        }
+        r.lastCalled = v.answering;
+        r.lineCount = v.orderCount;
+        memcpy(r.line, v.order, sizeof(r.line));
+        memcpy(r.lineWaitS, v.orderWaitS, sizeof(r.lineWaitS));
+    }
+
     uint32_t _sig() const {
         const Rec& r = _rec;
         uint32_t s = r.correct | (uint32_t)r.answered << 8 | (uint32_t)r.decided << 24;
+        s = s * 31 + r.hands;
+        s = s * 31 + r.calls;
         for (uint8_t i = 0; i < r.raceCount; i++) s = s * 31 + r.raceVerdict[i] + 1;
         return s;
     }
@@ -342,6 +402,9 @@ class HubLog {
         _failed = false;
         _rec.written = true;
         _rec.writtenSig = _sig();
+        _wroteKnown = true;
+        memcpy(_wroteResult, _curResult, sizeof(_curResult));
+        memcpy(_wroteRight, _curRight, sizeof(_curRight));
         _lastId = _rec.id;
         _lastSig = _rec.writtenSig;
         if (first) _rounds++;
@@ -393,7 +456,7 @@ class HubLog {
         uint8_t n = _keys(r.keyMask, values);
         switch (r.type) {
             case game::RoundType::Race:
-                snprintf(out, len, "Schnellrunde");
+                snprintf(out, len, "%s", r.raise ? "Melden" : "Schnellrunde");
                 return;
             case game::RoundType::Scale:
                 snprintf(out, len, "Skala %u-%u", r.min, r.max);
@@ -443,6 +506,18 @@ class HubLog {
                 return;
             }
             case game::RoundType::Race: {
+                if (r.raise) {
+                    if (!r.hands) {
+                        add("%s", "keine Meldung");
+                        return;
+                    }
+                    add(r.hands == 1 ? "%u Meldung" : "%u Meldungen", r.hands);
+                    for (uint8_t i = 0; i < r.raceCount; i++)
+                        add("%s%s nach %u s", i ? ", " : ", drangenommen: ", r.raceName[i],
+                            r.callWaitS[i]);
+                    if (r.calls > r.raceCount) add(" und %u weitere", r.calls - r.raceCount);
+                    return;
+                }
                 if (!r.firstCount && !r.raceCount) {
                     add("%s", "niemand gedrückt");
                     return;
@@ -471,6 +546,48 @@ class HubLog {
         }
     }
 
+    // Eintrag, Geändert, Vorher, Quelle (#589, docs/glossary.md
+    // "Corrections"): the first row of a round is "Runde", every later one a
+    // "Korrektur" with its time and the value it replaces.
+    void _correction(uint32_t now) {
+        const Rec& r = _rec;
+        char buf[24];
+        _field(r.written ? "Korrektur" : "Runde");
+        buf[0] = 0;
+        if (r.written) {
+            struct tm t;
+            uint32_t s = _elapsedS(now);
+            if (TimeSync::getLocalTime(t))
+                strftime(buf, sizeof(buf), "%H:%M:%S", &t);
+            else
+                snprintf(buf, sizeof(buf), "%lu:%02lu", (unsigned long)(s / 60),
+                         (unsigned long)(s % 60));
+        }
+        _field(buf);
+        const char* was = "";
+        if (r.written && _wroteKnown) {
+            was = strcmp(_curRight, _wroteRight) != 0 ? _wroteRight : _wroteResult;
+            if (!was[0]) was = "keine";
+        }
+        _field(was);
+        _field(_srcName(r.src, r.mode), true);
+    }
+
+    static const char* _srcName(uint8_t src, uint8_t mode) {
+        switch ((HubSrc)src) {
+            case HubSrc::Hub:
+                return "hub";
+            case HubSrc::Teacher:
+                return "teacher";
+            case HubSrc::Tutor:
+                return "tutor";
+            default:
+                break;
+        }
+        if (mode == (uint8_t)HubMode::Direct) return "hub";
+        return mode == (uint8_t)HubMode::Api ? "api" : "console";
+    }
+
     bool _writeRow(uint32_t now) {
         fs::FS* fs = _fs ? _fs() : nullptr;
         if (!fs) return false;
@@ -490,7 +607,8 @@ class HubLog {
             _raw("\xEF\xBB\xBF");  // UTF-8 mark for spreadsheet programs
             _raw(
                 "Uhrzeit;Minute;Runde;Art;Anonym;Anwesend;Abgegeben;Ergebnis;Richtig;"
-                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung\r\n");
+                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung;Eintrag;"
+                "Geändert;Vorher;Quelle\r\n");
         }
         const Rec& r = _rec;
         char buf[400];
@@ -507,22 +625,22 @@ class HubLog {
         _field(buf);
         snprintf(buf, sizeof(buf), "%u", r.answered);
         _field(buf);
-        _result(buf, sizeof(buf));
-        _field(buf);
+        _result(_curResult, sizeof(_curResult));
+        _field(_curResult);
         // Right answer: the direction, with the catalog's text.
         bool right = r.type == game::RoundType::Choice && r.correct >= 1 && r.correct <= 5;
-        buf[0] = 0;
+        _curRight[0] = 0;
         if (right) {
             const char* text = "";
             if (r.hasQ)
                 for (uint8_t k = 1; k <= r.q.count; k++)
                     if (quizSlot(r.q.count, k) == r.correct) text = r.q.answers[k - 1];
             if (text[0])
-                snprintf(buf, sizeof(buf), "%s: %s", _dirName(r.correct), text);
+                snprintf(_curRight, sizeof(_curRight), "%s: %s", _dirName(r.correct), text);
             else
-                snprintf(buf, sizeof(buf), "%s", _dirName(r.correct));
+                snprintf(_curRight, sizeof(_curRight), "%s", _dirName(r.correct));
         }
-        _field(buf);
+        _field(_curRight);
         if (right)
             snprintf(buf, sizeof(buf), "%u", r.counts[r.correct]);
         else
@@ -538,10 +656,11 @@ class HubLog {
                 at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
                                _dirName(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
             _field(buf);
-            _field(r.q.solution, true);
+            _field(r.q.solution);
         } else {
-            _raw(";;;;\r\n");
+            _raw(";;;;;");
         }
+        _correction(now);
         size_t wrote = f.write((const uint8_t*)_line, _len);
         f.close();
         if (wrote != _len) {
@@ -551,7 +670,7 @@ class HubLog {
         return true;
     }
 
-    // "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden"
+    // "2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden"
     void _makeName(uint32_t now, char* out, size_t len) const {
         char head[40];
         if (_startEpoch) {
@@ -568,9 +687,8 @@ class HubLog {
         else
             snprintf(people, sizeof(people), "%u Teilnehmende", _members);
         uint32_t min = (_elapsedS(now) + 30) / 60;
-        snprintf(out, len, "%s %s, %s, %lu min, %u %s", head,
-                 _console ? "Konsolen-Sitzung" : "Standalone-Sitzung", people, (unsigned long)min,
-                 _rounds, _rounds == 1 ? "Runde" : "Runden");
+        snprintf(out, len, "%s %s, %s, %lu min, %u %s", head, hubModeName(_mode), people,
+                 (unsigned long)min, _rounds, _rounds == 1 ? "Runde" : "Runden");
     }
 
     // The first name of the session's folder; " (2)" and on when a session

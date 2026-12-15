@@ -2,10 +2,10 @@
 // `game round` (docs/usb-link.md).
 import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGateway, holdToGateway, orientationToGateway } from './names.js';
 import { bad } from './errors.js';
-import { sceneFields } from './scene.js';
+import { colorHex, PALETTE, sceneFields } from './scene.js';
 
-export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
-const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
+export const PRESETS = ['choice', 'scale', 'buzz', 'raise', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
+const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', raise: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
 const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo' };
 
 const isInt = (v) => Number.isInteger(v);
@@ -30,12 +30,13 @@ export function answerKeys(answers, { min = 2 } = {}) {
 
 const allowed = {
   choice: ['answers', 'anonymous', 'firstOnly'],
-  scale: ['min', 'max', 'red', 'green', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
+  scale: ['min', 'max', 'colors', 'show', 'gaps', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
   buzz: ['answers', 'firstOnly'],
+  raise: [],
   letgo: [],
   move: ['anonymous'],
   pause: ['ended'],
-  custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'red', 'green'],
+  custom: ['type', 'keys', 'input', 'anonymous', 'firstOnly', 'min', 'max', 'colors', 'show', 'gaps'],
   scene: ['scene', 'anonymous', 'firstOnly'],
   pick: ['count', 'cols'],
 };
@@ -82,6 +83,11 @@ export function buildRound(args) {
       info.answers = answerKeys(args.answers);
       for (const k of info.answers) fields.keys[keyToGateway(k)] = 'white';
     }
+  } else if (preset === 'raise') {
+    // Melden: the big button raises the hand, the center key held puts it
+    // down; round.set answering calls a player on.
+    fields.keys = { buzz: 'white' };
+    fields.raise = true;
   } else if (preset === 'letgo') {
     fields.keys = { buzz: 'white' };
   } else if (preset === 'move') {
@@ -144,28 +150,73 @@ export function buildRound(args) {
   return { fields, info };
 }
 
-// Scale fields: min-max at most 24 steps (0-99), red and green zones; or the
-// rainbow of 24 steps.
+export const SCALE_MAX_STEPS = 41;
+
+// Scale fields: min-max with at most 41 values (0-99), or the rainbow of 21
+// steps; the column's look (owner, 2026-11-14): colors, show and gaps.
 function scaleFields(args, info) {
   if (args.display !== undefined && args.display !== 'zones' && args.display !== 'rainbow')
     throw bad('display must be zones or rainbow');
+  const look = scaleLook(args);
   if (args.display === 'rainbow') {
-    for (const k of ['min', 'max', 'red', 'green']) if (args[k] !== undefined) throw bad(`${k} does not go with display rainbow`);
-    info.scale = { min: 1, max: 24, rainbow: true, start: null };
-    return { display: 'rainbow', min: 1, max: 24 };
+    for (const k of ['min', 'max', 'colors']) if (args[k] !== undefined) throw bad(`${k} does not go with display rainbow`);
+    info.scale = { min: 1, max: 21, colors: null, show: look.show ?? 'mark', gaps: look.gaps, rainbow: true, start: null };
+    return { display: 'rainbow', min: 1, max: 21, ...lookFields(look) };
   }
   const min = args.min ?? 1;
   const max = args.max ?? 10;
   if (!isInt(min) || min < 0 || min > 98) throw bad('min must be 0-98');
   if (!isInt(max) || max <= min || max > 99) throw bad('max must be above min and at most 99');
-  if (max - min + 1 > 24) throw bad('a scale has at most 24 steps');
-  const third = Math.floor((max - min + 1) / 3);
-  const red = args.red ?? min + Math.max(0, third - 1);
-  const green = args.green ?? max - Math.max(0, third - 1);
-  if (!isInt(red) || red < min || red >= max) throw bad('red must be min or more and below max');
-  if (!isInt(green) || green <= red || green > max) throw bad('green must be above red and at most max');
-  info.scale = { min, max, red, green, rainbow: false, start: null };
-  return { min, max, redMax: red, greenMin: green };
+  if (max - min + 1 > SCALE_MAX_STEPS) throw bad(`a scale has at most ${SCALE_MAX_STEPS} values`);
+  const colors = args.colors === undefined ? null : scaleColors(args.colors, min, max);
+  const show = look.show ?? (min === 0 ? 'fill' : 'mark');
+  info.scale = { min, max, colors, show, gaps: look.gaps, rainbow: false, start: null };
+  const fields = { min, max, ...lookFields(look) };
+  if (colors) fields.colors = colors;
+  return fields;
+}
+
+// show ("fill": every value up to the own one lights, "mark": only the own
+// one; default fill for a scale from 0, else mark) and gaps (the first LED
+// of each group stays dark).
+function scaleLook(args) {
+  if (args.show !== undefined && args.show !== 'fill' && args.show !== 'mark') throw bad('show must be fill or mark');
+  if (args.gaps !== undefined && !isBool(args.gaps)) throw bad('gaps must be a boolean');
+  return { show: args.show, gaps: !!args.gaps };
+}
+
+function lookFields(look) {
+  const out = {};
+  if (look.show !== undefined) out.mark = look.show === 'mark';
+  if (look.gaps) out.gaps = true;
+  return out;
+}
+
+// colors: zones {from, to, color} within min-max that do not overlap; color
+// one colour or a list of colours from `from` to `to` (a gradient). A colour
+// is a palette name, answer.<key> or #rrggbb; the gateway gets #rrggbb.
+export function scaleColors(colors, min, max) {
+  const steps = max - min + 1;
+  if (!Array.isArray(colors) || colors.length < 1 || colors.length > steps)
+    throw bad(`colors must list 1-${steps} zones {from, to, color}`);
+  const taken = new Set();
+  return colors.map((z, i) => {
+    const at = `colors[${i}]`;
+    if (!z || typeof z !== 'object' || Array.isArray(z)) throw bad(`${at} must be a zone {from, to, color}`);
+    for (const k of Object.keys(z)) if (!['from', 'to', 'color'].includes(k)) throw bad(`${at}: unknown field ${k}`);
+    if (!isInt(z.from) || z.from < min || z.from > max) throw bad(`${at}.from must be ${min}-${max}`);
+    if (!isInt(z.to) || z.to < z.from || z.to > max) throw bad(`${at}.to must be ${z.from}-${max}`);
+    for (let v = z.from; v <= z.to; v++) {
+      if (taken.has(v)) throw bad(`${at} overlaps another zone at ${v}`);
+      taken.add(v);
+    }
+    const list = Array.isArray(z.color) ? z.color : [z.color];
+    if (list.length < 1 || list.length > SCALE_MAX_STEPS) throw bad(`${at}.color must be a colour or a list of 1-${SCALE_MAX_STEPS} colours`);
+    const hex = list.map((c) => colorHex(c));
+    if (hex.some((c) => !c))
+      throw bad(`${at}.color must be a palette name (${Object.keys(PALETTE).join(', ')}), answer.<key> or #rrggbb, or a list of them`);
+    return { from: z.from, to: z.to, color: Array.isArray(z.color) ? hex : hex[0] };
+  });
 }
 
 // input rule (docs/game-building-blocks.md) with API key names.

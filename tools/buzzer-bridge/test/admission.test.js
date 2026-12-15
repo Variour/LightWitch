@@ -13,11 +13,11 @@ test('manual admission: buzzers wait, player.admit admits, player.renumber moves
   await t.tick(2000);
   const [a, b, c] = macs(t);
   assert.equal(t.players().length, 0);
-  assert.deepEqual(t.events('buzzer.waiting').map((w) => w.buzzer).sort(), [a, b, c]);
-  const w = t.events('buzzer.waiting')[0];
-  assert.deepEqual(Object.keys(w).sort(), ['battery', 'buzzer', 'charging', 'firmware', 'lead', 'number']);
+  assert.deepEqual(t.events('device.changed').filter((d) => d.waiting).map((w) => w.buzzer).sort(), [a, b, c]);
+  const w = t.events('device.changed').filter((d) => d.waiting)[0];
+  assert.deepEqual(Object.keys(w.waiting).sort(), ['battery', 'charging', 'firmware', 'lead']);
   assert.equal(w.number, null);
-  assert.equal((await t.run('state.get')).data.waiting.length, 3);
+  assert.equal((await t.run('state.get')).data.devices.filter((d) => d.waiting).length, 3);
 
   assert.deepEqual((await t.run('player.admit', { buzzer: a })).data, { number: 1 });
   const joined = t.events('player.joined').at(-1);
@@ -27,29 +27,29 @@ test('manual admission: buzzers wait, player.admit admits, player.renumber moves
   assert.equal((await t.run('player.admit', { buzzer: a })).error.code, 'unknown_player', 'a player waits no more');
   assert.equal((await t.run('player.admit', { buzzer: '02:00:00:00:00:99' })).error.code, 'unknown_player');
   assert.deepEqual((await t.run('player.admit', { buzzer: b, number: 7 })).data, { number: 7 });
-  assert.deepEqual((await t.run('state.get')).data.waiting.map((x) => x.buzzer), [c]);
+  assert.deepEqual((await t.run('state.get')).data.devices.filter((d) => d.waiting).map((x) => x.buzzer), [c]);
 
-  assert.equal((await t.run('player.renumber', { player: 7, number: 1 })).error.code, 'bad_args');
-  assert.equal((await t.run('player.renumber', { player: 8, number: 9 })).error.code, 'unknown_player');
+  assert.equal((await t.run('player.set', { player: 7, number: 1 })).error.code, 'bad_args');
+  assert.equal((await t.run('player.set', { player: 8, number: 9 })).error.code, 'unknown_player');
   const before = t.got.length;
-  assert.deepEqual((await t.run('player.renumber', { player: 7, number: 9 })).data, { number: 9 });
+  assert.deepEqual((await t.run('player.set', { player: 7, number: 9 })).data, { player: 9, avatar: null, operator: false, kid: false });
   const moved = t.got.slice(before).filter((m) => m.ev?.startsWith('player.'));
   assert.deepEqual(moved.map((m) => [m.ev, m.data.number]), [['player.left', 7], ['player.joined', 9]]);
   assert.equal(moved[1].data.buzzer, b);
   assert.deepEqual(t.players().map((p) => p.number).sort(), [1, 9]);
 
-  assert.equal((await t.run('session.admission', { mode: 'all' })).error.code, 'bad_args');
-  const auto = await t.run('session.admission', { mode: 'auto' });
+  assert.equal((await t.run('session.set', { admission: 'all' })).error.code, 'bad_args');
+  const auto = await t.run('session.set', { admission: 'auto' });
   assert.equal(auto.data.admission, 'auto');
   assert.equal(t.events('session.state').at(-1).admission, 'auto');
   await t.tick(100);
   assert.equal(t.events('player.joined').at(-1).buzzer, c, 'auto with login open admits the waiting buzzer');
-  assert.deepEqual((await t.run('state.get')).data.waiting, []);
+  assert.deepEqual((await t.run('state.get')).data.devices.filter((d) => d.waiting), []);
 });
 
 test('lead device and a restarted buzzer join while login is closed', async () => {
   const t = await ready({ named: 2, anonymous: 0, anonymity: null });
-  await t.run('session.close');
+  await t.run('session.set', { login: false });
   const sim = t.bridge.sim;
   sim.add({ count: 1, lead: true });
   sim.add({ count: 1, named: true });
@@ -59,7 +59,7 @@ test('lead device and a restarted buzzer join while login is closed', async () =
   await t.tick(100);
   assert.equal(t.players().length, 3);
   assert.equal(t.events('player.joined').at(-1).lead, true);
-  assert.equal(t.events('buzzer.waiting').length, 0, 'login closed: nobody waits');
+  assert.equal(t.events('device.changed').filter((d) => d.waiting).length, 0, 'login closed: nobody waits');
   sim._out({ ns: 'game', ev: 'join', mac: other.mac, n: null, fw: 'b51d0001', proto: 2, fleet: 0, bat: 80, chg: false, rssi: -50, pressed: false, rejoin: true, named: true, chosen: false });
   await t.tick(100);
   assert.equal(t.players().length, 4);
@@ -109,15 +109,15 @@ test('the gateway\'s admitted counts as joined; buzzer.pressed', async () => {
   await t.tick(50);
   assert.deepEqual(t.sent('game', 'admit').map((c) => [c.mac, c.n]), [['02:00:00:00:00:11', 4]], 'its stored number');
   assert.deepEqual(t.events('player.joined'), [
-    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: null, board: null, caps: null, avatar: null },
+    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: null, board: null, caps: null, avatar: null, operator: false, kid: false },
   ]);
-  assert.deepEqual(t.events('buzzer.pressed'), [{ buzzer: '02:00:00:00:00:11', player: null }]);
+  assert.deepEqual(t.inputs('press'), [{ buzzer: '02:00:00:00:00:11', player: null }]);
   t.push({ ns: 'game', ev: 'device', n: 4, mac: '02:00:00:00:00:11', fw: 'f00d0001', proto: 2, bat: 76, chg: false, rssi: -40, round: 0, seq: 1, named: false, chosen: true, lage: 'quer' });
   t.push(join);
   await t.tick(50);
   assert.equal(t.events('player.joined').length, 1);
   assert.deepEqual(t.events('player.changed'), [{ number: 4, battery: 76 }]);
-  assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: '02:00:00:00:00:11', player: 4 });
+  assert.deepEqual(t.inputs('press').at(-1), { buzzer: '02:00:00:00:00:11', player: 4 });
 });
 
 test('the big button during login: buzzer.pressed with the player, or null while it waits', async () => {
@@ -129,17 +129,17 @@ test('the big button during login: buzzer.pressed with the player, or null while
   const [a] = t.bridge.sim.devices;
   t.bridge.sim.press(a.n, 'buzz');
   await t.tick(50);
-  assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: a.mac, player: a.n });
+  assert.deepEqual(t.inputs('press').at(-1), { buzzer: a.mac, player: a.n });
   assert.equal(t.events('player.left').length, 0, 'a player who says "here" stays as it is');
 
-  await t.run('session.admission', { mode: 'manual' });
+  await t.run('session.set', { admission: 'manual' });
   t.bridge.sim.add({ count: 1, named: true });
   await t.tick(2000);
   const b = t.bridge.sim.devices.at(-1);
   t.bridge.sim.press(b.mac, 'buzz');
   await t.tick(50);
-  assert.deepEqual(t.events('buzzer.pressed').at(-1), { buzzer: b.mac, player: null });
-  assert.equal(t.events('buzzer.waiting').length, 1, 'waiting is reported once');
+  assert.deepEqual(t.inputs('press').at(-1), { buzzer: b.mac, player: null });
+  assert.equal(t.events('device.changed').filter((d) => d.waiting).length, 1, 'waiting is reported once');
 });
 
 test('status lines without named, chosen or lage: visible without a choice, orientation kept', async () => {

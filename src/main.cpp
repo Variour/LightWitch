@@ -20,10 +20,15 @@
 #include "automations/AutomationManager.h"
 #include "battery/BatteryMonitor.h"
 #include "buttons/ButtonManager.h"
+#ifdef BOARD_BUZZERBOARD
+#include "buttons/HallKeys.h"
+#endif
 #include "config/BoardProfile.h"
 #include "config/Config.h"
 #include "config/HostName.h"
 #include "events/EventLog.h"
+#include "lamp/Lamp.h"
+#include "led/LampDriver.h"
 #include "led/Ws2801Driver.h"
 #include "led/Ws2812bDriver.h"
 #include "logging/Logger.h"
@@ -108,6 +113,7 @@ static UsbDrive usbDrive;
 
 static Ws2812bDriver _ws2812bPool[MAX_LIGHTS];
 static Ws2801Driver _ws2801Pool[MAX_LIGHTS];
+static LampDriver _lampPool[MAX_LIGHTS];
 static LedDriver* _leds[MAX_LIGHTS] = {};
 static PatternRunner _runners[MAX_LIGHTS];
 static Es8311Driver _sound;
@@ -138,6 +144,11 @@ static SceneSyncManager* sceneSync = nullptr;
 static PlaylistSyncManager* playlistSync = nullptr;
 static ActionExecutor actionExecutor;
 static ButtonManager buttonManager;
+#ifdef BOARD_BUZZERBOARD
+// The shoulder keys L1/L2 of Buzzerboard rev 2 (docs/hall-keys.md); no
+// sensor on rev 1.
+static HallKeys hallKeys;
+#endif
 static AutomationManager automationManager;
 static EventLog* eventLog = nullptr;
 static BatteryMonitor battery;
@@ -158,7 +169,7 @@ static meshnet::LinkChain linkChain;
 // Core frames, the network key and pairing (src/core/, docs/protocol.md).
 static core::Manager* coreManager = nullptr;  // makeLarge()
 static meshnet::LinkChain coreLinkChain;      // core, then mesh
-static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's 34 LEDs
+static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's game::kLedCount LEDs
 static bool meshTestShown = false;
 #endif
 static bool _otaActive = false;
@@ -181,7 +192,7 @@ static uint32_t _lastPatternTickMs = 0;
 #if FEATURE_GAME
 // A detected Buzzerboard outside a game session ticks its pattern and the
 // fleet displays at 100 Hz instead, so their dithered fades (led/Dither.h)
-// glide (Timo, 2026-11-10). A frame of its 34 LEDs takes about 1 ms on the
+// glide (Timo, 2026-11-10). A frame of its 34 or 36 LEDs takes about 1 ms on the
 // wire, and the RMT transfer waits without spinning. A session, participant
 // or bridge, and standby (LEDs off) stay at PATTERN_TICK_INTERVAL_MS.
 static constexpr uint32_t FLEET_TICK_INTERVAL_MS = 10;
@@ -224,6 +235,18 @@ static void installFromSdCard() {
         return;
     }
     sdupdate::installFromCard(_sdCard, [](int percent) { hubUi.showSdUpdate(percent); });
+}
+
+// PWR held through the hub's countdown (HubCmd PowerOff, #597): the SD card
+// comes off first, then the AXP2101 switches the board off.
+static void hubPowerOff() {
+    Logger::i("[hub] switching off");
+    hubUi.lockLook();  // the UI task leaves the card alone
+    _sdCard.end();
+    hubUi.powerOff();
+    Logger::e("[hub] did not switch off");
+    _sdCard.remount();
+    hubUi.unlockLook();
 }
 #endif
 
@@ -700,8 +723,10 @@ static void setupOta() {
         _otaActive = false;
         Logger::i("[ota] done");
     });
-    ArduinoOTA.onError(
-        [](ota_error_t e) { Logger::e("[ota] error %u: %s", e, Update.errorString()); });
+    ArduinoOTA.onError([](ota_error_t e) {
+        _otaActive = false;
+        Logger::e("[ota] error %u: %s", e, Update.errorString());
+    });
     ArduinoOTA.begin();
     Logger::i("[ota] ready at %s:%u", host, c.otaPort);
 }
@@ -844,6 +869,7 @@ void setup() {
         }
     }
 #endif
+    lamp::Lamp::load();
     Logger::setLevel((LogLevel)Config::get().logLevel);
     Logger::i("[sys] firmware %s  device: %s", FW_VERSION, Config::get().deviceName);
     beginUpdateTrial();
@@ -865,6 +891,11 @@ void setup() {
         Wire.begin(Config::get().i2cSdaPin, Config::get().i2cSclPin);
         Logger::i("[sys] I2C bus: sda=GPIO%d scl=GPIO%d", Config::get().i2cSdaPin,
                   Config::get().i2cSclPin);
+#ifdef BOARD_BUZZERBOARD
+        // The Hall keys sit on this bus; ButtonManager reads them as L1/L2.
+        if (hall::kBoardHasHall && boardDetected() && hallKeys.begin(Wire))
+            buttonManager.setHallReader([](uint8_t key) { return hallKeys.down(key); });
+#endif
     }
 
     // Charger / LED rail / ship mode (boards with a BQ25628), right after the
@@ -960,11 +991,23 @@ void setup() {
 #ifdef BOARD_BUZZERBOARD
             if (uint8_t ms = boardLedDitherMs()) {
                 if (_ws2812bPool[i].startTemporalDither(ms))
-                    Logger::i("[led] light %u: temporal dithering, frame every %u ms", i, ms);
+                    Logger::i("[led] light %u: temporal dithering, frame every %u ms, output %s", i,
+                              ms, _ws2812bPool[i].outputPath());
                 else
                     Logger::e("[led] light %u: temporal dithering failed to start", i);
             }
 #endif
+        }
+        // Lamp output on this light (docs/lamp/README.md): the lamp driver
+        // goes in front of the real one.
+        LampDriver* lampDrv = nullptr;
+        if (const lamp::Output* out = lamp::Lamp::outputForLight(i)) {
+            if (out->pixels != numLeds)
+                Logger::w("[lamp] light %u has %u leds, lamp output %s has %u pixels", i, numLeds,
+                          out->id, out->pixels);
+            _lampPool[i].setup(drv, out);
+            lampDrv = &_lampPool[i];
+            drv = lampDrv;
         }
         drv->setBrightnessClamp(l.brightnessLimit, l.brightnessScale);
         drv->setCurrentLimitMa(boardLedCurrentLimitMa(l.currentLimitMa));
@@ -976,6 +1019,7 @@ void setup() {
         if (!meshTestLed && numLeds == game::kLedCount) meshTestLed = drv;
 #endif
         _runners[i].begin(*drv);
+        _runners[i].setLamp(lampDrv);
         _runners[i].setDimensions(l.width, l.height);
         _runners[i].setMatrixLayout(l.matrixStart, l.matrixDir, l.matrixSerpentine);
         _runners[i].setWrap(l.wrapWidth, l.wrapHeight);
@@ -1134,6 +1178,41 @@ void setup() {
     if (soundPlayer.has()) {
         fio.setVolume = [](uint8_t v) { soundPlayer.setVolume(v); };
         fio.locate = [](uint32_t ms) { soundPlayer.locate(ms, millis()); };
+        // `test sound` (docs/usb-link.md).
+        fio.hallSound.playTest = [](const sound::Step* steps, uint8_t count, uint8_t volume,
+                                    bool eq) {
+            return soundPlayer.playTest(steps, count, volume, eq);
+        };
+        fio.hallSound.endTest = []() { soundPlayer.endTest(); };
+        fio.hallSound.volume = []() { return soundPlayer.volume(); };
+    }
+#endif
+#ifdef BOARD_BUZZERBOARD
+    // `test hall`, `hall-cal` (docs/usb-link.md, docs/hall-keys.md).
+    if (hallKeys.count() > 0) {
+        fio.hallSound.hallPresent = [](uint8_t key) { return hallKeys.present(key); };
+        fio.hallSound.hallRead = [](uint8_t key, fleet::HallSoundTest::HallReading& r) {
+            if (!hallKeys.present(key)) return false;
+            const HallKeys::Sample& s = hallKeys.sample(key);
+            r.raw[0] = s.raw.x;
+            r.raw[1] = s.raw.y;
+            r.raw[2] = s.raw.z;
+            r.seq = s.seq;
+            r.travel = hallKeys.travel(key);
+            r.down = hallKeys.down(key);
+            return true;
+        };
+        fio.hallSound.rangeMt = [](uint8_t key) { return hallKeys.rangeMt(key); };
+        fio.hallSound.calibration = [](uint8_t key, hall::Calibration& c) {
+            if (!hallKeys.calibrated(key)) return false;
+            c = hallKeys.calibration(key);
+            return true;
+        };
+        fio.hallSound.storeCal = [](uint8_t key, const hall::Calibration& c) {
+            return hallKeys.store(key, c);
+        };
+        fio.hallSound.clearCal = [](uint8_t key) { return hallKeys.clear(key); };
+        fio.beforeDeepSleep = []() { hallKeys.sleep(); };
     }
 #endif
     fio.keysEnabled = [](bool enabled) {
@@ -1164,6 +1243,11 @@ void setup() {
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
     fio.meshHops = []() { return meshRouter->hops(); };
+    fio.ledOutput = []() -> const char* {
+        const LightHardwareConfig& l = Config::get().lights[0];
+        if (!_leds[0] || l.ledType == LedType::WS2801) return nullptr;
+        return _ws2812bPool[0].outputPath();
+    };
     // Light 0's brightness after its hardware clamp (applyLedClamp), without
     // the dimmed mode, which the power report carries as a bit.
     fio.brightness = []() -> uint8_t {
@@ -1283,16 +1367,23 @@ void setup() {
     mesh.setOnSendResult([](const uint8_t* mac, bool ok) { meshRouter->pushSent(mac, ok); });
     gameSession.setSendFn(
         [](const uint8_t* data, size_t len) { meshRouter->sendQuiz(data, len, millis()); });
+    gameSession.setUpAckedFn([]() { return meshRouter->upAcked(); });
     gameSession.setEnterQuietFn([](bool participant) { enterGameQuiet(participant); });
     gameSession.setLeaveQuietFn([]() { leaveGameQuiet(); });
     gameSession.setHealthFn([]() {
         const auto& bs = battery.status();
         game::Participant::Health h;
         if (bs.present) h.battery = bs.percent;
-        h.charging = bs.present && bs.state == BatteryMonitor::State::Charging;
+        // Charging (fleet::charging); a board whose charger the firmware does
+        // not run goes by external power.
+        h.charging = bs.present &&
+                     (fleetManager.managesCharger() ? fleetManager.charging()
+                                                    : bs.state == BatteryMonitor::State::Charging);
         return h;
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
+    gameSession.setCalmFn(
+        [](uint32_t now, fleet::RgbFine* px) { fleetManager.calmFrame(now, px); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
 #ifdef BOARD_BUZZERBOARD
@@ -1723,6 +1814,7 @@ void setup() {
         }
     });
     webServer.setOnLightBrightnessChange([](uint8_t idx) { applyLightBrightnessOverride(idx); });
+    webServer.setOnLampModeChange([]() { applyAllLights(); });
     webServer.setOnLightClampChange([](uint8_t idx) {
         if (idx < MAX_LIGHTS && _leds[idx]) {
             auto& l = Config::get().lights[idx];
@@ -1900,12 +1992,56 @@ void loop() {
                     break;
                 }
             }
+            // The card's hub names (owner, 2026-12-15): a hub without a name
+            // given by hand takes the one for its MAC; NVS hubname/list keeps
+            // which name came from a card, so the next card may replace it.
+            if (hubLook->nameCount()) {
+                uint8_t mac[6] = {};
+                esp_read_mac(mac, ESP_MAC_BASE);
+                char def[sizeof(DeviceConfig::deviceName)];
+                snprintf(def, sizeof(def), "light-%02x%02x%02x", mac[3], mac[4], mac[5]);
+                char last[display::hubname::kMax + 1] = {};
+                Preferences p;
+                if (p.begin("hubname", true)) {
+                    if (p.isKey("list")) p.getString("list", last, sizeof(last));
+                    p.end();
+                }
+                if (const char* name =
+                        display::hubname::cardName(Config::get().deviceName, def, mac, last,
+                                                   hubLook->names(), hubLook->nameCount())) {
+                    Logger::i("[hub] name %s from the card in place of %s", name,
+                              Config::get().deviceName);
+                    strlcpy(Config::get().deviceName, name, sizeof(Config::get().deviceName));
+                    if (!Config::save()) Logger::e("[hub] name could not be stored");
+                    hubSync->setName(name);
+                    if (p.begin("hubname", false)) {
+                        p.putString("list", name);
+                        p.end();
+                    }
+                }
+            }
             hubUi.unlockLook();
         }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
-        // Who is on the cable, the SD card and the session log (Info, header).
+        // Who is on the cable, the SD card and the session log (Einstellungen,
+        // header).
         strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));
+        {
+            // The mode (owner, 2026-12-12): Direkt without a program and
+            // while the hub leads its own session (the laptop waits); a
+            // console from before the field counts as Showtime, any other
+            // program without one as API.
+            using M = game::Link::Mode;
+            const M m = gameSession.link()->mode();
+            hubView.mode = (uint8_t)(!hubView.console       ? display::HubMode::Direct
+                                     : m == M::Presentation ? display::HubMode::Presentation
+                                     : m == M::Showtime     ? display::HubMode::Showtime
+                                     : m == M::Api          ? display::HubMode::Api
+                                     : strcmp(hubView.linkClient, "game-console") == 0
+                                         ? display::HubMode::Showtime
+                                         : display::HubMode::Api);
+        }
         uint32_t linkClosed = gameSession.link()->closedMs(now);
         hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
         hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;
@@ -1941,6 +2077,7 @@ void loop() {
             hubView.netOffering = coreManager->offering();
             hubView.netOther = coreManager->otherNet(now);
             hubView.netKeyless = coreManager->keylessCount(now);
+            hubView.netRekeyS = (uint8_t)((coreManager->rekeyIn(now) + 999) / 1000);
             hubView.keyInLen = fleetManager.keyPairLen();
             hubView.keyInStep = fleetManager.keyPairStep();
             hubView.keyInDone = fleetManager.keyPairDone(now);
@@ -1971,6 +2108,9 @@ void loop() {
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+            } else if (c.kind == display::HubCmd::Kind::NetRekey) {
+                // Outside a session: devices in a session would lose it.
+                if (!hubView.session) coreManager->rekey(now);
             } else if (c.kind == display::HubCmd::Kind::Setting) {
                 hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
                                      now);
@@ -2009,6 +2149,8 @@ void loop() {
                 gameSession.link()->closeFor(60000, now);
             else if (c.kind == display::HubCmd::Kind::SdRemount) {
                 if (_sdCard.remount()) hubLog->retryNow();
+            } else if (c.kind == display::HubCmd::Kind::PowerOff) {
+                hubPowerOff();
             } else
                 hubGame.handle(c, now);
         };
@@ -2028,7 +2170,7 @@ void loop() {
         while (hubSync->popRequest(cmd, hubView))
             if (hubSync->allowed(cmd, now)) run(cmd);
 #if FEATURE_USB_DRIVE
-        usbDrive.tick(now);
+        usbDrive.tick();
 #endif
     }
 #endif
@@ -2039,6 +2181,13 @@ void loop() {
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
                          fleetManager.chargingMode());
+    // Switched on with the power key on battery (owner, 2026-12-15): the
+    // greeting once, on the first pass.
+    static bool greetChecked = false;
+    if (!greetChecked) {
+        greetChecked = true;
+        if (esp_reset_reason() == ESP_RST_POWERON && power.onBattery()) soundPlayer.greet();
+    }
 #endif
     // Charging mode and standby: no WiFi, AP, web, OTA, MQTT, time or
     // scene/playlist sync; channel search and fleet frames go on.
@@ -2140,6 +2289,9 @@ void loop() {
         }
     }
     if (!_otaActive && backgroundTick) {
+#ifdef BOARD_BUZZERBOARD
+        hallKeys.tick(now);  // the Hall keys before ButtonManager reads them
+#endif
         buttonManager.tick();
         if (!radioIdle) {
             sceneSync->tick();
@@ -2160,7 +2312,7 @@ void loop() {
         if (meshTestLed && meshRouter->testActive() && !fleetManager.standby()) {
             // Mesh test: the device's place in the tree over everything else.
             game::Rgb px[game::kLedCount];
-            meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardA0Zones, now, px);
+            meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardZones, now, px);
             uint8_t lvl = showLevel();
             for (uint16_t i = 0; i < game::kLedCount; i++)
                 meshTestLed->setPixel(i, scaleToLevel(px[i].r, lvl), scaleToLevel(px[i].g, lvl),

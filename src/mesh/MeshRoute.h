@@ -148,7 +148,7 @@ struct __attribute__((packed)) FleetUpMsg {
     // firmware (kFleetUpLenNoPower bytes in all).
     fleet::FleetStatusMsg status;
 };
-static_assert(sizeof(FleetUpMsg) == 42, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 43, "FleetUpMsg layout");
 static constexpr size_t kFleetUpLenNoPower =
     offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
 static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");
@@ -381,6 +381,11 @@ class Router {
             _sendUp(d, len, now);
         }
     }
+
+    // A frame toward the root goes to a parent as unicast: the radio
+    // confirms it with a MAC ACK, and a failed one goes out again as a
+    // broadcast (_drainSent). Without a parent it is a broadcast only.
+    bool upAcked() const { return _parent >= 0 && (bool)_io.unicast; }
 
     void setSelf(const Self& s) { _self = s; }
     // This device bridges the session for the console.

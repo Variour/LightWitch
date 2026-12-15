@@ -127,14 +127,16 @@ class GameSounds {
         bool confirmed = p.confirmed();
         uint8_t val = p.value();
         bool locked = p.answerLocked();
-        bool answering = p.answeringMe();
+        // Melden: called on sounds like the race turn.
+        bool answering = p.answeringMe() || p.calledMe();
+        bool hands = r.type == RoundType::Choice || r.raise;  // a raised hand locks like an answer
         if (!anon && r.phase == Phase::Open) {
-            if (r.type == RoundType::Choice && confirmed && !_confirmed && val != kNoValue)
+            if (hands && confirmed && !_confirmed && val != kNoValue)
                 _play(sound::Cue::Lock);
             else if (r.type == RoundType::Scale && p.confirmEnter() && locked && !_locked)
                 _play(sound::Cue::Lock);
-            if ((r.type == RoundType::Choice || r.type == RoundType::Scale) && _val != kNoValue &&
-                val == kNoValue)
+            if ((hands || r.type == RoundType::Scale) && _val != kNoValue && val == kNoValue &&
+                !answering)
                 _play(sound::Cue::Unlock);
             if (answering && !_answering) _play(sound::Cue::Buzz);
         }

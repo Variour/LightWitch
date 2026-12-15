@@ -68,6 +68,13 @@ class Bridge {
             (void)mac;
             (void)off;
         }
+        // A member's help mark (owner, 2026-12-15, #603): its running number
+        // 1-255, once per number and device.
+        virtual void onHelp(uint16_t n, const uint8_t* mac, uint8_t seq) {
+            (void)n;
+            (void)mac;
+            (void)seq;
+        }
     };
 
     // Per device number, the latest value of the running round and the last status.
@@ -110,6 +117,11 @@ class Bridge {
         bool dirtyPick;   // pick round: frame or avatar changed since the last `pick` line
         uint32_t seenAt;  // bridge time of its last frame (hub display)
         bool off;         // said goodbye switched off (kByeOff), until heard again
+        uint8_t help;     // running number of its last help mark passed on, 0 = none
+        // Roles for the session (#573, docs/glossary.md): it operates the
+        // session between rounds, a kid plays.
+        bool operates;
+        bool kid;
     };
 
     // A key press of a move round waiting for its USB line.
@@ -137,7 +149,12 @@ class Bridge {
         Phase phase = Phase::Closed;
         uint16_t keyMask = 0;
         uint8_t keyColor[5] = {};
-        uint8_t min = 0, max = 0, redMax = 0, greenMin = 0;
+        uint8_t min = 0, max = 0;
+        // Owner (2026-11-14, "LED-Leiste"): how the column shows a scale
+        // (QuizState scaleLook); with kScaleOwnColors one colour per value,
+        // min first (QuizPalette).
+        uint8_t look = 0;
+        uint8_t colors[kScaleMaxSteps][3] = {};
         bool hasOpenIn = false;
         uint16_t openInMs = 0;
         uint16_t winner = 0;
@@ -146,7 +163,7 @@ class Bridge {
         uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only each device's first answer counts
         bool winnerWrong = false;  // the quizmaster rated the winner's answer wrong
-        bool rainbow = false;      // scale of 24 steps shown as the rainbow
+        bool rainbow = false;      // scale of 21 steps shown as the rainbow
         bool anonymous = false;    // no result colours on the devices
         bool ended = false;        // idle: a block of the quiz ended (kStateEnded)
         bool hasInput = false;     // link field `input`: sent as QuizRules
@@ -163,6 +180,9 @@ class Bridge {
         uint8_t pickCols = 0;
         bool hasShow = false;  // link field `show`: sent as QuizShow
         QuizShowMsg show{};    // header filled at send
+        // Melden (owner, 2026-12-15): a race round where the big button
+        // raises the hand (QuizState kState2Raise).
+        bool raise = false;
     };
 
     // Devices a scene or a flash is for: every device but the teacher
@@ -406,8 +426,8 @@ class Bridge {
             memcpy(r.keyColor, c.keyColor, sizeof(r.keyColor));
             r.min = c.min;
             r.max = c.max;
-            r.redMax = c.redMax;
-            r.greenMin = c.greenMin;
+            r.look = c.look;
+            memcpy(r.colors, c.colors, sizeof(r.colors));
             r.winner = c.winner;
             r.correct = c.correct;
             r.hold = c.hold;
@@ -427,6 +447,7 @@ class Bridge {
             r.pickCols = r.pick ? c.pickCols : 0;
             r.hasShow = c.hasShow;
             if (c.hasShow) r.show = c.show;
+            r.raise = c.raise && c.type == RoundType::Race;
             // A scene lasts until the next round other than idle.
             if (r.type != RoundType::Idle) _clearLooks();
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
@@ -441,12 +462,13 @@ class Bridge {
         }
         if (c.type != r.type || c.keyMask != r.keyMask ||
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
-            c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
-            c.hold != r.hold || c.allow != r.allow || c.firstOnly != r.firstOnly ||
-            c.rainbow != r.rainbow || c.anonymous != r.anonymous || c.ended != r.ended ||
-            !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart ||
-            c.start != r.start || !_sameShow(c, r) ||
-            (c.pick && c.type == RoundType::Move) != r.pick ||
+            c.max != r.max || c.look != r.look ||
+            memcmp(c.colors, r.colors, sizeof(r.colors)) != 0 || c.hold != r.hold ||
+            c.allow != r.allow || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
+            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
+            c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start ||
+            !_sameShow(c, r) || (c.pick && c.type == RoundType::Move) != r.pick ||
+            (c.raise && c.type == RoundType::Race) != r.raise ||
             (r.pick && (c.pickCount != r.pickCount || c.pickCols != r.pickCols)))
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
@@ -473,6 +495,14 @@ class Bridge {
         if (r.type != RoundType::Race) return Err::BadPhase;
         if (n == 0) ms = 0;
         if (n == r.answering && ms == r.answerMs) return Err::None;
+        // Melden: the device called on puts its hand down; the others keep
+        // their places and may raise theirs meanwhile.
+        if (r.raise && n != 0 && n <= _maxNumber && _raised(_devs[n])) {
+            Device& dv = _devs[n];
+            dv.value = kNoValue;
+            dv.arr = 0;
+            _setDirtyValue(n);
+        }
         r.answering = n;
         r.answerMs = ms;
         r.answerAt = now;
@@ -572,6 +602,23 @@ class Bridge {
         return Err::None;
     }
 
+    // The roles of device n for the session (#573): operates and kid, -1
+    // keeps one. Anonymous if it should operate and plays anonymously or is
+    // the teacher device.
+    Err setRole(uint16_t n, int8_t operates, int8_t kid) {
+        if (!_active || _ending) return Err::NoSession;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown) return Err::Full;
+        Device& d = _devs[n];
+        if (operates == 1 && d.hasStatus && (!d.named || d.teacher)) return Err::Anonymous;
+        bool op = operates < 0 ? d.operates : operates == 1;
+        bool k = kid < 0 ? d.kid : kid == 1;
+        if (op == d.operates && k == d.kid) return Err::None;
+        d.operates = op;
+        d.kid = k;
+        if (d.hasStatus) _setDirtyDevice(n);
+        return Err::None;
+    }
+
     // A scene look for the targets while no round runs (count 0: back to
     // rest), repeated after every QuizState until the next round other than
     // idle. Each device shows the newest look that names it.
@@ -642,11 +689,13 @@ class Bridge {
         _avatarLooks[a] = look;
         _avatarLooks[a].style = (uint8_t)(look.style & 0x3F);
         _avatarLookSet[a / 8] |= (uint8_t)(1u << (a % 8));
+        _companionsDue = true;
         return Err::None;
     }
     void clearLook(uint8_t a) {
         if (a == kNoAvatar || a > kMaxAvatar) return;
         _avatarLookSet[a / 8] &= static_cast<uint8_t>(~(1u << (a % 8)));
+        _companionsDue = true;
     }
     bool hasLook(uint8_t a) const {
         return _avatarLooks && a != kNoAvatar && a <= kMaxAvatar &&
@@ -1018,7 +1067,9 @@ class Bridge {
         Phase phase = Phase::Closed;
         uint16_t keyMask = 0;
         uint8_t keyColor[5] = {};
-        uint8_t min = 0, max = 0, redMax = 0, greenMin = 0;
+        uint8_t min = 0, max = 0;
+        uint8_t look = 0;                        // QuizState scaleLook
+        uint8_t colors[kScaleMaxSteps][3] = {};  // with kScaleOwnColors
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
@@ -1045,8 +1096,20 @@ class Bridge {
         bool pick = false;  // a move round where each frame picks an avatar
         uint8_t pickCount = 0;
         uint8_t pickCols = 0;
+        bool raise = false;  // Melden (kState2Raise)
     };
     const RoundModel& roundModel() const { return _round; }
+
+    // Melden: device n's place in line, 1 = next; 0 = its hand is down.
+    uint16_t raisePlace(uint16_t n) const {
+        if (!_round.raise || n < 1 || n > _maxNumber) return 0;
+        const Device& d = _devs[n];
+        if (!_raised(d)) return 0;
+        uint16_t place = 1;
+        for (uint16_t k = 1; k <= _maxNumber; k++)
+            if (k != n && _raised(_devs[k]) && _devs[k].arr < d.arr) place++;
+        return place;
+    }
 
     StateInfo stateInfo(uint32_t now) const {
         StateInfo s{};
@@ -1175,6 +1238,8 @@ class Bridge {
     bool _stateSentOnce = false;
     uint8_t _burstStep = 0;
     uint32_t _burstAnchor = 0;
+    uint32_t _companionsAt = 0;   // the last state sent with its companions
+    bool _companionsDue = false;  // an avatar look changed: the next state carries them
 
     // Invites and channel hops.
     uint32_t _nextInviteAt = 0;
@@ -1406,17 +1471,30 @@ class Bridge {
         }
     }
 
-    // After each QuizState: the round's display rules, every scene look, the
-    // devices in direct mode, a share of their pictures, every beat and hold.
-    void _sendScenes(uint32_t now) {
-        if (_round.hasShow) {
+    // The colours of a scale with colours of its own, one per value.
+    void _sendPalette() {
+        QuizPaletteMsg pm{};
+        _fillHeader(pm.h, kMsgQuizPalette);
+        pm.session = _session;
+        pm.roundId = _round.id;
+        uint8_t n = _round.max >= _round.min ? (uint8_t)(_round.max - _round.min + 1) : 0;
+        pm.count = n <= kScaleMaxSteps ? n : kScaleMaxSteps;
+        memcpy(pm.rgb, _round.colors, (size_t)pm.count * 3);
+        _send(&pm, paletteFrameLen(pm));
+    }
+
+    // After each QuizState: the devices in direct mode, a share of their
+    // pictures, every beat and hold; with companions also the round's
+    // display rules and every scene look.
+    void _sendScenes(uint32_t now, bool companions) {
+        if (_round.hasShow && companions) {
             QuizShowMsg& sm = _round.show;
             _fillHeader(sm.h, kMsgQuizShow);
             sm.session = _session;
             sm.roundId = _round.id;
             _send(&sm, showFrameLen(sm));
         }
-        for (uint8_t i = 0; i < kSceneLooks; i++) {
+        for (uint8_t i = 0; i < kSceneLooks && companions; i++) {
             const Look& l = _looks[i];
             if (!l.used) continue;
             QuizSceneMsg m{};
@@ -1580,14 +1658,22 @@ class Bridge {
         memcpy(m.keyColor, _round.keyColor, sizeof(m.keyColor));
         m.scaleMin = _round.min;
         m.scaleMax = _round.max;
-        m.redMax = _round.redMax;
-        m.greenMin = _round.greenMin;
+        m.scaleLook = _round.look;
+        m.flags2 = _round.raise ? kState2Raise : 0;
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);
         m.turn = _round.answering;
         m.turnMs = _round.answerMs;
         bool move = _round.type == RoundType::Move;
+        // A burst after a change carries everything; afterwards the parts
+        // that change only with the round go along every kCompanionRefreshMs.
+        bool companions = _burstStep < 3 || _companionsDue ||
+                          (int32_t)(now - _companionsAt) >= (int32_t)kCompanionRefreshMs;
+        if (companions) {
+            _companionsAt = now;
+            _companionsDue = false;
+        }
         uint16_t first = 1;
         do {
             uint16_t remaining = _maxNumber >= first ? (uint16_t)(_maxNumber - first + 1) : 0;
@@ -1598,6 +1684,8 @@ class Bridge {
                 const Device& dv = _devs[first + i];
                 if (move)
                     m.echo[i] = dv.keySeq;
+                else if (_round.raise)
+                    m.echo[i] = _raiseEcho((uint16_t)(first + i));
                 else
                     m.echo[i] = !dv.hasValue     ? kNoValue
                                 : dv.answerTaken ? (uint8_t)(kEchoAnswer | dv.value)
@@ -1608,18 +1696,21 @@ class Bridge {
             uint32_t used = now - _round.answerAt;
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
-            if (move) _sendMarks(first, count);
-            if (_round.type == RoundType::Idle || _round.pick) _sendLooks(first, count);
+            if (move && companions) _sendMarks(first, count);
+            // In a pick round the looks follow every move of a frame.
+            if (_round.pick || (_round.type == RoundType::Idle && companions))
+                _sendLooks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
-        if (_round.hasInput) {
+        if (_round.hasInput && companions) {
             QuizRulesMsg& rm = _round.rules;
             _fillHeader(rm.h, kMsgQuizRules);
             rm.session = _session;
             rm.roundId = _round.id;
             _send(&rm, sizeof(rm));
         }
-        _sendScenes(now);
+        if ((_round.look & kScaleOwnColors) && companions) _sendPalette();
+        _sendScenes(now, companions);
 
         _lastStateAt = now;
         _stateSentOnce = true;
@@ -1729,9 +1820,15 @@ class Bridge {
         // firstOnly: the first value stays, with its time.
         if (_round.firstOnly && dv.hasValue) return;
         if (dv.hasValue && !dv.vseqReset && !seq8Newer(m.valueSeq, dv.vseq)) return;
+        // Melden: the device called on raises no hand while it has the turn.
+        if (_round.raise && n == _round.answering && m.value != kNoValue) return;
         // The teacher device answers to show the round; it takes no place in
-        // the arrival order (owner, 2026-12-07).
-        if (!dv.hasValue) dv.arr = dv.teacher ? 0 : ++_arrivals;
+        // the arrival order (owner, 2026-12-07). Melden: a hand raised again
+        // goes to the end of the line, a hand down has no place.
+        if (!dv.hasValue || (_round.raise && dv.value == kNoValue))
+            dv.arr = dv.teacher || (_round.raise && m.value == kNoValue) ? 0 : ++_arrivals;
+        else if (_round.raise && m.value == kNoValue)
+            dv.arr = 0;
         dv.hasValue = true;
         dv.vseqReset = false;
         dv.value = m.value;
@@ -1889,14 +1986,19 @@ class Bridge {
         // The MAC owns only this number now (renumbered or replaced device);
         // a renumbered device keeps its avatar.
         uint8_t carry = kNoAvatar;
+        bool carryOp = false, carryKid = false;  // its roles too (#573)
         for (uint16_t k = 1; k <= _maxNumber; k++)
             if (k != n && _devs[k].macKnown && memcmp(_devs[k].mac, m.mac, 6) == 0) {
                 if (_devs[k].avatar) carry = _devs[k].avatar;
+                carryOp = carryOp || _devs[k].operates;
+                carryKid = carryKid || _devs[k].kid;
                 _clearDevice(k);
             }
         Device& dv = _devs[n];
         if (dv.macKnown && memcmp(dv.mac, m.mac, 6) != 0) _clearDevice(n);  // another device
         if (carry && !dv.avatar) dv.avatar = carry;
+        dv.operates = dv.operates || carryOp;
+        dv.kid = dv.kid || carryKid;
         memcpy(dv.mac, m.mac, 6);
         dv.macKnown = true;
         dv.hasStatus = true;
@@ -1914,7 +2016,14 @@ class Bridge {
         dv.named = playsVisibly(m.flags);
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
+        // Only a device that plays visibly operates, the teacher device anyway.
+        if (dv.operates && (!dv.named || dv.teacher)) dv.operates = false;
         _setDirtyDevice(n);
+        // A help mark (#603): each running number once.
+        if (m.help != 0 && m.help != dv.help) {
+            dv.help = m.help;
+            if (_listener) _listener->onHelp(n, m.mac, m.help);
+        }
         if (_round.pick && !dv.at) {
             _placeFrame(n);
             _markStateChanged(_rxNow);
@@ -2060,6 +2169,20 @@ class Bridge {
         dv.mark = kNoMark;
         dv.at = 0;
         clearDirtyPick(n);
+    }
+
+    // Melden: a hand up (not the teacher device, which takes no place).
+    static bool _raised(const Device& d) { return d.hasValue && d.value != kNoValue && d.arr != 0; }
+
+    // Melden: the echo of device n: its place in line (1 = next, at most
+    // kRaisePlaceMax), the value of the teacher device, kNoValue for a hand
+    // down.
+    uint8_t _raiseEcho(uint16_t n) const {
+        const Device& d = _devs[n];
+        if (!d.hasValue || d.value == kNoValue) return kNoValue;
+        if (!_raised(d)) return d.value;
+        uint16_t p = raisePlace(n);
+        return (uint8_t)(p > kRaisePlaceMax ? kRaisePlaceMax : p);
     }
 
     void _clearDevice(uint16_t n) {

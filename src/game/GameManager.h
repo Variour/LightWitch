@@ -14,6 +14,7 @@
 #include "../config/BoardProfile.h"
 #include "../config/Identity.h"
 #include "../config/LightLevel.h"
+#include "../fleet/FleetRender.h"
 #include "../fleet/Imu.h"
 #include "../fleet/Motion.h"
 #include "../led/LedDriver.h"
@@ -53,6 +54,8 @@ class GameManager {
     using PowerFn = std::function<energy::Report()>;
 
     void setSendFn(SendFn f) { _send = f; }
+    // Whether frames toward the gateway get a MAC ACK (Participant::Io::upAcked).
+    void setUpAckedFn(std::function<bool()> f) { _upAcked = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     // The bridge's session ended: the radio goes back to normal operation.
     void setLeaveQuietFn(std::function<void()> f) { _leaveQuiet = f; }
@@ -72,7 +75,7 @@ class GameManager {
 #endif
 
     // The light the session renders on: the first one with the Buzzerboard's
-    // 34 LEDs.
+    // game::kLedCount LEDs.
     void setLight(LedDriver* led, uint16_t ledCount) {
         if (!_led && ledCount == game::kLedCount) _led = led;
     }
@@ -127,6 +130,7 @@ class GameManager {
 
         game::Participant::Io pio;
         pio.send = [this](const uint8_t* d, size_t n) { _sendFrame(d, n); };
+        pio.upAcked = [this]() { return _upAcked && _upAcked(); };
         pio.setChannel = [this](uint8_t ch) { _setChannel(ch); };
         pio.randomRange = [](uint32_t lo, uint32_t hi) {
             return lo + esp_random() % (hi - lo + 1);
@@ -204,7 +208,7 @@ class GameManager {
 #endif
         _link.begin(&_bridge, &_writer, lio, _mac);
         _link.announceBoot();
-        _hasImu = boardImuIntPin() >= 0;
+        _hasImu = boardHasImu();
         if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
         if (quietBoot())
             Logger::i("[game] session %u entry found, listening on ch %u", _storedSession,
@@ -224,6 +228,9 @@ class GameManager {
     void onKey(game::Key k, bool pressed, uint32_t ms) {
         _participant.onKey(k, pressed, ms, millis());
     }
+
+    // A new help mark (FleetManager, #603): into the session's status.
+    void noteHelp(uint8_t seq, uint32_t now) { _participant.noteHelp(seq, now); }
 
     // Every loop() pass.
     void tick(uint32_t now) {
@@ -317,6 +324,14 @@ class GameManager {
         if (_isBridge && _bridge.active()) return _bridge.sessionId();
         return _participant.inSession() ? _participant.session() : 0;
     }
+    // The session this device bridges and its channel (fleet ops join and
+    // move from the USB link); false without one.
+    bool bridgedSession(uint16_t& session, uint8_t& channel) const {
+        if (!_isBridge || !_bridge.active()) return false;
+        session = _bridge.sessionId();
+        channel = _bridge.channel();
+        return true;
+    }
     // A member with a round announced or open.
     bool roundRunning() const {
         const game::Participant::Round& r = _participant.round();
@@ -402,15 +417,29 @@ class GameManager {
     // Log lines stay off the serial port while the bridge link is open.
     bool logMuted() const { return _link.active(); }
 
+    // The device's calm breath as a fine frame (FleetManager::calmFrame),
+    // under the session's light between rounds without an avatar.
+    using CalmFn = std::function<void(uint32_t now, fleet::RgbFine* px)>;
+    void setCalmFn(CalmFn fn) { _calmFn = std::move(fn); }
+
     // Full frame while ownsLeds().
     void render(uint32_t now) {
         if (!_led) return;
         game::Rgb px[game::kLedCount];
-        game::renderParticipant(_participant, now, px);
+        bool calm = false;
+        game::renderParticipant(_participant, now, px, &calm);
+        fleet::RgbFine under[game::kLedCount];
+        calm = calm && _calmFn;
+        if (calm) _calmFn(now, under);
         uint8_t lvl = showLevel();
-        for (uint16_t i = 0; i < game::kLedCount; i++)
-            _led->setPixelFine(i, scaleToLevelFine(px[i].r, lvl), scaleToLevelFine(px[i].g, lvl),
-                               scaleToLevelFine(px[i].b, lvl));
+        for (uint16_t i = 0; i < game::kLedCount; i++) {
+            const game::Rgb& c = px[i];
+            if (calm && c.r == 0 && c.g == 0 && c.b == 0)
+                _led->setPixelFine(i, under[i].r, under[i].g, under[i].b);
+            else
+                _led->setPixelFine(i, scaleToLevelFine(c.r, lvl), scaleToLevelFine(c.g, lvl),
+                                   scaleToLevelFine(c.b, lvl));
+        }
         _led->show();
     }
 
@@ -420,10 +449,10 @@ class GameManager {
     // light's config so the pattern repaints the ring.
     Overlay renderOverlay(uint32_t now) {
         if (!_led) return Overlay::None;
-        game::Rgb ring[4];
+        game::Rgb ring[game::kRingCount];
         if (game::renderInviteOverlay(_participant, now, ring)) {
             uint8_t lvl = showLevel();
-            for (uint8_t i = 0; i < 4; i++)
+            for (uint8_t i = 0; i < game::kRingCount; i++)
                 _led->setPixelFine(game::kRingLeds[i], scaleToLevelFine(ring[i].r, lvl),
                                    scaleToLevelFine(ring[i].g, lvl),
                                    scaleToLevelFine(ring[i].b, lvl));
@@ -520,6 +549,10 @@ class GameManager {
             link->onBye(n, mac, off);
             if (observer) observer->onBye(n, mac, off);
         }
+        void onHelp(uint16_t n, const uint8_t* mac, uint8_t seq) override {
+            link->onHelp(n, mac, seq);
+            if (observer) observer->onHelp(n, mac, seq);
+        }
     };
 
     game::Participant _participant;
@@ -532,6 +565,7 @@ class GameManager {
     game::Link _link;
     ListenerTee _tee;
     std::function<bool(const uint8_t* mac)> _hubJoin;
+    CalmFn _calmFn;
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
     std::function<const char*()> _sessionRefusal;
 #endif
@@ -539,6 +573,7 @@ class GameManager {
     game::RxRing _inviteRx;  // invites in normal operation
     SerialWriter _writer;
     SendFn _send;
+    std::function<bool()> _upAcked;
     EnterQuietFn _enterQuiet;
     std::function<void()> _leaveQuiet;
     HealthFn _health;

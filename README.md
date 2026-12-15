@@ -35,12 +35,14 @@ Go to the [latest release](https://github.com/Variour/LightWitch/releases/latest
 | `bootloader-esp32dev.bin` | Bootloader for ESP32-WROOM-32 devices |
 | `bootloader-esp32s3.bin` | Bootloader for ESP32-S3 devices |
 | `bootloader-esp32c5.bin` | Bootloader for ESP32-C5 devices |
-| `partitions.bin` | Partition table (all board types except ESP32-C5) |
-| `partitions-esp32c5.bin` | Partition table for ESP32-C5 devices (8 MB flash) |
+| `bootloader-esp32c6.bin` | Bootloader for ESP32-C6 devices |
+| `partitions.bin` | Partition table (all board types except ESP32-C5 and ESP32-C6) |
+| `partitions-esp32c5.bin` | Partition table for ESP32-C5 and ESP32-C6 devices (8 MB flash) |
 | `firmware-esp32c3.bin` | Firmware for ESP32-C3 devices |
 | `firmware-esp32dev.bin` | Firmware for ESP32-WROOM-32 devices |
 | `firmware-esp32s3.bin` | Firmware for ESP32-S3 devices |
 | `firmware-esp32c5.bin` | Firmware for ESP32-C5 devices |
+| `firmware-esp32c6.bin` | Firmware for ESP32-C6 devices (Buzzerboard rev 2) |
 | `littlefs.bin` | Web UI filesystem (same for all board types) |
 
 **2. Open the web flasher**
@@ -71,6 +73,15 @@ Add entries for your board type with these addresses:
 | `0x2000` | `bootloader-esp32c5.bin` |
 | `0x8000` | `partitions-esp32c5.bin` |
 | `0x10000` | `firmware-esp32c5.bin` |
+| `0x7B0000` | `littlefs.bin` |
+
+**ESP32-C6:**
+
+| Address | File |
+|---------|------|
+| `0x0` | `bootloader-esp32c6.bin` |
+| `0x8000` | `partitions-esp32c5.bin` |
+| `0x10000` | `firmware-esp32c6.bin` |
 | `0x7B0000` | `littlefs.bin` |
 
 **ESP32-WROOM-32:**
@@ -112,7 +123,7 @@ After reboot the device joins your WiFi and is reachable at **http://\<devicenam
 
 ## Buzzerboard (quiz buzzer)
 
-The Buzzerboard is a handheld quiz buzzer: ESP32-C5, a BQ25628 charger with two 18650 cells, 34 LEDs and 11 keys (BUZZ, a D-pad with ENTER, L1, L2, R1, R2, POWER). Its board design files are not in this repository.
+The Buzzerboard is a handheld quiz buzzer: ESP32-C5, a BQ25628 charger with two 18650 cells, 34 LEDs and 11 keys (BUZZ, a D-pad with ENTER, L1, L2, R1, R2, POWER). Rev 2 has an ESP32-C6, 36 LEDs (a column of 21, 8 around BUZZ) and a piezo; its firmware is the `esp32c6` build. Its board design files are not in this repository.
 
 **Install:** flash the ESP32-C5 files from a release as described [above](#first-install-from-a-github-release-no-tools-required), after one **Erase Flash**. At boot the firmware finds the board by its charger and sets up keys, LEDs and charging on its own; there is nothing to configure in the web UI.
 
@@ -126,7 +137,7 @@ The Buzzerboard is a handheld quiz buzzer: ESP32-C5, a BQ25628 charger with two 
 | WiFi for updates | `{"ns":"config","cmd":"wifi","id":5,"networks":[{"ssid":"MyWiFi","pass":"…"}]}` |
 | GitHub token for updates | `{"ns":"config","cmd":"token","id":6,"token":"github_pat_…"}` |
 
-For the web UI, hold L1 + R1 for 3 s: a maintenance access point opens for 10 minutes (name = device name, password = the AP password, `lightwitch` until changed).
+For the web UI, hold L1 + R2 for 3 s: a maintenance access point opens for 10 minutes (name = device name, password = the AP password, `lightwitch` until changed).
 
 **Charging and storage:** on USB without a laptop the buzzer only charges. On battery its LEDs dim to the lowest step after 10 minutes without a key press, movement or round, it goes to standby after 8 hours unused and later to sleep, and it switches itself off below 3.3 V. The charge target is 80 % for storage or 100 % before an event. Details in [docs/usb-link.md](docs/usb-link.md#device-states-buzzerboard-outside-a-game-session).
 

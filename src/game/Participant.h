@@ -77,6 +77,9 @@ class Participant {
 
     struct Io {
         std::function<void(const uint8_t*, size_t)> send;
+        // True while frames toward the gateway go to a parent with a MAC ACK
+        // (meshnet::Router::upAcked()); unset counts as false.
+        std::function<bool()> upAcked;
         std::function<void(uint8_t)> setChannel;
         std::function<uint32_t(uint32_t, uint32_t)> randomRange;  // inclusive
         std::function<void(uint16_t)> storeNumber;                // 0 = none
@@ -105,14 +108,15 @@ class Participant {
         Phase phase = Phase::Closed;
         uint16_t keyMask = 0;
         uint8_t keyColor[5] = {};
-        uint8_t min = 0, max = 0, redMax = 0, greenMin = 0;
+        uint8_t min = 0, max = 0;
+        uint8_t look = 0;  // how the column shows a scale (QuizState scaleLook)
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
         uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only the first answer counts (kStateFirstOnly)
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
-        bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
+        bool rainbow = false;      // a scale of 21 steps in the rainbow colours (kStateRainbow)
         bool anonymous = false;    // no result colours after the resolution (kStateAnonymous)
         bool ended = false;        // idle after a block of the quiz ended (kStateEnded)
         uint32_t endedMs = 0;      // when that was seen
@@ -122,6 +126,7 @@ class Participant {
         bool reviewNoted = false;  // the newest review entry is this round's
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
+        bool raise = false;        // Melden (kState2Raise): a race round of raised hands
         bool deadlineKnown = false;
         uint32_t deadline = 0;    // local end of the answer time
         uint32_t turnSeenMs = 0;  // when this turn came
@@ -271,6 +276,8 @@ class Participant {
                     _onMarks(d, len);
                 else if (h.type == kMsgQuizShow)
                     _onShow(d, len);
+                else if (h.type == kMsgQuizPalette)
+                    _onPalette(d, len);
                 else if (h.type == kMsgQuizScene)
                     _onScene(d, len);
                 else if (h.type == kMsgQuizEffect)
@@ -318,6 +325,11 @@ class Participant {
             return;
         }
         bool player = _state == State::Member;
+        if (player && pressed) {
+            _glowKey = k;
+            _glowAt = now;
+            if (k == Key::Enter) _turnConfirm = false;
+        }
         if (player && _teacher) {
             _teacherEdge(k, pressed, ms, now);
             return;
@@ -343,6 +355,7 @@ class Participant {
     }
 
     void tick(uint32_t now) {
+        if (_help && now - _helpAt >= kHelpReportMs) _help = 0;
         if (_state != State::Normal && _state != State::Leaving) _tickLage(now);
         switch (_state) {
             case State::Normal:
@@ -374,11 +387,7 @@ class Participant {
         // A letgo round holds the buzzer for long, a move round can take both
         // keys of the leave combination: while announced or open, it counts
         // from the close on.
-        const uint16_t combo = (1u << (uint8_t)Key::Buzz) | (1u << (uint8_t)Key::Enter);
-        if ((letgoRound() || (_round.known && _round.type == RoundType::Move &&
-                              (_round.keyMask & combo) == combo)) &&
-            _round.phase != Phase::Closed)
-            _comboFrom = now;
+        if (_comboBlocked()) _comboFrom = now;
         if (_comboHeld(now)) {
             sayBye(/*off=*/false);
             _leave(now);
@@ -403,6 +412,23 @@ class Participant {
             _sendStatus(0);
             _nextStatusAt = now + _statusInterval();
         }
+        if (_helpRepeats && (int32_t)(now - _helpNextAt) >= 0) {
+            _helpRepeats--;
+            _helpNextAt = now + kHelpRepeatMs;
+            _sendStatus(0);
+        }
+    }
+
+    // A new help mark of the device (FleetManager, #603): its QuizStatus
+    // carries the running number until kHelpReportMs passed (tick()); a
+    // member sends one at once and kHelpRepeats more.
+    void noteHelp(uint8_t seq, uint32_t now) {
+        _help = seq;
+        _helpAt = now;
+        if (_state != State::Member) return;
+        _sendStatus(0);
+        _helpRepeats = kHelpRepeats;
+        _helpNextAt = now + kHelpRepeatMs;
     }
 
     // ── View for rendering and the bridge glue ──────────────────────────────
@@ -534,8 +560,17 @@ class Participant {
     // runs. Without a choice the device plays visibly.
     // This device answers in the race now (link `game answering`).
     bool answeringMe() const {
-        return _round.known && _round.type == RoundType::Race && _round.answering != 0 &&
-               _round.answering == _number && _round.winner != _number;
+        return _round.known && _round.type == RoundType::Race && !_round.raise &&
+               _round.answering != 0 && _round.answering == _number && _round.winner != _number;
+    }
+    // Melden (owner, 2026-12-15): this device is called on.
+    bool calledMe() const {
+        return _round.known && _round.raise && _round.answering != 0 && _round.answering == _number;
+    }
+    // Melden: the hand's place in line as the bridge confirmed it, 1 = next;
+    // 0 = no hand up or not confirmed yet.
+    uint8_t raisePlace() const {
+        return _round.raise && _val != kNoValue && _confirmed ? _raisePlace : 0;
     }
     // It has given its answer with an answer key.
     bool answerGiven() const { return _answerGiven; }
@@ -622,7 +657,7 @@ class Participant {
                lageOffer() == Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
     }
-    // The questions in the review since the join, the newest kScoreCount;
+    // The questions in the review since the join, the newest kColumnValues;
     // i = 0 is the oldest.
     uint8_t reviewCount() const { return _reviewCount; }
     Outcome reviewOutcome(uint8_t i) const { return _reviewLog[i]; }
@@ -663,6 +698,19 @@ class Participant {
     // When the device last came to meet a request it did not meet before.
     uint32_t fulfilledMs() const { return _fulfilledMs; }
     bool fulfilledSeen() const { return _fulfilledSeen; }
+    // The device came to meet a request between rounds and Enter was not
+    // pressed since (owner, 2026-12-11, LightWitch #575: Enter pulses to
+    // confirm the turn).
+    bool turnConfirmShown() const {
+        return _turnConfirm && !_direct && _round.known && _round.type == RoundType::Idle &&
+               lageFulfilled();
+    }
+    // The physical key pressed within the last kGlowMs in a session, outside
+    // direct mode; Key::None otherwise (owner, 2026-11-14, "Aufglimmen").
+    Key glowKey(uint32_t now) const {
+        if (_state != State::Member || _direct || _glowKey == Key::None) return Key::None;
+        return now - _glowAt < kGlowMs ? _glowKey : Key::None;
+    }
 
     // How long the centre key has been held toward taking an answer back, 0
     // when it is not held cleanly.
@@ -671,14 +719,17 @@ class Participant {
         return now - _enterAt;
     }
     // A hold that does something when it is full (owner, 2026-12-07: a hold
-    // shows at once how far it is): the centre key taking an answer back, or
-    // a key of the teacher device toward its hold. need 0 when none runs.
+    // shows at once how far it is; 2026-12-15: every hold): BUZZ + centre
+    // key toward leaving the session, the centre key taking an answer back,
+    // or a key of the teacher device toward its hold. need 0 when none runs.
     struct HoldView {
         uint32_t heldMs;
         uint32_t needMs;
     };
     HoldView holdView(uint32_t now) const {
         if (_state != State::Member) return {0, 0};
+        const uint8_t bz = (uint8_t)Key::Buzz, en = (uint8_t)Key::Enter;
+        if (_down[bz] && _down[en] && !_comboBlocked()) return {now - _comboSince(), kLeaveComboMs};
         if (_down[(uint8_t)Key::Enter] && _enterClean && !_enterHoldDone &&
             lageOffer() == Lage::Unknown && !locked() && releasable(_enterAt))
             return {now - _enterAt, kReleaseHoldMs};
@@ -782,9 +833,9 @@ class Participant {
     // The device's state for the round's display rules: announced; right or
     // wrong (a choice with `correct` and an own answer, not anonymous; the
     // race winner as rated); turn (the race device that answers); closed;
-    // chosen (an input given: a counter with a confirm key once logged in);
-    // open.
-    ShowState showState() const {
+    // chosen (an input given: a counter with a confirm key once logged in; a
+    // round of presses for kPressShownMs after each own press); open.
+    ShowState showState(uint32_t now) const {
         const Round& r = _round;
         if (r.phase == Phase::Announced) return ShowState::Announced;
         if (r.type == RoundType::Race && r.winner != 0 && r.winner == _number)
@@ -795,21 +846,35 @@ class Participant {
             return choiceAnswer(own) == r.correct ? ShowState::Right : ShowState::Wrong;
         if (answeringMe()) return ShowState::Turn;
         if (r.phase == Phase::Closed) return ShowState::Closed;
+        if (_rule.mode == InputMode::Log)
+            return _pressShown && now - _pressShownMs < kPressShownMs ? ShowState::Chosen
+                                                                      : ShowState::Open;
         bool given = _val != kNoValue && !(confirmEnter() && !_reported);
         return given ? ShowState::Chosen : ShowState::Open;
     }
 
     // The round's display rules for the device's state (QuizShow), or
     // nullptr for the house style.
-    const ShowLayer* showLayers(uint8_t& count) const {
+    const ShowLayer* showLayers(uint8_t& count, uint32_t now) const {
         count = 0;
         if (!_showKnown || !_round.known || _show.roundId != _round.id ||
             _round.type == RoundType::Idle)
             return nullptr;
-        uint8_t st = (uint8_t)showState(), from = 0;
+        uint8_t st = (uint8_t)showState(now), from = 0;
         for (uint8_t s = 0; s < st; s++) from = (uint8_t)(from + _show.count[s]);
         count = _show.count[st];
         return count ? &_show.layers[from] : nullptr;
+    }
+
+    // The colour of value idx (0 = min) of the running scale: the round's
+    // own colour once its QuizPalette arrived, else the default colour
+    // (scaleDefaultRgb()).
+    Rgb scaleColor(uint8_t idx) const {
+        uint8_t steps = _round.max >= _round.min ? (uint8_t)(_round.max - _round.min + 1) : 1;
+        if ((_round.look & kScaleOwnColors) && _paletteKnown && _palette.roundId == _round.id &&
+            idx < _palette.count)
+            return {_palette.rgb[idx][0], _palette.rgb[idx][1], _palette.rgb[idx][2]};
+        return scaleDefaultRgb(_round.min == 0, steps, idx);
     }
 
     // The scene look at rest (QuizScene): no round other than idle runs.
@@ -895,6 +960,11 @@ class Participant {
     uint32_t _askAnonUntil = 0;
     Lage _lageOverride = Lage::Unknown;  // set from the hub, Unknown = the round decides
     uint32_t _nextStatusAt = 0;
+    uint8_t _help = 0;        // running number of the last help mark, 0 = none (#603)
+    uint8_t _raisePlace = 0;  // Melden: the place in line of the last echo
+    uint32_t _helpAt = 0;
+    uint8_t _helpRepeats = 0;
+    uint32_t _helpNextAt = 0;
     uint8_t _pendingChannel = 0;
     uint32_t _switchAt = 0;
     bool _searching = false;
@@ -903,7 +973,7 @@ class Participant {
     uint32_t _namingMs = 0;
 
     // Answer review, oldest first; RAM only.
-    Outcome _reviewLog[kScoreCount] = {};
+    Outcome _reviewLog[kColumnValues] = {};
     uint8_t _reviewCount = 0;
 
     // Round and own value.
@@ -952,6 +1022,9 @@ class Participant {
     Press _log[kKeyLogDepth] = {};
     uint8_t _logCount = 0;
     uint8_t _kseq = 0;
+    // The last own press, for the state `chosen` of a scene round of presses.
+    bool _pressShown = false;
+    uint32_t _pressShownMs = 0;
     uint32_t _nextKeysAt = 0;
     uint32_t _keysRetryMs = 0;
 
@@ -963,6 +1036,10 @@ class Participant {
     bool _lageMissed = false;     // a request was open and not met
     bool _fulfilledSeen = false;  // _fulfilledMs is set
     uint32_t _fulfilledMs = 0;
+    bool _turnConfirm = false;  // met between rounds after it was not; Enter not pressed yet
+    // Aufglimmen: the last key pressed in a session and when (kGlowMs).
+    Key _glowKey = Key::None;
+    uint32_t _glowAt = 0;
     // Live view (QuizLive): what went out last.
     bool _liveSent = false;
     uint16_t _liveKeys = 0;
@@ -973,6 +1050,8 @@ class Participant {
     // Scenes and direct mode.
     QuizShowMsg _show{};  // the last QuizShow frame
     bool _showKnown = false;
+    QuizPaletteMsg _palette{};  // the last QuizPalette frame
+    bool _paletteKnown = false;
     ShowLayer _look[kShowLayersMax] = {};
     uint8_t _lookCount = 0;
     bool _lookKnown = false;  // _lookGen holds the newest look taken
@@ -1166,6 +1245,8 @@ class Participant {
                 _lookCount = 0;
                 _lookKnown = false;
             }
+            // A round other than idle ends the wait for the turn's confirmation.
+            if (m.roundType != (uint8_t)RoundType::Idle) _turnConfirm = false;
             if (restarted) {
                 // The new bridge holds no values yet: report the own one again.
                 _round.startKnown = false;
@@ -1191,8 +1272,7 @@ class Participant {
             memcpy(_round.keyColor, m.keyColor, sizeof(_round.keyColor));
             _round.min = m.scaleMin;
             _round.max = m.scaleMax;
-            _round.redMax = m.redMax;
-            _round.greenMin = m.greenMin;
+            _round.look = m.scaleLook;
             bool winnerWrong = (m.h.flags & kStateWinnerWrong) != 0;
             if (m.winner != _round.winner || m.correct != _round.correct ||
                 winnerWrong != _round.winnerWrong)
@@ -1211,6 +1291,7 @@ class Participant {
             _round.tilt = (m.h.flags & kStateTilt) != 0;
             _round.hasStart = (m.h.flags & kStateStart) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
+            _round.raise = (m.flags2 & kState2Raise) != 0 && _round.type == RoundType::Race;
             _applyRule();
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -1218,6 +1299,14 @@ class Participant {
                 _round.turnSeenMs = now;
                 _round.deadlineKnown = false;
                 _answerGiven = false;
+                // Melden: called on, the hand goes down (the bridge holds no
+                // value for it any more).
+                if (_round.raise && _number != 0 && m.turn == _number && _val != kNoValue) {
+                    _val = kNoValue;
+                    _confirmed = false;
+                    _sendArmed = false;
+                    _raisePlace = 0;
+                }
             }
             // Fest: the orientation at the moment the round opens stays.
             if (_fixesLage() && !_round.fixedKnown && _round.type != RoundType::Idle &&
@@ -1301,6 +1390,22 @@ class Participant {
             if (_sendArmed && echo == kNoValue) _sendArmed = false;
             return;
         }
+        // Melden: the echo of a raised hand is its place in line.
+        if (_round.raise && !_teacher) {
+            if (echo != kNoValue && echo <= kRaisePlaceMax) {
+                if (!_confirmed) _confirmedMs = now;
+                _confirmed = true;
+                _sendArmed = false;
+                _raisePlace = echo;
+            } else if (_confirmed) {
+                _confirmed = false;
+                _raisePlace = 0;
+                _sendArmed = true;
+                _retryMs = 0;
+                _nextSendAt = now + _rand(kRetryMinMs, kRetryMaxMs);
+            }
+            return;
+        }
         // Echo: confirm, or resend if the bridge holds something else. A
         // race answer counts only as its marked echo, not as the buzz.
         uint8_t want = _answerGiven ? (uint8_t)(kEchoAnswer | _val) : _val;
@@ -1328,6 +1433,8 @@ class Participant {
             ruleFromFrame(_rules, _round.keyMask, _rule))
             return;
         _rule = presetRule(_round.type, _round.keyMask, _round.min, _round.max, _round.firstOnly);
+        // Melden: the centre key held takes the hand down again.
+        if (_round.raise) _rule.release = true;
         // A zone scale with a start value (link `start`, carried in correct):
         // the first tap steps from it.
         if (_rule.mode == InputMode::Counter && _round.hasStart) {
@@ -1410,6 +1517,13 @@ class Participant {
             if (!showLayerOk(m.layers[i], true)) return;
         _show = m;
         _showKnown = true;
+    }
+
+    void _onPalette(const uint8_t* d, size_t len) {
+        QuizPaletteMsg m;
+        if (!decodeFrame(d, len, kMsgQuizPalette, m)) return;
+        _palette = m;
+        _paletteKnown = true;
     }
 
     // A scene or effect frame names this device: kTargetAll (every device
@@ -1506,7 +1620,8 @@ class Participant {
     }
 
     // A key edge, orientation change or rated press in direct mode: the
-    // newest kRawDepth go out with the next _sendRawNow, kRawRepeats times.
+    // newest kRawDepth go out with the next _sendRawNow, once while the
+    // radio confirms frames to the parent, else kRawRepeats times.
     // seq counts on across direct modes.
     void _pushRaw(QuizRawEvent e) {
         _rawSeq = (uint8_t)(_rawSeq % 255 + 1);
@@ -1519,7 +1634,7 @@ class Participant {
     }
 
     void _sendRawNow(uint32_t now) {
-        _rawLeft = kRawRepeats;
+        _rawLeft = _io.upAcked && _io.upAcked() ? 1 : kRawRepeats;
         _rawNextAt = now;
         _serviceRaw(now);
     }
@@ -1560,6 +1675,7 @@ class Participant {
                 }
                 break;
             case RoundType::Race:
+                if (r.raise) return;  // Melden is no question
                 if (r.phase != Phase::Closed && r.winner == 0) return;
                 if (r.winner != 0 && r.winner == _number)
                     o = r.winnerWrong ? Outcome::Wrong : Outcome::Right;
@@ -1570,8 +1686,8 @@ class Participant {
                 return;
         }
         if (!r.reviewNoted) {
-            if (_reviewCount == kScoreCount) {
-                for (uint8_t i = 1; i < kScoreCount; i++) _reviewLog[i - 1] = _reviewLog[i];
+            if (_reviewCount == kColumnValues) {
+                for (uint8_t i = 1; i < kColumnValues; i++) _reviewLog[i - 1] = _reviewLog[i];
                 _reviewCount--;
             }
             _reviewCount++;
@@ -1585,9 +1701,8 @@ class Participant {
         return m.stateSeq == r.seq && m.roundType == (uint8_t)r.type &&
                m.phase == (uint8_t)r.phase && m.keyMask == r.keyMask &&
                memcmp(m.keyColor, r.keyColor, sizeof(r.keyColor)) == 0 && m.scaleMin == r.min &&
-               m.scaleMax == r.max && m.redMax == r.redMax && m.greenMin == r.greenMin &&
-               m.winner == r.winner && m.correct == r.correct &&
-               m.hold == holdByte(r.hold, r.allow) &&
+               m.scaleMax == r.max && m.scaleLook == r.look && m.winner == r.winner &&
+               m.correct == r.correct && m.hold == holdByte(r.hold, r.allow) &&
                ((m.h.flags & kStateFirstOnly) != 0) == r.firstOnly &&
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&
@@ -1596,11 +1711,14 @@ class Participant {
                ((m.h.flags & kStateReview) != 0) == r.review &&
                ((m.h.flags & kStateTilt) != 0) == r.tilt &&
                ((m.h.flags & kStateStart) != 0) == r.hasStart && m.turn == r.answering &&
-               m.turnMs == r.answerMs;
+               m.turnMs == r.answerMs &&
+               ((m.flags2 & kState2Raise) != 0 && m.roundType == (uint8_t)RoundType::Race) ==
+                   r.raise;
     }
 
     void _resetValue() {
         _val = kNoValue;
+        _raisePlace = 0;
         _vseq = 0;
         _inputMs = 0;
         _valLage = 0;
@@ -1613,6 +1731,7 @@ class Participant {
         _retryMs = 0;
         // Move: the press counter restarts per round and with every join.
         _logCount = 0;
+        _pressShown = false;
         _kseq = 0;
         _keysRetryMs = 0;
         _tilt.reset();
@@ -1667,6 +1786,8 @@ class Participant {
             _peekMs = now;
             return;
         }
+        // Melden: called on, the device raises no hand until the turn moves on.
+        if (calledMe()) return;
         if (!keyFree(k, ms)) {
             // Round format v0, "Nummern": a member pressing the buzzer while
             // login is open reports itself again, marked as pressed.
@@ -1758,6 +1879,8 @@ class Participant {
             _logCount--;
         }
         _log[_logCount++] = Press{_kseq, k, phys, inputLage()};
+        _pressShown = true;
+        _pressShownMs = now;
         _keysRetryMs = 0;
         _nextKeysAt = now;
         _serviceKeys(now);
@@ -1800,7 +1923,9 @@ class Participant {
     // new mapping at once; the change animation shows it. A mapping with the
     // same keys and display (hochkant and liegend) switches without one.
     void _tickLage(uint32_t now) {
-        if (_lage.tick(now) && _state == State::Member) {
+        uint32_t settle =
+            _round.known && _round.hold == Hold::Auto ? kLageAutoSettleMs : kLageSettleMs;
+        if (_lage.tick(now, settle) && _state == State::Member) {
             _sendStatus(0);
             if (_direct) {
                 _pushRaw(
@@ -1844,12 +1969,15 @@ class Participant {
         bool met = lageFulfilled();
         if (requested && !met) {
             _lageMissed = true;
+            _turnConfirm = false;
         } else if (met && _lageMissed) {
             _lageMissed = false;
             _fulfilledMs = now;
             _fulfilledSeen = true;
+            _turnConfirm = _round.type == RoundType::Idle;
         } else if (!requested) {
             _lageMissed = false;
+            _turnConfirm = false;
         }
     }
 
@@ -1935,12 +2063,28 @@ class Participant {
         _searchNextAt = now + kSearchDwellMs;
     }
 
+    // A round that plays with BUZZ and the centre key together (letgo, or a
+    // move round with both keys) until it closes: the leave combination
+    // does not count.
+    bool _comboBlocked() const {
+        const uint16_t combo = (1u << (uint8_t)Key::Buzz) | (1u << (uint8_t)Key::Enter);
+        return (letgoRound() || (_round.known && _round.type == RoundType::Move &&
+                                 (_round.keyMask & combo) == combo)) &&
+               _round.phase != Phase::Closed;
+    }
+
+    // Since when the leave combination is held (both keys down).
+    uint32_t _comboSince() const {
+        const uint8_t b = (uint8_t)Key::Buzz, e = (uint8_t)Key::Enter;
+        uint32_t since = (int32_t)(_downAt[b] - _downAt[e]) > 0 ? _downAt[b] : _downAt[e];
+        if ((int32_t)(_comboFrom - since) > 0) since = _comboFrom;
+        return since;
+    }
+
     bool _comboHeld(uint32_t now) const {
         const uint8_t b = (uint8_t)Key::Buzz, e = (uint8_t)Key::Enter;
         if (!_down[b] || !_down[e]) return false;
-        uint32_t since = (int32_t)(_downAt[b] - _downAt[e]) > 0 ? _downAt[b] : _downAt[e];
-        if ((int32_t)(_comboFrom - since) > 0) since = _comboFrom;
-        return (int32_t)(now - since) >= (int32_t)kLeaveComboMs;
+        return (int32_t)(now - _comboSince()) >= (int32_t)kLeaveComboMs;
     }
 
     void _setNaming(Naming n, uint32_t now) {
@@ -2091,6 +2235,7 @@ class Participant {
             if (_round.known && _round.type != RoundType::Idle && _round.phase == Phase::Open)
                 m.power.mode |= energy::kModeRound;
         }
+        m.help = _help;
         _send(&m, sizeof(m));
     }
 

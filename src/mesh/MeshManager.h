@@ -1525,6 +1525,7 @@ class MeshManager {
             case MsgType::QuizSound:
             case MsgType::QuizLooks:
             case MsgType::QuizTilt:
+            case MsgType::QuizPalette:
             case MsgType::HubSync: {
                 if (!game::quizFrameLenOk(data, (size_t)len)) return;
                 int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;

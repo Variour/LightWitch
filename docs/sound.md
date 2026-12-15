@@ -44,8 +44,13 @@ glides and rests keep their timing while `loop()` draws LEDs.
 Loudness = step level (0-100 %) x volume (0-10, 3 dB per step, 10 = full)
 x EQ. The EQ lowers the pitches near the resonance so that every sound is
 about as loud as the others. The EQ table in `src/sound/Loudness.h` is an
-estimate from the datasheet curve: calibrate it on the first rev 2 device
-(play `right`, `wrong` and `tick` at volume 10 and 3, adjust the table).
+estimate from the datasheet curve: calibrate it on the first rev 2 device.
+The USB test plays what that takes ([usb-link.md](usb-link.md), `test
+sound`): `sweep` with `"eq":false` gives the piezo's own curve (measure each
+step with a sound level meter at a fixed distance), the same with
+`"eq":true` checks the table, `levels` checks the 3 dB steps of the volume,
+and `cues` plays every built-in sound for a listening check. Then play
+`right`, `wrong` and `tick` at volume 10 and 3 and adjust the table.
 
 ## Built-in sounds
 
@@ -78,6 +83,12 @@ stay between 1.5 and 6.3 kHz.
 | 22 | `fail` | game: something breaks down | round | |
 | 23 | `alarm` | game: a warning | round | |
 | 24 | `pop` | game: a short pop | round | |
+
+Switched on with the power key on battery, a device greets once with
+three quiet, rising tones (about 0.25 s, owner 2026-12-15). The greeting is
+no cue: it has no number and the console cannot send it. It follows the
+rules of the game sounds and does not play after an update, a restart, a
+wake from standby or on USB.
 
 A sound of a higher rank cuts a lower one off; a lower one waits for
 nothing and is dropped while a higher one plays. Ranks from low to high:
@@ -116,7 +127,7 @@ it:
 | the centre key or a teacher key is held toward its action | `hold` over the time left, `done` when it goes off; let go early stops it |
 | direct mode: full moment of the beat | `beat` |
 | direct mode: a rated press | `perfect`, `good`, `miss` (`double` stays silent) |
-| direct mode: the hold of `direct.hold` | `hold`, then `done` |
+| direct mode: the hold set with `direct.set` | `hold`, then `done` |
 
 ## From the console and games
 

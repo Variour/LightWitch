@@ -13,7 +13,10 @@ on:
       - '.clang-format'
       - 'tools/buzzer-bridge/**'
       - 'tools/buzzer-client-js/**'
+      - 'tools/buzzer-picture/**'
+      - 'docs/pictures/**'
       - 'tools/buzzer-client-python/**'
+      - 'tools/lamp-configurator/**'
       - '.github/workflows/ci-lint.yml'
 
 concurrency:
@@ -132,6 +135,21 @@ jobs:
       - run: npm test
         working-directory: tools/buzzer-client-js
 
+  buzzer-picture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # The tests also check the key colours against src/game/RoomColor.h
+      # and docs/pictures against the drawing.
+      - run: npm test
+        working-directory: tools/buzzer-picture
+
   buzzer-client-python:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -162,3 +180,18 @@ jobs:
 
       - run: python -m unittest discover -s tests
         working-directory: tools/buzzer-client-python
+
+  lamp-configurator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/lamp-configurator
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - run: npm test

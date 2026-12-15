@@ -305,73 +305,82 @@ class Hub:
         channel: int | None = None,
         anonymity: str | None = None,
         ask: bool | None = None,
+        admission: str | None = None,
     ) -> dict[str, Any]:
         """Start a session if none runs and open login (``session.open``).
 
         ``channel`` 1-13, ``anonymity`` ``hidden`` or ``secret``, ``ask``
-        asks the players to choose name or anonymous. Returns
-        ``{active, login, channel, anonymity, ask}``.
+        asks the players to choose name or anonymous, ``admission``
+        ``manual`` lets buzzers wait for ``player.admit``. Returns the
+        session as in ``session.state``.
         """
         return self.cmd(
-            "session.open", _given(channel=channel, anonymity=anonymity, ask=ask)
+            "session.open",
+            _given(channel=channel, anonymity=anonymity, ask=ask, admission=admission),
         )
 
-    def close_session(self) -> dict[str, Any]:
-        """Close login and end the asking (``session.close``).
+    def set_session(self, **fields: Any) -> dict[str, Any]:
+        """Change the running session (``session.set``).
 
-        Returns ``{active, login, channel, anonymity, ask}``.
+        ``login=False`` closes login, ``ask=True`` asks every player to
+        choose name (Up) or anonymous (Down), ``anonymity`` applies from the
+        next round on; also ``admission`` and ``review``. Returns the session
+        as in ``session.state``.
         """
-        return self.cmd("session.close")
-
-    def ask(self, on: bool) -> dict[str, Any]:
-        """Ask the players to choose name or anonymous, or stop (``session.ask``).
-
-        Returns ``{active, login, channel, anonymity, ask}``.
-        """
-        return self.cmd("session.ask", {"on": on})
-
-    def set_anonymity(self, mode: str) -> dict[str, Any]:
-        """Set the anonymity mode ``hidden`` or ``secret`` (``session.anonymity``).
-
-        It applies from the next round on. Returns ``{active, login,
-        channel, anonymity, ask}``.
-        """
-        return self.cmd("session.anonymity", {"mode": mode})
+        return self.cmd("session.set", fields)
 
     def end_session(self) -> dict[str, Any]:
         """Release every buzzer (``session.end``).
 
         The session is over once ``session.state`` says ``active: false``.
-        Returns ``{active, login, channel, anonymity, ask}``.
         """
         return self.cmd("session.end")
+
+    def set_player(
+        self,
+        player: int,
+        *,
+        number: int | None = None,
+        avatar: Any = ...,
+        operator: bool | None = None,
+        kid: bool | None = None,
+    ) -> dict[str, Any]:
+        """Give ``player`` another ``number``, an ``avatar`` or roles (``player.set``).
+
+        ``avatar`` 1-250, ``None`` takes it away; the number need not have
+        joined yet, so an application can restore the avatars of a session.
+        ``operator`` (operates the application between rounds) and ``kid``
+        (a child plays) hold for the session; ``None`` keeps a role.
+        Raises :class:`ApiError` with code ``taken`` if another player has
+        the number or the avatar, ``anonymous`` for an operator who plays
+        anonymously. Returns ``{player, avatar, operator, kid}``.
+        """
+        args: dict[str, Any] = {"player": player}
+        if number is not None:
+            args["number"] = number
+        if avatar is not ...:
+            args["avatar"] = avatar
+        if operator is not None:
+            args["operator"] = operator
+        if kid is not None:
+            args["kid"] = kid
+        return self.cmd("player.set", args)
 
     def release_player(self, player: int) -> dict[str, Any]:
         """Let one buzzer leave the session (``player.release``)."""
         return self.cmd("player.release", {"player": player})
 
     # ── Breakouts ────────────────────────────────────────────────────────────
-    def start_breakout(
-        self,
-        rooms: Sequence[Mapping[str, Any]] | None = None,
-        split: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Split the players into rooms (``breakout.start``).
+    def set_breakout(self, **plan: Any) -> dict[str, Any]:
+        """Split the players into rooms, or move one player (``breakout.set``).
 
-        Give either ``rooms``, 1-8 rooms ``{id, name?, players?}``, or
-        ``split`` ``{count, players?}``: the players (default every player
-        but the lead device) dealt at random into rooms ``"1"`` …
-        ``"count"``. The plan replaces the one before. Returns ``{active,
-        rooms}``.
+        ``rooms``: 1-8 rooms ``{id, name?, players?}``; ``split``: ``{count,
+        players?}``, the players (default every player but the lead device)
+        dealt at random into rooms ``"1"`` … ``"count"``; or ``player`` and
+        ``room`` (``None``: the plenum). A new plan replaces the one before.
+        Returns ``{active, rooms}``.
         """
-        return self.cmd("breakout.start", _given(rooms=rooms, split=split))
-
-    def move_to_room(self, player: int, room: str | None) -> dict[str, Any]:
-        """Move one player into a room, or into the plenum with ``None``.
-
-        (``breakout.move``.) Returns ``{active, rooms}``.
-        """
-        return self.cmd("breakout.move", {"player": player, "room": room})
+        return self.cmd("breakout.set", plan)
 
     def end_breakout(self) -> dict[str, Any]:
         """Bring everybody back into the plenum (``breakout.end``).
@@ -417,6 +426,12 @@ class Hub:
         """Start a ``buzz`` round. ``opts`` as for :meth:`start_round`."""
         return self.start_round("buzz", **opts)
 
+    def start_raise(self, **opts: Any) -> Round:
+        """Start a ``raise`` round (Melden): the big button raises the hand,
+        the center key held puts it down; :meth:`Round.answering` calls a
+        player on. ``opts`` as for :meth:`start_round`."""
+        return self.start_round("raise", **opts)
+
     def start_scale(self, **opts: Any) -> Round:
         """Start a ``scale`` round, e.g. ``start_scale(min=1, max=10)``.
 
@@ -435,57 +450,25 @@ class Hub:
         """Start a ``pick`` round over the avatars 1-``count`` in ``cols`` columns.
 
         Every player moves a frame with the directions and takes the avatar
-        under it with the centre key; the round's events are ``input.pick``.
+        under it with the centre key; the round's inputs have the type
+        ``pick``.
         ``opts`` as for :meth:`start_round`.
         """
         return self.start_round("pick", count=count, cols=cols, **opts)
 
-    # ── Avatars ──────────────────────────────────────────────────────────────
-    def set_avatar(self, player: int, avatar: int | None) -> dict[str, Any]:
-        """Give ``player`` the avatar 1-250, or take it away with ``None``.
+    # ── Light and sound ──────────────────────────────────────────────────────
+    def show(self, **args: Any) -> Any:
+        """Show something on the buzzers' LEDs (``show``), one form at a time.
 
-        ``player.avatar``; the number need not have joined yet, so an
-        application can restore the avatars of a session. Raises
-        :class:`ApiError` with code ``taken`` if another player has it.
+        ``layers`` (a list, ``None`` takes them away) with ``target`` while
+        no round runs; ``flash`` ``{color?, ms?}`` with ``target``; ``pixels``
+        with ``player`` for a player in direct mode; or ``looks`` for how
+        avatars look. ``target``: ``"all"`` (the default) or ``{"players":
+        [n, …]}``.
         """
-        return self.cmd("player.avatar", {"player": player, "avatar": avatar})
-
-    def set_looks(self, looks: Mapping[int | str, Mapping[str, Any] | None]) -> Any:
-        """Set how avatars look on the LEDs (``avatar.looks``).
-
-        ``looks`` maps an avatar number to ``{"a", "b", "pattern", "tempo"}``
-        or to ``None``, which drops its look. Returns ``{"looks": n}``.
-        """
-        return self.cmd(
-            "avatar.looks", {"looks": {str(k): v for k, v in looks.items()}}
-        )
-
-    # ── Scenes ───────────────────────────────────────────────────────────────
-    def set_scene(self, show: Sequence[Mapping[str, Any]], target: Any = None) -> Any:
-        """Show ``show`` (a list of layers) on the buzzers at rest (``scene.set``).
-
-        ``target``: ``"all"`` (the bridge's default) or ``{"players": [n, …]}``.
-        """
-        return self.cmd("scene.set", _given(target=target, show=show))
-
-    def clear_scene(self, target: Any = None) -> Any:
-        """Take the scene away again (``scene.clear``).
-
-        ``target`` as for :meth:`set_scene`.
-        """
-        return self.cmd("scene.clear", _given(target=target))
-
-    def flash(
-        self, target: Any = None, color: str | None = None, ms: int | None = None
-    ) -> Any:
-        """Flash the whole device briefly (``effect.play``, effect ``flash``).
-
-        ``target`` as for :meth:`set_scene`, ``color`` a palette name or
-        ``#rrggbb`` (white by default), ``ms`` 100-2000 (300 by default).
-        """
-        return self.cmd(
-            "effect.play", _given(target=target, effect="flash", color=color, ms=ms)
-        )
+        if isinstance(args.get("looks"), Mapping):
+            args["looks"] = {str(k): v for k, v in args["looks"].items()}
+        return self.cmd("show", args)
 
     def play_sound(
         self,
@@ -499,8 +482,8 @@ class Hub:
         buzz, join, leave, start, end, tick, hold, done, locate, beat, perfect,
         good, miss, hit, boom, charge, fail, alarm, pop), or ``notes``, 1-16
         notes ``{hz, ms, to?, level?, toLevel?, noise?}`` (hz 0 is a rest).
-        ``target`` as for :meth:`set_scene`. Needs the gateway feature
-        ``sound``; devices without a piezo (Buzzerboard rev 1) stay silent.
+        ``target`` as for :meth:`show`. Devices without a piezo (Buzzerboard
+        rev 1) stay silent.
         """
         return self.cmd(
             "sound.play",
@@ -511,117 +494,48 @@ class Hub:
             ),
         )
 
-    def set_volume(self, level: int) -> Any:
-        """Set the volume 0-10 of every device with a piezo (``fleet.volume``).
-
-        0 is silent. Also works during a session.
-        """
-        return self.cmd("fleet.volume", {"level": level})
-
     # ── Direct ───────────────────────────────────────────────────────────────
-    def begin_direct(self, players: Sequence[int]) -> dict[str, Any]:
-        """Take ``players`` into direct mode (``direct.begin``), up to 60 at once.
+    def set_direct(self, **args: Any) -> dict[str, Any]:
+        """Direct mode (``direct.set``).
 
-        Returns ``{players, layout}``: everybody in direct mode and the LED
-        layout of the buzzers.
+        ``players`` with ``on=True`` takes them into it (up to 60 at once, in
+        one gateway line), ``on=False`` ends it for ``players`` or everyone;
+        ``beat``, ``hold`` and ``tilt`` set what the buzzers of the players do
+        themselves (``None`` ends each). Returns ``{players, layout}`` and
+        ``failed`` for players the gateway refused.
         """
-        return self.cmd("direct.begin", {"players": list(players)})
+        if "players" in args and args["players"] is not None:
+            args["players"] = list(args["players"])
+        return self.cmd("direct.set", args)
 
-    def leds(
-        self,
-        player: int,
-        *,
-        fill: str | None = None,
-        column: str | Sequence[str] | None = None,
-        ring: str | Sequence[str] | None = None,
-        dot: str | None = None,
-        keys: Mapping[str, str] | None = None,
-    ) -> Any:
-        """Set the LEDs of a player in direct mode (``direct.leds``).
+    # ── Devices ──────────────────────────────────────────────────────────────
+    def set_devices(self, devices: Any, **fields: Any) -> dict[str, Any]:
+        """Settings of devices (``device.set``).
 
-        Colours are palette names or ``#rrggbb``; ``column`` and ``ring`` one
-        colour or a list (index 0 at the bottom of the column, the ring
-        clockwise from the lower left corner), ``keys`` key name to colour.
-        ``fill`` goes first, the zones over it.
+        ``devices``: ``"gateway"`` (the device on the cable), ``"all"`` or a
+        list of buzzer addresses; ``fields`` e.g. ``brightness=64`` or
+        ``orientation="flat"``. Returns the fields applied.
         """
-        return self.cmd(
-            "direct.leds",
-            _given(
-                player=player, fill=fill, column=column, ring=ring, dot=dot, keys=keys
-            ),
-        )
+        return self.cmd("device.set", {**fields, "devices": devices})
 
-    def beat(
-        self,
-        player: int,
-        period: int | None,
-        *,
-        color: str | None = None,
-        perfect: int | None = None,
-        good: int | None = None,
-        keys: Sequence[str] | None = None,
-        restart: bool | None = None,
-        fill: str | None = None,
-        base: int | None = None,
-    ) -> Any:
-        """Set the beat of a player in direct mode (``direct.beat``).
+    def do_devices(self, devices: Any, action: str, **options: Any) -> dict[str, Any]:
+        """Something buzzers do once (``device.do``), e.g. ``identify``.
 
-        The buzzer fills its column over each ``period`` (333-2000 ms) in
-        ``color`` and rates presses of ``keys`` (``buzz`` by default) itself,
-        reported as ``input.beat``. ``perfect`` and ``good``: ms on either
-        side of the full moment, 1 <= perfect <= good <= half the period.
-        ``restart`` True starts the beat anew now. ``fill`` ``"center"``
-        fills from both ends to the middle; ``base`` (0-100) is the percent
-        of the column that stays lit. ``period`` None ends it.
+        ``devices``: ``"all"`` or a list of buzzer addresses; ``options``
+        e.g. ``seconds=10`` for identify, ``on=True`` for park. Their answers
+        come as ``device.changed``.
         """
-        args: dict[str, Any] = {"player": player, "period": period}
-        args.update(
-            _given(
-                color=color,
-                perfect=perfect,
-                good=good,
-                keys=None if keys is None else list(keys),
-                restart=restart,
-                fill=fill,
-                base=base,
-            )
-        )
-        return self.cmd("direct.beat", args)
+        return self.cmd("device.do", {**options, "devices": devices, "action": action})
 
-    def hold(
-        self,
-        player: int,
-        ms: int | None,
-        *,
-        key: str | None = None,
-        color: str | None = None,
-    ) -> Any:
-        """Show a hold on a player in direct mode (``direct.hold``).
+    def mesh_test(
+        self, mode: str | None = None, seconds: int | None = None
+    ) -> dict[str, Any]:
+        """Run the mesh test (``mesh.test``): ``mode`` tree, slow or off.
 
-        While ``key`` is held the column fills over ``ms`` (200-5000) in
-        ``color`` (white by default). ``ms`` None ends the hold.
+        Every device shows its place in the mesh on its LEDs for ``seconds``
+        (10-3600); the table comes as ``device.changed`` with ``mesh``.
         """
-        args: dict[str, Any] = {"player": player, "ms": ms}
-        args.update(_given(key=key, color=color))
-        return self.cmd("direct.hold", args)
-
-    def tilt(self, player: int, hz: int | None, *, zero: bool | None = None) -> Any:
-        """Switch the tilt of a player in direct mode (``direct.tilt``).
-
-        The buzzer takes its posture as zero and reports how far it leans
-        from it, at most ``hz`` (5-20) times a second, as ``input.tilt``
-        ``{player, x, y}`` (-100 to 100 for 45 degrees). ``zero`` True makes
-        the posture now zero again. ``hz`` None ends the tilt.
-        """
-        args: dict[str, Any] = {"player": player, "hz": hz}
-        args.update(_given(zero=zero))
-        return self.cmd("direct.tilt", args)
-
-    def end_direct(self, players: Sequence[int] | None = None) -> Any:
-        """End direct mode for ``players``, everybody by default (``direct.end``)."""
-        return self.cmd(
-            "direct.end", _given(players=None if players is None else list(players))
-        )
+        return self.cmd("mesh.test", _given(mode=mode, seconds=seconds))
 
     # ── Reader and event threads ─────────────────────────────────────────────
     def _read(self) -> None:
@@ -741,9 +655,14 @@ class Hub:
             players.append(copy.deepcopy(data))
             st["players"] = sorted(players, key=lambda p: p.get("number", 0))
         elif ev == "player.changed":
+            fields = {k: v for k, v in data.items() if k not in ("direct", "live")}
             for p in st.get("players", []):
                 if p.get("number") == data.get("number"):
-                    p.update(copy.deepcopy(data))
+                    p.update(copy.deepcopy(fields))
+            direct = data.get("direct")
+            if isinstance(direct, bool) and isinstance(st.get("direct"), list):
+                rest = [n for n in st["direct"] if n != data.get("number")]
+                st["direct"] = sorted(rest + [data["number"]]) if direct else rest
         elif ev == "player.left":
             st["players"] = [
                 p
@@ -767,25 +686,25 @@ class Hub:
             current = st.get("round")
             if isinstance(current, dict) and current.get("round") == data.get("round"):
                 st["tally"] = copy.deepcopy(data)
-        elif ev == "control.changed":
-            st["control"] = data.get("client")
         elif ev == "bridge.status":
             gateway = st.get("gateway")
+            fields = {k: v for k, v in data.items() if k != "restarted"}
             st["gateway"] = {
                 **(gateway if isinstance(gateway, dict) else {}),
-                **copy.deepcopy(data),
+                **copy.deepcopy(fields),
             }
-        elif ev == "direct.state":
-            st["direct"] = copy.deepcopy(data.get("players"))
+        elif ev == "device.changed":
+            if isinstance(st.get("devices"), list):
+                devices = [
+                    d for d in st["devices"] if d.get("buzzer") != data.get("buzzer")
+                ]
+                devices.append(copy.deepcopy(data))
+                st["devices"] = sorted(devices, key=lambda d: d.get("buzzer", ""))
         elif ev == "breakout.changed":
             st["breakout"] = {
                 "active": data.get("active"),
                 "rooms": copy.deepcopy(data.get("rooms")),
             }
-        elif ev == "breakout.report":
-            for r in st.get("breakout", {}).get("rooms", []):
-                if r.get("id") == data.get("room"):
-                    r["report"] = copy.deepcopy(data.get("data"))
 
 
 class Simulator:
@@ -819,14 +738,17 @@ class Simulator:
             _given(count=count, named=named, lead=lead, board=board, caps=caps),
         )
 
-    def press(self, player: int | str, key: str) -> dict[str, Any]:
-        """Press ``key`` on a virtual buzzer (``sim.press``).
+    def press(
+        self, player: int | str, key: str, *, hold: bool | None = None
+    ) -> dict[str, Any]:
+        """Press ``key`` on a virtual buzzer (``sim.key`` without an edge).
 
         ``player`` is the player's number or the buzzer's mac, ``key`` one
         of ``buzz``, ``up``, ``right``, ``down``, ``left``, ``center``,
-        ``l1``, ``l2``, ``r1``, ``r2``.
+        ``l1``, ``l2``, ``r1``, ``r2``; ``hold`` True holds it long (a held
+        key of the lead device).
         """
-        return self._hub.cmd("sim.press", {"player": player, "key": key})
+        return self._hub.cmd("sim.key", _given(player=player, key=key, hold=hold))
 
     def key(self, player: int | str, key: str, edge: str) -> dict[str, Any]:
         """One key edge of a virtual buzzer (``sim.key``).
@@ -836,13 +758,22 @@ class Simulator:
         """
         return self._hub.cmd("sim.key", {"player": player, "key": key, "edge": edge})
 
-    def tilt(self, player: int | str, x: int, y: int) -> dict[str, Any]:
-        """Lean a virtual buzzer (``sim.tilt``).
+    def pose(
+        self,
+        player: int | str,
+        orientation: str | None = None,
+        x: int | None = None,
+        y: int | None = None,
+    ) -> dict[str, Any]:
+        """How a virtual buzzer is held (``sim.pose``).
 
-        ``x`` to the right, ``y`` forward, -100 to 100; with tilt on the
-        buzzer reports this against its posture at zeroing.
+        ``orientation``: ``upright``, ``sideways``, ``sideways-left`` or
+        ``flat``; ``x`` to the right and ``y`` forward, -100 to 100: with
+        tilt on the buzzer reports this against its posture at zeroing.
         """
-        return self._hub.cmd("sim.tilt", {"player": player, "x": x, "y": y})
+        return self._hub.cmd(
+            "sim.pose", _given(player=player, orientation=orientation, x=x, y=y)
+        )
 
     def crowd(
         self,
@@ -868,13 +799,3 @@ class Simulator:
         back into the session.
         """
         return self._hub.cmd("sim.power", {"player": player, "on": on})
-
-    def turn(self, player: int, orientation: str) -> Any:
-        """Turn a virtual buzzer (``sim.turn``).
-
-        ``orientation``: ``upright``, ``sideways``, ``sideways-left`` or
-        ``flat``.
-        """
-        return self._hub.cmd(
-            "sim.turn", {"player": player, "orientation": orientation}
-        )
