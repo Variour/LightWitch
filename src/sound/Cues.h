@@ -115,6 +115,9 @@ constexpr Step kFail[] = {glide(4000, 1200, 400, 100, 50)};
 constexpr Step kAlarm[] = {tone(A7, 120), tone(E7, 120), tone(A7, 120),
                            tone(E7, 120), tone(A7, 120), tone(E7, 120)};
 constexpr Step kPop[] = {tone(E8, 25, 80)};
+// Switched on (owner, 2026-12-15: a small, quiet, short greeting). Played by
+// the device itself, no cue: it has no number and is not in the API.
+constexpr Step kGreeting[] = {tone(E7, 60, 35), tone(A7, 60, 35), tone(E8, 120, 40, 10)};
 }  // namespace detail
 
 struct CueDef {

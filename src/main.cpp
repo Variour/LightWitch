@@ -2181,6 +2181,13 @@ void loop() {
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
                          fleetManager.chargingMode());
+    // Switched on with the power key on battery (owner, 2026-12-15): the
+    // greeting once, on the first pass.
+    static bool greetChecked = false;
+    if (!greetChecked) {
+        greetChecked = true;
+        if (esp_reset_reason() == ESP_RST_POWERON && power.onBattery()) soundPlayer.greet();
+    }
 #endif
     // Charging mode and standby: no WiFi, AP, web, OTA, MQTT, time or
     // scene/playlist sync; channel search and fleet frames go on.

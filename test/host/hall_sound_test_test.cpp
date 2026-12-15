@@ -430,6 +430,17 @@ void testSound() {
         assert(d.count > 0 && d.count <= sound::kMaxSteps);
         for (uint8_t i = 0; i < d.count; i++) assert(sound::stepOk(d.steps[i]));
     }
+    // The greeting when switched on passes them too, short and quiet.
+    {
+        const sound::Step* g = sound::detail::kGreeting;
+        const uint8_t n = (uint8_t)(sizeof(sound::detail::kGreeting) / sizeof(g[0]));
+        assert(n > 0 && n <= sound::kMaxSteps);
+        for (uint8_t i = 0; i < n; i++) {
+            assert(sound::stepOk(g[i]));
+            assert(g[i].level <= 50 && (g[i].toLevel == sound::kSameLevel || g[i].toLevel <= 50));
+        }
+        assert(sound::stepsMs(g, n) <= 300);
+    }
 
     Harness h;
     // The cues at the device volume, one after the other.

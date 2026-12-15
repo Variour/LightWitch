@@ -102,6 +102,19 @@ class SoundPlayer {
         _driver.play(s);
     }
 
+    // Switched on (main.cpp, on battery): the greeting once, under the rules
+    // of the device's own sounds.
+    bool greet() {
+        if (!mayPlay(Source::Game, _ctx)) return false;
+        ToneSequencer::Sound s;
+        constexpr uint8_t n = (uint8_t)(sizeof(detail::kGreeting) / sizeof(detail::kGreeting[0]));
+        for (uint8_t i = 0; i < n; i++) s.steps[i] = detail::kGreeting[i];
+        s.count = n;
+        s.rank = Rank::Input;
+        s.tag = kTagGreet;
+        return _driver.play(s);
+    }
+
     void stopAll() {
         if (_ctx.sounder) _driver.stop(0);
     }
@@ -133,6 +146,7 @@ class SoundPlayer {
     static constexpr const char* kKeyVolume = "vol";
     static constexpr uint8_t kTagSteps = 0xFE;  // steps from the console
     static constexpr uint8_t kTagTest = 0xFD;   // `test sound`
+    static constexpr uint8_t kTagGreet = 0xFC;  // greet()
 
     PiezoDriver _driver;
     Context _ctx;

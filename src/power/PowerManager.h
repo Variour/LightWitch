@@ -332,6 +332,8 @@ class PowerManager {
     }
 
     bool online() const { return _online; }
+    // The charger answered and reports no adapter.
+    bool onBattery() const { return _online && _hasStatus && !_status.powerGood(); }
     // On USB with charging kept off because VBAT shows no cell.
     bool noCell() const { return _noCell; }
     const Bq25628::Status& status() const { return _status; }

@@ -84,6 +84,12 @@ stay between 1.5 and 6.3 kHz.
 | 23 | `alarm` | game: a warning | round | |
 | 24 | `pop` | game: a short pop | round | |
 
+Switched on with the power key on battery, a device greets once with
+three quiet, rising tones (about 0.25 s, owner 2026-12-15). The greeting is
+no cue: it has no number and the console cannot send it. It follows the
+rules of the game sounds and does not play after an update, a restart, a
+wake from standby or on USB.
+
 A sound of a higher rank cuts a lower one off; a lower one waits for
 nothing and is dropped while a higher one plays. Ranks from low to high:
 tick, round, input, result, locate.
