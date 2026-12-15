@@ -172,6 +172,24 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* 
     px[game::kStatusDot] = columnFine(n - 1, barLevel(lvl));
 }
 
+// A running hold (owner, 2026-12-07: a hold shows at once how far it is;
+// 2026-12-15: every hold): the column fills white from LED1 over needMs at
+// lvl, one LED in steps of 1/256; full when heldMs reaches needMs. The rest
+// stays dark.
+inline void renderHold(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFine* px) {
+    clearFrame(px);
+    if (needMs == 0) return;
+    if (heldMs > needMs) heldMs = needMs;
+    uint32_t steps = (uint32_t)game::kScoreCount * 256u * heldMs / needMs;  // 1/256 LED
+    uint16_t top = dither::fine(lvl);
+    for (uint8_t i = 0; i < game::kScoreCount && steps > 0; i++) {
+        uint32_t part = steps >= 256 ? 256 : steps;
+        steps -= part;
+        uint16_t v = (uint16_t)((uint32_t)top * part / 256u);
+        px[columnLedFromLed1(i)] = {v, v, v};
+    }
+}
+
 // LEDs switched off with a key, on USB: the level on the column at
 // offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
 // USB-C end (Timo, 2026-11-09). While the battery charges (charging()), the

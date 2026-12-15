@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "../game/GameConfig.h"
+
 // Every tunable of the fleet package (src/fleet/) in one place: device
 // states, transport protection, charge target, fleet status and commands,
 // maintenance AP, LED display and factory test. "owner" marks a value the
@@ -195,9 +197,9 @@ static constexpr uint16_t kMaxFleetDevices = 128;  // firmware: the oldest entry
 static constexpr uint8_t kRxQueue = 16;            // firmware: fleet frames between loop() passes
 
 // ── Maintenance AP ───────────────────────────────────────────────────────────
-static constexpr uint32_t kApComboMs = 3000;      // owner: L1 + R1 held 3 s
-static constexpr uint8_t kApMinutesDefault = 10;  // owner: 10 min
-static constexpr uint8_t kApMinutesMax = 60;      // firmware: longest `config ap`
+static constexpr uint32_t kApComboMs = game::kLongHoldMs;  // owner: L1 + R1 held
+static constexpr uint8_t kApMinutesDefault = 10;           // owner: 10 min
+static constexpr uint8_t kApMinutesMax = 60;               // firmware: longest `config ap`
 
 // ── LED display (charging mode, update) ──────────────────────────────────────
 // owner (2026-11-09): every display follows the brightness light 0 renders at

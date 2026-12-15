@@ -243,6 +243,13 @@ class FleetManager {
         }
         if (k == game::Key::L1) _l1Down = pressed;
         if (k == game::Key::R1) _r1Down = pressed;
+        if (k == game::Key::R2) {
+            // R2 toward its long press (bringing the brightness back), unless
+            // the fleet or the session takes this press.
+            _r2From = pressed ? ms : 0;
+            _r2Done = false;
+            _r2Index = index;
+        }
         // Dimmed mode: every press brings the brightness back; the press that
         // ends the dimmed mode does only that, as a standby wake.
         bool dimWake = pressed && _dim.dimmed();
@@ -384,6 +391,7 @@ class FleetManager {
         _link.tick(now);
         _tickHubOps(now);
         _tickCombo(now);
+        _tickR2(now);
         _tickIdle(now);
         SoftAp::tick(now);
         _tickKeys(now);
@@ -543,7 +551,8 @@ class FleetManager {
     // progress, dark, parked.
     bool overridesLeds() const {
         return _led && !_test.running() && !_updShowing() &&
-               (_identifying() || _pairShowing() || _dark || _parked);
+               (_holdView(millis()).needMs != 0 || _identifying() || _pairShowing() || _dark ||
+                _parked);
     }
 
     // The fleet draws the light: factory test, update, update result,
@@ -566,7 +575,13 @@ class FleetManager {
                         showLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : showLevel());
         else if (_updShowing() || channelSweep())
             fleet::renderUpdate(_upd.pct, now, px, showLevel());
-        else if (_identifying())
+        else if (_holdView(now).needMs != 0) {
+            HoldView h = _holdView(now);
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderHold(h.heldMs, h.needMs, showLevel(), f);
+            _showFine(f);
+            return;
+        } else if (_identifying())
             _renderIdentify(now, px);
         else if (_pairShowing())
             _renderPair(now, px);
@@ -711,6 +726,10 @@ class FleetManager {
     bool _comboHeld = false;
     uint32_t _comboSince = 0;
     bool _comboFired = false;
+    uint32_t _r2From = 0;  // R2 down since (millis), 0 = up
+    bool _r2Done = false;
+    uint8_t _r2Index = 0;
+    uint32_t _holdDoneAt = 0;  // a fleet hold went off, 0 = none
 
     uint32_t _lastAdcCount = 0;
     uint8_t _mac[6] = {};
@@ -882,7 +901,6 @@ class FleetManager {
     }
 
    private:
-
     // Stores the device's own colours (count 0 removes them) and shows them
     // at once.
     bool _setLook(const fleet::Look& l) {
@@ -1105,6 +1123,46 @@ class FleetManager {
         }
     }
 
+    // Holds the fleet shows (owner, 2026-12-15: every hold fills the
+    // column): the power key toward switching off, L1 + R1 toward the
+    // maintenance AP, R2 toward its long press (the configured brightness
+    // back); full for game::kHoldDoneMs after one went off.
+    struct HoldView {
+        uint32_t heldMs = 0, needMs = 0;
+    };
+    HoldView _holdView(uint32_t now) const {
+        if (!_led) return {};
+        if (_holdDoneAt && now - _holdDoneAt < game::kHoldDoneMs) return {1, 1};
+        uint32_t power = _power ? _power->powerKeyHeldMs(now) : 0;
+        if (power) return {power, PowerManager::POWER_KEY_HOLD_MS};
+        if (_comboHeld && !_comboFired && _comboCounts())
+            return {now - _comboSince, fleet::kApComboMs};
+        if (_r2Counts()) return {now - _r2From, game::kShortHoldMs};
+        return {};
+    }
+
+    // L1 + R1 opens the maintenance AP: active, outside a session.
+    bool _comboCounts() const {
+        return _ps.state() == fleet::State::Active && !_game->radioQuiet();
+    }
+
+    // R2 held toward its long press: outside a session and the key test,
+    // active, its actions not muted, a long press action configured
+    // (ButtonManager fires it after game::kShortHoldMs).
+    bool _r2Counts() const {
+        if (!_r2From || _r2Done || _r2Index >= MAX_BUTTONS) return false;
+        if (_quietMask & (1u << _r2Index)) return false;
+        if (_test.kind() == fleet::FactoryTest::Kind::Keys || _game->ownsLeds()) return false;
+        if (_managed() && _ps.state() != fleet::State::Active) return false;
+        return Config::get().buttons[_r2Index].onLongPress.action != ActionId::None;
+    }
+
+    void _tickR2(uint32_t now) {
+        if (!_r2Counts() || now - _r2From < game::kShortHoldMs) return;
+        _r2Done = true;
+        _holdDoneAt = now;
+    }
+
     // L1 + R1 held kApComboMs: maintenance AP (active, outside a session).
     void _tickCombo(uint32_t now) {
         if (!(_l1Down && _r1Down)) {
@@ -1118,7 +1176,8 @@ class FleetManager {
         }
         if (_comboFired || now - _comboSince < fleet::kApComboMs) return;
         _comboFired = true;
-        if (_ps.state() != fleet::State::Active || _game->radioQuiet()) return;
+        if (!_comboCounts()) return;
+        _holdDoneAt = now;
         if (!SoftAp::openMaintenance(fleet::kApMinutesDefault, now))
             Logger::i("[fleet] L1+R1: this board runs its fallback AP instead");
     }

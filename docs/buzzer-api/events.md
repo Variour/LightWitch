@@ -250,7 +250,7 @@ gets one event when the round starts or they join during it.
 
 ### `input.action`
 
-`{player, key, hold}`: a key of the lead device held for 0.8 s (`hold` is
+`{player, key, hold}`: a key of the lead device held for 1 s (`hold` is
 true; short presses go to the hub only). The center key sends none.
 Suggested meaning: right next,
 left back, buzz closes the open round, a direction held in a closed `choice`

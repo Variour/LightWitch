@@ -423,7 +423,7 @@ through four stages and the centre key (Mitte) goes one stage back:
 On the teacher device the keys that act light white: Buzz, Left and Right
 in Bereit, Mitte in a round, and in a closed choice without its answer the
 answer keys in their colours. Each press flashes the column. A key held for
-0.8 s goes to the console (see usb-link.md, "Teacher device"); the column
+1 s goes to the console (see usb-link.md, "Teacher device"); the column
 fills while it is held. With the console connected the console decides what
 the held keys do and the hub leaves the presses alone. Add one
 with "Lehrer hinzufügen":

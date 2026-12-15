@@ -1291,9 +1291,9 @@ void setup() {
         if (bs.present) h.battery = bs.percent;
         // Charging (fleet::charging); a board whose charger the firmware does
         // not run goes by external power.
-        h.charging = bs.present && (fleetManager.managesCharger()
-                                        ? fleetManager.charging()
-                                        : bs.state == BatteryMonitor::State::Charging);
+        h.charging = bs.present &&
+                     (fleetManager.managesCharger() ? fleetManager.charging()
+                                                    : bs.state == BatteryMonitor::State::Charging);
         return h;
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
