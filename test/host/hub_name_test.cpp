@@ -80,6 +80,31 @@ void startNames() {
     assert(startName("Hubi", defS3, s3, true) == nullptr);
 }
 
+void cardNames() {
+    using display::hubname::cardName;
+    using display::hubname::listName;
+    const uint8_t s3[6] = {0x84, 0xc7, 0xbb, 0x74, 0xd5, 0x94};  // factory name Hubbel
+    const char* def = "light-74d594";
+    const char* const names[] = {"Hub Nord", "Hub Süd", "Hub Ost", "Hub West"};
+    // 0x74d594 % 4 = 0
+    assert(strcmp(listName(s3, names, 4), "Hub Nord") == 0);
+    assert(listName(s3, names, 0) == nullptr);
+    // The list name replaces the default and the factory name.
+    assert(strcmp(cardName(def, def, s3, "", names, 4), "Hub Nord") == 0);
+    assert(strcmp(cardName("Hubbel", def, s3, "", names, 4), "Hub Nord") == 0);
+    // Already that name: nothing to do.
+    assert(cardName("Hub Nord", def, s3, "Hub Nord", names, 4) == nullptr);
+    // A name from an earlier card gives way to the next card's.
+    const char* const other[] = {"Bühne links", "Bühne rechts"};
+    assert(strcmp(cardName("Hub Nord", def, s3, "Hub Nord", other, 2), "Bühne links") == 0);
+    // Back to the factory list: the same name as factoryName.
+    const char* const* factory = display::hubname::kNames;
+    assert(strcmp(cardName("Bühne links", def, s3, "Bühne links", factory, display::hubname::kNameCount), "Hubbel") == 0);
+    // A name given by hand stays, also when a card gave one before.
+    assert(cardName("Bühne", def, s3, "", names, 4) == nullptr);
+    assert(cardName("Bühne", def, s3, "Hub Nord", names, 4) == nullptr);
+}
+
 void validNames() {
     using display::hubname::valid;
     assert(valid("Hubi"));
@@ -98,6 +123,7 @@ int main() {
     hostNames();
     factoryNames();
     startNames();
+    cardNames();
     validNames();
     printf("hub_name_test: ok\n");
     return 0;

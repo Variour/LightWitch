@@ -20,7 +20,7 @@ application leaves out stays neutral.
 | An avatar per player, numbers 1-250 | the hub's circles, the application's own screen | a pick round, or `player.avatar` | [Pick round](rounds.md#pick-everyone-picks-an-avatar), [`player.avatar`](commands.md#playeravatar) |
 | The look of each avatar: two colours, a pattern, a tempo | the buzzer's column while picking and between rounds | `avatar.looks` | [`avatar.looks`](commands.md#avatarlooks) |
 | Figures: colour, ink and pictogram per number | the hub's circles in the strip, lists and cards | `/figuren/` on the hub's SD card | [Hub](../hub.md#look-and-figures-from-the-sd-card) |
-| The hub's colours and logo | the hub's screen | `/stil/` on the hub's SD card | [Hub](../hub.md#look-and-figures-from-the-sd-card) |
+| The hub's colours, logo and names | the hub's screen, the other hubs | `/stil/` on the hub's SD card | [Hub](../hub.md#look-and-figures-from-the-sd-card) |
 | Colours and pictures per buzzer during a game | ring, column and dot | scenes, flashes and direct mode | [Scenes](scenes.md), [Direct mode](direct.md) |
 | Sounds: built-in sounds or notes of its own, volume | buzzers with a sounder | `sound.play`, `fleet.volume` | [Sound](sound.md) |
 
@@ -57,7 +57,7 @@ start and whenever the card comes back. The formats are on the
 [hub page](../hub.md#look-and-figures-from-the-sd-card):
 
 ```
-/stil/stil.json          colours of the screen
+/stil/stil.json          colours of the screen, names of the hubs
 /stil/logo.bin           logo for the start page and the Hub tab
 /figuren/figuren.json    name, colour, ink and look per figure number
 /figuren/icons-<d>.bin   pictograms per figure, one file per diameter
