@@ -1618,6 +1618,16 @@ class HubUi {
                 snprintf(_confirmKey, sizeof(_confirmKey), "Aktualisieren");
                 return;
             }
+            case HubCmd::Kind::NetRekey:
+                // #586: a new key for the kit, for example after lending it out.
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "Neues Netz für alle?");
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Alle eingeschalteten Geräte in Reichweite bekommen einen neuen "
+                         "Schlüssel und wechseln in 11 Sekunden mit dem Hub. Geräte, die aus "
+                         "oder außer Reichweite sind, bleiben im alten Netz und kommen danach "
+                         "nur über das Kabel wieder herein.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Neues Netz");
+                return;
             case HubCmd::Kind::Role:
                 // Several hubs (docs/hub.md): one main hub, the others tutor hubs.
                 if (c.a == game::kHubRoleTutor) {
@@ -6924,8 +6934,10 @@ class HubUi {
             snprintf(buf, sizeof(buf), "Netz %02x%02x", v.netId[0], v.netId[1]);
             _textL(kFontHead, kPad, y + 12, buf, _c.text);
             y = _wrap(kFontBody, kPad, y + 40, W - 2 * kPad, 22,
-                      "Geräte ohne Netz in Funkreichweite bekommen den Schlüssel, solange er "
-                      "verteilt wird.",
+                      v.netRekeyS ? "Der neue Schlüssel geht an alle Geräte in Reichweite. Sie "
+                                    "wechseln gleich mit dem Hub ins neue Netz."
+                                  : "Geräte ohne Netz in Funkreichweite bekommen den Schlüssel, "
+                                    "solange er verteilt wird.",
                       _c.text2);
         } else if (v.netOther) {
             _textL(kFontHead, kPad, y + 12, "Kein Netz", _c.accent);
@@ -6954,11 +6966,24 @@ class HubUi {
               "Ein Gerät aus einem anderen Netz gibt dort zuerst sein Netz ab: am Hub das "
               "Gerät antippen, Netz abgeben. Dann nimmst du es unter Geräte, Alle Geräte auf.",
               _c.muted);
-        if (v.netOffering)
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        if (v.netRekeyS) {
+            snprintf(buf, sizeof(buf), "Neues Netz in %u s", v.netRekeyS);
+            _button(kPad, by, W - 2 * kPad, 52, buf, Btn::Off, Act::Cmd);
+        } else if (v.joinKeyed) {
+            if (v.netOffering)
+                _button(kPad, by, half, 52, "Wird verteilt …", Btn::Off, Act::Cmd);
+            else
+                _cmdButton(kPad, by, half, 52, "Schlüssel verteilen", Btn::Primary,
+                           _cmd(HubCmd::Kind::NetSetup));
+            // A new key for every device (#586), outside a session.
+            if (v.session)
+                _button(kPad + half + 8, by, half, 52, "Erst nach der Sitzung", Btn::Off, Act::Cmd);
+            else
+                _confirmButton(kPad + half + 8, by, half, 52, "Neues Netz für alle", Btn::Secondary,
+                               _cmd(HubCmd::Kind::NetRekey));
+        } else if (v.netOffering)
             _button(kPad, by, W - 2 * kPad, 52, "Wird verteilt …", Btn::Off, Act::Cmd);
-        else if (v.joinKeyed)
-            _cmdButton(kPad, by, W - 2 * kPad, 52, "Schlüssel verteilen", Btn::Primary,
-                       _cmd(HubCmd::Kind::NetSetup));
         else if (!v.netOther)
             _cmdButton(kPad, by, W - 2 * kPad, 52, "Netz einrichten", Btn::Primary,
                        _cmd(HubCmd::Kind::NetSetup));

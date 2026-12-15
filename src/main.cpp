@@ -2077,6 +2077,7 @@ void loop() {
             hubView.netOffering = coreManager->offering();
             hubView.netOther = coreManager->otherNet(now);
             hubView.netKeyless = coreManager->keylessCount(now);
+            hubView.netRekeyS = (uint8_t)((coreManager->rekeyIn(now) + 999) / 1000);
             hubView.keyInLen = fleetManager.keyPairLen();
             hubView.keyInStep = fleetManager.keyPairStep();
             hubView.keyInDone = fleetManager.keyPairDone(now);
@@ -2107,6 +2108,9 @@ void loop() {
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
                 coreManager->offer(now, created);
+            } else if (c.kind == display::HubCmd::Kind::NetRekey) {
+                // Outside a session: devices in a session would lose it.
+                if (!hubView.session) coreManager->rekey(now);
             } else if (c.kind == display::HubCmd::Kind::Setting) {
                 hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
                                      now);

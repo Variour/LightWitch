@@ -427,6 +427,13 @@ the Sitzung tab says "Noch kein Funknetz":
 4. A device that has the key of another network: at a hub of that network
    tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
    key and restarts without one; then take it in as in 3.
+5. A new key for the whole kit, for example after lending it out (#586):
+   Hub, Funknetz, "Neues Netz für alle", outside a session and after a
+   confirmation. The hub sends the new key to every device of its network
+   in reach, sealed under the current one, for 10 seconds; 11 seconds after
+   the start all of them and the hub use it. Devices that were off or out of
+   reach keep the old key and show up as another network; they come back in
+   over the cable.
 
 When the hub heard another network in the last minute it creates no key of
 its own: take it into that network at the other hub with Gerät aufnehmen.

@@ -119,8 +119,10 @@ in NVS. It survives updates.
   and only in radio range of the gateway. A gateway without a key creates
   one first, unless it heard another network in the last minute.
 - Pairing a later device, see "Pairing".
-- Changing the key: delete it on every device (USB `core forget`), then
-  offer the new one.
+- Changing the key: the hub's "Neues Netz für alle" sends `rekey` (see
+  "Core messages"); devices it does not reach keep the old key. Without
+  it: delete the key on every device (USB `core forget`), then offer the
+  new one.
 
 The USB link and the Buzzer API are not encrypted; the API has its token.
 
@@ -174,6 +176,7 @@ Module 0, major 1.
 | 7 | `pairConfirm` | device, unsealed | `session`, tag (8 bytes) |
 | 8 | `pairKey` | hub, unsealed | `session`, `target`, network key encrypted (16 bytes), tag (8 bytes) |
 | 9 | `hub` | hub, `down`, and unsealed | `channel` (the hub's own channel), `flags` (bit 0: `channel` is the hub's WiFi channel, bit 1: the hub has a network key) |
+| 10 | `rekey` | hub, `down`, sealed | the new network key (16 bytes), `inMs` (2 bytes): ms from this frame to the switch |
 | 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)), as the pre-1.0 frame |
 | 51 | `topo` | device | mesh topology report, as the pre-1.0 frame |
 | 52 | `fleetUp` | device | fleet status on its way to the root, as the pre-1.0 frame |
@@ -184,6 +187,15 @@ The mesh tree's messages 50-53 are module messages in the sense of
 
 A device answers `unsupported` only to a frame with `reply` that was sent
 to it alone (unicast), never to a broadcast.
+
+### New key for every device
+
+The hub sends `rekey` every 500 ms for 10 s, sealed under the current key
+with `down`, so the mesh tree carries it on, and switches 11 s after its
+first frame. A device with a key takes the first sealed `rekey` while no
+change runs and `inMs` is at most 11000, stops key offers and pairing, and
+`inMs` after that frame stores the new key, uses it and sends its `info`.
+A device that restarts before the switch keeps the old key.
 
 ### Hub beacon
 

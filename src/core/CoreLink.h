@@ -75,7 +75,7 @@ inline bool moduleOfType(uint8_t type, Module& out) {
 }
 
 // Core messages of 1.0 other than the mesh tree's.
-inline bool coreMessage(uint8_t kind) { return kind <= (uint8_t)Kind::Hub; }
+inline bool coreMessage(uint8_t kind) { return kind <= (uint8_t)Kind::Rekey; }
 
 struct Received {
     enum class What : uint8_t {
@@ -157,7 +157,7 @@ class Link {
         return _build(h, msg, len, out);
     }
 
-    // A core message (Kind 0-9). Sealed with a key; without one only the
+    // A core message (Kind 0-10). Sealed with a key; without one only the
     // messages unsealedAllowed() names go out.
     size_t wrapCore(Kind kind, uint8_t flags, const uint8_t* body, size_t len, uint8_t* out) {
         Header h{};

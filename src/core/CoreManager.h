@@ -34,6 +34,11 @@ static constexpr uint8_t kKeylessMax = 16;
 static_assert(kKeylessMax < game::kEventQueueLines,
               "core status: keyless lines and reply fit the queue");
 static constexpr uint32_t kConfirmRepeatMs = 1000;
+// A new key for the whole network (#586): sent every 500 ms for 10 s, every
+// device switches 11 s after the first frame, the hub with them.
+static constexpr uint32_t kRekeyRepeatMs = 500;
+static constexpr uint8_t kRekeyCount = 20;
+static constexpr uint32_t kRekeySwitchMs = 11000;
 
 // Device info (docs/protocol.md, "Device info"): this head, then
 // moduleCount × (id, major, minor), then entries type, len, value.
@@ -61,6 +66,14 @@ struct __attribute__((packed)) HubBody {
     uint8_t flags;    // hubseek::kFlag*
 };
 static_assert(sizeof(HubBody) == 2, "core::HubBody layout");
+
+// A new network key (docs/protocol.md, "Core messages", kind 10 `rekey`),
+// sealed under the current key with `down`.
+struct __attribute__((packed)) RekeyBody {
+    uint8_t key[kKeyLen];  // the new network key
+    uint16_t inMs;         // ms from this frame to the switch
+};
+static_assert(sizeof(RekeyBody) == 18, "core::RekeyBody layout");
 
 class Manager : public game::Link::Extension {
    public:
@@ -155,6 +168,7 @@ class Manager : public game::Link::Extension {
             _offersLeft--;
             _offerAt = now + kOfferRepeatMs;
         }
+        _tickRekey(now);
         _tickPairDevice(now);
         _tickPairHub(now);
     }
@@ -212,10 +226,35 @@ class Manager : public game::Link::Extension {
         _link.clearKey();
         _keyed = false;
         _offersLeft = 0;
+        _switchAt = 0;
+        _rekeyLeft = 0;
+        memset(_newKey, 0, sizeof(_newKey));
         _pairHub.reset();
         _infoAt = now + 500;
         Logger::i("[core] network key deleted");
         return true;
+    }
+
+    // A new key for every device of the network in reach (#586): the hub
+    // sends it sealed under the current key for 10 s and switches with the
+    // devices 11 s after the first frame. Devices that hear none keep the
+    // old key. False without a key or while a change runs.
+    bool rekey(uint32_t now) {
+        if (!_keyed || _switchAt) return false;
+        esp_fill_random(_newKey, sizeof(_newKey));
+        _switchAt = now + kRekeySwitchMs;
+        _rekeyLeft = kRekeyCount;
+        _rekeyAt = now;
+        _stopForRekey();
+        Logger::i("[core] new network key for every device in %lu ms",
+                  (unsigned long)kRekeySwitchMs);
+        return true;
+    }
+    // Ms until this device switches to a new key, 0 = no change runs.
+    uint32_t rekeyIn(uint32_t now) const {
+        if (!_switchAt) return 0;
+        int32_t left = (int32_t)(_switchAt - now);
+        return left > 0 ? (uint32_t)left : 1;
     }
 
     // Pairing from this device (hub, or a gateway whose console shows the
@@ -346,6 +385,12 @@ class Manager : public game::Link::Extension {
     uint32_t _pairNextAt = 0;
     bool _pairDirty = false;
     pair::Hub::Phase _pairSeen = pair::Hub::Phase::Idle;
+    // A new network key (#586): the key, when this device switches (0 = no
+    // change runs); on the hub that sends it, the frames left.
+    uint8_t _newKey[kKeyLen] = {};
+    uint32_t _switchAt = 0;
+    uint8_t _rekeyLeft = 0;
+    uint32_t _rekeyAt = 0;
 
     Rx _rx[kRxSlots];
     uint8_t _rxHead = 0, _rxCount = 0;
@@ -385,6 +430,50 @@ class Manager : public game::Link::Extension {
         return true;
     }
 
+    // While the key changes, no offer or pairing hands out the old one.
+    void _stopForRekey() {
+        _offersLeft = 0;
+        if (_pairHub.phase() != pair::Hub::Phase::Idle) {
+            _pairHub.reset();
+            _pairDirty = true;
+        }
+    }
+
+    void _tickRekey(uint32_t now) {
+        if (_rekeyLeft && (int32_t)(now - _rekeyAt) >= 0) {
+            RekeyBody b{};
+            memcpy(b.key, _newKey, kKeyLen);
+            b.inMs = (uint16_t)rekeyIn(now);
+            _mesh->sendCore(Kind::Rekey, kDown, (const uint8_t*)&b, sizeof(b));
+            _rekeyLeft--;
+            _rekeyAt = now + kRekeyRepeatMs;
+        }
+        if (!_switchAt || (int32_t)(now - _switchAt) < 0) return;
+        _switchAt = 0;
+        _rekeyLeft = 0;
+        if (_storeKey(_newKey)) {
+            uint8_t id[2];
+            _link.netId(id);
+            Logger::i("[core] new network key in use, network %02x%02x", id[0], id[1]);
+        } else {
+            Logger::e("[core] the new network key could not be stored");
+        }
+        memset(_newKey, 0, sizeof(_newKey));
+    }
+
+    // A new key from a device of this network: only sealed, once per change.
+    void _onRekey(const Rx& x, uint32_t now) {
+        if (!_keyed || !x.sealed || x.len < sizeof(RekeyBody) || _switchAt) return;
+        RekeyBody b;
+        memcpy(&b, x.body, sizeof(b));
+        if (b.inMs > kRekeySwitchMs) return;
+        memcpy(_newKey, b.key, kKeyLen);
+        _switchAt = now + b.inMs;
+        if (!_switchAt) _switchAt = 1;
+        _stopForRekey();
+        Logger::i("[core] new network key from %08lx in %u ms", (unsigned long)x.h.origin, b.inMs);
+    }
+
     void _onRx(const Rx& x, uint32_t now) {
         if (x.pass) return _answerUnsupported(x);
         switch ((Kind)x.h.kind) {
@@ -406,6 +495,8 @@ class Manager : public game::Link::Extension {
                 return _onPairConfirm(x, now);
             case Kind::PairKey:
                 return _onPairKey(x, now);
+            case Kind::Rekey:
+                return _onRekey(x, now);
             case Kind::Hub:
                 if (_io.hub && x.len >= sizeof(HubBody)) {
                     HubBody b;

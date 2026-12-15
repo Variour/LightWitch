@@ -345,6 +345,7 @@ struct HubView {
     bool netOffering = false;  // the hub offers its key to devices without one
     bool netOther = false;     // another network was heard in the last minute
     uint8_t netKeyless = 0;    // devices without a key heard in the last 2 min
+    uint8_t netRekeyS = 0;     // s until the new key for all takes over, 0 = none (#586)
     uint8_t netId[2] = {};     // the network's id, with joinKeyed
     // This hub joins another hub's network (its "Gerät aufnehmen"): the
     // person taps Mitte, then the directions that hub shows (HubCmd KeyIn).
@@ -585,6 +586,7 @@ struct HubCmd {
         // the tutor role the main hub to follow, zero = the one in reach
         Role,
         NetSetup,  // creates the network key if there is none, offers it for 10 s
+        NetRekey,  // Neues Netz für alle: a new key for every device in reach (#586)
         // a: fleet::Target, to every device outside a session (devices in a
         // session keep theirs)
         ChargeAll,
