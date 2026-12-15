@@ -211,6 +211,7 @@ class HubDevices {
                 bool value = d->hasValue && d->value != game::kNoValue;
                 bool open = !h.anonymous && !r.anonymous;
                 h.answered = open && value;
+                h.value = open && value ? d->value : 0;
                 if (open && resolved && here)
                     h.outcome = !value ? 3 : (d->value == r.correct ? 1 : 2);
                 if (!h.teacher) {

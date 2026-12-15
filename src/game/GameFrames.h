@@ -708,6 +708,14 @@ static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
 static constexpr uint8_t kHubSt2OperateShift = 4;
 static constexpr uint8_t kHubSt2Operate = 3 << kHubSt2OperateShift;
 static constexpr uint8_t kHubSt2Operating = 1 << 6;
+// HubStateMsg set (since 2026-12-15): the settings line of the hub's rounds
+// (display::HubView anonLevel, timeIdx, share) and its round.
+static constexpr uint8_t kHubSetAnon = 0x03;  // anonLevel 0-2
+static constexpr uint8_t kHubSetTimeShift = 2;
+static constexpr uint8_t kHubSetTime = 3 << kHubSetTimeShift;  // timeIdx 0-3
+static constexpr uint8_t kHubSetHubShare = 1 << 4;             // Auflösung nur am Hub
+static constexpr uint8_t kHubSetQuiz = 1 << 5;     // the round asks for its right answer
+static constexpr uint8_t kHubSetHubOnly = 1 << 6;  // correct is set at the hub only
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
@@ -745,8 +753,13 @@ struct __attribute__((packed)) HubStateMsg {
     // round (HubView::answeredAway); 0 from older firmware, which sends the
     // frame without it (kHubStateLenNoAway bytes).
     uint16_t answeredAway;
+    // Since 2026-12-15: kHubSet* and the hub's round as its HubPreset + 1 (0
+    // = not the hub's); 0 from older firmware, which sends the frame without
+    // them.
+    uint8_t set;
+    uint8_t preset;
 };
-static_assert(sizeof(HubStateMsg) == 139, "HubStateMsg layout");
+static_assert(sizeof(HubStateMsg) == 141, "HubStateMsg layout");
 static constexpr size_t kHubStateLenNoAway = offsetof(HubStateMsg, answeredAway);
 static_assert(kHubStateLenNoAway == 137, "HubStateMsg before answeredAway");
 

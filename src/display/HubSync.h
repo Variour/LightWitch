@@ -210,6 +210,8 @@ class HubSync {
             case HubCmd::Kind::PickStart:
             case HubCmd::Kind::Call:
             case HubCmd::Kind::CallOn:
+            case HubCmd::Kind::RoundSet:
+            case HubCmd::Kind::Ready:
                 return true;
             default:
                 return false;
@@ -813,6 +815,12 @@ class HubSync {
         for (uint8_t i = 0; i < m.orderCount; i++) m.order[i] = v.order[i];
         for (uint8_t i = 0; i < game::kHubValues && i <= HubView::kMaxValue; i++)
             m.counts[i] = v.counts[i];
+        m.set = (uint8_t)((v.anonLevel & game::kHubSetAnon) |
+                          ((v.timeIdx << game::kHubSetTimeShift) & game::kHubSetTime) |
+                          (v.share ? 0 : game::kHubSetHubShare) |
+                          (v.roundQuiz ? game::kHubSetQuiz : 0) |
+                          (v.hubOnly ? game::kHubSetHubOnly : 0));
+        m.preset = v.roundPreset < kHubPresetCount ? (uint8_t)(v.roundPreset + 1) : 0;
         // What changes by itself (time) stays out of the comparison.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
@@ -1044,6 +1052,15 @@ class HubSync {
         v.quizNo = m.quizNo;
         v.members = m.members;
         v.present = m.present;
+        v.anonLevel = m.set & game::kHubSetAnon;
+        v.timeIdx = (uint8_t)((m.set & game::kHubSetTime) >> game::kHubSetTimeShift);
+        v.share = !(m.set & game::kHubSetHubShare);
+        v.roundQuiz = (m.set & game::kHubSetQuiz) != 0;
+        v.hubOnly = (m.set & game::kHubSetHubOnly) != 0;
+        v.roundPreset = m.preset ? (uint8_t)(m.preset - 1) : 0xFF;
+        // The main hub's own Nochmal is its own; this hub starts what it shows.
+        v.lastPreset = v.roundPreset;
+        v.lastQuiz = v.roundQuiz;
     }
 
     void _fillDevices(HubView& v) {

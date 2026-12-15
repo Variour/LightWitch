@@ -445,10 +445,6 @@ class HubUi {
     }
     // The frame renderForTest() drew, in the panel's byte order (panel565).
     uint16_t* frameForTest() { return _px; }
-    void pickForTest(uint8_t preset, uint8_t time) {
-        _pickPreset = preset;
-        _pickTime = time;
-    }
 
    private:
     // ── Look ─────────────────────────────────────────────────────────────────
@@ -581,9 +577,6 @@ class HubUi {
         Close,
         Dev,
         DevPage,
-        PickType,
-        PickTime,
-        PickStart,
         Confirm,
         Bright,
         LagePick,
@@ -591,7 +584,9 @@ class HubUi {
         TeacherSet,
         RandomAgain,
         Card,
-        PickAnon,
+        Drop,    // a: 1 Anonym, 2 Zeit, 3 Auflösung, 0 closes, 0xFF keeps
+        CatVar,  // a: tile * 2, +1 forward
+        People,  // a: 1 opens the participants, 0 closes
         QuizPage,
         GroupPage,
         WeakCount,
@@ -750,9 +745,6 @@ class HubUi {
     bool _tapWaiting = false;
     uint8_t _selMac[6] = {};
     bool _selValid = false;
-    uint8_t _pickPreset = (uint8_t)HubPreset::Choice4;
-    uint8_t _pickTime = 2;  // index into kTimes
-    bool _pickAnon = false;
     uint32_t _rnd = 0x9e3779b9u;
     char _confirmTitle[48] = {};
     char _confirmText[256] = {};
@@ -1230,6 +1222,8 @@ class HubUi {
                 _sheet = Sheet::None;
                 _depth = 0;
                 _devPage = 0;
+                _people = false;
+                _drop = 0;
                 return;
             case Act::Cmd:
                 _push(h.cmd);
@@ -1259,11 +1253,14 @@ class HubUi {
                     _sheet = Sheet::None;
                     _depth = 0;
                 }
+                if (h.cmd.kind == HubCmd::Kind::RoundSet) _drop = 0;
                 if (h.cmd.kind == HubCmd::Kind::QuizStart ||
-                    h.cmd.kind == HubCmd::Kind::PickStart) {
+                    h.cmd.kind == HubCmd::Kind::PickStart ||
+                    (h.cmd.kind == HubCmd::Kind::RoundStart && _sheet == Sheet::RoundPick)) {
                     _sheet = Sheet::None;
                     _depth = 0;
                     _page = Page::Live;
+                    _drop = 0;
                 }
                 if (h.cmd.kind == HubCmd::Kind::GroupPick) _closeSheet();
                 // A deleted group: back to the list.
@@ -1292,6 +1289,11 @@ class HubUi {
                 }
                 return;
             case Act::Close:
+                if (_sheet == Sheet::None && _people) {
+                    _people = false;
+                    return;
+                }
+                _drop = 0;
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
                 if (_sheet == Sheet::Confirm)
@@ -1354,20 +1356,22 @@ class HubUi {
             case Act::WeakCount:
                 _weakN = h.a;
                 return;
-            case Act::PickType:
-                _pickPreset = h.a;
+            case Act::Drop:
+                if (h.a != 0xFF) _drop = h.a && h.a != _drop ? h.a : 0;
                 return;
-            case Act::PickTime:
-                _pickTime = h.a;
+            case Act::CatVar: {
+                const uint8_t i = (uint8_t)(h.a / 2) & 3, n = _cats()[i].n;
+                _catVar[i] = (uint8_t)((_catVar[i] % n + ((h.a & 1) ? 1 : n - 1)) % n);
                 return;
-            case Act::PickAnon:
-                _pickAnon = !_pickAnon;
-                return;
-            case Act::PickStart:
-                _push(_cmd(HubCmd::Kind::RoundStart,
-                           (uint8_t)(_pickPreset | (_anonOk() && _pickAnon ? kHubAnonymous : 0)),
-                           kTimes[_pickTime]));
-                _sheet = Sheet::None;
+            }
+            case Act::People:
+                _people = h.a != 0;
+                _drop = 0;
+                if (_people) {
+                    _page = Page::Live;
+                    _sheet = Sheet::None;
+                    _depth = 0;
+                }
                 return;
             case Act::Confirm:
                 _confirmBack = _sheet;
@@ -2382,13 +2386,10 @@ class HubUi {
             return;
         }
         const uint8_t left = (uint8_t)((kPowerOffMs - held + 999) / 1000);
-        const uint8_t steps = (uint8_t)((kPowerOffMs + 999) / 1000);
         _textC(kFontTitle, W / 2, 120, "Ausschalten", _c.text);
-        const int16_t cx = W / 2, cy = 250, out = 84, in = 72;
-        const float part = 360.0f / steps;
-        for (uint8_t i = 0; i < steps; i++)
-            _segment(cx, cy, out, in, i * part + 6, (i + 1) * part - 6,
-                     i < left ? _c.accent : _c.line);
+        // One closed ring, as on the buzzer (owner, 2026-12-15).
+        const int16_t cx = W / 2, cy = 250, out = 84, in = 74;
+        _arc(cx, cy, out, in, (float)(kPowerOffMs - held) / kPowerOffMs, _c.accent, _c.line);
         char buf[4];
         snprintf(buf, sizeof(buf), "%u", left);
         _textC(kFontHuge, cx, cy + 30, buf, _c.text);
@@ -2660,7 +2661,8 @@ class HubUi {
         if (tutor)
             strlcpy(tag, "TUTOR", sizeof(tag));
         else if (v.session)
-            snprintf(tag, sizeof(tag), "SITZUNG %u", v.sessionId);
+            // Owner (2026-12-15): a letter for people, the number stays inside.
+            snprintf(tag, sizeof(tag), "SITZUNG %c", game::room::letter(v.roomColor));
         const uint16_t tagCol = hex565(game::room::screenRgb(
             game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
         int16_t x = kPad;
@@ -2672,7 +2674,7 @@ class HubUi {
         // Tracked type is about 1 px wider per character.
         auto nameW = [&]() -> int16_t { return name[0] ? _w(kFontLabel, name, 1) + 10 : 0; };
         if (tag[0] && !tutor && nameW() + tagW() + noteW > room)
-            snprintf(tag, sizeof(tag), "%u", v.sessionId);
+            snprintf(tag, sizeof(tag), "%c", game::room::letter(v.roomColor));
         // Too little room for the note beside the tag: it takes the tag's place.
         if (noteW && nameW() + tagW() + noteW > room) tag[0] = 0;
         if (name[0]) {
@@ -2745,16 +2747,37 @@ class HubUi {
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
             if (!(v.session ? d.inSession : d.state != HubDev::State::Gone)) continue;
-            // Insert by number, devices without one last.
-            uint16_t n = d.n ? d.n : 0xFFFF;
+            // By place (owner, 2026-12-15: the right answers of the
+            // session), then by number, devices without one last.
+            auto key = [&](const HubDev& e) -> uint32_t {
+                uint32_t nn = e.n ? e.n : 0xFFFF;
+                return ((uint32_t)(255 - e.score) << 16) | nn;
+            };
+            uint32_t n = key(d);
             uint8_t k = count++;
-            while (k > 0 && (v.dev[idx[k - 1]].n ? v.dev[idx[k - 1]].n : 0xFFFF) > n) {
+            while (k > 0 && key(v.dev[idx[k - 1]]) > n) {
                 idx[k] = idx[k - 1];
                 k--;
             }
             idx[k] = i;
         }
         _hline(0, kStripY + kStripH - kLine, W, _c.line);
+        const int16_t avail = W - 2 * kPad;
+        // Owner (2026-12-15): the whole strip opens the participants' list.
+        if (v.session) _hit(0, kStripY, W, kStripH, Act::People, 1);
+        if (((v.type == game::RoundType::Choice && !v.raise) || v.type == game::RoundType::Scale) &&
+            (v.phase == game::Phase::Open || v.opened)) {
+            // Who answered moved down to the answer; the strip keeps those
+            // still to answer.
+            uint8_t k = 0;
+            for (uint8_t j = 0; j < count; j++)
+                if (!v.dev[idx[j]].answered) idx[k++] = idx[j];
+            count = k;
+            if (!count) {
+                _textL(kFontSmall, kPad, kStripY + 25, "Alle haben abgestimmt", _c.text2);
+                return;
+            }
+        }
         if (!count) {
             _textL(kFontSmall, kPad, kStripY + 25,
                    _noKey(v)   ? "Ohne Funknetz hört kein Gerät"
@@ -2764,9 +2787,8 @@ class HubUi {
             return;
         }
         int16_t t = 26, gap = 3;
-        int16_t avail = W - 2 * kPad;
+        // No tile below 22 px, the figures show from there; "+x" takes the rest.
         if (count * (t + gap) - gap > avail) t = 22, gap = 2;
-        if (count * (t + gap) - gap > avail) t = 18, gap = 2;
         uint8_t fits = (uint8_t)((avail + gap) / (t + gap));
         bool more = count > fits;
         uint8_t shown = more ? fits - 1 : count;
@@ -2777,14 +2799,14 @@ class HubUi {
             const HubDev& d = v.dev[idx[k]];
             int16_t x = kPad + k * (t + gap);
             _tile(d, x, y, t, roundOpen, &d == sel);
-            _hit(x - 1, kStripY, t + gap, kStripH, Act::Card, idx[k]);
+            if (!v.session) _hit(x - 1, kStripY, t + gap, kStripH, Act::Card, idx[k]);
         }
         if (more) {
             char m[8];
             snprintf(m, sizeof(m), "+%u", count - shown);
             int16_t x = kPad + shown * (t + gap);
             _textC(kFontLabel, x + t / 2, y + (t + 11) / 2, m, _c.muted);
-            _hit(x, kStripY, t, kStripH, Act::Tab, (uint8_t)Page::Devices);
+            if (!v.session) _hit(x, kStripY, t, kStripH, Act::Tab, (uint8_t)Page::Devices);
         }
     }
 
@@ -2886,14 +2908,920 @@ class HubUi {
             _frame->drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, kRadius - i, c);
     }
 
+    // ── Sitzung (owner, 2026-12-15) ──────────────────────────────────────────
+    // After "Sitzung starten" the hub waits between rounds (_waitPage). The
+    // settings line under the strip holds Anonym, Zeit and Auflösung for the
+    // session's rounds, also while one runs; "Aktion wählen" opens the four
+    // Kategorien below it, a tap on one starts its round.
+    struct Cat {
+        const char* name;
+        uint8_t n;
+        const char* var[3];
+        HubPreset preset[3];
+        bool quiz;  // asks for the right answer (Quizfrage)
+    };
+    static const Cat* _cats() {
+        static const Cat k[4] = {
+            {"Quizfrage",
+             3,
+             {"4 Antworten", "3 Antworten", "Wahr/Falsch"},
+             {HubPreset::Choice4, HubPreset::Choice3, HubPreset::YesNo},
+             true},
+            {"Abstimmung",
+             3,
+             {"Ja / Nein", "3 Antworten", "4 Antworten"},
+             {HubPreset::YesNo, HubPreset::Choice3, HubPreset::Choice4},
+             false},
+            {"Skala", 2, {"1 bis 10", "1 bis 5", ""}, {HubPreset::Scale, HubPreset::Scale5}, false},
+            {"Hot Button",
+             2,
+             {"Schnellrunde", "Melden", ""},
+             {HubPreset::Race, HubPreset::Raise},
+             false},
+        };
+        return k;
+    }
+    uint8_t _catVar[4] = {};  // the variant each tile shows
+    uint8_t _drop = 0;        // the open list of the settings line: 1 Anonym, 2 Zeit, 3 Auflösung
+    bool _people = false;     // the participants' list (a tap on the strip)
+
+    // The Kategorie and variant of a hub round; false for another's round.
+    static bool _catOf(uint8_t preset, bool quiz, uint8_t& cat, uint8_t& var) {
+        for (uint8_t c = 0; c < 4; c++) {
+            const Cat& k = _cats()[c];
+            if (c < 2 && k.quiz != quiz) continue;
+            for (uint8_t i = 0; i < k.n; i++)
+                if ((uint8_t)k.preset[i] == preset) {
+                    cat = c;
+                    var = i;
+                    return true;
+                }
+        }
+        return false;
+    }
+
+    // A round of the preset with the settings line.
+    static HubCmd _startCmd(const HubView& v, HubPreset p, bool quiz) {
+        const bool anonOk = p != HubPreset::Race && p != HubPreset::Raise;
+        const uint8_t a = (uint8_t)((uint8_t)p | (quiz ? kHubQuiz : 0) |
+                                    (anonOk && v.anonLevel ? kHubAnonymous : 0));
+        return _cmd(HubCmd::Kind::RoundStart, a, kHubTimes[v.timeIdx & 3]);
+    }
+
+    void _presetGlyph(HubPreset p, int16_t cx, int16_t cy, uint16_t ink) {
+        switch (p) {
+            case HubPreset::Race:
+                _ring(cx, cy, 14, 11, ink);
+                _disc(cx, cy, 8, ink);
+                return;
+            case HubPreset::Raise:
+                // Melden: a hand up.
+                _disc(cx, cy + 5, 8, ink);
+                _tri(cx, cy - 10, 0, 10, ink);
+                return;
+            case HubPreset::Scale:
+            case HubPreset::Scale5:
+                _tri(cx, cy - 11, 0, 10, ink);
+                _tri(cx, cy + 11, 2, 10, ink);
+                _disc(cx, cy, 3, _c.muted);
+                return;
+            default:
+                _disc(cx, cy, 3, _c.muted);
+                _tri(cx, cy - 11, 0, 10, kKeyCol[0]);
+                _tri(cx, cy + 11, 2, 10, kKeyCol[2]);
+                if (p != HubPreset::YesNo) _tri(cx + 11, cy, 1, 10, kKeyCol[1]);
+                if (p == HubPreset::Choice4) _tri(cx - 11, cy, 3, 10, kKeyCol[3]);
+                return;
+        }
+    }
+
+    // A die: a question from the catalog.
+    void _die(int16_t cx, int16_t cy, uint16_t ink) {
+        _rect(cx - 10, cy - 10, 20, 20, ink);
+        _disc(cx - 5, cy - 5, 2, ink);
+        _disc(cx, cy, 2, ink);
+        _disc(cx + 5, cy + 5, 2, ink);
+    }
+
+    // The buzzer's ring (owner, 2026-12-15: one closed ring, it lights in
+    // colours): the first part `frac` (0-1, clockwise from the top) in on,
+    // the rest in off.
+    void _arc(int16_t cx, int16_t cy, int16_t rOut, int16_t rIn, float frac, uint16_t on,
+              uint16_t off) {
+        if (frac < 0) frac = 0;
+        if (frac > 1) frac = 1;
+        if (frac >= 1 || on == off) return _ring(cx, cy, rOut, rIn, frac > 0 ? on : off);
+        if (frac <= 0) return _ring(cx, cy, rOut, rIn, off);
+        const float split = 360.0f * frac;
+        auto part = [&](float a0, float a1, uint16_t c) {
+            // Pieces of at most 45°, each a little into the next (no seam).
+            for (float a = a0; a < a1; a += 45.0f) {
+                float b = a + 45.0f;
+                if (b > a1) b = a1;
+                _segment(cx, cy, rOut, rIn, a, b + (b < a1 ? 1.0f : 0.0f), c);
+            }
+        };
+        part(split, 360.0f, off);
+        part(0.0f, split, on);
+    }
+
+    // ── The settings line ────────────────────────────────────────────────────
+    static constexpr int16_t kBarY = kStripY + kStripH, kBarH = 44;
+    // Only where the hub leads its session (not in its quiz mode).
+    static bool _barOn(const HubView& v) { return v.session && v.leads && !v.quizOn; }
+    static int16_t _barH(const HubView& v) { return _barOn(v) ? kBarH : 0; }
+    void _caret(int16_t cx, int16_t cy, uint16_t c) { _tri(cx, cy, 2, 7, c); }
+
+    // Anonym at the left, Zeit in the middle, Auflösung at the right; each
+    // opens its list. In a round Zeit shows the time left.
+    void _bar(const HubView& v, bool round) {
+        static const char* kT[4] = {"ohne", "15 s", "30 s", "60 s"};
+        static const char* kA[3] = {"sichtbar", "anonym", "Hardware"};
+        if (!_barOn(v)) return;
+        const int16_t y = kBarY, h = kBarH;
+        _fill(0, y, W, h, _c.bg);
+        _hline(0, y + h - kLine, W, _c.line);
+        const int16_t gap = 6, cw = 96, sw = (W - 2 * kPad - cw - 2 * gap) / 2;
+        const int16_t fy = y + 4, fh = h - 9;
+        auto field = [&](int16_t x, int16_t w, const char* label, const char* value, uint16_t vc,
+                         uint8_t drop, bool on) {
+            const bool open = _drop == drop;
+            _frame->fillRoundRect(x, fy, w, fh, kRadius, open ? _c.line2 : _c.panel);
+            const int16_t ly = fy + fh / 2 - 3, vy = fy + fh / 2 + 12;
+            _textL(kFontSmall, x + 8, ly, label, _c.muted);
+            _textL(kFontLabel, x + 8, vy, value, vc);
+            if (!on) return;
+            _caret(x + w - 12, vy - 5, open ? _c.accent : _c.muted);
+            _hit(x, fy, w, fh, Act::Drop, drop);
+        };
+        const int16_t xl = kPad, xc = kPad + sw + gap, xr = xc + cw + gap;
+        field(xl, sw, "ANONYM", kA[v.anonLevel % 3], v.anonLevel ? _c.accent : _c.text, 1, true);
+        const bool closed = round && v.phase == game::Phase::Closed;
+        char t[16];
+        strlcpy(t, kT[v.timeIdx & 3], sizeof(t));
+        if (round && !closed && v.countdownMs) _mmss(t, sizeof(t), v.remainingMs + 999);
+        field(xc, cw, round && !closed && v.countdownMs ? "NOCH" : "ZEIT", t,
+              v.timeIdx ? _c.accent : _c.text, 2, !closed && !v.raise);
+        if (closed) _lock(xc + cw - 16, fy + fh / 2, _c.muted, _c.panel);
+        field(xr, sw, "AUFLÖSUNG", v.share ? "an alle" : "nur Hub", v.share ? _c.text : _c.accent,
+              3, true);
+    }
+
+    // How many lines _wrap takes for s.
+    uint8_t _wrapN(const AaFont& f, int16_t maxW, const char* s) {
+        uint8_t n = 0;
+        char line[96];
+        size_t len = 0;
+        const char* p = s;
+        while (*p) {
+            const char* word = p;
+            while (*p && *p != ' ') p++;
+            size_t wl = (size_t)(p - word);
+            char trial[96];
+            int tl =
+                len ? snprintf(trial, sizeof(trial), "%.*s %.*s", (int)len, line, (int)wl, word)
+                    : snprintf(trial, sizeof(trial), "%.*s", (int)wl, word);
+            if (tl < 0) tl = 0;
+            if (len && _w(f, trial) > maxW) {
+                n++;
+                int l = snprintf(line, sizeof(line), "%.*s", (int)wl, word);
+                len = l < 0 ? 0 : (size_t)l < sizeof(line) ? (size_t)l : sizeof(line) - 1;
+            } else {
+                len = (size_t)tl < sizeof(line) ? (size_t)tl : sizeof(line) - 1;
+                memcpy(line, trial, len);
+            }
+            while (*p == ' ') p++;
+        }
+        return (uint8_t)(n + (len ? 1 : 0));
+    }
+
+    // The open list under the settings line: each choice with what it means.
+    void _dropList(const HubView& v) {
+        if (!_drop || !_barOn(v)) return;
+        struct Opt {
+            const char* name;
+            const char* text;
+            bool warn;
+        };
+        static const Opt kAnon[3] = {
+            {"Sichtbar", "Hub und Leinwand zeigen, wer was drückt.", false},
+            {"Anonym",
+             "Nur Summen, der Stand alle 5 s. Gespeichert wird je Person, für Korrekturen und "
+             "Auswertung.",
+             false},
+            {"Hardware-anonym",
+             "Vorsicht: Niemand speichert, wer was drückt, auch kein Programm. Keine Auswertung "
+             "je Person, keine Korrektur einzelner Antworten.",
+             true}};
+        static const Opt kTime[4] = {{"ohne", "Die Runde läuft, bis du sie schließt.", false},
+                                     {"15 s", "", false},
+                                     {"30 s", "", false},
+                                     {"60 s", "", false}};
+        static const Opt kShare[2] = {
+            {"An alle", "Jeder Buzzer zeigt nach dem Auflösen, ob er richtig lag.", false},
+            {"Nur am Hub",
+             "Hub und Protokoll kennen die richtige Antwort, die Buzzer zeigen nur die eigene "
+             "Wahl. So sammelst du erst Antworten.",
+             false}};
+        const Opt* o = _drop == 1 ? kAnon : _drop == 2 ? kTime : kShare;
+        const uint8_t n = _drop == 1 ? 3 : _drop == 2 ? 4 : 2;
+        const uint8_t sel = _drop == 1   ? v.anonLevel % 3
+                            : _drop == 2 ? (v.timeIdx & 3)
+                                         : (v.share ? 0 : 1);
+        // In a running round: Zeit runs from the tap, anonymous goes off
+        // only for the next round.
+        const bool running = v.type != game::RoundType::Idle && v.phase == game::Phase::Open;
+        const char* foot = !running                    ? nullptr
+                           : _drop == 2                ? "Die Zeit läuft ab jetzt."
+                           : _drop == 1 && v.anonymous ? "Diese Runde bleibt anonym."
+                                                       : nullptr;
+        const int16_t y0 = kBarY + kBarH - 2;
+        for (int16_t y = y0; y < kTabY; y++)
+            for (int16_t x = 0; x < W; x++) _blend(x, y, _c.bg, 11);
+        _hit(0, y0, W, kTabY - y0, Act::Drop, 0);
+        const int16_t px = kPad - 4, pw = W - 2 * px;
+        int16_t rhs[4];
+        int16_t ph = 8 + (foot ? 26 : 0);
+        for (uint8_t i = 0; i < n; i++) {
+            rhs[i] =
+                o[i].text[0] ? (int16_t)(34 + 17 * _wrapN(kFontSmall, pw - 48, o[i].text)) : 38;
+            ph += rhs[i];
+        }
+        _frame->fillRoundRect(px, y0, pw, ph, kRadius, _c.line2);
+        _frame->fillRoundRect(px + kLine, y0 + kLine, pw - 2 * kLine, ph - 2 * kLine,
+                              kRadius - kLine, _c.bg);
+        _hit(px, y0, pw, ph, Act::Drop, 0xFF);
+        int16_t y = y0 + 4;
+        static const uint8_t kField[4] = {0, 0, 1, 2};
+        for (uint8_t i = 0; i < n; i++) {
+            const int16_t rh = rhs[i];
+            if (i == sel) {
+                _frame->fillRoundRect(px + 4, y, pw - 8, rh - 4, kRadius, _c.panel);
+                _check(px + pw - 22, y + 18, 14, _c.accent);
+            }
+            _textL(kFontBodyBold, px + 12, y + 22, o[i].name, o[i].warn ? _c.accent : _c.text);
+            if (o[i].text[0]) _wrap(kFontSmall, px + 12, y + 40, pw - 48, 17, o[i].text, _c.text2);
+            const uint16_t val = _drop == 3 ? (i == 0 ? 1 : 0) : i;
+            Hit* hh = _hit(px, y, pw, rh, Act::Cmd);
+            if (hh) hh->cmd = _cmd(HubCmd::Kind::RoundSet, kField[_drop], val);
+            y += rh;
+        }
+        if (foot) _textL(kFontSmall, px + 12, y + 16, foot, _c.muted);
+    }
+
+    // ── Aktion wählen ────────────────────────────────────────────────────────
+    // One Kategorie as a tile: the upper part starts the variant shown; the
+    // darker part below pages through the variants with its two arrows.
+    void _catTile(const HubView& v, uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const Cat& c = _cats()[i];
+        const uint8_t k = _catVar[i] % c.n;
+        const int16_t sh = 50, mh = h - sh;
+        _frame->fillRoundRect(x, y, w, h, kRadius, _pressed(x, y, w, mh) ? _c.line2 : _c.line);
+        _frame->fillRoundRect(x, y + mh, w, sh, kRadius, _c.panel);
+        _fill(x, y + mh, w, kRadius, _c.panel);
+        _textL(kFontHead, x + 10, y + 26, c.name, _c.text);
+        // Owner 22:53: a Quizfrage here is one of the presenter's own.
+        if (c.quiz) _textL(kFontSmall, x + 10, y + 46, "eigene Frage", _c.text2);
+        _presetGlyph(c.preset[k], x + w - 22, y + 30, _c.text);
+        const int16_t ay = y + mh + 4, ah = sh - 8, aw = 24;
+        const bool lDown = _pressed(x, y + mh, w / 2, sh);
+        const bool rDown = _pressed(x + w / 2, y + mh, w - w / 2, sh);
+        _frame->fillRoundRect(x + 3, ay, aw, ah, 4, lDown ? _c.line2 : _c.line);
+        _frame->fillRoundRect(x + w - 3 - aw, ay, aw, ah, 4, rDown ? _c.line2 : _c.line);
+        _tri(x + 3 + aw / 2 - 1, ay + ah / 2, 3, 12, _c.text);
+        _tri(x + w - 3 - aw / 2 + 1, ay + ah / 2, 1, 12, _c.text);
+        char var[24];
+        strlcpy(var, c.var[k], sizeof(var));
+        const int16_t cx = x + w / 2;
+        _fitText(kFontLabel, var, w - 2 * (aw + 5));
+        _textC(kFontLabel, cx, y + mh + 23, var, _c.text);
+        const int16_t dy = y + mh + 37, dx0 = cx - (c.n - 1) * 6;
+        for (uint8_t d = 0; d < c.n; d++) _disc(dx0 + d * 12, dy, 3, d == k ? _c.accent : _c.line2);
+        uint8_t lc = 0, lv = 0;
+        if (_catOf(v.lastPreset, v.lastQuiz, lc, lv) && lc == i) _picked(x, y, w, h);
+        Hit* hh = _hit(x, y, w, mh, Act::Cmd);
+        if (hh) hh->cmd = _startCmd(v, c.preset[k], c.quiz);
+        _hit(x, y + mh, w / 2, sh, Act::CatVar, (uint8_t)(i * 2));
+        _hit(x + w / 2, y + mh, w - w / 2, sh, Act::CatVar, (uint8_t)(i * 2 + 1));
+    }
+
+    // Zufallsfrage: the die starts the questions from the catalog; the
+    // darker part names their categories and level and changes them.
+    void _randomRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        static const char* kLevel[3] = {"Kinder", "Normal", "Hardcore"};
+        const int16_t lw = 146;
+        const bool ok = v.quizState == 2 && !v.console;
+        const bool down = ok && _pressed(x, y, lw, h);
+        _frame->fillRoundRect(x, y, w, h, kRadius, _c.panel);
+        _frame->fillRoundRect(x, y, lw, h, kRadius, down ? _c.line2 : _c.line);
+        _fill(x + lw - kRadius, y, kRadius, h, down ? _c.line2 : _c.line);
+        const uint16_t ink = ok ? _c.text : _c.grey;
+        _die(x + 20, y + h / 2, ink);
+        _textL(kFontLabel, x + 38, y + h / 2 - 1, "Zufallsfrage", ink);
+        _textL(kFontSmall, x + 38, y + h / 2 + 15, "aus dem Katalog", ok ? _c.text2 : _c.grey);
+        char cat[40];
+        const char* name = v.quizAll.name;
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
+        strlcpy(cat,
+                v.quizState == 2   ? (name && name[0] ? name : "Alle Kategorien")
+                : v.quizState == 1 ? "Katalog lädt"
+                                   : "Kein Katalog",
+                sizeof(cat));
+        _fitText(kFontLabel, cat, w - lw - 10 - 40);
+        _textL(kFontLabel, x + lw + 10, y + h / 2 - 2, cat, _c.text);
+        if (v.quizState == 2)
+            _textL(kFontSmall, x + lw + 10, y + h / 2 + 14, kLevel[v.quizLevel % 3], _c.accent);
+        _rowButton(x + w - 5, y + h / 2, RowIcon::Pencil, false);
+        if (ok) {
+            Hit* hh = _hit(x, y, lw, h, Act::Cmd);
+            if (hh) hh->cmd = _cmd(HubCmd::Kind::QuizStart, v.quizCat);
+        }
+        _hit(x + lw, y, w - lw, h, Act::Sheet, (uint8_t)Sheet::Quiz);
+    }
+
+    // The Kategorien over the page, below the settings line; a start closes it.
+    void _actionOverlay(const HubView& v) {
+        const uint8_t below = _hitCount;
+        const uint8_t keep = (uint8_t)_sheet;
+        _sheet = Sheet::None;
+        const uint8_t drop = _drop;
+        _drop = 0;
+        _drawPage(v);
+        _drop = drop;
+        _sheet = (Sheet)keep;
+        _hitCount = below;
+        const int16_t top = kBarY + _barH(v);
+        // The settings line stays usable above it.
+        _bar(v, false);
+        for (int16_t y = top; y < kTabY; y++)
+            for (int16_t x = 0; x < W; x++) _blend(x, y, _c.bg, 11);
+        _hit(0, top, W, kTabY - top, Act::Close);
+        const int16_t px = 4, py = top + 4, pw = W - 2 * px, ph = kTabY - 4 - py;
+        _frame->fillRoundRect(px, py, pw, ph, kRadius, _c.line2);
+        _frame->fillRoundRect(px + kLine, py + kLine, pw - 2 * kLine, ph - 2 * kLine,
+                              kRadius - kLine, _c.bg);
+        _hit(px, py, pw, ph, Act::Drop, 0);
+        _textL(kFontTitle, kPad, py + 32, "Aktion wählen", _c.text);
+        _cardClose(W - kPad - 36, py + 6);
+        const int16_t gap = 8, tw = (W - 2 * kPad - gap) / 2;
+        const int16_t rowH = 46, y = py + 44;
+        int16_t th = (int16_t)((kTabY - 8 - rowH - gap - y - gap) / 2);
+        if (th > 116) th = 116;
+        for (uint8_t i = 0; i < 4; i++)
+            _catTile(v, i, kPad + (i % 2) * (tw + gap), y + (i / 2) * (th + gap), tw, th);
+        _randomRow(v, kPad, kTabY - 8 - rowH, W - 2 * kPad, rowH);
+        _dropList(v);
+    }
+
+    // ── Teilnehmende (owner, 2026-12-15 23:07) ───────────────────────────────
+    // The strip opened: everyone in the session by place, with the right
+    // answers of the session; a tap on a person opens the card.
+    void _peopleList(const HubView& v) {
+        uint8_t idx[HubView::kMaxDevs];
+        uint8_t count = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& d = v.dev[i];
+            if (!d.inSession || d.teacher) continue;
+            uint8_t k = count++;
+            while (k > 0 && (v.dev[idx[k - 1]].score < d.score ||
+                             (v.dev[idx[k - 1]].score == d.score && v.dev[idx[k - 1]].n > d.n))) {
+                idx[k] = idx[k - 1];
+                k--;
+            }
+            idx[k] = i;
+        }
+        const int16_t top = kStripY;
+        _fill(0, top, W, kTabY - top, _c.bg);
+        _label(kPad, top + 24, "TEILNEHMENDE");
+        char buf[40];
+        snprintf(buf, sizeof(buf), "%u dabei", count);
+        _textL(kFontSmall, kPad + 120, top + 24, buf, _c.muted);
+        _cardClose(W - kPad - 36, top + 4);
+        _textR(kFontSmall, W - kPad, top + 50, "RICHTIG", _c.muted, 1);
+        const bool open =
+            v.type != game::RoundType::Idle && v.phase == game::Phase::Open && !v.anonymous;
+        int16_t y = top + 56;
+        const int16_t rh = 34;
+        uint8_t place = 0;
+        int16_t lastScore = -1;
+        uint8_t k = 0;
+        for (; k < count && y + rh <= kTabY - 4; k++) {
+            const HubDev& d = v.dev[idx[k]];
+            if (d.score != lastScore) place = (uint8_t)(k + 1), lastScore = d.score;
+            if (k % 2 == 0) _fill(kPad - 4, y, W - 2 * kPad + 8, rh, _c.panel);
+            snprintf(buf, sizeof(buf), "%u.", place);
+            _textR(kFontLabel, kPad + 22, y + rh / 2 + 5, buf, place <= 3 ? _c.text : _c.muted);
+            _badge(kPad + 42, y + rh / 2, 13, d);
+            _shortName(d, buf, sizeof(buf));
+            _textL(kFontBody, kPad + 64, y + rh / 2 + 6, buf, _c.text);
+            if (open && !d.anonymous)
+                _textL(kFontSmall, kPad + 160, y + rh / 2 + 5, d.answered ? "abgestimmt" : "fehlt",
+                       d.answered ? _c.muted : _c.accent);
+            snprintf(buf, sizeof(buf), "%u", d.score);
+            _textR(kFontHead, W - kPad, y + rh / 2 + 8, buf, _c.text);
+            _hit(0, y, W, rh, Act::Card, idx[k]);
+            y += rh;
+        }
+        if (k < count) {
+            snprintf(buf, sizeof(buf), "und %u weitere unter Geräte", count - k);
+            _textL(kFontSmall, kPad, kTabY - 8, buf, _c.muted);
+        }
+    }
+
+    // ── Between rounds ───────────────────────────────────────────────────────
+    // Nochmal: the round the hub started last, with the settings line.
+    bool _againButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        if (v.lastPreset >= kHubPresetCount) {
+            _button(x, y, w, h, "Nochmal", Btn::Off, Act::Cmd);
+            return false;
+        }
+        _cmdButton(x, y, w, h, "Nochmal", Btn::Secondary,
+                   _startCmd(v, (HubPreset)v.lastPreset, v.lastQuiz));
+        return true;
+    }
+
+    // Weiter: the console's next step, the quiz's next question, else back
+    // to the session (the devices go blank).
+    void _weiter(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, Btn style) {
+        if (v.console)
+            _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::Next));
+        else if (v.quizOn)
+            _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::QuizNext));
+        else
+            _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::Ready));
+    }
+
+    // What the last round of the hub gave, in one line.
+    void _lastResult(const HubView& v, char* out, size_t len) {
+        out[0] = 0;
+        if (v.lastPreset >= kHubPresetCount) return;
+        const HubPreset p = (HubPreset)v.lastPreset;
+        if (_last.round == 0) return;
+        if (_last.quiz && _last.correct)
+            snprintf(out, len, "%u von %u richtig", _last.right, _last.of);
+        else if (p == HubPreset::YesNo && !_last.quiz)
+            snprintf(out, len, "%u Ja, %u Nein", _last.counts[1], _last.counts[3]);
+        else
+            snprintf(out, len, _last.answered == 1 ? "1 Antwort" : "%u Antworten", _last.answered);
+    }
+
+    // The round shown last, kept for "Zuletzt" once the devices went blank.
+    struct Last {
+        uint16_t round, no;
+        bool quiz;
+        uint8_t correct;
+        uint16_t right, of, answered;
+        uint16_t counts[5];
+    };
+    Last _last = {};
+    void _keepLast(const HubView& v) {
+        if (v.type == game::RoundType::Idle || v.type == game::RoundType::Move || !v.round ||
+            v.phase != game::Phase::Closed || v.roundPreset >= kHubPresetCount)
+            return;
+        _last.round = v.round;
+        _last.no = v.roundNo;
+        _last.quiz = v.roundQuiz;
+        _last.correct = v.correct;
+        _last.right = v.correct <= HubView::kMaxValue ? v.counts[v.correct] : 0;
+        _last.of = v.inRound();
+        _last.answered = v.answered;
+        for (uint8_t i = 0; i < 5; i++) _last.counts[i] = v.counts[i];
+    }
+
+    // The hub's session between rounds (owner, 2026-12-15 23:21): how many
+    // are in large inside the ring in the middle, what ran last below it;
+    // at the bottom "Aktion wählen".
+    void _waitPage(const HubView& v) {
+        char buf[48];
+        _bar(v, false);
+        const int16_t top = kBarY + _barH(v), by = kTabY - 56;
+        if (v.login) {
+            _disc(kPad + 4, top + 21, 4, _c.accent);
+            _label(kPad + 14, top + 26, "ANMELDUNG OFFEN", _c.accent);
+        } else {
+            if (_last.round)
+                snprintf(buf, sizeof(buf), "PAUSE NACH RUNDE %u", _last.no);
+            else
+                strlcpy(buf, "BEREIT FÜR RUNDE 1", sizeof(buf));
+            _label(kPad, top + 26, buf);
+        }
+        _button(W - kPad - 88, top + 6, 88, 30, "Sitzung", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::Session);
+        // The ring: who is in of the session's players.
+        const int16_t rr = 48, cx = W / 2, cy = top + 50 + rr;
+        const uint16_t all = v.members > v.present ? v.members : v.present;
+        _arc(cx, cy, rr, rr - 6, all ? (float)v.present / all : 0, v.login ? _c.accent : _c.text,
+             _c.line);
+        snprintf(buf, sizeof(buf), "%u/%u", v.present, all);
+        const AaFont& nf = _w(kFontNum, buf) <= 2 * (rr - 10) ? kFontNum : kFontTitle;
+        _textC(nf, cx, cy + (&nf == &kFontNum ? 14 : 10), buf, _c.text);
+        _textC(kFontSmall, cx, cy + 32, v.login ? "angemeldet" : "dabei", _c.muted);
+        if (v.role == game::kHubRoleTutor)
+            _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::Sheet, (uint8_t)Sheet::Missing);
+        else
+            _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::People, 1);
+        int16_t y = cy + rr + 22;
+        if (_presence(v, kPad, y, false) == kPad && v.login)
+            _textC(kFontSmall, W / 2, y, "Pfeiltaste drücken, dann dabei", _c.muted);
+        y += 10;
+        if (_powerWarn(v, y)) y += kRowStep;
+        uint8_t lc = 0, lv = 0;
+        if (_last.round && _catOf(v.lastPreset, v.lastQuiz, lc, lv) && y + 70 <= by) {
+            y += 16;
+            _label(kPad, y, "ZULETZT");
+            _lastResult(v, buf, sizeof(buf));
+            _textR(kFontSmall, W - kPad, y, buf, _c.text2);
+            const int16_t ry = y + 6, rh = 44, x = kPad, w = W - 2 * kPad;
+            _panel(x, ry, w, rh);
+            const Cat& c = _cats()[lc];
+            _presetGlyph(c.preset[lv], x + 22, ry + rh / 2, _c.text2);
+            _textL(kFontSmall, x + 46, ry + 18, c.name, _c.text);
+            char var[24];
+            strlcpy(var, c.var[lv], sizeof(var));
+            _fitText(kFontSmall, var, w - 46 - 100);
+            _textL(kFontSmall, x + 46, ry + 36, var, _c.text2);
+            _againButton(v, x + w - 92, ry + 6, 86, rh - 12);
+        } else if (v.consoleWaits && y + 24 <= by) {
+            _textC(kFontSmall, W / 2, by - 14, "Der Laptop wartet, bis du hier beendest.",
+                   _c.muted);
+        }
+        _button(kPad, by, W - 2 * kPad, 48, "Aktion wählen", Btn::Primary, Act::Sheet,
+                (uint8_t)Sheet::RoundPick);
+        _dropList(v);
+    }
+
+    // The laptop leads: its content, Zurück and Weiter; a round of the
+    // hub's own in between. Who is in as on the hub's own session.
+    void _laptopPage(const HubView& v) {
+        char buf[40];
+        const int16_t top = kBodyY;
+        if (v.login) {
+            _disc(kPad + 4, top + 21, 4, _c.accent);
+            _label(kPad + 14, top + 26, "ANMELDUNG OFFEN", _c.accent);
+        } else if (v.round) {
+            snprintf(buf, sizeof(buf), "NACH RUNDE %u", v.roundNo);
+            _label(kPad, top + 26, buf);
+        } else {
+            _label(kPad, top + 26, "DER LAPTOP FÜHRT");
+        }
+        _button(W - kPad - 88, top + 6, 88, 30, "Sitzung", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::Session);
+        const int16_t rr = 44, cx = W / 2, cy = top + 46 + rr;
+        const uint16_t all = v.members > v.present ? v.members : v.present;
+        _arc(cx, cy, rr, rr - 6, all ? (float)v.present / all : 0, v.login ? _c.accent : _c.text,
+             _c.line);
+        snprintf(buf, sizeof(buf), "%u/%u", v.present, all);
+        const AaFont& nf = _w(kFontNum, buf) <= 2 * (rr - 10) ? kFontNum : kFontTitle;
+        _textC(nf, cx, cy + (&nf == &kFontNum ? 14 : 10), buf, _c.text);
+        _textC(kFontSmall, cx, cy + 30, v.login ? "angemeldet" : "dabei", _c.muted);
+        if (v.role == game::kHubRoleTutor)
+            _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::Sheet, (uint8_t)Sheet::Missing);
+        else
+            _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::People, 1);
+        int16_t y = cy + rr + 20;
+        if (_presence(v, kPad, y, false) != kPad) y += 20;
+        _wrap(kFontSmall, kPad, y, W - 2 * kPad, 18,
+              "Fragen, Folien und Quiz kommen von der Konsole. Weiter und Zurück steuern sie.",
+              _c.text2);
+        _sessionTiles(v, y + 26);
+        const int16_t by = kTabY - 12 - 64;
+        if (y + 26 + 46 + kRowH <= by - 52) _powerWarn(v, y + 26 + 46);
+        _button(kPad, by - 52, W - 2 * kPad, 44, "Aktion wählen", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::RoundPick);
+        _cmdButton(kPad, by, 104, 64, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
+        _cmdButton(kPad + 112, by, W - 2 * kPad - 112, 64, "Weiter", Btn::Primary,
+                   _cmd(HubCmd::Kind::Next));
+    }
+
+    // ── Round: a choice (owner, 2026-12-15 23:21) ────────────────────────────
+    // The share of those who answered large in the middle, inside the
+    // buzzer's ring; the answers around it as on the device's cross, up
+    // above it, down below, right and left beside it. Where the round shows
+    // who answered, their figures gather at their answer, nearest to the
+    // middle first.
+    uint16_t _shownRound = 0;
+    uint32_t _shownAt = 0;
+    uint16_t _shown[HubView::kMaxValue + 1] = {};
+    // An anonymous round's counts at the hub: every 5 s and only with 3 new
+    // answers or more, so no single press shows its answer; once closed as
+    // they are.
+    uint16_t _count(const HubView& v, uint8_t value) {
+        if (value > HubView::kMaxValue) return 0;
+        if (!v.anonymous || v.phase != game::Phase::Open) return v.counts[value];
+        if (v.round != _shownRound) {
+            _shownRound = v.round;
+            memset(_shown, 0, sizeof(_shown));
+            _shownAt = _now;
+        }
+        uint32_t sum = 0, was = 0;
+        for (uint8_t k = 1; k <= HubView::kMaxValue; k++) {
+            sum += v.counts[k];
+            was += _shown[k];
+        }
+        if (_now - _shownAt >= 5000 && sum >= was + 3) {
+            for (uint8_t k = 1; k <= HubView::kMaxValue; k++) _shown[k] = v.counts[k];
+            _shownAt = _now;
+        }
+        return _shown[value];
+    }
+
+    // The ring around the middle: the time left while a time runs, else how
+    // many answered; closed grey, resolved the share of right answers in green.
+    // Anonymous (owner, 2026-12-15 23:22: "oder den Stand") the counts so
+    // far in the answers' colours, the rest dark.
+    void _roundRing(const HubView& v, int16_t cx, int16_t cy, int16_t r, bool closed, bool resolved,
+                    uint16_t right) {
+        const int16_t ri = r - 6;
+        const uint16_t all = v.inRound();
+        if (v.anonymous && !resolved && v.type == game::RoundType::Choice && all) {
+            static const uint8_t kVal[4] = {1, 2, 3, 4};
+            float at = 0;
+            _ring(cx, cy, r, ri, _c.line);
+            for (uint8_t k = 0; k < 4; k++) {
+                const float part = 360.0f * _count(v, kVal[k]) / all;
+                if (part <= 0) continue;
+                for (float a = at; a < at + part; a += 45.0f) {
+                    float b = a + 45.0f;
+                    if (b > at + part) b = at + part;
+                    _segment(cx, cy, r, ri, a, b + (b < at + part ? 1.0f : 0.0f), kKeyCol[k]);
+                }
+                at += part;
+            }
+            return;
+        }
+        if (resolved) {
+            _arc(cx, cy, r, ri, all ? (float)right / all : 0, _c.right, _c.line2);
+        } else if (closed) {
+            _ring(cx, cy, r, ri, _c.line2);
+        } else if (v.countdownMs) {
+            _arc(cx, cy, r, ri, (float)v.remainingMs / v.countdownMs, _c.text, _c.line);
+        } else {
+            _arc(cx, cy, r, ri, all ? (float)v.answered / all : 0, _c.text, _c.line);
+        }
+    }
+
+    // The figures around the middle (owner, 2026-12-15 23:21): each in the
+    // part of the area that lies towards its answer's key, nearest to the
+    // ring first, so they gather around the number as it grows. A slot that
+    // lies as near to two keys as to one stays free: the gaps part the
+    // answers.
+    struct Slot {
+        int16_t x, y;
+        uint32_t dist;
+        uint8_t dir;
+    };
+    static constexpr uint16_t kSlots = 224;
+    Slot _slot[kSlots];
+    uint16_t _slotCount = 0;
+
+    // Lays the slots of radius r out in x0..x1, y0..y1 around the ring at
+    // cx/cy (radius ring), clear of the keys' boxes; counts them per key.
+    void _layoutSlots(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t cx, int16_t cy,
+                      int16_t ring, int16_t r, const bool has[4], const int16_t box[4][4],
+                      uint16_t cnt[4]) {
+        static const int8_t kDx[4] = {0, 1, 0, -1}, kDy[4] = {-1, 0, 1, 0};
+        const int16_t p = 2 * r + 3;
+        _slotCount = 0;
+        for (uint8_t d = 0; d < 4; d++) cnt[d] = 0;
+        const int16_t kx = (cx - x0 - r) / p, ky = (cy - y0 - r) / p;
+        for (int16_t m = -ky; cy + m * p + r <= y1; m++)
+            for (int16_t k = -kx; cx + k * p + r <= x1; k++) {
+                const int16_t sx = cx + k * p, sy = cy + m * p;
+                if (sx - r < x0 || sy - r < y0) continue;
+                const int32_t dx = sx - cx, dy = sy - cy, d2 = dx * dx + dy * dy;
+                const int32_t clear = ring + r + 3;
+                if (d2 < clear * clear) continue;
+                bool hit = false;
+                for (uint8_t d = 0; d < 4 && !hit; d++)
+                    hit = has[d] && sx + r + 2 > box[d][0] && sx - r - 2 < box[d][0] + box[d][2] &&
+                          sy + r + 2 > box[d][1] && sy - r - 2 < box[d][1] + box[d][3];
+                if (hit) continue;
+                int32_t best = INT32_MIN, second = INT32_MIN;
+                uint8_t dir = 0;
+                for (uint8_t d = 0; d < 4; d++) {
+                    if (!has[d]) continue;
+                    const int32_t s = dx * kDx[d] + dy * kDy[d];
+                    if (s > best) {
+                        second = best;
+                        best = s;
+                        dir = d;
+                    } else if (s > second) {
+                        second = s;
+                    }
+                }
+                if (best == second || _slotCount >= kSlots) continue;
+                _slot[_slotCount++] = Slot{sx, sy, (uint32_t)d2, dir};
+                cnt[dir]++;
+            }
+    }
+
+    void _choiceRound(const HubView& v) {
+        char buf[48];
+        const bool closed = v.phase == game::Phase::Closed;
+        const bool resolved = closed && v.correct >= 1 && v.correct <= 5;
+        uint8_t ci = 0, vi = 0;
+        const bool vote = _catOf(v.roundPreset, v.roundQuiz, ci, vi) && !v.roundQuiz;
+        _bar(v, true);
+        const int16_t top = kBarY + _barH(v);
+        _roundHead(v, top + 22);
+        // One line: what to do now, else how fresh the counts are.
+        const int16_t y1 = top + 42;
+        int16_t ay = top + 30;
+        if (!vote && _marks(v) && !v.preCorrect) {
+            ay = _wrap(kFontSmall, kPad, y1, W - 2 * kPad, 16,
+                       "Wähle bitte die korrekte Antwort aus, damit du die Frage auflösen kannst.",
+                       _c.accent) -
+                 10;
+        } else if (!vote && _marks(v)) {
+            _textL(kFontSmall, kPad, y1, "Nochmal antippen nimmt die Wahl zurück.", _c.muted);
+            ay = y1 + 6;
+        } else if (!vote && closed && !resolved && v.leads) {
+            _textL(kFontSmall, kPad, y1, "Tippe die richtige Antwort an.", _c.accent);
+            ay = y1 + 6;
+        } else if (resolved) {
+            snprintf(buf, sizeof(buf), "%u von %u richtig", v.counts[v.correct], v.inRound());
+            _textL(kFontBodyBold, kPad, y1 + 2, buf, _c.rightHi);
+            if (v.hubOnly) _textR(kFontSmall, W - kPad, y1 + 2, "nur am Hub", _c.accent);
+            ay = y1 + 8;
+        } else if (!closed && v.anonymous) {
+            _textL(kFontSmall, kPad, y1, "Anonym: der Stand alle 5 s", _c.accent);
+            ay = y1 + 6;
+        }
+        static const game::Key kKeys[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
+                                           game::Key::Left};
+        bool has[4] = {};
+        for (uint8_t d = 0; d < 4; d++) has[d] = (v.keyMask & (1u << (uint8_t)kKeys[d])) != 0;
+        const int16_t by = kTabY - 56, x0 = kPad, x1 = W - kPad, y0 = ay, yb = by - 8;
+        const int16_t cx = W / 2, cy = (y0 + yb) / 2, rr = 48;
+        const bool anon = v.anonymous;
+        // The keys at the outer edges: up and down a row (triangle, count),
+        // the sides a column.
+        int16_t box[4][4] = {};
+        uint16_t cnt[5] = {};
+        for (uint8_t d = 0; d < 4; d++) {
+            if (!has[d]) continue;
+            cnt[d] = _count(v, (uint8_t)(d + 1));
+            snprintf(buf, sizeof(buf), "%u", cnt[d]);
+            const int16_t tw = _w(kFontHead, buf);
+            const bool mark =
+                (!closed && v.preCorrect == d + 1) || (resolved && v.correct == d + 1);
+            int16_t w, h;
+            if (d == 0 || d == 2) {
+                w = 30 + tw + 10 + (mark ? 22 : 0), h = 30;
+                box[d][0] = cx - w / 2, box[d][1] = d == 0 ? y0 : yb - h;
+            } else {
+                w = tw + 16 > 34 ? tw + 16 : 34, h = 54 + (mark ? 22 : 0);
+                box[d][0] = d == 3 ? x0 : x1 - w, box[d][1] = cy - h / 2;
+            }
+            box[d][2] = w, box[d][3] = h;
+        }
+        // How many figures each answer has, at the biggest size where all fit.
+        uint16_t need[4] = {};
+        if (!anon)
+            for (uint8_t i = 0; i < v.devCount; i++) {
+                const HubDev& d = v.dev[i];
+                if (d.inSession && d.answered && d.value >= 1 && d.value <= 4) need[d.value - 1]++;
+            }
+        static const int16_t kR[3] = {15, 10, 8};
+        int16_t r = 8;
+        uint16_t room[4] = {};
+        if (!anon) {
+            for (uint8_t q = 0; q < 3; q++) {
+                r = kR[q];
+                _layoutSlots(x0, y0, x1, yb, cx, cy, rr, r, has, box, room);
+                bool fits = true;
+                for (uint8_t d = 0; d < 4; d++) fits = fits && room[d] >= need[d];
+                if (fits) break;
+            }
+            // Per key, nearest to the ring first.
+            for (uint16_t i = 1; i < _slotCount; i++) {
+                const Slot s = _slot[i];
+                uint16_t j = i;
+                while (j > 0 && (_slot[j - 1].dir > s.dir ||
+                                 (_slot[j - 1].dir == s.dir && _slot[j - 1].dist > s.dist))) {
+                    _slot[j] = _slot[j - 1];
+                    j--;
+                }
+                _slot[j] = s;
+            }
+        }
+        for (uint8_t d = 0; d < 4; d++) {
+            if (!has[d]) continue;
+            const uint8_t value = (uint8_t)(d + 1);
+            const bool right = resolved && v.correct == value;
+            const bool other = resolved && !right;
+            // The key.
+            const int16_t bx = box[d][0], byy = box[d][1], bw = box[d][2], bh = box[d][3];
+            const bool marked = !closed && v.preCorrect == value;
+            _frame->fillRoundRect(bx, byy, bw, bh, kRadius, right ? _c.right : _c.panel);
+            if (marked) {
+                _frame->drawRoundRect(bx, byy, bw, bh, kRadius, _c.rightHi);
+                _frame->drawRoundRect(bx + 1, byy + 1, bw - 2, bh - 2, kRadius - 1, _c.rightHi);
+            }
+            snprintf(buf, sizeof(buf), "%u", cnt[d]);
+            const uint16_t keyCol = right ? _c.text : other ? _c.grey : kKeyCol[d];
+            const uint16_t numCol = other ? _c.muted : _c.text;
+            const uint16_t tick = right ? _c.text : _c.rightHi;
+            if (d == 0 || d == 2) {
+                _tri(bx + 16, byy + bh / 2, d, 12, keyCol);
+                const int16_t nw = _textL(kFontHead, bx + 30, byy + bh / 2 + 8, buf, numCol);
+                if (marked || right) _check(bx + 30 + nw + 16, byy + bh / 2, 12, tick);
+            } else {
+                _tri(bx + bw / 2, byy + 15, d, 12, keyCol);
+                _textC(kFontHead, bx + bw / 2, byy + 46, buf, numCol);
+                if (marked || right) _check(bx + bw / 2, byy + bh - 12, 12, tick);
+            }
+        }
+        // The figures, in their answer's colour; after the resolution the
+        // right ones green, the others faded.
+        if (!anon) {
+            uint16_t start[4] = {}, placed[4] = {};
+            for (uint16_t i = 0, d = 0; d < 4; d++) {
+                start[d] = i;
+                while (i < _slotCount && _slot[i].dir == d) i++;
+                room[d] = (uint16_t)(i - start[d]);
+            }
+            for (uint8_t i = 0; i < v.devCount; i++) {
+                const HubDev& dv = v.dev[i];
+                if (!dv.inSession || !dv.answered || dv.value < 1 || dv.value > 4) continue;
+                const uint8_t d = (uint8_t)(dv.value - 1);
+                if (!has[d] || placed[d] >= room[d]) continue;
+                const Slot& s = _slot[start[d] + placed[d]];
+                if (placed[d] + 1 == room[d] && need[d] > room[d]) {
+                    snprintf(buf, sizeof(buf), "+%u", need[d] - placed[d]);
+                    _textC(kFontSmall, s.x, s.y + 5, buf, _c.muted);
+                    placed[d]++;
+                    continue;
+                }
+                const bool right = resolved && v.correct == dv.value;
+                const bool other = resolved && !right;
+                _figureDisc(s.x, s.y, r, _figureNo(dv), dv.n, other, kFontSmall);
+                _ring(s.x, s.y, r + 1, r - 1, right ? _c.rightHi : other ? _c.grey : kKeyCol[d]);
+                placed[d]++;
+            }
+        }
+        // The middle: x of y inside the ring. Where Mitte is an answer too,
+        // its count stands below instead of the word.
+        const bool mitte = (v.keyMask & (1u << (uint8_t)game::Key::Enter)) != 0;
+        const uint16_t right = resolved ? v.counts[v.correct] : 0;
+        _disc(cx, cy, rr + 2, _c.bg);
+        _roundRing(v, cx, cy, rr, closed, resolved, right);
+        _ringCount(v, cx, cy, rr, resolved ? right : v.answered,
+                   mitte           ? nullptr
+                   : resolved      ? "richtig"
+                   : closed        ? "zu"
+                   : v.countdownMs ? "noch Zeit"
+                                   : "dabei",
+                   resolved ? _c.rightHi : _c.muted);
+        if (mitte) {
+            const bool on = (resolved && v.correct == 5) || (!closed && v.preCorrect == 5);
+            snprintf(buf, sizeof(buf), "%u", _count(v, 5));
+            const int16_t tw = _w(kFontSmall, buf), mx = cx - (tw + 14) / 2 + 5;
+            _mitte(mx, cy + 27, 10, on ? _c.rightHi : _c.muted);
+            _textL(kFontSmall, mx + 9, cy + 32, buf, on ? _c.rightHi : _c.text2);
+        }
+        // A tap towards an answer marks it (open) or resolves with it
+        // (closed); an Abstimmung has no right answer.
+        if (!vote && (closed || _marks(v))) {
+            const bool sides = has[1] || has[3];
+            for (uint8_t d = 0; d < 4; d++) {
+                if (!has[d]) continue;
+                int16_t hx = x0, hy = y0, hw = x1 - x0, hh = 0;
+                if (d == 0) hh = (sides ? cy - rr / 2 : cy) - y0;
+                if (d == 2) hy = sides ? cy + rr / 2 : cy, hh = yb - hy;
+                if (d == 1 || d == 3) {
+                    hx = d == 1 ? cx + rr : x0, hy = cy - rr, hw = cx - rr - x0, hh = 2 * rr;
+                }
+                if (Hit* h = _hit(hx, hy, hw, hh, Act::Cmd))
+                    h->cmd = _cmd(HubCmd::Kind::Correct, (uint8_t)(d + 1));
+            }
+            if (mitte)
+                if (Hit* h = _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::Cmd))
+                    h->cmd = _cmd(HubCmd::Kind::Correct, 5);
+        }
+        if (!closed)
+            _closeRound(v, by);
+        else
+            _afterRound(v, by);
+        _dropList(v);
+    }
+
     // ── Live ─────────────────────────────────────────────────────────────────
     void _drawLive(const HubView& v) {
+        if (_people && v.session) return _peopleList(v);
         if (v.quizOn) return _drawQuiz(v);
         if (!v.session) return _drawReady(v);
         if (v.pick && v.phase == game::Phase::Open) return _drawPick(v);
+        _keepLast(v);
         bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move;
-        if (round && (v.phase != game::Phase::Closed || v.opened)) return _drawRound(v);
-        _drawPause(v);
+        if (round && (v.phase != game::Phase::Closed || v.opened)) {
+            if (v.type == game::RoundType::Choice && !v.raise && v.phase != game::Phase::Announced)
+                return _choiceRound(v);
+            return _drawRound(v);
+        }
+        if (v.console) return _laptopPage(v);
+        _waitPage(v);
     }
 
     // ── Regie ────────────────────────────────────────────────────────────────
@@ -3712,7 +4640,8 @@ class HubUi {
         uint8_t count;
         if (!_firstTeacher(v, count) || v.teacherOffer >= kHubPresetCount) return false;
         static const char* kOffer[kHubPresetCount] = {"Ja / Nein",    "3 Antworten", "4 Antworten",
-                                                      "Schnellrunde", "Skala 1–10",  "Melden"};
+                                                      "Schnellrunde", "Skala 1–10",  "Melden",
+                                                      "Skala 1–5"};
         _tileGround(kPad, y, W - 2 * kPad);
         _ring(kPad + 20, y + 20, 8, 6, _c.text2);
         _ring(kPad + 20, y + 20, 13, 11, _c.text2);
@@ -4034,10 +4963,8 @@ class HubUi {
             if (_powerWarn(v, y)) y += kRowStep;
             if (_laptopCard(v, y)) y += kRowStep;
             if (y + kRowH < by) _resultsTile(v, y);
-            _cmdButton(kPad, by, half, 56, "Sitzung am Hub", Btn::Secondary,
+            _cmdButton(kPad, by, W - 2 * kPad, 56, "Hier am Hub starten", Btn::Secondary,
                        _cmd(HubCmd::Kind::SessionStart));
-            _button(kPad + half + 8, by, half, 56, "Quiz am Hub", Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::Quiz);
             return;
         }
         _textC(kFontTitle, W / 2, kBodyY + 44, "Bereit", _c.text);
@@ -4060,9 +4987,16 @@ class HubUi {
         int16_t y = kBodyY + 82;
         if (_powerWarn(v, y)) y += kRowStep;
         if (_offerRow(v, y)) y += kRowStep;
+        // The group the next session belongs to (owner, 2026-12-15: no
+        // longer behind "Quiz starten").
+        if (v.groupCard) {
+            _groupLine(v, y, true);
+            y += kRowStep;
+        }
         if (_resultsTile(v, y)) y += kRowStep;
         // Owner, 2026-12-11: both ways to a session, the laptop's and the
         // hub's own; clear at a glance that no laptop is needed.
+        // Owner, 2026-12-15: "Sitzung starten" first, the Zufallsquiz in it.
         // Owner, 2026-12-12: with a computer on the cable "An Laptop" gives
         // it the SD card.
         if (v.cardOffer) {
@@ -4075,10 +5009,8 @@ class HubUi {
                   _c.text2);
         }
         _label(kPad, by - 14, "HIER AM HUB, AUCH OHNE LAPTOP");
-        _cmdButton(kPad, by, half, 56, "Sitzung starten", Btn::Primary,
+        _cmdButton(kPad, by, W - 2 * kPad, 56, "Sitzung starten", Btn::Primary,
                    _cmd(HubCmd::Kind::SessionStart));
-        _button(kPad + half + 8, by, half, 56, "Quiz starten", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::Quiz);
     }
 
     // "An Laptop" (owner, 2026-12-12, #590): the computer on the cable gets
@@ -4102,61 +5034,6 @@ class HubUi {
         _tileText(kPad, y, W - 2 * kPad, kPad + 42, "ERGEBNISSE LÖSCHEN", g, _c.muted, _c.text,
                   Act::Results);
         return true;
-    }
-
-    // The session's buttons from y: login, a round of the hub's own, end;
-    // with the console Weiter and Zurück, else the next round and the quiz
-    // mode (or, in the quiz, its end). The second row is h2 high.
-    // A tutor hub sends them to the main hub, which alone ends the session
-    // and runs the quiz mode: in their place the tutor hub has its own
-    // (owner, 2026-12-10), the call to the main hub and who is missing.
-    void _sessionButtons(const HubView& v, int16_t y, int16_t h2) {
-        const int16_t y2 = y + 52, half = (W - 2 * kPad - 8) / 2;
-        const bool tutor = v.role == game::kHubRoleTutor;
-        if (v.console) {
-            const int16_t third = (W - 2 * kPad - 16) / 3;
-            _cmdButton(kPad, y, third, 44, v.login ? "Anmeldung zu" : "Anmeldung", Btn::Secondary,
-                       _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
-            _button(kPad + third + 8, y, third, 44, "Eigene Runde", Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::RoundPick);
-            if (tutor)
-                _button(kPad + 2 * (third + 8), y, third, 44, "Zuruf", Btn::Secondary, Act::Sheet,
-                        (uint8_t)Sheet::Call);
-            else
-                _confirmButton(kPad + 2 * (third + 8), y, third, 44, "Beenden", Btn::Secondary,
-                               _cmd(HubCmd::Kind::SessionEnd));
-            _cmdButton(kPad, y2, 96, h2, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
-            _cmdButton(kPad + 104, y2, W - 2 * kPad - 104, h2, "Weiter", Btn::Primary,
-                       _cmd(HubCmd::Kind::Next));
-            return;
-        }
-        _cmdButton(kPad, y, half, 44, v.login ? "Anmeldung schließen" : "Anmeldung öffnen",
-                   Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
-        if (tutor) {
-            char call[32];
-            snprintf(call, sizeof(call), "Zuruf an %s", v.mainName);
-            if (!v.mainName[0] || _w(kFontLabel, call) > half - 8)
-                strlcpy(call, "Zuruf", sizeof(call));
-            _button(kPad + half + 8, y, half, 44, call, Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::Call);
-        } else {
-            _confirmButton(kPad + half + 8, y, half, 44, "Sitzung beenden", Btn::Secondary,
-                           _cmd(HubCmd::Kind::SessionEnd));
-        }
-        if (v.quizOn) {
-            _cmdButton(kPad, y2, half, h2, "Quiz beenden", Btn::Secondary,
-                       _cmd(HubCmd::Kind::QuizStop));
-            _button(kPad + half + 8, y2, half, h2, "Andere Runde", Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::RoundPick);
-            return;
-        }
-        _button(kPad, y2, half, h2, v.round ? "Nächste Runde" : "Runde starten", Btn::Primary,
-                Act::Sheet, (uint8_t)Sheet::RoundPick);
-        if (tutor)
-            _missingButton(v, kPad + half + 8, y2, half, h2);
-        else
-            _button(kPad + half + 8, y2, half, h2, "Quiz starten", Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::Quiz);
     }
 
     // "12 dabei · Wal fehlt", the low batteries after it; returns the x
@@ -4189,51 +5066,9 @@ class HubUi {
         return x;
     }
 
-    void _drawPause(const HubView& v) {
-        char buf[48];
-        int16_t y = kBodyY + 26;
-        if (v.login) {
-            _disc(kPad + 4, y - 5, 4, _c.accent);
-            _label(kPad + 14, y, "ANMELDUNG OFFEN", _c.accent);
-        } else {
-            snprintf(buf, sizeof(buf),
-                     v.round ? "PAUSE NACH RUNDE %u" : "BEREIT FÜR DIE ERSTE RUNDE", v.roundNo);
-            _label(kPad, y, buf);
-        }
-        if (v.group[0]) {
-            // The group level of the session, at the right.
-            char g[48];
-            _groupFit(kFontSmall, v.group, g, sizeof(g) - 3, 130);
-            _textR(kFontSmall, W - kPad, y, g, _c.muted);
-        }
-        // Big count of who is in.
-        snprintf(buf, sizeof(buf), "%u", v.present);
-        int16_t nx = kPad + _textL(kFontHuge, kPad - 2, y + 86, buf, _c.text) + 6;
-        _textL(kFontHead, nx, y + 50, v.login ? "angemeldet" : "dabei", _c.text);
-        int16_t px = _presence(v, nx, y + 74, false);
-        if (px == nx && v.login)
-            _textL(kFontSmall, nx, y + 74, "Pfeiltaste drücken, dann dabei", _c.muted);
-        // Who is missing: the Geräte page lists them, on a tutor hub its
-        // own sheet.
-        if (px != nx) {
-            if (v.role == game::kHubRoleTutor)
-                _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Sheet, (uint8_t)Sheet::Missing);
-            else
-                _hit(nx - 4, y + 54, W - nx - kPad + 4, 28, Act::Tab, (uint8_t)Page::Devices);
-        }
-        _sessionTiles(v, kBodyY + 132);
-        _powerWarn(v, kBodyY + 178);
-        _sessionButtons(v, kBodyY + 224, 48);
-        if (v.console)
-            _textC(kFontSmall, W / 2, kBodyY + 342, "Weiter und Zurück steuern den Laptop.",
-                   _c.muted);
-        else if (v.consoleWaits)
-            _textC(kFontSmall, W / 2, kBodyY + 342, "Der Laptop wartet, bis du hier beendest.",
-                   _c.muted);
-    }
-
-    // The session sheet, from the header on every page: who is in, the
-    // teachers, the session's buttons and the rule for anonymous players.
+    // The session sheet, from "Sitzung" on the session page: who is in, the
+    // teachers, Anmeldung, Figuren wählen, asking the anonymous ones and the
+    // end. The settings line holds Anonym, Zeit and Auflösung.
     void _drawSession(const HubView& v) {
         if (!v.session) {
             _sheet = Sheet::None;
@@ -4241,7 +5076,7 @@ class HubUi {
             return _drawPage(v);
         }
         char buf[48];
-        snprintf(buf, sizeof(buf), "Sitzung %u", v.sessionId);
+        snprintf(buf, sizeof(buf), "Sitzung %c", game::room::letter(v.roomColor));
         _title(buf, true);
         int16_t y = kBodyY + 62;
         int16_t x = _presence(v, kPad, y, true);
@@ -4258,31 +5093,43 @@ class HubUi {
         const int16_t half = (W - 2 * kPad - 8) / 2;
         _teacherTile(v, kPad, kBodyY + 72, half);
         _operateTile(v, kPad + half + 8, kBodyY + 72, half);
-        int16_t ry = kBodyY + 122;
-        _sessionButtons(v, ry, 52);
-        // Anonymity: how anonymous players count, and asking them to play
-        // with their name (each confirms on the device).
-        y = ry + 128;
-        _label(kPad, y, "ANONYM HEISST");
-        _textR(kFontSmall, W - kPad, y, v.secret ? "nur Summen" : "nicht angezeigt", _c.muted);
-        // The mode is the main hub's: a tutor hub shows it without buttons.
-        int16_t ay = y + 8;
-        if (v.role != game::kHubRoleTutor) {
-            _cmdButton(kPad, ay, half, 36, "Verborgen", v.secret ? Btn::Secondary : Btn::Primary,
-                       _cmd(HubCmd::Kind::Mode, 0));
-            _cmdButton(kPad + half + 8, ay, half, 36, "Geheim",
-                       v.secret ? Btn::Primary : Btn::Secondary, _cmd(HubCmd::Kind::Mode, 1));
-            ay += 44;
-        }
+        y = kBodyY + 124;
+        _cmdButton(kPad, y, half, 44, v.login ? "Anmeldung schließen" : "Anmeldung öffnen",
+                   Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
+        if (v.pickReady)
+            _cmdButton(kPad + half + 8, y, half, 44, "Figuren wählen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::PickStart));
+        else
+            _button(kPad + half + 8, y, half, 44, "Figuren wählen", Btn::Off, Act::Cmd);
+        y += 52;
         uint16_t anon = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
         if (v.ask) {
             snprintf(buf, sizeof(buf), "Frage läuft · noch %u anonym", anon);
-            _button(kPad, ay, W - 2 * kPad, 36, buf, Btn::Off, Act::Cmd);
+            _button(kPad, y, W - 2 * kPad, 44, buf, Btn::Off, Act::Cmd);
         } else {
-            _cmdButton(kPad, ay, W - 2 * kPad, 36, "Anonyme fragen, ob sichtbar", Btn::Secondary,
+            _cmdButton(kPad, y, W - 2 * kPad, 44, "Anonyme fragen, ob sichtbar", Btn::Secondary,
                        _cmd(HubCmd::Kind::Ask));
+        }
+        y += 52;
+        if (v.quizOn) {
+            _cmdButton(kPad, y, W - 2 * kPad, 44, "Zufallsquiz beenden", Btn::Secondary,
+                       _cmd(HubCmd::Kind::QuizStop));
+            y += 52;
+        }
+        _powerWarn(v, y + 4);
+        const int16_t by = kTabY - 56;
+        if (v.role == game::kHubRoleTutor) {
+            char call[32];
+            snprintf(call, sizeof(call), "Zuruf an %s", v.mainName);
+            if (!v.mainName[0] || _w(kFontLabel, call) > half - 8)
+                strlcpy(call, "Zuruf", sizeof(call));
+            _button(kPad, by, half, 48, call, Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Call);
+            _missingButton(v, kPad + half + 8, by, half, 48);
+        } else {
+            _confirmButton(kPad, by, W - 2 * kPad, 48, "Sitzung beenden", Btn::Secondary,
+                           _cmd(HubCmd::Kind::SessionEnd));
         }
     }
 
@@ -4557,15 +5404,6 @@ class HubUi {
         }
     }
 
-    // Ring: eight segments, 45° each with a 14° gap (design system v7).
-    static constexpr int16_t kRingX = 62, kRingY = kBodyY + 92, kRingOut = 48, kRingIn = 39;
-
-    void _ringSegments(uint8_t lit, uint16_t on, uint16_t off) {
-        for (uint8_t i = 0; i < 8; i++)
-            _segment(kRingX, kRingY, kRingOut, kRingIn, i * 45.0f + 7, i * 45.0f + 38,
-                     i < lit ? on : off);
-    }
-
     void _lock(int16_t cx, int16_t cy, uint16_t c) { _lock(cx, cy, c, _c.bg); }
     // ground: the colour it is drawn on.
     void _lock(int16_t cx, int16_t cy, uint16_t c, uint16_t ground) {
@@ -4576,124 +5414,84 @@ class HubUi {
         _frame->fillRoundRect(cx - 10, cy - 1, 21, 15, 2, c);
     }
 
-    void _drawRingState(const HubView& v, bool closed, bool resolved, uint16_t right) {
+    // The round's line: category and variant of a round the hub started,
+    // else its type; the round's number at the right.
+    void _roundHead(const HubView& v, int16_t y) {
+        uint8_t ci = 0, vi = 0;
+        if (_catOf(v.roundPreset, v.roundQuiz, ci, vi)) {
+            const Cat& c = _cats()[ci];
+            char up[24];
+            _upper(c.name, up, sizeof(up));
+            const int16_t lx = kPad + _label(kPad, y, up) + 10;
+            _textL(kFontSmall, lx, y, c.var[vi], _c.text2);
+        } else {
+            _label(kPad, y, v.raise ? "MELDEN" : _typeName(v.type, v.keyMask));
+        }
         char buf[16];
-        if (!closed) {
-            // The buzzers' clock (GameConfig.h "LEDs", ring places).
-            uint8_t lit = game::ringClockPlaces((int32_t)v.remainingMs, v.countdownMs);
-            _ringSegments(lit, _c.text, _c.line);
-            if (v.countdownMs) {
-                _mmss(buf, sizeof(buf), v.remainingMs + 999);
-                _textC(kFontHead, kRingX, kRingY + 4, buf, _c.text);
-                _textC(kFontSmall, kRingX, kRingY + 21, "noch", _c.muted);
-            } else {
-                _textC(kFontHead, kRingX, kRingY + 8, "–", _c.text);
-            }
-            return;
-        }
-        if (!resolved) {
-            _ringSegments(8, _c.line2, _c.line2);
-            _lock(kRingX, kRingY - 2, _c.muted);
-            _textC(kFontSmall, kRingX, kRingY + 26, "zu", _c.muted);
-            return;
-        }
-        uint8_t n = 0;
-        if (v.inRound()) {
-            n = (uint8_t)((8UL * right + v.inRound() / 2) / v.inRound());
-            if (right > 0 && n == 0) n = 1;
-            if (right < v.inRound() && n == 8) n = 7;
-        }
-        _ringSegments(n, _c.right, _c.line2);
-        snprintf(buf, sizeof(buf), "%u", right);
-        _textC(kFontHead, kRingX, kRingY + 4, buf, _c.text);
-        _textC(kFontSmall, kRingX, kRingY + 21, "richtig", _c.text2);
+        snprintf(buf, sizeof(buf), "Runde %u", v.roundNo);
+        _textR(kFontSmall, W - kPad, y, buf, _c.muted);
     }
 
+    // x of y large inside the ring, a word below it.
+    void _ringCount(const HubView& v, int16_t cx, int16_t cy, int16_t r, uint16_t x,
+                    const char* word, uint16_t wc) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%u/%u", x, v.inRound());
+        const AaFont& nf = _w(kFontNum, buf) <= 2 * (r - 10) ? kFontNum : kFontTitle;
+        _textC(nf, cx, cy + (&nf == &kFontNum ? 14 : 10), buf, _c.text);
+        if (word) _textC(kFontSmall, cx, cy + 32, word, wc);
+    }
+
+    // ── Round: Skala, Schnellrunde, Loslassen (owner, 2026-12-15 23:21) ─────
+    // As in a choice round x of y large inside the ring in the middle; below
+    // it what the round gives.
     void _drawRound(const HubView& v) {
-        char buf[48];
         const bool closed = v.phase == game::Phase::Closed;
-        const bool choice = v.type == game::RoundType::Choice;
-        const bool resolved = closed && choice && v.correct >= 1 && v.correct <= 5;
-        snprintf(buf, sizeof(buf), "%s · RUNDE %u",
-                 v.raise ? "MELDEN" : _typeName(v.type, v.keyMask), v.roundNo);
-        _label(kPad, kBodyY + 26, buf);
-        if (v.phase == game::Phase::Announced) {
-            _textC(kFontTitle, W / 2, kBodyY + 170, "Gleich geht es los", _c.text);
-            return;
-        }
-        if (v.raise) return _drawRaise(v);
-        if (v.type == game::RoundType::Race && closed) return _drawRaceVerdict(v);
-
-        uint16_t right = resolved ? v.counts[v.correct] : 0;
-        _drawRingState(v, closed, resolved, right);
-        // Right of the ring: x of y.
-        int16_t tx = 128;
-        snprintf(buf, sizeof(buf), "%u", v.answered);
-        int16_t w = _textL(kFontNum, tx, kRingY + 2, buf, _c.text);
-        snprintf(buf, sizeof(buf), " von %u", v.inRound());
-        _textL(kFontHead, tx + w, kRingY + 2, buf, _c.text2);
-        _textL(kFontBody, tx, kRingY + 26,
-               v.type == game::RoundType::Race ? "gedrückt" : "abgegeben", _c.muted);
-        if (resolved) {
-            uint16_t wrong = v.valueCount > right ? (uint16_t)(v.valueCount - right) : 0;
-            uint16_t none = v.inRound() > v.answered ? (uint16_t)(v.inRound() - v.answered) : 0;
-            // Below the ring, left of the cross.
-            _fill(kPad, kRingY + 60, 10, 10, _c.wrong);
-            snprintf(buf, sizeof(buf), "%u daneben", wrong);
-            _textL(kFontSmall, kPad + 16, kRingY + 70, buf, _c.text2);
-            if (none) {
-                _rect(kPad, kRingY + 78, 10, 10, _c.grey);
-                snprintf(buf, sizeof(buf), "%u ohne", none);
-                _textL(kFontSmall, kPad + 16, kRingY + 88, buf, _c.text2);
-            }
-        }
-
+        const bool race = v.type == game::RoundType::Race;
+        _bar(v, true);
+        const int16_t top = kBarY + _barH(v);
+        _roundHead(v, top + 22);
         const int16_t by = kTabY - 56;
-        switch (v.type) {
-            case game::RoundType::Choice:
-                _drawCross(v, closed, resolved);
-                if (_marks(v))
-                    _wrap(kFontSmall, kPad, kRingY + 72, 72, 18,
-                          v.preCorrect ? "Beim Schließen aufgelöst" : "Richtige Antwort antippen",
-                          v.preCorrect ? _c.text2 : _c.muted);
-                if (!closed)
-                    _closeRound(v, by);
-                else if (!resolved) {
-                    _wrap(kFontBody, kPad, by + 20, W - 2 * kPad - 150, 20,
-                          "Richtige Antwort oben antippen", _c.accent);
-                    _nextButton(v, W - kPad - 140, by, 140, Btn::Secondary);
-                } else {
-                    _afterRound(v, by);
+        if (v.phase == game::Phase::Announced) {
+            _textC(kFontTitle, W / 2, (top + by) / 2 + 10, "Gleich geht es los", _c.text);
+        } else if (v.raise) {
+            _drawRaise(v, top + 36);
+        } else if (race && closed) {
+            _drawRaceVerdict(v, top);
+        } else {
+            const int16_t rr = 48, cx = W / 2, cy = top + 44 + rr;
+            _roundRing(v, cx, cy, rr, closed, false, 0);
+            _ringCount(v, cx, cy, rr, v.answered,
+                       closed          ? "zu"
+                       : v.countdownMs ? "noch Zeit"
+                       : race          ? "gedrückt"
+                                       : "dabei",
+                       _c.muted);
+            int16_t y = cy + rr + 14;
+            if (v.type == game::RoundType::Scale) {
+                if (!closed && v.anonymous) {
+                    _textL(kFontSmall, kPad, y + 6, "Anonym: der Stand alle 5 s", _c.accent);
+                    y += 14;
                 }
-                break;
-            case game::RoundType::Scale:
-                if (closed) _drawScale(v, kPad, kRingY + 66, W - 2 * kPad, by - 12 - (kRingY + 66));
-                if (!closed)
-                    _closeRound(v, by);
-                else
-                    _afterRound(v, by);
-                break;
-            case game::RoundType::Race:
-                _textC(kFontTitle, W / 2, kBodyY + 214,
+                _drawScale(v, kPad, y, W - 2 * kPad, by - 12 - y);
+            } else if (race) {
+                _textC(kFontTitle, W / 2, (y + by) / 2 + 6,
                        v.answered ? "Gedrückt!" : "Wer drückt zuerst?", _c.text);
+            }
+            if (race || !closed)
                 _closeRound(v, by);
-                break;
-            default:
-                if (!closed)
-                    _closeRound(v, by);
-                else
-                    _afterRound(v, by);
-                break;
+            else
+                _afterRound(v, by);
         }
+        _dropList(v);
     }
 
     // Melden (owner, 2026-12-15): who has the turn, then the hands up in
     // line with how long each waits, the next one marked. Tapping a hand
     // calls it on; "Alle runter" starts over with every hand down.
-    void _drawRaise(const HubView& v) {
+    void _drawRaise(const HubView& v, int16_t y) {
         char buf[40];
         const bool acts = v.leads || v.role == game::kHubRoleTutor;
-        int16_t y = kBodyY + 40;
         if (const HubDev* d = v.byNumber(v.answering)) {
             _panel(kPad, y, W - 2 * kPad, kRowH, false);
             _fill(kPad, y, 6, kRowH, _c.right);
@@ -4751,7 +5549,7 @@ class HubUi {
             _textL(kFontSmall, kPad, bottom - 2, buf, _c.muted);
         }
         if (!v.leads && v.role != game::kHubRoleTutor) {
-            _nextButton(v, kPad, by, W - 2 * kPad, Btn::Primary);
+            _weiter(v, kPad, by, W - 2 * kPad, 48, Btn::Primary);
             return;
         }
         const int16_t half = (W - 2 * kPad - 8) / 2;
@@ -4761,11 +5559,17 @@ class HubUi {
                    _cmd(HubCmd::Kind::RoundClose));
     }
 
-    // "Runde schließen"; on a tutor hub beside "Wer fehlt".
+    // "Runde schließen"; on a tutor hub beside "Wer fehlt". With the right
+    // answer picked a Quizfrage resolves (owner, 2026-12-15 22:46), at
+    // the hub only where Auflösung says so.
     void _closeRound(const HubView& v, int16_t by) {
         if (v.role != game::kHubRoleTutor) {
-            _cmdButton(kPad, by, W - 2 * kPad, 48, "Runde schließen", Btn::Primary,
-                       _cmd(HubCmd::Kind::RoundClose));
+            const bool resolves = _marks(v) && v.preCorrect && v.roundQuiz;
+            _cmdButton(kPad, by, W - 2 * kPad, 48,
+                       !resolves ? "Runde schließen"
+                       : v.share ? "Auflösen"
+                                 : "Auflösen, nur am Hub",
+                       Btn::Primary, _cmd(HubCmd::Kind::RoundClose));
             return;
         }
         const int16_t half = (W - 2 * kPad - 8) / 2;
@@ -4774,61 +5578,18 @@ class HubUi {
         _missingButton(v, kPad + half + 8, by, half, 48);
     }
 
-    // After a round: the session sheet and the next step.
+    // After a round: with a laptop the session sheet and its next step,
+    // else the same again and Weiter.
     void _afterRound(const HubView& v, int16_t y) {
-        _button(kPad, y, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Session);
-        _nextButton(v, kPad + 116, y, W - 2 * kPad - 116, Btn::Primary);
-    }
-
-    // "Nächste Runde": the console's next step, or the round picker.
-    void _nextButton(const HubView& v, int16_t x, int16_t y, int16_t w, Btn style) {
-        if (v.console)
-            _cmdButton(x, y, w, 48, "Weiter", style, _cmd(HubCmd::Kind::Next));
-        else
-            _button(x, y, w, 48, "Nächste Runde", style, Act::Sheet, (uint8_t)Sheet::RoundPick);
-    }
-
-    // One key of the cross. dir 0 up, 1 right, 2 down, 3 left.
-    // Marked: the right answer marked while the question is open.
-    enum class KeyLook : uint8_t { Open, Counted, Pick, Right, Other, Marked };
-    void _key(int16_t cx, int16_t cy, uint8_t dir, KeyLook look, int32_t number) {
-        const int16_t k = kKey;
-        int16_t x0 = cx - k / 2, y0 = cy - k / 2;
-        uint16_t fill = look == KeyLook::Right   ? _c.right
-                        : look == KeyLook::Other ? _c.bg
-                                                 : _c.panel;
-        _fill(x0, y0, k, k, fill);
-        if (look == KeyLook::Pick) {
-            _rect(x0, y0, k, k, _c.accent);
-        } else if (look == KeyLook::Marked) {
-            _rect(x0, y0, k, k, _c.right);
-        } else if (look == KeyLook::Other) {
-            _rect(x0, y0, k, k, _c.line2);
+        if (v.console) {
+            _button(kPad, y, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Session);
+            _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
+            return;
         }
-        // Triangle at the outer edge in the key's LED colour.
-        static const int8_t ox[4] = {0, 1, 0, -1}, oy[4] = {-1, 0, 1, 0};
-        float tcx = cx + ox[dir] * (k / 2 - 11), tcy = cy + oy[dir] * (k / 2 - 11);
-        uint16_t tc = look == KeyLook::Right   ? _c.text
-                      : look == KeyLook::Other ? _c.grey
-                                               : kKeyCol[dir];
-        _tri(tcx, tcy, (uint8_t)dir, 14, tc);
-        int16_t ncx = cx - ox[dir] * 6, ncy = cy - oy[dir] * 6;
-        if (look == KeyLook::Marked) _check(ncx, ncy, 18, _c.rightHi);
-        if (number < 0) return;
-        char buf[8];
-        snprintf(buf, sizeof(buf), "%ld", (long)number);
-        uint16_t ink = look == KeyLook::Other ? _c.muted : _c.text;
-        if (look == KeyLook::Right) {
-            int16_t tw = _w(kFontHead, buf);
-            int16_t gx = ncx - (tw + 18) / 2;
-            _check(gx + 7, ncy, 14, _c.text);
-            _textL(kFontHead, gx + 18, ncy + 8, buf, ink);
-        } else {
-            _textC(kFontHead, ncx, ncy + 8, buf, ink);
-        }
+        _againButton(v, kPad, y, 108, 48);
+        _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
     }
-
-    static constexpr int16_t kCrossX = 160, kCrossY = kBodyY + 206, kKey = 46, kGrid = 50;
 
     // Choice, open, the hub leads (Direkt): the right answer can be marked
     // ahead; a console has its own.
@@ -4837,44 +5598,12 @@ class HubUi {
                !v.quizAsking;
     }
 
-    void _drawCross(const HubView& v, bool closed, bool resolved) {
-        static const int8_t kDx[4] = {0, 1, 0, -1}, kDy[4] = {-1, 0, 1, 0};
-        static const game::Key kKeys[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
-                                           game::Key::Left};
-        bool anyDir = false;
-        for (uint8_t d = 0; d < 4; d++)
-            if (v.keyMask & (1u << (uint8_t)kKeys[d])) anyDir = true;
-        for (uint8_t d = 0; d < 4; d++) {
-            if (anyDir && !(v.keyMask & (1u << (uint8_t)kKeys[d]))) continue;
-            uint8_t value = (uint8_t)(d + 1);  // 1 up, 2 right, 3 down, 4 left
-            KeyLook look = !closed     ? (v.preCorrect == value ? KeyLook::Marked : KeyLook::Open)
-                           : !resolved ? KeyLook::Pick
-                           : v.correct == value ? KeyLook::Right
-                                                : KeyLook::Other;
-            int16_t cx = kCrossX + kDx[d] * kGrid, cy = kCrossY + kDy[d] * kGrid;
-            _key(cx, cy, d, look, closed ? (int32_t)v.counts[value] : -1);
-            if (closed || _marks(v)) {
-                Hit* h = _hit(cx - kKey / 2, cy - kKey / 2, kKey, kKey, Act::Cmd);
-                if (h) h->cmd = _cmd(HubCmd::Kind::Correct, value);
-            }
-        }
-        // Middle field: the centre key, Mitte (X).
-        int16_t x0 = kCrossX - kKey / 2, y0 = kCrossY - kKey / 2;
-        _rect(x0, y0, kKey, kKey, _c.line);
-        _mitte(kCrossX, kCrossY, 22, _c.muted);
-        if (closed && (v.keyMask & (1u << (uint8_t)game::Key::Enter))) {
-            char buf[8];
-            snprintf(buf, sizeof(buf), "%u", v.counts[5]);
-            _textC(kFontLabel, kCrossX, kCrossY + 22, buf, _c.text2);
-        }
-    }
-
     // Race, closed: "Ist Wal (7) richtig?" with Ja / Nein, then the result.
-    void _drawRaceVerdict(const HubView& v) {
+    void _drawRaceVerdict(const HubView& v, int16_t top) {
         char buf[48], who[28];
         const int16_t by = kTabY - 56;
         if (!v.winner) {
-            _textC(kFontTitle, W / 2, kBodyY + 150,
+            _textC(kFontTitle, W / 2, top + 146,
                    v.orderCount ? "Keiner richtig" : "Niemand hat gedrückt", _c.text);
             _afterRound(v, by);
             return;
@@ -4886,11 +5615,11 @@ class HubUi {
             snprintf(who, sizeof(who), "Nr. %u", v.winner);
         // Position circle with the winner's number.
         snprintf(buf, sizeof(buf), "%u", v.winner);
-        int16_t cy = kBodyY + 104;
+        int16_t cy = top + 100;
         uint16_t edge = v.winnerWrong ? _c.wrong : _c.text2;
         _ring(W / 2, cy, 44, 42, edge);
         _textC(kFontNum, W / 2, cy + 16, buf, _c.text);
-        _label(kPad, kBodyY + 26 + 22, "SCHNELLSTE");
+        _label(kPad, top + 44, "SCHNELLSTE");
         if (v.verdictKnown && !v.winnerWrong) {
             _ring(W / 2, cy, 44, 0, _c.right);
             _textC(kFontNum, W / 2, cy + 16, buf, _c.text);
@@ -5227,9 +5956,7 @@ class HubUi {
         char buf[64];
         // In a running quiz it picks the categories of the questions to come
         // (Regie, owner 2026-12-12).
-        _title(v.quizOn ? "Erlaubte Kategorien" : "Quiz starten", true);
-        // The group counts what was played (owner, 2026-12-11: picked here,
-        // where it matters); a session keeps the group it started with.
+        _title(v.quizOn ? "Erlaubte Kategorien" : "Zufallsquiz", true);
         _groupLine(v, kBodyY + 52, !v.session);
         const int16_t dy = kRowStep;
         _levelSwitch(v, kPad, kBodyY + 52 + dy, W - 2 * kPad, 34, kFontLabel);
@@ -5396,13 +6123,23 @@ class HubUi {
         if (t) t->cmd = _quizPickCmd(v, c, done);
     }
 
+    // The scale's bars; in an anonymous round as _count shows them.
     void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
         char buf[24];
         uint8_t lo = v.min ? v.min : 1, hi = v.max > lo ? v.max : lo;
         if (hi > HubView::kMaxValue) hi = HubView::kMaxValue;
         uint8_t steps = (uint8_t)(hi - lo + 1);
-        if (v.valueCount) {
-            uint32_t tenth = (v.valueSum * 10 + v.valueCount / 2) / v.valueCount;
+        uint16_t n[HubView::kMaxValue + 1] = {};
+        uint32_t sum = 0, count = 0;
+        uint16_t most = 1;
+        for (uint8_t s = lo; s <= hi; s++) {
+            n[s] = _count(v, s);
+            sum += (uint32_t)s * n[s];
+            count += n[s];
+            if (n[s] > most) most = n[s];
+        }
+        if (count) {
+            uint32_t tenth = (sum * 10 + count / 2) / count;
             snprintf(buf, sizeof(buf), "Ø %lu,%lu", (unsigned long)(tenth / 10),
                      (unsigned long)(tenth % 10));
         } else {
@@ -5410,9 +6147,6 @@ class HubUi {
         }
         _textR(kFontHead, x + w, y + 20, buf, _c.text);
         int16_t gy = y + 30, gh = h - 30 - 18;
-        uint16_t most = 1;
-        for (uint8_t s = lo; s <= hi; s++)
-            if (v.counts[s] > most) most = v.counts[s];
         int16_t bw = w / steps;
         _hline(x, gy + gh, w, _c.line2);
         for (uint8_t s = lo; s <= hi; s++) {
@@ -5421,11 +6155,11 @@ class HubUi {
                 game::Rgb c = game::kRainbow[s - 1];
                 col = rgb565(c.r, c.g, c.b);
             }
-            int16_t bh = (int16_t)((int32_t)(gh - 16) * v.counts[s] / most);
+            int16_t bh = (int16_t)((int32_t)(gh - 16) * n[s] / most);
             int16_t bx = x + (s - lo) * bw;
             _fill(bx + 2, gy + gh - bh, bw - 4, bh, col);
-            if (steps <= 12 && v.counts[s]) {
-                snprintf(buf, sizeof(buf), "%u", v.counts[s]);
+            if (steps <= 12 && n[s]) {
+                snprintf(buf, sizeof(buf), "%u", n[s]);
                 _textC(kFontLabel, bx + bw / 2, gy + gh - bh - 4, buf, _c.text);
             }
             if (steps <= 12 || s == lo || s == hi) {
@@ -5435,70 +6169,8 @@ class HubUi {
         }
     }
 
-    // ── Round picker ─────────────────────────────────────────────────────────
-    void _drawRoundPick(const HubView& v) {
-        static const char* kNames[kHubPresetCount] = {"Ja / Nein",    "3 Antworten", "4 Antworten",
-                                                      "Schnellrunde", "Skala 1–10",  "Melden"};
-        static const char* kTimeNames[4] = {"ohne", "15 s", "30 s", "60 s"};
-        char buf[24];
-        snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
-        _title(buf, true);
-        _label(kPad, kBodyY + 56, "ART");
-        const int16_t half = (W - 2 * kPad - 8) / 2, cellH = 38, rowStep = 44, top = kBodyY + 62;
-        for (uint8_t i = 0; i < kHubPresetCount; i++) {
-            int16_t x = kPad + (i % 2) * (half + 8), y = top + (i / 2) * rowStep;
-            bool sel = _pickPreset == i;
-            _button(x, y, half, cellH, kNames[i], Btn::Secondary, Act::PickType, i);
-            if (sel) _picked(x, y, half, cellH);
-        }
-        {
-            // Last row: anonymous round (choice and scale only), a question
-            // from the catalog (the quiz mode's own picker) and a pick round
-            // over the card's figures.
-            const int16_t y = top + 3 * rowStep;
-            const uint8_t cells = (uint8_t)(1 + (v.console ? 0 : 1) + (v.pickReady ? 1 : 0));
-            const int16_t cw = (int16_t)((W - 2 * kPad - (cells - 1) * 8) / cells);
-            int16_t x = kPad;
-            bool ok = _anonOk();
-            _button(x, y, cw, cellH, "", ok ? Btn::Secondary : Btn::Off, Act::PickAnon);
-            int16_t bx = x + 12, by = y + (cellH - 16) / 2;
-            _rect(bx, by, 16, 16, ok ? _c.text2 : _c.grey);
-            _textL(kFontLabel, bx + 24, y + (cellH + AaText::capHeight(kFontLabel)) / 2, "Anonym",
-                   ok ? _c.text : _c.grey);
-            if (ok && _pickAnon) {
-                _fill(bx + 3, by + 3, 10, 10, _c.accent);
-                _picked(x, y, cw, cellH);
-            }
-            x += cw + 8;
-            if (!v.console) {
-                _button(x, y, cw, cellH,
-                        cells == 3   ? "Katalog"
-                        : cells == 2 ? "Katalogfrage"
-                                     : "Frage aus dem Katalog",
-                        Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Quiz);
-                _tri(x + cw - 14, y + cellH / 2, 1, 10, _c.text2);
-                x += cw + 8;
-            }
-            if (v.pickReady)
-                _cmdButton(x, y, cw, cellH, cells == 3 ? "Figuren" : "Figuren wählen",
-                           Btn::Secondary, _cmd(HubCmd::Kind::PickStart));
-        }
-        _label(kPad, kBodyY + 248, "ZEIT");
-        int16_t q = (W - 2 * kPad - 3 * 6) / 4;
-        // Melden has no time: hands stay up until called on.
-        const bool timed = _pickPreset != (uint8_t)HubPreset::Raise;
-        for (uint8_t i = 0; i < 4; i++) {
-            int16_t x = kPad + i * (q + 6), y = kBodyY + 254;
-            _button(x, y, q, 34, kTimeNames[i], timed ? Btn::Secondary : Btn::Off, Act::PickTime,
-                    i);
-            if (timed && _pickTime == i) _picked(x, y, q, 34);
-        }
-        _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Starten", Btn::Primary, Act::PickStart);
-    }
-
-    bool _anonOk() const {
-        return _pickPreset != (uint8_t)HubPreset::Race && _pickPreset != (uint8_t)HubPreset::Raise;
-    }
+    // ── Aktion wählen (owner, 2026-12-15 23:10) ─────────────────────────────
+    void _drawRoundPick(const HubView& v) { _actionOverlay(v); }
 
     // ── Devices ──────────────────────────────────────────────────────────────
     // One list row; returns nothing. Tapping does `act` with the index.
@@ -6609,10 +7281,7 @@ class HubUi {
                  v.sessionId);
         _wrap(kFontBody, kPad, kSubY + 4, W - 2 * kPad, 22, buf, _c.text2);
         const int16_t cx = W / 2, cy = kBodyY + 166, out = 58, in = 48;
-        const uint8_t full = HubView::kLaptopGoneS;
-        const uint8_t lit = (uint8_t)((8U * v.laptopGoneS + full - 1) / full);
-        for (uint8_t i = 0; i < 8; i++)
-            _segment(cx, cy, out, in, i * 45.0f + 7, i * 45.0f + 38, i < lit ? _c.accent : _c.line);
+        _arc(cx, cy, out, in, (float)v.laptopGoneS / HubView::kLaptopGoneS, _c.accent, _c.line);
         snprintf(buf, sizeof(buf), "%u", v.laptopGoneS);
         _textC(kFontNum, cx, cy + 10, buf, _c.text);
         _textC(kFontSmall, cx, cy + 32, "Sekunden", _c.muted);

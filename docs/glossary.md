@@ -56,14 +56,20 @@ Rules for screens, manuals, slides and pictures:
 | German | English | Code | What it is |
 |---|---|---|---|
 | Hub | hub | | the device with the touch screen that runs sessions and the radio network |
-| Kopfzeile | header | | the top line: session name, mode, round state, hints such as KEIN NETZ |
-| Geräteleiste | device strip | | the circles under the header, one per device in the session |
+| Kopfzeile | header | | the top line: the hub's name, the session (Sitzung A) or TUTOR in its colour, the battery, hints such as KEIN NETZ |
+| Geräteleiste | device strip | | the circles under the header, one per device in the session, by place; in a round only those still to answer, „+x“ when they do not fit; a tap opens Teilnehmende (owner, 2026-12-15) |
+| Teilnehmende | participants list | | the Geräteleiste opened: place, name and right answers of the session, in a round who answered and who is missing; a tap on a person opens the card. Anonymous rounds count for nobody |
+| Einstellungszeile | settings line | | the line under the Geräteleiste while the hub leads a session: Anonym, Zeit, Auflösung, each a list that says what its choices mean; it changes during the round too (owner, 2026-12-15) |
+| Aktion wählen | action picker | | the button on Sitzung and the sheet it opens: the tiles Quizfrage, Abstimmung, Skala, Hot Button, each with its Varianten, and the row Zufallsfrage (owner, 2026-12-15) |
+| Nochmal | again | | starts the round that ran last once more |
+| Weiter | next | | after a round: the console's next step, the Zufallsquiz's next question, else back to the session's page |
+| Auflösen | resolve | | closes a Quizfrage once its right answer is picked; „Auflösen, nur am Hub“ where Auflösung is Nur am Hub |
 | Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
 | Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12, #590) |
 | Regie | director tab | | what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice (#593) |
 | Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593). The hub's firmware shows the next catalog question in Direkt; the list of a console comes with #593 |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
-| Knopf | button | | a tappable field; manuals write its label in quotes: „Runde starten“ |
+| Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Hilferuf | help call | `input` type `help` | the red strip over every tab after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
 | Einstellungen | settings sheet | | opens with the logo at the right of the header, shown as a gear; holds name, role, radio network, USB drive, power, firmware, display, info, later WLAN and the delete levels; replaces the tab Hub (#590) |
@@ -131,6 +137,7 @@ examples fill gaps and serve demos.
 | German | English | Code | What it is |
 |---|---|---|---|
 | Sitzung | session | `session` | everything from the start to the end, with its login and its rounds |
+| Sitzung A | session letter | | the session's name on the hub: A in the room colour of a new hub (yellow), B, C … for breakouts in their colour; the session number stays in the radio frames and logs (owner, 2026-12-15) |
 | Anmeldung | login | `login` | players join with a key press |
 | Runde | round | `round` | one question or task with its answers |
 | Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position, Melden, Video begleiten |
@@ -138,6 +145,11 @@ examples fill gaps and serve demos.
 | Drannehmen | call on | `answering` | the presenter picks a raised hand: that buzzer shows it is its turn, its hand goes down |
 | Alle runter | all hands down | | starts the Melden round afresh: every hand goes down |
 | Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
+| Quizfrage | quiz question | | a round with a right answer: 4 Antworten, 3 Antworten or Wahr/Falsch; the hub asks for the right answer before Auflösen |
+| Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten |
+| Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
+| Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen |
+| Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Regie |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
 | Eigene Fragen | own questions | | questions the presenter writes |
@@ -157,10 +169,10 @@ examples fill gaps and serve demos.
 | Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
 | Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right; the target of a Skala or Schätzen |
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
-| Auflösung | reveal | `reveal` | showing what was right, on every buzzer or only at the hub |
+| Auflösung | reveal | `reveal` | showing what was right, on every buzzer („An alle“) or only at the hub („Nur am Hub“: the buzzers keep showing their own choice) |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
 | Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
-| Sichtbar, Verborgen, Geheim | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)) |
+| Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers
 

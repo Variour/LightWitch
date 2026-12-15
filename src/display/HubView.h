@@ -45,6 +45,12 @@ struct HubDev {
     bool dark;        // light switched off from the hub
     bool answered;    // the open round has its value
     uint8_t outcome;  // resolved round: 0 none, 1 right, 2 wrong, 3 no answer
+    // The answer it gave, like answered only where it plays visibly in a
+    // visible round (owner, 2026-12-15: its figure jumps to its answer), 0 =
+    // none; score: its right answers in the hub's session, anonymous rounds
+    // left out (the participants' list, Rangliste).
+    uint8_t value;
+    uint8_t score;
     bool usb;
     bool charging;    // on the cable with current into the battery (fleet::charging)
     uint8_t battery;  // percent, game::kNoBattery = unknown
@@ -253,6 +259,23 @@ struct HubView {
     // the hub during the question, 1-4, 0 = none. Only hubs show it; closing
     // the round resolves with it.
     uint8_t preCorrect = 0;
+    // The settings of the hub's rounds (owner, 2026-12-15, the line under
+    // the strip, changeable in the round): anonLevel 0 Sichtbar, 1 Anonym, 2
+    // Hardware-anonym (secret); timeIdx 0 ohne, 1 15 s, 2 30 s, 3 60 s
+    // (kHubTimes); share: the Auflösung goes to the buzzers (An alle), else
+    // only the hubs and the log have it (Nur am Hub).
+    uint8_t anonLevel = 0;
+    uint8_t timeIdx = 0;
+    bool share = true;
+    // The hub's running round: its HubPreset (0xFF = not the hub's) and
+    // whether it asks for the right answer (Quizfrage; else an Abstimmung).
+    // hubOnly: correct is set at the hub only, the buzzers did not get it.
+    uint8_t roundPreset = 0xFF;
+    bool roundQuiz = false;
+    bool hubOnly = false;
+    // The last round the hub started (Nochmal): HubPreset, 0xFF = none.
+    uint8_t lastPreset = 0xFF;
+    bool lastQuiz = false;
     // HubSrc of the round's result as it stands (HubLog).
     uint8_t resultSrc = 0;
     // Bedienen (#573, docs/glossary.md): who operates the hub's session
@@ -461,6 +484,7 @@ struct HubView {
         winnerWrong = verdictKnown = false;
         correct = 0;
         preCorrect = 0;
+        hubOnly = false;
         resultSrc = 0;
         operate = 0;
         operating = false;
@@ -597,7 +621,7 @@ struct HubCmd {
         SessionStart,
         SessionEnd,
         Login,       // a: 1 open, 0 close
-        RoundStart,  // a: HubPreset | kHubAnonymous, b: seconds (0 = no limit)
+        RoundStart,  // a: HubPreset | kHubAnonymous | kHubQuiz, b: seconds (0 = no limit)
         RoundClose,
         Correct,  // a: value 1-5
         Verdict,  // a: 1 right, 0 wrong; b: number rated
@@ -670,6 +694,13 @@ struct HubCmd {
         // mac: the help call of this device was seen (HubView helpMac); not
         // sent to the main hub, each hub shows its own
         HelpOk,
+        // The settings line (owner, 2026-12-15): a: 0 Anonym (b: anonLevel),
+        // 1 Zeit (b: timeIdx; in an open round its time runs from now), 2
+        // Auflösung (b: 1 An alle, 0 Nur am Hub).
+        RoundSet,
+        // After a round: the devices go blank, the hub waits for the next
+        // one (Weiter without a flow in Regie).
+        Ready,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -685,10 +716,17 @@ enum class HubPreset : uint8_t {
     Choice4 = 2,
     Race = 3,
     Scale = 4,
-    Raise = 5
+    Raise = 5,
+    Scale5 = 6  // Skala 1 bis 5 (owner, 2026-12-15)
 };
-static constexpr uint8_t kHubPresetCount = 6;
+static constexpr uint8_t kHubPresetCount = 7;
 static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymous round
+// HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
+// an Abstimmung).
+static constexpr uint8_t kHubQuiz = 0x40;
+static constexpr uint8_t kHubPresetMask = 0x3F;
+// The round times of the settings line (HubView::timeIdx), in seconds.
+static constexpr uint8_t kHubTimes[4] = {0, 15, 30, 60};
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).
 enum class HubDevOp : uint8_t {
