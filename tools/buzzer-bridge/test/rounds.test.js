@@ -120,3 +120,33 @@ test('round.answering: a turn with its time, the end of the turn without one', a
   await t.run('round.set', { answering: null });
   assert.deepEqual(t.sent('game', 'answering').map(({ n, ms }) => ({ n, ms })), [{ n: 3, ms: 0 }, { n: 0, ms: undefined }]);
 });
+
+test('scale look: colors, show and gaps go to the gateway; red and green are gone', async () => {
+  const t = await ready({ named: 1, anonymous: 0 });
+  const colors = [{ from: 0, to: 4, color: ['red', '#00FF00'] }, { from: 5, to: 5, color: 'answer.up' }];
+  const scale = await t.run('round.start', { preset: 'scale', min: 0, max: 10, colors, gaps: true });
+  assert.deepEqual(scale.data.scale, {
+    min: 0, max: 10, show: 'fill', gaps: true, rainbow: false, start: null,
+    colors: [{ from: 0, to: 4, color: ['#ff0000', '#00ff00'] }, { from: 5, to: 5, color: '#00ff00' }],
+  });
+  const f = t.bridge.core.round.fields;
+  assert.deepEqual([f.colors, f.gaps, f.mark], [scale.data.scale.colors, true, undefined]);
+  assert.deepEqual(t.bridge.sim.round.fixed.includes('"gaps":true'), true);
+
+  // From 1 the default is mark; show sets it either way.
+  assert.equal((await t.run('round.start', { preset: 'scale', min: 1, max: 41 })).data.scale.show, 'mark');
+  assert.equal(t.bridge.core.round.fields.mark, undefined);
+  await t.run('round.start', { preset: 'scale', min: 1, max: 5, show: 'fill' });
+  assert.equal(t.bridge.core.round.fields.mark, false);
+  assert.equal((await t.run('round.start', { preset: 'scale', display: 'rainbow', show: 'fill' })).data.scale.show, 'fill');
+
+  const code = async (args) => (await t.run('round.start', { preset: 'scale', ...args })).error?.code;
+  assert.equal(await code({ min: 0, max: 41 }), 'bad_args');
+  assert.equal(await code({ red: 3 }), 'bad_args');
+  assert.equal(await code({ show: 'bar' }), 'bad_args');
+  assert.equal(await code({ gaps: 1 }), 'bad_args');
+  assert.equal(await code({ min: 0, max: 10, colors: [{ from: 0, to: 5, color: 'red' }, { from: 5, to: 10, color: 'green' }] }), 'bad_args');
+  assert.equal(await code({ min: 0, max: 10, colors: [{ from: 0, to: 11, color: 'red' }] }), 'bad_args');
+  assert.equal(await code({ min: 0, max: 10, colors: [{ from: 0, to: 3, color: 'lila' }] }), 'bad_args');
+  assert.equal(await code({ display: 'rainbow', colors: [{ from: 1, to: 3, color: 'red' }] }), 'bad_args');
+});

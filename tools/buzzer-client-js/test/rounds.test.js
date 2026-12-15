@@ -79,7 +79,7 @@ test('scale round: values and counts', async (t) => {
   const { hub, named } = await session(t, { named: 2 });
   const [a, b] = named;
   const round = await hub.startScale({ min: 1, max: 5, start: 3 });
-  assert.deepEqual(round.data.scale, { min: 1, max: 5, red: 1, green: 5, rainbow: false, start: 3 });
+  assert.deepEqual(round.data.scale, { min: 1, max: 5, colors: null, show: 'mark', gaps: false, rainbow: false, start: 3 });
   const values = inputs(round, 'value');
   await hub.sim.press(a, 'up');
   await hub.sim.press(b, 'down');

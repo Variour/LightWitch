@@ -117,7 +117,7 @@ test('hub did start: the hub round runs, a join from the hub is admitted with lo
   t.push(hub({ did: 'start', round: 7000, preset: 'scale', anonymous: true, seconds: 20 }));
   await t.tick(50);
   const sc = t.events('round.state').at(-1);
-  assert.deepEqual([sc.preset, sc.anonymous, sc.scale.min, sc.scale.max, sc.scale.red, sc.scale.green], ['scale', true, 1, 10, 3, 8]);
+  assert.deepEqual([sc.preset, sc.anonymous, sc.scale.min, sc.scale.max, sc.scale.colors, sc.scale.show], ['scale', true, 1, 10, null, 'mark']);
   assert.deepEqual(t.events('hub.action').at(-1), { action: 'start', done: true, round: 7000, preset: 'scale', anonymous: true, seconds: 20 });
   await t.run('round.start', { preset: 'pause' });
   t.push(hub({ did: 'start', round: 7001, preset: 'choice', answers: 3 }), { ns: 'game', ev: 'state', round: 7001, seq: 1, type: 'choice', phase: 'open', changed: true, sinceOpenMs: 0, closedAtMs: null });

@@ -170,8 +170,6 @@ export function sceneFields(args, info) {
     if (confirm.length > 1) throw bad('confirm takes one key');
     const { min, max, start } = valueRange(scene.value);
     const steps = max - min + 1;
-    const third = Math.floor(steps / 3);
-    const redMax = min + Math.max(0, third - 1);
     const input = {
       mode: 'counter',
       up: keyToGateway(up[0]),
@@ -187,7 +185,7 @@ export function sceneFields(args, info) {
       input.confirm = keyToGateway(confirm[0]);
       if (confirm[0] === 'center' && !args.firstOnly) input.release = true;
     }
-    Object.assign(fields, { type: 'scale', keys: white([up[0], down[0], ...confirm]), min, max, redMax, greenMin: Math.max(redMax + 1, max - Math.max(0, third - 1)) });
+    Object.assign(fields, { type: 'scale', keys: white([up[0], down[0], ...confirm]), min, max });
     if (start !== undefined) fields.start = start;
     fields.input = input;
   } else {
@@ -217,14 +215,14 @@ export function sceneFields(args, info) {
 }
 
 // scene.value of an adjust scene: the gateway's scale range (0-99, at most
-// 24 steps), as in the scale preset.
+// 41 values), as in the scale preset.
 function valueRange(value) {
   if (!isObj(value)) throw bad('adjust needs scene.value {min, max, start}');
   for (const k of Object.keys(value)) if (!['min', 'max', 'start'].includes(k)) throw bad(`scene.value: unknown field ${k}`);
   const { min, max, start } = value;
   if (!isInt(min) || min < 0 || min > 98) throw bad('scene.value.min must be 0-98');
   if (!isInt(max) || max <= min || max > 99) throw bad('scene.value.max must be above min and at most 99');
-  if (max - min + 1 > 21) throw bad('scene.value has at most 21 steps');
+  if (max - min + 1 > 41) throw bad('scene.value has at most 41 values');
   if (start !== undefined && (!isInt(start) || start < min || start > max)) throw bad('scene.value.start must be min-max');
   return { min, max, start };
 }

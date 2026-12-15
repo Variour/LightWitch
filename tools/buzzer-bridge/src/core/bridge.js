@@ -1471,7 +1471,7 @@ export class BridgeCore extends Emitter {
         // The hub's templates: choice 2 (up, down), 3, 4; buzz; scale 1-10.
         this.round = {
           id: ev.round, preset: ev.preset, type, phase: 'open', fields: ev.anonymous === true ? { anonymous: true } : {}, answers,
-          scale: ev.preset === 'scale' ? { min: 1, max: 10, red: 3, green: 8, rainbow: false, start: null } : null,
+          scale: ev.preset === 'scale' ? { min: 1, max: 10, colors: null, show: 'mark', gaps: false, rainbow: false, start: null } : null,
           correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
           summed: { scope: null, answered: 0, counts: {} }, adopted: true, hub: true,
         };

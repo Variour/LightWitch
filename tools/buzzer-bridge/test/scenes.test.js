@@ -167,7 +167,7 @@ test('scene adjust with confirm: set, confirm, release, the value bar', async ()
   // Without confirm every step counts; firstOnly gives the value 1 s to settle.
   await t.run('round.start', { preset: 'scene', scene: { inputs: { left: { do: 'adjust', by: -1 }, right: { do: 'adjust', by: 1 } }, value: { min: 1, max: 4 } }, firstOnly: true });
   assert.deepEqual(t.bridge.sim.round.input, { mode: 'counter', up: 'right', down: 'left', min: 1, max: 4, firstUp: 3, firstDown: 2, repeat: true, sendDelayMs: 1000 });
-  assert.deepEqual([t.bridge.core.round.fields.redMax, t.bridge.core.round.fields.greenMin], [1, 4], 'the scale zones as in the scale preset');
+  assert.deepEqual([t.bridge.core.round.fields.min, t.bridge.core.round.fields.max, t.bridge.core.round.fields.colors], [1, 4, undefined], 'the default colours');
 });
 
 test('the crowd steps and confirms in a scene adjust round', async () => {
@@ -219,7 +219,7 @@ test('round.start checks a scene', async () => {
     [{ inputs: { up: { do: 'adjust', by: 1 } }, value: { min: 1, max: 5 } }, 'exactly two keys'],
     [{ inputs: { up: { do: 'adjust', by: 1 }, down: { do: 'adjust', by: 1 } }, value: { min: 1, max: 5 } }, 'exactly two keys'],
     [{ inputs: adjust }, 'scene.value'],
-    [{ inputs: adjust, value: { min: 0, max: 40 } }, '21 steps'],
+    [{ inputs: adjust, value: { min: 0, max: 41 } }, '41 values'],
     [{ inputs: choose, value: { min: 0, max: 4 } }, 'scene.value goes with adjust'],
     [{ inputs: { ...choose, center: { do: 'confirm' } } }, 'mixes'],
     [{ inputs: { up: { do: 'action', name: 'Joker!' } } }, 'name'],
