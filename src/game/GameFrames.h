@@ -687,6 +687,10 @@ static constexpr uint8_t kHubSt2Verdict = 1 << 0;  // race: the winner was rated
 static constexpr uint8_t kHubSt2Quiz = 1 << 1;     // the main hub's quiz mode is on
 static constexpr uint8_t kHubSt2Asking = 1 << 2;   // the round asks the quiz question
 static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
+// Bedienen (#573): display::HubOperate in bits 4-5, operators can act now.
+static constexpr uint8_t kHubSt2OperateShift = 4;
+static constexpr uint8_t kHubSt2Operate = 3 << kHubSt2OperateShift;
+static constexpr uint8_t kHubSt2Operating = 1 << 6;
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
@@ -737,6 +741,10 @@ static constexpr uint8_t kHubMbAnswered = 1 << 3;
 static constexpr uint8_t kHubMbUsb = 1 << 4;
 static constexpr uint8_t kHubMbOutdated = 1 << 5;
 static constexpr uint8_t kHubMbCharging = 1 << 6;  // since 2026-12-15
+static constexpr uint8_t kHubMbOperator = 1 << 7;  // since #573
+// HubMember outcome: the outcome in the low bits, kHubMbKid on top (#573).
+static constexpr uint8_t kHubMbOutcome = 0x03;
+static constexpr uint8_t kHubMbKid = 1 << 7;
 
 struct __attribute__((packed)) HubMember {
     uint8_t mac[6];
@@ -745,7 +753,7 @@ struct __attribute__((packed)) HubMember {
     uint16_t nameNo;
     uint8_t state;    // display::HubDev::State
     uint8_t flags;    // kHubMb*
-    uint8_t outcome;  // 0 none, 1 right, 2 wrong, 3 no answer
+    uint8_t outcome;  // kHubMbOutcome: 0 none, 1 right, 2 wrong, 3 no answer; kHubMbKid
     uint8_t avatar;
     uint8_t battery;
     int8_t rssi;

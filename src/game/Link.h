@@ -759,10 +759,12 @@ class Link : public Bridge::Listener {
                              "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                              "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
                              "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                             "\"chosen\":%s%s%s%s%s%s}\n",
+                             "\"chosen\":%s%s%s%s%s%s%s%s}\n",
                              n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
                              dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
-                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "", avatar, ident);
+                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "",
+                             dv->operates ? ",\"operator\":true" : "",
+                             dv->kid ? ",\"kid\":true" : "", avatar, ident);
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -1024,6 +1026,8 @@ class Link : public Bridge::Listener {
             caps.add("lage2");
             // "avatar": pick rounds, avatars and their looks (2026-12-08).
             caps.add("avatar");
+            // "role": `game role` and the device line's operator and kid (#573).
+            caps.add("role");
             // "hub": the hub's own actions as `game hub` lines (2026-12-07).
             if (_hub) caps.add("hub");
             // Scenes and direct mode (Buzzer API levels 2 and 3).
@@ -1116,6 +1120,7 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "tilt") == 0) return _cmdTilt(o, id, now);
         if (strcmp(cmd, "sound") == 0) return _cmdSound(o, id, now);
         if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
+        if (strcmp(cmd, "role") == 0) return _cmdRole(o, id);
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
@@ -2413,6 +2418,39 @@ class Link : public Bridge::Listener {
                 return _badField(id, "avatar", "avatar", "another device has this avatar");
             default:
                 return _error(id, "no_session", "game", "avatar", nullptr, "no active session");
+        }
+    }
+
+    // The roles of a device for the session (#573): n 1-999, operator and
+    // kid true or false, each optional.
+    void _cmdRole(JsonObjectConst o, const ReqId& id) {
+        long long n = 0;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "role", "n", "n must be 1-999");
+        JsonVariantConst op = o["operator"], kid = o["kid"];
+        if ((!op.isNull() && !op.is<bool>()) || (!kid.isNull() && !kid.is<bool>()))
+            return _badField(id, "role", op.isNull() || op.is<bool>() ? "kid" : "operator",
+                             "operator and kid must be true or false");
+        int8_t o1 = op.isNull() ? -1 : (int8_t)op.as<bool>();
+        int8_t k1 = kid.isNull() ? -1 : (int8_t)kid.as<bool>();
+        switch (_bridge->setRole((uint16_t)n, o1, k1)) {
+            case Bridge::Err::None: {
+                JsonDocument d;
+                _head(d, "game", "role", id);
+                const Bridge::Device* dv = _bridge->device((uint16_t)n);
+                d["n"] = n;
+                d["operator"] = dv && dv->operates;
+                d["kid"] = dv && dv->kid;
+                _enqueue(d);
+                return;
+            }
+            case Bridge::Err::Anonymous:
+                return _badField(id, "role", "operator",
+                                 "the device plays anonymously or is the teacher device");
+            case Bridge::Err::Full:
+                return _badField(id, "role", "n", "no device has this number");
+            default:
+                return _error(id, "no_session", "game", "role", nullptr, "no active session");
         }
     }
 

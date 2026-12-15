@@ -110,6 +110,10 @@ class Bridge {
         bool dirtyPick;   // pick round: frame or avatar changed since the last `pick` line
         uint32_t seenAt;  // bridge time of its last frame (hub display)
         bool off;         // said goodbye switched off (kByeOff), until heard again
+        // Roles for the session (#573, docs/glossary.md): it operates the
+        // session between rounds, a kid plays.
+        bool operates;
+        bool kid;
     };
 
     // A key press of a move round waiting for its USB line.
@@ -574,6 +578,23 @@ class Bridge {
         if (d.macKnown && d.hasStatus) _setDirtyDevice(n);
         if (_round.pick && d.at) _setDirtyPick(n);
         _markStateChanged(now);
+        return Err::None;
+    }
+
+    // The roles of device n for the session (#573): operates and kid, -1
+    // keeps one. Anonymous if it should operate and plays anonymously or is
+    // the teacher device.
+    Err setRole(uint16_t n, int8_t operates, int8_t kid) {
+        if (!_active || _ending) return Err::NoSession;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown) return Err::Full;
+        Device& d = _devs[n];
+        if (operates == 1 && d.hasStatus && (!d.named || d.teacher)) return Err::Anonymous;
+        bool op = operates < 0 ? d.operates : operates == 1;
+        bool k = kid < 0 ? d.kid : kid == 1;
+        if (op == d.operates && k == d.kid) return Err::None;
+        d.operates = op;
+        d.kid = k;
+        if (d.hasStatus) _setDirtyDevice(n);
         return Err::None;
     }
 
@@ -1924,14 +1945,19 @@ class Bridge {
         // The MAC owns only this number now (renumbered or replaced device);
         // a renumbered device keeps its avatar.
         uint8_t carry = kNoAvatar;
+        bool carryOp = false, carryKid = false;  // its roles too (#573)
         for (uint16_t k = 1; k <= _maxNumber; k++)
             if (k != n && _devs[k].macKnown && memcmp(_devs[k].mac, m.mac, 6) == 0) {
                 if (_devs[k].avatar) carry = _devs[k].avatar;
+                carryOp = carryOp || _devs[k].operates;
+                carryKid = carryKid || _devs[k].kid;
                 _clearDevice(k);
             }
         Device& dv = _devs[n];
         if (dv.macKnown && memcmp(dv.mac, m.mac, 6) != 0) _clearDevice(n);  // another device
         if (carry && !dv.avatar) dv.avatar = carry;
+        dv.operates = dv.operates || carryOp;
+        dv.kid = dv.kid || carryKid;
         memcpy(dv.mac, m.mac, 6);
         dv.macKnown = true;
         dv.hasStatus = true;
@@ -1949,6 +1975,8 @@ class Bridge {
         dv.named = playsVisibly(m.flags);
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
+        // Only a device that plays visibly operates, the teacher device anyway.
+        if (dv.operates && (!dv.named || dv.teacher)) dv.operates = false;
         _setDirtyDevice(n);
         if (_round.pick && !dv.at) {
             _placeFrame(n);

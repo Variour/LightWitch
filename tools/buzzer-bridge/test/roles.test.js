@@ -66,3 +66,24 @@ test('player.set roles: a player who leaves loses the roles, also when the buzze
   const back = t.events('player.joined').at(-1);
   assert.deepEqual([back.operator, back.kid], [false, false]);
 });
+
+test('player.set roles: the gateway keeps them, and roles set at the hub reach every client (#573)', async () => {
+  const t = await ready({ named: 2, anonymous: 0 });
+  const [a, b] = visible(t);
+  await t.run('player.set', { player: a, operator: true });
+  assert.deepEqual(t.bridge.sim.roles.get(a), { operator: true, kid: false }, 'the gateway has the role');
+  // The hub sets a role at its screen: the device line names it.
+  t.bridge.sim._cmdRole({ ns: 'game', cmd: 'role', n: b, kid: true });
+  await t.tick(50);
+  assert.deepEqual(t.events('player.changed').at(-1), { number: b, kid: true });
+  assert.equal(t.bridge.core.players.get(b).kid, true);
+  // The hub takes the role away.
+  t.bridge.sim._cmdRole({ ns: 'game', cmd: 'role', n: a, operator: false });
+  await t.tick(50);
+  assert.deepEqual(t.events('player.changed').at(-1), { number: a, operator: false });
+  assert.equal(t.bridge.core.roles.has(t.bridge.core.players.get(a).mac), false);
+  // A new number keeps them on the gateway too.
+  await t.run('player.set', { player: b, number: 41 });
+  await t.tick(50);
+  assert.equal(t.bridge.core.players.get(41).kid, true);
+});

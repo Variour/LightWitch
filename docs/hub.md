@@ -440,7 +440,7 @@ Tap a device on the Geräte tab:
 |---|---|
 | Blinken | blinks yellow for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
-| Als Lehrer / Wieder Spieler | becomes the teacher device, or a player again |
+| Rolle | Teilnehmer, Bediener or Lehrer (the teacher device), and Kind Ja or Nein. Bediener and Kind hold for the session; only the main hub sets them, a Tutor-Hub sets the Lehrer. Anonymous devices do not operate ([Operators](#operators)) |
 | Anonym schalten | plays anonymously in this session |
 | Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again ("Lage: wie Runde") |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
@@ -498,6 +498,36 @@ A teacher device belongs to the hub that made it the teacher (owner,
 2026-12-10): without a press it joins only that hub's sessions. A teacher
 device made by a console or an older hub joins the nearest room once it
 heard the invites for 2.5 s.
+
+## Operators
+
+Besides the hub and its teacher device, players can move the hub's own
+session on between rounds (owner, 2026-12-11, #573). The tile "Bedienen" on
+the Sitzung sheet (tap the session in the header) sets who:
+
+| Bedienen | Who moves the session on |
+|---|---|
+| Nur Lehrer | the hub and the teacher device; each session starts with it |
+| Mit Bedienern | also the devices with the role Bediener |
+| Alle | also every device that plays with its name |
+
+Operators act in Bereit while the hub leads its session (no laptop leads).
+Their Left and Right keys light white, the ring faintly: Buzz asks the
+question offered or starts the kind of round offered, Left and Right offer
+another, as on the teacher device. After a press the other operators wait
+1 s, and a press of the teacher device goes first. The header shows
+"WEITER · NAME" for 2 s. While operators may act, the hub shows the next
+question only by its category and number, on Sitzung and on Regie.
+
+Closing, the Auflösung, verdicts and the right answer of a spontaneous
+round stay with the hub and the teacher device. In Bereit an operator's
+device is in direct mode: it shows the operator keys in place of the last
+round's result.
+
+The device list shows a check mark at the upper right of an operator's
+circle (Bediener-Haken) and a "K" at the lower right for a Kind. With a
+laptop the console reads the roles from the bridge (`player.set`,
+`operator`, `kid`) and decides what operators do there.
 
 ## Several hubs
 

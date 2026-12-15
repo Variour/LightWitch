@@ -65,6 +65,7 @@ export class SimGateway extends Emitter {
     this.devices = [];
     this.round = null;
     this.avatars = new Map(); // number -> avatar (sim-pick.js)
+    this.roles = new Map(); // number -> { operator, kid } for the session (#573)
     this.looks = new Map(); // avatar -> look
     this.arrivals = 0;
     this.nextMac = 1;
@@ -415,8 +416,9 @@ export class SimGateway extends Emitter {
       tilt: () => cmdTilt(this, c),
       avatar: () => cmdAvatar(this, c),
       looks: () => cmdLooks(this, c),
+      role: () => this._cmdRole(c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks, role');
     fn();
   }
 
@@ -428,7 +430,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', 'latejoin', 'room', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', 'room', 'role', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -693,6 +695,7 @@ export class SimGateway extends Emitter {
       this.round = null;
       this.sceneAll = null;
       this.avatars.clear();
+      this.roles.clear();
       for (const d of this.devices) {
         d.admitted = false;
         d.asked = false;
@@ -733,6 +736,13 @@ export class SimGateway extends Emitter {
     }
     for (const o of this.devices) if (o !== d && o.admitted && o.n === c.n) o.admitted = false;
     if (d.admitted) moveAvatar(this, d.n, c.n);
+    // A new number keeps the roles, as on the hub.
+    const role = d.admitted && d.n !== c.n ? this.roles.get(d.n) : undefined;
+    this.roles.delete(c.n);
+    if (role) {
+      this.roles.delete(d.n);
+      this.roles.set(c.n, role);
+    }
     d.n = c.n;
     d.storedN = c.n;
     d.admitted = true;
@@ -769,8 +779,29 @@ export class SimGateway extends Emitter {
       ver: VERSION, board: d.board, hw: maskFromCaps(d.caps),
     };
     if (d.lead) line.teacher = true;
+    const role = this.roles.get(d.n);
+    if (role?.operator) line.operator = true;
+    if (role?.kid) line.kid = true;
     if (this.avatars.has(d.n)) line.avatar = this.avatars.get(d.n);
     this._out(line);
+  }
+
+  // `game role` (#573): operator and kid of number n for the session, as the
+  // hub sets them at its screen too.
+  _cmdRole(c) {
+    if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
+    if (!Number.isInteger(c.n) || c.n < 1 || c.n > 999) return this._error(c, 'bad_field', 'n must be 1-999', 'n');
+    for (const k of ['operator', 'kid'])
+      if (c[k] !== undefined && typeof c[k] !== 'boolean') return this._error(c, 'bad_field', 'operator and kid must be true or false', k);
+    const d = this._dev(c.n);
+    if (!d) return this._error(c, 'bad_field', 'no device has this number', 'n');
+    if (c.operator && (!d.named || d.lead)) return this._error(c, 'bad_field', 'the device plays anonymously or is the teacher device', 'operator');
+    const was = this.roles.get(c.n) ?? { operator: false, kid: false };
+    const now = { operator: c.operator ?? was.operator, kid: c.kid ?? was.kid };
+    if (now.operator || now.kid) this.roles.set(c.n, now);
+    else this.roles.delete(c.n);
+    this._reply(c, 'role', { n: c.n, ...now });
+    if (now.operator !== was.operator || now.kid !== was.kid) this._deviceLine(d);
   }
 
   _cmdRound(c) {

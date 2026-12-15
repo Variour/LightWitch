@@ -39,6 +39,8 @@ struct HubDev {
     State state;
     bool inSession;
     bool teacher;
+    bool operates;    // operates the session between rounds (#573)
+    bool kid;         // a kid plays (#573)
     bool anonymous;   // plays anonymously
     bool dark;        // light switched off from the hub
     bool answered;    // the open round has its value
@@ -130,6 +132,10 @@ inline const char* hubModeName(uint8_t m) {
     static const char* const kNames[4] = {"Direkt", "Präsentation", "Showtime", "API"};
     return m < 4 ? kNames[m] : kNames[0];
 }
+
+// Bedienen (#573): who operates the hub's session between rounds besides the
+// hub and the Lehrer-Buzzer.
+enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
 
 // Who changed a round's result (#589, docs/glossary.md "Corrections"): the
 // program on the cable, the hub's screen, its Lehrer-Buzzer or a Tutor-Hub.
@@ -229,6 +235,13 @@ struct HubView {
     uint8_t preCorrect = 0;
     // HubSrc of the round's result as it stands (HubLog).
     uint8_t resultSrc = 0;
+    // Bedienen (#573, docs/glossary.md): who operates the hub's session
+    // between rounds, HubOperate; operating: operators can act now (Bereit),
+    // the hub hides the question offered; operatedBy: the device that acted
+    // last, for the header, 0 = none.
+    uint8_t operate = 0;
+    bool operating = false;
+    uint16_t operatedBy = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
     uint16_t counts[kMaxValue + 1] = {};  // index = value
@@ -415,6 +428,9 @@ struct HubView {
         correct = 0;
         preCorrect = 0;
         resultSrc = 0;
+        operate = 0;
+        operating = false;
+        operatedBy = 0;
         orderCount = 0;
         valueSum = 0;
         valueCount = 0;
@@ -598,6 +614,10 @@ struct HubCmd {
         QuizSkip,      // Regie: another question offered in place of the one offered
         QuizCat,       // Regie: a: category id the next questions come from
         QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
+        // #573: mac; a: 0 Teilnehmer, 1 Bediener, 2 Lehrer (HubDevOp::Role)
+        PlayerRole,
+        Kid,      // mac; a: 1 a kid plays, 0 not (#573)
+        Operate,  // a: HubOperate (#573)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

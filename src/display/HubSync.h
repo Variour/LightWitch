@@ -229,6 +229,9 @@ class HubSync {
             case HubCmd::Kind::QuizSkip:
             case HubCmd::Kind::QuizCat:
             case HubCmd::Kind::QuizBonus:
+            case HubCmd::Kind::PlayerRole:  // Tutor-Hubs show the roles (#573)
+            case HubCmd::Kind::Kid:
+            case HubCmd::Kind::Operate:
             case HubCmd::Kind::GroupPick:
             case HubCmd::Kind::GroupNew:
             case HubCmd::Kind::GroupRename:
@@ -758,7 +761,9 @@ class HubSync {
         m.flags2 =
             (uint8_t)((v.verdictKnown ? game::kHubSt2Verdict : 0) |
                       (v.quizOn ? game::kHubSt2Quiz : 0) |
-                      (v.quizAsking ? game::kHubSt2Asking : 0) | (v.pick ? game::kHubSt2Pick : 0));
+                      (v.quizAsking ? game::kHubSt2Asking : 0) | (v.pick ? game::kHubSt2Pick : 0) |
+                      ((v.operate << game::kHubSt2OperateShift) & game::kHubSt2Operate) |
+                      (v.operating ? game::kHubSt2Operating : 0));
         m.channel = v.channel;
         m.type = (uint8_t)v.type;
         m.phase = (uint8_t)v.phase;
@@ -812,8 +817,9 @@ class HubSync {
                       (d.anonymous ? game::kHubMbAnonymous : 0) | (d.dark ? game::kHubMbDark : 0) |
                       (d.answered ? game::kHubMbAnswered : 0) | (d.usb ? game::kHubMbUsb : 0) |
                       (d.outdated ? game::kHubMbOutdated : 0) |
-                      (d.charging ? game::kHubMbCharging : 0));
-        e.outcome = d.outcome;
+                      (d.charging ? game::kHubMbCharging : 0) |
+                      (d.operates ? game::kHubMbOperator : 0));
+        e.outcome = (uint8_t)((d.outcome & game::kHubMbOutcome) | (d.kid ? game::kHubMbKid : 0));
         // Anonymous devices go without name and figure, as on the main hub.
         e.avatar = d.anonymous ? 0 : d.avatar;
         e.battery = d.battery;
@@ -1012,6 +1018,8 @@ class HubSync {
         // The main hub's quiz mode shows as its round; the categories stay there.
         v.quizOn = false;
         v.quizAsking = (m.flags2 & game::kHubSt2Asking) != 0;
+        v.operate = (uint8_t)((m.flags2 & game::kHubSt2Operate) >> game::kHubSt2OperateShift);
+        v.operating = (m.flags2 & game::kHubSt2Operating) != 0;
         v.quizNo = m.quizNo;
         v.members = m.members;
         v.present = m.present;
@@ -1052,7 +1060,9 @@ class HubSync {
             d.usb = (e.flags & game::kHubMbUsb) != 0;
             d.charging = (e.flags & game::kHubMbCharging) != 0;
             d.outdated = (e.flags & game::kHubMbOutdated) != 0;
-            d.outcome = e.outcome;
+            d.operates = (e.flags & game::kHubMbOperator) != 0;
+            d.kid = (e.outcome & game::kHubMbKid) != 0;
+            d.outcome = e.outcome & game::kHubMbOutcome;
             d.avatar = e.avatar;
             d.battery = e.battery;
             d.rssi = e.rssi;

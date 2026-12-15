@@ -57,6 +57,7 @@ Rules for screens, manuals, slides and pictures:
 | Hub | hub | | the device with the touch screen that runs sessions and the radio network |
 | Kopfzeile | header | | the top line: session name, mode, round state, hints such as KEIN NETZ |
 | Geräteleiste | device strip | | the circles under the header, one per device in the session |
+| Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
 | Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12, #590) |
 | Regie | director tab | | what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice (#593) |
 | Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593). The hub's firmware shows the next catalog question in Direkt; the list of a console comes with #593 |
@@ -118,6 +119,11 @@ examples fill gaps and serve demos.
 | Gruppe | group | | a class or team that gets each catalog question once |
 | Spielleitung | presenter | | the person who runs the session |
 | Spieler | player | `player` | a person with a buzzer in the session |
+| Rolle | role | | what a device does in the session: Teilnehmer, Bediener or Lehrer-Buzzer; set on its card at the hub (#573) |
+| Teilnehmer | participant | | the role of a Spieler who plays and answers; the default |
+| Bediener | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
+| Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
+| Bedienen | operating | | the session's setting on the hub: Nur Lehrer, Mit Bedienern, Alle; who besides the hub and the Lehrer-Buzzer moves the session on in „Bereit“ (#573) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
 | Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |

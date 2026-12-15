@@ -172,7 +172,9 @@ change.
 The bridge keeps `operator` and `kid` for the session and reports them in
 [`player.joined`](events.md#playerjoined) and
 [`player.changed`](events.md#playerchanged); the buzzers know nothing of
-them. They stay with the buzzer when it gets another number and end when
+them. A hub as gateway keeps them too and shows them; roles set on the
+hub's device card come as [`player.changed`](events.md#playerchanged)
+(#573). They stay with the buzzer when it gets another number and end when
 it leaves or the session ends. A player who turns anonymous stops
 operating. What an operator may do is the application's choice: it reads
 the operators' keys in [direct mode](direct.md) between rounds.

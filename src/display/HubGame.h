@@ -53,6 +53,7 @@ class HubGame : public game::Bridge::Listener {
         _tickPendingStart(now);
         _tickTimeLimit(now);
         _tickQuiz(now);
+        _tickOperate(now);
         if (now - _savedCheckAt >= kSaveCheckMs) {
             _savedCheckAt = now;
             _saveSession();
@@ -87,6 +88,9 @@ class HubGame : public game::Bridge::Listener {
         const game::Bridge::RoundModel& r = b.roundModel();
         v.resultSrc = r.id && r.id == _resRound && _resultSig(r) == _resSig ? (uint8_t)_resSrc : 0;
         v.withdrawn = _withdrawn;
+        v.operate = _operate;
+        v.operating = _opCount != 0;
+        v.operatedBy = _opLast && millis() - _opLastAt < kOpShowMs ? _opLast : 0;
         v.teacherOffer = leads() && v.session && !_quizOn && _stage() == Stage::Ready
                              ? (uint8_t)_offerPreset
                              : 0xFF;
@@ -148,6 +152,18 @@ class HubGame : public game::Bridge::Listener {
                 return;
             case HubCmd::Kind::Remove:
                 return _release(c.mac, now);
+            case HubCmd::Kind::PlayerRole:
+                return _playerRole(c.mac, c.a, now);
+            case HubCmd::Kind::Kid: {
+                uint16_t n = _numberOf(c.mac);
+                if (n) b.setRole(n, -1, c.a ? 1 : 0);
+                return;
+            }
+            case HubCmd::Kind::Operate:
+                if (!leads() || c.a > (uint8_t)HubOperate::All) return;
+                _operate = c.a;
+                Logger::i("[hub] Bedienen %u", _operate);
+                return;
             case HubCmd::Kind::Add:
                 if (_session()) _devs->join(c.mac, b.sessionId(), b.channel(), now, c.b == 1);
                 return;
@@ -278,6 +294,10 @@ class HubGame : public game::Bridge::Listener {
     void onAdmitTimeout(const game::ReqId&, const uint8_t*, uint16_t) override {}
     void onSessionEnded(const game::ReqId&) override {
         _bonusOff();
+        _operate = 0;
+        _opCount = 0;  // the bridge ends direct mode with the session
+        _opLast = 0;
+        memset(_opPendingMac, 0, sizeof(_opPendingMac));
         _closeAt = 0;
         _preRound = 0;
         _preCorrect = 0;
@@ -299,6 +319,7 @@ class HubGame : public game::Bridge::Listener {
     void onTeacher(uint16_t, const uint8_t*, uint8_t key, bool hold) override {
         if (hold || !leads() || !_session()) return;
         _src = HubSrc::Teacher;
+        _teacherAt = millis();
         uint32_t now = millis();
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         game::Key k = (game::Key)key;
@@ -462,6 +483,22 @@ class HubGame : public game::Bridge::Listener {
     HubSrc _resSrc = HubSrc::Hub;
     uint16_t _resRound = 0;
     uint32_t _resSig = 0;
+
+    // Bedienen (#573): HubOperate of the session; the devices this hub put
+    // in direct mode to operate while ready; who acted last; a device made
+    // Bediener while it is still the teacher device (its status first).
+    static constexpr uint8_t kOpMax = 32;
+    static constexpr uint32_t kOpCheckMs = 250;
+    static constexpr uint32_t kOpGripMs = 1000;  // Griff-Sekunde
+    static constexpr uint32_t kOpShowMs = 2000;  // "WEITER · NAME" in the header
+    uint8_t _operate = 0;
+    uint16_t _opOn[kOpMax] = {};
+    uint8_t _opCount = 0;
+    uint32_t _opCheckAt = 0;
+    uint16_t _opLast = 0;
+    uint32_t _opLastAt = 0;
+    uint32_t _teacherAt = 0;
+    uint8_t _opPendingMac[6] = {};
     uint16_t _timedRound = 0;
     uint8_t _timedSeconds = 0;
 
@@ -855,6 +892,150 @@ class HubGame : public game::Bridge::Listener {
         if (!_quizOn) return _queueRound(_offerPreset, _lastAnon, _lastSeconds, now);
         if (!_offered || _offerDirty) _quizOffer(0);
         if (_offered) _quizOpen(now);
+    }
+
+    // ── Bedienen (#573) ──────────────────────────────────────────────────────
+    uint16_t _numberOf(const uint8_t* mac) const {
+        const game::Bridge& b = _game->bridge();
+        for (uint16_t n = 1; n <= b.maxNumber(); n++) {
+            const game::Bridge::Device* d = b.device(n);
+            if (d && d->macKnown && memcmp(d->mac, mac, 6) == 0) return n;
+        }
+        return 0;
+    }
+
+    // The role picked at the hub: Teilnehmer, Bediener or Lehrer. The
+    // teacher device is stored on the device; a teacher device made Bediener
+    // becomes a player first and Bediener with its next status.
+    void _playerRole(const uint8_t* mac, uint8_t role, uint32_t now) {
+        uint16_t n = _numberOf(mac);
+        const game::Bridge::Device* d = n ? _game->bridge().device(n) : nullptr;
+        bool teacher = d && d->hasStatus && d->teacher;
+        memset(_opPendingMac, 0, sizeof(_opPendingMac));
+        if (role == 2) {
+            if (n) _game->bridgeMut().setRole(n, 0, -1);
+            if (!teacher) _devs->op(mac, HubDevOp::Role, 1, now);
+            return;
+        }
+        if (teacher) _devs->op(mac, HubDevOp::Role, 0, now);
+        if (!n) return;
+        if (role == 1 && teacher)
+            memcpy(_opPendingMac, mac, 6);
+        else if (_game->bridgeMut().setRole(n, role == 1 ? 1 : 0, -1) != game::Bridge::Err::None)
+            Logger::w("[hub] device %u does not operate (anonymous)", n);
+    }
+
+    bool _mayOperate(uint16_t n) const {
+        const game::Bridge& b = _game->bridge();
+        const game::Bridge::Device* d = b.device(n);
+        if (!d || !d->macKnown || !d->hasStatus || d->teacher || !d->named || d->off) return false;
+        if (b.selfAnonymous(n)) return false;
+        return _operate == (uint8_t)HubOperate::All || d->operates;
+    }
+
+    // Operators act while ready, when the hub leads its own session.
+    bool _operating() const {
+        return _operate && leads() && _session() && !_pending && _stage() == Stage::Ready &&
+               _game->bridge().roundModel().type == game::RoundType::Idle;
+    }
+
+    bool _isOp(uint16_t n) const {
+        for (uint8_t i = 0; i < _opCount; i++)
+            if (_opOn[i] == n) return true;
+        return false;
+    }
+
+    void _tickOperate(uint32_t now) {
+        if (!_session()) return;
+        game::Bridge& b = _game->bridgeMut();
+        // A teacher device made Bediener: once it plays again.
+        if (_opPendingMac[0] | _opPendingMac[1] | _opPendingMac[5]) {
+            uint16_t n = _numberOf(_opPendingMac);
+            const game::Bridge::Device* d = n ? b.device(n) : nullptr;
+            if (d && d->hasStatus && !d->teacher) {
+                b.setRole(n, 1, -1);
+                memset(_opPendingMac, 0, sizeof(_opPendingMac));
+            }
+        }
+        // The presses of the operators (the link takes them only with a
+        // program that leads).
+        if (leads() && (_local || !_game->gatewayActive())) {
+            while (b.rawCount()) {
+                game::Bridge::RawEvent e = b.rawFront();
+                b.popRaw();
+                if (e.kind == game::RawKind::Key && e.value == 1 && _isOp(e.n))
+                    _operatorKey(e.n, (game::Key)e.key, now);
+            }
+        }
+        if (now - _opCheckAt < kOpCheckMs) return;
+        _opCheckAt = now;
+        _syncOperators(now);
+    }
+
+    // Direct mode on for the devices that operate now, off for the rest.
+    void _syncOperators(uint32_t now) {
+        game::Bridge& b = _game->bridgeMut();
+        bool want = _operating();
+        for (uint8_t i = 0; i < _opCount;) {
+            uint16_t n = _opOn[i];
+            if (want && _mayOperate(n)) {
+                i++;
+                continue;
+            }
+            b.direct(n, false, now);
+            _opOn[i] = _opOn[--_opCount];
+        }
+        if (!want) return;
+        for (uint16_t n = 1; n <= b.maxNumber() && _opCount < kOpMax; n++) {
+            if (_isOp(n) || !_mayOperate(n)) continue;
+            if (b.direct(n, true, now) != game::Bridge::Err::None) continue;
+            b.leds(n, _opPicture());
+            _opOn[_opCount++] = n;
+        }
+    }
+
+    // What an operator's device shows while it may act: Links and Rechts
+    // white, the ring faint for Buzz (as on the Lehrer-Buzzer).
+    static const uint8_t (*_opPicture())[3] {
+        static uint8_t px[game::kDirectPixels][3];
+        static bool made = false;
+        if (made) return px;
+        made = true;
+        memset(px, 0, sizeof(px));
+        game::Rgb key = game::scaleRgb(game::colorRgb(game::Color::White), game::kLevelFree);
+        game::Rgb ring = game::scaleRgb(game::colorRgb(game::Color::White), game::kLevelFaint);
+        for (uint8_t i = 0; i < game::kDirectRing; i++) {
+            uint8_t* p = px[game::kDirectColumn + i];
+            p[0] = ring.r, p[1] = ring.g, p[2] = ring.b;
+        }
+        const uint8_t keys = game::kDirectColumn + game::kDirectRing + 1;
+        for (uint8_t i = 0; i < 5; i++) {
+            if (game::kLitKeys[i] != game::Key::Left && game::kLitKeys[i] != game::Key::Right)
+                continue;
+            uint8_t* p = px[keys + i];
+            p[0] = key.r, p[1] = key.g, p[2] = key.b;
+        }
+        return px;
+    }
+
+    // An operator's press while ready: Buzz asks the question offered or
+    // starts the kind of round offered, Links and Rechts offer another. The
+    // Griff-Sekunde: one operator at a time, the Lehrer-Buzzer first.
+    void _operatorKey(uint16_t n, game::Key k, uint32_t now) {
+        if (!_operating()) return;
+        if (_teacherAt && now - _teacherAt < kOpGripMs) return;
+        if (_opLast && _opLast != n && now - _opLastAt < kOpGripMs) return;
+        if (k != game::Key::Buzz && k != game::Key::Left && k != game::Key::Right) return;
+        _src = HubSrc::Hub;
+        _opLast = n;
+        _opLastAt = now;
+        Logger::i("[hub] device %u operates: %u", n, (unsigned)k);
+        if (k == game::Key::Buzz) {
+            _openOffer(now);
+            _syncOperators(now);  // back into the round at once
+            return;
+        }
+        _stepOffer(k == game::Key::Right ? 1 : -1);
     }
 
     void _stepOffer(int8_t step) {

@@ -105,6 +105,7 @@ They are not hardware capabilities.
 | `tilt` | tilt in direct mode | #528 |
 | `avatar` | avatar pick rounds | #534 |
 | `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
+| `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 
 ## Radio frame types before 1.0
 

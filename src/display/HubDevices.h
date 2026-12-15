@@ -185,6 +185,8 @@ class HubDevices {
                 h.state = here ? HubDev::State::Playing : HubDev::State::Away;
                 h.teacher = d->hasStatus && d->teacher;
                 h.anonymous = !h.teacher && b.selfAnonymous(n);
+                h.operates = d->operates;
+                h.kid = d->kid;
                 // Its figure like its name: not for a device that plays anonymously.
                 h.avatar = h.anonymous ? 0 : d->avatar;
                 if (r.pick) {

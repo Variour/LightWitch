@@ -562,6 +562,8 @@ class HubUi {
         Missing,  // tutor hub: who is missing (owner, 2026-12-10)
         Call,     // tutor hub: a call to the main hub (owner, 2026-12-10)
         SetInfo,  // one console setting with what it does (owner, 2026-12-11)
+        Role,     // a device's role and Kind (#573)
+        Operate,  // Bedienen: who moves the session on between rounds (#573)
     };
 
     enum class Act : uint8_t {
@@ -2272,6 +2274,21 @@ class HubUi {
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
         _devMark(cx, cy, r, d, reach, r >= 14 ? kFontHead : kFontLabel);
         if (d.teacher) _ring(cx, cy, r + 5, r + 3, reach ? _c.text2 : _c.grey);
+        if (d.operates) _operatorHook(cx, cy, r);
+        if (d.kid) {
+            // "K" on a disc at the lower right (#573).
+            int16_t kx = cx + r * 7 / 10, ky = cy + r * 7 / 10;
+            _disc(kx, ky, 7, _c.bg);
+            _textC(kFontLabel, kx, ky + 5, "K", _c.accent);
+        }
+    }
+
+    // The Bediener-Haken (#573): a check mark on a disc at the upper right
+    // of a device's circle.
+    void _operatorHook(int16_t cx, int16_t cy, int16_t r) {
+        int16_t hx = cx + r * 7 / 10, hy = cy - r * 7 / 10;
+        _disc(hx, hy, 7, _c.bg);
+        _check(hx, hy, 11, _c.accent);
     }
 
     // Battery: outline, fill by percent, amber when low.
@@ -2417,6 +2434,12 @@ class HubUi {
                 break;
             case Sheet::Lage:
                 _drawLage(v);
+                break;
+            case Sheet::Role:
+                _drawRole(v);
+                break;
+            case Sheet::Operate:
+                _drawOperate(v);
                 break;
             case Sheet::Details:
                 _drawDetails(v);
@@ -2577,6 +2600,24 @@ class HubUi {
             chip = _note;
             signal = false;
         }
+        // An operator went on (#573): "WEITER · FUCHS".
+        char op[28];
+        if (v.operatedBy && !(_note[0] && _now - _noteAt < kNoteMs)) {
+            char who[20];
+            const HubDev* d = v.byNumber(v.operatedBy);
+            if (d)
+                _shortName(*d, who, sizeof(who));
+            else
+                snprintf(who, sizeof(who), "%u", v.operatedBy);
+            for (unsigned char* p = (unsigned char*)who; *p; p++) {
+                // ä, ö, ü as Ä, Ö, Ü (UTF-8 0xC3 0xA4/0xB6/0xBC)
+                if (p[0] == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) p[1] -= 0x20;
+                *p = (unsigned char)toupper(*p);
+            }
+            snprintf(op, sizeof(op), "WEITER · %s", who);
+            chip = op;
+            signal = false;
+        }
         const int16_t lx = W - kPad - kHeadLogo;
         // The hub's own battery left of the logo (owner, 2026-12-14, #597):
         // its level, a bolt while it charges, the percent beside it; it
@@ -2732,6 +2773,7 @@ class HubUi {
             for (uint8_t i = 0; i < 12; i += 2)
                 _segment(cx, cy, r, r - 2, i * 30.0f, i * 30.0f + 15, _c.grey);
         if (d.teacher) _ring(cx, cy, r + 3, r + 1, _c.text2);
+        if (d.operates) _operatorHook(cx, cy, r);
         if (d.state == HubDev::State::Charging) {
             // A bolt on a disc at the lower right.
             float bx = cx + r * 0.62f, by = cy + r * 0.62f;
@@ -2750,7 +2792,7 @@ class HubUi {
     // The sheets of one device (the strip marks it).
     bool _devSheet() const {
         Sheet s = _sheet == Sheet::Confirm ? _confirmBack : _sheet;
-        return s == Sheet::Device || s == Sheet::Lage || s == Sheet::Details ||
+        return s == Sheet::Device || s == Sheet::Lage || s == Sheet::Role || s == Sheet::Details ||
                s == Sheet::DevMore || s == Sheet::DevUpdates || s == Sheet::DevEquip;
     }
 
@@ -3033,13 +3075,20 @@ class HubUi {
         strlcpy(buf, q.category, sizeof(buf) - 3);
         _fitText(kFontBodyBold, buf, W - in - x);
         _textL(kFontBodyBold, x, top + 24, buf, _c.text);
+        if (v.operating) {
+            // Bediener look on (#573): category and number only.
+            snprintf(buf, sizeof(buf), "Frage %u", v.quizNo + 1);
+            _textL(kFontTitle, in, top + 70, buf, _c.text);
+            _wrap(kFontBody, in, top + 102, iw, 22,
+                  "Die Bediener sind dran. Die Frage zeigt der Hub, sobald sie läuft.", _c.text2);
+        }
         static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
         static const int16_t kQH[3] = {25, 20, 16};
-        _textBox(q.question, in, top + 32, iw, 62, _c.text, false, kQ, kQH, 3);
+        if (!v.operating) _textBox(q.question, in, top + 32, iw, 62, _c.text, false, kQ, kQH, 3);
         // The answers as the devices will show them.
         const int16_t ct = top + 100, rowH = 28, gap = 3;
         uint8_t slotOf[5] = {};
-        for (uint8_t k = 1; k <= q.count; k++) slotOf[quizSlot(q.count, k)] = k;
+        for (uint8_t k = 1; k <= q.count && !v.operating; k++) slotOf[quizSlot(q.count, k)] = k;
         for (uint8_t slot = 1; slot <= 4; slot++) {
             uint8_t k = slotOf[slot];
             if (!k) continue;
@@ -3776,6 +3825,55 @@ class HubUi {
                   (uint8_t)(t ? Sheet::Teachers : Sheet::TeacherAdd));
     }
 
+    static const char* _operateName(uint8_t o) {
+        static const char* kNames[3] = {"Nur Lehrer", "Mit Bedienern", "Alle"};
+        return kNames[o < 3 ? o : 0];
+    }
+
+    // Bedienen on Sitzung (#573): who moves the session on between rounds.
+    void _operateTile(const HubView& v, int16_t x, int16_t y, int16_t w) {
+        _tileGround(x, y, w);
+        _tileText(x, y, w, x + 12, "BEDIENEN", _operateName(v.operate), _c.muted, _c.text,
+                  Act::Sheet, (uint8_t)Sheet::Operate);
+    }
+
+    // Bedienen (#573): besides the hub and its Lehrer-Buzzer, the Bediener or
+    // every device with a name moves the session on while it is ready. Set
+    // on the main hub while it leads; a Tutor-Hub shows it.
+    void _drawOperate(const HubView& v) {
+        if (!v.session) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        static const char* kWhat[3] = {"Hub und Lehrer-Buzzer schalten weiter.",
+                                       "Dazu die Geräte mit der Rolle Bediener.",
+                                       "Dazu jedes Gerät mit Namen."};
+        char buf[32];
+        int16_t x = _back();
+        _textL(kFontHead, x, kBodyY + 34, "Bedienen", _c.text);
+        snprintf(buf, sizeof(buf), "Sitzung %u", v.sessionId);
+        _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
+        const bool can = v.role != game::kHubRoleTutor && v.leads;
+        int16_t y = kBodyY + 82;
+        for (uint8_t i = 0; i < 3; i++) {
+            const Btn style = i == v.operate ? Btn::Primary : can ? Btn::Secondary : Btn::Off;
+            if (can)
+                _cmdButton(kPad, y, W - 2 * kPad, 38, _operateName(i), style,
+                           _cmd(HubCmd::Kind::Operate, i));
+            else
+                _button(kPad, y, W - 2 * kPad, 38, _operateName(i), style, Act::Cmd);
+            _textL(kFontSmall, kPad, y + 56, kWhat[i], _c.muted);
+            y += 70;
+        }
+        _wrap(kFontSmall, kPad, y + 6, W - 2 * kPad, 18,
+              v.role == game::kHubRoleTutor ? "Bedienen stellt der Haupt-Hub ein."
+              : !v.leads                    ? "Gilt, wenn der Hub die Sitzung führt."
+                         : "Nur in „Bereit“: Großer Knopf stellt die Frage, Links und Rechts "
+                           "wählen eine andere. Auflösen und Urteile bleiben beim Lehrer.",
+              _c.muted);
+    }
+
     // The battery on Geräte (owner, 2026-12-11): the device that runs out
     // first. Opens the Akku sheet.
     void _powerTile(const HubView& v, int16_t x, int16_t y, int16_t w) {
@@ -4213,7 +4311,10 @@ class HubUi {
             _groupFit(kFontSmall, v.group, g, sizeof(g) - 3, W - kPad - x);
             _textR(kFontSmall, W - kPad, y, g, _c.muted);
         }
-        _teacherTile(v, kPad, kBodyY + 72, W - 2 * kPad);
+        // Owner, 2026-12-11 (#573): Bedienen beside the teachers.
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        _teacherTile(v, kPad, kBodyY + 72, half);
+        _operateTile(v, kPad + half + 8, kBodyY + 72, half);
         int16_t ry = kBodyY + 122;
         _sessionButtons(v, ry, 52);
         // Anonymity: how anonymous players count, and asking them to play
@@ -4224,7 +4325,6 @@ class HubUi {
         // The mode is the main hub's: a tutor hub shows it without buttons.
         int16_t ay = y + 8;
         if (v.role != game::kHubRoleTutor) {
-            int16_t half = (W - 2 * kPad - 8) / 2;
             _cmdButton(kPad, ay, half, 36, "Verborgen", v.secret ? Btn::Secondary : Btn::Primary,
                        _cmd(HubCmd::Kind::Mode, 0));
             _cmdButton(kPad + half + 8, ay, half, 36, "Geheim",
@@ -5015,11 +5115,31 @@ class HubUi {
             if (v.quizCats[i].id == v.quizCat) cat = &v.quizCats[i];
         snprintf(buf, sizeof(buf), "noch %u offen", cat->open);
         _textR(kFontSmall, W - kPad, kBodyY + 48, buf, _c.muted);
+        const int16_t top = kBodyY + 134, rowH = 40, gap = 3;
+        if (v.operating) {
+            // Bediener look on (#573): category and number only.
+            snprintf(buf, sizeof(buf), "Frage %u", v.quizNo + 1);
+            _textL(kFontTitle, kPad, kBodyY + 92, buf, _c.text);
+            _wrap(kFontBody, kPad, kBodyY + 124, W - 2 * kPad, 22,
+                  "Die Bediener sind dran. Die Frage zeigt der Hub, sobald sie läuft.", _c.text2);
+        } else {
+            _quizOfferCross(v, q, top, rowH, gap);
+        }
+        // Time per question, for every question until changed.
+        _label(kPad, by - 12, "ZEIT");
+        _timeSwitch(v, kPad + 52, by - 30, W - 2 * kPad - 52, 24);
+        _cmdButton(kPad, by, 108, 48, "Quiz beenden", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
+        _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Frage stellen", Btn::Primary,
+                   _cmd(HubCmd::Kind::QuizNext));
+    }
+
+    // The question offered with its answers as the devices will show them.
+    void _quizOfferCross(const HubView& v, const QuizQuestion& q, int16_t top, int16_t rowH,
+                         int16_t gap) {
+        char buf[8];
         static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
         static const int16_t kQH[3] = {25, 20, 16};
         _textBox(q.question, kPad, kBodyY + 56, W - 2 * kPad, 72, _c.text, false, kQ, kQH, 3);
-        // The cross as the devices will show it.
-        const int16_t top = kBodyY + 134, rowH = 40, gap = 3;
         uint8_t slotOf[5] = {};
         for (uint8_t k = 1; k <= q.count; k++) slotOf[quizSlot(q.count, k)] = k;
         for (uint8_t slot = 1; slot <= 4; slot++) {
@@ -5038,12 +5158,6 @@ class HubUi {
         }
         snprintf(buf, sizeof(buf), "%u", v.present);
         _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
-        // Time per question, for every question until changed.
-        _label(kPad, by - 12, "ZEIT");
-        _timeSwitch(v, kPad + 52, by - 30, W - 2 * kPad - 52, 24);
-        _cmdButton(kPad, by, 108, 48, "Quiz beenden", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
-        _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Frage stellen", Btn::Primary,
-                   _cmd(HubCmd::Kind::QuizNext));
     }
 
     void _timeSwitch(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -5380,8 +5494,8 @@ class HubUi {
         // State line, up to the text at the right.
         char where[40];
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, d, where, sizeof(where)));
-        if (d.teacher && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
+        if ((d.teacher || d.operates) && len < sizeof(buf))
+            len += snprintf(buf + len, sizeof(buf) - len, " · %s", _roleName(d));
         if (d.dark && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · Licht aus");
         if (d.lage && reach && len < sizeof(buf))
@@ -5564,7 +5678,9 @@ class HubUi {
         // Facts.
         char where[40];
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, *d, where, sizeof(where)));
-        if (d->teacher) len += snprintf(buf + len, sizeof(buf) - len, " · Lehrer");
+        if (d->teacher || d->operates)
+            len += snprintf(buf + len, sizeof(buf) - len, " · %s", _roleName(*d));
+        if (d->kid && len < sizeof(buf)) len += snprintf(buf + len, sizeof(buf) - len, " · Kind");
         if (d->anonymous && len < sizeof(buf))
             len += snprintf(buf + len, sizeof(buf) - len, " · anonym");
         if (d->dark && len < sizeof(buf))
@@ -5655,8 +5771,12 @@ class HubUi {
         put(1, d->dark ? "Licht an" : "Licht aus", on, devCmd(HubDevOp::Light, d->dark ? 1 : 0),
             false);
         y += step;
-        put(0, d->teacher ? "Wieder Spieler" : "Als Lehrer", on,
-            devCmd(HubDevOp::Role, d->teacher ? 0 : 1), false);
+        // The role (#573): Teilnehmer, Bediener or Lehrer, and Kind.
+        snprintf(buf, sizeof(buf), "Rolle: %s", _roleName(*d));
+        if (reach)
+            _button(gx, y, gw, bh, buf, Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Role);
+        else
+            _button(gx, y, gw, bh, buf, Btn::Off, Act::Cmd);
         put(1, d->anonymous ? "Ist anonym" : "Anonym schalten", d->anonymous ? Btn::Off : on,
             devCmd(HubDevOp::Anonymous, 1), true);
         y += step;
@@ -5705,6 +5825,65 @@ class HubUi {
             if (sel) _picked(kPad, y, W - 2 * kPad, 40);
         }
         _textL(kFontSmall, kPad, kTabY - 14, "Gilt bis zum Ende der Sitzung.", _c.muted);
+    }
+
+    static const char* _roleName(const HubDev& d) {
+        return d.teacher ? "Lehrer" : d.operates ? "Bediener" : "Teilnehmer";
+    }
+
+    // A device's role (#573): Teilnehmer, Bediener or Lehrer, and Kind.
+    // Bediener and Kind hold for the session and only the main hub sets
+    // them; the Lehrer stays stored on the device.
+    void _drawRole(const HubView& v) {
+        const HubDev* d = _sel(v);
+        if (!d) return;
+        static const char* kNames[3] = {"Teilnehmer", "Bediener", "Lehrer"};
+        int16_t y = _devSheetHead(*d, "Rolle");
+        const bool tutor = v.role == game::kHubRoleTutor;
+        const bool reach = _reach(*d);
+        const bool inSession = v.session && d->inSession;
+        const uint8_t role = d->teacher ? 2 : d->operates ? 1 : 0;
+        _label(kPad, y + 10, "ROLLE");
+        for (uint8_t i = 0; i < 3; i++) {
+            const int16_t by = y + 18 + i * 44;
+            bool can = reach && (i != 1 || (!tutor && inSession && !d->anonymous));
+            if (!can) {
+                _button(kPad, by, W - 2 * kPad, 38, kNames[i], i == role ? Btn::Primary : Btn::Off,
+                        Act::Cmd);
+                continue;
+            }
+            // A Tutor-Hub sets only the Lehrer, on the device as before.
+            HubCmd c =
+                tutor ? _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, i == 2 ? 1 : 0, d->mac)
+                      : _cmd(HubCmd::Kind::PlayerRole, i, 0, d->mac);
+            _cmdButton(kPad, by, W - 2 * kPad, 38, kNames[i],
+                       i == role ? Btn::Primary : Btn::Secondary, c);
+        }
+        y += 18 + 3 * 44 + 20;
+        _label(kPad, y, "KIND");
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        const bool canKid = !tutor && inSession && !d->teacher;
+        auto put = [&](int16_t bx, const char* label, bool sel, uint8_t on) {
+            if (!canKid)
+                _button(bx, y + 8, half, 38, label, sel ? Btn::Primary : Btn::Off, Act::Cmd);
+            else
+                _cmdButton(bx, y + 8, half, 38, label, sel ? Btn::Primary : Btn::Secondary,
+                           _cmd(HubCmd::Kind::Kid, on, 0, d->mac));
+        };
+        put(kPad, "Ja", d->kid, 1);
+        put(kPad + half + 8, "Nein", !d->kid, 0);
+        const char* hint;
+        if (tutor)
+            hint = "Bediener und Kind stellt der Haupt-Hub ein.";
+        else if (!inSession)
+            hint = "Bediener und Kind gibt es nur in der Sitzung.";
+        else if (d->anonymous)
+            hint = "Anonyme Geräte bedienen nicht.";
+        else if (role == 1 && v.operate == (uint8_t)HubOperate::Teacher)
+            hint = "Bediener schalten weiter, wenn Bedienen auf „Mit Bedienern“ steht.";
+        else
+            hint = "Bediener und Kind gelten bis zum Ende der Sitzung.";
+        _wrap(kFontSmall, kPad, y + 68, W - 2 * kPad, 18, hint, _c.muted);
     }
 
     void _drawDetails(const HubView& v) {

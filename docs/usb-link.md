@@ -1099,6 +1099,23 @@ colours and pulsing), up to 6 per line:
   a burst, every 2 s and after a look changed.
 - `link hello` lists `"avatar"` in `caps`.
 
+## Roles (`caps` "role")
+
+The roles of a device for the session (#573, docs/glossary.md: Bediener,
+Kind), from the bridge's `player.set` or from the hub's device card:
+
+`{"ns":"game","cmd":"role","n":7,"operator":true,"kid":false}` → `{"ns":"game","ev":"role","n":7,"operator":true,"kid":false}`
+
+- `operator` and `kid` are each optional; one left out stays.
+- Only a device that plays visibly and is not the teacher device operates;
+  else `bad_field` on `operator`. A device that turns anonymous or becomes
+  the teacher device stops operating.
+- `device` lines carry `"operator":true` and `"kid":true`, left out while
+  false; a role set at the hub comes as a new `device` line.
+- The roles stay with the device through renumbering and end with its
+  release or the session.
+- `link hello` lists `"role"` in `caps`.
+
 ## Scenes and direct mode (`caps`)
 
 Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
