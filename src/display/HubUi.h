@@ -357,8 +357,9 @@ class HubUi {
         return best;
     }
 
-    // No USB power at the hub's USB-C port (AXP2101), see HubBoard.
-    bool usbPowerLost() { return _board.usbPowerLost(); }
+    // No USB power at the hub's USB-C port (AXP2101), as the input task
+    // read it last (_sampleUsb); false without an AXP2101.
+    bool usbPowerLost() const { return _usbLost; }
 
     // After HubCmd PowerOff: switches the board off. Returns only when the
     // board stayed on; the countdown's screen then goes and the hub runs on.
@@ -483,6 +484,10 @@ class HubUi {
     // power-off after Axp2101::kKeyOffS.
     static constexpr uint32_t kPowerKeyMs = 50;
     static constexpr uint32_t kBatteryMs = 5000;
+    // USB power at the port (input task, the only reader of the AXP2101):
+    // every kUsbMs; a state counts after kUsbPolls equal readings in a row.
+    static constexpr uint32_t kUsbMs = 500;
+    static constexpr uint8_t kUsbPolls = 3;
     static constexpr uint32_t kPowerOffMs = 3000;
     static constexpr uint32_t kPowerOffWaitMs = 1000;  // powerOff(): the power goes before
     static_assert(kPowerOffMs < HubBoard::kKeyOffMs, "the countdown ends first");
@@ -701,7 +706,10 @@ class HubUi {
     uint8_t _upPolls = 0;
     bool _bootDown = false;
     uint32_t _bootAt = 0;
-    uint32_t _keyAt = 0, _batteryAt = 0;
+    uint32_t _keyAt = 0, _batteryAt = 0, _usbAt = 0;
+    bool _usbSeen = false;  // the last reading said no USB power
+    uint8_t _usbRun = 0;    // readings in a row that said _usbSeen
+    volatile bool _usbLost = false;
     HubBattery _ownBat;
     // The hub's battery for the screen (_ownBattery), under _mux.
     HubBattery::State _ownBatShown;
@@ -826,8 +834,8 @@ class HubUi {
         _samplePower(now);
     }
 
-    // Input task: the PWR key and the hub's battery on the AXP2101, on the
-    // touch controller's bus.
+    // Input task: the PWR key, USB power and the hub's battery on the
+    // AXP2101, on the touch controller's bus.
     void _samplePower(uint32_t now) {
         if (now - _keyAt >= kPowerKeyMs) {
             _keyAt = now;
@@ -845,6 +853,7 @@ class HubUi {
                 Logger::i("[hub] PWR held %lu ms: switching off", (unsigned long)kPowerOffMs);
             }
         }
+        _sampleUsb(now);
         if (!_batteryAt || now - _batteryAt >= kBatteryMs) {
             _batteryAt = now ? now : 1;
             HubBattery::Reading r;
@@ -855,6 +864,21 @@ class HubUi {
                 portEXIT_CRITICAL(&_mux);
             }
         }
+    }
+
+    // Input task: USB power at the port for the USB drive (main loop). A
+    // failed reading changes nothing.
+    void _sampleUsb(uint32_t now) {
+        if (now - _usbAt < kUsbMs) return;
+        _usbAt = now;
+        bool present = false;
+        if (!_board.usbPower(present)) return;
+        const bool lost = !present;
+        _usbRun = lost == _usbSeen && _usbRun < kUsbPolls ? (uint8_t)(_usbRun + 1)
+                  : lost == _usbSeen                      ? _usbRun
+                                                          : 1;
+        _usbSeen = lost;
+        if (_usbRun >= kUsbPolls) _usbLost = lost;
     }
 
     // The hub's battery as the input task read it last.
@@ -1119,6 +1143,28 @@ class HubUi {
     // Back to the sheet under the open one, or to the page.
     void _closeSheet() { _sheet = _depth ? _stack[--_depth] : Sheet::None; }
 
+    // Einstellungen or a sheet opened from it: the gear's menu covers the
+    // strip and the tabs (owner, 2026-12-15).
+    bool _inSettings() const {
+        auto sets = [](Sheet s) { return s == Sheet::Settings || s == Sheet::Info; };
+        if (sets(_sheet) || (_sheet == Sheet::Confirm && sets(_confirmBack))) return true;
+        for (uint8_t i = 0; i < _depth; i++)
+            if (sets(_stack[i])) return true;
+        return false;
+    }
+
+    // Closes Einstellungen and every sheet opened from it (the gear again).
+    void _leaveSettings() {
+        while (_inSettings()) {
+            if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
+            if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
+            if (_sheet == Sheet::Confirm)
+                _sheet = _confirmBack;
+            else
+                _closeSheet();
+        }
+    }
+
     // Closes every sheet of the teacher flow (add, list, random, pairing).
     void _leaveTeacherFlow() {
         while (_depth && (_stack[_depth - 1] == Sheet::TeacherAdd ||
@@ -1212,6 +1258,10 @@ class HubUi {
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
                 return;
             case Act::Sheet:
+                if ((Sheet)h.a == Sheet::Settings && _inSettings()) {
+                    _leaveSettings();
+                    return;
+                }
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Console) _setPage = 0;
@@ -2341,18 +2391,21 @@ class HubUi {
         if (_pwrDownAt || _pwrOffSent) return _drawPowerOff();
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
+        const bool sets = _inSettings();
         if (v.call && v.callNo != _callSeen)
             _drawCallBanner(v);
+        else if (sets)
+            _drawSettingsTop();
         else
             _drawStrip(v);
         if (v.laptopGoneS) {
             _drawLaptopGone(v);
-            _drawTabs(v);
+            if (!sets) _drawTabs(v);
             return;
         }
         if (v.keyInLen || v.keyInDone) {
             _drawKeyIn(v);
-            _drawTabs(v);
+            if (!sets) _drawTabs(v);
             return;
         }
         switch (_sheet) {
@@ -2451,8 +2504,12 @@ class HubUi {
                 _drawPage(v);
                 break;
         }
-        _drawTabs(v);
+        if (!sets) _drawTabs(v);
     }
+
+    // Einstellungen hang from the gear: an amber band under the header in
+    // place of the strip, the tabs give way (owner, 2026-12-15).
+    void _drawSettingsTop() { _fill(0, kHeadH - kLine, W, 4 + kLine, _c.accent); }
 
     void _drawPage(const HubView& v) {
         switch (_page) {
@@ -2508,6 +2565,10 @@ class HubUi {
             snprintf(buf, sizeof(buf), "KEINE SITZUNG");
         bool sheet = v.session || v.quizOn;
         uint16_t ink = sheet ? _c.text2 : _c.muted;
+        // Einstellungen open: the gear in amber closes them; the header opens
+        // nothing else.
+        const bool sets = _inSettings();
+        if (sets) sheet = false;
         bool signal;
         const char* chip = _chip(v, signal);
         bool warn = !chip && _noKey(v);
@@ -2610,7 +2671,7 @@ class HubUi {
         // The card's small logo (or the neutral mark) at the right, on a
         // gear clearly larger than it (owner, 2026-12-12, #590): it opens
         // Einstellungen.
-        _gearBehind(tutor ? keep.muted : keep.line);
+        _gearBehind(sets ? keep.accent : tutor ? keep.muted : keep.line);
         _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
         if (batW) {
             const bool low = _ownLow(bat);
@@ -2638,7 +2699,7 @@ class HubUi {
             _sliders(x, 12, _c.text2);
             x += 30;
             if (sheet) _hit(0, 0, from - 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
-            _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
+            if (!sets) _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
             sheet = false;
         }
         if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
@@ -5056,17 +5117,48 @@ class HubUi {
                : v.quizOn  ? "Antippen wählt, woher die Fragen kommen."
                            : "Antippen startet das Quiz. Zahl = neue Fragen",
                _c.muted);
-        // Two columns of cells; "Alle Kategorien" first.
+        // Two columns of cells; "Alle Kategorien" first, then the regular
+        // categories, then a row "Bonus" and the Bonus categories (#592).
         const int16_t cellH = 32, colW = (W - 2 * kPad - 8) / 2;
         const uint8_t perPage = 8;
-        uint8_t count = (uint8_t)(v.quizCatCount + 1);
-        uint8_t pages = (uint8_t)((count + perPage - 1) / perPage);
+        uint8_t regular = 0;
+        while (regular < v.quizCatCount && !v.quizCats[regular].bonus) regular++;
+        const uint8_t bonusCount = (uint8_t)(v.quizCatCount - regular);
+        // Slots: 0 "Alle", 1..regular the regular ones; the Bonus row starts
+        // a row of its own and takes both cells.
+        uint8_t headAt = bonusCount ? (uint8_t)((regular + 2) & ~1) : 0xFF;
+        // Not alone in the last row of a page: with its categories on the next.
+        if (bonusCount && headAt % perPage == perPage - 2) headAt = (uint8_t)(headAt + 2);
+        const uint16_t slots = bonusCount ? headAt + 2 + bonusCount : regular + 1;
+        uint8_t pages = (uint8_t)((slots + perPage - 1) / perPage);
         if (_quizPage >= pages) _quizPage = 0;
         for (uint8_t k = 0; k < perPage; k++) {
-            uint8_t at = (uint8_t)(_quizPage * perPage + k);
-            if (at >= count) break;
-            const HubView::QuizCat& c = at == 0 ? v.quizAll : v.quizCats[at - 1];
+            uint16_t at = (uint16_t)(_quizPage * perPage + k);
+            if (at >= slots) break;
             int16_t x = kPad + (k % 2) * (colW + 8), y = listY + (k / 2) * (cellH + 4);
+            if (at == headAt) {
+                int16_t hw = _textL(kFontLabel, x + 2, y + 21, "Bonus", _c.accent);
+                _textL(kFontSmall, x + hw + 10, y + 21,
+                       v.quizLevel == 0 ? "Bei Kinder gesperrt"
+                                        : "Vorsicht, nicht für jede Zielgruppe",
+                       _c.muted);
+                continue;
+            }
+            if (at == headAt + 1) continue;
+            const HubView::QuizCat* cp;
+            if (at == 0)
+                cp = &v.quizAll;
+            else if (at <= regular)
+                cp = &v.quizCats[at - 1];
+            else if (bonusCount && at >= headAt + 2)
+                cp = &v.quizCats[regular + (at - headAt - 2)];
+            else
+                continue;  // the empty cell before the Bonus row
+            const HubView::QuizCat& c = *cp;
+            if (c.bonus) {
+                _bonusCell(v, c, x, y, colW, cellH);
+                continue;
+            }
             bool none = c.total == 0, done = !none && c.open == 0;
             if (none)
                 _rect(x, y, colW, cellH, _c.line);
@@ -5075,25 +5167,75 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%u", c.open);
             int16_t nw = _w(kFontLabel, buf);
             _textL(kFontLabel, x + colW - 8 - nw, y + 21, buf, none || done ? _c.grey : _c.text2);
-            // The name, cut to the cell.
-            char name[40];
-            strlcpy(name, c.name, sizeof(name));
-            while (name[0] && _w(kFontLabel, name) > colW - 24 - nw) {
-                size_t l = strlen(name);
-                do l--;
-                while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
-                name[l] = 0;
-            }
-            _textL(kFontLabel, x + 8, y + 21, name, none ? _c.grey : done ? _c.muted : _c.text);
+            _cellName(c.name, x + 8, y + 21, colW - 24 - nw,
+                      none   ? _c.grey
+                      : done ? _c.muted
+                             : _c.text);
             if (none) continue;
             Hit* t = _hit(x, y, colW, cellH, done ? Act::Confirm : Act::Cmd);
-            if (t)
-                t->cmd = done       ? _cmd(HubCmd::Kind::QuizReset, c.id, v.quizOn ? 2 : 1)
-                         : v.quizOn ? _cmd(HubCmd::Kind::QuizCat, c.id)
-                                    : _cmd(HubCmd::Kind::QuizStart, c.id);
+            if (t) t->cmd = _quizPickCmd(v, c, done);
         }
         int16_t py = kTabY - 44;
         if (pages > 1) _pager(py, 36, _quizPage, pages, Act::QuizPage);
+    }
+
+    // A category's name, cut to the cell.
+    void _cellName(const char* src, int16_t x, int16_t y, int16_t maxW, uint16_t col) {
+        char name[40];
+        strlcpy(name, src, sizeof(name));
+        while (name[0] && _w(kFontLabel, name) > maxW) {
+            size_t l = strlen(name);
+            do l--;
+            while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
+            name[l] = 0;
+        }
+        _textL(kFontLabel, x, y, name, col);
+    }
+
+    // Tapping a category: start the quiz with it, pick it in a running quiz,
+    // or (played out) free its questions after a confirmation.
+    HubCmd _quizPickCmd(const HubView& v, const HubView::QuizCat& c, bool done) {
+        return done       ? _cmd(HubCmd::Kind::QuizReset, c.id, v.quizOn ? 2 : 1)
+               : v.quizOn ? _cmd(HubCmd::Kind::QuizCat, c.id)
+                          : _cmd(HubCmd::Kind::QuizStart, c.id);
+    }
+
+    // A Bonus category (#592): off, a tap switches it on; on, it works as any
+    // category and the field at the right switches it off. Locked at Kinder.
+    void _bonusCell(const HubView& v, const HubView::QuizCat& c, int16_t x, int16_t y, int16_t w,
+                    int16_t h) {
+        char buf[8];
+        const int16_t sw = 34;  // the switch at the right
+        if (v.quizLevel == 0) {
+            _rect(x, y, w, h, _c.line);
+            _cellName(c.name, x + 8, y + 21, w - 16, _c.grey);
+            return;
+        }
+        if (c.bonus == 1) {
+            _rect(x, y, w, h, _c.line2);
+            _textC(kFontSmall, x + w - sw / 2, y + 21, "aus", _c.muted);
+            _cellName(c.name, x + 8, y + 21, w - sw - 12, _c.text2);
+            Hit* t = _hit(x, y, w, h, Act::Cmd);
+            if (t) t->cmd = _cmd(HubCmd::Kind::QuizBonus, c.id, 1);
+            return;
+        }
+        bool none = c.total == 0, done = !none && c.open == 0;
+        const int16_t mw = w - sw;
+        if (none)
+            _rect(x, y, mw, h, _c.line);
+        else
+            _panel(x, y, mw, h, _pressed(x, y, mw, h));
+        _fill(x + mw, y, sw, h, _c.accent);
+        _textC(kFontSmall, x + mw + sw / 2, y + 21, "an", _c.ink);
+        snprintf(buf, sizeof(buf), "%u", c.open);
+        int16_t nw = _w(kFontLabel, buf);
+        _textL(kFontLabel, x + mw - 8 - nw, y + 21, buf, none || done ? _c.grey : _c.text2);
+        _cellName(c.name, x + 8, y + 21, mw - 24 - nw, none ? _c.grey : done ? _c.muted : _c.text);
+        Hit* off = _hit(x + mw, y, sw, h, Act::Cmd);
+        if (off) off->cmd = _cmd(HubCmd::Kind::QuizBonus, c.id, 0);
+        if (none) return;
+        Hit* t = _hit(x, y, mw, h, done ? Act::Confirm : Act::Cmd);
+        if (t) t->cmd = _quizPickCmd(v, c, done);
     }
 
     void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -6290,8 +6432,7 @@ class HubUi {
             size_t l = v.joinKeyed ? snprintf(buf, sizeof(buf), "%02x%02x", v.netId[0], v.netId[1])
                                    : strlcpy(buf, "fehlt", sizeof(buf));
             if (v.session && l < sizeof(buf))
-                snprintf(buf + l, sizeof(buf) - l, ", Kanal %u%s", v.channel,
-                         v.offChannel ? " (Wechsel)" : "");
+                snprintf(buf + l, sizeof(buf) - l, ", Kanal %u", v.channel);
             _choiceRow(y, "FUNKNETZ", buf, v.joinKeyed ? _c.text : _c.accent,
                        v.joinKeyed ? RowIcon::Pencil : RowIcon::Plus, true, Act::Sheet,
                        (uint8_t)Sheet::Net);
@@ -6373,8 +6514,7 @@ class HubUi {
         _roomColorRow(v, y);
         y += 56;
         // The radio's numbers, for a look when something hakt.
-        size_t l =
-            snprintf(buf, sizeof(buf), "Kanal %u%s", v.channel, v.offChannel ? " (Wechsel)" : "");
+        size_t l = snprintf(buf, sizeof(buf), "Kanal %u", v.channel);
         if (_mesh) l += snprintf(buf + l, sizeof(buf) - l, ", %+d dBm", _mesh->txDbm());
         _infoRow(y, "Funk", buf, _c.text);
         if (v.session) {

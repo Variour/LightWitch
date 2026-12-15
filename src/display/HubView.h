@@ -265,8 +265,11 @@ struct HubView {
         uint8_t id;
         uint16_t open, total;  // at quizLevel: not played yet, all
         const char* name;
+        // Bonus (#592): 0 a regular category, 1 Bonus switched off, 2 on.
+        // quizCats lists the regular ones first.
+        uint8_t bonus;
     };
-    QuizCat quizAll = {kQuizAll, 0, 0, ""};
+    QuizCat quizAll = {kQuizAll, 0, 0, "", 0};
     QuizCat quizCats[kQuizCats] = {};
     uint8_t quizCatCount = 0;
     const QuizQuestion* quizQ = nullptr;
@@ -332,7 +335,6 @@ struct HubView {
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
-    bool offChannel = false;
 
     // The hub
     uint32_t fw = 0;
@@ -421,7 +423,6 @@ struct HubView {
         sessionMs = sessionMsIn;
         rxFrames = b.rxFrames();
         txFrames = b.txFrames();
-        offChannel = b.offChannel();
 
         const game::Bridge::RoundModel& r = b.roundModel();
         game::Bridge::StateInfo s = b.stateInfo(now);
@@ -589,6 +590,7 @@ struct HubCmd {
         PowerOff,      // PWR held through the countdown: this hub switches itself off
         QuizSkip,      // Regie: another question offered in place of the one offered
         QuizCat,       // Regie: a: category id the next questions come from
+        QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

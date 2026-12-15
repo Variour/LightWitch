@@ -191,6 +191,8 @@ class HubGame : public game::Bridge::Listener {
                 _quizEmpty = false;
                 _offerDirty = true;
                 return;
+            case HubCmd::Kind::QuizBonus:
+                return _setBonus(c.a, c.b != 0);
             case HubCmd::Kind::GroupPick:
                 // A session belongs to one group: pick it before the session.
                 if (_groups && !_session()) _groups->select(c.a);
@@ -270,6 +272,7 @@ class HubGame : public game::Bridge::Listener {
     void onAdmitted(const game::ReqId&, const uint8_t*, uint16_t) override {}
     void onAdmitTimeout(const game::ReqId&, const uint8_t*, uint16_t) override {}
     void onSessionEnded(const game::ReqId&) override {
+        _bonusOff();
         _closeAt = 0;
         _preRound = 0;
         _preCorrect = 0;
@@ -1228,8 +1231,27 @@ class HubGame : public game::Bridge::Listener {
         _sessGen = _groups->generation();
     }
 
+    // Bonus categories (#592): one by one, not at the level Kinder, all off
+    // at the end of a session.
+    void _setBonus(uint8_t cat, bool on) {
+        if (!_quiz || !_quiz->bonus(cat) || (_session() && !leads())) return;
+        if (on && _quizLevel == HubQuiz::Level::Kinder) return;
+        _quiz->setBonus(cat, on);
+        if (!on && _quizCat == cat) _quizCat = HubView::kQuizAll;
+        _quizEmpty = false;
+        _offerDirty = true;
+    }
+
+    void _bonusOff() {
+        if (!_quiz) return;
+        _quiz->bonusOff();
+        if (_quiz->bonus(_quizCat)) _quizCat = HubView::kQuizAll;
+        _offerDirty = true;
+    }
+
     void _setQuizLevel(uint8_t l) {
         _quizLevel = (HubQuiz::Level)l;
+        if (_quizLevel == HubQuiz::Level::Kinder) _bonusOff();
         _quizEmpty = false;
         _offerDirty = true;
         Preferences p;
@@ -1296,12 +1318,19 @@ class HubGame : public game::Bridge::Listener {
         v.quizFiles = _quiz->fileCount();
         v.quizFilesDone = _quiz->filesDone();
         v.quizAll = {HubView::kQuizAll, _quiz->open(HubView::kQuizAll, _quizLevel),
-                     _quiz->total(HubView::kQuizAll, _quizLevel), "Alle Kategorien"};
+                     _quiz->total(HubView::kQuizAll, _quizLevel), "Alle Kategorien", 0};
+        // The regular categories first, then the Bonus ones (#592).
         uint8_t n = _quiz->categoryCount();
-        for (uint8_t i = 0; i < n && i < HubView::kQuizCats; i++) {
-            uint8_t id = _quiz->categoryId(i);
-            v.quizCats[v.quizCatCount++] = {id, _quiz->open(id, _quizLevel),
-                                            _quiz->total(id, _quizLevel), _quiz->category(i)};
+        for (uint8_t pass = 0; pass < 2; pass++) {
+            for (uint8_t i = 0; i < n && v.quizCatCount < HubView::kQuizCats; i++) {
+                uint8_t id = _quiz->categoryId(i);
+                bool bonus = _quiz->bonus(id);
+                if (bonus != (pass == 1)) continue;
+                uint8_t state = !bonus ? 0 : _quiz->bonusOn(id) ? 2 : 1;
+                v.quizCats[v.quizCatCount++] = {id, _quiz->open(id, _quizLevel),
+                                                _quiz->total(id, _quizLevel), _quiz->category(i),
+                                                state};
+            }
         }
     }
 

@@ -66,6 +66,10 @@ Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
 mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
 display brightness (kept after a restart), Figuren (Fest or Wählen),
 Raumfarbe ([Rooms](#rooms)) and the radio's channel.
+Einstellungen hang from the gear (owner, 2026-12-15): the gear turns amber,
+an amber band runs under the header in place of the strip and the tabs give
+way, also for the sheets opened from there (Funknetz, Name, Rolle). The
+cross or the gear again closes them.
 
 Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
 program on the cable, or a session the hub leads; with a program it is the
@@ -319,6 +323,16 @@ The hub plays the mechanics `quiz`, `wahr-falsch` and `schaetzen` of the
 levels (`stufe`) `familie` and `standard`, without the themes religion,
 politik, drogen and sex and without questions that carry an end date
 (`gueltig_bis`).
+
+Bonus (owner, 2026-12-12): a category whose questions carry any other level
+is listed below the regular ones under "Bonus" with the note "Vorsicht,
+nicht für jede Zielgruppe". Each one is off until you tap it; then it shows
+"an" and its questions count, themes included. Tap a switched-on category
+to take its questions, tap "an" to switch it off. "Alle Kategorien" never
+takes Bonus questions, except those of the level `albern` once their
+category is on. At the level Kinder the Bonus categories are locked, and
+every one is off again after the hub starts and when a session ends. The
+catalog keeps each category either regular or Bonus.
 
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
@@ -738,6 +752,8 @@ two things on that cable:
 The hub keeps the card, so its quiz, groups and logs work with the laptop
 plugged in. To get the drive on the laptop, tap "An Laptop" beside
 "SD-Karte" in Einstellungen, or on the Sitzung tab outside a session. The
+button shows while a computer is awake on the cable and the port has USB
+power (AXP2101, three readings in a row 0.5 s apart). The
 drive then belongs to the laptop, and the hub
 shows "am Laptop". Copy the programs to the laptop, start them there and
 eject the drive. The hub takes the card back when you eject the drive or
