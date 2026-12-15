@@ -632,7 +632,8 @@ export class BridgeCore extends Emitter {
 
   // round.set: changes the running round, in this order: open (startInMs:
   // the shared start this long after the open), reveal (closes it), open
-  // false, winner (with verdict), answering (with seconds), countdown.
+  // false, reveal null (takes the Auflösung back), winner (with verdict),
+  // answering (with seconds), countdown.
   async roundSet(args = {}) {
     const r = this._needRound();
     for (const k of Object.keys(args)) if (!ROUND_SET.includes(k)) throw bad(`round.set takes ${ROUND_SET.join(', ')}`);
@@ -644,8 +645,9 @@ export class BridgeCore extends Emitter {
     if (seconds !== undefined && answering === undefined) throw bad('seconds goes with answering');
     if (open === true && r.phase !== 'announced') throw new ApiError('bad_phase', 'the round is not announced');
     if (open === true) await this._open(startInMs);
-    if (reveal !== undefined) await this._reveal(reveal);
+    if (reveal !== undefined && reveal !== null) await this._reveal(reveal);
     else if (open === false) await this._close();
+    if (reveal === null) await this._unreveal();
     if (winner !== undefined) await this._winner(winner, verdict);
     if (answering !== undefined) await this._answering(answering, seconds);
     if (countdown !== undefined) await this._countdown(countdown);
@@ -680,6 +682,14 @@ export class BridgeCore extends Emitter {
       throw bad('correct goes with choice rounds and rainbow scales (1-21)');
     }
     return this._update({ phase: 'closed', correct: slot });
+  }
+
+  // The Auflösung taken back (#589): the round stays closed, the buzzers
+  // show their own answers again.
+  async _unreveal() {
+    const r = this._needRound(['choice', 'scale']);
+    if (!r.correct) return this._roundData();
+    return this._update({ correct: 0 });
   }
 
   async _winner(player, verdict = 'right') {

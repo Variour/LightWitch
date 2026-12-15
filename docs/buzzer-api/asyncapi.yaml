@@ -266,8 +266,8 @@ components:
         open: { type: boolean, description: 'true opens an announced round; false closes the round' }
         startInMs: { type: integer, minimum: 0, maximum: 5000, description: 'with open true' }
         reveal:
-          description: 'the right answer (1-5 or its key) of a choice round, or the right step (1-21) of a rainbow scale; closes an open round'
-          oneOf: [{ type: integer, minimum: 1, maximum: 21 }, { $ref: '#/components/schemas/AnswerKey' }]
+          description: 'the right answer (1-5 or its key) of a choice round, or the right step (1-21) of a rainbow scale; closes an open round; null takes the Auflösung back'
+          oneOf: [{ type: integer, minimum: 1, maximum: 21 }, { $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }]
         winner: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds' }
         verdict: { type: string, enum: [right, wrong], default: right, description: 'with winner' }
         answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds: who answers now' }

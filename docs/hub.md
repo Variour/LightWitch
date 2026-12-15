@@ -116,7 +116,9 @@ in every round, as in the bridge's lines.
    it: only the hubs show the tick, the buzzers show nothing. Tap it again
    to take it out. "Runde schließen" ends the round, or the time limit does;
    with a ticked answer the round shows its result at once. Otherwise tap
-   the right answer now, or go on without one for a vote. In a Schnellrunde
+   the right answer now, or go on without one for a vote. To correct the
+   result, tap another answer; tap the right one again to take the
+   Auflösung back (#589). In a Schnellrunde
    answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein moves to the next
    fastest.
 4. "Nächste Runde" picks the next one, of any kind.
@@ -220,9 +222,19 @@ from the catalog adds its id, category, question, answers by direction and
 solution. Every given answer counts (owner, 2026-12-15): a device that
 answered and then went out of reach stays in "present" and "answered", so
 right, wrong and without an answer add up to "present", on the screen
-("8 von 9") and in the log. A round appears twice when its right answer is
-set more than a minute after it closed: the lower row counts. Anonymous devices appear as
-"anonym"; the log holds sums, never who answered what.
+("8 von 9") and in the log. Anonymous devices appear as "anonym"; the log
+holds sums, never who answered what.
+
+The last four columns follow the rule for corrections (`docs/glossary.md`,
+"Corrections", #589). "Eintrag" says "Runde" for a round's first row. Each
+later change of its result (another right answer, the Auflösung taken back,
+another verdict, new answers after the round opened again) adds a row
+"Korrektur" with the round's number and the new values; no row is changed
+or deleted. Read the last row of each round. "Geändert" is the time of the correction, "Vorher"
+the value it replaces (the right answer, or else the result; "keine" when
+there was none), "Quelle" where the result came from: `hub` (the hub's
+screen), `teacher` (its Lehrer-Buzzer), `tutor` (a Tutor-Hub), `console` (the
+console in Präsentation and Showtime) or `api` (a program in API).
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
 id per line. If the ESP32-S3 hub's card is on the laptop as a drive, eject
@@ -464,13 +476,13 @@ through four stages and the centre key (Mitte) goes one stage back:
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
 | Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Lehrer-Buzzer startet" on the Sitzung tab) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
-| Offen | the round | close it; with an answer ticked at the hub, resolve with it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | – |
+| Offen | the round | close it; with an answer ticked at the hub, resolve with it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | in a choice: tick that answer at the hubs, the same again takes it out |
 | Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
-| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | – |
+| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
 On the teacher device the keys that act light white: Buzz, Left and Right
-in Bereit, Mitte in a round, and in a closed choice without its answer the
-answer keys in their colours. Each press flashes the column. A key held for
+in Bereit, Mitte in a round, and in a choice the answer keys in their
+colours. Each press flashes the column. A key held for
 1 s goes to the console (see usb-link.md, "Teacher device"); the column
 fills while it is held. With the console connected the console decides what
 the held keys do and the hub leaves the presses alone. Add one

@@ -40,6 +40,10 @@ test('choice: named players by number, anonymous players only as sums after clos
   assert.deepEqual(tally.anonymous, { scope: 'players', answered: 4, counts: { 3: 4 } }, 'the sums alone');
   const revealed = await t.run('round.set', { reveal: 'down' });
   assert.equal(revealed.data.correct, 3);
+  // Taken back (#589): closed again without a right answer.
+  const back = await t.run('round.set', { reveal: null });
+  assert.deepEqual([back.data.phase, back.data.correct], ['closed', undefined]);
+  assert.equal((await t.run('round.set', { reveal: 'up' })).data.correct, 1);
   // No event names an anonymous player.
   for (const m of t.got) if (m.ev === 'input') assert.ok(!anon.includes(m.data.player));
 });

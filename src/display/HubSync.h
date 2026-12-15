@@ -361,6 +361,7 @@ class HubSync {
             for (uint8_t i = 0; i < _qCount; i++) _q[i] = _q[i + 1];
             if (_roundBound(q.cmd.kind) && q.round != v.round) continue;
             c = q.cmd;
+            c.tutor = true;
             return true;
         }
         return false;

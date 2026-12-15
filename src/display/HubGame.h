@@ -42,6 +42,7 @@ class HubGame : public game::Bridge::Listener {
     void setTextFn(TextFn fn) { _text = fn; }
 
     void tick(uint32_t now) {
+        _src = HubSrc::Hub;  // a time limit, a pending start
         // During the hub's own update the session waits for its end.
         if (_restore && !_game->updating()) {
             _restore = false;
@@ -82,6 +83,9 @@ class HubGame : public game::Bridge::Listener {
         v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
         v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
         v.preCorrect = b.roundModel().phase == game::Phase::Open ? _marked(b.roundModel()) : 0;
+        // A result the hub set and nobody changed since; else the program's.
+        const game::Bridge::RoundModel& r = b.roundModel();
+        v.resultSrc = r.id && r.id == _resRound && _resultSig(r) == _resSig ? (uint8_t)_resSrc : 0;
         v.withdrawn = _withdrawn;
         v.teacherOffer = leads() && v.session && !_quizOn && _stage() == Stage::Ready
                              ? (uint8_t)_offerPreset
@@ -101,6 +105,7 @@ class HubGame : public game::Bridge::Listener {
     }
 
     void handle(const HubCmd& c, uint32_t now) {
+        _src = c.tutor ? HubSrc::Tutor : HubSrc::Hub;
         game::Bridge& b = _game->bridgeMut();
         switch (c.kind) {
             case HubCmd::Kind::SessionStart:
@@ -288,9 +293,12 @@ class HubGame : public game::Bridge::Listener {
     // question: ready (devices blank, the next question or kind of round at
     // the hub), open, closed, resolved, ready again. The centre key goes one
     // stage back, Left and Right pick another question or kind of round
-    // while ready, a direction in a closed choice marks that answer right.
+    // while ready. In a choice a direction marks that answer right while
+    // open, sets it once closed and changes it once resolved; the same
+    // direction again takes it out (#589).
     void onTeacher(uint16_t, const uint8_t*, uint8_t key, bool hold) override {
         if (hold || !leads() || !_session()) return;
+        _src = HubSrc::Teacher;
         uint32_t now = millis();
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         game::Key k = (game::Key)key;
@@ -300,10 +308,14 @@ class HubGame : public game::Bridge::Listener {
                 if (k == game::Key::Left || k == game::Key::Right)
                     return _stepOffer(k == game::Key::Right ? 1 : -1);
                 return;
-            case Stage::Open:
+            case Stage::Open: {
                 if (k == game::Key::Buzz) return _close(now);
                 if (k == game::Key::Enter) return _toReady(now, true);
+                // A direction marks that answer right, again takes it out.
+                uint8_t v = _choiceValue(k);
+                if (v && !_pending) _mark(v);
                 return;
+            }
             case Stage::Closed: {
                 if (k == game::Key::Enter) return _reopen(now);
                 uint8_t v = _choiceValue(k);
@@ -315,10 +327,15 @@ class HubGame : public game::Bridge::Listener {
                 if (_quizAsking() && r.type == game::RoundType::Choice) return _quizResolve(now);
                 return _toReady(now, false);
             }
-            case Stage::Resolved:
+            case Stage::Resolved: {
                 if (k == game::Key::Buzz) return _toReady(now, false);
                 if (k == game::Key::Enter) return _unresolve(now);
-                return;
+                // Another answer changes the Auflösung, the same takes it back.
+                uint8_t v = _choiceValue(k);
+                if (!v || r.type != game::RoundType::Choice) return;
+                if (v == r.correct) return _unresolve(now);
+                return _correct(v, now);
+            }
         }
     }
 
@@ -439,6 +456,12 @@ class HubGame : public game::Bridge::Listener {
     // The right answer marked while the round _preRound is open (_mark).
     uint16_t _preRound = 0;
     uint8_t _preCorrect = 0;
+    // Who acts now (handle, onTeacher, tick) and who set the result of
+    // round _resRound as it stood then (_noteResult).
+    HubSrc _src = HubSrc::Hub;
+    HubSrc _resSrc = HubSrc::Hub;
+    uint16_t _resRound = 0;
+    uint32_t _resSig = 0;
     uint16_t _timedRound = 0;
     uint8_t _timedSeconds = 0;
 
@@ -882,6 +905,7 @@ class HubGame : public game::Bridge::Listener {
         game::Bridge& b = _game->bridgeMut();
         const game::Bridge::RoundModel& r = b.roundModel();
         if (b.reopen(now) != game::Bridge::Err::None) return;
+        _noteResult();
         if (r.id != _timedRound || !_timedSeconds) return;
         _closeAt = now + (uint32_t)_timedSeconds * 1000;
         if (_closeAt == 0) _closeAt = 1;
@@ -963,7 +987,21 @@ class HubGame : public game::Bridge::Listener {
             Logger::w("[hub] round %u not taken (%u)", c.round, (unsigned)e);
             return false;
         }
+        _noteResult();
         return true;
+    }
+
+    // Who set the round's result as it stands now (HubView::resultSrc).
+    void _noteResult() {
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        _resRound = r.id;
+        _resSig = _resultSig(r);
+        _resSrc = _src;
+    }
+
+    static uint32_t _resultSig(const game::Bridge::RoundModel& r) {
+        return (uint32_t)r.correct | (uint32_t)r.winner << 8 | (uint32_t)r.winnerWrong << 24 |
+               (uint32_t)r.phase << 25;
     }
 
     // The running round as a command, to change its phase or result.
@@ -1026,6 +1064,11 @@ class HubGame : public game::Bridge::Listener {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (!_pending && r.phase == game::Phase::Open) return _mark(value);
+        // The right answer again takes the Auflösung back (#589); with a
+        // console the console's own way.
+        if (leads() && !_pending && r.type == game::RoundType::Choice && r.correct &&
+            r.correct == value)
+            return _unresolve(now);
         _correct(value, now);
     }
 

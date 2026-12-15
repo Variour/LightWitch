@@ -131,6 +131,10 @@ inline const char* hubModeName(uint8_t m) {
     return m < 4 ? kNames[m] : kNames[0];
 }
 
+// Who changed a round's result (#589, docs/glossary.md "Corrections"): the
+// program on the cable, the hub's screen, its Lehrer-Buzzer or a Tutor-Hub.
+enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -223,6 +227,8 @@ struct HubView {
     // the hub during the question, 1-4, 0 = none. Only hubs show it; closing
     // the round resolves with it.
     uint8_t preCorrect = 0;
+    // HubSrc of the round's result as it stands (HubLog).
+    uint8_t resultSrc = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
     uint16_t counts[kMaxValue + 1] = {};  // index = value
@@ -408,6 +414,7 @@ struct HubView {
         winnerWrong = verdictKnown = false;
         correct = 0;
         preCorrect = 0;
+        resultSrc = 0;
         orderCount = 0;
         valueSum = 0;
         valueCount = 0;
@@ -596,6 +603,7 @@ struct HubCmd {
     uint8_t mac[6] = {};
     uint8_t a = 0;
     uint16_t b = 0;
+    bool tutor = false;  // sent by a Tutor-Hub (HubSync::popRequest)
 };
 
 enum class HubPreset : uint8_t { YesNo = 0, Choice3 = 1, Choice4 = 2, Race = 3, Scale = 4 };

@@ -140,6 +140,8 @@ class HubLog {
         uint32_t writtenSig;
         bool hasQ;
         QuizQuestion q;
+        uint8_t src;   // HubSrc of the result as it stands
+        uint8_t mode;  // HubMode of the session
     };
 
     FsFn _fs = nullptr;
@@ -165,7 +167,12 @@ class HubLog {
     bool _remount = false;  // takeRemount()
     uint32_t _failedAt = 0;
     Rec _rec = {};
-    char _line[1600];
+    char _line[2400];
+    // Ergebnis and Richtig of the row being written, and of the round's
+    // last row for the next row's Vorher (#589); _wroteKnown: of _rec.
+    char _curResult[400], _wroteResult[400];
+    char _curRight[200], _wroteRight[200];
+    bool _wroteKnown = false;
 
     static bool _clockKnown() {
         struct tm t;
@@ -252,6 +259,8 @@ class HubLog {
         r.valueCount = v.valueCount;
         r.correct = v.correct;
         r.keyMask = v.keyMask;
+        r.src = v.resultSrc;
+        r.mode = v.mode;
         r.anonymous = r.anonymous || v.anonymous;
         if (!r.hasQ && v.roundQ) {
             r.q = *v.roundQ;
@@ -272,6 +281,7 @@ class HubLog {
 
     void _openRound(const HubView& v, uint32_t now) {
         _rec = {};
+        _wroteKnown = false;
         Rec& r = _rec;
         r.id = v.round;
         r.no = v.roundNo;
@@ -352,6 +362,9 @@ class HubLog {
         _failed = false;
         _rec.written = true;
         _rec.writtenSig = _sig();
+        _wroteKnown = true;
+        memcpy(_wroteResult, _curResult, sizeof(_curResult));
+        memcpy(_wroteRight, _curRight, sizeof(_curRight));
         _lastId = _rec.id;
         _lastSig = _rec.writtenSig;
         if (first) _rounds++;
@@ -481,6 +494,48 @@ class HubLog {
         }
     }
 
+    // Eintrag, Geändert, Vorher, Quelle (#589, docs/glossary.md
+    // "Corrections"): the first row of a round is "Runde", every later one a
+    // "Korrektur" with its time and the value it replaces.
+    void _correction(uint32_t now) {
+        const Rec& r = _rec;
+        char buf[24];
+        _field(r.written ? "Korrektur" : "Runde");
+        buf[0] = 0;
+        if (r.written) {
+            struct tm t;
+            uint32_t s = _elapsedS(now);
+            if (TimeSync::getLocalTime(t))
+                strftime(buf, sizeof(buf), "%H:%M:%S", &t);
+            else
+                snprintf(buf, sizeof(buf), "%lu:%02lu", (unsigned long)(s / 60),
+                         (unsigned long)(s % 60));
+        }
+        _field(buf);
+        const char* was = "";
+        if (r.written && _wroteKnown) {
+            was = strcmp(_curRight, _wroteRight) != 0 ? _wroteRight : _wroteResult;
+            if (!was[0]) was = "keine";
+        }
+        _field(was);
+        _field(_srcName(r.src, r.mode), true);
+    }
+
+    static const char* _srcName(uint8_t src, uint8_t mode) {
+        switch ((HubSrc)src) {
+            case HubSrc::Hub:
+                return "hub";
+            case HubSrc::Teacher:
+                return "teacher";
+            case HubSrc::Tutor:
+                return "tutor";
+            default:
+                break;
+        }
+        if (mode == (uint8_t)HubMode::Direct) return "hub";
+        return mode == (uint8_t)HubMode::Api ? "api" : "console";
+    }
+
     bool _writeRow(uint32_t now) {
         fs::FS* fs = _fs ? _fs() : nullptr;
         if (!fs) return false;
@@ -500,7 +555,8 @@ class HubLog {
             _raw("\xEF\xBB\xBF");  // UTF-8 mark for spreadsheet programs
             _raw(
                 "Uhrzeit;Minute;Runde;Art;Anonym;Anwesend;Abgegeben;Ergebnis;Richtig;"
-                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung\r\n");
+                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung;Eintrag;"
+                "Geändert;Vorher;Quelle\r\n");
         }
         const Rec& r = _rec;
         char buf[400];
@@ -517,22 +573,22 @@ class HubLog {
         _field(buf);
         snprintf(buf, sizeof(buf), "%u", r.answered);
         _field(buf);
-        _result(buf, sizeof(buf));
-        _field(buf);
+        _result(_curResult, sizeof(_curResult));
+        _field(_curResult);
         // Right answer: the direction, with the catalog's text.
         bool right = r.type == game::RoundType::Choice && r.correct >= 1 && r.correct <= 5;
-        buf[0] = 0;
+        _curRight[0] = 0;
         if (right) {
             const char* text = "";
             if (r.hasQ)
                 for (uint8_t k = 1; k <= r.q.count; k++)
                     if (quizSlot(r.q.count, k) == r.correct) text = r.q.answers[k - 1];
             if (text[0])
-                snprintf(buf, sizeof(buf), "%s: %s", _dirName(r.correct), text);
+                snprintf(_curRight, sizeof(_curRight), "%s: %s", _dirName(r.correct), text);
             else
-                snprintf(buf, sizeof(buf), "%s", _dirName(r.correct));
+                snprintf(_curRight, sizeof(_curRight), "%s", _dirName(r.correct));
         }
-        _field(buf);
+        _field(_curRight);
         if (right)
             snprintf(buf, sizeof(buf), "%u", r.counts[r.correct]);
         else
@@ -548,10 +604,11 @@ class HubLog {
                 at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
                                _dirName(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
             _field(buf);
-            _field(r.q.solution, true);
+            _field(r.q.solution);
         } else {
-            _raw(";;;;\r\n");
+            _raw(";;;;;");
         }
+        _correction(now);
         size_t wrote = f.write((const uint8_t*)_line, _len);
         f.close();
         if (wrote != _len) {

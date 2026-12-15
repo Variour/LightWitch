@@ -762,8 +762,9 @@ inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
 // Teacher device as the hub's remote (owner, 2026-12-08, variant A): it shows
 // no round. The keys that act at the hub light white: Buzz, and Left and
 // Right between rounds (another question), the centre key in a round (one
-// stage back); in a closed choice without its answer the answer keys too, in
-// their colours. Each press flashes the column for kTeacherPressShowMs.
+// stage back); in a choice the answer keys too, in their colours (they mark,
+// set, change or take out the right answer, #589). Each press flashes the
+// column for kTeacherPressShowMs.
 inline void renderTeacherKeys(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     auto lit = [&](Key k, Rgb c) {
@@ -777,7 +778,7 @@ inline void renderTeacherKeys(const Participant& p, uint32_t now, Rgb* px) {
     } else {
         lit(Key::Enter, freeKeyRgb());
     }
-    if (!ready && r.type == RoundType::Choice && r.phase == Phase::Closed && !r.correct)
+    if (!ready && r.type == RoundType::Choice)
         for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left})
             if (r.keyMask & (1u << (uint8_t)k))
                 lit(k, scaleRgb(colorRgb((Color)getKeyColor(r.keyColor, (uint8_t)k)), kLevelFree));
