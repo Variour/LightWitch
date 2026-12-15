@@ -699,7 +699,8 @@ insert it before switching the hub on: the hub looks for the card at start.
 
 1. Download the hub's firmware file from the release (table above). Keep its
    name exactly as it is.
-2. Copy it into the top folder of the SD card.
+2. Copy it into the top folder of the SD card with a card reader. A Mac
+   adds a file with the same name and `._` in front; the hub leaves it alone.
 3. Insert the card and switch the hub on.
 4. The display shows "Update von der SD-Karte" with the progress. Leave the
    hub on until it restarts and for 20 s after that. The hub deletes the
