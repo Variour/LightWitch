@@ -312,7 +312,6 @@ struct HubView {
 
     // The hub
     uint32_t fw = 0;
-    bool usbPower = true;
 
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
     char selfName[16] = {};    // this hub's name (display/HubName.h)
@@ -561,6 +560,7 @@ struct HubCmd {
         OwnRoom,
         KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
         CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
+        PowerOff,      // PWR held through the countdown: this hub switches itself off
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

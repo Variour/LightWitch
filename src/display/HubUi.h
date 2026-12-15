@@ -17,6 +17,7 @@
 #include "../mesh/MeshRoute.h"
 #include "../mesh/MeshTestRender.h"
 #include "AaFont.h"
+#include "HubBattery.h"
 #include "HubBoard.h"
 #include "HubGroups.h"
 #include "HubLook.h"
@@ -357,6 +358,15 @@ class HubUi {
     // No USB power at the hub's USB-C port (AXP2101), see HubBoard.
     bool usbPowerLost() { return _board.usbPowerLost(); }
 
+    // After HubCmd PowerOff: switches the board off. Returns only when the
+    // board stayed on; the countdown's screen then goes and the hub runs on.
+    void powerOff() {
+        if (_board.powerOff()) delay(kPowerOffWaitMs);
+        _pwrDownAt = 0;
+        _pwrOffSent = false;
+        _pwrSeq = _pwrSeq + 1;
+    }
+
     // Next command from the touch screen; false when none waits.
     // The name typed for HubCmd GroupNew or GroupRename, once; false when
     // there is none.
@@ -465,6 +475,15 @@ class HubUi {
     static constexpr uint32_t kInputMs = 20;
     static constexpr uint8_t kReleasePolls = 2;
     static constexpr uint32_t kBootLongMs = 800;
+    // The AXP2101 (input task): the PWR key every kPowerKeyMs, the battery
+    // every kBatteryMs. PWR held kPowerOffMs counts down 3, 2, 1 and
+    // switches the hub off (owner, 2026-12-14, #597), before the PMU's own
+    // power-off after Axp2101::kKeyOffS.
+    static constexpr uint32_t kPowerKeyMs = 50;
+    static constexpr uint32_t kBatteryMs = 5000;
+    static constexpr uint32_t kPowerOffMs = 3000;
+    static constexpr uint32_t kPowerOffWaitMs = 1000;  // powerOff(): the power goes before
+    static_assert(kPowerOffMs < HubBoard::kKeyOffMs, "the countdown ends first");
     static constexpr uint32_t kUiIdleMs = 10;
     static constexpr uint32_t kPublishMs = 20;
     static constexpr uint32_t kStatsMs = 60000;
@@ -674,6 +693,16 @@ class HubUi {
     uint8_t _upPolls = 0;
     bool _bootDown = false;
     uint32_t _bootAt = 0;
+    uint32_t _keyAt = 0, _batteryAt = 0;
+    HubBattery _ownBat;
+    // The hub's battery for the screen (_ownBattery), under _mux.
+    HubBattery::State _ownBatShown;
+    // PWR (input task): when it went down (0 = up), the command sent; the
+    // UI task draws a new frame when _pwrSeq moves.
+    volatile uint32_t _pwrDownAt = 0;
+    volatile bool _pwrOffSent = false;
+    volatile uint32_t _pwrSeq = 0;
+    uint32_t _pwrSeen = 0;
     // Written by the tasks, logged by the loop (logStats).
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
@@ -786,6 +815,46 @@ class HubUi {
             _queueInput(
                 {now - _bootAt >= kBootLongMs ? InKind::BootLong : InKind::BootShort, 0, 0, now});
         _bootDown = boot;
+        _samplePower(now);
+    }
+
+    // Input task: the PWR key and the hub's battery on the AXP2101, on the
+    // touch controller's bus.
+    void _samplePower(uint32_t now) {
+        if (now - _keyAt >= kPowerKeyMs) {
+            _keyAt = now;
+            bool down = false, up = false;
+            if (_board.powerKey(down, up) && (down || up)) {
+                // Down and up in one poll: a short press, or let go and
+                // pressed again; either way PWR counts as up.
+                _pwrDownAt = up ? 0 : (now ? now : 1);
+                _pwrSeq = _pwrSeq + 1;
+            }
+            if (_pwrDownAt && !_pwrOffSent && now - _pwrDownAt >= kPowerOffMs) {
+                _pwrOffSent = true;
+                _pwrSeq = _pwrSeq + 1;
+                _push(_cmd(HubCmd::Kind::PowerOff));
+                Logger::i("[hub] PWR held %lu ms: switching off", (unsigned long)kPowerOffMs);
+            }
+        }
+        if (!_batteryAt || now - _batteryAt >= kBatteryMs) {
+            _batteryAt = now ? now : 1;
+            HubBattery::Reading r;
+            if (_board.battery(r)) {
+                _ownBat.feed(r, now);
+                portENTER_CRITICAL(&_mux);
+                _ownBatShown = _ownBat.state();
+                portEXIT_CRITICAL(&_mux);
+            }
+        }
+    }
+
+    // The hub's battery as the input task read it last.
+    HubBattery::State _ownBattery() {
+        portENTER_CRITICAL(&_mux);
+        HubBattery::State b = _ownBatShown;
+        portEXIT_CRITICAL(&_mux);
+        return b;
     }
 
     void _queueInput(const Input& e) {
@@ -881,7 +950,7 @@ class HubUi {
         };
         return (_note[0] && now - _noteAt < kNoteMs + kFrameMs) || running(_identUntil) ||
                running(_weakUntil) || running(_editUntil) || running(_groupFollowUntil) ||
-               (_mesh && _mesh->testActive());
+               (_mesh && _mesh->testActive()) || _pwrDownAt;
     }
 
     // UI task: input, then a frame: at once after input or a changed view,
@@ -891,6 +960,10 @@ class HubUi {
         _takeView();
         const HubView& v = _mine->v;
         _now = now;
+        if (_pwrSeq != _pwrSeen) {
+            _pwrSeen = _pwrSeq;
+            _dirty = true;
+        }
         Input e;
         while (_popInput(e)) {
             if (!_tapWaiting) {
@@ -2080,12 +2153,76 @@ class HubUi {
     }
 
     // Battery: outline, fill by percent, amber when low.
-    void _battery(int16_t x, int16_t y, const HubDev& d) {
+    void _battery(int16_t x, int16_t y, const HubDev& d) { _cell(x, y, d.battery, _low(d), false); }
+
+    // A battery of 22 x 10 px at x/y: filled by percent (game::kNoBattery:
+    // empty), amber when low; a bolt instead of the fill while it charges.
+    void _cell(int16_t x, int16_t y, uint8_t percent, bool low, bool charging) {
         _rect(x, y, 20, 10, _c.muted);
         _fill(x + 20, y + 3, 2, 4, _c.muted);
-        if (d.battery == game::kNoBattery) return;
-        int16_t w = (int16_t)(16 * d.battery / 100);
-        _fill(x + 2, y + 2, w < 1 ? 1 : w, 6, _low(d) ? _c.accent : _c.text2);
+        if (charging) {
+            const float bx = x + 10.0f, by = y + 5.0f;
+            float a[6] = {bx + 1.5f, by - 4, bx - 3, by + 1, bx + 0.5f, by + 1};
+            float b[6] = {bx - 1.5f, by + 4, bx + 3, by - 1, bx - 0.5f, by - 1};
+            _poly(a, 3, _c.accent);
+            _poly(b, 3, _c.accent);
+            return;
+        }
+        if (percent == game::kNoBattery) return;
+        int16_t w = (int16_t)(16 * percent / 100);
+        _fill(x + 2, y + 2, w < 1 ? 1 : w, 6, low ? _c.accent : _c.text2);
+    }
+
+    // The hub's own battery runs low: on battery below
+    // HubView::kLowBattery, or less than HubView::kWarnMin left, as for the
+    // devices.
+    static bool _ownLow(const HubBattery::State& b) {
+        return b.known && b.r.present && !b.r.usb &&
+               (b.r.percent < HubView::kLowBattery ||
+                (b.runtimeMin && b.runtimeMin < HubView::kWarnMin));
+    }
+
+    // The hub's own power for the Strom lines (Hub tab, Info): "Akku 78 % ·
+    // 3:20 h", "Akku 78 %" before the runtime is known, "Kabel, lädt ·
+    // 78 %", "Kabel · 100 %", "Kabel" without a cell.
+    static void _ownPower(const HubBattery::State& b, char* out, size_t len) {
+        if (!b.known) {
+            strlcpy(out, "–", len);
+        } else if (!b.r.present) {
+            strlcpy(out, "Kabel", len);
+        } else if (b.r.usb) {
+            snprintf(out, len, b.r.charging ? "Kabel, lädt · %u %%" : "Kabel · %u %%", b.r.percent);
+        } else if (b.runtimeMin) {
+            char t[16];
+            _runtime(b.runtimeMin, t, sizeof(t));
+            snprintf(out, len, "Akku %u %% · %s", b.r.percent, t);
+        } else {
+            snprintf(out, len, "Akku %u %%", b.r.percent);
+        }
+    }
+
+    // PWR held (owner, 2026-12-14, #597): over every page and sheet 3, 2, 1
+    // on a ring, then the hub switches itself off; letting go ends it.
+    void _drawPowerOff() {
+        _fill(0, 0, W, H, _c.bg);
+        int32_t held = _pwrDownAt ? (int32_t)(_now - _pwrDownAt) : (int32_t)kPowerOffMs;
+        if (held < 0) held = 0;
+        if (_pwrOffSent || held >= (int32_t)kPowerOffMs) {
+            _textC(kFontTitle, W / 2, H / 2, "Der Hub geht aus.", _c.text);
+            return;
+        }
+        const uint8_t left = (uint8_t)((kPowerOffMs - held + 999) / 1000);
+        const uint8_t steps = (uint8_t)((kPowerOffMs + 999) / 1000);
+        _textC(kFontTitle, W / 2, 120, "Ausschalten", _c.text);
+        const int16_t cx = W / 2, cy = 250, out = 84, in = 72;
+        const float part = 360.0f / steps;
+        for (uint8_t i = 0; i < steps; i++)
+            _segment(cx, cy, out, in, i * part + 6, (i + 1) * part - 6,
+                     i < left ? _c.accent : _c.line);
+        char buf[4];
+        snprintf(buf, sizeof(buf), "%u", left);
+        _textC(kFontHuge, cx, cy + 30, buf, _c.text);
+        _textC(kFontBody, W / 2, 390, "Loslassen bricht ab.", _c.muted);
     }
 
     // Signal: four bars by RSSI.
@@ -2129,6 +2266,7 @@ class HubUi {
         }
         _groupFailKnown = true;
         _hitCount = 0;
+        if (_pwrDownAt || _pwrOffSent) return _drawPowerOff();
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
         if (v.call && v.callNo != _callSeen)
@@ -2306,6 +2444,19 @@ class HubUi {
             signal = false;
         }
         const int16_t lx = W - kPad - kHeadLogo;
+        // The hub's own battery left of the logo (owner, 2026-12-14, #597):
+        // its level, a bolt while it charges, the percent beside it; it
+        // opens Info with the logo.
+        // lend: where the rest of the header ends.
+        const HubBattery::State bat = _ownBattery();
+        char pct[8] = "";
+        int16_t batW = 0, pctW = 0;
+        if (bat.known && bat.r.present) {
+            snprintf(pct, sizeof(pct), "%u%%", bat.r.percent);
+            batW = 10 + 22;
+            pctW = 5 + _w(kFontLabel, pct);
+        }
+        int16_t lend = lx - 10 - batW - pctW;
         // The role at first sight (owner, 2026-12-10): a tutor hub's header
         // and tab bar are a light band in ink, a main hub with tutors
         // carries an amber HAUPT tag; the role word takes SITZUNG's place.
@@ -2347,13 +2498,40 @@ class HubUi {
             if (chip) rest += _w(kFontLabel, chip, 1) + 18;
             char name[sizeof(v.selfName) + 4];
             strlcpy(name, v.selfName, sizeof(name));
-            const int16_t room = lx - 10 - x - rest;
+            // The battery takes free room first. The percent gives way to
+            // the name and the whole label, the cell only to the name and
+            // the session's number ("SITZUNG 4711" becomes "4711"). A low
+            // battery keeps its cell.
+            if (batW) {
+                char num[8];
+                snprintf(num, sizeof(num), "%u", v.sessionId);
+                // 3: name whole and the label, 2: name whole and the
+                // session's number, 1: name whole, 0: name cut.
+                auto fit = [&](int16_t end) -> uint8_t {
+                    if (_w(kFontLabel, name) > end - x - rest - 10 - (int16_t)strlen(name))
+                        return 0;
+                    const int16_t after = x + _w(kFontLabel, name, 1) + 10 + rest;
+                    if (after + _w(kFontLabel, buf, 1) <= end) return 3;
+                    if (v.session && after + _w(kFontLabel, num, 1) <= end) return 2;
+                    return 1;
+                };
+                const uint8_t bare = fit(lx - 10);
+                if (pctW && (fit(lend) < bare || !bare)) {
+                    lend += pctW;
+                    pctW = 0;
+                }
+                if (fit(lend) < (bare < 2 ? bare : 2) && !_ownLow(bat)) {
+                    lend += batW;
+                    batW = 0;
+                }
+            }
+            const int16_t room = lend - x - rest;
             // Tracked type is about 1 px wider per character.
             _fitText(kFontLabel, name, room - 10 - (int16_t)strlen(name));
             x += _textL(kFontLabel, x, 26, name, _c.text, 1) + 10;
-            if (v.session && x + _w(kFontLabel, buf, 1) + rest > lx - 10)
+            if (v.session && x + _w(kFontLabel, buf, 1) + rest > lend)
                 snprintf(buf, sizeof(buf), "%u", v.sessionId);
-            label = x + _w(kFontLabel, buf, 1) + rest <= lx - 10;
+            label = x + _w(kFontLabel, buf, 1) + rest <= lend;
             if (!label) x -= 2;
         }
         if (label) x += _textL(kFontLabel, x, 26, buf, ink, 1) + 8;
@@ -2365,7 +2543,12 @@ class HubUi {
         // The card's small logo (or the neutral mark) at the right opens the
         // info sheet (owner, 2026-12-08).
         _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
-        int16_t right = lx - 10;
+        if (batW) {
+            const bool low = _ownLow(bat);
+            _cell(lend + 10, 15, bat.r.percent, low, bat.r.usb && bat.r.charging);
+            if (pctW) _textL(kFontLabel, lend + 10 + 22 + 5, 26, pct, low ? _c.accent : _c.text2);
+        }
+        int16_t right = lend;
         if (v.session && v.logFail) {
             // A row of the session log failed (owner, 2026-12-08); Info says more.
             right -=
@@ -5850,7 +6033,9 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%+d dBm", _mesh->txDbm());
             _infoRow(y, "Sendeleistung", buf, _c.text);
         }
-        _infoRow(y, "Strom", v.usbPower ? "Kabel" : "Akku", _c.text);
+        const HubBattery::State bat = _ownBattery();
+        _ownPower(bat, buf, sizeof(buf));
+        _infoRow(y, "Strom", buf, _ownLow(bat) ? _c.accent : _c.text);
         if (v.cardOffer)
             // S3 hub at a laptop (owner, 2026-12-12): the hub keeps the card
             // until this hands it over; ejecting it there gives it back.
@@ -6297,10 +6482,11 @@ class HubUi {
         const bool atLaptop = v.sdState == 2 || v.cardAtLaptop;
         bool sdAgain = !atLaptop && (!v.sdState || v.logFail);
         // With buttons the logo stays in the header: they fit above the tabs.
+        // Without them it is 44 px high, so the rows down to Laptop fit.
         int16_t ty = kSubY + 6;
         if (!laptop && !sdAgain) {
-            _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 64);
-            ty = kBodyY + 142;
+            _logoOrMark(0, kPad, kBodyY + 52, W - 2 * kPad, 44);
+            ty = kBodyY + 122;
         }
         int16_t y = _wrap(kFontBody, kPad, ty, W - 2 * kPad, 22,
                           "Der Hub steuert die Buzzer per Funk. Sitzung und Quiz startest du hier, "
@@ -6316,6 +6502,10 @@ class HubUi {
                 strlcpy(buf, "fehlt", sizeof(buf));
             _infoRow(y, "Funknetz", buf, v.joinKeyed ? _c.text : _c.accent);
         }
+        // The hub's own battery (#597): the header's battery opens this sheet.
+        const HubBattery::State bat = _ownBattery();
+        _ownPower(bat, buf, sizeof(buf));
+        _infoRow(y, "Strom", buf, _ownLow(bat) ? _c.accent : _c.text);
         // The session log could not write a row (owner, 2026-12-08).
         const char* sd = atLaptop     ? "am Laptop"
                          : !v.sdState ? "keine"
