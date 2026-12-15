@@ -34,7 +34,14 @@ do not.
   a participant in a session: its link answers, it stays a participant (a
   laptop it charges on cannot take it over). A hub shows the program's name
   from `"client":"game-console"` (printable ASCII, up to 23 characters) in its
-  Info sheet. Its reply
+  Einstellungen. `"mode"` (since 2026-12-12, optional) names how the program
+  uses the devices ([glossary](glossary.md), "Modes"): `"presentation"`,
+  `"showtime"` or `"api"`; a quiz console sends `presentation` or `showtime`,
+  any other program `api`. The hub reads `"powerpoint"` as `presentation`,
+  and a hello without a known mode as `api`, or as `showtime` from the
+  client `game-console`. It shows the mode in its header
+  and writes it into the session log's folder name ([hub.md](hub.md),
+  "Session log"). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
@@ -1781,14 +1788,14 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   (average, maximum) and the rows sent per frame. Draw is the time to draw
   the frame, send to compare it with the last one and hand the changed rows
   to SPI, screen from the start of drawing until the last pixel is out.
-  `full` switches between the pages Sitzung, Geräte and Hub, `small` turns a
+  `full` switches between the tabs Sitzung, Regie and Geräte, `small` turns a
   note in the header on and off, `same` draws the same frame again.
   `spiHz` is the panel's SPI clock. The hub draws its own page again
   afterwards.
 - `screen` (hubs): the frame on the screen, 64 pixels of a row per line,
   RGB565 big-endian in base64, top row first:
   `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines).
-  With `"info":true` the frame is the Info sheet, drawn for this; the screen
+  With `"info":true` the frame is Einstellungen (page Hub), drawn for this; the screen
   stays as it is. Read the lines as they come (about 0.5 MB).
 - The link closing ends a running test.
 

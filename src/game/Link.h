@@ -230,6 +230,11 @@ class Link : public Bridge::Listener {
     // The program on the cable, as its `link hello` names it (`client`);
     // "" when it names none.
     const char* client() const { return _client; }
+    // How the program uses the buzzers, as its `link hello` names it
+    // (`mode`, owner 2026-12-12, docs/glossary.md "Modes"): the hub shows it
+    // in its header and the session log writes it.
+    enum class Mode : uint8_t { None, Presentation, Showtime, Api };
+    Mode mode() const { return _mode; }
     // "Laptop trennen" at the hub (owner, 2026-12-08): the link closes now
     // and `link hello` gets `link_closed` for ms.
     void closeFor(uint32_t ms, uint32_t now) {
@@ -367,6 +372,7 @@ class Link : public Bridge::Listener {
     uint32_t _sessionCmds = 0;   // sessionCmds()
     uint32_t _closedUntil = 0;   // closeFor(), 0 = open
     char _client[24] = "";       // client()
+    Mode _mode = Mode::None;     // mode()
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _tiltLineAt = 0;  // the last `tilt` line
@@ -985,6 +991,15 @@ class Link : public Bridge::Listener {
             for (; name[n] && n < sizeof(_client) - 1; n++)
                 _client[n] = name[n] >= 0x20 && name[n] < 0x7F ? name[n] : '?';
             _client[n] = '\0';
+            // How it uses the buzzers; "powerpoint" was the first name of
+            // "presentation" (owner, 2026-12-12).
+            JsonVariantConst mode = o["mode"];
+            const char* m = mode.is<const char*>() ? mode.as<const char*>() : "";
+            _mode = strcmp(m, "presentation") == 0 || strcmp(m, "powerpoint") == 0
+                        ? Mode::Presentation
+                    : strcmp(m, "showtime") == 0 ? Mode::Showtime
+                    : strcmp(m, "api") == 0      ? Mode::Api
+                                                 : Mode::None;
             // A participant in a session keeps its role: the link answers,
             // but the device does not become the bridge (a laptop it charges
             // on, say). Leaving the session restarts it.

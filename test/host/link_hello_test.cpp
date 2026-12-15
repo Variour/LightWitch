@@ -100,6 +100,25 @@ int main() {
     assert(line.find("\"spare\"") != std::string::npos);
     // Room to grow: the reply stays 64 bytes below the limit.
     assert(line.size() + 64 <= kEventLineMax);
+
+    // The mode the program names (docs/usb-link.md); "powerpoint" is read as
+    // Präsentation, anything else as none.
+    assert(link.mode() == Link::Mode::None);
+    struct Case {
+        const char* mode;
+        Link::Mode want;
+    };
+    for (const Case& c :
+         {Case{"presentation", Link::Mode::Presentation},
+          Case{"powerpoint", Link::Mode::Presentation}, Case{"showtime", Link::Mode::Showtime},
+          Case{"api", Link::Mode::Api}, Case{"direct", Link::Mode::None}}) {
+        std::string again = "{\"ns\":\"link\",\"cmd\":\"hello\",\"link\":0,\"id\":2,\"mode\":\"";
+        again += c.mode;
+        again += "\"}\n";
+        for (char ch : again) link.feedByte((uint8_t)ch, now);
+        link.tick(now);
+        assert(link.mode() == c.want);
+    }
     printf("link_hello_test: ok\n");
     return 0;
 }

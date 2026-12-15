@@ -17,12 +17,15 @@ const TICK_MS = 250;
 
 export class GatewayLink extends Emitter {
   // client: the program's name for the gateway's `link hello` (a hub shows
-  // who is on the cable), such as `buzzer-bridge`.
-  constructor(transport, { clock = systemClock, client = null } = {}) {
+  // who is on the cable), such as `buzzer-bridge`. mode: how the program
+  // uses the devices, `presentation`, `showtime` or `api` (docs/usb-link.md;
+  // a hub shows it and logs it).
+  constructor(transport, { clock = systemClock, client = null, mode = null } = {}) {
     super();
     this.transport = transport;
     this.clock = clock;
     this.client = client;
+    this.mode = mode;
     this.refusal = null; // the gateway's answer to a refused hello (msg), until a hello succeeds
     this.state = 'closed'; // closed | handshake | connected
     this.port = null; // transport info from 'open'
@@ -124,7 +127,14 @@ export class GatewayLink extends Emitter {
     this.state = 'handshake';
     this.helloId = this.nextId++;
     this.helloSentAt = this.clock.now();
-    this._write({ ns: 'link', cmd: 'hello', link: 0, ...(this.client ? { client: this.client } : {}), id: this.helloId });
+    this._write({
+      ns: 'link',
+      cmd: 'hello',
+      link: 0,
+      ...(this.client ? { client: this.client } : {}),
+      ...(this.mode ? { mode: this.mode } : {}),
+      id: this.helloId,
+    });
     this.emit('change');
   }
 

@@ -62,6 +62,28 @@ test("says hello on open, ignores boot noise and connects on the reply", async (
   await stop();
 });
 
+test("hello names the program and its mode when given", async () => {
+  const clock = new ManualClock();
+  const t = new Emitter();
+  t.lines = [];
+  t.start = () => {};
+  t.stop = async () => {};
+  t.write = (text) => {
+    for (const l of text.split("\n").filter(Boolean))
+      t.lines.push(JSON.parse(l));
+  };
+  const link = new GatewayLink(t, {
+    clock,
+    client: "game-console",
+    mode: "presentation",
+  });
+  link.start();
+  t.emit("open", { path: "/dev/ttyACM0" });
+  assert.equal(t.lines[0].client, "game-console");
+  assert.equal(t.lines[0].mode, "presentation");
+  await link.stop();
+});
+
 test("hello is repeated until the gateway answers", async () => {
   const { clock, t, stop } = memLink();
   clock.advance(2100);
