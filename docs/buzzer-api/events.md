@@ -92,7 +92,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
 | `battery` | percent, or null |
-| `charging` | boolean |
+| `charging` | boolean: current flows into the battery (at least 20 mA); false on a cable with a full battery |
 | `rssi` | signal at the gateway in dBm |
 | `orientation` | how the buzzer stands: `upright`, `sideways`, `sideways-left`, `flat`, or null |
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |

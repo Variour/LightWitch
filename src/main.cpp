@@ -1289,7 +1289,11 @@ void setup() {
         const auto& bs = battery.status();
         game::Participant::Health h;
         if (bs.present) h.battery = bs.percent;
-        h.charging = bs.present && bs.state == BatteryMonitor::State::Charging;
+        // Charging (fleet::charging); a board whose charger the firmware does
+        // not run goes by external power.
+        h.charging = bs.present && (fleetManager.managesCharger()
+                                        ? fleetManager.charging()
+                                        : bs.state == BatteryMonitor::State::Charging);
         return h;
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });

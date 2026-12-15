@@ -1917,7 +1917,7 @@ class HubUi {
             case HubDev::State::Nearby:
                 return "bereit";
             case HubDev::State::Charging:
-                return "lädt";
+                return "am Kabel";
             case HubDev::State::Standby:
                 return "Ruhe";
             case HubDev::State::Parked:
@@ -2517,7 +2517,7 @@ class HubUi {
             {"in Reichweite", HubDev::State::Nearby, 0},
             {"nicht erreichbar", HubDev::State::Away, 0},
             {"hat gedrückt", HubDev::State::Playing, 1},
-            {"lädt", HubDev::State::Charging, 0},
+            {"am Kabel", HubDev::State::Charging, 0},
             {"richtig", HubDev::State::Playing, 2},
             {"geparkt", HubDev::State::Parked, 0},
             {"falsch", HubDev::State::Playing, 3},
@@ -4755,9 +4755,10 @@ class HubUi {
             _fitText(kFontSmall, fit, W - kPad - (runtime ? 100 : 40) - (nx + 8));
             _textL(kFontSmall, nx + 8, y + 20, fit, d.outdated ? _c.accent : _c.muted);
         }
-        // Battery and signal at the right (owner, 2026-12-08): a device on
-        // the cable charges; USB-MODE only with a computer on its data
-        // lines. On battery the percentage and the runtime left (HubEnergy).
+        // Battery and signal at the right (owner, 2026-12-08): on the cable
+        // LÄDT while current flows into the battery, else VOLL (owner,
+        // 2026-12-15); USB-MODE only with a computer on its data lines. On
+        // battery the percentage and the runtime left (HubEnergy).
         int16_t rx = W - kPad - 12;
         char bat[16] = "";
         if (d.battery != game::kNoBattery) {
@@ -4765,9 +4766,10 @@ class HubUi {
                 _runtime(d.runtimeMin, bat, sizeof(bat));
             else
                 snprintf(bat, sizeof(bat),
-                         d.usbData ? "USB-MODE"
-                         : d.usb   ? "LÄDT"
-                                   : "%u %%",
+                         d.usbData    ? "USB-MODE"
+                         : d.charging ? "LÄDT"
+                         : d.usb      ? "VOLL"
+                                      : "%u %%",
                          d.battery);
         }
         // State line, up to the text at the right.
@@ -4971,10 +4973,11 @@ class HubUi {
             char t[16] = "";
             if (!d->usb && d->runtimeMin) _runtime(d->runtimeMin, t, sizeof(t));
             len += snprintf(buf, sizeof(buf), "Akku %u %%%s%s", d->battery,
-                            d->usbData ? ", USB-MODE"
-                            : d->usb   ? ", lädt"
-                            : t[0]     ? ", noch "
-                                       : "",
+                            d->usbData    ? ", USB-MODE"
+                            : d->charging ? ", lädt"
+                            : d->usb      ? ", voll"
+                            : t[0]        ? ", noch "
+                                          : "",
                             t);
         } else
             len += snprintf(buf, sizeof(buf), "Akku –");
@@ -5161,8 +5164,10 @@ class HubUi {
             char t[16];
             if (d->usbData)
                 snprintf(buf, sizeof(buf), "%u %%, USB-MODE", d->battery);
-            else if (d->usb)
+            else if (d->charging)
                 snprintf(buf, sizeof(buf), "%u %%, lädt", d->battery);
+            else if (d->usb)
+                snprintf(buf, sizeof(buf), "%u %%, voll", d->battery);
             else if (d->runtimeMin) {
                 _runtime(d->runtimeMin, t, sizeof(t));
                 snprintf(buf, sizeof(buf), "%u %%, noch %s", d->battery, t);

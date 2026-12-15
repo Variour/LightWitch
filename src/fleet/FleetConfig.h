@@ -230,6 +230,12 @@ static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from th
 static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
 static constexpr uint8_t kChargeGlowLeds = 3;      // owner (2026-11-10)
+
+// The one rule for "charging" on the devices and the hub (owner,
+// 2026-12-15): at least kFlowMinMa flow into the battery. On the cable
+// without that current the battery counts as full. energy::kNoCurrent
+// (unknown) is below kFlowMinMa.
+inline bool charging(int16_t ibatMa) { return ibatMa >= kFlowMinMa; }
 // Timo (2026-12-09): active and idle, the column breathes calmly in the
 // device's own colours, with no turns to the battery level (R2 shows it).
 // Two dimensions: the brightness sets the bar's width and intensity, from

@@ -805,7 +805,8 @@ class HubSync {
             (uint8_t)((d.teacher ? game::kHubMbTeacher : 0) |
                       (d.anonymous ? game::kHubMbAnonymous : 0) | (d.dark ? game::kHubMbDark : 0) |
                       (d.answered ? game::kHubMbAnswered : 0) | (d.usb ? game::kHubMbUsb : 0) |
-                      (d.outdated ? game::kHubMbOutdated : 0));
+                      (d.outdated ? game::kHubMbOutdated : 0) |
+                      (d.charging ? game::kHubMbCharging : 0));
         e.outcome = d.outcome;
         // Anonymous devices go without name and figure, as on the main hub.
         e.avatar = d.anonymous ? 0 : d.avatar;
@@ -1041,6 +1042,7 @@ class HubSync {
             d.dark = (e.flags & game::kHubMbDark) != 0;
             d.answered = (e.flags & game::kHubMbAnswered) != 0;
             d.usb = (e.flags & game::kHubMbUsb) != 0;
+            d.charging = (e.flags & game::kHubMbCharging) != 0;
             d.outdated = (e.flags & game::kHubMbOutdated) != 0;
             d.outcome = e.outcome;
             d.avatar = e.avatar;

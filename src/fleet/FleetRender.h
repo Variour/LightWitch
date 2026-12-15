@@ -150,8 +150,8 @@ inline uint16_t offTipLevel() {
 
 // Battery level on the column at barLevel(lvl), filling from LED1, red at
 // LED1 to green at the USB-C end (columnFine), status dot at barLevel(lvl)
-// in the colour of the level's last LED. While the battery charges with at
-// least kFlowMinMa, the level shows at chargeFillLevel(lvl) and its last
+// in the colour of the level's last LED. While the battery charges
+// (charging()), the level shows at chargeFillLevel(lvl) and its last
 // kChargeGlowLeds LEDs glow up together to chargeGlowLevel(lvl) once per
 // kTipGlowMs.
 inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px, uint8_t lvl) {
@@ -159,10 +159,10 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* 
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     if (n == 0) return;
-    bool charging = ibatMa >= kFlowMinMa;
-    uint16_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
+    bool flows = charging(ibatMa);
+    uint16_t fill = flows ? chargeFillLevel(lvl) : barLevel(lvl);
     for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnFine(i, fill);
-    if (charging) {
+    if (flows) {
         uint16_t w = softPulse(now, kTipGlowMs, 0, 256);
         uint16_t glow = chargeGlowLevel(lvl);
         uint8_t from = n > kChargeGlowLeds ? (uint8_t)(n - kChargeGlowLeds) : 0;
@@ -174,14 +174,15 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* 
 
 // LEDs switched off with a key, on USB: the level on the column at
 // offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
-// USB-C end (Timo, 2026-11-09). While charging, the last LED of the level
-// pulses up to offTipLevel(). Ring and status dot stay dark.
-inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, RgbFine* px) {
+// USB-C end (Timo, 2026-11-09). While the battery charges (charging()), the
+// last LED of the level pulses up to offTipLevel(). Ring and status dot stay
+// dark.
+inline void renderOffLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px) {
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnFine(i, offLevel());
-    if (charging && n > 0)
+    if (charging(ibatMa) && n > 0)
         px[columnLedFromLed1(n - 1)] =
             blendFine(columnFine(n - 1, offLevel()), columnFine(n - 1, offTipLevel()),
                       softPulse(now, kTipGlowMs, 0, 256));

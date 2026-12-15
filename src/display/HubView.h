@@ -44,6 +44,7 @@ struct HubDev {
     bool answered;    // the open round has its value
     uint8_t outcome;  // resolved round: 0 none, 1 right, 2 wrong, 3 no answer
     bool usb;
+    bool charging;    // on the cable with current into the battery (fleet::charging)
     uint8_t battery;  // percent, game::kNoBattery = unknown
     int8_t rssi;
     uint8_t lage;     // game::Lage it stands in, 0 = unknown

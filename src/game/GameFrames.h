@@ -696,6 +696,7 @@ static constexpr uint8_t kHubMbDark = 1 << 2;
 static constexpr uint8_t kHubMbAnswered = 1 << 3;
 static constexpr uint8_t kHubMbUsb = 1 << 4;
 static constexpr uint8_t kHubMbOutdated = 1 << 5;
+static constexpr uint8_t kHubMbCharging = 1 << 6;  // since 2026-12-15
 
 struct __attribute__((packed)) HubMember {
     uint8_t mac[6];

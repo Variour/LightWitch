@@ -533,6 +533,10 @@ class FleetManager {
     bool parked() const { return _parked; }
     // On USB power (a Buzzerboard's charger reports it).
     bool usbPowered() const { return _usb(); }
+    // The firmware runs the charger and measures the battery current.
+    bool managesCharger() const { return _managed(); }
+    // Current flows into the battery (fleet::charging).
+    bool charging() const { return _managed() && fleet::charging(_ibatMa()); }
     // Auto-update is on and this build installs releases.
     bool autoUpdateOn() const { return kAutoUpdateBuild && _autoUpdate; }
     // The hub's displays, drawn over a game session too: identify, pairing
@@ -577,7 +581,7 @@ class FleetManager {
             return;
         } else if (_offLevel()) {
             fleet::RgbFine f[game::kLedCount];
-            fleet::renderOffLevel(_batteryPercent(), _charge == fleet::Charge::Charging, now, f);
+            fleet::renderOffLevel(_batteryPercent(), _ibatMa(), now, f);
             _showFine(f);
             return;
         } else if (_ps.state() == fleet::State::Charging && !_weakNow() && !_ledsSwitchedOff()) {
