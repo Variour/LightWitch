@@ -108,7 +108,8 @@ class Participant {
         Phase phase = Phase::Closed;
         uint16_t keyMask = 0;
         uint8_t keyColor[5] = {};
-        uint8_t min = 0, max = 0, redMax = 0, greenMin = 0;
+        uint8_t min = 0, max = 0;
+        uint8_t look = 0;  // how the column shows a scale (QuizState scaleLook)
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
@@ -274,6 +275,8 @@ class Participant {
                     _onMarks(d, len);
                 else if (h.type == kMsgQuizShow)
                     _onShow(d, len);
+                else if (h.type == kMsgQuizPalette)
+                    _onPalette(d, len);
                 else if (h.type == kMsgQuizScene)
                     _onScene(d, len);
                 else if (h.type == kMsgQuizEffect)
@@ -815,6 +818,17 @@ class Participant {
         return count ? &_show.layers[from] : nullptr;
     }
 
+    // The colour of value idx (0 = min) of the running scale: the round's
+    // own colour once its QuizPalette arrived, else the default colour
+    // (scaleDefaultRgb()).
+    Rgb scaleColor(uint8_t idx) const {
+        uint8_t steps = _round.max >= _round.min ? (uint8_t)(_round.max - _round.min + 1) : 1;
+        if ((_round.look & kScaleOwnColors) && _paletteKnown && _palette.roundId == _round.id &&
+            idx < _palette.count)
+            return {_palette.rgb[idx][0], _palette.rgb[idx][1], _palette.rgb[idx][2]};
+        return scaleDefaultRgb(_round.min == 0, steps, idx);
+    }
+
     // The scene look at rest (QuizScene): no round other than idle runs.
     bool lookShown() const {
         return _lookCount > 0 && _round.known && _round.type == RoundType::Idle;
@@ -976,6 +990,8 @@ class Participant {
     // Scenes and direct mode.
     QuizShowMsg _show{};  // the last QuizShow frame
     bool _showKnown = false;
+    QuizPaletteMsg _palette{};  // the last QuizPalette frame
+    bool _paletteKnown = false;
     ShowLayer _look[kShowLayersMax] = {};
     uint8_t _lookCount = 0;
     bool _lookKnown = false;  // _lookGen holds the newest look taken
@@ -1194,8 +1210,7 @@ class Participant {
             memcpy(_round.keyColor, m.keyColor, sizeof(_round.keyColor));
             _round.min = m.scaleMin;
             _round.max = m.scaleMax;
-            _round.redMax = m.redMax;
-            _round.greenMin = m.greenMin;
+            _round.look = m.scaleLook;
             bool winnerWrong = (m.h.flags & kStateWinnerWrong) != 0;
             if (m.winner != _round.winner || m.correct != _round.correct ||
                 winnerWrong != _round.winnerWrong)
@@ -1415,6 +1430,13 @@ class Participant {
         _showKnown = true;
     }
 
+    void _onPalette(const uint8_t* d, size_t len) {
+        QuizPaletteMsg m;
+        if (!decodeFrame(d, len, kMsgQuizPalette, m)) return;
+        _palette = m;
+        _paletteKnown = true;
+    }
+
     // A scene or effect frame names this device: kTargetAll (every device
     // but the teacher device), or its number in the targets.
     bool _targeted(uint8_t flags, const uint8_t* map, uint8_t mapBytes) const {
@@ -1589,9 +1611,8 @@ class Participant {
         return m.stateSeq == r.seq && m.roundType == (uint8_t)r.type &&
                m.phase == (uint8_t)r.phase && m.keyMask == r.keyMask &&
                memcmp(m.keyColor, r.keyColor, sizeof(r.keyColor)) == 0 && m.scaleMin == r.min &&
-               m.scaleMax == r.max && m.redMax == r.redMax && m.greenMin == r.greenMin &&
-               m.winner == r.winner && m.correct == r.correct &&
-               m.hold == holdByte(r.hold, r.allow) &&
+               m.scaleMax == r.max && m.scaleLook == r.look && m.winner == r.winner &&
+               m.correct == r.correct && m.hold == holdByte(r.hold, r.allow) &&
                ((m.h.flags & kStateFirstOnly) != 0) == r.firstOnly &&
                ((m.h.flags & kStateWinnerWrong) != 0) == r.winnerWrong &&
                ((m.h.flags & kStateRainbow) != 0) == r.rainbow &&

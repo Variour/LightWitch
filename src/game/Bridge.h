@@ -137,7 +137,12 @@ class Bridge {
         Phase phase = Phase::Closed;
         uint16_t keyMask = 0;
         uint8_t keyColor[5] = {};
-        uint8_t min = 0, max = 0, redMax = 0, greenMin = 0;
+        uint8_t min = 0, max = 0;
+        // Owner (2026-11-14, "LED-Leiste"): how the column shows a scale
+        // (QuizState scaleLook); with kScaleOwnColors one colour per value,
+        // min first (QuizPalette).
+        uint8_t look = 0;
+        uint8_t colors[kScaleMaxSteps][3] = {};
         bool hasOpenIn = false;
         uint16_t openInMs = 0;
         uint16_t winner = 0;
@@ -406,8 +411,8 @@ class Bridge {
             memcpy(r.keyColor, c.keyColor, sizeof(r.keyColor));
             r.min = c.min;
             r.max = c.max;
-            r.redMax = c.redMax;
-            r.greenMin = c.greenMin;
+            r.look = c.look;
+            memcpy(r.colors, c.colors, sizeof(r.colors));
             r.winner = c.winner;
             r.correct = c.correct;
             r.hold = c.hold;
@@ -441,12 +446,12 @@ class Bridge {
         }
         if (c.type != r.type || c.keyMask != r.keyMask ||
             memcmp(c.keyColor, r.keyColor, sizeof(r.keyColor)) != 0 || c.min != r.min ||
-            c.max != r.max || c.redMax != r.redMax || c.greenMin != r.greenMin ||
-            c.hold != r.hold || c.allow != r.allow || c.firstOnly != r.firstOnly ||
-            c.rainbow != r.rainbow || c.anonymous != r.anonymous || c.ended != r.ended ||
-            !_sameInput(c, r) || c.tilt != r.tilt || c.hasStart != r.hasStart ||
-            c.start != r.start || !_sameShow(c, r) ||
-            (c.pick && c.type == RoundType::Move) != r.pick ||
+            c.max != r.max || c.look != r.look ||
+            memcmp(c.colors, r.colors, sizeof(r.colors)) != 0 || c.hold != r.hold ||
+            c.allow != r.allow || c.firstOnly != r.firstOnly || c.rainbow != r.rainbow ||
+            c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
+            c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start ||
+            !_sameShow(c, r) || (c.pick && c.type == RoundType::Move) != r.pick ||
             (r.pick && (c.pickCount != r.pickCount || c.pickCols != r.pickCols)))
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
@@ -1020,7 +1025,9 @@ class Bridge {
         Phase phase = Phase::Closed;
         uint16_t keyMask = 0;
         uint8_t keyColor[5] = {};
-        uint8_t min = 0, max = 0, redMax = 0, greenMin = 0;
+        uint8_t min = 0, max = 0;
+        uint8_t look = 0;                        // QuizState scaleLook
+        uint8_t colors[kScaleMaxSteps][3] = {};  // with kScaleOwnColors
         uint16_t winner = 0;
         uint8_t correct = 0;
         Hold hold = Hold::Frei;
@@ -1410,6 +1417,18 @@ class Bridge {
         }
     }
 
+    // The colours of a scale with colours of its own, one per value.
+    void _sendPalette() {
+        QuizPaletteMsg pm{};
+        _fillHeader(pm.h, kMsgQuizPalette);
+        pm.session = _session;
+        pm.roundId = _round.id;
+        uint8_t n = _round.max >= _round.min ? (uint8_t)(_round.max - _round.min + 1) : 0;
+        pm.count = n <= kScaleMaxSteps ? n : kScaleMaxSteps;
+        memcpy(pm.rgb, _round.colors, (size_t)pm.count * 3);
+        _send(&pm, paletteFrameLen(pm));
+    }
+
     // After each QuizState: the devices in direct mode, a share of their
     // pictures, every beat and hold; with companions also the round's
     // display rules and every scene look.
@@ -1585,8 +1604,8 @@ class Bridge {
         memcpy(m.keyColor, _round.keyColor, sizeof(m.keyColor));
         m.scaleMin = _round.min;
         m.scaleMax = _round.max;
-        m.redMax = _round.redMax;
-        m.greenMin = _round.greenMin;
+        m.scaleLook = _round.look;
+        m.spare = 0;
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);
@@ -1634,6 +1653,7 @@ class Bridge {
             rm.roundId = _round.id;
             _send(&rm, sizeof(rm));
         }
+        if ((_round.look & kScaleOwnColors) && companions) _sendPalette();
         _sendScenes(now, companions);
 
         _lastStateAt = now;

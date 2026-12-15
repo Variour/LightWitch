@@ -206,15 +206,105 @@ inline ColumnSpan scaleGroup(uint8_t steps, bool fromZero, uint8_t v) {
     return columnGroup(kZones.columnCount, steps, fromZero, v);
 }
 
+// Where value idx (0 = min) of a scale of steps values lights on the column
+// (owner, 2026-11-14, "LED-Leiste: Werte verteilen"). Up to one value per
+// LED: its group of LEDs (scaleGroup()), near none. With more values (up to
+// kScaleMaxSteps) a value sits at idx * (LEDs - 1) / (steps - 1): at is the
+// nearest LED, near the neighbour on the value's side while the value lies
+// between two LEDs (kNoLed when it sits on one).
+struct ScaleSpot {
+    ColumnSpan at;
+    uint8_t near;
+};
+inline ScaleSpot scaleSpot(uint8_t steps, bool fromZero, uint8_t idx) {
+    uint8_t count = kZones.columnCount;
+    if (steps <= count) return {scaleGroup(steps, fromZero, idx), kNoLed};
+    uint32_t num = (uint32_t)idx * (count - 1u), den = steps - 1u;
+    uint8_t lo = (uint8_t)(num / den);
+    uint32_t rem = num % den;
+    if (rem == 0) return {{lo, (uint8_t)(lo + 1)}, kNoLed};
+    bool up = 2u * rem >= den;
+    uint8_t at = up ? (uint8_t)(lo + 1) : lo;
+    return {{at, (uint8_t)(at + 1)}, up ? lo : (uint8_t)(lo + 1)};
+}
+
+// The value (0 = min) column LED n shows in the dark scale: its group's, or
+// with more values than LEDs the value nearest to the LED.
+inline uint8_t scaleValueAt(uint8_t steps, bool fromZero, uint8_t n) {
+    uint8_t count = kZones.columnCount;
+    if (steps <= count) return columnValueAt(count, steps, fromZero, n);
+    return (uint8_t)(((uint32_t)n * (steps - 1u) * 2u + (count - 1u)) / (2u * (count - 1u)));
+}
+
+// The column of a scale (owner, 2026-11-14, "LED-Leiste: Darstellung"):
+// every value glows very dark in its colour (kLevelScale, Participant::
+// scaleColor()); with gaps the first LED of each group of two or more LEDs
+// stays dark. Value shown (0 = min, kNoValue = none) lights at level in top:
+// alone with mark, else with every value below it in its own colour, where
+// the 0 of a scale from 0 lights only while it is the value. With more
+// values than LEDs (scaleSpot()) the neighbour on the value's side lights at
+// kLevelBetween of kLevelSelect; filling lights every LED up to the value.
+inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint8_t level, bool rev,
+                              Rgb* px) {
+    const Participant::Round& r = p.round();
+    if (r.max < r.min) return;
+    uint8_t steps = (uint8_t)(r.max - r.min + 1);
+    uint8_t count = kZones.columnCount;
+    bool zero = r.min == 0;
+    bool grouped = steps <= count;
+    bool gaps = grouped && (r.look & kScaleGaps) != 0;
+    auto gap = [&](ColumnSpan g, uint8_t n) {
+        return gaps && g.end - g.first >= 2 && n == g.first;
+    };
+    for (uint8_t n = 0; n < count; n++) {
+        uint8_t v = scaleValueAt(steps, zero, n);
+        bool dark = gaps && gap(scaleGroup(steps, zero, v), n);
+        px[kZones.columnLed(n, rev)] = dark ? Rgb{} : scaleRgb(p.scaleColor(v), kLevelScale);
+    }
+    if (shown == kNoValue || shown >= steps) return;
+    auto light = [&](ColumnSpan g, Rgb c) {
+        for (uint8_t n = g.first; n < g.end && n < count; n++)
+            if (!gap(g, n)) px[kZones.columnLed(n, rev)] = c;
+    };
+    ScaleSpot s = scaleSpot(steps, zero, shown);
+    Rgb between = scaleRgb(top, (uint8_t)((uint16_t)level * kLevelBetween / kLevelSelect));
+    if (r.look & kScaleMark) {
+        light(s.at, scaleRgb(top, level));
+        if (s.near != kNoLed) px[kZones.columnLed(s.near, rev)] = between;
+        return;
+    }
+    if (grouped) {
+        for (uint8_t v = zero ? 1 : 0; v < shown; v++)
+            light(scaleGroup(steps, zero, v), scaleRgb(p.scaleColor(v), level));
+        light(s.at, scaleRgb(top, level));
+        return;
+    }
+    // Filling with more values than LEDs: every LED up to the value lights,
+    // the upper one of two around it at kLevelBetween.
+    uint8_t lo = s.near != kNoLed && s.near < s.at.first ? s.near : s.at.first;
+    for (uint8_t n = 0; n < lo; n++)
+        px[kZones.columnLed(n, rev)] = scaleRgb(p.scaleColor(scaleValueAt(steps, zero, n)), level);
+    px[kZones.columnLed(lo, rev)] = scaleRgb(top, level);
+    if (s.near != kNoLed) px[kZones.columnLed((uint8_t)(lo + 1), rev)] = between;
+}
+
+// The level of a scale's own value: kLevelSelect, pulsing down to
+// kLevelBetween until the bridge confirms it (proposal 11).
+inline uint8_t scaleSelectLevel(const Participant& p, uint32_t now) {
+    return kPulseUntilConfirmed && p.value() != kNoValue && !p.confirmed()
+               ? softPulse(now, kPulsePeriodMs, kLevelBetween, kLevelSelect)
+               : kLevelSelect;
+}
+
 // A scale of kRainbowSteps steps in the rainbow colours (owner, 2026-11-10;
 // step 1 where the column starts in reading direction), each step on its
-// group of LEDs (scaleGroup()). Open: the whole column shows the rainbow at
-// kLevelDimmed and the chosen step shows like a chosen answer, white until
-// confirmed, then pulsing toward its colour, with the ring in its colour.
-// Result (`correct`): the right step pulses between white and its colour. On
-// the right step the device celebrates and the ring shows the right result;
-// one step off the own step shows in its colour and the ring pulses once;
-// further off the own step shows in kWrongRgb.
+// group of LEDs (scaleGroup()), shown like every scale (renderScaleColumn(),
+// marking unless the round fills). The chosen step shows like a chosen
+// answer, white until confirmed, then pulsing toward its colour, with the
+// ring in its colour. Result (`correct`): the right step pulses between
+// white and its colour. On the right step the device celebrates and the
+// ring shows the right result; one step off the own step shows in its colour
+// and the ring pulses once; further off the own step shows in kWrongRgb.
 inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
@@ -222,20 +312,19 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     uint8_t val = p.value();
     int own = val != kNoValue && val >= 1 && val <= kRainbowSteps ? val - 1 : -1;
     auto group = [&](int v) { return scaleGroup(kRainbowSteps, false, (uint8_t)v); };
-    for (uint8_t n = 0; n < kZones.columnCount; n++)
-        px[kZones.columnLed(n, rev)] = scaleRgb(
-            kRainbow[columnValueAt(kZones.columnCount, kRainbowSteps, false, n)], kLevelDimmed);
+    renderScaleColumn(p, kNoValue, {}, 0, rev, px);
     if (r.phase == Phase::Closed && r.correct >= 1 && r.correct <= kRainbowSteps) {
         int right = r.correct - 1;
         int off = own < 0 ? 0xFF : (own > right ? own - right : right - own);
         uint32_t t = now - r.resultMs;
         if (off == 0 && t < kCelebrateMs) return renderCelebration(t, rev, px);
         if (own >= 0 && off > 0)
-            fillGroup(kZones, px, group(own), off == 1 ? kRainbow[own] : kWrongRgb, rev);
-        fillGroup(
-            kZones, px, group(right),
-            blendRgb(colorRgb(Color::White), kRainbow[right], softPulse(t, kPulsePeriodMs, 0, 255)),
-            rev);
+            fillGroup(kZones, px, group(own), off == 1 ? p.scaleColor((uint8_t)own) : kWrongRgb,
+                      rev);
+        fillGroup(kZones, px, group(right),
+                  blendRgb(colorRgb(Color::White), p.scaleColor((uint8_t)right),
+                           softPulse(t, kPulsePeriodMs, 0, 255)),
+                  rev);
         if (off == 0)
             renderResultRing(RingResult::Right, t, px);
         else if (off == 1 && t < kCelebrateRunMs)
@@ -250,8 +339,9 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
         if (p.confirmEnter() && own >= 0) px[logicalLed(l, Key::Enter)] = freeKeyRgb();
     }
     if (own < 0) return;
-    fillGroup(kZones, px, group(own), chosenKeyRgb(p, kRainbow[own], now), rev);
-    if (p.confirmed()) fillRing(kZones, px, kRainbow[own]);
+    Rgb c = p.scaleColor((uint8_t)own);
+    renderScaleColumn(p, (uint8_t)own, chosenKeyRgb(p, c, now), kLevelSelect, rev, px);
+    if (p.confirmed()) fillRing(kZones, px, c);
 }
 
 // A block of the quiz ended (owner, 2026-11-28; idle with kStateEnded): the
@@ -265,32 +355,21 @@ inline void renderEnded(const Participant& p, uint32_t now, Rgb* px) {
     fillRing(kZones, px, scaleRgb(colorRgb(Color::White), kLevelDimmed));
 }
 
-// Proposal 4: the zone colour of scale value v.
-inline Color zoneColor(const Participant::Round& r, uint8_t v) {
-    return v <= r.redMax ? Color::Red : v >= r.greenMin ? Color::Green : Color::Yellow;
-}
-
 // A scale with tilt as the source, open (owner, 2026-11-10): the whole
-// column glows dimmed in the colour of the own value (its rainbow step, or
-// its zone colour), the value's group of LEDs in white marks its place, and
-// the ring takes the colour once the bridge confirmed the value. Dark until
-// the first reading.
+// column glows dimmed in the colour of the own value
+// (Participant::scaleColor()), the value's LEDs in white mark its place
+// (scaleSpot()), and the ring takes the colour once the bridge confirmed the
+// value. Dark until the first reading.
 inline void renderTilt(const Participant& p, Rgb* px) {
     const Participant::Round& r = p.round();
     uint8_t val = p.value();
     if (val == kNoValue || r.max < r.min || val < r.min || val > r.max) return;
     bool rev = columnReversed(p.inputLage());
-    Rgb c;
-    ColumnSpan at;
-    if (r.rainbow && val >= 1 && val <= kRainbowSteps) {
-        c = kRainbow[val - 1];
-        at = scaleGroup(kRainbowSteps, false, (uint8_t)(val - 1));
-    } else {
-        c = colorRgb(zoneColor(r, val));
-        at = scaleGroup((uint8_t)(r.max - r.min + 1), r.min == 0, (uint8_t)(val - r.min));
-    }
+    uint8_t idx = (uint8_t)(val - r.min);
+    Rgb c = p.scaleColor(idx);
+    ScaleSpot at = scaleSpot((uint8_t)(r.max - r.min + 1), r.min == 0, idx);
     fillColumn(kZones, px, kZones.columnCount, scaleRgb(c, kLevelDimmed), rev);
-    fillGroup(kZones, px, at, colorRgb(Color::White), rev);
+    fillGroup(kZones, px, at.at, colorRgb(Color::White), rev);
     if (p.confirmed()) fillRing(kZones, px, c);
 }
 
@@ -697,10 +776,10 @@ inline void renderLayer(const Participant& p, const ShowLayer& y, bool inRound, 
             if (y.level == kShowOwnValue) {
                 uint8_t v = p.value() != kNoValue ? p.value() : p.scaleStart();
                 if (v == kNoValue || r.max < r.min || v < r.min || v > r.max) return;
-                // The scale's own fill (scaleGroup()).
-                ColumnSpan g =
-                    scaleGroup((uint8_t)(r.max - r.min + 1), r.min == 0, (uint8_t)(v - r.min));
-                return fillColumn(kZones, px, g.end, c, rev);
+                // The scale's own fill (scaleSpot()).
+                ScaleSpot g =
+                    scaleSpot((uint8_t)(r.max - r.min + 1), r.min == 0, (uint8_t)(v - r.min));
+                return fillColumn(kZones, px, g.at.end, c, rev);
             }
             return columnLevel(kZones, px, f * kZones.columnCount, c, rev);
         }
@@ -905,9 +984,6 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
     Lage l = p.inputLage();
     bool rev = columnReversed(l);
     uint8_t val = p.value();
-    uint8_t inputLevel = (kPulseUntilConfirmed && val != kNoValue && !p.confirmed())
-                             ? pulseLevel(now)
-                             : kLevelBright;
     auto inMask = [&](Key k) { return (r.keyMask & (1u << (uint8_t)k)) != 0; };
     // The round's display rules for the device's state; an anonymous round
     // with its resolution keeps the house style.
@@ -957,13 +1033,12 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
                 // Before the first tap a start value shows steadily (link `start`).
                 uint8_t shown = val != kNoValue ? val : p.scaleStart();
                 if (shown != kNoValue && r.max >= r.min && shown >= r.min && shown <= r.max) {
-                    uint8_t steps = (uint8_t)(r.max - r.min + 1);
-                    Color zone = zoneColor(r, shown);  // proposal 4
-                    // Filled up to the value's group (owner, 2026-11-14).
-                    fillColumn(
-                        kZones, px, scaleGroup(steps, r.min == 0, (uint8_t)(shown - r.min)).end,
-                        scaleRgb(colorRgb(zone), val != kNoValue ? inputLevel : kLevelBright), rev);
-                    if (p.confirmed()) fillRing(kZones, px, colorRgb(zone));
+                    uint8_t idx = (uint8_t)(shown - r.min);
+                    Rgb c = p.scaleColor(idx);
+                    renderScaleColumn(p, idx, c, scaleSelectLevel(p, now), rev, px);
+                    if (p.confirmed()) fillRing(kZones, px, c);
+                } else {
+                    renderScaleColumn(p, kNoValue, {}, 0, rev, px);
                 }
                 break;
             }

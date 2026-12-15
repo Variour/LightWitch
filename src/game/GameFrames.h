@@ -45,6 +45,8 @@ static constexpr uint8_t kMsgQuizLooks = 64;
 static constexpr uint8_t kMsgQuizTilt = 65;
 // Several hubs on one mesh (HubSync*Msg below):
 static constexpr uint8_t kMsgHubSync = 66;
+// The colours of a scale round with colours of its own:
+static constexpr uint8_t kMsgQuizPalette = 67;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -87,6 +89,15 @@ static constexpr uint8_t kStateTilt = 1 << 6;
 // carries the start value.
 static constexpr uint8_t kStateStart = 1 << 7;
 
+// QuizState scaleLook (owner, 2026-11-14, "LED-Leiste: Darstellung"): how
+// the column shows a scale. kScaleMark: only the own value lights (else
+// every value up to it, "fill"). kScaleGaps: the first LED of each group of
+// two or more stays dark. kScaleOwnColors: the round has colours of its own
+// (QuizPalette); until they arrive the device shows the default colours.
+static constexpr uint8_t kScaleMark = 1 << 0;
+static constexpr uint8_t kScaleGaps = 1 << 1;
+static constexpr uint8_t kScaleOwnColors = 1 << 2;
+
 // QuizInvite flag: the console asks every player to choose name or
 // anonymous now (owner, 2026-12-04); a member offers the choice only then.
 static constexpr uint8_t kInviteAskChoice = 1 << 0;
@@ -121,8 +132,8 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t keyColor[5];  // 4-bit Color per key: byte k = key 2k low nibble, 2k+1 high nibble
     uint8_t scaleMin;
     uint8_t scaleMax;
-    uint8_t redMax;
-    uint8_t greenMin;
+    uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
+    uint8_t spare;         // 0
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
@@ -364,6 +375,24 @@ struct __attribute__((packed)) QuizShowMsg {
 static constexpr size_t kQuizShowHeadLen = offsetof(QuizShowMsg, layers);
 static_assert(kQuizShowHeadLen == 23, "QuizShowMsg layout");
 static_assert(sizeof(QuizShowMsg) == 219, "QuizShowMsg layout");
+
+// Bridge -> devices, right after each QuizState of a scale with colours of
+// its own (link `game round` field colors): one colour per value, min first,
+// each raised to full strength (fullRgb()).
+struct __attribute__((packed)) QuizPaletteMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint16_t roundId;
+    uint8_t count;  // values, at most kScaleMaxSteps
+    uint8_t rgb[kScaleMaxSteps][3];
+};
+static constexpr size_t kQuizPaletteHeadLen = offsetof(QuizPaletteMsg, rgb);
+static_assert(kQuizPaletteHeadLen == 17, "QuizPaletteMsg layout");
+static_assert(sizeof(QuizPaletteMsg) == 140, "QuizPaletteMsg layout");
+
+inline size_t paletteFrameLen(const QuizPaletteMsg& m) {
+    return kQuizPaletteHeadLen + (size_t)(m.count <= kScaleMaxSteps ? m.count : kScaleMaxSteps) * 3;
+}
 
 inline uint8_t showLayerCount(const uint8_t* count) {
     uint8_t n = 0;
@@ -784,7 +813,8 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizEffectMsg) <= kMaxFrameLen && sizeof(QuizLedsMsg) <= kMaxFrameLen &&
                   sizeof(QuizDirectMsg) <= kMaxFrameLen && sizeof(QuizRawMsg) <= kMaxFrameLen &&
                   sizeof(QuizLocalMsg) <= kMaxFrameLen && sizeof(QuizMarksMsg) <= kMaxFrameLen &&
-                  sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen,
+                  sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen &&
+                  sizeof(QuizPaletteMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(HubStateMsg) <= kMaxFrameLen && sizeof(HubMembersMsg) <= kMaxFrameLen &&
@@ -796,7 +826,7 @@ inline bool isQuizType(uint8_t type) {
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
            (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal ||
            type == kMsgQuizMarks || type == kMsgQuizSound || type == kMsgQuizLooks ||
-           type == kMsgQuizTilt || type == kMsgHubSync;
+           type == kMsgQuizTilt || type == kMsgHubSync || type == kMsgQuizPalette;
 }
 
 // Framing: the length of the part of a frame this firmware knows, 0 when
@@ -807,7 +837,8 @@ inline bool isQuizType(uint8_t type) {
 // QuizScene, QuizEffect and QuizDirect their head plus mapBytes target bytes,
 // QuizRaw its head plus count events (1 to kRawDepth), QuizLocal its head
 // plus count entries (1 to kLocalPerFrame), QuizTilt x and y within
-// -100..100, HubSync the head of its kind (hubSyncMinLen). A frame may be
+// -100..100, HubSync the head of its kind (hubSyncMinLen), QuizPalette its
+// head plus 3 bytes per value (count at most kScaleMaxSteps). A frame may be
 // longer: later versions of the module add fields at the end
 // (docs/protocol.md, "Modules"), and receivers skip them.
 inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
@@ -902,6 +933,11 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         }
         case kMsgHubSync:
             return len >= sizeof(HubSyncHead) ? hubSyncMinLen(d[offsetof(HubSyncHead, kind)]) : 0;
+        case kMsgQuizPalette: {
+            if (len < kQuizPaletteHeadLen) return 0;
+            uint8_t count = d[offsetof(QuizPaletteMsg, count)];
+            return count <= kScaleMaxSteps ? kQuizPaletteHeadLen + (size_t)count * 3 : 0;
+        }
         case kMsgQuizTilt: {
             if (len < sizeof(QuizTiltMsg)) return 0;
             int8_t x = (int8_t)d[offsetof(QuizTiltMsg, x)], y = (int8_t)d[offsetof(QuizTiltMsg, y)];

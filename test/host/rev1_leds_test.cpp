@@ -113,7 +113,7 @@ void waves() {
 
 // The column's 21 places spread over 24 LEDs with the same rule as on rev 2.
 void column() {
-    for (uint8_t steps = 2; steps <= kScaleMaxSteps; steps++)
+    for (uint8_t steps = 2; steps <= kZones.columnCount; steps++)
         for (bool zero : {false, true}) {
             uint8_t end = 0;
             for (uint8_t v = 0; v < steps; v++) {

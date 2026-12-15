@@ -97,9 +97,13 @@ static constexpr uint32_t kScaleRepeatMs = 120;
 // Owner (2026-11-14, "LED-Leiste: eine Logik für beide Boards"): the column
 // counts kColumnValues places (0-20), on every board. Rev 2 shows them one per
 // LED; rev 1 spreads them over its 24 column LEDs (columnGroup(),
-// LedEffects.h). A scale has at most kColumnValues steps (max - min + 1).
+// LedEffects.h).
 static constexpr uint8_t kColumnValues = 21;
-static constexpr uint8_t kScaleMaxSteps = kColumnValues;
+// Owner (2026-11-14, "LED-Leiste: Werte verteilen"): a scale has at most 41
+// values (max - min + 1). Up to the column's LED count each value lights its
+// group of LEDs; with more, a value between two LEDs lights the nearer one
+// and the other one at kLevelBetween (scaleSpot(), GameRender.h).
+static constexpr uint8_t kScaleMaxSteps = 41;
 static constexpr uint32_t kRetryMinMs = 300;  // fixed v0: resend after 300-600 ms
 static constexpr uint32_t kRetryMaxMs = 600;
 static constexpr uint32_t kRetryCapMs = 2000;      // fixed v0: doubling up to 2 s
@@ -448,5 +452,12 @@ static constexpr uint8_t kLevelNonePeak = 153;  // about 60 %
 static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
 static constexpr uint32_t kBreathMs = 3000;
+// Owner (2026-11-14, "LED-Leiste: Darstellung"): the column of a scale
+// glows very dark in the colour of each value (kLevelScale, about 10 %), the
+// own value at kLevelSelect (about 50 %), a value between two LEDs lights
+// the neighbour at kLevelBetween (about 25 %).
+static constexpr uint8_t kLevelScale = 26;
+static constexpr uint8_t kLevelBetween = 64;
+static constexpr uint8_t kLevelSelect = 128;
 
 }  // namespace game

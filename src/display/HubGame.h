@@ -735,8 +735,9 @@ class HubGame : public game::Bridge::Listener {
                 _key(c, game::Key::Down, game::Color::White);
                 c.min = 1;
                 c.max = 10;
-                c.redMax = 3;
-                c.greenMin = 8;
+                // Owner (2026-11-14): the default colours, the own value
+                // marked (a scale from 1).
+                c.look = game::kScaleMark;
                 break;
             default:
                 c.type = game::RoundType::Choice;
@@ -952,8 +953,8 @@ class HubGame : public game::Bridge::Listener {
         memcpy(c.keyColor, r.keyColor, sizeof(c.keyColor));
         c.min = r.min;
         c.max = r.max;
-        c.redMax = r.redMax;
-        c.greenMin = r.greenMin;
+        c.look = r.look;
+        memcpy(c.colors, r.colors, sizeof(c.colors));
         c.winner = r.winner;
         c.correct = r.correct;
         c.hold = r.hold;

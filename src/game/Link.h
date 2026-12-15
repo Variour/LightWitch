@@ -1368,7 +1368,7 @@ class Link : public Bridge::Listener {
         }
 
         // display (scale; absent = zones): "rainbow" shows 21 steps in the
-        // rainbow colours, without redMax and greenMin
+        // rainbow colours
         JsonVariantConst display = o["display"];
         if (!display.isUnbound()) {
             const char* ds = display.is<const char*>() ? display.as<const char*>() : nullptr;
@@ -1384,7 +1384,7 @@ class Link : public Bridge::Listener {
         }
 
         // scale
-        const char* scaleKeys[4] = {"min", "max", "redMax", "greenMin"};
+        const char* scaleKeys[5] = {"min", "max", "colors", "mark", "gaps"};
         if (c.type != RoundType::Scale) {
             for (const char* k : scaleKeys)
                 if (!o[k].isUnbound()) {
@@ -1398,17 +1398,14 @@ class Link : public Bridge::Listener {
                 _badField(id, cmd, "max", "rainbow takes min 1 and max 21");
                 return false;
             }
-            for (const char* k : {"redMax", "greenMin"})
-                if (!o[k].isUnbound()) {
-                    _badField(id, cmd, k, "omit redMax and greenMin for rainbow");
-                    return false;
-                }
+            if (!o["colors"].isUnbound()) {
+                _badField(id, cmd, "colors", "rainbow takes its own colours");
+                return false;
+            }
             c.min = (uint8_t)mn;
             c.max = (uint8_t)mx;
-            c.redMax = c.min;
-            c.greenMin = c.max;
         } else {
-            long long mn, mx, rm, gm;
+            long long mn, mx;
             if (_int(o, "min", 0, 98, mn) != Field::Ok) {
                 _badField(id, cmd, "min", "min must be 0-98");
                 return false;
@@ -1418,21 +1415,39 @@ class Link : public Bridge::Listener {
                 return false;
             }
             if (mx - mn + 1 > kScaleMaxSteps) {
-                _badField(id, cmd, "max", "max - min + 1 must be <= 21");
-                return false;
-            }
-            if (_int(o, "redMax", mn, mx, rm) != Field::Ok) {
-                _badField(id, cmd, "redMax", "redMax must be >= min");
-                return false;
-            }
-            if (_int(o, "greenMin", rm + 1, mx, gm) != Field::Ok) {
-                _badField(id, cmd, "greenMin", "greenMin must be > redMax and <= max");
+                _badField(id, cmd, "max", "max - min + 1 must be <= 41");
                 return false;
             }
             c.min = (uint8_t)mn;
             c.max = (uint8_t)mx;
-            c.redMax = (uint8_t)rm;
-            c.greenMin = (uint8_t)gm;
+            JsonVariantConst colors = o["colors"];
+            if (!colors.isUnbound()) {
+                const char* e = _colors(colors, c.min, c.max, c.colors);
+                if (e) {
+                    _badField(id, cmd, "colors", e);
+                    return false;
+                }
+                c.look |= kScaleOwnColors;
+            }
+        }
+        // mark (scale; absent = true, false for a scale from 0): only the own
+        // value lights, else every value up to it (owner, 2026-11-14).
+        // gaps (scale; absent = false): the first LED of each group stays dark.
+        if (c.type == RoundType::Scale) {
+            bool mark = c.min != 0, gaps = false;
+            for (const char* k : {"mark", "gaps"}) {
+                JsonVariantConst b = o[k];
+                if (b.isUnbound()) continue;
+                if (!b.is<bool>()) {
+                    _badField(id, cmd, k,
+                              strcmp(k, "mark") == 0 ? "mark must be true or false"
+                                                     : "gaps must be true or false");
+                    return false;
+                }
+                (strcmp(k, "mark") == 0 ? mark : gaps) = b.as<bool>();
+            }
+            if (mark) c.look |= kScaleMark;
+            if (gaps) c.look |= kScaleGaps;
         }
 
         // start (scale with keys and zones; absent = the first tap sets the
@@ -1800,6 +1815,70 @@ class Link : public Bridge::Listener {
             rgb[i] = (uint8_t)(hi << 4 | lo);
         }
         return true;
+    }
+
+    // Link field `colors` of a scale min-max (owner, 2026-11-14): a list of
+    // zones {from, to, color}, color one #rrggbb or a list of them spread
+    // evenly from `from` to `to`. Zones do not overlap; a value outside every
+    // zone keeps its default colour (scaleDefaultRgb()). Every colour is
+    // raised to full strength (fullRgb()). out takes one colour per value,
+    // min first. Returns what is wrong, or nullptr.
+    static const char* _colors(JsonVariantConst v, uint8_t mn, uint8_t mx, uint8_t (*out)[3]) {
+        uint8_t n = (uint8_t)(mx - mn + 1);
+        if (!v.is<JsonArrayConst>()) return "colors must be a list of zones {from, to, color}";
+        JsonArrayConst a = v.as<JsonArrayConst>();
+        if (a.size() < 1 || a.size() > n) return "colors takes 1 zone up to one per value";
+        bool set[kScaleMaxSteps] = {};
+        for (uint8_t i = 0; i < n; i++) {
+            Rgb d = scaleDefaultRgb(mn == 0, n, i);
+            out[i][0] = d.r;
+            out[i][1] = d.g;
+            out[i][2] = d.b;
+        }
+        for (JsonVariantConst zv : a) {
+            if (!zv.is<JsonObjectConst>()) return "a zone is {from, to, color}";
+            JsonObjectConst z = zv.as<JsonObjectConst>();
+            long long from, to;
+            if (_int(z, "from", mn, mx, from) != Field::Ok ||
+                _int(z, "to", from, mx, to) != Field::Ok)
+                return "a zone runs from min-max to from-max";
+            uint8_t stops[kScaleMaxSteps][3];
+            uint8_t ns = 0;
+            JsonVariantConst cv = z["color"];
+            if (cv.is<JsonArrayConst>()) {
+                JsonArrayConst ca = cv.as<JsonArrayConst>();
+                if (ca.size() < 1 || ca.size() > kScaleMaxSteps) return "color lists 1-41 colours";
+                for (JsonVariantConst e : ca)
+                    if (!_rgb(e, stops[ns++])) return "color must be #rrggbb or a list of them";
+            } else if (_rgb(cv, stops[0])) {
+                ns = 1;
+            } else {
+                return "color must be #rrggbb or a list of them";
+            }
+            uint8_t span = (uint8_t)(to - from);
+            for (uint8_t val = (uint8_t)from; val <= (uint8_t)to; val++) {
+                uint8_t i = (uint8_t)(val - mn);
+                if (set[i]) return "zones overlap";
+                set[i] = true;
+                Rgb c = {stops[0][0], stops[0][1], stops[0][2]};
+                if (span && ns > 1) {
+                    uint32_t k = (uint32_t)(val - from) * (ns - 1u);
+                    uint8_t seg = (uint8_t)(k / span);
+                    uint32_t rem = k % span;
+                    const uint8_t* lo = stops[seg];
+                    const uint8_t* hi = stops[seg + 1u < ns ? seg + 1u : seg];
+                    uint8_t mix[3];
+                    for (uint8_t j = 0; j < 3; j++)
+                        mix[j] = (uint8_t)((lo[j] * (span - rem) + hi[j] * rem + span / 2u) / span);
+                    c = {mix[0], mix[1], mix[2]};
+                }
+                c = fullRgb(c);
+                out[i][0] = c.r;
+                out[i][1] = c.g;
+                out[i][2] = c.b;
+            }
+        }
+        return nullptr;
     }
 
     // One list of layers, bottom to top: at most kShowLayersMax; [] is all

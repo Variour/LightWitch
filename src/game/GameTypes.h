@@ -152,18 +152,71 @@ static constexpr Rgb kWrongRgb = {128, 40, 0};
 static constexpr Rgb kWarmWhiteRgb = {255, 170, 90};
 static constexpr Rgb kNotGivenRgb = {120, 0, 255};
 
+// The colour of hue h100 (hundredths of a degree, 0-35999) at full
+// saturation, rounded per channel.
+constexpr Rgb hueRgb(uint32_t h100) {
+    uint8_t up = (uint8_t)((255u * (h100 % 6000u) + 3000u) / 6000u);
+    uint8_t down = (uint8_t)(255u - up);
+    switch (h100 / 6000u % 6u) {
+        case 0:
+            return {255, up, 0};
+        case 1:
+            return {down, 255, 0};
+        case 2:
+            return {0, 255, up};
+        case 3:
+            return {0, down, 255};
+        case 4:
+            return {up, 0, 255};
+        default:
+            return {255, 0, down};
+    }
+}
+
+// Owner (2026-11-14, "LED-Leiste: Darstellung"): the default colours of a
+// scale run as a rainbow from red over yellow and green to blue, hue 0-230
+// degrees in even steps, k of n (k = 0 red, k = n - 1 blue).
+constexpr Rgb rainbowRgb(uint8_t k, uint8_t n) {
+    return hueRgb(n > 1 ? (23000u * k + (n - 1u) / 2u) / (n - 1u) : 0u);
+}
+
+// Owner (2026-11-14): the 0 of a scale from 0 is lilac unless the round
+// gives it a colour (proposal 160/0/255, to check on the device).
+static constexpr Rgb kZeroRgb = {160, 0, 255};
+
+// The default colour of value idx (0 = min) of a scale of steps values
+// (owner, 2026-11-14): the 0 of a scale from 0 lilac, the other values the
+// rainbow red to blue.
+constexpr Rgb scaleDefaultRgb(bool fromZero, uint8_t steps, uint8_t idx) {
+    return fromZero && steps > 1
+               ? (idx == 0 ? kZeroRgb : rainbowRgb((uint8_t)(idx - 1), (uint8_t)(steps - 1)))
+               : rainbowRgb(idx, steps);
+}
+
 // owner (2026-11-10): the colours of a rainbow scale (link `game round`
-// display "rainbow"), step 1 (index 0, red) to the last step (violet): hue
-// 0-280 degrees in even steps at full saturation. Owner (2026-11-14): the
-// column counts 21 places on every board, so the rainbow has kRainbowSteps
-// = 21 steps. The console's screen and the slides take the same values.
+// display "rainbow"), step 1 (index 0) to the last step. Owner (2026-11-14):
+// the column counts 21 places on every board, so the rainbow has
+// kRainbowSteps = 21 steps, red to blue (rainbowRgb()). The console's screen
+// and the slides take the same values.
 static constexpr uint8_t kRainbowSteps = 21;
 static constexpr Rgb kRainbow[kRainbowSteps] = {
-    {255, 0, 0},   {255, 60, 0},  {255, 119, 0}, {255, 178, 0}, {255, 238, 0}, {212, 255, 0},
-    {153, 255, 0}, {94, 255, 0},  {34, 255, 0},  {0, 255, 25},  {0, 255, 85},  {0, 255, 144},
-    {0, 255, 204}, {0, 247, 255}, {0, 187, 255}, {0, 128, 255}, {0, 68, 255},  {0, 8, 255},
-    {51, 0, 255},  {111, 0, 255}, {170, 0, 255},
+    rainbowRgb(0, 21),  rainbowRgb(1, 21),  rainbowRgb(2, 21),  rainbowRgb(3, 21),
+    rainbowRgb(4, 21),  rainbowRgb(5, 21),  rainbowRgb(6, 21),  rainbowRgb(7, 21),
+    rainbowRgb(8, 21),  rainbowRgb(9, 21),  rainbowRgb(10, 21), rainbowRgb(11, 21),
+    rainbowRgb(12, 21), rainbowRgb(13, 21), rainbowRgb(14, 21), rainbowRgb(15, 21),
+    rainbowRgb(16, 21), rainbowRgb(17, 21), rainbowRgb(18, 21), rainbowRgb(19, 21),
+    rainbowRgb(20, 21),
 };
+
+// Owner (2026-11-14): the firmware raises every colour of a scale to full
+// strength (its largest channel to 255); brightness comes only from the
+// fixed levels. Black stays black.
+constexpr Rgb fullRgb(Rgb c) {
+    uint8_t m = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
+    if (m == 0) return c;
+    return {(uint8_t)((c.r * 255u + m / 2u) / m), (uint8_t)((c.g * 255u + m / 2u) / m),
+            (uint8_t)((c.b * 255u + m / 2u) / m)};
+}
 
 inline Rgb scaleRgb(Rgb c, uint8_t level) {
     return {(uint8_t)(c.r * level / 255), (uint8_t)(c.g * level / 255),

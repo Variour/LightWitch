@@ -135,8 +135,8 @@ void waves() {
 // The column's 21 places, one per LED: scales of up to 21 steps, a scale
 // from 0 with the 0 on its own LED, the rainbow.
 void scales() {
-    static_assert(kScaleMaxSteps == 21 && kRainbowSteps == 21, "21 places");
-    for (uint8_t steps = 2; steps <= kScaleMaxSteps; steps++)
+    static_assert(kColumnValues == 21 && kRainbowSteps == 21, "21 places");
+    for (uint8_t steps = 2; steps <= kColumnValues; steps++)
         for (bool zero : {false, true}) {
             uint8_t end = 0;
             for (uint8_t v = 0; v < steps; v++) {
