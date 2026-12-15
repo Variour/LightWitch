@@ -13,6 +13,8 @@ on:
       - '.clang-format'
       - 'tools/buzzer-bridge/**'
       - 'tools/buzzer-client-js/**'
+      - 'tools/buzzer-picture/**'
+      - 'docs/pictures/**'
       - 'tools/buzzer-client-python/**'
       - 'tools/lamp-configurator/**'
       - '.github/workflows/ci-lint.yml'
@@ -132,6 +134,21 @@ jobs:
 
       - run: npm test
         working-directory: tools/buzzer-client-js
+
+  buzzer-picture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # The tests also check the key colours against src/game/RoomColor.h
+      # and docs/pictures against the drawing.
+      - run: npm test
+        working-directory: tools/buzzer-picture
 
   buzzer-client-python:
     runs-on: ${{ matrix.os }}

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buzzerSvg, crossSvg, keySvg, keyColor, KEY_COLORS, NAMES } from '../buzzer-picture.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../../..');
+const ALL = { up: 'on', right: 'on', down: 'on', left: 'on', enter: 'on', buzz: 'on' };
+
+// The <g data-part="x"> group of a part.
+const group = (svg, part) => (new RegExp(`<g[^>]*data-part="${part}"[^>]*>(.*?)</g>`).exec(svg) || [])[1] || '';
+const firstRect = (s) => /<rect x="([\d.-]+)" y="([\d.-]+)"[^>]*fill="(#[0-9a-f]{6})"/.exec(s);
+
+test('every part named in the glossary carries its id', () => {
+  const svg = buzzerSvg({ keys: ALL }, { sideKeys: ['l1', 'r2'] });
+  for (const id of ['body', 'column', 'ring', 'buzz', 'cross', 'up', 'right', 'down', 'left', 'enter', 'dot', 'l1', 'r2']) {
+    assert.match(svg, new RegExp(` id="${id}"`), id);
+  }
+  assert.doesNotMatch(svg, / id="l2"/);
+});
+
+test('ids: false leaves only data-part, idPrefix keeps ids apart', () => {
+  assert.doesNotMatch(buzzerSvg({ keys: ALL, ids: false }), / id="/);
+  assert.match(buzzerSvg({ keys: ALL, idPrefix: 'a-' }), / id="a-up"/);
+});
+
+test('the dark key colours are the hub screen tones of RoomColor.h', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src/game/RoomColor.h'), 'utf8');
+  const body = /constexpr uint32_t screenRgb[\s\S]*?\n}/.exec(src)[0];
+  const tone = (name) => `#${new RegExp(`Color::${name}:\\s*return 0x([0-9A-F]{6})`).exec(body)[1].toLowerCase()}`;
+  assert.deepEqual({ ...KEY_COLORS.dark }, {
+    up: tone('Green'), right: tone('Blue'), down: tone('Red'), left: tone('Yellow'), enter: tone('Magenta'),
+  });
+});
+
+test('the ground picks the tones of lines and marks', () => {
+  assert.equal(keyColor('up', '#0f2557'), KEY_COLORS.dark.up);
+  assert.equal(keyColor('up', '#ffffff'), KEY_COLORS.light.up);
+  const svg = buzzerSvg({ ground: '#ffffff', keys: ALL, labels: [{ part: 'down' }] });
+  assert.match(svg, new RegExp(`<polyline[^>]*stroke="${KEY_COLORS.light.down}"`));
+});
+
+test('key caps take the tones that read on the body', () => {
+  const dark = firstRect(group(buzzerSvg({ ground: '#ffffff', keys: ALL }), 'up'));
+  assert.equal(dark[3], KEY_COLORS.dark.up);
+  const light = firstRect(group(buzzerSvg({ keys: ALL }, { body: '#eef0f3' }), 'up'));
+  assert.equal(light[3], KEY_COLORS.light.up);
+});
+
+test('keys that do nothing stay in place in the colour of the caps', () => {
+  const svg = buzzerSvg({ keys: { up: 'on' } }, { caps: '#123456' });
+  assert.equal(firstRect(group(svg, 'down'))[3], '#123456');
+  assert.equal(firstRect(group(svg, 'up'))[3], KEY_COLORS.dark.up);
+});
+
+test('a chosen key is white with a border in its colour', () => {
+  const g = group(buzzerSvg({ keys: { right: 'chosen' } }), 'right');
+  assert.match(g, new RegExp(`fill="#ffffff" stroke="${KEY_COLORS.dark.right}"`));
+});
+
+test('quer: wider than high, colours by the direction the player sees', () => {
+  const svg = buzzerSvg({ pose: 'quer', keys: ALL });
+  const [, , , w, h] = /viewBox="([\d.-]+) ([\d.-]+) ([\d.]+) ([\d.]+)"/.exec(svg);
+  assert.ok(Number(w) > Number(h));
+  // The physical left key points up when held quer: it is drawn as up.
+  const up = firstRect(group(svg, 'up'));
+  assert.equal(Number(up[1]), 16.26); // left key: x 22.86 - 6.6
+  assert.equal(up[3], KEY_COLORS.dark.up);
+});
+
+test('map overrides the pose for a buzzer turned against its key mapping', () => {
+  const svg = buzzerSvg({ keys: ALL, map: { left: 'up', up: 'right', right: 'down', down: 'left' } });
+  assert.equal(Number(firstRect(group(svg, 'up'))[1]), 16.26);
+});
+
+test('labels: default names, notes escaped, no overlap on one side', () => {
+  const labels = ['up', 'right', 'down', 'left', 'enter', 'buzz', 'ring', 'column'].map((part) => ({ part, note: 'a <b> & "c"' }));
+  const svg = buzzerSvg({ keys: ALL, labels });
+  for (const part of ['up', 'right', 'down', 'left', 'enter']) assert.match(svg, new RegExp(`>${NAMES[part]}</text>`));
+  assert.match(svg, /a &lt;b&gt; &amp; &quot;c&quot;/);
+  assert.doesNotMatch(svg, /<b>/);
+  for (const anchor of ['start', 'end']) {
+    const ys = [...svg.matchAll(new RegExp(`<text x="[\\d.-]+" y="([\\d.-]+)" text-anchor="${anchor}"[^>]*font-weight="600"`, 'g'))]
+      .map((m) => Number(m[1])).sort((a, b) => a - b);
+    for (let i = 1; i < ys.length; i++) assert.ok(ys[i] - ys[i - 1] >= 5.2, `${anchor}: ${ys.join(', ')}`);
+  }
+});
+
+test('a label names what a key does in the moment', () => {
+  assert.match(buzzerSvg({ keys: { up: 'on' }, labels: [{ part: 'up', name: 'richtig' }] }), />richtig<\/text>/);
+});
+
+test('rev1: square big button and four corner lights', () => {
+  const svg = buzzerSvg({ ring: ['#ff0000', null, null, null, null, null, null, null] }, { form: 'rev1' });
+  assert.match(svg, /<rect id="buzz"/);
+  const ring = group(svg, 'ring');
+  assert.equal((ring.match(/<path /g) || []).length, 4);
+  assert.match(ring, /stroke="#ff0000"/);
+  assert.equal((group(buzzerSvg({}), 'ring').match(/<path /g) || []).length, 8);
+});
+
+test('column: 21 places, place 0 at the bottom', () => {
+  const col = Array(21).fill(null);
+  col[0] = '#00ff00';
+  const rects = [...group(buzzerSvg({ column: col }), 'column').matchAll(/y="([\d.]+)"[^>]*fill="(#[0-9a-f]{6})"/g)];
+  assert.equal(rects.length, 21);
+  const lowest = rects.reduce((a, b) => (Number(b[1]) > Number(a[1]) ? b : a));
+  assert.equal(lowest[2], '#00ff00');
+});
+
+test('height scales the picture', () => {
+  assert.match(buzzerSvg({ height: 64 }), / height="64"/);
+});
+
+test('the cross alone and single keys for running text', () => {
+  const cross = crossSvg();
+  for (const id of ['cross', 'up', 'right', 'down', 'left', 'enter']) assert.match(cross, new RegExp(` id="${id}"`));
+  assert.match(keySvg('up'), /width="1em" height="1em"/);
+  assert.match(keySvg('enter', { size: 24 }), /width="24px"/);
+  assert.match(keySvg('buzz'), /<circle/);
+  assert.equal(keySvg('nothing'), '');
+});
+
+test('the same state draws the same picture', () => {
+  const s = { pose: 'quer', keys: ALL, ring: ['#ffffff'], labels: [{ part: 'buzz', note: 'x' }] };
+  assert.equal(buzzerSvg(s), buzzerSvg(s));
+});
+
+test('the command line draws a request and a list of requests', () => {
+  const bin = path.join(HERE, '../bin/buzzer-picture.mjs');
+  const one = execFileSync(process.execPath, [bin], { input: JSON.stringify({ kind: 'key', part: 'up' }) }).toString();
+  assert.match(one, /^<svg /);
+  const list = JSON.parse(execFileSync(process.execPath, [bin], { input: JSON.stringify([{ state: { keys: ALL } }, { kind: 'cross' }]) }).toString());
+  assert.equal(list.length, 2);
+});
+
+test('the pictures in docs/pictures are drawn by this file', async () => {
+  const before = Object.fromEntries(['buzzer.svg', 'cross.svg'].map((f) => [f, fs.readFileSync(path.join(ROOT, 'docs/pictures', f), 'utf8')]));
+  const { buzzerSvg: b, crossSvg: c } = await import('../buzzer-picture.js');
+  assert.ok(before['buzzer.svg'].includes(b({ keys: ALL }).slice(200, 600)));
+  assert.ok(before['cross.svg'].includes(c().slice(200, 600)));
+});

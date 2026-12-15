@@ -69,15 +69,34 @@ Rules for screens, manuals, slides and pictures:
 ## Pictures
 
 One picture of the buzzer serves Rev 1 and Rev 2, on every screen, in every
-manual, on slides and in games. Copies elsewhere follow these files.
+manual, on slides and in games. `tools/buzzer-picture`
+draws it from a state (pose, keys, ring, column, labels) and a look (the
+design's colours, Rev 1 or Rev 2, side keys). Applications keep a copy of
+that file and draw no buzzer of their own.
 
 | File | What it shows |
 |---|---|
-| [pictures/buzzer.svg](pictures/buzzer.svg) | the whole buzzer from above: Säule, Ring, Großer Knopf, Kreuz |
+| [pictures/buzzer.svg](pictures/buzzer.svg) | the whole buzzer hochkant from above: Säule, Ring, Großer Knopf, Kreuz |
+| [pictures/buzzer-quer.svg](pictures/buzzer-quer.svg) | the same held quer |
+| [pictures/buzzer-parts.svg](pictures/buzzer-parts.svg) | hochkant with every part named |
+| [pictures/buzzer-quer-parts.svg](pictures/buzzer-quer-parts.svg) | quer with the parts a game names |
 | [pictures/cross.svg](pictures/cross.svg) | the Kreuz alone, for key mappings next to a screen or a slide |
 
+- Keys are square caps in their colour with an equilateral triangle at the
+  outer edge; the Mitte is a pink cap with an X without its middle (owner,
+  2026-12-15).
+- Key colours: on a dark ground the hub's screen tones (green, blue, red,
+  yellow, magenta in `src/game/RoomColor.h`), on a light ground darker
+  tones of the same colours. A design changes the device, never the key
+  colours: they are the colours of the LEDs.
+- A key is off (grey cap, kept in its place), on (its colour) or chosen
+  (white with a border in its colour). Held quer, each key takes the colour
+  of the direction the player sees.
+- Ring: 8 places from the top clockwise; Rev 1 shows them on its 4 corners,
+  two places a corner from the top right. Säule: 21 places from the bottom.
 - Element ids for labels and highlights: `body`, `column`, `ring`, `buzz`,
-  `cross`, `up`, `right`, `down`, `left`, `enter`.
+  `dot`, `cross`, `up`, `right`, `down`, `left`, `enter`, `l1`, `l2`,
+  `r1`, `r2`; every part also carries `data-part`.
 - Label a key with its name from the Buzzer table or with what it does in
   this moment ("richtig", "weiter", "zurück"), next to the key and joined
   by a thin line.
@@ -86,8 +105,7 @@ manual, on slides and in games. Copies elsewhere follow these files.
   label stands on the key's side and carries a mark in the key's shape and
   colour: Hoch green triangle, Rechts blue, Runter red, Links yellow, Mitte
   pink square with a cross (owner, 2026-12-15).
-- Show the keys that do nothing in the moment grey or leave them out; keep
-  the layout.
+- Show the keys that do nothing in the moment grey; keep the layout.
 
 ## Modes
 

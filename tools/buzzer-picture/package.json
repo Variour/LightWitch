@@ -1,0 +1,19 @@
+{
+  "name": "lightwitch-buzzer-picture",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The one picture of the LightWitch quiz buzzer as SVG, for screens, manuals, slides and games",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "exports": "./buzzer-picture.js",
+  "bin": {
+    "buzzer-picture": "./bin/buzzer-picture.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "pictures": "node scripts/docs-pictures.mjs"
+  }
+}

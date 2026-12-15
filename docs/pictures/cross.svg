@@ -1,12 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Kreuz: Hoch grün, Rechts blau, Runter rot, Links gelb, Mitte pink">
-  <!-- One picture of the cross for every screen, manual and game (docs/glossary.md, "Pictures").
-       Ids for labels and highlights: up, right, down, left, enter. -->
-  <path id="up" d="M120 12 L160 80 L80 80 Z" fill="#3f9b63"/>
-  <path id="right" d="M228 120 L160 160 L160 80 Z" fill="#3d6fd0"/>
-  <path id="down" d="M120 228 L80 160 L160 160 Z" fill="#c8463d"/>
-  <path id="left" d="M12 120 L80 80 L80 160 Z" fill="#e3b21b"/>
-  <g id="enter">
-    <rect x="88" y="88" width="64" height="64" rx="10" fill="#e07aa8"/>
-    <path d="M106 106 L134 134 M134 106 L106 134" stroke="#2b2c36" stroke-width="7" stroke-linecap="round"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="15.26 60.45 48.2 48.2" width="240" height="240" role="img" aria-label="Kreuz: Hoch, Rechts, Runter, Links, Mitte"><!-- Drawn by tools/buzzer-picture (docs/glossary.md, "Pictures"). Edit the drawing there, then run scripts/docs-pictures.mjs. --><g id="cross" data-part="cross"><g id="up" data-part="up"><rect x="32.76" y="61.45" width="13.2" height="13.2" rx="2.64" fill="#17914b"/><polygon points="39.36,62.21 41.67,66.22 37.05,66.22" fill="#1d1e26"/></g><g id="right" data-part="right"><rect x="49.26" y="77.95" width="13.2" height="13.2" rx="2.64" fill="#1f6fd1"/><polygon points="61.7,84.55 57.69,86.86 57.69,82.24" fill="#1d1e26"/></g><g id="down" data-part="down"><rect x="32.76" y="94.45" width="13.2" height="13.2" rx="2.64" fill="#d8362e"/><polygon points="39.36,106.89 37.05,102.88 41.67,102.88" fill="#1d1e26"/></g><g id="left" data-part="left"><rect x="16.26" y="77.95" width="13.2" height="13.2" rx="2.64" fill="#d18e00"/><polygon points="17.02,84.55 21.03,82.24 21.03,86.86" fill="#1d1e26"/></g><g id="enter" data-part="enter"><rect x="32.76" y="77.95" width="13.2" height="13.2" rx="2.64" fill="#c8399f"/><path d="M36.98 82.17L33.29 78.48" stroke="#1d1e26" stroke-width="1.32" stroke-linecap="round"/><path d="M41.74 82.17L45.43 78.48" stroke="#1d1e26" stroke-width="1.32" stroke-linecap="round"/><path d="M41.74 86.93L45.43 90.62" stroke="#1d1e26" stroke-width="1.32" stroke-linecap="round"/><path d="M36.98 86.93L33.29 90.62" stroke="#1d1e26" stroke-width="1.32" stroke-linecap="round"/></g></g></svg>
