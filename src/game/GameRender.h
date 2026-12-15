@@ -39,13 +39,13 @@ inline uint8_t logicalLed(Lage l, Key logical) {
 inline Rgb directionRgb(Key logical) {
     switch (logical) {
         case Key::Up:
-            return {0, 255, 0};
+            return colorRgb(Color::Green);
         case Key::Right:
-            return {0, 40, 255};
+            return colorRgb(Color::Blue);
         case Key::Down:
-            return {255, 0, 0};
+            return colorRgb(Color::Red);
         case Key::Left:
-            return {255, 170, 0};
+            return colorRgb(Color::Yellow);
         case Key::Enter:  // owner (2026-11-10): the centre key as answer 5, rose
             return {255, 40, 150};
         default:
@@ -976,7 +976,12 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
 }
 
 // Full frame while the device is in a session. px has kLedCount entries.
-inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) {
+// calm (optional) tells whether the column is free for the device's calm
+// breath: between rounds without an avatar's look (owner, 2026-12-15), while
+// no hold and no answer review draw on it.
+inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
+                                   bool* calm = nullptr) {
+    if (calm) *calm = false;
     allOff(kZones, px);
     using S = Participant::State;
     if (p.state() == S::Joining) {
@@ -1055,6 +1060,10 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
         // Owner, 2026-12-08: between rounds the column breathes softly in
         // the look of the device's avatar.
         renderLookColumn(*p.avatarLook(), now, kLevelDimmed, rev, px);
+    } else if (r.known && r.type == RoundType::Idle) {
+        // Owner, 2026-12-15: without an avatar the column breathes in the
+        // device's own colours, as in standby (the caller draws it).
+        if (calm) *calm = true;
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
@@ -1150,12 +1159,17 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
         fillRing(kZones, px, colorRgb(Color::Green));
 
     renderHold(p, now, px);
+    if (calm && *calm) {
+        uint32_t done = p.holdDoneMs();
+        bool holding = p.holdView(now).needMs != 0 || (done != 0 && now - done < kHoldDoneMs);
+        if (painted || holding || p.reviewShown()) *calm = false;
+    }
 }
 
 // A member's light; the centre key between rounds shows the room colour on
 // the ring for kRoomFlashMs (owner, 2026-12-10), outside direct mode.
-inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
-    renderParticipantState(p, now, px);
+inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px, bool* calm = nullptr) {
+    renderParticipantState(p, now, px, calm);
     if (p.roomFlashOn(now) && !p.direct()) fillRing(kZones, px, colorRgb((Color)p.roomColor()));
     renderGlow(p, now, px);
     showTwin(kZones, px);

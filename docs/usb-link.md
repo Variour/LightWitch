@@ -449,9 +449,9 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
 - Firmware before 2026-12-08 still answers: its `value` lines end with `"teacher":true` and carry `"arr":0`. Leave them out of every count, score, race and result. `tally` lines leave them out.
-- A key held for 0.8 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
+- A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 0.8 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### Goodbye from a device (`game` event `bye`, owner 2026-12-10)
@@ -1081,7 +1081,8 @@ colours and pulsing), up to 6 per line:
   under the frame (dimmed while it is not the device's own), the ring the
   frame's colour mark. Taking an avatar lights the ring green for 1 s and
   the look at full brightness. Between rounds a device with an avatar and a
-  look lets its column breathe softly in that look.
+  look lets its column breathe softly in that look; a device without one
+  breathes in its own colours as in standby (owner, 2026-12-15).
 - On the radio the bridge sends the looks as `QuizLooks` (type 64) after
   each `QuizState` page of a pick round; in an idle state with each page of
   a burst, every 2 s and after a look changed.
@@ -1462,6 +1463,13 @@ The beat of a device in direct mode, timed and rated on the device.
     edge fades over two LEDs, an edge LED switches on at 2 steps or more.
 - The battery level shows only on a key press: outside a session the centre
   key (every board) or R2 (side keys) shows it on the column for 3 s.
+- Every key hold fills the column white while it is held (owner,
+  2026-12-15), in two lengths: 1 s for the centre key taking an answer back,
+  a teacher device's command and R2 bringing the configured brightness back;
+  3 s for Buzz + centre key leaving the session, L1 + R1 opening the
+  maintenance AP and the power key switching off on battery. In a session it
+  fills in reading direction, otherwise from LED1. When a hold goes off the
+  column shows white for 0.3 s; switching off blanks the LEDs instead.
 - Every view of the battery level (key press, charging, full, switched off)
   runs as one even gradient from red at LED1 to green, at every brightness:
   it shows at 4 LED steps or more, and each LED shows its colour as it is

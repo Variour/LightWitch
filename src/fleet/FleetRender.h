@@ -54,13 +54,9 @@ inline uint8_t columnCount(uint8_t percent) {
     return n == 0 ? 1 : n;
 }
 
-// Triangle from top / 4 up to top, one cycle per period.
+// game::softPulse from top / 4 up to top, one cycle per period.
 inline uint8_t slowPulse(uint32_t now, uint32_t period, uint8_t top) {
-    uint32_t ph = now % period;
-    uint32_t half = period / 2;
-    uint32_t tri = ph < half ? ph : period - ph;
-    uint8_t lo = top / 4;
-    return (uint8_t)(lo + (uint32_t)(top - lo) * tri / half);
+    return game::softPulse(now, period, (uint8_t)(top / 4), top);
 }
 
 struct ChargeView {
@@ -70,12 +66,10 @@ struct ChargeView {
     int16_t ibatMa = 0;      // charge current, + = charging
 };
 
-// Raised cosine from lo up to hi and back, one cycle per period, as a fine
+// game::pulseWave from lo up to hi and back, one cycle per period, as a fine
 // level (led/Dither.h).
 inline uint16_t softPulse(uint32_t now, uint32_t period, uint16_t lo, uint16_t hi) {
-    float x = (float)(now % period) / (float)period;
-    float s = 0.5f - 0.5f * cosf(6.2831853f * x);
-    return (uint16_t)(lo + (uint16_t)lroundf((float)(hi - lo) * s));
+    return (uint16_t)(lo + (uint16_t)lroundf((float)(hi - lo) * game::pulseWave(now, period)));
 }
 
 // c at the fine level lvl on chain LED led, dithered.
@@ -157,8 +151,8 @@ inline uint16_t offTipLevel() {
 
 // Battery level on the column at barLevel(lvl), filling from LED1, red at
 // LED1 to green at the USB-C end (columnFine), status dot at barLevel(lvl)
-// in the colour of the level's last LED. While the battery charges with at
-// least kFlowMinMa, the level shows at chargeFillLevel(lvl) and its last
+// in the colour of the level's last LED. While the battery charges
+// (charging()), the level shows at chargeFillLevel(lvl) and its last
 // kChargeGlowLeds LEDs glow up together to chargeGlowLevel(lvl) once per
 // kTipGlowMs.
 inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px, uint8_t lvl) {
@@ -166,10 +160,10 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* 
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     if (n == 0) return;
-    bool charging = ibatMa >= kFlowMinMa;
-    uint16_t fill = charging ? chargeFillLevel(lvl) : barLevel(lvl);
+    bool flows = charging(ibatMa);
+    uint16_t fill = flows ? chargeFillLevel(lvl) : barLevel(lvl);
     for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnFine(i, fill);
-    if (charging) {
+    if (flows) {
         uint16_t w = softPulse(now, kTipGlowMs, 0, 256);
         uint16_t glow = chargeGlowLevel(lvl);
         uint8_t from = n > kChargeGlowLeds ? (uint8_t)(n - kChargeGlowLeds) : 0;
@@ -179,16 +173,35 @@ inline void renderLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* 
     px[game::kStatusDot] = columnFine(n - 1, barLevel(lvl));
 }
 
+// A running hold (owner, 2026-12-07: a hold shows at once how far it is;
+// 2026-12-15: every hold): the column fills white from LED1 over needMs at
+// lvl, one LED in steps of 1/256; full when heldMs reaches needMs. The rest
+// stays dark.
+inline void renderHold(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFine* px) {
+    clearFrame(px);
+    if (needMs == 0) return;
+    if (heldMs > needMs) heldMs = needMs;
+    uint32_t steps = (uint32_t)game::kScoreCount * 256u * heldMs / needMs;  // 1/256 LED
+    uint16_t top = dither::fine(lvl);
+    for (uint8_t i = 0; i < game::kScoreCount && steps > 0; i++) {
+        uint32_t part = steps >= 256 ? 256 : steps;
+        steps -= part;
+        uint16_t v = (uint16_t)((uint32_t)top * part / 256u);
+        px[columnLedFromLed1(i)] = {v, v, v};
+    }
+}
+
 // LEDs switched off with a key, on USB: the level on the column at
 // offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
-// USB-C end (Timo, 2026-11-09). While charging, the last LED of the level
-// pulses up to offTipLevel(). Ring and status dot stay dark.
-inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, RgbFine* px) {
+// USB-C end (Timo, 2026-11-09). While the battery charges (charging()), the
+// last LED of the level pulses up to offTipLevel(). Ring and status dot stay
+// dark.
+inline void renderOffLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px) {
     clearFrame(px);
     if (battery == kNoBattery) return;
     uint8_t n = columnCount(battery);
     for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = columnFine(i, offLevel());
-    if (charging && n > 0)
+    if (charging(ibatMa) && n > 0)
         px[columnLedFromLed1(n - 1)] =
             blendFine(columnFine(n - 1, offLevel()), columnFine(n - 1, offTipLevel()),
                       softPulse(now, kTipGlowMs, 0, 256));
@@ -378,7 +391,7 @@ inline void renderGateway(const Look& look, uint32_t now, uint8_t lvl, Rgb* px) 
     float pos = ph < run ? (float)(n + 1) - (float)ph * (n + 4) / (float)run : -100.0f;
     float k = (float)dither::fine(lvl) / 255.0f;  // full scale -> fine level
     for (uint8_t i = 0; i < n; i++) {
-        Rgb c = look.count == kLookLeds ? lookAt(look, i) : Rgb{0, 48, 255};
+        Rgb c = look.count == kLookLeds ? lookAt(look, i) : game::colorRgb(game::Color::Blue);
         float d = fabsf((float)i - pos);
         float w = d < 2.5f ? 0.7f * (1.0f - d / 2.5f) : 0.0f;
         uint8_t led = columnLedFromLed1(i);

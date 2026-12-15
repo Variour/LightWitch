@@ -117,7 +117,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
 | `battery` | percent, or null |
-| `charging` | boolean |
+| `charging` | boolean: current flows into the battery (at least 20 mA); false on a cable with a full battery |
 | `rssi` | signal at the gateway in dBm |
 | `orientation` | how the buzzer stands: `upright`, `sideways`, `sideways-left`, `flat`, or null |
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
@@ -270,7 +270,7 @@ device on the cable, the presenter's remote).
 | `key` | `player, key, edge` | a key of a player in [direct mode](direct.md) went `down` or `up`. `key` is the key as built on the board, not turned with the orientation |
 | `key` | `key` | `source` `gateway`: a key of the device on the USB cable (`buzz`, `up`, `right`, `down`, `left`, `center`). Use it as the presenter's remote |
 | `pick` | `round, player, at, avatar, mark` | a `pick` round. The player's frame moved to the avatar `at`, or the player took an avatar: `avatar` is the player's own, null while there is none. `mark`: the frame's colours, one or two, as on the player's ring. Every player gets one event when the round starts or they join during it |
-| `action` | `player, key, hold` | `source` `lead`: a key of the lead device held for 0.8 s (`hold` is true; short presses go to the hub only). The center key sends none. Suggested meaning: right next, left back, buzz closes the open round, a direction held in a closed `choice` marks that answer correct and reveals it |
+| `action` | `player, key, hold` | `source` `lead`: a key of the lead device held for 1 s (`hold` is true; short presses go to the hub only). The center key sends none. Suggested meaning: right next, left back, buzz closes the open round, a direction held in a closed `choice` marks that answer correct and reveals it |
 | `action` | `round, player, name, key` | a press of a bound key in a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)), in order per player. `name` is the binding's name; `round` tells it apart from a key of the lead device |
 | `beat` | `player, key, offset, period, rating, n` | a player in direct mode pressed a key of its [beat](direct.md#beat), rated by the buzzer. `offset`: ms from the full moment the press belongs to, negative = early. `period`: the period that ended in that full moment. `rating`: `perfect`, `good`, `miss`, or `double` for every further press in the same window. `n`: that full moment, counted from 1 since the beat (re)started. The key edge comes as type `key` as well |
 | `tilt` | `player, x, y` | how far a player's buzzer leans from its posture at zeroing, with [tilt](direct.md#tilt) on. `x` to the right, `y` forward (away from the player), each -100 to 100 for 45° either way |

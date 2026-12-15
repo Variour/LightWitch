@@ -192,7 +192,8 @@ class HubDevices {
                     h.mark = d->mark;
                 }
                 h.battery = d->hasStatus ? d->battery : fleet::kNoBattery;
-                h.usb = d->hasStatus && d->charging;
+                h.charging = d->hasStatus && d->charging;
+                h.usb = h.charging;
                 h.rssi = d->rssi;
                 h.lage = d->lage;
                 h.fw = d->fw;
@@ -291,16 +292,28 @@ class HubDevices {
                 h.reported = true;
             }
             if (h.anonymous) {
-                // A number per device and session in place of the name.
+                // A number per device and round in place of the name (owner,
+                // 2026-12-15: new with every round, as the bridge's pseudonyms).
                 uint32_t x = 2166136261u ^ v.sessionId;
+                x = (x ^ (uint8_t)v.round) * 16777619u;
+                x = (x ^ (uint8_t)(v.round >> 8)) * 16777619u;
                 for (uint8_t j = 0; j < 6; j++) x = (x ^ h.mac[j]) * 16777619u;
                 h.pseudo = (uint16_t)(1000 + x % 9000);
+            }
+            // On the cable and charging (owner, 2026-12-15: one rule): its
+            // last report says USB power and how much current flows into
+            // the battery (fleet::charging); in a session its status says
+            // whether it charges.
+            const HubEnergy::Entry* en = _energy.find(h.mac);
+            if (en && en->last.seq) {
+                if (en->last.mode & energy::kModeUsb) h.usb = true;
+                if (!h.inSession) h.charging = h.onUsb() && fleet::charging(en->last.ibatMa);
             }
             if (HubView::batteryLow(h)) v.lowBattery++;
             if (!h.onUsb() && h.battery != fleet::kNoBattery)
                 h.runtimeMin = _energy.runtimeMin(h.mac, h.battery);
             h.drainMa = _energy.drainMa(h.mac);
-            if (const HubEnergy::Entry* en = _energy.find(h.mac)) {
+            if (en) {
                 h.capMah = en->capMah;
                 h.save = en->last.save <= fleet::kSaveMax ? en->last.save : 0;
                 for (uint8_t l = 1; l <= 2; l++)

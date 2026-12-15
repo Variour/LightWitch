@@ -7,6 +7,7 @@
 #include "../battery/BatteryMonitor.h"
 #include "../buttons/ButtonRoles.h"
 #include "../config/Config.h"
+#include "../game/GameConfig.h"
 #include "../logging/Logger.h"
 #include "Bq25628.h"
 
@@ -44,8 +45,9 @@ class PowerManager {
     // Power key hold time for "off". Above the ship-mode exit time on the
     // same key (tSM_EXIT 0.55-0.93 s, §8.3.9.2), so the press that switches
     // the device on cannot also switch it off, and far below the charger's
-    // hardware power reset on that key (tQON_RST >= 9 s, Table 8-6).
-    static constexpr uint32_t POWER_KEY_HOLD_MS = 3000;
+    // hardware power reset on that key (tQON_RST >= 9 s, Table 8-6). The
+    // long hold of every key hold (game::kLongHoldMs).
+    static constexpr uint32_t POWER_KEY_HOLD_MS = game::kLongHoldMs;
     // A power-key press that starts within this time of the first loop pass
     // was already held at boot (the press that woke the device) and does not
     // count.
@@ -208,6 +210,15 @@ class PowerManager {
         // Enter ship mode on release: QON low for tSM_EXIT leaves ship mode
         // (§8.3.9.2), so the key has to be up first.
         if (armed) _shutdown("power key");
+    }
+
+    // How long the power key has been held toward switching off, 0 when it
+    // is up, already armed or would not switch off (charger not available,
+    // USB present): for the fill on the column (owner, 2026-12-15).
+    uint32_t powerKeyHeldMs(uint32_t now) const {
+        if (!_keyDown || _keyArmed || !_online || !_hasStatus || _status.powerGood()) return 0;
+        uint32_t held = now - _keyDownMs;
+        return held ? held : 1;
     }
 
     // Charge voltage (VREG), e.g. the fleet's charge target (src/fleet/),

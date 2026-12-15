@@ -385,11 +385,7 @@ class Participant {
         // A letgo round holds the buzzer for long, a move round can take both
         // keys of the leave combination: while announced or open, it counts
         // from the close on.
-        const uint16_t combo = (1u << (uint8_t)Key::Buzz) | (1u << (uint8_t)Key::Enter);
-        if ((letgoRound() || (_round.known && _round.type == RoundType::Move &&
-                              (_round.keyMask & combo) == combo)) &&
-            _round.phase != Phase::Closed)
-            _comboFrom = now;
+        if (_comboBlocked()) _comboFrom = now;
         if (_comboHeld(now)) {
             sayBye(/*off=*/false);
             _leave(now);
@@ -695,14 +691,17 @@ class Participant {
         return now - _enterAt;
     }
     // A hold that does something when it is full (owner, 2026-12-07: a hold
-    // shows at once how far it is): the centre key taking an answer back, or
-    // a key of the teacher device toward its hold. need 0 when none runs.
+    // shows at once how far it is; 2026-12-15: every hold): BUZZ + centre
+    // key toward leaving the session, the centre key taking an answer back,
+    // or a key of the teacher device toward its hold. need 0 when none runs.
     struct HoldView {
         uint32_t heldMs;
         uint32_t needMs;
     };
     HoldView holdView(uint32_t now) const {
         if (_state != State::Member) return {0, 0};
+        const uint8_t bz = (uint8_t)Key::Buzz, en = (uint8_t)Key::Enter;
+        if (_down[bz] && _down[en] && !_comboBlocked()) return {now - _comboSince(), kLeaveComboMs};
         if (_down[(uint8_t)Key::Enter] && _enterClean && !_enterHoldDone &&
             lageOffer() == Lage::Unknown && !locked() && releasable(_enterAt))
             return {now - _enterAt, kReleaseHoldMs};
@@ -1989,12 +1988,28 @@ class Participant {
         _searchNextAt = now + kSearchDwellMs;
     }
 
+    // A round that plays with BUZZ and the centre key together (letgo, or a
+    // move round with both keys) until it closes: the leave combination
+    // does not count.
+    bool _comboBlocked() const {
+        const uint16_t combo = (1u << (uint8_t)Key::Buzz) | (1u << (uint8_t)Key::Enter);
+        return (letgoRound() || (_round.known && _round.type == RoundType::Move &&
+                                 (_round.keyMask & combo) == combo)) &&
+               _round.phase != Phase::Closed;
+    }
+
+    // Since when the leave combination is held (both keys down).
+    uint32_t _comboSince() const {
+        const uint8_t b = (uint8_t)Key::Buzz, e = (uint8_t)Key::Enter;
+        uint32_t since = (int32_t)(_downAt[b] - _downAt[e]) > 0 ? _downAt[b] : _downAt[e];
+        if ((int32_t)(_comboFrom - since) > 0) since = _comboFrom;
+        return since;
+    }
+
     bool _comboHeld(uint32_t now) const {
         const uint8_t b = (uint8_t)Key::Buzz, e = (uint8_t)Key::Enter;
         if (!_down[b] || !_down[e]) return false;
-        uint32_t since = (int32_t)(_downAt[b] - _downAt[e]) > 0 ? _downAt[b] : _downAt[e];
-        if ((int32_t)(_comboFrom - since) > 0) since = _comboFrom;
-        return (int32_t)(now - since) >= (int32_t)kLeaveComboMs;
+        return (int32_t)(now - _comboSince()) >= (int32_t)kLeaveComboMs;
     }
 
     void _setNaming(Naming n, uint32_t now) {

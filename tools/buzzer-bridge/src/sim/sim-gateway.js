@@ -264,7 +264,7 @@ export class SimGateway extends Emitter {
 
   // A key of buzzer n (or the buzzer with that mac), pressed and let go.
   // Keys: buzz, up, right, down, left, enter; in direct mode also l1, l2,
-  // r1, r2. hold: the key was held 0.8 s (a command of the lead device).
+  // r1, r2. hold: the key was held 1 s (a command of the lead device).
   press(who, key, { hold = false } = {}) {
     const d = this._find(who);
     if (!d || d.off || !ALL_KEY_NAMES.includes(key)) return false;
@@ -312,7 +312,7 @@ export class SimGateway extends Emitter {
       if (s.login && (key === 'buzz' || d.lead)) this._join(d);
       return true;
     }
-    // The lead device: a key held 0.8 s is a command, never the centre key
+    // The lead device: a key held 1 s is a command, never the centre key
     // nor a key the running round uses held; a short press plays like any
     // device (its value lines carry teacher and arr 0, it counts nowhere).
     if (d.lead && hold) {

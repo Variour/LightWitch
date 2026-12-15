@@ -510,7 +510,7 @@ components:
         mac: { type: string }
         key: { $ref: '#/components/schemas/BoardKey' }
         edge: { type: string, enum: [down, up] }
-        hold: { type: boolean, description: 'a press held 0.8 s; not with edge' }
+        hold: { type: boolean, description: 'a press held 1 s; not with edge' }
 
     SimPoseArgs:
       type: object

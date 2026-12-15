@@ -8,6 +8,13 @@
 // "firmware" values are not set by the contract docs and were chosen here.
 namespace game {
 
+// The two hold times of every key hold (owner, 2026-12-15): short for the
+// centre key taking an answer back, a teacher device's command and R2
+// bringing the brightness back; long for leaving the session, the
+// maintenance AP and switching off. Each hold fills the column while held.
+static constexpr uint32_t kShortHoldMs = 1000;
+static constexpr uint32_t kLongHoldMs = 3000;
+
 // ── Radio protocol ───────────────────────────────────────────────────────────
 // `proto` in every frame header: 1 in v0, 2 since QuizState carries the
 // race's answering device (owner, 2026-11-10).
@@ -131,8 +138,8 @@ static constexpr uint32_t kSearchDwellMs = 600;       // mesh concept: about 0.6
 static constexpr uint32_t kStatusPeriodMs = 15000;    // fixed v0: status about every 15 s
 // firmware: the status interval is drawn from kStatusPeriodMs +- kStatusJitterMs.
 static constexpr uint32_t kStatusJitterMs = 1500;
-static constexpr uint32_t kAdmittedShowMs = 2000;  // fixed v0: ring green for 2 s
-static constexpr uint32_t kLeaveComboMs = 3000;    // proposal 14: BUZZ + ENTER held 3 s
+static constexpr uint32_t kAdmittedShowMs = 2000;       // fixed v0: ring green for 2 s
+static constexpr uint32_t kLeaveComboMs = kLongHoldMs;  // proposal 14: BUZZ + ENTER held
 // Owner (2026-12-10): a member switched off or leaving with the combination
 // says goodbye with this many statuses at once (kByeOff, kByeLeave).
 static constexpr uint8_t kByeRepeats = 3;
@@ -168,7 +175,7 @@ static constexpr uint32_t kLageOfferRunMs = 1400;
 static constexpr uint32_t kLageFulfilledShowMs = 1000;
 // owner (2026-12-07): the centre key takes an answer back only when held this
 // long; a tap does nothing to it.
-static constexpr uint32_t kReleaseHoldMs = 1000;
+static constexpr uint32_t kReleaseHoldMs = kShortHoldMs;
 static constexpr uint8_t kKeyLogDepth = 8;  // decided: unacknowledged presses a device keeps
 // firmware: accepted presses the bridge holds until their USB line is written.
 static constexpr uint8_t kKeyQueueBridge = 64;
@@ -444,7 +451,7 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // a hold, each kTeacherRepeats times kTeacherRepeatMs apart; a press flashes
 // the column for kTeacherPressShowMs. Its status dot flashes twice
 // (kTeacherFlashMs on, off, on) every kTeacherMarkMs.
-static constexpr uint32_t kTeacherHoldMs = 800;
+static constexpr uint32_t kTeacherHoldMs = kShortHoldMs;
 static constexpr uint8_t kTeacherRepeats = 3;
 static constexpr uint32_t kTeacherRepeatMs = 40;
 static constexpr uint32_t kTeacherMarkMs = 2000;

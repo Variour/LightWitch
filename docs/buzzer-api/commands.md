@@ -490,7 +490,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 | Command | Arguments | Reply |
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean), `board` (default `sim`, or a board name), `caps` (list of capability words; default the board's) | `{added}` |
-| `sim.key` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`); without `edge` a press: down, up 80 ms later, `hold` true holds it 0.8 s (a command of the lead device); with `edge` (`down` or `up`) only that edge | `{}` |
+| `sim.key` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`); without `edge` a press: down, up 80 ms later, `hold` true holds it 1 s (a command of the lead device); with `edge` (`down` or `up`) only that edge | `{}` |
 | `sim.pose` | `player` or `mac`, and `orientation` (`upright`, `sideways`, `sideways-left`, `flat`; with `player` only) or `x` and `y` (-100 to 100: the tilt), or both | `{}` |
 | `sim.power` | `player` or `mac`, `on` (boolean) | `{}` |
 | `sim.crowd` | `on` (default true), `minMs`, `maxMs` | `{on, minMs, maxMs}` |

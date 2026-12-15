@@ -44,6 +44,7 @@ struct HubDev {
     bool answered;    // the open round has its value
     uint8_t outcome;  // resolved round: 0 none, 1 right, 2 wrong, 3 no answer
     bool usb;
+    bool charging;    // on the cable with current into the battery (fleet::charging)
     uint8_t battery;  // percent, game::kNoBattery = unknown
     int8_t rssi;
     uint8_t lage;     // game::Lage it stands in, 0 = unknown
@@ -193,7 +194,14 @@ struct HubView {
     uint32_t remainingMs = 0;
     uint16_t keyMask = 0;
     bool anonymous = false;
-    uint16_t answered = 0;  // present members with a value
+    // Every given answer counts (owner, 2026-12-15): members with a value,
+    // also those out of reach since; answeredAway of them out of reach.
+    uint16_t answered = 0;
+    uint16_t answeredAway = 0;
+    // The members that count in the round: those in reach and those that
+    // answered before they went out of reach. right + wrong + without an
+    // answer add up to it.
+    uint16_t inRound() const { return present + answeredAway; }
     uint16_t answering = 0;
     uint16_t winner = 0;
     bool winnerWrong = false;
@@ -378,7 +386,7 @@ struct HubView {
         roundNo = 0;
         opened = false;
         countdownMs = remainingMs = 0;
-        answered = answering = winner = 0;
+        answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
         correct = 0;
         orderCount = 0;
@@ -433,7 +441,8 @@ struct HubView {
             if (!d || !d->macKnown || !d->hasStatus || d->teacher) continue;
             bool here = !d->off && now - d->seenAt < kPresentMs;
             bool value = d->hasValue && d->value != game::kNoValue;
-            if (value && here) answered++;
+            if (value) answered++;
+            if (value && !here) answeredAway++;
             if (d->avatar) picked++;
             if (value && d->value <= kMaxValue) {
                 counts[d->value]++;

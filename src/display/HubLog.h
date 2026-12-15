@@ -235,7 +235,7 @@ class HubLog {
             _openRound(v, now);
         }
         Rec& r = _rec;
-        r.present = v.present;
+        r.present = v.inRound();
         r.answered = v.answered;
         memcpy(r.counts, v.counts, sizeof(r.counts));
         r.valueSum = v.valueSum;
