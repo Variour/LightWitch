@@ -324,6 +324,16 @@ levels (`stufe`) `familie` and `standard`, without the themes religion,
 politik, drogen and sex and without questions that carry an end date
 (`gueltig_bis`).
 
+Bonus (owner, 2026-12-12): a category whose questions carry any other level
+is listed below the regular ones under "Bonus" with the note "Vorsicht,
+nicht für jede Zielgruppe". Each one is off until you tap it; then it shows
+"an" and its questions count, themes included. Tap a switched-on category
+to take its questions, tap "an" to switch it off. "Alle Kategorien" never
+takes Bonus questions, except those of the level `albern` once their
+category is on. At the level Kinder the Bonus categories are locked, and
+every one is off again after the hub starts and when a session ends. The
+catalog keeps each category either regular or Bonus.
+
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
 restart and for a new copy of the catalog. When a category is played out,

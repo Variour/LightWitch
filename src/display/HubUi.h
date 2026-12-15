@@ -5117,17 +5117,48 @@ class HubUi {
                : v.quizOn  ? "Antippen wählt, woher die Fragen kommen."
                            : "Antippen startet das Quiz. Zahl = neue Fragen",
                _c.muted);
-        // Two columns of cells; "Alle Kategorien" first.
+        // Two columns of cells; "Alle Kategorien" first, then the regular
+        // categories, then a row "Bonus" and the Bonus categories (#592).
         const int16_t cellH = 32, colW = (W - 2 * kPad - 8) / 2;
         const uint8_t perPage = 8;
-        uint8_t count = (uint8_t)(v.quizCatCount + 1);
-        uint8_t pages = (uint8_t)((count + perPage - 1) / perPage);
+        uint8_t regular = 0;
+        while (regular < v.quizCatCount && !v.quizCats[regular].bonus) regular++;
+        const uint8_t bonusCount = (uint8_t)(v.quizCatCount - regular);
+        // Slots: 0 "Alle", 1..regular the regular ones; the Bonus row starts
+        // a row of its own and takes both cells.
+        uint8_t headAt = bonusCount ? (uint8_t)((regular + 2) & ~1) : 0xFF;
+        // Not alone in the last row of a page: with its categories on the next.
+        if (bonusCount && headAt % perPage == perPage - 2) headAt = (uint8_t)(headAt + 2);
+        const uint16_t slots = bonusCount ? headAt + 2 + bonusCount : regular + 1;
+        uint8_t pages = (uint8_t)((slots + perPage - 1) / perPage);
         if (_quizPage >= pages) _quizPage = 0;
         for (uint8_t k = 0; k < perPage; k++) {
-            uint8_t at = (uint8_t)(_quizPage * perPage + k);
-            if (at >= count) break;
-            const HubView::QuizCat& c = at == 0 ? v.quizAll : v.quizCats[at - 1];
+            uint16_t at = (uint16_t)(_quizPage * perPage + k);
+            if (at >= slots) break;
             int16_t x = kPad + (k % 2) * (colW + 8), y = listY + (k / 2) * (cellH + 4);
+            if (at == headAt) {
+                int16_t hw = _textL(kFontLabel, x + 2, y + 21, "Bonus", _c.accent);
+                _textL(kFontSmall, x + hw + 10, y + 21,
+                       v.quizLevel == 0 ? "Bei Kinder gesperrt"
+                                        : "Vorsicht, nicht für jede Zielgruppe",
+                       _c.muted);
+                continue;
+            }
+            if (at == headAt + 1) continue;
+            const HubView::QuizCat* cp;
+            if (at == 0)
+                cp = &v.quizAll;
+            else if (at <= regular)
+                cp = &v.quizCats[at - 1];
+            else if (bonusCount && at >= headAt + 2)
+                cp = &v.quizCats[regular + (at - headAt - 2)];
+            else
+                continue;  // the empty cell before the Bonus row
+            const HubView::QuizCat& c = *cp;
+            if (c.bonus) {
+                _bonusCell(v, c, x, y, colW, cellH);
+                continue;
+            }
             bool none = c.total == 0, done = !none && c.open == 0;
             if (none)
                 _rect(x, y, colW, cellH, _c.line);
@@ -5136,25 +5167,75 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%u", c.open);
             int16_t nw = _w(kFontLabel, buf);
             _textL(kFontLabel, x + colW - 8 - nw, y + 21, buf, none || done ? _c.grey : _c.text2);
-            // The name, cut to the cell.
-            char name[40];
-            strlcpy(name, c.name, sizeof(name));
-            while (name[0] && _w(kFontLabel, name) > colW - 24 - nw) {
-                size_t l = strlen(name);
-                do l--;
-                while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
-                name[l] = 0;
-            }
-            _textL(kFontLabel, x + 8, y + 21, name, none ? _c.grey : done ? _c.muted : _c.text);
+            _cellName(c.name, x + 8, y + 21, colW - 24 - nw,
+                      none   ? _c.grey
+                      : done ? _c.muted
+                             : _c.text);
             if (none) continue;
             Hit* t = _hit(x, y, colW, cellH, done ? Act::Confirm : Act::Cmd);
-            if (t)
-                t->cmd = done       ? _cmd(HubCmd::Kind::QuizReset, c.id, v.quizOn ? 2 : 1)
-                         : v.quizOn ? _cmd(HubCmd::Kind::QuizCat, c.id)
-                                    : _cmd(HubCmd::Kind::QuizStart, c.id);
+            if (t) t->cmd = _quizPickCmd(v, c, done);
         }
         int16_t py = kTabY - 44;
         if (pages > 1) _pager(py, 36, _quizPage, pages, Act::QuizPage);
+    }
+
+    // A category's name, cut to the cell.
+    void _cellName(const char* src, int16_t x, int16_t y, int16_t maxW, uint16_t col) {
+        char name[40];
+        strlcpy(name, src, sizeof(name));
+        while (name[0] && _w(kFontLabel, name) > maxW) {
+            size_t l = strlen(name);
+            do l--;
+            while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
+            name[l] = 0;
+        }
+        _textL(kFontLabel, x, y, name, col);
+    }
+
+    // Tapping a category: start the quiz with it, pick it in a running quiz,
+    // or (played out) free its questions after a confirmation.
+    HubCmd _quizPickCmd(const HubView& v, const HubView::QuizCat& c, bool done) {
+        return done       ? _cmd(HubCmd::Kind::QuizReset, c.id, v.quizOn ? 2 : 1)
+               : v.quizOn ? _cmd(HubCmd::Kind::QuizCat, c.id)
+                          : _cmd(HubCmd::Kind::QuizStart, c.id);
+    }
+
+    // A Bonus category (#592): off, a tap switches it on; on, it works as any
+    // category and the field at the right switches it off. Locked at Kinder.
+    void _bonusCell(const HubView& v, const HubView::QuizCat& c, int16_t x, int16_t y, int16_t w,
+                    int16_t h) {
+        char buf[8];
+        const int16_t sw = 34;  // the switch at the right
+        if (v.quizLevel == 0) {
+            _rect(x, y, w, h, _c.line);
+            _cellName(c.name, x + 8, y + 21, w - 16, _c.grey);
+            return;
+        }
+        if (c.bonus == 1) {
+            _rect(x, y, w, h, _c.line2);
+            _textC(kFontSmall, x + w - sw / 2, y + 21, "aus", _c.muted);
+            _cellName(c.name, x + 8, y + 21, w - sw - 12, _c.text2);
+            Hit* t = _hit(x, y, w, h, Act::Cmd);
+            if (t) t->cmd = _cmd(HubCmd::Kind::QuizBonus, c.id, 1);
+            return;
+        }
+        bool none = c.total == 0, done = !none && c.open == 0;
+        const int16_t mw = w - sw;
+        if (none)
+            _rect(x, y, mw, h, _c.line);
+        else
+            _panel(x, y, mw, h, _pressed(x, y, mw, h));
+        _fill(x + mw, y, sw, h, _c.accent);
+        _textC(kFontSmall, x + mw + sw / 2, y + 21, "an", _c.ink);
+        snprintf(buf, sizeof(buf), "%u", c.open);
+        int16_t nw = _w(kFontLabel, buf);
+        _textL(kFontLabel, x + mw - 8 - nw, y + 21, buf, none || done ? _c.grey : _c.text2);
+        _cellName(c.name, x + 8, y + 21, mw - 24 - nw, none ? _c.grey : done ? _c.muted : _c.text);
+        Hit* off = _hit(x + mw, y, sw, h, Act::Cmd);
+        if (off) off->cmd = _cmd(HubCmd::Kind::QuizBonus, c.id, 0);
+        if (none) return;
+        Hit* t = _hit(x, y, mw, h, done ? Act::Confirm : Act::Cmd);
+        if (t) t->cmd = _quizPickCmd(v, c, done);
     }
 
     void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {

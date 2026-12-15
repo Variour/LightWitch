@@ -64,6 +64,7 @@ class HubQuiz {
         _fileCount = _filesDone = 0;
         _count = 0;
         _catCount = 0;
+        _bonusOn = 0;
         _listed = false;
     }
 
@@ -109,6 +110,29 @@ class HubQuiz {
     // Categories sorted by name: i is the sorted position.
     const char* category(uint8_t i) const { return i < _catCount ? _cats[_catOrder[i]].name : ""; }
     uint8_t categoryId(uint8_t i) const { return i < _catCount ? _catOrder[i] : 0; }
+
+    // Bonus (owner, 2026-12-12, #592): a category whose questions carry a
+    // level other than familie and standard. It never counts in "every
+    // category" unless switched on with the level albern, comes only when
+    // switched on, and never at the level Kinder. Every Bonus category is
+    // off after the hub starts and after each read of the catalog.
+    bool bonus(uint8_t id) const { return id < _catCount && _cats[id].bonus; }
+    bool bonusOn(uint8_t id) const { return id < _catCount && (_bonusOn >> id) & 1; }
+    void setBonus(uint8_t id, bool on) {
+        if (!bonus(id) || bonusOn(id) == on) return;
+        if (on)
+            _bonusOn |= 1ULL << id;
+        else
+            _bonusOn &= ~(1ULL << id);
+        _counted = false;
+        Logger::i("[quiz] bonus category %u %s", id, on ? "on" : "off");
+    }
+    void bonusOff() {
+        if (!_bonusOn) return;
+        _bonusOn = 0;
+        _counted = false;
+        Logger::i("[quiz] bonus categories off");
+    }
 
     // Questions of a category (kAll: every one) at a level: all and not yet
     // played.
@@ -247,6 +271,7 @@ class HubQuiz {
     static constexpr uint8_t kFlagKinder = 1 << 2;
     static constexpr uint8_t kFlagBad = 1 << 3;
     static constexpr uint8_t kFlagPlayed = 1 << 4;
+    static constexpr uint8_t kFlagBonus = 1 << 5;
     static constexpr uint8_t kLevelMask = 0x03;  // 0 leicht, 1 mittel, 2 schwer
 
     struct __attribute__((packed)) Entry {
@@ -258,6 +283,8 @@ class HubQuiz {
     };
     struct Cat {
         char name[32];
+        bool bonus;  // its questions carry a level other than familie and standard
+        bool mixes;  // Bonus with the level albern: joins "every category" when on
     };
 
     struct PsramAllocator : ArduinoJson::Allocator {
@@ -283,6 +310,8 @@ class HubQuiz {
     Cat _cats[kMaxCats] = {};
     uint8_t _catOrder[kMaxCats] = {};
     uint8_t _catCount = 0;
+    uint64_t _bonusOn = 0;  // bit per category id
+    static_assert(kMaxCats <= 64, "one bit per category in _bonusOn");
     // Hashes sorted, each with a count.
     struct Counts {
         uint32_t* h = nullptr;
@@ -366,6 +395,10 @@ class HubQuiz {
         if (e.flags & kFlagBad) return false;
         if (cat != kAll && e.cat != cat) return false;
         if (cat == kAll && _itFach(e.cat)) return false;
+        if (e.flags & kFlagBonus) {
+            if (l == Level::Kinder || !bonusOn(e.cat)) return false;
+            if (cat == kAll && !_cats[e.cat].mixes) return false;
+        }
         if (l == Level::Kinder) return e.flags & kFlagKinder;
         if (l == Level::Hardcore) return (e.flags & kLevelMask) == 2;
         return true;
@@ -599,6 +632,7 @@ class HubQuiz {
         for (uint8_t i = 0; i < _catCount; i++)
             if (strcmp(_cats[i].name, name) == 0) return i;
         if (_catCount >= kMaxCats) return 0xFF;
+        _cats[_catCount] = Cat{};
         strlcpy(_cats[_catCount].name, name, sizeof(_cats[0].name));
         return _catCount++;
     }
@@ -608,11 +642,17 @@ class HubQuiz {
                      strcmp(m, "schaetzen") == 0);
     }
 
+    static bool _regular(const char* stufe) {
+        return strcmp(stufe, "familie") == 0 || strcmp(stufe, "standard") == 0;
+    }
+
     // The console's standard group: familie and standard, no religion,
-    // politik, drogen or sex.
+    // politik, drogen or sex. A Bonus question brings its themes along, as
+    // a level released in the console does.
     static bool _allowed(JsonObjectConst e) {
-        const char* stufe = e["stufe"] | "standard";
-        if (strcmp(stufe, "familie") != 0 && strcmp(stufe, "standard") != 0) return false;
+        // Facts with an end date: the hub does not know today's date.
+        if (!e["gueltig_bis"].isNull()) return false;
+        if (!_regular(e["stufe"] | "standard")) return true;
         for (JsonVariantConst v : e["themen"].as<JsonArrayConst>()) {
             const char* t = v.as<const char*>();
             if (!t) continue;
@@ -620,8 +660,6 @@ class HubQuiz {
                 strcmp(t, "drogen") == 0 || strcmp(t, "sex") == 0)
                 return false;
         }
-        // Facts with an end date: the hub does not know today's date.
-        if (!e["gueltig_bis"].isNull()) return false;
         return true;
     }
 
@@ -667,6 +705,12 @@ class HubQuiz {
             if (!id || n < 2 || n > 4 || correct < 1 || correct > (int)n) continue;
             uint8_t cat = _catIndex(e["category"] | "Sonstiges");
             if (cat == 0xFF) continue;
+            const char* stufe = e["stufe"] | "standard";
+            bool isBonus = !_regular(stufe);
+            if (isBonus) {
+                _cats[cat].bonus = true;
+                if (strcmp(stufe, "albern") == 0) _cats[cat].mixes = true;
+            }
             const char* sw = e["schwierigkeit"] | "mittel";
             uint8_t level = strcmp(sw, "leicht") == 0 ? 0 : strcmp(sw, "schwer") == 0 ? 2 : 1;
             Entry& x = _entries[_count++];
@@ -674,8 +718,9 @@ class HubQuiz {
             x.file = file;
             x.index = at;
             x.cat = cat;
-            x.flags = (uint8_t)(level | ((e["kinder"] | false) ? kFlagKinder : 0) |
-                                (_isPlayed(x.idHash) ? kFlagPlayed : 0));
+            x.flags =
+                (uint8_t)(level | ((e["kinder"] | false) ? kFlagKinder : 0) |
+                          (isBonus ? kFlagBonus : 0) | (_isPlayed(x.idHash) ? kFlagPlayed : 0));
         }
     }
 
