@@ -2444,8 +2444,8 @@ class HubUi {
         }
         const int16_t lx = W - kPad - kHeadLogo;
         // The hub's own battery left of the logo (owner, 2026-12-14, #597):
-        // its level, a bolt while it charges, the percent beside it where
-        // the hub's name still fits whole; it opens Info with the logo.
+        // its level, a bolt while it charges, the percent beside it; it
+        // opens Info with the logo.
         // lend: where the rest of the header ends.
         const HubBattery::State bat = _ownBattery();
         char pct[8] = "";
@@ -2497,9 +2497,32 @@ class HubUi {
             if (chip) rest += _w(kFontLabel, chip, 1) + 18;
             char name[sizeof(v.selfName) + 4];
             strlcpy(name, v.selfName, sizeof(name));
-            if (pctW && _w(kFontLabel, name) > lend - x - rest - 10 - (int16_t)strlen(name)) {
-                lend += pctW;
-                pctW = 0;
+            // The battery takes free room first. The percent gives way to
+            // the name and the whole label, the cell only to the name and
+            // the session's number ("SITZUNG 4711" becomes "4711"). A low
+            // battery keeps its cell.
+            if (batW) {
+                char num[8];
+                snprintf(num, sizeof(num), "%u", v.sessionId);
+                // 3: name whole and the label, 2: name whole and the
+                // session's number, 1: name whole, 0: name cut.
+                auto fit = [&](int16_t end) -> uint8_t {
+                    if (_w(kFontLabel, name) > end - x - rest - 10 - (int16_t)strlen(name))
+                        return 0;
+                    const int16_t after = x + _w(kFontLabel, name, 1) + 10 + rest;
+                    if (after + _w(kFontLabel, buf, 1) <= end) return 3;
+                    if (v.session && after + _w(kFontLabel, num, 1) <= end) return 2;
+                    return 1;
+                };
+                const uint8_t bare = fit(lx - 10);
+                if (pctW && (fit(lend) < bare || !bare)) {
+                    lend += pctW;
+                    pctW = 0;
+                }
+                if (fit(lend) < (bare < 2 ? bare : 2) && !_ownLow(bat)) {
+                    lend += batW;
+                    batW = 0;
+                }
             }
             const int16_t room = lend - x - rest;
             // Tracked type is about 1 px wider per character.
