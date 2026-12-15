@@ -384,6 +384,25 @@ export function crossSvg(state = {}, look = {}) {
 }
 
 /**
+ * The mark of a label alone, for running text next to a picture:
+ * markSvg('cross'), markSvg('column', { size: 28 }).
+ * options: { ground, size (CSS length or pixels, default 1em), title }.
+ * @param {string} part
+ * @param {Record<string, any>} [options]
+ * @param {Record<string, any>} [look]
+ * @returns {string}
+ */
+export function markSvg(part, options = {}, look = {}) {
+  const L = lookOf(look);
+  const ground = color(options.ground, L.paper);
+  const ink = isDark(ground) ? '#e8edf8' : L.ink;
+  const size = typeof options.size === 'string' && /^[\d.]+(em|px|rem|%)$/.test(options.size) ? options.size
+    : Number(options.size) > 0 ? `${Number(options.size)}px` : '1em';
+  const title = given(options.title) ? String(options.title) : NAMES[part] || String(part);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 6 6" width="${size}" height="${size}" role="img" aria-label="${esc(title)}">${mark(part, palette(ground), L, ink)}</svg>`;
+}
+
+/**
  * One key as a small sign for running text, 1em high by default:
  * keySvg('up'), keySvg('enter', { state: 'off' }), keySvg('buzz').
  * options: { state 'on' | 'off' | 'chosen', ground, size (CSS length), title }.

@@ -64,6 +64,9 @@ LEDs.
   says otherwise.
 - `keySvg(part, { state, ground, size, title }, look)`: one key or the big
   button as a sign in running text.
+- `markSvg(part, { ground, size, title }, look)`: the mark of a label alone
+  (triangle, Mitte, big button, Ring, Säule, Kreuz, Punkt), for legends in
+  running text next to a picture.
 - `keyColor(part, ground)`: the key colour on that ground.
 
 ## Other languages

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buzzerSvg, crossSvg, keySvg, keyColor, KEY_COLORS, NAMES } from '../buzzer-picture.js';
+import { buzzerSvg, crossSvg, markSvg, keySvg, keyColor, KEY_COLORS, NAMES } from '../buzzer-picture.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -150,6 +150,13 @@ test('the cross alone and single keys for running text', () => {
   assert.match(keySvg('enter', { size: 24 }), /width="24px"/);
   assert.match(keySvg('buzz'), /<circle/);
   assert.equal(keySvg('nothing'), '');
+});
+
+test('the mark of a label alone, in the tones of its ground', () => {
+  assert.match(markSvg('up'), /width="1em"[^>]*aria-label="Hoch"><polygon [^>]*fill="#17914b"/);
+  assert.match(markSvg('up', { ground: '#0f2557', size: 28 }), /width="28px"[^>]*><polygon [^>]*fill="#35d07f"/);
+  assert.match(markSvg('cross'), /aria-label="Kreuz"><path [^>]*fill="#2b2c36"/);
+  assert.match(markSvg('column', { ground: '#000000' }), /fill="#e8edf8"/);
 });
 
 test('the same state draws the same picture', () => {
