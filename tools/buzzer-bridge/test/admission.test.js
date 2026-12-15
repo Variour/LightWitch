@@ -32,7 +32,7 @@ test('manual admission: buzzers wait, player.admit admits, player.renumber moves
   assert.equal((await t.run('player.set', { player: 7, number: 1 })).error.code, 'bad_args');
   assert.equal((await t.run('player.set', { player: 8, number: 9 })).error.code, 'unknown_player');
   const before = t.got.length;
-  assert.deepEqual((await t.run('player.set', { player: 7, number: 9 })).data, { player: 9, avatar: null });
+  assert.deepEqual((await t.run('player.set', { player: 7, number: 9 })).data, { player: 9, avatar: null, operator: false, kid: false });
   const moved = t.got.slice(before).filter((m) => m.ev?.startsWith('player.'));
   assert.deepEqual(moved.map((m) => [m.ev, m.data.number]), [['player.left', 7], ['player.joined', 9]]);
   assert.equal(moved[1].data.buzzer, b);
@@ -109,7 +109,7 @@ test('the gateway\'s admitted counts as joined; buzzer.pressed', async () => {
   await t.tick(50);
   assert.deepEqual(t.sent('game', 'admit').map((c) => [c.mac, c.n]), [['02:00:00:00:00:11', 4]], 'its stored number');
   assert.deepEqual(t.events('player.joined'), [
-    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: null, board: null, caps: null, avatar: null },
+    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: null, board: null, caps: null, avatar: null, operator: false, kid: false },
   ]);
   assert.deepEqual(t.inputs('press'), [{ buzzer: '02:00:00:00:00:11', player: null }]);
   t.push({ ns: 'game', ev: 'device', n: 4, mac: '02:00:00:00:00:11', fw: 'f00d0001', proto: 2, bat: 76, chg: false, rssi: -40, round: 0, seq: 1, named: false, chosen: true, lage: 'quer' });

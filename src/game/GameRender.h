@@ -675,6 +675,52 @@ inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb*
         scaleRgb(colorRgb(Color::White), softPulse(now, kPulsePeriodMs, kLevelFaint, kLevelBright));
 }
 
+// The turn a round or pause asks for (GameConfig.h kLockPulseMs, LightWitch
+// #575), over scene layers: while the device stands in another known
+// orientation, one white light runs around the ring in the direction to
+// turn the device; to or from flat the ring pulses white. Once it
+// stands in it between rounds, Enter pulses white until it is pressed.
+inline void renderTurn(const Participant& p, uint32_t now, Rgb* px) {
+    Rgb white = colorRgb(Color::White);
+    if (p.turnConfirmShown()) {
+        px[kZones.keyLed(Key::Enter)] =
+            scaleRgb(white, softPulse(now, kPulsePeriodMs, kLevelFaint, kLevelBright));
+        return;
+    }
+    Lage from = p.lage(), to = requiredLage(p.round().hold);
+    if (!p.lageRequested() || p.lageFulfilled() || from == Lage::Unknown || to == Lage::Unknown)
+        return;
+    if (from == Lage::Liegend || to == Lage::Liegend) {
+        fillRing(kZones, px,
+                 scaleRgb(white, softPulse(now, kLockPulseMs, kLevelFaint, kLevelBright)));
+        return;
+    }
+    // The change animation moves the direction colours against the turn
+    // (they stay with the player's directions): the device turns the other
+    // way, clockwise from hochkant to quer.
+    int8_t turn = (int8_t)-lageAnimPlan(from, to).dir;
+    float a = 360.0f * (float)(now % kLageOfferRunMs) / (float)kLageOfferRunMs;
+    ringWave(kZones, px, turn > 0 ? a : -a, 1, Rgb{}, white);
+}
+
+// Aufglimmen (GameConfig.h kLevelGlow): a key pressed within kGlowMs whose
+// LED is dark glows white; the buzz key lights the ring when all of it is
+// dark. Not while the centre key shows the room colour.
+inline void renderGlow(const Participant& p, uint32_t now, Rgb* px) {
+    Key k = p.glowKey(now);
+    if (k == Key::None || p.roomFlashOn(now)) return;
+    Rgb glow = scaleRgb(colorRgb(Color::White), kLevelGlow);
+    auto dark = [](const Rgb& c) { return c.r == 0 && c.g == 0 && c.b == 0; };
+    if (k == Key::Buzz) {
+        for (uint8_t i = 0; i < kZones.ringCount; i++)
+            if (!dark(px[kZones.ring[i]])) return;
+        fillRing(kZones, px, glow);
+        return;
+    }
+    uint8_t led = kZones.keyLed(k);
+    if (led != kNoLed && dark(px[led])) px[led] = glow;
+}
+
 // A running hold (owner, 2026-12-07: a hold shows at once how far it is):
 // the column fills white in reading direction over the hold time; when the
 // hold goes off, the whole column flashes white for kHoldDoneMs.
@@ -994,7 +1040,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
     if (anim.on) {
         renderLageAnim(anim, now, px);
     } else if (locked) {
-        // Provisional (owner to confirm): key LEDs and column off.
+        // Keys and column stay dark; the ring shows the turn (renderTurn).
     } else if (p.namingOpen(now)) {
         renderNaming(p, now, px);
     } else if (p.lookShown()) {
@@ -1087,6 +1133,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
         Lage offer = p.lageOffer();
         if (offer != Lage::Unknown) renderLageOffer(p, offer, now, px);
     }
+    if (!anim.on) renderTurn(p, now, px);
 
     // Held centre key: the column shows the answer review instead.
     if (p.reviewShown()) renderReview(p, px);
@@ -1110,6 +1157,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
 inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     renderParticipantState(p, now, px);
     if (p.roomFlashOn(now) && !p.direct()) fillRing(kZones, px, colorRgb((Color)p.roomColor()));
+    renderGlow(p, now, px);
     showTwin(kZones, px);
 }
 

@@ -29,8 +29,8 @@ test('pick round: frames, Enter takes an avatar, state.players carries it', asyn
   assert.deepEqual(own.map((x) => [x.player, x.at, x.avatar]), [[a, below, null], [a, below, below]]);
 
   await assert.rejects(hub.setPlayer(b, { avatar: below }), (e) => e instanceof ApiError && e.code === 'taken');
-  assert.deepEqual(await hub.setPlayer(b, { avatar: 7 }), { player: b, avatar: 7 });
+  assert.deepEqual(await hub.setPlayer(b, { avatar: 7 }), { player: b, avatar: 7, operator: false, kid: false });
   await until(hub, () => avatarOf(hub, b) === 7);
-  assert.deepEqual(await hub.setPlayer(b, { avatar: null }), { player: b, avatar: null });
+  assert.deepEqual(await hub.setPlayer(b, { avatar: null }), { player: b, avatar: null, operator: false, kid: false });
   await until(hub, () => avatarOf(hub, b) === null);
 });

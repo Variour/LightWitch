@@ -186,12 +186,16 @@ components:
       anyOf:
         - required: [number]
         - required: [avatar]
+        - required: [operator]
+        - required: [kid]
       properties:
         player: { type: integer, minimum: 1, maximum: 999, description: 'need not have joined yet for avatar' }
         number: { type: integer, minimum: 1, maximum: 999, description: 'another free number' }
         avatar:
           description: null takes it away
           oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
+        operator: { type: boolean, description: 'operates the application between rounds; only a joined player who plays visibly, never the lead device' }
+        kid: { type: boolean, description: 'a child plays: the application balances for it' }
 
     Avatar:
       description: an avatar of the application, picked in a pick round or set with player.set
@@ -673,6 +677,8 @@ components:
         avatar:
           description: the player's avatar, null while there is none
           oneOf: [{ $ref: '#/components/schemas/Avatar' }, { type: 'null' }]
+        operator: { type: boolean, description: 'operates the application between rounds (player.set)' }
+        kid: { type: boolean, description: 'a child plays (player.set)' }
         version: { type: [string, 'null'], description: 'firmware version, e.g. 1.0.0 or 1.0.0-pr.522.311; null before firmware 1.0.0' }
         board:
           oneOf:

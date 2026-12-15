@@ -324,6 +324,11 @@ class Participant {
             return;
         }
         bool player = _state == State::Member;
+        if (player && pressed) {
+            _glowKey = k;
+            _glowAt = now;
+            if (k == Key::Enter) _turnConfirm = false;
+        }
         if (player && _teacher) {
             _teacherEdge(k, pressed, ms, now);
             return;
@@ -669,6 +674,19 @@ class Participant {
     // When the device last came to meet a request it did not meet before.
     uint32_t fulfilledMs() const { return _fulfilledMs; }
     bool fulfilledSeen() const { return _fulfilledSeen; }
+    // The device came to meet a request between rounds and Enter was not
+    // pressed since (owner, 2026-12-11, LightWitch #575: Enter pulses to
+    // confirm the turn).
+    bool turnConfirmShown() const {
+        return _turnConfirm && !_direct && _round.known && _round.type == RoundType::Idle &&
+               lageFulfilled();
+    }
+    // The physical key pressed within the last kGlowMs in a session, outside
+    // direct mode; Key::None otherwise (owner, 2026-11-14, "Aufglimmen").
+    Key glowKey(uint32_t now) const {
+        if (_state != State::Member || _direct || _glowKey == Key::None) return Key::None;
+        return now - _glowAt < kGlowMs ? _glowKey : Key::None;
+    }
 
     // How long the centre key has been held toward taking an answer back, 0
     // when it is not held cleanly.
@@ -980,6 +998,10 @@ class Participant {
     bool _lageMissed = false;     // a request was open and not met
     bool _fulfilledSeen = false;  // _fulfilledMs is set
     uint32_t _fulfilledMs = 0;
+    bool _turnConfirm = false;  // met between rounds after it was not; Enter not pressed yet
+    // Aufglimmen: the last key pressed in a session and when (kGlowMs).
+    Key _glowKey = Key::None;
+    uint32_t _glowAt = 0;
     // Live view (QuizLive): what went out last.
     bool _liveSent = false;
     uint16_t _liveKeys = 0;
@@ -1185,6 +1207,8 @@ class Participant {
                 _lookCount = 0;
                 _lookKnown = false;
             }
+            // A round other than idle ends the wait for the turn's confirmation.
+            if (m.roundType != (uint8_t)RoundType::Idle) _turnConfirm = false;
             if (restarted) {
                 // The new bridge holds no values yet: report the own one again.
                 _round.startKnown = false;
@@ -1825,7 +1849,9 @@ class Participant {
     // new mapping at once; the change animation shows it. A mapping with the
     // same keys and display (hochkant and liegend) switches without one.
     void _tickLage(uint32_t now) {
-        if (_lage.tick(now) && _state == State::Member) {
+        uint32_t settle =
+            _round.known && _round.hold == Hold::Auto ? kLageAutoSettleMs : kLageSettleMs;
+        if (_lage.tick(now, settle) && _state == State::Member) {
             _sendStatus(0);
             if (_direct) {
                 _pushRaw(
@@ -1869,12 +1895,15 @@ class Participant {
         bool met = lageFulfilled();
         if (requested && !met) {
             _lageMissed = true;
+            _turnConfirm = false;
         } else if (met && _lageMissed) {
             _lageMissed = false;
             _fulfilledMs = now;
             _fulfilledSeen = true;
+            _turnConfirm = _round.type == RoundType::Idle;
         } else if (!requested) {
             _lageMissed = false;
+            _turnConfirm = false;
         }
     }
 

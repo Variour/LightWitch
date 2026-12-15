@@ -147,6 +147,9 @@ static constexpr bool kPulseUntilConfirmed = true;
 
 // ── Orientation and move rounds (firmware spec "Lage v0") ────────────────────
 static constexpr uint32_t kLageSettleMs = 2000;  // decided: a new orientation counts after 2 s
+// owner (2026-12-11, "Voll automatisch"): with hold auto a new orientation
+// counts after 1 s; the other holds keep kLageSettleMs.
+static constexpr uint32_t kLageAutoSettleMs = 1000;
 // owner (2026-11-28): the orientation comes from the accelerometer, read every
 // kLagePollMs in a session (Lage.h lageFromAccel). It counts only when clear:
 // at least kLageTiltMinG of gravity in the front's plane (30 degrees out of
@@ -183,6 +186,13 @@ static constexpr uint32_t kLageAnimColumnMs = 720;
 // firmware: status dot pulse while the device does not meet a required hold
 // (0.5 Hz).
 static constexpr uint32_t kLockPulseMs = 2000;
+// owner (2026-12-11, LightWitch #575): a device that does not stand in the
+// orientation a round or pause requires shows the turn: one white light runs
+// around the ring toward it, once per kLageOfferRunMs, like an offered
+// orientation; to or from flat the ring pulses white once per kLockPulseMs.
+// Once it stands in it between rounds, Enter pulses white until it is
+// pressed (the console's turn message takes the centre key as the
+// confirmation).
 
 // ── Scenes and direct mode (Buzzer API levels 2 and 3, 2026-12-07) ───────────
 // firmware: different scene looks the bridge keeps at once; each goes out as
@@ -326,6 +336,12 @@ static constexpr uint8_t kLedDown = 33;         // LED34
 static constexpr uint8_t kLevelBright = 255;
 static constexpr uint8_t kLevelDimmed = 51;
 static constexpr uint8_t kLevelFaint = 13;
+// owner (2026-11-14, farben-standard "Aufglimmen"): a dark key pressed, or the
+// buzz key while the ring is dark, glows white at kLevelGlow (~12 %) for
+// kGlowMs and goes dark again; the press counts for nothing. The device shows
+// it is on and that the key does nothing right now.
+static constexpr uint8_t kLevelGlow = 31;
+static constexpr uint32_t kGlowMs = 350;
 // owner (2026-11-09): the session scales these to the brightness light 0
 // renders at (its brightness override, else its group's brightness), so
 // kLevelBright shows at that brightness. At least kLevelShowMin, so a

@@ -337,20 +337,33 @@ class Hub:
         return self.cmd("session.end")
 
     def set_player(
-        self, player: int, *, number: int | None = None, avatar: Any = ...
+        self,
+        player: int,
+        *,
+        number: int | None = None,
+        avatar: Any = ...,
+        operator: bool | None = None,
+        kid: bool | None = None,
     ) -> dict[str, Any]:
-        """Give ``player`` another ``number`` or an ``avatar`` (``player.set``).
+        """Give ``player`` another ``number``, an ``avatar`` or roles (``player.set``).
 
         ``avatar`` 1-250, ``None`` takes it away; the number need not have
         joined yet, so an application can restore the avatars of a session.
+        ``operator`` (operates the application between rounds) and ``kid``
+        (a child plays) hold for the session; ``None`` keeps a role.
         Raises :class:`ApiError` with code ``taken`` if another player has
-        the number or the avatar. Returns ``{player, avatar}``.
+        the number or the avatar, ``anonymous`` for an operator who plays
+        anonymously. Returns ``{player, avatar, operator, kid}``.
         """
         args: dict[str, Any] = {"player": player}
         if number is not None:
             args["number"] = number
         if avatar is not ...:
             args["avatar"] = avatar
+        if operator is not None:
+            args["operator"] = operator
+        if kid is not None:
+            args["kid"] = kid
         return self.cmd("player.set", args)
 
     def release_player(self, player: int) -> dict[str, Any]:

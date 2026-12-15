@@ -262,9 +262,10 @@ inline Lage lageFromAccel(float x, float y, float z) {
     return x > 0 ? Lage::Quer : Lage::QuerLinks;  // LED column up / down
 }
 
-// Accepts a new orientation once the sensor reported it for kLageSettleMs
-// without a change. Unknown (upside down, front down, no position) is no
-// orientation: the accepted one stays, a pending one is dropped.
+// Accepts a new orientation once the sensor reported it for settleMs
+// (kLageSettleMs, kLageAutoSettleMs with hold auto) without a change.
+// Unknown (upside down, front down, no position) is no orientation: the
+// accepted one stays, a pending one is dropped.
 class LageFilter {
    public:
     void onRaw(Lage raw, uint32_t now) {
@@ -279,8 +280,8 @@ class LageFilter {
     }
 
     // True once when the pending orientation is accepted.
-    bool tick(uint32_t now) {
-        if (_candidate == Lage::Unknown || now - _since < kLageSettleMs) return false;
+    bool tick(uint32_t now, uint32_t settleMs = kLageSettleMs) {
+        if (_candidate == Lage::Unknown || now - _since < settleMs) return false;
         _accepted = _candidate;
         _candidate = Lage::Unknown;
         return true;
