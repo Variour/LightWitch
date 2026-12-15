@@ -179,6 +179,17 @@ class HubGame : public game::Bridge::Listener {
                 return;
             case HubCmd::Kind::QuizTime:
                 return _setQuizSeconds(c.a);
+            case HubCmd::Kind::QuizSkip:
+                // Regie (owner, 2026-12-12): Überspringen offers the next one.
+                if (_quizOn && !_quizRound && !_pending) _quizOffer(1);
+                return;
+            case HubCmd::Kind::QuizCat:
+                // Regie: the categories change for the questions to come.
+                if (!_quizOn || !leads()) return;
+                _quizCat = c.a;
+                _quizEmpty = false;
+                _offerDirty = true;
+                return;
             case HubCmd::Kind::GroupPick:
                 // A session belongs to one group: pick it before the session.
                 if (_groups && !_session()) _groups->select(c.a);

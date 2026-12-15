@@ -16,7 +16,7 @@ namespace display {
 // figures from the SD card".
 //
 //   /stil/stil.json          colours of the screen and hub names (hub-stil/1)
-//   /stil/logo.bin           logo for the Info sheet and the header
+//   /stil/logo.bin           logo for the header
 //   /figuren/figuren.json    colour, ink and LED look per figure (buzzer-figuren-sd/1)
 //   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
 class HubLook {
@@ -116,8 +116,8 @@ class HubLook {
         return nullptr;
     }
 
-    // 0: the Info sheet's logo, 1: the header's; nullptr when the card has
-    // none.
+    // 0: the large logo (shown nowhere since Info went into Einstellungen),
+    // 1: the header's; nullptr when the card has none.
     const Logo* logo(uint8_t i) const { return i < _logoCount ? &_logos[i] : nullptr; }
     // Colour index 1-15 of the logo file.
     uint16_t logoColour(uint8_t index) const {

@@ -226,6 +226,8 @@ class HubSync {
             case HubCmd::Kind::QuizLevel:
             case HubCmd::Kind::QuizTime:
             case HubCmd::Kind::QuizReset:
+            case HubCmd::Kind::QuizSkip:
+            case HubCmd::Kind::QuizCat:
             case HubCmd::Kind::GroupPick:
             case HubCmd::Kind::GroupNew:
             case HubCmd::Kind::GroupRename:

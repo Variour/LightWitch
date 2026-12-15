@@ -23,10 +23,10 @@ Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd
 
 ### The hub's name
 
-Each hub has a name: the title of its Hub tab and the name the other hubs
-show (`HubSync`). It leads the header, followed by "KEINE SITZUNG" or
-"SITZUNG 4711" where that fits beside the rest of the header; in a session
-at least the session's number follows. A hub that still has the default
+Each hub has a name: the first row of its Einstellungen and the name the
+other hubs show (`HubSync`). It leads the header, followed by the mode and
+"KEINE SITZUNG" or "SITZUNG 4711" where they fit beside the rest of the
+header. A hub that still has the default
 `light-` name takes a name from the factory at its next start: one of
 Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
 Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
@@ -37,7 +37,7 @@ An SD card can bring a list of names of its own (`namen` in
 [`stil.json`](#look-and-figures-from-the-sd-card)): the hub then takes the
 name for its MAC from that list, the same way, in place of the default
 name, the factory name or a name an earlier card gave it.
-To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
+To change it, tap "Name" in Einstellungen: up to 15 bytes (umlauts count
 two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
 at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
 space as "-" (`src/config/HostName.h`, for every device).
@@ -55,21 +55,35 @@ The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Sitzung | everything to run a session: login, rounds, results, what holds in the session (Anonym, and the console's pinned settings such as Drehen) and a battery warning; outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" and "Quiz starten" at the hub ("Hier am Hub, auch ohne Laptop") |
+| Sitzung | everything to run a session: login, rounds, results, what holds in the session (Anonym, and the console's pinned settings such as Drehen) and a battery warning; outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" and "Quiz starten" at the hub ("Hier am Hub, auch ohne Laptop"), "Ergebnisse löschen" for the picked group ([Groups on the SD card](#groups-on-the-sd-card)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
+| Regie | what comes next (owner, 2026-12-12). In Direkt: "Erlaubte Kategorien" with the level, then the question running now (locked, led on Sitzung) or the question offered next, whole, with "Überspringen" and "Stellen" ([Quiz at the hub](#quiz-at-the-hub)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 | Geräte | the teachers and the battery at the top, then every device in reach and in the session with its state, teachers first; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
-| Hub | the hub itself: Rolle ([Several hubs](#several-hubs)), state, Funknetz ([Set up the network](#set-up-the-network)), power, SD card, firmware; Einstellungen with the display brightness (kept after a restart) and Figuren (Fest or Wählen) |
+
+The logo at the top right sits on a gear (owner, 2026-12-12): a tap opens
+Einstellungen, everything of the hub itself. Page "Hub": Name, Rolle
+([Several hubs](#several-hubs)), Funknetz ([Set up the network](#set-up-the-network)),
+Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
+mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
+display brightness (kept after a restart), Figuren (Fest or Wählen),
+Raumfarbe ([Rooms](#rooms)) and the radio's channel.
+
+Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
+program on the cable, or a session the hub leads; with a program it is the
+mode the program names in `link hello` ([usb-link.md](usb-link.md)):
+Präsentation, Showtime, or API for any other program.
 
 The header names the session and opens its sheet (login, teachers, end,
 what anonymous means: Verborgen or Geheim). At the right it shows the
 round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
 no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
-a button sent something. LAPTOP beside the session says that a program
-talks to the hub over the cable (console, bridge). At the far right sits the logo (the card's, else
-the ring); tapping it opens Info: what the hub does, its firmware, role,
-network, power, SD card and which program is on the cable (Konsole, Brücke,
-or the name it gives). Left of the logo sits the hub's own battery
-([Battery](#battery)); it opens Info too. SD! left of the battery says that the session log could not
-write a row; Info then shows "steckt, Fehler". Rows that open a choice
+a button sent something. The mode follows the session as an amber tag
+(DIREKT, PRÄSENTATION, SHOWTIME, API) where it fits; in a session it takes
+the session's number's place first. At the far right sits the logo (the
+card's, else the ring) on its gear; tapping it opens Einstellungen. Left of
+the logo sits the hub's own battery ([Battery](#battery)); it opens
+Einstellungen too and gives way only to the hub's name (a low battery stays).
+SD! left of the battery says that the session log could not write a row;
+Einstellungen then shows "Fehler" at SD-Karte. Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
 from the card ("Löwe"), else the name from their network name.
@@ -141,6 +155,8 @@ card and can sit inside each other, up to four levels deep:
   - Sitzungen: its sessions, newest first, with date, people, minutes,
     rounds and the catalog questions each played. Tap one to delete it with
     its log; its questions count as not played again.
+    "Ergebnisse löschen" on the Sitzung tab opens the same list for the
+    picked group, outside a session.
   - Untergruppen: the groups inside it; the plus makes one there.
   - Eigene Fragen: the files in its own `fragen` folder.
   - Gruppe löschen: deletes it with its sessions; when it was picked, the
@@ -172,16 +188,19 @@ card and can sit inside each other, up to four levels deep:
 ## Session log
 
 The hub writes every session to the SD card, one folder per session in the
-`sitzungen` folder of the picked level, named by date, kind and content:
+`sitzungen` folder of the picked level, named by date, mode and content:
 
 ```
-sitzungen/2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden/
+sitzungen/2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden/
     protokoll.csv
     gespielt.txt
 ```
 
-The name grows with the session (participants, minutes, rounds) and says
-"Konsolen-Sitzung" once a console led it. A second session with the same
+The name grows with the session (participants, minutes, rounds) and names
+the mode: Direkt for a session the hub leads, else the mode of the program
+that led it (Präsentation, Showtime, API). Folders from before the mode say
+"Standalone-Sitzung" or "Konsolen-Sitzung"; the hub lists them as Direkt and
+Showtime. A second session with the same
 name gets " (2)" at the end. The date comes from the clock the
 hub gets over WLAN or from a buzzer that has the time; without one the name
 starts with "Ohne Datum" and a running number instead of the date.
@@ -272,6 +291,13 @@ runs its quizzes, and the hub hides the quiz mode.
    and keeps the session. The teacher device runs the same steps, see "Teacher
    device".
 
+The Regie tab steers the quiz while it runs (owner, 2026-12-12): tap
+"Erlaubte Kategorien" to pick the category and level the next questions come
+from; the question asked now stays. Below it shows the question offered next,
+whole with its answers, only on the hub: "Überspringen" offers another one,
+"Stellen" asks it. While a question runs, Regie shows it locked; Sitzung
+leads it.
+
 A question counts as played once it was asked and the hub went on after
 it closed. A question offered and passed over, or taken back while open,
 stays open.
@@ -321,7 +347,7 @@ A session the hub started keeps this after a restart of the hub.
 the hub keeps that end: a console that was away (cable out, laptop asleep)
 ends the session when it comes back instead of opening it again.
 
-Info names the program on the cable and offers "Laptop trennen": the cable
+Einstellungen names the program on the cable and offers "Trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
@@ -447,7 +473,7 @@ heard the invites for 2.5 s.
 ## Several hubs
 
 One hub leads, the others read along. Each hub has a role, kept over
-restarts. Set it on the Hub tab: tap the row "Rolle". With a second main
+restarts. Set it in Einstellungen: tap the row "Rolle". With a second main
 hub in reach, the Sitzung tab offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
 and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
@@ -571,7 +597,7 @@ missing stays neutral.
 
 ```
 /stil/stil.json           colours of the screen, names of the hubs
-/stil/logo.bin            logo for the Info sheet and the header
+/stil/logo.bin            logo for the header
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
 /figuren/icons-20.bin
@@ -595,7 +621,7 @@ figure with its device number.
 `namen` (optional) lists up to 64 hub names, each 1 to 15 bytes without a
 space at either end; the hub skips any other entry. It picks the name for
 its MAC from the list ([The hub's name](#the-hubs-name)). A name given by
-hand on the Hub tab stays; NVS `hubname`/`list` keeps the last name a card
+hand in Einstellungen stays; NVS `hubname`/`list` keeps the last name a card
 gave, so the next card may replace it.
 
 | Key | Used for |
@@ -621,9 +647,10 @@ gave, so the next card may replace it.
 | 3 × C | the colours as R, G, B |
 | per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
 
-Image 0 is the Info sheet's logo (at most 280 × 120 px), image 1 the
-header's (at most 60 × 30 px). The hub scales a logo down to fit its place:
-296 × 44 px in Info, 28 × 28 px in the header.
+Image 0 is the large logo (at most 280 × 120 px), image 1 the header's (at
+most 60 × 30 px). The hub scales a logo down to fit its place: 28 × 28 px in
+the header. The firmware shows image 0 nowhere since Info went into
+Einstellungen (2026-12-12); keep it in the file for a later page.
 
 `figuren.json`:
 
@@ -706,7 +733,8 @@ two things on that cable:
 
 The hub keeps the card, so its quiz, groups and logs work with the laptop
 plugged in. To get the drive on the laptop, tap "An Laptop" beside
-"SD-Karte" on the Hub tab. The drive then belongs to the laptop, and the hub
+"SD-Karte" in Einstellungen, or on the Sitzung tab outside a session. The
+drive then belongs to the laptop, and the hub
 shows "am Laptop". Copy the programs to the laptop, start them there and
 eject the drive. The hub takes the card back when you eject the drive or
 unplug the cable, and keeps it until the next "An Laptop".
@@ -734,10 +762,9 @@ battery plug before the first connection.
 
 With a cell the header shows it left of the logo: the cell's level and its
 percent, amber below 20 % or with less than 90 min left, a bolt while it
-charges. The battery takes the free room: the percent gives way to the
-hub's name and the session, the cell to the name and the session's number.
-A low battery keeps its cell.
-"Strom" on the Hub tab and in Info says more:
+charges. The cell gives way only to the hub's name; a low battery keeps it.
+The percent shows where room is left after the mode and the session.
+"Strom" in Einstellungen says more:
 
 | Shown | Meaning |
 |---|---|

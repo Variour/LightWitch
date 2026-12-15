@@ -1951,8 +1951,24 @@ void loop() {
         }
         hubGame.fillView(hubView);
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
-        // Who is on the cable, the SD card and the session log (Info, header).
+        // Who is on the cable, the SD card and the session log (Einstellungen,
+        // header).
         strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));
+        {
+            // The mode (owner, 2026-12-12): Direkt without a program and
+            // while the hub leads its own session (the laptop waits); a
+            // console from before the field counts as Showtime, any other
+            // program without one as API.
+            using M = game::Link::Mode;
+            const M m = gameSession.link()->mode();
+            hubView.mode = (uint8_t)(!hubView.console       ? display::HubMode::Direct
+                                     : m == M::Presentation ? display::HubMode::Presentation
+                                     : m == M::Showtime     ? display::HubMode::Showtime
+                                     : m == M::Api          ? display::HubMode::Api
+                                     : strcmp(hubView.linkClient, "game-console") == 0
+                                         ? display::HubMode::Showtime
+                                         : display::HubMode::Api);
+        }
         uint32_t linkClosed = gameSession.link()->closedMs(now);
         hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
         hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;

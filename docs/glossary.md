@@ -57,12 +57,12 @@ Rules for screens, manuals, slides and pictures:
 | Hub | hub | | the device with the touch screen that runs sessions and the radio network |
 | Kopfzeile | header | | the top line: session name, mode, round state, hints such as KEIN NETZ |
 | Geräteleiste | device strip | | the circles under the header, one per device in the session |
-| Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12; today's firmware still shows Sitzung, Geräte, Hub: #590) |
+| Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12, #590) |
 | Regie | director tab | | what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice (#593) |
-| Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593) |
+| Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593). The hub's firmware shows the next catalog question in Direkt; the list of a console comes with #593 |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Runde starten“ |
-| Info | info sheet | | part of Einstellungen (#590); today it opens with the logo |
+| Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Einstellungen | settings sheet | | opens with the logo at the right of the header, shown as a gear; holds name, role, radio network, USB drive, power, firmware, display, info, later WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
 

@@ -123,6 +123,14 @@ inline uint8_t quizSlot(uint8_t count, uint8_t k) {
     return k;
 }
 
+// The modes in the order of HubView::mode (docs/glossary.md "Modes").
+enum class HubMode : uint8_t { Direct = 0, Presentation = 1, Showtime = 2, Api = 3 };
+// The mode's name on the screen and in the session log.
+inline const char* hubModeName(uint8_t m) {
+    static const char* const kNames[4] = {"Direkt", "Präsentation", "Showtime", "API"};
+    return m < 4 ? kNames[m] : kNames[0];
+}
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -143,6 +151,10 @@ struct HubView {
     bool consoleWaits = false;
     // The program on the cable, as its `link hello` names it ("" = none named).
     char linkClient[24] = "";
+    // How the buzzers are used (owner, 2026-12-12, docs/glossary.md
+    // "Modes"): Direkt without a program on the cable, else the mode the
+    // program names in its link hello (HubMode).
+    uint8_t mode = 0;
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
@@ -570,6 +582,8 @@ struct HubCmd {
         KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
         CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
         PowerOff,      // PWR held through the countdown: this hub switches itself off
+        QuizSkip,      // Regie: another question offered in place of the one offered
+        QuizCat,       // Regie: a: category id the next questions come from
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

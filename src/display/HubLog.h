@@ -17,11 +17,10 @@ namespace display {
 // question from the catalog, the question, its answers and the solution, and
 // gespielt.txt, the questions it asked (HubQuiz). The folder is named by date
 // and content, for example
-// "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden",
-// and renamed as the session grows. Without a clock (no WLAN, no peer with
-// the time) the name starts with "Ohne Datum" and a running number.
-// Anonymous devices appear as "anonym"; the log holds sums, never who
-// answered what.
+// "2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden" (the mode,
+// docs/glossary.md "Modes"), and renamed as the session grows. Without a clock (no WLAN, no peer
+// with the time) the name starts with "Ohne Datum" and a running number. Anonymous devices appear
+// as "anonym"; the log holds sums, never who answered what.
 class HubLog {
    public:
     using FsFn = fs::FS* (*)();
@@ -39,6 +38,8 @@ class HubLog {
             _members = p.getUShort("memb", 0);
             _rounds = p.getUShort("rnds", 0);
             _console = p.getBool("cons", false);
+            // Logs from before the mode: a console's session was Showtime.
+            _mode = p.getUChar("mode", (uint8_t)(_console ? HubMode::Showtime : HubMode::Direct));
             _no = p.getUShort("no", 0);
             _lastId = p.getUShort("last", 0);
             _lastSig = p.getUInt("lsig", 0);
@@ -60,6 +61,12 @@ class HubLog {
         }
         if (v.members > _members) _members = v.members;
         if (v.console) _console = true;
+        // A program that led the session names its mode (owner, 2026-12-12).
+        if (v.mode != (uint8_t)HubMode::Direct && v.mode != _mode) {
+            _mode = v.mode;
+            _rename();
+            _save(now);
+        }
         if (!_startEpoch && now - _clockCheckAt >= 1000) {
             _clockCheckAt = now;
             if (_clockKnown()) {
@@ -150,6 +157,7 @@ class HubLog {
     uint16_t _members = 0;
     uint16_t _rounds = 0;
     bool _console = false;
+    uint8_t _mode = 0;     // HubMode of the session
     uint16_t _lastId = 0;  // last written round, with its signature
     uint32_t _lastSig = 0;
     char _name[128] = "";   // the session's folder in _dir, "" = none yet
@@ -182,6 +190,7 @@ class HubLog {
         _members = v.members;
         _rounds = 0;
         _console = v.console;
+        _mode = v.mode;
         _name[0] = 0;
         HubGroups::dirOf(_groups ? _groups->current() : "", _dir, sizeof(_dir));
         strlcat(_dir, "/sitzungen", sizeof(_dir));
@@ -216,6 +225,7 @@ class HubLog {
         p.putUShort("memb", _members);
         p.putUShort("rnds", _rounds);
         p.putBool("cons", _console);
+        p.putUChar("mode", _mode);
         p.putUShort("no", _no);
         p.putUShort("last", _lastId);
         p.putUInt("lsig", _lastSig);
@@ -551,7 +561,7 @@ class HubLog {
         return true;
     }
 
-    // "2026-12-06 1432 Standalone-Sitzung, 8 Teilnehmende, 29 min, 12 Runden"
+    // "2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden"
     void _makeName(uint32_t now, char* out, size_t len) const {
         char head[40];
         if (_startEpoch) {
@@ -568,9 +578,8 @@ class HubLog {
         else
             snprintf(people, sizeof(people), "%u Teilnehmende", _members);
         uint32_t min = (_elapsedS(now) + 30) / 60;
-        snprintf(out, len, "%s %s, %s, %lu min, %u %s", head,
-                 _console ? "Konsolen-Sitzung" : "Standalone-Sitzung", people, (unsigned long)min,
-                 _rounds, _rounds == 1 ? "Runde" : "Runden");
+        snprintf(out, len, "%s %s, %s, %lu min, %u %s", head, hubModeName(_mode), people,
+                 (unsigned long)min, _rounds, _rounds == 1 ? "Runde" : "Runden");
     }
 
     // The first name of the session's folder; " (2)" and on when a session
