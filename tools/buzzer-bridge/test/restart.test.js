@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptedReady } from './helpers.js';
 
+// bridge.status names a restart of the gateway once.
+const restarts = (t) => t.events('bridge.status').filter((s) => s.restarted).map((s) => s.restarted);
+
 // The gateway comes back after the bridge lost it: a hub that restarted and
 // resumed the session, a hub that ended the session meanwhile, a hub that
 // closed the link at its screen (owner, 2026-12-08).
@@ -21,7 +24,7 @@ async function running() {
   t.push(join(1));
   await t.tick(100);
   const round = (await t.run('round.start', { preset: 'buzz' })).data.round;
-  await t.run('review.set', { on: true });
+  await t.run('session.set', { review: true });
   await t.tick(2500); // a ping: the bridge knows the gateway's uptime (5000)
   return { t, sid: t.bridge.core.session.id, s: { ...t.bridge.core.session }, round };
 }
@@ -36,7 +39,7 @@ async function reconnect(t, replay, hello = {}) {
   await t.tick(700);
 }
 
-test('a hub that restarted and resumed the session: gateway.restarted, session and review again, the round once', async () => {
+test('a hub that restarted and resumed the session: a restart in bridge.status, session and review again, the round once', async () => {
   const { t, s, round } = await running();
   const before = t.writes.length;
   await reconnect(t, [sessionLine(s), IDLE], { uptimeMs: 800 });
@@ -44,18 +47,18 @@ test('a hub that restarted and resumed the session: gateway.restarted, session a
   assert.equal(after.filter((c) => c.cmd === 'session').length, 1, 'the session went out: the hub keeps it');
   assert.equal(after.filter((c) => c.cmd === 'round' && c.round === round).length, 1, 'the round once');
   assert.equal(after.filter((c) => c.cmd === 'review' && c.on).length, 1);
-  assert.deepEqual(t.events('gateway.restarted'), [{ round }]);
+  assert.deepEqual(restarts(t), [{ round }]);
   assert.equal(t.players().length, 1, 'the players stay');
 });
 
-test('a hello again without a restart: no gateway.restarted, nothing sent again', async () => {
+test('a hello again without a restart: no restart in bridge.status, nothing sent again', async () => {
   const { t, s, round } = await running();
   const before = t.writes.length;
   await reconnect(t, [sessionLine(s), { ...IDLE, round, type: 'race', phase: 'open' }], { uptimeMs: 9000 });
   const after = t.writes.slice(before).flat().filter((c) => c.ns === 'game');
   assert.equal(after.filter((c) => c.cmd === 'session').length, 0);
   assert.equal(after.filter((c) => c.cmd === 'review').length, 0);
-  assert.equal(t.events('gateway.restarted').length, 0);
+  assert.equal(restarts(t).length, 0);
 });
 
 test('the hub ended the session while the bridge was away: the bridge ends it too', async () => {
@@ -64,7 +67,7 @@ test('the hub ended the session while the bridge was away: the bridge ends it to
   await reconnect(t, [hub({ did: 'end', session: sid }), NO_SESSION], { uptimeMs: 9000 });
   const after = t.writes.slice(before).flat().filter((c) => c.ns === 'game');
   assert.equal(after.filter((c) => c.cmd === 'session').length, 0, 'the session is not opened again');
-  assert.equal(t.events('gateway.restarted').length, 0);
+  assert.equal(restarts(t).length, 0);
   assert.deepEqual(t.events('hub.action').at(-1), { action: 'end', done: true });
   assert.equal(t.events('session.state').at(-1).active, false);
   assert.equal(t.bridge.core.snapshot().session.active, false);
@@ -93,7 +96,7 @@ test('the hub ended the session and runs one of its own: the bridge ends its ses
   await t.tick(100);
   const after = t.writes.slice(before).flat().filter((c) => c.ns === 'game');
   assert.equal(after.filter((c) => c.cmd === 'session').length, 0);
-  assert.equal(t.events('gateway.restarted').length, 0);
+  assert.equal(restarts(t).length, 0);
 });
 
 test('the hub ends the session live: the hub names it, the bridge ends with the session line', async () => {
@@ -104,7 +107,7 @@ test('the hub ends the session live: the hub names it, the bridge ends with the 
   t.push(NO_SESSION);
   await t.tick(50);
   assert.equal(t.bridge.core.snapshot().session.active, false);
-  assert.equal(t.events('gateway.restarted').length, 0);
+  assert.equal(restarts(t).length, 0);
 });
 
 test('the hello names the program; a hub that closed the link shows in detail until it takes the hello again', async () => {

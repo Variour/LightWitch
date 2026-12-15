@@ -2,10 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ready, scriptedReady } from './helpers.js';
 
+// bridge.status names a restart of the gateway once.
+const restarts = (t) => t.events('bridge.status').filter((s) => s.restarted).map((s) => s.restarted);
+
 test('a gateway refusal carries the field it named', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   await t.run('round.start', { preset: 'buzz' });
-  t.bridge.host.handle(t.client, { id: 'w', cmd: 'round.winner', args: { player: 4242 } });
+  t.bridge.host.handle(t.client, { id: 'w', cmd: 'round.set', args: { winner: 4242 } });
   await t.tick(100);
   assert.deepEqual(t.got.find((m) => m.re === 'w').error, { code: 'bad_field', message: 'winner must be 0-999 or a pseudonym of this round', field: 'winner' });
   const missing = await scriptedReady({ answer: (c) => (c.cmd === 'session' ? [{ ns: 'link', ev: 'error', id: c.id, code: 'no_session', refNs: 'game', refCmd: 'session', msg: 'busy' }] : undefined) });
@@ -29,7 +32,7 @@ test('requestAll: several commands in one write, one promise each', async () => 
   assert.deepEqual(got, ['session', 'state']);
 });
 
-test('gateway status: mac, features from the hello, stats from the last ping', async () => {
+test('gateway status: mac from the hello, stats from the last ping', async () => {
   const t = await scriptedReady({
     hello: { spaces: { link: 0, game: 0, config: 0, fleet: 0, test: 0 }, caps: ['scene', 'direct'], mac: '02:5a:00:00:00:99' },
   });
@@ -37,15 +40,17 @@ test('gateway status: mac, features from the hello, stats from the last ping', a
   assert.equal(g.connected, true);
   assert.equal(g.mac, '02:5a:00:00:00:99');
   assert.equal(g.firmware, 'aaaa0001');
-  assert.deepEqual(g.features, ['config', 'countdown', 'direct', 'fleet', 'scene', 'verdict']);
   assert.equal(g.stats, null);
   await t.tick(2500);
   g = (await t.run('state.get')).data.gateway;
   assert.deepEqual(g.stats, { uptimeMs: 5000, rxFrames: 10, txFrames: 20, rxOverflow: 0, dropped: 1 });
-  assert.equal(t.events('bridge.status').at(-1).stats, undefined, 'no stats in the event');
-
-  const old = await scriptedReady({ hello: { proto: 1, spaces: { link: 0, game: 0 } } });
-  assert.deepEqual((await old.run('state.get')).data.gateway.features, []);
+  assert.equal('features' in g, false, 'what a device can do stands in its caps');
+  const sent = t.events('bridge.status').filter((s) => s.stats);
+  assert.deepEqual(sent.at(-1).stats, g.stats, 'the event carries the stats');
+  await t.tick(5000);
+  assert.equal(t.events('bridge.status').filter((s) => s.stats).length, sent.length, 'at most every 10 s');
+  await t.tick(6000);
+  assert.equal(t.events('bridge.status').filter((s) => s.stats).length, sent.length + 1);
 });
 
 test('connected only once the session replay is in', async () => {
@@ -66,7 +71,7 @@ test('gateway restart: session and running round again in one write, then the re
   const t = await scriptedReady();
   await t.run('session.open', { fleet: 12, anonymity: 'secret' });
   const round = (await t.run('round.start', { preset: 'buzz' })).data.round;
-  await t.run('review.set', { on: true });
+  await t.run('session.set', { review: true });
   t.push({ ns: 'game', ev: 'join', mac: '02:00:00:00:00:21', n: 3, fw: 'f00d0001', proto: 2, fleet: 12, bat: 70, chg: false, rssi: -40, pressed: true, rejoin: false, named: true, chosen: false });
   await t.tick(50);
   assert.equal(t.players().length, 1);
@@ -83,7 +88,7 @@ test('gateway restart: session and running round again in one write, then the re
   assert.deepEqual([writes[0][0].session, writes[0][0].fleet, writes[0][0].anonymity, writes[0][0].login], [t.bridge.core.session.id, 12, 'secret', true]);
   assert.deepEqual([writes[0][1].round, writes[0][1].type, writes[0][1].phase], [round, 'race', 'open']);
   assert.deepEqual(writes[1].map((c) => [c.cmd, c.on]), [['review', true]]);
-  assert.deepEqual(t.events('gateway.restarted'), [{ round }]);
+  assert.deepEqual(restarts(t), [{ round }]);
   assert.equal(t.events('bridge.status').at(-1).connected, true);
   assert.equal(t.events('player.left').length, 0, 'the players stay');
   assert.equal((await t.run('state.get')).data.session.active, true);
@@ -95,7 +100,7 @@ test('gateway restart without a round', async () => {
   t.transport.emit('close');
   t.transport.emit('open', { path: 'scripted' });
   await t.tick(50);
-  assert.deepEqual(t.events('gateway.restarted'), [{ round: null }]);
+  assert.deepEqual(restarts(t), [{ round: null }]);
 });
 
 test('a session line that differs gets the session again; a state line that differs the round', async () => {

@@ -4,7 +4,7 @@
 // `raw` and `sensor`, and what each virtual buzzer shows (its look). Direct
 // mode with `game beat` and `game hold` (link hello cap "beat"): the beat,
 // its `timing` lines and the hold run on the virtual buzzer (sim-beat.js).
-// `game tilt` (cap "tilt"): the virtual buzzer reports its tilt (sim.tilt)
+// `game tilt` (cap "tilt"): the virtual buzzer reports its tilt (sim.pose x, y)
 // against the posture at zeroing, bundled into one `tilt` line per 50 ms.
 // Checks every line like the firmware: `bad_field` with `field`. No
 // animation: a look names its patterns.
@@ -17,7 +17,7 @@ export const CAPS = ['beat', 'direct', 'scene', 'sound', 'tilt'];
 export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
 const OFF = '#000000';
-const RAW_UP_MS = 80; // sim.press: the key goes up this long after it went down
+const RAW_UP_MS = 80; // sim.key: the key goes up this long after it went down
 const MAX_LOOKS = 8; // different looks at rest at once (firmware: QuizScene slots)
 const MAX_TARGETS = 60; // numbers per target list
 const MAX_DIRECT = 60; // devices in direct mode at once
@@ -365,7 +365,7 @@ export function keyDirect(sim, d, key, edge) {
   if (t) sim._out({ ns: 'game', ev: 'timing', n: d.n, key, offset: t.offset, period: t.period, rating: t.rating, beat: t.n });
 }
 
-// sim.press on a device in direct mode: down now, up RAW_UP_MS later.
+// sim.key on a device in direct mode: down now, up RAW_UP_MS later.
 export function pressDirect(sim, d, key) {
   sim.key(d.n, key, 'down');
   sim.clock.setTimeout(() => {
@@ -390,7 +390,7 @@ export function clearScenes(sim) {
 // ── Look ───────────────────────────────────────────────────────────────────
 // What device d shows: {source, state, layers?, leds?, flash?}. source:
 // house (the firmware's own look in a round), scene-round (the round's show
-// for the device's state), scene (scene.set), direct, rest.
+// for the device's state), scene (show with layers), direct, rest.
 export function look(sim, d) {
   const out = lookOf(sim, d);
   if (d.flash && sim._now() < d.flash.until) out.flash = d.flash.color;

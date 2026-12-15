@@ -9,7 +9,7 @@ test('login admits every buzzer with its own number', async () => {
   assert.equal(t.events('player.joined').length, 5);
   const state = t.events('session.state').at(-1);
   assert.ok(Number.isInteger(state.id) && state.id > 0, 'the session names its number');
-  assert.deepEqual(state, { active: true, id: state.id, login: true, channel: 6, anonymity: 'secret', ask: false, admission: 'auto', fleet: 0, color: 'green' });
+  assert.deepEqual(state, { active: true, id: state.id, login: true, channel: 6, anonymity: 'secret', ask: false, admission: 'auto', fleet: 0, color: 'green', review: false });
 });
 
 test('choice: named players by number, anonymous players only as sums after closing', async () => {
@@ -22,7 +22,7 @@ test('choice: named players by number, anonymous players only as sums after clos
   t.bridge.sim.press(named[1], 'right');
   for (const n of anon) t.bridge.sim.press(n, 'down');
   await t.tick(50);
-  const choices = t.events('input.choice');
+  const choices = t.inputs('choice');
   assert.deepEqual(choices.map((c) => c.player).sort(), [...named].sort());
   assert.deepEqual(choices.map((c) => c.key).sort(), ['right', 'up']);
   assert.ok(choices.every((c) => c.orientation === 'upright'));
@@ -32,16 +32,16 @@ test('choice: named players by number, anonymous players only as sums after clos
   assert.equal(tally.complete, false);
   assert.deepEqual(tally.anonymous, { scope: 'players', answered: 4, counts: null });
 
-  await t.run('round.close');
+  await t.run('round.set', { open: false });
   await t.tick(50);
   tally = t.events('round.tally').at(-1);
   assert.deepEqual(tally.counts, { 1: 1, 2: 1, 3: 4 });
   assert.equal(tally.complete, true);
   assert.deepEqual(tally.anonymous, { scope: 'players', answered: 4, counts: { 3: 4 } }, 'the sums alone');
-  const revealed = await t.run('round.reveal', { correct: 'down' });
+  const revealed = await t.run('round.set', { reveal: 'down' });
   assert.equal(revealed.data.correct, 3);
   // No event names an anonymous player.
-  for (const m of t.got) if (m.ev?.startsWith('input.')) assert.ok(!anon.includes(m.data.player));
+  for (const m of t.got) if (m.ev === 'input') assert.ok(!anon.includes(m.data.player));
 });
 
 test('anonymous round: no answer of anybody by number', async () => {
@@ -49,10 +49,10 @@ test('anonymous round: no answer of anybody by number', async () => {
   await t.run('round.start', { preset: 'scale', min: 1, max: 5, anonymous: true });
   for (const p of t.players()) t.bridge.sim.press(p.number, 'up');
   await t.tick(50);
-  assert.equal(t.events('input.value').length, 0);
+  assert.equal(t.inputs('value').length, 0);
   assert.deepEqual(t.events('round.tally').at(-1).counts, {});
   assert.equal(t.events('round.tally').at(-1).answered, 6);
-  await t.run('round.close');
+  await t.run('round.set', { open: false });
   await t.tick(50);
   const tally = t.events('round.tally').at(-1);
   assert.deepEqual(tally.counts, { 3: 6 });
@@ -63,7 +63,7 @@ test('fewer than 3 anonymous players: their answers stay on the gateway', async 
   const t = await ready({ named: 3, anonymous: 2 });
   await t.run('round.start', { preset: 'choice' });
   for (const p of t.players()) t.bridge.sim.press(p.number, 'left');
-  await t.run('round.close');
+  await t.run('round.set', { open: false });
   await t.tick(50);
   const tally = t.events('round.tally').at(-1);
   assert.equal(tally.answered, 3);
@@ -80,24 +80,24 @@ test('buzz: anonymous players under a pseudonym that winner and answering take',
   await t.tick(20);
   t.bridge.sim.press(named, 'buzz');
   await t.tick(50);
-  const [first, second] = t.events('input.buzz');
+  const [first, second] = t.inputs('buzz');
   assert.ok(first.player >= 1000 && first.player <= 9999);
   assert.equal(first.anonymous, true);
   assert.equal(first.rank, 1);
   assert.equal(first.orientation, undefined, 'no orientation with a pseudonym');
   assert.deepEqual([second.player, second.rank, second.anonymous, second.orientation], [named, 2, undefined, 'upright']);
 
-  const answering = await t.run('round.answering', { player: first.player, seconds: 10 });
+  const answering = await t.run('round.set', { answering: first.player, seconds: 10 });
   assert.equal(answering.data.answering, first.player);
   t.bridge.sim.press(anon, 'left');
   await t.tick(50);
-  const answer = t.events('input.answer').at(-1);
+  const answer = t.inputs('answer').at(-1);
   assert.deepEqual([answer.player, answer.answer, answer.key, answer.anonymous], [first.player, 4, 'left', true]);
 
-  const win = await t.run('round.winner', { player: first.player, verdict: 'wrong' });
+  const win = await t.run('round.set', { winner: first.player, verdict: 'wrong' });
   assert.equal(win.data.winner, first.player);
   assert.equal(t.bridge.sim.round.winner, anon);
-  const bad = await t.run('round.winner', { player: 4242 });
+  const bad = await t.run('round.set', { winner: 4242 });
   assert.equal(bad.error.code, 'bad_field');
 });
 
@@ -107,7 +107,7 @@ test('move: key presses, anonymous ones under a pseudonym', async () => {
   t.bridge.sim.press(t.numberOf(true), 'up');
   t.bridge.sim.press(t.numberOf(false), 'left');
   await t.tick(50);
-  const keys = t.events('input.key');
+  const keys = t.inputs('key');
   assert.equal(keys.length, 2);
   assert.deepEqual(keys.find((k) => !k.anonymous), { round: keys[0].round, player: t.numberOf(true), key: 'up', orientation: 'upright' });
   const anon = keys.find((k) => k.anonymous);
@@ -122,20 +122,19 @@ test('move: anonymous round, every player but the lead under a pseudonym with a 
   const lead = t.players().find((p) => p.lead).number;
   for (const p of t.players()) t.bridge.sim.press(p.number, 'up');
   await t.tick(50);
-  const keys = t.events('input.key');
-  assert.equal(keys.length, 6);
-  const players = keys.filter((k) => !k.lead);
+  const players = t.inputs('key');
+  assert.equal(players.length, 5);
   assert.ok(players.every((k) => k.anonymous && k.player >= 1000 && k.orientation === undefined));
   const marks = players.map((k) => k.mark.join('+'));
   assert.equal(new Set(marks).size, 5, 'one mark each');
   assert.ok(players.every((k) => k.mark.length === 1), 'one colour each while they last');
-  const led = keys.find((k) => k.lead);
-  assert.deepEqual([led.player, led.anonymous, led.mark], [lead, undefined, undefined]);
+  const led = t.inputs('key', 'lead');
+  assert.deepEqual(led.map((k) => [k.player, k.anonymous, k.mark]), [[lead, undefined, undefined]]);
   // Not anonymous: only the players who chose anonymous carry a mark.
   await t.run('round.start', { preset: 'move' });
   for (const p of t.players()) t.bridge.sim.press(p.number, 'left');
   await t.tick(50);
-  const next = t.events('input.key').slice(6);
+  const next = t.inputs('key').slice(5);
   assert.deepEqual(next.filter((k) => k.mark).length, 2);
   assert.ok(next.filter((k) => k.mark).every((k) => k.anonymous));
 });
@@ -153,12 +152,12 @@ test('lead device: held keys arrive as actions, never the centre key', async () 
   t.bridge.sim.press(lead.number, 'right', { hold: true });
   t.bridge.sim.press(lead.number, 'enter', { hold: true });
   await t.tick(50);
-  assert.deepEqual(t.events('input.action'), [{ player: lead.number, key: 'right', hold: true }]);
+  assert.deepEqual(t.inputs('key', 'lead'), [{ player: lead.number, key: 'right', hold: true }]);
   // A key the running round uses held stays the round's: buzz in a letgo.
   await t.run('round.start', { preset: 'letgo' });
   t.bridge.sim.press(lead.number, 'buzz', { hold: true });
   await t.tick(50);
-  assert.equal(t.events('input.action').length, 1);
+  assert.equal(t.inputs('key', 'lead').length, 1);
 });
 
 test('lead device plays in rounds and counts nowhere', async () => {
@@ -169,13 +168,12 @@ test('lead device plays in rounds and counts nowhere', async () => {
   t.bridge.sim.press(lead, 'up');
   t.bridge.sim.press(a, 'right');
   await t.tick(50);
-  assert.equal(t.events('input.action').length, 0, 'a short press is an answer');
-  const shown = t.events('input.choice').find((c) => c.player === lead);
-  assert.equal(shown.lead, true);
-  assert.equal(t.events('input.choice').find((c) => c.player === a).lead, undefined);
+  assert.equal(t.inputs('key', 'lead').length, 0, 'a short press is an answer');
+  assert.deepEqual(t.inputs('choice', 'lead').map((c) => c.player), [lead]);
+  assert.deepEqual(t.inputs('choice').map((c) => c.player), [a]);
   let tally = t.events('round.tally').at(-1);
   assert.deepEqual([tally.answered, tally.players, tally.counts], [1, 2, { 2: 1 }]);
-  await t.run('round.close');
+  await t.run('round.set', { open: false });
   await t.tick(50);
   tally = t.events('round.tally').at(-1);
   assert.deepEqual([tally.answered, tally.counts, tally.complete], [1, { 2: 1 }, true]);
@@ -184,8 +182,8 @@ test('lead device plays in rounds and counts nowhere', async () => {
   t.bridge.sim.press(lead, 'buzz');
   t.bridge.sim.press(b, 'buzz');
   await t.tick(50);
-  const buzzes = t.events('input.buzz');
-  assert.deepEqual(buzzes.map((x) => [x.player, x.rank, x.lead]), [[lead, null, true], [b, 1, undefined]]);
+  const buzzes = t.events('input').filter((x) => x.type === 'buzz');
+  assert.deepEqual(buzzes.map((x) => [x.player, x.rank, x.source]), [[lead, null, 'lead'], [b, 1, 'buzzer']]);
 });
 
 test('lead device under a pseudonym: arr 0 marks it', async () => {
@@ -199,7 +197,8 @@ test('lead device under a pseudonym: arr 0 marks it', async () => {
   );
   await t.tick(50);
   assert.equal(r.data.preset, 'buzz');
-  assert.deepEqual(t.events('input.buzz').map((x) => [x.player, x.rank, x.lead]), [[4711, null, true], [4712, 1, undefined]]);
+  const buzzes = t.events('input').filter((x) => x.type === 'buzz');
+  assert.deepEqual(buzzes.map((x) => [x.player, x.rank, x.source]), [[4711, null, 'lead'], [4712, 1, 'buzzer']]);
 });
 
 test('round.start checks its arguments', async () => {
@@ -225,7 +224,7 @@ test('session.end releases everybody', async () => {
   await t.tick(5200);
   assert.equal(t.players().length, 0);
   assert.equal(t.events('player.left').length, 2);
-  assert.deepEqual(t.events('session.state').at(-1), { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null });
+  assert.deepEqual(t.events('session.state').at(-1), { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null, review: false });
 });
 
 test('api: hello, roles and the one controlling client', async () => {
@@ -240,12 +239,12 @@ test('api: hello, roles and the one controlling client', async () => {
   assert.equal(hello.data.simulator, true);
   assert.equal((await t.run('hello', { role: 'view' }, other)).data.role, 'view');
   assert.equal((await t.run('session.open', {}, other)).error.code, 'not_allowed');
-  assert.equal((await t.run('control.take', {}, other)).error.code, 'control_taken');
-  assert.equal((await t.run('control.take', { force: true }, other)).data.control, 'screen');
+  assert.equal((await t.run('hello', { role: 'control' }, other)).error.code, 'control_taken');
+  assert.equal((await t.run('hello', { role: 'control', force: true }, other)).data.gateway.control, 'screen');
   assert.equal((await t.run('session.open')).error.code, 'control_taken');
   assert.equal((await t.run('nope')).error.code, 'unknown_cmd');
   t.bridge.host.detach(other);
-  assert.equal((await t.run('control.take')).data.control, 'game');
+  assert.equal((await t.run('hello', { role: 'control' })).data.gateway.control, 'game');
   assert.equal((await t.run('round.start', { preset: 'choice' })).error.code, 'no_session');
 });
 
@@ -257,11 +256,11 @@ test('letgo: holding, letting go after the start, under a pseudonym when anonymo
   t.bridge.sim.press(named, 'buzz');
   t.bridge.sim.press(anon, 'buzz');
   await t.tick(50);
-  await t.run('round.open');
+  await t.run('round.set', { open: true });
   await t.tick(300);
   t.bridge.sim.press(named, 'buzz');
   await t.tick(50);
-  const holds = t.events('input.hold');
+  const holds = t.inputs('hold');
   assert.deepEqual(holds.filter((h) => h.player === named).map((h) => h.state), ['holding', 'released']);
   const a = holds.find((h) => h.anonymous);
   assert.ok(a.player >= 1000);
@@ -277,31 +276,31 @@ test('scale options: tilt and start value', async () => {
   assert.equal(scale.data.scale.start, 0);
   t.bridge.sim.press(t.numberOf(true), 'up');
   await t.tick(50);
-  assert.equal(t.events('input.value').at(-1).value, 1);
+  assert.equal(t.inputs('value').at(-1).value, 1);
   const tilt = await t.run('round.start', { preset: 'scale', via: 'tilt', display: 'rainbow' });
   assert.equal(tilt.data.scale.via, 'tilt');
-  assert.deepEqual((await t.run('review.set', { on: true })).data, { on: true });
+  assert.equal((await t.run('session.set', { review: true })).data.review, true);
 });
 
 test('hidden anonymity: anonymous players by number with hidden, from the next round on', async () => {
   const t = await ready({ named: 2, anonymous: 3 });
   const anon = t.numberOf(false);
   await t.run('round.start', { preset: 'buzz' });
-  const mode = await t.run('session.anonymity', { mode: 'hidden' });
+  const mode = await t.run('session.set', { anonymity: 'hidden' });
   assert.equal(mode.data.anonymity, 'hidden');
   t.bridge.sim.press(anon, 'buzz');
   await t.tick(50);
-  assert.ok(t.events('input.buzz').at(-1).player >= 1000, 'the running round keeps secret');
+  assert.ok(t.inputs('buzz').at(-1).player >= 1000, 'the running round keeps secret');
 
   await t.run('round.start', { preset: 'choice', answers: 4 });
   t.bridge.sim.press(anon, 'down');
   await t.tick(50);
-  const choice = t.events('input.choice').at(-1);
+  const choice = t.inputs('choice').at(-1);
   assert.deepEqual([choice.player, choice.hidden, choice.answer], [anon, true, 3]);
   let tally = t.events('round.tally').at(-1);
   assert.deepEqual(tally.counts, {}, 'a hidden answer counts only in answered while open');
   assert.deepEqual([tally.answered, tally.anonymous], [1, { scope: 'players', answered: 1, counts: null }]);
-  await t.run('round.close');
+  await t.run('round.set', { open: false });
   await t.tick(50);
   tally = t.events('round.tally').at(-1);
   assert.deepEqual([tally.counts, tally.complete], [{ 3: 1 }, true]);
@@ -310,9 +309,9 @@ test('hidden anonymity: anonymous players by number with hidden, from the next r
   await t.run('round.start', { preset: 'scale', min: 1, max: 5, anonymous: true });
   t.bridge.sim.press(anon, 'up');
   await t.tick(50);
-  assert.equal(t.events('input.value').length, 0, 'an anonymous question stays summed');
+  assert.equal(t.inputs('value').length, 0, 'an anonymous question stays summed');
 
-  const bad = await t.run('session.anonymity', { mode: 'strict' });
+  const bad = await t.run('session.set', { anonymity: 'strict' });
   assert.equal(bad.error.code, 'bad_args');
   assert.equal(t.events('session.state').at(-1).anonymity, 'hidden');
 });
@@ -320,16 +319,16 @@ test('hidden anonymity: anonymous players by number with hidden, from the next r
 test('visible by default; players choose only while the session asks', async () => {
   const t = await ready({ named: 3, anonymous: 0, anonymity: null });
   const id = t.events('session.state').at(-1).id;
-  assert.deepEqual(t.events('session.state').at(-1), { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green' });
+  assert.deepEqual(t.events('session.state').at(-1), { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green', review: false });
   assert.ok(t.players().every((p) => p.named && !p.chosen), 'everybody plays visibly without a choice');
   const [a, b] = t.players().map((p) => p.number);
   t.bridge.sim.press(a, 'down');
   await t.tick(50);
   assert.equal(t.events('player.changed').length, 0, 'no choice without asking');
 
-  await t.run('session.close');
-  const ask = await t.run('session.ask', { on: true });
-  assert.deepEqual(ask.data, { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: true, admission: 'auto', fleet: 0, color: 'green' }, 'asking opens login');
+  await t.run('session.set', { login: false });
+  const ask = await t.run('session.set', { ask: true });
+  assert.deepEqual(ask.data, { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: true, admission: 'auto', fleet: 0, color: 'green', review: false }, 'asking opens login');
   t.bridge.sim.press(a, 'down');
   t.bridge.sim.press(b, 'up');
   await t.tick(50);
@@ -340,10 +339,10 @@ test('visible by default; players choose only while the session asks', async () 
   await t.run('round.start', { preset: 'choice', answers: 4 });
   t.bridge.sim.press(a, 'left');
   await t.tick(50);
-  assert.equal(t.events('input.choice').at(-1).hidden, true);
+  assert.equal(t.inputs('choice').at(-1).hidden, true);
 
-  assert.equal((await t.run('session.ask', { on: false })).data.ask, false);
-  assert.equal((await t.run('session.ask', { on: 'yes' })).error.code, 'bad_args');
-  await t.run('session.ask', { on: true });
-  assert.equal((await t.run('session.close')).data.ask, false, 'closing login stops asking');
+  assert.equal((await t.run('session.set', { ask: false })).data.ask, false);
+  assert.equal((await t.run('session.set', { ask: 'yes' })).error.code, 'bad_args');
+  await t.run('session.set', { ask: true });
+  assert.equal((await t.run('session.set', { login: false })).data.ask, false, 'closing login stops asking');
 });
