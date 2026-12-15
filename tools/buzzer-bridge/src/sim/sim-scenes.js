@@ -421,9 +421,14 @@ function lookOf(sim, d) {
   const r = sim.round;
   if (r && r.type !== 'idle') {
     if (d.lead) return { source: 'house', state: null };
-    const state = deviceState(d, r);
+    const state = deviceState(d, r, sim._now());
     const layers = r.show?.[state];
-    if (layers) return { source: 'scene-round', state, layers: layers.map((l) => resolve(d, r, l)) };
+    if (layers) {
+      const out = { source: 'scene-round', state, layers: layers.map((l) => resolve(d, r, l)) };
+      // A press shows for a while: look again soon.
+      if (state === 'chosen' && r.type === 'move') out.moving = true;
+      return out;
+    }
     return { source: 'house', state };
   }
   if (d.scene) return { source: 'scene', state: null, layers: d.scene.map((l) => resolve(d, null, l)) };
@@ -452,8 +457,12 @@ function fillCenter(column, share, color) {
 
 const apiKeys = (keys) => Object.fromEntries(Object.entries(keys).map(([k, v]) => [keyFromGateway(k), v]));
 
+// A round of presses shows chosen this long after each own press
+// (GameConfig.h kPressShownMs).
+export const PRESS_SHOWN_MS = 600;
+
 // The device's state in round r (docs/buzzer-api/scenes.md, "States").
-function deviceState(d, r) {
+function deviceState(d, r, now) {
   if (r.phase === 'announced') return 'announced';
   if (r.type === 'race' && r.winner && r.winner === d.n) return r.verdict === 'wrong' ? 'wrong' : 'right';
   if (r.type === 'race' && r.answering && r.answering === d.n) return 'turn';
@@ -462,7 +471,8 @@ function deviceState(d, r) {
     if (r.type === 'choice' && r.correct && given) return d.value === r.correct ? 'right' : 'wrong';
     return 'closed';
   }
-  return given && r.type !== 'move' ? 'chosen' : 'open';
+  if (r.type === 'move') return d.pressedAt !== undefined && d.pressedRound === r.id && now - d.pressedAt < PRESS_SHOWN_MS ? 'chosen' : 'open';
+  return given ? 'chosen' : 'open';
 }
 
 // A layer with its colours as #rrggbb; zones keys and all list their lit

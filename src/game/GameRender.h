@@ -1067,7 +1067,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     // The round's display rules for the device's state; an anonymous round
     // with its resolution keeps the house style.
     uint8_t showCount = 0;
-    const ShowLayer* show = p.showLayers(showCount);
+    const ShowLayer* show = p.showLayers(showCount, now);
     bool painted = false;  // scene layers or the flash drew
 
     if (anim.on) {

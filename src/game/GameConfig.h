@@ -355,6 +355,10 @@ static constexpr uint8_t kLevelFaint = 13;
 // it is on and that the key does nothing right now.
 static constexpr uint8_t kLevelGlow = 31;
 static constexpr uint32_t kGlowMs = 350;
+// owner (2026-12-15, Video begleiten): in a scene round of presses (link
+// `show` over the move rule `log`) the device is in state `chosen` for
+// kPressShownMs after each own press, so the buzzer confirms a press by itself.
+static constexpr uint32_t kPressShownMs = 600;
 // owner (2026-11-09): the session scales these to the brightness light 0
 // renders at (its brightness override, else its group's brightness), so
 // kLevelBright shows at that brightness. At least kLevelShowMin, so a

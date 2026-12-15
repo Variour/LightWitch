@@ -833,9 +833,9 @@ class Participant {
     // The device's state for the round's display rules: announced; right or
     // wrong (a choice with `correct` and an own answer, not anonymous; the
     // race winner as rated); turn (the race device that answers); closed;
-    // chosen (an input given: a counter with a confirm key once logged in);
-    // open.
-    ShowState showState() const {
+    // chosen (an input given: a counter with a confirm key once logged in; a
+    // round of presses for kPressShownMs after each own press); open.
+    ShowState showState(uint32_t now) const {
         const Round& r = _round;
         if (r.phase == Phase::Announced) return ShowState::Announced;
         if (r.type == RoundType::Race && r.winner != 0 && r.winner == _number)
@@ -846,18 +846,21 @@ class Participant {
             return choiceAnswer(own) == r.correct ? ShowState::Right : ShowState::Wrong;
         if (answeringMe()) return ShowState::Turn;
         if (r.phase == Phase::Closed) return ShowState::Closed;
+        if (_rule.mode == InputMode::Log)
+            return _pressShown && now - _pressShownMs < kPressShownMs ? ShowState::Chosen
+                                                                      : ShowState::Open;
         bool given = _val != kNoValue && !(confirmEnter() && !_reported);
         return given ? ShowState::Chosen : ShowState::Open;
     }
 
     // The round's display rules for the device's state (QuizShow), or
     // nullptr for the house style.
-    const ShowLayer* showLayers(uint8_t& count) const {
+    const ShowLayer* showLayers(uint8_t& count, uint32_t now) const {
         count = 0;
         if (!_showKnown || !_round.known || _show.roundId != _round.id ||
             _round.type == RoundType::Idle)
             return nullptr;
-        uint8_t st = (uint8_t)showState(), from = 0;
+        uint8_t st = (uint8_t)showState(now), from = 0;
         for (uint8_t s = 0; s < st; s++) from = (uint8_t)(from + _show.count[s]);
         count = _show.count[st];
         return count ? &_show.layers[from] : nullptr;
@@ -1019,6 +1022,9 @@ class Participant {
     Press _log[kKeyLogDepth] = {};
     uint8_t _logCount = 0;
     uint8_t _kseq = 0;
+    // The last own press, for the state `chosen` of a scene round of presses.
+    bool _pressShown = false;
+    uint32_t _pressShownMs = 0;
     uint32_t _nextKeysAt = 0;
     uint32_t _keysRetryMs = 0;
 
@@ -1725,6 +1731,7 @@ class Participant {
         _retryMs = 0;
         // Move: the press counter restarts per round and with every join.
         _logCount = 0;
+        _pressShown = false;
         _kseq = 0;
         _keysRetryMs = 0;
         _tilt.reset();
@@ -1872,6 +1879,8 @@ class Participant {
             _logCount--;
         }
         _log[_logCount++] = Press{_kseq, k, phys, inputLage()};
+        _pressShown = true;
+        _pressShownMs = now;
         _keysRetryMs = 0;
         _nextKeysAt = now;
         _serviceKeys(now);

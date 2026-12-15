@@ -131,7 +131,7 @@ export function sceneFields(args, info) {
   if (dos.some((d) => !KINDS[kind].includes(d)))
     throw bad(`scene.inputs mixes ${dos.join(' and ')}; a scene round takes one kind of input: choose (with release), buzz, adjust (with confirm) or action`);
   if (args.firstOnly && kind === 'action') throw bad('firstOnly does not go with action');
-  if (args.anonymous && kind !== 'choose' && kind !== 'adjust') throw bad('anonymous only for choose and adjust scenes');
+  if (args.anonymous && kind === 'buzz') throw bad('anonymous goes with choose, adjust and action scenes');
   if (scene.value !== undefined && kind !== 'adjust') throw bad('scene.value goes with adjust');
 
   const keysOf = (dO) => Object.keys(bound).filter((k) => bound[k].do === dO);

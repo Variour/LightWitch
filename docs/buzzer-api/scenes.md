@@ -35,7 +35,7 @@ and with `flash` flashes them.
 | Argument | Meaning |
 |---|---|
 | `scene` | `{inputs, show, value}`: the key bindings, the display rules (optional), the range of `adjust` |
-| `anonymous` | boolean, for scenes with `choose` or `adjust` (see [Anonymity](anonymity.md)) |
+| `anonymous` | boolean, for scenes with `choose`, `adjust` or `action` (see [Anonymity](anonymity.md)) |
 | `firstOnly` | boolean: the first answer stays; not with `action` or `release` |
 | `announce`, `startInMs`, `hold`, `meta` | as for every round ([`round.start`](commands.md#roundstart)) |
 
@@ -77,9 +77,26 @@ A scene round takes one kind of input:
   the value counts once the player presses the confirm key; with `center` as
   the confirm key a second press takes it back.
 - **action**: every press of a bound key is one `input` of type `action`,
-  in order per player.
+  in order per player. The buzzer shows the state `chosen` for 0.6 s after
+  each press, so a scene confirms every press on the buzzer itself.
 - `anonymous` works with choose and adjust; then the round counts only in
-  sums, as an anonymous `choice` or `scale`.
+  sums, as an anonymous `choice` or `scale`. With action every player but
+  the lead device presses under a pseudonym, new in every round, as in an
+  anonymous `move`.
+
+Example: players mark moments of a video with the big button. The ring
+glows faintly while the round is open and lights white for 0.6 s after each
+press:
+
+```json
+{"cmd": "round.start", "args": {"preset": "scene", "scene": {
+  "inputs": {"buzz": {"do": "action", "name": "moment"}},
+  "show": {
+    "open":   [{"zone": "ring", "pattern": "fill", "color": "#333333"}],
+    "chosen": [{"zone": "ring", "pattern": "fill", "color": "white"}],
+    "closed": []
+  }}}}
+```
 
 ## Display (`scene.show`)
 
@@ -90,7 +107,7 @@ shows the buzzer's own display for the kind of round (the house style).
 |---|---|
 | `announced` | the round is announced |
 | `open` | the round is open, no own input yet |
-| `chosen` | its own input is in: a choice, a value or a buzz |
+| `chosen` | its own input is in: a choice, a value or a buzz; in an action scene for 0.6 s after each own press |
 | `closed` | the round is closed |
 | `right`, `wrong` | after `reveal`: its own choice is right or wrong; buzz: it is the winner, after `winner` with that verdict |
 | `turn` | it answers now (`answering`) |

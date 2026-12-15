@@ -20,7 +20,7 @@ computer itself (level 3).
 |---|---|---|
 | 1 visible | every player without a choice (the default) and every player who chose the name | input events with the number |
 | 2 hidden | a player who chose anonymous, in the anonymity mode `hidden` (the default) | input events with the number and `"hidden": true` |
-| 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous round | sums, and pseudonyms in buzz, letgo and move |
+| 3 secret | a player who chose anonymous, in the anonymity mode `secret`; every player in an anonymous round | sums, and pseudonyms in buzz, letgo, move and action scenes |
 
 - Level 2 is the regular anonymity of a game. The computer knows who
   pressed what and does not show it. The player can lift it at any time by
@@ -76,8 +76,9 @@ always says which mode applies.
 ## Two ways to be anonymous
 
 - **Anonymous round**: `round.start` with `"anonymous": true` (`choice`,
-  `scale` and `move`). It holds for every player of that round, always at
-  level 3; in `move` the lead device keeps its number.
+  `scale`, `move`, and [scenes](scenes.md) with choose, adjust or action).
+  It holds for every player of that round, always at level 3; in `move` and
+  action scenes the lead device keeps its number.
 - **Anonymous player**: a player who chose Down while the presenter asked.
   It holds for the session until the player chooses again.
 
@@ -101,7 +102,7 @@ Every input event of an anonymous player carries the player's number and
 | Round | Visible player | Anonymous player or anonymous round |
 |---|---|---|
 | `choice`, `scale` | `input` of type `choice` or `value` with the number | no input event; the answer counts in `round.tally`: in `answered` while open, in `counts` once closed |
-| `buzz`, `letgo`, `move` | input events with the number | input events with a **pseudonym**: a random number 1000-9999, new in every round, with `"anonymous": true` and without orientation, signal or battery |
+| `buzz`, `letgo`, `move`, action scenes | input events with the number | input events with a **pseudonym**: a random number 1000-9999, new in every round, with `"anonymous": true` and without orientation, signal or battery |
 
 - Sums of anonymous players need at least 3 anonymous players in the
   session. With fewer, their answers stay on the buzzers (each player still
@@ -134,6 +135,9 @@ in it, and their [`input`](events.md#input) events of type `key` carry it:
 - The mark shows on the buzzer, so anybody who looks at it knows the
   player's figure. It is meant for moods and warm-ups, where the room sees
   the picture and nobody's name.
+- An action scene with its own `show` draws its layers in place of the
+  mark: give the states of the scene layers when the screen draws no
+  figures, so anonymous players look like everybody else.
 
 ## Why counts come only after closing
 
