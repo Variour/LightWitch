@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from support import BridgeTest, Recorder
+from support import BridgeTest, Recorder, typed
 
 from lightwitch_buzzer import ApiError
 
@@ -13,7 +13,7 @@ class BreakoutTest(BridgeTest):
         a, b, c = (p["number"] for p in self.join(3))
         self.assertEqual(self.hub.state["breakout"], {"active": False, "rooms": []})
 
-        plan = self.hub.start_breakout(
+        plan = self.hub.set_breakout(
             rooms=[
                 {"id": "red", "name": "Rot", "players": [a, b]},
                 {"id": "blue", "players": [c]},
@@ -28,23 +28,27 @@ class BreakoutTest(BridgeTest):
 
         red = self.connect(client="red game", room="red")
         self.assertEqual(red.state["room"], "red")
-        own = Recorder(red, "input.raw")
+        own = Recorder(red, "input")
         changes = Recorder(red, "breakout.changed")
-        self.assertEqual(red.begin_direct([a, b])["players"], [a, b])
+        self.assertEqual(red.set_direct(players=[a, b], on=True)["players"], [a, b])
         with self.assertRaises(ApiError) as err:
-            red.begin_direct([c])
+            red.set_direct(players=[c], on=True)
         self.assertEqual(err.exception.code, "not_in_room")
-        self.hub.begin_direct([c])
+        self.hub.set_direct(players=[c], on=True)
         self.hub.sim.press(c, "down")
         self.hub.sim.press(a, "up")
-        first = own.wait("input.raw", lambda d: d["edge"] == "down")
+        first = own.wait("input", typed("key", lambda d: d["edge"] == "down"))
         self.assertEqual((first["player"], first["room"]), (a, "red"))
-        self.assertTrue(all(d["player"] != c for d in own.of("input.raw")))
+        self.assertTrue(all(d["player"] != c for d in own.inputs("key")))
 
-        reports = Recorder(self.hub, "breakout.report")
+        reports = Recorder(self.hub, "breakout.changed")
         self.assertEqual(red.report_room({"points": 7}), {"room": "red"})
-        reports.wait("breakout.report", lambda d: d["room"] == "red")
-        self.assertEqual(self.hub.state["breakout"]["rooms"][0]["report"], {"points": 7})
+        reports.wait(
+            "breakout.changed", lambda d: d["rooms"][0].get("report") == {"points": 7}
+        )
+        self.assertEqual(
+            self.hub.state["breakout"]["rooms"][0]["report"], {"points": 7}
+        )
         end = self.hub.end_breakout()
         self.assertEqual(
             next(r for r in end["ended"] if r["id"] == "red")["report"],

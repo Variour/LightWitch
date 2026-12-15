@@ -11,8 +11,8 @@ test('session: players join and hub.state follows the events', async (t) => {
   const opened = await hub.openSession({ channel: 3 });
   const id = opened.id;
   assert.ok(Number.isInteger(id) && id > 0, 'the session names its number');
-  assert.deepEqual(opened, { active: true, id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green' });
-  assert.deepEqual(hub.state.session, { active: true, id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green' });
+  assert.deepEqual(opened, { active: true, id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', review: false, fleet: 0, color: 'green' });
+  assert.deepEqual(hub.state.session, opened);
   const players = await joined(hub, 3);
   assert.deepEqual(
     players.map((p) => p.number),
@@ -21,11 +21,11 @@ test('session: players join and hub.state follows the events', async (t) => {
   assert.ok(players.every((p) => p.named && !p.chosen && !p.lead));
   assert.equal((await hub.sim.list()).length, 3);
 
-  assert.equal((await hub.closeSession()).login, false);
+  assert.equal((await hub.setSession({ login: false })).login, false);
   assert.equal(hub.state.session.login, false);
-  assert.equal((await hub.setAnonymity('secret')).anonymity, 'secret');
+  assert.equal((await hub.setSession({ anonymity: 'secret' })).anonymity, 'secret');
   assert.equal(hub.state.session.anonymity, 'secret');
-  assert.deepEqual(await hub.ask(true), { active: true, id, login: true, channel: 3, anonymity: 'secret', ask: true, admission: 'auto', fleet: 0, color: 'green' });
+  assert.deepEqual(await hub.setSession({ ask: true }), { active: true, id, login: true, channel: 3, anonymity: 'secret', ask: true, admission: 'auto', review: false, fleet: 0, color: 'green' });
   const changed = hub.waitFor('player.changed', (d) => d.number === 2, 2000);
   await hub.sim.press(2, 'down');
   assert.deepEqual(await changed, { number: 2, named: false, chosen: true });
@@ -33,7 +33,7 @@ test('session: players join and hub.state follows the events', async (t) => {
     hub.state.players.find((p) => p.number === 2),
     { ...players[1], named: false, chosen: true },
   );
-  await hub.ask(false);
+  await hub.setSession({ ask: false });
 
   const left = hub.waitFor('player.left', null, 2000);
   await hub.releasePlayer(3);

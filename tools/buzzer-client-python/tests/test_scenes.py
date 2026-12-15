@@ -1,12 +1,12 @@
-"""Scenes (level 2) and direct mode (level 3).
+"""Scenes (level 2), show and direct mode (level 3).
 
-These need a bridge whose simulator announces the gateway features
-``scene`` and ``direct`` (docs/buzzer-api/scenes.md, direct.md).
+These run against the bridge's simulator (docs/buzzer-api/scenes.md,
+direct.md).
 """
 
 from __future__ import annotations
 
-from support import TIMEOUT, BridgeTest, Recorder
+from support import TIMEOUT, BridgeTest, Recorder, typed
 
 from lightwitch_buzzer import ApiError
 
@@ -36,12 +36,6 @@ class SceneTest(BridgeTest):
         self.join(2)
         self.events = Recorder(self.hub)
 
-    def test_gateway_features(self) -> None:
-        features = self.hub.state["gateway"]["features"]
-        self.assertIn("scene", features)
-        self.assertIn("direct", features)
-        self.assertEqual(features, sorted(features))
-
     def test_scene_round_with_show(self) -> None:
         rnd = self.hub.start_scene(CHOOSE_SCENE)
         self.assertEqual((rnd.data["preset"], rnd.data["phase"]), ("scene", "open"))
@@ -51,7 +45,9 @@ class SceneTest(BridgeTest):
         self.hub.sim.press(1, "left")
         self.hub.sim.press(2, "right")
         self.hub.sim.press(2, "center")
-        self.hub.wait_for("input.release", lambda d: d["player"] == 2, timeout=TIMEOUT)
+        self.hub.wait_for(
+            "input", typed("release", lambda d: d["player"] == 2), timeout=TIMEOUT
+        )
         looks = {b["number"]: b for b in self.hub.sim.list()}
         self.assertIn("look", looks[1])
         self.assertIn("orientation", looks[1])
@@ -64,13 +60,13 @@ class SceneTest(BridgeTest):
         )
         self.assertEqual(
             [
-                (i["ev"], i["player"], i.get("answer"), i.get("key"))
+                (i["type"], i["player"], i.get("answer"), i.get("key"))
                 for i in result["inputs"]
             ],
             [
-                ("input.choice", 1, 4, "left"),
-                ("input.choice", 2, 2, "right"),
-                ("input.release", 2, None, None),
+                ("choice", 1, 4, "left"),
+                ("choice", 2, 2, "right"),
+                ("release", 2, None, None),
             ],
         )
         self.assertEqual(rnd.reveal("left")["correct"], 4)
@@ -99,7 +95,7 @@ class SceneTest(BridgeTest):
         self.hub.sim.press(1, "up")
         self.hub.sim.press(1, "center")
         value = self.hub.wait_for(
-            "input.value", lambda d: d["player"] == 1, timeout=TIMEOUT
+            "input", typed("value", lambda d: d["player"] == 1), timeout=TIMEOUT
         )
         self.assertTrue(0 <= value["value"] <= 10)
         rnd.close()
@@ -109,14 +105,14 @@ class SceneTest(BridgeTest):
     def test_scene_buzz_round_with_winner(self) -> None:
         rnd = self.hub.start_scene({"inputs": {"buzz": {"do": "buzz"}}})
         self.hub.sim.press(2, "buzz")
-        buzz = self.hub.wait_for("input.buzz", timeout=TIMEOUT)
+        buzz = self.hub.wait_for("input", typed("buzz"), timeout=TIMEOUT)
         self.assertEqual((buzz["player"], buzz["rank"]), (2, 1))
         self.assertEqual(rnd.winner(2)["winner"], 2)
         rnd.close()
         result = rnd.result(timeout=TIMEOUT)
         self.assertEqual(
-            (result["counts"], [i["ev"] for i in result["inputs"]]),
-            (None, ["input.buzz"]),
+            (result["counts"], [i["type"] for i in result["inputs"]]),
+            (None, ["buzz"]),
         )
 
     def test_scene_action_round(self) -> None:
@@ -130,7 +126,9 @@ class SceneTest(BridgeTest):
         )
         self.hub.sim.press(1, "right")
         action = self.hub.wait_for(
-            "input.action", lambda d: d.get("round") == rnd.id, timeout=TIMEOUT
+            "input",
+            typed("action", lambda d: d.get("round") == rnd.id),
+            timeout=TIMEOUT,
         )
         self.assertEqual(
             (action["player"], action["name"], action["key"]), (1, "next", "right")
@@ -143,34 +141,38 @@ class SceneTest(BridgeTest):
             )
         self.assertEqual(caught.exception.code, "bad_args")
 
-    def test_set_scene_clear_scene_and_flash(self) -> None:
+    def test_show_layers_and_flash(self) -> None:
         layers = [{"zone": "column", "pattern": "fill", "color": "blue"}]
-        self.hub.set_scene(layers)
-        shown = self.events.wait("scene.state", lambda d: d["show"] is not None)
+        self.hub.show(layers=layers)
+        shown = self.events.wait("show.state", lambda d: d["layers"] is not None)
         self.assertEqual(shown["players"], "all")
-        self.assertEqual(shown["show"], layers)
+        self.assertEqual(shown["layers"], layers)
 
-        self.hub.set_scene(
-            [{"zone": "keys", "pattern": "pulse", "color": "#ff8800"}],
+        self.hub.show(
+            layers=[{"zone": "keys", "pattern": "pulse", "color": "#ff8800"}],
             target={"players": [1]},
         )
-        self.events.wait("scene.state", lambda d: d["players"] == [1])
-        self.hub.clear_scene()
-        self.events.wait("scene.state", lambda d: d["show"] is None)
+        self.events.wait("show.state", lambda d: d["players"] == [1])
+        self.hub.show(layers=None)
+        self.events.wait(
+            "show.state", lambda d: d["players"] == "all" and d["layers"] is None
+        )
 
-        self.assertEqual(self.hub.flash(color="red", ms=300), {})
-        self.assertEqual(self.hub.flash(target={"players": [2]}), {})
+        self.assertEqual(self.hub.show(flash={"color": "red", "ms": 300}), {})
+        self.assertEqual(self.hub.show(flash={}, target={"players": [2]}), {})
         with self.assertRaises(ApiError) as caught:
-            self.hub.set_scene(layers, target={"players": [42]})
+            self.hub.show(flash={"ms": 50})
+        self.assertEqual(caught.exception.code, "bad_args")
+        with self.assertRaises(ApiError) as caught:
+            self.hub.show(layers=layers, target={"players": [42]})
         self.assertEqual(caught.exception.code, "unknown_player")
 
         self.hub.start_choice(4)
         with self.assertRaises(ApiError) as caught:
-            self.hub.set_scene(layers)
+            self.hub.show(layers=layers)
         self.assertEqual(caught.exception.code, "bad_phase")
 
-    def test_play_sound_and_set_volume(self) -> None:
-        self.assertIn("sound", self.hub.state["gateway"]["features"])
+    def test_play_sound_and_volume(self) -> None:
         self.assertEqual(self.hub.play_sound("right"), {"players": "all"})
         self.assertEqual(
             self.hub.play_sound(
@@ -182,9 +184,9 @@ class SceneTest(BridgeTest):
         with self.assertRaises(ApiError) as caught:
             self.hub.play_sound("fanfare")
         self.assertEqual(caught.exception.code, "bad_args")
-        self.assertEqual(self.hub.set_volume(4), {"level": 4})
+        self.assertEqual(self.hub.set_devices("all", volume=4), {"volume": 4})
         with self.assertRaises(ApiError) as caught:
-            self.hub.set_volume(11)
+            self.hub.set_devices("all", volume=11)
         self.assertEqual(caught.exception.code, "bad_args")
 
 
@@ -200,7 +202,7 @@ class DirectTest(BridgeTest):
 
     def test_direct_mode(self) -> None:
         n = self.visible
-        begun = self.hub.begin_direct([n])
+        begun = self.hub.set_direct(players=[n], on=True)
         self.assertEqual(begun["players"], [n])
         self.assertEqual(
             begun["layout"],
@@ -211,55 +213,57 @@ class DirectTest(BridgeTest):
                 "keys": ["up", "right", "down", "left", "center"],
             },
         )
-        self.events.wait("direct.state", lambda d: d["players"] == [n])
+        self.events.wait("player.changed", lambda d: d.get("direct") is True)
         self.assertEqual(self.hub.state["direct"], [n])
 
-        reply = self.hub.leds(
-            n,
-            fill="#000000",
-            column=["red"] * 24,
-            ring="blue",
-            dot="#00ff00",
-            keys={"center": "white"},
-        )
-        self.assertEqual(reply, {})
+        pixels = {
+            "fill": "#000000",
+            "column": ["red"] * 24,
+            "ring": "blue",
+            "dot": "#00ff00",
+            "keys": {"center": "white"},
+        }
+        self.assertEqual(self.hub.show(player=n, pixels=pixels), {})
 
         self.hub.sim.press(n, "up")
-        self.events.wait("input.raw", lambda d: d["edge"] == "up")
+        self.events.wait("input", typed("key", lambda d: d["edge"] == "up"))
         self.assertEqual(
-            [(d["player"], d["key"], d["edge"]) for d in self.events.of("input.raw")],
+            [(d["player"], d["key"], d["edge"]) for d in self.events.inputs("key")],
             [(n, "up", "down"), (n, "up", "up")],
         )
-        self.hub.sim.turn(n, "sideways")
-        sensor = self.events.wait("input.sensor")
-        self.assertEqual(sensor, {"player": n, "orientation": "sideways"})
+        self.hub.sim.pose(n, orientation="sideways")
+        self.events.wait(
+            "player.changed",
+            lambda d: d["number"] == n and d.get("orientation") == "sideways",
+        )
 
-        self.hub.end_direct()
-        self.events.wait("direct.state", lambda d: d["players"] == [])
+        self.hub.set_direct(on=False)
+        self.events.wait("player.changed", lambda d: d.get("direct") is False)
         self.assertEqual(self.hub.state["direct"], [])
         with self.assertRaises(ApiError) as caught:
-            self.hub.leds(n, fill="red")
+            self.hub.show(player=n, pixels={"fill": "red"})
         self.assertEqual(caught.exception.code, "bad_phase")
 
     def test_beat_hold_and_key_edges(self) -> None:
         n = self.visible
-        self.assertIn("beat", self.hub.state["gateway"]["features"])
-        self.hub.begin_direct([n])
+        self.hub.set_direct(players=[n], on=True)
+        beat = {"period": 100, "color": "cyan", "perfect": 50, "good": 150}
         with self.assertRaises(ApiError) as caught:
-            self.hub.beat(n, 100, color="cyan", perfect=50, good=150)
+            self.hub.set_direct(players=[n], beat=beat)
         self.assertEqual(caught.exception.code, "bad_args")
-        reply = self.hub.beat(
-            n, 600, color="cyan", perfect=50, good=150, keys=["r1"], restart=True
+        reply = self.hub.set_direct(
+            players=[n],
+            beat={**beat, "period": 600, "keys": ["r1"], "restart": True},
+            hold={"key": "center", "ms": 1000},
         )
-        self.assertEqual(reply, {})
-        self.assertEqual(self.hub.hold(n, 1000, key="center"), {})
+        self.assertEqual(reply["players"], [n])
 
         self.hub.sim.key(n, "r1", "down")
         self.hub.sim.key(n, "r1", "up")
-        beat = self.events.wait("input.beat")
-        self.events.wait("input.raw", lambda d: d["edge"] == "up")
+        beat = self.events.wait("input", typed("beat"))
+        self.events.wait("input", typed("key", lambda d: d["edge"] == "up"))
         self.assertEqual(
-            [(d["key"], d["edge"]) for d in self.events.of("input.raw")],
+            [(d["key"], d["edge"]) for d in self.events.inputs("key")],
             [("r1", "down"), ("r1", "up")],
         )
         self.assertEqual((beat["player"], beat["key"], beat["n"]), (n, "r1", 1))
@@ -267,35 +271,41 @@ class DirectTest(BridgeTest):
         self.assertTrue(-600 <= beat["offset"] < 0, beat["offset"])
         self.assertIn(beat["rating"], ("perfect", "good", "miss"))
 
-        self.assertEqual(self.hub.hold(n, None), {})
-        self.assertEqual(self.hub.beat(n, None), {})
-        self.hub.end_direct()
+        reply = self.hub.set_direct(players=[n], hold=None, beat=None)
+        self.assertEqual(reply["players"], [n])
+        self.hub.set_direct(on=False)
 
     def test_tilt(self) -> None:
         n = self.visible
-        self.assertIn("tilt", self.hub.state["gateway"]["features"])
-        self.hub.begin_direct([n])
+        self.hub.set_direct(players=[n], on=True)
         with self.assertRaises(ApiError) as caught:
-            self.hub.tilt(n, 50)
+            self.hub.set_direct(players=[n], tilt={"hz": 50})
         self.assertEqual(caught.exception.code, "bad_args")
-        self.hub.sim.tilt(n, 10, 10)
-        self.assertEqual(self.hub.tilt(n, 20), {})
-        first = self.events.wait("input.tilt")
-        self.assertEqual(first, {"player": n, "x": 0, "y": 0})
-        self.hub.sim.tilt(n, 40, -20)
-        moved = self.events.wait("input.tilt", lambda d: d["x"] != 0)
-        self.assertEqual(moved, {"player": n, "x": 30, "y": -30})
-        self.assertEqual(self.hub.tilt(n, 20, zero=True), {})
-        self.events.wait("input.tilt", lambda d: d["x"] == 0 and d["y"] == 0)
-        self.assertEqual(self.hub.tilt(n, None), {})
-        self.hub.end_direct()
+        self.hub.sim.pose(n, x=10, y=10)
+        self.hub.set_direct(players=[n], tilt={"hz": 20})
+        first = self.events.wait("input", typed("tilt"))
+        self.assertEqual((first["player"], first["x"], first["y"]), (n, 0, 0))
+        self.hub.sim.pose(n, x=40, y=-20)
+        moved = self.events.wait("input", typed("tilt", lambda d: d["x"] != 0))
+        self.assertEqual((moved["player"], moved["x"], moved["y"]), (n, 30, -30))
+        before = len(self.events.inputs("tilt"))
+        self.hub.set_direct(players=[n], tilt={"hz": 20, "zero": True})
+        self.events.wait(
+            "input",
+            lambda d: any(
+                (t["x"], t["y"]) == (0, 0) for t in self.events.inputs("tilt")[before:]
+            ),
+        )
+        self.hub.set_direct(players=[n], tilt=None)
+        self.hub.set_direct(on=False)
 
     def test_anonymous_players_stay_out_of_direct_mode(self) -> None:
         with self.assertRaises(ApiError) as caught:
-            self.hub.begin_direct([self.anonymous])
+            self.hub.set_direct(players=[self.anonymous], on=True)
         self.assertEqual(caught.exception.code, "anonymous")
 
     def test_end_direct_for_some_players(self) -> None:
-        self.hub.begin_direct([self.visible])
-        self.hub.end_direct([self.visible])
-        self.events.wait("direct.state", lambda d: d["players"] == [])
+        self.hub.set_direct(players=[self.visible], on=True)
+        self.hub.set_direct(players=[self.visible], on=False)
+        self.events.wait("player.changed", lambda d: d.get("direct") is False)
+        self.assertEqual(self.hub.state["direct"], [])

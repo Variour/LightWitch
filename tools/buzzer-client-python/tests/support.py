@@ -88,6 +88,10 @@ class Recorder:
         with self.cond:
             return [m["data"] for m in self.messages if m["ev"] == ev]
 
+    def inputs(self, kind: str) -> list[Any]:
+        """The data of every recorded ``input`` of type ``kind`` so far."""
+        return [d for d in self.of("input") if d.get("type") == kind]
+
     def wait(
         self,
         ev: str,
@@ -105,6 +109,13 @@ class Recorder:
                 if remaining <= 0:
                     raise AssertionError(f"no {ev} event within {timeout} s")
                 self.cond.wait(remaining)
+
+
+def typed(
+    kind: str, predicate: Callable[[Any], bool] = lambda d: True
+) -> Callable[[Any], bool]:
+    """A predicate for the ``input`` events of one ``type``."""
+    return lambda d: d.get("type") == kind and predicate(d)
 
 
 class BridgeTest(unittest.TestCase):

@@ -100,3 +100,10 @@ export function collect(source, event) {
   source.on(event, (data) => got.push(data));
   return got;
 }
+
+/** Collects the data of the `input` events of one type of a hub or round. */
+export function inputs(source, type) {
+  const got = [];
+  source.on('input', (data) => data.type === type && got.push(data));
+  return got;
+}
