@@ -42,14 +42,12 @@ class Imu {
         uint8_t ctrl1 = 0;
         if (!_read(w, REG_CTRL1_XL, &ctrl1, 1)) return r;
         if (!_write(w, REG_CTRL1_XL, CTRL1_XL_104HZ_2G)) return r;
-        uint32_t t0 = millis();
-        uint8_t status = 0;
-        while (millis() - t0 < READY_TIMEOUT_MS) {
-            delay(5);
-            if (_read(w, REG_STATUS, &status, 1) && (status & STATUS_XLDA)) break;
-        }
+        // At 104 Hz the first sample after power-down is to be discarded
+        // (ST, accelerometer turn-on time): read it, then take the next one.
+        // Reading the output clears XLDA.
         uint8_t b[6];
-        if ((status & STATUS_XLDA) && _read(w, REG_OUTX_L_XL, b, sizeof(b))) {
+        if (_waitSample(w) && _read(w, REG_OUTX_L_XL, b, sizeof(b)) && _waitSample(w) &&
+            _read(w, REG_OUTX_L_XL, b, sizeof(b))) {
             _toG(b, r.g);
             r.accelValid = true;
         }
@@ -108,6 +106,17 @@ class Imu {
     static constexpr float MG_PER_LSB = 0.061f;
     // Turn-on time 35 ms (Ton) plus the first sample at 104 Hz.
     static constexpr uint32_t READY_TIMEOUT_MS = 100;
+
+    // Waits for XLDA (a new set of accelerometer data).
+    static bool _waitSample(TwoWire& w) {
+        uint32_t t0 = millis();
+        uint8_t status = 0;
+        while (millis() - t0 < READY_TIMEOUT_MS) {
+            delay(5);
+            if (_read(w, REG_STATUS, &status, 1) && (status & STATUS_XLDA)) return true;
+        }
+        return false;
+    }
 
     // OUTX_L_XL..OUTZ_H_XL as g in the board axes (see the top).
     static void _toG(const uint8_t b[6], float g[3]) {
