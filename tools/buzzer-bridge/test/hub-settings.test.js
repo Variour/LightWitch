@@ -57,12 +57,15 @@ test('hub.settings: the whole list once, then only the values that changed', asy
   ]);
 });
 
-test('hub.setting: a value picked at the hub, in the form of the list; its value goes again', async () => {
+test('hub.action setting: a value picked at the hub, in the form of the list; its value goes again', async () => {
   const t = await hub();
   await t.run('hub.settings', { title: 'Quiz', items: ITEMS });
   t.push({ ns: 'hub', ev: 'setting', key: 'voting', value: 0 }, { ns: 'hub', ev: 'setting', key: 'ausgleich', value: 0 }, { ns: 'hub', ev: 'setting', key: 'other', value: 1 });
   await t.tick(50);
-  assert.deepEqual(t.events('hub.setting'), [{ key: 'voting', value: false }, { key: 'ausgleich', value: 'aus' }]);
+  assert.deepEqual(t.events('hub.action').filter((a) => a.action === 'setting'), [
+    { action: 'setting', done: false, key: 'voting', value: false },
+    { action: 'setting', done: false, key: 'ausgleich', value: 'aus' },
+  ]);
   // The client did not take the change: the hub gets the client's value back.
   const before = t.sent('hub').length;
   await t.run('hub.settings', { title: 'Quiz', items: ITEMS });

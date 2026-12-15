@@ -157,7 +157,7 @@ test("upright, sideways, flat: everybody takes the mapping at once; who stands i
   t.bridge.sim.press(a, "up");
   await t.tick(50);
   assert.deepEqual(
-    t.events("input.choice").map((e) => e.player),
+    t.inputs("choice").map((e) => e.player),
     [a],
     "b is locked",
   );
@@ -171,22 +171,22 @@ test("upright, sideways, flat: everybody takes the mapping at once; who stands i
   assert.equal(r.data.hold, "sideways");
 });
 
-test("sim.turn turns a virtual buzzer", async () => {
+test("sim.pose turns a virtual buzzer", async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   const [p] = t.players();
   await t.run("round.start", { preset: "pause", hold: "auto" });
   assert.equal(
     code(
-      await t.run("sim.turn", { player: p.number, orientation: "standing" }),
+      await t.run("sim.pose", { player: p.number, orientation: "standing" }),
     ),
     "bad_args",
   );
   assert.equal(
-    code(await t.run("sim.turn", { player: 999, orientation: "flat" })),
+    code(await t.run("sim.pose", { player: 999, orientation: "flat" })),
     "unknown_player",
   );
   assert.deepEqual(
-    (await t.run("sim.turn", { player: p.number, orientation: "sideways" }))
+    (await t.run("sim.pose", { player: p.number, orientation: "sideways" }))
       .data,
     {},
   );

@@ -11,28 +11,29 @@ test('connect: hello gives the state, the role and the one controlling client', 
   assert.ok(hub instanceof Hub);
   assert.equal(hub.state.api, 1);
   assert.equal(hub.state.role, 'control');
-  assert.equal(hub.state.control, 'game');
+  assert.equal(hub.state.gateway.control, 'game');
   assert.equal(hub.state.simulator, true);
   assert.equal(hub.state.gateway.connected, true);
   assert.equal(hub.state.gateway.simulated, true);
-  assert.deepEqual(hub.state.session, { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null });
+  assert.deepEqual(hub.state.session, { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, fleet: null, color: null });
   assert.deepEqual(hub.state.players, []);
   assert.equal(hub.state.round, null);
 
   const screen = await open(bridge.url, { client: 'screen', role: 'view' });
   t.after(() => screen.close());
   assert.equal(screen.state.role, 'view');
-  assert.equal(screen.state.control, 'game');
+  assert.equal(screen.state.gateway.control, 'game');
 
   await assert.rejects(open(bridge.url, { client: 'other' }), (err) => err instanceof ApiError && err.code === 'control_taken');
-  const seenByScreen = screen.waitFor('control.changed', null, 2000);
-  const seenByHub = hub.waitFor('control.changed', null, 2000);
+  const taken = (d) => d.control === 'other';
+  const seenByScreen = screen.waitFor('bridge.status', taken, 2000);
+  const seenByHub = hub.waitFor('bridge.status', taken, 2000);
   const other = await open(bridge.url, { client: 'other', force: true });
   t.after(() => other.close());
-  assert.deepEqual(await seenByScreen, { client: 'other' });
-  assert.deepEqual(await seenByHub, { client: 'other' });
-  assert.equal(screen.state.control, 'other');
-  assert.equal(hub.state.control, 'other');
+  await seenByScreen;
+  await seenByHub;
+  assert.equal(screen.state.gateway.control, 'other');
+  assert.equal(hub.state.gateway.control, 'other');
   await assert.rejects(hub.openSession(), { code: 'control_taken' });
 });
 
@@ -61,7 +62,7 @@ test('errors arrive as ApiError with the bridge code', async (t) => {
   await fails(round.winner(1), 'bad_round');
   await fails(round.open(), 'bad_phase');
   await fails(round.countdown(99), 'bad_args');
-  assert.deepEqual(await round.countdown(5), { seconds: 5 });
+  assert.equal((await round.countdown(5)).round, round.id);
   const pause = await round.end();
   assert.equal(pause.preset, 'pause');
   assert.equal(round.data.phase, 'ended');

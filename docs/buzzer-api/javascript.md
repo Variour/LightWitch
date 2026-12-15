@@ -58,7 +58,7 @@ hub.on('player.joined', (p) => console.log(`player ${p.number} joined`));
 await hub.openSession();
 if (hub.state.simulator) await hub.sim.crowd({ minMs: 500, maxMs: 4000 });
 await sleep(5000);
-await hub.closeSession();
+await hub.setSession({ login: false });
 console.log(`${hub.state.players.length} players`);
 
 for (const q of questions) {
@@ -77,8 +77,8 @@ for (const q of questions) {
   const last = new Map();
   for (const input of result.inputs) {
     if (input.hidden || input.late) continue;
-    if (input.ev === 'input.choice') last.set(input.player, input.key);
-    if (input.ev === 'input.release') last.delete(input.player);
+    if (input.type === 'choice') last.set(input.player, input.key);
+    if (input.type === 'release') last.delete(input.player);
   }
   for (const [player, key] of last) if (key === q.correct) score(player, 1);
 }
@@ -86,7 +86,7 @@ for (const q of questions) {
 // Who is first? The winner answers out loud.
 console.log('\nBuzz round: press the big button');
 const round = await hub.startBuzz();
-const first = await hub.waitFor('input.buzz', (d) => d.round === round.id, 15000).catch(() => null);
+const first = await hub.waitFor('input', (d) => d.type === 'buzz' && d.round === round.id, 15000).catch(() => null);
 if (first) {
   await round.answering(first.player, 10);
   await sleep(3000);
@@ -162,15 +162,18 @@ hub keeps it current from events:
 | `players` | `player.joined`, `player.changed`, `player.left` (sorted by number) |
 | `round` | `round.state` (null once the round has ended without a new one) |
 | `tally` | `round.tally` of the running round (null at the start of each round) |
-| `control` | `control.changed` |
-| `gateway` | `bridge.status`; `gateway.features` lists what the gateway can do |
-| `direct` | `direct.state` |
-| `breakout` | `breakout.changed` (`{active, rooms}`), `breakout.report` (the room's `report`) |
+| `gateway` | `bridge.status`, with `control`: the name of the controlling client |
+| `direct` | `player.changed` with `direct` |
+| `devices` | `device.changed` (sorted by address) |
+| `breakout` | `breakout.changed` (`{active, rooms}`, each room with its `report`) |
+
+The state keeps no `live` of `player.changed` and no `restarted` of
+`bridge.status`; read them with `hub.on`.
 
 ### `hub.cmd(name, args?)`
 
 Sends any command and resolves with the reply's `data`, e.g.
-`await hub.cmd('review.set', { on: true })`. All helpers below use it.
+`await hub.cmd('state.get', { gateway: true })`. All helpers below use it.
 
 ### `hub.on(event, fn)`
 
@@ -199,11 +202,10 @@ Closes the connection; resolves once it is closed.
 
 | Method | Command |
 |---|---|
-| `hub.openSession({channel, anonymity, ask})` | [`session.open`](commands.md#sessionopen) |
-| `hub.closeSession()` | [`session.close`](commands.md#sessionclose) |
-| `hub.ask(on)` | [`session.ask`](commands.md#sessionask) |
-| `hub.setAnonymity(mode)` | [`session.anonymity`](commands.md#sessionanonymity) |
+| `hub.openSession({channel, anonymity, ask, admission})` | [`session.open`](commands.md#sessionopen) |
+| `hub.setSession({login, admission, anonymity, ask, review})` | [`session.set`](commands.md#sessionset), e.g. `{login: false}` closes login |
 | `hub.endSession()` | [`session.end`](commands.md#sessionend); the session is over with `session.state` `active: false` |
+| `hub.setPlayer(n, {number, avatar})` | [`player.set`](commands.md#playerset); `avatar` null takes it away; rejects with code `taken` if another player has it |
 | `hub.releasePlayer(n)` | [`player.release`](commands.md#playerrelease) |
 
 Each resolves with the command's reply. See [Anonymity](anonymity.md) for
@@ -229,14 +231,15 @@ Each resolves with a `Round`. The presets and their options are in
 |---|---|
 | `round.id` | the round id |
 | `round.data` | the latest round data ([`round.state`](events.md#roundstate)) |
-| `round.open()` | [`round.open`](commands.md#roundopen) |
-| `round.close()` | [`round.close`](commands.md#roundclose) |
-| `round.reveal(correct)` | [`round.reveal`](commands.md#roundreveal) |
-| `round.winner(player, verdict?)` | [`round.winner`](commands.md#roundwinner) |
-| `round.answering(player, seconds?)` | [`round.answering`](commands.md#roundanswering) |
-| `round.countdown(seconds)` | [`round.countdown`](commands.md#roundcountdown) |
-| `round.end()` | [`round.end`](commands.md#roundend) |
-| `round.on(event, fn)` | like `hub.on`, for the events of this round only: `round.state`, `round.tally`, `input.*` |
+| `round.set(fields)` | [`round.set`](commands.md#roundset) with any of its fields |
+| `round.open(startInMs?)` | `round.set` with `open: true` |
+| `round.close()` | `round.set` with `open: false` |
+| `round.reveal(correct)` | `round.set` with `reveal` |
+| `round.winner(player, verdict?)` | `round.set` with `winner` and `verdict` |
+| `round.answering(player, seconds?)` | `round.set` with `answering` and `seconds` |
+| `round.countdown(seconds)` | `round.set` with `countdown` |
+| `round.end(ended?)` | `round.start` with the preset `pause` |
+| `round.on(event, fn)` | like `hub.on`, for the events of this round only: `round.state`, `round.tally`, `input` |
 | `round.waitClosed(timeoutMs?)` | resolves with the round data once the round is closed or has ended |
 | `round.result(timeoutMs?)` | resolves with the result, see below |
 
@@ -257,58 +260,56 @@ session ended) gives its result at once. The result:
 | `answered` | players with an answer, from the last `round.tally`; null for rounds without counts |
 | `players` | players in the session, without the lead device |
 | `anonymous` | as in the last `round.tally`, else null |
-| `inputs` | the round's `input.*` events in order, each as `{ev, ...data}` |
+| `inputs` | the data of the round's `input` events in order, each with its `type` and `source` |
 
 `inputs` holds what the API sent: a player who plays anonymously appears
 with `hidden: true`, or not at all in the mode `secret`
 ([Anonymity](anonymity.md)).
 
-### Avatars
+### Light and sound
 
 | Method | Command |
 |---|---|
-| `hub.setAvatar(player, avatar)` | [`player.avatar`](commands.md#playeravatar); `avatar` null takes it away; rejects with code `taken` if another player has it |
-| `hub.setLooks(looks)` | [`avatar.looks`](commands.md#avatarlooks); resolves with `{looks}` |
-
-Players pick avatars in a [`pick`](rounds.md#pick-everyone-picks-an-avatar)
-round; each player in `hub.state.players` carries its `avatar`. These need a
-gateway with `'avatar'` in `hub.state.gateway.features`.
-
-### Scenes
-
-| Method | Command |
-|---|---|
-| `hub.setScene({target, show})` | `scene.set` |
-| `hub.clearScene(target?)` | `scene.clear` |
-| `hub.flash({target, color, ms})` | `effect.play` with `effect: 'flash'` |
+| `hub.show({target, layers})` | [`show`](commands.md#show) with layers between rounds; `layers: null` takes them away |
+| `hub.show({target, flash: {color, ms}})` | `show` with a flash |
+| `hub.show({player, pixels})` | `show` with the picture of a player in direct mode |
+| `hub.show({looks})` | `show` with the looks of avatars; resolves with `{looks}` |
 | `hub.playSound({target, sound, notes})` | `sound.play` ([Sound](sound.md)) |
-| `hub.setVolume(level)` | `fleet.volume` |
 
 `target` is `'all'` (the default) or `{players: [n, …]}`. Layers, zones and
-colours are described in [Scenes](scenes.md). Scenes need a gateway with
-`'scene'` in `hub.state.gateway.features`.
+colours are described in [Scenes](scenes.md). Players pick avatars in a
+[`pick`](rounds.md#pick-everyone-picks-an-avatar) round; each player in
+`hub.state.players` carries its `avatar`.
 
 ### Direct mode
 
 | Method | Command |
 |---|---|
-| `hub.beginDirect(players)` | `direct.begin`; resolves with `{players, layout}` |
-| `hub.leds(player, zones)` | `direct.leds` with `zones` = `{fill, column, ring, dot, keys}` |
-| `hub.beat(player, {period, color, perfect, good, keys, restart})` | `direct.beat`; `period: null` ends the beat |
-| `hub.hold(player, {key, ms, color})` | `direct.hold`; `ms: null` ends the hold |
-| `hub.tilt(player, {hz, zero})` | `direct.tilt`; `hz: null` ends the tilt |
-| `hub.endDirect(players?)` | `direct.end`; without players for everybody in direct mode |
+| `hub.setDirect({players, on: true})` | [`direct.set`](commands.md#directset); resolves with `{players, layout}`, plus `failed` |
+| `hub.setDirect({players, beat, hold, tilt})` | `direct.set`; `null` ends each |
+| `hub.setDirect({on: false})` | `direct.set`; without `players` for everybody in direct mode |
 
-Players in direct mode report `input.raw`, `input.sensor` and, with a
-beat, `input.beat`, with tilt, `input.tilt`; see [Direct mode](direct.md). Direct mode needs a gateway with `'direct'` in
-`hub.state.gateway.features`.
+Players in direct mode report `input` of type `key` and, with a beat,
+`beat`, with tilt, `tilt`, and `player.changed` with `orientation`; see
+[Direct mode](direct.md).
+
+### Devices
+
+| Method | Command |
+|---|---|
+| `hub.setDevices(devices, fields)` | [`device.set`](commands.md#deviceset), e.g. `hub.setDevices('all', {volume: 4})` |
+| `hub.doDevices(devices, action, options)` | [`device.do`](commands.md#devicedo), e.g. `hub.doDevices(['02:00:00:00:00:11'], 'identify', {seconds: 5})` |
+| `hub.meshTest({mode, seconds})` | [`mesh.test`](commands.md#meshtest) |
+
+`devices` is `'gateway'`, `'all'` or a list of buzzer addresses. The
+answers of the buzzers land in `hub.state.devices`.
 
 ### Breakouts
 
 | Method | Command |
 |---|---|
-| `hub.startBreakout({rooms})` or `hub.startBreakout({split: {count, players?}})` | `breakout.start`; resolves with `{active, rooms}` |
-| `hub.moveToRoom(player, room)` | `breakout.move`; `room: null` is the plenum |
+| `hub.setBreakout({rooms})` or `hub.setBreakout({split: {count, players?}})` | [`breakout.set`](commands.md#breakoutset); resolves with `{active, rooms}` |
+| `hub.setBreakout({player, room})` | `breakout.set`; `room: null` is the plenum |
 | `hub.endBreakout()` | `breakout.end`; resolves with `{active, rooms, ended}` |
 | `hub.reportRoom(data, room?)` | `breakout.report`; the client of a room leaves `room` out |
 
@@ -322,12 +323,11 @@ With the bridge running `--simulate` ([Simulator](simulator.md)):
 | Method | Command |
 |---|---|
 | `hub.sim.add({count, named, lead, board, caps})` | `sim.add` |
-| `hub.sim.press(player, key)` | `sim.press`; `player` is a number, or the mac of a virtual buzzer |
+| `hub.sim.press(player, key, {hold})` | `sim.key` without `edge`; `player` is a number, or the mac of a virtual buzzer |
 | `hub.sim.key(player, key, edge)` | `sim.key`; `edge` is `'down'` or `'up'` |
-| `hub.sim.tilt(player, x, y)` | `sim.tilt` |
+| `hub.sim.pose(player, {orientation, x, y})` | `sim.pose` |
 | `hub.sim.crowd({on, minMs, maxMs})` | `sim.crowd` |
 | `hub.sim.list()` | `sim.list`; resolves with the list of virtual buzzers |
-| `hub.sim.turn(player, orientation)` | `sim.turn` |
 | `hub.sim.power(player, on)` | `sim.power` |
 
 ### `ApiError`

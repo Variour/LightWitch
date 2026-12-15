@@ -25,13 +25,15 @@ export class Simulator {
   }
 
   /**
-   * Presses a key of a virtual buzzer (`sim.press`).
+   * Presses a key of a virtual buzzer (`sim.key` without an edge).
    * @param {number|string} player player number, or the mac of a virtual buzzer
    * @param {'buzz'|'up'|'right'|'down'|'left'|'center'|'l1'|'l2'|'r1'|'r2'} key
+   * @param {object} [options]
+   * @param {boolean} [options.hold] hold it long (a held key of the lead device)
    * @returns {Promise<object>}
    */
-  press(player, key) {
-    return this._hub.cmd('sim.press', { player, key });
+  press(player, key, { hold } = {}) {
+    return this._hub.cmd('sim.key', { player, key, hold });
   }
 
   /**
@@ -47,15 +49,17 @@ export class Simulator {
   }
 
   /**
-   * Leans a virtual buzzer (`sim.tilt`); with tilt on it reports this
-   * against its posture at zeroing.
-   * @param {number|string} player player number, or the mac of a virtual buzzer
-   * @param {number} x to the right, -100 to 100
-   * @param {number} y forward, -100 to 100
+   * How a virtual buzzer is held (`sim.pose`): its orientation, its tilt
+   * (with tilt on it reports this against its posture at zeroing), or both.
+   * @param {number|string} player player number, or the mac of a virtual buzzer (tilt only)
+   * @param {object} pose
+   * @param {'upright'|'sideways'|'sideways-left'|'flat'} [pose.orientation]
+   * @param {number} [pose.x] to the right, -100 to 100
+   * @param {number} [pose.y] forward, -100 to 100
    * @returns {Promise<object>}
    */
-  tilt(player, x, y) {
-    return this._hub.cmd('sim.tilt', { player, x, y });
+  pose(player, { orientation, x, y } = {}) {
+    return this._hub.cmd('sim.pose', { player, orientation, x, y });
   }
 
   /**
@@ -88,15 +92,5 @@ export class Simulator {
    */
   power(player, on) {
     return this._hub.cmd('sim.power', { player, on });
-  }
-
-  /**
-   * Turns a virtual buzzer (`sim.turn`).
-   * @param {number} player player number
-   * @param {'upright'|'sideways'|'sideways-left'|'flat'} orientation
-   * @returns {Promise<object>}
-   */
-  turn(player, orientation) {
-    return this._hub.cmd('sim.turn', { player, orientation });
   }
 }

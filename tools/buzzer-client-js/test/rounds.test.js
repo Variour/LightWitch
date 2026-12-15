@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Round } from '../src/index.js';
-import { collect, session, until } from './helpers.js';
+import { collect, inputs, session, until } from './helpers.js';
 
 test('choice round end to end: presses, close, result, reveal', async (t) => {
   const { hub, named } = await session(t, { named: 3 });
@@ -14,7 +14,7 @@ test('choice round end to end: presses, close, result, reveal', async (t) => {
   assert.deepEqual(round.data.answers, ['up', 'right', 'down', 'left']);
   assert.equal(hub.state.round.round, round.id);
 
-  const choices = collect(round, 'input.choice');
+  const choices = inputs(round, 'choice');
   await hub.sim.press(a, 'up');
   await hub.sim.press(b, 'right');
   await hub.sim.press(c, 'right');
@@ -37,11 +37,8 @@ test('choice round end to end: presses, close, result, reveal', async (t) => {
     { ...result, inputs: undefined },
     { round: round.id, preset: 'choice', counts: { 1: 1, 2: 2 }, answered: 3, players: 3, anonymous: null, inputs: undefined },
   );
-  assert.deepEqual(result.inputs, [
-    { ev: 'input.choice', ...choices[0] },
-    { ev: 'input.choice', ...choices[1] },
-    { ev: 'input.choice', ...choices[2] },
-  ]);
+  assert.deepEqual(result.inputs, choices);
+  assert.ok(result.inputs.every((x) => x.type === 'choice' && x.source === 'buzzer'));
   assert.ok(result.inputs.every((x) => x.round === round.id));
   assert.equal(hub.state.tally.complete, true);
 
@@ -62,18 +59,18 @@ test('custom round: an answer, its release and a new answer, in order', async (t
     input: { mode: 'pick', values: { up: 1, right: 2, down: 3 }, release: true },
   });
   assert.equal(round.data.preset, 'custom');
-  const inputs = collect(round, '*');
+  const events = collect(round, '*');
   for (const key of ['up', 'center', 'down']) await hub.sim.press(a, key);
-  await until(hub, () => inputs.filter((d) => d.player === a).length === 3);
+  await until(hub, () => events.filter((d) => d.player === a).length === 3);
   await round.close();
   const result = await round.result(2000);
   assert.deepEqual(result.counts, { 3: 1 });
   assert.deepEqual(
-    result.inputs.map((x) => [x.ev, x.answer ?? null, x.key ?? null]),
+    result.inputs.map((x) => [x.type, x.answer ?? null, x.key ?? null]),
     [
-      ['input.choice', 1, 'up'],
-      ['input.release', null, null],
-      ['input.choice', 3, 'down'],
+      ['choice', 1, 'up'],
+      ['release', null, null],
+      ['choice', 3, 'down'],
     ],
   );
 });
@@ -83,7 +80,7 @@ test('scale round: values and counts', async (t) => {
   const [a, b] = named;
   const round = await hub.startScale({ min: 1, max: 5, start: 3 });
   assert.deepEqual(round.data.scale, { min: 1, max: 5, red: 1, green: 5, rainbow: false, start: 3 });
-  const values = collect(round, 'input.value');
+  const values = inputs(round, 'value');
   await hub.sim.press(a, 'up');
   await hub.sim.press(b, 'down');
   await hub.sim.press(b, 'down');
@@ -92,11 +89,11 @@ test('scale round: values and counts', async (t) => {
   const result = await round.result(2000);
   assert.deepEqual(result.counts, { 1: 1, 4: 1 });
   assert.deepEqual(
-    result.inputs.map((x) => [x.ev, x.player, x.value]),
+    result.inputs.map((x) => [x.type, x.player, x.value]),
     [
-      ['input.value', a, 4],
-      ['input.value', b, 2],
-      ['input.value', b, 1],
+      ['value', a, 4],
+      ['value', b, 2],
+      ['value', b, 1],
     ],
   );
 });
@@ -139,14 +136,14 @@ test('buzz round: ranks, answering and the winner', async (t) => {
   const round = await hub.startBuzz({ answers: 4 });
   assert.equal(round.data.preset, 'buzz');
   assert.equal(round.data.winner, null);
-  const buzzes = collect(round, 'input.buzz');
+  const buzzes = inputs(round, 'buzz');
   await hub.sim.press(b, 'buzz');
   await hub.sim.press(a, 'buzz');
   await until(hub, () => buzzes.length === 2);
 
   const answering = await round.answering(b, 10);
   assert.equal(answering.answering, b);
-  const answered = hub.waitFor('input.answer', null, 2000);
+  const answered = hub.waitFor('input', (d) => d.type === 'answer', 2000);
   await hub.sim.press(b, 'left');
   const answer = await answered;
   assert.deepEqual([answer.player, answer.answer, answer.key], [b, 4, 'left']);
@@ -164,11 +161,11 @@ test('buzz round: ranks, answering and the winner', async (t) => {
     { round: round.id, preset: 'buzz', counts: null, answered: null, players: 3, anonymous: null, inputs: undefined },
   );
   assert.deepEqual(
-    result.inputs.map((x) => [x.ev, x.player, x.rank ?? x.answer]),
+    result.inputs.map((x) => [x.type, x.player, x.rank ?? x.answer]),
     [
-      ['input.buzz', b, 1],
-      ['input.buzz', a, 2],
-      ['input.answer', b, 4],
+      ['buzz', b, 1],
+      ['buzz', a, 2],
+      ['answer', b, 4],
     ],
   );
 });
@@ -180,14 +177,14 @@ test('events: each round gets only its own, the hub gets all', async (t) => {
   const stopAll = hub.on('*', (data, message) => all.push(message));
   const first = await hub.startChoice(4);
   const firstEvents = collect(first, '*');
-  const firstChoices = collect(first, 'input.choice');
+  const firstChoices = inputs(first, 'choice');
   await hub.sim.press(a, 'up');
   await until(hub, () => firstChoices.length === 1);
 
   const second = await hub.startChoice(2);
   assert.equal(first.data.phase, 'ended');
   assert.notEqual(second.id, first.id);
-  const secondChoices = collect(second, 'input.choice');
+  const secondChoices = inputs(second, 'choice');
   await hub.sim.press(a, 'down');
   await hub.sim.press(b, 'up');
   await until(hub, () => secondChoices.length === 2);
@@ -207,8 +204,8 @@ test('events: each round gets only its own, the hub gets all', async (t) => {
       [b, 1],
     ],
   );
-  assert.ok(all.some((m) => m.ev === 'input.choice' && m.data.round === first.id));
-  assert.ok(all.some((m) => m.ev === 'input.choice' && m.data.round === second.id));
+  assert.ok(all.some((m) => m.ev === 'input' && m.data.type === 'choice' && m.data.round === first.id));
+  assert.ok(all.some((m) => m.ev === 'input' && m.data.type === 'choice' && m.data.round === second.id));
   assert.ok(all.every((m) => typeof m.t === 'number' && typeof m.ev === 'string'));
 
   stopAll();

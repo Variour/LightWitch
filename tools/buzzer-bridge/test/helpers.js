@@ -29,12 +29,25 @@ function harness(bridge, clock) {
     return out;
   };
   const events = (name) => got.filter((m) => m.ev === name).map((m) => m.data);
+  // The inputs of one type (event input), without type and source.
+  const inputs = (type, source = 'buzzer') =>
+    events('input')
+      .filter((d) => d.type === type && d.source === source)
+      .map(withoutKind);
   const players = () => [...bridge.core.players.values()];
   const numberOf = (named) => players().find((p) => p.named === named && !p.lead).number;
-  return { clock, bridge, client, got, tick, run, events, players, numberOf };
+  return { clock, bridge, client, got, tick, run, events, inputs, players, numberOf };
 }
 
 // A bridge with the simulator on a manual clock.
+// The data of an input event without its type and source.
+export function withoutKind(d) {
+  const rest = { ...d };
+  delete rest.type;
+  delete rest.source;
+  return rest;
+}
+
 export function setup({ named = 2, anonymous = 4, lead = 0 } = {}) {
   const clock = new ManualClock();
   let seed = 11;

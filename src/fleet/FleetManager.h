@@ -1154,8 +1154,9 @@ class FleetManager {
         }
         if (f.data[0] == fleet::kMsgFleetInfo) {
             fleet::FleetInfoMsg m;
-            if (_infoFn && fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetInfo, m))
-                _infoFn(f.mac, m, f.rssi, now);
+            if (!fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetInfo, m)) return;
+            if (_infoFn) _infoFn(f.mac, m, f.rssi, now);
+            _link.onInfo(f.mac, m, f.rssi);
             return;
         }
         fleet::FleetCommandMsg m;
@@ -1835,6 +1836,10 @@ class FleetManager {
         io.ident = []() -> const caps::Ident& { return caps::own(); };
         io.fwBuild = [this]() { return _game->fwBuild(); };
         io.radioBusy = [this]() { return _game->radioQuiet(); };
+        io.roomTag = [this]() { return _game->roomTag(); };
+        io.session = [this](uint16_t& session, uint8_t& channel) {
+            return _game->bridgedSession(session, channel);
+        };
         io.nonce = []() { return (uint32_t)esp_random(); };
         // A Buzzerboard bridge applies `charge` and `brightness` at once and
         // `update` once the repeats and the channel sweep (_tickSweep) are

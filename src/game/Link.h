@@ -1957,12 +1957,44 @@ class Link : public Bridge::Listener {
         _enqueue(d);
     }
 
-    // Direct mode on or off for one device; the reply carries its layout.
+    static void _directLayout(JsonDocument& d) {
+        JsonObject l = d["layout"].to<JsonObject>();
+        l["column"] = kDirectColumn;
+        l["ring"] = kDirectRing;
+        l["dot"] = 1;
+        JsonArray keys = l["keys"].to<JsonArray>();
+        for (Key k : kLitKeys) keys.add(kKeyNames[(uint8_t)k]);
+    }
+
+    static const char* _directCode(Bridge::Err e) {
+        switch (e) {
+            case Bridge::Err::Full:
+            case Bridge::Err::NoMemory:
+                return "busy";
+            case Bridge::Err::Anonymous:
+                return "anonymous";
+            default:
+                return "no_session";
+        }
+    }
+
+    // Direct mode on or off for one device, or for a list of up to
+    // kDirectMax at once; the reply carries the layout.
     void _cmdDirect(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        JsonVariantConst on = o["on"];
+        if (o["n"].is<JsonArrayConst>()) {
+            JsonArrayConst list = o["n"].as<JsonArrayConst>();
+            if (list.size() < 1 || list.size() > kDirectMax)
+                return _badField(id, "direct", "n", "n must list 1-60 devices");
+            for (JsonVariantConst v : list)
+                if (!v.is<long long>() || v.as<long long>() < 1 || v.as<long long>() > kMaxNumber)
+                    return _badField(id, "direct", "n", "n must list devices 1-999");
+            if (!on.is<bool>()) return _badField(id, "direct", "on", "on must be a boolean");
+            return _directList(list, on.as<bool>(), id, now);
+        }
         long long n;
         if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
             return _badField(id, "direct", "n", "n must be 1-999");
-        JsonVariantConst on = o["on"];
         if (!on.is<bool>()) return _badField(id, "direct", "on", "on must be a boolean");
         switch (_bridge->direct((uint16_t)n, on.as<bool>(), now)) {
             case Bridge::Err::None: {
@@ -1970,12 +2002,7 @@ class Link : public Bridge::Listener {
                 _head(d, "game", "direct", id);
                 d["n"] = n;
                 d["on"] = on.as<bool>();
-                JsonObject l = d["layout"].to<JsonObject>();
-                l["column"] = kDirectColumn;
-                l["ring"] = kDirectRing;
-                l["dot"] = 1;
-                JsonArray keys = l["keys"].to<JsonArray>();
-                for (Key k : kLitKeys) keys.add(kKeyNames[(uint8_t)k]);
+                _directLayout(d);
                 _enqueue(d);
                 return;
             }
@@ -1991,6 +2018,33 @@ class Link : public Bridge::Listener {
             default:
                 return _error(id, "no_session", "game", "direct", nullptr, "no active session");
         }
+    }
+
+    // The list form of `game direct`: every device in order. The reply
+    // counts the devices switched and names the first kDirectFailedMax that
+    // were not, with the code a single `game direct` would answer.
+    void _directList(JsonArrayConst list, bool on, const ReqId& id, uint32_t now) {
+        JsonDocument d;
+        _head(d, "game", "direct", id);
+        d["on"] = on;
+        uint8_t count = 0, failed = 0;
+        JsonArray fail = d["failed"].to<JsonArray>();
+        for (JsonVariantConst v : list) {
+            Bridge::Err e = _bridge->direct((uint16_t)v.as<long long>(), on, now);
+            if (e == Bridge::Err::None) {
+                count++;
+                continue;
+            }
+            if (e == Bridge::Err::NoSession)
+                return _error(id, "no_session", "game", "direct", nullptr, "no active session");
+            if (failed++ >= kDirectFailedMax) continue;
+            JsonObject f = fail.add<JsonObject>();
+            f["n"] = v.as<long long>();
+            f["code"] = _directCode(e);
+        }
+        d["count"] = count;
+        _directLayout(d);
+        _enqueue(d);
     }
 
     // A colour for every LED of a zone, or a list of 1-count colours from

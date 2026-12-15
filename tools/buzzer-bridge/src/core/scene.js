@@ -1,6 +1,6 @@
 // Level 2 of the Buzzer API (docs/buzzer-api/scenes.md): scene rounds
-// (round.start with preset scene), the look of buzzers at rest (scene.set,
-// scene.clear) and short effects (effect.play). Checks the public form and
+// (round.start with preset scene), the look of buzzers at rest (show with
+// layers) and short flashes (show with flash). Checks the public form and
 // compiles it onto the gateway's lines (docs/usb-link.md, "Scenes and direct
 // mode"). Scene inputs map onto the existing `game round` fields; `show`,
 // `game scene` and `game effect` need the gateway feature "scene".
@@ -31,7 +31,7 @@ export const MAX_TARGETS = 60;
 const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
 const DOS = { choose: [], release: [], buzz: [], adjust: ['by'], confirm: [], action: ['name'], none: [] };
 const KINDS = { choose: ['choose', 'release'], buzz: ['buzz'], adjust: ['adjust', 'confirm'], action: ['action'] };
-// The preset each kind of scene round works like (round.winner, round.reveal, …).
+// The preset each kind of scene round works like (round.set winner, reveal, …).
 const WORKS_LIKE = { choose: 'choice', buzz: 'buzz', adjust: 'scale', action: 'move' };
 // Values of the log rule of an action round (as the move preset's).
 const LOG_VALUES = { up: 1, right: 2, down: 3, left: 4, center: 5, buzz: 6 };
@@ -53,7 +53,7 @@ export function colorHex(c) {
   return null;
 }
 
-// What a command needs from the gateway (gateway.features).
+// What a command needs from the gateway (its features).
 export function needFeature(core, name) {
   if (core.features().includes(name)) return;
   const what = { scene: 'cannot draw scenes yet', direct: 'has no direct mode yet', beat: 'has no beat and hold in direct mode yet', tilt: 'has no tilt in direct mode yet', sound: 'cannot play sounds yet' }[name];
@@ -110,7 +110,7 @@ function gatewayLayer(l, where, tokens) {
 
 // ── Scene rounds ───────────────────────────────────────────────────────────
 // The gateway fields of round.start with preset scene; fills info.scene and
-// info.input (the choose values for input.choice's key).
+// info.input (the choose values for the key of input choice).
 export function sceneFields(args, info) {
   const scene = args.scene;
   if (!isObj(scene)) throw bad('scene must be an object {inputs, show, value}');
@@ -240,7 +240,7 @@ export function checkSceneRound(core, cmd, scene) {
   checkLine({ ...cmd, ...later }, 'this scene');
 }
 
-// round.reveal of a scene: a choose value or its key.
+// round.set reveal of a scene: a choose value or its key.
 export function sceneCorrect(scene, correct) {
   if (scene.kind !== 'choose') throw new ApiError('bad_round', `not for a scene with ${scene.kind}`);
   const values = scene.values;
@@ -249,7 +249,7 @@ export function sceneCorrect(scene, correct) {
   throw bad(`correct must be a choose value of the scene (${Object.values(values).join(', ')}) or its key (${Object.keys(values).join(', ')})`);
 }
 
-// A key line of a scene action round as input.action.
+// A key line of a scene action round as input action.
 export function actionEvent(r, ev, key) {
   return {
     round: r.id,
@@ -306,7 +306,7 @@ export class Scenes {
     const t = targets(core, target);
     const layers = gatewayLayers(show, 'show');
     needFeature(core, 'scene');
-    if (core.round && core.round.type !== 'idle') throw new ApiError('bad_phase', 'end the round first (round.end)');
+    if (core.round && core.round.type !== 'idle') throw new ApiError('bad_phase', 'end the round first (round.start with preset pause)');
     const cmd = { ns: 'game', cmd: 'scene', targets: t, show: layers };
     checkLine(cmd, 'this look');
     await core._gw(cmd);
@@ -344,8 +344,8 @@ export class Scenes {
   }
 
   _state(t, show) {
-    const data = { players: t ?? 'all', show };
-    this.core._event('scene.state', data);
+    const data = { players: t ?? 'all', layers: show };
+    this.core._event('show.state', data);
     return data;
   }
 

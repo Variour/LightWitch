@@ -6,17 +6,17 @@ const lookOf = (t, n) => t.bridge.sim.list().find((b) => b.number === n).look;
 const err = (r) => ({ code: r.error?.code, message: r.error?.message });
 const numbers = (t, named) => t.players().filter((p) => !p.lead && p.named === named).map((p) => p.number);
 
-test('gateway.features lists the link hello caps, sorted', async () => {
+test('gateway.features: namespaces, radio proto and the link hello caps', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
-  assert.deepEqual((await t.run('state.get')).data.gateway.features, ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'room', 'scene', 'sound', 'tilt', 'verdict']);
-  assert.deepEqual((await t.run('hello', { api: 1, client: 'test', role: 'control' })).data.gateway.features, ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'room', 'scene', 'sound', 'tilt', 'verdict']);
+  assert.deepEqual((await t.run('state.get')).data.gateway.features, t.bridge.core.features());
+  assert.deepEqual(t.bridge.core.features(), ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'mesh', 'room', 'scene', 'sound', 'tilt', 'verdict']);
   t.bridge.link.hello.caps = ['scene', 'direct', 'scene', 7];
-  assert.deepEqual(t.bridge.core.status().features, ['config', 'core', 'countdown', 'direct', 'fleet', 'scene', 'verdict']);
+  assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'countdown', 'direct', 'fleet', 'mesh', 'scene', 'verdict']);
   delete t.bridge.link.hello.caps;
-  assert.deepEqual(t.bridge.core.status().features, ['config', 'core', 'countdown', 'fleet', 'verdict']);
+  assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'countdown', 'fleet', 'mesh', 'verdict']);
   t.bridge.link.hello.caps = ['scene'];
   await t.bridge.sim.stop();
-  assert.deepEqual(t.bridge.core.status().features, [], 'none while the gateway is not connected');
+  assert.deepEqual(t.bridge.core.features(), [], 'none while the gateway is not connected');
 });
 
 test('scene choose: show, release, reveal and each buzzer look', async () => {
@@ -45,31 +45,31 @@ test('scene choose: show, release, reveal and each buzzer look', async () => {
   await t.tick(50);
   t.bridge.sim.press(a, 'right');
   await t.tick(50);
-  assert.deepEqual(t.events('input.choice').map((x) => [x.player, x.answer, x.key]), [[a, 4, 'left']], 'the choice stays until center releases it');
+  assert.deepEqual(t.inputs('choice').map((x) => [x.player, x.answer, x.key]), [[a, 4, 'left']], 'the choice stays until center releases it');
   assert.equal(lookOf(t, a).layers[0].color, '#ffaa00');
   t.bridge.sim.press(a, 'enter');
   await t.tick(50);
-  assert.deepEqual(t.events('input.release').at(-1), { round: start.data.round, player: a });
+  assert.deepEqual(t.inputs('release').at(-1), { round: start.data.round, player: a });
   assert.equal(lookOf(t, a).state, 'open');
   t.bridge.sim.press(a, 'right');
   t.bridge.sim.press(b, 'left');
   t.bridge.sim.press(c, 'up');
   await t.tick(50);
-  const { ms, ...choice } = t.events('input.choice').at(-2);
+  const { ms, ...choice } = t.inputs('choice').at(-2);
   assert.deepEqual(choice, { round: start.data.round, player: a, late: false, answer: 2, key: 'right', orientation: 'upright' });
   assert.ok(ms > 0);
-  assert.equal(t.events('input.choice').length, 3, 'a key bound to none takes no input');
+  assert.equal(t.inputs('choice').length, 3, 'a key bound to none takes no input');
   assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'chosen', layers: [{ zone: 'ring', pattern: 'fill', color: '#0028ff' }] });
   assert.deepEqual(t.events('round.tally').at(-1).counts, { 2: 1, 4: 1 });
 
-  assert.equal((await t.run('round.reveal', { correct: 'up' })).error.code, 'bad_args');
-  assert.equal((await t.run('round.reveal', { correct: 3 })).error.code, 'bad_args');
-  const reveal = await t.run('round.reveal', { correct: 'right' });
+  assert.equal((await t.run('round.set', { reveal: 'up' })).error.code, 'bad_args');
+  assert.equal((await t.run('round.set', { reveal: 3 })).error.code, 'bad_args');
+  const reveal = await t.run('round.set', { reveal: 'right' });
   assert.deepEqual([reveal.data.phase, reveal.data.correct], ['closed', 2]);
   assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'right', layers: [{ zone: 'all', pattern: 'blink', keys: { right: '#00ff00', left: '#00ff00', center: '#00ff00' }, color: '#00ff00' }] });
   assert.equal(lookOf(t, b).state, 'wrong');
   assert.deepEqual(lookOf(t, c), { source: 'house', state: 'closed' }, 'a state the scene leaves out shows the house style');
-  assert.equal((await t.run('round.winner', { player: a })).error.code, 'bad_round');
+  assert.equal((await t.run('round.set', { winner: a })).error.code, 'bad_round');
 });
 
 test('anonymous scene rounds: sums only, and only for choose and adjust', async () => {
@@ -79,9 +79,9 @@ test('anonymous scene rounds: sums only, and only for choose and adjust', async 
   assert.equal(t.bridge.sim.round.anonymous, true);
   for (const p of t.players()) t.bridge.sim.press(p.number, 'up');
   await t.tick(50);
-  assert.equal(t.events('input.choice').length, 0);
+  assert.equal(t.inputs('choice').length, 0);
   assert.deepEqual([t.events('round.tally').at(-1).answered, t.events('round.tally').at(-1).counts], [5, {}]);
-  await t.run('round.close');
+  await t.run('round.set', { open: false });
   await t.tick(50);
   assert.deepEqual(t.events('round.tally').at(-1).counts, { 1: 5 });
 
@@ -90,7 +90,7 @@ test('anonymous scene rounds: sums only, and only for choose and adjust', async 
   await t.run('round.start', { preset: 'scene', scene: adjust });
   for (const p of t.players()) t.bridge.sim.press(p.number, 'down');
   await t.tick(50);
-  assert.deepEqual(t.events('input.value').map((v) => v.player).sort(), numbers(t, true).sort());
+  assert.deepEqual(t.inputs('value').map((v) => v.player).sort(), numbers(t, true).sort());
   for (const m of t.got) if (m.ev?.startsWith('input.')) assert.ok(!numbers(t, false).includes(m.data.player));
 
   const buzz = await t.run('round.start', { preset: 'scene', scene: { inputs: { buzz: { do: 'buzz' } } }, anonymous: true });
@@ -115,21 +115,21 @@ test('scene buzz: ranks, turn, winner and the right or wrong look', async () => 
   await t.tick(20);
   t.bridge.sim.press(b, 'buzz');
   await t.tick(50);
-  assert.deepEqual(t.events('input.buzz').map((x) => [x.player, x.rank]), [[a, 1], [b, 2]]);
+  assert.deepEqual(t.inputs('buzz').map((x) => [x.player, x.rank]), [[a, 1], [b, 2]]);
   assert.equal(lookOf(t, a).state, 'chosen');
 
-  const turn = await t.run('round.answering', { player: a, seconds: 10 });
+  const turn = await t.run('round.set', { answering: a, seconds: 10 });
   assert.equal(turn.data.answering, a);
   assert.deepEqual(lookOf(t, a).layers, [{ zone: 'column', pattern: 'timer', color: '#00ff00' }]);
-  const wrong = await t.run('round.winner', { player: a, verdict: 'wrong' });
+  const wrong = await t.run('round.set', { winner: a, verdict: 'wrong' });
   assert.deepEqual([wrong.data.winner, wrong.data.verdict], [a, 'wrong']);
   assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'wrong', layers: [{ zone: 'column', pattern: 'fill', color: '#ff4600' }] });
-  await t.run('round.answering', { player: b });
-  await t.run('round.winner', { player: b, verdict: 'right' });
+  await t.run('round.set', { answering: b });
+  await t.run('round.set', { winner: b, verdict: 'right' });
   assert.equal(lookOf(t, b).state, 'right');
   assert.equal(lookOf(t, a).state, 'chosen');
-  assert.equal((await t.run('round.reveal', { correct: 1 })).error.code, 'bad_round');
-  assert.equal((await t.run('round.countdown', { seconds: 5 })).error.code, 'bad_round');
+  assert.equal((await t.run('round.set', { reveal: 1 })).error.code, 'bad_round');
+  assert.equal((await t.run('round.set', { countdown: 5 })).error.code, 'bad_round');
 });
 
 test('scene adjust with confirm: set, confirm, release, the value bar', async () => {
@@ -148,21 +148,21 @@ test('scene adjust with confirm: set, confirm, release, the value bar', async ()
   t.bridge.sim.press(a, 'up');
   t.bridge.sim.press(a, 'up');
   await t.tick(50);
-  assert.equal(t.events('input.value').length, 0, 'nothing goes out before the confirm key');
+  assert.equal(t.inputs('value').length, 0, 'nothing goes out before the confirm key');
   assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'open', layers: [{ zone: 'column', pattern: 'bar', level: 8 / 11, color: '#ffffff' }] });
   t.bridge.sim.press(a, 'enter');
   await t.tick(50);
-  assert.deepEqual([t.events('input.value').at(-1).player, t.events('input.value').at(-1).value], [a, 7]);
+  assert.deepEqual([t.inputs('value').at(-1).player, t.inputs('value').at(-1).value], [a, 7]);
   t.bridge.sim.press(a, 'up');
   await t.tick(50);
   assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'chosen', layers: [{ zone: 'ring', pattern: 'fill', color: '#00ff00' }] });
-  assert.deepEqual(t.events('input.value').length, 1, 'a confirmed value stays');
+  assert.deepEqual(t.inputs('value').length, 1, 'a confirmed value stays');
   assert.deepEqual(t.events('round.tally').at(-1).counts, { 7: 1 });
   t.bridge.sim.press(a, 'enter');
   await t.tick(50);
-  assert.equal(t.events('input.release').at(-1).player, a);
-  assert.deepEqual((await t.run('round.countdown', { seconds: 10 })).data, { seconds: 10 });
-  assert.equal((await t.run('round.reveal', { correct: 7 })).error.code, 'bad_round');
+  assert.equal(t.inputs('release').at(-1).player, a);
+  assert.equal((await t.run('round.set', { countdown: 10 })).data.phase, 'open');
+  assert.equal((await t.run('round.set', { reveal: 7 })).error.code, 'bad_round');
 
   // Without confirm every step counts; firstOnly gives the value 1 s to settle.
   await t.run('round.start', { preset: 'scene', scene: { inputs: { left: { do: 'adjust', by: -1 }, right: { do: 'adjust', by: 1 } }, value: { min: 1, max: 4 } }, firstOnly: true });
@@ -176,12 +176,12 @@ test('the crowd steps and confirms in a scene adjust round', async () => {
   t.bridge.sim.crowd({ on: true, minMs: 100, maxMs: 300 });
   await t.run('round.start', { preset: 'scene', scene });
   await t.tick(3000);
-  const values = t.events('input.value');
+  const values = t.inputs('value');
   assert.deepEqual(values.map((e) => e.player).sort(), numbers(t, true).sort(), 'each buzzer confirms once');
   assert.ok(values.every((e) => e.value !== 5), 'after at least one step');
 });
 
-test('scene action: named actions arrive as input.action, anonymous ones under a pseudonym', async () => {
+test('scene action: named actions arrive as input action, anonymous ones under a pseudonym', async () => {
   const t = await ready({ named: 1, anonymous: 3 });
   const named = t.numberOf(true);
   const anon = t.numberOf(false);
@@ -192,14 +192,14 @@ test('scene action: named actions arrive as input.action, anonymous ones under a
   t.bridge.sim.press(named, 'buzz');
   t.bridge.sim.press(anon, 'buzz');
   await t.tick(50);
-  const actions = t.events('input.action');
+  const actions = t.inputs('action');
   assert.deepEqual(actions.slice(0, 2), [
     { round: start.data.round, player: named, name: 'joker', key: 'left' },
     { round: start.data.round, player: named, name: 'fire', key: 'buzz' },
   ]);
   assert.ok(actions[2].player >= 1000 && actions[2].player <= 9999);
   assert.deepEqual([actions[2].anonymous, actions[2].name, actions.length], [true, 'fire', 3]);
-  assert.equal(t.events('input.key').length, 0);
+  assert.equal(t.inputs('key').length, 0);
   assert.equal((await t.run('round.start', { preset: 'scene', scene: { inputs: { up: { do: 'action', name: 'go' } } }, firstOnly: true })).error.code, 'bad_args');
 });
 
@@ -255,71 +255,70 @@ test('round.start checks a scene', async () => {
 test('a gateway without the feature scene: inputs run, show and looks are unsupported', async () => {
   const t = await ready({ named: 2, anonymous: 0 });
   delete t.bridge.link.hello.caps;
-  assert.deepEqual((await t.run('state.get')).data.gateway.features, ['config', 'core', 'countdown', 'fleet', 'verdict']);
   const inputs = { up: { do: 'choose' }, down: { do: 'choose' } };
   const show = await t.run('round.start', { preset: 'scene', scene: { inputs, show: { open: [{ zone: 'keys', pattern: 'fill', color: '$key' }] } } });
   assert.deepEqual(err(show), { code: 'unsupported', message: 'the gateway firmware cannot draw scenes yet' });
   assert.equal((await t.run('round.start', { preset: 'scene', scene: { inputs } })).data.preset, 'scene');
-  await t.run('round.end');
-  assert.equal((await t.run('scene.set', { show: [{ zone: 'dot', pattern: 'fill', color: 'red' }] })).error.code, 'unsupported');
-  assert.equal((await t.run('scene.clear')).error.code, 'unsupported');
-  assert.equal((await t.run('effect.play', { effect: 'flash' })).error.code, 'unsupported');
-  assert.deepEqual(err(await t.run('direct.begin', { players: [t.numberOf(true)] })), { code: 'unsupported', message: 'the gateway firmware has no direct mode yet' });
+  await t.run('round.start', { preset: 'pause' });
+  assert.equal((await t.run('show', { layers: [{ zone: 'dot', pattern: 'fill', color: 'red' }] })).error.code, 'unsupported');
+  assert.equal((await t.run('show', { layers: null })).error.code, 'unsupported');
+  assert.equal((await t.run('show', { flash: {} })).error.code, 'unsupported');
+  assert.deepEqual(err(await t.run('direct.set', { players: [t.numberOf(true)], on: true })), { code: 'unsupported', message: 'the gateway firmware has no direct mode yet' });
 });
 
-test('scene.set and scene.clear: the look at rest, until the next round', async () => {
+test('show with layers: the look at rest, until the next round', async () => {
   const t = await ready({ named: 3, anonymous: 0, lead: 1 });
   const [a, b] = numbers(t, true);
   const lead = t.players().find((p) => p.lead).number;
   const bar = [{ zone: 'column', pattern: 'bar', color: 'cyan', level: 0.5 }];
-  const all = await t.run('scene.set', { show: bar });
-  assert.deepEqual(all.data, { players: 'all', show: bar });
-  assert.deepEqual(t.events('scene.state').at(-1), { players: 'all', show: bar });
+  const all = await t.run('show', { layers: bar });
+  assert.deepEqual(all.data, { players: 'all', layers: bar });
+  assert.deepEqual(t.events('show.state').at(-1), { players: 'all', layers: bar });
   assert.deepEqual(lookOf(t, b), { source: 'scene', state: null, layers: [{ zone: 'column', pattern: 'bar', level: 0.5, color: '#00ffff' }] });
   assert.equal(lookOf(t, lead).source, 'rest', 'all leaves out the lead device');
   const keys = [{ zone: 'keys', pattern: 'pulse', color: 'answer.left' }];
-  await t.run('scene.set', { target: { players: [a, lead] }, show: keys });
-  assert.deepEqual(t.events('scene.state').at(-1), { players: [a, lead], show: keys });
+  await t.run('show', { target: { players: [a, lead] }, layers: keys });
+  assert.deepEqual(t.events('show.state').at(-1), { players: [a, lead], layers: keys });
   assert.deepEqual(lookOf(t, a).layers[0].keys, { up: '#ffaa00', right: '#ffaa00', down: '#ffaa00', left: '#ffaa00', center: '#ffaa00' });
 
-  assert.equal((await t.run('scene.set', { target: { players: [999] }, show: bar })).error.code, 'unknown_player');
-  assert.equal((await t.run('scene.set', { target: 'everybody', show: bar })).error.code, 'bad_args');
-  assert.equal((await t.run('scene.set', { show: [{ zone: 'keys', pattern: 'fill', color: '$key' }] })).error.code, 'bad_args');
-  assert.equal((await t.run('scene.set', { show: [...bar, ...bar, ...bar, ...bar, ...bar] })).error.code, 'bad_args');
-  assert.deepEqual((await t.run('scene.set', { show: [] })).data, { players: 'all', show: [] }, '[] keeps the buzzers dark');
+  assert.equal((await t.run('show', { target: { players: [999] }, layers: bar })).error.code, 'unknown_player');
+  assert.equal((await t.run('show', { target: 'everybody', layers: bar })).error.code, 'bad_args');
+  assert.equal((await t.run('show', { layers: [{ zone: 'keys', pattern: 'fill', color: '$key' }] })).error.code, 'bad_args');
+  assert.equal((await t.run('show', { layers: [...bar, ...bar, ...bar, ...bar, ...bar] })).error.code, 'bad_args');
+  assert.deepEqual((await t.run('show', { layers: [] })).data, { players: 'all', layers: [] }, '[] keeps the buzzers dark');
 
   await t.run('round.start', { preset: 'choice' });
-  assert.deepEqual(t.events('scene.state').at(-1), { players: 'all', show: null }, 'a round ends every look');
+  assert.deepEqual(t.events('show.state').at(-1), { players: 'all', layers: null }, 'a round ends every look');
   assert.equal(lookOf(t, b).source, 'house');
-  assert.deepEqual(err(await t.run('scene.set', { show: bar })), { code: 'bad_phase', message: 'end the round first (round.end)' });
-  await t.run('round.end');
+  assert.deepEqual(err(await t.run('show', { layers: bar })), { code: 'bad_phase', message: 'end the round first (round.start with preset pause)' });
+  await t.run('round.start', { preset: 'pause' });
   assert.equal(lookOf(t, b).source, 'rest');
-  await t.run('scene.set', { show: bar });
+  await t.run('show', { layers: bar });
   await t.run('round.start', { preset: 'pause' });
   assert.equal(lookOf(t, b).source, 'scene', 'pause keeps the look');
-  assert.deepEqual((await t.run('scene.clear', { target: { players: [b] } })).data, { players: [b], show: null });
+  assert.deepEqual((await t.run('show', { target: { players: [b] }, layers: null })).data, { players: [b], layers: null });
   assert.deepEqual([lookOf(t, a).source, lookOf(t, b).source], ['scene', 'rest']);
-  await t.run('scene.clear');
-  assert.deepEqual(t.events('scene.state').at(-1), { players: 'all', show: null });
+  await t.run('show', { layers: null });
+  assert.deepEqual(t.events('show.state').at(-1), { players: 'all', layers: null });
   assert.equal(lookOf(t, a).source, 'rest');
 });
 
-test('effect.play flashes its targets over what they show', async () => {
+test('show with flash: its targets flash over what they show', async () => {
   const t = await ready({ named: 2, anonymous: 0 });
   const [a, b] = numbers(t, true);
   await t.run('round.start', { preset: 'choice' });
-  assert.deepEqual((await t.run('effect.play', { effect: 'flash', target: { players: [a] }, color: 'magenta', ms: 500 })).data, {});
+  assert.deepEqual((await t.run('show', { target: { players: [a] }, flash: { color: 'magenta', ms: 500 } })).data, {});
   assert.deepEqual(lookOf(t, a), { source: 'house', state: 'open', flash: '#ff00ff' });
   assert.equal(lookOf(t, b).flash, undefined);
   await t.tick(500);
   assert.equal(lookOf(t, a).flash, undefined);
-  await t.run('effect.play', { effect: 'flash' });
+  await t.run('show', { flash: {} });
   assert.deepEqual([lookOf(t, a).flash, lookOf(t, b).flash], ['#ffffff', '#ffffff']);
   await t.tick(300);
   assert.deepEqual([lookOf(t, a).flash, lookOf(t, b).flash], [undefined, undefined], 'a flash lasts 300 ms by default');
-  assert.equal((await t.run('effect.play', { effect: 'flash', ms: 50 })).error.code, 'bad_args');
-  assert.equal((await t.run('effect.play', { effect: 'boom' })).error.code, 'bad_args');
-  assert.equal((await t.run('effect.play', { effect: 'flash', color: 'pink' })).error.code, 'bad_args');
+  assert.equal((await t.run('show', { flash: { ms: 50 } })).error.code, 'bad_args');
+  assert.equal((await t.run('show', { flash: { effect: 'boom' } })).error.code, 'bad_args');
+  assert.equal((await t.run('show', { flash: { color: 'pink' } })).error.code, 'bad_args');
 });
 
 test('the simulated gateway checks the new lines like the firmware', async () => {
@@ -365,8 +364,8 @@ test('looks come back after the gateway links again', async () => {
   const [a, b] = numbers(t, true);
   const red = [{ zone: 'ring', pattern: 'fill', color: 'red' }];
   const cyan = [{ zone: 'dot', pattern: 'pulse', color: 'cyan' }];
-  await t.run('scene.set', { show: red });
-  await t.run('scene.set', { target: { players: [b] }, show: cyan });
+  await t.run('show', { layers: red });
+  await t.run('show', { target: { players: [b] }, layers: cyan });
   // A gateway that restarted has forgotten every look.
   for (const d of t.bridge.sim.devices) d.scene = null;
   t.bridge.link.emit('hello', t.bridge.link.hello);
@@ -374,7 +373,7 @@ test('looks come back after the gateway links again', async () => {
   assert.equal(lookOf(t, a).layers[0].color, '#ff0000');
   assert.equal(lookOf(t, b).layers[0].color, '#00ffff');
   // Cleared looks stay cleared.
-  await t.run('scene.clear');
+  await t.run('show', { layers: null });
   for (const d of t.bridge.sim.devices) d.scene = null;
   t.bridge.link.emit('hello', t.bridge.link.hello);
   await t.tick(600);

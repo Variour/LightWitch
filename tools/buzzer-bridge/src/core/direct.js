@@ -21,7 +21,7 @@ export const TILT_HZ_MIN = 5;
 export const TILT_HZ_MAX = 20;
 export const MAX_TILT = 12; // players with tilt at once
 const RATINGS = ['perfect', 'good', 'miss', 'double'];
-export const LEDS_PER_SECOND = 20; // direct.leds per player
+export const LEDS_PER_SECOND = 20; // show with pixels per player
 const GAP_MS = 1000 / LEDS_PER_SECOND;
 const LED_KEYS = ['up', 'right', 'down', 'left', 'center'];
 
@@ -34,11 +34,17 @@ function color(c, where) {
   return hex;
 }
 
-// A zone of direct.leds: one colour, or a list from index 0 on.
+// A zone of show with pixels: one colour, or a list from index 0 on.
 function zone(v, where, size) {
   if (!Array.isArray(v)) return color(v, where);
   if (v.length < 1 || v.length > size) throw bad(`${where} must be a colour or a list of 1-${size} colours`);
   return v.map((c, i) => color(c, `${where}[${i}]`));
+}
+
+function objArg(v, where) {
+  if (!isObj(v)) throw bad(`${where} must be an object, or null to end it`);
+  if ('player' in v) throw bad(`${where}: name the players in players`);
+  return v;
 }
 
 function playerList(players, max) {
@@ -55,16 +61,44 @@ export class Direct {
     this.layout = null; // from the gateway's reply
     this.out = new Map(); // player -> { lastAt, pending, timer, last }
     this.local = new Map(); // player -> { beat, hold, tilt }: the last `game beat`, `game hold` and `game tilt`
+    this.told = new Set(); // the players player.changed last named as in direct mode
+  }
+
+  // direct.set: players into direct mode (on true) or out of it (on false;
+  // without players everyone), and the beat, hold and tilt of players in
+  // it (null ends each).
+  async set(args = {}) {
+    for (const k of Object.keys(args)) if (!['players', 'on', 'beat', 'hold', 'tilt'].includes(k)) throw bad('direct.set takes players, on, beat, hold and tilt');
+    const { on, beat, hold, tilt } = args;
+    if (on !== undefined && typeof on !== 'boolean') throw bad('on must be a boolean');
+    const local = beat !== undefined || hold !== undefined || tilt !== undefined;
+    if (on === false) {
+      if (local) throw bad('beat, hold and tilt go with players in direct mode, not with on false');
+      await this.end({ players: args.players });
+      return { players: this.list(), layout: this._layout() };
+    }
+    if (on === undefined && !local) throw bad('direct.set needs on, beat, hold or tilt');
+    const list = playerList(args.players, MAX_DIRECT);
+    const failed = on ? await this.begin(list) : [];
+    const refused = new Set(failed.map((f) => f.player));
+    for (const n of list) {
+      if (refused.has(n)) continue;
+      if (beat !== undefined) this.beat({ ...(beat === null ? { period: null } : objArg(beat, 'beat')), player: n });
+      if (hold !== undefined) this.hold({ ...(hold === null ? { ms: null } : objArg(hold, 'hold')), player: n });
+      if (tilt !== undefined) this.tilt({ ...(tilt === null ? { hz: null } : objArg(tilt, 'tilt')), player: n });
+    }
+    return { players: this.list(), layout: this._layout(), ...(failed.length ? { failed } : {}) };
   }
 
   list() {
     return [...this.players].sort((a, b) => a - b);
   }
 
-  async begin({ players } = {}) {
+  // Into direct mode. Returns the players the gateway refused:
+  // [{ player, code }].
+  async begin(list) {
     const core = this.core;
     core._needSession();
-    const list = playerList(players, MAX_DIRECT);
     needFeature(core, 'direct');
     for (const n of list) {
       const p = core.players.get(n);
@@ -73,16 +107,52 @@ export class Direct {
     }
     const next = list.filter((n) => !this.players.has(n));
     if (this.players.size + next.length > MAX_DIRECT) throw bad(`at most ${MAX_DIRECT} players in direct mode at once`);
+    if (!next.length) return [];
     try {
-      for (const n of next) {
-        const ev = await core._gw({ ns: 'game', cmd: 'direct', n, on: true });
-        if (isObj(ev.layout)) this.layout = ev.layout;
-        this.players.add(n);
-      }
+      return await this._switch(next, true, (n) => this.players.add(n));
     } finally {
-      if (next.some((n) => this.players.has(n))) this._changed();
+      this._changed();
     }
-    return { players: this.list(), layout: this._layout() };
+  }
+
+  // `game direct` for the players of list: one line for all of them, one
+  // line each on a gateway without the list form. A list reply names at
+  // most 8 refused players; when it counts fewer switched than it leaves
+  // unnamed, each of those goes again on its own line (switching twice
+  // changes nothing). done(n) for every player switched; returns the
+  // refused ones as [{ player, code }].
+  async _switch(list, on, done) {
+    const core = this.core;
+    const failed = [];
+    let rest = list;
+    let each = false; // the refusals of single lines become failed
+    if (list.length > 1) {
+      try {
+        const ev = await core._gw({ ns: 'game', cmd: 'direct', n: list, on });
+        if (isObj(ev.layout)) this.layout = ev.layout;
+        const refused = new Map((Array.isArray(ev.failed) ? ev.failed : []).filter((f) => isObj(f)).map((f) => [f.n, f.code]));
+        for (const n of list) if (refused.has(n)) failed.push({ player: n, code: refused.get(n) });
+        rest = list.filter((n) => !refused.has(n));
+        if (!isInt(ev.count) || ev.count >= rest.length) {
+          rest.forEach(done);
+          return failed;
+        }
+        each = true;
+      } catch (err) {
+        if (err.code !== 'bad_field' || err.field !== 'n') throw err;
+      }
+    }
+    for (const n of rest) {
+      try {
+        const ev = await core._gw({ ns: 'game', cmd: 'direct', n, on });
+        if (isObj(ev.layout)) this.layout = ev.layout;
+        done(n);
+      } catch (err) {
+        if (!each || !err.code || err.code === 'no_session') throw err;
+        failed.push({ player: n, code: err.code });
+      }
+    }
+    return failed.sort((x, y) => x.player - y.player);
   }
 
   _layout() {
@@ -99,7 +169,7 @@ export class Direct {
     needFeature(core, 'direct');
     const n = args.player;
     if (!isInt(n)) throw bad('player must be a number');
-    if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.begin)`);
+    if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.set)`);
     const cmd = { ns: 'game', cmd: 'leds', n };
     if (args.fill !== undefined) cmd.fill = color(args.fill, 'fill');
     if (args.column !== undefined) cmd.column = zone(args.column, 'column', 24);
@@ -143,7 +213,7 @@ export class Direct {
 
   // The beat of a player in direct mode: the buzzer fills its column over
   // each period and rates every press of the keys against the full moment
-  // itself (input.beat). period null ends the beat.
+  // itself (input beat). period null ends the beat.
   beat(args = {}) {
     const n = this._player(args.player);
     const cmd = { ns: 'game', cmd: 'beat', n };
@@ -161,7 +231,7 @@ export class Direct {
       if (args.restart !== undefined && typeof args.restart !== 'boolean') throw bad('restart must be a boolean');
       if (args.fill !== undefined && !BEAT_FILLS.includes(args.fill)) throw bad(`fill must be one of ${BEAT_FILLS.join(', ')}`);
       if (args.base !== undefined && (!isInt(args.base) || args.base < 0 || args.base > 100)) throw bad('base must be 0-100 (percent of the column)');
-      this._needSide(n, keys, 'direct.beat');
+      this._needSide(n, keys, 'direct.set beat');
       Object.assign(cmd, { period: p, color: color(args.color, 'color'), perfect: args.perfect, good: args.good, keys: keys.map(keyToGateway) });
       if (args.restart) cmd.restart = true;
       if (args.fill === 'center') cmd.fill = 'center';
@@ -183,7 +253,7 @@ export class Direct {
     } else {
       if (!ALL_KEYS.includes(args.key)) throw bad(`key must be one of ${ALL_KEYS.join(', ')}`);
       if (!isInt(args.ms) || args.ms < HOLD_MS_MIN || args.ms > HOLD_MS_MAX) throw bad(`ms must be ${HOLD_MS_MIN}-${HOLD_MS_MAX}, or null to end the hold`);
-      this._needSide(n, [args.key], 'direct.hold');
+      this._needSide(n, [args.key], 'direct.set hold');
       Object.assign(cmd, { key: keyToGateway(args.key), ms: args.ms, color: color(args.color ?? 'white', 'color') });
     }
     needFeature(this.core, 'beat');
@@ -194,7 +264,7 @@ export class Direct {
 
   // The tilt of a player in direct mode: the buzzer zeroes on its posture
   // when the tilt starts (and with zero) and reports how far it leans from
-  // it (input.tilt). hz null ends it.
+  // it (input tilt). hz null ends it.
   tilt(args = {}) {
     const n = this._player(args.player);
     const cmd = { ns: 'game', cmd: 'tilt', n };
@@ -205,7 +275,7 @@ export class Direct {
       if (args.zero !== undefined && typeof args.zero !== 'boolean') throw bad('zero must be a boolean');
       const others = [...this.local].filter(([m, l]) => m !== n && l.tilt).length;
       if (others >= MAX_TILT) throw new ApiError('busy', `at most ${MAX_TILT} players with tilt at once`);
-      requireCaps(this.core.players.get(n), ['tilt'], 'direct.tilt');
+      requireCaps(this.core.players.get(n), ['tilt'], 'direct.set tilt');
       cmd.hz = args.hz;
       if (args.zero) cmd.zero = true;
     }
@@ -220,7 +290,7 @@ export class Direct {
     this.core._needSession();
     needFeature(this.core, 'direct');
     if (!isInt(n)) throw bad('player must be a number');
-    if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.begin)`);
+    if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.set)`);
     return n;
   }
 
@@ -242,10 +312,7 @@ export class Direct {
     needFeature(core, 'direct');
     const leaving = list.filter((n) => this.players.has(n));
     try {
-      for (const n of leaving) {
-        await core._gw({ ns: 'game', cmd: 'direct', n, on: false });
-        this._drop(n);
-      }
+      if (leaving.length) await this._switch(leaving, false, (n) => this._drop(n));
     } finally {
       if (leaving.some((n) => !this.players.has(n))) this._changed();
     }
@@ -260,8 +327,19 @@ export class Direct {
     return this.players.delete(n);
   }
 
+  // player.changed with `direct` for every player who came into direct mode
+  // or left it.
   _changed() {
-    this.core._event('direct.state', { players: this.list() });
+    for (const n of [...this.told].sort((a, b) => a - b)) {
+      if (this.players.has(n)) continue;
+      this.told.delete(n);
+      this.core._event('player.changed', { number: n, direct: false });
+    }
+    for (const n of this.list()) {
+      if (this.told.has(n)) continue;
+      this.told.add(n);
+      this.core._event('player.changed', { number: n, direct: true });
+    }
   }
 
   // ── From the bridge ──────────────────────────────────────────────────────
@@ -296,7 +374,7 @@ export class Direct {
   onSensor(ev) {
     const orientation = orientationFromGateway(ev.lage);
     if (!this._reporting(ev.n) || !orientation) return;
-    this.core._event('input.sensor', { player: ev.n, orientation });
+    this.core._event('player.changed', { number: ev.n, orientation });
   }
 
   // A player who left the session, or who now plays anonymously, leaves

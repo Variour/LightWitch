@@ -21,7 +21,7 @@ test('HTTP commands, state, the playground and the origin check', async () => {
   try {
     const open = await post(base, 'session.open', { channel: 3 });
     assert.equal(open.status, 200);
-    assert.deepEqual(open.body.data, { active: true, id: open.body.data.id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green' });
+    assert.deepEqual(open.body.data, { active: true, id: open.body.data.id, login: true, channel: 3, anonymity: 'hidden', ask: false, admission: 'auto', review: false, fleet: 0, color: 'green' });
     await new Promise((r) => setTimeout(r, 1600));
     const state = await fetch(`http://${base}/v1/state`).then((r) => r.json());
     assert.equal(state.data.players.length, 4);
@@ -56,7 +56,7 @@ test('WebSocket: replies by id, events to every client, HTTP refused while a cli
   };
   try {
     ws.send(JSON.stringify({ id: 1, cmd: 'hello', args: { api: 1, client: 'ws-test', role: 'control' } }));
-    assert.equal((await reply(1)).data.control, 'ws-test');
+    assert.equal((await reply(1)).data.gateway.control, 'ws-test');
     ws.send(JSON.stringify({ id: 2, cmd: 'session.open' }));
     assert.equal((await reply(2)).ok, true);
     await new Promise((r) => setTimeout(r, 1600));

@@ -20,11 +20,21 @@ number and `"hidden": true` (mode `hidden`, level 2), or `"anonymous": true`
 and a pseudonym as `player` (mode `secret`, level 3), see
 [Anonymity](anonymity.md).
 
+The API has 14 events:
+
+| Subject | Events |
+|---|---|
+| bridge and session | [`bridge.status`](#bridgestatus), [`gateway.error`](#gatewayerror), [`session.state`](#sessionstate) |
+| players and devices | [`player.joined`](#playerjoined), [`player.changed`](#playerchanged), [`player.left`](#playerleft), [`device.changed`](#devicechanged) |
+| rounds and inputs | [`round.state`](#roundstate), [`round.tally`](#roundtally), [`input`](#input) |
+| light, breakouts, hub, network | [`show.state`](#showstate), [`breakout.changed`](#breakoutchanged), [`hub.action`](#hubaction), [`network.pair`](#networkpair) |
+
 ## Bridge and session
 
 ### `bridge.status`
 
-The gateway connection changed: `{connected, simulated, port, firmware, version, board, mac, features, detail}`.
+The gateway connection, the controlling client or the gateway's counters
+changed: `{connected, simulated, port, firmware, version, board, mac, features, stats, detail, control}`.
 
 | Field | Meaning |
 |---|---|
@@ -36,41 +46,56 @@ The gateway connection changed: `{connected, simulated, port, firmware, version,
 | `board` | the gateway's board, see [Boards](../compatibility.md#boards), or null |
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
-| `group` | a hub only, once it named it: the group picked at the hub as a path such as `Schule/5A`, null for none (see [`hub.group`](#hubgroup)) |
-| `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
+| `stats` | `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the gateway's counters from its last ping, or null. A `bridge.status` with new counters comes at most every 10 s |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101", or the gateway's answer while it refuses the connection (a hub after "Laptop trennen") |
+| `control` | the name of the controlling client, or null |
+| `group` | a hub only, once it named it: the group picked at the hub as a path below the hub's group folder such as `Schule/5A`, null for none. It changes only between sessions. The hub counts the questions of [`hub.question`](commands.md#hubquestion) as played in this group |
+| `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
+| `restarted` | present once, after the gateway restarted: `{round}`. The gateway lost the session, or took it up again from its memory without the running round. The bridge has sent the session and the running round again (`round`: its id, or null) and the review if it was on. Treat a buzz ranking of that round as invalid |
+
+From firmware 1.0 every gateway has every feature but `hub` and
+`settings`, which only a hub has. The list is there for gateways with older
+firmware: a client that also serves those checks it before a function.
 
 | Feature | The gateway |
 |---|---|
-| `verdict` | rates buzz answers right or wrong on the buzzers (`round.winner` with `verdict`) |
-| `countdown` | counts down on the buzzers (`round.countdown`) |
-| `fleet` | takes the [fleet commands](commands.md#fleet) |
-| `config` | takes `gateway.wifi` and `gateway.config` |
+| `verdict` | rates buzz answers right or wrong on the buzzers (`round.set` with `winner` and `verdict`) |
+| `countdown` | counts down on the buzzers (`round.set` with `countdown`) |
+| `fleet` | takes [`device.set`](commands.md#deviceset) and [`device.do`](commands.md#devicedo) for the buzzers |
+| `config` | takes `device.set` for the device on the cable (`"devices": "gateway"`) |
+| `mesh` | takes [`mesh.test`](commands.md#meshtest) |
+| `core` | seals radio frames with the network key ([Network](commands.md#network)) |
 | `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
-| `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings), [`hub.setting`](#hubsetting)) |
+| `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings)) |
 | `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
+| `latejoin` | keeps its channel while a round runs, so login can stay open for the whole session ([`session.set`](commands.md#sessionset)) |
+| `room` | names the room colour of its session (`color` in [`session.state`](#sessionstate)) |
 | `scene` | takes [scenes](scenes.md) |
 | `direct` | takes [direct mode](direct.md) |
-| `beat` | takes beat and hold in [direct mode](direct.md#beat-directbeat) |
-| `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, [`player.avatar`](commands.md#playeravatar) and [`avatar.looks`](commands.md#avatarlooks) |
+| `beat`, `tilt` | take beat and hold, and tilt, in [direct mode](direct.md#beat) |
+| `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
+| `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
 
 Later firmware may name more features; a client ignores names it does not
 know.
 
-### `control.changed`
+### `gateway.error`
 
-`{client}`: the name of the controlling client, or null.
+`{code, message, field}`: an error of the gateway that answers no command.
+`field` is null when the gateway named none.
 
 ### `session.state`
 
-`{active, id, login, channel, anonymity, ask, admission, fleet, color}`
+`{active, id, login, channel, anonymity, ask, admission, review, fleet, color}`
 whenever one of them changes. `id`: the session's number on the gateway (1-65535),
 the same after a restart of the bridge or the client while the gateway keeps
 the session; a client compares it to continue its own state. Null without a
 session. `anonymity`: `hidden` or `secret`, null without a session.
 `ask`: true while the players are asked to choose name or anonymous
-([`session.ask`](commands.md#sessionask)). `admission`: `auto` or `manual`
-([Admission](commands.md#admission)), null without a session. `fleet`: the
+([`session.set`](commands.md#sessionset)). `admission`: `auto` or `manual`
+([Admission](commands.md#admission)), null without a session. `review`:
+true while the players see the last questions on the center key
+([`session.set`](commands.md#sessionset)). `fleet`: the
 fleet the session invites (0: every buzzer), null without a session.
 `color`: the room colour of the hub that runs the session (`turquoise`,
 `green`, `yellow`, `orange`, `red`, `pink` or `blue`), as the buzzers of
@@ -101,7 +126,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `version` | firmware version such as `1.0.0` or `1.0.0-pr.522.311`; null before firmware 1.0.0 |
 | `board` | `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`, `hub-s3-lcd35`, `sim` or `unknown`; null before firmware 1.0.0 |
 | `caps` | list of [capability words](../compatibility.md#capability-words) such as `["keys", "buzz", "tilt", …]`; null before firmware 1.0.0: treat such a player as `buzzerboard-rev1` without `side` |
-| `avatar` | the player's avatar 1-250 ([`pick`](rounds.md#pick-everyone-picks-an-avatar), [`player.avatar`](commands.md#playeravatar)), or null |
+| `avatar` | the player's avatar 1-250 ([`pick`](rounds.md#pick-everyone-picks-an-avatar), [`player.set`](commands.md#playerset)), or null |
 
 ### `player.changed`
 
@@ -115,32 +140,66 @@ and keeps its number. Switched on again while the session runs, it comes
 back by itself with `"online": true`, without a press (firmware from
 2026-12-10; older firmware goes offline after 40 s).
 
+Besides the fields of `player.joined`:
+
+| Field | Meaning |
+|---|---|
+| `direct` | true: the player went into [direct mode](direct.md); false: back to the session |
+| `orientation` | in direct mode too: the buzzer is held in a new orientation |
+| `live` | during login with no round running: what the player does with the buzzer right now, for a "try your buzzer" screen. `{keys, orientation, held}`: `keys` lists the keys held down, `orientation` the key mapping in use, `held` the orientation the buzzer is held in (null for none). The state keeps no `live` |
+
 ### `player.left`
 
 `{number}`: released, renumbered (the new number follows as
 `player.joined`), left at the buzzer (buzz and centre held 3 s, firmware
 from 2026-12-10), or the session ended.
 
-### `buzzer.waiting`
+### `device.changed`
 
-A buzzer asks to join while the admission is `manual`:
-`{buzzer, number, lead, battery, charging, firmware}`. `buzzer`: its
-address; `number`: its stored number, or null. Admit it with
-[`player.admit`](commands.md#playeradmit). It stops waiting with the
-`player.joined` of the same `buzzer`, or when the session ends.
+What the bridge knows about one buzzer the gateway hears, player or not,
+whenever it changes: `{buzzer, number, waiting, status, info, mesh}`.
+`state.get` lists them all as `devices`.
 
-### `buzzer.pressed`
+| Field | Meaning |
+|---|---|
+| `buzzer` | its address |
+| `number` | its stored number, or null |
+| `waiting` | while it waits for [`player.admit`](commands.md#playeradmit) (admission `manual`): `{lead, battery, charging, firmware}`; null once admitted or the session ended |
+| `status` | its latest status outside a game session, after every new report and all of them again after the gateway's hello, see below; null before the first |
+| `info` | its answer to [`device.set`](commands.md#deviceset) and [`device.do`](commands.md#devicedo), and its report 2-6 s after it starts, see below; null before the first |
+| `mesh` | its place in the mesh during a [`mesh.test`](commands.md#meshtest): `{parent, hops, rssi, tx, children, neighbors, battery, usb, mobile, sent, relayed, failed, switches, lost, age}` ([mesh-routing.md](../mesh-routing.md)); null before the first |
 
-`{buzzer, player}`: someone pressed the big button of a buzzer while login
-is open, to join or to say "here". `player`: its number when it is a
-player, else null.
+`status`:
 
-### `player.live`
+| Field | Meaning |
+|---|---|
+| `state` | `active`, `charging` or `standby` |
+| `battery` | percent, or null |
+| `voltage` | battery voltage in mV, or null |
+| `charging` | `charging`, `full`, `discharging`, `fault`, or `none` (no charger) |
+| `target` | charge target, `store` or `event` |
+| `usb` | USB power present |
+| `wifi` | at least one WiFi network stored |
+| `firmware` | build id |
+| `update` | last update: `idle`, `checking`, `downloading`, `installing`, `failed` |
+| `progress` | update progress 0-100 |
+| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`, `lookup_failed`, `no_file`, `download_failed`, `rolled_back`, `restarted`), or null |
+| `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
+| `rssi` | signal of its last report at the gateway in dBm |
+| `age` | seconds since that report |
 
-During login with no round running: what a player does with the buzzer
-right now, for a "try your buzzer" screen. `{number, keys, orientation, held}`:
-`keys` lists the keys held down, `orientation` the key mapping in use,
-`held` the orientation the buzzer is held in (null for none).
+`info`:
+
+| Field | Meaning |
+|---|---|
+| `name` | the device name |
+| `teacher`, `anonymous`, `dark`, `parked`, `session`, `identify`, `usb`, `autoUpdate` | its state: lead device, plays anonymously, dark (`light` off), parked, in a session, blinks for `identify`, on USB power, installs updates by itself |
+| `orientation` | the orientation it stands in; `orientationSet` the one set with `device.set`; null for none |
+| `uptimeS`, `heapKb`, `channel`, `txDbm` | uptime in s, free internal heap in KB, WiFi channel, transmit power |
+| `hops` | mesh hops to the gateway, null without a route |
+| `battery` | percent, null without a battery |
+| `firmware`, `version`, `board`, `caps` | as in `player.joined` |
+| `rssi` | signal at the gateway in dBm |
 
 ## Rounds
 
@@ -190,151 +249,67 @@ input events.
 
 ## Inputs
 
-All inputs carry `round`, `player`, and, where it applies, `ms` (the moment
-of the press in ms since the round opened, measured on the buzzer) and
-`late` (the press came after the round closed or the answer time ran out).
-`input.choice`, `input.value`, `input.buzz`, `input.answer` and
-`input.hold` carry `orientation` (as in `player.joined`) when the gateway
-reports how the buzzer was held, never with `anonymous`.
+### `input`
+
+Everything a player, the lead device or the device on the cable puts in:
+`{type, source, …}`. `type` says what it is, `source` who gave it:
+`buzzer` (a player), `lead` (the lead device) or `gateway` (a key of the
+device on the cable, the presenter's remote).
+
+| `type` | Fields | When |
+|---|---|---|
+| `choice` | `round, player, answer, key, ms, late` | a player answered a `choice` (answer 1-5, `key` its position) or changed the answer |
+| `release` | `round, player` | the player took the answer back with the center key |
+| `value` | `round, player, value, ms, late` | a player's value in a `scale` |
+| `buzz` | `round, player, rank, ms, late` | a player pressed in a `buzz` round. `rank` is the order of arrival at the gateway; `ms` decides who was first |
+| `answer` | `round, player, answer, key, ms, late` | the answering player's answer in a `buzz` round with `answers` |
+| `hold` | `round, player, state, rank, ms, late` | a `letgo` round. `state` is `holding`, `released` (let go after the start, at `ms`) or `out` (let go before the start) |
+| `key` | `round, player, key, orientation, mark` | one key press in a `move` round, in order per player, each press once. `key` is as the player sees it (after the orientation). `mark`: the player's colour mark in this round, one colour or two (`["red"]`, `["red", "blue"]`), for every player under a pseudonym; see [anonymity.md](anonymity.md#colour-marks-in-move) |
+| `key` | `player, key, edge` | a key of a player in [direct mode](direct.md) went `down` or `up`. `key` is the key as built on the board, not turned with the orientation |
+| `key` | `key` | `source` `gateway`: a key of the device on the USB cable (`buzz`, `up`, `right`, `down`, `left`, `center`). Use it as the presenter's remote |
+| `pick` | `round, player, at, avatar, mark` | a `pick` round. The player's frame moved to the avatar `at`, or the player took an avatar: `avatar` is the player's own, null while there is none. `mark`: the frame's colours, one or two, as on the player's ring. Every player gets one event when the round starts or they join during it |
+| `action` | `player, key, hold` | `source` `lead`: a key of the lead device held for 0.8 s (`hold` is true; short presses go to the hub only). The center key sends none. Suggested meaning: right next, left back, buzz closes the open round, a direction held in a closed `choice` marks that answer correct and reveals it |
+| `action` | `round, player, name, key` | a press of a bound key in a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)), in order per player. `name` is the binding's name; `round` tells it apart from a key of the lead device |
+| `beat` | `player, key, offset, period, rating, n` | a player in direct mode pressed a key of its [beat](direct.md#beat), rated by the buzzer. `offset`: ms from the full moment the press belongs to, negative = early. `period`: the period that ended in that full moment. `rating`: `perfect`, `good`, `miss`, or `double` for every further press in the same window. `n`: that full moment, counted from 1 since the beat (re)started. The key edge comes as type `key` as well |
+| `tilt` | `player, x, y` | how far a player's buzzer leans from its posture at zeroing, with [tilt](direct.md#tilt) on. `x` to the right, `y` forward (away from the player), each -100 to 100 for 45° either way |
+| `press` | `buzzer, player` | someone pressed the big button of a buzzer while login is open, to join or to say "here". `player`: its number when it is a player, else null |
+
+Inputs of a round carry, where it applies, `ms` (the moment of the press in
+ms since the round opened, measured on the buzzer) and `late` (the press
+came after the round closed or the answer time ran out). `choice`,
+`value`, `buzz`, `answer` and `hold` carry `orientation` (as in
+`player.joined`) when the gateway reports how the buzzer was held, never
+with `anonymous`. Inputs of anonymous players carry `hidden` (mode
+`hidden`), or `anonymous` with a pseudonym as `player` (mode `secret`,
+`buzz`, `answer`, `hold`, `key` and scene `action`; then without
+`orientation`).
 
 The lead device is a remote and gives no answers (firmware from
-2026-12-08). Inputs of older firmware carry `"lead": true`; leave them out
-of every count, score, race and result. `round.tally` leaves them out,
-`rank` is null.
+2026-12-08). Answers of older firmware come with `source` `lead`; leave
+them out of every count, score, race and result. `round.tally` leaves them
+out, `rank` is null.
 
-### `input.choice`
+```json
+{"ev": "input", "t": 81234, "data": {"type": "choice", "source": "buzzer", "round": 7, "player": 3, "answer": 2, "key": "right", "ms": 1840, "late": false}}
+```
 
-`{round, player, answer, key, ms, late}` (plus `hidden`): a player answered a `choice`
-(answer 1-5, `key` its position) or changed the answer.
+## Light and breakouts
 
-### `input.release`
+### `show.state`
 
-`{round, player}` (plus `hidden`): the player took the answer back with the center key.
-
-### `input.value`
-
-`{round, player, value, ms, late}` (plus `hidden`): a player's value in a `scale`.
-
-### `input.buzz`
-
-`{round, player, rank, ms, late}` (plus `hidden` or `anonymous`): a player pressed in a
-`buzz` round. `rank` is the order of arrival at the gateway; `ms` decides
-who was first.
-
-### `input.answer`
-
-`{round, player, answer, key, ms, late}` (plus `hidden` or `anonymous`): the answering
-player's answer in a `buzz` round with `answers`.
-
-### `input.hold`
-
-`{round, player, state, rank, ms, late}` (plus `hidden` or `anonymous`): a `letgo` round.
-`state` is `holding`, `released` (let go after the start, at `ms`) or `out`
-(let go before the start).
-
-### `input.key`
-
-`{round, player, key, orientation}` (plus `hidden`, or `anonymous` and then without
-`orientation`): one key press in a `move` round, in order per player, each
-press once. `key` is as the player sees it (after the orientation). `mark`: the player's colour mark in this round, one colour or two
-(`["red"]`, `["red", "blue"]`), for every player under a pseudonym; see
-[anonymity.md](anonymity.md#colour-marks-in-move).
-
-### `input.pick`
-
-`{round, player, at, avatar, mark}`: a `pick` round. The player's frame
-moved to the avatar `at`, or the player took an avatar: `avatar` is the
-player's own, null while there is none. `mark`: the frame's colours, one or
-two (`["red"]`, `["red", "blue"]`), as on the player's ring. Every player
-gets one event when the round starts or they join during it.
-
-### `input.action`
-
-`{player, key, hold}`: a key of the lead device held for 0.8 s (`hold` is
-true; short presses go to the hub only). The center key sends none.
-Suggested meaning: right next,
-left back, buzz closes the open round, a direction held in a closed `choice`
-marks that answer correct and reveals it.
-
-In a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)):
-`{round, player, name, key}` (plus `hidden`, or `anonymous` with a
-pseudonym as `player`) for every press of a bound key, in order per player.
-`name` is the binding's name; `round` tells it apart from a key of the lead
-device.
-
-## Breakouts
+`{players, layers}` after [`show`](commands.md#show) with `layers`, and
+with `"players": "all", "layers": null` when a round ends every look:
+`players` is `"all"` or the list of numbers, `layers` the layers as given
+or null. See [Scenes](scenes.md#look-between-rounds-show-with-layers).
 
 ### `breakout.changed`
 
 `{active, rooms}` on every change of the room plan: `rooms` lists
 `{id, name, players, control, report}`, see
-[Breakouts](breakouts.md#the-plan). When rooms end (`breakout.end`, or the
-session ends), `ended` lists them as they ended, with their reports.
-
-### `breakout.report`
-
-`{room, data}`: a room handed in its result with
-[`breakout.report`](commands.md#breakoutreport).
-
-## Scenes and direct mode
-
-### `scene.state`
-
-`{players, show}` after `scene.set` and `scene.clear`, and with
-`"players": "all", "show": null` when a round ends every look:
-`players` is `"all"` or the list of numbers, `show` the layers as given or
-null. See [Scenes](scenes.md#look-between-rounds-sceneset-sceneclear).
-
-### `direct.state`
-
-`{players}`: the numbers of the players in direct mode, on every change
-([Direct mode](direct.md)).
-
-### `input.raw`
-
-`{player, key, edge}`: a key of a player in direct mode went `down` or
-`up`. `key` is the key as built on the board, not turned with the
-orientation.
-
-### `input.beat`
-
-`{player, key, offset, period, rating, n}`: a player in direct mode pressed
-a key of its [beat](direct.md#beat-directbeat), rated by the buzzer.
-`offset`: ms from the full moment the press belongs to, negative = early.
-`period`: the period that ended in that full moment. `rating`: `perfect`,
-`good`, `miss`, or `double` for every further press in the same window.
-`n`: that full moment, counted from 1 since the beat (re)started. The key
-edge comes as [`input.raw`](#inputraw) as well.
-
-### `input.tilt`
-
-`{player, x, y}`: how far a player's buzzer leans from its posture at
-zeroing, with [tilt](direct.md#tilt-directtilt) on. `x` to the right, `y`
-forward (away from the player), each -100 to 100 for 45° either way.
-
-### `input.sensor`
-
-`{player, orientation}`: a player in direct mode holds the buzzer in a new
-orientation (`upright`, `sideways`, `sideways-left`, `flat`).
-
-## Gateway
-
-### `gateway.restarted`
-
-`{round}`: the gateway restarted. It lost the session, or took it up again
-from its memory without the running round. The bridge has sent the session
-and the running round again (`round`: its id, or null) and the review if it
-was on. Treat a buzz ranking of that round as invalid.
-
-### `gateway.key`
-
-`{key}`: a key of the device on the USB cable (`buzz`, `up`, `right`,
-`down`, `left`, `center`). Use it as the presenter's remote.
-
-### `gateway.error`
-
-`{code, message, field}`: an error of the gateway that answers no command.
-`field` is null when the gateway named none.
+[Breakouts](breakouts.md#the-plan); `report` is what the room handed in
+with [`breakout.report`](commands.md#breakoutreport), or null. When rooms
+end (`breakout.end`, or the session ends), `ended` lists them as they
+ended, with their reports.
 
 ## Hub
 
@@ -357,51 +332,9 @@ as usual. `done: false`: a wish for the client's next step.
 | `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
 | `start` | true | `round`, `preset` (`choice` with 2-4 answers, `buzz`, `scale` 1-10), `answers` (choice), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
+| `setting` | false | `key`, `value`: someone picked this value at the hub for a setting of [`hub.settings`](commands.md#hubsettings), in the form the client gave it (`switch` true or false, `number` an integer, `choice` the option's `value`). The client decides: it sends `hub.settings` again with the value it keeps. Until then the hub shows the picked value as waiting, and after 3 s it shows the client's value again |
 
 A `did` for a round the bridge does not run is dropped.
-
-### `hub.group`
-
-`{name}`: the group picked at the hub, as a path below the hub's group
-folder such as `Schule/5A`, null for none. It comes once the hub names it
-after the gateway's hello and whenever it changes (only between sessions).
-The hub counts the questions of [`hub.question`](commands.md#hubquestion)
-as played in this group.
-
-### `hub.setting`
-
-`{key, value}`: someone picked this value at the hub for a setting of
-[`hub.settings`](commands.md#hubsettings), in the form the client gave it
-(`switch` true or false, `number` an integer, `choice` the option's
-`value`). The client decides: it sends `hub.settings` again with the value
-it keeps. Until then the hub shows the picked value as waiting, and after
-3 s it shows the client's value again.
-
-## Fleet
-
-### `fleet.status`
-
-The latest status of one buzzer outside a game session, after every new
-report and all of them again after the gateway's hello:
-
-| Field | Meaning |
-|---|---|
-| `buzzer` | its address |
-| `number` | its stored number, or null |
-| `state` | `active`, `charging` or `standby` |
-| `battery` | percent, or null |
-| `voltage` | battery voltage in mV, or null |
-| `charging` | `charging`, `full`, `discharging`, `fault`, or `none` (no charger) |
-| `target` | charge target, `store` or `event` |
-| `usb` | USB power present |
-| `wifi` | at least one WiFi network stored |
-| `firmware` | build id |
-| `update` | last fleet update: `idle`, `checking`, `downloading`, `installing`, `failed` |
-| `progress` | update progress 0-100 |
-| `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`, `lookup_failed`, `no_file`, `download_failed`, `rolled_back`, `restarted`), or null |
-| `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
-| `rssi` | signal of its last report at the gateway in dBm |
-| `age` | seconds since that report |
 
 ## Network
 

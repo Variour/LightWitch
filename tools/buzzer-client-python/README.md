@@ -21,7 +21,7 @@ with connect(client="my-quiz") as hub:
     hub.open_session()                        # buzzers join with the big button
     hub.wait_for("player.joined", timeout=60)
     rnd = hub.start_choice(4)                 # answers on up, right, down, left
-    hub.wait_for("input.choice", timeout=60)  # the first answer
+    hub.wait_for("input", lambda d: d["type"] == "choice", timeout=60)  # the first answer
     rnd.reveal("right")                       # closes the round, shows right and wrong
     print(rnd.result(timeout=5))
 ```

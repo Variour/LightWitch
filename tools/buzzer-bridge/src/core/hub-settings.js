@@ -1,6 +1,6 @@
 // The client's settings on the hub's screen (owner, 2026-12-10;
 // docs/buzzer-api/commands.md, `hub.settings`): the client names each
-// setting, the hub shows it and reports a change as `hub.setting`. The hub
+// setting, the hub shows it and reports a change as `hub.action` with action `setting`. The hub
 // knows nothing about what a setting means. The bridge keeps the list,
 // sends only what changed (`hub settings`, `hub setting`, docs/usb-link.md)
 // and sends it again after every hello of the gateway.
@@ -139,7 +139,7 @@ export class HubSettings {
   }
 
   // `hub setting` without id: the value picked at the hub, as the API's
-  // `hub.setting` event; null for a key the list does not have.
+  // `hub.action` setting; null for a key the list does not have.
   onPicked(ev) {
     const at = this.list ? this.list.items.findIndex((x) => x.def.key === ev.key) : -1;
     if (at < 0 || !Number.isInteger(ev.value)) return null;
