@@ -1914,9 +1914,9 @@ void loop() {
                     if (p.isKey("list")) p.getString("list", last, sizeof(last));
                     p.end();
                 }
-                if (const char* name = display::hubname::cardName(
-                        Config::get().deviceName, def, mac, last, hubLook->names(),
-                        hubLook->nameCount())) {
+                if (const char* name =
+                        display::hubname::cardName(Config::get().deviceName, def, mac, last,
+                                                   hubLook->names(), hubLook->nameCount())) {
                     Logger::i("[hub] name %s from the card in place of %s", name,
                               Config::get().deviceName);
                     strlcpy(Config::get().deviceName, name, sizeof(Config::get().deviceName));
