@@ -73,6 +73,33 @@ export default [
     },
   },
   {
+    // The buzzer picture runs in browsers, Node and Bun: only what all have.
+    files: ['tools/buzzer-picture/buzzer-picture.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: globals['shared-node-browser'],
+    },
+    rules: {
+      eqeqeq: 'error',
+      'prefer-const': 'error',
+      'no-var': 'error',
+    },
+  },
+  {
+    files: ['tools/buzzer-picture/{bin,scripts,test}/**/*.{js,mjs}'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: globals.node,
+    },
+    rules: {
+      eqeqeq: 'error',
+      'prefer-const': 'error',
+      'no-var': 'error',
+    },
+  },
+  {
     files: ['tools/buzzer-bridge/web/**/*.js'],
     languageOptions: {
       ecmaVersion: 2022,
