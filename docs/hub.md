@@ -717,7 +717,9 @@ battery plug before the first connection.
 
 With a cell the header shows it left of the logo: the cell's level and its
 percent, amber below 20 % or with less than 90 min left, a bolt while it
-charges. The percent gives way when the hub's name needs the room.
+charges. The battery takes the free room: the percent gives way to the
+hub's name and the session, the cell to the name and the session's number.
+A low battery keeps its cell.
 "Strom" on the Hub tab and in Info says more:
 
 | Shown | Meaning |
