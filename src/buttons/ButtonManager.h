@@ -42,6 +42,11 @@ class ButtonManager {
     // needs raw key edges.
     void setRawCallback(RawCallback cb) { _rawCb = cb; }
 
+    // Whether the Hall key with this index is down (ButtonHardwareConfig::
+    // viaHall, src/buttons/HallKeys.h).
+    using HallReader = std::function<bool(uint8_t key)>;
+    void setHallReader(HallReader r) { _hall = r; }
+
     void begin() { reconfigure(); }
 
     // Re-reads Config and re-applies pin setup for every configured button.
@@ -56,7 +61,7 @@ class ButtonManager {
     void reconfigure() {
         for (uint8_t i = 0; i < MAX_BUTTONS; i++) {
             auto& b = Config::get().buttons[i];
-            if (b.exists) {
+            if (b.exists && !b.viaHall) {
                 if (b.viaExpander) {
                     _expanders[i].setup(Config::get().expanderAddress);
                     _expanders[i].beginInput(b.pin);
@@ -94,6 +99,7 @@ class ButtonManager {
     ActionExecutor* _executor = nullptr;
     uint16_t _muted = 0;
     RawCallback _rawCb;
+    HallReader _hall;
     // Buttons whose raw release reconfigure() owes the raw consumer.
     std::atomic<uint16_t> _pendingRelease{0};
     static_assert(MAX_BUTTONS <= 16, "_pendingRelease holds one bit per button");
@@ -104,6 +110,7 @@ class ButtonManager {
     }
 
     bool _readActive(uint8_t i, const ButtonHardwareConfig& b) {
+        if (b.viaHall) return _hall && _hall(b.pin);
         bool high = b.viaExpander ? _expanders[i].read(b.pin) : digitalRead(b.pin) == HIGH;
         return b.activeLow ? !high : high;
     }

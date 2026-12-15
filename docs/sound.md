@@ -44,8 +44,13 @@ glides and rests keep their timing while `loop()` draws LEDs.
 Loudness = step level (0-100 %) x volume (0-10, 3 dB per step, 10 = full)
 x EQ. The EQ lowers the pitches near the resonance so that every sound is
 about as loud as the others. The EQ table in `src/sound/Loudness.h` is an
-estimate from the datasheet curve: calibrate it on the first rev 2 device
-(play `right`, `wrong` and `tick` at volume 10 and 3, adjust the table).
+estimate from the datasheet curve: calibrate it on the first rev 2 device.
+The USB test plays what that takes ([usb-link.md](usb-link.md), `test
+sound`): `sweep` with `"eq":false` gives the piezo's own curve (measure each
+step with a sound level meter at a fixed distance), the same with
+`"eq":true` checks the table, `levels` checks the 3 dB steps of the volume,
+and `cues` plays every built-in sound for a listening check. Then play
+`right`, `wrong` and `tick` at volume 10 and 3 and adjust the table.
 
 ## Built-in sounds
 

@@ -3009,6 +3009,7 @@ class BatteryWebServer {
         }
         ButtonHardwareConfig b;
         deserializeButton(doc, b);
+        b.viaHall = false;  // Hall keys come from the board profile only
         if (const char* conflict = _buttonPinConflict(b, /*excludeButtonIndex=*/idx)) {
             auto e = _makeErr(conflict);
             _sendJson(r, 400, e);
@@ -3064,6 +3065,15 @@ class BatteryWebServer {
         if (!doc["viaExpander"].isNull()) {
             candidate.viaExpander = (bool)doc["viaExpander"];
             pinChanged = true;
+        }
+        if (existing.viaHall) {
+            // The board profile sets a Hall key; its pin is the key index.
+            if (candidate.pin != existing.pin || candidate.viaExpander != existing.viaExpander) {
+                auto e = _makeErr("a Hall key keeps its pin");
+                _sendJson(r, 400, e);
+                return;
+            }
+            pinChanged = false;
         }
         if (pinChanged) {
             if (const char* conflict = _buttonPinConflict(candidate, (int8_t)idx)) {
