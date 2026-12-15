@@ -30,6 +30,12 @@ const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
 const STATUS_EVERY_MS = 10000; // every admitted buzzer reports its status this often
 const TARGETS = ['store', 'event'];
 const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
+// `fleet op`: the hub's device ops the USB link accepts, and those a device
+// answers with an `info` line.
+const OPS = ['identify', 'light', 'role', 'anonymous', 'lage', 'park', 'reboot', 'info', 'join', 'autoupdate', 'equip', 'save', 'move', 'forget'];
+const OPS_LISTED = ['join', 'move', 'forget'];
+const OPS_ANSWERED = ['identify', 'light', 'role', 'anonymous', 'lage', 'park', 'info', 'autoupdate', 'equip', 'save'];
+const TARGETS_MAX = 32;
 const HOLDS = ['frei', 'waehlen', 'auto', 'hochkant', 'quer', 'liegend', 'fest'];
 const LAGEN = ['hochkant', 'quer', 'quer-links', 'liegend'];
 // The orientations that meet a required hold without allow.
@@ -503,8 +509,10 @@ export class SimGateway extends Emitter {
       if (!Number.isInteger(c.level) || c.level < 0 || c.level > 255) return bad('level', 'level must be 0-255');
     } else if (c.cmd === 'volume') {
       if (!Number.isInteger(c.level) || c.level < 0 || c.level > 10) return bad('level', 'level must be 0-10');
+    } else if (c.cmd === 'op') {
+      return this._fleetOp(c, bad);
     } else if (c.cmd !== 'off') {
-      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness, volume');
+      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness, volume, op');
     }
     if (c.cmd !== 'brightness' && c.cmd !== 'volume' && this.session) return this._error(c, 'session_active', 'the radio belongs to the game session');
     this._reply(c, 'sent');
@@ -514,6 +522,45 @@ export class SimGateway extends Emitter {
       for (const d of this.devices) d.target = c.target;
       this._fleetStatus();
     }
+  }
+
+  // `fleet op`: as the firmware checks it; the listed devices (or all)
+  // answer with an `info` line where a real device does.
+  _fleetOp(c, bad) {
+    if (!OPS.includes(c.op)) return bad('op', `op must be ${OPS.slice(0, -1).join(', ')} or forget`);
+    const arg = c.arg ?? 0;
+    if (!Number.isInteger(arg) || arg < 0 || arg > 255) return bad('arg', 'arg must be 0-255');
+    const value = c.value ?? 0;
+    if (!Number.isInteger(value) || value < 0 || value > 65535) return bad('value', 'value must be 0-65535');
+    let targets = [];
+    if (c.targets !== undefined && c.targets !== null) {
+      if (!Array.isArray(c.targets) || c.targets.length > TARGETS_MAX) return bad('targets', 'targets must list 0-32 MACs');
+      if (c.targets.some((m) => typeof m !== 'string' || !MAC_RE.test(m.toLowerCase()))) return bad('targets', 'targets must list MACs like 02:00:00:00:00:11');
+      targets = c.targets.map((m) => m.toLowerCase());
+    }
+    if (OPS_LISTED.includes(c.op) && !targets.length) return bad('targets', 'forget, join and move need listed targets');
+    if ((c.op === 'join' || c.op === 'move') && (!this.session || this.session.ending)) return this._error(c, 'no_session', 'join and move need a session');
+    this._reply(c, 'sent');
+    const hit = this.devices.filter((d) => !targets.length || targets.includes(d.mac));
+    for (const d of hit) {
+      if (c.op === 'lage' && arg >= 1 && arg <= LAGEN.length) d.lage = LAGEN[arg - 1];
+      if (c.op === 'park') d.parked = arg !== 0;
+      if (c.op === 'light') d.dark = arg === 0;
+      if (c.op === 'role') d.lead = arg !== 0;
+      if (c.op === 'autoupdate') d.autoUpdate = arg !== 0;
+      if ((c.op === 'join' || c.op === 'move') && !d.admitted && !d.off) this.clock.setTimeout(() => !d.admitted && this.session && !this.session.ending && this._join(d), 100);
+      if (OPS_ANSWERED.includes(c.op)) this._fleetInfo(d);
+    }
+  }
+
+  // The `info` line a device answers a device op with.
+  _fleetInfo(d) {
+    this._out({
+      ns: 'fleet', ev: 'info', mac: d.mac, n: d.storedN || null, name: '', teacher: !!d.lead, anonymous: !!d.chosen,
+      dark: !!d.dark, parked: !!d.parked, session: !!d.admitted, identify: false, usb: false, autoUpdate: d.autoUpdate ?? true,
+      lage: d.lage, lageSet: null, uptimeS: Math.floor((this._now() - this.bootAt) / 1000), heapKb: 120, channel: 6, txDbm: 20, hops: 0,
+      bat: d.bat, fw: FW, ver: VERSION, board: d.board, hw: maskFromCaps(d.caps), rssi: d.rssi,
+    });
   }
 
   // The fleet status of every buzzer, outside a game session.

@@ -167,23 +167,47 @@ function dark() {
   return { column: Array(LAYOUT.column).fill(OFF), ring: Array(LAYOUT.ring).fill(OFF), dot: OFF, keys: Object.fromEntries(LED_KEYS.map((k) => [k, OFF])) };
 }
 
-// `game direct`: device n leaves rounds and scenes (on) or comes back (off).
-export function cmdDirect(sim, c) {
-  if (!activeSession(sim, c)) return;
-  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
-  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
-  if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
-  if (c.on && !d.named && !d.lead) return sim._error(c, 'anonymous', `${d.n} plays anonymously and takes no part in direct mode`);
-  if (c.on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT)
-    return sim._error(c, 'busy', `at most ${MAX_DIRECT} devices in direct mode at once`);
-  if (c.on && !d.direct) {
+// One device into direct mode (on) or back: null, or the error code and message.
+function switchDirect(sim, d, on) {
+  if (on && !d.named && !d.lead) return ['anonymous', `${d.n} plays anonymously and takes no part in direct mode`];
+  if (on && !d.direct && sim.devices.filter((x) => x.direct).length >= MAX_DIRECT) return ['busy', `at most ${MAX_DIRECT} devices in direct mode at once`];
+  if (on && !d.direct) {
     d.leds = dark();
     d.beat = new Beat();
     d.beatGen = 0;
     d.hold = null;
   }
-  if (!c.on) endDirect(d);
-  d.direct = c.on;
+  if (!on) endDirect(d);
+  d.direct = on;
+  return null;
+}
+
+const FAILED_MAX = 8; // the list form names at most this many devices it did not switch
+
+// `game direct`: device n leaves rounds and scenes (on) or comes back (off);
+// `n` may list up to 60 devices.
+export function cmdDirect(sim, c) {
+  if (!activeSession(sim, c)) return;
+  if (Array.isArray(c.n)) {
+    if (c.n.length < 1 || c.n.length > MAX_DIRECT) return sim._error(c, 'bad_field', 'n must list 1-60 devices', 'n');
+    if (!c.n.every((n) => Number.isInteger(n) && n >= 1 && n <= 999)) return sim._error(c, 'bad_field', 'n must list devices 1-999', 'n');
+    if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
+    let count = 0;
+    const failed = [];
+    for (const n of c.n) {
+      const d = sim._dev(n);
+      // An unknown device: the gateway turns it on as a number without a buzzer.
+      const err = d ? switchDirect(sim, d, c.on) : null;
+      if (!err) count++;
+      else if (failed.length < FAILED_MAX) failed.push({ n, code: err[0] });
+    }
+    return sim._reply(c, 'direct', { on: c.on, failed, count, layout: LAYOUT });
+  }
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
+  const err = switchDirect(sim, d, c.on);
+  if (err) return sim._error(c, err[0], err[1]);
   sim._reply(c, 'direct', { n: d.n, on: c.on, layout: LAYOUT });
 }
 

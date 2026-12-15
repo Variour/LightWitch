@@ -198,6 +198,9 @@ static constexpr uint8_t kDirectMax = 60;
 // firmware: pictures of devices in direct mode the bridge repeats after each
 // QuizState, in turn; a new picture goes out at once.
 static constexpr uint8_t kLedsPerState = 10;
+// firmware: the list form of `game direct` names at most this many devices
+// it could not switch, so its reply stays one short line.
+static constexpr uint8_t kDirectFailedMax = 8;
 // firmware: a device leaves direct mode once no QuizDirect named it for this
 // long (the bridge sends one after every QuizState).
 static constexpr uint32_t kDirectHoldMs = 5000;

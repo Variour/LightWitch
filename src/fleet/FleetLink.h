@@ -100,6 +100,11 @@ class FleetLink : public game::Link::Extension {
         std::function<const caps::Ident&()> ident;  // version, board, capabilities, side
         // fleet
         std::function<bool()> radioBusy;  // the bridge's radio belongs to a game session
+        // The room tag a teacher device follows (fleet op `role`, as the hub sends it).
+        std::function<uint16_t()> roomTag;
+        // The session this device bridges and its channel (fleet ops `join`
+        // and `move`); false without one.
+        std::function<bool(uint16_t& session, uint8_t& channel)> session;
         std::function<uint32_t()> nonce;
         // A command was queued for sending (the bridge applies `charge`,
         // `brightness`, `volume` and `update` to itself).
@@ -220,6 +225,66 @@ class FleetLink : public game::Link::Extension {
                 ? ""
                 : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),
             s.errors, e.rssi, (unsigned long)age);
+    }
+
+    // A FleetInfo a device sent (the answer to most device ops, or op info):
+    // one `info` line.
+    void onInfo(const uint8_t* mac, const FleetInfoMsg& m, int8_t rssi) {
+        if (!_link || !_link->active()) return;
+        JsonDocument d;
+        Link::head(d, "fleet", "info", ReqId{});
+        char a[18];
+        game::formatMac(mac, a);
+        d["mac"] = a;
+        if (m.number)
+            d["n"] = m.number;
+        else
+            d["n"] = nullptr;
+        char name[sizeof(m.name) + 1];
+        memcpy(name, m.name, sizeof(m.name));
+        name[sizeof(m.name)] = 0;
+        d["name"] = name;
+        d["teacher"] = (m.flags & kInfoTeacher) != 0;
+        d["anonymous"] = (m.flags & kInfoAnonymous) != 0;
+        d["dark"] = (m.flags & kInfoDark) != 0;
+        d["parked"] = (m.flags & kInfoParked) != 0;
+        d["session"] = (m.flags & kInfoSession) != 0;
+        d["identify"] = (m.flags & kInfoIdentify) != 0;
+        d["usb"] = (m.flags & kInfoUsb) != 0;
+        d["autoUpdate"] = (m.flags & kInfoAutoUpdate) != 0;
+        const char* lage = game::lageName(m.lage & 0x0F);
+        if (lage)
+            d["lage"] = lage;
+        else
+            d["lage"] = nullptr;
+        const char* fixed = game::lageName(m.lage >> 4);
+        if (fixed)
+            d["lageSet"] = fixed;
+        else
+            d["lageSet"] = nullptr;
+        d["uptimeS"] = m.uptimeS;
+        d["heapKb"] = m.heapKb;
+        d["channel"] = m.channel;
+        d["txDbm"] = m.txDbm;
+        if (m.hops != 0xFF)
+            d["hops"] = m.hops;
+        else
+            d["hops"] = nullptr;
+        if (m.battery != game::kNoBattery)
+            d["bat"] = m.battery;
+        else
+            d["bat"] = nullptr;
+        char fw[9];
+        snprintf(fw, sizeof(fw), "%08lx", (unsigned long)m.fw);
+        d["fw"] = fw;
+        if (caps::known(m.ident)) {
+            char ver[40];
+            d["ver"] = fwver::format(m.ident.fw, ver, sizeof(ver));
+            d["board"] = caps::boardName(m.ident.board);
+            d["hw"] = m.ident.caps;
+        }
+        d["rssi"] = rssi;
+        _link->emit(d);
     }
 
    private:
@@ -540,12 +605,15 @@ class FleetLink : public game::Link::Extension {
                 return _badField(link, id, "fleet", cmd, "level", "level must be 0-10");
             m.op = (uint8_t)Op::Volume;
             m.arg = (uint8_t)level;
+        } else if (strcmp(cmd, "op") == 0) {
+            if (!_op(link, o, id, m)) return;
         } else {
             return link.error(id, "unknown_cmd", "fleet", cmd, nullptr,
-                              "fleet commands: update, charge, off, ap, brightness, volume");
+                              "fleet commands: update, charge, off, ap, brightness, volume, op");
         }
-        // `brightness` and `volume` also reach the devices of a running session.
-        if ((Op)m.op != Op::Brightness && (Op)m.op != Op::Volume && _io.radioBusy &&
+        // `brightness`, `volume` and `op` also reach the devices of a running
+        // session.
+        if ((Op)m.op < Op::Identify && (Op)m.op != Op::Brightness && _io.radioBusy &&
             _io.radioBusy())
             return link.error(id, "session_active", "fleet", cmd, nullptr,
                               "the radio belongs to the game session");
@@ -557,6 +625,68 @@ class FleetLink : public game::Link::Extension {
         JsonDocument d;
         Link::head(d, "fleet", "sent", id);
         link.emit(d);
+    }
+
+    // `fleet op`: a device op of the hub's menus (op 6-21 but pair and
+    // volume; `brightness` and `volume` have their own commands), to every
+    // device or to up to kMaxTargets listed ones. `arg` 0-255; `value`
+    // (equip) 0-65535. `role` carries this gateway's room tag, `join` and
+    // `move` the session it bridges and its channel, as the hub sends them.
+    static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == kOpLast + 1, "kOpNames");
+    bool _op(Link& link, JsonObjectConst o, const ReqId& id, FleetCommandMsg& m) {
+        int op = nameIndex(_str(o, "op"), kOpNames, kOpLast + 1);
+        if (op < (int)Op::Identify || op == (int)Op::Pair || op == (int)Op::Volume) {
+            _badField(link, id, "fleet", "op", "op",
+                      "op must be identify, light, role, anonymous, lage, park, reboot, info, "
+                      "join, autoupdate, equip, save, move or forget");
+            return false;
+        }
+        long long arg = 0, value = 0;
+        if (Link::intField(o, "arg", 0, 255, arg) == Link::Field::Bad) {
+            _badField(link, id, "fleet", "op", "arg", "arg must be 0-255");
+            return false;
+        }
+        if (Link::intField(o, "value", 0, 65535, value) == Link::Field::Bad) {
+            _badField(link, id, "fleet", "op", "value", "value must be 0-65535");
+            return false;
+        }
+        JsonVariantConst t = o["targets"];
+        if (!t.isUnbound() && !t.isNull()) {
+            if (!t.is<JsonArrayConst>() || t.size() > kMaxTargets) {
+                _badField(link, id, "fleet", "op", "targets", "targets must list 0-32 MACs");
+                return false;
+            }
+            for (JsonVariantConst v : t.as<JsonArrayConst>()) {
+                const char* mac = v.as<const char*>();
+                if (!mac || !game::parseMac(mac, m.targets[m.targetCount])) {
+                    _badField(link, id, "fleet", "op", "targets",
+                              "targets must list MACs like 02:00:00:00:00:11");
+                    return false;
+                }
+                m.targetCount++;
+            }
+        }
+        bool listed = (Op)op == Op::Forget || (Op)op == Op::Join || (Op)op == Op::Move;
+        if (listed && m.targetCount == 0) {
+            _badField(link, id, "fleet", "op", "targets",
+                      "forget, join and move need listed targets");
+            return false;
+        }
+        m.op = (uint8_t)op;
+        m.arg = (uint8_t)arg;
+        m.pr = (Op)op == Op::Role ? (_io.roomTag ? _io.roomTag() : 0) : (uint16_t)value;
+        if ((Op)op == Op::Join || (Op)op == Op::Move) {
+            uint16_t session = 0;
+            uint8_t channel = 0;
+            if (!_io.session || !_io.session(session, channel)) {
+                link.error(id, "no_session", "fleet", "op", nullptr,
+                           "join and move need a session");
+                return false;
+            }
+            m.pr = session;
+            m.arg = channel;
+        }
+        return true;
     }
 
     // ── test ─────────────────────────────────────────────────────────────────

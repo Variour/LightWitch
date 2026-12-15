@@ -320,6 +320,14 @@ class GameManager {
         if (_isBridge && _bridge.active()) return _bridge.sessionId();
         return _participant.inSession() ? _participant.session() : 0;
     }
+    // The session this device bridges and its channel (fleet ops join and
+    // move from the USB link); false without one.
+    bool bridgedSession(uint16_t& session, uint8_t& channel) const {
+        if (!_isBridge || !_bridge.active()) return false;
+        session = _bridge.sessionId();
+        channel = _bridge.channel();
+        return true;
+    }
     // A member with a round announced or open.
     bool roundRunning() const {
         const game::Participant::Round& r = _participant.round();
