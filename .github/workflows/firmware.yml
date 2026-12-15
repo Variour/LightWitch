@@ -222,6 +222,10 @@ jobs:
           cmp artifacts/firmware-esp32c5-hub/partitions.bin partitions-esp32c5.bin
           cmp artifacts/firmware-esp32s3-hub/partitions.bin partitions-esp32c5.bin
           cp artifacts/littlefs/littlefs.bin littlefs.bin
+          # The hubs write their last panic into the technical log: their ELF
+          # decodes its backtrace.
+          gzip -9 -c artifacts/firmware-esp32c5-hub/firmware.elf > firmware-esp32c5-hub.elf.gz
+          gzip -9 -c artifacts/firmware-esp32s3-hub/firmware.elf > firmware-esp32s3-hub.elf.gz
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -241,3 +245,5 @@ jobs:
             bootloader-esp32s3-hub.bin
             partitions-esp32c5.bin
             littlefs.bin
+            firmware-esp32c5-hub.elf.gz
+            firmware-esp32s3-hub.elf.gz
