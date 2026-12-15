@@ -57,6 +57,8 @@ const INPUT_TYPES = {
   'input.release': 'release',
   'input.value': 'value',
   'input.buzz': 'buzz',
+  'input.raise': 'raise',
+  'input.help': 'help',
   'input.answer': 'answer',
   'input.hold': 'hold',
   'input.key': 'key',
@@ -89,6 +91,7 @@ export class BridgeCore extends Emitter {
     this.buzzers = new Map(); // mac -> { stored, data } from its last join line
     this.waiting = new Map(); // mac -> the waiting data of device.changed
     this.released = new Map(); // mac -> time of its release
+    this.helpSeen = new Map(); // mac -> the running number of its last help mark passed on
     this.onlineTimer = null;
     this.round = null;
     this.avatars = new Map(); // number -> avatar, as the gateway has them
@@ -246,6 +249,7 @@ export class BridgeCore extends Emitter {
       if (r.winner) d.verdict = r.verdict;
       d.answering = r.answering || null;
     }
+    if (r.preset === 'raise') d.answering = r.answering || null;
     if (r.fields.ended) d.ended = true;
     if (r.hold) d.hold = r.hold;
     if (r.allow) d.allow = r.allow;
@@ -505,6 +509,8 @@ export class BridgeCore extends Emitter {
         throw new ApiError('unsupported', `the gateway does not support lage2 (hold choose, allow, hold with pause; firmware ${this.status().firmware})`);
     }
     if (info.pick) this._needAvatar();
+    if (fields.raise && !this.features().includes('raise'))
+      throw new ApiError('unsupported', `the gateway does not support raise (firmware ${this.status().firmware})`);
     if (fields.start !== undefined && !(await this._knowsScaleStart())) {
       delete fields.start;
       if (info.scale) info.scale.start = null;
@@ -690,7 +696,7 @@ export class BridgeCore extends Emitter {
   }
 
   async _answering(player, seconds = 0) {
-    const r = this._needRound(['buzz']);
+    const r = this._needRound(['buzz', 'raise']);
     if (player !== null && (!isInt(player) || player < 1 || player > 9999)) throw bad('player must be a number or null');
     if (!isInt(seconds) || seconds < 0 || seconds > 60) throw bad('seconds must be 0 or 1-60');
     // Ending the turn (player null) goes without a time: older firmware
@@ -785,7 +791,10 @@ export class BridgeCore extends Emitter {
       return;
     }
     if (ev.ns === 'fleet') {
-      if (ev.ev === 'status' && typeof ev.mac === 'string') this.devices.onStatus(ev);
+      if (ev.ev === 'status' && typeof ev.mac === 'string') {
+        this.devices.onStatus(ev);
+        if (isInt(ev.help) && ev.help > 0) this._onHelp({ mac: ev.mac, seq: ev.help });
+      }
       if (ev.ev === 'info' && typeof ev.mac === 'string') this.devices.onInfo(ev);
       return;
     }
@@ -840,6 +849,8 @@ export class BridgeCore extends Emitter {
         return this._onTeacher(ev);
       case 'bye':
         return this._onBye(ev);
+      case 'help':
+        return this._onHelp(ev);
       case 'hub':
         return this._onHub(ev);
       case 'live':
@@ -1140,6 +1151,15 @@ export class BridgeCore extends Emitter {
     this.onlineTimer?.unref?.();
   }
 
+  // A buzzer's help key (owner, 2026-12-15): each running number once, from
+  // the session (`game help`) or from its status outside one.
+  _onHelp(ev) {
+    if (typeof ev.mac !== 'string' || !isInt(ev.seq) || ev.seq < 1 || ev.seq > 255) return;
+    if (this.helpSeen.get(ev.mac) === ev.seq) return;
+    this.helpSeen.set(ev.mac, ev.seq);
+    this._event('input.help', { buzzer: ev.mac, player: this.macs.get(ev.mac) ?? null });
+  }
+
   // A player said goodbye at its buzzer (firmware from 2026-12-10). Switched
   // off: offline at once; it keeps its number and comes back by itself when
   // switched on. Left with the leave combination: gone.
@@ -1217,6 +1237,14 @@ export class BridgeCore extends Emitter {
     values.set(player, { v: ev.v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer, hidden: ev.hidden === true });
     const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ...(ev.hidden === true ? { hidden: true } : {}), ...(lead ? { lead: true } : {}), ms: ev.t, late: !!ev.late };
     if (ev.lage && !anon) base.orientation = orientationFromGateway(ev.lage);
+    if (r.preset === 'raise') {
+      // Melden: a hand up takes the end of the line (rank), a hand down
+      // (center key held, or called on) is a release.
+      if (lead) return;
+      if (ev.v !== null && isInt(ev.arr) && ev.arr > 0) this._event('input.raise', { ...base, rank: ev.arr });
+      else if (ev.v === null && prev && prev.v !== null) this._event('input.release', { round: r.id, player });
+      return;
+    }
     if (r.type === 'race') {
       if (lead) {
         if (ev.v !== null && !ev.answer) this._event('input.buzz', { ...base, rank: null });
@@ -1458,8 +1486,15 @@ export class BridgeCore extends Emitter {
           };
         }
         break;
+      case 'call':
+        // Melden at the hub: a player called on, null for nobody.
+        if (!r || r.preset !== 'raise' || !isInt(ev.n)) return;
+        r.answering = ev.n;
+        then = () => this._event('round.state', this._roundData());
+        Object.assign(out, { round: r.id, player: ev.n || null });
+        break;
       case 'start': {
-        const type = { choice: 'choice', buzz: 'race', scale: 'scale' }[ev.preset];
+        const type = { choice: 'choice', buzz: 'race', raise: 'race', scale: 'scale' }[ev.preset];
         if (!type || !isInt(ev.round)) return;
         let answers;
         try {

@@ -131,7 +131,8 @@ class Round:
     def answering(
         self, player: int | None, seconds: int | None = None
     ) -> dict[str, Any]:
-        """Name the player who answers now.
+        """Name the player who answers now; in a ``raise`` round the player
+        called on, whose hand goes down.
 
         ``seconds``: 1-60, or 0 for no limit (the bridge's default); None as
         ``player`` ends the answering. Returns the round data.

@@ -46,6 +46,10 @@ const MARKS_ALONE = MARK_COLORS.map((c) => [c]);
 const MARKS_PAIRED = MARK_COLORS.flatMap((a, i) => MARK_COLORS.slice(i + 1).map((b) => [a, b]));
 // Every key of a board: KEY_NAMES and the trigger keys (direct mode only).
 const ALL_KEY_NAMES = [...KEY_NAMES, 'l1', 'l2', 'r1', 'r2'];
+// The help key (src/fleet/HelpKey.h, src/game/GameConfig.h): a mark at most
+// every 10 s, reported for 60 s.
+const HELP_GAP_MS = 10000;
+const HELP_REPORT_MS = 60000;
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
 
@@ -264,10 +268,12 @@ export class SimGateway extends Emitter {
 
   // A key of buzzer n (or the buzzer with that mac), pressed and let go.
   // Keys: buzz, up, right, down, left, enter; in direct mode also l1, l2,
-  // r1, r2. hold: the key was held 1 s (a command of the lead device).
+  // r2; r1 is the help key, also outside a session. hold: the key was held
+  // 1 s (a command of the lead device).
   press(who, key, { hold = false } = {}) {
     const d = this._find(who);
     if (!d || d.off || !ALL_KEY_NAMES.includes(key)) return false;
+    if (key === 'r1') return this._help(d);
     const s = this.session;
     if (!s || s.ending) return false;
     if (d.admitted && d.direct) {
@@ -298,6 +304,19 @@ export class SimGateway extends Emitter {
       return true;
     }
     return edge === 'down' ? this._down(d, key) : true;
+  }
+
+  // The help key (src/fleet/HelpKey.h): a mark with a new running number,
+  // at most one per 10 s; in the session a `game help` line, outside it the
+  // buzzer's fleet status carries it.
+  _help(d) {
+    const now = this._now();
+    if (d.helpAt !== undefined && now - d.helpAt < HELP_GAP_MS) return true;
+    d.helpAt = now;
+    d.helpSeq = ((d.helpSeq ?? Math.floor(this.random() * 255)) % 255) + 1;
+    if (d.admitted && this.session && !this.session.ending) this._out({ ns: 'game', ev: 'help', n: d.n, mac: d.mac, seq: d.helpSeq });
+    else this._fleetStatus([d]);
+    return true;
   }
 
   _find(who) {
@@ -428,7 +447,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', 'latejoin', 'room', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', 'room', 'raise', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -631,13 +650,17 @@ export class SimGateway extends Emitter {
     });
   }
 
-  // The fleet status of every buzzer, outside a game session.
-  _fleetStatus() {
-    if (this.session) return;
-    for (const d of this.devices) {
+  // The fleet status of every buzzer outside the game session; help: the
+  // running number of its last help mark for 60 s, else 0.
+  _fleetStatus(devices = null) {
+    if (!devices && this.session) return;
+    const now = this._now();
+    for (const d of devices ?? this.devices) {
+      if (d.admitted && this.session && !this.session.ending) continue;
+      const help = d.helpAt !== undefined && now - d.helpAt < HELP_REPORT_MS ? d.helpSeq : 0;
       this._out({
         ns: 'fleet', ev: 'status', mac: d.mac, n: d.storedN || null, state: 'active', bat: d.bat, vbat: 3500 + d.bat * 7,
-        chg: 'discharging', target: d.target, usb: false, wifi: false, fw: FW, upd: 'idle', pct: 0, updErr: '', err: 0, rssi: d.rssi, age: 0,
+        chg: 'discharging', target: d.target, usb: false, wifi: false, fw: FW, upd: 'idle', pct: 0, updErr: '', err: 0, help, rssi: d.rssi, age: 0,
       });
     }
   }
@@ -790,8 +813,11 @@ export class SimGateway extends Emitter {
     if (pickBad) return this._error(c, 'bad_field', pickBad[1], pickBad[0]);
     const showBad = showError(c.show, c.type);
     if (showBad) return this._error(c, 'bad_field', showBad, 'show');
+    if (c.raise !== undefined && typeof c.raise !== 'boolean') return this._error(c, 'bad_field', 'raise must be a boolean', 'raise');
+    if (c.raise && (c.type !== 'race' || JSON.stringify(Object.keys(c.keys ?? {})) !== '["buzz"]' || c.firstOnly || c.input))
+      return this._error(c, 'bad_field', 'only for race with keys buzz alone', 'raise');
     const verdict = c.verdict === 'wrong' ? 'wrong' : 'right';
-    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, colors: c.colors ?? null, mark: c.mark ?? null, gaps: !!c.gaps, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null, count: c.count, cols: c.cols });
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, colors: c.colors ?? null, mark: c.mark ?? null, gaps: !!c.gaps, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null, count: c.count, cols: c.cols, raise: !!c.raise });
     let winner = 0;
     if (c.winner !== undefined) {
       if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
@@ -806,7 +832,7 @@ export class SimGateway extends Emitter {
         id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.type === 'pick' ? PICK_KEYS : c.keys ?? {}, min: c.min, max: c.max,
         pick: c.type === 'pick' ? { count: c.count, cols: c.cols } : null,
         firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, confirm: c.confirm === 'enter', input: c.input ?? null,
-        tilt: c.via === 'tilt', start: c.start ?? null, show: c.show ?? null,
+        tilt: c.via === 'tilt', start: c.start ?? null, show: c.show ?? null, raise: !!c.raise,
         winner, verdict, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
         openAt: null, closedAtMs: null, hidden: !!this.session.hidden,
       };
@@ -916,6 +942,9 @@ export class SimGateway extends Emitter {
     r.answerAt = this._now();
     r.seq++;
     this._reply(c, 'answering', { n: raw, ms: n ? ms : 0 });
+    // Melden: the device called on puts its hand down.
+    const called = r.raise && n ? this._dev(n) : null;
+    if (called && called.hasValue && called.value !== null) this._report(called, r, null);
   }
 
   _cmdCountdown(c) {
@@ -964,6 +993,13 @@ export class SimGateway extends Emitter {
     }
     if (!this._openFor(d, r)) return;
     if (r.type === 'pick') return pickKey(this, d, r, key);
+    if (r.raise) {
+      // Melden: buzz raises the hand (not while called on), the center key
+      // (held on a buzzer) puts it down.
+      if (key === 'buzz' && r.phase === 'open' && d.value === null && r.answering !== d.n) this._report(d, r, 1);
+      else if (key === 'enter' && d.value !== null) this._report(d, r, null);
+      return;
+    }
     if (!(key in r.keys) && !(key === 'enter' && r.confirm)) return;
     if (r.input) return this._inputRule(d, r, key, r.input);
     if (r.type === 'choice') {
@@ -1050,6 +1086,7 @@ export class SimGateway extends Emitter {
 
   _report(d, r, v, { late = false } = {}) {
     if (d.lead) d.arr = 0;
+    else if (r.raise) d.arr = v === null ? 0 : ++this.arrivals; // a hand raised again goes to the end
     else if (!d.hasValue || (r.type === 'letgo' && v === 2)) d.arr = ++this.arrivals;
     d.hasValue = true;
     d.value = v;

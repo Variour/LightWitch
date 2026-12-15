@@ -4,8 +4,8 @@ import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGa
 import { bad } from './errors.js';
 import { colorHex, PALETTE, sceneFields } from './scene.js';
 
-export const PRESETS = ['choice', 'scale', 'buzz', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
-const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
+export const PRESETS = ['choice', 'scale', 'buzz', 'raise', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
+const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', raise: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
 const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo' };
 
 const isInt = (v) => Number.isInteger(v);
@@ -32,6 +32,7 @@ const allowed = {
   choice: ['answers', 'anonymous', 'firstOnly'],
   scale: ['min', 'max', 'colors', 'show', 'gaps', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
   buzz: ['answers', 'firstOnly'],
+  raise: [],
   letgo: [],
   move: ['anonymous'],
   pause: ['ended'],
@@ -82,6 +83,11 @@ export function buildRound(args) {
       info.answers = answerKeys(args.answers);
       for (const k of info.answers) fields.keys[keyToGateway(k)] = 'white';
     }
+  } else if (preset === 'raise') {
+    // Melden: the big button raises the hand, the center key held puts it
+    // down; round.set answering calls a player on.
+    fields.keys = { buzz: 'white' };
+    fields.raise = true;
   } else if (preset === 'letgo') {
     fields.keys = { buzz: 'white' };
   } else if (preset === 'move') {

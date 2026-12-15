@@ -164,6 +164,25 @@ class AnonymityTest(BridgeTest):
 class BuzzTest(BridgeTest):
     bridge_args = ("--simulate", "2", "--named", "1")
 
+    def test_raise_round_calls_on(self) -> None:
+        self.join(2)
+        rnd = self.hub.start_raise()
+        self.assertEqual(rnd.data["preset"], "raise")
+        self.hub.sim.press(2, "buzz")
+        self.hub.sim.press(1, "buzz")
+        first = self.hub.wait_for("input", typed("raise"), timeout=TIMEOUT)
+        self.assertEqual(first["player"], 2)
+        self.hub.wait_for(
+            "input", typed("raise", lambda d: d["player"] == 1), timeout=TIMEOUT
+        )
+        self.assertEqual(rnd.answering(2)["answering"], 2)
+        rnd.close()
+        result = rnd.result(timeout=TIMEOUT)
+        self.assertEqual(
+            [(x["type"], x["player"]) for x in result["inputs"]],
+            [("raise", 2), ("raise", 1), ("release", 2)],
+        )
+
     def test_buzz_round_with_winner(self) -> None:
         self.join(2)
         rnd = self.hub.start_buzz(answers=4)
