@@ -61,8 +61,18 @@ export class Breakout {
     return { id: r.id, name: r.name, players: sorted(r.players), control: this.control.get(r.id) ?? null, report: r.report };
   }
 
-  // breakout.start: a new plan from {rooms} or {split}; it replaces the one
-  // before.
+  // breakout.set: a new plan from {rooms} or {split}, which replaces the one
+  // before, or one {player} into {room} (null: the plenum).
+  async set(args = {}) {
+    for (const k of Object.keys(args)) if (!['rooms', 'split', 'player', 'room'].includes(k)) throw bad('breakout.set takes rooms, split, or player and room');
+    if (args.player === undefined) {
+      if (args.room !== undefined) throw bad('room goes with player');
+      return this.start(args);
+    }
+    if (args.rooms !== undefined || args.split !== undefined) throw bad('give rooms, split, or player and room');
+    return this.move(args);
+  }
+
   async start({ rooms, split } = {}) {
     const core = this.core;
     core._needSession();
@@ -95,7 +105,7 @@ export class Breakout {
     return plan;
   }
 
-  // breakout.move: one player into room id, or into the plenum (null).
+  // One player into room id, or into the plenum (null).
   async move({ player, room } = {}) {
     this.core._needSession();
     if (!isNumber(player)) throw bad('player must be 1-999');
@@ -130,7 +140,7 @@ export class Breakout {
     }
     if (text.length > REPORT_MAX) throw bad(`data must be at most ${REPORT_MAX} bytes as JSON`);
     r.report = JSON.parse(text);
-    this.core._event('breakout.report', { room: id, data: r.report });
+    this.core._event('breakout.changed', this.data());
     return { room: id };
   }
 
@@ -173,8 +183,7 @@ export class Breakout {
   // A new plan. Direct mode ends (before the plan changes, so that nothing
   // the controlling client begins next is undone) for players who leave a
   // room with a client for the plenum or a room without one. The others in
-  // direct mode whose room changes stay in it; direct.state comes again so
-  // that every room's client sees its list.
+  // direct mode whose room changes stay in it.
   async _apply(plan, ended = null) {
     const core = this.core;
     const next = new Map();
@@ -185,7 +194,6 @@ export class Breakout {
     if (back.length && core.session) await core.direct.end({ players: back });
     this.rooms = new Map(plan.map((r) => [r.id, { id: r.id, name: r.name, players: r.players, report: r.report ?? null }]));
     this._changed(ended);
-    if (moved.some((n) => !back.includes(n))) core.direct._changed();
   }
 
   _changed(ended = null) {
@@ -227,7 +235,7 @@ export class Breakout {
   }
 }
 
-// rooms: [{id, name, players}] as given to breakout.start.
+// rooms: [{id, name, players}] as given to breakout.set.
 function planOf(rooms) {
   if (!Array.isArray(rooms) || rooms.length < 1 || rooms.length > MAX_ROOMS) throw bad(`rooms must list 1-${MAX_ROOMS} rooms`);
   const ids = new Set();

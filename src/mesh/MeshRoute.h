@@ -382,6 +382,11 @@ class Router {
         }
     }
 
+    // A frame toward the root goes to a parent as unicast: the radio
+    // confirms it with a MAC ACK, and a failed one goes out again as a
+    // broadcast (_drainSent). Without a parent it is a broadcast only.
+    bool upAcked() const { return _parent >= 0 && (bool)_io.unicast; }
+
     void setSelf(const Self& s) { _self = s; }
     // This device bridges the session for the console.
     void setRoot(bool root) { _bridgeRoot = root; }

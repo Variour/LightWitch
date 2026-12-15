@@ -34,6 +34,11 @@ static constexpr const char* kChargeNames[] = {"none", "charging", "full", "disc
 // Charge target: charger VREG kStoreVregMv or kEventVregMv.
 enum class Target : uint8_t { Store = 0, Event = 1 };
 static constexpr const char* kTargetNames[] = {"store", "event"};
+// The names of Op 0-kOpLast in `fleet op` (0 has none).
+static constexpr const char* kOpNames[] = {
+    "",       "update",     "charge", "off",  "ap",     "brightness", "identify", "light",
+    "role",   "anonymous",  "lage",   "park", "reboot", "info",       "join",     "pair",
+    "volume", "autoupdate", "equip",  "save", "move",   "forget"};
 
 // Progress of a fleet update. Installing: the image is written, the device
 // restarts.

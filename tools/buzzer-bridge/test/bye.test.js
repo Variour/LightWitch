@@ -17,9 +17,9 @@ test('switched off: offline at once, back with its number when switched on', asy
   assert.equal(t.players().find((p) => p.number === n).online, false, 'keeps its number');
   assert.equal(t.events('player.left').length, 0);
   assert.equal(sim.list().find((b) => b.mac === d.mac).off, true);
-  assert.equal((await t.run('sim.press', { player: d.mac, key: 'buzz' })).error.code, 'unknown_player', 'a buzzer switched off takes no keys');
+  assert.equal((await t.run('sim.key', { player: d.mac, key: 'buzz' })).error.code, 'unknown_player', 'a buzzer switched off takes no keys');
 
-  await t.run('session.close');
+  await t.run('session.set', { login: false });
   await t.run('sim.power', { player: d.mac, on: true });
   await t.tick(500);
   assert.deepEqual(t.events('player.changed').at(-1), { number: n, online: true });

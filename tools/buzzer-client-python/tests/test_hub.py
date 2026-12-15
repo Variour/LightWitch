@@ -6,7 +6,7 @@ import queue
 import threading
 import time
 
-from support import TIMEOUT, Bridge, BridgeTest, Recorder
+from support import TIMEOUT, Bridge, BridgeTest, Recorder, typed
 from websockets.exceptions import InvalidHandshake
 
 from lightwitch_buzzer import ApiError, connect
@@ -19,7 +19,7 @@ class HelloTest(BridgeTest):
         state = self.hub.state
         self.assertEqual(state["api"], 1)
         self.assertEqual(state["role"], "control")
-        self.assertEqual(state["control"], "test")
+        self.assertEqual(state["gateway"]["control"], "test")
         self.assertIs(state["simulator"], True)
         self.assertIs(state["gateway"]["simulated"], True)
         self.assertEqual(state["session"]["active"], False)
@@ -35,23 +35,23 @@ class HelloTest(BridgeTest):
             connect(self.bridge.url, client="second")
         self.assertEqual(caught.exception.code, "control_taken")
 
-        seen = Recorder(self.hub, "control.changed")
+        seen = Recorder(self.hub, "bridge.status")
         other = self.connect(client="second", force=True)
-        self.assertEqual(other.state["control"], "second")
-        seen.wait("control.changed", lambda d: d["client"] == "second")
-        self.assertEqual(self.hub.state["control"], "second")
+        self.assertEqual(other.state["gateway"]["control"], "second")
+        seen.wait("bridge.status", lambda d: d["control"] == "second")
+        self.assertEqual(self.hub.state["gateway"]["control"], "second")
         with self.assertRaises(ApiError) as caught:
             self.hub.open_session()
         self.assertEqual(caught.exception.code, "control_taken")
 
         other.close()
-        seen.wait("control.changed", lambda d: d["client"] is None)
-        self.assertIsNone(self.hub.state["control"])
+        seen.wait("bridge.status", lambda d: d["control"] is None)
+        self.assertIsNone(self.hub.state["gateway"]["control"])
 
     def test_view_role(self) -> None:
         screen = self.connect(client="screen", role="view")
         self.assertEqual(screen.state["role"], "view")
-        self.assertEqual(screen.state["control"], "test")
+        self.assertEqual(screen.state["gateway"]["control"], "test")
         with self.assertRaises(ApiError) as caught:
             screen.open_session()
         self.assertEqual(caught.exception.code, "not_allowed")
@@ -87,6 +87,7 @@ class SessionTest(BridgeTest):
                 "anonymity": "hidden",
                 "ask": False,
                 "admission": "auto",
+                "review": False,
                 "fleet": 0,
                 "color": "green",
             },
@@ -103,12 +104,14 @@ class SessionTest(BridgeTest):
         self.assertTrue(all(p["named"] and not p["lead"] for p in players))
         self.assertEqual(self.hub.state["session"]["login"], True)
 
-        self.assertEqual(self.hub.close_session()["login"], False)
+        self.assertEqual(self.hub.set_session(login=False)["login"], False)
         self.assertEqual(self.hub.state["session"]["login"], False)
-        self.assertEqual(self.hub.set_anonymity("secret")["anonymity"], "secret")
-        asked = self.hub.ask(True)
+        self.assertEqual(
+            self.hub.set_session(anonymity="secret")["anonymity"], "secret"
+        )
+        asked = self.hub.set_session(ask=True)
         self.assertEqual((asked["ask"], asked["login"]), (True, True))
-        self.assertEqual(self.hub.ask(False)["ask"], False)
+        self.assertEqual(self.hub.set_session(ask=False)["ask"], False)
         self.assertEqual(self.hub.state["session"]["anonymity"], "secret")
 
         self.hub.release_player(4)
@@ -120,7 +123,7 @@ class SessionTest(BridgeTest):
 
     def test_player_changed_updates_the_state(self) -> None:
         self.join(4)
-        self.hub.ask(True)
+        self.hub.set_session(ask=True)
         self.hub.sim.press(2, "down")
         changed = self.hub.wait_for(
             "player.changed", lambda d: d["number"] == 2, timeout=TIMEOUT
@@ -216,12 +219,12 @@ class EventTest(BridgeTest):
         self.hub.start_choice(4)
         self.hub.sim.press(1, "left")
         time.sleep(0.3)  # the event arrives before the wait starts
-        choice = self.hub.wait_for("input.choice", timeout=TIMEOUT)
+        choice = self.hub.wait_for("input", typed("choice"), timeout=TIMEOUT)
         self.assertEqual(
             (choice["player"], choice["answer"], choice["key"]), (1, 4, "left")
         )
         with self.assertRaises(TimeoutError):
-            self.hub.wait_for("input.choice", timeout=0.2)
+            self.hub.wait_for("input", typed("choice"), timeout=0.2)
 
     def test_wait_for_with_star(self) -> None:
         self.hub.sim.add(count=1, named=True)
@@ -261,6 +264,6 @@ class CloseTest(BridgeTest):
     def test_context_manager_closes(self) -> None:
         self.hub.close()
         with connect(self.bridge.url, client="with") as hub:
-            self.assertEqual(hub.state["control"], "with")
+            self.assertEqual(hub.state["gateway"]["control"], "with")
         with self.assertRaises(ConnectionError):
             hub.cmd("state.get")

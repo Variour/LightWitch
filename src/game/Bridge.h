@@ -642,11 +642,13 @@ class Bridge {
         _avatarLooks[a] = look;
         _avatarLooks[a].style = (uint8_t)(look.style & 0x3F);
         _avatarLookSet[a / 8] |= (uint8_t)(1u << (a % 8));
+        _companionsDue = true;
         return Err::None;
     }
     void clearLook(uint8_t a) {
         if (a == kNoAvatar || a > kMaxAvatar) return;
         _avatarLookSet[a / 8] &= static_cast<uint8_t>(~(1u << (a % 8)));
+        _companionsDue = true;
     }
     bool hasLook(uint8_t a) const {
         return _avatarLooks && a != kNoAvatar && a <= kMaxAvatar &&
@@ -1175,6 +1177,8 @@ class Bridge {
     bool _stateSentOnce = false;
     uint8_t _burstStep = 0;
     uint32_t _burstAnchor = 0;
+    uint32_t _companionsAt = 0;   // the last state sent with its companions
+    bool _companionsDue = false;  // an avatar look changed: the next state carries them
 
     // Invites and channel hops.
     uint32_t _nextInviteAt = 0;
@@ -1406,17 +1410,18 @@ class Bridge {
         }
     }
 
-    // After each QuizState: the round's display rules, every scene look, the
-    // devices in direct mode, a share of their pictures, every beat and hold.
-    void _sendScenes(uint32_t now) {
-        if (_round.hasShow) {
+    // After each QuizState: the devices in direct mode, a share of their
+    // pictures, every beat and hold; with companions also the round's
+    // display rules and every scene look.
+    void _sendScenes(uint32_t now, bool companions) {
+        if (_round.hasShow && companions) {
             QuizShowMsg& sm = _round.show;
             _fillHeader(sm.h, kMsgQuizShow);
             sm.session = _session;
             sm.roundId = _round.id;
             _send(&sm, showFrameLen(sm));
         }
-        for (uint8_t i = 0; i < kSceneLooks; i++) {
+        for (uint8_t i = 0; i < kSceneLooks && companions; i++) {
             const Look& l = _looks[i];
             if (!l.used) continue;
             QuizSceneMsg m{};
@@ -1588,6 +1593,14 @@ class Bridge {
         m.turn = _round.answering;
         m.turnMs = _round.answerMs;
         bool move = _round.type == RoundType::Move;
+        // A burst after a change carries everything; afterwards the parts
+        // that change only with the round go along every kCompanionRefreshMs.
+        bool companions = _burstStep < 3 || _companionsDue ||
+                          (int32_t)(now - _companionsAt) >= (int32_t)kCompanionRefreshMs;
+        if (companions) {
+            _companionsAt = now;
+            _companionsDue = false;
+        }
         uint16_t first = 1;
         do {
             uint16_t remaining = _maxNumber >= first ? (uint16_t)(_maxNumber - first + 1) : 0;
@@ -1608,18 +1621,20 @@ class Bridge {
             uint32_t used = now - _round.answerAt;
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
-            if (move) _sendMarks(first, count);
-            if (_round.type == RoundType::Idle || _round.pick) _sendLooks(first, count);
+            if (move && companions) _sendMarks(first, count);
+            // In a pick round the looks follow every move of a frame.
+            if (_round.pick || (_round.type == RoundType::Idle && companions))
+                _sendLooks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
-        if (_round.hasInput) {
+        if (_round.hasInput && companions) {
             QuizRulesMsg& rm = _round.rules;
             _fillHeader(rm.h, kMsgQuizRules);
             rm.session = _session;
             rm.roundId = _round.id;
             _send(&rm, sizeof(rm));
         }
-        _sendScenes(now);
+        _sendScenes(now, companions);
 
         _lastStateAt = now;
         _stateSentOnce = true;

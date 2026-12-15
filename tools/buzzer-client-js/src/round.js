@@ -21,7 +21,7 @@ import { WAIT, emit, subscribe } from './util.js';
  * @property {number|null} answered players with an answer, from the last `round.tally`; null for a round without counts
  * @property {number} players players in the session (without the lead device)
  * @property {{scope: string, answered: number}|null} anonymous as in the last `round.tally`, else null
- * @property {Array<{ev: string}>} inputs the round's input.* events in order, each `{ev, ...data}`
+ * @property {Array<object>} inputs the data of the round's `input` events in order, each with its `type` and `source`
  */
 
 // Rounds whose answers the bridge counts in round.tally.
@@ -65,7 +65,7 @@ export class Round {
   _take(message) {
     if (message.ev === 'round.state') this.data = message.data;
     else if (message.ev === 'round.tally') this._tally = message.data;
-    else if (message.ev.startsWith('input.')) this._inputs.push({ ev: message.ev, ...message.data });
+    else if (message.ev === 'input') this._inputs.push(message.data);
     emit(this._handlers, message);
   }
 
@@ -82,70 +82,83 @@ export class Round {
   }
 
   /**
-   * Opens an announced round (`round.open`).
+   * Changes the round (`round.set`), e.g. `{open: false, reveal: "up"}`.
+   * The methods below are shortcuts for one field each.
+   * @param {object} fields `{open?, startInMs?, reveal?, winner?, verdict?, answering?, seconds?, countdown?}`
    * @returns {Promise<RoundData>}
    */
-  open() {
-    return this._cmd('round.open');
+  set(fields) {
+    return this._cmd('round.set', fields);
   }
 
   /**
-   * Closes the round: the buzzers take no more input (`round.close`).
+   * Opens an announced round.
+   * @param {number} [startInMs] the shared start this long after the open, 0-5000
+   * @returns {Promise<RoundData>}
+   */
+  open(startInMs) {
+    return this.set({ open: true, startInMs });
+  }
+
+  /**
+   * Closes the round: the buzzers take no more input.
    * @returns {Promise<RoundData>}
    */
   close() {
-    return this._cmd('round.close');
+    return this.set({ open: false });
   }
 
   /**
-   * Reveals the right answer (`round.reveal`); closes the round if it is open.
+   * Reveals the right answer; closes the round if it is open.
    * @param {number|string} correct 1-5 or the answer's key (`"right"`), or the right step of a rainbow scale
    * @returns {Promise<RoundData>}
    */
   reveal(correct) {
-    return this._cmd('round.reveal', { correct });
+    return this.set({ reveal: correct });
   }
 
   /**
-   * Names the winner of a buzz round (`round.winner`).
+   * Names the winner of a buzz round.
    * @param {number|null} player number or pseudonym; null for none
    * @param {'right'|'wrong'} [verdict] default `right`
    * @returns {Promise<RoundData>}
    */
   winner(player, verdict) {
-    return this._cmd('round.winner', { player, verdict });
+    return this.set({ winner: player, verdict });
   }
 
   /**
-   * Names the player who answers now in a buzz round (`round.answering`).
+   * Names the player who answers now in a buzz round.
    * @param {number|null} player number or pseudonym; null ends it
    * @param {number} [seconds] 1-60, or 0 (default) for no limit
    * @returns {Promise<RoundData>}
    */
   answering(player, seconds) {
-    return this._cmd('round.answering', { player, seconds });
+    return this.set({ answering: player, seconds });
   }
 
   /**
-   * Starts a countdown on every buzzer without an answer (`round.countdown`).
+   * Starts a countdown on every buzzer without an answer.
    * @param {number} seconds 1-60; 0 ends it
-   * @returns {Promise<{seconds: number}>}
+   * @returns {Promise<RoundData>}
    */
   countdown(seconds) {
-    return this._cmd('round.countdown', { seconds });
+    return this.set({ countdown: seconds });
   }
 
   /**
-   * Ends the round without a new one: the buzzers go to rest (`round.end`).
+   * Ends the round without a new one: the buzzers go to rest (`round.start`
+   * with the preset `pause`).
+   * @param {boolean} [ended] a block of the game ended; the buzzers show it
    * @returns {Promise<RoundData>} the data of the pause that follows
    */
-  end() {
-    return this._cmd('round.end');
+  end(ended) {
+    return this._cmd('round.start', { preset: 'pause', ended });
   }
 
   /**
    * Calls fn for every event of this round with that name (`"*"` for all of
-   * them): `round.state`, `round.tally` and the input.* events.
+   * them): `round.state`, `round.tally` and `input`.
    * @param {string} event event name or `"*"`
    * @param {(data: object, message: {ev: string, t: number, data: object}) => void} fn
    * @returns {() => void} unsubscribe

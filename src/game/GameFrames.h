@@ -467,8 +467,8 @@ struct __attribute__((packed)) QuizRawEvent {
 static_assert(sizeof(QuizRawEvent) == 10, "QuizRawEvent layout");
 
 // Device in direct mode -> bridge: its newest key edges, orientation
-// changes and rated presses, oldest first, sent kRawRepeats times with each
-// new one.
+// changes and rated presses, oldest first, sent with each new one: once
+// toward a parent that confirms frames, else kRawRepeats times.
 struct __attribute__((packed)) QuizRawMsg {
     QuizHeader h;
     uint16_t session;

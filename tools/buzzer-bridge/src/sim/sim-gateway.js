@@ -30,6 +30,12 @@ const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
 const STATUS_EVERY_MS = 10000; // every admitted buzzer reports its status this often
 const TARGETS = ['store', 'event'];
 const MAC_RE = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
+// `fleet op`: the hub's device ops the USB link accepts, and those a device
+// answers with an `info` line.
+const OPS = ['identify', 'light', 'role', 'anonymous', 'lage', 'park', 'reboot', 'info', 'join', 'autoupdate', 'equip', 'save', 'move', 'forget'];
+const OPS_LISTED = ['join', 'move', 'forget'];
+const OPS_ANSWERED = ['identify', 'light', 'role', 'anonymous', 'lage', 'park', 'info', 'autoupdate', 'equip', 'save'];
+const TARGETS_MAX = 32;
 const HOLDS = ['frei', 'waehlen', 'auto', 'hochkant', 'quer', 'liegend', 'fest'];
 const LAGEN = ['hochkant', 'quer', 'quer-links', 'liegend'];
 // The orientations that meet a required hold without allow.
@@ -69,7 +75,8 @@ export class SimGateway extends Emitter {
     // round, also an idle one.
     this.request = { hold: 'frei', allow: null };
     // The device on the USB cable.
-    this.own = { number: null, wifi: [], target: 'store' };
+    this.own = { number: null, wifi: [], target: 'store', name: 'buzzer-sim', look: false, role: 'player', side: false, autoUpdate: true };
+    this.mesh = { mode: 'off', until: 0 }; // the mesh test this device runs as its root
     // The simulated devices share one network key; the gateway starts with it.
     this.net = { keyed: true, pairing: false, keyless: [] }; // keyless: `core keyless` lines
     this.sceneAll = null; // the look at rest of `game scene` with targets null
@@ -143,7 +150,7 @@ export class SimGateway extends Emitter {
         lage: 'hochkant',
         belegung: 'hochkant',
         offer: null,
-        tiltRaw: { x: 0, y: 0 }, // sim.tilt
+        tiltRaw: { x: 0, y: 0 }, // sim.pose x, y
         bat: 60 + Math.floor(this.random() * 40),
         rssi: -40 - Math.floor(this.random() * 35),
         admitted: false,
@@ -378,7 +385,8 @@ export class SimGateway extends Emitter {
     if (c.ns === 'config') return this._config(c);
     if (c.ns === 'fleet') return this._fleet(c);
     if (c.ns === 'core') return this._core(c);
-    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game, config, fleet, core');
+    if (c.ns === 'mesh') return this._mesh(c);
+    if (c.ns !== 'game') return this._error(c, 'unknown_ns', 'supported namespaces: link, game, config, fleet, core, mesh');
     const fn = {
       session: () => this._cmdSession(c),
       end: () => this._cmdEnd(c),
@@ -416,7 +424,7 @@ export class SimGateway extends Emitter {
     this.linked = true;
     this._reply(c, 'hello', {
       link: 0,
-      spaces: { link: 0, game: 0, config: 0, fleet: 0, core: 0 },
+      spaces: { link: 0, game: 0, config: 0, fleet: 0, core: 0, mesh: 0 },
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
@@ -438,10 +446,42 @@ export class SimGateway extends Emitter {
   // ── config and fleet ─────────────────────────────────────────────────────
   _config(c) {
     if (c.cmd === 'get') {
+      const o = this.own;
       return this._reply(c, 'config', {
-        wifiCount: this.own.wifi.length, token: false, target: this.own.target, look: false, name: 'buzzer-sim',
-        number: this.own.number, fw: FW, role: 'player',
+        wifiCount: o.wifi.length, token: false, target: o.target, look: o.look, name: o.name, number: o.number, fw: FW,
+        role: o.role, ver: VERSION, board: 'sim', hw: 0, side: o.side, autoUpdate: o.autoUpdate,
       });
+    }
+    const o = this.own;
+    if (c.cmd === 'name') {
+      if (typeof c.name !== 'string' || !/^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$/.test(c.name)) return this._error(c, 'bad_field', 'name must be 1-31 of a-z, 0-9 and -', 'name');
+      o.name = c.name;
+      return this._reply(c, 'name', { ok: true, name: o.name });
+    }
+    if (c.cmd === 'look') {
+      if (!Array.isArray(c.leds) || (c.leds.length !== 0 && c.leds.length !== 24)) return this._error(c, 'bad_field', 'leds must list 24 colours or none', 'leds');
+      o.look = c.leds.length > 0;
+      return this._reply(c, 'look', { ok: true, leds: c.leds.length });
+    }
+    if (c.cmd === 'role') {
+      if (c.role !== 'player' && c.role !== 'teacher') return this._error(c, 'bad_field', 'role must be player or teacher', 'role');
+      o.role = c.role;
+      return this._reply(c, 'role', { ok: true, role: o.role });
+    }
+    if (c.cmd === 'equip') {
+      if (typeof c.side !== 'boolean') return this._error(c, 'bad_field', 'side must be a boolean', 'side');
+      o.side = c.side;
+      return this._reply(c, 'equip', { ok: true, side: o.side });
+    }
+    if (c.cmd === 'autoupdate') {
+      if (typeof c.on !== 'boolean') return this._error(c, 'bad_field', 'on must be a boolean', 'on');
+      o.autoUpdate = c.on;
+      return this._reply(c, 'autoupdate', { ok: true, on: o.autoUpdate });
+    }
+    if (c.cmd === 'charge') {
+      if (!TARGETS.includes(c.target)) return this._error(c, 'bad_field', 'target must be store or event', 'target');
+      o.target = c.target;
+      return this._reply(c, 'charge', { ok: true, target: o.target });
     }
     if (c.cmd === 'wifi') {
       if (!Array.isArray(c.networks)) return this._error(c, 'bad_field', 'networks must be an array', 'networks');
@@ -455,7 +495,41 @@ export class SimGateway extends Emitter {
       this.own.wifi = c.networks.map((n) => n.ssid);
       return this._reply(c, 'wifi', { ok: true, count: this.own.wifi.length });
     }
-    return this._error(c, 'unknown_cmd', 'simulator config commands: get, wifi');
+    return this._error(c, 'unknown_cmd', 'simulator config commands: get, wifi, name, look, role, equip, autoupdate, charge');
+  }
+
+  // The mesh: every simulated device hangs directly below this one.
+  _mesh(c) {
+    const left = () => (this.mesh.mode === 'off' ? 0 : Math.max(0, Math.ceil((this.mesh.until - this._now()) / 1000)));
+    if (c.cmd === 'test') {
+      if (!['tree', 'slow', 'off'].includes(c.mode)) return this._error(c, 'bad_field', 'mode must be tree, slow or off', 'mode');
+      const s = c.s ?? 300;
+      if (c.mode !== 'off' && (!Number.isInteger(s) || s < 10 || s > 3600)) return this._error(c, 'bad_field', 's must be 10-3600', 's');
+      this.mesh = c.mode === 'off' ? { mode: 'off', until: 0 } : { mode: c.mode, until: this._now() + s * 1000 };
+      this._reply(c, 'test', { mode: c.mode, s: c.mode === 'off' ? 0 : s });
+      if (c.mode !== 'off') for (const d of this.devices) this._meshNode(d);
+      return;
+    }
+    if (c.cmd === 'status') {
+      const near = this.devices.map((d) => ({ mac: d.mac, n: d.n || d.storedN || null, hops: 1, rssi: d.rssi, loss: 60, prr: 100, age: 0 }));
+      return this._reply(c, 'status', {
+        root: true, hops: 0, parent: null, parentRssi: null, tx: 20, txMax: 20, powerMax: false, children: this.devices.length, roundOpen: false,
+        test: this.mesh.mode, testLeft: left(), sent: 0, relayed: 0, failed: 0, switches: 0, overflow: 0, neighbors: near,
+      });
+    }
+    if (c.cmd === 'nodes') {
+      this._reply(c, 'nodes', { root: true, count: this.devices.length });
+      for (const d of this.devices) this._meshNode(d);
+      return;
+    }
+    return this._error(c, 'unknown_cmd', 'test, power, status or nodes');
+  }
+
+  _meshNode(d) {
+    this._out({
+      ns: 'mesh', ev: 'node', mac: d.mac, n: d.n || d.storedN || null, parent: '02:5a:00:00:00:00', hops: 1, rssi: d.rssi, tx: 20, children: 0, neighbors: this.devices.length - 1,
+      bat: d.bat, usb: false, mobile: false, sent: 0, relayed: 0, failed: 0, switches: 0, lost: !!d.off, age: 0,
+    });
   }
 
   // The network key: every simulated device has it, none waits for pairing.
@@ -503,8 +577,10 @@ export class SimGateway extends Emitter {
       if (!Number.isInteger(c.level) || c.level < 0 || c.level > 255) return bad('level', 'level must be 0-255');
     } else if (c.cmd === 'volume') {
       if (!Number.isInteger(c.level) || c.level < 0 || c.level > 10) return bad('level', 'level must be 0-10');
+    } else if (c.cmd === 'op') {
+      return this._fleetOp(c, bad);
     } else if (c.cmd !== 'off') {
-      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness, volume');
+      return this._error(c, 'unknown_cmd', 'fleet commands: update, charge, off, ap, brightness, volume, op');
     }
     if (c.cmd !== 'brightness' && c.cmd !== 'volume' && this.session) return this._error(c, 'session_active', 'the radio belongs to the game session');
     this._reply(c, 'sent');
@@ -514,6 +590,45 @@ export class SimGateway extends Emitter {
       for (const d of this.devices) d.target = c.target;
       this._fleetStatus();
     }
+  }
+
+  // `fleet op`: as the firmware checks it; the listed devices (or all)
+  // answer with an `info` line where a real device does.
+  _fleetOp(c, bad) {
+    if (!OPS.includes(c.op)) return bad('op', `op must be ${OPS.slice(0, -1).join(', ')} or forget`);
+    const arg = c.arg ?? 0;
+    if (!Number.isInteger(arg) || arg < 0 || arg > 255) return bad('arg', 'arg must be 0-255');
+    const value = c.value ?? 0;
+    if (!Number.isInteger(value) || value < 0 || value > 65535) return bad('value', 'value must be 0-65535');
+    let targets = [];
+    if (c.targets !== undefined && c.targets !== null) {
+      if (!Array.isArray(c.targets) || c.targets.length > TARGETS_MAX) return bad('targets', 'targets must list 0-32 MACs');
+      if (c.targets.some((m) => typeof m !== 'string' || !MAC_RE.test(m.toLowerCase()))) return bad('targets', 'targets must list MACs like 02:00:00:00:00:11');
+      targets = c.targets.map((m) => m.toLowerCase());
+    }
+    if (OPS_LISTED.includes(c.op) && !targets.length) return bad('targets', 'forget, join and move need listed targets');
+    if ((c.op === 'join' || c.op === 'move') && (!this.session || this.session.ending)) return this._error(c, 'no_session', 'join and move need a session');
+    this._reply(c, 'sent');
+    const hit = this.devices.filter((d) => !targets.length || targets.includes(d.mac));
+    for (const d of hit) {
+      if (c.op === 'lage' && arg >= 1 && arg <= LAGEN.length) d.lage = LAGEN[arg - 1];
+      if (c.op === 'park') d.parked = arg !== 0;
+      if (c.op === 'light') d.dark = arg === 0;
+      if (c.op === 'role') d.lead = arg !== 0;
+      if (c.op === 'autoupdate') d.autoUpdate = arg !== 0;
+      if ((c.op === 'join' || c.op === 'move') && !d.admitted && !d.off) this.clock.setTimeout(() => !d.admitted && this.session && !this.session.ending && this._join(d), 100);
+      if (OPS_ANSWERED.includes(c.op)) this._fleetInfo(d);
+    }
+  }
+
+  // The `info` line a device answers a device op with.
+  _fleetInfo(d) {
+    this._out({
+      ns: 'fleet', ev: 'info', mac: d.mac, n: d.storedN || null, name: '', teacher: !!d.lead, anonymous: !!d.chosen,
+      dark: !!d.dark, parked: !!d.parked, session: !!d.admitted, identify: false, usb: false, autoUpdate: d.autoUpdate ?? true,
+      lage: d.lage, lageSet: null, uptimeS: Math.floor((this._now() - this.bootAt) / 1000), heapKb: 120, channel: 6, txDbm: 20, hops: 0,
+      bat: d.bat, fw: FW, ver: VERSION, board: d.board, hw: maskFromCaps(d.caps), rssi: d.rssi,
+    });
   }
 
   // The fleet status of every buzzer, outside a game session.

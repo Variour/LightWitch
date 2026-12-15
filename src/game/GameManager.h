@@ -53,6 +53,8 @@ class GameManager {
     using PowerFn = std::function<energy::Report()>;
 
     void setSendFn(SendFn f) { _send = f; }
+    // Whether frames toward the gateway get a MAC ACK (Participant::Io::upAcked).
+    void setUpAckedFn(std::function<bool()> f) { _upAcked = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
     // The bridge's session ended: the radio goes back to normal operation.
     void setLeaveQuietFn(std::function<void()> f) { _leaveQuiet = f; }
@@ -127,6 +129,7 @@ class GameManager {
 
         game::Participant::Io pio;
         pio.send = [this](const uint8_t* d, size_t n) { _sendFrame(d, n); };
+        pio.upAcked = [this]() { return _upAcked && _upAcked(); };
         pio.setChannel = [this](uint8_t ch) { _setChannel(ch); };
         pio.randomRange = [](uint32_t lo, uint32_t hi) {
             return lo + esp_random() % (hi - lo + 1);
@@ -316,6 +319,14 @@ class GameManager {
     uint16_t routeSession() const {
         if (_isBridge && _bridge.active()) return _bridge.sessionId();
         return _participant.inSession() ? _participant.session() : 0;
+    }
+    // The session this device bridges and its channel (fleet ops join and
+    // move from the USB link); false without one.
+    bool bridgedSession(uint16_t& session, uint8_t& channel) const {
+        if (!_isBridge || !_bridge.active()) return false;
+        session = _bridge.sessionId();
+        channel = _bridge.channel();
+        return true;
     }
     // A member with a round announced or open.
     bool roundRunning() const {
@@ -539,6 +550,7 @@ class GameManager {
     game::RxRing _inviteRx;  // invites in normal operation
     SerialWriter _writer;
     SendFn _send;
+    std::function<bool()> _upAcked;
     EnterQuietFn _enterQuiet;
     std::function<void()> _leaveQuiet;
     HealthFn _health;

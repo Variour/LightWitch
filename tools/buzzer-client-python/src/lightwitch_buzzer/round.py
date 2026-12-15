@@ -69,8 +69,8 @@ class Round:
                 self._data = copy.deepcopy(dict(data))
         elif ev == "round.tally":
             self._tally = copy.deepcopy(dict(data))
-        elif ev.startswith("input."):
-            self._inputs.append({"ev": ev, **copy.deepcopy(dict(data))})
+        elif ev == "input":
+            self._inputs.append(copy.deepcopy(dict(data)))
 
     def _detach(self) -> None:
         for off in self._unsubscribe:
@@ -84,61 +84,80 @@ class Round:
                 raise ApiError("no_round", f"round {self.id} has ended")
         return self._hub.cmd(name, args)
 
-    def open(self) -> dict[str, Any]:
-        """Open the announced round (``round.open``). Returns the round data."""
-        return self._cmd("round.open")
+    def set(self, **fields: Any) -> dict[str, Any]:
+        """Change the round (``round.set``), e.g. ``set(open=False, reveal="up")``.
 
-    def close(self) -> dict[str, Any]:
-        """Close the round: the buzzers take no more input (``round.close``).
+        Fields: ``open``, ``startInMs``, ``reveal``, ``winner``, ``verdict``,
+        ``answering``, ``seconds``, ``countdown``. The methods below are
+        shortcuts for one field each. Returns the round data.
+        """
+        return self._cmd("round.set", fields)
+
+    def open(self, start_in_ms: int | None = None) -> dict[str, Any]:
+        """Open the announced round; ``start_in_ms`` delays the shared start.
 
         Returns the round data.
         """
-        return self._cmd("round.close")
+        args: dict[str, Any] = {"open": True}
+        if start_in_ms is not None:
+            args["startInMs"] = start_in_ms
+        return self.set(**args)
+
+    def close(self) -> dict[str, Any]:
+        """Close the round: the buzzers take no more input.
+
+        Returns the round data.
+        """
+        return self.set(open=False)
 
     def reveal(self, correct: int | str) -> dict[str, Any]:
-        """Reveal the right answer (``round.reveal``): 1-5 or its key name.
+        """Reveal the right answer: 1-5 or its key name.
 
         Closes the round if it is open. Returns the round data.
         """
-        return self._cmd("round.reveal", {"correct": correct})
+        return self.set(reveal=correct)
 
     def winner(self, player: int | None, verdict: str | None = None) -> dict[str, Any]:
-        """Rate the winner of a buzz round (``round.winner``).
+        """Rate the winner of a buzz round.
 
         ``player`` is a number or pseudonym, None for none; ``verdict`` is
         ``right`` (the bridge's default) or ``wrong``. Returns the round data.
         """
-        args: dict[str, Any] = {"player": player}
+        args: dict[str, Any] = {"winner": player}
         if verdict is not None:
             args["verdict"] = verdict
-        return self._cmd("round.winner", args)
+        return self.set(**args)
 
     def answering(
         self, player: int | None, seconds: int | None = None
     ) -> dict[str, Any]:
-        """Name the player who answers now (``round.answering``).
+        """Name the player who answers now.
 
         ``seconds``: 1-60, or 0 for no limit (the bridge's default); None as
         ``player`` ends the answering. Returns the round data.
         """
-        args: dict[str, Any] = {"player": player}
+        args: dict[str, Any] = {"answering": player}
         if seconds is not None:
             args["seconds"] = seconds
-        return self._cmd("round.answering", args)
+        return self.set(**args)
 
     def countdown(self, seconds: int) -> dict[str, Any]:
-        """Show a countdown of 1-60 s on the buzzers, 0 ends it (``round.countdown``).
+        """Show a countdown of 1-60 s on the buzzers, 0 ends it.
 
-        Close the round yourself when it runs out. Returns ``{seconds}``.
+        Close the round yourself when it runs out. Returns the round data.
         """
-        return self._cmd("round.countdown", {"seconds": seconds})
+        return self.set(countdown=seconds)
 
-    def end(self) -> dict[str, Any]:
-        """End the round without a new one (``round.end``).
+    def end(self, ended: bool | None = None) -> dict[str, Any]:
+        """End the round without a new one (``round.start`` with preset ``pause``).
 
+        ``ended`` True: a block of the game ended; the buzzers show it.
         Returns the data of the pause that follows.
         """
-        return self._cmd("round.end")
+        args: dict[str, Any] = {"preset": "pause"}
+        if ended is not None:
+            args["ended"] = ended
+        return self._cmd("round.start", args)
 
     # ── Events ───────────────────────────────────────────────────────────────
     def on(
@@ -182,9 +201,9 @@ class Round:
         ended). Returns ``{round, preset, counts, answered, players,
         anonymous, inputs}``: ``counts``, ``answered``, ``players`` and
         ``anonymous`` as in the last ``round.tally`` (None for a round
-        without tally), ``inputs`` the ``input.*`` events of the round in
-        order, each as ``{"ev": name, **data}``. ``timeout`` in seconds,
-        None waits without limit.
+        without tally), ``inputs`` the data of the round's ``input`` events
+        in order, each with its ``type`` and ``source``. ``timeout`` in
+        seconds, None waits without limit.
         """
 
         def check() -> dict[str, Any] | None:

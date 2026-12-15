@@ -11,7 +11,6 @@ test('sound.play: a built-in sound for all or some players', async () => {
   const t = await ready({ named: 2, anonymous: 1, lead: 1 });
   const [a, b, c] = numbers(t);
   const lead = t.players().find((p) => p.lead).number;
-  assert.ok((await t.run('state.get')).data.gateway.features.includes('sound'));
   assert.deepEqual((await t.run('sound.play', { sound: 'right' })).data, { players: 'all' });
   for (const n of [a, b, c]) assert.equal(soundOf(t, n).sound, 'right');
   assert.equal(soundOf(t, lead), null, 'all leaves out the lead device');
@@ -62,13 +61,13 @@ test('sound.play needs a session and the gateway feature sound', async () => {
   await t.tick(2000);
   t.bridge.link.hello.caps = ['lage2', 'scene'];
   assert.deepEqual(err(await t.run('sound.play', { sound: 'right' })), { code: 'unsupported', message: 'the gateway firmware cannot play sounds yet' });
-  assert.equal((await t.run('fleet.volume', { level: 3 })).error.code, 'unsupported');
+  assert.equal((await t.run('device.set', { devices: 'all', volume: 3 })).error.code, 'unsupported');
 });
 
-test('fleet.volume sets the volume of every buzzer, also in a session', async () => {
+test('device.set volume sets the volume of every buzzer, also in a session', async () => {
   const t = await ready({ named: 2, anonymous: 0 });
-  assert.deepEqual((await t.run('fleet.volume', { level: 3 })).data, { level: 3 });
+  assert.deepEqual((await t.run('device.set', { devices: 'all', volume: 3 })).data, { volume: 3 });
   for (const b of t.bridge.sim.list()) assert.equal(b.volume, 3);
-  assert.deepEqual((await t.run('fleet.volume', { level: 0 })).data, { level: 0 });
-  for (const level of [-1, 11, 2.5, '5', undefined]) assert.equal((await t.run('fleet.volume', { level })).error.code, 'bad_args');
+  assert.deepEqual((await t.run('device.set', { devices: 'all', volume: 0 })).data, { volume: 0 });
+  for (const level of [-1, 11, 2.5, '5', undefined]) assert.equal((await t.run('device.set', { devices: 'all', volume: level })).error.code, 'bad_args');
 });

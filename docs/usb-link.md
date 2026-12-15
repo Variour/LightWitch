@@ -258,8 +258,8 @@ device sends none.
 
 Optional. Sets the round's input rule instead of the preset of `type`
 (docs/game-building-blocks.md). The bridge sends it to the devices as
-`QuizRules` (message type 47) after each `QuizState`; devices without it
-run the preset.
+`QuizRules` (message type 47) with each `QuizState` of a burst and every
+2 s after one; devices without it run the preset.
 
 `{"ns":"game","cmd":"round","round":23424,"type":"choice","phase":"open","keys":{"buzz":"white","enter":"white"},"input":{"mode":"pick","values":{"buzz":1,"enter":2}}}`
 
@@ -352,8 +352,8 @@ own:
   round, like the pseudonym.
 - In the mode `hidden` a device that plays anonymously by its own choice
   carries its mark in its `key` lines with the number and `"hidden":true`.
-- On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
-  `QuizState` page of the round.
+- On the radio the bridge sends the marks as `QuizMarks` (type 62) with each
+  `QuizState` page of a burst and every 2 s after one.
 
 ### Room colour (`color` in the `session` line, owner, 2026-12-10)
 
@@ -1027,7 +1027,8 @@ colours and pulsing), up to 6 per line:
   the look at full brightness. Between rounds a device with an avatar and a
   look lets its column breathe softly in that look.
 - On the radio the bridge sends the looks as `QuizLooks` (type 64) after
-  each `QuizState` page of an idle state or a pick round.
+  each `QuizState` page of a pick round; in an idle state with each page of
+  a burst, every 2 s and after a look changed.
 - `link hello` lists `"avatar"` in `caps`.
 
 ## Scenes and direct mode (`caps`)
@@ -1198,6 +1199,18 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
   after `link hello`.
 - `layout`: the zones of the device, `keys` in the order of `game leds`.
 
+Many devices at once: `n` as a list of 1-60 numbers, one line for all of
+them.
+
+`{"ns":"game","cmd":"direct","id":9,"n":[3,4,7],"on":true}` →
+`{"ns":"game","ev":"direct","id":9,"on":true,"failed":[{"n":7,"code":"anonymous"}],"count":2,"layout":{…}}`
+
+- Each device as with one `n`; `count` the devices switched, `failed` up to
+  8 devices with their error code (`anonymous`, `busy`, `no_session`).
+- Without a session the whole line gets `no_session`.
+- `layout` as for one device: every device in direct mode has the same
+  zones.
+
 ### `game leds` (cap `direct`)
 
 The whole picture of a device in direct mode.
@@ -1263,8 +1276,8 @@ The beat of a device in direct mode, timed and rated on the device.
   now and takes the new one from the next full moment; a beat that does not
   run starts now. Its first full moment comes one period after the start.
 - Each line counts once on the device, also when the gateway repeats it.
-  The gateway sends it at once, twice more 40 ms apart, and with every
-  beat and hold after every `QuizState`.
+  The gateway sends it at once and with every beat and hold after every
+  `QuizState`.
 - `bad_field` names the field. Reply only to a line with `id`:
   `{"ns":"game","ev":"beat","id":10,"n":3}`.
 
@@ -1508,6 +1521,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"fleet","cmd":"ap","id":8,"mac":"02:00:00:00:00:11"}` | that device opens its maintenance AP for 10 minutes |
 | `{"ns":"fleet","cmd":"brightness","id":9,"level":8}` | every device sets its LED brightness |
 | `{"ns":"fleet","cmd":"volume","id":10,"level":6}` | every device with a sounder sets its volume (cap `sound`) |
+| `{"ns":"fleet","cmd":"op","id":11,"op":"identify","arg":10,"targets":["02:00:00:00:00:11"]}` | a device op of the hub's menus, to the listed devices or every device |
 
 Each is answered with `{"ns":"fleet","ev":"sent","id":…}` once queued. The
 bridge sends every command three times, 300-700 ms apart, with one nonce;
@@ -1515,7 +1529,7 @@ devices act once per nonce within 30 s. Devices with a mesh route send the
 commands on ([mesh-routing.md](mesh-routing.md)). Buzzerboards and hubs
 with a detected touch chip act on fleet commands, and every hub build acts
 on `update`, with its own firmware file. In a game session devices act only
-on `brightness` and `volume`.
+on `brightness`, `volume` and `op`.
 
 - `update`: after its three repeats the bridge also sends the command on
   every other WiFi channel (1-13, three copies per channel 400 ms apart,
@@ -1580,6 +1594,42 @@ on `brightness` and `volume`.
   follows the brightness, at least 2) and the reply is `sent` as well; the
   other fleet commands still get `session_active`. Devices outside the
   session only get it while they listen on that channel.
+- `op`: the device ops the hub sends from its device menus, with the same
+  frame. `op` one of `identify` (`arg` seconds of blinking, 0 stops),
+  `light` (`arg` 0 dark, 1 lit), `role` (`arg` 1 teacher device, 0 player;
+  the device follows this gateway's room), `anonymous` (the device plays
+  anonymously in its session), `lage` (`arg` 1 `hochkant`, 2 `quer`,
+  3 `quer-links`, 4 `liegend`, 0 the rounds decide), `park` (`arg` 1
+  parked, 0 back), `reboot`, `info`, `autoupdate` (`arg` 1 on, 0 off),
+  `equip` (`arg` the entry, 1 side keys; `value` 1 fitted, 0 not), `save`
+  (`arg` power saving 0 off, 1 gentle, 2 strong), `join` (the device joins
+  this bridge's session without a key press), `move` (as `join`, also from
+  another session, which it leaves first) or `forget` (the device deletes
+  its network key and restarts). `arg` 0-255 and `value` 0-65535, both
+  default 0. `targets`: up to 32 MACs, without it every device; `join`,
+  `move` and `forget` only with `targets`, `join` and `move` only in a
+  session (`no_session`). Also during a session. The bridge does not
+  apply an op to itself. The devices answer every op but `reboot`, `join`,
+  `move` and `forget` with an `info` line.
+
+### `info` event
+
+What a device reports about itself: its answer to an `op`, and once 2-6 s
+after it starts. Only from devices in radio range of the bridge.
+
+`{"ns":"fleet","ev":"info","mac":"02:00:00:00:00:11","n":12,"name":"Kiwi","teacher":false,"anonymous":false,"dark":false,"parked":false,"session":true,"identify":false,"usb":false,"autoUpdate":true,"lage":"hochkant","lageSet":null,"uptimeS":812,"heapKb":104,"channel":6,"txDbm":20,"hops":1,"bat":64,"fw":"4a45fc32","ver":"1.0.0-pr.570.463","board":"buzzerboard-rev1","hw":31,"rssi":-52}`
+
+| Field | Meaning |
+|---|---|
+| `n` | device number, `null` without one |
+| `name` | the device name |
+| `teacher`, `anonymous`, `dark`, `parked`, `session`, `identify`, `usb`, `autoUpdate` | its state |
+| `lage` | the orientation it stands in, `lageSet` the one set with `op lage`; `null` for none |
+| `uptimeS`, `heapKb`, `channel`, `txDbm` | uptime in s, free internal heap in KB, WiFi channel, transmit power |
+| `hops` | mesh hops to the gateway, `null` without a route |
+| `bat` | battery percent, `null` without a battery |
+| `fw` | firmware build; `ver`, `board`, `hw` from firmware 1.0.0 |
+| `rssi` | signal strength at the bridge |
 
 ### `status` event
 

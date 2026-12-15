@@ -1283,6 +1283,7 @@ void setup() {
     mesh.setOnSendResult([](const uint8_t* mac, bool ok) { meshRouter->pushSent(mac, ok); });
     gameSession.setSendFn(
         [](const uint8_t* data, size_t len) { meshRouter->sendQuiz(data, len, millis()); });
+    gameSession.setUpAckedFn([]() { return meshRouter->upAcked(); });
     gameSession.setEnterQuietFn([](bool participant) { enterGameQuiet(participant); });
     gameSession.setLeaveQuietFn([]() { leaveGameQuiet(); });
     gameSession.setHealthFn([]() {

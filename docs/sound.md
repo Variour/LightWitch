@@ -116,7 +116,7 @@ it:
 | the centre key or a teacher key is held toward its action | `hold` over the time left, `done` when it goes off; let go early stops it |
 | direct mode: full moment of the beat | `beat` |
 | direct mode: a rated press | `perfect`, `good`, `miss` (`double` stays silent) |
-| direct mode: the hold of `direct.hold` | `hold`, then `done` |
+| direct mode: the hold set with `direct.set` | `hold`, then `done` |
 
 ## From the console and games
 
