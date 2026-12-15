@@ -81,6 +81,11 @@ manual, on slides and in games. Copies elsewhere follow these files.
 - Label a key with its name from the Buzzer table or with what it does in
   this moment ("richtig", "weiter", "zurück"), next to the key and joined
   by a thin line.
+- Name keys by words in every manual, never by numbers, and never map
+  numbers to keys ("Antwort 1 ist Hoch"). The line ends on the key, the
+  label stands on the key's side and carries a mark in the key's shape and
+  colour: Hoch green triangle, Rechts blue, Runter red, Links yellow, Mitte
+  pink square with a cross (owner, 2026-12-15).
 - Show the keys that do nothing in the moment grey or leave them out; keep
   the layout.
 
