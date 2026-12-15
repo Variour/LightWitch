@@ -143,6 +143,7 @@ as described in [Commands](commands.md).
 | `hub.start_round(preset, **args)` | `round.start` | a `Round`; `args` with their API names, e.g. `answers=4`, `anonymous=True`, `firstOnly=True`, `startInMs=500`, `meta={…}` |
 | `hub.start_choice(answers=4, **opts)` | `round.start`, preset `choice` | a `Round` |
 | `hub.start_buzz(**opts)` | preset `buzz` | a `Round` |
+| `hub.start_raise(**opts)` | preset `raise` | a `Round` |
 | `hub.start_scale(**opts)` | preset `scale` | a `Round`, e.g. `start_scale(min=1, max=10)` |
 | `hub.start_scene(scene, **opts)` | preset `scene` | a `Round`, see [Scenes](scenes.md) |
 | `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
@@ -172,7 +173,7 @@ has ended raises `ApiError` with the code `no_round`.
 | `rnd.close()` | `round.set` with `open=False` | round data |
 | `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5 or a key name |
 | `rnd.winner(player, verdict=None)` | `round.set` with `winner` | round data; `player` None for none, `verdict` `right` or `wrong` |
-| `rnd.answering(player, seconds=None)` | `round.set` with `answering` | round data; `player` None ends the answering |
+| `rnd.answering(player, seconds=None)` | `round.set` with `answering` | round data; `player` None ends the answering; in a `raise` round it calls the player on |
 | `rnd.countdown(seconds)` | `round.set` with `countdown` | round data |
 | `rnd.end(ended=None)` | `round.start` with the preset `pause` | the data of the pause that follows |
 | `rnd.on(event, fn)` | | like `hub.on`, for the events of this round only (`"*"` for all of them) |

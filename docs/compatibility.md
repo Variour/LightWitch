@@ -167,6 +167,9 @@ before the addition.
 | 40 `QuizStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 47 | #544 |
 | 44 `FleetStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 20 | #544 |
 | 52 `MeshFleetUp` | carries the longer `FleetStatus` | 12 | 30 | #544 |
+| 40 `QuizStatus` | `help`: running number of the last [help key](hub.md#help-key) press, for 60 s, else 0 | 1 | 47 | #614 |
+| 44 `FleetStatus` | `help`, as in `QuizStatus` | 1 | 20 | #614 |
+| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 1 | 30 | #614 |
 
 ### FleetStatus flags
 
@@ -179,6 +182,15 @@ before the addition.
 | 2 | `parked` | #527 |
 | 3 | `usbData` (a computer on the USB data lines) | #544 |
 | 4-7 | free | |
+
+### QuizState flags2
+
+`flags2` of `QuizState` (type 38), the byte that was spare before.
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #614 |
+| 1-7 | free | |
 
 ### MeshBeacon flags
 

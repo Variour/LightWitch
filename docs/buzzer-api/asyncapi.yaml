@@ -223,7 +223,7 @@ components:
       type: object
       required: [preset]
       properties:
-        preset: { type: string, enum: [choice, scale, buzz, letgo, move, pick, pause, custom, scene] }
+        preset: { type: string, enum: [choice, scale, buzz, raise, letgo, move, pick, pause, custom, scene] }
         count: { type: integer, minimum: 1, maximum: 100, description: 'pick only: the avatars 1 to count' }
         cols: { type: integer, minimum: 1, maximum: 20, description: 'pick only: the columns of the grid' }
         scene: { $ref: '#/components/schemas/Scene', description: scene only }
@@ -270,7 +270,7 @@ components:
           oneOf: [{ type: integer, minimum: 1, maximum: 21 }, { $ref: '#/components/schemas/AnswerKey' }]
         winner: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds' }
         verdict: { type: string, enum: [right, wrong], default: right, description: 'with winner' }
-        answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds: who answers now' }
+        answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds: who answers now; raise rounds: the player called on' }
         seconds: { type: integer, minimum: 0, maximum: 60, description: 'with answering; 0 - no limit' }
         countdown: { type: integer, minimum: 0, maximum: 60, description: 'open choice or scale; 0 ends it' }
 
@@ -598,7 +598,7 @@ components:
         features:
           type: array
           items: { type: string }
-          description: 'sorted list of what the gateway can do (docs/buzzer-api/events.md#bridgestatus); from firmware 1.0 all but hub and settings, which only a hub has'
+          description: 'sorted list of what the gateway can do (docs/buzzer-api/events.md#bridgestatus); from firmware 1.0 all but hub and settings, which only a hub has, and raise (December 2026)'
         group: { type: [string, 'null'], description: 'a hub only, once it named it: the group picked at the hub, null for none' }
         hubLocal: { type: boolean, const: true, description: 'a hub only, present while the hub runs a session started at its screen; game commands answer hub_local until it ends there' }
         detail: { type: [string, 'null'] }
@@ -694,7 +694,7 @@ components:
           description: 'capability words (LightWitch docs/compatibility.md); null before firmware 1.0.0 - treat as buzzerboard-rev1 without side'
           oneOf:
             - type: array
-              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor] }
+              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor, help] }
             - { type: 'null' }
 
     PlayerChanged:
@@ -873,7 +873,7 @@ components:
       required: [type, source]
       description: 'everything a player, the lead device or the device on the cable puts in; the fields by type are in docs/buzzer-api/events.md#input'
       properties:
-        type: { type: string, enum: [choice, release, value, buzz, answer, hold, key, pick, action, beat, tilt, press] }
+        type: { type: string, enum: [choice, release, value, buzz, raise, answer, hold, key, pick, action, beat, tilt, press, help] }
         source: { type: string, enum: [buzzer, lead, gateway], description: 'buzzer - a player; lead - the lead device; gateway - a key of the device on the cable' }
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
@@ -882,7 +882,7 @@ components:
         answer: { type: integer, description: 'choice, answer' }
         key: { type: string, description: 'choice, answer, key, action, beat: the key; in direct mode as built on the board' }
         value: { type: integer, description: value }
-        rank: { type: [integer, 'null'], description: 'buzz, hold' }
+        rank: { type: [integer, 'null'], description: 'buzz, raise, hold' }
         state: { type: string, enum: [holding, released, out], description: hold }
         edge: { type: string, enum: [down, up], description: 'key in direct mode' }
         at: { type: integer, minimum: 1, maximum: 100, description: 'pick: the avatar under the frame' }
@@ -895,7 +895,7 @@ components:
         n: { type: integer, minimum: 1, description: 'beat: the full moment, counted since the beat (re)started' }
         x: { type: integer, minimum: -100, maximum: 100, description: 'tilt: to the right, 100 = 45 degrees' }
         y: { type: integer, minimum: -100, maximum: 100, description: 'tilt: forward, 100 = 45 degrees' }
-        buzzer: { $ref: '#/components/schemas/Buzzer', description: press }
+        buzzer: { $ref: '#/components/schemas/Buzzer', description: 'press, help' }
         ms: { type: integer }
         late: { type: boolean }
         orientation: { $ref: '#/components/schemas/Orientation', description: 'not with anonymous' }
@@ -925,7 +925,7 @@ components:
       type: object
       required: [action, done]
       properties:
-        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, next, back, setting] }
+        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, call, next, back, setting] }
         done: { type: boolean, description: 'true: the hub did it; false: a wish for the client' }
         round: { type: integer }
         correct: { type: integer }
@@ -934,7 +934,7 @@ components:
         buzzer: { $ref: '#/components/schemas/Buzzer' }
         on: { type: boolean }
         anonymity: { type: string, enum: [hidden, secret] }
-        preset: { type: string, enum: [choice, buzz, scale] }
+        preset: { type: string, enum: [choice, buzz, raise, scale] }
         answers: { type: array, items: { $ref: '#/components/schemas/AnswerKey' } }
         anonymous: { const: true }
         seconds: { type: integer, minimum: 1 }

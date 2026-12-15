@@ -108,8 +108,9 @@ in every round, as in the bridge's lines.
 1. "Sitzung starten", then "Anmeldung öffnen". Each player presses a direction
    key on their buzzer and is in.
 2. "Runde starten" and pick the round: Ja / Nein, 3 or 4 answers,
-   Schnellrunde (buzz) or Skala 1-10, the time (ohne, 15, 30 or 60 s) and
-   Anonym if wanted. "Frage aus dem Katalog" asks a question from the SD
+   Schnellrunde (buzz), Skala 1-10 or [Melden](#melden), the time (ohne,
+   15, 30 or 60 s; not for Melden) and Anonym if wanted (Auswahl and
+   Skala). "Frage aus dem Katalog" asks a question from the SD
    card ([Quiz at the hub](#quiz-at-the-hub)). "Figuren wählen" starts a
    [pick round](#pick-a-figure).
 3. While an Auswahl is open, tap the right answer at the cross if you know
@@ -127,6 +128,46 @@ their numbers and the rounds go on counting. When within a minute after
 the restart no device of the session comes back and no console sends it,
 the hub ends the session and closes its folder in the session log (owner,
 2026-12-08).
+
+### Melden
+
+Melden (owner, 2026-12-15) is raising hands in a normal lesson: start it
+as a round ("Runde starten", Melden), and it stays open until the next
+round.
+
+- A player raises the hand with the big button. The ring turns white,
+  then yellow once the hub has it; the next in line also lights the
+  column yellow. Holding the centre key for 1 s puts the hand down; raised
+  again, it goes to the end of the line.
+- The hub lists the hands in line with how long each waits; the next one
+  is marked in amber. Tap a hand to call that player on ("Drannehmen"):
+  the hand goes down, the player's buzzer shows green, and the row "DRAN"
+  names the player until "Fertig". The others keep their places.
+- "Alle runter" takes every hand down and goes on with Melden; "Beenden"
+  ends it, the buzzers go blank.
+- The teacher device's Buzz calls on the next in line, the centre key
+  ends Melden.
+- The session log has one row for it: how many hands went up, and whom
+  the hub called on after how many seconds.
+
+With a laptop the console starts Melden and calls players on; the hub
+shows the line.
+
+### Help key
+
+The help key (owner, 2026-12-15, #603) reports a problem or an emergency
+from any device, in a session or outside one: on the Buzzerboard Rev 2
+the small round side key at the bottom edge (R1, red with a yellow
+collar), on Rev 1 Up and Down held together for 2 s. The device's ring
+blinks amber twice; a second press within 10 s makes no new call.
+
+Every hub in reach shows "Wal braucht Hilfe" in red over the device strip,
+on every page, until someone taps it; more calls wait behind it ("+1"),
+the oldest first. The call names the device even when it plays
+anonymously: it is no answer. The [technical log](#technical-log) writes
+a row `problem` for each call, and a console gets it as an
+[`input`](buzzer-api/events.md#input) of type `help`. R1 is never a game
+key.
 
 For a spontaneous session without prepared questions, ask the question
 aloud or write the answers on the board and pick the matching round: Ja /
