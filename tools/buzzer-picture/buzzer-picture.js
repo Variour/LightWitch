@@ -113,10 +113,10 @@ function triangle(cx, cy, dir, s) {
   return p.map(turn).map(([x, y]) => `${n2(cx + x)},${n2(cy + y)}`).join(' ');
 }
 
-// The X of the Mitte: four strokes, no middle.
+// The X of the Mitte: four strokes, no middle, ending inside the rounded corners.
 function xMark(cx, cy, s, c, w) {
   return [[-1, -1], [1, -1], [1, 1], [-1, 1]]
-    .map(([a, b]) => `<path d="M${n2(cx + a * s * 0.18)} ${n2(cy + b * s * 0.18)}L${n2(cx + a * s * 0.46)} ${n2(cy + b * s * 0.46)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`)
+    .map(([a, b]) => `<path d="M${n2(cx + a * s * 0.17)} ${n2(cy + b * s * 0.17)}L${n2(cx + a * s * 0.39)} ${n2(cy + b * s * 0.39)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`)
     .join('');
 }
 
