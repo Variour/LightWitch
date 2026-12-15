@@ -157,17 +157,30 @@ taken), `admit_timeout` (the buzzer did not confirm).
 
 ### `player.set`
 
-`{player, number, avatar}`: changes a player; give `number`, `avatar` or
-both. Reply: `{player, avatar}` with the player's number after the change.
+`{player, number, avatar, operator, kid}`: changes a player; give at least
+one of `number`, `avatar`, `operator` and `kid`. Reply:
+`{player, avatar, operator, kid}` with the player's number after the
+change.
 
 | Argument | Meaning |
 |---|---|
 | `number` | another free number 1-999. [`player.left`](events.md#playerleft) for the old number and [`player.joined`](events.md#playerjoined) for the new one come with it; `buzzer` stays the same |
 | `avatar` | an avatar 1-250, or null to take it away. The number need not have joined yet: this way an application restores the avatars of a session, for example after it restarted. Each avatar belongs to one player at most; a joined player's change comes as [`player.changed`](events.md#playerchanged). Players pick avatars themselves in a [`pick`](rounds.md#pick-everyone-picks-an-avatar) round |
+| `operator` | true: the player operates the application between rounds, like the lead device: moves its frame, starts what it marks. Only a joined player who plays visibly; the lead device operates anyway |
+| `kid` | true: a child plays, the application balances its games and questions for it |
+
+The bridge keeps `operator` and `kid` for the session and reports them in
+[`player.joined`](events.md#playerjoined) and
+[`player.changed`](events.md#playerchanged); the buzzers know nothing of
+them. They stay with the buzzer when it gets another number and end when
+it leaves or the session ends. A player who turns anonymous stops
+operating. What an operator may do is the application's choice: it reads
+the operators' keys in [direct mode](direct.md) between rounds.
 
 Errors: `unknown_player`, `taken` (another player has the avatar),
-`bad_args` (the number is taken, or a value is out of range),
-`unsupported` (a gateway with older firmware, without avatars).
+`anonymous` (`operator` for a player who plays anonymously), `bad_args`
+(the number is taken, a value is out of range, or `operator` for the lead
+device), `unsupported` (a gateway with older firmware, without avatars).
 
 ### `player.release`
 

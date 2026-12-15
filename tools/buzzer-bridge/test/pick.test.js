@@ -56,7 +56,7 @@ test('round.start pick: frames, moves, Enter takes, the first one wins', async (
 test('the avatar stays for the session; a new pick round starts each frame on it', async () => {
   const t = await ready({ named: 2, anonymous: 0 });
   const [a, b] = numbers(t);
-  assert.deepEqual(await t.run('player.set', { player: a, avatar: 4 }), { data: { player: a, avatar: 4 } });
+  assert.deepEqual(await t.run('player.set', { player: a, avatar: 4 }), { data: { player: a, avatar: 4, operator: false, kid: false } });
   assert.deepEqual(t.events('player.changed').at(-1), { number: a, avatar: 4 });
   await t.run('round.start', { preset: 'choice' });
   await t.run('round.start', { preset: 'pick', count: 5, cols: 5 });
@@ -64,7 +64,7 @@ test('the avatar stays for the session; a new pick round starts each frame on it
   assert.deepEqual(t.inputs('pick').map((x) => [x.player, x.at, x.avatar]).sort((x, y) => x[0] - y[0]), [[a, 4, 4], [b, 1, null]]);
   const taken = await t.run('player.set', { player: b, avatar: 4 });
   assert.deepEqual([taken.error.code, taken.error.field], ['taken', 'avatar']);
-  assert.deepEqual(await t.run('player.set', { player: a, avatar: null }), { data: { player: a, avatar: null } });
+  assert.deepEqual(await t.run('player.set', { player: a, avatar: null }), { data: { player: a, avatar: null, operator: false, kid: false } });
   assert.equal(t.bridge.core.players.get(a).avatar, null);
   assert.equal(sim(t, a).avatar, null);
   await t.run('player.release', { player: b });

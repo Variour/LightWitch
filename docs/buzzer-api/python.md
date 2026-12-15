@@ -138,7 +138,7 @@ as described in [Commands](commands.md).
 | `hub.open_session(channel=None, anonymity=None, ask=None, admission=None)` | `session.open` | the session data, as in [`session.state`](events.md#sessionstate) |
 | `hub.set_session(**fields)` | `session.set` | as above; e.g. `set_session(login=False)`, `set_session(ask=True)`, `set_session(anonymity="secret")` |
 | `hub.end_session()` | `session.end` | as above; the session is over once `session.state` says `"active": false` |
-| `hub.set_player(player, *, number=None, avatar=…)` | `player.set` | `{player, avatar}`; `avatar=None` takes it away; `ApiError` with code `taken` if another player has it |
+| `hub.set_player(player, *, number=None, avatar=…, operator=None, kid=None)` | `player.set` | `{player, avatar, operator, kid}`; `avatar=None` takes it away, `None` keeps a role; `ApiError` with code `taken` if another player has the avatar, `anonymous` for an operator who plays anonymously |
 | `hub.release_player(player)` | `player.release` | `{}` |
 | `hub.start_round(preset, **args)` | `round.start` | a `Round`; `args` with their API names, e.g. `answers=4`, `anonymous=True`, `firstOnly=True`, `startInMs=500`, `meta={…}` |
 | `hub.start_choice(answers=4, **opts)` | `round.start`, preset `choice` | a `Round` |

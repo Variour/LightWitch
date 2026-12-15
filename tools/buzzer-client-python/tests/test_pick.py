@@ -40,7 +40,7 @@ class PickTest(BridgeTest):
         with self.assertRaises(ApiError) as caught:
             self.hub.set_player(2, avatar=below)
         self.assertEqual(caught.exception.code, "taken")
-        self.assertEqual(self.hub.set_player(2, avatar=9), {"player": 2, "avatar": 9})
+        self.assertEqual(self.hub.set_player(2, avatar=9), {"player": 2, "avatar": 9, "operator": False, "kid": False})
         self.assertEqual(
-            self.hub.set_player(2, avatar=None), {"player": 2, "avatar": None}
+            self.hub.set_player(2, avatar=None), {"player": 2, "avatar": None, "operator": False, "kid": False}
         )

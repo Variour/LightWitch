@@ -202,18 +202,21 @@ export class Hub {
   }
 
   /**
-   * Gives a player another number or an avatar (`player.set`). For the
-   * avatar the number need not have joined yet, so an application can
-   * restore the avatars of a session. Rejects with code `taken` if another
-   * player has the number or the avatar.
+   * Gives a player another number, an avatar or roles for the session
+   * (`player.set`). For the avatar the number need not have joined yet, so
+   * an application can restore the avatars of a session. Rejects with code
+   * `taken` if another player has the number or the avatar, `anonymous` for
+   * an operator who plays anonymously.
    * @param {number} player number 1-999
    * @param {object} fields
    * @param {number} [fields.number] the new number 1-999
    * @param {number|null} [fields.avatar] 1-250, null takes it away
-   * @returns {Promise<{player: number, avatar: number|null}>}
+   * @param {boolean} [fields.operator] operates the application between rounds
+   * @param {boolean} [fields.kid] a child plays
+   * @returns {Promise<{player: number, avatar: number|null, operator: boolean, kid: boolean}>}
    */
-  setPlayer(player, { number, avatar } = {}) {
-    return this.cmd('player.set', { player, number, avatar });
+  setPlayer(player, { number, avatar, operator, kid } = {}) {
+    return this.cmd('player.set', { player, number, avatar, operator, kid });
   }
 
   /**
