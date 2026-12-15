@@ -219,6 +219,10 @@ struct HubView {
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
     uint8_t correct = 0;        // choice: right key value 1-5, 0 = none
+    // Choice, open (owner, 2026-12-12, Direkt): the right answer marked at
+    // the hub during the question, 1-4, 0 = none. Only hubs show it; closing
+    // the round resolves with it.
+    uint8_t preCorrect = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
     uint16_t counts[kMaxValue + 1] = {};  // index = value
@@ -261,8 +265,11 @@ struct HubView {
         uint8_t id;
         uint16_t open, total;  // at quizLevel: not played yet, all
         const char* name;
+        // Bonus (#592): 0 a regular category, 1 Bonus switched off, 2 on.
+        // quizCats lists the regular ones first.
+        uint8_t bonus;
     };
-    QuizCat quizAll = {kQuizAll, 0, 0, ""};
+    QuizCat quizAll = {kQuizAll, 0, 0, "", 0};
     QuizCat quizCats[kQuizCats] = {};
     uint8_t quizCatCount = 0;
     const QuizQuestion* quizQ = nullptr;
@@ -328,7 +335,6 @@ struct HubView {
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
-    bool offChannel = false;
 
     // The hub
     uint32_t fw = 0;
@@ -401,6 +407,7 @@ struct HubView {
         answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
         correct = 0;
+        preCorrect = 0;
         orderCount = 0;
         valueSum = 0;
         valueCount = 0;
@@ -416,7 +423,6 @@ struct HubView {
         sessionMs = sessionMsIn;
         rxFrames = b.rxFrames();
         txFrames = b.txFrames();
-        offChannel = b.offChannel();
 
         const game::Bridge::RoundModel& r = b.roundModel();
         game::Bridge::StateInfo s = b.stateInfo(now);
@@ -584,6 +590,7 @@ struct HubCmd {
         PowerOff,      // PWR held through the countdown: this hub switches itself off
         QuizSkip,      // Regie: another question offered in place of the one offered
         QuizCat,       // Regie: a: category id the next questions come from
+        QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

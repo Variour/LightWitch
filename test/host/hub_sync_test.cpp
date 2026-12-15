@@ -182,6 +182,7 @@ int main() {
     va.answered = 2;
     va.counts[1] = 1;
     va.counts[3] = 1;
+    va.preCorrect = 3;
     va.dev[0] = dev(10, 1, "Wal", true);
     va.dev[1] = dev(11, 2, "Koi", true);
     va.dev[1].anonymous = true;
@@ -216,6 +217,8 @@ int main() {
     assert(vt.round == 5 && vt.roundNo == 3 && vt.type == game::RoundType::Choice);
     assert(vt.phase == game::Phase::Open && vt.answered == 2 && vt.members == 3);
     assert(vt.counts[1] == 1 && vt.counts[3] == 1 && vt.leads);
+    // The answer marked at the main hub shows on the tutor hub, not as a result.
+    assert(vt.preCorrect == 3 && vt.correct == 0);
     assert(vt.remainingMs > 0 && vt.remainingMs <= 20000);
     // Members first, in the main hub's order; then the devices only this hub hears.
     assert(vt.devCount == 4);

@@ -72,11 +72,13 @@ class Axp2101 {
         uint8_t s = 0;
         return _ok && _read(kRegStatus1, s) && (s & 0x20);
     }
-    // The status register was read and says no USB power; false when the
-    // read fails.
-    bool vbusAbsent() {
+    // USB power at the board's USB-C port (VBUS good); false when the status
+    // could not be read.
+    bool vbus(bool& present) {
         uint8_t s = 0;
-        return _ok && _read(kRegStatus1, s) && !(s & 0x20);
+        if (!_ok || !_read(kRegStatus1, s)) return false;
+        present = s & 0x20;
+        return true;
     }
 
     // One reading of the cell; false when a register could not be read.

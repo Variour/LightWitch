@@ -60,17 +60,15 @@ class UsbDrive {
     }
 
     // Every loop() pass.
-    void tick(uint32_t now) {
+    void tick() {
         if (!_sd || !_lock) return;
-        if (now - _polledAt >= kPollMs) {
-            // No USB power counts after kLostPolls readings in a row that
-            // say so; a failed reading says nothing (HubBoard::usbPowerLost).
-            _polledAt = now;
-            _lostPolls = _powerLost && _powerLost() ? (uint8_t)(_lostPolls + 1) : 0;
-            _noPower = _lostPolls >= kLostPolls;
-        }
+        // A computer counts as connected while TinyUSB has the device mounted
+        // and the port has USB power (HubUi::usbPowerLost, settled in the
+        // input task): a hub on its battery keeps a pulled cable mounted.
+        _noPower = _powerLost && _powerLost();
         const bool connected = tud_mounted() && !_noPower;
-        _connected = connected;
+        // The card is offered only to a computer that is awake on the bus.
+        _connected = connected && !tud_suspended();
         if (!_exposed) {
             if (_wanted && connected && _sd->present()) _expose();
             _wanted = false;
@@ -88,9 +86,6 @@ class UsbDrive {
     void offer() { _wanted = true; }
 
    private:
-    static constexpr uint32_t kPollMs = 500;
-    static constexpr uint8_t kLostPolls = 3;
-
     inline static USBMSC _msc;  // registers the drive before USB starts (core main.cpp)
     inline static UsbDrive* _self = nullptr;
 
@@ -98,11 +93,9 @@ class UsbDrive {
     PowerLostFn _powerLost = nullptr;
     ReleasedFn _onReleased = nullptr;
     SemaphoreHandle_t _lock = nullptr;
-    uint32_t _polledAt = 0;
     bool _noPower = false;
-    uint8_t _lostPolls = 0;
     bool _exposed = false;
-    bool _connected = false;  // a computer has set up the USB device (last tick)
+    bool _connected = false;  // a computer has set up the USB device and is awake (last tick)
     bool _wanted = false;     // offer() since the last tick
     std::atomic<bool> _ejected{false};
     uint16_t _sectorSize = 0;

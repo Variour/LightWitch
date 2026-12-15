@@ -113,6 +113,7 @@ examples fill gaps and serve demos.
 | Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position, Video begleiten |
 | Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
+| Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
 | Eigene Fragen | own questions | | questions the presenter writes |
 | Gruppe | group | | a class or team that gets each catalog question once |
 | Spielleitung | presenter | | the person who runs the session |
