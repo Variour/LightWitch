@@ -33,6 +33,7 @@ namespace display {
 // frame holds the bus and the panel's chip select from its first row to
 // finish(), as one write: the C5 hub's microSD shares the bus (it mounts
 // through the same driver after begin(), SdCardManager) and waits until then.
+// The S3 hub keeps the bus from its first frame on (kHoldBus).
 class HubBoard {
    public:
     static constexpr uint16_t kWidth = 320;
@@ -95,6 +96,7 @@ class HubBoard {
             if (spi_device_acquire_bus(_dev, portMAX_DELAY) != ESP_OK) return false;
             _held = true;
         }
+        _open = true;
         const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
         const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
         return _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) && _queue(1, raset, 4) &&
@@ -107,9 +109,10 @@ class HubBoard {
     // (takeDamage() is then true).
     bool finish() {
         // NOP without SPI_TRANS_CS_KEEP_ACTIVE: the chip select goes high.
-        bool ok = !_held || _queue(0, 0x00, false);
+        bool ok = !_open || _queue(0, 0x00, false);
         while (ok && _inflight) ok = _reclaim();
-        if (_held) {
+        _open = false;
+        if (_held && !kHoldBus) {
             spi_device_release_bus(_dev);
             _held = false;
         }
@@ -193,6 +196,16 @@ class HubBoard {
     // Frame start: a multiple of the PSRAM cache line.
     static constexpr size_t kAlign = 64;
     static constexpr uint8_t kSlots = 16;  // transactions in the queue
+    // The S3 hub's panel is the only device on its bus: it keeps the bus from
+    // the first frame on. On two cores, release the bus only with an ESP-IDF
+    // whose spi_bus_lock.c bg_exit_core reads the bus owner once (master
+    // does, 5.5 reads it twice; S3 hub crash in spi_intr, 2026-12-15). The C5
+    // has one core and shares its bus with the microSD.
+#if defined(BOARD_HUB_S3_LCD35)
+    static constexpr bool kHoldBus = true;
+#else
+    static constexpr bool kHoldBus = false;
+#endif
     static constexpr uint32_t kWaitMs = 500;
 
     Axp2101 _pmu;
@@ -207,7 +220,8 @@ class HubBoard {
     bool _bounceBusy[kBounces] = {};  // queued, not back yet
     uint8_t _bounceNext = 0;
     bool _damage = false;
-    bool _held = false;  // the frame has the bus (queueRows until finish)
+    bool _held = false;  // this device has the bus
+    bool _open = false;  // a frame is under way (queueRows until finish)
 #if defined(BOARD_HUB_S3_LCD35)
     bool _blOk = false;
     uint8_t _ioOut = 0xFF;  // the expander's output register
