@@ -210,6 +210,8 @@ class HubLog {
     void _trackRound(const HubView& v, uint32_t now) {
         bool live = v.type != game::RoundType::Idle && v.round != 0;
         if (!live || v.round != _rec.id) {
+            // A round taken back while open counts nowhere.
+            if (_rec.id && _rec.id == v.withdrawn) _rec = {};
             _finishRound(now);
             if (!live) return;
             _openRound(v, now);

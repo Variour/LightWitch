@@ -188,6 +188,10 @@ struct HubView {
     uint16_t order[kOrder] = {};  // race: numbers by arrival
     uint8_t orderCount = 0;
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
+    uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
+    // Ready, no quiz: the kind of round the teacher device starts next
+    // (HubPreset), 0xFF = the hub does not take the teacher's keys.
+    uint8_t teacherOffer = 0xFF;
 
     // Pick round (owner, 2026-12-08): the figures 1-pickCount on a grid of
     // pickCols columns, a frame per device (HubDev pickAt, mark).
@@ -209,7 +213,11 @@ struct HubView {
     uint8_t quizCat = kQuizAll;
     uint16_t quizNo = 0;      // questions asked in this quiz
     bool quizAsking = false;  // the round shows the quiz question quizQ
+    // Ready between two questions (owner, 2026-12-08): quizQ is the question
+    // offered next, not asked yet.
+    bool quizOffer = false;
     bool quizEmpty = false;   // no question left for the category and level
+    uint8_t quizSeconds = 0;  // time per quiz question, 0 = none
     struct QuizCat {
         uint8_t id;
         uint16_t open, total;  // at quizLevel: not played yet, all
@@ -473,6 +481,7 @@ struct HubCmd {
         GroupRename,    // a: level (index), to the name typed (HubUi::takeText)
         GroupDelete,    // a: level (index) with its sessions
         HubName,        // this hub's name, to the name typed (HubUi::takeText)
+        QuizTime,       // a: seconds per quiz question, 0 = none
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

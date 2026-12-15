@@ -18,7 +18,9 @@ namespace display {
 // schaetzen of the levels familie and standard (themen as in the console's
 // standard group). With a group level (HubGroups) the questions of that level
 // and the levels above it come on top. A played question is noted by the
-// hash of its round id in the session's gespielt.txt (HubLog); the played
+// hash of its round id in the session's gespielt.txt (HubLog) once it was
+// asked (owner, 2026-12-08: an offer the teacher browses past or takes back
+// stays open); the played
 // lists of the level, the levels below and the levels above count, so a new
 // copy of the catalog keeps them and deleting a session frees its questions.
 // "Von vorn" frees the played questions of a category at the current level
@@ -57,6 +59,8 @@ class HubQuiz {
     // Reads the catalog again, one file per tick().
     void rescan() {
         _state = State::Scanning;
+        _histLen = _histAt = 0;
+        _qEntry = -1;
         _fileCount = _filesDone = 0;
         _count = 0;
         _catCount = 0;
@@ -90,12 +94,15 @@ class HubQuiz {
         }
         _sortCategories();
         _state = _count ? State::Ready : State::Empty;
+        _scans++;
         _counted = false;
         Logger::i("[quiz] %u questions in %u categories from %u files", _count, _catCount,
                   _fileCount);
     }
 
     State state() const { return _state; }
+    // Counts the finished reads of the catalog: offers from before are gone.
+    uint16_t scans() const { return _scans; }
     uint8_t filesDone() const { return _filesDone; }
     uint8_t fileCount() const { return _fileCount; }
     uint8_t categoryCount() const { return _catCount; }
@@ -114,37 +121,77 @@ class HubQuiz {
         return _open[cat == kAll ? kMaxCats : cat];
     }
 
-    // Picks a question not played yet, loads its texts and marks it played.
-    // false: none left (or the card is gone).
-    bool next(uint8_t cat, Level l) {
+    // The question offered next, loaded and not played yet (owner,
+    // 2026-12-08: the teacher browses before asking). step 1: the one after
+    // (one offered before, after a step back; else a new pick), -1: the one
+    // before (the first stays), 0: the current offer while it still fits,
+    // else a new pick. false: none left (or the card is gone).
+    bool propose(uint8_t cat, Level l, int8_t step) {
         fs::FS* fs = _fs ? _fs() : nullptr;
         if (!fs || _state != State::Ready || !_q) return false;
+        if (cat != _histCat || l != _histLevel) {
+            _histLen = _histAt = 0;
+            _histCat = cat;
+            _histLevel = l;
+        }
         for (uint8_t attempt = 0; attempt < 8; attempt++) {
-            uint16_t pool = open(cat, l);
-            if (!pool) return false;
-            // Every category: not one of the last three, as in the console's mix.
-            int32_t pick = -1;
-            for (uint8_t tries = 0; tries < 24 && pick < 0; tries++) {
-                int32_t i = _nth(cat, l, esp_random() % pool);
-                if (i < 0) break;
-                if (cat != kAll || !_recentCat(_entries[i].cat) || tries == 23) pick = i;
+            // Offers played or out of the pool since leave the list.
+            int32_t cur = _histLen ? _hist[_histAt] : -1;
+            int16_t curAt = -1;
+            uint8_t keep = 0;
+            for (uint8_t i = 0; i < _histLen; i++) {
+                const Entry& e = _entries[_hist[i]];
+                if ((e.flags & kFlagPlayed) || !_fits(e, cat, l)) continue;
+                if (_hist[i] == cur) curAt = keep;
+                _hist[keep++] = _hist[i];
             }
-            if (pick < 0) return false;
-            Entry& e = _entries[pick];
-            _counted = false;
-            if (!_load(*fs, e)) {
+            _histLen = keep;
+            int32_t want = -1;
+            if (step < 0 && curAt >= 0)
+                want = _hist[curAt > 0 ? curAt - 1 : 0];
+            else if (step < 0 && keep)
+                want = _hist[keep - 1];
+            else if (step == 0 && curAt >= 0)
+                want = cur;
+            else if (step > 0 && curAt >= 0 && curAt + 1 < keep)
+                want = _hist[curAt + 1];
+            if (want < 0) want = _pickNew(cat, l);
+            // Every open question offered already: round again.
+            if (want < 0 && keep) want = _hist[0];
+            if (want < 0) return false;
+            Entry& e = _entries[want];
+            if (want != _qEntry && !_load(*fs, e)) {
                 // Unreadable: out of the pool, try another.
                 e.flags |= kFlagBad;
+                _counted = false;
+                _qEntry = -1;
+                step = 0;
                 continue;
             }
-            // Every copy of it (catalog and group) counts as played.
-            for (uint16_t i = 0; i < _count; i++)
-                if (_entries[i].idHash == e.idHash) _entries[i].flags |= kFlagPlayed;
-            _markPlayed(*fs, e.idHash);
-            _recent[_recentAt++ % 3] = e.cat;
+            _qEntry = want;
+            int16_t at = -1;
+            for (uint8_t i = 0; i < _histLen; i++)
+                if (_hist[i] == want) at = i;
+            if (at < 0) {
+                if (_histLen == kHist) {
+                    memmove(&_hist[0], &_hist[1], (kHist - 1) * sizeof(_hist[0]));
+                    _histLen--;
+                }
+                _hist[_histLen] = (uint16_t)want;
+                at = _histLen++;
+            }
+            _histAt = (uint8_t)at;
             return true;
         }
         return false;
+    }
+
+    // The offered question was asked: it and every copy of it count as
+    // played.
+    void play() {
+        if (!_q || !_q->id[0]) return;
+        markPlayed(_hash(_q->id));
+        _recent[_recentAt++ % 3] = _q->cat;
     }
     const Question& question() const { return *_q; }
 
@@ -284,6 +331,14 @@ class HubQuiz {
     // plays "Von vorn" forgave at this level (vonvorn.txt).
     Counts _plays, _freed;
     Question* _q = nullptr;
+    int32_t _qEntry = -1;  // the entry loaded into _q, -1 = none
+    // The offers so far (entries), the current one at _histAt.
+    static constexpr uint8_t kHist = 16;
+    uint16_t _hist[kHist] = {};
+    uint8_t _histLen = 0, _histAt = 0;
+    uint8_t _histCat = kAll;
+    Level _histLevel = Level::Normal;
+    uint16_t _scans = 0;
     uint8_t _recent[3] = {0xFF, 0xFF, 0xFF};
     uint8_t _recentAt = 0;
     // Counts per category for one level ([kMaxCats] = every category).
@@ -352,6 +407,32 @@ class HubQuiz {
     }
 
     // The k-th open question of the pool, -1 = none.
+    // A new offer at random, not one offered already; every category: not
+    // of the last three categories asked, as in the console's mix. -1: none.
+    int32_t _pickNew(uint8_t cat, Level l) {
+        uint16_t pool = open(cat, l);
+        if (!pool) return -1;
+        int32_t pick = -1, other = -1;
+        for (uint8_t tries = 0; tries < 24 && pick < 0; tries++) {
+            int32_t i = _nth(cat, l, esp_random() % pool);
+            if (i < 0) break;
+            bool offered = false;
+            for (uint8_t k = 0; k < _histLen; k++) offered |= _hist[k] == i;
+            if (offered) continue;
+            if (other < 0) other = i;
+            if (cat != kAll || !_recentCat(_entries[i].cat)) pick = i;
+        }
+        if (pick < 0) pick = other;
+        // Few open ones left: the first not offered yet.
+        for (uint16_t i = 0; pick < 0 && i < _count; i++) {
+            if (!_fits(_entries[i], cat, l) || (_entries[i].flags & kFlagPlayed)) continue;
+            bool offered = false;
+            for (uint8_t h = 0; h < _histLen; h++) offered |= _hist[h] == i;
+            if (!offered) pick = i;
+        }
+        return pick;
+    }
+
     int32_t _nth(uint8_t cat, Level l, uint16_t k) const {
         for (uint16_t i = 0; i < _count; i++) {
             if (!_fits(_entries[i], cat, l) || (_entries[i].flags & kFlagPlayed)) continue;

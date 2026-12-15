@@ -160,6 +160,7 @@ class HubSync {
             case HubCmd::Kind::Mode:
             case HubCmd::Kind::QuizStart:
             case HubCmd::Kind::QuizLevel:
+            case HubCmd::Kind::QuizTime:
             case HubCmd::Kind::QuizReset:
             case HubCmd::Kind::GroupPick:
             case HubCmd::Kind::GroupNew:
