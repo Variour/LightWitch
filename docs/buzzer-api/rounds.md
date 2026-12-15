@@ -27,8 +27,10 @@ the bridge reports it.
   every answer key is free again (not with `firstOnly`, and not when center
   is an answer).
 - The keys light in the direction colours; the given one bright, the others
-  off. Right and wrong show on the ring and column after `round.reveal`.
-- Events: `input.choice`, `input.release`, `round.tally`.
+  off. Right and wrong show on the ring and column after
+  [`round.set`](commands.md#roundset) with `reveal`.
+- Events: [`input`](events.md#input) of type `choice` and `release`,
+  `round.tally`.
 
 ## `scale`: rate, estimate, agree
 
@@ -44,7 +46,7 @@ the bridge reports it.
 | `confirm` | boolean: Up and Down set, center gives the value, center again takes it back | false |
 | `anonymous`, `firstOnly` | boolean | false |
 
-- Events: `input.value`, `input.release`, `round.tally`.
+- Events: `input` of type `value` and `release`, `round.tally`.
 - With `start`, a player who never taps reports nothing: count them as
   `start` if the game wants that.
 - `start` goes only to a gateway that knows it. Every gateway that sends
@@ -58,22 +60,22 @@ the bridge reports it.
 `{"preset": "buzz"}` or, with answers for the player who answers,
 `{"preset": "buzz", "answers": 4}`
 
-- Everybody presses the big button; `input.buzz` comes per player with
-  `rank` and `ms`.
-- Pick who answers with `round.answering` (optionally with a time limit),
-  then rate with `round.winner` and `verdict`. With `answers`, the answering
-  player answers on the cross: `input.answer`.
+- Everybody presses the big button; an `input` of type `buzz` comes per
+  player with `rank` and `ms`.
+- Pick who answers with `round.set` `answering` (optionally with
+  `seconds`), then rate with `winner` and `verdict`. With `answers`, the
+  answering player answers on the cross: type `answer`.
 
 ## `letgo`: who holds out longest
 
-`{"preset": "letgo", "announce": true}`, then `round.open` (optionally with
-`startInMs` for a shared start after the open; or `startInMs` on
-`round.start` instead of `announce`).
+`{"preset": "letgo", "announce": true}`, then `round.set` with `open` true
+(optionally with `startInMs` for a shared start after the open; or
+`startInMs` on `round.start` instead of `announce`).
 
 - Players hold the big button before the start. Letting go after the start
-  reports `input.hold` with `state: "released"` and the moment `ms`.
-  Letting go before the start is `out`. A player still holding at
-  `round.close` stays `holding`.
+  reports an `input` of type `hold` with `state: "released"` and the
+  moment `ms`. Letting go before the start is `out`. A player still
+  holding when the round closes stays `holding`.
 - The game decides who wins.
 
 ## `move`: steering and racing games
@@ -84,12 +86,12 @@ the bridge reports it.
 |---|---|---|
 | `anonymous` | boolean: every player but the lead device under a pseudonym | false |
 
-- Every press of a direction key is one `input.key` event, in order per
-  player, with no auto-repeat. The game logic (positions, collisions,
+- Every press of a direction key is one `input` of type `key`, in order
+  per player, with no auto-repeat. The game logic (positions, collisions,
   winner) stays in your program.
 - Every player under a pseudonym (an anonymous round, or a player who chose
   anonymous) gets a colour mark: their buzzer's ring lights in it for the
-  whole round, and their `input.key` events carry it as `mark`, one colour
+  whole round, and their `key` inputs carry it as `mark`, one colour
   or two. Draw the player's figure in the same colours, so everyone finds
   their own. See [anonymity.md](anonymity.md#colour-marks-in-move).
 
@@ -98,8 +100,8 @@ the bridge reports it.
 `{"preset": "pick", "count": 24, "cols": 6}`
 
 For events with neutral buzzers that all look alike: every player picks an
-avatar, a figure of your game, before the game starts. Needs the gateway
-feature `avatar` (else `unsupported`).
+avatar, a figure of your game, before the game starts. A gateway with older
+firmware, without avatars, answers `unsupported`.
 
 | Option | Values | Default |
 |---|---|---|
@@ -113,23 +115,24 @@ feature `avatar` (else `unsupported`).
   centre key takes the avatar under it unless another player has it (the
   first one wins). The centre key on another free avatar swaps the
   player's avatar.
-- Every move and every take is one [`input.pick`](events.md#inputpick)
-  event: `at` is the avatar under the frame, `avatar` the player's own,
+- Every move and every take is one [`input`](events.md#input) of type
+  `pick`: `at` is the avatar under the frame, `avatar` the player's own,
   `mark` the frame's colours. Draw each frame in its `mark` colours: every
   buzzer's ring shows its mark for the whole round.
 - The avatar belongs to the player for the session, also when the number
   changes, and ends with `player.release` or the session. Players carry it
   as `avatar` (`player.joined`, `player.changed`, `state.get`). Set or take
-  it away yourself with [`player.avatar`](commands.md#playeravatar).
+  it away yourself with [`player.set`](commands.md#playerset).
 - What an avatar is (name, picture, figure) is up to your game. The buzzers
-  can show its colours: with [`avatar.looks`](commands.md#avatarlooks) the
+  can show its colours: with [`show`](commands.md#show) `looks` the
   column shows the look of the avatar under the frame during the round, and
   between rounds a buzzer whose player has an avatar lets its column breathe
   softly in that look.
 
 ## `pause`
 
-`{"preset": "pause"}`: no round; the buzzers rest. Same as `round.end`.
+`{"preset": "pause"}`: no round; the buzzers rest; this ends the running
+round.
 With `"ended": true` they show that a block of the game ended.
 
 ## `custom`: your own input rule
@@ -145,7 +148,7 @@ hundreds of players.
 
 | Field | Meaning |
 |---|---|
-| `type` | `choice`, `scale`, `buzz`, `letgo`, `move`: decides which events come (`input.choice`, `input.value`, `input.buzz`, `input.hold`, `input.key`) |
+| `type` | `choice`, `scale`, `buzz`, `letgo`, `move`: decides which inputs come (types `choice`, `value`, `buzz`, `hold`, `key`) |
 | `keys` | the keys that take part: `buzz`, `up`, `right`, `down`, `left`, `center` |
 | `input.mode` | `once` (the first key with a value gives it), `pick` (any key with a value, may change), `counter` (Up/Down count), `log` (every press, with type `move` only) |
 | `input.values` | key to value 1-254 (`once`, `pick`, `log`) |

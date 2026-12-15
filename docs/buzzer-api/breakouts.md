@@ -43,20 +43,20 @@ comes as [`breakout.changed`](events.md#breakoutchanged).
 
 The controlling client sets the plan:
 
-- [`breakout.start`](commands.md#breakoutstart) with `rooms` sets 1-8 rooms
+- [`breakout.set`](commands.md#breakoutset) with `rooms` sets 1-8 rooms
   with their players. With `split` `{count}` the bridge deals every player
   but the lead device at random into rooms `"1"` … `"count"` of equal size;
-  `split.players` deals those numbers instead. A new `breakout.start`
-  replaces the plan.
-- [`breakout.move`](commands.md#breakoutmove) moves one player into a room,
-  or into the plenum with `room` null.
+  `split.players` deals those numbers instead. A new plan replaces the one
+  before.
+- `breakout.set` with `player` and `room` moves one player into a room, or
+  into the plenum with `room` null.
 - [`breakout.end`](commands.md#breakoutend) brings everybody back into the
   plenum. Its reply and its `breakout.changed` list the rooms as they ended,
   with their reports, as `ended`.
 
 The plan keeps numbers. A player who joins later, or whose buzzer restarts
-or goes offline, is in the room its number is in; `player.renumber` takes the
-place along. A player who leaves the session (`player.left`) leaves its room
+or goes offline, is in the room its number is in; a new number from
+`player.set` takes the place along. A player who leaves the session (`player.left`) leaves its room
 too: a buzzer that gets the number later starts in the plenum.
 The lead device stays in the plenum unless a plan names it.
 
@@ -76,7 +76,7 @@ carry none.
 ## The client of a room
 
 A client binds itself to a room with `room` in [`hello`](commands.md#hello),
-or with [`control.take`](commands.md#controltake) `{room}`:
+also in a `hello` it sends again later:
 
 ```json
 {"id": 1, "cmd": "hello", "args": {"api": 1, "client": "game red", "role": "control", "room": "red"}}
@@ -92,10 +92,10 @@ The client of a room may send these commands for the players of its room:
 
 | Command | In the room |
 |---|---|
-| `direct.begin`, `direct.leds`, `direct.beat`, `direct.hold`, `direct.tilt`, `direct.end` | its players only; `direct.end` without `players` ends the room's players |
-| `scene.set`, `scene.clear`, `effect.play`, `sound.play` | `target` `"all"` (or none) means every player of the room but the lead device |
+| `direct.set` | its players only; `on` false without `players` ends the room's players; the reply lists the room's players in direct mode |
+| `show` with `layers`, `flash` or `pixels`, `sound.play` | `target` `"all"` (or none) means every player of the room but the lead device; avatar `looks` belong to the controlling client |
 | `breakout.report` | the result of its room |
-| `sim.press`, `sim.key`, `sim.tilt`, `sim.turn` | its players, by number |
+| `sim.key`, `sim.pose` | its players, by number |
 
 A player of another room gets `not_in_room`; any other command of the role
 `control` gets `not_allowed`. Rounds, the session and the plan belong to the
@@ -104,14 +104,13 @@ client that controls the bridge.
 What the client of a room gets:
 
 - `state.get` and the reply to `hello` carry `room`. `direct` lists the
-  players of its room, `tally` its room's counts, `waiting` is empty.
-- `bridge.status`, `control.changed`, `session.state`, `round.state`,
-  `breakout.changed`, `breakout.report`, `gateway.restarted` and the
-  `player.*` events in full, so it knows every player and the whole plan.
+  players of its room, `tally` its room's counts, `devices` is empty.
+- `bridge.status`, `session.state`, `round.state`, `breakout.changed` (with
+  every room's report) and the `player.*` events in full, so it knows every
+  player, who is in direct mode and the whole plan.
 - Inputs and other events about one player for the players of its room.
 - `round.tally` as `{round, room, answered, players, counts, complete}`,
-  the counts of its room; `direct.state` and `scene.state` with the players
-  of its room.
+  the counts of its room; `show.state` with the players of its room.
 
 With role `view` and `room` a client sees the same as the client of that
 room and sends nothing: a screen per room.
@@ -120,8 +119,8 @@ room and sends nothing: a screen per room.
 
 Direct mode belongs to the player and stays on when the player changes rooms:
 the client of the new room takes the player over as it is, with its beat,
-hold and tilt. After every plan change that moves a player in direct mode,
-`direct.state` comes again, so each room's client sees its list.
+hold and tilt. Each room's client finds its list from `breakout.changed`
+and the `direct` of [`player.changed`](events.md#playerchanged).
 
 Direct mode ends for a player who leaves a room with a client for the plenum
 or for a room without a client: those players are drawn by the controlling

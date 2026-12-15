@@ -26,7 +26,7 @@ JSON in UTF-8, one message per WebSocket frame, at most 64 KB. Three kinds:
 |---|---|---|
 | Command | client to bridge | `{"id": 7, "cmd": "round.start", "args": {"preset": "choice"}}` |
 | Reply | bridge to that client | `{"re": 7, "ok": true, "data": {…}}` or `{"re": 7, "ok": false, "error": {"code": "bad_args", "message": "…"}}` |
-| Event | bridge to every client | `{"ev": "input.choice", "t": 51230, "data": {…}}` |
+| Event | bridge to every client | `{"ev": "input", "t": 51230, "data": {"type": "choice", …}}` |
 
 - `id` is a number or a string of your choice; the reply carries it as `re`.
   Replies to one client come in the order of its commands.
@@ -35,8 +35,8 @@ JSON in UTF-8, one message per WebSocket frame, at most 64 KB. Three kinds:
   `{"code": "bad_field", "message": "…", "field": "keys"}`. See
   [Commands](commands.md#errors) for the codes.
 - `t` is the bridge's clock in ms since it started.
-- A client ignores fields it does not know. Version 1 grows only by new
-  fields, events and commands.
+- A client ignores fields it does not know. From release 1.0 on, version 1
+  grows only by new fields, events and commands.
 
 ## Hello and roles
 
@@ -54,10 +54,11 @@ connects late starts from the same picture as everybody else.
 | `view` (default) | read the state and get every event: screens, monitors, logs |
 | `control` | run the game: sessions, rounds, the simulator |
 
-One client controls the bridge at a time. A second `hello` with role
-`control`, or `control.take`, gets `control_taken` while another client
-controls; with `"force": true` it takes over, and every client gets
-`control.changed`. Control frees up when its client disconnects; buzzers in
+One client controls the bridge at a time. A `hello` with role `control`
+gets `control_taken` while another client controls; with `"force": true`
+it takes over, and every client gets a
+[`bridge.status`](events.md#bridgestatus) with the new `control`. A
+client sends `hello` again to change its role. Control frees up when its client disconnects; buzzers in
 direct mode then leave it (see [direct mode](direct.md)).
 
 During a breakout, a client with `room` in `hello` controls (role
@@ -66,7 +67,7 @@ commands for them, see [Breakouts](breakouts.md#the-client-of-a-room).
 
 ## HTTP
 
-Every command except `hello` and `control.take` also works as a single HTTP
+Every command except `hello` also works as a single HTTP
 request. HTTP commands act with the role `control` and get `control_taken`
 (409) while a WebSocket client controls the bridge.
 

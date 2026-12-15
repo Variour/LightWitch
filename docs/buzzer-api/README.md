@@ -49,9 +49,9 @@ is internal and may change with the firmware. Build on the Buzzer API.
   is open, by itself or one by one with `player.admit`
   ([Admission](commands.md#admission)).
 - **Lead device**: a buzzer with the teacher role. Its keys arrive as
-  `input.action` events and never count as answers.
+  `input` events with `source` `lead` and never count as answers.
 - **Visible or anonymous**: every player plays visibly unless they choose
-  otherwise. While the presenter asks (`session.ask`), each player chooses
+  otherwise. While the presenter asks (`session.set` with `ask`), each player chooses
   with Up (play with the device's name) or Down (play anonymously). The
   session's anonymity mode decides whether the computer keeps anonymous
   answers hidden (`hidden`, the default) or never learns who gave them

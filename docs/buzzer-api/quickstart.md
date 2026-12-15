@@ -31,8 +31,7 @@ curl -X POST http://127.0.0.1:8737/v1/cmd/session.open
 curl -X POST http://127.0.0.1:8737/v1/cmd/sim.crowd -d '{"minMs":500,"maxMs":4000}'
 curl -X POST http://127.0.0.1:8737/v1/cmd/round.start -d '{"preset":"choice","answers":4}'
 sleep 5
-curl -X POST http://127.0.0.1:8737/v1/cmd/round.close
-curl -X POST http://127.0.0.1:8737/v1/cmd/round.reveal -d '{"correct":"right"}'
+curl -X POST http://127.0.0.1:8737/v1/cmd/round.set -d '{"open":false,"reveal":"right"}'
 curl http://127.0.0.1:8737/v1/state
 ```
 
@@ -59,7 +58,7 @@ ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.re !== undefined && !m.ok) console.error(m.error);
   if (m.ev === 'player.joined') console.log(`player ${m.data.number} joined`);
-  if (m.ev === 'input.choice') console.log(`player ${m.data.player}: answer ${m.data.answer}`);
+  if (m.ev === 'input' && m.data.type === 'choice') console.log(`player ${m.data.player}: answer ${m.data.answer}`);
   if (m.ev === 'round.tally') console.log('answers so far', m.data.counts, `${m.data.answered}/${m.data.players}`);
 };
 
@@ -79,7 +78,7 @@ async def main():
         await ws.send(json.dumps({"id": 3, "cmd": "round.start", "args": {"preset": "buzz"}}))
         async for text in ws:
             m = json.loads(text)
-            if m.get("ev") == "input.buzz":
+            if m.get("ev") == "input" and m["data"]["type"] == "buzz":
                 print("first:", m["data"]["player"])
                 break
 
@@ -95,5 +94,5 @@ or `--port /dev/ttyACM0` (Linux). Your game does not change.
 
 A real buzzer joins when login is open and its player presses the big
 button and plays visibly. To let players choose Up (play with name) or Down
-(anonymously), send `session.ask` with `{"on": true}`, see
+(anonymously), send `session.set` with `{"ask": true}`, see
 [Anonymity](anonymity.md#choosing).
