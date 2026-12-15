@@ -158,6 +158,33 @@ inline void renderCountdown(const Participant& p, uint32_t now, Rgb* px) {
 // free answer keys glow white at kLevelFree, the given answer shows like a
 // chosen answer. Time over without an answer: ring and column in kWrongRgb,
 // after kAnswerOverMs the column alone.
+// Melden (owner, 2026-12-15): while it is open the ring glows faint
+// yellow (raise the hand with the big button). A raised hand lights the
+// ring white until the bridge confirms it, then yellow; the hand next in
+// line lights the column yellow too. Called on: ring and column green until
+// the turn moves on. The centre key held takes the hand down.
+inline void renderRaise(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    Rgb yellow = colorRgb(Color::Yellow);
+    if (p.calledMe()) {
+        Rgb green = colorRgb(Color::Green);
+        fillRing(kZones, px, green);
+        fillColumn(kZones, px, kZones.columnCount, green);
+        return;
+    }
+    if (p.value() != kNoValue) {
+        if (!p.confirmed()) {
+            fillRing(kZones, px, colorRgb(Color::White));
+            return;
+        }
+        fillRing(kZones, px, yellow);
+        if (p.raisePlace() == 1) fillColumn(kZones, px, kZones.columnCount, yellow);
+        return;
+    }
+    if (r.phase == Phase::Open && r.startKnown && !p.beforeStart(now))
+        fillRing(kZones, px, scaleRgb(yellow, kLevelDimmed));
+}
+
 inline void renderAnswering(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
@@ -1098,6 +1125,10 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                 break;
             }
             case RoundType::Race: {
+                if (r.raise) {
+                    renderRaise(p, now, px);
+                    break;
+                }
                 bool winner = r.winner != 0 && r.winner == p.number();
                 if (winner && r.winnerWrong) {
                     fillColumn(kZones, px, kZones.columnCount, kWrongRgb);

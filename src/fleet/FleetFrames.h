@@ -39,10 +39,16 @@ struct __attribute__((packed)) FleetStatusMsg {
     // (docs/techlog.md); zero (seq 0) from older firmware, which sends the
     // frame without it (kStatusLenNoPower bytes).
     energy::Report power;
+    // Since 2026-12-15 (LightWitch #603): the running number 1-255 of the
+    // device's last help mark while it is younger than kHelpReportMs, else
+    // 0. Older firmware sends the frame without it (kStatusLenNoHelp).
+    uint8_t help;
 };
-static_assert(sizeof(FleetStatusMsg) == 32, "FleetStatusMsg layout");
+static_assert(sizeof(FleetStatusMsg) == 33, "FleetStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(FleetStatusMsg, power);
 static_assert(kStatusLenNoPower == 20, "FleetStatusMsg before the power report");
+static constexpr size_t kStatusLenNoHelp = offsetof(FleetStatusMsg, help);
+static_assert(kStatusLenNoHelp == 32, "FleetStatusMsg before the help mark");
 
 enum class Op : uint8_t {
     Update = 1,  // arg: Source; pr: PR number for Source::Pr

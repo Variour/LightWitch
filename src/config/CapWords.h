@@ -38,12 +38,15 @@ static constexpr uint32_t kSound = 1u << 10;
 static constexpr uint32_t kBattery = 1u << 11;
 static constexpr uint32_t kVibration = 1u << 12;
 static constexpr uint32_t kMotor = 1u << 13;
-static constexpr uint8_t kWordCount = 14;
+// The device marks a problem or calls for help (owner, 2026-12-15, #603):
+// R1 on rev 2, Up + Down held on rev 1.
+static constexpr uint32_t kHelp = 1u << 14;
+static constexpr uint8_t kWordCount = 15;
 
 inline const char* word(uint8_t bit) {
     static const char* const kWords[kWordCount] = {
-        "keys", "buzz",    "side",  "hall",  "tilt",    "ring",      "column",
-        "dot",  "display", "touch", "sound", "battery", "vibration", "motor"};
+        "keys",    "buzz",  "side",  "hall",    "tilt",      "ring",  "column", "dot",
+        "display", "touch", "sound", "battery", "vibration", "motor", "help"};
     return bit < kWordCount ? kWords[bit] : nullptr;
 }
 
@@ -65,7 +68,7 @@ static constexpr uint8_t kEquipSide = 1;
 // The capabilities of a board with this equipment. touch: the hub's touch
 // chip answered.
 inline uint32_t maskFor(uint8_t board, const Equipment& e, bool touch) {
-    const uint32_t buzzer = kKeys | kBuzz | kTilt | kRing | kColumn | kDot | kBattery;
+    const uint32_t buzzer = kKeys | kBuzz | kTilt | kRing | kColumn | kDot | kBattery | kHelp;
     switch (board) {
         case kBoardBuzzerRev1:
             return buzzer | (e.side ? kSide : 0);

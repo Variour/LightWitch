@@ -73,7 +73,7 @@ as `buzzerboard-rev1` without `side`.
 |---|---|---|---|---|---|
 | 0 | `keys` | direction cross with centre key: `up`, `right`, `down`, `left`, `enter` | yes | yes | no |
 | 1 | `buzz` | buzz key `buzz` | yes | yes | no |
-| 2 | `side` | side keys `l1`, `l2`, `r1`, `r2` as game keys | when equipped | yes | no |
+| 2 | `side` | side keys `l1`, `l2`, `r2` as game keys (`r1` is the help key) | when equipped | yes | no |
 | 3 | `hall` | `l1` and `l2` also report travel 0-255 | no | yes | no |
 | 4 | `tilt` | orientation sensor | yes | yes | no |
 | 5 | `ring` | LED ring | yes | yes | no |
@@ -85,6 +85,7 @@ as `buzzerboard-rev1` without `side`.
 | 11 | `battery` | battery with level | yes | yes | S3 only |
 | 12 | `vibration` | vibration motor | when equipped | when equipped | no |
 | 13 | `motor` | stepper motor | when equipped | when equipped | no |
+| 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
 
 Key names are the same on every board, after the rev 2 layout. Hall keys
 also send presses, so a game that does not read travel uses them like

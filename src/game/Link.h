@@ -329,6 +329,19 @@ class Link : public Bridge::Listener {
         _enqueue(d);
     }
 
+    // A member's help mark (owner, 2026-12-15, #603): once per running number.
+    void onHelp(uint16_t n, const uint8_t* mac, uint8_t seq) override {
+        if (!_gameOpen()) return;
+        JsonDocument d;
+        _head(d, "game", "help", ReqId{});
+        char m[18];
+        formatMac(mac, m);
+        d["n"] = n;
+        d["mac"] = m;
+        d["seq"] = seq;
+        _enqueue(d);
+    }
+
     void onAdmitted(const ReqId& id, const uint8_t* mac, uint16_t n) override {
         if (!_gameOpen()) return;
         JsonDocument d;
@@ -856,6 +869,7 @@ class Link : public Bridge::Listener {
         d["round"] = s.round;
         d["seq"] = s.seq;
         d["type"] = _bridge->roundModel().pick ? "pick" : kRoundTypeNames[(uint8_t)s.type];
+        if (_bridge->roundModel().raise) d["raise"] = true;
         if (s.type == RoundType::Idle)
             d["phase"] = nullptr;
         else
@@ -1040,6 +1054,9 @@ class Link : public Bridge::Listener {
             // "room": invites carry the room colour, the session line names it
             // (`color`), a buzz press joins the nearest room (2026-12-10).
             caps.add("room");
+            // "raise": Melden rounds (`raise` in `game round`) and help marks
+            // as `game help` lines (2026-12-15).
+            caps.add("raise");
             if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
@@ -1602,6 +1619,25 @@ class Link : public Bridge::Listener {
                 return false;
             }
             c.ended = ended.as<bool>();
+        }
+
+        // raise (absent = false, owner 2026-12-15): Melden, a race round
+        // where the big button raises the hand and the centre key held takes
+        // it down; `game answering` calls a device on. Only buzz, without
+        // answer keys and firstOnly.
+        JsonVariantConst raise = o["raise"];
+        if (!raise.isUnbound()) {
+            if (!raise.is<bool>()) {
+                _badField(id, cmd, "raise", "raise must be a boolean");
+                return false;
+            }
+            if (raise.as<bool>() &&
+                (c.type != RoundType::Race || c.keyMask != (uint16_t)(1u << (uint8_t)Key::Buzz) ||
+                 c.firstOnly || !o["input"].isUnbound())) {
+                _badField(id, cmd, "raise", "only for race with keys buzz alone");
+                return false;
+            }
+            c.raise = raise.as<bool>();
         }
 
         // openInMs

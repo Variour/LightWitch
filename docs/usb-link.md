@@ -1477,7 +1477,7 @@ The beat of a device in direct mode, timed and rated on the device.
 - Every key hold fills the column white while it is held (owner,
   2026-12-15), in two lengths: 1 s for the centre key taking an answer back,
   a teacher device's command and R2 bringing the configured brightness back;
-  3 s for Buzz + centre key leaving the session, L1 + R1 opening the
+  3 s for Buzz + centre key leaving the session, L1 + R2 opening the
   maintenance AP and the power key switching off on battery. In a session it
   fills in reading direction, otherwise from LED1. When a hold goes off the
   column shows white for 0.3 s; switching off blanks the LEDs instead.
@@ -1560,7 +1560,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   and not reported as an error (up to 4.25 V).
 - `ap`: the maintenance AP (SSID = device name, password = the AP password
   from the device config) for `minutes` (1-60, default 10), on the current
-  radio channel. Buzzerboard only; it has no fallback AP. Holding L1 + R1 for
+  radio channel. Buzzerboard only; it has no fallback AP. Holding L1 + R2 for
   3 s in active state opens it for 10 minutes as well. While it is open the
   status LED pulses blue slowly.
 - `look`: the device's own colours on the score column, 24 `"#rrggbb"`

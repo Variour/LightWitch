@@ -140,6 +140,12 @@ static constexpr uint32_t kStatusPeriodMs = 15000;    // fixed v0: status about 
 static constexpr uint32_t kStatusJitterMs = 1500;
 static constexpr uint32_t kAdmittedShowMs = 2000;       // fixed v0: ring green for 2 s
 static constexpr uint32_t kLeaveComboMs = kLongHoldMs;  // proposal 14: BUZZ + ENTER held
+// The help key (owner, 2026-12-15, #603, src/fleet/HelpKey.h): the status
+// carries a mark's running number this long; in a session a member sends a
+// QuizStatus at once and kHelpRepeats more, kHelpRepeatMs apart.
+static constexpr uint32_t kHelpReportMs = 60000;
+static constexpr uint8_t kHelpRepeats = 2;
+static constexpr uint32_t kHelpRepeatMs = 400;
 // Owner (2026-12-10): a member switched off or leaving with the combination
 // says goodbye with this many statuses at once (kByeOff, kByeLeave).
 static constexpr uint8_t kByeRepeats = 3;

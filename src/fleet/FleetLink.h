@@ -228,7 +228,7 @@ class FleetLink : public game::Link::Extension {
             "\"bat\":%s,\"vbat\":%s,\"chg\":\"%s\",\"target\":\"%s\",\"usb\":%s,"
             "\"usbData\":%s,\"ibat\":%s,\"used\":%s,"
             "\"wifi\":%s,\"fw\":\"%08lx\",\"upd\":\"%s\",\"pct\":%u,\"updErr\":\"%s\",\"err\":%u,"
-            "\"rssi\":%d,\"age\":%lu}\n",
+            "\"help\":%u,\"rssi\":%d,\"age\":%lu}\n",
             mac, n, _name(kStateNames, 3, s.state), bat, vbat, _name(kChargeNames, 5, s.charge),
             _name(kTargetNames, 2, s.target), _b(s.flags & kFlagUsb), _b(s.flags & kFlagUsbData),
             ibat, used, _b(s.flags & kFlagWifi), (unsigned long)s.fw,
@@ -236,7 +236,7 @@ class FleetLink : public game::Link::Extension {
             s.updateError == (uint8_t)UpdateError::None
                 ? ""
                 : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),
-            s.errors, e.rssi, (unsigned long)age);
+            s.errors, s.help, e.rssi, (unsigned long)age);
     }
 
     // A FleetInfo a device sent (the answer to most device ops, or op info):

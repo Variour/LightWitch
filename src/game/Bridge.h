@@ -68,6 +68,13 @@ class Bridge {
             (void)mac;
             (void)off;
         }
+        // A member's help mark (owner, 2026-12-15, #603): its running number
+        // 1-255, once per number and device.
+        virtual void onHelp(uint16_t n, const uint8_t* mac, uint8_t seq) {
+            (void)n;
+            (void)mac;
+            (void)seq;
+        }
     };
 
     // Per device number, the latest value of the running round and the last status.
@@ -110,6 +117,7 @@ class Bridge {
         bool dirtyPick;   // pick round: frame or avatar changed since the last `pick` line
         uint32_t seenAt;  // bridge time of its last frame (hub display)
         bool off;         // said goodbye switched off (kByeOff), until heard again
+        uint8_t help;     // running number of its last help mark passed on, 0 = none
     };
 
     // A key press of a move round waiting for its USB line.
@@ -168,6 +176,9 @@ class Bridge {
         uint8_t pickCols = 0;
         bool hasShow = false;  // link field `show`: sent as QuizShow
         QuizShowMsg show{};    // header filled at send
+        // Melden (owner, 2026-12-15): a race round where the big button
+        // raises the hand (QuizState kState2Raise).
+        bool raise = false;
     };
 
     // Devices a scene or a flash is for: every device but the teacher
@@ -432,6 +443,7 @@ class Bridge {
             r.pickCols = r.pick ? c.pickCols : 0;
             r.hasShow = c.hasShow;
             if (c.hasShow) r.show = c.show;
+            r.raise = c.raise && c.type == RoundType::Race;
             // A scene lasts until the next round other than idle.
             if (r.type != RoundType::Idle) _clearLooks();
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
@@ -452,6 +464,7 @@ class Bridge {
             c.anonymous != r.anonymous || c.ended != r.ended || !_sameInput(c, r) ||
             c.tilt != r.tilt || c.hasStart != r.hasStart || c.start != r.start ||
             !_sameShow(c, r) || (c.pick && c.type == RoundType::Move) != r.pick ||
+            (c.raise && c.type == RoundType::Race) != r.raise ||
             (r.pick && (c.pickCount != r.pickCount || c.pickCols != r.pickCols)))
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
@@ -478,6 +491,14 @@ class Bridge {
         if (r.type != RoundType::Race) return Err::BadPhase;
         if (n == 0) ms = 0;
         if (n == r.answering && ms == r.answerMs) return Err::None;
+        // Melden: the device called on puts its hand down; the others keep
+        // their places and may raise theirs meanwhile.
+        if (r.raise && n != 0 && n <= _maxNumber && _raised(_devs[n])) {
+            Device& dv = _devs[n];
+            dv.value = kNoValue;
+            dv.arr = 0;
+            _setDirtyValue(n);
+        }
         r.answering = n;
         r.answerMs = ms;
         r.answerAt = now;
@@ -1054,8 +1075,20 @@ class Bridge {
         bool pick = false;  // a move round where each frame picks an avatar
         uint8_t pickCount = 0;
         uint8_t pickCols = 0;
+        bool raise = false;  // Melden (kState2Raise)
     };
     const RoundModel& roundModel() const { return _round; }
+
+    // Melden: device n's place in line, 1 = next; 0 = its hand is down.
+    uint16_t raisePlace(uint16_t n) const {
+        if (!_round.raise || n < 1 || n > _maxNumber) return 0;
+        const Device& d = _devs[n];
+        if (!_raised(d)) return 0;
+        uint16_t place = 1;
+        for (uint16_t k = 1; k <= _maxNumber; k++)
+            if (k != n && _raised(_devs[k]) && _devs[k].arr < d.arr) place++;
+        return place;
+    }
 
     StateInfo stateInfo(uint32_t now) const {
         StateInfo s{};
@@ -1605,7 +1638,7 @@ class Bridge {
         m.scaleMin = _round.min;
         m.scaleMax = _round.max;
         m.scaleLook = _round.look;
-        m.spare = 0;
+        m.flags2 = _round.raise ? kState2Raise : 0;
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);
@@ -1630,6 +1663,8 @@ class Bridge {
                 const Device& dv = _devs[first + i];
                 if (move)
                     m.echo[i] = dv.keySeq;
+                else if (_round.raise)
+                    m.echo[i] = _raiseEcho((uint16_t)(first + i));
                 else
                     m.echo[i] = !dv.hasValue     ? kNoValue
                                 : dv.answerTaken ? (uint8_t)(kEchoAnswer | dv.value)
@@ -1764,9 +1799,15 @@ class Bridge {
         // firstOnly: the first value stays, with its time.
         if (_round.firstOnly && dv.hasValue) return;
         if (dv.hasValue && !dv.vseqReset && !seq8Newer(m.valueSeq, dv.vseq)) return;
+        // Melden: the device called on raises no hand while it has the turn.
+        if (_round.raise && n == _round.answering && m.value != kNoValue) return;
         // The teacher device answers to show the round; it takes no place in
-        // the arrival order (owner, 2026-12-07).
-        if (!dv.hasValue) dv.arr = dv.teacher ? 0 : ++_arrivals;
+        // the arrival order (owner, 2026-12-07). Melden: a hand raised again
+        // goes to the end of the line, a hand down has no place.
+        if (!dv.hasValue || (_round.raise && dv.value == kNoValue))
+            dv.arr = dv.teacher || (_round.raise && m.value == kNoValue) ? 0 : ++_arrivals;
+        else if (_round.raise && m.value == kNoValue)
+            dv.arr = 0;
         dv.hasValue = true;
         dv.vseqReset = false;
         dv.value = m.value;
@@ -1950,6 +1991,11 @@ class Bridge {
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
         _setDirtyDevice(n);
+        // A help mark (#603): each running number once.
+        if (m.help != 0 && m.help != dv.help) {
+            dv.help = m.help;
+            if (_listener) _listener->onHelp(n, m.mac, m.help);
+        }
         if (_round.pick && !dv.at) {
             _placeFrame(n);
             _markStateChanged(_rxNow);
@@ -2095,6 +2141,20 @@ class Bridge {
         dv.mark = kNoMark;
         dv.at = 0;
         clearDirtyPick(n);
+    }
+
+    // Melden: a hand up (not the teacher device, which takes no place).
+    static bool _raised(const Device& d) { return d.hasValue && d.value != kNoValue && d.arr != 0; }
+
+    // Melden: the echo of device n: its place in line (1 = next, at most
+    // kRaisePlaceMax), the value of the teacher device, kNoValue for a hand
+    // down.
+    uint8_t _raiseEcho(uint16_t n) const {
+        const Device& d = _devs[n];
+        if (!d.hasValue || d.value == kNoValue) return kNoValue;
+        if (!_raised(d)) return d.value;
+        uint16_t p = raisePlace(n);
+        return (uint8_t)(p > kRaisePlaceMax ? kRaisePlaceMax : p);
     }
 
     void _clearDevice(uint16_t n) {
