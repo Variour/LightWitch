@@ -110,7 +110,7 @@ examples fill gaps and serve demos.
 | Sitzung | session | `session` | everything from the start to the end, with its login and its rounds |
 | Anmeldung | login | `login` | players join with a key press |
 | Runde | round | `round` | one question or task with its answers |
-| Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position |
+| Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position, Video begleiten |
 | Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Eigene Fragen | own questions | | questions the presenter writes |
@@ -120,6 +120,9 @@ examples fill gaps and serve demos.
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
 | Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |
+| Video begleiten | follow a video | `video` | a round as long as a video: every press of the Großer Knopf marks the moment of the video (owner, 2026-12-15) |
+| Zeitkurve | time curve | | the result of Video begleiten: how many players pressed in each stretch of the video, and per topic of the Videoskript |
+| Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
 | Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right; the target of a Skala or Schätzen |
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer or only at the hub |
