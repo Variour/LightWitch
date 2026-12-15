@@ -1,6 +1,7 @@
 #include "BoardProfile.h"
 
 #include "../buttons/ButtonRoles.h"
+#include "../buttons/HallPins.h"
 
 // BOARD_BUZZERBOARD compiles the Buzzerboard detection and profile into the
 // Buzzerboard images only: rev 1 in the esp32c5 env, rev 2 in the esp32c6 env
@@ -118,7 +119,8 @@ constexpr uint8_t kLedDataPin = 8;
 // the LEDs dark and at the cap on a 500 mA USB port.
 constexpr uint16_t kLedCurrentLimitMa = 300;
 #endif
-static_assert(sizeof(kKeys) / sizeof(kKeys[0]) <= MAX_BUTTONS,
+static_assert(sizeof(kKeys) / sizeof(kKeys[0]) + (hall::kBoardHasHall ? hall::kKeyCount : 0) <=
+                  MAX_BUTTONS,
               "MAX_BUTTONS must cover every Buzzerboard key");
 using game::kLedCount;
 
@@ -222,6 +224,16 @@ bool applyBoardProfile(DeviceConfig& cfg) {
             b.onShortPress.params.numberValue =
                 strcmp(k.role, ButtonRole::UP) == 0 ? kBrightnessStep : -kBrightnessStep;
         }
+    }
+    // Hall keys (rev 2: L1 and L2, src/buttons/HallPins.h): pin = key index.
+    for (uint8_t h = 0; hall::kBoardHasHall && h < hall::kKeyCount; h++) {
+        ButtonHardwareConfig& b = cfg.buttons[i++];
+        b = ButtonHardwareConfig{};
+        strlcpy(b.name, hall::kName[h], sizeof(b.name));
+        strlcpy(b.role, hall::kRole[h], sizeof(b.role));
+        b.pin = h;
+        b.viaHall = true;
+        b.exists = true;
     }
     return true;
 }

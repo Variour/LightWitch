@@ -191,6 +191,7 @@ void serializeButton(JsonObject o, const ButtonHardwareConfig& b) {
     o["pin"] = b.pin;
     o["activeLow"] = b.activeLow;
     o["viaExpander"] = b.viaExpander;
+    o["viaHall"] = b.viaHall;
     o["role"] = b.role;
     o["exists"] = b.exists;
     serializeButtonAction(o["onShortPress"].to<JsonObject>(), b.onShortPress);
@@ -203,6 +204,7 @@ void deserializeButton(JsonVariant o, ButtonHardwareConfig& b) {
     b.pin = o["pin"] | (uint8_t)0;
     b.activeLow = o["activeLow"] | true;
     b.viaExpander = o["viaExpander"] | false;
+    b.viaHall = o["viaHall"] | false;
     strlcpy(b.role, o["role"] | "", sizeof(b.role));
     b.exists = o["exists"] | false;
     b.onShortPress = deserializeButtonAction(o["onShortPress"], b.onShortPress);
@@ -966,8 +968,8 @@ bool Config::isPinInUse(uint8_t pin, int8_t excludeButtonIndex, int8_t excludeSo
         // A button's pin only occupies the ESP32 GPIO address space when it's
         // a direct pin — on the device expander it's a pin index in a
         // separate space (see IoExpanderChip) and must not be cross-checked
-        // against real GPIOs.
-        if (b.exists && !b.viaExpander && b.pin == pin) return true;
+        // against real GPIOs. A Hall key's pin is its key index.
+        if (b.exists && !b.viaExpander && !b.viaHall && b.pin == pin) return true;
     }
     if (pin != PIN_UNUSED) {
         for (uint8_t i = 0; i < MAX_SOUNDS; i++) {

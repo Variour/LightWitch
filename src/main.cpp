@@ -20,6 +20,9 @@
 #include "automations/AutomationManager.h"
 #include "battery/BatteryMonitor.h"
 #include "buttons/ButtonManager.h"
+#ifdef BOARD_BUZZERBOARD
+#include "buttons/HallKeys.h"
+#endif
 #include "config/BoardProfile.h"
 #include "config/Config.h"
 #include "config/HostName.h"
@@ -138,6 +141,11 @@ static SceneSyncManager* sceneSync = nullptr;
 static PlaylistSyncManager* playlistSync = nullptr;
 static ActionExecutor actionExecutor;
 static ButtonManager buttonManager;
+#ifdef BOARD_BUZZERBOARD
+// The shoulder keys L1/L2 of Buzzerboard rev 2 (docs/hall-keys.md); no
+// sensor on rev 1.
+static HallKeys hallKeys;
+#endif
 static AutomationManager automationManager;
 static EventLog* eventLog = nullptr;
 static BatteryMonitor battery;
@@ -877,6 +885,11 @@ void setup() {
         Wire.begin(Config::get().i2cSdaPin, Config::get().i2cSclPin);
         Logger::i("[sys] I2C bus: sda=GPIO%d scl=GPIO%d", Config::get().i2cSdaPin,
                   Config::get().i2cSclPin);
+#ifdef BOARD_BUZZERBOARD
+        // The Hall keys sit on this bus; ButtonManager reads them as L1/L2.
+        if (hall::kBoardHasHall && boardDetected() && hallKeys.begin(Wire))
+            buttonManager.setHallReader([](uint8_t key) { return hallKeys.down(key); });
+#endif
     }
 
     // Charger / LED rail / ship mode (boards with a BQ25628), right after the
@@ -1146,6 +1159,41 @@ void setup() {
     if (soundPlayer.has()) {
         fio.setVolume = [](uint8_t v) { soundPlayer.setVolume(v); };
         fio.locate = [](uint32_t ms) { soundPlayer.locate(ms, millis()); };
+        // `test sound` (docs/usb-link.md).
+        fio.hallSound.playTest = [](const sound::Step* steps, uint8_t count, uint8_t volume,
+                                    bool eq) {
+            return soundPlayer.playTest(steps, count, volume, eq);
+        };
+        fio.hallSound.endTest = []() { soundPlayer.endTest(); };
+        fio.hallSound.volume = []() { return soundPlayer.volume(); };
+    }
+#endif
+#ifdef BOARD_BUZZERBOARD
+    // `test hall`, `hall-cal` (docs/usb-link.md, docs/hall-keys.md).
+    if (hallKeys.count() > 0) {
+        fio.hallSound.hallPresent = [](uint8_t key) { return hallKeys.present(key); };
+        fio.hallSound.hallRead = [](uint8_t key, fleet::HallSoundTest::HallReading& r) {
+            if (!hallKeys.present(key)) return false;
+            const HallKeys::Sample& s = hallKeys.sample(key);
+            r.raw[0] = s.raw.x;
+            r.raw[1] = s.raw.y;
+            r.raw[2] = s.raw.z;
+            r.seq = s.seq;
+            r.travel = hallKeys.travel(key);
+            r.down = hallKeys.down(key);
+            return true;
+        };
+        fio.hallSound.rangeMt = [](uint8_t key) { return hallKeys.rangeMt(key); };
+        fio.hallSound.calibration = [](uint8_t key, hall::Calibration& c) {
+            if (!hallKeys.calibrated(key)) return false;
+            c = hallKeys.calibration(key);
+            return true;
+        };
+        fio.hallSound.storeCal = [](uint8_t key, const hall::Calibration& c) {
+            return hallKeys.store(key, c);
+        };
+        fio.hallSound.clearCal = [](uint8_t key) { return hallKeys.clear(key); };
+        fio.beforeDeepSleep = []() { hallKeys.sleep(); };
     }
 #endif
     fio.keysEnabled = [](bool enabled) {
@@ -2205,6 +2253,9 @@ void loop() {
         }
     }
     if (!_otaActive && backgroundTick) {
+#ifdef BOARD_BUZZERBOARD
+        hallKeys.tick(now);  // the Hall keys before ButtonManager reads them
+#endif
         buttonManager.tick();
         if (!radioIdle) {
             sceneSync->tick();
