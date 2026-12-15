@@ -75,7 +75,11 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const HEX = /^#[0-9a-f]{6}$/i;
 const color = (c, fallback) => (typeof c === 'string' && HEX.test(c) ? c : fallback);
 
-// Relative luminance 0..1 of #rrggbb.
+/**
+ * Relative luminance 0..1 of #rrggbb.
+ * @param {string} hex
+ * @returns {number}
+ */
 export function luminance(hex) {
   const n = parseInt(hex.slice(1), 16);
   return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
@@ -83,7 +87,12 @@ export function luminance(hex) {
 const isDark = (hex) => luminance(hex) < 0.5;
 const palette = (ground) => KEY_COLORS[isDark(ground) ? 'dark' : 'light'];
 
-// The colour of a key on a ground: keyColor('up', '#0f2557') -> '#35d07f'.
+/**
+ * The colour of a key on a ground: keyColor('up', '#0f2557') -> '#35d07f'.
+ * @param {string} part
+ * @param {string} [ground]
+ * @returns {string | null}
+ */
 export function keyColor(part, ground = LOOK.paper) {
   return palette(color(ground, LOOK.paper))[part] || null;
 }
@@ -166,6 +175,9 @@ function mark(part, colors, look, ink) {
  *   idPrefix prefix for the id attributes
  *   title    accessible name
  * look: LOOK, partly or whole.
+ * @param {Record<string, any>} [state]
+ * @param {Record<string, any>} [look]
+ * @returns {string}
  */
 export function buzzerSvg(state = {}, look = {}) {
   const L = lookOf(look);
@@ -343,6 +355,9 @@ export function buzzerSvg(state = {}, look = {}) {
  * The Kreuz alone, for key mappings next to a screen or a slide.
  * state: { keys, ground, size (px, default 240), ids, idPrefix, title }; keys
  * missing from state.keys are on, so the plain cross shows all five colours.
+ * @param {Record<string, any>} [state]
+ * @param {Record<string, any>} [look]
+ * @returns {string}
  */
 export function crossSvg(state = {}, look = {}) {
   const L = lookOf(look);
@@ -367,6 +382,10 @@ export function crossSvg(state = {}, look = {}) {
  * keySvg('up'), keySvg('enter', { state: 'off' }), keySvg('buzz').
  * options: { state 'on' | 'off' | 'chosen', ground, size (CSS length), title }.
  * Direction keys and the Mitte show their cap, buzz the big button with its ring.
+ * @param {string} part
+ * @param {Record<string, any>} [options]
+ * @param {Record<string, any>} [look]
+ * @returns {string}
  */
 export function keySvg(part, options = {}, look = {}) {
   const L = lookOf(look);
