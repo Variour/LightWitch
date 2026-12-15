@@ -53,7 +53,7 @@ constexpr uint16_t hex565(uint32_t c) {
 // draws. The loop hands over its view with publish() and takes the commands
 // with popCmd(); the UI draws from its own copy of the view.
 //
-// The frame is drawn into a PSRAM canvas; only the bands of rows that
+// The frame is drawn into a PSRAM canvas; only the bands of rows whose hash
 // changed since the last frame go out over SPI.
 
 // The frame's canvas. Filled areas go row by row: the canvas sits in PSRAM,
@@ -92,13 +92,10 @@ class HubUi {
     bool begin() {
         _board.begin();
         _frame = new RowCanvas(HubBoard::kWidth, HubBoard::kHeight);
-        size_t bytes = (size_t)HubBoard::kWidth * HubBoard::kHeight * 2;
-        _last = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-        if (!_frame || !_frame->getBuffer() || !_last) {
+        if (!_frame || !_frame->getBuffer()) {
             Logger::e("[disp] no memory for the frame");
             return false;
         }
-        memset(_last, 0xA5, bytes);  // first frame goes out in full
         _px = _frame->getBuffer();
         _text.begin(_px, W, H);
         {
@@ -186,14 +183,16 @@ class HubUi {
         _statsAt = now;
         if (!_started) return;
         // Per frame: drawing, pushing; per change of the view and per tap:
-        // the time until the frame showing it was out.
+        // the time until the frame showing it was out; per tap: the time
+        // until its frame around the hit was out (_ackTap).
         uint16_t frames = _statFrames, lags = _statLags;
         Logger::i(
             "[disp] %u frames in %u s, draw avg %u max %u ms, push avg %u max %u ms, "
-            "change to screen avg %u max %u ms (%u), tap to screen max %u ms",
+            "change to screen avg %u max %u ms (%u), tap to screen max %u ms, "
+            "tap frame max %u ms",
             frames, (unsigned)(kStatsMs / 1000), frames ? (unsigned)(_statDrawSum / frames) : 0,
             _statDrawMax, frames ? (unsigned)(_statPushSum / frames) : 0, _statPushMax,
-            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax);
+            lags ? (unsigned)(_statLagSum / lags) : 0, _statLagMax, lags, _statTapMax, _statAckMax);
         _statFrames = 0;
         _statDrawMax = 0;
         _statPushMax = 0;
@@ -203,6 +202,7 @@ class HubUi {
         _statLagSum = 0;
         _statLagMax = 0;
         _statTapMax = 0;
+        _statAckMax = 0;
     }
 
     // The columns of the pick round's grid for figures 1-count (for
@@ -450,7 +450,10 @@ class HubUi {
     uint16_t _lookGen = 0xFFFF;
     RowCanvas* _frame = nullptr;
     uint16_t* _px = nullptr;
-    uint16_t* _last = nullptr;
+    // The hash of each row on the screen (_flush); the first frame goes out
+    // in full.
+    uint64_t _rowHash[HubBoard::kHeight] = {};
+    bool _pushAll = true;
     AaText _text;
     bool _ok = false;
     uint32_t _now = 0;
@@ -523,7 +526,7 @@ class HubUi {
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
     volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0;
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
-    volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0;
+    volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0, _statAckMax = 0;
     volatile uint32_t _statLagSum = 0;
     uint32_t _tapLogged = 0, _outsideLogged = 0, _statsAt = 0;
     // The view's content (publish): its hash, a count of its changes and the
@@ -549,6 +552,11 @@ class HubUi {
     uint8_t _hitCount = 0;
     int16_t _pressX = -1, _pressY = -1;
     uint32_t _pressAt = 0;
+    // The hit the last tap acted on, framed on the screen before the next
+    // frame (_ackTap); its tap's time.
+    int16_t _ackX = 0, _ackY = 0, _ackW = 0, _ackH = 0;
+    bool _ackPending = false;
+    uint32_t _ackTapAt = 0;
 
     HubCmd _cmds[8];
     uint8_t _cmdCount = 0;
@@ -729,6 +737,7 @@ class HubUi {
                 _tapWaitAt = e.at;
             }
             if (e.kind == InKind::Tap) {
+                _ackTapAt = e.at;
                 _tap(v, e.x, e.y, now);
                 _tapX = (uint16_t)e.x;
                 _tapY = (uint16_t)e.y;
@@ -753,8 +762,12 @@ class HubUi {
             _depth = 0;
             _dirty = true;
         }
-        if (_sdShowing) return;
+        if (_sdShowing) {
+            _ackPending = false;
+            return;
+        }
         xSemaphoreTake(_frameLock, portMAX_DELAY);
+        if (_ackPending) _ackTap();
         if (_look) _look->tick(v.type != game::RoundType::Idle && v.phase != game::Phase::Closed);
         bool changed =
             _mineContentSeq != _drawnContentSeq || (_look && _look->generation() != _lookGen);
@@ -891,6 +904,11 @@ class HubUi {
             _pressY = y;
             _pressAt = now;
             _actAt = now;
+            _ackX = h.x;
+            _ackY = h.y;
+            _ackW = h.w;
+            _ackH = h.h;
+            _ackPending = true;
             _act(v, h);
             return;
         }
@@ -2244,9 +2262,12 @@ class HubUi {
     }
 
     // The frame of what is picked: kLine px in the accent, rounded.
-    void _picked(int16_t x, int16_t y, int16_t w, int16_t h) {
+    void _picked(int16_t x, int16_t y, int16_t w, int16_t h) { _frameRect(x, y, w, h, _c.accent); }
+
+    // A frame kLine px wide in c, rounded.
+    void _frameRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t c) {
         for (int16_t i = 0; i < kLine; i++)
-            _frame->drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, kRadius - i, _c.accent);
+            _frame->drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, kRadius - i, c);
     }
 
     // ── Live ─────────────────────────────────────────────────────────────────
@@ -5289,25 +5310,54 @@ class HubUi {
     }
 
     // ── Output ───────────────────────────────────────────────────────────────
-    // Each band of changed rows goes out on its own; bands closer than
-    // kBandGap rows go out as one.
+    // Each band of rows whose hash changed goes out on its own; bands closer
+    // than kBandGap rows go out as one.
     void _flush() {
-        const uint16_t* cur = _px;
         int32_t first = -1, last = -1;
-        for (uint16_t y = 0; y <= HubBoard::kHeight; y++) {
-            bool diff = y < HubBoard::kHeight &&
-                        memcmp(cur + (size_t)y * W, _last + (size_t)y * W, W * 2) != 0;
+        for (uint16_t y = 0; y <= H; y++) {
+            bool diff = false;
+            if (y < H) {
+                uint64_t h = _hashRow(y);
+                diff = _pushAll || h != _rowHash[y];
+                _rowHash[y] = h;
+            }
             if (diff) {
                 if (first < 0) first = y;
                 last = y;
                 continue;
             }
-            if (first < 0 || (y < HubBoard::kHeight && y - last <= kBandGap)) continue;
-            _board.pushRows(cur, (uint16_t)first, (uint16_t)last);
-            memcpy(_last + (size_t)first * W, cur + (size_t)first * W,
-                   (size_t)(last - first + 1) * W * 2);
+            if (first < 0 || (y < H && y - last <= kBandGap)) continue;
+            _board.pushRows(_px, (uint16_t)first, (uint16_t)last);
             first = last = -1;
         }
+        _pushAll = false;
+    }
+
+    // Row y of the frame as a hash (_flush): FNV-1a over its 32-bit words,
+    // 64 bit. A single changed word always changes it.
+    uint64_t _hashRow(uint16_t y) const {
+        typedef uint32_t __attribute__((__may_alias__)) Word;
+        const Word* p = (const Word*)(_px + (size_t)y * W);
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint16_t i = 0; i < W / 2; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+        return h;
+    }
+
+    // The tap's answer before its frame: a frame in the text colour around
+    // the hit it acted on, drawn over the screen's frame; only its rows go
+    // out. The next frame draws the result.
+    void _ackTap() {
+        _ackPending = false;
+        if (_pushAll) return;
+        int16_t x0 = _ackX < 0 ? 0 : _ackX, y0 = _ackY < 0 ? 0 : _ackY;
+        int16_t x1 = _ackX + _ackW > W ? W : _ackX + _ackW;
+        int16_t y1 = _ackY + _ackH > H ? H : _ackY + _ackH;
+        if (x1 - x0 < 4 * kLine || y1 - y0 < 4 * kLine) return;
+        _frameRect(x0, y0, x1 - x0, y1 - y0, _c.text);
+        _board.pushRows(_px, (uint16_t)y0, (uint16_t)(y1 - 1));
+        for (int16_t y = y0; y < y1; y++) _rowHash[y] = _hashRow((uint16_t)y);
+        uint32_t lag = millis() - _ackTapAt;
+        if (lag > _statAckMax) _statAckMax = (uint16_t)(lag > 0xFFFF ? 0xFFFF : lag);
     }
 };
 

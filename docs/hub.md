@@ -60,6 +60,9 @@ carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
 from the card ("Löwe"), else the name from their network name.
 
+A tap frames what it hit in white at once; the page with the result
+follows right after.
+
 The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. With figures on the SD card (see
 "Look and figures from the SD card") a circle has its figure's colour and
