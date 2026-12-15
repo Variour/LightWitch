@@ -57,7 +57,7 @@ The screen has three tabs:
 |---|---|
 | Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Ergebnisse löschen" for the picked group ([Groups on the SD card](#groups-on-the-sd-card)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
 | Regie | what comes next (owner, 2026-12-12). In Direkt: "Erlaubte Kategorien" with the level, then the question running now (locked, led on Sitzung) or the question offered next, whole, with "Überspringen" and "Stellen" ([Quiz at the hub](#quiz-at-the-hub)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
-| Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. "Alle Geräte": teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
+| Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
 
 The logo at the top right sits on a gear (owner, 2026-12-12): a tap opens
 Einstellungen, everything of the hub itself. Page "Hub": Name, Rolle
@@ -508,9 +508,9 @@ the Sitzung tab says "Noch kein Funknetz":
    Every device without a key in radio reach takes it.
 2. More devices later: Hub, Funknetz, "Schlüssel verteilen" offers the key
    again for 10 seconds.
-3. A device without a key: Geräte, Alle Geräte, Gerät aufnehmen. A hub
-   taken in this way shows Mitte and the four directions as buttons; tap
-   them in the order the other hub shows.
+3. A device without a key: Geräte, the last tile "Gerät aufnehmen" (also
+   under Alle Geräte). A hub taken in this way shows Mitte and the four
+   directions as buttons; tap them in the order the other hub shows.
 4. A device that has the key of another network: at a hub of that network
    tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
    key and restarts without one; then take it in as in 3.

@@ -69,6 +69,8 @@ Rules for screens, manuals, slides and pictures:
 | Regie | director tab | | what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice (#593) |
 | Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593). The hub's firmware shows the next catalog question in Direkt; the list of a console comes with #593 |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
+| Alle Geräte | all devices sheet | | the button with an arrow at the top of Geräte and the sheet it opens: Lehrer, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen (owner, 2026-12-15) |
+| Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte and from Alle Geräte; without a key of the hub's own the tile opens the network first |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Hilferuf | help call | `input` type `help` | the red strip over every tab after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |

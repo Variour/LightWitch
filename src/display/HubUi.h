@@ -4892,7 +4892,7 @@ class HubUi {
             if (v.netOther) {
                 say("Noch kein Funknetz",
                     "In der Nähe funkt schon ein Netz. Nimm diesen Hub dort auf: am anderen "
-                    "Hub unter Geräte, Alle Geräte, Gerät aufnehmen.");
+                    "Hub unter Geräte, Gerät aufnehmen.");
                 _button(kPad, by, W - 2 * kPad, 56, "Mehr zum Netz", Btn::Secondary, Act::Sheet,
                         (uint8_t)Sheet::Net);
             } else {
@@ -6349,8 +6349,17 @@ class HubUi {
     // the update. Returns the y where the tiles start.
     int16_t _devHead(const HubView& v) {
         _textL(kFontHead, kPad, kBodyY + 27, "Geräte", _c.text);
-        _button(W - kPad - 118, kBodyY + 6, 118, 30, "ALLE GERÄTE", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::DevAll);
+        // Alle Geräte as a button with an arrow (owner, 2026-12-15: in a
+        // test it went unseen as a plain label).
+        {
+            const int16_t bw = 136, bh = 32, bx = W - kPad - bw, by = kBodyY + 5;
+            const bool down = _pressed(bx, by, bw, bh);
+            _frame->fillRoundRect(bx, by, bw, bh, kRadius, down ? _c.line2 : _c.line);
+            _textL(kFontLabel, bx + 10, by + (bh + AaText::capHeight(kFontLabel)) / 2,
+                   "ALLE GERÄTE", _c.text, 1);
+            _tri(bx + bw - 13, by + bh / 2, 1, 8, _c.accent);
+            _hit(bx, by, bw, bh, Act::Sheet, (uint8_t)Sheet::DevAll);
+        }
         uint16_t in = 0, near = 0, away = 0;
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
@@ -6586,10 +6595,29 @@ class HubUi {
         _hit(x, y, w, h, Act::HubDev, i);
     }
 
+    // The last tile of the list: Gerät aufnehmen (owner, 2026-12-15: where
+    // the devices are, not only under Alle Geräte). Without a network key
+    // it opens the network first.
+    static constexpr uint8_t kJoinTile = 0xFF;
+    void _joinTile(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const bool down = _pressed(x, y, w, h);
+        _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line : _c.bg);
+        _frameRect(x, y, w, h, down ? _c.text : _c.line2);
+        const float cx = x + 14, cy = y + h / 2.0f;
+        _stroke(cx - 7, cy, cx + 7, cy, 2.6f, _c.accent);
+        _stroke(cx, cy - 7, cx, cy + 7, 2.6f, _c.accent);
+        const int16_t tx = x + 28;
+        _textL(kFontLabel, tx, y + 15, "Gerät aufnehmen", _c.text);
+        _textL(kFontSmall, tx, y + 30, v.joinKeyed ? "neu ins Netz" : "erst das Netz",
+               v.joinKeyed ? _c.muted : _c.accent);
+        _hit(x, y, w, h, Act::Sheet, (uint8_t)(v.joinKeyed ? Sheet::Join : Sheet::Net));
+    }
+
     void _drawDevices(const HubView& v) {
         // Hubs first (bit 7 set: index in v.hubs), main before tutor, then
-        // the teachers (owner, 2026-12-11), then the order of the view.
-        uint8_t idx[HubView::kHubs + HubView::kMaxDevs];
+        // the teachers (owner, 2026-12-11), then the order of the view; the
+        // tile Gerät aufnehmen last.
+        uint8_t idx[HubView::kHubs + HubView::kMaxDevs + 1];
         uint8_t count = 0;
         for (uint8_t pass = 0; pass < 2; pass++)
             for (uint8_t i = 0; i < v.hubCount; i++) {
@@ -6602,14 +6630,17 @@ class HubUi {
                 if (v.dev[i].state != HubDev::State::Gone && v.dev[i].teacher == (pass == 0))
                     idx[count++] = i;
         const int16_t top = _devHead(v) + 2;
-        if (!count) {
+        const uint8_t devices = count;
+        if (v.joinAvailable) idx[count++] = kJoinTile;
+        if (!devices) {
+            const int16_t ty = top + (count ? kDevTileH + 36 : 40);
             if (_noKey(v))
-                _wrap(kFontBody, kPad, top + 40, W - 2 * kPad, 22,
+                _wrap(kFontBody, kPad, ty, W - 2 * kPad, 22,
                       "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es unter Sitzung ein.",
                       _c.muted);
             else
-                _textC(kFontBody, W / 2, top + 60, "Kein Gerät in Reichweite", _c.muted);
-            return;
+                _textC(kFontBody, W / 2, ty + 20, "Kein Gerät in Reichweite", _c.muted);
+            if (!count) return;
         }
         constexpr uint8_t per = kDevCols * kDevRows;
         const uint16_t pages = (uint16_t)((count + per - 1) / per);
@@ -6620,7 +6651,9 @@ class HubUi {
             if (at >= count) break;
             const int16_t x = kPad + (k % kDevCols) * (tw + kDevColGap);
             const int16_t y = top + (k / kDevCols) * (kDevTileH + kDevGap);
-            if (idx[at] & 0x80)
+            if (idx[at] == kJoinTile)
+                _joinTile(v, x, y, tw, kDevTileH);
+            else if (idx[at] & 0x80)
                 _hubTile(v, idx[at] & 0x7F, x, y, tw, kDevTileH);
             else
                 _devTile(v, idx[at], x, y, tw, kDevTileH);
@@ -8060,7 +8093,7 @@ class HubUi {
             _textL(kFontHead, kPad, y + 12, "Kein Netz", _c.accent);
             y = _wrap(kFontBody, kPad, y + 40, W - 2 * kPad, 22,
                       "In der Nähe funkt schon ein Netz. Nimm diesen Hub dort auf: am anderen Hub "
-                      "unter Geräte, Alle Geräte, Gerät aufnehmen.",
+                      "unter Geräte, Gerät aufnehmen.",
                       _c.text2);
         } else {
             _textL(kFontHead, kPad, y + 12, "Kein Netz", _c.accent);
