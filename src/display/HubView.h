@@ -219,6 +219,10 @@ struct HubView {
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
     uint8_t correct = 0;        // choice: right key value 1-5, 0 = none
+    // Choice, open (owner, 2026-12-12, Direkt): the right answer marked at
+    // the hub during the question, 1-4, 0 = none. Only hubs show it; closing
+    // the round resolves with it.
+    uint8_t preCorrect = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
     uint16_t counts[kMaxValue + 1] = {};  // index = value
@@ -401,6 +405,7 @@ struct HubView {
         answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
         correct = 0;
+        preCorrect = 0;
         orderCount = 0;
         valueSum = 0;
         valueCount = 0;

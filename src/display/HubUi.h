@@ -4521,6 +4521,10 @@ class HubUi {
         switch (v.type) {
             case game::RoundType::Choice:
                 _drawCross(v, closed, resolved);
+                if (_marks(v))
+                    _wrap(kFontSmall, kPad, kRingY + 72, 72, 18,
+                          v.preCorrect ? "Beim Schließen aufgelöst" : "Richtige Antwort antippen",
+                          v.preCorrect ? _c.text2 : _c.muted);
                 if (!closed)
                     _closeRound(v, by);
                 else if (!resolved) {
@@ -4580,7 +4584,8 @@ class HubUi {
     }
 
     // One key of the cross. dir 0 up, 1 right, 2 down, 3 left.
-    enum class KeyLook : uint8_t { Open, Counted, Pick, Right, Other };
+    // Marked: the right answer marked while the question is open.
+    enum class KeyLook : uint8_t { Open, Counted, Pick, Right, Other, Marked };
     void _key(int16_t cx, int16_t cy, uint8_t dir, KeyLook look, int32_t number) {
         const int16_t k = kKey;
         int16_t x0 = cx - k / 2, y0 = cy - k / 2;
@@ -4590,6 +4595,8 @@ class HubUi {
         _fill(x0, y0, k, k, fill);
         if (look == KeyLook::Pick) {
             _rect(x0, y0, k, k, _c.accent);
+        } else if (look == KeyLook::Marked) {
+            _rect(x0, y0, k, k, _c.right);
         } else if (look == KeyLook::Other) {
             _rect(x0, y0, k, k, _c.line2);
         }
@@ -4600,10 +4607,11 @@ class HubUi {
                       : look == KeyLook::Other ? _c.grey
                                                : kKeyCol[dir];
         _tri(tcx, tcy, (uint8_t)dir, 14, tc);
+        int16_t ncx = cx - ox[dir] * 6, ncy = cy - oy[dir] * 6;
+        if (look == KeyLook::Marked) _check(ncx, ncy, 18, _c.rightHi);
         if (number < 0) return;
         char buf[8];
         snprintf(buf, sizeof(buf), "%ld", (long)number);
-        int16_t ncx = cx - ox[dir] * 6, ncy = cy - oy[dir] * 6;
         uint16_t ink = look == KeyLook::Other ? _c.muted : _c.text;
         if (look == KeyLook::Right) {
             int16_t tw = _w(kFontHead, buf);
@@ -4617,6 +4625,13 @@ class HubUi {
 
     static constexpr int16_t kCrossX = 160, kCrossY = kBodyY + 206, kKey = 46, kGrid = 50;
 
+    // Choice, open, the hub leads (Direkt): the right answer can be marked
+    // ahead; a console has its own.
+    static bool _marks(const HubView& v) {
+        return v.type == game::RoundType::Choice && v.phase == game::Phase::Open && v.leads &&
+               !v.quizAsking;
+    }
+
     void _drawCross(const HubView& v, bool closed, bool resolved) {
         static const int8_t kDx[4] = {0, 1, 0, -1}, kDy[4] = {-1, 0, 1, 0};
         static const game::Key kKeys[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
@@ -4627,13 +4642,13 @@ class HubUi {
         for (uint8_t d = 0; d < 4; d++) {
             if (anyDir && !(v.keyMask & (1u << (uint8_t)kKeys[d]))) continue;
             uint8_t value = (uint8_t)(d + 1);  // 1 up, 2 right, 3 down, 4 left
-            KeyLook look = !closed              ? KeyLook::Open
-                           : !resolved          ? KeyLook::Pick
+            KeyLook look = !closed     ? (v.preCorrect == value ? KeyLook::Marked : KeyLook::Open)
+                           : !resolved ? KeyLook::Pick
                            : v.correct == value ? KeyLook::Right
                                                 : KeyLook::Other;
             int16_t cx = kCrossX + kDx[d] * kGrid, cy = kCrossY + kDy[d] * kGrid;
             _key(cx, cy, d, look, closed ? (int32_t)v.counts[value] : -1);
-            if (closed) {
+            if (closed || _marks(v)) {
                 Hit* h = _hit(cx - kKey / 2, cy - kKey / 2, kKey, kKey, Act::Cmd);
                 if (h) h->cmd = _cmd(HubCmd::Kind::Correct, value);
             }

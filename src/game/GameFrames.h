@@ -700,6 +700,8 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t channel;
     uint8_t type;   // RoundType
     uint8_t phase;  // Phase
+    // Choice: the right key value 1-5; while open the answer the main hub
+    // marked ahead (since 2026-12-15), 0 = none.
     uint8_t correct;
     uint16_t round;
     uint16_t roundNo;

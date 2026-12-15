@@ -81,6 +81,7 @@ class HubGame : public game::Bridge::Listener {
         v.secret = _game->link()->secret();
         v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
         v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
+        v.preCorrect = b.roundModel().phase == game::Phase::Open ? _marked(b.roundModel()) : 0;
         v.withdrawn = _withdrawn;
         v.teacherOffer = leads() && v.session && !_quizOn && _stage() == Stage::Ready
                              ? (uint8_t)_offerPreset
@@ -122,7 +123,7 @@ class HubGame : public game::Bridge::Listener {
                 if (_quizRoundOpen()) return _quizResolve(now);
                 return _close(now);
             case HubCmd::Kind::Correct:
-                return _correct(c.a, now);
+                return _setCorrect(c.a, now);
             case HubCmd::Kind::Verdict:
                 return _verdict(c.a != 0, c.b, now);
             case HubCmd::Kind::Next:
@@ -270,6 +271,8 @@ class HubGame : public game::Bridge::Listener {
     void onAdmitTimeout(const game::ReqId&, const uint8_t*, uint16_t) override {}
     void onSessionEnded(const game::ReqId&) override {
         _closeAt = 0;
+        _preRound = 0;
+        _preCorrect = 0;
         _pending = false;
         _pendingIdle = false;
         _withdrawn = 0;
@@ -430,6 +433,9 @@ class HubGame : public game::Bridge::Listener {
 
     // The hub's time limit of its round.
     uint32_t _closeAt = 0;  // 0 = none
+    // The right answer marked while the round _preRound is open (_mark).
+    uint16_t _preRound = 0;
+    uint8_t _preCorrect = 0;
     uint16_t _timedRound = 0;
     uint8_t _timedSeconds = 0;
 
@@ -887,6 +893,7 @@ class HubGame : public game::Bridge::Listener {
         c.correct = 0;
         c.winner = 0;
         c.winnerWrong = false;
+        if (r.id == _preRound) _preCorrect = 0;
         _apply(c, now);
     }
 
@@ -903,6 +910,8 @@ class HubGame : public game::Bridge::Listener {
         game::Bridge::RoundCmd& c = _pendingCmd;
         if (!_apply(c, now)) return;
         _closeAt = 0;
+        _preRound = 0;
+        _preCorrect = 0;
         if (_pendingIdle) {
             _pendingIdle = false;
             return;
@@ -992,9 +1001,15 @@ class HubGame : public game::Bridge::Listener {
         if (r.type == game::RoundType::Idle || r.phase == game::Phase::Closed) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.phase = game::Phase::Closed;
+        c.correct = _marked(r);
         if (!_apply(c, now)) return;
         _closeAt = 0;
         _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"close\",\"round\":%u}\n", c.round);
+        if (c.correct)
+            _emit(
+                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,\"correct\":%u}"
+                "\n",
+                c.round, c.correct);
         // Race without a console: the fastest answers now.
         if (r.type == game::RoundType::Race && leads()) {
             uint16_t first = _nextInRace(0);
@@ -1002,14 +1017,45 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
+    // A right answer from the screen or the tutor hub: marked while the
+    // question is open, the result once it is closed.
+    void _setCorrect(uint8_t value, uint32_t now) {
+        if (!_session()) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (!_pending && r.phase == game::Phase::Open) return _mark(value);
+        _correct(value, now);
+    }
+
+    // Choice, open (owner, 2026-12-12, Direkt: the right answer at any
+    // time): only the hubs show the mark; the same answer again takes it
+    // out. Closing the round resolves with it. A catalog question has its
+    // answer already.
+    void _mark(uint8_t value) {
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (!leads() || _quizAsking() || !_answerOf(r, value)) return;
+        uint8_t was = _marked(r);
+        _preRound = r.id;
+        _preCorrect = was == value ? 0 : value;
+        Logger::i("[hub] round %u: right answer marked %u", r.id, _preCorrect);
+    }
+
+    uint8_t _marked(const game::Bridge::RoundModel& r) const {
+        return leads() && r.id && r.id == _preRound && r.type == game::RoundType::Choice
+                   ? _preCorrect
+                   : 0;
+    }
+
+    static bool _answerOf(const game::Bridge::RoundModel& r, uint8_t value) {
+        static const game::Key kKeys[5] = {game::Key::None, game::Key::Up, game::Key::Right,
+                                           game::Key::Down, game::Key::Left};
+        return r.type == game::RoundType::Choice && value >= 1 && value <= 4 &&
+               (r.keyMask & _bit(kKeys[value]));
+    }
+
     void _correct(uint8_t value, uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
-        static const game::Key kKeys[5] = {game::Key::None, game::Key::Up, game::Key::Right,
-                                           game::Key::Down, game::Key::Left};
-        if (r.type != game::RoundType::Choice || value < 1 || value > 4 ||
-            !(r.keyMask & _bit(kKeys[value])))
-            return;
+        if (!_answerOf(r, value)) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.phase = game::Phase::Closed;
         c.correct = value;

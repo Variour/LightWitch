@@ -760,7 +760,8 @@ class HubSync {
         m.channel = v.channel;
         m.type = (uint8_t)v.type;
         m.phase = (uint8_t)v.phase;
-        m.correct = v.correct;
+        // Open: the answer marked ahead (HubView::preCorrect), never a result.
+        m.correct = v.phase == game::Phase::Open ? v.preCorrect : v.correct;
         m.round = v.round;
         m.roundNo = v.roundNo;
         m.countdownMs = v.countdownMs;
@@ -990,7 +991,8 @@ class HubSync {
         v.winner = m.winner;
         v.winnerWrong = (m.flags & game::kHubStWinnerWrong) != 0;
         v.verdictKnown = (m.flags2 & game::kHubSt2Verdict) != 0;
-        v.correct = m.correct;
+        v.correct = v.phase == game::Phase::Open ? 0 : m.correct;
+        v.preCorrect = v.phase == game::Phase::Open ? m.correct : 0;
         v.min = m.min;
         v.max = m.max;
         v.rainbow = (m.flags & game::kHubStRainbow) != 0;
