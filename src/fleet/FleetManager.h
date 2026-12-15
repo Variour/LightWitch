@@ -173,9 +173,9 @@ class FleetManager {
         _fleetDevice = boardDetected();
         // Rev 1 has no help key fitted: Up + Down held instead (#603).
 #if defined(BOARD_BUZZERBOARD) && !(defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2)
-        _help.begin(_fleetDevice);
+        _help.begin(_fleetDevice, (uint8_t)esp_random());
 #else
-        _help.begin(false);
+        _help.begin(false, (uint8_t)esp_random());
 #endif
         if (Config::wifiCount() == 0) Config::loadWifi();
 

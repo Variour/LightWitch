@@ -40,7 +40,12 @@ static constexpr uint32_t kHelpBlinkMs = kHelpBlinks * (kHelpBlinkOnMs + kHelpBl
 class HelpKey {
    public:
     // combo: Up + Down held count as the help key (boards without R1).
-    void begin(bool combo) { _combo = combo; }
+    // seed: where the running number starts, a random one at boot so a
+    // restarted device's first mark is not taken for an old one.
+    void begin(bool combo, uint8_t seed = 0) {
+        _combo = combo;
+        _seq = seed;
+    }
 
     // A key edge at now (millis()). True: the help key took it (R1 on
     // every board), so no other module sees it.
@@ -76,12 +81,12 @@ class HelpKey {
         _comboFired = false;
     }
 
-    // The running number of the last mark, 0 = none yet.
+    // The running number of the last mark, 1-255 once one was made.
     uint8_t seq() const { return _seq; }
     // The number the status carries now: the last mark while it is younger
     // than kHelpReportMs, else 0.
     uint8_t report(uint32_t now) const {
-        return _seq != 0 && now - _markAt < kHelpReportMs ? _seq : 0;
+        return _marked && now - _markAt < kHelpReportMs ? _seq : 0;
     }
     // True once per new mark (FleetManager passes it to the session).
     bool takeNew() {

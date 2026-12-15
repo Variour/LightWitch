@@ -234,6 +234,12 @@ void helpKey() {
     assert(!h.onKey(Key::Up, true, 20000) && !h.onKey(Key::Down, true, 20000));
     h.tick(20000 + fleet::kHelpComboMs);
     assert(h.seq() == 2);
+    // A random start at boot; the running number skips 0.
+    fleet::HelpKey w;
+    w.begin(false, 255);
+    assert(w.report(0) == 0);
+    w.onKey(Key::R1, true, 1000);
+    assert(w.seq() == 1 && w.report(1000) == 1);
 
     // Rev 1: Up + Down held kHelpComboMs, once until one goes up.
     fleet::HelpKey c;
