@@ -426,6 +426,12 @@ class Hub:
         """Start a ``buzz`` round. ``opts`` as for :meth:`start_round`."""
         return self.start_round("buzz", **opts)
 
+    def start_raise(self, **opts: Any) -> Round:
+        """Start a ``raise`` round (Melden): the big button raises the hand,
+        the center key held puts it down; :meth:`Round.answering` calls a
+        player on. ``opts`` as for :meth:`start_round`."""
+        return self.start_round("raise", **opts)
+
     def start_scale(self, **opts: Any) -> Round:
         """Start a ``scale`` round, e.g. ``start_scale(min=1, max=10)``.
 

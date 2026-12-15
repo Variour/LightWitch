@@ -218,6 +218,7 @@ Each resolves with the command's reply. See [Anonymity](anonymity.md) for
 | `hub.startRound(args)` | any [`round.start`](commands.md#roundstart), e.g. `{preset: 'custom', …}` |
 | `hub.startChoice(answers = 4, options)` | `{preset: 'choice', answers, ...options}` |
 | `hub.startBuzz(options)` | `{preset: 'buzz', ...options}` |
+| `hub.startRaise(options)` | `{preset: 'raise', ...options}` |
 | `hub.startScale(options)` | `{preset: 'scale', ...options}` |
 | `hub.startScene(scene, options)` | `{preset: 'scene', scene, ...options}` |
 | `hub.startPick(count, cols, options)` | `{preset: 'pick', count, cols, ...options}` |
@@ -236,7 +237,7 @@ Each resolves with a `Round`. The presets and their options are in
 | `round.close()` | `round.set` with `open: false` |
 | `round.reveal(correct)` | `round.set` with `reveal` |
 | `round.winner(player, verdict?)` | `round.set` with `winner` and `verdict` |
-| `round.answering(player, seconds?)` | `round.set` with `answering` and `seconds` |
+| `round.answering(player, seconds?)` | `round.set` with `answering` and `seconds`; in a `raise` round it calls the player on |
 | `round.countdown(seconds)` | `round.set` with `countdown` |
 | `round.end(ended?)` | `round.start` with the preset `pause` |
 | `round.on(event, fn)` | like `hub.on`, for the events of this round only: `round.state`, `round.tally`, `input` |

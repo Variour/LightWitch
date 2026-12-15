@@ -237,3 +237,28 @@ test('hub local during the bridge session: it waits, then goes out again with it
   await t.tick(50);
   assert.equal(restarts(t).length, 1);
 });
+
+test('hub did start raise and did call: the hand line and the turn from the hub', async () => {
+  const t = await withPlayers();
+  t.push(hub({ did: 'start', round: 7100, preset: 'raise' }), { ns: 'game', ev: 'state', round: 7100, seq: 1, type: 'race', raise: true, phase: 'open', changed: true, sinceOpenMs: 0, closedAtMs: null });
+  await t.tick(50);
+  const st = t.events('round.state').at(-1);
+  assert.deepEqual([st.round, st.preset, st.answering, st.hub], [7100, 'raise', null, true]);
+  t.push({ ns: 'game', ev: 'value', n: 2, round: 7100, v: 1, vseq: 1, t: 900, arr: 1, late: false, rssi: -50, bat: 80 });
+  await t.tick(50);
+  assert.deepEqual(t.inputs('raise').map((i) => [i.player, i.rank]), [[2, 1]]);
+  t.push(hub({ did: 'call', round: 7100, n: 2 }), { ns: 'game', ev: 'value', n: 2, round: 7100, v: null, vseq: 2, t: 900, arr: 0, late: false, rssi: -50, bat: 80 });
+  await t.tick(50);
+  assert.deepEqual(t.events('hub.action').at(-1), { action: 'call', done: true, round: 7100, player: 2 });
+  assert.equal(t.events('round.state').at(-1).answering, 2);
+  assert.deepEqual(t.inputs('release').map((i) => i.player), [2]);
+});
+
+test('help key: a game help line and a fleet status with help, each number once', async () => {
+  const t = await withPlayers();
+  t.push({ ns: 'game', ev: 'help', n: 1, mac: MAC(1), seq: 9 }, { ns: 'game', ev: 'help', n: 1, mac: MAC(1), seq: 9 });
+  t.push({ ns: 'fleet', ev: 'status', mac: MAC(7), n: null, state: 'active', bat: 50, help: 3 }, { ns: 'fleet', ev: 'status', mac: MAC(7), n: null, state: 'active', bat: 50, help: 3 });
+  t.push({ ns: 'fleet', ev: 'status', mac: MAC(8), n: null, state: 'active', bat: 50, help: 0 });
+  await t.tick(50);
+  assert.deepEqual(t.inputs('help'), [{ buzzer: MAC(1), player: 1 }, { buzzer: MAC(7), player: null }]);
+});

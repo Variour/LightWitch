@@ -43,7 +43,8 @@ Rules for screens, manuals, slides and pictures:
 | Mitte | centre | `enter` | the key in the middle of the cross, pink; held 1 s it takes an answer back |
 | Säule | column | `column` | the row of lights along the side: brightness, battery, charging, update |
 | Punkt | status dot | `dot` | the single status light |
-| Seitentasten L1, L2, R1, R2 | side keys | `l1`, `l2`, `r1`, `r2` | keys on the sides, where fitted |
+| Seitentasten L1, L2, R2 | side keys | `l1`, `l2`, `r2` | keys on the sides, where fitted; R1 is the Hilfe-Taste |
+| Hilfe-Taste | help key | `r1`, cap `help` | the small round key at the bottom edge (Rev 2), red in a yellow ring; one press marks a problem or calls for help, in every state, and is never a game key. Rev 1: Hoch and Runter held together for 2 s (owner, 2026-12-15, #603) |
 | Ein-Taste | power key | | switches the buzzer on and off |
 | RESET | reset | | restarts the buzzer; press with a thin pen |
 | Ladebuchse | USB-C port | | charging and the cable to a computer |
@@ -64,6 +65,7 @@ Rules for screens, manuals, slides and pictures:
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Runde starten“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
+| Hilferuf | help call | `input` type `help` | the red strip over every tab after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
 | Einstellungen | settings sheet | | opens with the logo at the right of the header, shown as a gear; holds name, role, radio network, USB drive, power, firmware, display, info, later WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
 
@@ -111,7 +113,10 @@ examples fill gaps and serve demos.
 | Sitzung | session | `session` | everything from the start to the end, with its login and its rounds |
 | Anmeldung | login | `login` | players join with a key press |
 | Runde | round | `round` | one question or task with its answers |
-| Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position |
+| Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position, Melden |
+| Melden | raise | preset `raise` | hands up in a normal lesson: the big button raises a hand, Mitte takes it down; the hub lists the hands in their order with the time each waits, the first marked; no points, no verdict, no end time |
+| Drannehmen | call on | `answering` | the presenter picks a raised hand: that buzzer shows it is its turn, its hand goes down |
+| Alle runter | all hands down | | starts the Melden round afresh: every hand goes down |
 | Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |

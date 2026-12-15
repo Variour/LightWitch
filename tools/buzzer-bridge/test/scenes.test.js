@@ -9,7 +9,7 @@ const numbers = (t, named) => t.players().filter((p) => !p.lead && p.named === n
 test('gateway.features: namespaces, radio proto and the link hello caps', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   assert.deepEqual((await t.run('state.get')).data.gateway.features, t.bridge.core.features());
-  assert.deepEqual(t.bridge.core.features(), ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'mesh', 'role', 'room', 'scene', 'sound', 'tilt', 'verdict']);
+  assert.deepEqual(t.bridge.core.features(), ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'mesh', 'raise', 'role', 'room', 'scene', 'sound', 'tilt', 'verdict']);
   t.bridge.link.hello.caps = ['scene', 'direct', 'scene', 7];
   assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'countdown', 'direct', 'fleet', 'mesh', 'scene', 'verdict']);
   delete t.bridge.link.hello.caps;

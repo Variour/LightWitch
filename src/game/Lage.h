@@ -99,8 +99,9 @@ static constexpr LageKeys kLageKeys[kLageCount] = {
     {Key::Up, Key::Right, Key::Down, Key::Left, Key::None, Key::None},
     // quer: the device turned a quarter clockwise
     {Key::Left, Key::Up, Key::Right, Key::Down, Key::L2, Key::L1},
-    // quer-links: a quarter counter-clockwise
-    {Key::Right, Key::Down, Key::Left, Key::Up, Key::R1, Key::R2},
+    // quer-links: a quarter counter-clockwise. R1 is the help key and never
+    // a game key (owner, 2026-12-15, #603): R2 is the only shoulder key.
+    {Key::Right, Key::Down, Key::Left, Key::Up, Key::None, Key::R2},
     // liegend
     {Key::Up, Key::Right, Key::Down, Key::Left, Key::None, Key::None},
 };

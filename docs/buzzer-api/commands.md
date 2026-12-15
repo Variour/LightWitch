@@ -223,7 +223,7 @@ them in the order of the table. Reply: round data.
 | `reveal` | 1-5, a key name, 1-21, or null | the right answer (1-5, or its key name such as `"right"`) of a `choice` round, or the right step (1-21) of a rainbow scale. Closes the round if it is open. Each buzzer shows whether its own answer was right. Send it again with another answer to correct it; null takes the Auflösung back: the round stays closed and the buzzers show their own answers again |
 | `winner` | number, pseudonym or null | in a `buzz` round, the winner (null for none) |
 | `verdict` | `right` or `wrong` | with `winner`, default `right`. Right celebrates on the winner's buzzer; wrong shows the wrong mark. Set `answering` for the next in line after a wrong answer |
-| `answering` | number, pseudonym or null | in a `buzz` round, the player who answers now; null ends it. In a round with `answers`, only this player's answer keys light up, and the answer arrives as [`input`](events.md#input) with type `answer` |
+| `answering` | number, pseudonym or null | in a `buzz` round, the player who answers now; null ends it. In a round with `answers`, only this player's answer keys light up, and the answer arrives as [`input`](events.md#input) with type `answer`. In a `raise` round, the player called on: its hand goes down ([Rounds](rounds.md#raise-raising-hands-melden)) |
 | `seconds` | 0-60 | with `answering`: the time to answer, 0 for no limit |
 | `countdown` | 0-60 | in an open `choice` or `scale`, a countdown of 1-60 s on every buzzer without an answer; 0 ends it. Close the round yourself when it runs out |
 

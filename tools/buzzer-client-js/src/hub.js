@@ -302,6 +302,16 @@ export class Hub {
   }
 
   /**
+   * Starts a `raise` round (Melden): the big button raises the hand, the
+   * center key held puts it down; `round.answering(player)` calls one on.
+   * @param {object} [options] more arguments of `round.start`, e.g. `{meta: …}`
+   * @returns {Promise<Round>}
+   */
+  startRaise(options = {}) {
+    return this.startRound({ ...options, preset: 'raise' });
+  }
+
+  /**
    * Starts a `scale` round.
    * @param {object} [options] more arguments of `round.start`, e.g. `{min: 1, max: 10}`
    * @returns {Promise<Round>}

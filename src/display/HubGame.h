@@ -130,6 +130,8 @@ class HubGame : public game::Bridge::Listener {
                                    (uint8_t)c.b, now);
             case HubCmd::Kind::RoundClose:
                 if (_quizRoundOpen()) return _quizResolve(now);
+                // Melden ends with every hand down and the devices blank.
+                if (leads() && b.roundModel().raise) return _toReady(now, false);
                 return _close(now);
             case HubCmd::Kind::Correct:
                 return _setCorrect(c.a, now);
@@ -214,6 +216,11 @@ class HubGame : public game::Bridge::Listener {
                 return;
             case HubCmd::Kind::QuizBonus:
                 return _setBonus(c.a, c.b != 0);
+            case HubCmd::Kind::CallOn:
+                return _callOn(c.b, now);
+            case HubCmd::Kind::HelpOk:
+                _devs->helpOk(c.mac);
+                return;
             case HubCmd::Kind::GroupPick:
                 // A session belongs to one group: pick it before the session.
                 if (_groups && !_session()) _groups->select(c.a);
@@ -330,6 +337,8 @@ class HubGame : public game::Bridge::Listener {
                     return _stepOffer(k == game::Key::Right ? 1 : -1);
                 return;
             case Stage::Open: {
+                // Melden: Buzz calls on the next in line.
+                if (k == game::Key::Buzz && r.raise) return _callOn(_nextInRace(0), now);
                 if (k == game::Key::Buzz) return _close(now);
                 if (k == game::Key::Enter) return _toReady(now, true);
                 // A direction marks that answer right, again takes it out.
@@ -770,6 +779,8 @@ class HubGame : public game::Bridge::Listener {
         switch (p) {
             case HubPreset::Race:
                 return "buzz";
+            case HubPreset::Raise:
+                return "raise";
             case HubPreset::Scale:
                 return "scale";
             default:
@@ -806,8 +817,10 @@ class HubGame : public game::Bridge::Listener {
         c.phase = game::Phase::Open;
         switch (p) {
             case HubPreset::Race:
+            case HubPreset::Raise:
                 c.type = game::RoundType::Race;
                 _key(c, game::Key::Buzz, game::Color::White);
+                c.raise = p == HubPreset::Raise;
                 break;
             case HubPreset::Scale:
                 c.type = game::RoundType::Scale;
@@ -827,12 +840,13 @@ class HubGame : public game::Bridge::Listener {
                 if (p == HubPreset::Choice4) _key(c, game::Key::Left, game::Color::Yellow);
                 break;
         }
-        c.anonymous = anon && p != HubPreset::Race;
+        c.anonymous = anon && p != HubPreset::Race && p != HubPreset::Raise;
         return c;
     }
 
     void _queueRound(HubPreset p, bool anon, uint8_t seconds, uint32_t now) {
         if (!_session() || (uint8_t)p >= kHubPresetCount) return;
+        if (p == HubPreset::Raise) seconds = 0;  // hands stay up until called on
         _hasLast = true;
         _lastPreset = p;
         _lastAnon = anon;
@@ -1214,6 +1228,7 @@ class HubGame : public game::Bridge::Listener {
         c.pick = r.pick;
         c.pickCount = r.pickCount;
         c.pickCols = r.pickCols;
+        c.raise = r.raise;
         return c;
     }
 
@@ -1233,7 +1248,7 @@ class HubGame : public game::Bridge::Listener {
                 "\n",
                 c.round, c.correct);
         // Race without a console: the fastest answers now.
-        if (r.type == game::RoundType::Race && leads()) {
+        if (r.type == game::RoundType::Race && !r.raise && leads()) {
             uint16_t first = _nextInRace(0);
             if (first) _game->bridgeMut().answering(first, 0, now);
         }
@@ -1311,6 +1326,18 @@ class HubGame : public game::Bridge::Listener {
         if (!leads()) return;
         uint16_t next = right ? 0 : _nextInRace(n);
         _game->bridgeMut().answering(next, 0, now);
+    }
+
+    // Melden: device n has the turn and puts its hand down (green on the
+    // device); n 0: nobody has the turn.
+    void _callOn(uint16_t n, uint32_t now) {
+        if (!_session() || !leads()) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.type != game::RoundType::Race || !r.raise || r.phase != game::Phase::Open) return;
+        uint16_t round = r.id;
+        if (_game->bridgeMut().answering(n, 0, now) != game::Bridge::Err::None) return;
+        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"call\",\"round\":%u,\"n\":%u}\n", round,
+              n);
     }
 
     // The race arrival after number after (0: the fastest), teachers left

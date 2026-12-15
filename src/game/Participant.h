@@ -126,6 +126,7 @@ class Participant {
         bool reviewNoted = false;  // the newest review entry is this round's
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
+        bool raise = false;        // Melden (kState2Raise): a race round of raised hands
         bool deadlineKnown = false;
         uint32_t deadline = 0;    // local end of the answer time
         uint32_t turnSeenMs = 0;  // when this turn came
@@ -354,6 +355,7 @@ class Participant {
     }
 
     void tick(uint32_t now) {
+        if (_help && now - _helpAt >= kHelpReportMs) _help = 0;
         if (_state != State::Normal && _state != State::Leaving) _tickLage(now);
         switch (_state) {
             case State::Normal:
@@ -410,6 +412,23 @@ class Participant {
             _sendStatus(0);
             _nextStatusAt = now + _statusInterval();
         }
+        if (_helpRepeats && (int32_t)(now - _helpNextAt) >= 0) {
+            _helpRepeats--;
+            _helpNextAt = now + kHelpRepeatMs;
+            _sendStatus(0);
+        }
+    }
+
+    // A new help mark of the device (FleetManager, #603): its QuizStatus
+    // carries the running number until kHelpReportMs passed (tick()); a
+    // member sends one at once and kHelpRepeats more.
+    void noteHelp(uint8_t seq, uint32_t now) {
+        _help = seq;
+        _helpAt = now;
+        if (_state != State::Member) return;
+        _sendStatus(0);
+        _helpRepeats = kHelpRepeats;
+        _helpNextAt = now + kHelpRepeatMs;
     }
 
     // ── View for rendering and the bridge glue ──────────────────────────────
@@ -541,8 +560,17 @@ class Participant {
     // runs. Without a choice the device plays visibly.
     // This device answers in the race now (link `game answering`).
     bool answeringMe() const {
-        return _round.known && _round.type == RoundType::Race && _round.answering != 0 &&
-               _round.answering == _number && _round.winner != _number;
+        return _round.known && _round.type == RoundType::Race && !_round.raise &&
+               _round.answering != 0 && _round.answering == _number && _round.winner != _number;
+    }
+    // Melden (owner, 2026-12-15): this device is called on.
+    bool calledMe() const {
+        return _round.known && _round.raise && _round.answering != 0 && _round.answering == _number;
+    }
+    // Melden: the hand's place in line as the bridge confirmed it, 1 = next;
+    // 0 = no hand up or not confirmed yet.
+    uint8_t raisePlace() const {
+        return _round.raise && _val != kNoValue && _confirmed ? _raisePlace : 0;
     }
     // It has given its answer with an answer key.
     bool answerGiven() const { return _answerGiven; }
@@ -929,6 +957,11 @@ class Participant {
     uint32_t _askAnonUntil = 0;
     Lage _lageOverride = Lage::Unknown;  // set from the hub, Unknown = the round decides
     uint32_t _nextStatusAt = 0;
+    uint8_t _help = 0;        // running number of the last help mark, 0 = none (#603)
+    uint8_t _raisePlace = 0;  // Melden: the place in line of the last echo
+    uint32_t _helpAt = 0;
+    uint8_t _helpRepeats = 0;
+    uint32_t _helpNextAt = 0;
     uint8_t _pendingChannel = 0;
     uint32_t _switchAt = 0;
     bool _searching = false;
@@ -1252,6 +1285,7 @@ class Participant {
             _round.tilt = (m.h.flags & kStateTilt) != 0;
             _round.hasStart = (m.h.flags & kStateStart) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
+            _round.raise = (m.flags2 & kState2Raise) != 0 && _round.type == RoundType::Race;
             _applyRule();
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -1259,6 +1293,14 @@ class Participant {
                 _round.turnSeenMs = now;
                 _round.deadlineKnown = false;
                 _answerGiven = false;
+                // Melden: called on, the hand goes down (the bridge holds no
+                // value for it any more).
+                if (_round.raise && _number != 0 && m.turn == _number && _val != kNoValue) {
+                    _val = kNoValue;
+                    _confirmed = false;
+                    _sendArmed = false;
+                    _raisePlace = 0;
+                }
             }
             // Fest: the orientation at the moment the round opens stays.
             if (_fixesLage() && !_round.fixedKnown && _round.type != RoundType::Idle &&
@@ -1342,6 +1384,22 @@ class Participant {
             if (_sendArmed && echo == kNoValue) _sendArmed = false;
             return;
         }
+        // Melden: the echo of a raised hand is its place in line.
+        if (_round.raise && !_teacher) {
+            if (echo != kNoValue && echo <= kRaisePlaceMax) {
+                if (!_confirmed) _confirmedMs = now;
+                _confirmed = true;
+                _sendArmed = false;
+                _raisePlace = echo;
+            } else if (_confirmed) {
+                _confirmed = false;
+                _raisePlace = 0;
+                _sendArmed = true;
+                _retryMs = 0;
+                _nextSendAt = now + _rand(kRetryMinMs, kRetryMaxMs);
+            }
+            return;
+        }
         // Echo: confirm, or resend if the bridge holds something else. A
         // race answer counts only as its marked echo, not as the buzz.
         uint8_t want = _answerGiven ? (uint8_t)(kEchoAnswer | _val) : _val;
@@ -1369,6 +1427,8 @@ class Participant {
             ruleFromFrame(_rules, _round.keyMask, _rule))
             return;
         _rule = presetRule(_round.type, _round.keyMask, _round.min, _round.max, _round.firstOnly);
+        // Melden: the centre key held takes the hand down again.
+        if (_round.raise) _rule.release = true;
         // A zone scale with a start value (link `start`, carried in correct):
         // the first tap steps from it.
         if (_rule.mode == InputMode::Counter && _round.hasStart) {
@@ -1609,6 +1669,7 @@ class Participant {
                 }
                 break;
             case RoundType::Race:
+                if (r.raise) return;  // Melden is no question
                 if (r.phase != Phase::Closed && r.winner == 0) return;
                 if (r.winner != 0 && r.winner == _number)
                     o = r.winnerWrong ? Outcome::Wrong : Outcome::Right;
@@ -1644,11 +1705,14 @@ class Participant {
                ((m.h.flags & kStateReview) != 0) == r.review &&
                ((m.h.flags & kStateTilt) != 0) == r.tilt &&
                ((m.h.flags & kStateStart) != 0) == r.hasStart && m.turn == r.answering &&
-               m.turnMs == r.answerMs;
+               m.turnMs == r.answerMs &&
+               ((m.flags2 & kState2Raise) != 0 && m.roundType == (uint8_t)RoundType::Race) ==
+                   r.raise;
     }
 
     void _resetValue() {
         _val = kNoValue;
+        _raisePlace = 0;
         _vseq = 0;
         _inputMs = 0;
         _valLage = 0;
@@ -1715,6 +1779,8 @@ class Participant {
             _peekMs = now;
             return;
         }
+        // Melden: called on, the device raises no hand until the turn moves on.
+        if (calledMe()) return;
         if (!keyFree(k, ms)) {
             // Round format v0, "Nummern": a member pressing the buzzer while
             // login is open reports itself again, marked as pressed.
@@ -2160,6 +2226,7 @@ class Participant {
             if (_round.known && _round.type != RoundType::Idle && _round.phase == Phase::Open)
                 m.power.mode |= energy::kModeRound;
         }
+        m.help = _help;
         _send(&m, sizeof(m));
     }
 

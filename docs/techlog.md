@@ -163,7 +163,9 @@ without a card the hub keeps the newest minutes until one is there.
   (started, ended), `konsole` (connected, disconnected), `funk` (session
   channel), `neu`, `weg`, `zurück`, `zustand`, `neustart` (uptime went back,
   with the reset reason), `update` (firmware changed, update error such as
-  `rolled_back`), `fehler` (charger error bits changed).
+  `rolled_back`), `fehler` (charger error bits changed), `problem` (the
+  device's [help key](hub.md#help-key) was pressed, with its running
+  number).
 
 The log holds no answers. The latency rows are sums over all devices of a
 depth.

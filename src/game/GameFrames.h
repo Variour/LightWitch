@@ -89,6 +89,17 @@ static constexpr uint8_t kStateTilt = 1 << 6;
 // carries the start value.
 static constexpr uint8_t kStateStart = 1 << 7;
 
+// QuizState flags2 (the byte was spare and 0 until 2026-12-15):
+// kState2Raise: a race round is Melden (owner, 2026-12-15): the big button
+// raises the hand, the centre key held takes it down, the echo carries each
+// raised hand's place in line (1 = next) and the device with the turn
+// (`turn`) is called on, its hand goes down. Devices before this flag show
+// it as a race round.
+static constexpr uint8_t kState2Raise = 1 << 0;
+// Places in line the echo carries in a Melden round; later places read as
+// the last one.
+static constexpr uint8_t kRaisePlaceMax = 126;
+
 // QuizState scaleLook (owner, 2026-11-14, "LED-Leiste: Darstellung"): how
 // the column shows a scale. kScaleMark: only the own value lights (else
 // every value up to it, "fill"). kScaleGaps: the first LED of each group of
@@ -133,7 +144,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t scaleMin;
     uint8_t scaleMax;
     uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
-    uint8_t spare;         // 0
+    uint8_t flags2;        // kState2Raise; 0 from bridges before 2026-12-15
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
@@ -195,10 +206,16 @@ struct __attribute__((packed)) QuizStatusMsg {
     // (docs/techlog.md); zero (seq 0) from firmware that sends the frame
     // without it (kStatusLenNoPower bytes).
     energy::Report power;
+    // Since 2026-12-15 (LightWitch #603): the running number 1-255 of the
+    // device's last help mark while it is younger than fleet::kHelpReportMs,
+    // else 0. Older firmware sends the frame without it (kStatusLenNoHelp).
+    uint8_t help;
 };
-static_assert(sizeof(QuizStatusMsg) == 59, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 60, "QuizStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
 static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
+static constexpr size_t kStatusLenNoHelp = offsetof(QuizStatusMsg, help);
+static_assert(kStatusLenNoHelp == 59, "QuizStatusMsg before the help mark");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;

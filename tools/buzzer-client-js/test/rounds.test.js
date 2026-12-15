@@ -214,3 +214,19 @@ test('events: each round gets only its own, the hub gets all', async (t) => {
   await second.result(1000);
   assert.equal(all.length, count, 'unsubscribed');
 });
+
+test('raise round: hands up in line, a player called on puts the hand down', async (t) => {
+  const { hub, named } = await session(t, { named: 2 });
+  const [a, b] = named;
+  const round = await hub.startRaise();
+  assert.equal(round.data.preset, 'raise');
+  const raised = inputs(round, 'raise');
+  await hub.sim.press(b, 'buzz');
+  await hub.sim.press(a, 'buzz');
+  await until(hub, () => raised.length === 2);
+  assert.deepEqual(raised.map((x) => x.player), [b, a]);
+  const released = hub.waitFor('input', (d) => d.type === 'release' && d.player === b, 2000);
+  const called = await round.answering(b);
+  assert.equal(called.answering, b);
+  await released;
+});

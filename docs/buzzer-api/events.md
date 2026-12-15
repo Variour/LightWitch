@@ -54,7 +54,7 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 | `restarted` | present once, after the gateway restarted: `{round}`. The gateway lost the session, or took it up again from its memory without the running round. The bridge has sent the session and the running round again (`round`: its id, or null) and the review if it was on. Treat a buzz ranking of that round as invalid |
 
 From firmware 1.0 every gateway has every feature but `hub` and
-`settings`, which only a hub has. The list is there for gateways with older
+`settings`, which only a hub has, and `raise`, new in December 2026. The list is there for gateways with older
 firmware: a client that also serves those checks it before a function.
 
 | Feature | The gateway |
@@ -75,6 +75,7 @@ firmware: a client that also serves those checks it before a function.
 | `beat`, `tilt` | take beat and hold, and tilt, in [direct mode](direct.md#beat) |
 | `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
 | `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
+| `raise` | takes [`raise`](rounds.md#raise-raising-hands-melden) rounds and reports the help key in a session ([`input`](#input) type `help`) |
 
 Later firmware may name more features; a client ignores names it does not
 know.
@@ -261,9 +262,10 @@ device on the cable, the presenter's remote).
 | `type` | Fields | When |
 |---|---|---|
 | `choice` | `round, player, answer, key, ms, late` | a player answered a `choice` (answer 1-5, `key` its position) or changed the answer |
-| `release` | `round, player` | the player took the answer back with the center key |
+| `release` | `round, player` | the player took the answer back with the center key; in a `raise` round the hand went down (center key held, or the player was called on) |
 | `value` | `round, player, value, ms, late` | a player's value in a `scale` |
 | `buzz` | `round, player, rank, ms, late` | a player pressed in a `buzz` round. `rank` is the order of arrival at the gateway; `ms` decides who was first |
+| `raise` | `round, player, rank, ms` | a player raised the hand in a `raise` round. `rank` is the place in the line: the lowest rank is next. A hand raised again gets a new, higher rank |
 | `answer` | `round, player, answer, key, ms, late` | the answering player's answer in a `buzz` round with `answers` |
 | `hold` | `round, player, state, rank, ms, late` | a `letgo` round. `state` is `holding`, `released` (let go after the start, at `ms`) or `out` (let go before the start) |
 | `key` | `round, player, key, orientation, mark` | one key press in a `move` round, in order per player, each press once. `key` is as the player sees it (after the orientation). `mark`: the player's colour mark in this round, one colour or two (`["red"]`, `["red", "blue"]`), for every player under a pseudonym; see [anonymity.md](anonymity.md#colour-marks-in-move) |
@@ -275,6 +277,7 @@ device on the cable, the presenter's remote).
 | `beat` | `player, key, offset, period, rating, n` | a player in direct mode pressed a key of its [beat](direct.md#beat), rated by the buzzer. `offset`: ms from the full moment the press belongs to, negative = early. `period`: the period that ended in that full moment. `rating`: `perfect`, `good`, `miss`, or `double` for every further press in the same window. `n`: that full moment, counted from 1 since the beat (re)started. The key edge comes as type `key` as well |
 | `tilt` | `player, x, y` | how far a player's buzzer leans from its posture at zeroing, with [tilt](direct.md#tilt) on. `x` to the right, `y` forward (away from the player), each -100 to 100 for 45° either way |
 | `press` | `buzzer, player` | someone pressed the big button of a buzzer while login is open, to join or to say "here". `player`: its number when it is a player, else null |
+| `help` | `buzzer, player` | someone pressed the help key of a buzzer ([hub.md](../hub.md#help-key)), in a session or outside one: once per press, at most one every 10 s per buzzer. `player`: its number when it is a player, else null. Show it to the presenter until seen; it names the buzzer even when its player plays anonymously |
 
 Inputs of a round carry, where it applies, `ms` (the moment of the press in
 ms since the round opened, measured on the buzzer) and `late` (the press
@@ -332,7 +335,8 @@ as usual. `done: false`: a wish for the client's next step.
 | `ask` | true | `on`: the hub asks the anonymous buzzers for name or anonymous (a player leaves anonymous only by its own press; asking opens login), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
 | `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
-| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `buzz`, `scale` 1-10), `answers` (choice), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
+| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `buzz`, `raise`, `scale` 1-10), `answers` (choice), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
+| `call` | true | `round`, `player` (null for nobody): the hub called a player on in a `raise` round (`answering`) |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 | `setting` | false | `key`, `value`: someone picked this value at the hub for a setting of [`hub.settings`](commands.md#hubsettings), in the form the client gave it (`switch` true or false, `number` an integer, `choice` the option's `value`). The client decides: it sends `hub.settings` again with the value it keeps. Until then the hub shows the picked value as waiting, and after 3 s it shows the client's value again |
 

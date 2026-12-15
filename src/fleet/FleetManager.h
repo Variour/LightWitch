@@ -34,6 +34,7 @@
 #include "FleetRadio.h"
 #include "FleetRender.h"
 #include "FleetTypes.h"
+#include "HelpKey.h"
 #include "Imu.h"
 #include "PowerState.h"
 #include "UsbSettle.h"
@@ -170,6 +171,12 @@ class FleetManager {
         _wifi = wifi;
         _radioInactive = bootCharging;
         _fleetDevice = boardDetected();
+        // Rev 1 has no help key fitted: Up + Down held instead (#603).
+#if defined(BOARD_BUZZERBOARD) && !(defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2)
+        _help.begin(_fleetDevice, (uint8_t)esp_random());
+#else
+        _help.begin(false, (uint8_t)esp_random());
+#endif
         if (Config::wifiCount() == 0) Config::loadWifi();
 
         WiFi.macAddress(_mac);
@@ -251,7 +258,7 @@ class FleetManager {
             return true;
         }
         if (k == game::Key::L1) _l1Down = pressed;
-        if (k == game::Key::R1) _r1Down = pressed;
+        if (k == game::Key::R2) _r2Down = pressed;
         if (k == game::Key::R2) {
             // R2 toward its long press (bringing the brightness back), unless
             // the fleet or the session takes this press.
@@ -313,6 +320,18 @@ class FleetManager {
             if (!standbyWake && !dimWake && !bootPress && !_game->inviteVisible(millis())) {
                 _io.brightnessKey(index, true);
                 _showStep();
+            }
+        }
+        // The help key (owner, 2026-12-15, #603): R1 is never a game key; on
+        // an active device its press marks a problem. Up and Down feed the
+        // combination of boards without R1 (rev 1).
+        if (k == game::Key::R1 || k == game::Key::Up || k == game::Key::Down) {
+            bool active = !keyTest && !take && !_parked &&
+                          !(_managed() && _ps.state() != fleet::State::Active);
+            if (!pressed || active) {
+                if (_help.onKey(k, pressed, millis())) take = true;
+            } else if (k == game::Key::R1) {
+                take = true;
             }
         }
         if (take && pressed) _quietMask |= bit;
@@ -401,6 +420,7 @@ class FleetManager {
         _link.tick(now);
         _tickHubOps(now);
         _tickCombo(now);
+        _tickHelp(now);
         _tickR2(now);
         _tickIdle(now);
         SoftAp::tick(now);
@@ -561,8 +581,8 @@ class FleetManager {
     // progress, dark, parked.
     bool overridesLeds() const {
         return _led && !_test.running() && !_updShowing() &&
-               (_holdView(millis()).needMs != 0 || _identifying() || _pairShowing() || _dark ||
-                _parked);
+               (_holdView(millis()).needMs != 0 || _help.blinking(millis()) || _identifying() ||
+                _pairShowing() || _dark || _parked);
     }
 
     // The fleet draws the light: factory test, update, update result,
@@ -585,6 +605,8 @@ class FleetManager {
                         showLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : showLevel());
         else if (_updShowing() || channelSweep())
             fleet::renderUpdate(_upd.pct, now, px, showLevel());
+        else if (_help.blinking(now))
+            _renderHelp(now, px);
         else if (_holdView(now).needMs != 0) {
             HoldView h = _holdView(now);
             fleet::RgbFine f[game::kLedCount];
@@ -733,7 +755,8 @@ class FleetManager {
     int8_t _keysOn = -1;                  // last value given to Io::keysEnabled
     int32_t _mutedSent = -1;              // last mask given to Io::mutedKeys
     bool _l1Down = false;
-    bool _r1Down = false;
+    bool _r2Down = false;
+    fleet::HelpKey _help;  // the help key (#603)
     bool _comboHeld = false;
     uint32_t _comboSince = 0;
     bool _comboFired = false;
@@ -1138,9 +1161,10 @@ class FleetManager {
     }
 
     // Holds the fleet shows (owner, 2026-12-15: every hold fills the
-    // column): the power key toward switching off, L1 + R1 toward the
-    // maintenance AP, R2 toward its long press (the configured brightness
-    // back); full for game::kHoldDoneMs after one went off.
+    // column): the power key toward switching off, L1 + R2 toward the
+    // maintenance AP, Up + Down toward a help mark (rev 1, after
+    // fleet::kHelpShowMs), R2 toward its long press (the configured
+    // brightness back); full for game::kHoldDoneMs after one went off.
     struct HoldView {
         uint32_t heldMs = 0, needMs = 0;
     };
@@ -1151,11 +1175,14 @@ class FleetManager {
         if (power) return {power, PowerManager::POWER_KEY_HOLD_MS};
         if (_comboHeld && !_comboFired && _comboCounts())
             return {now - _comboSince, fleet::kApComboMs};
+        fleet::HelpKey::Hold help = _help.hold(now);
+        if (help.needMs && help.heldMs >= fleet::kHelpShowMs) return {help.heldMs, help.needMs};
         if (_r2Counts()) return {now - _r2From, game::kShortHoldMs};
         return {};
     }
 
-    // L1 + R1 opens the maintenance AP: active, outside a session.
+    // L1 + R2 opens the maintenance AP: active, outside a session (owner,
+    // 2026-12-15, #603: R1 is the help key and in no combination).
     bool _comboCounts() const {
         return _ps.state() == fleet::State::Active && !_game->radioQuiet();
     }
@@ -1177,9 +1204,9 @@ class FleetManager {
         _holdDoneAt = now;
     }
 
-    // L1 + R1 held kApComboMs: maintenance AP (active, outside a session).
+    // L1 + R2 held kApComboMs: maintenance AP (active, outside a session).
     void _tickCombo(uint32_t now) {
-        if (!(_l1Down && _r1Down)) {
+        if (!(_l1Down && _r2Down)) {
             _comboHeld = false;
             _comboFired = false;
             return;
@@ -1193,7 +1220,26 @@ class FleetManager {
         if (!_comboCounts()) return;
         _holdDoneAt = now;
         if (!SoftAp::openMaintenance(fleet::kApMinutesDefault, now))
-            Logger::i("[fleet] L1+R1: this board runs its fallback AP instead");
+            Logger::i("[fleet] L1+R2: this board runs its fallback AP instead");
+    }
+
+    // The help key's combination (rev 1) and a new mark: into the log and,
+    // in a session, into the device's QuizStatus at once. Outside a
+    // session the FleetStatus carries it (_snapshot()).
+    void _tickHelp(uint32_t now) {
+        if (_managed() && _ps.state() != fleet::State::Active) _help.reset();
+        _help.tick(now);
+        if (!_help.takeNew()) return;
+        Logger::i("[fleet] help key: mark %u", _help.seq());
+        _game->noteHelp(_help.seq(), now);
+    }
+
+    // A help mark: the ring blinks amber twice (owner, #603).
+    void _renderHelp(uint32_t now, game::Rgb* px) {
+        fleet::clearFrame(px);
+        if (!_help.blinkOn(now)) return;
+        game::fillRing(game::kBuzzerboardZones, px,
+                       fleet::level(game::colorRgb(game::Color::Yellow), showLevel()));
     }
 
     // ── Charge target ────────────────────────────────────────────────────────
@@ -1572,6 +1618,7 @@ class FleetManager {
         s.updatePct = _upd.pct;
         s.errors = _errors;
         s.number = _game->number();
+        s.help = _help.report(millis());
         return s;
     }
 
@@ -1596,6 +1643,7 @@ class FleetManager {
         m.updateError = (uint8_t)_upd.error;
         m.errors = s.errors;
         m.power = powerReport(now);
+        m.help = s.help;
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
         if (_table.allocated()) _table.onStatus(_mac, m, 0, now);
     }

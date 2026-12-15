@@ -128,7 +128,8 @@ export class Round {
   }
 
   /**
-   * Names the player who answers now in a buzz round.
+   * Names the player who answers now in a buzz round, or calls a player on
+   * in a raise round (the hand goes down).
    * @param {number|null} player number or pseudonym; null ends it
    * @param {number} [seconds] 1-60, or 0 (default) for no limit
    * @returns {Promise<RoundData>}

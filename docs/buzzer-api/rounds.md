@@ -1,6 +1,6 @@
 ---
 title: Rounds
-description: The round presets choice, scale, buzz, letgo, move, pick, pause and custom with their options.
+description: The round presets choice, scale, buzz, raise, letgo, move, pick, pause and custom with their options.
 audience: developer
 nav_order: 6
 ---
@@ -82,6 +82,26 @@ the bridge reports it.
 - Pick who answers with `round.set` `answering` (optionally with
   `seconds`), then rate with `winner` and `verdict`. With `answers`, the
   answering player answers on the cross: type `answer`.
+
+## `raise`: raising hands (Melden)
+
+`{"preset": "raise"}`, for a normal lesson: a player raises the hand with
+the big button and waits to be called on. Needs the gateway feature
+`raise`.
+
+- A raised hand comes as an `input` of type `raise` with `rank`: the
+  order of the line, the lowest rank is next. Holding the center key for
+  1 s puts the hand down: an `input` of type `release`. Raised again, the
+  hand goes to the end of the line with a new `rank`.
+- Call a player on with `round.set` `answering`: the player's hand goes
+  down (`release`), the buzzer shows green, and the player raises no hand
+  until `answering` names another player or null. The others keep their
+  places and may raise their hands meanwhile.
+- The buzzers show a raised hand as a white ring until the gateway
+  confirms it, then yellow; the next in line also lights the column
+  yellow. Everybody else sees a dim yellow ring: hands may go up.
+- A new `raise` round takes every hand down. The round has no time and no
+  options; it stays open until the next round.
 
 ## `letgo`: who holds out longest
 

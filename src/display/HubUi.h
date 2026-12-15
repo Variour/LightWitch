@@ -2419,7 +2419,9 @@ class HubUi {
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
         const bool sets = _inSettings();
-        if (v.call && v.callNo != _callSeen)
+        if (v.helpCount)
+            _drawHelpBanner(v);
+        else if (v.call && v.callNo != _callSeen)
             _drawCallBanner(v);
         else if (sets)
             _drawSettingsTop();
@@ -3778,8 +3780,8 @@ class HubUi {
     bool _offerRow(const HubView& v, int16_t y) {
         uint8_t count;
         if (!_firstTeacher(v, count) || v.teacherOffer >= kHubPresetCount) return false;
-        static const char* kOffer[kHubPresetCount] = {"Ja / Nein", "3 Antworten", "4 Antworten",
-                                                      "Schnellrunde", "Skala 1–10"};
+        static const char* kOffer[kHubPresetCount] = {"Ja / Nein",    "3 Antworten", "4 Antworten",
+                                                      "Schnellrunde", "Skala 1–10",  "Melden"};
         _tileGround(kPad, y, W - 2 * kPad);
         _ring(kPad + 20, y + 20, 8, 6, _c.text2);
         _ring(kPad + 20, y + 20, 13, 11, _c.text2);
@@ -4461,6 +4463,31 @@ class HubUi {
                        kCallText[i], Btn::Secondary, _cmd(HubCmd::Kind::Call, i + 1));
     }
 
+    // A device's help call (owner, 2026-12-15, #603) over the device strip
+    // on every page, until tapped; the oldest first, "+2" for more.
+    void _drawHelpBanner(const HubView& v) {
+        char buf[48];
+        if (v.helpAgeS >= 60)
+            snprintf(buf, sizeof(buf), "%s braucht Hilfe · %u min", v.helpName, v.helpAgeS / 60);
+        else
+            snprintf(buf, sizeof(buf), "%s braucht Hilfe", v.helpName);
+        _fill(0, kStripY, W, kStripH, _c.wrong);
+        _fill(0, kStripY, 6, kStripH, _c.accent);
+        int16_t right = W - kPad - 52;
+        if (v.helpCount > 1) {
+            char more[8];
+            snprintf(more, sizeof(more), "+%u", v.helpCount - 1);
+            right -= _w(kFontLabel, more) + 8;
+            _textL(kFontLabel, right, kStripY + 26, more, _c.text);
+        }
+        _fitText(kFontHead, buf, right - 8 - (kPad + 4));
+        _textL(kFontHead, kPad + 4, kStripY + 29, buf, _c.text);
+        _frame->fillRoundRect(W - kPad - 52, kStripY + 6, 52, 28, kRadius, _c.text);
+        _textC(kFontLabel, W - kPad - 26, kStripY + 26, "OK", _c.wrong, 1);
+        if (Hit* t = _hit(0, kStripY, W, kStripH, Act::Cmd))
+            t->cmd = _cmd(HubCmd::Kind::HelpOk, 0, 0, v.helpMac);
+    }
+
     // Main hub: the tutor hub's call over the device strip, until tapped.
     void _drawCallBanner(const HubView& v) {
         char buf[48];
@@ -4656,12 +4683,14 @@ class HubUi {
         const bool closed = v.phase == game::Phase::Closed;
         const bool choice = v.type == game::RoundType::Choice;
         const bool resolved = closed && choice && v.correct >= 1 && v.correct <= 5;
-        snprintf(buf, sizeof(buf), "%s · RUNDE %u", _typeName(v.type, v.keyMask), v.roundNo);
+        snprintf(buf, sizeof(buf), "%s · RUNDE %u",
+                 v.raise ? "MELDEN" : _typeName(v.type, v.keyMask), v.roundNo);
         _label(kPad, kBodyY + 26, buf);
         if (v.phase == game::Phase::Announced) {
             _textC(kFontTitle, W / 2, kBodyY + 170, "Gleich geht es los", _c.text);
             return;
         }
+        if (v.raise) return _drawRaise(v);
         if (v.type == game::RoundType::Race && closed) return _drawRaceVerdict(v);
 
         uint16_t right = resolved ? v.counts[v.correct] : 0;
@@ -4725,6 +4754,80 @@ class HubUi {
                     _afterRound(v, by);
                 break;
         }
+    }
+
+    // Melden (owner, 2026-12-15): who has the turn, then the hands up in
+    // line with how long each waits, the next one marked. Tapping a hand
+    // calls it on; "Alle runter" starts over with every hand down.
+    void _drawRaise(const HubView& v) {
+        char buf[40];
+        const bool acts = v.leads || v.role == game::kHubRoleTutor;
+        int16_t y = kBodyY + 40;
+        if (const HubDev* d = v.byNumber(v.answering)) {
+            _panel(kPad, y, W - 2 * kPad, kRowH, false);
+            _fill(kPad, y, 6, kRowH, _c.right);
+            _badge(kPad + 28, y + kRowH / 2, 13, *d);
+            _shortName(*d, buf, sizeof(buf));
+            _fitText(kFontBodyBold, buf, W - 2 * kPad - 56 - 104);
+            int16_t w = _textL(kFontSmall, kPad + 50, y + 25, "DRAN ", _c.muted, 1);
+            _textL(kFontBodyBold, kPad + 50 + w, y + 25, buf, _c.text);
+            if (acts)
+                _cmdButton(W - kPad - 96, y + 4, 92, kRowH - 8, "Fertig", Btn::Secondary,
+                           _cmd(HubCmd::Kind::CallOn, 0, 0));
+            y += kRowStep;
+        }
+        const int16_t by = kTabY - 56, bottom = by - 8;
+        if (!v.orderCount) {
+            _textC(kFontTitle, W / 2, y + 70, "Keine Hand oben", _c.text2);
+            _textC(kFontSmall, W / 2, y + 96, "Großer Knopf: Hand hoch. Mitte halten: runter.",
+                   _c.muted);
+        }
+        uint8_t shown = 0;
+        for (uint8_t i = 0; i < v.orderCount; i++) {
+            if (y + kRowH > bottom - (i + 1 < v.orderCount ? 20 : 0)) break;
+            const HubDev* d = v.byNumber(v.order[i]);
+            bool next = i == 0;
+            _panel(kPad, y, W - 2 * kPad, kRowH, acts && _pressed(kPad, y, W - 2 * kPad, kRowH));
+            if (next) _fill(kPad, y, 6, kRowH, _c.accent);
+            snprintf(buf, sizeof(buf), "%u", i + 1);
+            _textC(kFontHead, kPad + 22, y + 28, buf, next ? _c.accent : _c.text2);
+            if (d) {
+                _badge(kPad + 56, y + kRowH / 2, 13, *d);
+                _shortName(*d, buf, sizeof(buf));
+            } else {
+                snprintf(buf, sizeof(buf), "Gerät %u", v.order[i]);
+            }
+            _fitText(kFontBodyBold, buf, W - 2 * kPad - 78 - 96);
+            _textL(kFontBodyBold, kPad + 78, y + 26, buf, _c.text);
+            uint16_t s = v.orderWaitS[i];
+            if (s >= 60)
+                snprintf(buf, sizeof(buf), "%u:%02u min", s / 60, s % 60);
+            else
+                snprintf(buf, sizeof(buf), "%u s", s);
+            int16_t tw = _w(kFontBody, buf);
+            _textL(kFontBody, W - kPad - 10 - tw, y + 26, buf, next ? _c.text : _c.text2);
+            if (acts) {
+                if (Hit* t = _hit(kPad, y, W - 2 * kPad, kRowH, Act::Cmd))
+                    t->cmd = _cmd(HubCmd::Kind::CallOn, 0, v.order[i]);
+            }
+            y += kRowStep;
+            shown++;
+        }
+        // HubView::kOrder hands at most; the rest wait unseen here.
+        uint16_t up = v.answered > shown ? v.answered : shown;
+        if (up > shown) {
+            snprintf(buf, sizeof(buf), "+%u weitere", up - shown);
+            _textL(kFontSmall, kPad, bottom - 2, buf, _c.muted);
+        }
+        if (!v.leads && v.role != game::kHubRoleTutor) {
+            _nextButton(v, kPad, by, W - 2 * kPad, Btn::Primary);
+            return;
+        }
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        _cmdButton(kPad, by, half, 48, "Alle runter", Btn::Secondary,
+                   _cmd(HubCmd::Kind::RoundStart, (uint8_t)HubPreset::Raise, 0));
+        _cmdButton(kPad + half + 8, by, half, 48, "Beenden", Btn::Primary,
+                   _cmd(HubCmd::Kind::RoundClose));
     }
 
     // "Runde schließen"; on a tutor hub beside "Wer fehlt".
@@ -5403,8 +5506,8 @@ class HubUi {
 
     // ── Round picker ─────────────────────────────────────────────────────────
     void _drawRoundPick(const HubView& v) {
-        static const char* kNames[kHubPresetCount] = {"Ja / Nein", "3 Antworten", "4 Antworten",
-                                                      "Schnellrunde", "Skala 1–10"};
+        static const char* kNames[kHubPresetCount] = {"Ja / Nein",    "3 Antworten", "4 Antworten",
+                                                      "Schnellrunde", "Skala 1–10",  "Melden"};
         static const char* kTimeNames[4] = {"ohne", "15 s", "30 s", "60 s"};
         char buf[24];
         snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
@@ -5418,45 +5521,53 @@ class HubUi {
             if (sel) _picked(x, y, half, cellH);
         }
         {
-            // Sixth cell: anonymous round (choice and scale only).
-            int16_t x = kPad + half + 8, y = top + 2 * rowStep;
+            // Last row: anonymous round (choice and scale only), a question
+            // from the catalog (the quiz mode's own picker) and a pick round
+            // over the card's figures.
+            const int16_t y = top + 3 * rowStep;
+            const uint8_t cells = (uint8_t)(1 + (v.console ? 0 : 1) + (v.pickReady ? 1 : 0));
+            const int16_t cw = (int16_t)((W - 2 * kPad - (cells - 1) * 8) / cells);
+            int16_t x = kPad;
             bool ok = _anonOk();
-            _button(x, y, half, cellH, "Anonym", ok ? Btn::Secondary : Btn::Off, Act::PickAnon);
-            int16_t bx = x + 14, by = y + (cellH - 16) / 2;
+            _button(x, y, cw, cellH, "", ok ? Btn::Secondary : Btn::Off, Act::PickAnon);
+            int16_t bx = x + 12, by = y + (cellH - 16) / 2;
             _rect(bx, by, 16, 16, ok ? _c.text2 : _c.grey);
+            _textL(kFontLabel, bx + 24, y + (cellH + AaText::capHeight(kFontLabel)) / 2, "Anonym",
+                   ok ? _c.text : _c.grey);
             if (ok && _pickAnon) {
                 _fill(bx + 3, by + 3, 10, 10, _c.accent);
-                _picked(x, y, half, cellH);
+                _picked(x, y, cw, cellH);
             }
-        }
-        {
-            // A question from the catalog (the quiz mode's own picker) and a
-            // pick round over the card's figures.
-            int16_t y = top + 3 * rowStep, x = kPad, w = W - 2 * kPad;
-            bool both = !v.console && v.pickReady;
+            x += cw + 8;
             if (!v.console) {
-                int16_t cw = both ? half : w;
-                _button(x, y, cw, cellH, both ? "Katalogfrage" : "Frage aus dem Katalog",
+                _button(x, y, cw, cellH,
+                        cells == 3   ? "Katalog"
+                        : cells == 2 ? "Katalogfrage"
+                                     : "Frage aus dem Katalog",
                         Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Quiz);
-                _tri(x + cw - 18, y + cellH / 2, 1, 10, _c.text2);
+                _tri(x + cw - 14, y + cellH / 2, 1, 10, _c.text2);
                 x += cw + 8;
-                w -= cw + 8;
             }
             if (v.pickReady)
-                _cmdButton(x, y, w, cellH, "Figuren wählen", Btn::Secondary,
-                           _cmd(HubCmd::Kind::PickStart));
+                _cmdButton(x, y, cw, cellH, cells == 3 ? "Figuren" : "Figuren wählen",
+                           Btn::Secondary, _cmd(HubCmd::Kind::PickStart));
         }
         _label(kPad, kBodyY + 248, "ZEIT");
         int16_t q = (W - 2 * kPad - 3 * 6) / 4;
+        // Melden has no time: hands stay up until called on.
+        const bool timed = _pickPreset != (uint8_t)HubPreset::Raise;
         for (uint8_t i = 0; i < 4; i++) {
             int16_t x = kPad + i * (q + 6), y = kBodyY + 254;
-            _button(x, y, q, 34, kTimeNames[i], Btn::Secondary, Act::PickTime, i);
-            if (_pickTime == i) _picked(x, y, q, 34);
+            _button(x, y, q, 34, kTimeNames[i], timed ? Btn::Secondary : Btn::Off, Act::PickTime,
+                    i);
+            if (timed && _pickTime == i) _picked(x, y, q, 34);
         }
         _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Starten", Btn::Primary, Act::PickStart);
     }
 
-    bool _anonOk() const { return _pickPreset != (uint8_t)HubPreset::Race; }
+    bool _anonOk() const {
+        return _pickPreset != (uint8_t)HubPreset::Race && _pickPreset != (uint8_t)HubPreset::Raise;
+    }
 
     // ── Devices ──────────────────────────────────────────────────────────────
     // One list row; returns nothing. Tapping does `act` with the index.

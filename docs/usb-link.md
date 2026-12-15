@@ -47,8 +47,9 @@ do not.
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
   `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
   open for the whole session (see "Goodbye"), `"room"` (since 2026-12-10)
-  for the room colour in the `session` line (see "Room colour"), and on a
-  hub `"hub"` for the
+  for the room colour in the `session` line (see "Room colour"), `"raise"`
+  (since 2026-12-15) for `raise` in `game round` and the `help` line (see
+  "Melden" and "Help key"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"` in `caps` (since 2026-12-10, see "`hub` (hub as bridge)"). From firmware 1.0.0 the reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
@@ -477,6 +478,41 @@ and players come and go with the power key. A member that goes says so:
 - On the radio the `QuizStatus` header `flags`, see [mesh-compatibility.md](mesh-compatibility.md).
 - `link hello` lists `"latejoin"` in `caps`.
 
+### Melden (`raise` in `game round`, owner 2026-12-15)
+
+Raising hands in a normal lesson: a race round with `"raise":true`, the
+key `buzz` alone, without `firstOnly` and `input`; anything else gets
+`bad_field` `raise` ("only for race with keys buzz alone").
+
+`{"ns":"game","cmd":"round","round":812,"type":"race","phase":"open","keys":{"buzz":"white"},"raise":true}`
+
+- Buzz raises the hand: a `value` line with `"v":1` and `arr`, the place
+  in the order of arrival. The centre key held 1 s puts it down: `"v":null`,
+  `"arr":0`. Raised again, it gets a new `arr` at the end of the line.
+- `game answering` calls a device on: its hand goes down (`"v":null`), it
+  shows green and raises no hand until `answering` names another device
+  or 0. `ms` is not needed.
+- The device shows a raised hand white until the gateway echoes it, then
+  yellow; the next in line also lights the column yellow. The others show
+  a dim yellow ring.
+- The `state` line carries `"raise":true`. On the radio bit 0 of `flags2`
+  in `QuizState`; the echo of a raised hand is its place in line, 1-126
+  (1 = next), see [compatibility.md](compatibility.md#quizstate-flags2).
+- A new round takes every hand down.
+
+### Help key (`game help`, owner 2026-12-15)
+
+A device's help key (R1 on Rev 2, Up and Down held 2 s on Rev 1, see
+[hub.md](hub.md#help-key)) marks a problem with a running number 1-255.
+
+- A member of the session: one line per number,
+  `{"ns":"game","ev":"help","n":7,"mac":"aa:bb:cc:dd:ee:ff","seq":12}`.
+- Outside the session the device's fleet `status` line carries `help`
+  (see "`status` event").
+- The device sends the number in its status for 60 s, at once and twice
+  more in a session; a second press within 10 s makes no new number. Take
+  each number of a device once.
+
 ### The hub's own actions (`game hub`, owner 2026-12-07)
 
 The hub runs a session and its rounds from its touch screen, with or
@@ -497,6 +533,7 @@ carry them out in the console.
 | `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
 | `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round |
 | `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
+| `{"ns":"game","ev":"hub","did":"call","round":51234,"n":7}` | called number 7 on in a `raise` round (`game answering`); `"n":0` for nobody |
 | `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
 | `{"ns":"game","ev":"hub","did":"ask","on":true}` | asked the anonymous players whether they play with their name; `false` when that ended with login |
@@ -513,6 +550,7 @@ Presets of `did start`:
 | `choice`, `answers` 3 | Up green, Right blue, Down red |
 | `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
 | `buzz` | race on the buzz key (white); never `anonymous` |
+| `raise` | Melden: race on the buzz key with `raise` (see "Melden"); never `anonymous`, no `seconds` |
 | `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
 | `pick`, `count`, `cols` | a pick round over the figures on the hub's card (see "Pick rounds and avatars"); the hub does not count it as a round |
 
@@ -1494,7 +1532,7 @@ The beat of a device in direct mode, timed and rated on the device.
 - Every key hold fills the column white while it is held (owner,
   2026-12-15), in two lengths: 1 s for the centre key taking an answer back,
   a teacher device's command and R2 bringing the configured brightness back;
-  3 s for Buzz + centre key leaving the session, L1 + R1 opening the
+  3 s for Buzz + centre key leaving the session, L1 + R2 opening the
   maintenance AP and the power key switching off on battery. In a session it
   fills in reading direction, otherwise from LED1. When a hold goes off the
   column shows white for 0.3 s; switching off blanks the LEDs instead.
@@ -1577,7 +1615,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   and not reported as an error (up to 4.25 V).
 - `ap`: the maintenance AP (SSID = device name, password = the AP password
   from the device config) for `minutes` (1-60, default 10), on the current
-  radio channel. Buzzerboard only; it has no fallback AP. Holding L1 + R1 for
+  radio channel. Buzzerboard only; it has no fallback AP. Holding L1 + R2 for
   3 s in active state opens it for 10 minutes as well. While it is open the
   status LED pulses blue slowly.
 - `look`: the device's own colours on the score column, 24 `"#rrggbb"`
@@ -1732,7 +1770,7 @@ One line per device that sent a FleetStatus frame, the latest value per
 device (like `game value`): after every new frame, and all of them again
 after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 
-`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"usbData":false,"ibat":412,"used":0,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"rssi":-48,"age":2}`
+`{"ns":"fleet","ev":"status","mac":"02:00:00:00:00:11","n":12,"state":"charging","bat":64,"vbat":3912,"chg":"charging","target":"store","usb":true,"usbData":false,"ibat":412,"used":0,"wifi":true,"fw":"4a45fc32","upd":"idle","pct":0,"updErr":"","err":0,"help":0,"rssi":-48,"age":2}`
 
 | Field | Meaning |
 |---|---|
@@ -1753,6 +1791,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `pct` | update progress 0-100 |
 | `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
+| `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none or from older firmware. Take each number of a device once |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
 

@@ -11,7 +11,7 @@
 // whenever no WiFi network is configured or reachable, as before. A board
 // without one (boardHasFallbackAp(): the Buzzerboard) runs WiFi as a station
 // only and opens a maintenance AP on request for a limited time (src/fleet/:
-// L1 + R1 held, USB `config ap`, fleet `ap`).
+// L1 + R2 held, USB `config ap`, fleet `ap`).
 class SoftAp {
    public:
     static bool fallbackAllowed() { return boardHasFallbackAp(); }

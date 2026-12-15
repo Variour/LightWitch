@@ -32,10 +32,11 @@ class StatusBeacon {
         uint8_t updatePct = 0;
         uint16_t errors = 0;
         uint16_t number = 0;
+        uint8_t help = 0;  // HelpKey::report(): a new help mark goes out at once
 
         bool sameKey(const Snapshot& o) const {
             return state == o.state && charge == o.charge && target == o.target && usb == o.usb &&
-                   update == o.update && errors == o.errors && number == o.number;
+                   update == o.update && errors == o.errors && number == o.number && help == o.help;
         }
     };
 

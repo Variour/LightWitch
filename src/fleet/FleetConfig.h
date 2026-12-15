@@ -197,7 +197,7 @@ static constexpr uint16_t kMaxFleetDevices = 128;  // firmware: the oldest entry
 static constexpr uint8_t kRxQueue = 16;            // firmware: fleet frames between loop() passes
 
 // ── Maintenance AP ───────────────────────────────────────────────────────────
-static constexpr uint32_t kApComboMs = game::kLongHoldMs;  // owner: L1 + R1 held
+static constexpr uint32_t kApComboMs = game::kLongHoldMs;  // owner: L1 + R2 held (#603)
 static constexpr uint8_t kApMinutesDefault = 10;           // owner: 10 min
 static constexpr uint8_t kApMinutesMax = 60;               // firmware: longest `config ap`
 

@@ -229,6 +229,9 @@ class GameManager {
         _participant.onKey(k, pressed, ms, millis());
     }
 
+    // A new help mark (FleetManager, #603): into the session's status.
+    void noteHelp(uint8_t seq, uint32_t now) { _participant.noteHelp(seq, now); }
+
     // Every loop() pass.
     void tick(uint32_t now) {
         for (int budget = 2048; budget > 0 && _link.readyForInput(); budget--) {
@@ -545,6 +548,10 @@ class GameManager {
         void onBye(uint16_t n, const uint8_t* mac, bool off) override {
             link->onBye(n, mac, off);
             if (observer) observer->onBye(n, mac, off);
+        }
+        void onHelp(uint16_t n, const uint8_t* mac, uint8_t seq) override {
+            link->onHelp(n, mac, seq);
+            if (observer) observer->onHelp(n, mac, seq);
         }
     };
 

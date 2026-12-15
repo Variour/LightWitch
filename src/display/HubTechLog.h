@@ -26,7 +26,7 @@ namespace display {
 // Each minute a row per heard device (battery, current, consumption,
 // reception, mesh way) and a row per mesh depth with the latency of the
 // presses; at once a row per event (device new, gone, back, state, restart,
-// update, error bits, hub start, session, console). It holds no answers and
+// update, error bits, help key, hub start, session, console). It holds no answers and
 // names no device in the latency rows. docs/techlog.md lists the columns;
 // tools/techlog reads the files.
 class HubTechLog {
@@ -83,6 +83,7 @@ class HubTechLog {
         uint8_t updErr;
         uint32_t uptimeS;
         bool detailsKnown;
+        uint8_t help;  // running number of the last help mark logged
     };
 
     FsFn _fs = nullptr;
@@ -128,6 +129,7 @@ class HubTechLog {
                 s = _add(d.mac);
                 if (!s) return;
                 _event(now, "neu", &d, "%s", _stateText(d.state));
+                _helpEvent(now, *s, d);
                 _remember(*s, d);
                 continue;
             }
@@ -153,6 +155,7 @@ class HubTechLog {
             if (d.detailsKnown && s->detailsKnown && d.uptimeS + 30 < s->uptimeS)
                 _event(now, "neustart", &d, "Grund %s, lief %lu min", _reason(d.resetReason),
                        (unsigned long)(s->uptimeS / 60));
+            _helpEvent(now, *s, d);
             _remember(*s, d);
         }
     }
@@ -404,6 +407,13 @@ class HubTechLog {
                 return &s;
             }
         return nullptr;
+    }
+
+    // The device's help key (owner, 2026-12-15, #603): each new mark once.
+    void _helpEvent(uint32_t now, Seen& s, const HubDev& d) {
+        if (!d.help || d.help == s.help) return;
+        s.help = d.help;
+        _event(now, "problem", &d, "Hilfe-Taste gedrückt (Nr. %u)", d.help);
     }
 
     static void _remember(Seen& s, const HubDev& d) {
