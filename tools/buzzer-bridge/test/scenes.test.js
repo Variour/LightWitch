@@ -72,7 +72,7 @@ test('scene choose: show, release, reveal and each buzzer look', async () => {
   assert.equal((await t.run('round.set', { winner: a })).error.code, 'bad_round');
 });
 
-test('anonymous scene rounds: sums only, and only for choose and adjust', async () => {
+test('anonymous scene rounds: sums only for choose and adjust, never with buzz', async () => {
   const t = await ready({ named: 2, anonymous: 3 });
   const choose = { inputs: { up: { do: 'choose' }, down: { do: 'choose' } } };
   await t.run('round.start', { preset: 'scene', scene: choose, anonymous: true });
@@ -94,7 +94,60 @@ test('anonymous scene rounds: sums only, and only for choose and adjust', async 
   for (const m of t.got) if (m.ev?.startsWith('input.')) assert.ok(!numbers(t, false).includes(m.data.player));
 
   const buzz = await t.run('round.start', { preset: 'scene', scene: { inputs: { buzz: { do: 'buzz' } } }, anonymous: true });
-  assert.match(buzz.error.message, /anonymous only for choose and adjust/);
+  assert.match(buzz.error.message, /anonymous goes with choose, adjust and action/);
+});
+
+test('scene action on the big button: every press, chosen for a while after each', async () => {
+  const t = await ready({ named: 2, anonymous: 0 });
+  const [a, b] = numbers(t, true);
+  const scene = {
+    inputs: { buzz: { do: 'action', name: 'frage' } },
+    show: {
+      open: [{ zone: 'ring', pattern: 'fill', color: '#333333' }],
+      chosen: [{ zone: 'ring', pattern: 'fill', color: 'white' }],
+      closed: [],
+    },
+  };
+  const start = await t.run('round.start', { preset: 'scene', scene });
+  assert.deepEqual([t.bridge.sim.round.type, t.bridge.sim.round.keys], ['move', { buzz: 'white' }]);
+  assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'open', layers: [{ zone: 'ring', pattern: 'fill', color: '#333333' }] });
+  t.bridge.sim.press(a, 'buzz');
+  await t.tick(20);
+  assert.equal(lookOf(t, a).state, 'chosen');
+  assert.equal(lookOf(t, a).moving, true, 'the look changes by itself');
+  assert.equal(lookOf(t, b).state, 'open');
+  t.bridge.sim.press(a, 'buzz');
+  t.bridge.sim.press(a, 'buzz');
+  await t.tick(700);
+  assert.equal(lookOf(t, a).state, 'open', 'back to open after 600 ms');
+  assert.deepEqual(t.inputs('action'), [1, 2, 3].map(() => ({ round: start.data.round, player: a, name: 'frage', key: 'buzz' })));
+  await t.run('round.set', { open: false });
+  await t.tick(50);
+  assert.deepEqual(lookOf(t, a), { source: 'scene-round', state: 'closed', layers: [] });
+});
+
+test('anonymous scene action: every player under a pseudonym, new in every round', async () => {
+  const t = await ready({ named: 2, anonymous: 1, lead: 1 });
+  const scene = { inputs: { buzz: { do: 'action', name: 'frage' } } };
+  const pseudonyms = async () => {
+    await t.run('round.start', { preset: 'scene', scene, anonymous: true });
+    assert.equal(t.bridge.sim.round.anonymous, true);
+    const before = t.inputs('action').length;
+    for (const p of t.players()) if (!p.lead) t.bridge.sim.press(p.number, 'buzz');
+    await t.tick(50);
+    const got = t.inputs('action').slice(before);
+    assert.equal(got.length, 3);
+    for (const x of got) {
+      assert.ok(x.player >= 1000 && x.player <= 9999, 'a pseudonym');
+      assert.equal(x.anonymous, true);
+      assert.ok(!t.players().some((p) => p.number === x.player));
+    }
+    return got.map((x) => x.player);
+  };
+  const first = await pseudonyms();
+  const second = await pseudonyms();
+  assert.equal(new Set(first).size, 3);
+  assert.notDeepEqual(first.sort(), second.sort(), 'new pseudonyms in a new round');
 });
 
 test('scene buzz: ranks, turn, winner and the right or wrong look', async () => {

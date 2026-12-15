@@ -1110,6 +1110,8 @@ export class SimGateway extends Emitter {
   // pseudonym, in any other a device that chose anonymous (mode secret).
   _keyLine(d, r, key) {
     d.kseq = (d.kseq % 255) + 1;
+    d.pressedAt = this._now();
+    d.pressedRound = r.id;
     const mark = this._markOf(d);
     const m = mark ? { mark } : {};
     if ((r.anonymous && !d.lead) || (this._selfAnon(d) && !this._hidden())) this._out({ ns: 'game', ev: 'key', n: this._pseudonym(d), anon: true, round: r.id, key, kseq: d.kseq, ...m });
