@@ -168,13 +168,15 @@ class BuzzTest(BridgeTest):
         self.join(2)
         rnd = self.hub.start_raise()
         self.assertEqual(rnd.data["preset"], "raise")
+        # Recorded from before the presses: an input can arrive before the
+        # reply to the next press, where wait_for no longer looks.
+        hands = Recorder(self.hub, "input")
         self.hub.sim.press(2, "buzz")
         self.hub.sim.press(1, "buzz")
-        first = self.hub.wait_for("input", typed("raise"), timeout=TIMEOUT)
-        self.assertEqual(first["player"], 2)
-        self.hub.wait_for(
-            "input", typed("raise", lambda d: d["player"] == 1), timeout=TIMEOUT
-        )
+        hands.wait("input", typed("raise", lambda d: d["player"] == 1))
+        raised = [(d["player"], d["rank"]) for d in hands.inputs("raise")]
+        self.assertEqual(raised, [(2, 1), (1, 2)])
+        hands.off()
         self.assertEqual(rnd.answering(2)["answering"], 2)
         rnd.close()
         result = rnd.result(timeout=TIMEOUT)
