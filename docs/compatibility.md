@@ -167,9 +167,9 @@ before the addition.
 | 40 `QuizStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 47 | #544 |
 | 44 `FleetStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 20 | #544 |
 | 52 `MeshFleetUp` | carries the longer `FleetStatus` | 12 | 30 | #544 |
-| 40 `QuizStatus` | `help`: running number of the last [help key](hub.md#help-key) press, for 60 s, else 0 | 1 | 47 | #614 |
-| 44 `FleetStatus` | `help`, as in `QuizStatus` | 1 | 20 | #614 |
-| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 1 | 30 | #614 |
+| 40 `QuizStatus` | `help`: running number of the last [help key](hub.md#help-key) press, for 60 s, else 0 | 1 | 47 | #615 |
+| 44 `FleetStatus` | `help`, as in `QuizStatus` | 1 | 20 | #615 |
+| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 1 | 30 | #615 |
 
 ### FleetStatus flags
 
@@ -189,7 +189,7 @@ before the addition.
 
 | Bit | Name | PR |
 |---|---|---|
-| 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #614 |
+| 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
 | 1-7 | free | |
 
 ### MeshBeacon flags
