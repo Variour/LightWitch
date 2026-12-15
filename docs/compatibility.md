@@ -150,6 +150,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 64 | `QuizLooks` | quiz | #534 | quiz |
 | 65 | `QuizTilt` | direct | #528 | direct |
 | 66 | `HubSync` | hub | #541 | quiz |
+| 67 | `QuizPalette` | quiz | #609 | quiz |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
@@ -269,3 +270,4 @@ A sealed body holds 226 bytes. These frames were cut for 1.0:
 | `QuizLooks` | 32 looks | 29 looks, 222 bytes |
 | `QuizSound` | 229 bytes of targets and steps | 207 bytes, 226 bytes in all |
 | `QuizLeds` | 34 pixels in the rev 1 layout, 118 bytes | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
+| `QuizState` scale | `redMax`, `greenMin`, at most 21 values | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |

@@ -648,11 +648,55 @@ While it runs:
   Enter glows white at 40 % once a value is set; the ring shows the
   confirmed value as in every scale. Without Enter no value goes out. On the
   radio the scale's `keyMask` holds Enter as well.
-  `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"confirm":"enter"}`
+  `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"confirm":"enter"}`
+
+### The scale's column (`colors`, `mark`, `gaps` in `game round`)
+
+Owner, 2026-11-14 ("LED-Leiste"). They replace `redMax` and `greenMin` of
+the gateway protocol.
+
+`{"ns":"game","cmd":"round","round":23419,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"colors":[{"from":0,"to":10,"color":["#ff0000","#00ff00"]}],"gaps":true}`
+
+| Field | Values | Left out |
+|---|---|---|
+| `min`, `max` | `min` 0-98, `max` above it and at most 99, at most 41 values (`bad_field`, "max - min + 1 must be <= 41") | required |
+| `colors` | 1 zone up to one per value: `{"from","to","color"}` within `min`-`max` without overlaps; `color` one `#rrggbb` or a list of 1-41 spread evenly from `from` to `to` | lilac (RGB 160, 0, 255) for the 0 of a scale from 0, the other values the rainbow below spread from red to blue |
+| `mark` | `true`: only the own value lights; `false`: every value up to it | `false` for `min` 0, else `true` |
+| `gaps` | `true`: the first LED of each group of two or more LEDs stays dark | `false` |
+
+- `bad_field` for `colors`: "colors must be a list of zones {from, to,
+  color}", "colors takes 1 zone up to one per value", "a zone is {from, to,
+  color}", "a zone runs from min-max to from-max", "color must be #rrggbb or
+  a list of them", "color lists 1-41 colours", "zones overlap"; with
+  `display` `rainbow` "rainbow takes its own colours". `mark` and `gaps`:
+  "mark must be true or false", "gaps must be true or false". All four only
+  for `scale` (`bad_field`, "only for scale"); fixed for a running round
+  like the other scale fields (`round_fixed`).
+- A value outside every zone keeps its default colour. The gateway raises
+  every colour to full strength (its largest channel to 255): dark and
+  bright come from the levels below, so a gradient differs by hue and
+  white.
+- Column, every scale: each value glows in its colour at 10 % (with
+  `gaps` the first LED of each group dark), the own value at 50 %, pulsing
+  down to 25 % until confirmed. A scale from 0 gives the 0 its own LED
+  (LED1 in reading direction); it lights at 50 % while 0 is the value and
+  stays at 10 % once a value above it is chosen, also when filling. With
+  `mark` false every value below the own one lights at 50 % in its own
+  colour.
+- Up to as many values as the column has LEDs (21 on rev 2, 24 on rev 1)
+  each value lights its group of LEDs, the groups differ by at most one
+  LED. With more values (up to 41) the value sits at value · (LEDs - 1) /
+  (values - 1): the nearest LED lights at 50 % and, while the value lies
+  between two LEDs, the neighbour on its side at 25 % (0-30 on 21 LEDs:
+  LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to the
+  value at 50 %, the upper one of the two around it at 25 %.
+- On the radio: `QuizState` `scaleLook` (bit 0 mark, bit 1 gaps, bit 2 own
+  colours) and, with `colors`, a `QuizPalette` frame with one colour per
+  value after each state (see mesh-compatibility.md).
 
 ### Start value of a scale (`start` in `game round`)
 
-`{"ns":"game","cmd":"round","round":23424,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"redMax":3,"greenMin":7,"start":0}`
+`{"ns":"game","cmd":"round","round":23424,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"start":0}`
 
 | `start` | First tap |
 |---|---|
@@ -662,8 +706,8 @@ While it runs:
 - Only for a zone scale with keys (`bad_field`, "only for scale with keys
   and zones"), within `min`-`max` (`bad_field`, "start must be min-max").
   Fixed for a running round like the other scale fields (`round_fixed`).
-- Before the first tap the column shows `start` steadily in its zone
-  colour; the device reports nothing until a tap. Count a device without a
+- Before the first tap the column shows `start` steadily in its colour;
+  the device reports nothing until a tap. Count a device without a
   value as `start`.
 - With `"confirm":"enter"`, Enter glows from the open on and logs in the
   value shown, also `start` itself.
@@ -676,14 +720,14 @@ While it runs:
 
 | `display` | Scale |
 |---|---|
-| `zones` (default, may be left out) | as in the gateway protocol: `redMax` and `greenMin`, the column in the zone colour |
-| `rainbow` | 21 steps in the rainbow colours below, for estimates: `min` 1 and `max` 21, no `redMax` and `greenMin` |
+| `zones` (default, may be left out) | `min`-`max` with `colors`, `mark` and `gaps` (see "The scale's column") |
+| `rainbow` | 21 steps in the rainbow colours below, for estimates: `min` 1 and `max` 21, no `colors` |
 
 - Only for `scale` (`bad_field`, "only for scale"; "display must be zones or
   rainbow"). `rainbow` takes `min` 1 and `max` 21 (`bad_field`, "rainbow
-  takes min 1 and max 21") and no `redMax` or `greenMin` (`bad_field`,
-  "omit redMax and greenMin for rainbow"). Fixed for a running round like
-  the other scale fields.
+  takes min 1 and max 21") and no `colors` (`bad_field`, "rainbow takes its
+  own colours"); `mark` (default true) and `gaps` as in every scale. Fixed
+  for a running round like the other scale fields.
 - The value is the step, 1-21; step 1 is where the column starts in reading
   direction (from LED1 in `hochkant`). Each step lights its group of column
   LEDs: one on rev 2, one or two on rev 1 (21 steps over 24 LEDs).
@@ -691,52 +735,54 @@ While it runs:
   "correct must be 1-21, in phase closed").
 - On the radio: bit 2 of the `QuizState` header `flags`; `correct` carries
   the right step.
-- Device, open: the whole column shows the rainbow at 20 % of the
+- Device, open: the whole column shows the rainbow at 10 % of the
   brightness, Up and Down white at 40 %. Before the first tap no step is
   chosen; the first tap sets step 11, the middle, as in every scale.
   Holding Up or Down steps on after 400 ms, once per 120 ms (in every scale
-  round). The chosen step shows like a chosen answer: steady white until
-  confirmed, then a pulse between white and its colour, and the ring in its
-  colour. `firstOnly` works as in every scale.
+  round). The chosen step shows like a chosen answer at 50 %: steady white
+  until confirmed, then a pulse between white and its colour, and the ring
+  in its colour. `firstOnly` works as in every scale.
 - Device, result: the right step pulses between white and its colour. On
   the right step the device celebrates (see the display below), and its
   ring shows the right result (green waves clockwise). One step off: the own step in its colour and one soft
   green pulse of the ring. Further off: the own step in orange red (the
   "wrong" colour).
 
-The 21 colours, hue 0-280° in even steps (RGB at full brightness; the
-device scales them to its brightness, the console's screen and the slides
-use them as they are):
+The 21 colours, hue 0-230° (red to blue) in even steps (owner,
+2026-11-14; RGB at full brightness; the device scales them to its
+brightness, the console's screen and the slides use them as they are). A
+scale's default colours follow the same rule for its number of values:
+value k of n at hue 230 · k / (n - 1), the 0 of a scale from 0 lilac.
 
 | Step | RGB | Hex |
 |---|---|---|
 | 1 | 255, 0, 0 | `#ff0000` |
-| 2 | 255, 60, 0 | `#ff3c00` |
-| 3 | 255, 119, 0 | `#ff7700` |
-| 4 | 255, 178, 0 | `#ffb200` |
-| 5 | 255, 238, 0 | `#ffee00` |
-| 6 | 212, 255, 0 | `#d4ff00` |
-| 7 | 153, 255, 0 | `#99ff00` |
-| 8 | 94, 255, 0 | `#5eff00` |
-| 9 | 34, 255, 0 | `#22ff00` |
-| 10 | 0, 255, 25 | `#00ff19` |
-| 11 | 0, 255, 85 | `#00ff55` |
-| 12 | 0, 255, 144 | `#00ff90` |
-| 13 | 0, 255, 204 | `#00ffcc` |
-| 14 | 0, 247, 255 | `#00f7ff` |
-| 15 | 0, 187, 255 | `#00bbff` |
-| 16 | 0, 128, 255 | `#0080ff` |
-| 17 | 0, 68, 255 | `#0044ff` |
-| 18 | 0, 8, 255 | `#0008ff` |
-| 19 | 51, 0, 255 | `#3300ff` |
-| 20 | 111, 0, 255 | `#6f00ff` |
-| 21 | 170, 0, 255 | `#aa00ff` |
+| 2 | 255, 49, 0 | `#ff3100` |
+| 3 | 255, 98, 0 | `#ff6200` |
+| 4 | 255, 147, 0 | `#ff9300` |
+| 5 | 255, 196, 0 | `#ffc400` |
+| 6 | 255, 244, 0 | `#fff400` |
+| 7 | 217, 255, 0 | `#d9ff00` |
+| 8 | 168, 255, 0 | `#a8ff00` |
+| 9 | 119, 255, 0 | `#77ff00` |
+| 10 | 70, 255, 0 | `#46ff00` |
+| 11 | 21, 255, 0 | `#15ff00` |
+| 12 | 0, 255, 28 | `#00ff1c` |
+| 13 | 0, 255, 77 | `#00ff4d` |
+| 14 | 0, 255, 125 | `#00ff7d` |
+| 15 | 0, 255, 174 | `#00ffae` |
+| 16 | 0, 255, 223 | `#00ffdf` |
+| 17 | 0, 238, 255 | `#00eeff` |
+| 18 | 0, 189, 255 | `#00bdff` |
+| 19 | 0, 140, 255 | `#008cff` |
+| 20 | 0, 91, 255 | `#005bff` |
+| 21 | 0, 42, 255 | `#002aff` |
 
 ### Tilt as the source of a scale (`via` in `game round`)
 
 `{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":21,"display":"rainbow"}`
 
-`{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10,"redMax":3,"greenMin":7}`
+`{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10}`
 
 | `via` | Value |
 |---|---|
@@ -747,7 +793,7 @@ use them as they are):
   tilt"). With `tilt`, `keys` is the empty object `{}` (`bad_field`,
   "scale with via tilt takes no keys"), without `confirm` (`bad_field`,
   "only for scale with keys") and without `"firstOnly":true` (`bad_field`,
-  "not with via tilt"). Zones and rainbow work as in every scale. Fixed for
+  "not with via tilt"). Colours and rainbow work as in every scale. Fixed for
   a running round like the other scale fields (`round_fixed`).
 - Hold the device upright in front of you and turn it in its own plane
   like a steering wheel: fully left (-90 degrees) is `min`, fully right
@@ -764,10 +810,9 @@ use them as they are):
 - The orientation at the open stays for the round, as with `hold` `fest`:
   no change animation, the column keeps its reading direction.
 - Display, open: the whole column glows at 20 % in the colour of the own
-  value (its rainbow step, or its zone colour), a white LED marks the
-  value's place (the rainbow step, or the top of the zone scale's fill), and
-  the ring takes the colour once the bridge confirmed the value. Closed: as
-  in every scale.
+  value, white LEDs mark the value's place (its group, or the nearest LED
+  with more values than LEDs), and the ring takes the colour once the
+  bridge confirmed the value. Closed: as in every scale.
 - Devices without an orientation sensor take no part.
 - The key mapping in use at the open stays for the round, and the device
   offers no new orientation (hold `frei`) while it runs.
@@ -856,7 +901,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
 | `choice` | answer keys white at 40 %; the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
-| `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
+| `scale` | Up and Down white at 40 %; the column shows the scale at 10 % | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at 50 %; the ring glows steadily in its colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
 - With `firstOnly` the other answer keys (Up and Down in `scale`) go dark

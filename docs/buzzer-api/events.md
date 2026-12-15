@@ -216,7 +216,7 @@ The round started or changed:
 | `phase` | `announced`, `open`, `closed`, or `ended` (the next round started, or the session ended) |
 | `anonymous` | true for an anonymous round |
 | `answers` | answer keys of a `choice` or `buzz` round, e.g. `["up","right","down","left"]` |
-| `scale` | `{min, max, red, green, rainbow, via, start}` for a scale; `start`: the start value in force, or null |
+| `scale` | `{min, max, colors, show, gaps, rainbow, via, start}` for a scale; `colors`: the zones of `round.start` with `#rrggbb` colours, or null for the default colours; `show`: `fill` or `mark` in force; `start`: the start value in force, or null |
 | `players` | number of players (without the lead device) |
 | `correct` | the revealed answer, if any |
 | `winner`, `verdict`, `answering` | `buzz` rounds |

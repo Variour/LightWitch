@@ -38,14 +38,31 @@ the bridge reports it.
 
 | Option | Values | Default |
 |---|---|---|
-| `min`, `max` | 0-99, at most 21 steps | 1, 10 |
-| `red`, `green` | the red zone ends at `red`, the green zone starts at `green` | thirds |
+| `min`, `max` | 0-99, at most 41 values | 1, 10 |
+| `colors` | zones of colour on the column, see below | lilac for 0, the rest red to blue |
+| `show` | `fill`: every value up to the own one lights; `mark`: only the own one | `fill` from `min` 0, else `mark` |
+| `gaps` | boolean: the first LED of each group stays dark, to count values when filling | false |
 | `display` | `zones` or `rainbow` (21 steps, min 1, max 21) | `zones` |
 | `via` | `keys` (Up and Down) or `tilt` (the buzzer's tilt) | `keys` |
 | `start` | the value the column shows before the first tap (`min`-`max`, zones and keys only) | the middle |
 | `confirm` | boolean: Up and Down set, center gives the value, center again takes it back | false |
 | `anonymous`, `firstOnly` | boolean | false |
 
+- The column shows the whole scale very dark, each value in its colour,
+  and the own value at half brightness. A scale from 0 gives the 0 its own
+  LED; it lights while 0 is the value. Up to 21 values each value lights a
+  group of LEDs; with more (up to 41) the LED nearest to the value lights
+  and its neighbour on the value's side at a quarter.
+- `colors` lists zones `{"from": 0, "to": 10, "color": "green"}`, each
+  within `min`-`max`, without overlaps. `color` is a colour (a palette name
+  of [Scenes](scenes.md#display-sceneshow), `answer.<key>` or `#rrggbb`) or a list of
+  colours spread evenly from `from` to `to`. One zone over the whole range
+  gives a gradient, one zone per value a colour per value. A value outside
+  every zone keeps its default colour. The buzzers raise every colour to
+  full strength; dark and bright come from the column's levels.
+  Example: red to green over 0-10:
+  `{"preset": "scale", "min": 0, "max": 10, "colors": [{"from": 0, "to": 10, "color": ["red", "green"]}]}`.
+- `display` `rainbow` takes `show` and `gaps`, no `colors`.
 - Events: `input` of type `value` and `release`, `round.tally`.
 - With `start`, a player who never taps reports nothing: count them as
   `start` if the game wants that.

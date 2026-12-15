@@ -71,7 +71,7 @@ A scene round takes one kind of input:
 - **buzz**: as the preset `buzz`, with `answering` and `winner` of
   `round.set`.
 - **adjust**: needs `scene.value`, `{min, max, start}`: `min` 0-98, `max`
-  above it and at most 99, at most 21 steps, `start` within them. The first
+  above it and at most 99, at most 41 values, `start` within them. The first
   tap sets `start` plus or minus one, or without `start` the middle (Down
   the lower, Up the upper middle). Holding the key steps on. With `confirm`
   the value counts once the player presses the confirm key; with `center` as
