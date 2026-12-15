@@ -95,6 +95,11 @@ class FleetManager {
         std::function<bool(game::Link& link, bool info)> displayScreen;
         // Deletes the network key (core::Manager::forget, fleet op Forget).
         std::function<bool(uint32_t now)> forgetNetwork;
+        // `test hall`, `hall-cal`, `sound` (FleetLink::Io::hallSound).
+        fleet::HallSoundTest::Io hallSound;
+        // Right before the ESP deep sleep: sensors that keep drawing current
+        // go to sleep (the Hall keys).
+        std::function<void()> beforeDeepSleep;
     };
 
     // Before power.begin(): the stored charge target, so the charger starts
@@ -1046,6 +1051,7 @@ class FleetManager {
         // Still on the short timeout of a key wake: the earlier sleep and
         // this wake count toward ship mode.
         uint32_t carry = _ps.shortWake() ? _sleptCarryS + (now - _bootMs) / 1000 : 0;
+        if (_io.beforeDeepSleep) _io.beforeDeepSleep();
         auto& c = Config::get();
         fleet::DeepSleep::enter(c.i2cSdaPin, c.i2cSclPin, _wakePins(), carry);
     }
@@ -1062,7 +1068,7 @@ class FleetManager {
             int8_t i = Config::buttonIndexForRole(role);
             if (i < 0) continue;
             const ButtonHardwareConfig& b = Config::get().buttons[i];
-            if (b.viaExpander || !b.activeLow) continue;
+            if (b.viaExpander || b.viaHall || !b.activeLow) continue;
             if (esp_sleep_is_valid_wakeup_gpio((gpio_num_t)b.pin)) mask |= 1ULL << b.pin;
         }
         return mask;
@@ -1862,6 +1868,7 @@ class FleetManager {
         io.participantBusy = [this]() { return _game->ownsLeds(); };
         io.displayBench = _io.displayBench;
         io.displayScreen = _io.displayScreen;
+        io.hallSound = _io.hallSound;
         io.reboot = []() {
             Logger::i("[fleet] test reboot");
             ESP.restart();

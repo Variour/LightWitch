@@ -1,6 +1,7 @@
 #include "BoardProfile.h"
 
 #include "../buttons/ButtonRoles.h"
+#include "../buttons/HallPins.h"
 
 // BOARD_BUZZERBOARD (esp32c5 env) compiles the Buzzerboard detection and
 // profile into the C5 image only: GPIO26/27 are general-purpose pins on the
@@ -42,7 +43,8 @@ constexpr KeyPin kKeys[] = {
     {ButtonRole::R2, "R2", 24},        // KEY_SIDE_R2, module pin 23
     {ButtonRole::POWER, "Power", 4},   // PWR_KEY, module pin 17 (via BAT54C)
 };
-static_assert(sizeof(kKeys) / sizeof(kKeys[0]) <= MAX_BUTTONS,
+static_assert(sizeof(kKeys) / sizeof(kKeys[0]) + (hall::kBoardHasHall ? hall::kKeyCount : 0) <=
+                  MAX_BUTTONS,
               "MAX_BUTTONS must cover every Buzzerboard key");
 
 // I2C bus: BQ25628 (0x6A) and LSM6DS3TR-C (0x6B), 4.7k pull-ups.
@@ -169,6 +171,16 @@ bool applyBoardProfile(DeviceConfig& cfg) {
             b.onShortPress.params.numberValue =
                 strcmp(k.role, ButtonRole::UP) == 0 ? kBrightnessStep : -kBrightnessStep;
         }
+    }
+    // Hall keys (rev 2: L1 and L2, src/buttons/HallPins.h): pin = key index.
+    for (uint8_t h = 0; hall::kBoardHasHall && h < hall::kKeyCount; h++) {
+        ButtonHardwareConfig& b = cfg.buttons[i++];
+        b = ButtonHardwareConfig{};
+        strlcpy(b.name, hall::kName[h], sizeof(b.name));
+        strlcpy(b.role, hall::kRole[h], sizeof(b.role));
+        b.pin = h;
+        b.viaHall = true;
+        b.exists = true;
     }
     return true;
 }

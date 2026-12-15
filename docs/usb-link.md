@@ -77,10 +77,14 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 |---|---|
 | `no_hello` | `game` or `fleet` without a `link hello` |
 | `unsupported` | `config ap` on a device that runs a fallback AP (every board except the Buzzerboard) |
-| `store_failed` | the WiFi list or the charge target could not be saved |
-| `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs |
+| `store_failed` | the WiFi list, the charge target or a Hall calibration could not be saved |
+| `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs, the key is still being measured (`hall-cal`) or a test sound plays (`sound`) |
 | `no_usb` | `test charge` without USB power and a charger |
-| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge` on a participant in a session |
+| `no_hall` | `test hall` and `hall-cal` on a device without Hall keys, or for a key whose sensor does not answer |
+| `no_sound` | `test sound` on a device without a piezo |
+| `no_readings` | `test hall-cal`: the sensor stopped delivering readings for 15 s |
+| `cal_incomplete` | `test hall-cal` `save` before `rest` and `pressed` were measured on this link |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/hall/hall-cal/sound` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
@@ -1641,6 +1645,11 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"reboot","id":6}` | `{"ns":"test","ev":"reboot","id":6,"ok":true}`, then a restart into normal operation |
 | `{"ns":"test","cmd":"display","id":7}` | `display`, see below (hubs only) |
 | `{"ns":"test","cmd":"screen","id":8}` | `screen` lines, then `{"ns":"test","ev":"screen","id":8,"ok":true}` (hubs only) |
+| `{"ns":"test","cmd":"hall","id":9}` | `hall`, then `field` lines, see below (Hall keys only) |
+| `{"ns":"test","cmd":"hall-end","id":10}` | `{"ns":"test","ev":"hall-end","id":10,"ok":true}` |
+| `{"ns":"test","cmd":"hall-cal","key":"l1","step":"rest","id":11}` | `hall-cal` with the mean, see below |
+| `{"ns":"test","cmd":"sound","step":"cues","id":12}` | `tone` lines, then `{"ns":"test","ev":"sound","id":12,"ok":true,"step":"cues","n":24}` (piezo only) |
+| `{"ns":"test","cmd":"sound-end","id":13}` | `{"ns":"test","ev":"sound-end","id":13,"ok":true,"stopped":true}` |
 
 - `info`:
   `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
@@ -1673,6 +1682,40 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines).
   With `"info":true` the frame is the Info sheet, drawn for this; the screen
   stays as it is. Read the lines as they come (about 0.5 MB).
+- `hall` (Buzzerboard rev 2, [hall-keys.md](hall-keys.md)): the keys and
+  their calibration, then every `ms` (20-1000, default 50) one `field` line
+  until `hall-end`:
+  `{"ns":"test","ev":"hall","id":9,"ok":true,"ms":50,"keys":[{"key":"l1","found":true,"rangeMt":133,"cal":{"rest":[12,-40,1530],"pressed":[20,-35,3120],"press":55,"release":35}},{"key":"l2","found":true,"rangeMt":133,"cal":null}]}`,
+  `{"ns":"test","ev":"field","ms":51230,"l1":{"raw":[14,-41,2310],"t":125,"down":false},"l2":{"raw":[3,8,1475],"t":null,"down":false}}`.
+  `raw` is X, Y, Z in counts (`rangeMt` mT = 32768), `t` the travel 0-255
+  (`null` without a calibration), `ms` the device's uptime. A key without a
+  sensor is missing from `field`. Keys keep working meanwhile.
+- `hall-cal`: `key` `l1` or `l2`, `step`:
+  - `rest` (key released) or `pressed` (key held fully down): averages `n`
+    readings (10-1000, default 100, 100 per second) and answers
+    `{"ns":"test","ev":"hall-cal","id":11,"ok":true,"key":"l1","step":"rest","n":100,"mean":[12,-40,1530],"sd":[3.1,2.8,1.9],"mt":[0.049,-0.162,6.217]}`
+    (`sd` in counts, `mt` the mean in mT). The link keeps both until it
+    closes; a later `rest` or `pressed` replaces its own.
+  - `save`: checks rest and pressed of this link session and stores them,
+    with `press` and `release` in % (defaults 55 and 35):
+    `{"ns":"test","ev":"hall-cal","id":14,"ok":true,"key":"l1","step":"save","spanMt":6.46,"noiseMt":0.0081,"ratio":797,"press":55,"release":35}`.
+    A calibration that fails a check answers `"ok":false` with `error`
+    `cal_span`, `cal_noise` or `cal_thresholds` and stays unstored.
+  - `clear`: removes the stored calibration; the key stays up until the next
+    `save`.
+- `sound` (Buzzerboard rev 2, [sound.md](sound.md)): plays test sounds one
+  after the other, whatever the sound rules say:
+  - `cues`: the 24 built-in sounds, 0.8 s apart;
+  - `sweep`: 1000 to 8000 Hz in steps of 250 Hz, 0.4 s each, 0.3 s apart;
+  - `levels`: 4000 Hz at volume 1 to 10;
+  - `tone`: one tone, `hz` 200-12000, `ms` 50-3000 (default 400).
+
+  `volume` 1-10 (default: the device's stored volume; `levels` sets its own)
+  and `eq` (default `true`; `false` leaves out the pitch correction to
+  measure the piezo itself). Per sound one line as it starts:
+  `{"ns":"test","ev":"tone","i":3,"n":29,"hz":1750,"volume":6,"eq":false,"ok":true}`
+  (`cue` instead of `hz` for a built-in sound). The stored volume stays as
+  it is. `sound-end` stops early.
 - The link closing ends a running test.
 
 ## `hub` (hub as bridge)

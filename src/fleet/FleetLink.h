@@ -16,6 +16,7 @@
 #include "FleetFrames.h"
 #include "FleetRadio.h"
 #include "FleetTypes.h"
+#include "HallSoundTest.h"
 
 // The fleet package's namespaces on the USB link (docs/usb-link.md):
 //   config  any device on USB: WiFi list, charge target, maintenance AP
@@ -115,6 +116,9 @@ class FleetLink : public game::Link::Extension {
         // `test screen`: writes the frame as `screen` lines (the Info sheet
         // with info); false if it could not.
         std::function<bool(Link& link, bool info)> displayScreen;
+        // `test hall`, `hall-cal`, `sound` (HallSoundTest.h); unset parts
+        // answer no_hall or no_sound.
+        HallSoundTest::Io hallSound;
     };
 
     void begin(Link* link, const Io& io, FleetTable* table, CommandSender* sender,
@@ -124,6 +128,7 @@ class FleetLink : public game::Link::Extension {
         _table = table;
         _sender = sender;
         _test = test;
+        _hallSound.begin(io.hallSound);
     }
 
     // Every loop() pass: test results, the restart after `test reboot`.
@@ -134,6 +139,10 @@ class FleetLink : public game::Link::Extension {
             FactoryTest::Result r;
             if (_test->tick(now, r)) _emitTestResult(r);
         }
+        if (_link && _link->active())
+            _hallSound.tick(*_link, now);
+        else
+            _hallSound.abort();
         if (_rebootPending && _link && _link->queueEmpty() && (int32_t)(now - _rebootAt) >= 0) {
             _rebootPending = false;
             if (_io.reboot) _io.reboot();
@@ -228,6 +237,7 @@ class FleetLink : public game::Link::Extension {
     FleetTable* _table = nullptr;
     CommandSender* _sender = nullptr;
     FactoryTest* _test = nullptr;
+    HallSoundTest _hallSound;
     uint32_t _now = 0;
     bool _rebootPending = false;
     uint32_t _rebootAt = 0;
@@ -601,13 +611,22 @@ class FleetLink : public game::Link::Extension {
             link.emit(d);
             return;
         }
+        bool ends = strcmp(cmd, "hall-end") == 0 || strcmp(cmd, "sound-end") == 0;
+        if (ends || strcmp(cmd, "hall") == 0 || strcmp(cmd, "hall-cal") == 0 ||
+            strcmp(cmd, "sound") == 0) {
+            if (!ends && _io.participantBusy && _io.participantBusy())
+                return link.error(id, "session_active", "test", cmd, nullptr,
+                                  "this device is a participant in a session");
+            _hallSound.command(link, cmd, o, id, now);
+            return;
+        }
         bool leds = strcmp(cmd, "leds") == 0;
         bool keys = strcmp(cmd, "keys") == 0;
         bool charge = strcmp(cmd, "charge") == 0;
         if (!leds && !keys && !charge)
-            return link.error(
-                id, "unknown_cmd", "test", cmd, nullptr,
-                "test commands: info, leds, keys, keys-end, charge, reboot, display, screen");
+            return link.error(id, "unknown_cmd", "test", cmd, nullptr,
+                              "test commands: info, leds, keys, keys-end, charge, reboot, display, "
+                              "screen, hall, hall-end, hall-cal, sound, sound-end");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");
