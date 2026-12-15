@@ -41,7 +41,8 @@ const line = `Drück ${keySvg('up')} für Ja.`;
 | `ring` | 8 colours from the top clockwise, `null` for off |
 | `column` | 21 colours from the bottom, `null` for off |
 | `dot` | colour of the status dot |
-| `labels` | `[{ part, name, note, side }]`: a line from the part to its name (default from the Buzzer table) and a second line |
+| `labels` | `[{ part, name, note, side }]`: a line from the part to its name (default from the Buzzer table); `note` is a line or a list of lines under the name; part `cross` names the Kreuz as a whole |
+| `labelSize` | height of the names in millimetres (default 5.2); notes are three quarters of it |
 | `height` | height in pixels; default 4 pixels per millimetre |
 | `ids` | `false` leaves out the id attributes when a page shows several pictures; `data-part` stays |
 | `idPrefix` | prefix for the id attributes |

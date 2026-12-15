@@ -54,7 +54,7 @@ export const LOOK = Object.freeze({
 export const NAMES = Object.freeze({
   up: 'Hoch', right: 'Rechts', down: 'Runter', left: 'Links', enter: 'Mitte',
   buzz: 'Großer Knopf', ring: 'Ring', column: 'Säule', dot: 'Punkt',
-  l1: 'L1', l2: 'L2', r1: 'R1', r2: 'R2',
+  cross: 'Kreuz', l1: 'L1', l2: 'L2', r1: 'R1', r2: 'R2',
 });
 
 export const RING_PLACES = 8;
@@ -140,6 +140,7 @@ function mark(part, colors, look, ink) {
   if (part === 'ring') return `<circle r="2.1" fill="none" stroke="${ink}" stroke-width="0.9"/>`;
   if (part === 'dot') return `<circle r="1.3" fill="${ink}"/>`;
   if (part === 'column') return `<rect x="-1" y="-2.6" width="2" height="5.2" rx="0.5" fill="${ink}"/>`;
+  if (part === 'cross') return `<path d="M-0.8 -2.4h1.6v1.6h1.6v1.6h-1.6v1.6h-1.6v-1.6h-1.6v-1.6h1.6z" fill="${ink}"/>`;
   return `<rect x="-0.8" y="-2.4" width="1.6" height="4.8" rx="0.5" fill="${ink}"/>`;
 }
 
@@ -157,7 +158,9 @@ function mark(part, colors, look, ink) {
  *   column   21 colours from the bottom, null for off
  *   dot      colour of the status dot
  *   labels   [{ part, name, note, side }]: a line from the part to its name
- *            (default from NAMES) and an optional second line; side 'left' or 'right'
+ *            (default from NAMES), note a line or a list of lines under it;
+ *            part 'cross' points at the Kreuz as a whole; side 'left' or 'right'
+ *   labelSize height of the names in mm (default 5.2); notes are 3/4 of it
  *   height   height in pixels (default 4 px per mm)
  *   ids      false: no id attributes, for several pictures in one page
  *   idPrefix prefix for the id attributes
@@ -248,7 +251,9 @@ export function buzzerSvg(state = {}, look = {}) {
       const d = G.ring * 0.71;
       return toView(quer ? [bx + d, by - d] : [bx - d, by - d]);
     }
-    if (part === 'column') return toView([G.column[0], quer ? 60 : 40]);
+    // Column: hochkant beside its middle, quer at its end next to the big button.
+    if (part === 'column') return toView([G.column[0], quer ? 14 : 40]);
+    if (part === 'cross') return anchor('left');
     if (G.side[part]) {
       const [x, y] = G.side[part];
       return toView([x + 1.2, y + 6]);
@@ -259,9 +264,11 @@ export function buzzerSvg(state = {}, look = {}) {
     // Left and right: take the line below the triangle.
     return [x, y + (part === 'left' || part === 'right' ? G.key * 0.26 : 0)];
   };
-  const fs = 5.2;
-  const fs2 = 3.9;
-  const gap = 2.2;
+  const fs = Number(state.labelSize) > 0 ? Number(state.labelSize) : 5.2;
+  const fs2 = fs * 0.75;
+  const lead = fs2 * 1.35;
+  const m = fs / 5.2; // marks grow with the names
+  const gap = 2.2 * m;
   const pad = 9;
   const cw = Number(L.charWidth) > 0 ? Number(L.charWidth) : LOOK.charWidth;
   const items = [];
@@ -270,7 +277,7 @@ export function buzzerSvg(state = {}, look = {}) {
     if (!at) continue;
     const [ax, ay] = at;
     const name = given(l.name) ? String(l.name) : NAMES[l.part] || String(l.part);
-    const note = given(l.note) ? String(l.note) : '';
+    const note = (Array.isArray(l.note) ? l.note : given(l.note) ? [l.note] : []).map(String).filter((t) => t !== '');
     const side = l.side === 'left' || l.side === 'right' ? l.side
       : l.part === 'enter' ? (quer ? 'left' : 'right')
         : ax < W / 2 - (quer ? 0 : 4) ? 'left' : 'right';
@@ -279,8 +286,8 @@ export function buzzerSvg(state = {}, look = {}) {
     items.push({
       part: l.part, name, note, side, ax, ay, via,
       sy: via ? via[1] : ay,
-      wide: Math.max(name.length * fs * cw + 7, note.length * fs2 * cw),
-      tall: note ? fs + fs2 + 1.6 : fs + 0.8,
+      wide: Math.max(name.length * fs * cw, ...note.map((t) => t.length * fs2 * (cw + 0.06))) + 6 * m,
+      tall: fs * 0.9 + note.length * lead + (note.length ? 0.6 : 0),
     });
   }
   let wl = 0;
@@ -294,6 +301,9 @@ export function buzzerSvg(state = {}, look = {}) {
     }
     const over = y - (H + 2);
     if (over > 0) for (const i of its) i.ly -= over;
+    // Keep the first name below the top edge of the picture.
+    const under = its.length ? -2 - (its[0].ly - fs * 0.75) : 0;
+    if (under > 0) for (const i of its) i.ly += under;
     const w = Math.max(0, ...its.map((i) => i.wide));
     if (side === 'left') wl = w;
     else wr = w;
@@ -308,17 +318,19 @@ export function buzzerSvg(state = {}, look = {}) {
     const via = i.via ? `${n2(i.via[0])},${n2(i.via[1])} ` : '';
     out.push(`<polyline points="${n2(i.ax)},${n2(i.ay)} ${via}${n2(bend)},${n2(i.ly)} ${n2(left ? lx + 1 : rx - 1)},${n2(i.ly)}" fill="none" stroke="${lineColor}" stroke-width="0.7" stroke-linejoin="round"/>`);
     out.push(`<circle cx="${n2(i.ax)}" cy="${n2(i.ay)}" r="1.1" fill="${ground}" stroke="${lineColor}" stroke-width="0.6"/>`);
-    const tx = left ? lx - 1.5 : rx + 1.5;
+    // [name][mark]-- line --[mark][name]: the mark sits at the end of the line.
+    const mx = left ? lx - 2.3 * m : rx + 2.3 * m;
+    const nx = left ? lx - 6 * m : rx + 6 * m;
     const anchorText = left ? 'end' : 'start';
-    const mx = left ? tx - i.name.length * fs * cw - 3.2 : tx + 2.6;
-    const nx = left ? tx : tx + 6.4;
-    out.push(`<g transform="translate(${n2(mx)} ${n2(i.ly)})">${mark(i.part, onGround, L, ink)}</g>`);
-    out.push(`<text x="${n2(nx)}" y="${n2(i.ly + fs * 0.36)}" text-anchor="${anchorText}" font-family="${esc(L.font)}" font-weight="600" font-size="${fs}" fill="${ink}">${esc(i.name)}</text>`);
-    if (i.note) out.push(`<text x="${n2(nx)}" y="${n2(i.ly + fs * 0.36 + fs2 + 1.6)}" text-anchor="${anchorText}" font-family="${esc(L.textFont)}" font-size="${fs2}" fill="${ink}" opacity="0.8">${esc(i.note)}</text>`);
+    out.push(`<g transform="translate(${n2(mx)} ${n2(i.ly)})${m === 1 ? '' : ` scale(${n2(m)})`}">${mark(i.part, onGround, L, ink)}</g>`);
+    out.push(`<text x="${n2(nx)}" y="${n2(i.ly + fs * 0.36)}" text-anchor="${anchorText}" font-family="${esc(L.font)}" font-weight="600" font-size="${n2(fs)}" fill="${ink}">${esc(i.name)}</text>`);
+    i.note.forEach((t, j) => {
+      out.push(`<text x="${n2(nx)}" y="${n2(i.ly + fs * 0.36 + (j + 1) * lead + 0.6)}" text-anchor="${anchorText}" font-family="${esc(L.textFont)}" font-size="${n2(fs2)}" fill="${ink}" opacity="0.8">${esc(t)}</text>`);
+    });
   }
 
-  const x0 = wl ? -(pad + 3 + wl + 6) : -4;
-  const x1 = wr ? W + pad + 3 + wr + 8 : W + 4;
+  const x0 = wl ? -(pad + 3 + wl + 2) : -4;
+  const x1 = wr ? W + pad + 3 + wr + 2 : W + 4;
   const y0 = -4;
   const y1 = Math.max(H + 4, ...items.map((i) => i.ly + i.tall + 2));
   const scale = Number(state.height) > 0 ? Number(state.height) / (y1 - y0) : 4;

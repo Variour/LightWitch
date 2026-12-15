@@ -90,6 +90,24 @@ test('labels: default names, notes escaped, no overlap on one side', () => {
   }
 });
 
+test('labels: notes of several lines, the Kreuz as a whole, a size for print', () => {
+  const svg = buzzerSvg({
+    pose: 'quer',
+    labelSize: 7,
+    labels: [{ part: 'column', note: 'a' }, { part: 'buzz', note: ['b', 'c'] }, { part: 'cross', note: 'd' }, { part: 'enter', note: 'e' }],
+  });
+  assert.match(svg, />Kreuz<\/text>/);
+  for (const t of ['a', 'b', 'c', 'd', 'e']) assert.match(svg, new RegExp(`font-size="5.25"[^>]*>${t}</text>`));
+  assert.equal([...svg.matchAll(/font-size="7"/g)].length, 4);
+  for (const anchor of ['start', 'end']) {
+    const ys = [...svg.matchAll(new RegExp(`<text x="[\\d.-]+" y="([\\d.-]+)" text-anchor="${anchor}"`, 'g'))].map((m) => Number(m[1]));
+    for (let i = 1; i < ys.length; i++) assert.ok(ys[i] - ys[i - 1] >= 5.25, `${anchor}: ${ys.join(', ')}`);
+  }
+  const top = Number(svg.match(/viewBox="[\d.-]+ ([\d.-]+)/)[1]);
+  const first = Math.min(...[...svg.matchAll(/<text x="[\d.-]+" y="([\d.-]+)"[^>]*font-size="7"/g)].map((m) => Number(m[1])));
+  assert.ok(top <= first - 7, `top ${top}, first name ${first}`);
+});
+
 test('a label names what a key does in the moment', () => {
   assert.match(buzzerSvg({ keys: { up: 'on' }, labels: [{ part: 'up', name: 'richtig' }] }), />richtig<\/text>/);
 });

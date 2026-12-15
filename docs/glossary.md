@@ -104,7 +104,8 @@ that file and draw no buzzer of their own.
   numbers to keys ("Antwort 1 ist Hoch"). The line ends on the key, the
   label stands on the key's side and carries a mark in the key's shape and
   colour: Hoch green triangle, Rechts blue, Runter red, Links yellow, Mitte
-  pink square with a cross (owner, 2026-12-15).
+  pink square with a cross (owner, 2026-12-15). A label for the Kreuz as
+  a whole ends on the key left of the Mitte and carries a plus.
 - Show the keys that do nothing in the moment grey; keep the layout.
 
 ## Modes
