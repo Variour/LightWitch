@@ -610,7 +610,10 @@ class FleetManager {
         else if (_holdView(now).needMs != 0) {
             HoldView h = _holdView(now);
             fleet::RgbFine f[game::kLedCount];
-            fleet::renderHold(h.heldMs, h.needMs, showLevel(), f);
+            if (h.power)
+                fleet::renderPowerOff(h.heldMs, h.needMs, showLevel(), f);
+            else
+                fleet::renderHold(h.heldMs, h.needMs, showLevel(), f);
             _showFine(f);
             return;
         } else if (_identifying())
@@ -1161,18 +1164,20 @@ class FleetManager {
     }
 
     // Holds the fleet shows (owner, 2026-12-15: every hold fills the
-    // column): the power key toward switching off, L1 + R2 toward the
-    // maintenance AP, Up + Down toward a help mark (rev 1, after
-    // fleet::kHelpShowMs), R2 toward its long press (the configured
-    // brightness back); full for game::kHoldDoneMs after one went off.
+    // column, the power key counts down from both ends to the middle): the
+    // power key toward switching off, L1 + R2 toward the maintenance AP,
+    // Up + Down toward a help mark (rev 1, after fleet::kHelpShowMs), R2
+    // toward its long press (the configured brightness back); full for
+    // game::kHoldDoneMs after one went off.
     struct HoldView {
         uint32_t heldMs = 0, needMs = 0;
+        bool power = false;
     };
     HoldView _holdView(uint32_t now) const {
         if (!_led) return {};
         if (_holdDoneAt && now - _holdDoneAt < game::kHoldDoneMs) return {1, 1};
         uint32_t power = _power ? _power->powerKeyHeldMs(now) : 0;
-        if (power) return {power, PowerManager::POWER_KEY_HOLD_MS};
+        if (power) return {power, PowerManager::POWER_KEY_HOLD_MS, true};
         if (_comboHeld && !_comboFired && _comboCounts())
             return {now - _comboSince, fleet::kApComboMs};
         fleet::HelpKey::Hold help = _help.hold(now);

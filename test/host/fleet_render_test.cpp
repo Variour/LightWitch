@@ -1,4 +1,5 @@
-// Host test: the battery level, holds and pulses on the column (fleet/FleetRender.h).
+// Host test: the battery level, holds, the power key and pulses on the column
+// (fleet/FleetRender.h).
 // Build and run from the repository root:
 //   g++ -std=c++17 -Wall -Wextra -I src test/host/fleet_render_test.cpp -o /tmp/frt
 //   /tmp/frt
@@ -160,6 +161,43 @@ int main() {
         fleet::renderHold(1000, 48000, lvl, px);
         assert(px[fleet::columnLedFromLed1(0)].r == top / 2);
         assert(px[fleet::columnLedFromLed1(1)].r == 0);
+    }
+
+    // The power key counts down: the whole column at first, shrinking from
+    // both ends to the middle in proportion to the time held, mirrored around
+    // the middle, dark at the end; nothing else lights.
+    {
+        const uint8_t lvl = 100;
+        const uint16_t top = dither::fine(lvl);
+        const uint8_t n = game::kScoreCount;
+        fleet::renderPowerOff(0, 3000, lvl, px);
+        for (uint8_t i = 0; i < n; i++) assert(px[fleet::columnLedFromLed1(i)].r == top);
+        assert(same(px[game::kStatusDot], RgbFine{}));
+        fleet::renderPowerOff(1500, 3000, lvl, px);  // the middle half
+        uint32_t lit = 0;
+        for (uint8_t i = 0; i < n; i++) {
+            RgbFine c = px[fleet::columnLedFromLed1(i)];
+            assert(c.r == c.g && c.g == c.b);
+            lit += c.r;
+            if (i < n / 4 || i >= n - n / 4) assert(c.r < top);
+            if (i >= n / 4 + 1 && i < n - n / 4 - 1) assert(c.r == top);
+        }
+        assert(lit >= (uint32_t)top * n / 2 - top && lit <= (uint32_t)top * n / 2 + top);
+        RgbFine prev[game::kLedCount];
+        fleet::renderPowerOff(0, 3000, lvl, prev);
+        for (uint32_t t = 10; t < 3000; t += 10) {
+            fleet::renderPowerOff(t, 3000, lvl, px);
+            for (uint8_t i = 0; i < n; i++) {
+                RgbFine c = px[fleet::columnLedFromLed1(i)];
+                assert(same(c, px[fleet::columnLedFromLed1((uint8_t)(n - 1 - i))]));
+                assert(c.r <= prev[fleet::columnLedFromLed1(i)].r);
+            }
+            for (uint16_t i = 0; i < game::kLedCount; i++) prev[i] = px[i];
+        }
+        fleet::renderPowerOff(3000, 3000, lvl, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++) assert(same(px[i], RgbFine{}));
+        fleet::renderPowerOff(5000, 3000, lvl, px);
+        for (uint16_t i = 0; i < game::kLedCount; i++) assert(same(px[i], RgbFine{}));
     }
 
     // One pulse shape: game::softPulse and fleet::softPulse start at lo,

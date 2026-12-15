@@ -1532,10 +1532,12 @@ The beat of a device in direct mode, timed and rated on the device.
 - Every key hold fills the column white while it is held (owner,
   2026-12-15), in two lengths: 1 s for the centre key taking an answer back,
   a teacher device's command and R2 bringing the configured brightness back;
-  3 s for Buzz + centre key leaving the session, L1 + R2 opening the
-  maintenance AP and the power key switching off on battery. In a session it
-  fills in reading direction, otherwise from LED1. When a hold goes off the
-  column shows white for 0.3 s; switching off blanks the LEDs instead.
+  3 s for Buzz + centre key leaving the session and L1 + R2 opening the
+  maintenance AP. In a session it fills in reading direction, otherwise from
+  LED1. When a hold goes off the column shows white for 0.3 s.
+- The power key held on battery counts down instead (owner, 2026-12-15): the
+  whole column lights white and shrinks from both ends to the middle over
+  3 s; then the LEDs stay dark and letting go switches the device off.
 - Every view of the battery level (key press, charging, full, switched off)
   runs as one even gradient from red at LED1 to green, at every brightness:
   it shows at 4 LED steps or more, and each LED shows its colour as it is

@@ -191,6 +191,26 @@ inline void renderHold(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFine* p
     }
 }
 
+// The power key held toward switching off (owner, 2026-12-15: a strip that
+// counts down from the outside to the middle): the whole column lights white
+// at lvl and shrinks from both ends toward its middle over needMs, in steps of
+// 1/256 LED; dark when heldMs reaches needMs. The rest stays dark.
+inline void renderPowerOff(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFine* px) {
+    clearFrame(px);
+    if (needMs == 0 || heldMs >= needMs) return;
+    const uint32_t mid = (uint32_t)game::kScoreCount * 128u;  // in 1/256 LED
+    uint32_t half = mid * (needMs - heldMs) / needMs;
+    uint32_t from = mid - half, to = mid + half;
+    uint16_t top = dither::fine(lvl);
+    for (uint8_t i = 0; i < game::kScoreCount; i++) {
+        uint32_t lo = (uint32_t)i * 256u, hi = lo + 256u;
+        uint32_t a = lo > from ? lo : from, b = hi < to ? hi : to;
+        if (b <= a) continue;
+        uint16_t v = (uint16_t)((uint32_t)top * (b - a) / 256u);
+        px[columnLedFromLed1(i)] = {v, v, v};
+    }
+}
+
 // LEDs switched off with a key, on USB: the level on the column at
 // offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
 // USB-C end (Timo, 2026-11-09). While the battery charges (charging()), the
