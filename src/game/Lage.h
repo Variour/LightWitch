@@ -237,6 +237,7 @@ inline uint32_t lageAnimMs(Lage from, Lage to) {
 // from the front in hochkant:
 //   +X = toward the left edge (the LED column), +Y = toward USB-C,
 //   +Z = out of the back.
+// fleet::Imu returns rev 2's readings in these axes as well.
 //
 // Owner (2026-11-28): a turn counts only when it is clear. The device stands
 // on an edge when at least kLageTiltMinG of gravity lies in the front's

@@ -204,7 +204,7 @@ class GameManager {
 #endif
         _link.begin(&_bridge, &_writer, lio, _mac);
         _link.announceBoot();
-        _hasImu = boardImuIntPin() >= 0;
+        _hasImu = boardHasImu();
         if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
         if (quietBoot())
             Logger::i("[game] session %u entry found, listening on ch %u", _storedSession,

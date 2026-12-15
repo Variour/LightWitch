@@ -13,6 +13,15 @@
 //   turns it into the orientation (owner, 2026-11-28: a clear tilt counts,
 //   the built-in 6D detection took a slanted hold for no position). Tilt
 //   rounds read the same output.
+//
+// Both return the acceleration in the board axes game/Lage.h describes (rev
+// 1's sensor axes as seen from the front in hochkant: +X toward the LED
+// column, +Y toward USB-C, +Z out of the back). On rev 2, U5 sits a quarter
+// turn from rev 1 (buzzerboard 729aae0, buzzerboard-rev2.kicad_pcb: B.Cu at
+// (20.1, 95.825), rotation 90; rev 1 rotation 180). Pad 1 at (20.850,
+// 96.987), pads 2-4 to its left in -x, pad 14 above it at y 96.325, so the
+// sensor's +X points toward USB-C and +Y toward the right edge: board X is
+// -Y of the sensor, board Y its +X, Z the same.
 namespace fleet {
 
 struct ImuReading {
@@ -41,10 +50,7 @@ class Imu {
         }
         uint8_t b[6];
         if ((status & STATUS_XLDA) && _read(w, REG_OUTX_L_XL, b, sizeof(b))) {
-            for (uint8_t i = 0; i < 3; i++) {
-                int16_t raw = (int16_t)(b[2 * i] | (b[2 * i + 1] << 8));
-                r.g[i] = raw * MG_PER_LSB / 1000.0f;
-            }
+            _toG(b, r.g);
             r.accelValid = true;
         }
         // Power-down (ODR_XL = 0000) outside a game session, the 6D rate in one.
@@ -76,10 +82,7 @@ class Imu {
     static bool readAccel(float g[3], TwoWire& w = Wire) {
         uint8_t b[6];
         if (!_read(w, REG_OUTX_L_XL, b, sizeof(b))) return false;
-        for (uint8_t i = 0; i < 3; i++) {
-            int16_t raw = (int16_t)(b[2 * i] | (b[2 * i + 1] << 8));
-            g[i] = raw * MG_PER_LSB / 1000.0f;
-        }
+        _toG(b, g);
         return true;
     }
 
@@ -105,6 +108,23 @@ class Imu {
     static constexpr float MG_PER_LSB = 0.061f;
     // Turn-on time 35 ms (Ton) plus the first sample at 104 Hz.
     static constexpr uint32_t READY_TIMEOUT_MS = 100;
+
+    // OUTX_L_XL..OUTZ_H_XL as g in the board axes (see the top).
+    static void _toG(const uint8_t b[6], float g[3]) {
+        float s[3];
+        for (uint8_t i = 0; i < 3; i++) {
+            int16_t raw = (int16_t)(b[2 * i] | (b[2 * i + 1] << 8));
+            s[i] = raw * MG_PER_LSB / 1000.0f;
+        }
+#if defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+        g[0] = -s[1];
+        g[1] = s[0];
+#else
+        g[0] = s[0];
+        g[1] = s[1];
+#endif
+        g[2] = s[2];
+    }
 
     static bool _read(TwoWire& w, uint8_t reg, uint8_t* buf, size_t len) {
         w.beginTransmission(ADDRESS);
