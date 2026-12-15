@@ -62,8 +62,9 @@ no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
 a button sent something. LAPTOP beside the session says that a program
 talks to the hub over the cable (console, bridge). At the far right sits the logo (the card's, else
 the ring); tapping it opens Info: what the hub does, its firmware, role,
-network, SD card and which program is on the cable (Konsole, Brücke, or the
-name it gives). SD! left of the logo says that the session log could not
+network, power, SD card and which program is on the cable (Konsole, Brücke,
+or the name it gives). Left of the logo sits the hub's own battery
+([Battery](#battery)); it opens Info too. SD! left of the battery says that the session log could not
 write a row; Info then shows "steckt, Fehler". Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
@@ -605,7 +606,7 @@ figure with its device number.
 
 Image 0 is the Info sheet's logo (at most 280 × 120 px), image 1 the
 header's (at most 60 × 30 px). The hub scales a logo down to fit its place:
-296 × 64 px in Info, 28 × 28 px in the header.
+296 × 44 px in Info, 28 × 28 px in the header.
 
 `figuren.json`:
 
@@ -711,3 +712,32 @@ Use a cell with a protection circuit, or put a 1S protection board
 (DW01A + FS8205A) between an unprotected cell and the hub. A switch in the
 positive lead keeps the cell full in storage. Measure the polarity of the
 battery plug before the first connection.
+
+### Battery level
+
+With a cell the header shows it left of the logo: the cell's level and its
+percent, amber below 20 % or with less than 90 min left, a bolt while it
+charges. The battery takes the free room: the percent gives way to the
+hub's name and the session, the cell to the name and the session's number.
+A low battery keeps its cell.
+"Strom" on the Hub tab and in Info says more:
+
+| Shown | Meaning |
+|---|---|
+| Akku 78 % · 3:20 h | on battery, with the runtime left |
+| Akku 78 % | on battery, the runtime still unknown |
+| Kabel, lädt · 64 % | on the cable, the cell charges |
+| Kabel · 100 % | on the cable, the cell is full |
+| Kabel | on the cable, no cell |
+
+The hub reads the cell every 5 s. The power chip measures no current, so
+the hub takes the runtime from how fast the percent falls: it shows one
+after at least 10 min and 2 % on battery, from the last 30 min. Each time
+the hub goes on battery it starts over.
+
+### Switch off
+
+Hold PWR: the hub counts down 3, 2, 1 over every page, then closes the SD
+card and switches itself off, in a session too. Let go before the end to
+keep it on. PWR switches it on again. Held for 10 s, PWR switches the board
+off in hardware whatever the firmware does.

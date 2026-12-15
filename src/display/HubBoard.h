@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 
 #include "../power/Axp2101.h"
+#include "HubBattery.h"
 
 namespace display {
 
@@ -37,6 +38,8 @@ class HubBoard {
    public:
     static constexpr uint16_t kWidth = 320;
     static constexpr uint16_t kHeight = 480;
+    // PWR held this long switches the board off in hardware (AXP2101).
+    static constexpr uint32_t kKeyOffMs = Axp2101::kKeyOffS * 1000UL;
 
     bool begin() {
         Wire.begin(kSda, kScl);
@@ -66,6 +69,26 @@ class HubBoard {
     // The AXP2101 reports no USB power at the board's USB-C port; false
     // without an AXP2101.
     bool usbPowerLost() { return _pmu.vbusAbsent(); }
+
+    // The hub's own battery (AXP2101); false without one or when the read
+    // failed.
+    bool battery(HubBattery::Reading& r) {
+        Axp2101::Battery b;
+        if (!_pmu.battery(b)) return false;
+        r.present = b.present;
+        r.usb = b.usb;
+        r.charging = b.charging;
+        r.percent = b.percent;
+        r.mv = b.mv;
+        return true;
+    }
+
+    // The PWR key's edges since the last call (AXP2101); false when the
+    // status could not be read.
+    bool powerKey(bool& pressed, bool& released) { return _pmu.keyEdges(pressed, released); }
+
+    // Switches the board off (AXP2101); false when it could not.
+    bool powerOff() { return _pmu.powerOff(); }
 
     // 0-100 %.
     void setBacklight(uint8_t percent) {
