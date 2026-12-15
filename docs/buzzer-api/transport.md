@@ -57,7 +57,8 @@ connects late starts from the same picture as everybody else.
 One client controls the bridge at a time. A second `hello` with role
 `control`, or `control.take`, gets `control_taken` while another client
 controls; with `"force": true` it takes over, and every client gets
-`control.changed`. Control frees up when its client disconnects.
+`control.changed`. Control frees up when its client disconnects; buzzers in
+direct mode then leave it (see [direct mode](direct.md)).
 
 ## HTTP
 

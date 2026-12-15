@@ -236,17 +236,26 @@ bool sDetected = false;
 
 }  // namespace
 
+// Up to kTouchTries probes kTouchRetryMs apart, each on a freshly started
+// bus: the touch controller missed a single probe once after a restart.
+constexpr uint8_t kTouchTries = 5;
+constexpr uint32_t kTouchRetryMs = 50;
+
 void detectBoard() {
     sDetected = false;
-    if (!Wire.begin(kI2cSdaPin, kI2cSclPin)) {
-        Logger::w("[cfg] hub check: I2C on GPIO%u/%u did not start", kI2cSdaPin, kI2cSclPin);
-        return;
+    uint8_t tries = 0;
+    while (!sDetected && tries < kTouchTries) {
+        if (tries++) delay(kTouchRetryMs);
+        if (!Wire.begin(kI2cSdaPin, kI2cSclPin)) continue;
+        Wire.beginTransmission(kTouchAddress);
+        sDetected = Wire.endTransmission() == 0;
+        Wire.end();
     }
-    Wire.beginTransmission(kTouchAddress);
-    sDetected = Wire.endTransmission() == 0;
-    Wire.end();
-    Logger::i("[cfg] %s", sDetected ? "hub board detected (FT6336 at 0x38)"
-                                    : "no hub board: no FT6336 at 0x38");
+    if (sDetected)
+        Logger::i("[cfg] hub board detected (FT6336 at 0x38, probe %u)", tries);
+    else
+        Logger::i("[cfg] no hub board: no FT6336 at 0x38 on GPIO%u/%u after %u probes", kI2cSdaPin,
+                  kI2cSclPin, tries);
 }
 
 bool applyBoardProfile(DeviceConfig& cfg) {

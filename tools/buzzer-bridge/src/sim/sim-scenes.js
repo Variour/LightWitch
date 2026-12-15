@@ -248,7 +248,9 @@ export function cmdBeat(sim, c) {
   if (!Array.isArray(keys) || keys.length < 1 || !keys.every((k) => BEAT_KEYS.includes(k)) || new Set(keys).size !== keys.length)
     return sim._error(c, 'bad_field', `keys must list keys of ${BEAT_KEYS.join(', ')}`, 'keys');
   if (c.restart !== undefined && typeof c.restart !== 'boolean') return sim._error(c, 'bad_field', 'restart must be a boolean', 'restart');
-  d.beat.apply({ gen: ++d.beatGen, period: p, color: c.color.toLowerCase(), perfect: c.perfect, good: c.good, keys, restart: c.restart === true }, sim._now());
+  if (c.fill !== undefined && c.fill !== 'up' && c.fill !== 'center') return sim._error(c, 'bad_field', 'fill must be up or center', 'fill');
+  if (c.base !== undefined && (!Number.isInteger(c.base) || c.base < 0 || c.base > 100)) return sim._error(c, 'bad_field', 'base must be 0-100', 'base');
+  d.beat.apply({ gen: ++d.beatGen, period: p, color: c.color.toLowerCase(), perfect: c.perfect, good: c.good, keys, restart: c.restart === true, fill: c.fill, base: c.base }, sim._now());
   if (c.id !== undefined) sim._reply(c, 'beat', { n: d.n });
 }
 
@@ -380,9 +382,10 @@ function lookOf(sim, d) {
     // The beat over the picture (column and ring), the hold over the beat.
     const beat = d.beat?.on ? d.beat.draw(now) : null;
     if (beat) {
-      fillColumn(leds.column, beat.fill, beat.color);
+      if (beat.center) fillCenter(leds.column, beat.fill, beat.color);
+      else fillColumn(leds.column, beat.fill, beat.color);
       if (beat.ring) leds.ring.fill(beat.ring);
-      else for (const c of RING_TOP) leds.ring[c] = '#ffffff';
+      else if (!beat.center) for (const c of RING_TOP) leds.ring[c] = '#ffffff';
     }
     const hold = d.hold ? drawHold(d.hold, d.downAt?.[d.hold.key], now) : null;
     if (hold) fillColumn(leds.column, hold.fill, hold.color);
@@ -407,6 +410,20 @@ function lookOf(sim, d) {
 function fillColumn(column, share, color) {
   const lit = Math.round(share * column.length);
   for (let i = 0; i < column.length; i++) column[i] = i < lit ? color : OFF;
+}
+
+// The column lit from both ends, each half to share 0-1 in colour; the
+// middle LED of each half white until the fill reaches it (GameRender.h
+// renderColumnCenter).
+function fillCenter(column, share, color) {
+  const n = column.length;
+  const half = Math.ceil(n / 2);
+  const lit = Math.round(share * half);
+  for (let i = 0; i < half; i++) {
+    const v = i < lit ? color : i === half - 1 ? '#ffffff' : OFF;
+    column[i] = v;
+    column[n - 1 - i] = v;
+  }
 }
 
 const apiKeys = (keys) => Object.fromEntries(Object.entries(keys).map(([k, v]) => [keyFromGateway(k), v]));

@@ -150,6 +150,42 @@ test('direct.beat: a new period from the next full moment on, restart, keys, the
   assert.equal(t.events('input.beat').length, count);
 });
 
+test('direct.beat: base and fill to the middle for a buzzer held sideways', async () => {
+  const { t, a } = await direct();
+  const lines = [];
+  const send = t.bridge.core.link.send.bind(t.bridge.core.link);
+  t.bridge.core.link.send = (c) => (lines.push(c), send(c));
+  await t.run('direct.beat', { player: a, period: 1000, color: 'cyan', perfect: 50, good: 120, base: 25 });
+  const t0 = t.bridge.sim.devices.find((d) => d.n === a).beat.startAt;
+  assert.deepEqual(lines.filter((c) => c.cmd === 'beat').at(-1), { ns: 'game', cmd: 'beat', n: a, period: 1000, color: '#00ffff', perfect: 50, good: 120, keys: ['buzz'], base: 25 });
+  // the base travels in 1/31 of the column: 25 % is 8/31, 6 of 24 LEDs
+  assert.equal(lit(lookOf(t, a).leds.column), 6, 'the base stays lit from the start');
+  await until(t, t0 + 500);
+  assert.equal(lit(lookOf(t, a).leds.column), 15, 'half the period: halfway from the base to full');
+  await until(t, t0 + 1010);
+  assert.equal(lit(lookOf(t, a).leds.column), 6, 'the next period starts at the base again');
+
+  const t1 = t.clock.now();
+  await t.run('direct.beat', { player: a, period: 1000, color: 'cyan', perfect: 50, good: 120, fill: 'center', restart: true });
+  assert.equal(lines.filter((c) => c.cmd === 'beat').at(-1).fill, 'center');
+  await until(t, t1 + 10);
+  let look = lookOf(t, a);
+  assert.equal(look.leds.column[11], '#ffffff', 'the middle is the target');
+  assert.equal(look.leds.column[12], '#ffffff');
+  assert.deepEqual(look.leds.ring, Array(4).fill('#000000'), 'the ring keeps the picture');
+  await until(t, t1 + 500);
+  look = lookOf(t, a);
+  assert.deepEqual(look.leds.column.slice(0, 6), Array(6).fill('#00ffff'), 'from the one end');
+  assert.deepEqual(look.leds.column.slice(18), Array(6).fill('#00ffff'), 'and from the other');
+  assert.equal(look.leds.column[8], '#000000');
+  await until(t, t1 + 990);
+  assert.equal(lit(lookOf(t, a).leds.column), 24, 'full at the full moment');
+  await until(t, t1 + 1000);
+  t.bridge.sim.key(a, 'buzz', 'down');
+  await until(t, t1 + 1010);
+  assert.equal(t.events('input.beat').at(-1).rating, 'perfect', 'rated as always');
+});
+
 test('direct.beat checks its arguments and needs the feature beat', async () => {
   const { t, a, b } = await direct();
   const beat = (args) => t.run('direct.beat', { player: a, period: 500, color: 'white', perfect: 40, good: 100, ...args });
@@ -163,6 +199,9 @@ test('direct.beat checks its arguments and needs the feature beat', async () => 
   assert.equal((await beat({ keys: ['buzz', 'buzz'] })).error.code, 'bad_args');
   assert.equal((await beat({ keys: [] })).error.code, 'bad_args');
   assert.equal((await beat({ restart: 'yes' })).error.code, 'bad_args');
+  assert.equal((await beat({ fill: 'down' })).error.code, 'bad_args');
+  assert.equal((await beat({ base: 101 })).error.code, 'bad_args');
+  assert.equal((await beat({ base: 12.5 })).error.code, 'bad_args');
   assert.equal((await beat({ player: b })).error.code, 'bad_phase', 'not in direct mode');
   let e = (await beat({ keys: ['buzz', 'l1'] })).error;
   assert.deepEqual([e.code, e.message], ['unsupported', `player ${a} has no side for direct.beat`], 'trigger keys need side keys');

@@ -25,7 +25,8 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
 - Parent: the neighbour with the cheapest path. Link cost in 1/16 ETX from the
   path loss as if sent at full power (1 down to -65 dBm, 2 at -80 dBm, 6 at
   -92 dBm), divided by the share of its beacons received; +2 ETX for a
-  neighbour below 15 % battery off USB, +4 ETX for 5 s after 3 unanswered
+  neighbour below 15 % battery off USB or saving power (fleet op `save`,
+  [Technical log](techlog.md)), +4 ETX for 5 s after 3 unanswered
   unicasts. A new parent must be 0.75 ETX cheaper, at most one change per 2 s.
 - Never a parent: a device flagged mobile (teacher device), a device whose
   parent is this one, a route of 6 hops or more.

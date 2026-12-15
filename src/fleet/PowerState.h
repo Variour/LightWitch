@@ -8,8 +8,8 @@
 // Plain C++: the caller feeds the inputs on every loop() pass and carries out
 // the state's effects and the sleep request.
 //
-//   Active   --USB power, no host data link-------------------> Charging
-//   Charging --USB unplugged, or a host data link-------------> Active
+//   Active   --USB power, no host data link or invite---------> Charging
+//   Charging --USB unplugged, a host data link or an invite---> Active
 //   Active   --on battery, inactive for the timeout-----------> Standby
 //   Standby  --key, invite, host link or USB (activity)--------> Active / Charging
 //   Standby  --battery <= kStoragePercent----------------------> Sleep request
@@ -31,6 +31,7 @@ class PowerState {
         bool managed = false;   // a charger answers
         bool usb = false;       // charger power good
         bool hostLink = false;  // USB link traffic, or the USB-Serial-JTAG sees a host
+        bool invite = false;    // a session invite shows: the device can join on USB too
         bool session = false;   // a game session owns the device
         bool hold = false;      // update, OTA or factory test running
         uint8_t battery = kNoBattery;
@@ -64,7 +65,7 @@ class PowerState {
         if (in.usb || in.hostLink) interaction(now);
         if (in.hold) _lastActivity = now;
         if (in.usb) {
-            _state = in.hostLink ? State::Active : State::Charging;
+            _state = in.hostLink || in.invite ? State::Active : State::Charging;
             return Action::None;
         }
         // On battery.
@@ -104,11 +105,12 @@ class Dimmer {
     // Back to the brightness; the kDimMs start again.
     void wake(uint32_t now) { _last = now; }
 
-    // True when dimmed() changed.
-    bool tick(bool holdLit, uint32_t now) {
+    // True when dimmed() changed. afterMs: kDimMs, or kSaveDimMs while the
+    // device saves power.
+    bool tick(bool holdLit, uint32_t now, uint32_t afterMs = kDimMs) {
         if (holdLit) _last = now;
         // Signed: a wake() with a later millis() than this pass's now counts as 0.
-        bool d = (int32_t)(now - _last) >= (int32_t)kDimMs;
+        bool d = (int32_t)(now - _last) >= (int32_t)afterMs;
         if (d == _dimmed) return false;
         _dimmed = d;
         return true;

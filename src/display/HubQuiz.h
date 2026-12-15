@@ -21,6 +21,9 @@ namespace display {
 // hash of its round id in the session's gespielt.txt (HubLog); the played
 // lists of the level, the levels below and the levels above count, so a new
 // copy of the catalog keeps them and deleting a session frees its questions.
+// "Von vorn" frees the played questions of a category at the current level
+// only: vonvorn.txt in the level's folder holds, per question, how many
+// plays it forgives; a question asked again after that counts as played.
 class HubQuiz {
    public:
     // Owner, 2026-12-07: Kinder = only entries with "kinder": true,
@@ -46,9 +49,9 @@ class HubQuiz {
         _groups = groups;
         _playedFile = played;
         _entries = (Entry*)_big(sizeof(Entry) * kMaxEntries);
-        _played = (uint32_t*)_big(sizeof(uint32_t) * kMaxPlayed);
+        bool lists = _plays.alloc() && _freed.alloc();
         _q = (Question*)_big(sizeof(Question));
-        if (!_entries || !_played || !_q) Logger::e("[quiz] out of memory");
+        if (!_entries || !lists || !_q) Logger::e("[quiz] out of memory");
     }
 
     // Reads the catalog again, one file per tick().
@@ -147,11 +150,11 @@ class HubQuiz {
 
     static uint32_t hashId(const char* id) { return _hash(id); }
     // A question asked elsewhere (the console): played in this group before?
-    bool known(uint32_t h) const { return _played && _findPlayed(h) >= 0; }
+    bool known(uint32_t h) const { return _isPlayed(h); }
     // Notes it as played in this session, also for the hub's own draw.
     void markPlayed(uint32_t h) {
         fs::FS* fs = _fs ? _fs() : nullptr;
-        if (!fs || !_played) return;
+        if (!fs || !_plays.h) return;
         for (uint16_t i = 0; i < _count; i++)
             if (_entries[i].idHash == h) _entries[i].flags |= kFlagPlayed;
         _counted = false;
@@ -159,18 +162,37 @@ class HubQuiz {
     }
 
     // The played questions of a category (kAll: every one) at a level come
-    // again, until the next restart or level change; the sessions' played
-    // lists stay as they are.
+    // again at the current group level, also after a restart (vonvorn.txt);
+    // the sessions' played lists and logs stay as they are.
     void resetPlayed(uint8_t cat, Level l) {
         _counted = false;
+        uint16_t n = 0;
         for (uint16_t i = 0; i < _count; i++) {
             if (!_fits(_entries[i], cat, l)) continue;
             _entries[i].flags &= (uint8_t)~kFlagPlayed;
-            int32_t at = _findPlayed(_entries[i].idHash);
-            if (at < 0) continue;
-            memmove(&_played[at], &_played[at + 1], (_playedCount - at - 1) * sizeof(uint32_t));
-            _playedCount--;
+            uint32_t h = _entries[i].idHash;
+            if (!_isPlayed(h)) continue;
+            // Every play so far is forgiven; the next one counts.
+            _freed.set(h, _plays.count(h));
+            n++;
         }
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (fs && n) _writeFreed(*fs);
+        Logger::i("[quiz] %u questions again at '%s'", n, _groups ? _groups->current() : "");
+    }
+
+    // After a session folder was deleted: the played lists anew.
+    void reloadPlayed() {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs || !_plays.h) return;
+        _loadPlayed(*fs);
+        for (uint16_t i = 0; i < _count; i++) {
+            if (_isPlayed(_entries[i].idHash))
+                _entries[i].flags |= kFlagPlayed;
+            else
+                _entries[i].flags &= (uint8_t)~kFlagPlayed;
+        }
+        _counted = false;
     }
 
    private:
@@ -214,8 +236,53 @@ class HubQuiz {
     Cat _cats[kMaxCats] = {};
     uint8_t _catOrder[kMaxCats] = {};
     uint8_t _catCount = 0;
-    uint32_t* _played = nullptr;  // sorted
-    uint16_t _playedCount = 0;
+    // Hashes sorted, each with a count.
+    struct Counts {
+        uint32_t* h = nullptr;
+        uint8_t* n = nullptr;
+        uint16_t size = 0;
+        bool alloc() {
+            h = (uint32_t*)_big(sizeof(uint32_t) * kMaxPlayed);
+            n = (uint8_t*)_big(kMaxPlayed);
+            return h && n;
+        }
+        int32_t find(uint32_t x) const {
+            int32_t lo = 0, hi = (int32_t)size - 1;
+            while (lo <= hi) {
+                int32_t mid = (lo + hi) / 2;
+                if (h[mid] == x) return mid;
+                if (h[mid] < x)
+                    lo = mid + 1;
+                else
+                    hi = mid - 1;
+            }
+            return -1;
+        }
+        uint8_t count(uint32_t x) const {
+            int32_t at = h ? find(x) : -1;
+            return at < 0 ? 0 : n[at];
+        }
+        // c = 0: one more (at most 255).
+        void set(uint32_t x, uint8_t c = 0) {
+            if (!h) return;
+            int32_t at = find(x);
+            if (at >= 0) {
+                n[at] = c ? c : n[at] < 255 ? n[at] + 1 : 255;
+                return;
+            }
+            if (size >= kMaxPlayed) return;
+            uint16_t i = size;
+            while (i > 0 && h[i - 1] > x) i--;
+            memmove(&h[i + 1], &h[i], (size - i) * sizeof(uint32_t));
+            memmove(&n[i + 1], &n[i], size - i);
+            h[i] = x;
+            n[i] = c ? c : 1;
+            size++;
+        }
+    };
+    // How often the sessions that count here played each question, and the
+    // plays "Von vorn" forgave at this level (vonvorn.txt).
+    Counts _plays, _freed;
     Question* _q = nullptr;
     uint8_t _recent[3] = {0xFF, 0xFF, 0xFF};
     uint8_t _recentAt = 0;
@@ -293,30 +360,16 @@ class HubQuiz {
         return -1;
     }
 
-    int32_t _findPlayed(uint32_t h) const {
-        int32_t lo = 0, hi = (int32_t)_playedCount - 1;
-        while (lo <= hi) {
-            int32_t mid = (lo + hi) / 2;
-            if (_played[mid] == h) return mid;
-            if (_played[mid] < h)
-                lo = mid + 1;
-            else
-                hi = mid - 1;
-        }
-        return -1;
-    }
+    bool _isPlayed(uint32_t h) const { return _plays.count(h) > _freed.count(h); }
 
-    void _insertPlayed(uint32_t h) {
-        if (!_played || _playedCount >= kMaxPlayed || _findPlayed(h) >= 0) return;
-        uint16_t at = _playedCount;
-        while (at > 0 && _played[at - 1] > h) at--;
-        memmove(&_played[at + 1], &_played[at], (_playedCount - at) * sizeof(uint32_t));
-        _played[at] = h;
-        _playedCount++;
+    // The current level's vonvorn.txt: "/vonvorn.txt" at the top level.
+    void _freedPath(char* out, size_t len) const {
+        HubGroups::dirOf(_groups ? _groups->current() : "", out, len);
+        strlcat(out, "/vonvorn.txt", len);
     }
 
     void _markPlayed(fs::FS& fs, uint32_t h) {
-        _insertPlayed(h);
+        _plays.set(h);
         char path[288];
         if (!_playedFile || !_playedFile(path, sizeof(path))) return;
         File f = fs.open(path, FILE_APPEND);
@@ -331,8 +384,8 @@ class HubQuiz {
     // levels above it (their own folder only), of the level itself and of
     // every level below it.
     void _loadPlayed(fs::FS& fs) {
-        _playedCount = 0;
-        if (!_played) return;
+        _plays.size = 0;
+        if (!_plays.h) return;
         char dir[96];
         if (!_groups) {
             _readSessions(fs, "/sitzungen");
@@ -353,6 +406,42 @@ class HubQuiz {
             strlcat(dir, "/sitzungen", sizeof(dir));
             _readSessions(fs, dir);
         });
+        _loadFreed(fs);
+    }
+
+    // The level's vonvorn.txt: one line "<hash> <plays forgiven>" per
+    // question.
+    void _loadFreed(fs::FS& fs) {
+        _freed.size = 0;
+        if (!_freed.h) return;
+        char path[112], line[16];
+        _freedPath(path, sizeof(path));
+        File f = fs.open(path, FILE_READ);
+        if (!f) return;
+        while (f.available()) {
+            size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
+            line[n] = 0;
+            if (n < 8) continue;
+            char* end = nullptr;
+            uint32_t h = (uint32_t)strtoul(line, &end, 16);
+            unsigned long c = end ? strtoul(end, nullptr, 10) : 0;
+            if (c) _freed.set(h, (uint8_t)(c > 255 ? 255 : c));
+        }
+        f.close();
+    }
+
+    void _writeFreed(fs::FS& fs) {
+        char path[112];
+        _freedPath(path, sizeof(path));
+        File f = fs.open(path, FILE_WRITE);
+        if (!f) return;
+        char line[16];
+        for (uint16_t i = 0; i < _freed.size; i++) {
+            int len =
+                snprintf(line, sizeof(line), "%08lx %u\n", (unsigned long)_freed.h[i], _freed.n[i]);
+            f.write((const uint8_t*)line, (size_t)len);
+        }
+        f.close();
     }
 
     // gespielt.txt of every session folder in `dir`.
@@ -371,7 +460,7 @@ class HubQuiz {
             while (f.available()) {
                 size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
                 line[n] = 0;
-                if (n >= 8) _insertPlayed((uint32_t)strtoul(line, nullptr, 16));
+                if (n >= 8) _plays.set((uint32_t)strtoul(line, nullptr, 16));
             }
             f.close();
         }
@@ -505,7 +594,7 @@ class HubQuiz {
             x.index = at;
             x.cat = cat;
             x.flags = (uint8_t)(level | ((e["kinder"] | false) ? kFlagKinder : 0) |
-                                (_findPlayed(x.idHash) >= 0 ? kFlagPlayed : 0));
+                                (_isPlayed(x.idHash) ? kFlagPlayed : 0));
         }
     }
 

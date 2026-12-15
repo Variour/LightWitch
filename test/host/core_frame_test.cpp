@@ -146,7 +146,7 @@ static void testUnsealed() {
     q.module = 0;
     q.kind = (uint8_t)core::Kind::KeyOffer;
     CHECK(core::unsealedAllowed(q));
-    q.kind = (uint8_t)core::Kind::KeyRenew;
+    q.kind = (uint8_t)core::Kind::Beacon;
     CHECK(!core::unsealedAllowed(q));
 }
 

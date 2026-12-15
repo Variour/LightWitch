@@ -9,6 +9,7 @@ import { BOARDS, CAP_WORDS } from './caps.js';
 import { ALL_KEYS, keyToGateway, orientationToGateway, ORIENTATIONS } from './names.js';
 import { fleetBrightness, fleetVolume, fleetCharge, fleetMaintenance, fleetOff, fleetUpdate, gatewayConfig, gatewayNumber, gatewayWifi } from './fleet.js';
 import { hubQuestion } from './hub.js';
+import { networkOffer, networkPair, networkStatus } from './network.js';
 import { soundPlay } from './sound.js';
 
 const ROLES = ['view', 'control'];
@@ -34,7 +35,15 @@ export class ApiHost {
     if (this.controller === client) {
       this.controller = null;
       this.broadcast(this._controlEvent());
+      this._endDirect();
     }
+  }
+
+  // The controlling client is gone: its buzzers in direct mode go back to
+  // the session, since nobody draws them any more.
+  _endDirect() {
+    if (!this.core.session || this.core.direct.list().length === 0) return;
+    this.core.direct.end().catch(() => {});
   }
 
   broadcast(event) {
@@ -158,6 +167,9 @@ export class ApiHost {
       'fleet.brightness': c((a) => fleetBrightness(core, a)),
       'fleet.volume': c((a) => fleetVolume(core, a)),
       'hub.question': c((a) => hubQuestion(core, a)),
+      'network.status': c(() => networkStatus(core)),
+      'network.offer': c(() => networkOffer(core)),
+      'network.pair': c((a) => networkPair(core, a)),
       'scene.set': c((a) => core.scenes.set(a)),
       'scene.clear': c((a) => core.scenes.clear(a)),
       'effect.play': c((a) => core.scenes.flash(a)),

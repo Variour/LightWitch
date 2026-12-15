@@ -7,6 +7,9 @@
 #include <esp_wifi.h>
 
 #include <functional>
+#if ARDUINO_USB_MODE
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 
 #include "../config/BoardProfile.h"
 #include "../config/Identity.h"
@@ -47,10 +50,15 @@ class GameManager {
     // participant = true: also take the LEDs and the keys from normal operation.
     using EnterQuietFn = std::function<void(bool participant)>;
     using HealthFn = std::function<game::Participant::Health()>;
+    using PowerFn = std::function<energy::Report()>;
 
     void setSendFn(SendFn f) { _send = f; }
     void setEnterQuietFn(EnterQuietFn f) { _enterQuiet = f; }
+    // The bridge's session ended: the radio goes back to normal operation.
+    void setLeaveQuietFn(std::function<void()> f) { _leaveQuiet = f; }
     void setHealthFn(HealthFn f) { _health = f; }
+    // The battery's report in each status (energy::Meter); call before begin().
+    void setPowerFn(PowerFn f) { _power = f; }
 
 #ifdef BOARD_BUZZERBOARD
     // The piezo (docs/sound.md), only on a board with one. Call before
@@ -72,13 +80,22 @@ class GameManager {
     // Only devices with a buzz key take invites (round format v0, "Einladung").
     void setHasBuzzKey(bool has) {
         _hasBuzzKey = has;
-        _participant.setCanJoin(has && !_isBridge && !_joinBlocked);
+        _syncCanJoin();
     }
     // Parked from the hub (src/fleet/FleetManager.h): no invite, no join.
     void setJoinBlocked(bool blocked) {
         _joinBlocked = blocked;
-        _participant.setCanJoin(_hasBuzzKey && !_isBridge && !blocked);
+        _syncCanJoin();
     }
+    // The device's own update runs (src/fleet/): a session would take the
+    // radio from the download, so it starts none and joins none.
+    void setUpdating(bool on) {
+        if (on == _updating) return;
+        _updating = on;
+        _syncCanJoin();
+        if (on) Logger::i("[game] update running: no session starts or joins");
+    }
+    bool updating() const { return _updating; }
 
     // Call before WiFi setup: reads the device number and the session entry.
     void loadStored() {
@@ -124,6 +141,7 @@ class GameManager {
             ESP.restart();
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
+        if (_power) pio.power = _power;
         pio.fwBuild = [this]() { return _fwBuild(); };
 #ifdef BOARD_BUZZERBOARD
         if (_consoleSound) {
@@ -142,7 +160,7 @@ class GameManager {
         pio.ident = []() -> const caps::Ident& { return caps::own(); };
 #endif
         _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
-        _participant.setCanJoin(_hasBuzzKey && !_joinBlocked);
+        _syncCanJoin();
         _participant.setTeacher(_teacher);
 
         game::Bridge::Io bio;
@@ -151,6 +169,9 @@ class GameManager {
         bio.enterQuiet = [this]() {
             _allocRx(game::kRxQueueBridge);
             if (_enterQuiet) _enterQuiet(false);
+        };
+        bio.leaveQuiet = [this]() {
+            if (_leaveQuiet && !_participant.inSession()) _leaveQuiet();
         };
         bio.randomRange = pio.randomRange;
         _tee.link = &_link;
@@ -162,6 +183,7 @@ class GameManager {
         lio.loadNumber = [this]() { return _number; };
         lio.storeNumber = [this](uint16_t n) { _storeNumber(n); };
         lio.participantBusy = [this]() { return _participant.inSession(); };
+        lio.updating = [this]() { return _updating; };
         lio.becameBridge = [this]() {
             _isBridge = true;
             _participant.setCanJoin(false);
@@ -171,7 +193,13 @@ class GameManager {
         };
         lio.rxOverflow = [this]() { return _rx.overflow(); };
         lio.hubJoin = [this](const uint8_t* mac) { return _hubJoin && _hubJoin(mac); };
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+        lio.sessionRefusal = [this]() -> const char* {
+            return _sessionRefusal ? _sessionRefusal() : nullptr;
+        };
+#endif
         _link.begin(&_bridge, &_writer, lio, _mac);
+        _link.announceBoot();
         _hasImu = boardImuIntPin() >= 0;
         if (_hasImu && !quietBoot()) fleet::Imu::orientationOff();  // only on in a session
         if (quietBoot())
@@ -219,7 +247,7 @@ class GameManager {
         }
         _bridge.tick(now);
         _link.tick(now);
-        _writer.pump();
+        _writer.pump(_link.active(), now);
         _holdChannel(now);
     }
 
@@ -288,6 +316,11 @@ class GameManager {
         _hubJoin = f;
         _link.setHub(true);
     }
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    // Hub: why it takes no console session now (`game session` answers
+    // hub_role), nullptr = it takes one.
+    void setSessionRefusalFn(std::function<const char*()> f) { _sessionRefusal = f; }
+#endif
     // An invite ring shows (normal operation, device with a buzz key).
     bool inviteVisible(uint32_t now) const {
         return _participant.state() == game::Participant::State::Normal &&
@@ -374,14 +407,44 @@ class GameManager {
     struct SerialWriter : game::Link::Writer {
         int availableForWrite() override { return _tx.availableForWrite(); }
         void write(const char* d, size_t n) override { _tx.write(d, n); }
-        void pump() { _tx.pump(); }
+        void pump(bool, uint32_t) { _tx.pump(); }
         game::UsbCdcTx _tx;
+    };
+#elif ARDUINO_USB_MODE
+    // USB Serial/JTAG (C5): its driver moves the send buffer into the USB
+    // FIFO from an interrupt that write() and flush() arm, and the link
+    // writes only into free room. While the link is open and the buffer has
+    // had no room for a line for kKickMs, send what the FIFO holds and arm
+    // that interrupt, once per kKickMs: the first step of HWCDC::flush(),
+    // keeping what waits in the buffer.
+    struct SerialWriter : game::Link::Writer {
+        int availableForWrite() override { return Serial.availableForWrite(); }
+        void write(const char* d, size_t n) override { Serial.write((const uint8_t*)d, n); }
+        void pump(bool linkOpen, uint32_t now) {
+            if (!linkOpen || Serial.availableForWrite() >= (int)game::kEventLineMax) {
+                _fullSince = 0;
+                return;
+            }
+            if (_fullSince == 0) {
+                _fullSince = now | 1;
+                return;
+            }
+            if (now - _fullSince < kKickMs) return;
+            _fullSince = now | 1;
+            portENTER_CRITICAL(&_kickMux);  // the USB interrupt runs on this core
+            usb_serial_jtag_ll_txfifo_flush();
+            usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+            portEXIT_CRITICAL(&_kickMux);
+        }
+        static constexpr uint32_t kKickMs = 1000;
+        uint32_t _fullSince = 0;  // 0: room for a line
+        portMUX_TYPE _kickMux = portMUX_INITIALIZER_UNLOCKED;
     };
 #else
     struct SerialWriter : game::Link::Writer {
         int availableForWrite() override { return Serial.availableForWrite(); }
         void write(const char* d, size_t n) override { Serial.write((const uint8_t*)d, n); }
-        void pump() {}
+        void pump(bool, uint32_t) {}
     };
 #endif
 
@@ -421,16 +484,22 @@ class GameManager {
     game::Link _link;
     ListenerTee _tee;
     std::function<bool(const uint8_t* mac)> _hubJoin;
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    std::function<const char*()> _sessionRefusal;
+#endif
     game::RxRing _rx;        // all quiz frames, once in a session or bridging one
     game::RxRing _inviteRx;  // invites in normal operation
     SerialWriter _writer;
     SendFn _send;
     EnterQuietFn _enterQuiet;
+    std::function<void()> _leaveQuiet;
     HealthFn _health;
+    PowerFn _power;
     LedDriver* _led = nullptr;
     uint8_t _mac[6] = {};
     bool _hasBuzzKey = false;
     bool _joinBlocked = false;
+    bool _updating = false;
     bool _isBridge = false;
     bool _teacher = false;
     bool _overlayOn = false;
@@ -531,6 +600,10 @@ class GameManager {
 #ifdef BOARD_BUZZERBOARD
         if (direct) _participant.onDirectTilt(g[0], g[1], g[2], now);
 #endif
+    }
+
+    void _syncCanJoin() {
+        _participant.setCanJoin(_hasBuzzKey && !_isBridge && !_joinBlocked && !_updating);
     }
 
     void _allocRx(uint8_t capacity) {

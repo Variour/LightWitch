@@ -400,10 +400,12 @@ export class Hub {
    * @param {number} [options.good] ms, perfect to half the period
    * @param {string[]} [options.keys] keys that count, default `['buzz']`
    * @param {boolean} [options.restart] start anew now
+   * @param {'up'|'center'} [options.fill] from the bottom (default), or from both ends to the middle
+   * @param {number} [options.base] 0-100: percent of the column that stays lit
    * @returns {Promise<object>}
    */
-  beat(player, { period, color, perfect, good, keys, restart } = {}) {
-    return this.cmd('direct.beat', { player, period, color, perfect, good, keys, restart });
+  beat(player, { period, color, perfect, good, keys, restart, fill, base } = {}) {
+    return this.cmd('direct.beat', { player, period, color, perfect, good, keys, restart, fill, base });
   }
 
   /**

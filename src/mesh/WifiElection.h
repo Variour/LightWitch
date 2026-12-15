@@ -289,10 +289,10 @@ class WifiElection {
             onReady();
             return;
         }
-        if (!_otaHold) {
-            _stateBeforeOta = _state;
-            _otaConnectedFired = false;
-        }
+        if (!_otaHold) _stateBeforeOta = _state;
+        // The new callback waits for the next connection, also when the
+        // hold already fired for an earlier one.
+        _otaConnectedFired = false;
         _otaHold = true;
         // Chain rather than overwrite — a second caller (e.g. a mesh-triggered
         // check arriving alongside a local web request) must still get its

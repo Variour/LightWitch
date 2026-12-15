@@ -10,6 +10,8 @@ This document records the current compatibility contract for ESP-NOW mesh messag
 
 From firmware 1.0 the buzzer family (game session, fleet and mesh routing frames) speaks the core protocol in [Protocol](protocol.md), and numbers are assigned in the [compatibility registry](compatibility.md). This page describes the frames before 1.0 and the light mesh of the lamps.
 
+In 1.0 the buzzer-family frames in the table below are the bodies of module messages. Their checks change in two ways: a receiver takes a frame that is at least as long as the length given (the fields of later versions follow at the end), and the limits of `QuizState`, `QuizMarks`, `QuizLocal`, `QuizLooks` and `QuizSound` are those in the registry's [Sizes in 1.0](compatibility.md#sizes-in-1-0). `QuizStatus` always carries the identity.
+
 ## Policy statement
 
 LightWitch currently treats the mesh wire protocol as a **same-firmware protocol**.
@@ -160,7 +162,7 @@ The `Quiz*` types belong to the game session module (`src/game/`). Their layouts
 
 ### Quiet mode and the Hello rule
 
-While a device is in a game session (participant from join until release, bridge from its first session until restart), `MeshManager::setQuiet(true)` makes it send and handle only `Quiz*` frames, `FleetCommand` (so the console's `brightness` and the hub ops reach a session) and `FleetInfo`. It sends no `Presence`, no `Hello`, no `MeshPolicy`, `GroupSync`, `AudioGroupSync`, `PhaseSync` or proximity pings, and it ignores every other received type. This is a deliberate exception to the unconditional `Hello` cadence above, for the duration of a session only. A participant leaves a session by restarting into normal operation.
+While a device is in a game session (participant from join until release, bridge from the start of a session until its end), `MeshManager::setQuiet(true)` makes it send and handle only `Quiz*` frames, `FleetCommand` (so the console's `brightness` and the hub ops reach a session) and `FleetInfo`. It sends no `Presence`, no `Hello`, no `MeshPolicy`, `GroupSync`, `AudioGroupSync`, `PhaseSync` or proximity pings, and it ignores every other received type. This is a deliberate exception to the unconditional `Hello` cadence above, for the duration of a session only. A participant leaves a session by restarting into normal operation; the bridge goes back to it, WiFi included, when its session has ended.
 
 ## Fleet frames (`Fleet*`)
 
@@ -177,7 +179,7 @@ The `Fleet*` types belong to the fleet package (`src/fleet/`: charging mode, tra
 
 ### Fleet-only mode and the Hello rule
 
-In charging mode and standby, `MeshManager::setFleetOnly(true)` makes a device send only `Fleet*` frames and handle only `Fleet*` frames and `QuizInvite` (an invite wakes a device from standby). Like quiet mode it sends no `Presence`, no `Hello` and none of the periodic syncs; this is a second deliberate exception to the unconditional `Hello` cadence, for as long as the device is in charging mode or standby. Quiet mode wins while both are set.
+In charging mode and standby, `MeshManager::setFleetOnly(true)` makes a device send only `Fleet*` frames and handle only `Fleet*` frames and `QuizInvite` (an invite wakes a device from standby). Like quiet mode it sends no `Presence`, no `Hello` and none of the periodic syncs; this is a second deliberate exception to the unconditional `Hello` cadence, for as long as the device is in charging mode or standby. Quiet mode wins while both are set. A `Presence`, `Hello` or mesh beacon it hears still counts as "peer heard" for the channel lock, so a device that boots on the charger finds the channel of the hub and the active devices.
 
 ## Audit conclusions
 

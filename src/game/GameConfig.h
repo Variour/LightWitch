@@ -14,7 +14,7 @@ namespace game {
 static constexpr uint8_t kProto = 2;
 static constexpr uint16_t kMaxNumber = 999;    // fixed v0: device numbers 1-999, 0 = bridge
 static constexpr uint16_t kNoNumber = 0xFFFF;  // fixed v0: `origin` of a device without number
-static constexpr uint8_t kEchoPageSize = 200;  // fixed v0: echo entries per QuizState frame
+static constexpr uint8_t kEchoPageSize = 178;  // fixed v0: echo entries per QuizState frame
 static constexpr uint8_t kMinChannel = 1;      // fixed v0: 2.4 GHz channels 1-13 only
 static constexpr uint8_t kMaxChannel = 13;
 // firmware: v0 defines no way to store a device fleet, so every device is in
@@ -93,9 +93,13 @@ static constexpr uint32_t kInviteVisibleMs = 10000;    // fixed v0: invite shown
 static constexpr uint32_t kRejoinListenMs = 10000;     // fixed v0 / proposal 15: wait 10 s at boot
 static constexpr uint32_t kNoGatewayWarnMs = 3000;     // fixed v0: "no connection" after 3 s
 static constexpr uint32_t kNoGatewaySearchMs = 10000;  // fixed v0: channel search after 10 s
-static constexpr uint32_t kAutoReleaseMs = 30UL * 60UL * 1000UL;  // decided: leave after 30 min
-static constexpr uint32_t kSearchDwellMs = 600;     // mesh concept: about 0.6 s per channel
-static constexpr uint32_t kStatusPeriodMs = 15000;  // fixed v0: status about every 15 s
+// Owner (2026-12-09): a device whose session goes silent falls back to
+// normal by itself and joins the next session like any device. The gateway
+// sends its session at least every second while the hub runs.
+static constexpr uint32_t kAutoReleaseMs = 60000;     // leave after 60 s without the session
+static constexpr uint32_t kForeignSessionMs = 10000;  // leave on a foreign invite after 10 s
+static constexpr uint32_t kSearchDwellMs = 600;       // mesh concept: about 0.6 s per channel
+static constexpr uint32_t kStatusPeriodMs = 15000;    // fixed v0: status about every 15 s
 // firmware: the status interval is drawn from kStatusPeriodMs +- kStatusJitterMs.
 static constexpr uint32_t kStatusJitterMs = 1500;
 static constexpr uint32_t kAdmittedShowMs = 2000;  // fixed v0: ring green for 2 s

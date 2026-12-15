@@ -158,6 +158,12 @@ export class GatewayLink extends Emitter {
   }
 
   _onEvent(ev) {
+    if (ev.ns === 'link' && ev.ev === 'boot') {
+      // The gateway restarted and the port stayed open: hello again and take
+      // the replay.
+      if (this.state !== 'closed') this._sayHello();
+      return;
+    }
     if (ev.ns === 'link' && ev.ev === 'hello') {
       if (this.state !== 'connected' || ev.id === this.helloId) {
         this.hello = ev;

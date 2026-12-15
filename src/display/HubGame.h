@@ -9,6 +9,7 @@
 #include "HubDevices.h"
 #include "HubGroups.h"
 #include "HubQuiz.h"
+#include "HubSessions.h"
 #include "HubView.h"
 
 namespace display {
@@ -31,11 +32,17 @@ class HubGame : public game::Bridge::Listener {
         _quiz = quiz;
         game->setBridgeObserver(this);
         game->setHubJoinFn([this](const uint8_t* mac) { return _devs->hubJoin(mac, millis()); });
+        _sessions.begin();
         _load();
     }
 
+    // The name typed at the hub for GroupNew and GroupRename (HubUi::takeText).
+    using TextFn = bool (*)(char* out, size_t len);
+    void setTextFn(TextFn fn) { _text = fn; }
+
     void tick(uint32_t now) {
-        if (_restore) {
+        // During the hub's own update the session waits for its end.
+        if (_restore && !_game->updating()) {
             _restore = false;
             _resume(now);
         }
@@ -49,8 +56,11 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
-    // No console: the hub leads.
-    bool leads() const { return !_game->gatewayActive(); }
+    // No console, or a session started at the hub: the hub leads.
+    bool leads() const { return _local || !_game->gatewayActive(); }
+    // The session started at the hub (owner, 2026-12-08): a console on the
+    // cable waits until it ends at the hub.
+    bool local() const { return _local; }
 
     // The figures players pick from in a pick round (owner, 2026-12-08):
     // figures 1-count on a grid of cols columns, as the screen shows them;
@@ -69,6 +79,13 @@ class HubGame : public game::Bridge::Listener {
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         v.avatarsPick = _avatarsPick;
         v.pickReady = _pickCount != 0;
+        v.local = _local && _session();
+        if (v.local) {
+            // The console waits; the hub's screen works as without one.
+            v.consoleWaits = v.console;
+            v.console = false;
+            v.leads = true;
+        }
         _fillQuiz(v);
     }
 
@@ -129,6 +146,12 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::AllOff:
                 if (!_session()) _devs->all(fleet::Op::Off, 0, now);
                 return;
+            case HubCmd::Kind::ChargeAll:
+                _devs->all(fleet::Op::Charge, c.a ? 1 : 0, now);
+                return;
+            case HubCmd::Kind::Need:
+                _devs->setNeed(c.b);
+                return;
             case HubCmd::Kind::Mode:
                 return _setSecret(c.a != 0);
             case HubCmd::Kind::Ask:
@@ -147,8 +170,38 @@ class HubGame : public game::Bridge::Listener {
                 if (_groups && !_session()) _groups->select(c.a);
                 return;
             case HubCmd::Kind::GroupNew:
-                if (_groups && !_session()) _groups->create();
+            case HubCmd::Kind::GroupRename: {
+                // Names typed at the hub (owner, 2026-12-08: everything made
+                // at the hub can be changed there).
+                char name[HubGroups::kNameMax + 1], to[HubGroups::kPathLen];
+                bool ok = _groups && !_session() && _text && _text(name, sizeof(name));
+                if (ok && c.kind == HubCmd::Kind::GroupNew) {
+                    ok = _groups->create(name, c.a);
+                } else if (ok) {
+                    ok = _groups->rename(c.a, name, to, sizeof(to));
+                    // The edit sheet stays on the renamed level.
+                    if (ok) _listSessions(to);
+                }
+                if (!ok) _groupFail++;
                 return;
+            }
+            case HubCmd::Kind::GroupDelete:
+                if (!_groups || _session() || !_groups->remove(c.a)) _groupFail++;
+                return;
+            case HubCmd::Kind::Sessions:
+                if (_groups && (c.a == 0xFF || c.a < _groups->count()))
+                    _listSessions(c.a == 0xFF ? "" : _groups->path(c.a));
+                return;
+            case HubCmd::Kind::SessionDelete: {
+                fs::FS* fs = _groups ? _groups->fs() : nullptr;
+                if (!fs || _session() || !_sessListed ||
+                    !_sessions.remove(*fs, c.a, (uint8_t)c.b)) {
+                    _groupFail++;
+                    return;
+                }
+                if (_quiz) _quiz->reloadPlayed();
+                return;
+            }
             case HubCmd::Kind::QuizReset:
                 if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
                 _quizEmpty = false;
@@ -162,6 +215,10 @@ class HubGame : public game::Bridge::Listener {
                 _devs->equip(c.mac, c.a, c.b, now);
                 return;
             case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
+            case HubCmd::Kind::ShowWeakest:
+            case HubCmd::Kind::JoinStart:  // main.cpp: the radio core
+            case HubCmd::Kind::JoinStop:
+            case HubCmd::Kind::Role:  // main.cpp: it goes to HubSync
             case HubCmd::Kind::None:
                 return;
         }
@@ -187,6 +244,7 @@ class HubGame : public game::Bridge::Listener {
         _closeAt = 0;
         _pending = false;
         _clearSession();
+        _setLocal(false);
     }
     // The teacher device without a console (usb-link.md "Teacher device"):
     // Right held = next round, buzz held = close the open round, a direction
@@ -224,9 +282,18 @@ class HubGame : public game::Bridge::Listener {
     meshnet::Router* _mesh = nullptr;
     HubQuiz* _quiz = nullptr;
     HubGroups* _groups = nullptr;
+    TextFn _text = nullptr;
+    // A level's sessions, listed on request (HubCmd Sessions).
+    HubSessions _sessions;
+    bool _sessListed = false;
+    char _sessPath[HubGroups::kPathLen] = "";  // the level listed, "" = top
+    uint16_t _sessGen = 0;                     // HubGroups::generation() of the listing
+    uint16_t _groupOwn = 0;
+    uint8_t _groupFail = 0;
 
     // Quiz mode: questions from the card until stopped (HubQuiz).
     bool _quizOn = false;
+    bool _local = false;  // local()
     uint8_t _quizCat = HubView::kQuizAll;
     HubQuiz::Level _quizLevel = HubQuiz::Level::Normal;
     uint16_t _quizNo = 0;
@@ -291,7 +358,7 @@ class HubGame : public game::Bridge::Listener {
 
     // ── Console lines ────────────────────────────────────────────────────────
     void _emit(const char* fmt, ...) {
-        if (!_game->gatewayActive()) return;
+        if (!_game->gatewayActive() || _local) return;
         char line[game::kEventLineMax];
         va_list ap;
         va_start(ap, fmt);
@@ -304,6 +371,10 @@ class HubGame : public game::Bridge::Listener {
     void _startSession(uint32_t now) {
         game::Bridge& b = _game->bridgeMut();
         if (b.active()) return;
+        if (_game->updating()) {
+            Logger::w("[hub] no session while the hub's update runs");
+            return;
+        }
         _game->becomeBridge();
         uint16_t id = (uint16_t)(1 + esp_random() % 65535);
         uint8_t ch = 0;
@@ -326,8 +397,24 @@ class HubGame : public game::Bridge::Listener {
             p.end();
         }
         _saveSession();
-        _game->link()->sendSession();
-        if (_avatarsPick && leads()) _queuePick(now);
+        _setLocal(true);
+        if (_avatarsPick) _queuePick(now);
+    }
+
+    // A session started at the hub keeps the console waiting until it ends.
+    void _setLocal(bool on) {
+        if (_local != on) {
+            Preferences p;
+            if (p.begin(NVS_NS, false)) {
+                if (on)
+                    p.putBool("local", true);
+                else
+                    p.remove("local");
+                p.end();
+            }
+        }
+        _local = on;
+        _game->link()->setHubLocal(on);
     }
 
     void _resume(uint32_t now) {
@@ -336,11 +423,14 @@ class HubGame : public game::Bridge::Listener {
         _game->becomeBridge();
         if (b.session(_storedSession, _storedChannel, 0, _storedLogin, now) !=
             game::Bridge::Err::None) {
+            _local = false;
             Logger::e("[hub] session %u could not resume", _storedSession);
             return;
         }
         _game->link()->setSecret(_secret);
-        Logger::i("[hub] session %u resumed on ch %u", _storedSession, _storedChannel);
+        _game->link()->setHubLocal(_local);
+        Logger::i("[hub] session %u resumed on ch %u%s", _storedSession, _storedChannel,
+                  _local ? ", started at the hub" : "");
         _restoreAvatars(now);
     }
 
@@ -723,8 +813,8 @@ class HubGame : public game::Bridge::Listener {
     // follow until stopped, the level can change at any time. Only without a
     // console: console quizzes keep their settings in the browser.
     void _quizStart(uint8_t cat, uint32_t now) {
-        if (!_quiz || !leads()) return;
         bool fresh = !_session();
+        if (!_quiz || (!fresh && !leads())) return;
         if (fresh) _startSession(now);
         if (!_session()) return;
         _quizOn = true;
@@ -784,6 +874,17 @@ class HubGame : public game::Bridge::Listener {
         _tickPendingStart(now);
     }
 
+    void _listSessions(const char* level) {
+        fs::FS* fs = _groups ? _groups->fs() : nullptr;
+        _sessListed = fs != nullptr;
+        if (!fs) return;
+        strlcpy(_sessPath, level, sizeof(_sessPath));
+        _sessions.list(*fs, _sessPath);
+        int16_t i = _groups->indexOf(_sessPath);
+        _groupOwn = i >= 0 ? _groups->ownFiles(*fs, (uint8_t)i) : 0;
+        _sessGen = _groups->generation();
+    }
+
     void _setQuizLevel(uint8_t l) {
         _quizLevel = (HubQuiz::Level)l;
         _quizEmpty = false;
@@ -814,6 +915,20 @@ class HubGame : public game::Bridge::Listener {
                 v.groupDepth[v.groupCount] = _groups->depth(i);
                 v.groups[v.groupCount++] = _groups->name(i);
             }
+        v.groupFail = _groupFail;
+        v.sessListed = _sessListed && v.groupCard && _groups && _sessGen == _groups->generation();
+        v.sessLevel = v.sessListed ? _groups->indexOf(_sessPath) : -1;
+        if (_sessPath[0] && v.sessLevel < 0) v.sessListed = false;
+        v.groupSubs = v.sessLevel >= 0 ? _groups->subLevels((uint8_t)v.sessLevel) : 0;
+        v.groupOwn = v.sessLevel >= 0 ? _groupOwn : 0;
+        v.sessSerial = _sessions.serial();
+        v.sessTotal = v.sessListed ? _sessions.total() : 0;
+        v.sessCount = 0;
+        for (uint8_t i = 0; v.sessListed && i < _sessions.count() && i < HubView::kSessions; i++) {
+            v.sessName[i] = _sessions.name(i);
+            v.sessPlayed[i] = _sessions.played(i);
+            v.sessCount++;
+        }
         v.quizOn = _quizOn;
         v.quizLevel = (uint8_t)_quizLevel;
         v.quizCat = _quizCat;
@@ -853,9 +968,11 @@ class HubGame : public game::Bridge::Listener {
         _roundId = p.getUShort("rid", 0);
         _secret = p.getBool("secret", false);
         _avatarsPick = p.getBool("avpick", false);
+        bool local = p.getBool("local", false);
         p.end();
         _restore = _storedSession != 0 && _storedChannel >= game::kMinChannel &&
                    _storedChannel <= game::kMaxChannel;
+        _local = _restore && local;
     }
 
     // The bridge's session, whoever leads it, when it changed.

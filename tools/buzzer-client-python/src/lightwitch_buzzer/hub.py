@@ -519,6 +519,8 @@ class Hub:
         good: int | None = None,
         keys: Sequence[str] | None = None,
         restart: bool | None = None,
+        fill: str | None = None,
+        base: int | None = None,
     ) -> Any:
         """Set the beat of a player in direct mode (``direct.beat``).
 
@@ -526,7 +528,9 @@ class Hub:
         ``color`` and rates presses of ``keys`` (``buzz`` by default) itself,
         reported as ``input.beat``. ``perfect`` and ``good``: ms on either
         side of the full moment, 1 <= perfect <= good <= half the period.
-        ``restart`` True starts the beat anew now. ``period`` None ends it.
+        ``restart`` True starts the beat anew now. ``fill`` ``"center"``
+        fills from both ends to the middle; ``base`` (0-100) is the percent
+        of the column that stays lit. ``period`` None ends it.
         """
         args: dict[str, Any] = {"player": player, "period": period}
         args.update(
@@ -536,6 +540,8 @@ class Hub:
                 good=good,
                 keys=None if keys is None else list(keys),
                 restart=restart,
+                fill=fill,
+                base=base,
             )
         )
         return self.cmd("direct.beat", args)

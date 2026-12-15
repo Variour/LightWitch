@@ -93,6 +93,9 @@ enum class MsgType : uint8_t {
     QuizLooks = 64,
     // Game session: the tilt of a device in direct mode (src/game/GameFrames.h).
     QuizTilt = 65,
+    // Several hubs: announce, the main hub's session for tutor hubs, their
+    // requests (src/game/GameFrames.h).
+    HubSync = 66,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -115,7 +118,8 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks &&
                   (uint8_t)MsgType::QuizSound == game::kMsgQuizSound &&
                   (uint8_t)MsgType::QuizLooks == game::kMsgQuizLooks &&
-                  (uint8_t)MsgType::QuizTilt == game::kMsgQuizTilt,
+                  (uint8_t)MsgType::QuizTilt == game::kMsgQuizTilt &&
+                  (uint8_t)MsgType::HubSync == game::kMsgHubSync,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

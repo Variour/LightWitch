@@ -6,6 +6,7 @@
 #include <Update.h>
 #include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
 
 #include <atomic>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "../scenes/SceneManager.h"
 #include "../sound/PlaylistManager.h"
 #include "../version.h"
+#include "BodyRead.h"
 #include "Version.h"
 
 // GitHub API-based OTA updater.
@@ -33,12 +35,14 @@
 // picking up newer pushes to that PR through the ordinary "Check"/"Install
 // update" UI, without needing to reopen the PR picker each time.
 //
-// Every GitHub request gets kGetAttempts tries while the connection fails
-// or GitHub answers 5xx, and a download that breaks off gets as many. Each
-// failed try is logged with the HTTPClient and TLS error and the free
-// internal RAM. Before a retry, and before a fleet update's first request,
-// WiFi has to be up for kWifiSettleMs (_waitForWifi()). main.cpp puts
-// mbedTLS's memory in PSRAM where the board has it.
+// Every GitHub request gets kGetAttempts tries while the connection fails,
+// GitHub answers 5xx or a lookup's answer stops for kStallMs. A download
+// that breaks off goes on where it broke off (Range), until kGetAttempts
+// tries in a row bring no new bytes. Each failed try is logged with the
+// HTTPClient and TLS error and the free internal RAM. Before a retry, and
+// before a fleet update's first request, WiFi has to be up for
+// kWifiSettleMs (_waitForWifi()). main.cpp puts mbedTLS's memory in PSRAM
+// where the board has it.
 
 class Updater {
    public:
@@ -128,9 +132,9 @@ class Updater {
     }
 
     // Non-blocking update: spawns a task. Safe to call from web handler.
-    // Installs whatever the last successful check found — the latest
-    // tagged release, or the tracked PR's latest build if Config::prTrack
-    // is set (see class comment).
+    // Installs whatever the last successful lookup found — the latest
+    // tagged release, the tracked PR's latest build if Config::prTrack
+    // is set (see class comment), or the build a fleet update looked up.
     static void applyAsync() {
         if (_status.state == State::Downloading) return;
         if (!_status.hasUpdate) return;
@@ -261,7 +265,7 @@ class Updater {
     template <void (*Run)()>
     static bool _spawn(const char* name) {
         if (xTaskCreate(_task<Run>, name, kTaskStack, nullptr, 1, nullptr) == pdPASS) return true;
-        char ram[96];
+        char ram[112];
         _ramText(ram, sizeof(ram));
         Logger::e("[upd] no memory for task %s (%s)", name, ram);
         return false;
@@ -285,28 +289,38 @@ class Updater {
     // 5xx. Against the GitHub API (api = true) it authenticates with the
     // configured PAT if one is set, otherwise sends the request
     // unauthenticated (fine for a public repo, just a lower rate limit). A
-    // release download URL (api = false) goes out without either. label
-    // names the request in the log.
+    // release download URL (api = false) goes out without either. from > 0
+    // asks for the file from that byte on (Range). label names the request
+    // in the log. With `body`, a 200 answer is read into it (HTTP/1.0, so it
+    // ends at Content-Length or the close); a body that stops for kStallMs or
+    // ends early counts as a failed try (HTTPC_ERROR_READ_TIMEOUT).
     // tls/http are owned by the caller and must stay alive while the response body/stream is read.
     static int _httpGet(WiFiClientSecure& tls, HTTPClient& http, const String& url,
-                        const char* accept, const char* label, bool api = true) {
+                        const char* accept, const char* label, bool api = true, int from = 0,
+                        String* body = nullptr) {
         // The built-in bundle is src/update/CaBundle.S (certifi roots, see
         // scripts/gen_ca_bundle.py).
         tls.useBuiltinCACertBundle();
+        tls.setHandshakeTimeout(kHandshakeS);
         for (uint8_t attempt = 1;; attempt++) {
+            http.useHTTP10(body != nullptr);
             http.begin(tls, url);
             if (api && strlen(Config::get().githubToken) > 0) {
                 http.addHeader("Authorization", String("Bearer ") + Config::get().githubToken);
             }
             http.addHeader("Accept", accept);
             if (api) http.addHeader("X-GitHub-Api-Version", "2022-11-28");
+            if (from > 0) http.addHeader("Range", String("bytes=") + from + "-");
             http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
             http.setTimeout(15000);
             int code = http.GET();
-            if (code > 0 && code < 500) return code;
+            if (code > 0 && code < 500) {
+                if (code != HTTP_CODE_OK || !body || _readBody(http, *body, label)) return code;
+                code = HTTPC_ERROR_READ_TIMEOUT;
+            }
             char tlsText[64] = "";
             int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
-            char ram[96];
+            char ram[112];
             _ramText(ram, sizeof(ram));
             Logger::w("[upd] %s, try %u/%u: %d %s, TLS %s0x%04x %s, %s", label, attempt,
                       kGetAttempts, code, code < 0 ? HTTPClient::errorToString(code).c_str() : "",
@@ -319,13 +333,33 @@ class Updater {
     }
 
     // Free internal RAM and the part of it DMA reaches (TLS's AES runs over
-    // DMA), each with its largest block.
+    // DMA), each with its largest block, and the least DMA RAM free since boot.
     static void _ramText(char* buf, size_t len) {
-        snprintf(buf, len, "internal RAM %u free, %u block, DMA %u free, %u block",
+        const uint32_t dma = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+        snprintf(buf, len, "internal RAM %u free, %u block, DMA %u free, %u block, %u least",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+                 (unsigned)heap_caps_get_free_size(dma),
+                 (unsigned)heap_caps_get_largest_free_block(dma),
+                 (unsigned)heap_caps_get_minimum_free_size(dma));
+    }
+
+    // The body of a 200 answer into `out`: false once it stops for kStallMs or
+    // ends before Content-Length.
+    static bool _readBody(HTTPClient& http, String& out, const char* label) {
+        out = String();
+        WiFiClient* stream = http.getStreamPtr();
+        if (!stream) return false;
+        int length = http.getSize();
+        if (length > 0) out.reserve(length);
+        upd::BodyRead r = upd::readBody(
+            *stream, length, [&out](const char* d, size_t n) { out.concat(d, n); }, kStallMs,
+            []() { return (uint32_t)millis(); }, []() { delay(10); });
+        if (r == upd::BodyRead::Done) return true;
+        Logger::w("[upd] %s: answer %s after %u of %d bytes", label,
+                  r == upd::BodyRead::Stalled ? "stalled" : "cut off", (unsigned)out.length(),
+                  length);
+        return false;
     }
 
     // Returns once WiFi has been connected for kWifiSettleMs, or after
@@ -385,20 +419,20 @@ class Updater {
         url += c.githubRepo;
         url += tag.isEmpty() ? "/releases/latest" : ("/releases/tags/" + tag);
 
-        char ram[96];
+        char ram[112];
         _ramText(ram, sizeof(ram));
         Logger::i("[upd] release lookup: %s (%s)", tag.isEmpty() ? "latest" : tag.c_str(), ram);
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json", "release lookup");
+        String body;
+        int code = _httpGet(tls, http, url, "application/vnd.github+json", "release lookup", true,
+                            0, &body);
         if (code != 200) {
             Logger::e("[upd] releases API returned %d", code);
             _getFailed("GitHub lookup", code, tls, Fail::Lookup);
             http.end();
             return false;
         }
-
-        String body = http.getString();
         http.end();
 
         // Keep only what is read below: a PR release lists many files.
@@ -428,6 +462,7 @@ class Updater {
         // Find asset IDs for firmware and filesystem
         _firmwareAssetId = 0;
         _fsAssetId = 0;
+        _assetTag = tag;
         for (JsonVariant asset : doc["assets"].as<JsonArray>()) {
             const char* name = asset["name"] | "";
             uint32_t id = asset["id"] | (uint32_t)0;
@@ -490,15 +525,24 @@ class Updater {
         return strcmp(name, firmwareAssetName()) == 0;
     }
 
+    // A file on its way into the Update library. The Update session stays
+    // open across tries, so a try after a break asks for the rest.
+    struct Partial {
+        bool open = false;  // Update.begin() succeeded
+        int total = -1;     // file size, -1 while unknown
+        int written = 0;
+    };
+
     // Download a release asset and feed it to the Update library. With a PAT
     // through the API by ID (also works for a private repo), otherwise as
     // file `name` of release `tag` ("" = the latest release) from the
     // public download URL (see class comment). type is U_FLASH or U_SPIFFS.
-    // Only a complete file is installed: a download that stalls for
-    // kStallMs or ends short of its announced size is dropped and sets
-    // broke, so the caller can try again.
+    // Only a complete file is installed. A try that stalls for kStallMs or
+    // ends short of the file's size, and a failed request once bytes have
+    // arrived, set broke and keep what arrived in part; the next try asks
+    // for the rest and starts over if the server sends the whole file.
     static bool _downloadAndFlash(uint32_t assetId, const String& tag, const char* name, int type,
-                                  const char* label, bool& broke) {
+                                  const char* label, Partial& part, bool& broke) {
         broke = false;
         auto& c = Config::get();
         bool api = strlen(c.githubToken) > 0;
@@ -519,39 +563,55 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/octet-stream", label, api);
-        if (code != 200) {
+        static const char* kRangeHeader[] = {"Content-Range"};
+        http.collectHeaders(kRangeHeader, 1);
+        int from = part.open ? part.written : 0;
+        int code = _httpGet(tls, http, url, "application/octet-stream", label, api, from);
+        bool rest = from > 0 && code == 206 &&
+                    _rangeStart(http.header("Content-Range"), part.total) == from;
+        if (!rest && code != 200) {
             Logger::e("[upd] %s GET returned %d", label, code);
             _getFailed("download", code, tls, Fail::Download);
             http.end();
+            broke = part.open;  // a download under way tries again
             return false;
         }
 
-        int total = http.getSize();
-        Logger::i("[upd] flashing %s: %d bytes", label, total);
-
-        if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN, type)) {
-            Logger::e("[upd] Update.begin failed: %s", Update.errorString());
-            _status.error = "Update.begin failed";
-            _status.fail = Fail::Download;
-            http.end();
-            return false;
+        if (rest) {
+            Logger::i("[upd] %s: going on at %d of %d bytes", label, from, part.total);
+        } else {
+            if (part.open) {
+                Logger::w("[upd] %s: whole file again, starting over", label);
+                Update.abort();
+                part = Partial{};
+                _status.progress = 0;
+            }
+            int total = http.getSize();
+            Logger::i("[upd] flashing %s: %d bytes", label, total);
+            if (!Update.begin(total > 0 ? total : UPDATE_SIZE_UNKNOWN, type)) {
+                Logger::e("[upd] Update.begin failed: %s", Update.errorString());
+                _status.error = "Update.begin failed";
+                _status.fail = Fail::Download;
+                http.end();
+                return false;
+            }
+            part.open = true;
+            part.total = total;
         }
 
         WiFiClient* stream = http.getStreamPtr();
         uint8_t buf[512];
-        int written = 0;
+        int total = part.total;
         uint32_t lastDataMs = millis();
 
-        while (http.connected() && (total < 0 || written < total)) {
+        while (http.connected() && (total < 0 || part.written < total)) {
             int avail = stream->available();
             if (!avail) {
                 if (millis() - lastDataMs > kStallMs) {
-                    Logger::e("[upd] %s download stalled at %d bytes", label, written);
+                    Logger::e("[upd] %s download stalled at %d bytes", label, part.written);
                     broke = true;
                     _status.error = "download stalled";
                     _status.fail = Fail::Download;
-                    Update.abort();
                     http.end();
                     return false;
                 }
@@ -561,28 +621,30 @@ class Updater {
             int chunk = stream->readBytes(buf, min((int)sizeof(buf), avail));
             if (chunk <= 0) break;
             if (Update.write(buf, chunk) != (size_t)chunk) {
-                Logger::e("[upd] Update.write mismatch at %d", written);
+                Logger::e("[upd] Update.write mismatch at %d", part.written);
                 _status.error = "flash write error";
                 _status.fail = Fail::Download;
-                Update.abort();
                 http.end();
                 return false;
             }
-            written += chunk;
+            part.written += chunk;
             lastDataMs = millis();
-            if (total > 0) _status.progress = written * 100 / total;
+            if (total > 0) _status.progress = part.written * 100 / total;
         }
         http.end();
 
-        if (total > 0 && written != total) {
-            Logger::e("[upd] %s download incomplete: %d of %d bytes", label, written, total);
+        if (total > 0 && part.written != total) {
+            char ram[112];
+            _ramText(ram, sizeof(ram));
+            Logger::e("[upd] %s download incomplete: %d of %d bytes (%s)", label, part.written,
+                      total, ram);
             broke = true;
             _status.error = "download incomplete";
             _status.fail = Fail::Download;
-            Update.abort();
             return false;
         }
         // Without a Content-Length the end of the stream is the end of the file.
+        part.open = false;
         if (!Update.end(total <= 0)) {
             Logger::e("[upd] Update.end failed: %s", Update.errorString());
             _status.error = "Update.end failed";
@@ -590,8 +652,18 @@ class Updater {
             return false;
         }
 
-        Logger::i("[upd] %s flash OK (%d bytes)", label, written);
+        Logger::i("[upd] %s flash OK (%d bytes)", label, part.written);
         return true;
+    }
+
+    // Start of a "bytes <start>-<end>/<size>" range that runs to the end of
+    // a file of `total` bytes, otherwise -1.
+    static int _rangeStart(const String& range, int total) {
+        long start, end, size;
+        if (total <= 0 || sscanf(range.c_str(), "bytes %ld-%ld/%ld", &start, &end, &size) != 3)
+            return -1;
+        if (size != total || end != total - 1) return -1;
+        return (int)start;
     }
 
     static void _checkRun() {
@@ -682,15 +754,29 @@ class Updater {
         Logger::i("[upd] restored %u/%u playlist(s)", restored, (unsigned)playlists.size());
     }
 
-    // _downloadAndFlash() with kGetAttempts tries while the download breaks off.
+    // _downloadAndFlash() until the file is in. A try that breaks off keeps
+    // what arrived, and the next one goes on from there; kGetAttempts tries
+    // in a row without new bytes end the download. Without a known size a
+    // break starts the file over.
     static bool _download(uint32_t assetId, const String& tag, const char* name, int type,
                           const char* label) {
-        for (uint8_t attempt = 1;; attempt++) {
+        Partial part;
+        uint8_t idle = 0;  // tries in a row without new bytes
+        for (;;) {
             bool broke = false;
-            if (_downloadAndFlash(assetId, tag, name, type, label, broke)) return true;
-            if (!broke || attempt >= kGetAttempts) return false;
-            Logger::w("[upd] %s download, try %u/%u broke off", label, attempt, kGetAttempts);
-            _status.progress = 0;
+            int before = part.written;
+            if (_downloadAndFlash(assetId, tag, name, type, label, part, broke)) return true;
+            idle = part.total > 0 && part.written > before ? 0 : idle + 1;
+            bool again = broke && idle < kGetAttempts;
+            if (again)
+                Logger::w("[upd] %s broke off at %d of %d bytes, %u/%u tries without progress",
+                          label, part.written, part.total, idle, kGetAttempts);
+            if (part.open && (!again || part.total <= 0)) {
+                Update.abort();
+                part = Partial{};
+                _status.progress = 0;
+            }
+            if (!again) return false;
             _waitForWifi();
         }
     }
@@ -712,6 +798,13 @@ class Updater {
                 if (!scenes.empty()) _restoreScenes(scenes);
                 if (!playlists.empty()) _restorePlaylists(playlists);
             }
+            // Update.end() made the new firmware the one to boot: a failed
+            // update keeps the running one, also across the next restart.
+            if (!ok && _firmwareAssetId) {
+                esp_err_t err = esp_ota_set_boot_partition(esp_ota_get_running_partition());
+                Logger::w("[upd] filesystem failed, the running firmware stays: %s",
+                          esp_err_to_name(err));
+            }
         }
         return ok;
     }
@@ -725,14 +818,17 @@ class Updater {
             }
         }
 
-        auto& c = Config::get();
-        bool tracking = c.prOtaEnabled && strlen(c.prTrack) > 0;
-        bool ok = _flashAndMaybeReboot(tracking ? String(c.prTrack) : String());
+        // From the release the last lookup found the files in: the tracked
+        // PR's, or the one a fleet update looked up.
+        String tag = _assetTag;
+        bool ok = _flashAndMaybeReboot(tag);
 
         if (ok) {
-            // If this device is tracking a PR, remember which build we just
-            // installed so the next check doesn't immediately re-offer it.
-            if (tracking) {
+            // A PR build: remember which build we just installed so the next
+            // check doesn't immediately re-offer it.
+            if (!tag.isEmpty()) {
+                auto& c = Config::get();
+                strlcpy(c.prTrack, tag.c_str(), sizeof(c.prTrack));
                 c.prTrackAssetId = _firmwareAssetId;
                 Config::save();
             }
@@ -895,7 +991,9 @@ class Updater {
 
         WiFiClientSecure tls;
         HTTPClient http;
-        int code = _httpGet(tls, http, url, "application/vnd.github+json", "PR release");
+        String body;
+        int code =
+            _httpGet(tls, http, url, "application/vnd.github+json", "PR release", true, 0, &body);
         if (code == 404) {
             http.end();
             return false;
@@ -905,8 +1003,6 @@ class Updater {
             http.end();
             return false;
         }
-
-        String body = http.getString();
         http.end();
 
         JsonDocument doc;
@@ -956,12 +1052,15 @@ class Updater {
     static constexpr uint32_t kWifiSettleMs = 3000;
     static constexpr uint32_t kWifiWaitMs = 25000;
     static constexpr uint32_t kWifiKickMs = 8000;
+    // TLS handshake of one try, in s (NetworkClientSecure's own default is 120).
+    static constexpr unsigned long kHandshakeS = 30;
     static constexpr uint32_t kTaskStack = 8192;
 
     static constexpr const char* kFsAssetName = "littlefs.bin";
 
     static uint32_t _firmwareAssetId;
     static uint32_t _fsAssetId;
+    static String _assetTag;  // the release of both ids ("" = the latest release)
     static char _errorBuf[48];
     static char _prListErrorBuf[48];
 };
@@ -974,5 +1073,6 @@ inline bool Updater::_pendingOnlyNewer = false;
 inline Updater::StartGuard Updater::_startGuard = nullptr;
 inline uint32_t Updater::_firmwareAssetId = 0;
 inline uint32_t Updater::_fsAssetId = 0;
+inline String Updater::_assetTag;
 inline char Updater::_errorBuf[48] = {};
 inline char Updater::_prListErrorBuf[48] = {};

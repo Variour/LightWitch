@@ -699,6 +699,24 @@ inline void renderColumnFill(uint16_t fill, Rgb c, Rgb* px) {
     }
 }
 
+// The column of direct mode lit from both ends toward the middle, each half
+// up to fill (1/256 LED of the half) in c. The middle LED of each half shows
+// white as the target until the fill reaches it.
+inline void renderColumnCenter(uint16_t fill, Rgb c, Rgb* px) {
+    const uint8_t half = (uint8_t)((kZones.columnCount + 1) / 2);
+    uint8_t full = (uint8_t)(fill >> 8);
+    for (uint8_t n = 0; n < half; n++) {
+        Rgb v{};
+        if (n < full)
+            v = c;
+        else if (n == full)
+            v = scaleRgb(c, (uint8_t)(fill & 0xFF));
+        if (n == half - 1 && fill < (uint16_t)(n * 256u + 128u)) v = colorRgb(Color::White);
+        px[kZones.columnLed(n, false)] = v;
+        px[kZones.columnLed(n, true)] = v;
+    }
+}
+
 // The ring after a press of the beat: green, yellow, or the orange red of a
 // wrong answer (never red).
 inline Rgb beatRatingRgb(BeatRating r) {
@@ -718,9 +736,10 @@ static constexpr uint8_t kRingTop[2] = {1, 2};
 
 // Direct mode: the pixels of QuizLeds in the device's own frame; over them
 // the beat (column and ring) and over that the hold (column). While the beat
-// runs the upper ring corners light white as the target the column fills
-// toward (owner, 2026-12-08: no flash of the whole ring at the full moment);
-// a press shows its rating on the whole ring.
+// fills upward the upper ring corners light white as the target the column
+// fills toward (owner, 2026-12-08: no flash of the whole ring at the full
+// moment); filling to the middle, the middle of the column is the target
+// and the ring keeps the picture. A press shows its rating on the whole ring.
 inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
     static_assert(kDirectPixels == kZones.columnCount + 4 + 1 + 5, "QuizLeds pixel order");
     const uint8_t* d = p.directPixels();
@@ -734,11 +753,15 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
     const Beat& b = p.beat();
     if (b.on()) {
         const uint8_t* c = b.rgb();
-        renderColumnFill(b.fill(now, kZones.columnCount), Rgb{c[0], c[1], c[2]}, px);
+        if (b.center())
+            renderColumnCenter(b.fill(now, (uint8_t)((kZones.columnCount + 1) / 2)),
+                               Rgb{c[0], c[1], c[2]}, px);
+        else
+            renderColumnFill(b.fill(now, kZones.columnCount), Rgb{c[0], c[1], c[2]}, px);
         BeatRating r;
         if (b.ringRating(now, r))
             fillRing(kZones, px, beatRatingRgb(r));
-        else
+        else if (!b.center())
             for (uint8_t c : kRingTop) px[kZones.ring[c]] = colorRgb(Color::White);
     }
     uint16_t hold = p.holdFill(now, kZones.columnCount);

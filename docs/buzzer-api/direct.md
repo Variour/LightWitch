@@ -32,7 +32,8 @@ the [simulator](simulator.md) has them.
   `direct.leds` they are dark.
 - `direct.end {players}`: back to the running round or scene; without
   `players` everybody. Reply `{players}`: who is still in direct mode.
-- The end of the session ends direct mode. When the gateway links again
+- The end of the session ends direct mode, and so does the controlling
+  client when it disconnects. When the gateway links again
   (after a restart, or a new USB connection), the bridge sends direct mode
   and each player's last picture once more.
 - [`effect.play`](scenes.md#flash-effectplay) flashes buzzers in direct
@@ -93,14 +94,19 @@ period and each result go over the radio.
 | `perfect`, `good` | half the width of the window in ms around the full moment: a press at most `perfect` away rates `perfect`, at most `good` away `good`, else `miss`; 1 ≤ `perfect` ≤ `good` ≤ half the period |
 | `keys` | the keys that count, default `["buzz"]`; any key of the board; `l1`, `l2`, `r1`, `r2` for players whose [`caps`](events.md#playerjoined) list `side` |
 | `restart` | `true`: the beat starts anew now, its first full moment one period later (for a new task). Without it the column filling now keeps its period and the new one starts at the next full moment, so the beat never jumps. A beat that does not run yet always starts now |
+| `fill` | `"up"` (default): the column fills from the bottom; `"center"`: from both ends to the middle, for a buzzer held sideways |
+| `base` | 0-100, default 0: percent of the column that stays lit; each period fills from there to full. Show the player's power with it, for example with a brighter `color` |
 
 Reply `{}`. Send the whole object each time; the newest wins.
 
 What the buzzer shows, over the picture of `direct.leds`:
 
-- The column fills from the bottom over each period in `color`.
-- The upper corners of the ring (1 and 2) light white as the target the
-  column fills toward.
+- The column fills over each period in `color`, from `base` to full: from
+  the bottom, or with `"center"` from both ends to the middle. The buzzer
+  keeps `base` in steps of 1/31 of the column.
+- The target lights white: with `"up"` the upper corners of the ring (1
+  and 2), with `"center"` the middle of the column until the fill reaches
+  it; the ring then keeps the picture.
 - After each rated press the ring shows the rating for 220 ms: green
   (`perfect`), yellow (`good`), the orange red of a wrong answer (`miss`,
   `double`).
