@@ -67,9 +67,9 @@ class HubBoard {
 
     bool touchOk() const { return _touchOk; }
 
-    // The AXP2101 reports no USB power at the board's USB-C port; false
-    // without an AXP2101.
-    bool usbPowerLost() { return _pmu.vbusAbsent(); }
+    // USB power at the board's USB-C port (AXP2101); false without an AXP2101
+    // or when the read failed.
+    bool usbPower(bool& present) { return _pmu.vbus(present); }
 
     // The hub's own battery (AXP2101); false without one or when the read
     // failed.

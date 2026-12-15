@@ -66,6 +66,10 @@ Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
 mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
 display brightness (kept after a restart), Figuren (Fest or Wählen),
 Raumfarbe ([Rooms](#rooms)) and the radio's channel.
+Einstellungen hang from the gear (owner, 2026-12-15): the gear turns amber,
+an amber band runs under the header in place of the strip and the tabs give
+way, also for the sheets opened from there (Funknetz, Name, Rolle). The
+cross or the gear again closes them.
 
 Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
 program on the cable, or a session the hub leads; with a program it is the
@@ -738,6 +742,8 @@ two things on that cable:
 The hub keeps the card, so its quiz, groups and logs work with the laptop
 plugged in. To get the drive on the laptop, tap "An Laptop" beside
 "SD-Karte" in Einstellungen, or on the Sitzung tab outside a session. The
+button shows while a computer is awake on the cable and the port has USB
+power (AXP2101, three readings in a row 0.5 s apart). The
 drive then belongs to the laptop, and the hub
 shows "am Laptop". Copy the programs to the laptop, start them there and
 eject the drive. The hub takes the card back when you eject the drive or

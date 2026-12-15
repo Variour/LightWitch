@@ -2166,7 +2166,7 @@ void loop() {
         while (hubSync->popRequest(cmd, hubView))
             if (hubSync->allowed(cmd, now)) run(cmd);
 #if FEATURE_USB_DRIVE
-        usbDrive.tick(now);
+        usbDrive.tick();
 #endif
     }
 #endif

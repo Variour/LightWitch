@@ -357,8 +357,9 @@ class HubUi {
         return best;
     }
 
-    // No USB power at the hub's USB-C port (AXP2101), see HubBoard.
-    bool usbPowerLost() { return _board.usbPowerLost(); }
+    // No USB power at the hub's USB-C port (AXP2101), as the input task
+    // read it last (_sampleUsb); false without an AXP2101.
+    bool usbPowerLost() const { return _usbLost; }
 
     // After HubCmd PowerOff: switches the board off. Returns only when the
     // board stayed on; the countdown's screen then goes and the hub runs on.
@@ -483,6 +484,10 @@ class HubUi {
     // power-off after Axp2101::kKeyOffS.
     static constexpr uint32_t kPowerKeyMs = 50;
     static constexpr uint32_t kBatteryMs = 5000;
+    // USB power at the port (input task, the only reader of the AXP2101):
+    // every kUsbMs; a state counts after kUsbPolls equal readings in a row.
+    static constexpr uint32_t kUsbMs = 500;
+    static constexpr uint8_t kUsbPolls = 3;
     static constexpr uint32_t kPowerOffMs = 3000;
     static constexpr uint32_t kPowerOffWaitMs = 1000;  // powerOff(): the power goes before
     static_assert(kPowerOffMs < HubBoard::kKeyOffMs, "the countdown ends first");
@@ -701,7 +706,10 @@ class HubUi {
     uint8_t _upPolls = 0;
     bool _bootDown = false;
     uint32_t _bootAt = 0;
-    uint32_t _keyAt = 0, _batteryAt = 0;
+    uint32_t _keyAt = 0, _batteryAt = 0, _usbAt = 0;
+    bool _usbSeen = false;  // the last reading said no USB power
+    uint8_t _usbRun = 0;    // readings in a row that said _usbSeen
+    volatile bool _usbLost = false;
     HubBattery _ownBat;
     // The hub's battery for the screen (_ownBattery), under _mux.
     HubBattery::State _ownBatShown;
@@ -826,8 +834,8 @@ class HubUi {
         _samplePower(now);
     }
 
-    // Input task: the PWR key and the hub's battery on the AXP2101, on the
-    // touch controller's bus.
+    // Input task: the PWR key, USB power and the hub's battery on the
+    // AXP2101, on the touch controller's bus.
     void _samplePower(uint32_t now) {
         if (now - _keyAt >= kPowerKeyMs) {
             _keyAt = now;
@@ -845,6 +853,7 @@ class HubUi {
                 Logger::i("[hub] PWR held %lu ms: switching off", (unsigned long)kPowerOffMs);
             }
         }
+        _sampleUsb(now);
         if (!_batteryAt || now - _batteryAt >= kBatteryMs) {
             _batteryAt = now ? now : 1;
             HubBattery::Reading r;
@@ -855,6 +864,21 @@ class HubUi {
                 portEXIT_CRITICAL(&_mux);
             }
         }
+    }
+
+    // Input task: USB power at the port for the USB drive (main loop). A
+    // failed reading changes nothing.
+    void _sampleUsb(uint32_t now) {
+        if (now - _usbAt < kUsbMs) return;
+        _usbAt = now;
+        bool present = false;
+        if (!_board.usbPower(present)) return;
+        const bool lost = !present;
+        _usbRun = lost == _usbSeen && _usbRun < kUsbPolls ? (uint8_t)(_usbRun + 1)
+                  : lost == _usbSeen                      ? _usbRun
+                                                          : 1;
+        _usbSeen = lost;
+        if (_usbRun >= kUsbPolls) _usbLost = lost;
     }
 
     // The hub's battery as the input task read it last.
@@ -1119,6 +1143,28 @@ class HubUi {
     // Back to the sheet under the open one, or to the page.
     void _closeSheet() { _sheet = _depth ? _stack[--_depth] : Sheet::None; }
 
+    // Einstellungen or a sheet opened from it: the gear's menu covers the
+    // strip and the tabs (owner, 2026-12-15).
+    bool _inSettings() const {
+        auto sets = [](Sheet s) { return s == Sheet::Settings || s == Sheet::Info; };
+        if (sets(_sheet) || (_sheet == Sheet::Confirm && sets(_confirmBack))) return true;
+        for (uint8_t i = 0; i < _depth; i++)
+            if (sets(_stack[i])) return true;
+        return false;
+    }
+
+    // Closes Einstellungen and every sheet opened from it (the gear again).
+    void _leaveSettings() {
+        while (_inSettings()) {
+            if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
+            if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
+            if (_sheet == Sheet::Confirm)
+                _sheet = _confirmBack;
+            else
+                _closeSheet();
+        }
+    }
+
     // Closes every sheet of the teacher flow (add, list, random, pairing).
     void _leaveTeacherFlow() {
         while (_depth && (_stack[_depth - 1] == Sheet::TeacherAdd ||
@@ -1212,6 +1258,10 @@ class HubUi {
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
                 return;
             case Act::Sheet:
+                if ((Sheet)h.a == Sheet::Settings && _inSettings()) {
+                    _leaveSettings();
+                    return;
+                }
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Console) _setPage = 0;
@@ -2341,18 +2391,21 @@ class HubUi {
         if (_pwrDownAt || _pwrOffSent) return _drawPowerOff();
         _fill(0, 0, W, H, _c.bg);
         _drawHeader(v);
+        const bool sets = _inSettings();
         if (v.call && v.callNo != _callSeen)
             _drawCallBanner(v);
+        else if (sets)
+            _drawSettingsTop();
         else
             _drawStrip(v);
         if (v.laptopGoneS) {
             _drawLaptopGone(v);
-            _drawTabs(v);
+            if (!sets) _drawTabs(v);
             return;
         }
         if (v.keyInLen || v.keyInDone) {
             _drawKeyIn(v);
-            _drawTabs(v);
+            if (!sets) _drawTabs(v);
             return;
         }
         switch (_sheet) {
@@ -2451,8 +2504,12 @@ class HubUi {
                 _drawPage(v);
                 break;
         }
-        _drawTabs(v);
+        if (!sets) _drawTabs(v);
     }
+
+    // Einstellungen hang from the gear: an amber band under the header in
+    // place of the strip, the tabs give way (owner, 2026-12-15).
+    void _drawSettingsTop() { _fill(0, kHeadH - kLine, W, 4 + kLine, _c.accent); }
 
     void _drawPage(const HubView& v) {
         switch (_page) {
@@ -2508,6 +2565,10 @@ class HubUi {
             snprintf(buf, sizeof(buf), "KEINE SITZUNG");
         bool sheet = v.session || v.quizOn;
         uint16_t ink = sheet ? _c.text2 : _c.muted;
+        // Einstellungen open: the gear in amber closes them; the header opens
+        // nothing else.
+        const bool sets = _inSettings();
+        if (sets) sheet = false;
         bool signal;
         const char* chip = _chip(v, signal);
         bool warn = !chip && _noKey(v);
@@ -2610,7 +2671,7 @@ class HubUi {
         // The card's small logo (or the neutral mark) at the right, on a
         // gear clearly larger than it (owner, 2026-12-12, #590): it opens
         // Einstellungen.
-        _gearBehind(tutor ? keep.muted : keep.line);
+        _gearBehind(sets ? keep.accent : tutor ? keep.muted : keep.line);
         _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
         if (batW) {
             const bool low = _ownLow(bat);
@@ -2638,7 +2699,7 @@ class HubUi {
             _sliders(x, 12, _c.text2);
             x += 30;
             if (sheet) _hit(0, 0, from - 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
-            _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
+            if (!sets) _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
             sheet = false;
         }
         if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
@@ -6290,8 +6351,7 @@ class HubUi {
             size_t l = v.joinKeyed ? snprintf(buf, sizeof(buf), "%02x%02x", v.netId[0], v.netId[1])
                                    : strlcpy(buf, "fehlt", sizeof(buf));
             if (v.session && l < sizeof(buf))
-                snprintf(buf + l, sizeof(buf) - l, ", Kanal %u%s", v.channel,
-                         v.offChannel ? " (Wechsel)" : "");
+                snprintf(buf + l, sizeof(buf) - l, ", Kanal %u", v.channel);
             _choiceRow(y, "FUNKNETZ", buf, v.joinKeyed ? _c.text : _c.accent,
                        v.joinKeyed ? RowIcon::Pencil : RowIcon::Plus, true, Act::Sheet,
                        (uint8_t)Sheet::Net);
@@ -6373,8 +6433,7 @@ class HubUi {
         _roomColorRow(v, y);
         y += 56;
         // The radio's numbers, for a look when something hakt.
-        size_t l =
-            snprintf(buf, sizeof(buf), "Kanal %u%s", v.channel, v.offChannel ? " (Wechsel)" : "");
+        size_t l = snprintf(buf, sizeof(buf), "Kanal %u", v.channel);
         if (_mesh) l += snprintf(buf + l, sizeof(buf) - l, ", %+d dBm", _mesh->txDbm());
         _infoRow(y, "Funk", buf, _c.text);
         if (v.session) {

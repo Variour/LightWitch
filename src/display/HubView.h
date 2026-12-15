@@ -332,7 +332,6 @@ struct HubView {
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
-    bool offChannel = false;
 
     // The hub
     uint32_t fw = 0;
@@ -421,7 +420,6 @@ struct HubView {
         sessionMs = sessionMsIn;
         rxFrames = b.rxFrames();
         txFrames = b.txFrames();
-        offChannel = b.offChannel();
 
         const game::Bridge::RoundModel& r = b.roundModel();
         game::Bridge::StateInfo s = b.stateInfo(now);
