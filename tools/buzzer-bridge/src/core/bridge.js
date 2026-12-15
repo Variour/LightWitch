@@ -761,7 +761,7 @@ export class BridgeCore extends Emitter {
       // A value picked at the hub's screen; a reply has the command's id.
       if (ev.ev === 'setting' && ev.id === undefined) {
         const d = this.hubSettings.onPicked(ev);
-        if (d) this._event('hub.action', { action: 'setting', done: true, ...d });
+        if (d) this._event('hub.action', { action: 'setting', done: false, ...d });
       }
       return;
     }

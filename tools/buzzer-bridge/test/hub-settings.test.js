@@ -63,8 +63,8 @@ test('hub.action setting: a value picked at the hub, in the form of the list; it
   t.push({ ns: 'hub', ev: 'setting', key: 'voting', value: 0 }, { ns: 'hub', ev: 'setting', key: 'ausgleich', value: 0 }, { ns: 'hub', ev: 'setting', key: 'other', value: 1 });
   await t.tick(50);
   assert.deepEqual(t.events('hub.action').filter((a) => a.action === 'setting'), [
-    { action: 'setting', done: true, key: 'voting', value: false },
-    { action: 'setting', done: true, key: 'ausgleich', value: 'aus' },
+    { action: 'setting', done: false, key: 'voting', value: false },
+    { action: 'setting', done: false, key: 'ausgleich', value: 'aus' },
   ]);
   // The client did not take the change: the hub gets the client's value back.
   const before = t.sent('hub').length;
