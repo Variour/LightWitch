@@ -498,7 +498,7 @@ Only when the bridge runs the simulator (`--simulate`); see
 | Command | Arguments | Reply |
 |---|---|---|
 | `sim.add` | `count` 1-200, `named` (true: plays visibly, false: chose anonymous, or the share 0-1 of visible players), `lead` (boolean), `board` (default `sim`, or a board name), `caps` (list of capability words; default the board's) | `{added}` |
-| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later; `hold` (boolean: held 0.8 s, a command of the lead device) | `{}` |
+| `sim.press` | `player` (number) or `mac`, `key` (`buzz`, `up`, `right`, `down`, `left`, `center`, and in direct mode `l1`, `l2`, `r1`, `r2`): down, up 80 ms later; `hold` (boolean: held 1 s, a command of the lead device) | `{}` |
 | `sim.key` | `player` or `mac`, `key` as for `sim.press`, `edge` (`down` or `up`) | `{}` |
 | `sim.turn` | `player` (number), `orientation` (`upright`, `sideways`, `sideways-left`, `flat`) | `{}` |
 | `sim.tilt` | `player` or `mac`, `x`, `y` (-100 to 100) | `{}` |

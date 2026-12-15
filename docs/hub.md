@@ -79,6 +79,8 @@ pictogram, else it is neutral with the device's number. The circle gets a
 white ring when the device has answered, a green or copper ring for a right
 or wrong answer, a dashed ring when it is out of reach, and a second ring
 for a teacher device. Anonymous devices stay neutral with their number.
+In the lists an anonymous device goes by "Anonym" and a number that is new
+in every round, as in the bridge's lines.
 
 1. "Sitzung starten", then "Anmeldung öffnen". Each player presses a direction
    key on their buzzer and is in.
@@ -184,8 +186,11 @@ or Numbers): time, minute in the session, round, kind, anonymous, present,
 answered, the result (the count per direction, the scale's average, or who
 buzzed and the verdict), the right answer and how many had it. A question
 from the catalog adds its id, category, question, answers by direction and
-solution. A round appears twice when its right answer is set more than a
-minute after it closed: the lower row counts. Anonymous devices appear as
+solution. Every given answer counts (owner, 2026-12-15): a device that
+answered and then went out of reach stays in "present" and "answered", so
+right, wrong and without an answer add up to "present", on the screen
+("8 von 9") and in the log. A round appears twice when its right answer is
+set more than a minute after it closed: the lower row counts. Anonymous devices appear as
 "anonym"; the log holds sums, never who answered what.
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
@@ -199,8 +204,9 @@ put in while the hub runs: Info, "SD neu einlesen".
 ### Battery of the devices
 
 Each device row shows the battery: on battery the percent and the runtime
-left ("35 min", "3:20 h"), "LÄDT" on a charger, "USB-MODE" with a computer
-on its data lines. "!" marks a device that will not last as long as the
+left ("35 min", "3:20 h"); on a cable "LÄDT" while current flows into the
+battery and "VOLL" without it (the same rule as on the devices: at least
+20 mA), "USB-MODE" with a computer on its data lines. "!" marks a device that will not last as long as the
 event still runs, or whose cell holds clearly less than the others'.
 
 Geräte shows the device that runs out first in the tile "Akku" ("Rose
@@ -372,7 +378,7 @@ Tap a device on the Geräte tab:
 
 | Button | The device |
 |---|---|
-| Blinken | blinks amber for a few seconds |
+| Blinken | blinks yellow for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
 | Als Lehrer / Wieder Spieler | becomes the teacher device, or a player again |
 | Anonym schalten | plays anonymously in this session |
@@ -417,7 +423,7 @@ through four stages and the centre key (Mitte) goes one stage back:
 On the teacher device the keys that act light white: Buzz, Left and Right
 in Bereit, Mitte in a round, and in a closed choice without its answer the
 answer keys in their colours. Each press flashes the column. A key held for
-0.8 s goes to the console (see usb-link.md, "Teacher device"); the column
+1 s goes to the console (see usb-link.md, "Teacher device"); the column
 fills while it is held. With the console connected the console decides what
 the held keys do and the hub leaves the presses alone. Add one
 with "Lehrer hinzufügen":

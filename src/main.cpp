@@ -1289,10 +1289,16 @@ void setup() {
         const auto& bs = battery.status();
         game::Participant::Health h;
         if (bs.present) h.battery = bs.percent;
-        h.charging = bs.present && bs.state == BatteryMonitor::State::Charging;
+        // Charging (fleet::charging); a board whose charger the firmware does
+        // not run goes by external power.
+        h.charging = bs.present &&
+                     (fleetManager.managesCharger() ? fleetManager.charging()
+                                                    : bs.state == BatteryMonitor::State::Charging);
         return h;
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
+    gameSession.setCalmFn(
+        [](uint32_t now, fleet::RgbFine* px) { fleetManager.calmFrame(now, px); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
 #ifdef BOARD_BUZZERBOARD

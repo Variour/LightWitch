@@ -6,6 +6,7 @@
 
 #include "../actions/ActionExecutor.h"
 #include "../config/Config.h"
+#include "../game/GameConfig.h"
 #include "../io/Tca9555Expander.h"
 
 // Polls configured GPIO buttons and detects short press / long press /
@@ -20,7 +21,7 @@
 class ButtonManager {
    public:
     static constexpr uint32_t DEBOUNCE_MS = 30;
-    static constexpr uint32_t LONG_PRESS_MS = 600;
+    static constexpr uint32_t LONG_PRESS_MS = game::kShortHoldMs;
     static constexpr uint32_t DOUBLE_CLICK_WINDOW_MS = 350;
 
     // index: button slot (see Config::buttonIndexForRole to find a key by

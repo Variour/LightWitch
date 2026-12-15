@@ -497,8 +497,11 @@ class HubUi {
     static inline Colours _c = kNeutral;
     // The keys' LED colours (Timo, 2026-11-28): up green, right blue, down
     // red, left yellow, as on the devices and the console.
-    static constexpr uint16_t kKeyCol[4] = {hex565(0x35d07f), hex565(0x4aa8ff), hex565(0xff5a52),
-                                            hex565(0xffb000)};
+    static constexpr uint16_t kKeyCol[4] = {
+        hex565(game::room::screenRgb((uint8_t)game::Color::Green)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Blue)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Red)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Yellow))};
 
     enum class Sheet : uint8_t {
         None,
@@ -1914,7 +1917,7 @@ class HubUi {
             case HubDev::State::Nearby:
                 return "bereit";
             case HubDev::State::Charging:
-                return "lädt";
+                return "am Kabel";
             case HubDev::State::Standby:
                 return "Ruhe";
             case HubDev::State::Parked:
@@ -2514,7 +2517,7 @@ class HubUi {
             {"in Reichweite", HubDev::State::Nearby, 0},
             {"nicht erreichbar", HubDev::State::Away, 0},
             {"hat gedrückt", HubDev::State::Playing, 1},
-            {"lädt", HubDev::State::Charging, 0},
+            {"am Kabel", HubDev::State::Charging, 0},
             {"richtig", HubDev::State::Playing, 2},
             {"geparkt", HubDev::State::Parked, 0},
             {"falsch", HubDev::State::Playing, 3},
@@ -3946,24 +3949,8 @@ class HubUi {
 
     // The LED colours of the marks (game::Color) on the screen.
     static uint16_t _markColour(game::Color c) {
-        switch (c) {
-            case game::Color::Green:
-                return kKeyCol[0];
-            case game::Color::Blue:
-                return kKeyCol[1];
-            case game::Color::Red:
-                return kKeyCol[2];
-            case game::Color::Yellow:
-                return kKeyCol[3];
-            case game::Color::Magenta:
-                return hex565(0xff5fd2);
-            case game::Color::Cyan:
-                return hex565(0x3fe0e8);
-            case game::Color::Orange:
-                return hex565(0xff8a2a);
-            default:
-                return _c.text;
-        }
+        uint32_t rgb = game::room::screenRgb((uint8_t)c);
+        return rgb == game::room::kNoScreenRgb ? _c.text : hex565(rgb);
     }
 
     // One device's frame: the arc from a0 over `arc` degrees in its mark's
@@ -4038,10 +4025,10 @@ class HubUi {
             return;
         }
         uint8_t n = 0;
-        if (v.present) {
-            n = (uint8_t)((8UL * right + v.present / 2) / v.present);
+        if (v.inRound()) {
+            n = (uint8_t)((8UL * right + v.inRound() / 2) / v.inRound());
             if (right > 0 && n == 0) n = 1;
-            if (right < v.present && n == 8) n = 7;
+            if (right < v.inRound() && n == 8) n = 7;
         }
         _ringSegments(n, _c.right, _c.line2);
         snprintf(buf, sizeof(buf), "%u", right);
@@ -4068,13 +4055,13 @@ class HubUi {
         int16_t tx = 128;
         snprintf(buf, sizeof(buf), "%u", v.answered);
         int16_t w = _textL(kFontNum, tx, kRingY + 2, buf, _c.text);
-        snprintf(buf, sizeof(buf), " von %u", v.present);
+        snprintf(buf, sizeof(buf), " von %u", v.inRound());
         _textL(kFontHead, tx + w, kRingY + 2, buf, _c.text2);
         _textL(kFontBody, tx, kRingY + 26,
                v.type == game::RoundType::Race ? "gedrückt" : "abgegeben", _c.muted);
         if (resolved) {
             uint16_t wrong = v.valueCount > right ? (uint16_t)(v.valueCount - right) : 0;
-            uint16_t none = v.present > v.answered ? (uint16_t)(v.present - v.answered) : 0;
+            uint16_t none = v.inRound() > v.answered ? (uint16_t)(v.inRound() - v.answered) : 0;
             // Below the ring, left of the cross.
             _fill(kPad, kRingY + 60, 10, 10, _c.wrong);
             snprintf(buf, sizeof(buf), "%u daneben", wrong);
@@ -4476,7 +4463,7 @@ class HubUi {
                        resolved && v.correct == slot, resolved, v.counts[slot]);
         }
         // Middle: answers so far.
-        snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.present);
+        snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.inRound());
         _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
 
         if (!closed) {
@@ -4768,9 +4755,10 @@ class HubUi {
             _fitText(kFontSmall, fit, W - kPad - (runtime ? 100 : 40) - (nx + 8));
             _textL(kFontSmall, nx + 8, y + 20, fit, d.outdated ? _c.accent : _c.muted);
         }
-        // Battery and signal at the right (owner, 2026-12-08): a device on
-        // the cable charges; USB-MODE only with a computer on its data
-        // lines. On battery the percentage and the runtime left (HubEnergy).
+        // Battery and signal at the right (owner, 2026-12-08): on the cable
+        // LÄDT while current flows into the battery, else VOLL (owner,
+        // 2026-12-15); USB-MODE only with a computer on its data lines. On
+        // battery the percentage and the runtime left (HubEnergy).
         int16_t rx = W - kPad - 12;
         char bat[16] = "";
         if (d.battery != game::kNoBattery) {
@@ -4778,9 +4766,10 @@ class HubUi {
                 _runtime(d.runtimeMin, bat, sizeof(bat));
             else
                 snprintf(bat, sizeof(bat),
-                         d.usbData ? "USB-MODE"
-                         : d.usb   ? "LÄDT"
-                                   : "%u %%",
+                         d.usbData    ? "USB-MODE"
+                         : d.charging ? "LÄDT"
+                         : d.usb      ? "VOLL"
+                                      : "%u %%",
                          d.battery);
         }
         // State line, up to the text at the right.
@@ -4984,10 +4973,11 @@ class HubUi {
             char t[16] = "";
             if (!d->usb && d->runtimeMin) _runtime(d->runtimeMin, t, sizeof(t));
             len += snprintf(buf, sizeof(buf), "Akku %u %%%s%s", d->battery,
-                            d->usbData ? ", USB-MODE"
-                            : d->usb   ? ", lädt"
-                            : t[0]     ? ", noch "
-                                       : "",
+                            d->usbData    ? ", USB-MODE"
+                            : d->charging ? ", lädt"
+                            : d->usb      ? ", voll"
+                            : t[0]        ? ", noch "
+                                          : "",
                             t);
         } else
             len += snprintf(buf, sizeof(buf), "Akku –");
@@ -5174,8 +5164,10 @@ class HubUi {
             char t[16];
             if (d->usbData)
                 snprintf(buf, sizeof(buf), "%u %%, USB-MODE", d->battery);
-            else if (d->usb)
+            else if (d->charging)
                 snprintf(buf, sizeof(buf), "%u %%, lädt", d->battery);
+            else if (d->usb)
+                snprintf(buf, sizeof(buf), "%u %%, voll", d->battery);
             else if (d->runtimeMin) {
                 _runtime(d->runtimeMin, t, sizeof(t));
                 snprintf(buf, sizeof(buf), "%u %%, noch %s", d->battery, t);

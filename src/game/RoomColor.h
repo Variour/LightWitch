@@ -92,26 +92,27 @@ inline const char* apiName(uint8_t c) {
     }
 }
 
-// The colour on a screen, 0xRRGGBB: a little softer than the LEDs, so the
-// screen's text stays readable on it.
-inline uint32_t screenRgb(uint8_t c) {
+// A colour on a screen, 0xRRGGBB (owner, 2026-12-15: one tone per colour):
+// the hub draws rooms, answer keys and device marks in these tones.
+static constexpr uint32_t kNoScreenRgb = 0x808080;
+constexpr uint32_t screenRgb(uint8_t c) {
     switch ((Color)c) {
         case Color::Cyan:
-            return 0x22C4C4;
+            return 0x3FE0E8;
         case Color::Green:
-            return 0x3DBE4A;
+            return 0x35D07F;
         case Color::Yellow:
-            return 0xF2C21B;
+            return 0xFFB000;
         case Color::Orange:
-            return 0xF07A1A;
+            return 0xFF8A2A;
         case Color::Red:
-            return 0xE0383B;
+            return 0xFF5A52;
         case Color::Magenta:
-            return 0xE04AB4;
+            return 0xFF5FD2;
         case Color::Blue:
-            return 0x3A6FE0;
+            return 0x4AA8FF;
         default:
-            return 0x808080;
+            return kNoScreenRgb;
     }
 }
 
