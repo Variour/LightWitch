@@ -146,7 +146,7 @@ class Bridge {
         uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only each device's first answer counts
         bool winnerWrong = false;  // the quizmaster rated the winner's answer wrong
-        bool rainbow = false;      // scale of 24 steps shown as the rainbow
+        bool rainbow = false;      // scale of 21 steps shown as the rainbow
         bool anonymous = false;    // no result colours on the devices
         bool ended = false;        // idle: a block of the quiz ended (kStateEnded)
         bool hasInput = false;     // link field `input`: sent as QuizRules

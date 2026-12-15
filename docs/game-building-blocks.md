@@ -22,7 +22,7 @@ gateway protocol v0).
 | `Participant` | answering device of a race, countdown only for choice and plain scale, naming phase with Up/Down |
 | `GameRender.h` `renderParticipant` | one LED picture per round type and phase: free keys white, chosen pulse, confirmed ring colour, scale zones red/yellow/green, rainbow scale, race winner celebration, answer timer, wrong answer orange red |
 | `GameFrames.h` header flags | `firstOnly`, `winnerWrong`, `rainbow` carry game meaning instead of display or input parameters |
-| `GameTypes.h` | 9 colour palette, 24 rainbow steps, wrong colour, direction colours |
+| `GameTypes.h` | 9 colour palette, 21 rainbow steps, wrong colour, direction colours |
 | `GameConfig.h` | Buzzerboard rev A0 LED indices (column, ring, dot, keys) inside the game module |
 
 Session handling (invite, join, admit, release, channel change, status, echo,
@@ -65,8 +65,14 @@ A round names its inputs and one rule per input group.
   Buzzerboard rev 1: a column of 24 LEDs, 4 ring corners, the dot in the
   switch window, one LED per key. Rev 2: a column of 21 LEDs, 8 ring LEDs
   (the corners and one between each two), the dot in ENTER's window, ENTER
-  lit by its two side LEDs. Every picture is drawn on the board's own zones
-  (`src/game/GameConfig.h` "LEDs").
+  lit by its two side LEDs. Both show the same picture (owner, 2026-11-14):
+  the column counts 21 places and each board spreads values over its own
+  LEDs (`columnGroup()`: groups differ by at most one LED, a scale from 0
+  gives the 0 its own LED); the ring has 8 places 45° apart, clockwise
+  from the top, rev 1 shows two on each corner; moving light follows the
+  LEDs' angles and fades between the two LEDs around it (`ringWave()`).
+  Clockwise means good or on, counterclockwise no or nothing
+  (`src/game/GameConfig.h` "LEDs", `src/game/LedEffects.h`).
 - **Effects** per zone: `off`, `fill`, `bar` (n of m steps, reading
   direction), `pulse`, `blink` (max 3 Hz), `run` (head up the column),
   `timer` (runs down over the turn time, colour fades).
@@ -230,10 +236,10 @@ one repeats every few seconds with 60 devices:
 QuizHeader h            12
 uint16 session           2
 uint16 number            2
-uint8  rgb[34][3]      102   column LED1 (bottom) to LED24, ring lower left,
-                             upper left, upper right, lower right, status
+uint8  rgb[35][3]      105   the column's 21 places from the bottom, the
+                             ring's 8 places from the top clockwise, status
                              dot, keys up, right, down, left, enter
-                       118 bytes
+                       121 bytes
 ```
 
 **59 `QuizRaw`**, device in direct mode to the bridge, at once and 2 more
@@ -395,8 +401,8 @@ the column from where it starts in reading direction: `level` of it, or
 before the first tap). `run` sends a head up the column once per second over
 the layers below. `timer` shows the share left of the console's countdown,
 or of the device's own answer time while it answers, on the column or as
-ring LEDs clockwise from the top (rev 1: corners from the upper right); full
-without one. `$choice`
+ring places clockwise from the top (rev 1: corners from the upper right);
+full without one. `$choice`
 takes the direction colour of the own answer's key (no own answer: the layer
 draws nothing), `$key` each key in its direction colour. Zone `keys` lights
 the round's keys among up, right, down, left and enter, all five in a look;
@@ -409,9 +415,9 @@ device's own frame.
 | v0 | Input | Display rules (short) |
 | --- | --- | --- |
 | race | `once` Buzz | free: ring white; chosen: ring white; confirmed: ring blue; turn: timer; winner: run, then green |
-| choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys white; chosen: key pulse; confirmed: ring in key colour; right: run; wrong: column orange red |
+| choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys white; chosen: key pulse; confirmed: ring in key colour; right: run, green waves clockwise; wrong: orange red wave counterclockwise; none: violet wave slowly counterclockwise |
 | scale | `counter` Up/Down, optional Enter | free: Up/Down white; value: bar in zone colour |
-| scale rainbow | `counter` 1-24 | value: bar in rainbow colour |
+| scale rainbow | `counter` 1-21 | value: bar in rainbow colour |
 | move | `log` directions | per press: key flash |
 
 ## Order of the pull requests

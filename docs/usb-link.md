@@ -342,8 +342,9 @@ own:
 
 `{"ns":"game","ev":"key","n":4711,"anon":true,"round":23417,"key":"up","kseq":3,"mark":["red","blue"]}`
 
-- `mark` lists one colour, or two: then the ring shows the first on the lower
-  left and upper right corner, the second on the other two. Draw such a pill
+- `mark` lists one colour, or two: then the ring shows the first on its
+  upper right and lower left quarter (rev 1: those corners), the second on
+  the other two. Draw such a pill
   in both colours.
 - Colours: `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`. The bridge
   gives each colour alone first, then pairs of two, unique in the round; past
@@ -667,70 +668,69 @@ While it runs:
 
 ### Rainbow scale (`display` in `game round`)
 
-`{"ns":"game","cmd":"round","round":23420,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":1,"max":24,"display":"rainbow"}`
+`{"ns":"game","cmd":"round","round":23420,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":1,"max":21,"display":"rainbow"}`
 
 | `display` | Scale |
 |---|---|
 | `zones` (default, may be left out) | as in the gateway protocol: `redMax` and `greenMin`, the column in the zone colour |
-| `rainbow` | 24 steps in the rainbow colours below, for estimates: `min` 1 and `max` 24, no `redMax` and `greenMin` |
+| `rainbow` | 21 steps in the rainbow colours below, for estimates: `min` 1 and `max` 21, no `redMax` and `greenMin` |
 
 - Only for `scale` (`bad_field`, "only for scale"; "display must be zones or
-  rainbow"). `rainbow` takes `min` 1 and `max` 24 (`bad_field`, "rainbow
-  takes min 1 and max 24") and no `redMax` or `greenMin` (`bad_field`,
+  rainbow"). `rainbow` takes `min` 1 and `max` 21 (`bad_field`, "rainbow
+  takes min 1 and max 21") and no `redMax` or `greenMin` (`bad_field`,
   "omit redMax and greenMin for rainbow"). Fixed for a running round like
   the other scale fields.
-- The value is the step, 1-24; step 1 is where the column starts in reading
-  direction (from LED1 in `hochkant`).
-- Resolution: `correct` 1-24 in phase `closed`, the right step (`bad_field`,
-  "correct must be 1-24, in phase closed").
+- The value is the step, 1-21; step 1 is where the column starts in reading
+  direction (from LED1 in `hochkant`). Each step lights its group of column
+  LEDs: one on rev 2, one or two on rev 1 (21 steps over 24 LEDs).
+- Resolution: `correct` 1-21 in phase `closed`, the right step (`bad_field`,
+  "correct must be 1-21, in phase closed").
 - On the radio: bit 2 of the `QuizState` header `flags`; `correct` carries
   the right step.
 - Device, open: the whole column shows the rainbow at 20 % of the
   brightness, Up and Down white at 40 %. Before the first tap no step is
-  chosen; the first tap sets step 13 (Up) or 12 (Down), as in every scale.
+  chosen; the first tap sets step 11, the middle, as in every scale.
   Holding Up or Down steps on after 400 ms, once per 120 ms (in every scale
   round). The chosen step shows like a chosen answer: steady white until
   confirmed, then a pulse between white and its colour, and the ring in its
   colour. `firstOnly` works as in every scale.
 - Device, result: the right step pulses between white and its colour. On
-  the right step the device celebrates (see the display below), then its
-  ring stays green. One step off: the own step in its colour and one soft
+  the right step the device celebrates (see the display below), and its
+  ring shows the right result (green waves clockwise). One step off: the own step in its colour and one soft
   green pulse of the ring. Further off: the own step in orange red (the
   "wrong" colour).
 
-The 24 colours (RGB at full brightness; the device scales them to its
-brightness, the console's screen and the slides use them as they are):
+The 21 colours, hue 0-280° in even steps (RGB at full brightness; the
+device scales them to its brightness, the console's screen and the slides
+use them as they are):
 
 | Step | RGB | Hex |
 |---|---|---|
 | 1 | 255, 0, 0 | `#ff0000` |
-| 2 | 255, 52, 0 | `#ff3400` |
-| 3 | 255, 103, 0 | `#ff6700` |
-| 4 | 255, 155, 0 | `#ff9b00` |
-| 5 | 255, 207, 0 | `#ffcf00` |
-| 6 | 251, 255, 0 | `#fbff00` |
-| 7 | 200, 255, 0 | `#c8ff00` |
-| 8 | 148, 255, 0 | `#94ff00` |
-| 9 | 96, 255, 0 | `#60ff00` |
-| 10 | 44, 255, 0 | `#2cff00` |
-| 11 | 0, 255, 7 | `#00ff07` |
-| 12 | 0, 255, 59 | `#00ff3b` |
-| 13 | 0, 255, 111 | `#00ff6f` |
-| 14 | 0, 255, 163 | `#00ffa3` |
-| 15 | 0, 255, 214 | `#00ffd6` |
-| 16 | 0, 244, 255 | `#00f4ff` |
-| 17 | 0, 192, 255 | `#00c0ff` |
-| 18 | 0, 140, 255 | `#008cff` |
-| 19 | 0, 89, 255 | `#0059ff` |
-| 20 | 0, 37, 255 | `#0025ff` |
-| 21 | 15, 0, 255 | `#0f00ff` |
-| 22 | 67, 0, 255 | `#4300ff` |
-| 23 | 118, 0, 255 | `#7600ff` |
-| 24 | 170, 0, 255 | `#aa00ff` |
+| 2 | 255, 60, 0 | `#ff3c00` |
+| 3 | 255, 119, 0 | `#ff7700` |
+| 4 | 255, 178, 0 | `#ffb200` |
+| 5 | 255, 238, 0 | `#ffee00` |
+| 6 | 212, 255, 0 | `#d4ff00` |
+| 7 | 153, 255, 0 | `#99ff00` |
+| 8 | 94, 255, 0 | `#5eff00` |
+| 9 | 34, 255, 0 | `#22ff00` |
+| 10 | 0, 255, 25 | `#00ff19` |
+| 11 | 0, 255, 85 | `#00ff55` |
+| 12 | 0, 255, 144 | `#00ff90` |
+| 13 | 0, 255, 204 | `#00ffcc` |
+| 14 | 0, 247, 255 | `#00f7ff` |
+| 15 | 0, 187, 255 | `#00bbff` |
+| 16 | 0, 128, 255 | `#0080ff` |
+| 17 | 0, 68, 255 | `#0044ff` |
+| 18 | 0, 8, 255 | `#0008ff` |
+| 19 | 51, 0, 255 | `#3300ff` |
+| 20 | 111, 0, 255 | `#6f00ff` |
+| 21 | 170, 0, 255 | `#aa00ff` |
 
 ### Tilt as the source of a scale (`via` in `game round`)
 
-`{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":24,"display":"rainbow"}`
+`{"ns":"game","cmd":"round","round":23430,"type":"scale","phase":"open","via":"tilt","keys":{},"min":1,"max":21,"display":"rainbow"}`
 
 `{"ns":"game","cmd":"round","round":23431,"type":"scale","phase":"open","via":"tilt","keys":{},"min":0,"max":10,"redMax":3,"greenMin":7}`
 
@@ -813,11 +813,11 @@ without a choice.
   again changes nothing. Send it again after a bridge restart. Release it
   where the players should look, e.g. on the standings slide.
 - Device: while released and no round is open, holding the centre key shows
-  the device's last questions on its column, one LED per question: the
-  oldest where the column starts in reading direction (LED1 in `hochkant`),
-  the newest on top. Letting go shows the normal display again. With more
-  questions than the column has LEDs (24 on rev 1, 21 on rev 2) it shows
-  the newest of them. In an
+  the device's last questions on its column, one of its 21 places per
+  question (rev 2: one LED, rev 1: one or two of its 24): the oldest where
+  the column starts in reading direction (LED1 in `hochkant`), the newest
+  on top. Letting go shows the normal display again. With more than 21
+  questions it shows the newest 21. In an
   open round, and on the race device that answers, the centre key works as
   before. While the device offers a new orientation (hold `waehlen`), the
   centre key only takes it when let go, and the review does not show. The
@@ -851,7 +851,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, the whole ring, or ceil(n · left / ms) of its n LEDs clockwise from the top while a `countdown` runs (rev 1: 4 corners from the upper right, rev 2: 8 LEDs) | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
+| `choice` | answer keys white at 40 %; the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
 | `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
@@ -859,20 +859,26 @@ Every level is scaled to the device's brightness (at least one LED step).
   once the device has sent its answer.
 - `choice` after closing: the given key yellow at 20 %, the ring warm white
   (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key steady
-  green at 60 %; the own key pulses green (right, with the celebration) or
-  orange red (wrong, one wave around the ring); without an answer the ring
-  shows violet (RGB 120, 0, 255). The countdown no longer runs on the
-  column in `choice`.
+  green at 60 %; the own key pulses in its colour. The ring shows the
+  result until the next state, the same on every board (owner, 2026-11-14;
+  clockwise means good, counterclockwise no or nothing): 80 ms in the full
+  colour, then over 0.3 s into a wave. Right: green at 50 %, two brighter
+  spots at 75 % turn clockwise once per second, each LED sways slightly
+  (after the celebration). Wrong: orange red, half as bright, one spot
+  counterclockwise once per 3.2 s. No answer: violet (RGB 120, 0, 255) at
+  40 %, one spot at 60 % slowly counterclockwise once per 4 s. A moving
+  spot follows the angle of the ring LEDs and fades between the two LEDs
+  around it. The countdown no longer runs on the column in `choice`.
 - The chosen key and the ring stay after the round closes, until the result:
-  `winner` in `race` (the winner's ring and column
-  green, or the column "wrong" with `verdict` `wrong`).
+  `winner` in `race` (the winner's column green and the right result on
+  the ring, or the column "wrong" with `verdict` `wrong`).
 - "Wrong" (a wrong answer, a race winner rated wrong) is no punishment: the
   column shows orange red, RGB 128, 40, 0 (`#802800`), half as bright as the
   green of a right answer (RGB 0, 255, 0), both scaled to the brightness.
 - Celebration: a device that answered right (`choice` with `correct`) and
   the race winner celebrate for 2 s: a bright head runs up the column twice
   (once per second, in reading direction) and leaves it green, the ring
-  pulses softly between green and white. Then the result shows.
+  shows the right result. Then the result shows.
 - Race start: no countdown. With `openInMs` the device stays dark until the
   announced start, then the ring lights. Use `openInMs` of at least 200 ms
   (the bridge repeats a new state after 50 and 150 ms): every device then
@@ -1068,7 +1074,7 @@ drawn bottom to top over a dark device (`[]` keeps every LED dark):
 | Field | Values |
 |---|---|
 | `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys among `up`, `right`, `down`, `left`, `enter`; all five in `game scene`. `all`: column, ring, dot and those keys |
-| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring LEDs clockwise from the top: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
+| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring places clockwise from the top: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
 | `color` | `#rrggbb` (either case). In `game round` also `$choice` (the direction colour of the own answer's key; nothing without an own answer) and `$key` (zone `keys` only: each key in its direction colour, see "Answer keys") |
 | `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: (value - min + 1) / (max - min + 1) for the device's value, before the first tap its start value |
 
@@ -1177,7 +1183,7 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
 ### `game direct` (cap `direct`)
 
 `{"ns":"game","cmd":"direct","id":8,"n":3,"on":true}` →
-`{"ns":"game","ev":"direct","id":8,"n":3,"on":true,"layout":{"column":24,"ring":4,"dot":1,"keys":["up","right","down","left","enter"]}}`
+`{"ns":"game","ev":"direct","id":8,"n":3,"on":true,"layout":{"column":21,"ring":8,"dot":1,"keys":["up","right","down","left","enter"]}}`
 
 | Field | Values |
 |---|---|
@@ -1199,9 +1205,9 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
   leaves it 5 s after the gateway last named it); the bridge sends it again
   after `link hello`.
 - `layout`: the zones of `game leds`, `keys` in its order. The layout is
-  that of rev 1 on every board; rev 2 spreads the 24 column pixels over its
-  21 column LEDs and the 4 corners over its 8 ring LEDs (an LED between two
-  corners shows their mean).
+  the same on every board: the column's 21 places and the ring's 8 places.
+  Rev 2 shows one place per LED; rev 1 spreads the 21 places over its 24
+  column LEDs and shows two ring places on each corner (their mean).
 
 Many devices at once: `n` as a list of 1-60 numbers, one line for all of
 them.
@@ -1225,8 +1231,8 @@ The whole picture of a device in direct mode.
 |---|---|
 | `n` | required: a device in direct mode (`bad_phase`, "n is not in direct mode") |
 | `fill` | `#rrggbb` for every LED |
-| `column` | `#rrggbb`, or a list of 1-24 from LED1 at the bottom |
-| `ring` | `#rrggbb`, or a list of 1-4: lower left, upper left, upper right, lower right |
+| `column` | `#rrggbb`, or a list of 1-21 places from the bottom |
+| `ring` | `#rrggbb`, or a list of 1-8 places, 45° apart: 0 at the top, then clockwise (rev 1: 0 and 1 upper right, 2 and 3 lower right, 4 and 5 lower left, 6 and 7 upper left) |
 | `dot` | `#rrggbb` |
 | `keys` | object `up`, `right`, `down`, `left`, `enter` → `#rrggbb` |
 

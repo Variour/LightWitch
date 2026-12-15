@@ -94,9 +94,12 @@ static constexpr uint32_t kScaleCommitMs = 1000;
 // kScaleRepeatDelayMs once per kScaleRepeatMs.
 static constexpr uint32_t kScaleRepeatDelayMs = 400;
 static constexpr uint32_t kScaleRepeatMs = 120;
-// Buzzer API: a scale has at most 24 steps (max - min + 1), one per column
-// LED of rev 1. Rev 2 shows them on its 21 column LEDs in proportion.
-static constexpr uint8_t kScaleMaxSteps = 24;
+// Owner (2026-11-14, "LED-Leiste: eine Logik für beide Boards"): the column
+// counts kColumnValues places (0-20), on every board. Rev 2 shows them one per
+// LED; rev 1 spreads them over its 24 column LEDs (columnGroup(),
+// LedEffects.h). A scale has at most kColumnValues steps (max - min + 1).
+static constexpr uint8_t kColumnValues = 21;
+static constexpr uint8_t kScaleMaxSteps = kColumnValues;
 static constexpr uint32_t kRetryMinMs = 300;  // fixed v0: resend after 300-600 ms
 static constexpr uint32_t kRetryMaxMs = 600;
 static constexpr uint32_t kRetryCapMs = 2000;      // fixed v0: doubling up to 2 s
@@ -259,6 +262,15 @@ static constexpr uint32_t kShowRunMs = 1000;
 // The Buzzerboard's LED chain, one SK6812MINI-E chain per board; chain index
 // = LEDn - 1. The column runs from LED1 at the bottom to the USB-C edge, the
 // ring runs clockwise from its lower left.
+//
+// Owner (2026-11-14, "Buzzer-Ring"; SYSTEM.md v7): every board draws the ring
+// as kRingPlaces places, 45 degrees apart, place 0 at the top (the USB-C
+// edge), clockwise seen from the front. Rev 2 has one LED per place. On rev 1
+// each corner shows two places, clockwise from the upper right: upper right
+// 0 and 1, lower right 2 and 3, lower left 4 and 5, upper left 6 and 7.
+// Moving light (a point, a wave) follows the angle of the LEDs
+// (kRingAngles) and spreads over the two LEDs around it.
+static constexpr uint8_t kRingPlaces = 8;
 #if defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
 // Rev 2: 36 LEDs. Verified against buzzerboard 729aae0
 // (buzzerboard-rev2.kicad_pcb positions, gen/place_rev2.py ENTER_LEDS).
@@ -269,9 +281,10 @@ static constexpr uint8_t kScoreCount = 21;
 // right, lower right, bottom.
 static constexpr uint8_t kRingCount = 8;
 static constexpr uint8_t kRingLeds[kRingCount] = {21, 22, 23, 24, 25, 26, 27, 28};
-static constexpr uint8_t kRingFirstClockwise = 3;  // the top
-static constexpr uint8_t kRingUpperFirst = 2;      // upper left, top, upper right
-static constexpr uint8_t kRingUpperCount = 3;
+// Angle of each ring LED in kRingLeds order, degrees clockwise from the top.
+static constexpr uint16_t kRingAngles[kRingCount] = {225, 270, 315, 0, 45, 90, 135, 180};
+// The ring LED (index into kRingLeds) of each place, from place 0.
+static constexpr uint8_t kRingPlaceLed[kRingPlaces] = {3, 4, 5, 6, 7, 0, 1, 2};
 static constexpr uint8_t kLedUp = 29;         // LED30
 static constexpr uint8_t kLedLeft = 30;       // LED31
 static constexpr uint8_t kStatusDot = 31;     // LED32: ENTER's window, the status dot
@@ -289,9 +302,12 @@ static constexpr uint8_t kScoreCount = 24;
 // LED25-28: buzzer ring corners (lower left, upper left, upper right, lower right).
 static constexpr uint8_t kRingCount = 4;
 static constexpr uint8_t kRingLeds[kRingCount] = {24, 25, 26, 27};
-static constexpr uint8_t kRingFirstClockwise = 2;  // the upper right
-static constexpr uint8_t kRingUpperFirst = 1;      // upper left, upper right
-static constexpr uint8_t kRingUpperCount = 2;
+// Angle of each corner in kRingLeds order, degrees clockwise from the top
+// (owner, 2026-11-14: 34 degrees beside the vertical at the top, 139 at the
+// bottom).
+static constexpr uint16_t kRingAngles[kRingCount] = {221, 326, 34, 139};
+// The corner (index into kRingLeds) of each place, from place 0.
+static constexpr uint8_t kRingPlaceLed[kRingPlaces] = {2, 2, 3, 3, 0, 0, 1, 1};
 static constexpr uint8_t kStatusDot = 28;       // LED29: switch window, the status dot
 static constexpr uint8_t kLedUp = 29;           // LED30
 static constexpr uint8_t kLedLeft = 30;         // LED31
@@ -389,9 +405,17 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // Closed: the given key at kLevelDimmed, the ring warm white for
 // kClosedShowMs. Resolution: the right key steady at kLevelRight, the own key
 // pulses in its colour. Right or wrong shows on the ring and the column, never
-// on the keys (green and red are answer colours there): right celebrates,
-// then the ring stays green; wrong runs a wave around the ring for
-// kWrongWaveMs, then the ring stays kWrongRgb; no answer: ring kNotGivenRgb.
+// on the keys (green and red are answer colours there): right celebrates on
+// the column; the ring shows the result (below) until the next state.
+// Result on the ring (owner, 2026-11-14 "Buzzer-Ring", SYSTEM.md v7):
+// clockwise means good or on, counterclockwise no or nothing. A flash of
+// kRingFlashMs in the full target colour fades over kRingFlashFadeMs into a
+// wave that stays: right green at kLevelWaveBase with two heads at
+// kLevelWavePeak clockwise, one turn per kRightWaveMs, each LED swaying
+// slightly (kRightSwayMs); wrong kWrongRgb (half as bright as green) at the
+// same levels, one head counterclockwise per kWrongWaveMs; no answer
+// kNotGivenRgb at kLevelNoneBase with one head at kLevelNonePeak, slowly
+// counterclockwise per kNoneWaveMs.
 // Anonymous round after the resolution: no result colours, the given key at
 // kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
 // shows the result for kPeekMs when pressed.
@@ -412,7 +436,16 @@ static constexpr uint8_t kLevelGiven = 230;
 static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehension test
 static constexpr uint8_t kLevelRight = 153;
 static constexpr uint32_t kClosedShowMs = 2000;
-static constexpr uint32_t kWrongWaveMs = 1200;
+static constexpr uint32_t kRingFlashMs = 80;
+static constexpr uint32_t kRingFlashFadeMs = 300;
+static constexpr uint8_t kLevelWaveBase = 128;  // about 50 %
+static constexpr uint8_t kLevelWavePeak = 191;  // about 75 %
+static constexpr uint32_t kRightWaveMs = 1000;
+static constexpr uint32_t kRightSwayMs = 1300;
+static constexpr uint32_t kWrongWaveMs = 3200;
+static constexpr uint8_t kLevelNoneBase = 102;  // about 40 %
+static constexpr uint8_t kLevelNonePeak = 153;  // about 60 %
+static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
 static constexpr uint32_t kBreathMs = 3000;
 

@@ -12,6 +12,7 @@
 #include "../config/Identity.h"
 #include "../game/GameTypes.h"
 #include "../game/Lage.h"
+#include "../game/LedEffects.h"
 #include "../logging/Logger.h"
 #include "../mesh/MeshRoute.h"
 #include "../mesh/MeshTestRender.h"
@@ -4016,11 +4017,8 @@ class HubUi {
     void _drawRingState(const HubView& v, bool closed, bool resolved, uint16_t right) {
         char buf[16];
         if (!closed) {
-            uint8_t lit = 8;
-            if (v.countdownMs) {
-                lit = (uint8_t)((8UL * v.remainingMs + v.countdownMs - 1) / v.countdownMs);
-                if (lit > 8) lit = 8;
-            }
+            // The buzzers' clock (GameConfig.h "LEDs", ring places).
+            uint8_t lit = game::ringClockPlaces((int32_t)v.remainingMs, v.countdownMs);
             _ringSegments(lit, _c.text, _c.line);
             if (v.countdownMs) {
                 _mmss(buf, sizeof(buf), v.remainingMs + 999);

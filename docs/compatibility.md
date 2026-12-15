@@ -268,3 +268,4 @@ A sealed body holds 226 bytes. These frames were cut for 1.0:
 | `QuizLocal` | 10 entries, 245 bytes | 9 entries, 222 bytes |
 | `QuizLooks` | 32 looks | 29 looks, 222 bytes |
 | `QuizSound` | 229 bytes of targets and steps | 207 bytes, 226 bytes in all |
+| `QuizLeds` | 34 pixels in the rev 1 layout, 118 bytes | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |

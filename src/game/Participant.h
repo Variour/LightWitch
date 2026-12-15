@@ -115,7 +115,7 @@ class Participant {
         uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only the first answer counts (kStateFirstOnly)
         bool winnerWrong = false;  // the race winner's answer rated wrong (kStateWinnerWrong)
-        bool rainbow = false;      // a scale of 24 steps in the rainbow colours (kStateRainbow)
+        bool rainbow = false;      // a scale of 21 steps in the rainbow colours (kStateRainbow)
         bool anonymous = false;    // no result colours after the resolution (kStateAnonymous)
         bool ended = false;        // idle after a block of the quiz ended (kStateEnded)
         uint32_t endedMs = 0;      // when that was seen
@@ -625,7 +625,7 @@ class Participant {
                lageOffer() == Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
     }
-    // The questions in the review since the join, the newest kScoreCount;
+    // The questions in the review since the join, the newest kColumnValues;
     // i = 0 is the oldest.
     uint8_t reviewCount() const { return _reviewCount; }
     Outcome reviewOutcome(uint8_t i) const { return _reviewLog[i]; }
@@ -906,7 +906,7 @@ class Participant {
     uint32_t _namingMs = 0;
 
     // Answer review, oldest first; RAM only.
-    Outcome _reviewLog[kScoreCount] = {};
+    Outcome _reviewLog[kColumnValues] = {};
     uint8_t _reviewCount = 0;
 
     // Round and own value.
@@ -1574,8 +1574,8 @@ class Participant {
                 return;
         }
         if (!r.reviewNoted) {
-            if (_reviewCount == kScoreCount) {
-                for (uint8_t i = 1; i < kScoreCount; i++) _reviewLog[i - 1] = _reviewLog[i];
+            if (_reviewCount == kColumnValues) {
+                for (uint8_t i = 1; i < kColumnValues; i++) _reviewLog[i - 1] = _reviewLog[i];
                 _reviewCount--;
             }
             _reviewCount++;

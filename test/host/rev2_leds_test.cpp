@@ -1,7 +1,7 @@
 // Host test: the LED picture of Buzzerboard rev 2 (GameConfig.h "LEDs"): its
-// zones, the ring with 8 LEDs, ENTER's two side LEDs, the 21 column LEDs for
-// scales of up to 24 steps and the rainbow, direct mode's rev 1 layout on the
-// rev 2 LEDs, and the fleet's frames.
+// zones, the ring's 8 places on its 8 LEDs, the result waves, ENTER's two
+// side LEDs, the column's 21 places one per LED, direct mode's places, and
+// the fleet's frames. rev1_leds_test.cpp checks the same picture on rev 1.
 // Build and run from the repository root:
 //   g++ -std=c++17 -Wall -Wextra -I src test/host/rev2_leds_test.cpp -o /tmp/r2 && /tmp/r2
 #define BUZZERBOARD_REV 2
@@ -32,11 +32,10 @@ void zones() {
     assert(kZones.columnLed(0, true) == 20);
     // ring clockwise from the lower left: LED22-29
     for (uint8_t i = 0; i < 8; i++) assert(kZones.ring[i] == 21 + i);
-    // clockwise from the top: LED25 (top), LED26 (upper right) ... LED24 (upper left)
-    assert(kZones.ringClockwise(0) == 24 && kZones.ringClockwise(1) == 25);
-    assert(kZones.ringClockwise(7) == 23);
-    // above the buzz key: upper left, top, upper right
-    assert(kZones.ring[kZones.ringUpperFirst] == 23 && kZones.ringUpperCount == 3);
+    // places clockwise from the top: LED25 (top), LED26 (upper right) ... LED24 (upper left)
+    assert(kZones.ringPlaceLed(0) == 24 && kZones.ringPlaceLed(1) == 25);
+    assert(kZones.ringPlaceLed(4) == 28 && kZones.ringPlaceLed(7) == 23);
+    for (uint8_t k = 0; k < 8; k++) assert(kZones.ringAngle[kZones.ringPlace[k]] == 45 * k);
     assert(kZones.dot == 31);  // ENTER's window
     assert(kZones.keyLed(Key::Up) == 29 && kZones.keyLed(Key::Left) == 30);
     assert(kZones.keyLed(Key::Enter) == 32 && kZones.twin == 33 && kZones.twinOf == 32);
@@ -50,79 +49,136 @@ void zones() {
     printf("  zones match the rev 2 chain\n");
 }
 
-// The ring lights clockwise from the top, a mark alternates its two colours.
+// The brightest ring LED (chain index).
+uint8_t brightest(const Rgb* px) {
+    uint8_t best = kZones.ring[0];
+    for (uint8_t i = 0; i < kZones.ringCount; i++) {
+        const Rgb& c = px[kZones.ring[i]];
+        const Rgb& b = px[best];
+        if (c.r + c.g + c.b > b.r + b.g + b.b) best = kZones.ring[i];
+    }
+    return best;
+}
+
+// The clock lights places clockwise from the top, a mark shows its two
+// colours in opposite quarters.
 void ring() {
     Rgb px[kLedCount];
     clear(px);
     Rgb c{10, 20, 30};
-    ringClockwise(kZones, px, 3, c);
+    ringClock(kZones, px, 3, c);
     assert(same(px[24], c) && same(px[25], c) && same(px[26], c));
     assert(dark(px[27]) && dark(px[23]) && dark(px[21]));
     clear(px);
-    ringClockwise(kZones, px, 8, c);
+    ringClock(kZones, px, 8, c);
     for (uint8_t i = 21; i < 29; i++) assert(same(px[i], c));
+    assert(ringClockPlaces(1000, 1000) == 8 && ringClockPlaces(500, 1000) == 4);
+    assert(ringClockPlaces(501, 1000) == 5 && ringClockPlaces(1, 1000) == 1);
+    assert(ringClockPlaces(0, 1000) == 0 && ringClockPlaces(-5, 1000) == 0);
+    assert(ringClockPlaces(5, 0) == 8);
 
     clear(px);
     renderMark(1, kLevelBright, px);
     Rgb a = colorRgb(markColorA(1)), b = colorRgb(markColorB(1));
-    for (uint8_t i = 0; i < 8; i++) assert(same(px[kZones.ring[i]], i % 2 ? b : a));
-    printf("  the ring runs clockwise from the top over 8 LEDs\n");
+    for (uint8_t i : {24, 25, 28, 21})
+        assert(same(px[i], a));  // top, upper right, bottom, lower left
+    for (uint8_t i : {26, 27, 22, 23}) assert(same(px[i], b));
+    printf("  the ring's 8 places run clockwise from the top\n");
 }
 
-// Scales of up to 24 steps on 21 column LEDs.
+// Moving light follows the angle: on an LED it lights that LED, between two
+// it fades from one to the other.
+void waves() {
+    Rgb px[kLedCount];
+    Rgb base{0, 10, 0}, peak{0, 210, 0};
+    clear(px);
+    ringWave(kZones, px, 0.0f, 1, base, peak);
+    assert(same(px[24], peak));
+    for (uint8_t i = 21; i < 29; i++)
+        if (i != 24) assert(same(px[i], base));
+    clear(px);
+    ringWave(kZones, px, 22.5f, 1, base, peak);
+    assert(px[24].g == px[25].g && px[24].g > 100 && px[24].g < 120);
+    clear(px);
+    ringWave(kZones, px, -45.0f, 2, base, peak);  // two heads: upper left and lower right
+    assert(same(px[23], peak) && same(px[27], peak) && same(px[24], base));
+
+    // The result: a flash in the full colour, then the wave.
+    clear(px);
+    renderResultRing(RingResult::Wrong, 10, px);
+    for (uint8_t i = 21; i < 29; i++) assert(same(px[i], kWrongRgb));
+    clear(px);
+    renderResultRing(RingResult::None, 10, px);
+    for (uint8_t i = 21; i < 29; i++) assert(same(px[i], kNotGivenRgb));
+    clear(px);
+    renderResultRing(RingResult::Wrong, kWrongWaveMs, px);
+    assert(same(px[24], scaleRgb(kWrongRgb, kLevelWavePeak)));
+    assert(same(px[28], scaleRgb(kWrongRgb, kLevelWaveBase)));
+
+    // Right turns clockwise with two heads, wrong and none counterclockwise.
+    clear(px);
+    renderResultRing(RingResult::Right, 2 * kRightWaveMs, px);
+    assert(brightest(px) == 24 || brightest(px) == 28);
+    clear(px);
+    renderResultRing(RingResult::Right, 2 * kRightWaveMs + kRightWaveMs / 8, px);
+    assert(brightest(px) == 25 || brightest(px) == 21);
+    clear(px);
+    renderResultRing(RingResult::Wrong, kWrongWaveMs + kWrongWaveMs / 8, px);
+    assert(brightest(px) == 23);
+    clear(px);
+    renderResultRing(RingResult::None, kNoneWaveMs + kNoneWaveMs / 8, px);
+    assert(brightest(px) == 23);
+    assert(same(px[27], scaleRgb(kNotGivenRgb, kLevelNoneBase)));
+    printf("  results flash, then right turns clockwise, wrong and none against it\n");
+}
+
+// The column's 21 places, one per LED: scales of up to 21 steps, a scale
+// from 0 with the 0 on its own LED, the rainbow.
 void scales() {
-    for (uint8_t steps = 2; steps <= kScaleMaxSteps; steps++) {
-        uint8_t last = 0;
-        for (uint8_t k = 1; k <= steps; k++) {
-            uint8_t f = scaleFill(k, steps);
-            assert(f >= 1 && f <= kZones.columnCount && f >= last);
-            last = f;
+    static_assert(kScaleMaxSteps == 21 && kRainbowSteps == 21, "21 places");
+    for (uint8_t steps = 2; steps <= kScaleMaxSteps; steps++)
+        for (bool zero : {false, true}) {
+            uint8_t end = 0;
+            for (uint8_t v = 0; v < steps; v++) {
+                ColumnSpan g = columnGroup(21, steps, zero, v);
+                assert(g.first == end && g.end > g.first);
+                for (uint8_t n = g.first; n < g.end; n++)
+                    assert(columnValueAt(21, steps, zero, n) == v);
+                end = g.end;
+            }
+            assert(end == 21);
         }
-        if (steps > kZones.columnCount) assert(last == kZones.columnCount);
+    // owner, 2026-11-14: A-H in 3, 2, 3, 3, 2, 3, 2, 3; 0-3 in 1 + 7, 6, 7
+    const uint8_t ah[] = {3, 2, 3, 3, 2, 3, 2, 3};
+    for (uint8_t v = 0; v < 8; v++) {
+        ColumnSpan g = columnGroup(21, 8, false, v);
+        assert(g.end - g.first == ah[v]);
     }
-    assert(scaleFill(1, 10) == 2 && scaleFill(10, 10) == 20);  // proposal 3: equal steps
-    assert(scaleFill(7, 21) == 7);
-    assert(scaleFill(1, 24) == 1 && scaleFill(24, 24) == 21);
-
-    assert(rainbowLed(0) == 0 && rainbowLed(kRainbowSteps - 1) == 20);
-    for (uint8_t s = 1; s < kRainbowSteps; s++) assert(rainbowLed(s) >= rainbowLed(s - 1));
-    assert(same(rainbowAt(0), kRainbow[0]) && same(rainbowAt(20), kRainbow[kRainbowSteps - 1]));
-    printf("  24 scale and rainbow steps fit the 21 column LEDs\n");
+    const uint8_t z3[] = {1, 7, 6, 7};
+    for (uint8_t v = 0; v < 4; v++) {
+        ColumnSpan g = columnGroup(21, 4, true, v);
+        assert(g.end - g.first == z3[v]);
+    }
+    for (uint8_t v = 0; v < 21; v++) {
+        ColumnSpan g = scaleGroup(kRainbowSteps, false, v);
+        assert(g.first == v && g.end == v + 1);
+    }
+    printf("  21 places one per LED, groups after the owner's rule\n");
 }
 
-// Direct mode keeps the rev 1 layout; rev 2 spreads it over its LEDs.
+// Direct mode: the column's 21 places and the ring's 8 places on the LEDs.
 void direct() {
+    static_assert(kDirectColumn == 21 && kDirectRing == 8, "direct places");
     uint8_t d[kDirectPixels][3] = {};
     Rgb px[kLedCount];
-
-    // one colour on the whole column stays that colour on every LED
-    for (uint8_t i = 0; i < kDirectColumn; i++) d[i][0] = 200;
+    for (uint8_t i = 0; i < kDirectColumn; i++) d[i][0] = (uint8_t)(10 + i);
+    for (uint8_t k = 0; k < kDirectRing; k++) d[kDirectColumn + k][1] = (uint8_t)(100 + k);
     clear(px);
     renderDirectColumn(&d[0][0], px);
-    for (uint8_t n = 0; n < 21; n++) assert(px[kZones.columnLed(n, false)].r == 200);
-
-    // a fill of 12 of 24 pixels: the lower half lit, the top dark
-    memset(d, 0, sizeof(d));
-    for (uint8_t i = 0; i < 12; i++) d[i][1] = 240;
-    clear(px);
-    renderDirectColumn(&d[0][0], px);
-    uint32_t sum = 0;
-    for (uint8_t n = 0; n < 21; n++) sum += px[kZones.columnLed(n, false)].g;
-    assert(sum >= 10 * 240 && sum <= 11 * 240);
-    assert(px[0].g == 240 && px[20].g == 0);
-
-    // corners on their LEDs, the LED between two corners their mean
-    memset(d, 0, sizeof(d));
-    const uint8_t r0 = kDirectColumn;
-    d[r0 + 0][0] = 100;  // lower left
-    d[r0 + 1][0] = 200;  // upper left
-    d[r0 + 2][0] = 0;    // upper right
-    d[r0 + 3][0] = 50;   // lower right
-    clear(px);
-    renderDirectRing(&d[r0][0], px);
-    assert(px[21].r == 100 && px[22].r == 150 && px[23].r == 200 && px[24].r == 100);
-    assert(px[25].r == 0 && px[26].r == 25 && px[27].r == 50 && px[28].r == 75);
-    printf("  direct mode's rev 1 layout shows on the rev 2 LEDs\n");
+    renderDirectRing(&d[kDirectColumn][0], px);
+    for (uint8_t n = 0; n < 21; n++) assert(px[n].r == 10 + n);
+    for (uint8_t k = 0; k < 8; k++) assert(px[kZones.ringPlaceLed(k)].g == 100 + k);
+    printf("  direct mode's places show one per LED\n");
 }
 
 // A member: both ENTER side LEDs show the same, the dot sits in ENTER's
@@ -202,6 +258,7 @@ int main() {
     printf("rev2_leds_test\n");
     zones();
     ring();
+    waves();
     scales();
     direct();
     member();

@@ -4,6 +4,7 @@
 
 #include "../game/GameConfig.h"
 #include "../game/GameTypes.h"
+#include "../game/LedEffects.h"
 #include "../led/Dither.h"
 #include "../led/TemporalDither.h"
 #include "FleetConfig.h"
@@ -416,15 +417,17 @@ inline void renderCharging(const ChargeView& v, uint32_t now, RgbFine* px, uint8
     renderLevel(v.battery, v.ibatMa, now, px, lvl);
 }
 
-// Update running at lvl: column blue = progress, one ring LED runs around in
-// blue, status dot blue.
+// Update running at lvl: column blue = progress, a blue light runs around
+// the ring clockwise, one turn per kRingPlaces * kRingChaseMs on every
+// board, status dot blue.
 inline void renderUpdate(uint8_t percent, uint32_t now, Rgb* px, uint8_t lvl) {
     using game::Color;
     clearFrame(px);
     Rgb blue = level(game::colorRgb(Color::Blue), lvl);
     fillColumn(px, columnCount(percent), blue);
-    // Ring order: clockwise from the lower left.
-    px[game::kRingLeds[(now / kRingChaseMs) % game::kRingCount]] = blue;
+    const uint32_t turn = game::kRingPlaces * kRingChaseMs;
+    game::ringWave(game::kBuzzerboardZones, px, 360.0f * (float)(now % turn) / (float)turn, 1,
+                   Rgb{}, blue);
     px[game::kStatusDot] = blue;
 }
 

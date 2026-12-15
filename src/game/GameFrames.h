@@ -67,7 +67,7 @@ static constexpr uint8_t kStateFirstOnly = 1 << 0;
 // QuizState header flag: the quizmaster rated the race winner's answer wrong
 // (link `game round` field verdict).
 static constexpr uint8_t kStateWinnerWrong = 1 << 1;
-// QuizState header flag: a scale of 24 steps shown as the rainbow (link
+// QuizState header flag: a scale of 21 steps shown as the rainbow (link
 // `game round` field display "rainbow"); `correct` is then the right step.
 static constexpr uint8_t kStateRainbow = 1 << 2;
 // QuizState header flag: an anonymous round (link `game round` field
@@ -125,7 +125,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t greenMin;
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
-    uint8_t correct;       // choice answer 1-4 or rainbow step 1-24, 0 = none;
+    uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
                            // with kStateStart the zone scale's start value
     uint8_t hold;          // Hold in the low nibble, allowed Lage bits in the high one (Lage.h)
     // The number that has the turn, 0 = none: only its keys take input
@@ -430,13 +430,12 @@ static constexpr size_t kQuizDirectHeadLen = offsetof(QuizDirectMsg, targets);
 static_assert(kQuizDirectHeadLen == 15, "QuizDirectMsg layout");
 static_assert(sizeof(QuizDirectMsg) == 140, "QuizDirectMsg layout");
 
-// Pixels of QuizLeds, in the device's own frame, in the layout of rev 1 on
-// every board: the column from LED1 (bottom), the ring corners (lower left,
-// upper left, upper right, lower right), the status dot, then the keys of
-// kLitKeys. Rev 2 spreads column and ring over its own LEDs (GameRender.h
-// renderDirect()).
-static constexpr uint8_t kDirectColumn = 24;
-static constexpr uint8_t kDirectRing = 4;
+// Pixels of QuizLeds, in the device's own frame, the same on every board
+// (owner, 2026-11-14): the column's 21 places from the bottom, the ring's 8
+// places from the top clockwise, the status dot, then the keys of kLitKeys.
+// Each board shows the places on its own LEDs (GameRender.h renderDirect()).
+static constexpr uint8_t kDirectColumn = 21;
+static constexpr uint8_t kDirectRing = 8;
 static constexpr uint8_t kDirectPixels = kDirectColumn + kDirectRing + 1 + 5;
 
 // Bridge -> one device in direct mode: its picture (link `game leds`), at
@@ -447,7 +446,7 @@ struct __attribute__((packed)) QuizLedsMsg {
     uint16_t number;
     uint8_t rgb[kDirectPixels][3];
 };
-static_assert(sizeof(QuizLedsMsg) == 118, "QuizLedsMsg layout");
+static_assert(sizeof(QuizLedsMsg) == 121, "QuizLedsMsg layout");
 
 // What a QuizRawEvent reports: a key edge, an orientation change, or a press
 // rated against the beat (QuizLocal).

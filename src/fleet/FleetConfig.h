@@ -283,7 +283,8 @@ static constexpr uint32_t kBatteryOverlayMs = 3000;  // firmware
 // per kGatewayFlowMs.
 static constexpr uint32_t kGatewayFlowMs = 2500;  // firmware
 static constexpr uint32_t kFaultBlinkMs = 1000;   // firmware: ring blinks at 1 Hz
-static constexpr uint32_t kRingChaseMs = 150;     // firmware: update ring, one step per 150 ms
+static constexpr uint32_t kRingChaseMs =
+    150;  // firmware: update ring, one place (45 degrees) per 150 ms
 // firmware: the update result (green: installed or current, red: failed)
 // shows this long or until a key press, long enough to walk past every device.
 static constexpr uint32_t kUpdateResultMs = 10UL * 60UL * 1000UL;

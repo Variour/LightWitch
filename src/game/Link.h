@@ -1367,7 +1367,7 @@ class Link : public Bridge::Listener {
             }
         }
 
-        // display (scale; absent = zones): "rainbow" shows 24 steps in the
+        // display (scale; absent = zones): "rainbow" shows 21 steps in the
         // rainbow colours, without redMax and greenMin
         JsonVariantConst display = o["display"];
         if (!display.isUnbound()) {
@@ -1393,8 +1393,9 @@ class Link : public Bridge::Listener {
                 }
         } else if (c.rainbow) {
             long long mn, mx;
-            if (_int(o, "min", 1, 1, mn) != Field::Ok || _int(o, "max", 24, 24, mx) != Field::Ok) {
-                _badField(id, cmd, "max", "rainbow takes min 1 and max 24");
+            if (_int(o, "min", 1, 1, mn) != Field::Ok ||
+                _int(o, "max", kRainbowSteps, kRainbowSteps, mx) != Field::Ok) {
+                _badField(id, cmd, "max", "rainbow takes min 1 and max 21");
                 return false;
             }
             for (const char* k : {"redMax", "greenMin"})
@@ -1417,7 +1418,7 @@ class Link : public Bridge::Listener {
                 return false;
             }
             if (mx - mn + 1 > kScaleMaxSteps) {
-                _badField(id, cmd, "max", "max - min + 1 must be <= 24");
+                _badField(id, cmd, "max", "max - min + 1 must be <= 21");
                 return false;
             }
             if (_int(o, "redMax", mn, mx, rm) != Field::Ok) {
@@ -1620,10 +1621,10 @@ class Link : public Bridge::Listener {
         }
 
         // correct: the choice answer, or the right step of a rainbow scale
-        f = _int(o, "correct", 1, 24, v);
+        f = _int(o, "correct", 1, kRainbowSteps, v);
         if (f != Field::Missing && c.rainbow) {
             if (c.phase != Phase::Closed || f != Field::Ok) {
-                _badField(id, cmd, "correct", "correct must be 1-24, in phase closed");
+                _badField(id, cmd, "correct", "correct must be 1-21, in phase closed");
                 return false;
             }
             c.correct = (uint8_t)v;

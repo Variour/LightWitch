@@ -19,12 +19,11 @@ struct LedZones {
     uint8_t columnCount;         // column LEDs
     uint8_t ringCount;           // ring LEDs: 4 corners (rev 1) or 8 (rev 2)
     uint8_t ring[kMaxRingLeds];  // ring LEDs clockwise from the lower left
-    uint8_t ringFirstClockwise;  // ring index of the first LED clockwise from the top
-    uint8_t ringUpperFirst;      // ring indices of the LEDs above the buzz key
-    uint8_t ringUpperCount;
-    uint8_t dot;             // status dot
-    uint8_t key[kKeySlots];  // LED per physical key (Key index), kNoLed = none
-    uint8_t twin;            // shows what twinOf shows (rev 2: ENTER's second side LED)
+    uint16_t ringAngle[kMaxRingLeds];  // their angles, degrees clockwise from the top
+    uint8_t ringPlace[kRingPlaces];    // ring index that shows each place
+    uint8_t dot;                       // status dot
+    uint8_t key[kKeySlots];            // LED per physical key (Key index), kNoLed = none
+    uint8_t twin;                      // shows what twinOf shows (rev 2: ENTER's second side LED)
     uint8_t twinOf;
 
     // Column LED n in reading direction (0 = where the fill starts).
@@ -37,10 +36,8 @@ struct LedZones {
         return (uint8_t)k < kKeySlots ? key[(uint8_t)k] : kNoLed;
     }
 
-    // Ring LED i clockwise from the top (i < ringCount).
-    constexpr uint8_t ringClockwise(uint8_t i) const {
-        return ring[(ringFirstClockwise + i) % ringCount];
-    }
+    // LED of ring place k (0 = the top, clockwise; GameConfig.h "LEDs").
+    constexpr uint8_t ringPlaceLed(uint8_t k) const { return ring[ringPlace[k % kRingPlaces]]; }
 };
 
 // The Buzzerboard of this build (GameConfig.h "LEDs"). The buzz key lights
@@ -53,12 +50,14 @@ static constexpr LedZones kBuzzerboardZones = {
 #if defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
     {kRingLeds[0], kRingLeds[1], kRingLeds[2], kRingLeds[3], kRingLeds[4], kRingLeds[5],
      kRingLeds[6], kRingLeds[7]},
+    {kRingAngles[0], kRingAngles[1], kRingAngles[2], kRingAngles[3], kRingAngles[4], kRingAngles[5],
+     kRingAngles[6], kRingAngles[7]},
 #else
     {kRingLeds[0], kRingLeds[1], kRingLeds[2], kRingLeds[3], kNoLed, kNoLed, kNoLed, kNoLed},
+    {kRingAngles[0], kRingAngles[1], kRingAngles[2], kRingAngles[3], 0, 0, 0, 0},
 #endif
-    kRingFirstClockwise,
-    kRingUpperFirst,
-    kRingUpperCount,
+    {kRingPlaceLed[0], kRingPlaceLed[1], kRingPlaceLed[2], kRingPlaceLed[3], kRingPlaceLed[4],
+     kRingPlaceLed[5], kRingPlaceLed[6], kRingPlaceLed[7]},
     kStatusDot,
     {kNoLed, kLedUp, kLedDown, kLedLeft, kLedRight, kLedEnter, kNoLed, kNoLed, kNoLed, kNoLed},
     kLedEnterTwin,
@@ -67,6 +66,8 @@ static constexpr LedZones kBuzzerboardZones = {
 static_assert(kBuzzerboardZones.key[(uint8_t)Key::Enter] == kLedEnter, "key LED order");
 static_assert(kBuzzerboardZones.key[(uint8_t)Key::Right] == kLedRight, "key LED order");
 static_assert(kRingCount <= kMaxRingLeds, "ring LEDs");
+static_assert(kRingPlaces == 8, "ring places");
+static_assert(kScoreCount >= kColumnValues, "the column shows every place");
 
 // The twin LED takes its original's colour; call once the frame is drawn.
 template <typename Px>
