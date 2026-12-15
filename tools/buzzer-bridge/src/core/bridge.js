@@ -135,6 +135,7 @@ export class BridgeCore extends Emitter {
       version: typeof h?.ver === 'string' ? h.ver : null,
       board: typeof h?.board === 'string' ? h.board : null,
       mac: h?.mac ?? null,
+      features: h ? gatewayFeatures(h) : [],
       stats: h ? this.stats : null,
       ...(h && this.hubGroup !== undefined ? { group: this.hubGroup } : {}),
       // A hub that runs a session started at the hub: the game waits.
@@ -143,9 +144,9 @@ export class BridgeCore extends Emitter {
     };
   }
 
-  // The features the bridge checks before a command (unsupported): what
-  // the gateway announces in its link hello
-  // (namespaces, radio proto and `caps`, see gateway-info.js).
+  // gateway.features: what the gateway announces in its link hello
+  // (namespaces, radio proto and `caps`, see gateway-info.js); the bridge
+  // checks them before a command (unsupported).
   features() {
     return this.link.connected && this.link.hello ? gatewayFeatures(this.link.hello) : [];
   }

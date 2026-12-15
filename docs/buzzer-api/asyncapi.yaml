@@ -576,7 +576,7 @@ components:
 
     GatewayStatus:
       type: object
-      required: [connected, simulated, port, firmware, mac, stats, detail, control]
+      required: [connected, simulated, port, firmware, mac, features, stats, detail, control]
       properties:
         connected: { type: boolean, description: 'true once the bridge knows the gateway''s session state (hello and session replay)' }
         simulated: { type: boolean }
@@ -585,6 +585,10 @@ components:
         version: { type: [string, 'null'], description: 'firmware version, e.g. 1.0.0; null before firmware 1.0.0' }
         board: { type: [string, 'null'] }
         mac: { type: [string, 'null'] }
+        features:
+          type: array
+          items: { type: string }
+          description: 'sorted list of what the gateway can do (docs/buzzer-api/events.md#bridgestatus); from firmware 1.0 all but hub and settings, which only a hub has'
         group: { type: [string, 'null'], description: 'a hub only, once it named it: the group picked at the hub, null for none' }
         hubLocal: { type: boolean, const: true, description: 'a hub only, present while the hub runs a session started at its screen; game commands answer hub_local until it ends there' }
         detail: { type: [string, 'null'] }

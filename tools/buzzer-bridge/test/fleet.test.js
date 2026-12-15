@@ -11,7 +11,6 @@ async function linked(opts) {
 
 test('device.changed: the fleet status of every buzzer outside a session', async () => {
   const t = await linked({ named: 2, anonymous: 0 });
-  assert.equal('features' in t.events('bridge.status').at(-1), false, 'what a device can do stands in its caps');
   const changed = t.events('device.changed');
   assert.equal(new Set(changed.map((c) => c.buzzer)).size, 2);
   const d = t.bridge.sim.devices[0];

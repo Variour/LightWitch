@@ -59,7 +59,7 @@ Reply: `{api, bridge, gateway, session, players, round, tally, simulator, direct
 |---|---|
 | `api` | 1 |
 | `bridge` | the bridge's version |
-| `gateway` | as in [`bridge.status`](events.md#bridgestatus): `{connected, simulated, port, firmware, version, board, mac, stats, detail, control}`, and `group` and `hubLocal` from a hub |
+| `gateway` | as in [`bridge.status`](events.md#bridgestatus): `{connected, simulated, port, firmware, version, board, mac, features, stats, detail, control}`, and `group` and `hubLocal` from a hub |
 | `session` | as in [`session.state`](events.md#sessionstate) |
 | `players` | list of players, as in [`player.joined`](events.md#playerjoined) |
 | `round` | round data, or null |

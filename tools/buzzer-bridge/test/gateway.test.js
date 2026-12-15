@@ -44,7 +44,7 @@ test('gateway status: mac from the hello, stats from the last ping', async () =>
   await t.tick(2500);
   g = (await t.run('state.get')).data.gateway;
   assert.deepEqual(g.stats, { uptimeMs: 5000, rxFrames: 10, txFrames: 20, rxOverflow: 0, dropped: 1 });
-  assert.equal('features' in g, false, 'what a device can do stands in its caps');
+  assert.ok(g.features.includes('fleet'), 'what the gateway can do');
   const sent = t.events('bridge.status').filter((s) => s.stats);
   assert.deepEqual(sent.at(-1).stats, g.stats, 'the event carries the stats');
   await t.tick(5000);

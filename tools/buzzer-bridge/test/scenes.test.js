@@ -6,9 +6,9 @@ const lookOf = (t, n) => t.bridge.sim.list().find((b) => b.number === n).look;
 const err = (r) => ({ code: r.error?.code, message: r.error?.message });
 const numbers = (t, named) => t.players().filter((p) => !p.lead && p.named === named).map((p) => p.number);
 
-test('the features the bridge checks come from the link hello caps; no client sees them', async () => {
+test('gateway.features: namespaces, radio proto and the link hello caps', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
-  assert.equal('features' in (await t.run('state.get')).data.gateway, false);
+  assert.deepEqual((await t.run('state.get')).data.gateway.features, t.bridge.core.features());
   assert.deepEqual(t.bridge.core.features(), ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'mesh', 'room', 'scene', 'sound', 'tilt', 'verdict']);
   t.bridge.link.hello.caps = ['scene', 'direct', 'scene', 7];
   assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'countdown', 'direct', 'fleet', 'mesh', 'scene', 'verdict']);

@@ -34,7 +34,7 @@ The API has 14 events:
 ### `bridge.status`
 
 The gateway connection, the controlling client or the gateway's counters
-changed: `{connected, simulated, port, firmware, version, board, mac, stats, detail, control}`.
+changed: `{connected, simulated, port, firmware, version, board, mac, features, stats, detail, control}`.
 
 | Field | Meaning |
 |---|---|
@@ -45,12 +45,39 @@ changed: `{connected, simulated, port, firmware, version, board, mac, stats, det
 | `version` | the gateway's firmware version such as `1.0.0`, or null before firmware 1.0.0 |
 | `board` | the gateway's board, see [Boards](../compatibility.md#boards), or null |
 | `mac` | the gateway's address, or null |
+| `features` | sorted list of what the gateway can do, see below |
 | `stats` | `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the gateway's counters from its last ping, or null. A `bridge.status` with new counters comes at most every 10 s |
 | `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101", or the gateway's answer while it refuses the connection (a hub after "Laptop trennen") |
 | `control` | the name of the controlling client, or null |
 | `group` | a hub only, once it named it: the group picked at the hub as a path below the hub's group folder such as `Schule/5A`, null for none. It changes only between sessions. The hub counts the questions of [`hub.question`](commands.md#hubquestion) as played in this group |
 | `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
 | `restarted` | present once, after the gateway restarted: `{round}`. The gateway lost the session, or took it up again from its memory without the running round. The bridge has sent the session and the running round again (`round`: its id, or null) and the review if it was on. Treat a buzz ranking of that round as invalid |
+
+From firmware 1.0 every gateway has every feature but `hub` and
+`settings`, which only a hub has. The list is there for gateways with older
+firmware: a client that also serves those checks it before a function.
+
+| Feature | The gateway |
+|---|---|
+| `verdict` | rates buzz answers right or wrong on the buzzers (`round.set` with `winner` and `verdict`) |
+| `countdown` | counts down on the buzzers (`round.set` with `countdown`) |
+| `fleet` | takes [`device.set`](commands.md#deviceset) and [`device.do`](commands.md#devicedo) for the buzzers |
+| `config` | takes `device.set` for the device on the cable (`"devices": "gateway"`) |
+| `mesh` | takes [`mesh.test`](commands.md#meshtest) |
+| `core` | seals radio frames with the network key ([Network](commands.md#network)) |
+| `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
+| `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings)) |
+| `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
+| `latejoin` | keeps its channel while a round runs, so login can stay open for the whole session ([`session.set`](commands.md#sessionset)) |
+| `room` | names the room colour of its session (`color` in [`session.state`](#sessionstate)) |
+| `scene` | takes [scenes](scenes.md) |
+| `direct` | takes [direct mode](direct.md) |
+| `beat`, `tilt` | take beat and hold, and tilt, in [direct mode](direct.md#beat) |
+| `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
+| `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
+
+Later firmware may name more features; a client ignores names it does not
+know.
 
 ### `gateway.error`
 
