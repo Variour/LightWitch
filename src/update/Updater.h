@@ -97,6 +97,8 @@ class Updater {
         return "firmware-esp32s3.bin";
 #elif defined(CONFIG_IDF_TARGET_ESP32C5)
         return "firmware-esp32c5.bin";
+#elif defined(CONFIG_IDF_TARGET_ESP32C6)
+        return "firmware-esp32c6.bin";
 #else
         return "firmware-esp32dev.bin";
 #endif
@@ -106,7 +108,7 @@ class Updater {
     static const char* startBlockReason() { return _startGuard ? _startGuard() : nullptr; }
 
     // True for the board families CI publishes PR prerelease builds for
-    // (esp32dev, esp32s3, esp32c5 and both hubs — see
+    // (esp32dev, esp32s3, esp32c5, esp32c6 and both hubs — see
     // .github/workflows/firmware.yml).
     // esp32c3 PR builds are only checked, not published, so it stays excluded.
     static constexpr bool supportsPrOta() {

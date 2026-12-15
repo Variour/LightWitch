@@ -42,7 +42,7 @@ name never changes.
 | Board | File |
 |---|---|
 | `buzzerboard-rev1` | `firmware-esp32c5.bin` |
-| `buzzerboard-rev2` | `firmware-esp32c6.bin` (#504) |
+| `buzzerboard-rev2` | `firmware-esp32c6.bin` |
 | `hub-c5-lcd35` | `firmware-esp32c5-hub.bin` |
 | `hub-s3-lcd35` | `firmware-esp32s3-hub.bin` |
 
