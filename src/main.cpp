@@ -1913,6 +1913,34 @@ void loop() {
                     break;
                 }
             }
+            // The card's hub names (owner, 2026-12-15): a hub without a name
+            // given by hand takes the one for its MAC; NVS hubname/list keeps
+            // which name came from a card, so the next card may replace it.
+            if (hubLook->nameCount()) {
+                uint8_t mac[6] = {};
+                esp_read_mac(mac, ESP_MAC_BASE);
+                char def[sizeof(DeviceConfig::deviceName)];
+                snprintf(def, sizeof(def), "light-%02x%02x%02x", mac[3], mac[4], mac[5]);
+                char last[display::hubname::kMax + 1] = {};
+                Preferences p;
+                if (p.begin("hubname", true)) {
+                    if (p.isKey("list")) p.getString("list", last, sizeof(last));
+                    p.end();
+                }
+                if (const char* name =
+                        display::hubname::cardName(Config::get().deviceName, def, mac, last,
+                                                   hubLook->names(), hubLook->nameCount())) {
+                    Logger::i("[hub] name %s from the card in place of %s", name,
+                              Config::get().deviceName);
+                    strlcpy(Config::get().deviceName, name, sizeof(Config::get().deviceName));
+                    if (!Config::save()) Logger::e("[hub] name could not be stored");
+                    hubSync->setName(name);
+                    if (p.begin("hubname", false)) {
+                        p.putString("list", name);
+                        p.end();
+                    }
+                }
+            }
             hubUi.unlockLook();
         }
         hubGame.fillView(hubView);

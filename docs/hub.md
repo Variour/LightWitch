@@ -33,6 +33,10 @@ Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
 Hubelino, picked by the last three bytes of its MAC, so hubs with
 neighbouring MACs get different names. A hub that kept the factory name of
 the firmware before 2026-12-10 takes its new one once.
+An SD card can bring a list of names of its own (`namen` in
+[`stil.json`](#look-and-figures-from-the-sd-card)): the hub then takes the
+name for its MAC from that list, the same way, in place of the default
+name, the factory name or a name an earlier card gave it.
 To change it, tap the name on the Hub tab: up to 15 bytes (umlauts count
 two). The hub uses it at once; its host name in the WLAN (mDNS, OTA) follows
 at the next start, in lower case with ä, ö, ü, ß as ae, oe, ue, ss and a
@@ -560,7 +564,7 @@ whenever the card comes back; each file is optional, and whatever is
 missing stays neutral.
 
 ```
-/stil/stil.json           colours of the screen
+/stil/stil.json           colours of the screen, names of the hubs
 /stil/logo.bin            logo for the Info sheet and the header
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
@@ -578,8 +582,15 @@ figure with its device number.
 {"format":"hub-stil/1","farben":{"hintergrund":"#16191e","flaeche":"#22262d",
  "linie":"#353b45","linie2":"#4b5360","text":"#ffffff","text2":"#e6e8eb",
  "gedaempft":"#a3a9b3","grau":"#666d78","akzent":"#f5a524","tinte":"#1d2026",
- "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"}}
+ "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"},
+ "namen":["Stage left","Stage right","Back office"]}
 ```
+
+`namen` (optional) lists up to 64 hub names, each 1 to 15 bytes without a
+space at either end; the hub skips any other entry. It picks the name for
+its MAC from the list ([The hub's name](#the-hubs-name)). A name given by
+hand on the Hub tab stays; NVS `hubname`/`list` keeps the last name a card
+gave, so the next card may replace it.
 
 | Key | Used for |
 |---|---|

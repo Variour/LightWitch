@@ -60,5 +60,26 @@ inline bool valid(const char* name) {
     return true;
 }
 
+// The hub's name from a list of the SD card (stil.json "namen", owner
+// 2026-12-15): spread over the list by the MAC like factoryName.
+inline const char* listName(const uint8_t* mac, const char* const* names, uint8_t count) {
+    if (!count) return nullptr;
+    uint32_t nic = ((uint32_t)mac[3] << 16) | ((uint32_t)mac[4] << 8) | mac[5];
+    return names[nic % count];
+}
+
+// The name a hub takes when its card brings a list of names, or nullptr to
+// keep stored. The list name replaces the default name (def), the factory
+// name and the name an earlier card gave (last, "" for none). A name given
+// by hand stays.
+inline const char* cardName(const char* stored, const char* def, const uint8_t* mac,
+                            const char* last, const char* const* names, uint8_t count) {
+    const char* name = listName(mac, names, count);
+    if (!name || strcmp(stored, name) == 0) return nullptr;
+    if (strcmp(stored, def) == 0 || strcmp(stored, factoryName(mac)) == 0) return name;
+    if (last[0] && strcmp(stored, last) == 0) return name;
+    return nullptr;
+}
+
 }  // namespace hubname
 }  // namespace display
