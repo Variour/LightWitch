@@ -201,7 +201,7 @@ device sends none.
 |---|---|
 | `frei` (default, may be left out) | keep the key mapping in use; they never offer or switch by themselves |
 | `waehlen` | offer a new orientation, Enter takes it (see above) |
-| `auto` | follow their orientation by themselves after 2 s; `liegend` keeps the mapping |
+| `auto` | follow their orientation by themselves after 1 s; `liegend` keeps the mapping |
 | `hochkant`, `quer`, `liegend` | every device takes this orientation's key mapping at once, without turning or Enter (owner, 2026-12-07: the console sets it for everyone, e.g. "lay down" or "take it in your hand"). Until a device stands in it, it is locked: keys do nothing and nothing is reported. `quer-links` counts as `quer` and takes its own mapping. |
 | `fest` | the key mapping in use when the round opens stays for the whole round |
 
@@ -220,11 +220,15 @@ device sends none.
   devices down. Like type, keys and scale, `hold` and `allow` are fixed for a
   running round (`round_fixed`); a new request takes a new round id.
 - A device that does not stand in the requested orientation, also between
-  rounds: the status dot pulses slowly white. While a round is announced or
-  open it is locked as well: key LEDs, ring and column off (provisional). A
-  closed round shows its result in any orientation. The moment it comes to
-  stand in it, the ring glows green for 1 s. The console sees who meets the
-  request from `lage` in the `device` lines.
+  rounds: the status dot pulses slowly white, and one white light runs
+  around the ring once per 1.4 s in the direction to turn the device
+  (clockwise from `hochkant` to `quer`); to or from `liegend` the ring
+  pulses white. While a round is announced or open it is locked as well:
+  key LEDs and column off. A closed round shows its result in any
+  orientation. The moment it comes to stand in it, the ring glows green for
+  1 s; between rounds Enter then pulses white until it is pressed, as the
+  confirmation for the console's turn message. The console sees who meets
+  the request from `lage` in the `device` lines.
 - Only a known orientation that does not match locks a device. A device
   without a known orientation (no sensor, or none accepted yet) is never
   locked; its inputs carry no `lage`.

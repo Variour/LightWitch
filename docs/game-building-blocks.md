@@ -372,8 +372,8 @@ applies:
    no part in the round and sends no reports, no `QuizLive`. It leaves
    direct mode when a `QuizDirect` no longer lists it or none came for 5 s.
 2. The teacher device shows its own display unless a look names it.
-3. The change animation, a device locked by the round's hold (dark), the
-   name choice.
+3. The change animation, a device locked by the round's hold (keys and
+   column dark, the ring shows the turn), the name choice.
 4. A scene look: while an idle round runs, the look with the newest `gen`
    that names the device. A round other than idle and a bridge restart end
    it.

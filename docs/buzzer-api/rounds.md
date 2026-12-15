@@ -171,8 +171,8 @@ between rounds:
 |---|---|
 | `free` (default) | the key mapping in use stays |
 | `choose` | the buzzer offers the orientation it stands in; the center key takes it. Use it once at the start, e.g. with a `pause` after the login |
-| `auto` | the buzzer takes a new orientation by itself after 2 s |
-| `upright`, `sideways`, `flat` | every buzzer takes this mapping at once, e.g. "lay the buzzers down" (`flat`) or "take them in your hand" (`upright`). A buzzer that does not stand in it takes no input until it does |
+| `auto` | the buzzer takes a new orientation by itself after 1 s |
+| `upright`, `sideways`, `flat` | every buzzer takes this mapping at once, e.g. "lay the buzzers down" (`flat`) or "take them in your hand" (`upright`). A buzzer that does not stand in it takes no input until it does and shows on its ring which way to turn |
 | `fixed` | the mapping in use when the round opens stays (not with `pause`) |
 
 `allow` lists the orientations that count: `upright`, `sideways`,
@@ -194,6 +194,9 @@ gateway and every buzzer first.
 
 The look follows the house style of the firmware and is the same for every
 game: a ring for the clock and status, the column for values and results,
-the keys in their direction colours. A game picks presets and options, not
-LED patterns. For key bindings and display rules of your own, see
+the keys in their direction colours. A dark key pressed glows faintly white
+for 0.35 s (the buzz key on a dark ring lights the ring): the buzzer is on,
+the key does nothing right now, and the press counts for nothing. A game
+picks presets and options, not LED patterns. For key bindings and display
+rules of your own, see
 [Scenes](scenes.md).
