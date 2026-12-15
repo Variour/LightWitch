@@ -77,6 +77,9 @@ class Participant {
 
     struct Io {
         std::function<void(const uint8_t*, size_t)> send;
+        // True while frames toward the gateway go to a parent with a MAC ACK
+        // (meshnet::Router::upAcked()); unset counts as false.
+        std::function<bool()> upAcked;
         std::function<void(uint8_t)> setChannel;
         std::function<uint32_t(uint32_t, uint32_t)> randomRange;  // inclusive
         std::function<void(uint16_t)> storeNumber;                // 0 = none
@@ -1506,7 +1509,8 @@ class Participant {
     }
 
     // A key edge, orientation change or rated press in direct mode: the
-    // newest kRawDepth go out with the next _sendRawNow, kRawRepeats times.
+    // newest kRawDepth go out with the next _sendRawNow, once while the
+    // radio confirms frames to the parent, else kRawRepeats times.
     // seq counts on across direct modes.
     void _pushRaw(QuizRawEvent e) {
         _rawSeq = (uint8_t)(_rawSeq % 255 + 1);
@@ -1519,7 +1523,7 @@ class Participant {
     }
 
     void _sendRawNow(uint32_t now) {
-        _rawLeft = kRawRepeats;
+        _rawLeft = _io.upAcked && _io.upAcked() ? 1 : kRawRepeats;
         _rawNextAt = now;
         _serviceRaw(now);
     }

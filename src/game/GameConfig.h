@@ -42,6 +42,10 @@ static constexpr uint32_t kChannelAnnounceMs = 2000;  // fixed v0: announce a ch
 // foreign channel only this often (about 1 % of the time off its channel);
 // on its own channel it invites every second as before.
 static constexpr uint32_t kInviteHopBusyPeriodMs = 3000;
+// firmware: what goes with a QuizState and changes only with the round (rules,
+// display rules, scene looks, colour marks, avatar looks) goes with every
+// state of a burst and then with one state every kCompanionRefreshMs.
+static constexpr uint32_t kCompanionRefreshMs = 2000;
 // firmware: repeat interval inside the release and channel-change bursts.
 static constexpr uint32_t kBurstRepeatMs = 250;
 // firmware: pending admits the bridge tracks at once.
@@ -198,8 +202,10 @@ static constexpr uint8_t kLedsPerState = 10;
 // long (the bridge sends one after every QuizState).
 static constexpr uint32_t kDirectHoldMs = 5000;
 // firmware: a device in direct mode keeps its newest kRawDepth key edges and
-// orientation changes and sends them with every new one, kRawRepeats times
-// kRawRepeatMs apart (as the teacher device).
+// orientation changes and sends them with every new one: once while its
+// radio confirms frames to its parent (MeshRoute::upAcked; an unconfirmed
+// frame goes out again as a broadcast), else kRawRepeats times kRawRepeatMs
+// apart.
 static constexpr uint8_t kRawDepth = 4;
 static constexpr uint8_t kRawRepeats = 3;
 static constexpr uint32_t kRawRepeatMs = 40;
@@ -220,9 +226,10 @@ static constexpr uint32_t kBeatRatedMs = 220;
 static constexpr uint16_t kHoldMinMs = 200;
 static constexpr uint16_t kHoldMaxMs = 5000;
 static constexpr uint32_t kHoldDoneMs = 300;
-// firmware: a new beat or hold goes out at once and kLocalRepeats - 1 times
-// more, kLocalRepeatMs apart; every one again after each QuizState.
-static constexpr uint8_t kLocalRepeats = 3;
+// firmware: a new beat or hold goes out at once, kLocalRepeats times
+// kLocalRepeatMs apart; every one again after each QuizState (4 times a
+// second while a round is open).
+static constexpr uint8_t kLocalRepeats = 1;
 static constexpr uint32_t kLocalRepeatMs = 40;
 // Buzzer API: tilt in direct mode, reports per second; at most
 // kTiltDevicesMax devices at once.

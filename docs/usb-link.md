@@ -258,8 +258,8 @@ device sends none.
 
 Optional. Sets the round's input rule instead of the preset of `type`
 (docs/game-building-blocks.md). The bridge sends it to the devices as
-`QuizRules` (message type 47) after each `QuizState`; devices without it
-run the preset.
+`QuizRules` (message type 47) with each `QuizState` of a burst and every
+2 s after one; devices without it run the preset.
 
 `{"ns":"game","cmd":"round","round":23424,"type":"choice","phase":"open","keys":{"buzz":"white","enter":"white"},"input":{"mode":"pick","values":{"buzz":1,"enter":2}}}`
 
@@ -352,8 +352,8 @@ own:
   round, like the pseudonym.
 - In the mode `hidden` a device that plays anonymously by its own choice
   carries its mark in its `key` lines with the number and `"hidden":true`.
-- On the radio the bridge sends the marks as `QuizMarks` (type 62) after each
-  `QuizState` page of the round.
+- On the radio the bridge sends the marks as `QuizMarks` (type 62) with each
+  `QuizState` page of a burst and every 2 s after one.
 
 ### Room colour (`color` in the `session` line, owner, 2026-12-10)
 
@@ -1027,7 +1027,8 @@ colours and pulsing), up to 6 per line:
   the look at full brightness. Between rounds a device with an avatar and a
   look lets its column breathe softly in that look.
 - On the radio the bridge sends the looks as `QuizLooks` (type 64) after
-  each `QuizState` page of an idle state or a pick round.
+  each `QuizState` page of a pick round; in an idle state with each page of
+  a burst, every 2 s and after a look changed.
 - `link hello` lists `"avatar"` in `caps`.
 
 ## Scenes and direct mode (`caps`)
@@ -1263,8 +1264,8 @@ The beat of a device in direct mode, timed and rated on the device.
   now and takes the new one from the next full moment; a beat that does not
   run starts now. Its first full moment comes one period after the start.
 - Each line counts once on the device, also when the gateway repeats it.
-  The gateway sends it at once, twice more 40 ms apart, and with every
-  beat and hold after every `QuizState`.
+  The gateway sends it at once and with every beat and hold after every
+  `QuizState`.
 - `bad_field` names the field. Reply only to a line with `id`:
   `{"ns":"game","ev":"beat","id":10,"n":3}`.
 

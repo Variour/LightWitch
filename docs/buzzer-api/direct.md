@@ -186,7 +186,8 @@ the key edges come as `input.raw`.
 The beat and the hold run on the buzzer, so a game sends little while
 players play: a `direct.beat` per rated press at most, and `direct.leds`
 when the picture changes, not as an animation. Every key edge and every
-rated press is a radio frame from the buzzer, sent three times. A buzzer
+rated press is a radio frame from the buzzer: sent once where the radio
+confirms it to the next buzzer on the way, else three times. A buzzer
 with tilt sends up to `hz` small frames a second, once each; switch the
 tilt off for players who do not steer. How many
 players can press in time at once depends on the room; measure it with
