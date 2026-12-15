@@ -205,7 +205,7 @@ them in the order of the table. Reply: round data.
 |---|---|---|
 | `open` | boolean | true opens an announced round (else `bad_phase`); false closes the round: the buzzers take no more input, anonymous counts follow in `round.tally` |
 | `startInMs` | 0-5000 | with `open` true: the round starts this long after the command, the same moment for every buzzer; default 0 |
-| `reveal` | 1-5, a key name, or 1-24 | the right answer (1-5, or its key name such as `"right"`) of a `choice` round, or the right step (1-24) of a rainbow scale. Closes the round if it is open. Each buzzer shows whether its own answer was right |
+| `reveal` | 1-5, a key name, or 1-21 | the right answer (1-5, or its key name such as `"right"`) of a `choice` round, or the right step (1-21) of a rainbow scale. Closes the round if it is open. Each buzzer shows whether its own answer was right |
 | `winner` | number, pseudonym or null | in a `buzz` round, the winner (null for none) |
 | `verdict` | `right` or `wrong` | with `winner`, default `right`. Right celebrates on the winner's buzzer; wrong shows the wrong mark. Set `answering` for the next in line after a wrong answer |
 | `answering` | number, pseudonym or null | in a `buzz` round, the player who answers now; null ends it. In a round with `answers`, only this player's answer keys light up, and the answer arrives as [`input`](events.md#input) with type `answer` |
@@ -447,7 +447,7 @@ See [Direct mode](direct.md).
 
 `{players, on, beat, hold, tilt}`: who is in direct mode, and what their
 buzzers do by themselves. Reply `{players, layout}`: everybody in direct
-mode and `{column: 24, ring: 4, dot: 1, keys: ["up","right","down","left","center"]}`
+mode and `{column: 21, ring: 8, dot: 1, keys: ["up","right","down","left","center"]}`
 (null before the gateway named it), plus `failed` when the gateway refused
 some players.
 

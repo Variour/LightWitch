@@ -219,7 +219,7 @@ test('round.start checks a scene', async () => {
     [{ inputs: { up: { do: 'adjust', by: 1 } }, value: { min: 1, max: 5 } }, 'exactly two keys'],
     [{ inputs: { up: { do: 'adjust', by: 1 }, down: { do: 'adjust', by: 1 } }, value: { min: 1, max: 5 } }, 'exactly two keys'],
     [{ inputs: adjust }, 'scene.value'],
-    [{ inputs: adjust, value: { min: 0, max: 40 } }, '24 steps'],
+    [{ inputs: adjust, value: { min: 0, max: 40 } }, '21 steps'],
     [{ inputs: choose, value: { min: 0, max: 4 } }, 'scene.value goes with adjust'],
     [{ inputs: { ...choose, center: { do: 'confirm' } } }, 'mixes'],
     [{ inputs: { up: { do: 'action', name: 'Joker!' } } }, 'name'],
@@ -347,8 +347,8 @@ test('the simulated gateway checks the new lines like the firmware', async () =>
   assert.deepEqual(await gw({ cmd: 'effect', targets: null, effect: 'flash', color: '#ffffff', ms: 3000 }), { code: 'bad_field', field: 'ms' });
   assert.deepEqual(await gw({ cmd: 'leds', n: a, dot: '#ffffff' }), { code: 'bad_phase', field: undefined });
   const on = await gw({ cmd: 'direct', n: a, on: true });
-  assert.deepEqual(on.ev.layout, { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] });
-  assert.deepEqual(await gw({ cmd: 'leds', n: a, ring: ['#ffffff', '#ffffff', '#ffffff', '#ffffff', '#ffffff'] }), { code: 'bad_field', field: 'ring' });
+  assert.deepEqual(on.ev.layout, { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] });
+  assert.deepEqual(await gw({ cmd: 'leds', n: a, ring: Array(9).fill('#ffffff') }), { code: 'bad_field', field: 'ring' });
   assert.deepEqual(await gw({ cmd: 'leds', n: a, keys: { center: '#ffffff' } }), { code: 'bad_field', field: 'keys' });
   assert.deepEqual((await gw({ cmd: 'leds', n: a, dot: '#ffffff' })).ev, { ns: 'game', ev: 'leds', id: t.bridge.link.nextId - 1, n: a });
 

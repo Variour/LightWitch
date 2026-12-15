@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputs, session, until } from './helpers.js';
 
-const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'center'] };
+const LAYOUT = { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'center'] };
 
 test('scene round: choose with show, result and reveal', async (t) => {
   const { hub, named } = await session(t, { named: 2 });

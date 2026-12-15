@@ -640,8 +640,8 @@ export class BridgeCore extends Emitter {
       const keys = r.answers ?? [];
       if (!isInt(slot) || slot < 1 || slot > 5 || (r.preset === 'choice' && !keys.includes(ANSWER_KEYS[slot - 1])))
         throw bad('correct must be one of the round\'s answers (1-5 or its key)');
-    } else if (!r.scale?.rainbow || !isInt(slot) || slot < 1 || slot > 24) {
-      throw bad('correct goes with choice rounds and rainbow scales (1-24)');
+    } else if (!r.scale?.rainbow || !isInt(slot) || slot < 1 || slot > 21) {
+      throw bad('correct goes with choice rounds and rainbow scales (1-21)');
     }
     return this._update({ phase: 'closed', correct: slot });
   }

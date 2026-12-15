@@ -224,7 +224,7 @@ function valueRange(value) {
   const { min, max, start } = value;
   if (!isInt(min) || min < 0 || min > 98) throw bad('scene.value.min must be 0-98');
   if (!isInt(max) || max <= min || max > 99) throw bad('scene.value.max must be above min and at most 99');
-  if (max - min + 1 > 24) throw bad('scene.value has at most 24 steps');
+  if (max - min + 1 > 21) throw bad('scene.value has at most 21 steps');
   if (start !== undefined && (!isInt(start) || start < min || start > max)) throw bad('scene.value.start must be min-max');
   return { min, max, start };
 }

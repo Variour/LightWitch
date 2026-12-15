@@ -71,7 +71,7 @@ A scene round takes one kind of input:
 - **buzz**: as the preset `buzz`, with `answering` and `winner` of
   `round.set`.
 - **adjust**: needs `scene.value`, `{min, max, start}`: `min` 0-98, `max`
-  above it and at most 99, at most 24 steps, `start` within them. The first
+  above it and at most 99, at most 21 steps, `start` within them. The first
   tap sets `start` plus or minus one, or without `start` the middle (Down
   the lower, Up the upper middle). Holding the key steps on. With `confirm`
   the value counts once the player presses the confirm key; with `center` as
@@ -106,7 +106,7 @@ bottom to top over a dark buzzer (`[]` keeps it dark in that state).
 
 | Field | Values |
 |---|---|
-| `zone` | `all`, `column` (24 LEDs on rev 1, 21 on rev 2), `ring` (around the buzz key: 4 corners on rev 1, 8 LEDs on rev 2), `dot` (status dot), `keys` (the LEDs of the keys bound in `inputs`); `all` is column, ring, dot and keys together |
+| `zone` | `all`, `column` (21 places from the bottom; rev 1 spreads them over its 24 LEDs), `ring` (8 places around the buzz key, clockwise from the top; rev 1 shows two on each of its 4 corners), `dot` (status dot), `keys` (the LEDs of the keys bound in `inputs`); `all` is column, ring, dot and keys together |
 | `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (1 Hz; its dark half shows the layers below), `bar` (column only, with `level`), `run` (a head runs up the column once per second), `timer` (column or ring: runs down over the `countdown` of [`round.set`](commands.md#roundset), in state `turn` over the player's answer time of `answering`; full without one) |
 | `color` | a palette name, a direction colour, `#rrggbb`, or a token below |
 | `level` | `bar` only: 0-1, or `"$value"` (adjust: (value − min + 1) / (max − min + 1) of the column for the player's own value, before the first tap the start value) |

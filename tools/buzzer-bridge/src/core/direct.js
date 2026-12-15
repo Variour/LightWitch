@@ -172,8 +172,8 @@ export class Direct {
     if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.set)`);
     const cmd = { ns: 'game', cmd: 'leds', n };
     if (args.fill !== undefined) cmd.fill = color(args.fill, 'fill');
-    if (args.column !== undefined) cmd.column = zone(args.column, 'column', 24);
-    if (args.ring !== undefined) cmd.ring = zone(args.ring, 'ring', 4);
+    if (args.column !== undefined) cmd.column = zone(args.column, 'column', 21);
+    if (args.ring !== undefined) cmd.ring = zone(args.ring, 'ring', 8);
     if (args.dot !== undefined) cmd.dot = color(args.dot, 'dot');
     if (args.keys !== undefined) {
       if (!isObj(args.keys)) throw bad(`keys must be an object of key (${LED_KEYS.join(', ')}) to colour`);

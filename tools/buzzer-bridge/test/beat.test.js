@@ -74,10 +74,10 @@ test('direct.set beat: the buzzer fills its column and rates each press against 
   await until(t, t0 + 500);
   const look = lookOf(t, a);
   assert.equal(look.moving, true, 'the look changes by itself');
-  assert.equal(lit(look.leds.column), 12, 'half the period: half the column');
+  assert.equal(lit(look.leds.column), 11, 'half the period: half the column');
   assert.equal(look.leds.column[0], '#00ffff');
-  const target = ['#000000', '#ffffff', '#ffffff', '#000000'];
-  assert.deepEqual(look.leds.ring, target, 'the picture below, the upper corners white as the target');
+  const target = ['#ffffff', '#ffffff', '#000000', '#000000', '#000000', '#000000', '#000000', '#ffffff'];
+  assert.deepEqual(look.leds.ring, target, 'the picture below, the places at the top white as the target');
 
   await until(t, t0 + 1040);
   assert.deepEqual(lookOf(t, a).leds.ring, target, 'no flash at the full moment');
@@ -88,7 +88,7 @@ test('direct.set beat: the buzzer fills its column and rates each press against 
   await until(t, t0 + 1970);
   assert.deepEqual(t.inputs('beat'), [{ player: a, key: 'buzz', offset: -40, period: 1000, rating: 'perfect', n: 2 }]);
   assert.deepEqual(t.inputs('key'), [{ player: a, key: 'buzz', edge: 'down' }], 'the edges come as well');
-  assert.deepEqual(lookOf(t, a).leds.ring, Array(4).fill('#00ff00'), 'the ring in the rating colour');
+  assert.deepEqual(lookOf(t, a).leds.ring, Array(8).fill('#00ff00'), 'the ring in the rating colour');
   t.bridge.sim.key(a, 'buzz', 'up');
   await until(t, t0 + 2100);
   t.bridge.sim.key(a, 'buzz', 'down');
@@ -100,7 +100,7 @@ test('direct.set beat: the buzzer fills its column and rates each press against 
   await until(t, t0 + 2610);
   assert.deepEqual(t.inputs('beat').at(-1), { player: a, key: 'buzz', offset: -400, period: 1000, rating: 'miss', n: 3 }, 'past the middle: the next full moment');
   t.bridge.sim.key(a, 'buzz', 'up');
-  assert.deepEqual(lookOf(t, a).leds.ring, Array(4).fill('#802800'), 'a miss in the orange red of a wrong answer');
+  assert.deepEqual(lookOf(t, a).leds.ring, Array(8).fill('#802800'), 'a miss in the orange red of a wrong answer');
   await until(t, t0 + 4100);
   t.bridge.sim.key(a, 'buzz', 'down');
   await until(t, t0 + 4110);
@@ -119,9 +119,9 @@ test('direct.set beat: a new period from the next full moment on, restart, keys,
   await until(t, t0 + 300);
   await t.run('direct.set', { players: [a], beat: { period: 500, color: 'white', perfect: 50, good: 120 } });
   await until(t, t0 + 600);
-  assert.equal(lit(lookOf(t, a).leds.column), 14, 'the filling column keeps its period');
+  assert.equal(lit(lookOf(t, a).leds.column), 13, 'the filling column keeps its period');
   await until(t, t0 + 1250);
-  assert.equal(lit(lookOf(t, a).leds.column), 12, 'the next one takes the new period');
+  assert.equal(lit(lookOf(t, a).leds.column), 11, 'the next one takes the new period');
   t.bridge.sim.key(a, 'buzz', 'down');
   await until(t, t0 + 1490);
   assert.deepEqual(t.inputs('beat').at(-1), { player: a, key: 'buzz', offset: -250, period: 500, rating: 'miss', n: 2 });
@@ -130,7 +130,7 @@ test('direct.set beat: a new period from the next full moment on, restart, keys,
   const t1 = t.clock.now();
   await t.run('direct.set', { players: [a], beat: { period: 400, color: 'red', perfect: 30, good: 80, keys: ['l1', 'r1'], restart: true } });
   await until(t, t1 + 200);
-  assert.equal(lit(lookOf(t, a).leds.column), 12, 'restart: the column starts again now');
+  assert.equal(lit(lookOf(t, a).leds.column), 11, 'restart: the column starts again now');
   assert.equal(lookOf(t, a).leds.column[0], '#ff0000');
   t.bridge.sim.key(a, 'buzz', 'down');
   t.bridge.sim.key(a, 'buzz', 'up');
@@ -158,10 +158,10 @@ test('direct.set beat: base and fill to the middle for a buzzer held sideways', 
   await t.run('direct.set', { players: [a], beat: { period: 1000, color: 'cyan', perfect: 50, good: 120, base: 25 } });
   const t0 = t.bridge.sim.devices.find((d) => d.n === a).beat.startAt;
   assert.deepEqual(lines.filter((c) => c.cmd === 'beat').at(-1), { ns: 'game', cmd: 'beat', n: a, period: 1000, color: '#00ffff', perfect: 50, good: 120, keys: ['buzz'], base: 25 });
-  // the base travels in 1/31 of the column: 25 % is 8/31, 6 of 24 LEDs
+  // the base travels in 1/31 of the column: 25 % is 8/31, 5.4 of 21 places, just after the start 6
   assert.equal(lit(lookOf(t, a).leds.column), 6, 'the base stays lit from the start');
   await until(t, t0 + 500);
-  assert.equal(lit(lookOf(t, a).leds.column), 15, 'half the period: halfway from the base to full');
+  assert.equal(lit(lookOf(t, a).leds.column), 13, 'half the period: halfway from the base to full');
   await until(t, t0 + 1010);
   assert.equal(lit(lookOf(t, a).leds.column), 6, 'the next period starts at the base again');
 
@@ -170,16 +170,16 @@ test('direct.set beat: base and fill to the middle for a buzzer held sideways', 
   assert.equal(lines.filter((c) => c.cmd === 'beat').at(-1).fill, 'center');
   await until(t, t1 + 10);
   let look = lookOf(t, a);
-  assert.equal(look.leds.column[11], '#ffffff', 'the middle is the target');
-  assert.equal(look.leds.column[12], '#ffffff');
-  assert.deepEqual(look.leds.ring, Array(4).fill('#000000'), 'the ring keeps the picture');
+  assert.equal(look.leds.column[10], '#ffffff', 'the middle is the target');
+  assert.equal(look.leds.column[11], '#000000');
+  assert.deepEqual(look.leds.ring, Array(8).fill('#000000'), 'the ring keeps the picture');
   await until(t, t1 + 500);
   look = lookOf(t, a);
   assert.deepEqual(look.leds.column.slice(0, 6), Array(6).fill('#00ffff'), 'from the one end');
-  assert.deepEqual(look.leds.column.slice(18), Array(6).fill('#00ffff'), 'and from the other');
+  assert.deepEqual(look.leds.column.slice(15), Array(6).fill('#00ffff'), 'and from the other');
   assert.equal(look.leds.column[8], '#000000');
   await until(t, t1 + 990);
-  assert.equal(lit(lookOf(t, a).leds.column), 24, 'full at the full moment');
+  assert.equal(lit(lookOf(t, a).leds.column), 21, 'full at the full moment');
   await until(t, t1 + 1000);
   t.bridge.sim.key(a, 'buzz', 'down');
   await until(t, t1 + 1010);
@@ -222,12 +222,12 @@ test('direct.set hold: the column fills while the key is held, then flashes whit
   await t.run('show', { player: a, pixels: { column: 'blue' } });
   assert.deepEqual((await t.run('direct.set', { players: [a], hold: { key: 'center', ms: 1000 } })).data.players, [a]);
   await t.tick(50);
-  assert.equal(lit(lookOf(t, a).leds.column), 24, 'the picture until the key goes down');
+  assert.equal(lit(lookOf(t, a).leds.column), 21, 'the picture until the key goes down');
   const t0 = t.clock.now();
   t.bridge.sim.key(a, 'enter', 'down');
   await until(t, t0 + 250);
   let col = lookOf(t, a).leds.column;
-  assert.deepEqual([lit(col), col[0], col[6]], [6, '#ffffff', '#000000'], 'white by default, dark above');
+  assert.deepEqual([lit(col), col[0], col[6]], [5, '#ffffff', '#000000'], 'white by default, dark above');
   await until(t, t0 + 1100);
   assert.ok(lookOf(t, a).leds.column.every((c) => c === '#ffffff'), 'full: white');
   await until(t, t0 + 1310);
@@ -239,7 +239,7 @@ test('direct.set hold: the column fills while the key is held, then flashes whit
   t.bridge.sim.key(a, 'l2', 'down');
   await until(t, t1 + 250);
   col = lookOf(t, a).leds.column;
-  assert.deepEqual([lit(col), col[0], col[12]], [12, '#ff4600', '#000000'], 'half held: half the column in orange, the rest dark');
+  assert.deepEqual([lit(col), col[0], col[12]], [11, '#ff4600', '#000000'], 'half held: half the column in orange, the rest dark');
   t.bridge.sim.key(a, 'l2', 'up');
   await t.tick(10);
   assert.ok(lookOf(t, a).leds.column.every((c) => c === '#0000ff'), 'let go early: nothing');
@@ -261,7 +261,7 @@ test('the hold covers the beat; effect.play flashes players in direct mode', asy
   t.bridge.sim.key(a, 'enter', 'down');
   await until(t, t0 + 500);
   const col = lookOf(t, a).leds.column;
-  assert.deepEqual([col[0], lit(col)], ['#ff00ff', 12]);
+  assert.deepEqual([col[0], lit(col)], ['#ff00ff', 11]);
   t.bridge.sim.key(a, 'enter', 'up');
   await t.tick(10);
   assert.equal(lookOf(t, a).leds.column[0], '#00ffff', 'the beat again');

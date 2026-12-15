@@ -208,7 +208,7 @@ test('round.start checks its arguments', async () => {
     [{ preset: 'choice', answers: 6 }, 'answers'],
     [{ preset: 'choice', answers: ['up', 'up'] }, 'answers'],
     [{ preset: 'buzz', anonymous: true }, 'anonymous'],
-    [{ preset: 'scale', min: 0, max: 40 }, '24 steps'],
+    [{ preset: 'scale', min: 0, max: 40 }, '21 steps'],
     [{ preset: 'move', answers: 2 }, 'answers'],
   ];
   for (const [args, word] of cases) {

@@ -144,21 +144,21 @@ export function buildRound(args) {
   return { fields, info };
 }
 
-// Scale fields: min-max at most 24 steps (0-99), red and green zones; or the
-// rainbow of 24 steps.
+// Scale fields: min-max at most 21 steps (0-99), red and green zones; or the
+// rainbow of 21 steps.
 function scaleFields(args, info) {
   if (args.display !== undefined && args.display !== 'zones' && args.display !== 'rainbow')
     throw bad('display must be zones or rainbow');
   if (args.display === 'rainbow') {
     for (const k of ['min', 'max', 'red', 'green']) if (args[k] !== undefined) throw bad(`${k} does not go with display rainbow`);
-    info.scale = { min: 1, max: 24, rainbow: true, start: null };
-    return { display: 'rainbow', min: 1, max: 24 };
+    info.scale = { min: 1, max: 21, rainbow: true, start: null };
+    return { display: 'rainbow', min: 1, max: 21 };
   }
   const min = args.min ?? 1;
   const max = args.max ?? 10;
   if (!isInt(min) || min < 0 || min > 98) throw bad('min must be 0-98');
   if (!isInt(max) || max <= min || max > 99) throw bad('max must be above min and at most 99');
-  if (max - min + 1 > 24) throw bad('a scale has at most 24 steps');
+  if (max - min + 1 > 21) throw bad('a scale has at most 21 steps');
   const third = Math.floor((max - min + 1) / 3);
   const red = args.red ?? min + Math.max(0, third - 1);
   const green = args.green ?? max - Math.max(0, third - 1);

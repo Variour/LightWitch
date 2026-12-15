@@ -49,17 +49,18 @@ buzzer firmware of this release take all of it, and the
 ## LED layout
 
 The reply's `layout`:
-`{"column": 24, "ring": 4, "dot": 1, "keys": ["up", "right", "down", "left", "center"]}`.
+`{"column": 21, "ring": 8, "dot": 1, "keys": ["up", "right", "down", "left", "center"]}`.
 Positions are as the board is built, held upright (USB-C at the top), and
 do not turn with the orientation. The layout is the same on every board:
-Buzzerboard rev 2 spreads the 24 column pixels over its 21 column LEDs and
-the 4 corners over its 8 ring LEDs (an LED between two corners shows their
-mean).
+the column has 21 places and the ring 8. Each board shows them on its own
+LEDs: Buzzerboard rev 2 has one LED per place; rev 1 spreads the 21 places
+over its 24 column LEDs and shows two ring places on each of its 4 corners
+(their mean).
 
 | Zone | Index |
 |---|---|
-| `column` | 0 at the bottom up to 23 at the top |
-| `ring` | the corners around the buzz key: 0 lower left, 1 upper left, 2 upper right, 3 lower right |
+| `column` | 0 at the bottom up to 20 at the top |
+| `ring` | the places around the buzz key, 45° apart: 0 at the top, then clockwise, 2 right, 4 at the bottom, 6 left. Rev 1: 0 and 1 upper right, 2 and 3 lower right, 4 and 5 lower left, 6 and 7 upper left |
 | `dot` | the status dot |
 | `keys` | the LEDs of `up`, `right`, `down`, `left`, `center` |
 
@@ -73,7 +74,7 @@ mean).
 - Each update is the whole picture: `fill` first, then the zones over it;
   LEDs it does not name are dark.
 - `fill`, `dot`: a colour. `column`, `ring`: a colour for the whole zone, or
-  a list from index 0 (up to 24 and 4 colours). `keys`: key to colour.
+  a list from index 0 (up to 21 and 8 colours). `keys`: key to colour.
 - Colours: the palette names and direction colours of
   [Scenes](scenes.md#display-sceneshow), or `#rrggbb`.
 - The bridge sends at most 20 updates per second per player. An update that
@@ -115,8 +116,8 @@ What the buzzer shows, over its picture:
 - The column fills over each period in `color`, from `base` to full: from
   the bottom, or with `"center"` from both ends to the middle. The buzzer
   keeps `base` in steps of 1/31 of the column.
-- The target lights white: with `"up"` the upper corners of the ring (1
-  and 2), with `"center"` the middle of the column until the fill reaches
+- The target lights white: with `"up"` the ring's places at the top (7, 0
+  and 1), with `"center"` the middle of the column until the fill reaches
   it; the ring then keeps the picture.
 - After each rated press the ring shows the rating for 220 ms: green
   (`perfect`), yellow (`good`), the orange red of a wrong answer (`miss`,

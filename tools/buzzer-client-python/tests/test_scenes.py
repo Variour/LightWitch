@@ -207,8 +207,8 @@ class DirectTest(BridgeTest):
         self.assertEqual(
             begun["layout"],
             {
-                "column": 24,
-                "ring": 4,
+                "column": 21,
+                "ring": 8,
                 "dot": 1,
                 "keys": ["up", "right", "down", "left", "center"],
             },
@@ -218,7 +218,7 @@ class DirectTest(BridgeTest):
 
         pixels = {
             "fill": "#000000",
-            "column": ["red"] * 24,
+            "column": ["red"] * 21,
             "ring": "blue",
             "dot": "#00ff00",
             "keys": {"center": "white"},

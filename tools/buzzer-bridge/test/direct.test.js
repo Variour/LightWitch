@@ -12,7 +12,7 @@ test('direct mode: begin, leds, raw keys, orientation, end', async () => {
   const [a, b] = named(t);
   const lead = t.players().find((p) => p.lead).number;
   const begin = await t.run('direct.set', { players: [a], on: true });
-  assert.deepEqual(begin.data, { players: [a], layout: { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'center'] } });
+  assert.deepEqual(begin.data, { players: [a], layout: { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'center'] } });
   assert.deepEqual(directs(t), [{ number: a, direct: true }]);
   assert.deepEqual((await t.run('state.get')).data.direct, [a]);
   assert.equal(lookOf(t, a).source, 'direct');
@@ -23,7 +23,7 @@ test('direct mode: begin, leds, raw keys, orientation, end', async () => {
   await t.tick(10);
   const px = lookOf(t, a).leds;
   assert.deepEqual(px.column.slice(0, 3), ['#ff0000', '#00ff00', '#0000ff']);
-  assert.deepEqual([px.ring, px.dot, px.keys], [['#ffffff', '#ffffff', '#ffffff', '#ffffff'], '#ff2896', { up: '#0000ff', right: '#0000ff', down: '#0000ff', left: '#0000ff', center: '#ffaa00' }]);
+  assert.deepEqual([px.ring, px.dot, px.keys], [Array(8).fill('#ffffff'), '#ff2896', { up: '#0000ff', right: '#0000ff', down: '#0000ff', left: '#0000ff', center: '#ffaa00' }]);
   await t.tick(100);
   await t.run('show', { player: a, pixels: { dot: 'red' } });
   await t.tick(10);

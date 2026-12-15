@@ -14,7 +14,7 @@ import { Beat, drawHold, RING_TOP } from './sim-beat.js';
 
 export const CAPS = ['beat', 'direct', 'scene', 'sound', 'tilt'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
-export const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
+export const LAYOUT = { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
 const OFF = '#000000';
 const RAW_UP_MS = 80; // sim.key: the key goes up this long after it went down
@@ -223,8 +223,8 @@ export function cmdLeds(sim, c) {
   if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
   if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
   if (c.fill !== undefined && !isHex(c.fill)) return sim._error(c, 'bad_field', 'fill must be #rrggbb', 'fill');
-  if (c.column !== undefined && !zoneOk(c.column, LAYOUT.column)) return sim._error(c, 'bad_field', 'column must be #rrggbb or a list of 1-24', 'column');
-  if (c.ring !== undefined && !zoneOk(c.ring, LAYOUT.ring)) return sim._error(c, 'bad_field', 'ring must be #rrggbb or a list of 1-4', 'ring');
+  if (c.column !== undefined && !zoneOk(c.column, LAYOUT.column)) return sim._error(c, 'bad_field', 'column must be #rrggbb or a list of 1-21', 'column');
+  if (c.ring !== undefined && !zoneOk(c.ring, LAYOUT.ring)) return sim._error(c, 'bad_field', 'ring must be #rrggbb or a list of 1-8', 'ring');
   if (c.dot !== undefined && !isHex(c.dot)) return sim._error(c, 'bad_field', 'dot must be #rrggbb', 'dot');
   if (c.keys !== undefined && (!isObj(c.keys) || !Object.entries(c.keys).every(([k, v]) => LED_KEYS.includes(k) && isHex(v))))
     return sim._error(c, 'bad_field', `keys: ${LED_KEYS.join(', ')} to #rrggbb`, 'keys');
@@ -501,7 +501,7 @@ function valueLevel(d, r) {
 }
 
 // The LEDs of a look ({column, ring, dot, keys}, #rrggbb or null for dark),
-// for drawing it: the layers bottom to top, a bar lights level · 24 LEDs.
+// for drawing it: the layers bottom to top, a bar lights level · 21 places.
 export function lookPixels(lk) {
   if (lk.leds) return lk.leds;
   const px = { column: Array(LAYOUT.column).fill(null), ring: Array(LAYOUT.ring).fill(null), dot: null, keys: {} };

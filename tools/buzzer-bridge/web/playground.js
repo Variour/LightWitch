@@ -179,8 +179,8 @@ async function renderBuzzers() {
   if (state.buzzersDirty) renderBuzzers();
 }
 
-// What a virtual buzzer shows, small: the column (bottom up), the ring
-// corners around the buzz key, the status dot and the five key LEDs.
+// What a virtual buzzer shows, small: the column (bottom up), the ring's 8
+// places around the buzz key, the status dot and the five key LEDs.
 // Patterns show as their colour; their names are in the tooltip.
 function lookHtml(b) {
   const look = b.look;
@@ -192,7 +192,7 @@ function lookHtml(b) {
   return `<div class="look${look.flash ? ' flash' : ''}"${look.flash ? ` style="outline-color:${look.flash}"` : ''} title="${patterns}">
     <div class="col">${[...px.column].reverse().map((c) => led(c)).join('')}</div>
     <div class="face">
-      <div class="ring">${led(px.ring[1])}${led(px.ring[2])}<b></b>${led(px.ring[0])}${led(px.ring[3])}</div>
+      <div class="ring">${[7, 0, 1, 6].map((k) => led(px.ring[k])).join('')}<b></b>${[2, 5, 4, 3].map((k) => led(px.ring[k])).join('')}</div>
       ${led(px.dot, 'dot')}
       <div class="keys">${['up', 'left', 'center', 'right', 'down'].map((k) => led(px.keys[k], k)).join('')}</div>
     </div>

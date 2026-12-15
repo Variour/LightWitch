@@ -38,9 +38,9 @@ the bridge reports it.
 
 | Option | Values | Default |
 |---|---|---|
-| `min`, `max` | 0-99, at most 24 steps | 1, 10 |
+| `min`, `max` | 0-99, at most 21 steps | 1, 10 |
 | `red`, `green` | the red zone ends at `red`, the green zone starts at `green` | thirds |
-| `display` | `zones` or `rainbow` (24 steps, min 1, max 24) | `zones` |
+| `display` | `zones` or `rainbow` (21 steps, min 1, max 21) | `zones` |
 | `via` | `keys` (Up and Down) or `tilt` (the buzzer's tilt) | `keys` |
 | `start` | the value the column shows before the first tap (`min`-`max`, zones and keys only) | the middle |
 | `confirm` | boolean: Up and Down set, center gives the value, center again takes it back | false |

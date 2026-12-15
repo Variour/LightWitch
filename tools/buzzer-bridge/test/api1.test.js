@@ -73,7 +73,7 @@ async function directGateway(direct) {
   assert.equal(t.players().length, 3);
   return t;
 }
-const LAYOUT = { column: 24, ring: 4, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
+const LAYOUT = { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const listReply = (c, failed, count = c.n.length - failed.length) => [{ ns: 'game', ev: 'direct', id: c.id, on: c.on, failed, count, layout: LAYOUT }];
 const oneReply = (c) => [{ ns: 'game', ev: 'direct', id: c.id, n: c.n, on: c.on, layout: LAYOUT }];
 const refuse = (c, code, field) => [{ ns: 'link', ev: 'error', id: c.id, code, refNs: 'game', refCmd: 'direct', ...(field ? { field } : {}), msg: code }];

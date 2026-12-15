@@ -124,7 +124,7 @@ in it, and their [`input`](events.md#input) events of type `key` carry it:
 `{"type": "key", "source": "buzzer", "round": 51234, "player": 4711, "anonymous": true, "key": "up", "mark": ["red", "blue"]}`
 
 - `mark` holds one colour or two of `red`, `green`, `yellow`, `blue`,
-  `magenta`, `cyan`. With two, the ring shows them on opposite corners:
+  `magenta`, `cyan`. With two, the ring shows them in opposite quarters:
   draw the figure in both.
 - The gateway gives each colour alone first, then pairs, unique in the round
   (21 marks), at random and in random order, so a mark says nothing about

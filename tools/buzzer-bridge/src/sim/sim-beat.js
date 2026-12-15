@@ -3,7 +3,7 @@
 // Participant.h, GameRender.h): the beat, the rating of presses against it,
 // and the hold. Times in ms of one clock; pure, no timers.
 
-export const RING_TOP = [1, 2]; // ring corners upper left and right: the beat's target, white
+export const RING_TOP = [7, 0, 1]; // ring places upper left, top, upper right: the beat's target, white
 const BASE_STEPS = 31; // the base travels in 1/31 of the column
 export const BEAT_RATED_MS = 220; // the ring in the rating colour after a press
 export const HOLD_DONE_MS = 300; // the column white once a hold is full
@@ -100,7 +100,7 @@ export class Beat {
   // What the beat shows at now: the share 0-1 of the column (of each half
   // with center) in its colour, from the base to full, and the rating
   // colour for the whole ring after a press (null: the picture's ring, with
-  // the upper corners white when the column fills upward, RING_TOP).
+  // the places at the top white when the column fills upward, RING_TOP).
   draw(now) {
     this.advance(now);
     const from = this.last ?? this.startAt;
