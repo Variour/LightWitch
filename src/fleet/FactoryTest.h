@@ -5,6 +5,7 @@
 
 #include "../game/GameConfig.h"
 #include "../game/GameTypes.h"
+#include "../game/LedZones.h"
 #include "FleetConfig.h"
 #include "FleetRender.h"
 
@@ -190,6 +191,7 @@ class FactoryTest {
                 return;
             case Key::Enter:
                 px[game::kLedEnter] = c;
+                if (game::kLedEnterTwin != game::kNoLed) px[game::kLedEnterTwin] = c;
                 return;
             default:
                 px[columnLed((uint8_t)(2 * ((uint8_t)k - (uint8_t)Key::L1)))] = c;

@@ -107,7 +107,7 @@ bottom to top over a dark buzzer (`[]` keeps it dark in that state).
 
 | Field | Values |
 |---|---|
-| `zone` | `all`, `column` (24 LEDs), `ring` (4 corners around the buzz key), `dot` (status dot), `keys` (the LEDs of the keys bound in `inputs`); `all` is column, ring, dot and keys together |
+| `zone` | `all`, `column` (24 LEDs on rev 1, 21 on rev 2), `ring` (around the buzz key: 4 corners on rev 1, 8 LEDs on rev 2), `dot` (status dot), `keys` (the LEDs of the keys bound in `inputs`); `all` is column, ring, dot and keys together |
 | `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (1 Hz; its dark half shows the layers below), `bar` (column only, with `level`), `run` (a head runs up the column once per second), `timer` (column or ring: runs down over the countdown of [`round.countdown`](commands.md#roundcountdown), in state `turn` over the player's answer time of [`round.answering`](commands.md#roundanswering); full without one) |
 | `color` | a palette name, a direction colour, `#rrggbb`, or a token below |
 | `level` | `bar` only: 0-1, or `"$value"` (adjust: (value − min + 1) / (max − min + 1) of the column for the player's own value, before the first tap the start value) |

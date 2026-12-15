@@ -46,7 +46,10 @@ the [simulator](simulator.md) has them.
 The reply's `layout`:
 `{"column": 24, "ring": 4, "dot": 1, "keys": ["up", "right", "down", "left", "center"]}`.
 Positions are as the board is built, held upright (USB-C at the top), and
-do not turn with the orientation:
+do not turn with the orientation. The layout is the same on every board:
+Buzzerboard rev 2 spreads the 24 column pixels over its 21 column LEDs and
+the 4 corners over its 8 ring LEDs (an LED between two corners shows their
+mean).
 
 | Zone | Index |
 |---|---|

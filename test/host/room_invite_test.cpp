@@ -96,7 +96,7 @@ void oldInvite() {
     hear(p, invite(100, 6, kGreen, 0x1111, 0), -50, 1000, kInviteLenNoRoom);
     assert(p.inviteVisible(1100));
     assert(p.inviteColor(1100) == room::kNone);
-    Rgb ring[4];
+    Rgb ring[kRingCount];
     assert(renderInviteOverlay(p, 1100, ring));
     assert(ring[0].r == 0 && ring[0].g == 0 && ring[0].b > 0);
     printf("  an older bridge's invite pulses blue\n");

@@ -90,6 +90,9 @@ static constexpr uint32_t kScaleCommitMs = 1000;
 // kScaleRepeatDelayMs once per kScaleRepeatMs.
 static constexpr uint32_t kScaleRepeatDelayMs = 400;
 static constexpr uint32_t kScaleRepeatMs = 120;
+// Buzzer API: a scale has at most 24 steps (max - min + 1), one per column
+// LED of rev 1. Rev 2 shows them on its 21 column LEDs in proportion.
+static constexpr uint8_t kScaleMaxSteps = 24;
 static constexpr uint32_t kRetryMinMs = 300;  // fixed v0: resend after 300-600 ms
 static constexpr uint32_t kRetryMaxMs = 600;
 static constexpr uint32_t kRetryCapMs = 2000;      // fixed v0: doubling up to 2 s
@@ -242,21 +245,51 @@ static constexpr uint32_t kTiltLineMs = 50;
 // firmware: layer pattern run, one run up the column per kShowRunMs.
 static constexpr uint32_t kShowRunMs = 1000;
 
-// ── LEDs (Buzzerboard rev A0) ────────────────────────────────────────────────
-// One chain of 34 SK6812MINI-E. Verified against the routed board
+// ── LEDs ─────────────────────────────────────────────────────────────────────
+// The Buzzerboard's LED chain, one SK6812MINI-E chain per board; chain index
+// = LEDn - 1. The column runs from LED1 at the bottom to the USB-C edge, the
+// ring runs clockwise from its lower left.
+#if defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+// Rev 2: 36 LEDs. Verified against buzzerboard 729aae0
+// (buzzerboard-rev2.kicad_pcb positions, gen/place_rev2.py ENTER_LEDS).
+static constexpr uint16_t kLedCount = 36;
+static constexpr uint8_t kScoreFirst = 0;  // LED1-21: score column, bottom to top
+static constexpr uint8_t kScoreCount = 21;
+// LED22-29: buzzer ring, lower left, left, upper left, top, upper right,
+// right, lower right, bottom.
+static constexpr uint8_t kRingCount = 8;
+static constexpr uint8_t kRingLeds[kRingCount] = {21, 22, 23, 24, 25, 26, 27, 28};
+static constexpr uint8_t kRingFirstClockwise = 3;  // the top
+static constexpr uint8_t kRingUpperFirst = 2;      // upper left, top, upper right
+static constexpr uint8_t kRingUpperCount = 3;
+static constexpr uint8_t kLedUp = 29;         // LED30
+static constexpr uint8_t kLedLeft = 30;       // LED31
+static constexpr uint8_t kStatusDot = 31;     // LED32: ENTER's window, the status dot
+static constexpr uint8_t kLedEnter = 32;      // LED33: ENTER's side LEDs, LED33 and
+static constexpr uint8_t kLedEnterTwin = 33;  // LED34, show the same
+static constexpr uint8_t kLedRight = 34;      // LED35
+static constexpr uint8_t kLedDown = 35;       // LED36
+#else
+// Rev 1 (rev A0): 34 LEDs. Verified against the routed board
 // (buzzerboard.kicad_pcb: LEDn DIN = LED_D(n-1), positions) and
-// hardware/gen/buzzer.py ROLES: chain index = LEDn - 1.
+// hardware/gen/buzzer.py ROLES.
 static constexpr uint16_t kLedCount = 34;
 static constexpr uint8_t kScoreFirst = 0;  // LED1-24: score column, bottom to top
 static constexpr uint8_t kScoreCount = 24;
 // LED25-28: buzzer ring corners (lower left, upper left, upper right, lower right).
-static constexpr uint8_t kRingLeds[4] = {24, 25, 26, 27};
-static constexpr uint8_t kStatusDot = 28;  // LED29: switch window, the status dot
-static constexpr uint8_t kLedUp = 29;      // LED30
-static constexpr uint8_t kLedLeft = 30;    // LED31
-static constexpr uint8_t kLedEnter = 31;   // LED32
-static constexpr uint8_t kLedRight = 32;   // LED33
-static constexpr uint8_t kLedDown = 33;    // LED34
+static constexpr uint8_t kRingCount = 4;
+static constexpr uint8_t kRingLeds[kRingCount] = {24, 25, 26, 27};
+static constexpr uint8_t kRingFirstClockwise = 2;  // the upper right
+static constexpr uint8_t kRingUpperFirst = 1;      // upper left, upper right
+static constexpr uint8_t kRingUpperCount = 2;
+static constexpr uint8_t kStatusDot = 28;       // LED29: switch window, the status dot
+static constexpr uint8_t kLedUp = 29;           // LED30
+static constexpr uint8_t kLedLeft = 30;         // LED31
+static constexpr uint8_t kLedEnter = 31;        // LED32
+static constexpr uint8_t kLedEnterTwin = 0xFF;  // none
+static constexpr uint8_t kLedRight = 32;        // LED33
+static constexpr uint8_t kLedDown = 33;         // LED34
+#endif
 
 // Brightness levels ("hell", "gedimmt" ~20 %, "schwach" ~5 %). The light's
 // brightness clamp and the driver's current budget still apply on top.

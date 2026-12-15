@@ -58,9 +58,8 @@ constexpr KeyPin kKeys[] = {
 constexpr uint8_t kI2cSdaPin = 22;  // module pin 28
 constexpr uint8_t kI2cSclPin = 23;  // module pin 29
 
-// 36 x SK6812MINI-E in one chain behind the SN74LV1T34 5 V buffer. Every
-// render path draws the rev 1 picture of game::kLedCount LEDs; main.cpp
-// shows it through Rev2LedDriver (led/Rev2Layout.h).
+// 36 x SK6812MINI-E in one chain behind the SN74LV1T34 5 V buffer
+// (game/GameConfig.h "LEDs").
 constexpr uint8_t kLedDataPin = 0;  // LED_DATA, module pin 12, R30 10k pull-down
 
 // LED current cap for the whole chain, on the same budget as rev 1 (below).
@@ -242,12 +241,6 @@ int boardBrightnessStep(uint8_t current, int direction) {
 }
 bool boardHasFallbackAp() { return !sDetected; }
 bool boardHasImu() { return sDetected; }
-
-#if BUZZERBOARD_REV2
-bool boardLedRev2Chain(uint8_t dataPin, uint16_t numLeds) {
-    return sDetected && dataPin == kLedDataPin && numLeds == kLedCount;
-}
-#endif
 
 // Every light: the Buzzerboard's LEDs all hang on the PMID rail.
 // On boost the LED rail (PMID behind PMID_GD) can drop for a moment while

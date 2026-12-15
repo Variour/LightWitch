@@ -26,9 +26,6 @@
 #include "events/EventLog.h"
 #include "led/Ws2801Driver.h"
 #include "led/Ws2812bDriver.h"
-#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
-#include "led/Rev2LedDriver.h"
-#endif
 #include "logging/Logger.h"
 #include "mesh/ChannelManager.h"
 #include "mesh/MeshManager.h"
@@ -110,10 +107,6 @@ static UsbDrive usbDrive;
 #endif
 
 static Ws2812bDriver _ws2812bPool[MAX_LIGHTS];
-#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
-// Rev 2's LED chain, drawn as the rev 1 picture (BoardProfile.h).
-static Rev2LedDriver _rev2Led;
-#endif
 static Ws2801Driver _ws2801Pool[MAX_LIGHTS];
 static LedDriver* _leds[MAX_LIGHTS] = {};
 static PatternRunner _runners[MAX_LIGHTS];
@@ -165,7 +158,7 @@ static meshnet::LinkChain linkChain;
 // Core frames, the network key and pairing (src/core/, docs/protocol.md).
 static core::Manager* coreManager = nullptr;  // makeLarge()
 static meshnet::LinkChain coreLinkChain;      // core, then mesh
-static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's 34 LEDs
+static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's game::kLedCount LEDs
 static bool meshTestShown = false;
 #endif
 static bool _otaActive = false;
@@ -188,7 +181,7 @@ static uint32_t _lastPatternTickMs = 0;
 #if FEATURE_GAME
 // A detected Buzzerboard outside a game session ticks its pattern and the
 // fleet displays at 100 Hz instead, so their dithered fades (led/Dither.h)
-// glide (Timo, 2026-11-10). A frame of its 34 LEDs takes about 1 ms on the
+// glide (Timo, 2026-11-10). A frame of its 34 or 36 LEDs takes about 1 ms on the
 // wire, and the RMT transfer waits without spinning. A session, participant
 // or bridge, and standby (LEDs off) stay at PATTERN_TICK_INTERVAL_MS.
 static constexpr uint32_t FLEET_TICK_INTERVAL_MS = 10;
@@ -959,29 +952,17 @@ void setup() {
             Logger::i("[led] light %u: WS2801 data=GPIO%d clock=GPIO%d leds=%u group=%u", i,
                       l.dataPin, l.clockPin, numLeds, l.groupId);
         } else {
-            uint16_t wireLeds = numLeds;
-#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
-            const bool rev2Chain = !_rev2Led.wrapped() && boardLedRev2Chain(l.dataPin, numLeds);
-            if (rev2Chain) wireLeds = led::rev2::kWireLeds;
-#endif
-            _ws2812bPool[i].setup(l.dataPin, wireLeds, l.colorOrder);
+            _ws2812bPool[i].setup(l.dataPin, numLeds, l.colorOrder);
             _ws2812bPool[i].begin();
             drv = &_ws2812bPool[i];
-            Logger::i("[led] light %u: WS2812B data=GPIO%d leds=%u group=%u", i, l.dataPin,
-                      wireLeds, l.groupId);
+            Logger::i("[led] light %u: WS2812B data=GPIO%d leds=%u group=%u", i, l.dataPin, numLeds,
+                      l.groupId);
 #ifdef BOARD_BUZZERBOARD
             if (uint8_t ms = boardLedDitherMs()) {
                 if (_ws2812bPool[i].startTemporalDither(ms))
                     Logger::i("[led] light %u: temporal dithering, frame every %u ms", i, ms);
                 else
                     Logger::e("[led] light %u: temporal dithering failed to start", i);
-            }
-#endif
-#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
-            if (rev2Chain) {
-                _rev2Led.wrap(drv);
-                drv = &_rev2Led;
-                Logger::i("[led] light %u: rev 2 chain, drawn as %u LEDs", i, numLeds);
             }
 #endif
         }
@@ -2179,7 +2160,7 @@ void loop() {
         if (meshTestLed && meshRouter->testActive() && !fleetManager.standby()) {
             // Mesh test: the device's place in the tree over everything else.
             game::Rgb px[game::kLedCount];
-            meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardA0Zones, now, px);
+            meshnet::renderMeshTest(*meshRouter, game::kBuzzerboardZones, now, px);
             uint8_t lvl = showLevel();
             for (uint16_t i = 0; i < game::kLedCount; i++)
                 meshTestLed->setPixel(i, scaleToLevel(px[i].r, lvl), scaleToLevel(px[i].g, lvl),

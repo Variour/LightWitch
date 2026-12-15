@@ -1416,7 +1416,7 @@ class Link : public Bridge::Listener {
                 _badField(id, cmd, "max", "max must be > min and <= 99");
                 return false;
             }
-            if (mx - mn + 1 > kScoreCount) {
+            if (mx - mn + 1 > kScaleMaxSteps) {
                 _badField(id, cmd, "max", "max - min + 1 must be <= 24");
                 return false;
             }
@@ -1971,8 +1971,8 @@ class Link : public Bridge::Listener {
                 d["n"] = n;
                 d["on"] = on.as<bool>();
                 JsonObject l = d["layout"].to<JsonObject>();
-                l["column"] = kScoreCount;
-                l["ring"] = 4;
+                l["column"] = kDirectColumn;
+                l["ring"] = kDirectRing;
                 l["dot"] = 1;
                 JsonArray keys = l["keys"].to<JsonArray>();
                 for (Key k : kLitKeys) keys.add(kKeyNames[(uint8_t)k]);
@@ -2021,8 +2021,8 @@ class Link : public Bridge::Listener {
             for (uint8_t i = 1; i < kDirectPixels; i++) memcpy(px[i], px[0], 3);
         }
         static constexpr const char* kZoneNames[] = {"column", "ring", "dot"};
-        static constexpr uint8_t kFirst[] = {0, kScoreCount, kScoreCount + 4};
-        static constexpr uint8_t kCount[] = {kScoreCount, 4, 1};
+        static constexpr uint8_t kFirst[] = {0, kDirectColumn, kDirectColumn + kDirectRing};
+        static constexpr uint8_t kCount[] = {kDirectColumn, kDirectRing, 1};
         for (uint8_t z = 0; z < 3; z++) {
             JsonVariantConst v = o[kZoneNames[z]];
             if (!v.isUnbound() && !_zonePixels(v, px + kFirst[z], kCount[z]))
@@ -2037,7 +2037,8 @@ class Link : public Bridge::Listener {
                     int k = -1;
                     for (uint8_t i = 0; i < 5; i++)
                         if (strcmp(kv.key().c_str(), kKeyNames[(uint8_t)kLitKeys[i]]) == 0) k = i;
-                    if (k < 0 || !_rgb(kv.value(), px[kScoreCount + 5 + k])) ok = false;
+                    if (k < 0 || !_rgb(kv.value(), px[kDirectColumn + kDirectRing + 1 + k]))
+                        ok = false;
                 }
             if (!ok)
                 return _badField(id, "leds", "keys",

@@ -62,6 +62,11 @@ A round names its inputs and one rule per input group.
 
 - **Zones** from the board profile: `column`, `ring`, `dot`, `keys` (per
   logical key, follows orientation). A lamp has one zone `all`.
+  Buzzerboard rev 1: a column of 24 LEDs, 4 ring corners, the dot in the
+  switch window, one LED per key. Rev 2: a column of 21 LEDs, 8 ring LEDs
+  (the corners and one between each two), the dot in ENTER's window, ENTER
+  lit by its two side LEDs. Every picture is drawn on the board's own zones
+  (`src/game/GameConfig.h` "LEDs").
 - **Effects** per zone: `off`, `fill`, `bar` (n of m steps, reading
   direction), `pulse`, `blink` (max 3 Hz), `run` (head up the column),
   `timer` (runs down over the turn time, colour fades).
@@ -304,8 +309,8 @@ colour, windows and keys at once. The bridge starts `beatGen` at a random
 value per device and session.
 
 **Beat.** The column fills from the bottom over each period and is full at
-the full moment. The upper ring corners light white as its target while the
-beat runs. A press of a key in `beatKeys` belongs to the nearer full moment
+the full moment. The ring LEDs above the buzz key light white as its target
+while the beat runs. A press of a key in `beatKeys` belongs to the nearer full moment
 (the midpoint between two counts to the later one). The first press for a full moment is perfect
 within `perfect`, good within `good`, else miss; every further press for
 it is double. The ring shows the rating for 220 ms: green, yellow, or the
@@ -390,7 +395,8 @@ the column from where it starts in reading direction: `level` of it, or
 before the first tap). `run` sends a head up the column once per second over
 the layers below. `timer` shows the share left of the console's countdown,
 or of the device's own answer time while it answers, on the column or as
-ring corners clockwise from the upper right; full without one. `$choice`
+ring LEDs clockwise from the top (rev 1: corners from the upper right); full
+without one. `$choice`
 takes the direction colour of the own answer's key (no own answer: the layer
 draws nothing), `$key` each key in its direction colour. Zone `keys` lights
 the round's keys among up, right, down, left and enter, all five in a look;

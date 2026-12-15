@@ -430,10 +430,14 @@ static constexpr size_t kQuizDirectHeadLen = offsetof(QuizDirectMsg, targets);
 static_assert(kQuizDirectHeadLen == 15, "QuizDirectMsg layout");
 static_assert(sizeof(QuizDirectMsg) == 140, "QuizDirectMsg layout");
 
-// Pixels of QuizLeds, in the device's own frame: the column from LED1
-// (bottom), the ring corners (lower left, upper left, upper right, lower
-// right), the status dot, then the keys of kLitKeys.
-static constexpr uint8_t kDirectPixels = kScoreCount + 4 + 1 + 5;
+// Pixels of QuizLeds, in the device's own frame, in the layout of rev 1 on
+// every board: the column from LED1 (bottom), the ring corners (lower left,
+// upper left, upper right, lower right), the status dot, then the keys of
+// kLitKeys. Rev 2 spreads column and ring over its own LEDs (GameRender.h
+// renderDirect()).
+static constexpr uint8_t kDirectColumn = 24;
+static constexpr uint8_t kDirectRing = 4;
+static constexpr uint8_t kDirectPixels = kDirectColumn + kDirectRing + 1 + 5;
 
 // Bridge -> one device in direct mode: its picture (link `game leds`), at
 // once and after each QuizState.

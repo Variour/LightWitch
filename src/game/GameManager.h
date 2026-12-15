@@ -72,7 +72,7 @@ class GameManager {
 #endif
 
     // The light the session renders on: the first one with the Buzzerboard's
-    // 34 LEDs.
+    // game::kLedCount LEDs.
     void setLight(LedDriver* led, uint16_t ledCount) {
         if (!_led && ledCount == game::kLedCount) _led = led;
     }
@@ -420,10 +420,10 @@ class GameManager {
     // light's config so the pattern repaints the ring.
     Overlay renderOverlay(uint32_t now) {
         if (!_led) return Overlay::None;
-        game::Rgb ring[4];
+        game::Rgb ring[game::kRingCount];
         if (game::renderInviteOverlay(_participant, now, ring)) {
             uint8_t lvl = showLevel();
-            for (uint8_t i = 0; i < 4; i++)
+            for (uint8_t i = 0; i < game::kRingCount; i++)
                 _led->setPixelFine(game::kRingLeds[i], scaleToLevelFine(ring[i].r, lvl),
                                    scaleToLevelFine(ring[i].g, lvl),
                                    scaleToLevelFine(ring[i].b, lvl));

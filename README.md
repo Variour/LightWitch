@@ -123,7 +123,7 @@ After reboot the device joins your WiFi and is reachable at **http://\<devicenam
 
 ## Buzzerboard (quiz buzzer)
 
-The Buzzerboard is a handheld quiz buzzer: ESP32-C5, a BQ25628 charger with two 18650 cells, 34 LEDs and 11 keys (BUZZ, a D-pad with ENTER, L1, L2, R1, R2, POWER). Its board design files are not in this repository.
+The Buzzerboard is a handheld quiz buzzer: ESP32-C5, a BQ25628 charger with two 18650 cells, 34 LEDs and 11 keys (BUZZ, a D-pad with ENTER, L1, L2, R1, R2, POWER). Rev 2 has an ESP32-C6, 36 LEDs (a column of 21, 8 around BUZZ) and a piezo; its firmware is the `esp32c6` build. Its board design files are not in this repository.
 
 **Install:** flash the ESP32-C5 files from a release as described [above](#first-install-from-a-github-release-no-tools-required), after one **Erase Flash**. At boot the firmware finds the board by its charger and sets up keys, LEDs and charging on its own; there is nothing to configure in the web UI.
 

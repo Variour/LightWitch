@@ -8,8 +8,9 @@
 #include "LedZones.h"
 #include "Participant.h"
 
-// Turns the participant's state into the 34 Buzzerboard LEDs (round format
-// v0, "Verhalten am Gerät"). Plain C++, no driver access.
+// Turns the participant's state into the Buzzerboard's LEDs (round format
+// v0, "Verhalten am Gerät"): 34 on rev 1, 36 on rev 2 (GameConfig.h "LEDs").
+// Plain C++, no driver access.
 //
 // Orientation (firmware spec "Lage v0"): colours belong to logical keys;
 // each lights the physical key that gives that input in the orientation
@@ -21,7 +22,7 @@
 namespace game {
 
 // The zones this module draws on.
-static constexpr const LedZones& kZones = kBuzzerboardA0Zones;
+static constexpr const LedZones& kZones = kBuzzerboardZones;
 
 // LED of a logical key (round key slot) in orientation l.
 inline uint8_t logicalLed(Lage l, Key logical) {
@@ -66,12 +67,13 @@ inline Rgb chosenKeyRgb(const Participant& p, Rgb c, uint32_t now) {
 
 // Ring overlay over the normal light pattern while an invite is visible, in
 // the colour of the room a buzz press joins (owner, 2026-12-10; blue for an
-// invite without one). Returns false (and leaves ring untouched) when there
-// is nothing to show.
-inline bool renderInviteOverlay(const Participant& p, uint32_t now, Rgb* ring4) {
+// invite without one). ring takes kZones.ringCount colours in kZones.ring
+// order. Returns false (and leaves ring untouched) when there is nothing to
+// show.
+inline bool renderInviteOverlay(const Participant& p, uint32_t now, Rgb* ring) {
     if (p.state() != Participant::State::Normal || !p.inviteVisible(now)) return false;
     Rgb c = scaleRgb(colorRgb(room::shown(p.inviteColor(now))), pulseLevel(now));
-    for (uint8_t i = 0; i < 4; i++) ring4[i] = c;
+    for (uint8_t i = 0; i < kZones.ringCount; i++) ring[i] = c;
     return true;
 }
 
@@ -167,6 +169,32 @@ inline void renderAnswering(const Participant& p, uint32_t now, Rgb* px) {
     }
 }
 
+// Column LED of rainbow step s (0 = step 1): step s on a column of
+// kRainbowSteps LEDs, else the nearest LED in proportion.
+inline uint8_t rainbowLed(uint8_t s) {
+    const uint8_t n = kZones.columnCount;
+    if (n >= kRainbowSteps) return s;
+    return (uint8_t)((s * (n - 1) + (kRainbowSteps - 1) / 2) / (kRainbowSteps - 1));
+}
+
+// The rainbow colour of column LED n: step n on a column of kRainbowSteps
+// LEDs, else the nearest step in proportion.
+inline Rgb rainbowAt(uint8_t n) {
+    const uint8_t c = kZones.columnCount;
+    if (c >= kRainbowSteps) return kRainbow[n < kRainbowSteps ? n : kRainbowSteps - 1];
+    return kRainbow[(n * (kRainbowSteps - 1) + (c - 1) / 2) / (c - 1)];
+}
+
+// Column LEDs that show step k (1 = the first) of a scale with steps steps:
+// the same number of LEDs for every step, the rest stays dark (proposal 3).
+// With more steps than column LEDs (22-24 on rev 2) in proportion, at least
+// one.
+inline uint8_t scaleFill(uint8_t k, uint8_t steps) {
+    uint8_t per = (uint8_t)(kZones.columnCount / steps);
+    if (per) return (uint8_t)(per * k);
+    return (uint8_t)(((uint16_t)k * kZones.columnCount + steps - 1) / steps);
+}
+
 // A scale of 24 steps in the rainbow colours (owner, 2026-11-10; step 1
 // where the column starts in reading direction). Open: the whole column
 // shows the rainbow at kLevelDimmed and the chosen step shows like a chosen
@@ -174,24 +202,27 @@ inline void renderAnswering(const Participant& p, uint32_t now, Rgb* px) {
 // ring in its colour. Result (`correct`): the right step pulses between
 // white and its colour. On the right step the device celebrates, then the
 // ring stays green; one step off the own step shows in its colour and the
-// ring pulses once; further off the own step shows in kWrongRgb.
+// ring pulses once; further off the own step shows in kWrongRgb. Rev 2 shows
+// the 24 steps on its 21 column LEDs (rainbowLed()).
 inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
     bool rev = columnReversed(l);
     uint8_t val = p.value();
     int own = val != kNoValue && val >= 1 && val <= kRainbowSteps ? val - 1 : -1;
-    for (uint8_t n = 0; n < kRainbowSteps && n < kZones.columnCount; n++)
-        px[kZones.columnLed(n, rev)] = scaleRgb(kRainbow[n], kLevelDimmed);
+    for (uint8_t n = 0; n < kZones.columnCount; n++)
+        px[kZones.columnLed(n, rev)] = scaleRgb(rainbowAt(n), kLevelDimmed);
     if (r.phase == Phase::Closed && r.correct >= 1 && r.correct <= kRainbowSteps) {
         int right = r.correct - 1;
         int off = own < 0 ? 0xFF : (own > right ? own - right : right - own);
         uint32_t t = now - r.resultMs;
         if (off == 0 && t < kCelebrateMs) return renderCelebration(t, rev, px);
-        px[kZones.columnLed((uint8_t)right, rev)] =
-            blendRgb(colorRgb(Color::White), kRainbow[right], softPulse(t, kPulsePeriodMs, 0, 255));
+        // The right step over the own one where both share an LED (rev 2).
         if (own >= 0 && off > 0)
-            px[kZones.columnLed((uint8_t)own, rev)] = off == 1 ? kRainbow[own] : kWrongRgb;
+            px[kZones.columnLed(rainbowLed((uint8_t)own), rev)] =
+                off == 1 ? kRainbow[own] : kWrongRgb;
+        px[kZones.columnLed(rainbowLed((uint8_t)right), rev)] =
+            blendRgb(colorRgb(Color::White), kRainbow[right], softPulse(t, kPulsePeriodMs, 0, 255));
         if (off == 0)
             fillRing(kZones, px, colorRgb(Color::Green));
         else if (off == 1 && t < kCelebrateRunMs)
@@ -206,7 +237,7 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
         if (p.confirmEnter() && own >= 0) px[logicalLed(l, Key::Enter)] = freeKeyRgb();
     }
     if (own < 0) return;
-    px[kZones.columnLed((uint8_t)own, rev)] = chosenKeyRgb(p, kRainbow[own], now);
+    px[kZones.columnLed(rainbowLed((uint8_t)own), rev)] = chosenKeyRgb(p, kRainbow[own], now);
     if (p.confirmed()) fillRing(kZones, px, kRainbow[own]);
 }
 
@@ -240,11 +271,10 @@ inline void renderTilt(const Participant& p, Rgb* px) {
     uint8_t at;
     if (r.rainbow && val >= 1 && val <= kRainbowSteps) {
         c = kRainbow[val - 1];
-        at = (uint8_t)(val - 1);
+        at = rainbowLed((uint8_t)(val - 1));
     } else {
         c = colorRgb(zoneColor(r, val));
-        uint8_t per = (uint8_t)(kZones.columnCount / (r.max - r.min + 1));
-        at = (uint8_t)(per * (val - r.min + 1) - 1);
+        at = (uint8_t)(scaleFill((uint8_t)(val - r.min + 1), (uint8_t)(r.max - r.min + 1)) - 1);
     }
     fillColumn(kZones, px, kZones.columnCount, scaleRgb(c, kLevelDimmed), rev);
     px[kZones.columnLed(at, rev)] = colorRgb(Color::White);
@@ -306,16 +336,13 @@ inline void renderReview(const Participant& p, Rgb* px) {
     }
 }
 
-// A colour mark on the ring (QuizMarksMsg): colour A on the lower left and
-// upper right corner, colour B on the other two.
+// A colour mark on the ring (QuizMarksMsg): colours A and B take turns
+// around the ring from A on the lower left. Rev 1: A on the lower left and
+// upper right corner, B on the other two.
 inline void renderMark(uint8_t mark, uint8_t level, Rgb* px) {
     Rgb a = scaleRgb(colorRgb(markColorA(mark)), level);
     Rgb b = scaleRgb(colorRgb(markColorB(mark)), level);
-    // kZones.ring: lower left, upper left, upper right, lower right.
-    px[kZones.ring[0]] = a;
-    px[kZones.ring[1]] = b;
-    px[kZones.ring[2]] = a;
-    px[kZones.ring[3]] = b;
+    for (uint8_t i = 0; i < kZones.ringCount; i++) px[kZones.ring[i]] = i % 2 ? b : a;
 }
 
 // An avatar's look on the column (owner, 2026-12-08: the figure's colours
@@ -463,31 +490,23 @@ inline void renderMove(const Participant& p, uint32_t now, Rgb* px) {
     }
 }
 
-// kZones.ring (lower left, upper left, upper right, lower right) clockwise
-// from the upper right.
-static constexpr uint8_t kRingClockwise[4] = {2, 3, 0, 1};
-
-// The first lit ring corners clockwise from the upper right, in c.
-inline void ringCorners(uint8_t lit, Rgb c, Rgb* px) {
-    for (uint8_t i = 0; i < lit && i < 4; i++) px[kZones.ring[kRingClockwise[i]]] = c;
-}
-
 // The round's clock on the ring (SYSTEM.md v7): while the console's countdown
-// runs, ceil(4 * left / duration) corners clockwise from the upper right,
-// else all four, in c.
+// runs, ceil(ringCount * left / duration) ring LEDs clockwise from the top
+// (rev 1: corners from the upper right), else the whole ring, in c.
 inline void renderRingClock(const Participant& p, uint32_t now, Rgb c, Rgb* px) {
     const Participant::Round& r = p.round();
-    uint8_t lit = 4;
+    const uint8_t n = kZones.ringCount;
+    uint8_t lit = n;
     if (r.answering == 0 && r.answerMs != 0 && r.deadlineKnown) {
         int32_t left = (int32_t)(r.deadline - now);
-        lit = left <= 0 ? 0 : (uint8_t)((4 * (uint32_t)left + r.answerMs - 1) / r.answerMs);
+        lit = left <= 0 ? 0 : (uint8_t)((n * (uint32_t)left + r.answerMs - 1) / r.answerMs);
     }
-    ringCorners(lit, c, px);
+    ringClockwise(kZones, px, lit, c);
 }
 
-// One ring corner after the other, clockwise, once per kWrongWaveMs.
+// One ring LED after the other, clockwise, once around per kWrongWaveMs.
 inline void renderRingWave(uint32_t t, Rgb c, Rgb* px) {
-    px[kZones.ring[kRingClockwise[(t * 4 / kWrongWaveMs) % 4]]] = c;
+    px[kZones.ringClockwise((uint8_t)((t % kWrongWaveMs) * kZones.ringCount / kWrongWaveMs))] = c;
 }
 
 // Choice round (owner, 2026-11-18, SYSTEM.md "Entscheidungen v7"; colours
@@ -568,10 +587,11 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
 // will take, once per kLageOfferRunMs; Enter pulses white.
 inline void renderLageOffer(const Participant& p, Lage offer, uint32_t now, Rgb* px) {
     LageAnimPlan plan = lageAnimPlan(p.inputLage(), offer);
-    uint32_t step = (now * 4 / kLageOfferRunMs) % 4;
-    uint8_t i = plan.dir > 0 ? (uint8_t)step : (uint8_t)(3 - step);
+    const uint8_t n = kZones.ringCount;
+    uint8_t step = (uint8_t)((now % kLageOfferRunMs) * n / kLageOfferRunMs);
+    uint8_t i = plan.dir > 0 ? step : (uint8_t)(n - 1 - step);
     fillRing(kZones, px, Rgb{});
-    px[kZones.ring[kRingClockwise[i]]] = colorRgb(Color::White);
+    px[kZones.ringClockwise(i)] = colorRgb(Color::White);
     px[kZones.keyLed(Key::Enter)] =
         scaleRgb(colorRgb(Color::White), softPulse(now, kPulsePeriodMs, kLevelFaint, kLevelBright));
 }
@@ -685,7 +705,8 @@ inline void renderLayer(const Participant& p, const ShowLayer& y, bool inRound, 
             return columnHead(kZones, px, now, kShowRunMs, c, rev);
         case ShowPattern::Timer: {
             float f = clockLeft(p, now);
-            if (zone == ShowZone::Ring) return ringCorners((uint8_t)ceilf(4.0f * f), c, px);
+            if (zone == ShowZone::Ring)
+                return ringClockwise(kZones, px, (uint8_t)ceilf(kZones.ringCount * f), c);
             return columnLevel(kZones, px, f * kZones.columnCount, c, rev);
         }
         case ShowPattern::Blink:
@@ -759,23 +780,56 @@ inline Rgb beatRatingRgb(BeatRating r) {
     }
 }
 
-// The ring corners above the buzz key (upper left, upper right): the target
-// of the beat.
-static constexpr uint8_t kRingTop[2] = {1, 2};
+// The direct column's kDirectColumn pixels (from LED1) on the column: each
+// LED the mean of the pixels it covers.
+inline void renderDirectColumn(const uint8_t* d, Rgb* px) {
+    const uint32_t n = kZones.columnCount;
+    for (uint32_t j = 0; j < n; j++) {
+        // In 1/n of a pixel: LED j covers [lo, hi), pixel i [i * n, (i + 1) * n).
+        uint32_t lo = j * kDirectColumn, hi = (j + 1) * kDirectColumn;
+        uint32_t sum[3] = {0, 0, 0};
+        for (uint32_t i = lo / n; i < kDirectColumn && i * n < hi; i++) {
+            uint32_t a = lo > i * n ? lo : i * n;
+            uint32_t b = hi < (i + 1) * n ? hi : (i + 1) * n;
+            for (uint8_t c = 0; c < 3; c++) sum[c] += (b - a) * d[3 * i + c];
+        }
+        px[kZones.columnLed((uint8_t)j, false)] = {
+            (uint8_t)((sum[0] + kDirectColumn / 2) / kDirectColumn),
+            (uint8_t)((sum[1] + kDirectColumn / 2) / kDirectColumn),
+            (uint8_t)((sum[2] + kDirectColumn / 2) / kDirectColumn)};
+    }
+}
+
+// The direct ring's kDirectRing corners (from the lower left, clockwise) on
+// the ring: a corner on its own LED, an LED between two corners (rev 2) their
+// mean.
+inline void renderDirectRing(const uint8_t* d, Rgb* px) {
+    const uint32_t n = kZones.ringCount;
+    for (uint32_t j = 0; j < n; j++) {
+        uint32_t pos = j * kDirectRing;  // in 1/n of a corner
+        uint32_t c0 = pos / n, f = pos % n, c1 = (c0 + 1) % kDirectRing;
+        auto mix = [&](uint8_t ch) {
+            return (uint8_t)((d[3 * c0 + ch] * (n - f) + d[3 * c1 + ch] * f + n / 2) / n);
+        };
+        px[kZones.ring[j]] = {mix(0), mix(1), mix(2)};
+    }
+}
 
 // Direct mode: the pixels of QuizLeds in the device's own frame; over them
 // the beat (column and ring) and over that the hold (column). While the beat
-// fills upward the upper ring corners light white as the target the column
+// fills upward the upper ring LEDs light white as the target the column
 // fills toward (owner, 2026-12-08: no flash of the whole ring at the full
 // moment); filling to the middle, the middle of the column is the target
 // and the ring keeps the picture. A press shows its rating on the whole ring.
+// QuizLeds keeps the rev 1 layout; rev 2 spreads its column and ring over
+// its own LEDs (renderDirectColumn(), renderDirectRing()).
 inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
-    static_assert(kDirectPixels == kZones.columnCount + 4 + 1 + 5, "QuizLeds pixel order");
+    static_assert(kDirectPixels == kDirectColumn + kDirectRing + 1 + 5, "QuizLeds pixel order");
     const uint8_t* d = p.directPixels();
     auto set = [&](uint8_t led, uint8_t i) { px[led] = {d[3 * i], d[3 * i + 1], d[3 * i + 2]}; };
-    uint8_t i = 0;
-    for (uint8_t n = 0; n < kZones.columnCount; n++) set(kZones.columnLed(n, false), i++);
-    for (uint8_t c = 0; c < 4; c++) set(kZones.ring[c], i++);
+    renderDirectColumn(d, px);
+    renderDirectRing(d + 3 * kDirectColumn, px);
+    uint8_t i = kDirectColumn + kDirectRing;
     set(kZones.dot, i++);
     for (Key k : kLitKeys) set(kZones.keyLed(k), i++);
 
@@ -791,7 +845,8 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
         if (b.ringRating(now, r))
             fillRing(kZones, px, beatRatingRgb(r));
         else if (!b.center())
-            for (uint8_t c : kRingTop) px[kZones.ring[c]] = colorRgb(Color::White);
+            for (uint8_t c = 0; c < kZones.ringUpperCount; c++)
+                px[kZones.ring[kZones.ringUpperFirst + c]] = colorRgb(Color::White);
     }
     uint16_t hold = p.holdFill(now, kZones.columnCount);
     if (hold == Participant::kHoldDone)
@@ -908,10 +963,9 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
                 uint8_t shown = val != kNoValue ? val : p.scaleStart();
                 if (shown != kNoValue && r.max >= r.min && shown >= r.min) {
                     uint8_t steps = (uint8_t)(r.max - r.min + 1);
-                    uint8_t per = (uint8_t)(kZones.columnCount / steps);  // proposal 3
-                    Color zone = zoneColor(r, shown);                     // proposal 4
+                    Color zone = zoneColor(r, shown);  // proposal 4
                     fillColumn(
-                        kZones, px, (uint8_t)(per * (shown - r.min + 1)),
+                        kZones, px, scaleFill((uint8_t)(shown - r.min + 1), steps),
                         scaleRgb(colorRgb(zone), val != kNoValue ? inputLevel : kLevelBright), rev);
                     if (p.confirmed()) fillRing(kZones, px, colorRgb(zone));
                 }
@@ -985,6 +1039,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px) 
 inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px) {
     renderParticipantState(p, now, px);
     if (p.roomFlashOn(now) && !p.direct()) fillRing(kZones, px, colorRgb((Color)p.roomColor()));
+    showTwin(kZones, px);
 }
 
 }  // namespace game

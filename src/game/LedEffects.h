@@ -44,7 +44,12 @@ inline void allOff(const LedZones& z, Rgb* px) {
 }
 
 inline void fillRing(const LedZones& z, Rgb* px, Rgb c) {
-    for (uint8_t i : z.ring) px[i] = c;
+    for (uint8_t i = 0; i < z.ringCount; i++) px[z.ring[i]] = c;
+}
+
+// The first lit ring LEDs clockwise from the top, in c.
+inline void ringClockwise(const LedZones& z, Rgb* px, uint8_t lit, Rgb c) {
+    for (uint8_t i = 0; i < lit && i < z.ringCount; i++) px[z.ringClockwise(i)] = c;
 }
 
 // Bar: the first count column LEDs in reading direction.

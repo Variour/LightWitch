@@ -816,7 +816,8 @@ without a choice.
   the device's last questions on its column, one LED per question: the
   oldest where the column starts in reading direction (LED1 in `hochkant`),
   the newest on top. Letting go shows the normal display again. With more
-  questions than the 24 LEDs of the column it shows the newest 24. In an
+  questions than the column has LEDs (24 on rev 1, 21 on rev 2) it shows
+  the newest of them. In an
   open round, and on the race device that answers, the centre key works as
   before. While the device offers a new orientation (hold `waehlen`), the
   centre key only takes it when let go, and the review does not show. The
@@ -850,7 +851,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, all four corners, or ceil(4 · left / ms) corners clockwise from the upper right while a `countdown` runs | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
+| `choice` | answer keys white at 40 %; the ring is the clock: white, the whole ring, or ceil(n · left / ms) of its n LEDs clockwise from the top while a `countdown` runs (rev 1: 4 corners from the upper right, rev 2: 8 LEDs) | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
 | `scale` | Up and Down white at 40 % | Up and Down stay; the column shows the value in its zone colour, pulsing | Up and Down stay; the column shows the value; the ring glows steadily in the zone colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
@@ -1066,7 +1067,7 @@ drawn bottom to top over a dark device (`[]` keeps every LED dark):
 | Field | Values |
 |---|---|
 | `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys among `up`, `right`, `down`, `left`, `enter`; all five in `game scene`. `all`: column, ring, dot and those keys |
-| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring corners clockwise from the upper right: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
+| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring LEDs clockwise from the top: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
 | `color` | `#rrggbb` (either case). In `game round` also `$choice` (the direction colour of the own answer's key; nothing without an own answer) and `$key` (zone `keys` only: each key in its direction colour, see "Answer keys") |
 | `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: (value - min + 1) / (max - min + 1) for the device's value, before the first tap its start value |
 
@@ -1196,7 +1197,10 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
   session, a release and a gateway restart end direct mode too (a device
   leaves it 5 s after the gateway last named it); the bridge sends it again
   after `link hello`.
-- `layout`: the zones of the device, `keys` in the order of `game leds`.
+- `layout`: the zones of `game leds`, `keys` in its order. The layout is
+  that of rev 1 on every board; rev 2 spreads the 24 column pixels over its
+  21 column LEDs and the 4 corners over its 8 ring LEDs (an LED between two
+  corners shows their mean).
 
 ### `game leds` (cap `direct`)
 
@@ -1255,7 +1259,7 @@ The beat of a device in direct mode, timed and rated on the device.
 
 - The column fills over each period in `color` from `base` to full, over
   the picture of `game leds`: from LED1, or with `center` from both ends to
-  the middle. The target is white: with `up` the upper ring corners, with
+  the middle. The target is white: with `up` the ring LEDs above the buzz key, with
   `center` the middle of the column until the fill reaches it. After each
   rated press the ring shows the rating for 220 ms (perfect green, good
   yellow, miss and double the orange red of a wrong answer).
@@ -1649,7 +1653,7 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   `charger.fault` the charger's FAULT_Status_0 register, `imu.id` the
   WHO_AM_I value (106 = 0x6A), `imu.g` one accelerometer reading in g.
   Without a charger reading the measurements are `null`; without an IMU `imu` is `null`.
-- `leds`: all 34 LEDs white, red, green, blue at the display brightness, at least 8 (0.6 s each),
+- `leds`: all LEDs (34 on rev 1, 36 on rev 2) white, red, green, blue at the display brightness, at least 8 (0.6 s each),
   then one white LED runs along the chain (60 ms per LED).
 - `keys`: each key lights an LED while the test runs: BUZZ the ring, the
   D-pad keys their own LED, L1, L2, R1, R2 and POWER every other column LED

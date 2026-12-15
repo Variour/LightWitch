@@ -43,13 +43,6 @@ int boardBrightnessStep(uint8_t current, int direction);
 // on the device I2C bus, fleet/Imu.h): every Buzzerboard.
 bool boardHasImu();
 
-#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
-// Whether the light on dataPin with numLeds LEDs is a detected rev 2 board's
-// LED chain: it draws the rev 1 picture (game::kLedCount LEDs) and shows it
-// through Rev2LedDriver (led/Rev2LedDriver.h).
-bool boardLedRev2Chain(uint8_t dataPin, uint16_t numLeds);
-#endif
-
 // Whether the device opens its fallback softAP by itself (no WiFi network
 // configured or reachable). False on a detected Buzzerboard: 50 open APs at
 // an event saturate the channel and let anyone reconfigure the devices, so

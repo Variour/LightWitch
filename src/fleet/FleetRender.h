@@ -9,11 +9,12 @@
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 
-// The fleet package's frames on the 34 Buzzerboard LEDs (owner's display
+// The fleet package's frames on the Buzzerboard's LEDs (owner's display
 // sketch "Was zeigt ein Buzzer im Lademodus?"): charging, full, fault and
-// update. Plain C++, no driver access. USB-C is on the top edge and LED1-24
-// run bottom to top (Buzzerboard hardware/README.md). Owner (2026-11-09):
-// every level on the score column fills from LED1 upwards.
+// update. Plain C++, no driver access. USB-C is on the top edge and the
+// column runs from LED1 at the bottom to the top (Buzzerboard
+// hardware/README.md, GameConfig.h "LEDs"). Owner (2026-11-09): every level
+// on the score column fills from LED1 upwards.
 //
 // Fades (the idle breath of the own colours, the charging glow, the gateway
 // pulse) run at a fine level with 8 fractional bits and are dithered by
@@ -192,7 +193,14 @@ inline void renderOffLevel(uint8_t battery, bool charging, uint32_t now, RgbFine
                       softPulse(now, kTipGlowMs, 0, 256));
 }
 
-static_assert(kLookLeds == game::kScoreCount, "one look colour per column LED");
+// The own colour of column LED n (from LED1): look colour n where the
+// column has kLookLeds LEDs, else the nearest in proportion (rev 2: 21).
+inline Rgb lookAt(const Look& look, uint8_t n) {
+    const uint8_t c = game::kScoreCount;
+    uint8_t i = c >= kLookLeds ? n : (uint8_t)((n * (kLookLeds - 1) + (c - 1) / 2) / (c - 1));
+    if (i >= kLookLeds) i = kLookLeds - 1;
+    return Rgb{look.rgb[i][0], look.rgb[i][1], look.rgb[i][2]};
+}
 
 // A fine frame as whole LED values, dithered by chain index (Dither.h).
 inline void wholeFrame(const RgbFine* f, Rgb* px) {
@@ -365,12 +373,11 @@ inline void renderGateway(const Look& look, uint32_t now, uint8_t lvl, Rgb* px) 
     uint32_t ph = now % kGatewayFlowMs;
     uint32_t run = kGatewayFlowMs * 7 / 10;
     // Pulse centre from 2 LEDs above the top to 2 below LED1.
-    float pos =
-        ph < run ? (float)(kLookLeds + 1) - (float)ph * (kLookLeds + 4) / (float)run : -100.0f;
+    const uint8_t n = game::kScoreCount;
+    float pos = ph < run ? (float)(n + 1) - (float)ph * (n + 4) / (float)run : -100.0f;
     float k = (float)dither::fine(lvl) / 255.0f;  // full scale -> fine level
-    for (uint8_t i = 0; i < kLookLeds; i++) {
-        Rgb c = look.count == kLookLeds ? Rgb{look.rgb[i][0], look.rgb[i][1], look.rgb[i][2]}
-                                        : Rgb{0, 48, 255};
+    for (uint8_t i = 0; i < n; i++) {
+        Rgb c = look.count == kLookLeds ? lookAt(look, i) : Rgb{0, 48, 255};
         float d = fabsf((float)i - pos);
         float w = d < 2.5f ? 0.7f * (1.0f - d / 2.5f) : 0.0f;
         uint8_t led = columnLedFromLed1(i);
@@ -416,8 +423,8 @@ inline void renderUpdate(uint8_t percent, uint32_t now, Rgb* px, uint8_t lvl) {
     clearFrame(px);
     Rgb blue = level(game::colorRgb(Color::Blue), lvl);
     fillColumn(px, columnCount(percent), blue);
-    // Ring order around the circle: lower left, upper left, upper right, lower right.
-    px[game::kRingLeds[(now / kRingChaseMs) % 4]] = blue;
+    // Ring order: clockwise from the lower left.
+    px[game::kRingLeds[(now / kRingChaseMs) % game::kRingCount]] = blue;
     px[game::kStatusDot] = blue;
 }
 
