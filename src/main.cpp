@@ -26,6 +26,9 @@
 #include "events/EventLog.h"
 #include "led/Ws2801Driver.h"
 #include "led/Ws2812bDriver.h"
+#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+#include "led/Rev2LedDriver.h"
+#endif
 #include "logging/Logger.h"
 #include "mesh/ChannelManager.h"
 #include "mesh/MeshManager.h"
@@ -107,6 +110,10 @@ static UsbDrive usbDrive;
 #endif
 
 static Ws2812bDriver _ws2812bPool[MAX_LIGHTS];
+#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+// Rev 2's LED chain, drawn as the rev 1 picture (BoardProfile.h).
+static Rev2LedDriver _rev2Led;
+#endif
 static Ws2801Driver _ws2801Pool[MAX_LIGHTS];
 static LedDriver* _leds[MAX_LIGHTS] = {};
 static PatternRunner _runners[MAX_LIGHTS];
@@ -952,17 +959,29 @@ void setup() {
             Logger::i("[led] light %u: WS2801 data=GPIO%d clock=GPIO%d leds=%u group=%u", i,
                       l.dataPin, l.clockPin, numLeds, l.groupId);
         } else {
-            _ws2812bPool[i].setup(l.dataPin, numLeds, l.colorOrder);
+            uint16_t wireLeds = numLeds;
+#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+            const bool rev2Chain = !_rev2Led.wrapped() && boardLedRev2Chain(l.dataPin, numLeds);
+            if (rev2Chain) wireLeds = led::rev2::kWireLeds;
+#endif
+            _ws2812bPool[i].setup(l.dataPin, wireLeds, l.colorOrder);
             _ws2812bPool[i].begin();
             drv = &_ws2812bPool[i];
-            Logger::i("[led] light %u: WS2812B data=GPIO%d leds=%u group=%u", i, l.dataPin, numLeds,
-                      l.groupId);
+            Logger::i("[led] light %u: WS2812B data=GPIO%d leds=%u group=%u", i, l.dataPin,
+                      wireLeds, l.groupId);
 #ifdef BOARD_BUZZERBOARD
             if (uint8_t ms = boardLedDitherMs()) {
                 if (_ws2812bPool[i].startTemporalDither(ms))
                     Logger::i("[led] light %u: temporal dithering, frame every %u ms", i, ms);
                 else
                     Logger::e("[led] light %u: temporal dithering failed to start", i);
+            }
+#endif
+#if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+            if (rev2Chain) {
+                _rev2Led.wrap(drv);
+                drv = &_rev2Led;
+                Logger::i("[led] light %u: rev 2 chain, drawn as %u LEDs", i, numLeds);
             }
 #endif
         }
