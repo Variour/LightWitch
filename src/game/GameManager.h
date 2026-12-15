@@ -14,6 +14,7 @@
 #include "../config/BoardProfile.h"
 #include "../config/Identity.h"
 #include "../config/LightLevel.h"
+#include "../fleet/FleetRender.h"
 #include "../fleet/Imu.h"
 #include "../fleet/Motion.h"
 #include "../led/LedDriver.h"
@@ -402,15 +403,29 @@ class GameManager {
     // Log lines stay off the serial port while the bridge link is open.
     bool logMuted() const { return _link.active(); }
 
+    // The device's calm breath as a fine frame (FleetManager::calmFrame),
+    // under the session's light between rounds without an avatar.
+    using CalmFn = std::function<void(uint32_t now, fleet::RgbFine* px)>;
+    void setCalmFn(CalmFn fn) { _calmFn = std::move(fn); }
+
     // Full frame while ownsLeds().
     void render(uint32_t now) {
         if (!_led) return;
         game::Rgb px[game::kLedCount];
-        game::renderParticipant(_participant, now, px);
+        bool calm = false;
+        game::renderParticipant(_participant, now, px, &calm);
+        fleet::RgbFine under[game::kLedCount];
+        calm = calm && _calmFn;
+        if (calm) _calmFn(now, under);
         uint8_t lvl = showLevel();
-        for (uint16_t i = 0; i < game::kLedCount; i++)
-            _led->setPixelFine(i, scaleToLevelFine(px[i].r, lvl), scaleToLevelFine(px[i].g, lvl),
-                               scaleToLevelFine(px[i].b, lvl));
+        for (uint16_t i = 0; i < game::kLedCount; i++) {
+            const game::Rgb& c = px[i];
+            if (calm && c.r == 0 && c.g == 0 && c.b == 0)
+                _led->setPixelFine(i, under[i].r, under[i].g, under[i].b);
+            else
+                _led->setPixelFine(i, scaleToLevelFine(c.r, lvl), scaleToLevelFine(c.g, lvl),
+                                   scaleToLevelFine(c.b, lvl));
+        }
         _led->show();
     }
 
@@ -532,6 +547,7 @@ class GameManager {
     game::Link _link;
     ListenerTee _tee;
     std::function<bool(const uint8_t* mac)> _hubJoin;
+    CalmFn _calmFn;
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
     std::function<const char*()> _sessionRefusal;
 #endif

@@ -1297,6 +1297,8 @@ void setup() {
         return h;
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
+    gameSession.setCalmFn(
+        [](uint32_t now, fleet::RgbFine* px) { fleetManager.calmFrame(now, px); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
 #ifdef BOARD_BUZZERBOARD

@@ -1025,7 +1025,8 @@ colours and pulsing), up to 6 per line:
   under the frame (dimmed while it is not the device's own), the ring the
   frame's colour mark. Taking an avatar lights the ring green for 1 s and
   the look at full brightness. Between rounds a device with an avatar and a
-  look lets its column breathe softly in that look.
+  look lets its column breathe softly in that look; a device without one
+  breathes in its own colours as in standby (owner, 2026-12-15).
 - On the radio the bridge sends the looks as `QuizLooks` (type 64) after
   each `QuizState` page of an idle state or a pick round.
 - `link hello` lists `"avatar"` in `caps`.

@@ -857,6 +857,15 @@ class FleetManager {
     // the column's end and middle colour of `config look`, else the colour
     // of light 0's group.
     void _renderCalm(uint32_t now) {
+        fleet::RgbFine px[game::kLedCount];
+        calmFrame(now, px);
+        _showFine(px);
+    }
+
+   public:
+    // The calm breath's frame at now: for the idle display and, in a
+    // session, between rounds without an avatar (owner, 2026-12-15).
+    void calmFrame(uint32_t now, fleet::RgbFine* px) {
         game::Rgb a, b;
         if (_look.count == fleet::kLookLeds) {
             const uint8_t* e = _look.rgb[fleet::kLookLeds - 1];
@@ -869,10 +878,10 @@ class FleetManager {
                   : game::Rgb{255, 255, 255};
             b = a;
         }
-        fleet::RgbFine px[game::kLedCount];
         _calm.frame(a, b, _batteryPercent(), showLevel(), now, px);
-        _showFine(px);
     }
+
+   private:
 
     // Stores the device's own colours (count 0 removes them) and shows them
     // at once.
