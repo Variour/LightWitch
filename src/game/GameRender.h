@@ -621,10 +621,91 @@ inline void renderRingClock(const Participant& p, uint32_t now, Rgb c, Rgb* px) 
     ringClock(kZones, px, lit, c);
 }
 
+// Farbkarussell (owner, 2026-12-15; GameConfig.h kCarousel*): the answer
+// keys of an open choice round the centre key cycles through, in answer
+// order, and the time since the round's start. Off (count 0) while the device
+// has an answer, before the round's start, and when the centre key is an
+// answer itself.
+struct Carousel {
+    uint8_t count = 0;
+    Key keys[4] = {};
+    uint32_t t = 0;
+    uint32_t step() const { return t / kCarouselStepMs; }
+    // The key whose colour the centre shows, and the one before it.
+    Key current() const { return keys[step() % count]; }
+    Key before() const { return keys[(step() + count - 1) % count]; }
+};
+
+inline Carousel choiceCarousel(const Participant& p, uint32_t now) {
+    Carousel c;
+    const Participant::Round& r = p.round();
+    if (!r.known || r.type != RoundType::Choice || r.phase != Phase::Open) return c;
+    if (p.value() != kNoValue || (r.keyMask & (1u << (uint8_t)Key::Enter))) return c;
+    if (!r.startKnown || (int32_t)(now - r.startMs) < 0) return c;
+    for (Key k : kAnswerKeys)
+        if (r.keyMask & (1u << (uint8_t)k)) c.keys[c.count++] = k;
+    c.t = now - r.startMs;
+    return c;
+}
+
+// The centre LEDs (LedZones centre, clockwise from the top) in the
+// Farbkarussell: the colour fades from the key before to the current one
+// over kCarouselFadeMs; a light raises the LEDs from kLevelCarouselBase to
+// kLevelCarouselPeak, once around per step from the top LED, fading from
+// one LED to the next. A single LED pulses once per step.
+inline void carouselCentre(const Carousel& c, Rgb* out) {
+    uint32_t in = c.t % kCarouselStepMs;
+    Rgb col = directionRgb(c.current());
+    if (c.step() > 0 && in < kCarouselFadeMs)
+        col = blendRgb(directionRgb(c.before()), col, (uint8_t)(255u * in / kCarouselFadeMs));
+    Rgb base = scaleRgb(col, kLevelCarouselBase), peak = scaleRgb(col, kLevelCarouselPeak);
+    uint8_t n = kZones.centreCount;
+    if (n == 1) {
+        out[0] = blendRgb(base, peak, (uint8_t)lroundf(255.0f * pulseWave(c.t, kCarouselStepMs)));
+        return;
+    }
+    float w[kMaxCentreLeds] = {};
+    float pos = (float)n * (float)in / (float)kCarouselStepMs;
+    uint8_t i = (uint8_t)pos;
+    float f = pos - (float)i;
+    w[i % n] += 1.0f - f;
+    w[(i + 1) % n] += f;
+    for (uint8_t j = 0; j < n; j++) out[j] = blendRgb(base, peak, (uint8_t)lroundf(255.0f * w[j]));
+}
+
+// The centre key's light in an open choice round, one colour per centre
+// LED: the Farbkarussell while the device has no answer, the answer's colour
+// at kLevelCarouselPeak once it has one, turning white and brightening while
+// the centre key is held toward a release. False when it shows neither.
+// mute: the centre key takes no input then, so a press of it glows
+// (renderGlow).
+inline bool choiceCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute) {
+    const Participant::Round& r = p.round();
+    if (!r.known || r.type != RoundType::Choice || r.phase != Phase::Open) return false;
+    uint8_t val = p.value();
+    if (val >= 1 && val <= 4) {
+        Rgb c = scaleRgb(directionRgb(kAnswerKeys[val - 1]), kLevelCarouselPeak);
+        mute = !p.rule().release;
+        if (!mute) {
+            uint32_t held = p.enterHeldMs(now);
+            if (held > kReleaseHoldMs) held = kReleaseHoldMs;
+            c = blendRgb(c, colorRgb(Color::White), (uint8_t)(255u * held / kReleaseHoldMs));
+        }
+        for (uint8_t i = 0; i < kZones.centreCount; i++) out[i] = c;
+        return true;
+    }
+    Carousel k = choiceCarousel(p, now);
+    if (k.count == 0) return false;
+    mute = true;
+    carouselCentre(k, out);
+    return true;
+}
+
 // Choice round (owner, 2026-11-18, SYSTEM.md "Entscheidungen v7"; colours
 // owner 2026-11-28; levels in GameConfig.h): one press gives the answer,
 // Enter releases it. Every answer key in its direction colour; right and
-// wrong on the ring and the column.
+// wrong on the ring and the column. The centre key's light while the round
+// is open comes from choiceCentre().
 inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
@@ -634,7 +715,6 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     uint8_t val = p.value();
     bool given = val >= 1 && val <= 4;
     Rgb own = given ? directionRgb(answers[val - 1]) : Rgb{};
-    Rgb enterLed{};
     if (r.phase == Phase::Closed && r.correct >= 1 && r.correct <= 4) {
         bool peek = p.peeking(now);
         if (r.anonymous && !peek) {
@@ -672,22 +752,19 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     if (!given) {
         for (Key k : answers)
             if (inMask(k)) px[logicalLed(l, k)] = freeAnswerRgb(k);
+        // Farbkarussell: the key whose colour the centre shows glows up.
+        Carousel c = choiceCarousel(p, now);
+        if (c.count) {
+            Key k = c.current();
+            px[logicalLed(l, k)] = scaleRgb(
+                directionRgb(k), softPulse(c.t, kCarouselStepMs, kLevelFree, kLevelCarouselKey));
+        }
         renderRingClock(p, now, freeKeyRgb(), px);
         return;
     }
     // Given: its colour, pulsing until the bridge confirms it.
     uint8_t lvl = p.confirmed() ? kLevelGiven : pulseLevel(now);
     px[logicalLed(l, answers[val - 1])] = scaleRgb(own, lvl);
-    // The centre key can take it back: white at kLevelRelease, brightening
-    // while it is held toward kReleaseHoldMs.
-    if (p.rule().release) {
-        uint32_t held = p.enterHeldMs(now);
-        if (held > kReleaseHoldMs) held = kReleaseHoldMs;
-        uint8_t lvl =
-            (uint8_t)(kLevelRelease + (kLevelBright - kLevelRelease) * held / kReleaseHoldMs);
-        enterLed = scaleRgb(colorRgb(Color::White), lvl);
-    }
-    px[logicalLed(l, Key::Enter)] = enterLed;
     renderRingClock(p, now, scaleRgb(own, kLevelGiven), px);
 }
 
@@ -1006,10 +1083,13 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
 // Full frame while the device is in a session. px has kLedCount entries.
 // calm (optional) tells whether the column is free for the device's calm
 // breath: between rounds without an avatar's look (owner, 2026-12-15), while
-// no hold and no answer review draw on it.
+// no hold and no answer review draw on it. centre (optional) tells whether
+// the frame drew every centre LED itself (choiceCentre()), so the twin keeps
+// its own colour; a status dot with a warning keeps the warning.
 inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
-                                   bool* calm = nullptr) {
+                                   bool* calm = nullptr, bool* centre = nullptr) {
     if (calm) *calm = false;
+    if (centre) *centre = false;
     allOff(kZones, px);
     using S = Participant::State;
     if (p.state() == S::Joining) {
@@ -1069,6 +1149,8 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     uint8_t showCount = 0;
     const ShowLayer* show = p.showLayers(showCount, now);
     bool painted = false;  // scene layers or the flash drew
+    Rgb mid[kMaxCentreLeds];
+    bool midOn = false, midMute = false;  // choiceCentre() drew mid
 
     if (anim.on) {
         renderLageAnim(anim, now, px);
@@ -1153,6 +1235,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
             }
             case RoundType::Choice:
                 renderChoice(p, now, px);
+                midOn = choiceCentre(p, now, mid, midMute);
                 break;
             case RoundType::Move:
                 renderMove(p, now, px);
@@ -1167,14 +1250,28 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
         Rgb f = p.flashRgb();
         for (uint16_t i = 0; i < kZones.count; i++) px[i] = f;
         painted = true;
+        midOn = false;
     }
     if (painted && reserved) px[kZones.dot] = dot;
 
     if (!anim.on && !locked) {
         Lage offer = p.lageOffer();
-        if (offer != Lage::Unknown) renderLageOffer(p, offer, now, px);
+        if (offer != Lage::Unknown) {
+            renderLageOffer(p, offer, now, px);
+            midOn = false;
+        }
     }
-    if (!anim.on) renderTurn(p, now, px);
+    if (!anim.on) {
+        renderTurn(p, now, px);
+        if (p.turnConfirmShown()) midOn = false;
+    }
+    // A press of a centre key that takes no input glows (renderGlow).
+    if (midMute && p.glowKey(now) == Key::Enter && !p.roomFlashOn(now)) midOn = false;
+    if (midOn) {
+        for (uint8_t i = 0; i < kZones.centreCount; i++)
+            if (!(reserved && kZones.centre[i] == kZones.dot)) px[kZones.centre[i]] = mid[i];
+        if (centre) *centre = true;
+    }
 
     // Held centre key: the column shows the answer review instead.
     if (p.reviewShown()) renderReview(p, px);
@@ -1201,10 +1298,11 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
 // A member's light; the centre key between rounds shows the room colour on
 // the ring for kRoomFlashMs (owner, 2026-12-10), outside direct mode.
 inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px, bool* calm = nullptr) {
-    renderParticipantState(p, now, px, calm);
+    bool centre = false;
+    renderParticipantState(p, now, px, calm, &centre);
     if (p.roomFlashOn(now) && !p.direct()) fillRing(kZones, px, colorRgb((Color)p.roomColor()));
     renderGlow(p, now, px);
-    showTwin(kZones, px);
+    if (!centre) showTwin(kZones, px);
 }
 
 }  // namespace game
