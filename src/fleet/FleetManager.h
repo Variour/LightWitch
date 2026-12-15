@@ -36,6 +36,7 @@
 #include "FleetTypes.h"
 #include "Imu.h"
 #include "PowerState.h"
+#include "UsbSettle.h"
 
 static_assert(fleet::kWifiNetworksMax == MAX_WIFI_NETWORKS,
               "config wifi takes as many networks as Config stores");
@@ -327,6 +328,7 @@ class FleetManager {
         game::RxRing::Frame f;
         while (_rx.pop(f)) _onFrameLoop(f, now);
 
+        _usbSettle.feed(_managed() && _power->status().powerGood(), now);
         bool usb = _usb();
         // Power saving lasts until the next charge.
         if (usb && _save) _setSave(0, now);
@@ -684,6 +686,7 @@ class FleetManager {
     LedDriver* _led = nullptr;
 
     fleet::PowerState _ps;
+    fleet::UsbSettle _usbSettle;
     fleet::Dimmer _dim;
     uint16_t _motionsSeen = 0;
     uint16_t _changesSeen = 0;
@@ -806,7 +809,9 @@ class FleetManager {
     }
 
     bool _managed() const { return _power && _power->online(); }
-    bool _usb() const { return _managed() && _power->status().powerGood(); }
+    // USB power, settled (UsbSettle.h): the charger's power-good bit after it
+    // held fleet::kUsbSettleMs; tick() feeds it.
+    bool _usb() const { return _managed() && _usbSettle.settled(); }
 
     uint8_t _batteryPercent() const {
         const auto& bs = _battery->status();
