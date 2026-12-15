@@ -4,8 +4,9 @@
 // scale in the colour of each value, the own value marked or filled, gaps,
 // the 0 of a scale from 0, and up to 41 values on 21 LEDs.
 // Build and run from the repository root (ArduinoJson 7 on the include path):
-//   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src \
-//       test/host/scale_column_test.cpp -o /tmp/sct && /tmp/sct
+//   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src
+//       test/host/scale_column_test.cpp -o /tmp/sct
+//   /tmp/sct
 #define BUZZERBOARD_REV 2
 
 #include <assert.h>
