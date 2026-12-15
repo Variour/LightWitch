@@ -91,7 +91,8 @@ that file and draw no buzzer of their own.
   colours: they are the colours of the LEDs.
 - A key is off (grey cap, kept in its place), on (its colour) or chosen
   (white with a border in its colour). Held quer, each key takes the colour
-  of the direction the player sees.
+  of the direction the player sees. Where a game lights a key in its own
+  colour (direct mode), the picture shows that colour.
 - Ring: 8 places from the top clockwise; Rev 1 shows them on its 4 corners,
   two places a corner from the top right. Säule: 21 places from the bottom.
 - Element ids for labels and highlights: `body`, `column`, `ring`, `buzz`,

@@ -121,14 +121,19 @@ function xMark(cx, cy, s, c, w) {
 }
 
 const attr = (ids, prefix, part) => (ids ? ` id="${prefix}${part}"` : '') + ` data-part="${part}"`;
-const stateOf = (keys, part) => (keys && ['on', 'chosen'].includes(keys[part]) ? keys[part] : 'off');
+// 'off', 'on', 'chosen' or a colour #rrggbb: the key lit as a game sets it.
+const stateOf = (keys, part) => {
+  const v = keys && keys[part];
+  return v === 'on' || v === 'chosen' || (typeof v === 'string' && HEX.test(v)) ? v : 'off';
+};
 
 // One key cap at x/y (centre) with side k: coloured as the direction part
 // it stands for, its triangle at the outer edge dir of the drawing.
 function cap(x, y, k, part, st, caps, colors, dir = part) {
   const c = colors[part];
-  const fill = st === 'chosen' ? WHITE : st === 'on' ? c : caps;
-  const mark = st === 'chosen' ? c : st === 'on' ? MARK_DARK : MARK_OFF;
+  const lit = HEX.test(st);
+  const fill = st === 'chosen' ? WHITE : st === 'on' ? c : lit ? st : caps;
+  const mark = st === 'chosen' ? c : st === 'on' ? MARK_DARK : lit ? (isDark(st) ? WHITE : MARK_DARK) : MARK_OFF;
   const stroke = st === 'chosen' ? ` stroke="${c}" stroke-width="${n2(k * 0.09)}"` : '';
   let s = `<rect x="${n2(x - k / 2)}" y="${n2(y - k / 2)}" width="${k}" height="${k}" rx="${n2(k * 0.2)}" fill="${fill}"${stroke}/>`;
   if (dir === 'enter') s += xMark(x, y, k, mark, n2(k * 0.1));
@@ -161,7 +166,8 @@ function mark(part, colors, look, ink) {
  *   ground   colour of what the picture sits on; picks the key tones of the labels
  *   paper    true: fill the picture with the ground colour
  *   keys     { up, right, down, left, enter, buzz, l1, l2, r1, r2: 'off' | 'on' | 'chosen' }
- *            by the direction the player sees; missing keys are off
+ *            by the direction the player sees; missing keys are off; a colour
+ *            #rrggbb shows the key lit as a game sets its LED
  *   map      physical key -> direction it stands for, when it differs from the pose
  *   ring     8 colours from the top clockwise, null for off
  *   column   21 colours from the bottom, null for off
@@ -199,8 +205,8 @@ export function buzzerSvg(state = {}, look = {}) {
   s.push(quer ? `<g transform="translate(${G.height} 0) rotate(90)">` : '<g>');
   for (const k of L.sideKeys) {
     const [x, y] = G.side[k];
-    const on = stateOf(keys, k) !== 'off';
-    s.push(`<rect${attr(ids, pre, k)} x="${x}" y="${y}" width="2.4" height="12" rx="1" fill="${on ? L.button : L.edge}"/>`);
+    const st = stateOf(keys, k);
+    s.push(`<rect${attr(ids, pre, k)} x="${x}" y="${y}" width="2.4" height="12" rx="1" fill="${HEX.test(st) ? st : st !== 'off' ? L.button : L.edge}"/>`);
   }
   s.push(`<rect x="${G.usb[0]}" y="-1.6" width="${G.usb[1]}" height="3" rx="1.2" fill="${L.edge}"/>`);
   s.push(`<rect${attr(ids, pre, 'body')} x="0" y="0" width="${G.width}" height="${G.height}" rx="${G.radius}" fill="${L.body}" stroke="${L.edge}" stroke-width="0.8"/>`);
@@ -235,7 +241,7 @@ export function buzzerSvg(state = {}, look = {}) {
   }
   s.push('</g>');
   const bs = stateOf(keys, 'buzz');
-  const bfill = bs === 'off' ? L.caps : bs === 'chosen' ? WHITE : L.button;
+  const bfill = bs === 'off' ? L.caps : bs === 'chosen' ? WHITE : HEX.test(bs) ? bs : L.button;
   s.push(L.form === 'rev1'
     ? `<rect${attr(ids, pre, 'buzz')} x="${n2(bx - 10)}" y="${n2(by - 10)}" width="20" height="20" rx="3" fill="${bfill}"/>`
     : `<circle${attr(ids, pre, 'buzz')} cx="${bx}" cy="${by}" r="${G.button}" fill="${bfill}"/>`);

@@ -62,6 +62,15 @@ test('a chosen key is white with a border in its colour', () => {
   assert.match(g, new RegExp(`fill="#ffffff" stroke="${KEY_COLORS.dark.right}"`));
 });
 
+test('a key lit by a game shows that colour, its triangle reads on it', () => {
+  const svg = buzzerSvg({ keys: { up: '#123456', enter: '#ffee00', buzz: '#00ff00', l1: '#ff0000' } }, { sideKeys: ['l1'] });
+  assert.match(svg, /data-part="up"><rect [^>]*fill="#123456"\/><polygon [^>]*fill="#ffffff"/);
+  assert.match(svg, /data-part="enter"><rect [^>]*fill="#ffee00"\/><path [^>]*stroke="#1d1e26"/);
+  assert.match(svg, /data-part="buzz" [^>]*fill="#00ff00"/);
+  assert.match(svg, /data-part="l1" [^>]*fill="#ff0000"/);
+  assert.match(buzzerSvg({ keys: { up: 'red' } }), /data-part="up"><rect [^>]*fill="#4a4b57"/);
+});
+
 test('quer: wider than high, colours by the direction the player sees', () => {
   const svg = buzzerSvg({ pose: 'quer', keys: ALL });
   const [, , , w, h] = /viewBox="([\d.-]+) ([\d.-]+) ([\d.]+) ([\d.]+)"/.exec(svg);

@@ -36,7 +36,7 @@ const line = `Drück ${keySvg('up')} für Ja.`;
 | `pose` | `hochkant` (default) or `quer`: big button right, Säule on top |
 | `ground` | colour the picture sits on; picks the tones of lines and marks |
 | `paper` | `true` fills the picture with the ground colour |
-| `keys` | `{ up, right, down, left, enter, buzz, l1, l2, r1, r2 }`: `off`, `on` or `chosen`, by the direction the player sees; missing keys are off |
+| `keys` | `{ up, right, down, left, enter, buzz, l1, l2, r1, r2 }`: `off`, `on` or `chosen`, by the direction the player sees; missing keys are off; a colour `#rrggbb` shows the key lit as a game sets its LED |
 | `map` | physical key to the direction it stands for, for a buzzer turned against its key mapping |
 | `ring` | 8 colours from the top clockwise, `null` for off |
 | `column` | 21 colours from the bottom, `null` for off |
