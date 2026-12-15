@@ -100,6 +100,7 @@ jobs:
       - name: Build firmware (${{ matrix.env }})
         run: pio run -e ${{ matrix.env }}
 
+      # firmware.elf decodes the backtraces of a crash log for this build.
       - uses: actions/upload-artifact@v7
         with:
           name: firmware-${{ matrix.env }}
@@ -107,6 +108,7 @@ jobs:
             .pio/build/${{ matrix.env }}/firmware.bin
             .pio/build/${{ matrix.env }}/bootloader.bin
             .pio/build/${{ matrix.env }}/partitions.bin
+            .pio/build/${{ matrix.env }}/firmware.elf
 
   build-fs:
     needs: setup
