@@ -4,6 +4,7 @@
 
 #include "../game/GameConfig.h"
 #include "../game/GameTypes.h"
+#include "../game/LedEffects.h"
 #include "../led/Dither.h"
 #include "../led/TemporalDither.h"
 #include "FleetConfig.h"
@@ -52,13 +53,9 @@ inline uint8_t columnCount(uint8_t percent) {
     return n == 0 ? 1 : n;
 }
 
-// Triangle from top / 4 up to top, one cycle per period.
+// game::softPulse from top / 4 up to top, one cycle per period.
 inline uint8_t slowPulse(uint32_t now, uint32_t period, uint8_t top) {
-    uint32_t ph = now % period;
-    uint32_t half = period / 2;
-    uint32_t tri = ph < half ? ph : period - ph;
-    uint8_t lo = top / 4;
-    return (uint8_t)(lo + (uint32_t)(top - lo) * tri / half);
+    return game::softPulse(now, period, (uint8_t)(top / 4), top);
 }
 
 struct ChargeView {
@@ -68,12 +65,10 @@ struct ChargeView {
     int16_t ibatMa = 0;      // charge current, + = charging
 };
 
-// Raised cosine from lo up to hi and back, one cycle per period, as a fine
+// game::pulseWave from lo up to hi and back, one cycle per period, as a fine
 // level (led/Dither.h).
 inline uint16_t softPulse(uint32_t now, uint32_t period, uint16_t lo, uint16_t hi) {
-    float x = (float)(now % period) / (float)period;
-    float s = 0.5f - 0.5f * cosf(6.2831853f * x);
-    return (uint16_t)(lo + (uint16_t)lroundf((float)(hi - lo) * s));
+    return (uint16_t)(lo + (uint16_t)lroundf((float)(hi - lo) * game::pulseWave(now, period)));
 }
 
 // c at the fine level lvl on chain LED led, dithered.

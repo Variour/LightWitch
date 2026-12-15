@@ -13,15 +13,20 @@ namespace game {
 
 // ── Levels over time ─────────────────────────────────────────────────────────
 
-// Triangle between lo and hi, one cycle per periodMs.
-inline uint8_t softPulse(uint32_t now, uint32_t periodMs, uint8_t lo, uint8_t hi) {
-    uint32_t ph = now % periodMs;
-    uint32_t half = periodMs / 2;
-    uint32_t tri = ph < half ? ph : periodMs - ph;  // 0..half
-    return (uint8_t)(lo + (uint32_t)(hi - lo) * tri / half);
+// The one pulse shape of the firmware (owner, 2026-12-15: every pulse runs
+// smooth): a raised cosine from 0 at the start of each period up to 1 in the
+// middle and back, gentle at both ends.
+inline float pulseWave(uint32_t now, uint32_t periodMs) {
+    float x = (float)(now % periodMs) / (float)periodMs;
+    return 0.5f - 0.5f * cosf(6.2831853f * x);
 }
 
-// Triangle between kLevelDimmed and kLevelBright, one cycle per kPulsePeriodMs.
+// pulseWave between lo and hi, one cycle per periodMs.
+inline uint8_t softPulse(uint32_t now, uint32_t periodMs, uint8_t lo, uint8_t hi) {
+    return (uint8_t)(lo + lroundf((float)(hi - lo) * pulseWave(now, periodMs)));
+}
+
+// softPulse between kLevelDimmed and kLevelBright, one cycle per kPulsePeriodMs.
 inline uint8_t pulseLevel(uint32_t now) {
     return softPulse(now, kPulsePeriodMs, kLevelDimmed, kLevelBright);
 }
