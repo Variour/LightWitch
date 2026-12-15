@@ -374,9 +374,11 @@ own:
 
 ### Room colour (`color` in the `session` line, owner, 2026-12-10)
 
-Every device that can bridge a session has a room colour: from the factory
-out of its MAC, on a hub changeable under Hub, Einstellungen, Raumfarbe
-outside a session. The bridge's invites and admissions carry it; a device's
+Every device that can bridge a session has a room colour: yellow from the
+factory, the standard session's colour (owner, 2026-12-15); on a hub
+changeable under Hub, Einstellungen, Raumfarbe outside a session, and a hub
+that keeps a room of its own beside another takes a colour no other room in
+reach has. The bridge's invites and admissions carry it; a device's
 invite ring pulses in it, a member shows it when it joins and on the centre
 key between rounds. The `session` line names it as `"color"`: `turquoise`,
 `green`, `yellow`, `orange`, `red`, `pink` or `blue`. The console cannot set

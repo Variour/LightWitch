@@ -49,8 +49,8 @@ constexpr uint16_t hex565(uint32_t c) {
 // without them the hub draws its neutral look. Portrait 320 x 480:
 //   header  y 0-40    session (a tap opens the session sheet), state of the round
 //   strip   y 40-80   every device as a tile by number, on every page
-//   body    y 80-428  the page or a sheet over it
-//   tabs    y 428-480 Live | Geräte | Hub
+//   body    y 80-445  the page or a sheet over it
+//   tabs    y 445-480 Sitzung | Regie | Geräte (owner, 2026-12-15: 2/3 of 52 px)
 // Live follows the session by itself; a picked page falls back to Live after
 // kManualMs without input. Every touch acts on the press and redraws at once.
 // What the touch screen asks for leaves through popCmd() (HubCmd); main.cpp
@@ -361,6 +361,9 @@ class HubUi {
     // read it last (_sampleUsb); false without an AXP2101.
     bool usbPowerLost() const { return _usbLost; }
 
+    // The hub's own cell as the input task read it last (main loop).
+    HubBattery::State ownBattery() { return _ownBattery(); }
+
     // After HubCmd PowerOff: switches the board off. Returns only when the
     // board stayed on; the countdown's screen then goes and the hub runs on.
     void powerOff() {
@@ -433,6 +436,10 @@ class HubUi {
         if (devIndex < v.devCount) {
             memcpy(_selMac, v.dev[devIndex].mac, 6);
             _selValid = true;
+        } else if ((devIndex & 0x80) && (devIndex & 0x7F) < v.hubCount) {
+            // Bit 7: a hub in v.hubs.
+            memcpy(_selMac, v.hubs[devIndex & 0x7F].mac, 6);
+            _selValid = true;
         }
         _draw(v);
     }
@@ -447,7 +454,7 @@ class HubUi {
     // ── Look ─────────────────────────────────────────────────────────────────
     static constexpr int16_t W = HubBoard::kWidth, H = HubBoard::kHeight;
     static constexpr int16_t kHeadH = 40, kStripY = 40, kStripH = 40, kBodyY = 80;
-    static constexpr int16_t kTabY = 428, kTabH = 52, kPad = 12;
+    static constexpr int16_t kTabY = 445, kTabH = 35, kPad = 12;
     // The grid of every page and sheet (owner, 2026-12-08: even spacing):
     // the line under the title, the first row, rows of kRowH every kRowStep,
     // key and value lines every kInfoStep.
@@ -564,6 +571,7 @@ class HubUi {
         SetInfo,  // one console setting with what it does (owner, 2026-12-11)
         Role,     // a device's role and Kind (#573)
         Operate,  // Bedienen: who moves the session on between rounds (#573)
+        Mesh,     // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
     };
 
     enum class Act : uint8_t {
@@ -598,6 +606,7 @@ class HubUi {
         SetInfo,   // a: index in HubView::settings; opens its explanation
         SetsPage,  // a: page of Einstellungen (0 Hub, 1 Anzeige)
         Results,   // the sessions of the picked group, to delete (Sitzung)
+        HubDev,    // a: index in HubView::hubs; opens its card
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName };
@@ -1207,7 +1216,12 @@ class HubUi {
         }
     }
 
-    const HubDev* _sel(const HubView& v) const { return _selValid ? v.byMac(_selMac) : nullptr; }
+    // The device or hub whose card or sheet is open.
+    const HubDev* _sel(const HubView& v) const {
+        if (!_selValid) return nullptr;
+        const HubDev* d = v.byMac(_selMac);
+        return d ? d : v.hubByMac(_selMac);
+    }
 
     void _act(const HubView& v, const Hit& h) {
         switch (h.act) {
@@ -1298,6 +1312,13 @@ class HubUi {
                 _open(Sheet::Device);
                 if (!v.dev[h.a].detailsKnown)
                     _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Info, 0, v.dev[h.a].mac));
+                return;
+            case Act::HubDev:
+                memcpy(_selMac, v.hubs[h.a].mac, 6);
+                _selValid = true;
+                _open(Sheet::Device);
+                if (!v.hubs[h.a].detailsKnown)
+                    _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Info, 0, v.hubs[h.a].mac));
                 return;
             case Act::DevPage:
                 _devPage = h.a;
@@ -2501,6 +2522,9 @@ class HubUi {
             case Sheet::DevAll:
                 _drawDevAll(v);
                 break;
+            case Sheet::Mesh:
+                _drawMesh(v);
+                break;
             case Sheet::Join:
                 _drawJoin(v);
                 break;
@@ -2557,29 +2581,6 @@ class HubUi {
         }
     }
 
-    // Round state for the header chip.
-    static const char* _chip(const HubView& v, bool& signal) {
-        signal = false;
-        if (!v.session) return nullptr;
-        if (v.pick && v.phase == game::Phase::Open) {
-            signal = true;
-            return "FIGUREN";
-        }
-        bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move;
-        if (round && v.phase == game::Phase::Open) {
-            signal = true;
-            return "OFFEN";
-        }
-        if (round && v.phase == game::Phase::Announced) return "STARTET";
-        if (round && v.opened && v.phase == game::Phase::Closed)
-            return v.correct || v.winner ? "AUFGELÖST" : "ZU";
-        if (v.login) {
-            signal = true;
-            return "ANMELDUNG";
-        }
-        return "BEREIT";
-    }
-
     // Where the SD card is, for the lines that need it.
     static const char* _noCard(const HubView& v) {
         return v.cardAtLaptop ? "Die SD-Karte ist am Laptop." : "Keine SD-Karte.";
@@ -2592,29 +2593,48 @@ class HubUi {
     // hear it (docs/protocol.md, "Security").
     static bool _noKey(const HubView& v) { return v.joinAvailable && !v.joinKeyed; }
 
+    // The header (owner, 2026-12-15): the hub's name and, in a session, the
+    // session as a tag in the session's colour; a tutor hub shows TUTOR in
+    // that place. At the right the hub's own battery and the logo on its
+    // gear. Nothing else, so the battery always has room. A note after a
+    // button (GESENDET …), an operator going on, KEIN NETZ and SD! show in
+    // the accent where they fit, else in the tag's place.
     void _drawHeader(const HubView& v) {
-        char buf[40];
-        if (v.session)
-            snprintf(buf, sizeof(buf), "SITZUNG %u", v.sessionId);
-        else
-            snprintf(buf, sizeof(buf), "KEINE SITZUNG");
-        bool sheet = v.session || v.quizOn;
-        uint16_t ink = sheet ? _c.text2 : _c.muted;
+        const bool tutor = v.role == game::kHubRoleTutor;
         // Einstellungen open: the gear in amber closes them; the header opens
         // nothing else.
         const bool sets = _inSettings();
-        if (sets) sheet = false;
-        bool signal;
-        const char* chip = _chip(v, signal);
-        bool warn = !chip && _noKey(v);
-        if (warn) chip = "KEIN NETZ";
-        if (_note[0] && _now - _noteAt < kNoteMs) {
-            chip = _note;
-            signal = false;
+        const Colours keep = _c;
+        if (tutor) {
+            // A tutor hub's header is a light band in ink (owner, 2026-12-10).
+            _fill(0, 0, W, kHeadH, _c.text2);
+            _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
         }
-        // An operator went on (#573): "WEITER · FUCHS".
-        char op[28];
-        if (v.operatedBy && !(_note[0] && _now - _noteAt < kNoteMs)) {
+        // Right: the logo on its gear, left of it the hub's own battery
+        // (#597): its level, a bolt while it charges, the percent beside it.
+        // Both open Einstellungen.
+        const int16_t lx = W - kPad - kHeadLogo;
+        _gearBehind(sets ? keep.accent : tutor ? keep.muted : keep.line);
+        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
+        int16_t right = lx - 10;
+        const HubBattery::State bat = _ownBattery();
+        if (bat.known && bat.r.present) {
+            char pct[8];
+            snprintf(pct, sizeof(pct), "%u%%", bat.r.percent);
+            const bool low = _ownLow(bat);
+            right -= _w(kFontLabel, pct);
+            _textL(kFontLabel, right, 26, pct, low ? _c.accent : _c.text2);
+            right -= 5 + 22;
+            _cell(right, 15, bat.r.percent, low, bat.r.usb && bat.r.charging);
+            right -= 10;
+        }
+        _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Settings);
+        // The note in the accent, if any.
+        char note[28] = "";
+        if (_note[0] && _now - _noteAt < kNoteMs) {
+            strlcpy(note, _note, sizeof(note));
+        } else if (v.operatedBy) {
+            // An operator went on (#573): "WEITER · FUCHS".
             char who[20];
             const HubDev* d = v.byNumber(v.operatedBy);
             if (d)
@@ -2626,141 +2646,51 @@ class HubUi {
                 if (p[0] == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) p[1] -= 0x20;
                 *p = (unsigned char)toupper(*p);
             }
-            snprintf(op, sizeof(op), "WEITER · %s", who);
-            chip = op;
-            signal = false;
-        }
-        const int16_t lx = W - kPad - kHeadLogo;
-        // The hub's own battery left of the logo (owner, 2026-12-14, #597):
-        // its level, a bolt while it charges, the percent beside it; it
-        // opens Einstellungen with the logo.
-        const HubBattery::State bat = _ownBattery();
-        char pct[8] = "";
-        int16_t batW = 0, pctW = 0;
-        if (bat.known && bat.r.present) {
-            snprintf(pct, sizeof(pct), "%u%%", bat.r.percent);
-            batW = 10 + 22;
-            pctW = 5 + _w(kFontLabel, pct);
-        }
-        // The role at first sight (owner, 2026-12-10): a tutor hub's header
-        // and tab bar are a light band in ink, a main hub with tutors
-        // carries an amber HAUPT tag; the role word takes SITZUNG's place.
-        const bool tutor = v.role == game::kHubRoleTutor;
-        const bool mainTag = !tutor && v.tutors;
-        const Colours keep = _c;
-        if (tutor) {
-            _fill(0, 0, W, kHeadH, _c.text2);
-            _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
-            ink = _c.ink;
-        }
-        if ((tutor || mainTag) && v.session) snprintf(buf, sizeof(buf), "%u", v.sessionId);
-        int16_t x = kPad;
-        // The room colour first (owner, 2026-12-10): the devices of this
-        // room pulse and light up in it.
-        if (game::room::valid(v.roomColor)) {
-            _frame->fillRoundRect(x, 8, 10, 24, 3, hex565(game::room::screenRgb(v.roomColor)));
-            x += 18;
-        }
-        if (tutor) {
-            x += _textL(kFontLabel, x, 26, "TUTOR", _c.ink, 1) + 8;
-        } else if (mainTag) {
-            const int16_t tw = _w(kFontLabel, "HAUPT", 1) + 14;
-            _frame->fillRoundRect(x, 8, tw, 24, 4, _c.accent);
-            _textL(kFontLabel, x + 7, 26, "HAUPT", _c.ink, 1);
-            x += tw + 8;
-        }
-        // The hub's name leads (owner, 2026-12-09; in a session too since
-        // 2026-12-11), then the mode in place of LAPTOP (owner, 2026-12-12,
-        // #587: Direkt without a program, else the program's; a tutor hub
-        // shows its role instead), then "KEINE SITZUNG" or "SITZUNG 4711",
-        // in a session else the number alone, each where it fits beside the
-        // rest. The battery's cell gives way only to the name (a low battery
-        // keeps it), its percent to everything.
-        char mode[16] = "";
-        if (!tutor) _upper(hubModeName(v.mode), mode, sizeof(mode));
-        const bool sliders = !tutor && _consoleSettings(v);
-        const char* sdMark = v.session && v.logFail ? "SD!" : nullptr;
-        // What keeps its room right of the texts: the session sheet's mark,
-        // the console's mark, the chip with its signal dot, SD!.
-        const int16_t chipGap = signal ? 18 : 8;
-        const int16_t fixed = 6 + (sheet ? 14 : 0) + (sliders ? 30 : 0) +
-                              (chip ? _w(kFontLabel, chip, 1) + chipGap : 0) +
-                              (sdMark ? _w(kFontLabel, sdMark, 1) + 10 : 0);
-        const int16_t pctFull = pctW;
-        pctW = 0;
-        auto left = [&]() -> int16_t { return lx - 10 - batW - x - fixed; };
-        if (v.selfName[0]) {
-            char name[sizeof(v.selfName) + 4];
-            strlcpy(name, v.selfName, sizeof(name));
-            // Tracked type is about 1 px wider per character.
-            if (_w(kFontLabel, name, 1) + 8 > left() && batW && !_ownLow(bat)) batW = 0;
-            _fitText(kFontLabel, name, left() - 8 - (int16_t)strlen(name));
-            x += _textL(kFontLabel, x, 26, name, _c.text, 1) + 8;
-        }
-        int16_t modeW = 0;
-        int8_t modeTr = 1;
-        if (mode[0]) {
-            modeW = _w(kFontLabel, mode, 1) + 14;
-            if (modeW + 6 > left()) {
-                modeTr = 0;
-                modeW = _w(kFontLabel, mode, 0) + 10;
-            }
-            if (modeW + 6 > left()) modeW = 0;
-        }
-        int16_t rest = left() - (modeW ? modeW + 6 : 0);
-        if (v.session && _w(kFontLabel, buf, 1) + 8 > rest)
-            snprintf(buf, sizeof(buf), "%u", v.sessionId);
-        if (_w(kFontLabel, buf, 1) + 8 <= rest) {
-            x += _textL(kFontLabel, x, 26, buf, ink, 1) + 8;
-            rest = left() - (modeW ? modeW + 6 : 0);
-        }
-        if (batW && pctFull <= rest) pctW = pctFull;
-        const int16_t lend = lx - 10 - batW - pctW;
-        if (sheet) {
-            // The session sheet opens from here, on every page.
-            _tri(x + 2, 20, 2, 9, ink);
-            x += 14;
-        }
-        // The card's small logo (or the neutral mark) at the right, on a
-        // gear clearly larger than it (owner, 2026-12-12, #590): it opens
-        // Einstellungen.
-        _gearBehind(sets ? keep.accent : tutor ? keep.muted : keep.line);
-        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
-        if (batW) {
-            const bool low = _ownLow(bat);
-            _cell(lend + 10, 15, bat.r.percent, low, bat.r.usb && bat.r.charging);
-            if (pctW) _textL(kFontLabel, lend + 10 + 22 + 5, 26, pct, low ? _c.accent : _c.text2);
-        }
-        int16_t right = lend;
-        if (sdMark) {
+            snprintf(note, sizeof(note), "WEITER · %s", who);
+        } else if (_noKey(v)) {
+            strlcpy(note, "KEIN NETZ", sizeof(note));
+        } else if (v.session && v.logFail) {
             // A row of the session log failed (owner, 2026-12-08); Info says more.
-            right -=
-                _textL(kFontLabel, right - _w(kFontLabel, sdMark, 1), 26, sdMark, _c.accent, 1) +
-                10;
+            strlcpy(note, "SD!", sizeof(note));
         }
-        _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Settings);
-        if (modeW) {
-            // The mode as an amber tag.
-            _frame->fillRoundRect(x, 8, modeW, 24, 4, _c.accent);
-            _textL(kFontLabel, x + (modeTr ? 7 : 5), 26, mode, _c.ink, modeTr);
-            x += modeW + 6;
+        // The tag: SITZUNG 4711, the number alone where that does not fit;
+        // TUTOR on a tutor hub. In the session's colour: the room's
+        // (game::room; yellow for the standard session, a breakout's own).
+        char tag[24] = "";
+        if (tutor)
+            strlcpy(tag, "TUTOR", sizeof(tag));
+        else if (v.session)
+            snprintf(tag, sizeof(tag), "SITZUNG %u", v.sessionId);
+        const uint16_t tagCol = hex565(game::room::screenRgb(
+            game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
+        int16_t x = kPad;
+        char name[sizeof(v.selfName) + 4];
+        strlcpy(name, v.selfName, sizeof(name));
+        const int16_t room = right - 8 - x;
+        auto tagW = [&]() -> int16_t { return tag[0] ? _w(kFontLabel, tag, 1) + 14 : 0; };
+        int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 10 : 0;
+        // Tracked type is about 1 px wider per character.
+        auto nameW = [&]() -> int16_t { return name[0] ? _w(kFontLabel, name, 1) + 10 : 0; };
+        if (tag[0] && !tutor && nameW() + tagW() + noteW > room)
+            snprintf(tag, sizeof(tag), "%u", v.sessionId);
+        // Too little room for the note beside the tag: it takes the tag's place.
+        if (noteW && nameW() + tagW() + noteW > room) tag[0] = 0;
+        if (name[0]) {
+            _fitText(kFontLabel, name, room - tagW() - noteW - 10 - (int16_t)strlen(name), 1);
+            x += _textL(kFontLabel, x, 26, name, _c.text, 1) + 10;
         }
-        if (sliders) {
-            // The console's settings (owner, 2026-12-10): their mark opens
-            // them, so the round's state still fits.
-            const int16_t from = x;
-            _sliders(x, 12, _c.text2);
-            x += 30;
-            if (sheet) _hit(0, 0, from - 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
-            if (!sets) _hit(from - 4, 0, x - from + 4, kHeadH, Act::Sheet, (uint8_t)Sheet::Console);
-            sheet = false;
+        if (tag[0]) {
+            const int16_t w = tagW();
+            _frame->fillRoundRect(x, 8, w, 24, 4, tagCol);
+            _textL(kFontLabel, x + 7, 26, tag, keep.ink, 1);
+            x += w;
         }
-        if (sheet) _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
-        if (chip) {
-            int8_t tr = _w(kFontLabel, chip, 1) <= right - x - chipGap ? 1 : 0;
-            int16_t tx = right - _w(kFontLabel, chip, tr);
-            if (signal) _disc(tx - 11, 21, 5, _c.accent);
-            _textL(kFontLabel, tx, 26, chip, chip == _note || warn ? _c.accent : _c.text, tr);
+        // The session sheet opens from the name and the tag, on every page.
+        if ((v.session || v.quizOn) && !sets)
+            _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
+        if (note[0]) {
+            int8_t tr = _w(kFontLabel, note, 1) <= right - x - 10 ? 1 : 0;
+            _textR(kFontLabel, right - 8, 26, note, _c.accent, tr);
         }
         if (!tutor) _hline(0, kHeadH - kLine, W, _c.line);
         _c = keep;
@@ -2913,7 +2843,8 @@ class HubUi {
             bool active = (uint8_t)_page == i;
             int16_t x = i * tw, w = i == 2 ? W - 2 * tw : tw;
             if (active) _fill(x + 20, kTabY, w - 40, 4, _c.accent);
-            _textC(kFontHead, x + w / 2, kTabY + 34, kNames[i], active ? on : off);
+            _textC(kFontHead, x + w / 2, kTabY + (kTabH + AaText::capHeight(kFontHead)) / 2 + 1,
+                   kNames[i], active ? on : off);
             _hit(x, kTabY, w, kTabH, Act::Tab, i);
         }
     }
@@ -5727,12 +5658,28 @@ class HubUi {
         if (on) _hit(x, y, w, h, act, page);
     }
 
-    void _drawDevices(const HubView& v) {
-        char buf[48];
-        _textL(kFontTitle, kPad, kBodyY + 36, "Geräte", _c.text);
-        _button(W - kPad - 118, kBodyY + 12, 118, 32, "ALLE GERÄTE", Btn::Secondary, Act::Sheet,
+    // ── Geräte (owner, 2026-12-15: at least 10 per page, 30 and more in
+    // sight; two columns, the tile in the device's colour with its
+    // pictogram, the hubs first in a look of their own) ──────────────────────
+    // The page holds the devices alone: tiles of kDevCols x kDevRows, first
+    // the other hubs (main hubs, then tutor hubs), then the teachers, then
+    // the rest. A tap opens the card over the page with every fact and
+    // action. Lehrer, Akku and "Alle aktualisieren" sit in Alle Geräte.
+    static constexpr uint8_t kDevCols = 2, kDevRows = 7;
+    static constexpr int16_t kDevTileH = 34, kDevGap = 4, kDevColGap = 6;
+    // A hub's tile and card: main hub black with a blue frame, tutor hub
+    // white with a black frame (owner, 2026-12-15), square.
+    static constexpr uint16_t kHubBlack = 0x0000, kHubWhite = 0xFFFF;
+    static constexpr uint16_t kHubBlue = hex565(0x3d5fb6);
+
+    // The title, Alle Geräte and the counts as words with room between them
+    // (no dots as separators). "veraltet" opens Alle Geräte, where they get
+    // the update. Returns the y where the tiles start.
+    int16_t _devHead(const HubView& v) {
+        _textL(kFontHead, kPad, kBodyY + 27, "Geräte", _c.text);
+        _button(W - kPad - 118, kBodyY + 6, 118, 30, "ALLE GERÄTE", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::DevAll);
-        uint16_t in = 0, near = 0, away = 0, teachers = 0;
+        uint16_t in = 0, near = 0, away = 0;
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
             if (d.inSession && d.state == HubDev::State::Away)
@@ -5741,117 +5688,361 @@ class HubUi {
                 in++;
             else if (d.state != HubDev::State::Gone)
                 near++;
-            if (d.teacher && d.state != HubDev::State::Gone) teachers++;
         }
+        char buf[32];
+        int16_t x = kPad;
+        const int16_t y = kBodyY + 52;
+        auto part = [&](const char* s, uint16_t ink) {
+            x += _textL(kFontSmall, x, y, s, ink) + 14;
+        };
         if (v.session) {
-            size_t l = snprintf(buf, sizeof(buf), "%u dabei", in);
-            if (away) l += snprintf(buf + l, sizeof(buf) - l, " · %u fehlt", away);
-            if (near) l += snprintf(buf + l, sizeof(buf) - l, " · %u nicht dabei", near);
-            if (teachers && l < sizeof(buf))
-                snprintf(buf + l, sizeof(buf) - l, " · %u Lehrer", teachers);
+            snprintf(buf, sizeof(buf), "%u dabei", in);
+            part(buf, _c.text2);
+            if (away) {
+                snprintf(buf, sizeof(buf), away == 1 ? "1 fehlt" : "%u fehlen", away);
+                part(buf, _c.accent);
+            }
+            if (near) {
+                snprintf(buf, sizeof(buf), "%u nicht dabei", near);
+                part(buf, _c.muted);
+            }
         } else {
             snprintf(buf, sizeof(buf), "%u in Reichweite", near);
+            part(buf, _c.text2);
         }
-        _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
-        int16_t y = kTopY;
-        // Owner, 2026-12-11: teachers and the battery belong with the devices.
-        const int16_t half = (W - 2 * kPad - 8) / 2;
-        _teacherTile(v, kPad, y, half);
-        _powerTile(v, kPad + half + 8, y, half);
-        y += kRowStep;
         if (v.outdated) {
-            // Every outdated device to the newest version the hub knows,
-            // outside a session (devices take updates only there).
-            char nv[24];
-            fwver::format(v.newest, nv, sizeof(nv));
-            snprintf(buf, sizeof(buf), v.outdated == 1 ? "1 Gerät veraltet" : "%u Geräte veraltet",
-                     v.outdated);
-            _textL(kFontBodyBold, kPad, y + 18, buf, _c.accent);
-            snprintf(buf, sizeof(buf), "neu: %s", nv);
-            _textL(kFontSmall, kPad, y + 35, buf, _c.muted);
-            fwver::Channel ch = fwver::channelOf(v.newest);
-            bool can = !v.session && (ch == fwver::Channel::Release || ch == fwver::Channel::Pr);
-            int16_t bw = 152, bx = W - kPad - bw;
-            if (can)
-                _confirmButton(bx, y + 4, bw, 36, "Alle aktualisieren", Btn::Primary,
-                               _cmd(HubCmd::Kind::UpdateAll));
-            else
-                _button(bx, y + 4, bw, 36,
-                        v.session ? "Erst nach der Sitzung" : "Alle aktualisieren", Btn::Off,
-                        Act::Cmd);
-            y += 48;
+            const int16_t x0 = x;
+            snprintf(buf, sizeof(buf), "%u veraltet", v.outdated);
+            part(buf, _c.accent);
+            _hit(x0 - 8, y - 18, x - x0, 26, Act::Sheet, (uint8_t)Sheet::DevAll);
         }
-        _devList(v, y, kTabY - 4, Act::Dev);
+        return kBodyY + 62;
+    }
+
+    // What a device's tile says in place of its battery: fehlt in the
+    // accent, nicht dabei, or its state when it is not playing or ready;
+    // nullptr for a device that plays or is ready.
+    const char* _devNote(const HubView& v, const HubDev& d, char* buf, size_t len,
+                         uint16_t& ink) const {
+        ink = _c.muted;
+        if (d.state == HubDev::State::Away) {
+            ink = _c.accent;
+            return "fehlt";
+        }
+        if (v.session && !d.inSession && d.state == HubDev::State::Nearby) return "nicht dabei";
+        if (d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby) return nullptr;
+        return _stateText(v, d, buf, len);
+    }
+
+    // The battery as a word: the runtime left on battery, else the percent;
+    // on the cable LÄDT while current flows into it, else VOLL; USB with a
+    // computer on its data lines (owner, 2026-12-08/15). "" without a
+    // battery. Returns whether it runs low or warns.
+    bool _batWord(const HubDev& d, char* out, size_t len) const {
+        out[0] = 0;
+        if (d.battery == game::kNoBattery) return false;
+        if (d.usbData)
+            strlcpy(out, "USB", len);
+        else if (d.charging)
+            strlcpy(out, "LÄDT", len);
+        else if (d.usb)
+            strlcpy(out, "VOLL", len);
+        else if (d.runtimeMin)
+            _runtime(d.runtimeMin, out, len);
+        else
+            snprintf(out, len, "%u %%", d.battery);
+        return _low(d) || d.warn;
+    }
+
+    // A hub's power as a word: the percent of its cell, Kabel on USB power
+    // or without a cell (the C5 hub runs on its cable alone).
+    static void _hubPower(const HubDev& d, char* out, size_t len) {
+        if (d.usb || d.battery == game::kNoBattery)
+            strlcpy(out, "Kabel", len);
+        else
+            snprintf(out, len, "%u %%", d.battery);
+    }
+
+    // The board of a buzzer as a tag right-aligned at xr: V1 (rev 1) or V2
+    // (rev 2), framed in ink; nothing for another board or none reported.
+    // Returns the width it takes, with a gap.
+    int16_t _revTag(const HubDev& d, int16_t xr, int16_t y, uint16_t ink, uint16_t fill) {
+        const char* t = d.ident.board == caps::kBoardBuzzerRev1   ? "V1"
+                        : d.ident.board == caps::kBoardBuzzerRev2 ? "V2"
+                                                                  : nullptr;
+        if (!t) return 0;
+        const int16_t w = _w(kFontSmall, t) + 8, h = 14;
+        _frame->fillRoundRect(xr - w, y, w, h, 3, ink);
+        _textC(kFontSmall, xr - w / 2, y + 11, t, fill);
+        return w + 4;
+    }
+
+    // An amber dot at the top right of a tile for old firmware, on a disc
+    // in the ground so it shows on every colour.
+    void _oldDot(int16_t x, int16_t y, int16_t w) {
+        _disc(x + w - 8, y + 8, 5, _c.bg);
+        _disc(x + w - 8, y + 8, 3, _c.accent);
+    }
+
+    // One device as a tile in its figure's colour with its pictogram (owner,
+    // 2026-12-15); without a figure on the card the panel with its number.
+    // Out of reach or not in the session the colour fades. Name above,
+    // below the battery or what is up with it; a warning sits on a dark
+    // pill so it reads on every colour.
+    void _devTile(const HubView& v, uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const HubDev& d = v.dev[i];
+        char buf[40];
+        const uint16_t nr = _figureNo(d);
+        const HubLook::Figure* fig = nr && _look ? _look->figure(nr) : nullptr;
+        const bool faded = !_reach(d) || (v.session && !d.inSession);
+        uint16_t fill, ink;
+        if (fig) {
+            fill = faded ? AaText::blend(_c.bg, fig->colour, 5) : fig->colour;
+            ink = faded ? _c.text2 : fig->ink;
+        } else {
+            fill = faded ? _c.bg : _c.panel;
+            ink = faded ? _c.muted : _c.text;
+        }
+        _frame->fillRoundRect(x, y, w, h, kRadius, fill);
+        if (!fig) _frameRect(x, y, w, h, faded ? _c.line : _c.line2);
+        const bool sel = _sheet == Sheet::Device && _selValid && memcmp(d.mac, _selMac, 6) == 0;
+        if (sel || _pressed(x, y, w, h)) _frameRect(x, y, w, h, sel ? _c.accent : _c.text);
+        // The pictogram (30 px) at the left, else the number.
+        const int16_t cx = x + 18, cy = y + h / 2, r = 15;
+        const uint8_t* icon = fig ? _look->icon(nr, (uint8_t)(2 * r)) : nullptr;
+        if (icon) {
+            for (int16_t py = 0; py < 2 * r; py++)
+                for (int16_t px = 0; px < 2 * r; px++)
+                    if (uint8_t a = icon[py * 2 * r + px])
+                        _blend(cx - r + px, cy - r + py, ink,
+                               (uint8_t)(a * (faded ? 10 : 16) / 15));
+        } else {
+            if (d.anonymous)
+                strlcpy(buf, "–", sizeof(buf));
+            else
+                snprintf(buf, sizeof(buf), "%u", d.n);
+            _textC(kFontHead, cx, cy + AaText::capHeight(kFontHead) / 2, buf, ink);
+        }
+        if (d.teacher) _ring(cx, cy, r + 2, r, ink);
+        if (d.operates) _operatorHook(cx, cy, r - 2);
+        if (d.kid) {
+            const int16_t kx = cx + 11, ky = cy + 10;
+            _disc(kx, ky, 7, _c.bg);
+            _textC(kFontLabel, kx, ky + 5, "K", _c.accent);
+        }
+        const int16_t tx = x + 38, tw = x + w - 4 - tx;
+        // V1 or V2 at the right (owner, 2026-12-15: old or new at a glance).
+        const int16_t tag = _revTag(d, x + w - 4, y + 3, ink, fill);
+        _shortName(d, buf, sizeof(buf));
+        _fitText(kFontLabel, buf, tw - tag);
+        _textL(kFontLabel, tx, y + 15, buf, ink);
+        if (d.outdated) _oldDot(x, y + h - 16, w);
+        uint16_t noteInk;
+        char note[40];
+        const char* n = _devNote(v, d, note, sizeof(note), noteInk);
+        bool warn = false;
+        if (n) {
+            strlcpy(buf, n, sizeof(buf));
+            warn = noteInk == _c.accent;
+        } else if (d.battery != game::kNoBattery) {
+            warn = _batWord(d, buf, sizeof(buf));
+        } else {
+            buf[0] = 0;
+        }
+        if (!buf[0]) return (void)_hit(x, y, w, h, Act::Dev, i);
+        if (warn) {
+            _fitText(kFontSmall, buf, tw - 8);
+            const int16_t pw = _w(kFontSmall, buf) + 8;
+            _frame->fillRoundRect(tx - 2, y + 18, pw, 15, 3, _c.bg);
+            _textL(kFontSmall, tx + 2, y + 30, buf, _c.accent);
+        } else {
+            _fitText(kFontSmall, buf, tw);
+            _textL(kFontSmall, tx, y + 30, buf, ink);
+        }
+        _hit(x, y, w, h, Act::Dev, i);
+    }
+
+    // A hub's mark: a portrait screen in a frame, square like its tile.
+    void _hubGlyph(int16_t cx, int16_t cy, uint16_t ink) {
+        _rect(cx - 9, cy - 12, 18, 24, ink);
+        _fill(cx - 5, cy - 8, 10, 12, ink);
+        _fill(cx - 2, cy + 7, 4, 2, ink);
+    }
+
+    // The colours of a hub: main hub black with a blue frame, tutor hub
+    // white with a black frame; faded out of reach.
+    void _hubColours(const HubDev& d, uint16_t& fill, uint16_t& edge, uint16_t& ink,
+                     uint16_t& ink2) const {
+        const bool tutor = d.hubHeard && d.hubRole == game::kHubRoleTutor;
+        fill = tutor ? kHubWhite : kHubBlack;
+        edge = tutor ? kHubBlack : kHubBlue;
+        ink = tutor ? kHubBlack : kHubWhite;
+        ink2 = tutor ? hex565(0x2b2c36) : _c.text2;
+        if (d.state == HubDev::State::Gone) {
+            fill = AaText::blend(_c.bg, fill, 6);
+            ink = ink2 = _c.muted;
+        }
+    }
+
+    // One of the other hubs as a tile, the same size as a device's.
+    void _hubTile(const HubView& v, uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const HubDev& d = v.hubs[i];
+        uint16_t fill, edge, ink, ink2;
+        _hubColours(d, fill, edge, ink, ink2);
+        const bool sel = _sheet == Sheet::Device && _selValid && memcmp(d.mac, _selMac, 6) == 0;
+        _fill(x, y, w, h, fill);
+        _rect(x, y, w, h, sel ? _c.accent : _pressed(x, y, w, h) ? _c.text : edge);
+        _hubGlyph(x + 18, y + h / 2, ink);
+        char buf[24];
+        const int16_t tx = x + 38, tw = x + w - 6 - tx;
+        _shortName(d, buf, sizeof(buf));
+        _fitText(kFontLabel, buf, tw - (d.outdated ? 10 : 0));
+        _textL(kFontLabel, tx, y + 15, buf, ink);
+        if (d.outdated) _oldDot(x, y, w);
+        // Below: the room's colour, the role, and the power at the right.
+        int16_t lx = tx;
+        if (d.hubHeard && game::room::valid(d.hubColor)) {
+            _fill(lx, y + 21, 9, 9, hex565(game::room::screenRgb(d.hubColor)));
+            lx += 13;
+        }
+        const char* role = !d.hubHeard                        ? "Hub"
+                           : d.hubRole == game::kHubRoleTutor ? "Tutor"
+                                                              : "Haupt";
+        _textL(kFontSmall, lx, y + 30, role, ink2);
+        _hubPower(d, buf, sizeof(buf));
+        _textR(kFontSmall, x + w - 6, y + 30, buf, ink2);
+        _hit(x, y, w, h, Act::HubDev, i);
+    }
+
+    void _drawDevices(const HubView& v) {
+        // Hubs first (bit 7 set: index in v.hubs), main before tutor, then
+        // the teachers (owner, 2026-12-11), then the order of the view.
+        uint8_t idx[HubView::kHubs + HubView::kMaxDevs];
+        uint8_t count = 0;
+        for (uint8_t pass = 0; pass < 2; pass++)
+            for (uint8_t i = 0; i < v.hubCount; i++) {
+                const HubDev& d = v.hubs[i];
+                const bool tutor = d.hubHeard && d.hubRole == game::kHubRoleTutor;
+                if (d.state != HubDev::State::Gone && tutor == (pass == 1)) idx[count++] = 0x80 | i;
+            }
+        for (uint8_t pass = 0; pass < 2; pass++)
+            for (uint8_t i = 0; i < v.devCount; i++)
+                if (v.dev[i].state != HubDev::State::Gone && v.dev[i].teacher == (pass == 0))
+                    idx[count++] = i;
+        const int16_t top = _devHead(v) + 2;
+        if (!count) {
+            if (_noKey(v))
+                _wrap(kFontBody, kPad, top + 40, W - 2 * kPad, 22,
+                      "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es unter Sitzung ein.",
+                      _c.muted);
+            else
+                _textC(kFontBody, W / 2, top + 60, "Kein Gerät in Reichweite", _c.muted);
+            return;
+        }
+        constexpr uint8_t per = kDevCols * kDevRows;
+        const uint16_t pages = (uint16_t)((count + per - 1) / per);
+        if (_devPage >= pages) _devPage = 0;
+        const int16_t tw = (W - 2 * kPad - (kDevCols - 1) * kDevColGap) / kDevCols;
+        for (uint8_t k = 0; k < per; k++) {
+            uint16_t at = (uint16_t)(_devPage * per + k);
+            if (at >= count) break;
+            const int16_t x = kPad + (k % kDevCols) * (tw + kDevColGap);
+            const int16_t y = top + (k / kDevCols) * (kDevTileH + kDevGap);
+            if (idx[at] & 0x80)
+                _hubTile(v, idx[at] & 0x7F, x, y, tw, kDevTileH);
+            else
+                _devTile(v, idx[at], x, y, tw, kDevTileH);
+        }
+        if (pages > 1) _pager(kTabY - 34, 30, _devPage, pages, Act::DevPage);
     }
 
     // ── Device card ──────────────────────────────────────────────────────────
+    // Over the Geräte page (owner, 2026-12-15): the page dims behind a
+    // framed card. On top the mark, the name and the cross; then every fact
+    // in two columns (Rolle and Lage open where they change); below the
+    // actions. The cross or a tap beside the card closes it, back to the
+    // same page of tiles. A hub gets a card of its own (_drawHubCard).
     void _drawCard(const HubView& v) {
         const HubDev* d = _sel(v);
         if (!d) {
             _sheet = Sheet::None;
             return _drawDevices(v);
         }
+        const uint8_t below = _hitCount;
+        _drawDevices(v);
+        _hitCount = below;
+        for (int16_t y = kBodyY; y < kTabY; y++)
+            for (int16_t x = 0; x < W; x++) _blend(x, y, _c.bg, 11);
+        _hit(0, kBodyY, W, kTabY - kBodyY, Act::Close);
+        const int16_t px = 6, py = kBodyY + 8, pw = W - 2 * px, ph = kTabY - 6 - py;
+        if (d->isHub()) return _drawHubCard(v, *d, px, py, pw, ph);
+        _frame->fillRoundRect(px, py, pw, ph, kRadius, _c.line2);
+        _frame->fillRoundRect(px + kLine, py + kLine, pw - 2 * kLine, ph - 2 * kLine,
+                              kRadius - kLine, _c.bg);
+        // The card itself takes the taps that hit no button.
+        _hit(px, py, pw, ph, Act::DevPage, (uint8_t)_devPage);
         char buf[64], who[28];
-        int16_t x = _back();
+        _badge(px + 26, py + 25, 15, *d);
         _shortName(*d, who, sizeof(who));
-        _badge(x + 16, kBodyY + 26, 15, *d);
-        _textL(kFontTitle, x + 40, kBodyY + 37, who, _c.text);
-        // Facts.
+        _fitText(kFontTitle, who, pw - 52 - 52 - 30);
+        const int16_t nx = px + 50 + _textL(kFontTitle, px + 50, py + 36, who, _c.text) + 8;
+        _revTag(*d, nx + _w(kFontSmall, "V2") + 8, py + 18, _c.text2, _c.bg);
+        _cardClose(px + pw - 44, py + 8);
+        // Facts: label above value, two columns.
+        const int16_t gx = px + 10, gw = (pw - 20 - 8) / 2;
+        int16_t y = py + 48;
+        auto fact = [&](uint8_t col, const char* label, const char* value, uint16_t ink,
+                        Sheet open) {
+            _cardFact(gx + col * (gw + 8), y, gw, label, value, ink,
+                      _reach(*d) ? open : Sheet::None);
+        };
         char where[40];
-        size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, *d, where, sizeof(where)));
-        if (d->teacher || d->operates)
-            len += snprintf(buf + len, sizeof(buf) - len, " · %s", _roleName(*d));
-        if (d->kid && len < sizeof(buf)) len += snprintf(buf + len, sizeof(buf) - len, " · Kind");
-        if (d->anonymous && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · anonym");
-        if (d->dark && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · Licht aus");
-        char ver[24];
-        if (_version(*d, ver, sizeof(ver)) && len < sizeof(buf))
-            snprintf(buf + len, sizeof(buf) - len, d->outdated ? " · %s, veraltet" : " · %s", ver);
-        _textL(kFontSmall, kPad, kSubY, buf, _c.text2);
-        len = 0;
-        if (d->battery != game::kNoBattery) {
-            char t[16] = "";
-            if (!d->usb && d->runtimeMin) _runtime(d->runtimeMin, t, sizeof(t));
-            len += snprintf(buf, sizeof(buf), "Akku %u %%%s%s", d->battery,
-                            d->usbData    ? ", USB-MODE"
-                            : d->charging ? ", lädt"
-                            : d->usb      ? ", voll"
-                            : t[0]        ? ", noch "
-                                          : "",
-                            t);
-        } else
-            len += snprintf(buf, sizeof(buf), "Akku –");
-        // "!" (owner, 2026-12-08): why, in place of the signal.
-        if (d->warn & HubDev::kWarnNeed)
-            len += snprintf(buf + len, sizeof(buf) - len, " · reicht nicht");
-        else if (d->warn & HubDev::kWarnWeakCell)
-            len += snprintf(buf + len, sizeof(buf) - len, " · schwacher Akku");
+        uint16_t ink = _c.text;
+        const char* state = _devNote(v, *d, where, sizeof(where), ink);
+        if (!state) state = _stateText(*d), ink = _c.text;
+        if (ink == _c.muted) ink = _c.text;
+        fact(0, "ZUSTAND", state, ink, Sheet::None);
+        fact(1, "ROLLE", _roleName(*d), _c.text, Sheet::Role);
+        y += 40;
+        if (d->battery == game::kNoBattery) {
+            strlcpy(buf, "–", sizeof(buf));
+        } else {
+            char t[16];
+            _batWord(*d, t, sizeof(t));
+            snprintf(buf, sizeof(buf), "%u %%  %s", d->battery, t);
+        }
+        // "!" (owner, 2026-12-08): why, in the label.
+        const char* akku = d->warn & HubDev::kWarnNeed       ? "AKKU REICHT NICHT"
+                           : d->warn & HubDev::kWarnWeakCell ? "AKKU SCHWACH"
+                           : d->save >= 2                    ? "AKKU SPART STARK"
+                           : d->save == 1                    ? "AKKU SPART"
+                                                             : "AKKU";
+        fact(0, akku, buf, _low(*d) || d->warn ? _c.accent : _c.text, Sheet::None);
+        char path[24];
+        if (_meshPath(v, *d, path, sizeof(path)))
+            snprintf(buf, sizeof(buf), "%d dBm  %s", d->rssi, path);
         else
-            len += snprintf(buf + len, sizeof(buf) - len, " · %d dBm", d->rssi);
-        if (d->save == 1 && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · spart");
-        else if (d->save >= 2 && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · spart stark");
-        if (d->lage && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d->lage));
-        _fitText(kFontSmall, buf, W - 2 * kPad);
-        _textL(kFontSmall, kPad, kBodyY + 82, buf, d->warn ? _c.accent : _c.muted);
+            snprintf(buf, sizeof(buf), "%d dBm", d->rssi);
+        fact(1, "EMPFANG", buf, _c.text, Sheet::None);
+        y += 40;
+        char ver[24];
+        if (!_version(*d, ver, sizeof(ver))) strlcpy(ver, "–", sizeof(ver));
+        fact(0, d->outdated ? "FIRMWARE ALT" : "FIRMWARE", ver, d->outdated ? _c.accent : _c.text,
+             Sheet::None);
+        fact(1, "LAGE", d->lageSet ? _lageText(d->lageSet) : "wie Runde", _c.text, Sheet::Lage);
+        y += 46;
 
         // Actions, two columns. With power saving on offer or on, a row for
-        // it comes first and the rows get narrower.
-        bool power = _reach(*d) && (d->saveOffer || d->save);
-        const int16_t gx = kPad, gw = (W - 2 * kPad - 8) / 2, bh = power ? 36 : 42,
-                      step = power ? 42 : 50;
-        int16_t y = kBodyY + (power ? 92 : 96);
-        bool parked = d->state == HubDev::State::Parked;
-        bool reach = !parked && d->state != HubDev::State::Gone && d->state != HubDev::State::Away;
+        // it comes first and the rows get lower.
+        const bool power = _reach(*d) && (d->saveOffer || d->save);
+        const int16_t bh = power ? 32 : 38, step = power ? 37 : 43;
+        const bool parked = d->state == HubDev::State::Parked;
+        const bool reach = _reach(*d);
         auto devCmd = [&](HubDevOp op, uint16_t b) {
             return _cmd(HubCmd::Kind::Device, (uint8_t)op, b, d->mac);
         };
         auto put = [&](uint8_t col, const char* label, Btn style, const HubCmd& c, bool confirm) {
-            int16_t bx = gx + col * (gw + 8);
+            const int16_t bx = gx + col * (gw + 8);
             if (style == Btn::Off)
                 _button(bx, y, gw, bh, label, Btn::Off, Act::Cmd);
             else if (confirm)
@@ -5859,7 +6050,7 @@ class HubUi {
             else
                 _cmdButton(bx, y, gw, bh, label, style, c);
         };
-        Btn on = reach ? Btn::Secondary : Btn::Off;
+        const Btn on = reach ? Btn::Secondary : Btn::Off;
         if (power) {
             // Power saving (owner, 2026-12-08): the hub offers gentle first,
             // strong only when gentle does not reach the need (saveOffer).
@@ -5870,11 +6061,11 @@ class HubUi {
                 d->saveOffer == 2 ? (d->save ? "Stärker sparen" : "Stark sparen") : "Strom sparen";
             if (d->saveOffer && !d->save) {
                 snprintf(buf, sizeof(buf), t[0] ? "%s, hält dann %s" : "%s", what, t);
-                _cmdButton(gx, y, W - 2 * kPad, bh, buf, Btn::Primary,
+                _cmdButton(gx, y, pw - 20, bh, buf, Btn::Primary,
                            devCmd(HubDevOp::Save, d->saveOffer));
             } else {
                 if (d->saveOffer) {
-                    snprintf(buf, sizeof(buf), t[0] ? "%s · %s" : "%s", what, t);
+                    snprintf(buf, sizeof(buf), t[0] ? "%s, %s" : "%s", what, t);
                     put(0, buf, Btn::Primary, devCmd(HubDevOp::Save, d->saveOffer), false);
                 } else {
                     put(0, d->save >= 2 ? "Spart stark" : "Spart", Btn::Off, HubCmd{}, false);
@@ -5884,7 +6075,7 @@ class HubUi {
             y += step;
         }
         if (uint32_t left = _blinkLeft(*d)) {
-            snprintf(buf, sizeof(buf), "Stopp · %lu s", (unsigned long)left);
+            snprintf(buf, sizeof(buf), "Stopp %lu s", (unsigned long)left);
             put(0, buf, Btn::Primary, devCmd(HubDevOp::Identify, 0), false);
         } else {
             put(0, "Blinken", on, devCmd(HubDevOp::Identify, kIdentifyS), false);
@@ -5892,20 +6083,8 @@ class HubUi {
         put(1, d->dark ? "Licht an" : "Licht aus", on, devCmd(HubDevOp::Light, d->dark ? 1 : 0),
             false);
         y += step;
-        // The role (#573): Teilnehmer, Bediener or Lehrer, and Kind.
-        snprintf(buf, sizeof(buf), "Rolle: %s", _roleName(*d));
-        if (reach)
-            _button(gx, y, gw, bh, buf, Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Role);
-        else
-            _button(gx, y, gw, bh, buf, Btn::Off, Act::Cmd);
-        put(1, d->anonymous ? "Ist anonym" : "Anonym schalten", d->anonymous ? Btn::Off : on,
+        put(0, d->anonymous ? "Ist anonym" : "Anonym schalten", d->anonymous ? Btn::Off : on,
             devCmd(HubDevOp::Anonymous, 1), true);
-        y += step;
-        snprintf(buf, sizeof(buf), "Lage: %s", d->lageSet ? _lageText(d->lageSet) : "wie Runde");
-        if (reach)
-            _button(gx, y, gw, bh, buf, Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Lage);
-        else
-            _button(gx, y, gw, bh, buf, Btn::Off, Act::Cmd);
         if (!v.session)
             put(1, "Reinholen", Btn::Off, HubCmd{}, false);
         else if (d->inSession)
@@ -5925,8 +6104,107 @@ class HubUi {
         y += step;
         put(0, "Ausschalten", reach || parked ? Btn::Secondary : Btn::Off, devCmd(HubDevOp::Off, 0),
             true);
-        int16_t bx = gx + gw + 8;
-        _button(bx, y, gw, bh, "Mehr", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::DevMore);
+        _button(gx + gw + 8, y, gw, bh, "Mehr", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::DevMore);
+    }
+
+    // The card's cross at x/y.
+    void _cardClose(int16_t x, int16_t y) {
+        const bool down = _pressed(x - 8, y - 6, 52, 44);
+        _frame->fillRoundRect(x, y, 36, 32, kRadius, down ? _c.line2 : _c.line);
+        _stroke(x + 11, y + 9, x + 25, y + 23, 2.6f, _c.text);
+        _stroke(x + 25, y + 9, x + 11, y + 23, 2.6f, _c.text);
+        _hit(x - 8, y - 6, 52, 44, Act::Close);
+    }
+
+    // One fact of a card: label above value; with `open` a panel with a
+    // triangle that opens that sheet.
+    void _cardFact(int16_t x, int16_t y, int16_t w, const char* label, const char* value,
+                   uint16_t ink, Sheet open) {
+        const int16_t h = 36;
+        int16_t ix = x;
+        if (open != Sheet::None) {
+            _panel(x, y, w, h, _pressed(x, y, w, h));
+            _tri(x + w - 9, y + h / 2, 1, 7, _c.muted);
+            _hit(x, y, w, h, Act::Sheet, (uint8_t)open);
+            ix += 8;
+        }
+        _label(ix, y + 14, label);
+        char t[40];
+        strlcpy(t, value, sizeof(t));
+        const int16_t avail = w - (ix - x) - (ix > x ? 14 : 2);
+        const AaFont& f = _w(kFontBodyBold, t) <= avail ? kFontBodyBold : kFontSmall;
+        _fitText(f, t, avail);
+        _textL(f, ix, y + 31, t, ink);
+    }
+
+    // A hub's card (owner, 2026-12-15): its role, session, power, signal,
+    // firmware and board; Details and Neu starten. A hub has no light, keys
+    // or session seat: the devices' actions stay off its card.
+    void _drawHubCard(const HubView& v, const HubDev& d, int16_t px, int16_t py, int16_t pw,
+                      int16_t ph) {
+        uint16_t fill, edge, ink, ink2;
+        _hubColours(d, fill, edge, ink, ink2);
+        _fill(px, py, pw, ph, kHubBlue);
+        _fill(px + kLine, py + kLine, pw - 2 * kLine, ph - 2 * kLine, _c.bg);
+        _hit(px, py, pw, ph, Act::DevPage, (uint8_t)_devPage);
+        // The mark as on its tile: a square in the hub's colours.
+        _fill(px + 10, py + 10, 32, 32, fill);
+        _rect(px + 10, py + 10, 32, 32, edge);
+        _hubGlyph(px + 26, py + 26, ink);
+        char buf[48], who[28];
+        _shortName(d, who, sizeof(who));
+        _fitText(kFontTitle, who, pw - 52 - 52);
+        _textL(kFontTitle, px + 50, py + 36, who, _c.text);
+        _cardClose(px + pw - 44, py + 8);
+        const int16_t gx = px + 10, gw = (pw - 20 - 8) / 2;
+        int16_t y = py + 48;
+        const bool tutor = d.hubHeard && d.hubRole == game::kHubRoleTutor;
+        _cardFact(gx, y, gw, "ROLLE",
+                  !d.hubHeard ? "–"
+                  : tutor     ? "Tutor-Hub"
+                              : "Haupt-Hub",
+                  _c.text, Sheet::None);
+        if (d.hubHeard && d.hubSession) {
+            snprintf(buf, sizeof(buf), "%u", d.hubSession);
+            const uint16_t c =
+                game::room::valid(d.hubColor) ? hex565(game::room::screenRgb(d.hubColor)) : _c.text;
+            _cardFact(gx + gw + 8, y, gw, "SITZUNG", buf, c, Sheet::None);
+        } else {
+            _cardFact(gx + gw + 8, y, gw, "SITZUNG", d.hubHeard ? "keine" : "–", _c.text,
+                      Sheet::None);
+        }
+        y += 40;
+        if (d.battery == game::kNoBattery)
+            strlcpy(buf, "am Kabel", sizeof(buf));
+        else if (d.usb)
+            snprintf(buf, sizeof(buf), "%u %%  am Kabel", d.battery);
+        else
+            snprintf(buf, sizeof(buf), "%u %%", d.battery);
+        _cardFact(gx, y, gw, "STROM", buf, _c.text, Sheet::None);
+        snprintf(buf, sizeof(buf), "%d dBm", d.rssi);
+        _cardFact(gx + gw + 8, y, gw, "EMPFANG", buf, _c.text, Sheet::None);
+        y += 40;
+        char ver[24];
+        if (!_version(d, ver, sizeof(ver))) strlcpy(ver, "–", sizeof(ver));
+        _cardFact(gx, y, gw, d.outdated ? "FIRMWARE ALT" : "FIRMWARE", ver,
+                  d.outdated ? _c.accent : _c.text, Sheet::None);
+        _cardFact(gx + gw + 8, y, gw, "GERÄT",
+                  d.ident.board == caps::kBoardHubS3 ? "S3-Hub" : "C5-Hub", _c.text, Sheet::None);
+        y += 46;
+        // A main hub in its session does not restart from another hub.
+        const bool reach = d.state != HubDev::State::Gone;
+        const bool busy = !tutor && d.hubSession;
+        _button(gx, y, gw, 38, "Details", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Details);
+        _confirmButton(gx + gw + 8, y, gw, 38, "Neu starten",
+                       reach && !busy ? Btn::Secondary : Btn::Off,
+                       _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Reboot, 0, d.mac));
+        y += 60;
+        _wrap(kFontSmall, gx, y, pw - 20, 19,
+              busy ? "Neu starten geht nach seiner Sitzung. Die Rolle stellst du am Hub selbst "
+                     "ein: Zahnrad, Rolle."
+                   : "Die Rolle stellst du am Hub selbst ein: Zahnrad, Rolle.",
+              _c.muted);
     }
 
     void _drawLage(const HubView& v) {
@@ -6065,7 +6343,14 @@ class HubUi {
         row("Signal am Hub", buf);
         // The battery (owner, 2026-12-08): state, runtime left, what it draws
         // and the capacity learned so far (HubEnergy).
-        if (d->battery != game::kNoBattery) {
+        if (d->isHub()) {
+            // A hub: its cell's percent, on the cable without one (C5 hub).
+            if (d->battery == game::kNoBattery)
+                strlcpy(buf, "am Kabel", sizeof(buf));
+            else
+                snprintf(buf, sizeof(buf), d->usb ? "%u %%, am Kabel" : "%u %%", d->battery);
+            row("Strom", buf);
+        } else if (d->battery != game::kNoBattery) {
             char t[16];
             if (d->usbData)
                 snprintf(buf, sizeof(buf), "%u %%, USB-MODE", d->battery);
@@ -6494,24 +6779,41 @@ class HubUi {
     // Geräte > Alle Geräte: light and power for every device, the mesh
     // test, taking in a device, adding a teacher and what the strip's marks
     // mean.
+    // Geräte > Alle Geräte (owner, 2026-12-15: what concerns all devices
+    // left the Geräte page for the list to fit): Lehrer and Akku, the update
+    // of the outdated devices, light and power for all, Funknetz prüfen,
+    // Gerät aufnehmen, Lehrer hinzufügen and the signs.
     void _drawDevAll(const HubView& v) {
         char buf[48];
         _title("Alle Geräte", true);
         const int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
-        if (v.joinAvailable) {
-            if (v.joinKeyed)
-                _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Gerät aufnehmen", Btn::Secondary,
-                        Act::Sheet, (uint8_t)Sheet::Join);
+        int16_t y = kBodyY + 54;
+        _teacherTile(v, kPad, y, half);
+        _powerTile(v, kPad + half + 8, y, half);
+        y += kRowStep;
+        if (v.outdated) {
+            // Every outdated device to the newest version the hub knows,
+            // outside a session (devices take updates only there).
+            char nv[24];
+            fwver::format(v.newest, nv, sizeof(nv));
+            snprintf(buf, sizeof(buf), v.outdated == 1 ? "1 Gerät veraltet" : "%u Geräte veraltet",
+                     v.outdated);
+            _textL(kFontBodyBold, kPad, y + 18, buf, _c.accent);
+            snprintf(buf, sizeof(buf), "neu: %s", nv);
+            _textL(kFontSmall, kPad, y + 35, buf, _c.muted);
+            fwver::Channel ch = fwver::channelOf(v.newest);
+            bool can = !v.session && (ch == fwver::Channel::Release || ch == fwver::Channel::Pr);
+            int16_t bw = 152, bx = W - kPad - bw;
+            if (can)
+                _confirmButton(bx, y + 4, bw, 36, "Alle aktualisieren", Btn::Primary,
+                               _cmd(HubCmd::Kind::UpdateAll));
             else
-                _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Erst Netz einrichten", Btn::Primary,
-                        Act::Sheet, (uint8_t)Sheet::Net);
+                _button(bx, y + 4, bw, 36,
+                        v.session ? "Erst nach der Sitzung" : "Alle aktualisieren", Btn::Off,
+                        Act::Cmd);
+            y += 48;
         }
-        _button(kPad, kTabY - 52, half, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::TeacherAdd);
-        _button(kPad + half + 8, kTabY - 52, half, 44, "Zeichen erklärt", Btn::Secondary,
-                Act::Sheet, (uint8_t)Sheet::Legend);
-
-        int16_t y = kBodyY + 60;
+        y += 16;
         _label(kPad, y, "LICHT UND STROM");
         _cmdButton(kPad, y + 6, third, 40, "Licht aus", Btn::Secondary,
                    _cmd(HubCmd::Kind::AllLight, 0));
@@ -6519,13 +6821,47 @@ class HubUi {
                    _cmd(HubCmd::Kind::AllLight, 1));
         if (v.session) {
             _button(kPad + 2 * (third + 8), y + 6, third, 40, "Ausschalten", Btn::Off, Act::Cmd);
-            _textR(kFontSmall, W - kPad, y, "Ausschalten nach der Sitzung", _c.muted);
+            _textR(kFontSmall, W - kPad, y, "nach der Sitzung", _c.muted);
         } else {
             _confirmButton(kPad + 2 * (third + 8), y + 6, third, 40, "Ausschalten", Btn::Secondary,
                            _cmd(HubCmd::Kind::AllOff));
         }
-        y += 70;
-        _label(kPad, y, "FUNKNETZ PRÜFEN");
+        y += 54;
+        // Funknetz prüfen opens its own sheet.
+        {
+            const bool down = _pressed(kPad, y, W - 2 * kPad, kRowH);
+            _panel(kPad, y, W - 2 * kPad, kRowH, down);
+            _textL(kFontBodyBold, kPad + 12, y + 26, "Funknetz prüfen", _c.text);
+            if (_mesh && _mesh->testActive()) {
+                char left[12];
+                _mmss(left, sizeof(left), _mesh->testLeftMs(_now));
+                snprintf(buf, sizeof(buf), "läuft, noch %s", left);
+                _textR(kFontSmall, W - kPad - 28, y + 26, buf, _c.accent);
+            }
+            _tri(W - kPad - 14, y + kRowH / 2, 1, 8, _c.muted);
+            _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Mesh);
+        }
+        if (v.joinAvailable) {
+            if (v.joinKeyed)
+                _button(kPad, kTabY - 100, W - 2 * kPad, 44, "Gerät aufnehmen", Btn::Secondary,
+                        Act::Sheet, (uint8_t)Sheet::Join);
+            else
+                _button(kPad, kTabY - 100, W - 2 * kPad, 44, "Erst Netz einrichten", Btn::Primary,
+                        Act::Sheet, (uint8_t)Sheet::Net);
+        }
+        _button(kPad, kTabY - 50, half, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::TeacherAdd);
+        _button(kPad + half + 8, kTabY - 50, half, 44, "Zeichen erklärt", Btn::Secondary,
+                Act::Sheet, (uint8_t)Sheet::Legend);
+    }
+
+    // Geräte > Alle Geräte > Funknetz prüfen: the mesh analysis.
+    void _drawMesh(const HubView& v) {
+        char buf[48];
+        int16_t x = _back();
+        _textL(kFontHead, x, kBodyY + 34, "Funknetz prüfen", _c.text);
+        const int16_t third = (W - 2 * kPad - 16) / 3;
+        int16_t y = kBodyY + 72;
         if (!_mesh) return;
         meshnet::TestMode mode = _mesh->testActive() ? _mesh->testMode() : meshnet::TestMode::Off;
         if (_mesh->testActive()) {
@@ -6534,6 +6870,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), "noch %s", left);
             _textR(kFontSmall, W - kPad, y, buf, _c.accent);
         }
+        _label(kPad, y, "ANALYSE");
         static const char* kNames[3] = {"Baum", "Zeitlupe", "Stopp"};
         static const meshnet::TestMode kModes[3] = {
             meshnet::TestMode::Tree, meshnet::TestMode::Slow, meshnet::TestMode::Off};
@@ -6547,7 +6884,7 @@ class HubUi {
                              Act::Cmd);
             if (h) h->cmd = _cmd(HubCmd::Kind::Mesh, (uint8_t)kModes[i]);
         }
-        y += 66;
+        y += 76;
         if (v.role == game::kHubRoleTutor) {
             _textL(kFontBody, kPad, y, "Den Baum zeigt der Haupt-Hub.", _c.text2);
         } else if (!_mesh->isRoot()) {
@@ -6565,17 +6902,17 @@ class HubUi {
                     if (n.hops > deepest) deepest = n.hops;
                 }
             }
-            int16_t x = kPad;
+            int16_t tx = kPad;
             snprintf(buf, sizeof(buf), "%u im Mesh", inMesh);
-            x += _textL(kFontBodyBold, x, y, buf, _c.text) + 12;
+            tx += _textL(kFontBodyBold, tx, y, buf, _c.text) + 12;
             if (lost) {
                 snprintf(buf, sizeof(buf), "%u ohne", lost);
-                x += _textL(kFontBodyBold, x, y, buf, _c.accent) + 12;
+                tx += _textL(kFontBodyBold, tx, y, buf, _c.accent) + 12;
             }
             snprintf(buf, sizeof(buf), "tiefste Stufe %u", deepest);
             _textR(kFontSmall, W - kPad, y, buf, _c.muted);
         }
-        _wrap(kFontSmall, kPad, y + 20, W - 2 * kPad, 17,
+        _wrap(kFontSmall, kPad, y + 24, W - 2 * kPad, 18,
               "Am Gerät zeigt der Ring die Stufe, die Säule den Empfang. Zeitlupe schickt eine "
               "Welle.",
               _c.muted);

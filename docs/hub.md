@@ -57,7 +57,7 @@ The screen has three tabs:
 |---|---|
 | Sitzung | everything to run a session: login, rounds, results, what holds in the session (Anonym, and the console's pinned settings such as Drehen) and a battery warning; outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" and "Quiz starten" at the hub ("Hier am Hub, auch ohne Laptop"), "Ergebnisse löschen" for the picked group ([Groups on the SD card](#groups-on-the-sd-card)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
 | Regie | what comes next (owner, 2026-12-12). In Direkt: "Erlaubte Kategorien" with the level, then the question running now (locked, led on Sitzung) or the question offered next, whole, with "Überspringen" and "Stellen" ([Quiz at the hub](#quiz-at-the-hub)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
-| Geräte | the teachers and the battery at the top, then every device in reach and in the session with its state, teachers first; tap one for its menu. "Alle Geräte": light and switch off for all, the mesh analysis, Gerät aufnehmen, teachers |
+| Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. "Alle Geräte": teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
 
 The logo at the top right sits on a gear (owner, 2026-12-12): a tap opens
 Einstellungen, everything of the hub itself. Page "Hub": Name, Rolle
@@ -76,18 +76,20 @@ program on the cable, or a session the hub leads; with a program it is the
 mode the program names in `link hello` ([usb-link.md](usb-link.md)):
 Präsentation, Showtime, or API for any other program.
 
-The header names the session and opens its sheet (login, teachers, end,
-what anonymous means: Verborgen or Geheim). At the right it shows the
-round's state (ANMELDUNG, OFFEN, ZU, BEREIT, …), KEIN NETZ while the hub has
-no network key, and for a moment GESENDET, AN KONSOLE or AN HAUPT-HUB after
-a button sent something. The mode follows the session as an amber tag
-(DIREKT, PRÄSENTATION, SHOWTIME, API) where it fits; in a session it takes
-the session's number's place first. At the far right sits the logo (the
+The header holds the hub's name and, in a session, SITZUNG with its number
+on the session's colour (owner, 2026-12-15): yellow for the standard
+session, a room of its own in its colour ([Rooms](#rooms)); the number alone
+where both do not fit. A tutor hub shows TUTOR on that colour instead.
+Name and session open the session sheet (login, teachers, end, what
+anonymous means: Verborgen or Geheim). At the far right sits the logo (the
 card's, else the ring) on its gear; tapping it opens Einstellungen. Left of
-the logo sits the hub's own battery ([Battery](#battery)); it opens
-Einstellungen too and gives way only to the hub's name (a low battery stays).
-SD! left of the battery says that the session log could not write a row;
-Einstellungen then shows "Fehler" at SD-Karte. Rows that open a choice
+the logo the hub's own battery always has its place, with the percent
+([Battery](#battery)); it opens Einstellungen too. In the accent between
+them, where it fits: KEIN NETZ while the hub has no network key, for a
+moment GESENDET, AN KONSOLE or AN HAUPT-HUB after a button sent something,
+and SD! when the session log could not write a row (Einstellungen then
+shows "Fehler" at SD-Karte). The round's state shows on Sitzung, the mode
+in Einstellungen. Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
 from the card ("Löwe"), else the name from their network name.
@@ -482,7 +484,17 @@ The console does the same with `core offer` over the cable.
 
 ## Devices
 
-Tap a device on the Geräte tab:
+The Geräte tab shows every device as a tile (owner, 2026-12-15): its
+figure's colour and pictogram, its name, V1 or V2 for its board (Rev 1 or
+Rev 2), and below the runtime left, the percent, LÄDT, VOLL or USB, or what
+is up with it (fehlt, nicht dabei, geparkt). A low battery or fehlt stands
+on a dark ground. Out of reach or outside the session the colour fades; a
+teacher's pictogram has a ring; an amber dot marks old firmware. Fourteen
+tiles fit on a page; more page with the arrows.
+
+Tap a device for its card over the page: state, role, battery, signal,
+firmware and Lage, then its buttons. The cross or a tap beside the card
+closes it.
 
 | Button | The device |
 |---|---|
@@ -503,13 +515,13 @@ Tap a device on the Geräte tab:
 | Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
-The list shows each device's firmware version beside its name, and
-"veraltet" when it is older than the newest version the hub knows (its own
-or one a device reports) or reports none ("vor 1.0"). With outdated devices
-the Geräte tab shows "Alle aktualisieren": after a confirmation each
-outdated device fetches the newest version over WLAN (from its PR for a PR
-build, else the latest release) and restarts, and then the hub updates
-itself. Use it outside a session.
+A device is "veraltet" when its firmware is older than the newest version
+the hub knows (its own or one a device reports) or reports none ("vor
+1.0"); its card shows the version. With outdated devices Alle Geräte shows
+"Alle aktualisieren": after a confirmation each outdated device and hub
+fetches the newest version over WLAN (from its PR for a PR build, else the
+latest release) and restarts, and then the hub updates itself. Use it
+outside a session.
 
 To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
 anonymous devices ask their player, and only a press on that device makes
@@ -590,9 +602,16 @@ and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 | Tutor-Hub | shows the main hub's session live and sends its actions to the main hub |
 
 The role shows at first sight. A tutor hub draws its header and tab bar as
-a light band in the look's ink, with TUTOR and the session number at the
-left and the logo in ink. A main hub keeps the dark header; while a tutor
-hub follows it, an amber HAUPT tag stands before the session number.
+a light band in the look's ink, with TUTOR on the session's colour at the
+left and the logo in ink. A main hub keeps the dark header.
+
+Geräte lists the other hubs first, square tiles of their own: a main hub
+black with a blue frame, a tutor hub white with a black frame (owner,
+2026-12-15), each with its room's colour, its role and its power (percent
+of its cell, or Kabel). A hub's card shows its role, session, power,
+signal, firmware and board, with Details and Neu starten; a main hub in its
+session does not restart from another hub. A hub's role changes at that
+hub only: Einstellungen, Rolle.
 
 Keep one main hub per room and make every further hub in that room a tutor
 hub. Connect the console to the main hub. Connect the hubs to the same WLAN. A hub without WiFi finds the channel
@@ -635,7 +654,7 @@ block the change.
     beside "Eigene Runde".
 - Light on or off for all, pairing and a device's equipment act from the
   tutor hub directly.
-- Geräte, Alle Geräte shows the mesh analysis the main hub runs; its tree
+- Geräte, Alle Geräte, Funknetz prüfen shows the mesh analysis the main hub runs; its tree
   shows on the main hub.
 
 ### Cases
@@ -660,7 +679,8 @@ Each main hub is a room with a colour of its own (owner, 2026-12-10). Two
 rooms of one kit can run side by side, for two halls or two groups behind a
 wall.
 
-- **Colour.** A hub's colour comes from its MAC; change it under Hub,
+- **Colour.** A hub's colour is yellow from the factory, the standard
+  session's (owner, 2026-12-15); change it under Hub,
   Einstellungen, Raumfarbe, outside a session. The header shows it as a
   bar before the name or the session number. A tutor hub shows its main
   hub's colour.

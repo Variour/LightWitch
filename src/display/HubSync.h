@@ -408,6 +408,7 @@ class HubSync {
         v.ownRoom = _ownRoom;
         v.roomColor = _color;
         _fillRooms(v, now);
+        _markHubs(v, now);
         v.call = tutor() ? 0 : _call;
         v.callNo = _callNo;
         memcpy(v.callFrom, _callFrom, sizeof(v.callFrom));
@@ -726,6 +727,24 @@ class HubSync {
     }
 
     // Devices that play in another main hub's session, and not here.
+    // The hubs of the Geräte page: role, session and colour as they announce
+    // them, and the name they announce.
+    void _markHubs(HubView& v, uint32_t now) const {
+        for (uint8_t i = 0; i < v.hubCount; i++) {
+            HubDev& h = v.hubs[i];
+            const Peer* p = _peerOf(h.mac, now);
+            h.hubHeard = p != nullptr;
+            if (!p) continue;
+            h.hubRole = p->role;
+            h.hubSession = p->session;
+            h.hubColor = p->color;
+            if (p->name[0]) {
+                strncpy(h.name, p->name, sizeof(h.name) - 1);
+                h.name[sizeof(h.name) - 1] = 0;
+            }
+        }
+    }
+
     void _markElsewhere(HubView& v, uint32_t now) const {
         for (uint8_t i = 0; i < v.devCount; i++) {
             HubDev& d = v.dev[i];

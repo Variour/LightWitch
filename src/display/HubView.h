@@ -103,8 +103,20 @@ struct HubDev {
     // 1-255 while the device reports it, 0 = none.
     uint8_t help;
 
+    // A hub in HubView::hubs (owner, 2026-12-15): what HubSync heard of it,
+    // valid with hubHeard: its role (game::kHubRole*), the session it runs
+    // (0 = none) and its room colour (game::room).
+    bool hubHeard;
+    uint8_t hubRole;
+    uint16_t hubSession;
+    uint8_t hubColor;
+
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
+    // A hub by its board (FleetInfo).
+    bool isHub() const {
+        return ident.board == caps::kBoardHubC5 || ident.board == caps::kBoardHubS3;
+    }
 };
 
 // One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
@@ -184,6 +196,11 @@ struct HubView {
     // Devices, sorted: session numbers first, then the rest by number.
     uint8_t devCount = 0;
     HubDev dev[kMaxDevs];
+    // The other hubs in reach, apart from the devices (owner, 2026-12-15:
+    // the Geräte page lists them first, in a look of their own).
+    static constexpr uint8_t kHubs = 4;
+    uint8_t hubCount = 0;
+    HubDev hubs[kHubs];
     // The newest firmware the hub knows: its own or a newer one a device
     // reports. "Update all" brings the outdated devices to it.
     fwver::Version newest{};
@@ -561,6 +578,11 @@ struct HubView {
     const HubDev* byMac(const uint8_t* mac) const {
         for (uint8_t i = 0; i < devCount; i++)
             if (memcmp(dev[i].mac, mac, 6) == 0) return &dev[i];
+        return nullptr;
+    }
+    const HubDev* hubByMac(const uint8_t* mac) const {
+        for (uint8_t i = 0; i < hubCount; i++)
+            if (memcmp(hubs[i].mac, mac, 6) == 0) return &hubs[i];
         return nullptr;
     }
 };

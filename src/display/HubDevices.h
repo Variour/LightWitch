@@ -60,9 +60,11 @@ class HubDevices {
         uint8_t macs[fleet::kMaxTargets][6];
         uint8_t count = 0;
         bool sent = false;
-        for (uint8_t i = 0; i < v.devCount; i++) {
-            if (!v.dev[i].outdated || v.dev[i].state == HubDev::State::Gone) continue;
-            memcpy(macs[count++], v.dev[i].mac, 6);
+        // The other hubs too: each installs its own release file.
+        for (uint8_t i = 0; i < v.devCount + v.hubCount; i++) {
+            const HubDev& d = i < v.devCount ? v.dev[i] : v.hubs[i - v.devCount];
+            if (!d.outdated || d.state == HubDev::State::Gone) continue;
+            memcpy(macs[count++], d.mac, 6);
             if (count == fleet::kMaxTargets) {
                 sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
                 count = 0;
@@ -304,6 +306,8 @@ class HubDevices {
                 for (uint8_t j = 0; j < 6; j++) x = (x ^ h.mac[j]) * 16777619u;
                 h.pseudo = (uint16_t)(1000 + x % 9000);
             }
+            // A hub (_takeHubs) has no part in the devices' counts and battery.
+            if (h.isHub()) continue;
             // On the cable and charging (owner, 2026-12-15: one rule): its
             // last report says USB power and how much current flows into
             // the battery (fleet::charging); in a session its status says
@@ -342,6 +346,7 @@ class HubDevices {
             if (!h.inSession && h.state == HubDev::State::Nearby) v.nearby++;
         }
         _markOutdated(v);
+        _takeHubs(v);
         _sort(v);
         // The weakest device after sorting, so the index holds.
         for (uint8_t i = 0; i < v.devCount; i++) {
@@ -584,6 +589,23 @@ class HubDevices {
         else
             snprintf(v.helpName, sizeof(v.helpName), "Gerät %02X%02X", _calls[0].mac[4],
                      _calls[0].mac[5]);
+    }
+
+    // The hubs leave the device list for v.hubs (owner, 2026-12-15: the
+    // Geräte page shows them first, in a look of their own); the counts of
+    // _markOutdated keep them.
+    static void _takeHubs(HubView& v) {
+        v.hubCount = 0;
+        uint8_t keep = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            if (v.dev[i].isHub()) {
+                if (v.hubCount < HubView::kHubs) v.hubs[v.hubCount++] = v.dev[i];
+                continue;
+            }
+            if (keep != i) v.dev[keep] = v.dev[i];
+            keep++;
+        }
+        v.devCount = keep;
     }
 
     static HubDev& _add(HubView& v, const uint8_t* mac) {

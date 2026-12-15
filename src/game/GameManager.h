@@ -182,7 +182,7 @@ class GameManager {
         bio.randomRange = pio.randomRange;
         _tee.link = &_link;
         _bridge.begin(bio, &_tee);
-        if (!game::room::valid(_roomColor)) _roomColor = game::room::factory(_mac);
+        if (!game::room::valid(_roomColor)) _roomColor = game::room::factory();
         _bridge.setRoom(_roomColor, game::room::tag(_mac));
 
         game::Link::Io lio;

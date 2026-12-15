@@ -2092,6 +2092,11 @@ void loop() {
         }
         hubDevices.tick(now);
         hubGame.tick(now);
+        // The hub's own cell in its FleetStatus: the other hubs list it.
+        const display::HubBattery::State ownBat = hubUi.ownBattery();
+        fleetManager.setHubBattery(
+            ownBat.known && ownBat.r.present ? ownBat.r.percent : fleet::kNoBattery,
+            ownBat.known && ownBat.r.usb);
         hubUi.publish(hubView, now);
         hubUi.logStats(now);
         auto run = [now](const display::HubCmd& c) {

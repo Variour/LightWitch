@@ -28,12 +28,10 @@ inline bool valid(uint8_t c) {
     return false;
 }
 
-// The colour from the factory: the last three bytes of the MAC as one
-// number, modulo the colours.
-inline uint8_t factory(const uint8_t* mac) {
-    uint32_t nic = ((uint32_t)mac[3] << 16) | ((uint32_t)mac[4] << 8) | mac[5];
-    return kColors[nic % kCount];
-}
+// The colour from the factory (owner, 2026-12-15): yellow, the colour of
+// the standard session. A room of its own beside it ("Eigener Raum", a
+// breakout) takes another one.
+inline uint8_t factory() { return (uint8_t)Color::Yellow; }
 
 // The room tag: the last two bytes of the MAC.
 inline uint16_t tag(const uint8_t* mac) { return (uint16_t)(((uint16_t)mac[4] << 8) | mac[5]); }

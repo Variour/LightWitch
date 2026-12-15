@@ -443,8 +443,9 @@ class FleetManager {
         }
 
         if (!session && _fleetDevice) {
-            fleet::StatusBeacon::Snapshot s = _snapshot(usb);
-            if (_beacon.tick(s, now)) _sendStatus(s, usb, now);
+            const bool told = _reportUsb(usb);
+            fleet::StatusBeacon::Snapshot s = _snapshot(told);
+            if (_beacon.tick(s, now)) _sendStatus(s, told, now);
         }
     }
 
@@ -571,6 +572,15 @@ class FleetManager {
     bool parked() const { return _parked; }
     // On USB power (a Buzzerboard's charger reports it).
     bool usbPowered() const { return _usb(); }
+    // A hub's own cell for its FleetStatus and FleetInfo (owner, 2026-12-15:
+    // the other hubs list it with its real level): percent from its fuel
+    // gauge, fleet::kNoBattery without a cell; usb: USB power at its port.
+    // Without a call a hub reports the Buzzerboard's charger.
+    void setHubBattery(uint8_t percent, bool usb) {
+        _hubBat = true;
+        _hubPct = percent;
+        _hubUsb = usb;
+    }
     // The firmware runs the charger and measures the battery current.
     bool managesCharger() const { return _managed(); }
     // Current flows into the battery (fleet::charging).
@@ -739,6 +749,9 @@ class FleetManager {
     bool _ledsOwned = false;
     bool _overlayOn = false;
     bool _fleetDevice = false;  // a detected board: FleetStatus and fleet commands
+    bool _hubBat = false;       // setHubBattery came
+    uint8_t _hubPct = fleet::kNoBattery;
+    bool _hubUsb = false;
     uint32_t _bootMs = 0;
     bool _ticked = false;
     uint32_t _firstTickMs = 0;
@@ -843,6 +856,11 @@ class FleetManager {
         const auto& bs = _battery->status();
         return bs.present ? bs.percent : fleet::kNoBattery;
     }
+
+    // What FleetStatus and FleetInfo report: a hub's own cell, else the
+    // charger's battery and USB power.
+    uint8_t _reportBattery() const { return _hubBat ? _hubPct : _batteryPercent(); }
+    bool _reportUsb(bool usb) const { return _hubBat ? _hubUsb : usb; }
 
     uint16_t _vbatMv() const {
         BatteryMonitor::ChargerReading r = _power->batteryReading();
@@ -1508,13 +1526,13 @@ class FleetManager {
         m.proto = fleet::kProto;
         m.number = _game->number();
         bool session = _game->inSession();
-        m.flags =
-            (uint8_t)((_game->teacher() ? fleet::kInfoTeacher : 0) |
-                      (session && _game->playsAnonymously() ? fleet::kInfoAnonymous : 0) |
-                      (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
-                      (session ? fleet::kInfoSession : 0) |
-                      (_identifying() ? fleet::kInfoIdentify : 0) | (_usb() ? fleet::kInfoUsb : 0) |
-                      (kAutoUpdateBuild && _autoUpdate ? fleet::kInfoAutoUpdate : 0));
+        m.flags = (uint8_t)((_game->teacher() ? fleet::kInfoTeacher : 0) |
+                            (session && _game->playsAnonymously() ? fleet::kInfoAnonymous : 0) |
+                            (_dark ? fleet::kInfoDark : 0) | (_parked ? fleet::kInfoParked : 0) |
+                            (session ? fleet::kInfoSession : 0) |
+                            (_identifying() ? fleet::kInfoIdentify : 0) |
+                            (_reportUsb(_usb()) ? fleet::kInfoUsb : 0) |
+                            (kAutoUpdateBuild && _autoUpdate ? fleet::kInfoAutoUpdate : 0));
         m.lage = (uint8_t)((uint8_t)_game->lage() | (uint8_t)_game->lageOverride() << 4);
         m.pair = _pairDone ? fleet::kPairDone : (_pairLen ? _pairStep : 0);
         m.resetReason = (uint8_t)esp_reset_reason();
@@ -1526,7 +1544,7 @@ class FleetManager {
         int8_t q = 0;
         if (esp_wifi_get_max_tx_power(&q) == ESP_OK) m.txDbm = (int8_t)(q / 4);
         m.hops = _io.meshHops ? _io.meshHops() : 0xFF;
-        m.battery = _batteryPercent();
+        m.battery = _reportBattery();
         m.fw = _game->fwBuild();
         strncpy(m.name, Config::get().deviceName, sizeof(m.name));
         m.ident = caps::own();
@@ -1636,7 +1654,7 @@ class FleetManager {
         m.proto = fleet::kProto;
         m.number = s.number;
         m.state = (uint8_t)s.state;
-        m.battery = _batteryPercent();
+        m.battery = _reportBattery();
         m.vbatMv = _managed() ? _vbatMv() : 0;
         m.charge = (uint8_t)s.charge;
         m.target = (uint8_t)s.target;
