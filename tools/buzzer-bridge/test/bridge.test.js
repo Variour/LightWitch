@@ -152,12 +152,12 @@ test('lead device: held keys arrive as actions, never the centre key', async () 
   t.bridge.sim.press(lead.number, 'right', { hold: true });
   t.bridge.sim.press(lead.number, 'enter', { hold: true });
   await t.tick(50);
-  assert.deepEqual(t.inputs('key', 'lead'), [{ player: lead.number, key: 'right', hold: true }]);
+  assert.deepEqual(t.inputs('action', 'lead'), [{ player: lead.number, key: 'right', hold: true }]);
   // A key the running round uses held stays the round's: buzz in a letgo.
   await t.run('round.start', { preset: 'letgo' });
   t.bridge.sim.press(lead.number, 'buzz', { hold: true });
   await t.tick(50);
-  assert.equal(t.inputs('key', 'lead').length, 1);
+  assert.equal(t.inputs('action', 'lead').length, 1);
 });
 
 test('lead device plays in rounds and counts nowhere', async () => {
@@ -168,7 +168,7 @@ test('lead device plays in rounds and counts nowhere', async () => {
   t.bridge.sim.press(lead, 'up');
   t.bridge.sim.press(a, 'right');
   await t.tick(50);
-  assert.equal(t.inputs('key', 'lead').length, 0, 'a short press is an answer');
+  assert.equal(t.inputs('action', 'lead').length, 0, 'a short press is an answer');
   assert.deepEqual(t.inputs('choice', 'lead').map((c) => c.player), [lead]);
   assert.deepEqual(t.inputs('choice').map((c) => c.player), [a]);
   let tally = t.events('round.tally').at(-1);

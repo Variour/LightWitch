@@ -118,6 +118,7 @@ test('one event input: its type and its source', async () => {
   await t.tick(100);
   const inputs = t.events('input').map((e) => [e.type, e.source, e.player]);
   assert.deepEqual(inputs.filter(([type]) => type === 'choice'), [['choice', 'buzzer', player], ['choice', 'lead', lead]]);
+  assert.deepEqual(inputs.filter(([type]) => type === 'action'), [['action', 'lead', lead]], 'a held key of the lead device');
   assert.ok(t.got.every((m) => !m.ev?.startsWith('input.')), 'no event input.*');
   assert.ok(t.events('input').every((e) => !('lead' in e)), 'the source names the lead device');
 });

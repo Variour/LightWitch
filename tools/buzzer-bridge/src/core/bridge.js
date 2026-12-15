@@ -1321,7 +1321,7 @@ export class BridgeCore extends Emitter {
 
   _onTeacher(ev) {
     this._heard(this.players.get(ev.n));
-    this._event('input', { type: 'key', source: 'lead', player: ev.n, key: keyFromGateway(ev.key), hold: !!ev.hold });
+    this._event('input', { type: 'action', source: 'lead', player: ev.n, key: keyFromGateway(ev.key), hold: !!ev.hold });
   }
 
   // The hub runs a session started at the hub (true) or that session ended
