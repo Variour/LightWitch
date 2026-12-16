@@ -98,13 +98,16 @@ buzzers and hubs. The lamps keep the channel search of `ChannelManager`.
 - Network: a device with a network key follows only sealed beacons, that is
   hubs of its own network. A device without a key follows the unsealed copy
   of any hub. A hub with a key also answers the calls of hubs without one.
-- WiFi: while a device stays connected, the WiFi channel is its channel,
-  and a hub with WiFi does not call. A search turns WiFi off and connects
-  again to the same access point when it ends without a hub. A device that
-  follows a hub to another channel keeps WiFi off until it loses that hub;
-  an update connects for its duration, then the device goes back to the
-  hub. A hub that follows a better hub this way connects again once it
-  heard no better hub for 20 s.
+- WiFi (owner, 2026-12-16): buzzers and hubs start without a WiFi
+  connection; a hub is enough for them. An update connects for its
+  duration and disconnects after it. A device whose search ends without a
+  hub tries its stored networks once, until it has a hub again; a network
+  the scan does not find gets two tries. While a device stays connected,
+  the WiFi channel is its channel. A device that hears a hub turns WiFi
+  off and connects again to the same access point once a search ends
+  without a hub. A search turns WiFi off the same way. A hub with WiFi
+  does not call. A hub that follows a better hub turns WiFi off and
+  connects again once it heard no better hub for 20 s.
 - The radio leaves its channel only while nothing else needs it: no WiFi
   connection attempt or temporary connection, no update or ArduinoOTA
   transfer, no mesh test, no maintenance AP and no station on the AP. A

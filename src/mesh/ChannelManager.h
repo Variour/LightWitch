@@ -41,10 +41,13 @@ class ChannelManager {
         std::function<hubseek::Env()> env;
         // The hub's beacon, sent now on the radio's channel.
         std::function<void(uint8_t home, uint8_t flags)> beacon;
-        // WiFi off for a search or a hub on another channel, and back on at
-        // this access point.
+        // WiFi off for a search, a hub on another channel or (device) any
+        // hub, and back on at this access point.
         std::function<void()> wifiOff;
         std::function<void(const char* ssid, const uint8_t* bssid, uint8_t channel)> wifiOn;
+        // A device found no hub: one try at the stored networks. Returns
+        // whether it tried.
+        std::function<bool()> wifiAlone;
     };
 
     void setGame(bool hub, const GameIo& io) {
@@ -206,8 +209,8 @@ class ChannelManager {
 #if FEATURE_GAME
     uint8_t lockedChannel() const { return _seek.home(); }
     bool isSearching() const { return _seek.searching(); }
-    // WiFi stays off for a search or a hub on another channel: run the WiFi
-    // election only for a temporary connection (update).
+    // WiFi stays off for a search, a hub on another channel or (device) any
+    // hub: run the WiFi election only for a temporary connection (update).
     bool wifiParked() const { return _wifiParked; }
 #else
     uint8_t lockedChannel() const { return _lockedChannel; }
@@ -262,6 +265,7 @@ class ChannelManager {
     bool _called = false;  // the radio is on a call (hub)
     // The WiFi connection the channel search ended, to connect again later.
     bool _wifiParked = false;
+    bool _aloneTried = false;  // device: tried WiFi since it last had a hub
     char _parkSsid[33] = {};
     uint8_t _parkBssid[6] = {};
     uint8_t _parkChannel = 0;
@@ -272,6 +276,15 @@ class ChannelManager {
             // Connected again after an update: off again, back to the hub.
             _io.wifiOff();
             e.wifi = false;
+        }
+        // A device with a hub needs no WiFi (owner, 2026-12-16): off, its
+        // access point kept for when the device is alone again.
+        if (!_gameHub && _seek.hasHub(now)) {
+            _aloneTried = false;
+            if (e.wifi && e.free) {
+                _parkWifi();
+                e.wifi = false;
+            }
         }
         // A hub follows a better hub with its WiFi off; without one, WiFi again.
         if (_gameHub && _wifiParked && e.free && !_seek.hasHub(now)) {
@@ -307,17 +320,18 @@ class ChannelManager {
                     Logger::i("[ch] radio on ch %u, back to ch %u", e.radio, st.channel);
                 _called = false;
                 _applyChannel(st.channel);
-                if (wasSearching) _unparkWifi();
+                if (wasSearching) _alone();
                 return;
             case hubseek::Act::Settle:
                 _called = false;
-                if (e.wifi && e.radio == st.channel) {
+                // A hub keeps WiFi on its channel; a device with a hub drops it.
+                if (e.wifi && e.radio == st.channel && (_gameHub || !_seek.hasHub(now))) {
                     Logger::i("[ch] wifi on ch %u", st.channel);
                 } else {
                     Logger::i("[ch] hub on ch %u", st.channel);
                     if (e.wifi) _parkWifi();
                     _applyChannel(st.channel);
-                    if (_wifiParked && st.channel == _parkChannel) _unparkWifi();
+                    if (_gameHub && _wifiParked && st.channel == _parkChannel) _unparkWifi();
                 }
                 if (st.channel != _storedChannel) _saveChannel(st.channel);
                 return;
@@ -339,6 +353,15 @@ class ChannelManager {
         _parkChannel = (uint8_t)WiFi.channel();
         _wifiParked = true;
         _io.wifiOff();
+    }
+
+    // A device found no hub on any channel: WiFi again at its access point
+    // from before, or once a try at the stored networks until it has a hub
+    // again (owner, 2026-12-16: WiFi only alone or for an update).
+    void _alone() {
+        if (_wifiParked) return _unparkWifi();
+        if (_aloneTried || !_io.wifiAlone) return;
+        _aloneTried = _io.wifiAlone();
     }
 
     // WiFi again, first at the access point from before.

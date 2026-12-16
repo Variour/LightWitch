@@ -17,9 +17,13 @@
 // Mirrors the original retry shape: try each configured network in list
 // order (first to last, no "last known good" stickiness — see #323), 3
 // attempts of up to 10s each, with a short settle delay between attempts.
+// A network the scan does not find gets kNotFoundMax attempts, each over as
+// soon as the scan ends.
 class WifiConnectAttempt {
    public:
     using DoneCb = std::function<void(bool success)>;
+
+    static constexpr uint8_t kNotFoundMax = 2;
 
     bool active() const { return _active; }
 
@@ -39,6 +43,7 @@ class WifiConnectAttempt {
     // other caller keeps today's immediate-disable behavior.
     void start(DoneCb onDone, bool holdApForConfirm = false) {
         if (_active) return;
+        _listen();
         _onDone = onDone;
         _holdApForConfirm = holdApForConfirm;
         _count = Config::wifiCount();
@@ -51,6 +56,7 @@ class WifiConnectAttempt {
         _netIdx = _pinned ? _pinNet : 0;
         _pinNet = -1;
         _attemptNum = 0;
+        _notFound = 0;
         _active = true;
         WiFi.disconnect(false);
         _beginPreDelay(100);
@@ -114,6 +120,7 @@ class WifiConnectAttempt {
                 WiFi.begin(_ssid(), _pass());
             }
             WiFi.setTxPower(WIFI_TX_POWER);
+            _notFoundSeen = _notFoundEvents;
             _phase = Phase::Connecting;
             _phaseStart = millis();
             return;
@@ -139,7 +146,9 @@ class WifiConnectAttempt {
             _finish(true);
             return;
         }
-        if (millis() - _phaseStart < 10000) return;
+        // The scan did not find the network: this attempt is over.
+        const bool notFound = _notFoundEvents != _notFoundSeen;
+        if (!notFound && millis() - _phaseStart < 10000) return;
 
         if (_pinned) {
             _pinned = false;
@@ -151,13 +160,18 @@ class WifiConnectAttempt {
         }
 
         _attemptNum++;
-        if (_attemptNum < 3) {
+        if (notFound) {
+            _notFound++;
+            Logger::i("[wifi] %s not found", _ssid());
+        }
+        if (_attemptNum < 3 && _notFound < kNotFoundMax) {
             WiFi.disconnect(false);
             _beginPreDelay(2000);
             return;
         }
 
         _attemptNum = 0;
+        _notFound = 0;
         _netIdx++;
         if (_netIdx >= _count) {
             _finish(false);
@@ -184,6 +198,11 @@ class WifiConnectAttempt {
     uint8_t _count = 0;
     uint8_t _netIdx = 0;
     uint8_t _attemptNum = 0;
+    uint8_t _notFound = 0;  // attempts at this network the scan did not find it
+    uint32_t _notFoundSeen = 0;
+    // Station disconnects for "no access point found", counted by the WiFi
+    // event task.
+    static inline volatile uint32_t _notFoundEvents = 0;
     DoneCb _onDone;
     // pinNext(): network index (-1 none), access point, channel, time set
     int8_t _pinNet = -1;
@@ -194,6 +213,18 @@ class WifiConnectAttempt {
 
     const char* _ssid() const { return Config::wifiNetworks()[_netIdx].ssid; }
     const char* _pass() const { return Config::wifiNetworks()[_netIdx].password; }
+
+    static void _listen() {
+        static bool on = false;
+        if (on) return;
+        on = true;
+        WiFi.onEvent(
+            [](arduino_event_id_t, arduino_event_info_t info) {
+                if (info.wifi_sta_disconnected.reason == WIFI_REASON_NO_AP_FOUND)
+                    _notFoundEvents = _notFoundEvents + 1;
+            },
+            ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    }
 
     void _beginPreDelay(uint32_t ms) {
         _preDelayMs = ms;
@@ -253,6 +284,22 @@ class WifiElection {
         _enterWaiting();
     }
 
+    // Buzzers and hubs (owner, 2026-12-16): WiFi connects only for a
+    // temporary connection (update, requestTemporary()), on tryConnect(), and
+    // again after a suspend() that ended a connection. A temporary
+    // connection ends once released. No single-client election.
+    void setTemporaryOnly(bool on) { _temporaryOnly = on; }
+
+    // One round over the stored networks now, unless connected or trying.
+    // Returns whether a round started.
+    bool tryConnect() {
+        if (_otaHold || WiFi.status() == WL_CONNECTED || _attempt.active()) return false;
+        if (Config::wifiCount() == 0) return false;
+        Logger::i("[wifi] connecting to a stored network");
+        _attempt.start([](bool) {});
+        return true;
+    }
+
     // Fires whenever isAttempting() flips, so the caller can push an
     // immediate update (e.g. over the websocket) instead of waiting for the
     // next presence-driven refresh, which only covers peers, not self.
@@ -262,6 +309,7 @@ class WifiElection {
     // peer that had the mode turned off remotely (no reboot for it) resumes
     // "everyone connects" immediately instead of being stuck on standby.
     void onPolicyChanged(bool nowEnabled) {
+        if (_temporaryOnly) return;
         if (!nowEnabled) {
             if (WiFi.status() != WL_CONNECTED && !_attempt.active()) _attempt.start([](bool) {});
             return;
@@ -322,7 +370,8 @@ class WifiElection {
         if (wasLeader) {
             _state = State::Connected;
         } else if (_stateBeforeOta != State::Connecting) {
-            if (Config::get().wifiSingleClientMode && WiFi.status() == WL_CONNECTED) {
+            if ((Config::get().wifiSingleClientMode || _temporaryOnly) &&
+                WiFi.status() == WL_CONNECTED) {
                 WiFi.disconnect(false);
                 SoftAp::startFallback();
             }
@@ -376,8 +425,9 @@ class WifiElection {
             return;  // let the in-flight attempt finish before anything else runs
         }
 
-        if (!Config::get().wifiSingleClientMode) return;  // default path: untouched
-        if (Config::wifiCount() == 0) return;             // not a candidate — nothing to elect
+        // Default path and buzzers/hubs (setTemporaryOnly): no election.
+        if (!Config::get().wifiSingleClientMode || _temporaryOnly) return;
+        if (Config::wifiCount() == 0) return;  // not a candidate — nothing to elect
 
         uint8_t ownMac[6];
         WiFi.macAddress(ownMac);
@@ -528,6 +578,7 @@ class WifiElection {
     // temporary one an update still needs.
     void suspend() {
         if (_otaHold) return;
+        _hadWifi = WiFi.status() == WL_CONNECTED || _attempt.active();
         if (_attempt.active()) _attempt.abort();
         if (Config::get().wifiSingleClientMode) _enterWaiting();
         WiFi.disconnect(false);
@@ -537,6 +588,13 @@ class WifiElection {
     // network `ssid` from before suspend().
     void resumeAt(const char* ssid, const uint8_t* bssid, uint8_t channel) {
         _attempt.pinNext(ssid, bssid, channel);
+        if (_temporaryOnly) {
+            // The caller knows the connection was there before.
+            if (_otaHold) return;
+            _hadWifi = false;
+            tryConnect();
+            return;
+        }
         resume();
     }
 
@@ -544,6 +602,12 @@ class WifiElection {
     // without blocking. Single-client mode: the election runs again.
     void resume() {
         if (_otaHold) return;
+        const bool had = _hadWifi;
+        _hadWifi = false;
+        if (_temporaryOnly) {
+            if (had) tryConnect();
+            return;
+        }
         if (Config::get().wifiSingleClientMode) {
             _enterWaiting();
             return;
@@ -571,6 +635,8 @@ class WifiElection {
     State _state = State::Waiting;
     WifiConnectAttempt _attempt;
 
+    bool _temporaryOnly = false;
+    bool _hadWifi = false;  // the last suspend() ended a connection or an attempt
     bool _otaHold = false;
     bool _otaConnectedFired = false;
     State _stateBeforeOta = State::Waiting;

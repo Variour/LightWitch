@@ -546,6 +546,7 @@ static void configureWifiRadio() {
 #endif
 }
 
+#if !FEATURE_GAME
 // Boards without a fallback AP (SoftAp.h) run WiFi as a station only.
 static void setupWifi() {
     auto& c = Config::get();
@@ -624,8 +625,26 @@ static void setupWifi() {
     SoftAp::startFallback();
     Logger::i("[wifi] AP: %s  IP: %s", c.deviceName, WiFi.softAPIP().toString().c_str());
 }
+#endif
 
 #if FEATURE_GAME
+// Buzzers and hubs start without a WiFi connection (owner, 2026-12-16: the
+// hub is enough for them, WiFi only for updates or a device without a hub).
+// WiFi connects for an update (WifiElection::requestTemporary) and on a
+// device that finds no hub (ChannelManager). A board with a fallback AP
+// opens it as after a failed connection.
+static void setupWifiGame() {
+    WiFi.mode(SoftAp::fallbackAllowed() ? WIFI_AP_STA : WIFI_STA);
+    configureWifiRadio();
+    WiFi.setAutoReconnect(false);
+    ensureWifiPolicyStateInitialized();
+    Config::loadWifi();
+    WiFi.setTxPower(WIFI_TX_POWER);
+    SoftAp::startFallback();
+    Logger::i("[wifi] no connection at start, %u network(s) stored%s", Config::wifiCount(),
+              SoftAp::fallbackAllowed() ? ", AP on" : "");
+}
+
 // Boot with a stored game session entry (see GameManager::quietBoot), or on
 // USB power without a host (charging mode, src/fleet/): WiFi runs for
 // ESP-NOW only, with no softAP and no connection.
@@ -696,6 +715,8 @@ static void setupHubSeek() {
     io.wifiOn = [](const char* ssid, const uint8_t* bssid, uint8_t ch) {
         wifiElection.resumeAt(ssid, bssid, ch);
     };
+    // Not in charging mode or standby: loop() runs the attempt only outside them.
+    io.wifiAlone = []() { return !fleetManager.radioInactive() && wifiElection.tryConnect(); };
     channelMgr.setGame(FEATURE_DISPLAY != 0, io);
 }
 #endif
@@ -962,7 +983,7 @@ void setup() {
     else if (fleetChargingBoot)
         setupWifiQuiet("charging mode");
     else
-        setupWifi();
+        setupWifiGame();
 #else
     const bool gameQuietBoot = false;
     const bool fleetChargingBoot = false;
@@ -1103,6 +1124,9 @@ void setup() {
 #endif
     mesh.begin();
     wifiElection.begin(&mesh.peers);
+#if FEATURE_GAME
+    wifiElection.setTemporaryOnly(true);
+#endif
     mesh.setWifiAttemptingProvider([]() { return wifiElection.isAttempting(); });
     mesh.setWifiConnectedProvider([]() { return wifiElection.isAdvertisableConnected(); });
     wifiElection.setOnAttemptingChanged([]() { publishTelemetry(); });
