@@ -69,7 +69,7 @@ A round names its inputs and one rule per input group.
   the column counts 21 places and each board spreads values over its own
   LEDs (`columnGroup()`: groups differ by at most one LED, a scale from 0
   gives the 0 its own LED; up to 41 values with the nearest LED and its
-  neighbour at a quarter, `scaleSpot()`); the ring has 8 places 45° apart, clockwise
+  neighbour at half, `scaleSpot()`); the ring has 8 places 45° apart, clockwise
   from the top, rev 1 shows two on each corner; moving light follows the
   LEDs' angles and fades between the two LEDs around it (`ringWave()`).
   Clockwise means good or on, counterclockwise no or nothing

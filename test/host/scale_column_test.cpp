@@ -20,6 +20,7 @@
 #include "../../src/game/GameRender.h"
 #include "../../src/game/Link.h"
 #include "../../src/game/Participant.h"
+#include "../../src/led/TemporalDither.h"
 
 using namespace game;
 
@@ -180,7 +181,7 @@ void between() {
     assert(scaleValueAt(31, true, 1) == 2);  // 1.5 rounds up
     // Up to 21 values the groups stay.
     assert(scaleSpot(21, false, 7).at.first == 7 && scaleSpot(21, false, 7).near == kNoLed);
-    printf("  0-30 on 21 LEDs: 0, 1, 1, 2, 3, 3, 4 with the neighbour at a quarter\n");
+    printf("  0-30 on 21 LEDs: 0, 1, 1, 2, 3, 3, 4 with the neighbour at half\n");
 }
 
 // A round from 0 with its own colours, filled, with gaps: the palette goes
@@ -299,6 +300,46 @@ void refused() {
 
 }  // namespace
 
+// Owner, 2026-12-16: the very dark values go down to half an LED step and
+// keep their hue; renderParticipant names them in faint, the own value and
+// its neighbours stay out of it.
+void faintValues() {
+    Rig g;
+    g.round(8, 1, 10,
+            ",\"colors\":[{\"from\":1,\"to\":3,\"color\":\"#ff0000\"},{\"from\":4,\"to\":7,"
+            "\"color\":\"#ffaa00\"},{\"from\":8,\"to\":10,\"color\":\"#00ff00\"}]");
+    g.press(Key::Up, 1);
+    uint8_t idx = (uint8_t)(g.p.value() - 1);
+    Rgb px[kLedCount], faint[kLedCount] = {};
+    for (auto& c : px) c = Rgb{};
+    renderParticipant(g.p, g.now, px, nullptr, faint);
+    uint8_t dim = 0, lit = 0;
+    for (uint8_t n = 0; n < kZones.columnCount; n++) {
+        uint8_t led = kZones.columnLed(n, false);
+        bool own = columnValueAt(21, 10, false, n) == idx;
+        bool marked = same(px[led], faint[led]) && !dark(px[led]);
+        assert(marked == !own);
+        own ? lit++ : dim++;
+    }
+    assert(lit >= 2 && dim >= 18);
+    for (uint16_t i = kZones.columnCount; i < kLedCount; i++) assert(dark(faint[i]));
+
+    // At 4 % (level 10) yellow keeps its hue at half a step; at level 3 red
+    // goes up to half a step; at 50 % nothing changes.
+    uint16_t q[3];
+    Rgb y = scaleRgb(Rgb{255, 170, 0}, kLevelScale);
+    dither::faintFine(y.r, y.g, y.b, 10, q);
+    assert(q[0] == (uint16_t)(y.r * 10u * 256 / 255) && q[2] == 0);
+    assert(q[1] < q[0] && q[1] == (uint16_t)(y.g * 10u * 256 / 255));
+    dither::faintFine(kLevelScale, 0, 0, 3, q);
+    assert(q[0] == 128 && q[1] == 0 && q[2] == 0);
+    dither::faintFine(kLevelScale, kLevelScale / 2, 0, 3, q);
+    assert(q[0] == 128 && q[1] > 0 && q[1] < 128);
+    dither::faintFine(kLevelScale, 0, 0, 128, q);
+    assert(q[0] == (uint16_t)(kLevelScale * 128u * 256 / 255));
+    printf("  very dark values down to half a step with their hue, the own value apart\n");
+}
+
 int main() {
     printf("scale_column_test\n");
     colours();
@@ -307,6 +348,7 @@ int main() {
     defaults();
     manyValues();
     refused();
+    faintValues();
     printf("scale_column_test: ok\n");
     return 0;
 }

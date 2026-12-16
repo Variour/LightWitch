@@ -514,12 +514,13 @@ static constexpr uint8_t kLevelNonePeak = 153;  // about 60 %
 static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
 static constexpr uint32_t kBreathMs = 3000;
-// Owner (2026-11-14, "LED-Leiste: Darstellung"): the column of a scale
-// glows very dark in the colour of each value (kLevelScale, about 10 %), the
-// own value at kLevelSelect (about 50 %), a value between two LEDs lights
-// the neighbour at kLevelBetween (about 25 %).
-static constexpr uint8_t kLevelScale = 26;
-static constexpr uint8_t kLevelBetween = 64;
-static constexpr uint8_t kLevelSelect = 128;
+// Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16): the
+// column of a scale glows very dark in the colour of each value
+// (kLevelScale, about 5 %, down to half an LED step with its hue,
+// dither::faintFine()), the own value at kLevelSelect (full), a value
+// between two LEDs lights the neighbour at kLevelBetween (about 50 %).
+static constexpr uint8_t kLevelScale = 13;
+static constexpr uint8_t kLevelBetween = 128;
+static constexpr uint8_t kLevelSelect = 255;
 
 }  // namespace game

@@ -437,19 +437,27 @@ class GameManager {
     void render(uint32_t now) {
         if (!_led) return;
         game::Rgb px[game::kLedCount];
+        game::Rgb faint[game::kLedCount] = {};
         bool calm = false;
-        game::renderParticipant(_participant, now, px, &calm);
+        game::renderParticipant(_participant, now, px, &calm, faint);
         fleet::RgbFine under[game::kLedCount];
         calm = calm && _calmFn;
         if (calm) _calmFn(now, under);
         uint8_t lvl = showLevel();
         for (uint16_t i = 0; i < game::kLedCount; i++) {
             const game::Rgb& c = px[i];
-            if (calm && c.r == 0 && c.g == 0 && c.b == 0)
+            const game::Rgb& f = faint[i];
+            if (calm && c.r == 0 && c.g == 0 && c.b == 0) {
                 _led->setPixelFine(i, under[i].r, under[i].g, under[i].b);
-            else
+            } else if ((c.r || c.g || c.b) && c.r == f.r && c.g == f.g && c.b == f.b) {
+                // A very dark LED of a scale that nothing drew over.
+                uint16_t q[3];
+                dither::faintFine(c.r, c.g, c.b, lvl, q);
+                _led->setPixelFine(i, q[0], q[1], q[2]);
+            } else {
                 _led->setPixelFine(i, scaleToLevelFine(c.r, lvl), scaleToLevelFine(c.g, lvl),
                                    scaleToLevelFine(c.b, lvl));
+            }
         }
         _led->show();
     }

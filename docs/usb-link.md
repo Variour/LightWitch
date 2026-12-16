@@ -727,20 +727,21 @@ the gateway protocol.
   every colour to full strength (its largest channel to 255): dark and
   bright come from the levels below, so a gradient differs by hue and
   white.
-- Column, every scale: each value glows in its colour at 10 % (with
-  `gaps` the first LED of each group dark), the own value at 50 %, pulsing
-  down to 25 % until confirmed. A scale from 0 gives the 0 its own LED
-  (LED1 in reading direction); it lights at 50 % while 0 is the value and
-  stays at 10 % once a value above it is chosen, also when filling. With
-  `mark` false every value below the own one lights at 50 % in its own
-  colour.
+- Column, every scale (owner, levels 2026-12-16): each value glows in its
+  colour at 5 % (with `gaps` the first LED of each group dark; at a low
+  brightness down to half an LED step, keeping its hue), the own value at
+  full brightness, pulsing down to 50 % until confirmed. A scale from 0
+  gives the 0 its own LED (LED1 in reading direction); it lights at full
+  brightness while 0 is the value and stays at 5 % once a value above it
+  is chosen, also when filling. With `mark` false every value below the
+  own one lights at full brightness in its own colour.
 - Up to as many values as the column has LEDs (21 on rev 2, 24 on rev 1)
   each value lights its group of LEDs, the groups differ by at most one
   LED. With more values (up to 41) the value sits at value · (LEDs - 1) /
-  (values - 1): the nearest LED lights at 50 % and, while the value lies
-  between two LEDs, the neighbour on its side at 25 % (0-30 on 21 LEDs:
-  LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to the
-  value at 50 %, the upper one of the two around it at 25 %.
+  (values - 1): the nearest LED lights at full brightness and, while the
+  value lies between two LEDs, the neighbour on its side at 50 % (0-30 on
+  21 LEDs: LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to
+  the value at full brightness, the upper one of the two around it at 50 %.
 - On the radio: `QuizState` `scaleLook` (bit 0 mark, bit 1 gaps, bit 2 own
   colours) and, with `colors`, a `QuizPalette` frame with one colour per
   value after each state (see mesh-compatibility.md).
@@ -786,11 +787,11 @@ the gateway protocol.
   "correct must be 1-21, in phase closed").
 - On the radio: bit 2 of the `QuizState` header `flags`; `correct` carries
   the right step.
-- Device, open: the whole column shows the rainbow at 10 % of the
+- Device, open: the whole column shows the rainbow at 5 % of the
   brightness, Up and Down white at 40 %. Before the first tap no step is
   chosen; the first tap sets step 11, the middle, as in every scale.
   Holding Up or Down steps on after 400 ms, once per 120 ms (in every scale
-  round). The chosen step shows like a chosen answer at 50 %: steady white
+  round). The chosen step shows like a chosen answer at full brightness: steady white
   until confirmed, then a pulse between white and its colour, and the ring
   in its colour. `firstOnly` works as in every scale.
 - Device, result: the right step pulses between white and its colour. On
@@ -952,7 +953,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
 | `choice` | answer keys in their direction colours at 40 %; Enter shows the Farbkarussell (below); the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key in its colour, pulsing; the others off; Enter steady in that colour at 30 % | the given key steady in its colour at 90 %; the clock on the ring in that colour; Enter steady in that colour at 30 %, turning white and brightening toward full while held toward the 1 s that releases |
-| `scale` | Up and Down white at 40 %; the column shows the scale at 10 % | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at 50 %; the ring glows steadily in its colour |
+| `scale` | Up and Down white at 40 %; the column shows the scale at 5 % | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at full brightness; the ring glows steadily in its colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
 - With `firstOnly` the other answer keys (Up and Down in `scale`) go dark

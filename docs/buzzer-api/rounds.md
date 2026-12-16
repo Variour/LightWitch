@@ -49,10 +49,10 @@ the bridge reports it.
 | `anonymous`, `firstOnly` | boolean | false |
 
 - The column shows the whole scale very dark, each value in its colour,
-  and the own value at half brightness. A scale from 0 gives the 0 its own
+  and the own value at full brightness. A scale from 0 gives the 0 its own
   LED; it lights while 0 is the value. Up to 21 values each value lights a
   group of LEDs; with more (up to 41) the LED nearest to the value lights
-  and its neighbour on the value's side at a quarter.
+  and its neighbour on the value's side at half brightness.
 - `colors` lists zones `{"from": 0, "to": 10, "color": "green"}`, each
   within `min`-`max`, without overlaps. `color` is a colour (a palette name
   of [Scenes](scenes.md#display-sceneshow), `answer.<key>` or `#rrggbb`) or a list of
