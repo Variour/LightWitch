@@ -817,6 +817,10 @@ static void tickUpdateTrial(uint32_t now) {
 
 // ── Setup ─────────────────────────────────────────────────────────────────────
 void setup() {
+#ifdef BOARD_BUZZERBOARD
+    // A reset leaves the LEDC running: no tone from before it (PiezoDriver.h).
+    sound::PiezoDriver::quietPins(sound::kPiezoPinP, sound::kPiezoPinN);
+#endif
 #if FEATURE_GAME
     // A timer wake from sleep (transport protection) decides here, before
     // anything starts, whether to sleep on, enter ship mode or boot.

@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
+#include <driver/gpio.h>
 #include <driver/ledc.h>
+#include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -19,10 +21,28 @@
 // A task of its own plays the sounds, so glides and rests keep their timing
 // while loop() renders LEDs or handles the radio. The caller hands sounds
 // over through a queue and never waits.
+//
+// A restart resets the CPU but not the LEDC: a tone that sounds at that
+// moment goes on until begin() runs again. begin() registers silence() for
+// esp_restart(), and setup() calls quietPins() first thing for the other
+// resets (panic, watchdog).
 namespace sound {
 
 class PiezoDriver {
    public:
+    // Both pins low as plain GPIO outputs: ends a tone the LEDC still drives
+    // from before a reset. Call at the start of setup(); begin() takes the
+    // pins over again.
+    static void quietPins(int8_t pinP, int8_t pinN) {
+        if (pinP < 0 || pinN < 0) return;
+        gpio_config_t g = {};
+        g.pin_bit_mask = (1ULL << pinP) | (1ULL << pinN);
+        g.mode = GPIO_MODE_OUTPUT;
+        gpio_config(&g);
+        gpio_set_level((gpio_num_t)pinP, 0);
+        gpio_set_level((gpio_num_t)pinN, 0);
+    }
+
     // Starts the timer, both channels and the task. False if a step fails;
     // the driver then stays silent.
     bool begin(int8_t pinP, int8_t pinN, uint8_t volume) {
@@ -62,6 +82,8 @@ class PiezoDriver {
             return false;
         }
         _ready = true;
+        _self = this;
+        esp_register_shutdown_handler(silence);
         Logger::i("[sound] piezo on GPIO%d/%d, volume %u", pinP, pinN, _volume);
         return true;
     }
@@ -96,6 +118,13 @@ class PiezoDriver {
         return _post(c);
     }
 
+    // Silent now, and the task writes nothing more: esp_restart() calls it.
+    static void silence() {
+        if (_self && _self->_task) vTaskSuspend(_self->_task);
+        ledc_stop(kMode, kChanP, 0);
+        ledc_stop(kMode, kChanN, 0);
+    }
+
    private:
     static constexpr ledc_mode_t kMode = LEDC_LOW_SPEED_MODE;
     static constexpr ledc_timer_t kTimer = LEDC_TIMER_3;
@@ -113,6 +142,7 @@ class PiezoDriver {
         ToneSequencer::Sound sound;
     };
 
+    static inline PiezoDriver* _self = nullptr;  // for silence()
     QueueHandle_t _queue = nullptr;
     TaskHandle_t _task = nullptr;
     bool _ready = false;
