@@ -120,7 +120,9 @@ in every round, as in the bridge's lines.
 1. "Sitzung starten", then on "Sitzung" "Anmeldung öffnen". Each player
    presses a direction key on their buzzer and is in. How many are in stands
    large as x/y inside the ring in the middle of the page (owner,
-   2026-12-15); a tap on it opens Teilnehmende.
+   2026-12-15); a tap on it opens Teilnehmende. While login is open, y
+   counts the devices in reach, and below the ring the hub says what to
+   press and names the devices in reach that are not in yet (#621).
 2. The settings line under the strip holds what applies to the rounds
    (owner, 2026-12-15). Each field opens a list that says what its choices
    mean:
@@ -161,8 +163,12 @@ in every round, as in the bridge's lines.
    or the time limit does, and the right answer can be tapped then. To
    correct the result, tap another answer; tap the right one again to take
    the Auflösung back (#589). An Abstimmung has no right answer. In a
-   Schnellrunde answer "Ist Wal (7) richtig?" with Ja or Nein, and Nein
-   moves to the next fastest.
+   Schnellrunde the hub names the first one with the figure as soon as
+   they press ("Löwe war zuerst"; an anonymous round says "Gedrückt!").
+   After closing the figure stands in the ring with "Ist Wal (7)
+   richtig?" and the next ones by name ("Danach: Kiesel, Nova"; numbers
+   in an anonymous round); answer with Ja or Nein, and Nein moves to the
+   next fastest (#619).
 6. "Nochmal" starts the same round again, "Weiter" goes back to the page of
    the session, where "Zuletzt" keeps the last round's result with
    "Nochmal". With a flow in Regie, "Weiter" starts its next step instead

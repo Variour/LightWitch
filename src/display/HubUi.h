@@ -3478,6 +3478,51 @@ class HubUi {
         for (uint8_t i = 0; i < 5; i++) _last.counts[i] = v.counts[i];
     }
 
+    // Login (#621): the devices in reach that are not in the session yet,
+    // teachers left out, and their names into out (if given) as far as
+    // they go.
+    uint16_t _notIn(const HubView& v, char* out = nullptr, size_t len = 0) const {
+        uint16_t n = 0;
+        size_t at = 0;
+        if (out && len) out[0] = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& d = v.dev[i];
+            if (d.inSession || d.teacher) continue;
+            if (d.state != HubDev::State::Nearby && d.state != HubDev::State::Standby) continue;
+            n++;
+            if (!out || at >= len) continue;
+            char who[20];
+            _shortName(d, who, sizeof(who));
+            at += snprintf(out + at, len - at, "%s%s", at ? ", " : "", who);
+        }
+        return n;
+    }
+    // While login is open: x of those in reach in the ring; below what to
+    // press, then the low batteries (when the page has no battery row) and
+    // who in reach is not in yet (#621). Returns the y after it.
+    int16_t _loginLines(const HubView& v, int16_t y, bool battery) {
+        char names[64], buf[80];
+        _textC(kFontSmall, W / 2, y, "Pfeiltaste drücken, dann dabei", _c.text2);
+        const bool low = battery && v.lowBattery;
+        if (!_notIn(v, names, sizeof(names)) && !low) return y + 18;
+        y += 18;
+        int16_t x = kPad;
+        if (low) {
+            x += _warn(x, y);
+            snprintf(buf, sizeof(buf), "%u Akku", v.lowBattery);
+            x += _textL(kFontSmall, x, y, buf, _c.accent) + 10;
+        }
+        if (names[0]) {
+            snprintf(buf, sizeof(buf), "Noch nicht dabei: %s", names);
+            _fitText(kFontSmall, buf, W - kPad - x);
+            if (low)
+                _textL(kFontSmall, x, y, buf, _c.muted);
+            else
+                _textC(kFontSmall, W / 2, y, buf, _c.muted);
+        }
+        return y + 18;
+    }
+
     // The hub's session between rounds (owner, 2026-12-15 23:21): how many
     // are in large inside the ring in the middle, what ran last below it;
     // at the bottom "Aktion wählen".
@@ -3499,7 +3544,9 @@ class HubUi {
                 (uint8_t)Sheet::Session);
         // The ring: who is in of the session's players.
         const int16_t rr = 48, cx = W / 2, cy = top + 50 + rr;
-        const uint16_t all = v.members > v.present ? v.members : v.present;
+        const uint16_t all = v.login                 ? v.present + _notIn(v)
+                             : v.members > v.present ? v.members
+                                                     : v.present;
         _arc(cx, cy, rr, rr - 6, all ? (float)v.present / all : 0, v.login ? _c.accent : _c.text,
              _c.line);
         snprintf(buf, sizeof(buf), "%u/%u", v.present, all);
@@ -3511,9 +3558,12 @@ class HubUi {
         else
             _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::People, 1);
         int16_t y = cy + rr + 22;
-        if (_presence(v, kPad, y, false) == kPad && v.login)
-            _textC(kFontSmall, W / 2, y, "Pfeiltaste drücken, dann dabei", _c.muted);
-        y += 10;
+        if (v.login) {
+            y = _loginLines(v, y, !_powerWarns(v)) - 8;
+        } else {
+            _presence(v, kPad, y, false, !_powerWarns(v));
+            y += 10;
+        }
         if (_powerWarn(v, y)) y += kRowStep;
         uint8_t lc = 0, lv = 0;
         if (_last.round && _catOf(v.lastPreset, v.lastQuiz, lc, lv) && y + 70 <= by) {
@@ -3565,7 +3615,9 @@ class HubUi {
         _button(W - kPad - 88, top + 6, 88, 30, "Sitzung", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::Session);
         const int16_t rr = 44, cx = W / 2, cy = top + 46 + rr;
-        const uint16_t all = v.members > v.present ? v.members : v.present;
+        const uint16_t all = v.login                 ? v.present + _notIn(v)
+                             : v.members > v.present ? v.members
+                                                     : v.present;
         _arc(cx, cy, rr, rr - 6, all ? (float)v.present / all : 0, v.login ? _c.accent : _c.text,
              _c.line);
         snprintf(buf, sizeof(buf), "%u/%u", v.present, all);
@@ -3577,13 +3629,20 @@ class HubUi {
         else
             _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::People, 1);
         int16_t y = cy + rr + 20;
-        if (_presence(v, kPad, y, false) != kPad) y += 20;
-        _wrap(kFontSmall, kPad, y, W - 2 * kPad, 18,
-              "Fragen, Folien und Quiz kommen von der Konsole. Weiter und Zurück steuern sie.",
-              _c.text2);
-        _sessionTiles(v, y + 26);
         const int16_t by = kTabY - 12 - 64;
-        if (y + 26 + 46 + kRowH <= by - 52) _powerWarn(v, y + 26 + 46);
+        // The battery row only where it fits; else the line names the low ones.
+        const bool row = _powerWarns(v) && y + 26 + 46 + kRowH <= by - 52;
+        if (v.login) {
+            // In place of the console's line while login is open (#621).
+            _loginLines(v, y, !row);
+        } else {
+            if (_presence(v, kPad, y, false) != kPad) y += 20;
+            _wrap(kFontSmall, kPad, y, W - 2 * kPad, 18,
+                  "Fragen, Folien und Quiz kommen von der Konsole. Weiter und Zurück steuern sie.",
+                  _c.text2);
+        }
+        _sessionTiles(v, y + 26);
+        if (row) _powerWarn(v, y + 26 + 46);
         _button(kPad, by - 52, W - 2 * kPad, 44, "Aktion wählen", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::RoundPick);
         _cmdButton(kPad, by, 104, 64, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
@@ -4974,10 +5033,13 @@ class HubUi {
     // The battery on the first page (owner, 2026-12-11): only when a device
     // has less than HubView::kWarnMin left, or a need set at Akku is not
     // met. Returns whether it drew.
+    static bool _powerWarns(const HubView& v) {
+        const bool known = v.weakest >= 0 && v.weakest < v.devCount;
+        return known && v.weakestMin && (v.lowRuntime || (v.needMin && v.shortCount));
+    }
     bool _powerWarn(const HubView& v, int16_t y) {
-        const HubDev* d = v.weakest >= 0 && v.weakest < v.devCount ? &v.dev[v.weakest] : nullptr;
-        const bool shortOf = v.needMin && v.shortCount;
-        if (!d || !v.weakestMin || !(v.lowRuntime || shortOf)) return false;
+        if (!_powerWarns(v)) return false;
+        const HubDev* d = &v.dev[v.weakest];
         char lab[40], buf[48], who[20], t[16];
         if (v.lowRuntime == 1)
             snprintf(lab, sizeof(lab), "AKKU · 1 GERÄT UNTER %u MIN", HubView::kWarnMin);
@@ -5236,9 +5298,9 @@ class HubUi {
         return true;
     }
 
-    // "12 dabei · Wal fehlt", the low batteries after it; returns the x
-    // after the text.
-    int16_t _presence(const HubView& v, int16_t x, int16_t y, bool count) {
+    // "12 dabei · Wal fehlt", the low batteries after it unless the page
+    // shows the battery row (#621); returns the x after the text.
+    int16_t _presence(const HubView& v, int16_t x, int16_t y, bool count, bool battery = true) {
         char buf[40];
         if (count) {
             snprintf(buf, sizeof(buf), v.login ? "%u angemeldet" : "%u dabei", v.present);
@@ -5258,7 +5320,7 @@ class HubUi {
             }
             x += _textL(kFontSmall, x, y, buf, _c.accent) + 10;
         }
-        if (v.lowBattery) {
+        if (v.lowBattery && battery) {
             x += _warn(x, y);
             snprintf(buf, sizeof(buf), "%u Akku", v.lowBattery);
             x += _textL(kFontSmall, x, y, buf, _c.accent) + 10;
@@ -5675,8 +5737,7 @@ class HubUi {
                 }
                 _drawScale(v, kPad, y, W - 2 * kPad, by - 12 - y);
             } else if (race) {
-                _textC(kFontTitle, W / 2, (y + by) / 2 + 6,
-                       v.answered ? "Gedrückt!" : "Wer drückt zuerst?", _c.text);
+                _raceFirst(v, (y + by) / 2 + 6);
             }
             if (race || !closed)
                 _closeRound(v, by);
@@ -5798,6 +5859,72 @@ class HubUi {
                !v.quizAsking;
     }
 
+    // Race, open (#619): who was first, with the figure, as soon as one
+    // pressed; an anonymous round only says that someone did.
+    void _raceFirst(const HubView& v, int16_t y) {
+        const HubDev* d = v.anonymous || !v.orderCount ? nullptr : v.byNumber(v.order[0]);
+        if (!d) {
+            _textC(kFontTitle, W / 2, y, v.answered ? "Gedrückt!" : "Wer drückt zuerst?", _c.text);
+            return;
+        }
+        char buf[48], who[28];
+        _shortName(*d, who, sizeof(who));
+        snprintf(buf, sizeof(buf), "%s war zuerst", who);
+        const int16_t r = 15, gap = 10;
+        _fitText(kFontHead, buf, W - 2 * kPad - 2 * r - gap);
+        const int16_t tw = _w(kFontHead, buf), x = (W - (2 * r + gap + tw)) / 2;
+        _badge(x + r, y - AaText::capHeight(kFontHead) / 2, r, *d);
+        _textL(kFontHead, x + 2 * r + gap, y, buf, _c.text);
+    }
+
+    // A device's figure large, as in the ring of a quick round (#619): the
+    // disc in its colour with the pictogram in the middle; the number on
+    // `ground` where there is no figure.
+    void _bigFigure(int16_t cx, int16_t cy, int16_t r, const HubDev* d, uint16_t n,
+                    uint16_t ground) {
+        const uint16_t nr = d ? _figureNo(*d) : 0;
+        const HubLook::Figure* fig = nr && _look ? _look->figure(nr) : nullptr;
+        const int16_t s = 30;
+        const uint8_t* icon = fig ? _look->icon(nr, (uint8_t)s) : nullptr;
+        if (!icon) {
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%u", n);
+            _disc(cx, cy, r, fig ? fig->colour : ground);
+            _textC(kFontNum, cx, cy + 16, buf, fig ? fig->ink : _c.text);
+            return;
+        }
+        _disc(cx, cy, r, fig->colour);
+        // Twice the size of the 30 px pictogram.
+        for (int16_t y = 0; y < 2 * s; y++)
+            for (int16_t x = 0; x < 2 * s; x++)
+                if (uint8_t a = icon[(y / 2) * s + x / 2])
+                    _blend(cx - s + x, cy - s + y, fig->ink, (uint8_t)(a * 16 / 15));
+    }
+
+    // The numbers after the winner by arrival, at most three: "Danach: Wal,
+    // Kiesel, Nova" (#619); numbers in an anonymous round.
+    void _raceAfter(const HubView& v, char* out, size_t len) {
+        size_t at = 0;
+        bool past = false;
+        uint8_t listed = 0;
+        out[0] = 0;
+        for (uint8_t i = 0; i < v.orderCount && listed < 3 && at < len; i++) {
+            if (v.order[i] == v.winner) {
+                past = true;
+                continue;
+            }
+            if (!past) continue;
+            char who[28];
+            const HubDev* d = v.anonymous ? nullptr : v.byNumber(v.order[i]);
+            if (d)
+                _shortName(*d, who, sizeof(who));
+            else
+                snprintf(who, sizeof(who), "%u", v.order[i]);
+            at += snprintf(out + at, len - at, "%s%s", listed ? ", " : "Danach: ", who);
+            listed++;
+        }
+    }
+
     // Race, closed: "Ist Wal (7) richtig?" with Ja / Nein, then the result.
     void _drawRaceVerdict(const HubView& v, int16_t top) {
         char buf[48], who[28];
@@ -5813,16 +5940,17 @@ class HubUi {
             _who(*d, who, sizeof(who));
         else
             snprintf(who, sizeof(who), "Nr. %u", v.winner);
-        // Position circle with the winner's number.
-        snprintf(buf, sizeof(buf), "%u", v.winner);
+        // The winner's figure in the ring (#619), the ring green once rated
+        // right.
         int16_t cy = top + 100;
-        uint16_t edge = v.winnerWrong ? _c.wrong : _c.text2;
-        _ring(W / 2, cy, 44, 42, edge);
-        _textC(kFontNum, W / 2, cy + 16, buf, _c.text);
+        const bool right = v.verdictKnown && !v.winnerWrong;
+        _ring(W / 2, cy, 44, right ? 38 : 42,
+              right           ? _c.right
+              : v.winnerWrong ? _c.wrong
+                              : _c.text2);
+        _bigFigure(W / 2, cy, 36, d, v.winner, right ? _c.right : _c.bg);
         _label(kPad, top + 44, "SCHNELLSTE");
-        if (v.verdictKnown && !v.winnerWrong) {
-            _ring(W / 2, cy, 44, 0, _c.right);
-            _textC(kFontNum, W / 2, cy + 16, buf, _c.text);
+        if (right) {
             snprintf(buf, sizeof(buf), "%s richtig", who);
             _textC(kFontHead, W / 2, cy + 82, buf, _c.text);
             _afterRound(v, by);
@@ -5831,22 +5959,10 @@ class HubUi {
         snprintf(buf, sizeof(buf), "Ist %s richtig?", who);
         _textC(kFontHead, W / 2, cy + 82, buf, _c.text);
         // The ones after the winner, by arrival.
-        char after[48] = "";
-        size_t len = 0;
-        bool past = false;
-        uint8_t listed = 0;
-        for (uint8_t i = 0; i < v.orderCount && listed < 3; i++) {
-            if (v.order[i] == v.winner) {
-                past = true;
-                continue;
-            }
-            if (!past) continue;
-            len += snprintf(after + len, sizeof(after) - len, "%s%u",
-                            listed ? ", " : "Danach: ", v.order[i]);
-            listed++;
-            if (len >= sizeof(after)) break;
-        }
-        if (listed) _textC(kFontBody, W / 2, cy + 108, after, _c.muted);
+        char after[64];
+        _raceAfter(v, after, sizeof(after));
+        _fitText(kFontBody, after, W - 2 * kPad);
+        if (after[0]) _textC(kFontBody, W / 2, cy + 108, after, _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _cmdButton(kPad, by - 20, half, 68, "Nein", Btn::Wrong,
                    _cmd(HubCmd::Kind::Verdict, 0, v.winner));
