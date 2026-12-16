@@ -61,6 +61,7 @@ Rules for screens, manuals, slides and pictures:
 | Geräteleiste | device strip | | the circles under the header, one per device in the session, by place; in a round only those still to answer, „+x“ when they do not fit; a tap opens Teilnehmende (owner, 2026-12-15) |
 | Teilnehmende | participants list | | the Geräteleiste opened: place, name and right answers of the session, in a round who answered and who is missing; a tap on a person opens the card. Anonymous rounds count for nobody |
 | Einstellungszeile | settings line | | the line under the Geräteleiste while the hub leads a session: Anonym, Zeit, Auflösung, each a list that says what its choices mean; it changes during the round too (owner, 2026-12-15) |
+| Antwortfeld | answer field | `HubUi::Field` | in a round on Sitzung one per answer around the ring, as on the cross: key, count and the figures of those who chose it; all the same size while empty, each grows away from the ring as figures line up in it, „+x“ in its last place when full (owner, 2026-12-16) |
 | Aktion wählen | action picker | | the button on Sitzung and the sheet it opens: the tiles Quizfrage, Abstimmung, Skala, Hot Button, each with its Varianten, and the row Zufallsfrage (owner, 2026-12-15) |
 | Nochmal | again | | starts the round that ran last once more |
 | Weiter | next | | after a round: the console's next step, the Ablauf's first step (named on the button), the Zufallsquiz's next question, else back to the session's page |

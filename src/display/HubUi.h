@@ -3737,59 +3737,56 @@ class HubUi {
         }
     }
 
-    // The figures around the middle (owner, 2026-12-15 23:21): each in the
-    // part of the area that lies towards its answer's key, nearest to the
-    // ring first, so they gather around the number as it grows. A slot that
-    // lies as near to two keys as to one stays free: the gaps part the
-    // answers.
-    struct Slot {
-        int16_t x, y;
-        uint32_t dist;
-        uint8_t dir;
+    // The answers' fields around the ring (owner, 2026-12-16): the same size
+    // while empty, each grows with the figures lined up in it, away from the
+    // ring; where its room ends, its last place counts the rest ("+x"). As
+    // in the strip, the figures are 20 px while all fit, else 16 px.
+    static constexpr int16_t kFieldPad = 4, kFieldGap = 4;
+    struct Field {
+        int16_t x, y, w, h, hw;  // the box; hw: its key's part
+        int16_t p;               // a figure's place
+        uint8_t cols, rows;
+        uint16_t room;  // places for figures
     };
-    static constexpr uint16_t kSlots = 224;
-    Slot _slot[kSlots];
-    uint16_t _slotCount = 0;
 
-    // Lays the slots of radius r out in x0..x1, y0..y1 around the ring at
-    // cx/cy (radius ring), clear of the keys' boxes; counts them per key.
-    void _layoutSlots(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t cx, int16_t cy,
-                      int16_t ring, int16_t r, const bool has[4], const int16_t box[4][4],
-                      uint16_t cnt[4]) {
-        static const int8_t kDx[4] = {0, 1, 0, -1}, kDy[4] = {-1, 0, 1, 0};
-        const int16_t p = 2 * r + 3;
-        _slotCount = 0;
-        for (uint8_t d = 0; d < 4; d++) cnt[d] = 0;
-        const int16_t kx = (cx - x0 - r) / p, ky = (cy - y0 - r) / p;
-        for (int16_t m = -ky; cy + m * p + r <= y1; m++)
-            for (int16_t k = -kx; cx + k * p + r <= x1; k++) {
-                const int16_t sx = cx + k * p, sy = cy + m * p;
-                if (sx - r < x0 || sy - r < y0) continue;
-                const int32_t dx = sx - cx, dy = sy - cy, d2 = dx * dx + dy * dy;
-                const int32_t clear = ring + r + 3;
-                if (d2 < clear * clear) continue;
-                bool hit = false;
-                for (uint8_t d = 0; d < 4 && !hit; d++)
-                    hit = has[d] && sx + r + 2 > box[d][0] && sx - r - 2 < box[d][0] + box[d][2] &&
-                          sy + r + 2 > box[d][1] && sy - r - 2 < box[d][1] + box[d][3];
-                if (hit) continue;
-                int32_t best = INT32_MIN, second = INT32_MIN;
-                uint8_t dir = 0;
-                for (uint8_t d = 0; d < 4; d++) {
-                    if (!has[d]) continue;
-                    const int32_t s = dx * kDx[d] + dy * kDy[d];
-                    if (s > best) {
-                        second = best;
-                        best = s;
-                        dir = d;
-                    } else if (s > second) {
-                        second = s;
-                    }
-                }
-                if (best == second || _slotCount >= kSlots) continue;
-                _slot[_slotCount++] = Slot{sx, sy, (uint32_t)d2, dir};
-                cnt[dir]++;
-            }
+    // Field d (0 up, 1 right, 2 down, 3 left) for n figures, its key hw
+    // wide, in x0..x1, y0..y1 around the ring at cx/cy (radius rr). Up and
+    // down line the figures up beside the key and take rows away from the
+    // ring; the sides put them below the key, within the ring's height.
+    static Field _field(uint8_t d, uint16_t n, int16_t hw, int16_t p, int16_t x0, int16_t y0,
+                        int16_t x1, int16_t y1, int16_t cx, int16_t cy, int16_t rr) {
+        Field f{};
+        f.hw = hw;
+        f.p = p;
+        const int16_t near = rr + kFieldGap, kh = 30, sh = 26;
+        const bool row = d == 0 || d == 2;
+        int16_t maxC, maxR;
+        if (row) {
+            maxC = (x1 - x0 - hw - kFieldPad) / p;
+            maxR = ((d == 0 ? cy - near - y0 : y1 - cy - near) - 2 * kFieldPad) / p;
+        } else {
+            maxC = ((d == 1 ? x1 - cx - near : cx - near - x0) - 2 * kFieldPad) / p;
+            maxR = (2 * (near - kFieldGap) - sh - kFieldPad) / p;
+        }
+        if (maxC < 1) maxC = 1;
+        if (maxR < 1) maxR = 1;
+        if (n > maxC * maxR) n = (uint16_t)(maxC * maxR);
+        f.rows = n ? (uint8_t)((n + maxC - 1) / maxC) : 0;
+        f.cols = n ? (uint8_t)((n + f.rows - 1) / f.rows) : 0;
+        f.room = n;
+        if (row) {
+            f.w = hw + (f.cols ? f.cols * p + kFieldPad : 0);
+            f.h = f.rows > 1 ? f.rows * p + 2 * kFieldPad : kh;
+            f.x = cx - f.w / 2;
+            f.y = d == 0 ? cy - near - f.h : cy + near;
+        } else {
+            const int16_t gw = f.cols * p + 2 * kFieldPad;
+            f.w = gw > hw ? gw : hw;
+            f.h = f.rows ? sh + f.rows * p + kFieldPad : kh;
+            f.x = d == 1 ? cx + near : cx - near - f.w;
+            f.y = cy - f.h / 2;
+        }
+        return f;
     }
 
     void _choiceRound(const HubView& v) {
@@ -3831,110 +3828,78 @@ class HubUi {
         const int16_t by = kTabY - 56, x0 = kPad, x1 = W - kPad, y0 = ay, yb = by - 8;
         const int16_t cx = W / 2, cy = (y0 + yb) / 2, rr = 48;
         const bool anon = v.anonymous;
-        // The keys at the outer edges: up and down a row (triangle, count),
-        // the sides a column.
-        int16_t box[4][4] = {};
-        uint16_t cnt[5] = {};
-        for (uint8_t d = 0; d < 4; d++) {
-            if (!has[d]) continue;
-            cnt[d] = _count(v, (uint8_t)(d + 1));
-            snprintf(buf, sizeof(buf), "%u", cnt[d]);
-            const int16_t tw = _w(kFontHead, buf);
-            const bool mark =
-                (!closed && v.preCorrect == d + 1) || (resolved && v.correct == d + 1);
-            int16_t w, h;
-            if (d == 0 || d == 2) {
-                w = 30 + tw + 10 + (mark ? 22 : 0), h = 30;
-                box[d][0] = cx - w / 2, box[d][1] = d == 0 ? y0 : yb - h;
-            } else {
-                w = tw + 16 > 34 ? tw + 16 : 34, h = 54 + (mark ? 22 : 0);
-                box[d][0] = d == 3 ? x0 : x1 - w, box[d][1] = cy - h / 2;
-            }
-            box[d][2] = w, box[d][3] = h;
-        }
-        // How many figures each answer has, at the biggest size where all fit.
-        uint16_t need[4] = {};
+        // The answers' fields: the key with its count, the figures that chose
+        // it lined up beside it.
+        uint16_t cnt[5] = {}, need[4] = {};
         if (!anon)
             for (uint8_t i = 0; i < v.devCount; i++) {
                 const HubDev& d = v.dev[i];
                 if (d.inSession && d.answered && d.value >= 1 && d.value <= 4) need[d.value - 1]++;
             }
-        static const int16_t kR[3] = {15, 10, 8};
-        int16_t r = 8;
-        uint16_t room[4] = {};
-        if (!anon) {
-            for (uint8_t q = 0; q < 3; q++) {
-                r = kR[q];
-                _layoutSlots(x0, y0, x1, yb, cx, cy, rr, r, has, box, room);
-                bool fits = true;
-                for (uint8_t d = 0; d < 4; d++) fits = fits && room[d] >= need[d];
-                if (fits) break;
+        Field fd[4] = {};
+        int16_t fr = 10;
+        for (;;) {
+            bool fits = true;
+            for (uint8_t d = 0; d < 4; d++) {
+                if (!has[d]) continue;
+                cnt[d] = _count(v, (uint8_t)(d + 1));
+                snprintf(buf, sizeof(buf), "%u", cnt[d]);
+                const bool mark =
+                    (!closed && v.preCorrect == d + 1) || (resolved && v.correct == d + 1);
+                fd[d] = _field(d, need[d], 38 + _w(kFontHead, buf) + (mark ? 22 : 0), 2 * fr + 4,
+                               x0, y0, x1, yb, cx, cy, rr);
+                fits = fits && fd[d].room >= need[d];
             }
-            // Per key, nearest to the ring first.
-            for (uint16_t i = 1; i < _slotCount; i++) {
-                const Slot s = _slot[i];
-                uint16_t j = i;
-                while (j > 0 && (_slot[j - 1].dir > s.dir ||
-                                 (_slot[j - 1].dir == s.dir && _slot[j - 1].dist > s.dist))) {
-                    _slot[j] = _slot[j - 1];
-                    j--;
-                }
-                _slot[j] = s;
-            }
+            if (fits || fr == 8) break;
+            fr = 8;
         }
         for (uint8_t d = 0; d < 4; d++) {
             if (!has[d]) continue;
+            const Field& f = fd[d];
             const uint8_t value = (uint8_t)(d + 1);
             const bool right = resolved && v.correct == value;
             const bool other = resolved && !right;
-            // The key.
-            const int16_t bx = box[d][0], byy = box[d][1], bw = box[d][2], bh = box[d][3];
             const bool marked = !closed && v.preCorrect == value;
-            _frame->fillRoundRect(bx, byy, bw, bh, kRadius, right ? _c.right : _c.panel);
+            _frame->fillRoundRect(f.x, f.y, f.w, f.h, kRadius, right ? _c.right : _c.panel);
             if (marked) {
-                _frame->drawRoundRect(bx, byy, bw, bh, kRadius, _c.rightHi);
-                _frame->drawRoundRect(bx + 1, byy + 1, bw - 2, bh - 2, kRadius - 1, _c.rightHi);
+                _frame->drawRoundRect(f.x, f.y, f.w, f.h, kRadius, _c.rightHi);
+                _frame->drawRoundRect(f.x + 1, f.y + 1, f.w - 2, f.h - 2, kRadius - 1, _c.rightHi);
             }
             snprintf(buf, sizeof(buf), "%u", cnt[d]);
             const uint16_t keyCol = right ? _c.text : other ? _c.grey : kKeyCol[d];
             const uint16_t numCol = other ? _c.muted : _c.text;
             const uint16_t tick = right ? _c.text : _c.rightHi;
-            if (d == 0 || d == 2) {
-                _tri(bx + 16, byy + bh / 2, d, 12, keyCol);
-                const int16_t nw = _textL(kFontHead, bx + 30, byy + bh / 2 + 8, buf, numCol);
-                if (marked || right) _check(bx + 30 + nw + 16, byy + bh / 2, 12, tick);
-            } else {
-                _tri(bx + bw / 2, byy + 15, d, 12, keyCol);
-                _textC(kFontHead, bx + bw / 2, byy + 46, buf, numCol);
-                if (marked || right) _check(bx + bw / 2, byy + bh - 12, 12, tick);
-            }
-        }
-        // The figures, in their answer's colour; after the resolution the
-        // right ones green, the others faded.
-        if (!anon) {
-            uint16_t start[4] = {}, placed[4] = {};
-            for (uint16_t i = 0, d = 0; d < 4; d++) {
-                start[d] = i;
-                while (i < _slotCount && _slot[i].dir == d) i++;
-                room[d] = (uint16_t)(i - start[d]);
-            }
-            for (uint8_t i = 0; i < v.devCount; i++) {
+            const bool row = d == 0 || d == 2;
+            const int16_t hx = row ? f.x : f.x + (f.w - f.hw) / 2,
+                          hy = row ? f.y + f.h / 2 : f.y + 15;
+            _tri(hx + 16, hy, d, 12, keyCol);
+            const int16_t nw = _textL(kFontHead, hx + 30, hy + 8, buf, numCol);
+            if (marked || right) _check(hx + 30 + nw + 16, hy, 12, tick);
+            // The figures in their answer's colour, from the ring outwards;
+            // after the resolution the right ones green, the others faded.
+            for (uint16_t i = 0, k = 0; i < v.devCount && k < f.room; i++) {
                 const HubDev& dv = v.dev[i];
-                if (!dv.inSession || !dv.answered || dv.value < 1 || dv.value > 4) continue;
-                const uint8_t d = (uint8_t)(dv.value - 1);
-                if (!has[d] || placed[d] >= room[d]) continue;
-                const Slot& s = _slot[start[d] + placed[d]];
-                if (placed[d] + 1 == room[d] && need[d] > room[d]) {
-                    snprintf(buf, sizeof(buf), "+%u", need[d] - placed[d]);
-                    _textC(kFontSmall, s.x, s.y + 5, buf, _c.muted);
-                    placed[d]++;
-                    continue;
+                if (!dv.inSession || !dv.answered || dv.value != value) continue;
+                const int16_t col = (int16_t)(k % f.cols), line = (int16_t)(k / f.cols);
+                int16_t sx, sy;
+                if (row) {
+                    sx = f.x + f.hw + f.p / 2 + col * f.p;
+                    sy = d == 0 ? f.y + f.h - kFieldPad - f.p / 2 - line * f.p
+                                : f.y + kFieldPad + f.p / 2 + line * f.p;
+                } else {
+                    sx = f.x + (f.w - f.cols * f.p) / 2 + f.p / 2 + col * f.p;
+                    sy = f.y + 26 + f.p / 2 + line * f.p;
                 }
-                const bool right = resolved && v.correct == dv.value;
-                const bool other = resolved && !right;
-                _figureDisc(s.x, s.y, r, _figureNo(dv), dv.n, other, kFontSmall);
-                _ring(s.x, s.y, r + 1, r - 1, right ? _c.rightHi : other ? _c.grey : kKeyCol[d]);
-                placed[d]++;
+                if (k + 1 == f.room && need[d] > f.room) {
+                    snprintf(buf, sizeof(buf), "+%u", need[d] - k);
+                    _textC(kFontLabel, sx, sy + AaText::capHeight(kFontLabel) / 2, buf,
+                           right ? _c.text : _c.muted);
+                    break;
+                }
+                _figureDisc(sx, sy, fr, _figureNo(dv), dv.n, other,
+                            fr > 8 ? kFontLabel : kFontSmall);
+                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : kKeyCol[d]);
+                k++;
             }
         }
         // The middle: x of y inside the ring. Where Mitte is an answer too,

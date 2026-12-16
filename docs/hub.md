@@ -155,10 +155,15 @@ in every round, as in the bridge's lines.
    outside (owner, 2026-12-16). The count stands in the title type with
    its word close below, centred in the ring.
    The answers sit around it as on the cross: up above, down below, right
-   and left beside it, each with its key and its count. Where the round
-   shows who answered, their figures gather at their answer, nearest to the
-   ring first. Anonymous rounds show the counts every 5 s and only once 3
-   more answers came in. A Skala shows its bars below the ring.
+   and left beside it, each an Antwortfeld with its key and its count, all
+   the same size and close to the ring while empty. Where the round shows
+   who answered, each figure lines up in its answer's field and the field
+   grows away from the ring: up and down beside the key, first wider, then
+   a second row; right and left below the key, within the ring's height.
+   The figures are 20 px while all fit, else 16 px; a field that is still
+   too small counts the rest in its last place ("+3") (owner, 2026-12-16).
+   Anonymous rounds show the counts every 5 s and only once 3 more answers
+   came in. A Skala shows its bars below the ring.
 5. A Quizfrage asks for the right answer: "Wähle bitte die korrekte Antwort
    aus, damit du die Frage auflösen kannst." Tap it; only the hubs show the
    tick, the buzzers show nothing. Tap it again to take it out. Then
