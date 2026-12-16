@@ -951,12 +951,27 @@ Every level is scaled to the device's brightness (at least one LED step).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys white at 40 %; the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key yellow, pulsing; the others off; Enter white at 25 % | the given key steady yellow at 90 %; the clock on the ring in yellow; Enter white at 25 % while it can release, brightening while held toward the 1 s that releases |
+| `choice` | answer keys in their direction colours at 40 %; Enter shows the Farbkarussell (below); the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key in its colour, pulsing; the others off; Enter steady in that colour at 30 % | the given key steady in its colour at 90 %; the clock on the ring in that colour; Enter steady in that colour at 30 %, turning white and brightening toward full while held toward the 1 s that releases |
 | `scale` | Up and Down white at 40 %; the column shows the scale at 10 % | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at 50 %; the ring glows steadily in its colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
 - With `firstOnly` the other answer keys (Up and Down in `scale`) go dark
   once the device has sent its answer.
+- Farbkarussell (owner, 2026-12-15): in an open `choice` without an answer
+  Enter invites a press of the keys around it. It shows the colours of the
+  round's answer keys one after the other in answer order (up, right, down,
+  left: clockwise around the cross, held upright or sideways), 1 s each,
+  fading over 0.4 s from the colour before. Its LEDs hold 10 % and a light
+  raises them to 30 %, once around per second, clockwise from the top: rev 2
+  has three LEDs under Enter (above, the window with the status dot, below),
+  rev 1 one, which pulses once per second. The answer key whose colour
+  Enter shows glows up from 40 % to 60 % and back within its second. Every
+  device counts from the round's start, so a room shows the same colour at
+  the same time. Not before the announced start and not in a round with
+  Enter as an answer. A press of Enter glows white as on a dark key; a
+  status dot with a warning (no gateway, orientation) keeps the warning.
+  Anonymous rounds show it the same way: the device shows only the round's
+  colours and its own answer.
 - `choice` after closing: the given key yellow at 20 %, the ring warm white
   (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key steady
   green at 60 %; the own key pulses in its colour. The ring shows the

@@ -319,6 +319,11 @@ static constexpr uint8_t kLedEnter = 32;      // LED33: ENTER's side LEDs, LED33
 static constexpr uint8_t kLedEnterTwin = 33;  // LED34, show the same
 static constexpr uint8_t kLedRight = 34;      // LED35
 static constexpr uint8_t kLedDown = 35;       // LED36
+// The centre key's LEDs, a triangle under its cap, clockwise from the top as
+// the player sees the board: the side LED above (LED33), the window (LED32,
+// the status dot) and the side LED below (LED34).
+static constexpr uint8_t kCentreCount = 3;
+static constexpr uint8_t kCentreLeds[kCentreCount] = {kLedEnter, kStatusDot, kLedEnterTwin};
 #else
 // Rev 1 (rev A0): 34 LEDs. Verified against the routed board
 // (buzzerboard.kicad_pcb: LEDn DIN = LED_D(n-1), positions) and
@@ -342,6 +347,9 @@ static constexpr uint8_t kLedEnter = 31;        // LED32
 static constexpr uint8_t kLedEnterTwin = 0xFF;  // none
 static constexpr uint8_t kLedRight = 32;        // LED33
 static constexpr uint8_t kLedDown = 33;         // LED34
+// The centre key's LEDs: one.
+static constexpr uint8_t kCentreCount = 1;
+static constexpr uint8_t kCentreLeds[kCentreCount] = {kLedEnter};
 #endif
 
 // Brightness levels ("hell", "gedimmt" ~20 %, "schwach" ~5 %). The light's
@@ -435,10 +443,11 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // Choice rounds (owner, 2026-11-18, gestaltung-buzzer/SYSTEM.md "Entscheidungen
 // v7"; colours owner 2026-11-28): one press gives the answer, Enter releases
 // it. Every answer key shows its direction colour (directionRgb): free at
-// kLevelFree, the given key at kLevelGiven, the other keys off, Enter white
-// at kLevelRelease while it can release. The ring is the round's clock: lit
-// corners = ceil(4 * left / duration) while the console's countdown runs,
-// else all four; white before the answer, in the answer's colour after.
+// kLevelFree, the given key at kLevelGiven, the other keys off; the centre
+// key shows the Farbkarussell (below), then the answer's colour. The ring is
+// the round's clock: lit corners = ceil(4 * left / duration) while the
+// console's countdown runs, else all four; white before the answer, in the
+// answer's colour after.
 // Closed: the given key at kLevelDimmed, the ring warm white for
 // kClosedShowMs. Resolution: the right key steady at kLevelRight, the own key
 // pulses in its colour. Right or wrong shows on the ring and the column, never
@@ -471,6 +480,26 @@ static constexpr uint32_t kTeacherPressShowMs = 150;
 // flashes white for kHoldDoneMs, as a hold of direct mode.
 static constexpr uint8_t kLevelGiven = 230;
 static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehension test
+// Farbkarussell (owner, 2026-12-15): in an open choice round the centre key
+// invites a press of the answer keys around it. While the device has no
+// answer it shows the colours of the answer keys the round frees, one after
+// the other in answer order (up, right, down, left: clockwise around the
+// cross in every orientation), each for kCarouselStepMs, fading over
+// kCarouselFadeMs from the colour before. Its LEDs hold kLevelCarouselBase,
+// and a wave raises them to kLevelCarouselPeak, clockwise from the top, one
+// turn per step (rev 1: its one LED pulses once per step). The answer key
+// whose colour the centre shows glows up from kLevelFree to kLevelCarouselKey
+// and back within its step. Every device counts from the round's start, so
+// a room shows the same colour at the same time. Once the device has an
+// answer, the centre shows that colour steadily at kLevelCarouselPeak in
+// place of the release white; while held toward a release it turns white
+// and brightens toward full. A round with the centre key as an answer has
+// no Farbkarussell.
+static constexpr uint32_t kCarouselStepMs = 1000;
+static constexpr uint32_t kCarouselFadeMs = 400;
+static constexpr uint8_t kLevelCarouselBase = 26;  // about 10 %
+static constexpr uint8_t kLevelCarouselPeak = 77;  // about 30 %
+static constexpr uint8_t kLevelCarouselKey = 153;  // about 60 %
 static constexpr uint8_t kLevelRight = 153;
 static constexpr uint32_t kClosedShowMs = 2000;
 static constexpr uint32_t kRingFlashMs = 80;
