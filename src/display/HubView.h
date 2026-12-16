@@ -324,8 +324,11 @@ struct HubView {
     uint16_t quizNo = 0;      // questions asked in this quiz
     bool quizAsking = false;  // the round shows the quiz question quizQ
     // Ready between two questions (owner, 2026-12-08): quizQ is the question
-    // offered next, not asked yet.
+    // offered next, not asked yet. Also once the asked one closed: nextQ.
     bool quizOffer = false;
+    // The quiz runs for a Zufallsfrage of the flow only: after it Weiter goes
+    // back to the session.
+    bool quizOnce = false;
     bool quizEmpty = false;   // no question left for the category and level
     uint8_t quizSeconds = 0;  // time per quiz question, 0 = none
     struct QuizCat {
@@ -340,6 +343,15 @@ struct HubView {
     QuizCat quizCats[kQuizCats] = {};
     uint8_t quizCatCount = 0;
     const QuizQuestion* quizQ = nullptr;
+    // The question offered next, also while the asked one shows resolved
+    // (owner, 2026-12-15: in sight before Weiter); only on this hub.
+    const QuizQuestion* nextQ = nullptr;
+    // Regie (owner, 2026-12-15): the flow, Zufallsfragen and the hub's own
+    // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz. Weiter and
+    // Stellen start the first one.
+    static constexpr uint8_t kPlanMax = 10;
+    uint8_t plan[kPlanMax] = {};
+    uint8_t planCount = 0;
     // The question the running round asks: the quiz mode's or the one the
     // console sent (`hub question`), nullptr = unknown.
     const QuizQuestion* roundQ = nullptr;
@@ -701,6 +713,13 @@ struct HubCmd {
         // After a round: the devices go blank, the hub waits for the next
         // one (Weiter without a flow in Regie).
         Ready,
+        // Regie's flow (HubView::plan): a: kHubPlanRandom or HubPreset |
+        // kHubQuiz, to the end of it.
+        PlanAdd,
+        // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it
+        PlanMove,
+        // Weiter or Stellen: the flow's first step starts and leaves it.
+        PlanGo,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -725,6 +744,8 @@ static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymo
 // an Abstimmung).
 static constexpr uint8_t kHubQuiz = 0x40;
 static constexpr uint8_t kHubPresetMask = 0x3F;
+// HubView::plan, HubCmd PlanAdd: a Zufallsfrage from the allowed categories.
+static constexpr uint8_t kHubPlanRandom = 0xFF;
 // The round times of the settings line (HubView::timeIdx), in seconds.
 static constexpr uint8_t kHubTimes[4] = {0, 15, 30, 60};
 

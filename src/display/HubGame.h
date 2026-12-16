@@ -126,8 +126,9 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::Login:
                 return _setLogin(c.a != 0, now);
             case HubCmd::Kind::RoundStart:
-                // Another kind of round ends the quiz mode.
-                _quizStop(now);
+                // A round of the hub's own in the quiz mode (owner,
+                // 2026-12-15: Zufallsfragen and own rounds mixed).
+                _quizPause(now);
                 return _queueRound((HubPreset)(c.a & kHubPresetMask), c.a & kHubAnonymous,
                                    (uint8_t)c.b, now, c.a & kHubQuiz);
             case HubCmd::Kind::RoundClose:
@@ -145,7 +146,10 @@ class HubGame : public game::Bridge::Listener {
                 if (!_session() || !leads() || _pending || r.type == game::RoundType::Idle ||
                     r.phase != game::Phase::Closed)
                     return;
-                return _toReady(now, false);
+                _toReady(now, false);
+                // A single Zufallsfrage of the flow: the quiz ends with it.
+                if (_quizOnce) _quizStop(now);
+                return;
             }
             case HubCmd::Kind::Verdict:
                 return _verdict(c.a != 0, c.b, now);
@@ -217,11 +221,11 @@ class HubGame : public game::Bridge::Listener {
                 return _setQuizSeconds(c.a);
             case HubCmd::Kind::QuizSkip:
                 // Regie (owner, 2026-12-12): Überspringen offers the next one.
-                if (_quizOn && !_quizRound && !_pending) _quizOffer(1);
+                if (_offerNow() && !_pending) _quizOffer(1);
                 return;
             case HubCmd::Kind::QuizCat:
                 // Regie: the categories change for the questions to come.
-                if (!_quizOn || !leads()) return;
+                if (_session() && !leads()) return;
                 _quizCat = c.a;
                 _quizEmpty = false;
                 _offerDirty = true;
@@ -292,6 +296,12 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::OwnRoom:
             case HubCmd::Kind::None:
                 return;
+            case HubCmd::Kind::PlanAdd:
+                return _planAdd(c.a);
+            case HubCmd::Kind::PlanMove:
+                return _planMove(c.a, (uint8_t)c.b);
+            case HubCmd::Kind::PlanGo:
+                return _planGo(now);
         }
     }
 
@@ -407,7 +417,8 @@ class HubGame : public game::Bridge::Listener {
 
     // Quiz mode: questions from the card until stopped (HubQuiz).
     bool _quizOn = false;
-    bool _local = false;  // local()
+    bool _quizOnce = false;  // HubView::quizOnce
+    bool _local = false;     // local()
     uint8_t _quizCat = HubView::kQuizAll;
     HubQuiz::Level _quizLevel = HubQuiz::Level::Normal;
     uint16_t _quizNo = 0;
@@ -419,6 +430,9 @@ class HubGame : public game::Bridge::Listener {
     // loaded anew (another category or level, played, a new read).
     bool _offered = false, _offerDirty = true;
     uint16_t _offerScans = 0;
+    // Regie's flow (HubView::plan).
+    uint8_t _plan[HubView::kPlanMax] = {};
+    uint8_t _planCount = 0;
 
     // The hub's own rounds are counted 1, 2, 3 in the session (their ids are
     // random); stored with the session.
@@ -1557,6 +1571,7 @@ class HubGame : public game::Bridge::Listener {
         if (!_session()) return;
         _quizFinish();
         _quizOn = true;
+        _quizOnce = false;
         _quizCat = cat;
         _quizNo = 0;
         _quizRound = 0;
@@ -1572,10 +1587,29 @@ class HubGame : public game::Bridge::Listener {
         if (_quizRoundOpen()) _close(now);
         _quizFinish();
         _quizOn = false;
+        _quizOnce = false;
         _quizRound = 0;
         _offered = false;
         Logger::i("[hub] quiz mode ended after %u questions", _quizNo);
     }
+
+    // A round of the hub's own while the quiz runs: an open question closes
+    // and counts; a Zufallsquiz goes on after it, a single Zufallsfrage of
+    // the flow ends.
+    void _quizPause(uint32_t now) {
+        if (!_quizOn) return;
+        if (_quizRoundOpen()) _close(now);
+        _quizFinish();
+        if (_quizOnce) _quizStop(now);
+    }
+
+    // The hub offers a question: in the quiz, or for a Zufallsfrage first in
+    // the flow; not while the asked one is open.
+    bool _wantOffer() const {
+        return (_quizOn && !_quizOnce) ||
+               (_planCount && _plan[0] == kHubPlanRandom && _session() && leads());
+    }
+    bool _offerNow() const { return _wantOffer() && (!_quizRound || _quizPlayed); }
 
     bool _quizAsking() const {
         return _quizOn && _quizRound && _game->bridge().roundModel().id == _quizRound;
@@ -1615,6 +1649,7 @@ class HubGame : public game::Bridge::Listener {
     // Asks the offered question; it counts as played once it closed and
     // the hub went on (_quizFinish).
     void _quizOpen(uint32_t now) {
+        _quiz->ask();
         const QuizQuestion& q = _quiz->question();
         HubPreset p = q.count == 2   ? HubPreset::YesNo
                       : q.count == 3 ? HubPreset::Choice3
@@ -1697,16 +1732,70 @@ class HubGame : public game::Bridge::Listener {
     }
 
     void _tickQuiz(uint32_t now) {
+        if (_planCount && (!leads() || !_session())) _planCount = 0;
         if (!_quiz) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         bool open = _session() && r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
         _quiz->tick(open);
         // A console takes over, or the session ended: the quiz ends.
         if (_quizOn && (!leads() || !_session())) _quizStop(now);
-        // Ready: the question offered next, loaded anew when it changed.
+        // The asked question counts as played once it closed; the next one
+        // is offered while it still shows (owner, 2026-12-15).
+        if (_quizRound && !_quizPlayed) _quizFinish();
+        // The question offered next, loaded anew when it changed.
         if (_offered && _quiz->scans() != _offerScans) _offerDirty = true;
-        if (_quizOn && !_quizRound && !_pending && (_offerDirty || (!_offered && !_quizEmpty)))
-            _quizOffer(0);
+        if (_offerNow() && !_pending && (_offerDirty || (!_offered && !_quizEmpty))) _quizOffer(0);
+    }
+
+    // ── Regie's flow (owner, 2026-12-15) ─────────────────────────────────────
+    // Zufallsfragen and the hub's own rounds mixed. A Zufallsfrage draws its
+    // question once it is first, from the allowed categories.
+    void _planAdd(uint8_t step) {
+        if (!_session() || !leads() || _planCount >= HubView::kPlanMax) return;
+        if (step != kHubPlanRandom && (step & kHubPresetMask) >= kHubPresetCount) return;
+        if (step == kHubPlanRandom && (!_quiz || _quiz->state() != HubQuiz::State::Ready)) return;
+        _plan[_planCount++] = step;
+        Logger::i("[hub] flow: +%u, %u steps", step, _planCount);
+    }
+
+    void _planMove(uint8_t i, uint8_t how) {
+        if (i >= _planCount || !leads()) return;
+        if (how == 2) {
+            memmove(&_plan[i], &_plan[i + 1], _planCount - i - 1);
+            _planCount--;
+            return;
+        }
+        const uint8_t j = how == 0 ? (uint8_t)(i - 1) : (uint8_t)(i + 1);
+        if ((how == 0 && i == 0) || j >= _planCount) return;
+        const uint8_t t = _plan[i];
+        _plan[i] = _plan[j];
+        _plan[j] = t;
+    }
+
+    // Weiter or Stellen: the first step starts and leaves the flow. Not
+    // while a round is open.
+    void _planGo(uint32_t now) {
+        if (!_planCount || !_session() || !leads() || _pending) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.type != game::RoundType::Idle && r.phase != game::Phase::Closed) return;
+        const uint8_t step = _plan[0];
+        if (step == kHubPlanRandom && !_offerNow()) return;
+        if (step == kHubPlanRandom && (!_offered || _offerDirty) && !_quizOffer(0)) return;
+        memmove(&_plan[0], &_plan[1], _planCount - 1);
+        _planCount--;
+        if (step != kHubPlanRandom) {
+            _quizPause(now);
+            return _queueRound((HubPreset)(step & kHubPresetMask), _anonRounds, kHubTimes[_timeIdx],
+                               now, step & kHubQuiz);
+        }
+        if (!_quizOn) {
+            // The quiz for this one question: back to the session after it.
+            _quizOn = true;
+            _quizOnce = true;
+        }
+        _quizFinish();
+        _quizRound = 0;
+        _quizOpen(now);
     }
 
     void _fillQuiz(HubView& v) const {
@@ -1735,14 +1824,18 @@ class HubGame : public game::Bridge::Listener {
             v.sessCount++;
         }
         v.quizOn = _quizOn;
+        v.quizOnce = _quizOnce;
+        v.planCount = _planCount;
+        memcpy(v.plan, _plan, _planCount);
         v.quizLevel = (uint8_t)_quizLevel;
         v.quizCat = _quizCat;
         v.quizNo = _quizNo;
         v.quizEmpty = _quizEmpty;
         v.quizAsking = _quizAsking();
-        v.quizOffer = _quiz && _quizOn && _offered && !_quizRound;
+        v.quizOffer = _quiz && _offered && _offerNow();
         v.quizSeconds = _quizSeconds;
-        v.quizQ = _quiz && (v.quizAsking || v.quizOffer) ? &_quiz->question() : nullptr;
+        v.nextQ = v.quizOffer ? &_quiz->offer() : nullptr;
+        v.quizQ = _quiz && v.quizAsking ? &_quiz->question() : v.nextQ;
         v.roundQ = v.quizAsking ? v.quizQ : nullptr;
         v.quizCatCount = 0;
         if (!_quiz) {

@@ -245,6 +245,9 @@ class HubSync {
             case HubCmd::Kind::UpdateAll:
             case HubCmd::Kind::RoomColor:
             case HubCmd::Kind::OwnRoom:
+            case HubCmd::Kind::PlanAdd:  // Regie's flow lives on the main hub
+            case HubCmd::Kind::PlanMove:
+            case HubCmd::Kind::PlanGo:
                 return true;
             default:
                 return false;

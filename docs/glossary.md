@@ -62,12 +62,15 @@ Rules for screens, manuals, slides and pictures:
 | Einstellungszeile | settings line | | the line under the Geräteleiste while the hub leads a session: Anonym, Zeit, Auflösung, each a list that says what its choices mean; it changes during the round too (owner, 2026-12-15) |
 | Aktion wählen | action picker | | the button on Sitzung and the sheet it opens: the tiles Quizfrage, Abstimmung, Skala, Hot Button, each with its Varianten, and the row Zufallsfrage (owner, 2026-12-15) |
 | Nochmal | again | | starts the round that ran last once more |
-| Weiter | next | | after a round: the console's next step, the Zufallsquiz's next question, else back to the session's page |
+| Weiter | next | | after a round: the console's next step, the Ablauf's first step (named on the button), the Zufallsquiz's next question, else back to the session's page |
 | Auflösen | resolve | | closes a Quizfrage once its right answer is picked; „Auflösen, nur am Hub“ where Auflösung is Nur am Hub |
 | Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
 | Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12, #590) |
-| Regie | director tab | | what comes next and how to change it; in Showtime the next items, in Direkt the next catalog question and its choice (#593) |
-| Als Nächstes | up next | | the list of coming items on Regie; started items are locked (#593). The hub's firmware shows the next catalog question in Direkt; the list of a console comes with #593 |
+| Regie | director tab | | what comes next and how to change it; in Showtime the next items, at the hub its flow (#593, owner 2026-12-15) |
+| Ablauf | flow | `HubView::plan` | the list on Regie: Zufallsfragen and the hub's own rounds mixed, "+ Zufallsfrage" and "+ Eigene Frage" add to it, Weiter and Stellen start its first step; the sheet of "+ Eigene Frage" is titled „In den Ablauf“ |
+| Als Nächstes | up next | | the coming steps of the Ablauf on Regie, the first with „Stellen“; a round running is locked above them (#593). Also the question the Zufallsquiz offers next, below a resolved one. The list of a console comes with #593 |
+| Stellen | ask | | starts the first step of the Ablauf, between rounds |
+| Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
 | Alle Geräte | all devices sheet | | the button with an arrow at the top of Geräte and the sheet it opens: Lehrer, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen (owner, 2026-12-15) |
 | Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte and from Alle Geräte; without a key of the hub's own the tile opens the network first |
@@ -150,8 +153,8 @@ examples fill gaps and serve demos.
 | Quizfrage | quiz question | | a round with a right answer: 4 Antworten, 3 Antworten or Wahr/Falsch; the hub asks for the right answer before Auflösen |
 | Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
-| Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen |
-| Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Regie |
+| Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen or as a step of the Ablauf |
+| Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Regie; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
 | Eigene Fragen | own questions | | questions the presenter writes |

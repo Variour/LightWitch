@@ -561,13 +561,14 @@ class HubUi {
         GroupEdit,
         Sessions,
         Keyboard,
-        Console,  // the console's settings (HubView::settings)
-        Missing,  // tutor hub: who is missing (owner, 2026-12-10)
-        Call,     // tutor hub: a call to the main hub (owner, 2026-12-10)
-        SetInfo,  // one console setting with what it does (owner, 2026-12-11)
-        Role,     // a device's role and Kind (#573)
-        Operate,  // Bedienen: who moves the session on between rounds (#573)
-        Mesh,     // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
+        Console,   // the console's settings (HubView::settings)
+        Missing,   // tutor hub: who is missing (owner, 2026-12-10)
+        Call,      // tutor hub: a call to the main hub (owner, 2026-12-10)
+        SetInfo,   // one console setting with what it does (owner, 2026-12-11)
+        Role,      // a device's role and Kind (#573)
+        Operate,   // Bedienen: who moves the session on between rounds (#573)
+        Mesh,      // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
+        PlanPick,  // Regie > + Eigene Frage: the Kategorien, to the flow's end
     };
 
     enum class Act : uint8_t {
@@ -602,6 +603,7 @@ class HubUi {
         SetsPage,  // a: page of Einstellungen (0 Hub, 1 Anzeige)
         Results,   // the sessions of the picked group, to delete (Sitzung)
         HubDev,    // a: index in HubView::hubs; opens its card
+        PlanSel,   // a: index in HubView::plan, its row shows Früher, Später, Entfernen
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName };
@@ -616,7 +618,7 @@ class HubUi {
     // The view with the questions and settings it points to, as one copy.
     struct Snapshot {
         HubView v;
-        QuizQuestion q[2];
+        QuizQuestion q[3];  // quizQ, roundQ, nextQ
         HubSettings s;
     };
     enum class InKind : uint8_t { Tap, BootShort, BootLong };
@@ -782,6 +784,7 @@ class HubUi {
         }
         const QuizQuestion* quiz = v.quizQ;
         const QuizQuestion* round = v.roundQ;
+        const QuizQuestion* next = v.nextQ;
         if (quiz) {
             q[0] = *quiz;
             v.quizQ = &q[0];
@@ -791,6 +794,12 @@ class HubUi {
         } else if (round) {
             q[1] = *round;
             v.roundQ = &q[1];
+        }
+        if (next && next == quiz) {
+            v.nextQ = &q[0];
+        } else if (next) {
+            q[2] = *next;
+            v.nextQ = &q[2];
         }
     }
 
@@ -1254,6 +1263,11 @@ class HubUi {
                     _depth = 0;
                 }
                 if (h.cmd.kind == HubCmd::Kind::RoundSet) _drop = 0;
+                if (h.cmd.kind == HubCmd::Kind::PlanAdd || h.cmd.kind == HubCmd::Kind::PlanMove ||
+                    h.cmd.kind == HubCmd::Kind::PlanGo) {
+                    _planSel = 0xFF;
+                    if (_sheet == Sheet::PlanPick) _closeSheet();
+                }
                 if (h.cmd.kind == HubCmd::Kind::QuizStart ||
                     h.cmd.kind == HubCmd::Kind::PickStart ||
                     (h.cmd.kind == HubCmd::Kind::RoundStart && _sheet == Sheet::RoundPick)) {
@@ -1364,6 +1378,9 @@ class HubUi {
                 _catVar[i] = (uint8_t)((_catVar[i] % n + ((h.a & 1) ? 1 : n - 1)) % n);
                 return;
             }
+            case Act::PlanSel:
+                _planSel = _planSel == h.a ? 0xFF : h.a;
+                return;
             case Act::People:
                 _people = h.a != 0;
                 _drop = 0;
@@ -2463,6 +2480,9 @@ class HubUi {
             case Sheet::RoundPick:
                 _drawRoundPick(v);
                 break;
+            case Sheet::PlanPick:
+                _actionOverlay(v, true);
+                break;
             case Sheet::Device:
                 _drawCard(v);
                 break;
@@ -2942,6 +2962,7 @@ class HubUi {
         return k;
     }
     uint8_t _catVar[4] = {};  // the variant each tile shows
+    uint8_t _planSel = 0xFF;  // Regie: the flow's row with Früher, Später, Entfernen
     uint8_t _drop = 0;        // the open list of the settings line: 1 Anonym, 2 Zeit, 3 Auflösung
     bool _people = false;     // the participants' list (a tap on the strip)
 
@@ -3027,8 +3048,8 @@ class HubUi {
 
     // ── The settings line ────────────────────────────────────────────────────
     static constexpr int16_t kBarY = kStripY + kStripH, kBarH = 44;
-    // Only where the hub leads its session (not in its quiz mode).
-    static bool _barOn(const HubView& v) { return v.session && v.leads && !v.quizOn; }
+    // Only where the hub leads its session (not on the quiz's questions).
+    static bool _barOn(const HubView& v) { return v.session && v.leads && !v.quizAsking; }
     static int16_t _barH(const HubView& v) { return _barOn(v) ? kBarH : 0; }
     void _caret(int16_t cx, int16_t cy, uint16_t c) { _tri(cx, cy, 2, 7, c); }
 
@@ -3172,7 +3193,8 @@ class HubUi {
     // ── Aktion wählen ────────────────────────────────────────────────────────
     // One Kategorie as a tile: the upper part starts the variant shown; the
     // darker part below pages through the variants with its two arrows.
-    void _catTile(const HubView& v, uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h) {
+    void _catTile(const HubView& v, uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h,
+                  bool add = false) {
         const Cat& c = _cats()[i];
         const uint8_t k = _catVar[i] % c.n;
         const int16_t sh = 50, mh = h - sh;
@@ -3198,16 +3220,21 @@ class HubUi {
         const int16_t dy = y + mh + 37, dx0 = cx - (c.n - 1) * 6;
         for (uint8_t d = 0; d < c.n; d++) _disc(dx0 + d * 12, dy, 3, d == k ? _c.accent : _c.line2);
         uint8_t lc = 0, lv = 0;
-        if (_catOf(v.lastPreset, v.lastQuiz, lc, lv) && lc == i) _picked(x, y, w, h);
+        if (!add && _catOf(v.lastPreset, v.lastQuiz, lc, lv) && lc == i) _picked(x, y, w, h);
         Hit* hh = _hit(x, y, w, mh, Act::Cmd);
-        if (hh) hh->cmd = _startCmd(v, c.preset[k], c.quiz);
+        if (hh && add)
+            hh->cmd = _cmd(HubCmd::Kind::PlanAdd,
+                           (uint8_t)((uint8_t)c.preset[k] | (c.quiz ? kHubQuiz : 0)));
+        else if (hh)
+            hh->cmd = _startCmd(v, c.preset[k], c.quiz);
         _hit(x, y + mh, w / 2, sh, Act::CatVar, (uint8_t)(i * 2));
         _hit(x + w / 2, y + mh, w - w / 2, sh, Act::CatVar, (uint8_t)(i * 2 + 1));
     }
 
     // Zufallsfrage: the die starts the questions from the catalog; the
     // darker part names their categories and level and changes them.
-    void _randomRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+    void _randomRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
+                    bool add = false) {
         static const char* kLevel[3] = {"Kinder", "Normal", "Hardcore"};
         const int16_t lw = 146;
         const bool ok = v.quizState == 2 && !v.console;
@@ -3235,13 +3262,16 @@ class HubUi {
         _rowButton(x + w - 5, y + h / 2, RowIcon::Pencil, false);
         if (ok) {
             Hit* hh = _hit(x, y, lw, h, Act::Cmd);
-            if (hh) hh->cmd = _cmd(HubCmd::Kind::QuizStart, v.quizCat);
+            if (hh)
+                hh->cmd = add ? _cmd(HubCmd::Kind::PlanAdd, kHubPlanRandom)
+                              : _cmd(HubCmd::Kind::QuizStart, v.quizCat);
         }
         _hit(x + lw, y, w - lw, h, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
 
-    // The Kategorien over the page, below the settings line; a start closes it.
-    void _actionOverlay(const HubView& v) {
+    // The Kategorien over the page, below the settings line; a start closes
+    // it. add: over Regie, "In den Ablauf": a tap puts it at the flow's end.
+    void _actionOverlay(const HubView& v, bool add = false) {
         const uint8_t below = _hitCount;
         const uint8_t keep = (uint8_t)_sheet;
         _sheet = Sheet::None;
@@ -3251,9 +3281,9 @@ class HubUi {
         _drop = drop;
         _sheet = (Sheet)keep;
         _hitCount = below;
-        const int16_t top = kBarY + _barH(v);
+        const int16_t top = kBarY + (add ? 0 : _barH(v));
         // The settings line stays usable above it.
-        _bar(v, false);
+        if (!add) _bar(v, false);
         for (int16_t y = top; y < kTabY; y++)
             for (int16_t x = 0; x < W; x++) _blend(x, y, _c.bg, 11);
         _hit(0, top, W, kTabY - top, Act::Close);
@@ -3262,16 +3292,17 @@ class HubUi {
         _frame->fillRoundRect(px + kLine, py + kLine, pw - 2 * kLine, ph - 2 * kLine,
                               kRadius - kLine, _c.bg);
         _hit(px, py, pw, ph, Act::Drop, 0);
-        _textL(kFontTitle, kPad, py + 32, "Aktion wählen", _c.text);
+        _textL(kFontTitle, kPad, py + 32, add ? "In den Ablauf" : "Aktion wählen", _c.text);
         _cardClose(W - kPad - 36, py + 6);
+        if (add) _textL(kFontSmall, kPad, py + 52, "Antippen hängt es hinten an.", _c.text2);
         const int16_t gap = 8, tw = (W - 2 * kPad - gap) / 2;
-        const int16_t rowH = 46, y = py + 44;
+        const int16_t rowH = 46, y = py + (add ? 62 : 44);
         int16_t th = (int16_t)((kTabY - 8 - rowH - gap - y - gap) / 2);
         if (th > 116) th = 116;
         for (uint8_t i = 0; i < 4; i++)
-            _catTile(v, i, kPad + (i % 2) * (tw + gap), y + (i / 2) * (th + gap), tw, th);
-        _randomRow(v, kPad, kTabY - 8 - rowH, W - 2 * kPad, rowH);
-        _dropList(v);
+            _catTile(v, i, kPad + (i % 2) * (tw + gap), y + (i / 2) * (th + gap), tw, th, add);
+        _randomRow(v, kPad, kTabY - 8 - rowH, W - 2 * kPad, rowH, add);
+        if (!add) _dropList(v);
     }
 
     // ── Teilnehmende (owner, 2026-12-15 23:07) ───────────────────────────────
@@ -3341,15 +3372,57 @@ class HubUi {
         return true;
     }
 
-    // Weiter: the console's next step, the quiz's next question, else back
-    // to the session (the devices go blank).
+    // Weiter: the console's next step, the flow's first step (named on the
+    // button), the quiz's next question, else back to the session (the
+    // devices go blank).
     void _weiter(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, Btn style) {
         if (v.console)
             _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::Next));
-        else if (v.quizOn)
+        else if (v.planCount)
+            _nextButton(v, x, y, w, h, "Weiter", _cmd(HubCmd::Kind::PlanGo));
+        else if (v.quizOn && !v.quizOnce)
             _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::QuizNext));
         else
             _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::Ready));
+    }
+
+    // A step of the flow in two lines: what it is and its variant, the
+    // Zufallsfrage's category (the drawn question's once it is first).
+    void _stepText(const HubView& v, uint8_t i, char* l1, char* l2, size_t len) const {
+        const uint8_t step = v.plan[i];
+        if (step == kHubPlanRandom) {
+            strlcpy(l1, "Zufallsfrage", len);
+            const char* name = nullptr;
+            if (i == 0 && v.nextQ) name = v.nextQ->category;
+            for (uint8_t k = 0; !name && k < v.quizCatCount; k++)
+                if (v.quizCats[k].id == v.quizCat) name = v.quizCats[k].name;
+            strlcpy(l2, name && name[0] ? name : "Alle Kategorien", len);
+            return;
+        }
+        uint8_t c = 0, var = 0;
+        if (!_catOf(step & kHubPresetMask, (step & kHubQuiz) != 0, c, var)) {
+            l1[0] = l2[0] = 0;
+            return;
+        }
+        strlcpy(l1, _cats()[c].name, len);
+        strlcpy(l2, _cats()[c].var[var], len);
+    }
+
+    // "Weiter" with the flow's first step beside it in small type.
+    void _nextButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
+                     const char* label, const HubCmd& c) {
+        const bool down = _pressed(x, y, w, h);
+        _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.text2 : _c.accent);
+        const int16_t lw =
+            _textL(kFontHead, x + 12, y + (h + AaText::capHeight(kFontHead)) / 2, label, _c.ink);
+        char l1[32], l2[32];
+        _stepText(v, 0, l1, l2, sizeof(l1));
+        const int16_t tx = x + 12 + lw + 10, tw = x + w - 8 - tx;
+        _fitText(kFontSmall, l1, tw);
+        _fitText(kFontSmall, l2, tw);
+        _textL(kFontSmall, tx, y + h / 2 - 2, l1, _c.ink);
+        _textL(kFontSmall, tx, y + h / 2 + 14, l2, _c.ink);
+        if (Hit* t = _hit(x, y, w, h, Act::Cmd)) t->cmd = c;
     }
 
     // What the last round of the hub gave, in one line.
@@ -3446,8 +3519,16 @@ class HubUi {
             _textC(kFontSmall, W / 2, by - 14, "Der Laptop wartet, bis du hier beendest.",
                    _c.muted);
         }
-        _button(kPad, by, W - 2 * kPad, 48, "Aktion wählen", Btn::Primary, Act::Sheet,
-                (uint8_t)Sheet::RoundPick);
+        if (v.planCount) {
+            // Regie has a flow: Weiter starts its first step.
+            _button(kPad, by, 108, 48, "Aktion", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::RoundPick);
+            _nextButton(v, kPad + 116, by, W - 2 * kPad - 116, 48, "Weiter",
+                        _cmd(HubCmd::Kind::PlanGo));
+        } else {
+            _button(kPad, by, W - 2 * kPad, 48, "Aktion wählen", Btn::Primary, Act::Sheet,
+                    (uint8_t)Sheet::RoundPick);
+        }
         _dropList(v);
     }
 
@@ -3810,17 +3891,23 @@ class HubUi {
     // ── Live ─────────────────────────────────────────────────────────────────
     void _drawLive(const HubView& v) {
         if (_people && v.session) return _peopleList(v);
-        if (v.quizOn) return _drawQuiz(v);
-        if (!v.session) return _drawReady(v);
+        if (!v.session && !v.quizOn) return _drawReady(v);
         if (v.pick && v.phase == game::Phase::Open) return _drawPick(v);
         _keepLast(v);
         bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move;
         if (round && (v.phase != game::Phase::Closed || v.opened)) {
+            // The quiz's question; the hub's own rounds also in the quiz
+            // (owner, 2026-12-15: mixed).
+            if (v.quizOn && v.quizAsking) return _drawQuiz(v);
             if (v.type == game::RoundType::Choice && !v.raise && v.phase != game::Phase::Announced)
                 return _choiceRound(v);
             return _drawRound(v);
         }
         if (v.console) return _laptopPage(v);
+        // Between two questions of the quiz the next one, unless the flow
+        // has a round of the hub's own first.
+        if (v.quizOn && !v.quizOnce && (!v.planCount || v.plan[0] == kHubPlanRandom))
+            return _drawQuiz(v);
         _waitPage(v);
     }
 
@@ -3844,140 +3931,230 @@ class HubUi {
             return;
         }
         if (v.console) return _regieConsole(v);
-        const HubView::QuizCat* cat = &v.quizAll;
-        for (uint8_t i = 0; i < v.quizCatCount; i++)
-            if (v.quizCats[i].id == v.quizCat) cat = &v.quizCats[i];
-        const bool ready = v.quizState == 2;
-        // The categories and their level, picked only here.
-        int16_t y = kBodyY + 8;
-        bool down = ready && _pressed(kPad, y, W - 2 * kPad, kRowH);
-        _panel(kPad, y, W - 2 * kPad, kRowH, down);
-        _label(kPad + 12, y + 17, "ERLAUBTE KATEGORIEN");
-        const char* level = kLevelNames[v.quizLevel < 3 ? v.quizLevel : 1];
-        const int16_t lw = _w(kFontBodyBold, level);
-        _textR(kFontBodyBold, W - kPad - 48, y + 34, level, ready ? _c.accent : _c.muted);
-        strlcpy(buf, cat == &v.quizAll ? "Alle Kategorien" : cat->name, sizeof(buf) - 3);
-        _fitText(kFontBodyBold, buf, W - 2 * kPad - 12 - 48 - lw - 12);
-        _textL(kFontBodyBold, kPad + 12, y + 34, buf, ready ? _c.text : _c.muted);
-        if (ready) {
-            _rowButton(W - kPad - 5, y + kRowH / 2, RowIcon::Pencil, down);
-            _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Quiz);
-        }
-        y = kBodyY + 76;
-        const int16_t by = kTabY - 56;
-        if (!ready) {
-            _label(kPad, y, "ALS NÄCHSTES");
-            if (v.quizState == 1)
-                snprintf(buf, sizeof(buf), "Der Hub liest die Fragen (%u von %u).", v.quizFilesDone,
-                         v.quizFiles);
-            else if (v.quizState == 3)
-                strlcpy(buf,
-                        "Keine Fragen auf der SD-Karte. Eigene Runden startest du auf Sitzung.",
-                        sizeof(buf));
-            else if (v.cardAtLaptop)
-                strlcpy(
-                    buf,
-                    "Die SD-Karte ist am Laptop. Dort auswerfen, dann liest der Hub die Fragen.",
-                    sizeof(buf));
-            else
-                strlcpy(buf, "Keine SD-Karte im Hub. Eigene Runden startest du auf Sitzung.",
-                        sizeof(buf));
-            _wrap(kFontBody, kPad, y + 28, W - 2 * kPad, 22, buf, _c.text2);
-            return;
-        }
-        if (!v.quizOn) {
-            _label(kPad, y, "ALS NÄCHSTES");
-            _wrap(kFontBody, kPad, y + 28, W - 2 * kPad, 22,
-                  "Im Quiz zieht der Hub hier die nächste Frage aus den erlaubten Kategorien. "
-                  "Eigene Runden startest du auf Sitzung.",
+        _regieFlow(v);
+    }
+
+    // Regie while the hub leads (owner, 2026-12-15): the flow as one list,
+    // Zufallsfragen and the hub's own rounds mixed. On top what runs now
+    // (locked) or ran last (Nochmal); then Als Nächstes: the first step with
+    // Stellen (a Zufallsfrage with its question, only on this hub), the
+    // others with their grip (Früher, Später, Entfernen). At the bottom
+    // "+ Zufallsfrage" over the allowed categories and "+ Eigene Frage".
+    void _regieFlow(const HubView& v) {
+        char buf[112], l1[32], l2[32];
+        const bool catalog = v.quizState == 2;
+        const bool can = v.session && v.leads && v.planCount < HubView::kPlanMax;
+        const int16_t gap = 8, half = (W - 2 * kPad - gap) / 2, bh = 40, boxH = 44;
+        const int16_t ay = kTabY - 8 - bh - 4 - boxH;
+        _cmdButton(kPad, ay, half, bh, "+ Zufallsfrage", can && catalog ? Btn::Secondary : Btn::Off,
+                   _cmd(HubCmd::Kind::PlanAdd, kHubPlanRandom));
+        _catBox(v, kPad, ay + bh + 4, half, boxH);
+        _button(kPad + half + gap, ay, W - 2 * kPad - half - gap, bh + 4 + boxH, "+ Eigene Frage",
+                can ? Btn::Secondary : Btn::Off, Act::Sheet, (uint8_t)Sheet::PlanPick);
+        const int16_t yEnd = ay - 8;
+        int16_t y = kBodyY + 6;
+        if (!v.session) {
+            _label(kPad, y + 18, "ABLAUF");
+            _wrap(kFontBody, kPad, y + 46, W - 2 * kPad, 22,
+                  "Nach „Sitzung starten“ planst du hier, was als Nächstes kommt: "
+                  "Zufallsfragen und eigene Fragen gemischt.",
                   _c.text2);
-            _button(kPad, by, W - 2 * kPad, 48, "Quiz starten", Btn::Primary, Act::Sheet,
-                    (uint8_t)Sheet::Quiz);
             return;
         }
-        if (v.quizAsking && v.quizQ) {
-            // What runs: locked here, led on Sitzung.
-            const bool closed = v.phase == game::Phase::Closed;
-            _label(kPad, y, "JETZT");
-            int16_t ry = y + 10;
-            _panel(kPad, ry, W - 2 * kPad, kRowH);
-            _lock(kPad + 20, ry + 18, _c.muted, _c.panel);
-            snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo);
-            int16_t x = kPad + 40 + _label(kPad + 40, ry + 26, buf, _c.accent) + 12;
-            strlcpy(buf, v.quizQ->category, sizeof(buf) - 3);
-            _fitText(kFontBody, buf, W - kPad - 12 - x);
-            _textL(kFontBody, x, ry + 26, buf, _c.text);
-            static const AaFont* const kQ[2] = {&kFontBodyBold, &kFontSmall};
-            static const int16_t kQH[2] = {20, 16};
-            int16_t qh = _textBox(v.quizQ->question, kPad, ry + kRowH + 8, W - 2 * kPad, 62,
-                                  _c.text2, false, kQ, kQH, 2);
-            _wrap(kFontSmall, kPad, ry + kRowH + 8 + qh + 22, W - 2 * kPad, 18,
-                  closed ? "Aufgelöst. Die nächste Frage zieht der Hub, sobald du weitergehst."
-                         : "Läuft. Auflösen und weiter geht es auf Sitzung.",
-                  _c.muted);
-            _button(kPad, by, W - 2 * kPad, 48, "Zur Sitzung", Btn::Secondary, Act::Tab,
-                    (uint8_t)Page::Live);
-            return;
-        }
-        if (v.quizEmpty || !v.quizOffer || !v.quizQ) {
-            _label(kPad, y, "ALS NÄCHSTES");
-            if (!v.quizEmpty) {
-                _textL(kFontBody, kPad, y + 28, "Der Hub zieht die nächste Frage.", _c.text2);
-                return;
+        // Now or last.
+        const bool running = v.type != game::RoundType::Idle && v.type != game::RoundType::Move &&
+                             v.phase != game::Phase::Closed;
+        uint8_t lc = 0, lv = 0;
+        if (running) {
+            _label(kPad, y + 14, "JETZT");
+            const int16_t ry = y + 20, rh = 40;
+            _panel(kPad, ry, W - 2 * kPad, rh);
+            _lock(kPad + 18, ry + rh / 2, _c.muted, _c.panel);
+            if (v.quizAsking && v.quizQ) {
+                strlcpy(l1, "Zufallsfrage", sizeof(l1));
+                strlcpy(l2, v.quizQ->category, sizeof(l2));
+            } else if (_catOf(v.roundPreset, v.roundQuiz, lc, lv)) {
+                strlcpy(l1, _cats()[lc].name, sizeof(l1));
+                strlcpy(l2, _cats()[lc].var[lv], sizeof(l2));
+            } else {
+                strlcpy(l1, "Runde", sizeof(l1));
+                l2[0] = 0;
             }
-            int16_t ty = _wrap(kFontBody, kPad, y + 28, W - 2 * kPad, 22,
-                               "Alle Fragen dieser Auswahl sind gespielt.", _c.text2);
-            if (v.quizLevel == 0)
-                _textL(kFontSmall, kPad, ty, "Im Kindermodus zählen nur Kinderfragen.", _c.muted);
-            _confirmButton(kPad, by, W - 2 * kPad, 48, "Von vorn", Btn::Primary,
-                           _cmd(HubCmd::Kind::QuizReset, v.quizCat));
+            _stepLine(kPad + 38, ry + rh / 2 + 6, W - 2 * kPad - 50, l1, l2, _c.text);
+            _textR(kFontSmall, W - kPad - 8, ry + rh / 2 + 5, "läuft", _c.accent);
+            y = ry + rh + 8;
+        } else if (_last.round && _catOf(v.lastPreset, v.lastQuiz, lc, lv)) {
+            _label(kPad, y + 14, "ZULETZT");
+            _lastResult(v, buf, sizeof(buf));
+            _textR(kFontSmall, W - kPad, y + 14, buf, _c.text2);
+            const int16_t ry = y + 20, rh = 40;
+            _panel(kPad, ry, W - 2 * kPad, rh);
+            const Cat& c = _cats()[lc];
+            _presetGlyph(c.preset[lv], kPad + 20, ry + rh / 2, _c.text2);
+            _stepLine(kPad + 40, ry + rh / 2 + 6, W - 2 * kPad - 40 - 96, c.name, c.var[lv],
+                      _c.text2);
+            _againButton(v, W - kPad - 90, ry + 5, 84, rh - 10);
+            y = ry + rh + 8;
+        }
+        // Als Nächstes: the flow, else the quiz's next question.
+        const bool quiz = v.quizOn && !v.quizOnce;
+        _label(kPad, y + 14, "ALS NÄCHSTES");
+        if (v.planCount)
+            snprintf(buf, sizeof(buf), quiz ? "noch %u, dann Zufallsquiz" : "noch %u", v.planCount);
+        else
+            strlcpy(buf, quiz ? "Zufallsquiz" : "", sizeof(buf));
+        _textR(kFontSmall, W - kPad, y + 14, buf, _c.muted);
+        y += 20;
+        if (!v.planCount && !quiz) {
+            _wrap(kFontBody, kPad, y + 22, W - 2 * kPad, 22,
+                  "Noch nichts geplant. Häng unten Fragen an; Weiter startet sie der Reihe nach.",
+                  _c.text2);
             return;
         }
-        // The question offered next, whole: only the hub shows it before it
-        // is asked. Überspringen offers another, Stellen asks it.
-        const QuizQuestion& q = *v.quizQ;
-        _label(kPad, y, "ALS NÄCHSTES");
-        snprintf(buf, sizeof(buf), "noch %u offen", cat->open);
-        _textR(kFontSmall, W - kPad, y, buf, _c.muted);
-        const int16_t top = y + 8, bottom = kTabY - 4, in = kPad + 10, iw = W - 2 * in;
-        _fill(kPad, top, W - 2 * kPad, bottom - top, _c.panel);
-        _frameRect(kPad, top, W - 2 * kPad, bottom - top, _c.accent);
-        int16_t x = in + _label(in, top + 24, "FRAGE", _c.accent) + 10;
-        strlcpy(buf, q.category, sizeof(buf) - 3);
-        _fitText(kFontBodyBold, buf, W - in - x);
-        _textL(kFontBodyBold, x, top + 24, buf, _c.text);
-        if (v.operating) {
-            // Bediener look on (#573): category and number only.
-            snprintf(buf, sizeof(buf), "Frage %u", v.quizNo + 1);
-            _textL(kFontTitle, in, top + 70, buf, _c.text);
-            _wrap(kFontBody, in, top + 102, iw, 22,
-                  "Die Bediener sind dran. Die Frage zeigt der Hub, sobald sie läuft.", _c.text2);
-        }
-        static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
-        static const int16_t kQH[3] = {25, 20, 16};
-        if (!v.operating) _textBox(q.question, in, top + 32, iw, 62, _c.text, false, kQ, kQH, 3);
-        // The answers as the devices will show them.
-        const int16_t ct = top + 100, rowH = 28, gap = 3;
-        uint8_t slotOf[5] = {};
-        for (uint8_t k = 1; k <= q.count && !v.operating; k++) slotOf[quizSlot(q.count, k)] = k;
-        for (uint8_t slot = 1; slot <= 4; slot++) {
-            uint8_t k = slotOf[slot];
-            if (!k) continue;
-            bool wide = q.count == 2;
-            int16_t ax = in, aw = W / 2 - 12 - in, ay = ct + rowH + gap;
-            if (slot == 1 || slot == 3) {
-                ax = wide ? in : in + 30;
-                aw = wide ? iw : iw - 60;
-                ay = slot == 1 ? ct : ct + 2 * (rowH + gap);
-            } else if (slot == 2) {
-                ax = W / 2 + 12;
+        const uint8_t rows = v.planCount ? v.planCount : 1;
+        for (uint8_t i = 0; i < rows; i++) {
+            const bool random = !v.planCount || v.plan[i] == kHubPlanRandom;
+            const int16_t rh = i == 0 && random ? 112 : i == 0 ? 44 : 36;
+            if (y + rh > yEnd) {
+                snprintf(buf, sizeof(buf), "und %u weitere", rows - i);
+                _textL(kFontSmall, kPad, yEnd, buf, _c.muted);
+                break;
             }
-            _answerBox(ax, ay, aw, rowH, slot, q.answers[k - 1], false, false, false, 0);
+            if (i == 0)
+                _firstStep(v, random, y, rh, running);
+            else
+                _laterStep(v, i, y, rh);
+            y += rh + 4;
         }
-        const int16_t half = (iw - 8) / 2, bh = 40, bt = bottom - 8 - bh;
-        _cmdButton(in, bt, half, bh, "Überspringen", Btn::Secondary, _cmd(HubCmd::Kind::QuizSkip));
-        _cmdButton(in + half + 8, bt, iw - half - 8, bh, "Stellen", Btn::Primary,
-                   _cmd(HubCmd::Kind::QuizNext));
+    }
+
+    // A step's name and its variant in one line, the variant smaller.
+    void _stepLine(int16_t x, int16_t base, int16_t w, const char* name, const char* var,
+                   uint16_t ink) {
+        char a[32], b[32];
+        strlcpy(a, name, sizeof(a));
+        _fitText(kFontBodyBold, a, w);
+        const int16_t nw = _textL(kFontBodyBold, x, base, a, ink);
+        if (!var || !var[0] || nw + 20 >= w) return;
+        strlcpy(b, var, sizeof(b));
+        _fitText(kFontSmall, b, w - nw - 8);
+        _textL(kFontSmall, x + nw + 8, base - 1, b, _c.text2);
+    }
+
+    // The flow's step i: its die or the Kategorie's mark.
+    void _stepGlyph(const HubView& v, uint8_t i, int16_t cx, int16_t cy, uint16_t ink) {
+        if (!v.planCount || v.plan[i] == kHubPlanRandom) return _die(cx, cy, ink);
+        _presetGlyph((HubPreset)(v.plan[i] & kHubPresetMask), cx, cy, ink);
+    }
+
+    // The first step, framed in the accent: Stellen starts it. A Zufallsfrage
+    // shows its question (only on this hub) and Überspringen. Without a flow
+    // it is the quiz's next question. A tap on its name opens the moves.
+    void _firstStep(const HubView& v, bool random, int16_t y, int16_t h, bool running) {
+        char l1[32], l2[32];
+        const int16_t x = kPad, w = W - 2 * kPad;
+        _fill(x, y, w, h, _c.panel);
+        _frameRect(x, y, w, h, _c.accent);
+        if (v.planCount) {
+            _stepText(v, 0, l1, l2, sizeof(l1));
+        } else {
+            strlcpy(l1, "Zufallsfrage", sizeof(l1));
+            strlcpy(l2, v.nextQ ? v.nextQ->category : "", sizeof(l2));
+        }
+        const bool sel = v.planCount && _planSel == 0;
+        const int16_t sw = 84, sx = x + w - sw - 6;
+        if (!random) {
+            _stepGlyph(v, 0, x + 20, y + h / 2, _c.text);
+            _stepLine(x + 40, y + h / 2 + 6, sx - x - 46, l1, l2, _c.text);
+            _hit(x, y, sx - x, h, Act::PlanSel, 0);
+            if (sel) return _stepMoves(v, 0, sx - 32, y + 6, h - 12);
+            _cmdButton(sx, y + 6, sw, h - 12, "Stellen", running ? Btn::Off : Btn::Primary,
+                       _cmd(HubCmd::Kind::PlanGo));
+            return;
+        }
+        _die(x + 18, y + 18, _c.text);
+        _stepLine(x + 36, y + 24, w - 44, v.nextQ ? l2 : l1, nullptr, _c.text);
+        if (v.planCount) _hit(x, y, w, 30, Act::PlanSel, 0);
+        if (v.nextQ && v.operating) {
+            _textL(kFontSmall, x + 10, y + 48, "Die Frage zeigt der Hub, sobald sie läuft.",
+                   _c.text2);
+        } else if (v.nextQ) {
+            static const AaFont* const kQ[1] = {&kFontSmall};
+            static const int16_t kQH[1] = {16};
+            _textBox(v.nextQ->question, x + 10, y + 30, w - 20, 50, _c.text2, false, kQ, kQH, 1);
+        } else {
+            _textL(kFontSmall, x + 10, y + 48,
+                   v.quizEmpty ? "Alle Fragen dieser Auswahl sind gespielt."
+                               : "Der Hub zieht die Frage, wenn die Runde zu ist.",
+                   _c.muted);
+        }
+        const int16_t by = y + h - 34;
+        if (sel) return _stepMoves(v, 0, x + w - 6 - 3 * 36, by, 28);
+        _cmdButton(x + 6, by, 120, 28, "Überspringen", v.nextQ ? Btn::Secondary : Btn::Off,
+                   _cmd(HubCmd::Kind::QuizSkip));
+        _cmdButton(sx, by, sw, 28, "Stellen", running || !v.nextQ ? Btn::Off : Btn::Primary,
+                   _cmd(v.planCount ? HubCmd::Kind::PlanGo : HubCmd::Kind::QuizNext));
+    }
+
+    // A later step: its mark, name and variant, the grip at the right; a
+    // tap opens the moves in place of the grip.
+    void _laterStep(const HubView& v, uint8_t i, int16_t y, int16_t h) {
+        char l1[32], l2[32];
+        const int16_t x = kPad, w = W - 2 * kPad;
+        _panel(x, y, w, h, _pressed(x, y, w, h));
+        _stepGlyph(v, i, x + 18, y + h / 2, _c.text2);
+        _stepText(v, i, l1, l2, sizeof(l1));
+        const bool sel = _planSel == i;
+        _stepLine(x + 38, y + h / 2 + 6, w - 38 - (sel ? 3 * 36 + 8 : 40), l1, l2, _c.text);
+        _hit(x, y, w, h, Act::PlanSel, i);
+        if (sel) return _stepMoves(v, i, x + w - 4 - 3 * 36, y + 4, h - 8);
+        for (int16_t k = 0; k < 3; k++) _fill(x + w - 30, y + h / 2 - 6 + k * 6, 18, 2, _c.muted);
+    }
+
+    // Früher, Später and Entfernen of step i, three buttons from x.
+    void _stepMoves(const HubView& v, uint8_t i, int16_t x, int16_t y, int16_t h) {
+        for (uint8_t k = 0; k < 3; k++) {
+            const int16_t bx = x + k * 36, bw = 32;
+            const bool on = k == 2 || (k == 0 ? i > 0 : i + 1 < v.planCount);
+            const bool down = on && _pressed(bx, y, bw, h);
+            _frame->fillRoundRect(bx, y, bw, h, 4, down ? _c.line2 : on ? _c.line : _c.bg);
+            const uint16_t ink = on ? _c.text : _c.grey;
+            const float cx = bx + bw / 2.0f, cy = y + h / 2.0f;
+            if (k == 2) {
+                _stroke(cx - 6, cy - 6, cx + 6, cy + 6, 2.4f, _c.accent);
+                _stroke(cx - 6, cy + 6, cx + 6, cy - 6, 2.4f, _c.accent);
+            } else {
+                _tri(cx, cy, k == 0 ? 0 : 2, 10, ink);
+            }
+            if (!on) continue;
+            if (Hit* t = _hit(bx, y, bw, h, Act::Cmd)) t->cmd = _cmd(HubCmd::Kind::PlanMove, i, k);
+        }
+    }
+
+    // The allowed categories and their level under "+ Zufallsfrage"; the
+    // pencil changes them.
+    void _catBox(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        static const char* kLevel[3] = {"Kinder", "Normal", "Hardcore"};
+        const bool ok = v.quizState == 2;
+        const bool down = ok && _pressed(x, y, w, h);
+        _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line : _c.panel);
+        char buf[48];
+        const char* name = "Alle Kategorien";
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
+        strlcpy(buf,
+                ok                 ? name
+                : v.quizState == 1 ? "Katalog lädt"
+                : v.quizState == 3 ? "Keine Fragen"
+                : v.cardAtLaptop   ? "Karte am Laptop"
+                                   : "Keine SD-Karte",
+                sizeof(buf));
+        _fitText(kFontLabel, buf, w - 10 - 36);
+        _textL(kFontLabel, x + 8, y + 19, buf, ok ? _c.text : _c.muted);
+        if (!ok) return;
+        _textL(kFontSmall, x + 8, y + 36, kLevel[v.quizLevel % 3], _c.accent);
+        _rowButton(x + w - 4, y + h / 2, RowIcon::Pencil, down);
+        _hit(x, y, w, h, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
 
     // Regie with a laptop: its console leads the flow.
@@ -5748,18 +5925,25 @@ class HubUi {
         uint8_t dir = (uint8_t)(slot - 1);
         _fill(x, y, w, h, right ? _c.right : resolved ? _c.bg : _c.panel);
         _rect(x, y, w, h, right ? _c.right : resolved ? _c.line2 : kKeyCol[dir]);
+        const int16_t my = h < 40 ? y + h / 2 : y + 14;
         if (right)
-            _check(x + 12, y + 14, 12, _c.text);
+            _check(x + 12, my, 12, _c.text);
         else
-            _tri(x + 12, y + 14, dir, 11, resolved ? _c.grey : kKeyCol[dir]);
+            _tri(x + 12, my, dir, 11, resolved ? _c.grey : kKeyCol[dir]);
+        // The count under the mark; in a low box at the right end.
+        const bool side = closed && h < 40;
         if (closed) {
             char buf[8];
             snprintf(buf, sizeof(buf), "%u", count);
-            _textC(kFontLabel, x + 12, y + h - 6, buf, right ? _c.text : _c.text2);
+            if (side)
+                _textR(kFontLabel, x + w - 6, y + (h + AaText::capHeight(kFontLabel)) / 2, buf,
+                       right ? _c.text : _c.text2);
+            else
+                _textC(kFontLabel, x + 12, y + h - 6, buf, right ? _c.text : _c.text2);
         }
         static const AaFont* const kFonts[2] = {&kFontLabel, &kFontSmall};
         static const int16_t kLineH[2] = {17, 13};
-        const int16_t tx = x + 24, tw = w - 24 - 6, th = h - 6;
+        const int16_t tx = x + 24, tw = w - 24 - (side ? 24 : 6), th = h - 6;
         // Vertically centred: measure first.
         uint16_t at[8], len[8];
         int16_t used = (int16_t)(_wrap(kFontLabel, text, tw, (uint8_t)(th / 17), at, len) * 17);
@@ -5815,8 +5999,11 @@ class HubUi {
         const bool closed = v.phase == game::Phase::Closed;
         const bool resolved = closed && v.correct >= 1 && v.correct <= 4;
         _textL(kFontSmall, kPad, kBodyY + 48, q->category, _c.muted);
+        // Once resolved, the question offered next below (owner, 2026-12-15:
+        // in sight before Weiter), with Überspringen; all of it moves closer.
+        const bool next = closed && v.nextQ && _nextRandom(v);
         // The question; once resolved, the catalog's solution under it.
-        int16_t qy = kBodyY + 56, qh = 80;
+        int16_t qy = kBodyY + 56, qh = next ? 62 : 80;
         if (resolved && q->solution[0]) {
             static const AaFont* const kSol[2] = {&kFontBody, &kFontSmall};
             static const int16_t kSolH[2] = {20, 16};
@@ -5829,7 +6016,7 @@ class HubUi {
         _textBox(q->question, kPad, qy, W - 2 * kPad, qh, _c.text, false, kQ, kQH, 3);
 
         // The cross: each answer at its key (the console's answerSlots).
-        const int16_t top = kBodyY + 142, rowH = 46, gap = 3;
+        const int16_t top = kBodyY + (next ? 122 : 142), rowH = next ? 36 : 46, gap = 3;
         uint8_t slotOf[5] = {};
         for (uint8_t k = 1; k <= q->count; k++) slotOf[quizSlot(q->count, k)] = k;
         for (uint8_t slot = 1; slot <= 4; slot++) {
@@ -5864,14 +6051,42 @@ class HubUi {
                        _cmd(HubCmd::Kind::QuizStop));
             _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Auflösen", Btn::Primary,
                        _cmd(HubCmd::Kind::RoundClose));
-        } else {
-            // The session sheet ends the quiz or picks another kind of round
-            // (starting one there ends the quiz mode).
-            _button(kPad, by, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
-                    (uint8_t)Sheet::Session);
-            _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Nächste Frage", Btn::Primary,
-                       _cmd(HubCmd::Kind::QuizNext));
+            return;
         }
+        if (next) _nextPreview(v, *v.nextQ, top + 3 * rowH + 2 * gap + 6, by - 4);
+        // The session sheet ends the quiz; Weiter asks the question shown
+        // below, starts the flow's next step or goes back.
+        _button(kPad, by, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::Session);
+        _weiter(v, kPad + 116, by, W - 2 * kPad - 116, 48, Btn::Primary);
+    }
+
+    // The flow's next step is a Zufallsfrage: the one offered next.
+    static bool _nextRandom(const HubView& v) {
+        return v.planCount ? v.plan[0] == kHubPlanRandom : v.quizOn && !v.quizOnce;
+    }
+
+    // The question offered next in a box from y0 to y1: its category, its
+    // text in one or two lines (only on this hub), Überspringen.
+    void _nextPreview(const HubView& v, const QuizQuestion& q, int16_t y0, int16_t y1) {
+        const int16_t x = kPad, w = W - 2 * kPad, h = y1 - y0, bw = 104;
+        _fill(x, y0, w, h, _c.panel);
+        _frameRect(x, y0, w, h, _c.line2);
+        const int16_t lx = x + 8 + _label(x + 8, y0 + 16, "ALS NÄCHSTES", _c.accent) + 8;
+        char buf[48];
+        strlcpy(buf, q.category, sizeof(buf));
+        _fitText(kFontSmall, buf, x + w - bw - 10 - lx);
+        _textL(kFontSmall, lx, y0 + 16, buf, _c.text2);
+        if (v.operating) {
+            snprintf(buf, sizeof(buf), "Frage %u", v.quizNo + 1);
+            _textL(kFontBodyBold, x + 8, y0 + 38, buf, _c.text);
+        } else {
+            static const AaFont* const kQ[1] = {&kFontSmall};
+            static const int16_t kQH[1] = {16};
+            _textBox(q.question, x + 8, y0 + 22, w - bw - 22, h - 26, _c.text, false, kQ, kQH, 1);
+        }
+        _cmdButton(x + w - bw - 6, y0 + (h - 32) / 2, bw, 32, "Überspringen", Btn::Secondary,
+                   _cmd(HubCmd::Kind::QuizSkip));
     }
 
     // Ready between two questions (owner, 2026-12-08): the question offered
@@ -5880,7 +6095,8 @@ class HubUi {
     void _drawQuizOffer(const HubView& v, const QuizQuestion& q) {
         char buf[48];
         const int16_t by = kTabY - 56;
-        _label(kPad, kBodyY + 24, v.quizNo ? "NÄCHSTE FRAGE" : "ERSTE FRAGE");
+        snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo + 1);
+        _label(kPad, kBodyY + 24, buf);
         _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
         _textL(kFontSmall, kPad, kBodyY + 48, q.category, _c.muted);
         const HubView::QuizCat* cat = &v.quizAll;
@@ -5901,9 +6117,10 @@ class HubUi {
         // Time per question, for every question until changed.
         _label(kPad, by - 12, "ZEIT");
         _timeSwitch(v, kPad + 52, by - 30, W - 2 * kPad - 52, 24);
-        _cmdButton(kPad, by, 108, 48, "Quiz beenden", Btn::Secondary, _cmd(HubCmd::Kind::QuizStop));
+        // Quiz beenden sits on the session sheet (the header opens it).
+        _cmdButton(kPad, by, 108, 48, "Überspringen", Btn::Secondary, _cmd(HubCmd::Kind::QuizSkip));
         _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Frage stellen", Btn::Primary,
-                   _cmd(HubCmd::Kind::QuizNext));
+                   _cmd(v.planCount ? HubCmd::Kind::PlanGo : HubCmd::Kind::QuizNext));
     }
 
     // The question offered with its answers as the devices will show them.
@@ -6079,10 +6296,13 @@ class HubUi {
 
     // Tapping a category: start the quiz with it, pick it in a running quiz,
     // or (played out) free its questions after a confirmation.
+    // From Regie the pick only sets the allowed categories for the flow's
+    // Zufallsfragen (owner, 2026-12-15).
     HubCmd _quizPickCmd(const HubView& v, const HubView::QuizCat& c, bool done) {
-        return done       ? _cmd(HubCmd::Kind::QuizReset, c.id, v.quizOn ? 2 : 1)
-               : v.quizOn ? _cmd(HubCmd::Kind::QuizCat, c.id)
-                          : _cmd(HubCmd::Kind::QuizStart, c.id);
+        const bool set = v.quizOn || _page == Page::Regie;
+        return done  ? _cmd(HubCmd::Kind::QuizReset, c.id, set ? 2 : 1)
+               : set ? _cmd(HubCmd::Kind::QuizCat, c.id)
+                     : _cmd(HubCmd::Kind::QuizStart, c.id);
     }
 
     // A Bonus category (#592): off, a tap switches it on; on, it works as any

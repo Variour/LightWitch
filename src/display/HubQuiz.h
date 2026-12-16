@@ -53,7 +53,8 @@ class HubQuiz {
         _entries = (Entry*)_big(sizeof(Entry) * kMaxEntries);
         bool lists = _plays.alloc() && _freed.alloc();
         _q = (Question*)_big(sizeof(Question));
-        if (!_entries || !lists || !_q) Logger::e("[quiz] out of memory");
+        _asked = (Question*)_big(sizeof(Question));
+        if (!_entries || !lists || !_q || !_asked) Logger::e("[quiz] out of memory");
     }
 
     // Reads the catalog again, one file per tick().
@@ -152,7 +153,7 @@ class HubQuiz {
     // else a new pick. false: none left (or the card is gone).
     bool propose(uint8_t cat, Level l, int8_t step) {
         fs::FS* fs = _fs ? _fs() : nullptr;
-        if (!fs || _state != State::Ready || !_q) return false;
+        if (!fs || _state != State::Ready || !_q || !_asked) return false;
         if (cat != _histCat || l != _histLevel) {
             _histLen = _histAt = 0;
             _histCat = cat;
@@ -210,14 +211,22 @@ class HubQuiz {
         return false;
     }
 
-    // The offered question was asked: it and every copy of it count as
+    // The offered question is asked: the hub keeps it apart to show and
+    // resolve while it offers the next one (owner, 2026-12-15: the next
+    // question in sight once this one is resolved).
+    void ask() {
+        if (_q && _asked) memcpy(_asked, _q, sizeof(Question));
+    }
+    // The asked question was answered: it and every copy of it count as
     // played.
     void play() {
-        if (!_q || !_q->id[0]) return;
-        markPlayed(_hash(_q->id));
-        _recent[_recentAt++ % 3] = _q->cat;
+        if (!_asked || !_asked->id[0]) return;
+        markPlayed(_hash(_asked->id));
+        _recent[_recentAt++ % 3] = _asked->cat;
     }
-    const Question& question() const { return *_q; }
+    // The asked question, and the one offered next.
+    const Question& question() const { return *_asked; }
+    const Question& offer() const { return *_q; }
 
     static uint32_t hashId(const char* id) { return _hash(id); }
     // A question asked elsewhere (the console): played in this group before?
@@ -359,8 +368,9 @@ class HubQuiz {
     // How often the sessions that count here played each question, and the
     // plays "Von vorn" forgave at this level (vonvorn.txt).
     Counts _plays, _freed;
-    Question* _q = nullptr;
-    int32_t _qEntry = -1;  // the entry loaded into _q, -1 = none
+    Question* _q = nullptr;      // offered
+    Question* _asked = nullptr;  // asked (ask())
+    int32_t _qEntry = -1;        // the entry loaded into _q, -1 = none
     // The offers so far (entries), the current one at _histAt.
     static constexpr uint8_t kHist = 16;
     uint16_t _hist[kHist] = {};
