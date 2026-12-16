@@ -118,7 +118,7 @@ class RowCanvas : public GFXcanvas16 {
 class HubUi {
    public:
     // The tabs Sitzung, Regie, Geräte (owner, 2026-12-12, #590); the hub's
-    // own settings open from the gear behind the logo (Sheet::Settings).
+    // own settings open from the gear in the header (Sheet::Settings).
     enum class Page : uint8_t { Live, Regie, Devices };
 
     bool begin() {
@@ -510,9 +510,8 @@ class HubUi {
     static constexpr uint32_t kTapQuietMs = 400;   // _actAt
     static constexpr uint32_t kEditWaitMs = 1500;  // _editUntil
     static constexpr const char* kNvs = "hubui";
-    static constexpr int16_t kLine = 2;       // lines and frames
-    static constexpr int16_t kHeadLogo = 28;  // the logo in the header
-    static constexpr int16_t kRadius = 6;     // buttons
+    static constexpr int16_t kLine = 2;    // lines and frames
+    static constexpr int16_t kRadius = 6;  // buttons
 
     // The screen's colours: the neutral look of the firmware, replaced
     // colour by colour from /stil/stil.json on the SD card (HubLook).
@@ -1953,105 +1952,46 @@ class HubUi {
         _poly(b, 4, c);
     }
 
-    // The card's logo (HubLook) in the box bx/by/bw/bh, centred or at its
-    // right edge: scaled down to fit (owner, 2026-12-08: the start page's
-    // logo ran over the strip and "Bereit"), never up. Colour index 0 in c,
-    // 1-15 the file's colours; a scaled pixel averages the coverage of the
-    // pixels it covers and takes the colour that covers most; mono draws
-    // every pixel in c.
-    void _logo(const HubLook::Logo& l, int16_t bx, int16_t by, int16_t bw, int16_t bh, bool right,
-               uint16_t c, bool mono = false) {
-        int16_t dw = (int16_t)l.w, dh = (int16_t)l.h;
-        if (dw > bw || dh > bh) {
-            if ((int32_t)l.w * bh > (int32_t)l.h * bw) {
-                dw = bw;
-                dh = (int16_t)((int32_t)l.h * bw / l.w);
-            } else {
-                dh = bh;
-                dw = (int16_t)((int32_t)l.w * bh / l.h);
-            }
-            if (dw < 1 || dh < 1) return;
-        }
-        const int16_t x0 = right ? bx + bw - dw : bx + (bw - dw) / 2, y0 = by + (bh - dh) / 2;
-        for (int16_t y = 0; y < dh; y++) {
-            uint16_t sy0 = (uint16_t)((int32_t)y * l.h / dh);
-            uint16_t sy1 = (uint16_t)((int32_t)(y + 1) * l.h / dh);
-            if (sy1 <= sy0) sy1 = sy0 + 1;
-            for (int16_t x = 0; x < dw; x++) {
-                uint16_t sx0 = (uint16_t)((int32_t)x * l.w / dw);
-                uint16_t sx1 = (uint16_t)((int32_t)(x + 1) * l.w / dw);
-                if (sx1 <= sx0) sx1 = sx0 + 1;
-                uint16_t cover[16] = {};
-                uint32_t sum = 0, n = 0;
-                for (uint16_t sy = sy0; sy < sy1; sy++)
-                    for (uint16_t sx = sx0; sx < sx1; sx++, n++) {
-                        uint8_t v = l.px[(size_t)sy * l.w + sx];
-                        sum += v & 0x0F;
-                        cover[v >> 4] += v & 0x0F;
-                    }
-                uint8_t a = (uint8_t)((sum * 16 + n * 15 / 2) / (n * 15));
-                if (!a) continue;
-                uint8_t id = 0;
-                for (uint8_t k = 1; k < 16; k++)
-                    if (cover[k] > cover[id]) id = k;
-                _blend(x0 + x, y0 + y, id && !mono ? _look->logoColour(id) : c, a > 16 ? 16 : a);
-            }
-        }
-    }
+    // The gear at the right of the header (owner, 2026-12-16: the logo goes,
+    // a compact gear in its place so it reads as Einstellungen): 8 teeth,
+    // 24 px across with a hole in the middle, whole inside the header. Its
+    // coverage is worked out once (4 x 4 samples per pixel) and blended each
+    // frame.
+    static constexpr int16_t kGearR = 12, kGearCx = W - kPad - kGearR;
+    static constexpr int16_t kGearCy = (kHeadH - kLine) / 2;
+    static constexpr int16_t kGearS = 2 * kGearR + 3, kGearX0 = kGearCx - kGearR - 1,
+                             kGearY0 = kGearCy - kGearR - 1;
+    uint8_t _gearMask[kGearS * kGearS];
+    bool _gearReady = false;
 
-    // The gear behind the header's logo (owner, 2026-12-12, #590): flat, in
-    // the line tone, 10 teeth, radius 30 px against the 28 px logo, centred
-    // 18 px from the right edge; the header cuts it at the top and bottom,
-    // the screen edge on the right. Its coverage is worked out once (4 x 4
-    // samples per pixel) and blended each frame.
-    static constexpr int16_t kGearR = 30, kGearCx = W - 18;
-    static constexpr int16_t kGearX0 = kGearCx - kGearR - 1, kGearW = W - kGearX0;
-    static constexpr int16_t kGearH = kHeadH - kLine;
-    uint8_t* _gearMask = nullptr;
-
-    void _gearBehind(uint16_t c) {
-        if (!_gearMask) {
-            _gearMask = (uint8_t*)heap_caps_malloc((size_t)kGearW * kGearH,
-                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if (!_gearMask)
-                _gearMask = (uint8_t*)heap_caps_malloc((size_t)kGearW * kGearH, MALLOC_CAP_8BIT);
-            if (!_gearMask) return;
-            const float tau = 6.2831853f, cx = kGearCx, cy = (kHeadH - kLine) / 2.0f;
-            const float rOut = kGearR, rIn = kGearR * 0.78f;
-            for (int16_t y = 0; y < kGearH; y++)
-                for (int16_t x = 0; x < kGearW; x++) {
+    void _gear(uint16_t c) {
+        if (!_gearReady) {
+            const float tau = 6.2831853f, rOut = kGearR, rIn = kGearR * 0.74f,
+                        rHole = kGearR * 0.32f;
+            for (int16_t y = 0; y < kGearS; y++)
+                for (int16_t x = 0; x < kGearS; x++) {
                     uint8_t n = 0;
                     for (uint8_t sy = 0; sy < 4; sy++)
                         for (uint8_t sx = 0; sx < 4; sx++) {
-                            const float dx = kGearX0 + x + (sx + 0.5f) / 4 - 0.5f - cx;
-                            const float dy = y + (sy + 0.5f) / 4 - 0.5f - cy;
+                            const float dx = kGearX0 + x + (sx + 0.5f) / 4 - 0.5f - kGearCx;
+                            const float dy = kGearY0 + y + (sy + 0.5f) / 4 - 0.5f - kGearCy;
                             const float r = sqrtf(dx * dx + dy * dy);
-                            if (r > rOut) continue;
-                            // A tooth: full height on the middle 40 % of its
-                            // tenth of the turn, flanks over 25 % each.
-                            float t = atan2f(dy, dx) / tau * 10 + 0.25f;
+                            if (r > rOut || r < rHole) continue;
+                            // A tooth: full height on the middle 45 % of its
+                            // eighth of the turn, flanks over 12.5 % each.
+                            float t = atan2f(dy, dx) / tau * 8 + 0.25f;
                             t -= floorf(t);
                             float e = (1 - fabsf(t - 0.5f) * 2 - 0.3f) / 0.25f;
                             e = e < 0 ? 0 : e > 1 ? 1 : e;
                             if (r <= rIn + (rOut - rIn) * e) n++;
                         }
-                    _gearMask[y * kGearW + x] = n;
+                    _gearMask[y * kGearS + x] = n;
                 }
+            _gearReady = true;
         }
-        for (int16_t y = 0; y < kGearH; y++)
-            for (int16_t x = 0; x < kGearW; x++)
-                if (uint8_t n = _gearMask[y * kGearW + x]) _blend(kGearX0 + x, y, c, n);
-    }
-
-    // Logo i of the card in the box (centred, or at its right edge), else
-    // the neutral mark: a ring with a dot, the buzzer seen from above.
-    void _logoOrMark(uint8_t i, int16_t x, int16_t y, int16_t w, int16_t h, bool right = false,
-                     bool mono = false) {
-        const HubLook::Logo* l = _look ? _look->logo(i) : nullptr;
-        if (l) return _logo(*l, x, y, w, h, right, _c.text2, mono);
-        int16_t r = (w < h ? w : h) / 2 - 2, cx = right ? x + w - r - 2 : x + w / 2, cy = y + h / 2;
-        _ring(cx, cy, r, r - (r > 20 ? 7 : 3), _c.line2);
-        _disc(cx, cy, r / 3, _c.grey);
+        for (int16_t y = 0; y < kGearS; y++)
+            for (int16_t x = 0; x < kGearS; x++)
+                if (uint8_t n = _gearMask[y * kGearS + x]) _blend(kGearX0 + x, kGearY0 + y, c, n);
     }
 
     // ── Text ─────────────────────────────────────────────────────────────────
@@ -2628,8 +2568,8 @@ class HubUi {
 
     // The header (owner, 2026-12-15): the hub's name and, in a session, the
     // session as a tag in the session's colour; a tutor hub shows TUTOR in
-    // that place. At the right the hub's own battery and the logo on its
-    // gear. Nothing else, so the battery always has room. A note after a
+    // that place. At the right the hub's own battery and the gear. Nothing
+    // else, so the battery always has room. A note after a
     // button (GESENDET …), an operator going on, KEIN NETZ and SD! show in
     // the accent where they fit, else in the tag's place.
     void _drawHeader(const HubView& v) {
@@ -2643,13 +2583,11 @@ class HubUi {
             _fill(0, 0, W, kHeadH, _c.text2);
             _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
         }
-        // Right: the logo on its gear, left of it the hub's own battery
-        // (#597): its level, a bolt while it charges, the percent beside it.
-        // Both open Einstellungen.
-        const int16_t lx = W - kPad - kHeadLogo;
-        _gearBehind(sets ? keep.accent : tutor ? keep.muted : keep.line);
-        _logoOrMark(1, lx, (kHeadH - kLine - kHeadLogo) / 2, kHeadLogo, kHeadLogo, true, tutor);
-        int16_t right = lx - 10;
+        // Right: the gear, left of it the hub's own battery (#597): its
+        // level, a bolt while it charges, the percent beside it. Both open
+        // Einstellungen.
+        _gear(sets ? keep.accent : _c.text2);
+        int16_t right = kGearX0 - 9;
         const HubBattery::State bat = _ownBattery();
         if (bat.known && bat.r.present) {
             char pct[8];

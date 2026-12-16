@@ -58,7 +58,7 @@ start and whenever the card comes back. The formats are on the
 
 ```
 /stil/stil.json          colours of the screen, names of the hubs
-/stil/logo.bin           logo for the start page and the Hub tab
+/stil/logo.bin           logo (the hub shows it nowhere at the moment)
 /figuren/figuren.json    name, colour, ink and look per figure number
 /figuren/icons-<d>.bin   pictograms per figure, one file per diameter
 ```

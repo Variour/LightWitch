@@ -59,8 +59,9 @@ The screen has three tabs:
 | Regie | what comes next (owner, 2026-12-12, 2026-12-15): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Regie: the flow](#regie-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 | Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
 
-The logo at the top right sits on a gear (owner, 2026-12-12): a tap opens
-Einstellungen, everything of the hub itself. Page "Hub": Name, Rolle
+The gear at the top right (owner, 2026-12-12; since 2026-12-16 a compact
+gear in place of the logo) opens Einstellungen, everything of the hub
+itself. Page "Hub": Name, Rolle
 ([Several hubs](#several-hubs)), Funknetz with the network and the radio
 channel ("Netz 57e5, Kanal 6"; [Set up the network](#set-up-the-network)),
 Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
@@ -84,9 +85,9 @@ hub; a room of its own in its colour gets the next letter, B, C …
 number stays inside: in the radio frames, the pseudonyms and the logs; the
 session folders go by date and content. A tutor hub shows TUTOR on that
 colour instead. Name and session open the session sheet (login, teachers,
-Figuren wählen, asking anonymous players, end). At the far right sits the logo (the
-card's, else the ring) on its gear; tapping it opens Einstellungen. Left of
-the logo the hub's own battery always has its place, with the percent
+Figuren wählen, asking anonymous players, end). At the far right sits the
+gear (owner, 2026-12-16: no logo in the header); tapping it opens
+Einstellungen. Left of the gear the hub's own battery always has its place, with the percent
 ([Battery](#battery)); it opens Einstellungen too. In the accent between
 them, where it fits: KEIN NETZ while the hub has no network key, for a
 moment GESENDET, AN KONSOLE or AN HAUPT-HUB after a button sent something,
@@ -702,7 +703,7 @@ and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
 The role shows at first sight. A tutor hub draws its header and tab bar as
 a light band in the look's ink, with TUTOR on the session's colour at the
-left and the logo in ink. A main hub keeps the dark header.
+left and the gear in ink. A main hub keeps the dark header.
 
 Geräte lists the other hubs first, square tiles of their own: a main hub
 black with a blue frame, a tutor hub white with a black frame (owner,
@@ -816,15 +817,15 @@ wall.
 
 ## Look and figures from the SD card
 
-The firmware brings a neutral look: dark grey, an amber accent, a ring as
-the logo and numbered circles for the devices. Colours, logo and the
+The firmware brings a neutral look: dark grey, an amber accent and
+numbered circles for the devices. Colours, logo and the
 devices' figures come from the SD card. The hub reads them at start and
 whenever the card comes back; each file is optional, and whatever is
 missing stays neutral.
 
 ```
 /stil/stil.json           colours of the screen, names of the hubs
-/stil/logo.bin            logo for the header
+/stil/logo.bin            logo (shown nowhere at the moment)
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
 /figuren/icons-20.bin
@@ -856,7 +857,7 @@ gave, so the next card may replace it.
 | `hintergrund` | background |
 | `flaeche` | buttons and panels |
 | `linie`, `linie2` | hairlines and borders, the stronger one for buttons |
-| `text`, `text2` | text, softer text and the logo |
+| `text`, `text2` | text, softer text and the gear |
 | `gedaempft`, `grau` | secondary text, disabled elements |
 | `akzent` | what can be pressed or is active, warnings |
 | `tinte` | text on the accent colour |
@@ -874,10 +875,11 @@ gave, so the next card may replace it.
 | 3 × C | the colours as R, G, B |
 | per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
 
-Image 0 is the large logo (at most 280 × 120 px), image 1 the header's (at
-most 60 × 30 px). The hub scales a logo down to fit its place: 28 × 28 px in
-the header. The firmware shows image 0 nowhere since Info went into
-Einstellungen (2026-12-12); keep it in the file for a later page.
+Image 0 is the large logo (at most 280 × 120 px), image 1 the small one (at
+most 60 × 30 px). The firmware shows neither at the moment: image 0 went
+with Info into Einstellungen (2026-12-12), image 1 left the header for the
+gear (owner, 2026-12-16; later perhaps as a splash screen or a faint shadow
+in the background). Keep both in the file.
 
 `figuren.json`:
 
@@ -990,7 +992,7 @@ battery plug before the first connection.
 
 ### Battery level
 
-With a cell the header shows it left of the logo: the cell's level and its
+With a cell the header shows it left of the gear: the cell's level and its
 percent, amber below 20 % or with less than 90 min left, a bolt while it
 charges. The cell gives way only to the hub's name; a low battery keeps it.
 The percent shows where room is left after the mode and the session.
