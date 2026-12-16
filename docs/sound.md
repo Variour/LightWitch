@@ -144,7 +144,7 @@ explosions).
 
 ## Volume and locate
 
-- `fleet volume` (op 16, `level` 0-10, default 6): stored per device, also
+- `fleet volume` (op 16, `level` 0-10, default 2): stored per device, also
   reaches devices in a session; a Buzzerboard bridge sets its own volume
   too. Devices without a sounder keep nothing.
 - `identify` from the hub plays `locate` for as long as the device blinks;

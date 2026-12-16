@@ -265,7 +265,7 @@ applied.
 | `autoUpdate` | ✓ | ✓ | ✓ | true: the device installs new releases by itself |
 | `target` | ✓ | ✓ | | the charge target: `store` (80 %) or `event` (100 %); for `"all"` outside a session |
 | `brightness` | | ✓ | | the LED brightness 0-255 (8 is the default), also of the players in a session |
-| `volume` | | ✓ | | 0-10 (0 silent, 6 the default), every buzzer with a sounder, also in a session ([Sound](sound.md)) |
+| `volume` | | ✓ | | 0-10 (0 silent, 2 the default), every buzzer with a sounder, also in a session ([Sound](sound.md)) |
 | `orientation` | | ✓ | ✓ | the orientation the buzzer counts as standing in (`upright`, `sideways`, `sideways-left`, `flat`), null: the rounds decide |
 | `save` | | ✓ | ✓ | power saving: `off`, `gentle` or `strong` |
 | `anonymous` | | ✓ | ✓ | only `true`: the buzzer plays anonymously in its session. Only the player takes it back, at the buzzer |

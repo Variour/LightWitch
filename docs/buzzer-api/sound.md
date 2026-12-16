@@ -64,7 +64,7 @@ can get lost on a busy radio.
 ## Volume (`device.set` with `volume`)
 
 `{"cmd": "device.set", "args": {"devices": "all", "volume": 4}}`: 0-10 (0
-silent, default 6) on every buzzer with a sounder, stored on the buzzer,
+silent, default 2) on every buzzer with a sounder, stored on the buzzer,
 also during a session. Reply `{volume}`.
 
 ## Rules on the buzzer

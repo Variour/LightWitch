@@ -1730,7 +1730,7 @@ on `brightness`, `volume` and `op`.
 - `charge`: a Buzzerboard bridge sets its own charge target too.
 - `off`, `ap`: not applied to the bridge itself (it runs on USB). A device
   in charging mode ignores `ap`.
-- `volume`: `level` 0-10 (0 silent, default 6), stored on each device with
+- `volume`: `level` 0-10 (0 silent, default 2), stored on each device with
   a sounder ([sound.md](sound.md)); devices without one ignore it. Also
   during a session, like `brightness`. A Buzzerboard bridge sets its own
   volume too.

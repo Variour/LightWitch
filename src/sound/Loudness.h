@@ -17,7 +17,8 @@
 namespace sound {
 
 static constexpr uint8_t kVolumeMax = 10;
-static constexpr uint8_t kVolumeDefault = 6;
+// Owner, 2026-12-16: quieter by default (was 6).
+static constexpr uint8_t kVolumeDefault = 2;
 static constexpr uint16_t kPhaseTicks = 1024;  // one period at 10-bit resolution
 static constexpr uint16_t kPhaseMax = 511;     // pulse width of the loudest sound
 
