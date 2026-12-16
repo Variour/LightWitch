@@ -1821,6 +1821,43 @@ class HubUi {
         }
     }
 
+    // A closed ring in parts (owner, 2026-12-15: one ring, never in
+    // segments): part i runs clockwise from 12 o'clock up to ends[i]
+    // degrees (ends[n - 1] = 360) in cols[i]. One pass per pixel, so no
+    // seams; the borders between parts are anti-aliased.
+    void _ringParts(int16_t cx, int16_t cy, int16_t rOut, int16_t rIn, const float* ends,
+                    const uint16_t* cols, uint8_t n) {
+        const int32_t ro = rOut * 16, ri = rIn * 16;
+        const float r2d = 57.2957795f;
+        for (int16_t y = cy - rOut - 1; y <= cy + rOut + 1; y++) {
+            if (y < 0 || y >= H) continue;
+            const int32_t dy = (y - cy) * 16;
+            for (int16_t x = cx - rOut - 1; x <= cx + rOut + 1; x++) {
+                const int32_t dx = (x - cx) * 16, d2 = dx * dx + dy * dy;
+                int32_t a = _clamp((ro * ro - d2) / (2 * ro) + 8, 0, 16);
+                if (a && ri > 0) {
+                    const int32_t aIn = _clamp((d2 - ri * ri) / (2 * ri) + 8, 0, 16);
+                    if (aIn < a) a = aIn;
+                }
+                if (!a) continue;
+                float t = atan2f((float)(x - cx), (float)(cy - y)) * r2d;
+                if (t < 0) t += 360;
+                uint8_t i = 0;
+                while (i + 1 < n && t >= ends[i]) i++;
+                // Px to the part's start and end, along the circle.
+                const float r = sqrtf((float)d2) / 16 / r2d;
+                const float start = i ? ends[i - 1] : 0, ds = (t - start) * r,
+                            de = (ends[i] - t) * r;
+                uint16_t c = cols[i];
+                if (ds < 0.5f && n > 1)
+                    c = AaText::blend(c, cols[i ? i - 1 : n - 1], (uint8_t)((0.5f - ds) * 15));
+                else if (de < 0.5f && n > 1)
+                    c = AaText::blend(c, cols[i + 1 < n ? i + 1 : 0], (uint8_t)((0.5f - de) * 15));
+                _blend(x, y, c, (uint8_t)a);
+            }
+        }
+    }
+
     // Anti-aliased ring segment between angles a0 and a1 (degrees clockwise
     // from 12 o'clock, a1 - a0 < 180).
     void _segment(int16_t cx, int16_t cy, int16_t rOut, int16_t rIn, float a0, float a1,
@@ -1982,21 +2019,20 @@ class HubUi {
     }
 
     // The gear at the right of the header (owner, 2026-12-16: the logo goes,
-    // a compact gear in its place so it reads as Einstellungen): 8 teeth,
-    // 24 px across with a hole in the middle, whole inside the header. Its
-    // coverage is worked out once (4 x 4 samples per pixel) and blended each
-    // frame.
-    static constexpr int16_t kGearR = 12, kGearCx = W - kPad - kGearR;
-    static constexpr int16_t kGearCy = (kHeadH - kLine) / 2;
-    static constexpr int16_t kGearS = 2 * kGearR + 3, kGearX0 = kGearCx - kGearR - 1,
-                             kGearY0 = kGearCy - kGearR - 1;
+    // a compact gear in its place so it reads as Einstellungen; then
+    // smaller and quieter): 8 teeth, 20 px across, a wide hole that keeps
+    // the body thin, whole inside the header. Its coverage is worked out
+    // once (4 x 4 samples per pixel) and blended each frame.
+    static constexpr int16_t kGearR = 10, kGearS = 2 * kGearR + 3;
+    static constexpr int16_t kGearCx = W - kPad - kGearR, kGearCy = (kHeadH - kLine) / 2;
+    static constexpr int16_t kGearX0 = kGearCx - kGearR - 1, kGearY0 = kGearCy - kGearR - 1;
     uint8_t _gearMask[kGearS * kGearS];
     bool _gearReady = false;
 
-    void _gear(uint16_t c) {
+    // Draws it; returns its left edge.
+    int16_t _gear(uint16_t c) {
         if (!_gearReady) {
-            const float tau = 6.2831853f, rOut = kGearR, rIn = kGearR * 0.74f,
-                        rHole = kGearR * 0.32f;
+            const float tau = 6.2831853f, rOut = kGearR, rIn = kGearR * 0.8f, rHole = kGearR * 0.5f;
             for (int16_t y = 0; y < kGearS; y++)
                 for (int16_t x = 0; x < kGearS; x++) {
                     uint8_t n = 0;
@@ -2021,6 +2057,7 @@ class HubUi {
         for (int16_t y = 0; y < kGearS; y++)
             for (int16_t x = 0; x < kGearS; x++)
                 if (uint8_t n = _gearMask[y * kGearS + x]) _blend(kGearX0 + x, kGearY0 + y, c, n);
+        return kGearX0 + 1;
     }
 
     // ── Text ─────────────────────────────────────────────────────────────────
@@ -2621,8 +2658,7 @@ class HubUi {
         // Right: the gear, left of it the hub's own battery (#597): its
         // level, a bolt while it charges, the percent beside it. Both open
         // Einstellungen.
-        _gear(sets ? keep.accent : _c.text2);
-        int16_t right = kGearX0 - 9;
+        int16_t right = _gear(sets ? keep.accent : _c.muted) - 10;
         const HubBattery::State bat = _ownBattery();
         if (bat.known && bat.r.present) {
             char pct[8];
@@ -3020,19 +3056,32 @@ class HubUi {
               uint16_t off) {
         if (frac < 0) frac = 0;
         if (frac > 1) frac = 1;
-        if (frac >= 1 || on == off) return _ring(cx, cy, rOut, rIn, frac > 0 ? on : off);
-        if (frac <= 0) return _ring(cx, cy, rOut, rIn, off);
-        const float split = 360.0f * frac;
-        auto part = [&](float a0, float a1, uint16_t c) {
-            // Pieces of at most 45°, each a little into the next (no seam).
-            for (float a = a0; a < a1; a += 45.0f) {
-                float b = a + 45.0f;
-                if (b > a1) b = a1;
-                _segment(cx, cy, rOut, rIn, a, b + (b < a1 ? 1.0f : 0.0f), c);
+        if (frac >= 1 || frac <= 0 || on == off) {
+            _ring(cx, cy, rOut, rIn, frac > 0 ? on : off);
+        } else {
+            const float ends[2] = {360.0f * frac, 360.0f};
+            const uint16_t cols[2] = {on, off};
+            _ringParts(cx, cy, rOut, rIn, ends, cols, 2);
+        }
+        _texture(cx, cy, rOut, rIn);
+    }
+
+    // The ring's texture (owner, 2026-12-16: "visuell spannender"): fine
+    // radial lines on the outer half, like a knurled edge; the inner half
+    // stays a whole band, so the ring never reads as segments.
+    void _texture(int16_t cx, int16_t cy, int16_t rOut, int16_t rIn) {
+        const float tau = 6.2831853f, n = 120, mid = rIn + (rOut - rIn) * 0.5f;
+        for (int16_t y = cy - rOut; y <= cy + rOut; y++)
+            for (int16_t x = cx - rOut; x <= cx + rOut; x++) {
+                const float dx = x - cx, dy = y - cy, r = sqrtf(dx * dx + dy * dy);
+                if (r < mid || r > rOut - 0.8f) continue;
+                float t = (atan2f(dy, dx) / tau + 0.5f) * n;
+                t -= floorf(t);
+                const float d = fabsf(t - 0.5f) * tau * r / n;  // px from the line
+                float a = 1.2f - d * 1.6f;
+                a = a < 0 ? 0 : a > 1 ? 1 : a;
+                if (a > 0) _blend(x, y, _c.bg, (uint8_t)(a * 8));
             }
-        };
-        part(split, 360.0f, off);
-        part(0.0f, split, on);
     }
 
     // ── The settings line ────────────────────────────────────────────────────
@@ -3523,9 +3572,7 @@ class HubUi {
         _arc(cx, cy, rr, rr - 6, all ? (float)v.present / all : 0, v.login ? _c.accent : _c.text,
              _c.line);
         snprintf(buf, sizeof(buf), "%u/%u", v.present, all);
-        const AaFont& nf = _w(kFontNum, buf) <= 2 * (rr - 10) ? kFontNum : kFontTitle;
-        _textC(nf, cx, cy + (&nf == &kFontNum ? 14 : 10), buf, _c.text);
-        _textC(kFontSmall, cx, cy + 32, v.login ? "angemeldet" : "dabei", _c.muted);
+        _countIn(cx, cy, rr, buf, "dabei", _c.muted);
         if (v.role == game::kHubRoleTutor)
             _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::Sheet, (uint8_t)Sheet::Missing);
         else
@@ -3594,9 +3641,7 @@ class HubUi {
         _arc(cx, cy, rr, rr - 6, all ? (float)v.present / all : 0, v.login ? _c.accent : _c.text,
              _c.line);
         snprintf(buf, sizeof(buf), "%u/%u", v.present, all);
-        const AaFont& nf = _w(kFontNum, buf) <= 2 * (rr - 10) ? kFontNum : kFontTitle;
-        _textC(nf, cx, cy + (&nf == &kFontNum ? 14 : 10), buf, _c.text);
-        _textC(kFontSmall, cx, cy + 30, v.login ? "angemeldet" : "dabei", _c.muted);
+        _countIn(cx, cy, rr, buf, "dabei", _c.muted);
         if (v.role == game::kHubRoleTutor)
             _hit(cx - rr, cy - rr, 2 * rr, 2 * rr, Act::Sheet, (uint8_t)Sheet::Missing);
         else
@@ -3665,24 +3710,26 @@ class HubUi {
         const uint16_t all = v.inRound();
         if (v.anonymous && !resolved && v.type == game::RoundType::Choice && all) {
             static const uint8_t kVal[4] = {1, 2, 3, 4};
+            float ends[5];
+            uint16_t cols[5];
+            uint8_t n = 0;
             float at = 0;
-            _ring(cx, cy, r, ri, _c.line);
             for (uint8_t k = 0; k < 4; k++) {
                 const float part = 360.0f * _count(v, kVal[k]) / all;
                 if (part <= 0) continue;
-                for (float a = at; a < at + part; a += 45.0f) {
-                    float b = a + 45.0f;
-                    if (b > at + part) b = at + part;
-                    _segment(cx, cy, r, ri, a, b + (b < at + part ? 1.0f : 0.0f), kKeyCol[k]);
-                }
                 at += part;
+                ends[n] = at, cols[n++] = kKeyCol[k];
             }
-            return;
+            if (at < 360) ends[n] = 360, cols[n++] = _c.line;
+            ends[n - 1] = 360;
+            _ringParts(cx, cy, r, ri, ends, cols, n);
+            return _texture(cx, cy, r, ri);
         }
         if (resolved) {
             _arc(cx, cy, r, ri, all ? (float)right / all : 0, _c.right, _c.line2);
         } else if (closed) {
             _ring(cx, cy, r, ri, _c.line2);
+            _texture(cx, cy, r, ri);
         } else if (v.countdownMs) {
             _arc(cx, cy, r, ri, (float)v.remainingMs / v.countdownMs, _c.text, _c.line);
         } else {
@@ -3896,19 +3943,19 @@ class HubUi {
         const uint16_t right = resolved ? v.counts[v.correct] : 0;
         _disc(cx, cy, rr + 2, _c.bg);
         _roundRing(v, cx, cy, rr, closed, resolved, right);
-        _ringCount(v, cx, cy, rr, resolved ? right : v.answered,
-                   mitte           ? nullptr
-                   : resolved      ? "richtig"
-                   : closed        ? "zu"
-                   : v.countdownMs ? "noch Zeit"
-                                   : "dabei",
-                   resolved ? _c.rightHi : _c.muted);
+        const int16_t wy = _ringCount(v, cx, cy, rr, resolved ? right : v.answered,
+                                      mitte           ? ""
+                                      : resolved      ? "richtig"
+                                      : closed        ? "zu"
+                                      : v.countdownMs ? "noch Zeit"
+                                                      : "dabei",
+                                      resolved ? _c.rightHi : _c.muted);
         if (mitte) {
             const bool on = (resolved && v.correct == 5) || (!closed && v.preCorrect == 5);
             snprintf(buf, sizeof(buf), "%u", _count(v, 5));
             const int16_t tw = _w(kFontSmall, buf), mx = cx - (tw + 14) / 2 + 5;
-            _mitte(mx, cy + 27, 10, on ? _c.rightHi : _c.muted);
-            _textL(kFontSmall, mx + 9, cy + 32, buf, on ? _c.rightHi : _c.text2);
+            _mitte(mx, wy - 5, 10, on ? _c.rightHi : _c.muted);
+            _textL(kFontSmall, mx + 9, wy, buf, on ? _c.rightHi : _c.text2);
         }
         // A tap towards an answer marks it (open) or resolves with it
         // (closed); an Abstimmung has no right answer.
@@ -5751,13 +5798,27 @@ class HubUi {
     }
 
     // x of y large inside the ring, a word below it.
-    void _ringCount(const HubView& v, int16_t cx, int16_t cy, int16_t r, uint16_t x,
-                    const char* word, uint16_t wc) {
+    // Returns the baseline of the line below the number.
+    int16_t _ringCount(const HubView& v, int16_t cx, int16_t cy, int16_t r, uint16_t x,
+                       const char* word, uint16_t wc) {
         char buf[16];
         snprintf(buf, sizeof(buf), "%u/%u", x, v.inRound());
-        const AaFont& nf = _w(kFontNum, buf) <= 2 * (r - 10) ? kFontNum : kFontTitle;
-        _textC(nf, cx, cy + (&nf == &kFontNum ? 14 : 10), buf, _c.text);
-        if (word) _textC(kFontSmall, cx, cy + 32, word, wc);
+        return _countIn(cx, cy, r, buf, word, wc);
+    }
+
+    // A count in a ring of radius r (owner, 2026-12-16): the number and the
+    // word below it close together as one block, centred in the ring and
+    // 2 px higher, where the eye puts the middle. An empty word keeps its
+    // line for what the caller draws there. Returns that line's baseline.
+    int16_t _countIn(int16_t cx, int16_t cy, int16_t r, const char* num, const char* word,
+                     uint16_t wc) {
+        const AaFont& nf = _w(kFontNum, num) <= 2 * (r - 10) ? kFontNum : kFontTitle;
+        const int16_t nh = AaText::capHeight(nf), wh = word ? AaText::capHeight(kFontSmall) : 0;
+        const int16_t gap = word ? 5 : 0, top = cy - (nh + gap + wh + 1) / 2 - 2;
+        _textC(nf, cx, top + nh, num, _c.text);
+        const int16_t wy = top + nh + gap + wh;
+        if (word && word[0]) _textC(kFontSmall, cx, wy, word, wc);
+        return wy;
     }
 
     // ── Round: Skala, Schnellrunde, Loslassen (owner, 2026-12-15 23:21) ─────

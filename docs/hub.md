@@ -59,10 +59,10 @@ The screen has three tabs:
 | Regie | what comes next (owner, 2026-12-12, 2026-12-15): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Regie: the flow](#regie-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 | Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
 
-The gear at the top right (owner, 2026-12-12; since 2026-12-16 a compact
-gear in place of the logo) opens Einstellungen, everything of the hub
-itself. Page "Hub": Name, Rolle
-([Several hubs](#several-hubs)), Funknetz with the network and the radio
+The gear at the top right (owner, 2026-12-12; since 2026-12-16 a small,
+quiet gear in place of the logo, amber while Einstellungen are open)
+opens Einstellungen, everything of the hub itself. Page "Hub": Name,
+Rolle ([Several hubs](#several-hubs)), Funknetz with the network and the radio
 channel ("Netz 57e5, Kanal 6"; [Set up the network](#set-up-the-network)),
 Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
 mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
@@ -151,6 +151,9 @@ in every round, as in the bridge's lines.
    answered. The ring is one closed ring as on the buzzer: it runs down
    with the time, else it fills with the share that answered; in an
    anonymous Auswahl it shows the counts so far in the answers' colours.
+   Its outer half carries fine radial lines like a knurled edge, its inner
+   half stays a whole band (owner, 2026-12-16). The count and its word
+   stand close together, centred in the ring.
    The answers sit around it as on the cross: up above, down below, right
    and left beside it, each with its key and its count. Where the round
    shows who answered, their figures gather at their answer, nearest to the
