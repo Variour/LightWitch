@@ -59,6 +59,10 @@ class HubLog {
             if (_on) _endSession(now);
             _startSession(v, now);
         }
+        if (_groups && _groups->generation() != _groupGen) {
+            _groupGen = _groups->generation();
+            _followGroup(now);
+        }
         if (v.members > _members) _members = v.members;
         if (v.console) _console = true;
         // A program that led the session names its mode (owner, 2026-12-12).
@@ -157,6 +161,7 @@ class HubLog {
     FsFn _fs = nullptr;
     const HubGroups* _groups = nullptr;
     char _dir[96] = "/sitzungen";  // the level's session folders
+    uint16_t _groupGen = 0;        // HubGroups::generation() _dir follows
     bool _on = false;
     uint16_t _sessionId = 0;
     uint16_t _storedSession = 0;
@@ -198,6 +203,7 @@ class HubLog {
         _clockCheckAt = now;
         _rec = {};
         _failed = false;
+        _groupGen = _groups ? _groups->generation() : 0;
         if (v.sessionId == _storedSession) {
             // The same session after a restart: same file, counts go on.
             Logger::i("[log] session %u continues in %s", v.sessionId, _name);
@@ -702,6 +708,38 @@ class HubLog {
             snprintf(_name + len, sizeof(_name) - len, " (%u)", n);
             snprintf(path, sizeof(path), "%s/%s", _dir, _name);
         }
+    }
+
+    // The group was picked anew in the session (owner, 2026-12-15): the
+    // session's folder moves to the group's sessions, its played list with
+    // it. A folder of the same name there gets a number behind it.
+    void _followGroup(uint32_t now) {
+        char dir[sizeof(_dir)];
+        HubGroups::dirOf(_groups ? _groups->current() : "", dir, sizeof(dir));
+        strlcat(dir, "/sitzungen", sizeof(dir));
+        if (strcmp(dir, _dir) == 0) return;
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        char from[sizeof(_name) + sizeof(_dir) + 2], to[sizeof(_name) + sizeof(_dir) + 8];
+        snprintf(from, sizeof(from), "%s/%s", _dir, _name);
+        if (_name[0] && fs && fs->exists(from)) {
+            char name[sizeof(_name)];
+            strlcpy(name, _name, sizeof(name));
+            const size_t len = strlen(name);
+            snprintf(to, sizeof(to), "%s/%s", dir, name);
+            for (uint8_t n = 2; fs->exists(to) && n < 100; n++) {
+                snprintf(name + len, sizeof(name) - len, " (%u)", n);
+                snprintf(to, sizeof(to), "%s/%s", dir, name);
+            }
+            HubGroups::makeDirs(*fs, to);
+            if (!fs->rename(from, to)) {
+                Logger::w("[log] %s not moved to %s", from, dir);
+                return;
+            }
+            strlcpy(_name, name, sizeof(_name));
+        }
+        strlcpy(_dir, dir, sizeof(_dir));
+        _save(now);
+        Logger::i("[log] session %u now in %s", _sessionId, _dir);
     }
 
     // The folder's name follows the session: date, people, length, rounds.

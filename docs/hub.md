@@ -268,6 +268,11 @@ card and can sit inside each other, up to four levels deep:
 - Tap the "Gruppe" line on the Sitzung tab before "Sitzung starten" and
   pick a level. "Ohne Gruppe" is the top level. The group holds for the
   next session and its log.
+- In a session the hub leads, the "Gruppe" line on "Erlaubte Kategorien"
+  (pencil in Regie, or of "Zufallsfrage") picks another group (owner,
+  2026-12-15): the session's folder with its log and played list moves to
+  that group's `sitzungen`, and the questions the group played count from
+  then on. Making, renaming and deleting groups stay outside a session.
 - "Neue Gruppe" asks for a name on the keyboard and where the group goes:
   "Oberste Ebene" or inside the picked group. The new group is picked at
   once.

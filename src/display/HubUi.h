@@ -4308,9 +4308,12 @@ class HubUi {
         _hit(kPad, y, W - 2 * kPad, 40, Act::Sheet, (uint8_t)Sheet::Group);
     }
 
-    // The group levels on the card, the top level first; tapping one picks it.
+    // The group levels on the card, the top level first; tapping one picks
+    // it. In the hub's own session only picking: the session's folder moves
+    // to the group picked (owner, 2026-12-15).
     void _drawGroupPick(const HubView& v) {
-        if (_groupSheetsGone(v)) return _drawPage(v);
+        if (v.session && !v.leads && _groupSheetsGone(v)) return _drawPage(v);
+        const bool edit = !v.session;
         char buf[64], up[48];
         _title("Gruppe", true);
         if (!v.groupCard) {
@@ -4325,7 +4328,10 @@ class HubUi {
             _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
             return;
         }
-        _textL(kFontSmall, kPad, kBodyY + 60, "Antippen wählt, der Stift bearbeitet.", _c.muted);
+        _textL(kFontSmall, kPad, kBodyY + 60,
+               edit ? "Antippen wählt, der Stift bearbeitet."
+                    : "Antippen wählt. Die laufende Sitzung zieht mit.",
+               _c.muted);
         const int16_t rowH = 36, step = 40, top = kBodyY + 70, pen = 52;
         uint8_t count = (uint8_t)(v.groupCount + 1);
         const uint8_t perPage = _groupPerPage(v);
@@ -4339,11 +4345,11 @@ class HubUi {
             bool cur = at == 0 ? v.groupAt < 0 : v.groupAt == at - 1;
             uint8_t depth = at == 0 ? 0 : (uint8_t)(v.groupDepth[at - 1] + 1);
             int16_t x = kPad + depth * 16;
-            bool pdown = _pressed(W - kPad - pen, y, pen, rowH);
+            bool pdown = edit && _pressed(W - kPad - pen, y, pen, rowH);
             _panel(kPad, y, W - 2 * kPad, rowH, !pdown && _pressed(kPad, y, W - 2 * kPad, rowH));
             if (cur) _picked(kPad, y, W - 2 * kPad, rowH);
             _folder(x + 10, y + 10, cur ? _c.accent : _c.text2);
-            int16_t tx = x + 40, room = W - kPad - pen - tx;
+            int16_t tx = x + 40, room = W - kPad - (edit ? pen : 8) - tx;
             // A subgroup whose group is on an earlier page names it.
             int16_t parent = at == 0 ? -1 : _parentOf(v, at - 1);
             if (parent >= 0 && (parent + 1) / perPage != _groupPage) {
@@ -4359,13 +4365,14 @@ class HubUi {
             _fitText(kFontBodyBold, buf, room);
             _textL(kFontBodyBold, tx, y + 24, buf, _c.text);
             uint8_t idx = at == 0 ? 0xFF : (uint8_t)(at - 1);
-            Hit* h = _hit(kPad, y, W - 2 * kPad - pen, rowH, Act::Cmd);
+            Hit* h = _hit(kPad, y, W - 2 * kPad - (edit ? pen : 0), rowH, Act::Cmd);
             if (h) h->cmd = _cmd(HubCmd::Kind::GroupPick, idx);
+            if (!edit) continue;
             _rowButton(W - kPad - 4, y + rowH / 2, RowIcon::Pencil, pdown);
             _hit(W - kPad - pen, y, pen, rowH, Act::GroupEdit, idx);
         }
         int16_t by = kTabY - 52;
-        if (v.groupCount < HubView::kGroups)
+        if (edit && v.groupCount < HubView::kGroups)
             _button(kPad, by, W - 2 * kPad, 44, "Neue Gruppe", Btn::Secondary, Act::KbOpen,
                     (uint8_t)Kb::New);
         if (pages > 1) _pager(top + 4 * step, 36, _groupPage, pages, Act::GroupPage);
@@ -6173,8 +6180,10 @@ class HubUi {
         char buf[64];
         // In a running quiz it picks the categories of the questions to come
         // (Regie, owner 2026-12-12).
-        _title(v.quizOn ? "Erlaubte Kategorien" : "Zufallsquiz", true);
-        _groupLine(v, kBodyY + 52, !v.session);
+        _title(v.quizOn || _page == Page::Regie ? "Erlaubte Kategorien" : "Zufallsquiz", true);
+        // The group also in the hub's own session: its folder moves along
+        // (owner, 2026-12-15).
+        _groupLine(v, kBodyY + 52, !v.session || v.leads);
         const int16_t dy = kRowStep;
         _levelSwitch(v, kPad, kBodyY + 52 + dy, W - 2 * kPad, 34, kFontLabel);
         const int16_t listY = kBodyY + 116 + dy;

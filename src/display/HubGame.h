@@ -238,8 +238,10 @@ class HubGame : public game::Bridge::Listener {
                 _devs->helpOk(c.mac);
                 return;
             case HubCmd::Kind::GroupPick:
-                // A session belongs to one group: pick it before the session.
-                if (_groups && !_session()) _groups->select(c.a);
+                // A session belongs to one group: picked before the session,
+                // or in the hub's own session, whose folder moves to it
+                // (HubLog; owner, 2026-12-15).
+                if (_groups && (!_session() || leads())) _groups->select(c.a);
                 return;
             case HubCmd::Kind::GroupNew:
             case HubCmd::Kind::GroupRename: {
