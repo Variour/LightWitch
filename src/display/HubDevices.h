@@ -16,7 +16,7 @@ namespace display {
 // visible): the session's members from the bridge, the other devices from
 // their FleetStatus (FleetManager's table) and name, role and settings from
 // their FleetInfo, which the hub asks for. Sends the device menu's ops and
-// runs "Buzzer anlehrern" (pairing a teacher device by keys).
+// runs "Am Buzzer selbst" (pairing a teacher device by keys, #620).
 class HubDevices {
    public:
     static constexpr uint8_t kMax = 64;
@@ -115,7 +115,7 @@ class HubDevices {
         return _joinPending && now - _joinAt < kJoinHoldMs && memcmp(mac, _joinMac, 6) == 0;
     }
 
-    // ── Buzzer anlehrern ─────────────────────────────────────────────────────
+    // ── Am Buzzer selbst ─────────────────────────────────────────────────────
     void pairStart(uint32_t now) {
         _pairing = true;
         _pairDone = false;

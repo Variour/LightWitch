@@ -560,15 +560,16 @@ class HubUi {
         GroupEdit,
         Sessions,
         Keyboard,
-        Console,   // the console's settings (HubView::settings)
-        Missing,   // tutor hub: who is missing (owner, 2026-12-10)
-        Call,      // tutor hub: a call to the main hub (owner, 2026-12-10)
-        SetInfo,   // one console setting with what it does (owner, 2026-12-11)
-        Role,      // a device's role and Kind (#573)
-        Operate,   // Bedienen: who moves the session on between rounds (#573)
-        Mesh,      // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
-        PlanPick,  // Regie > + Eigene Frage: the Kategorien, to the flow's end
-        LogHelp,   // Protokoll > Auswertung: how the log comes about and how to open it (#622)
+        Console,      // the console's settings (HubView::settings)
+        Missing,      // tutor hub: who is missing (owner, 2026-12-10)
+        Call,         // tutor hub: a call to the main hub (owner, 2026-12-10)
+        SetInfo,      // one console setting with what it does (owner, 2026-12-11)
+        Role,         // a device's role and Kind (#573)
+        Operate,      // Bedienen: who moves the session on between rounds (#573)
+        Mesh,         // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
+        PlanPick,     // Regie > + Eigene Frage: the Kategorien, to the flow's end
+        LogHelp,      // Protokoll > Auswertung: how the log comes about and how to open it (#622)
+        TeacherKeys,  // Lehrer-Buzzer: what its keys do, after the setup and from Lehrer (#620)
     };
 
     enum class Act : uint8_t {
@@ -747,6 +748,9 @@ class HubUi {
     bool _tapWaiting = false;
     uint8_t _selMac[6] = {};
     bool _selValid = false;
+    // The Lehrer-Buzzer just set up, named on its key guide (#620).
+    uint8_t _keysMac[6] = {};
+    bool _keysNew = false;
     uint32_t _rnd = 0x9e3779b9u;
     char _confirmTitle[48] = {};
     char _confirmText[256] = {};
@@ -1177,6 +1181,13 @@ class HubUi {
         }
     }
 
+    // The key guide for a Lehrer-Buzzer just set up (#620).
+    void _openKeys(const uint8_t* mac) {
+        memcpy(_keysMac, mac, 6);
+        _keysNew = true;
+        _open(Sheet::TeacherKeys);
+    }
+
     // Closes every sheet of the teacher flow (add, list, random, pairing).
     void _leaveTeacherFlow() {
         while (_depth && (_stack[_depth - 1] == Sheet::TeacherAdd ||
@@ -1254,7 +1265,13 @@ class HubUi {
                     _depth = 0;
                     _page = Page::Regie;
                 }
-                if (h.cmd.kind == HubCmd::Kind::PairStop) _leaveTeacherFlow();
+                if (h.cmd.kind == HubCmd::Kind::PairStop) {
+                    // Done: what the new Lehrer-Buzzer's keys do (#620).
+                    const bool done =
+                        v.pairDone && v.pairBestDev >= 0 && v.pairBestDev < v.devCount;
+                    _leaveTeacherFlow();
+                    if (done) _openKeys(v.dev[v.pairBestDev].mac);
+                }
                 if (h.cmd.kind == HubCmd::Kind::JoinStop) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::Call) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::SessionEnd ||
@@ -1304,6 +1321,7 @@ class HubUi {
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
+                if (_sheet == Sheet::TeacherKeys) _keysNew = false;
                 if (_sheet == Sheet::TeacherList) {
                     _selValid = false;
                     _devPage = 0;
@@ -1502,15 +1520,18 @@ class HubUi {
                 _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, kIdentifyS,
                            v.dev[h.a].mac));
                 return;
-            case Act::TeacherSet:
-                if (const HubDev* d = _sel(v)) {
+            case Act::TeacherSet: {
+                const HubDev* d = _sel(v);
+                if (d) {
                     _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, 1, d->mac));
                     _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, 0, d->mac));
                     _say("GESENDET");
                 }
                 _sheet = Sheet::TeacherList;  // leaves the list and what is under it
                 _leaveTeacherFlow();
+                if (d) _openKeys(d->mac);  // what its keys do (#620)
                 return;
+            }
             case Act::RandomAgain:
                 _randomTeacher(v);
                 return;
@@ -2463,6 +2484,9 @@ class HubUi {
                 break;
             case Sheet::TeacherAdd:
                 _drawTeacherAdd(v);
+                break;
+            case Sheet::TeacherKeys:
+                _drawTeacherKeys(v);
                 break;
             case Sheet::TeacherList:
                 _drawTeacherList(v);
@@ -5576,7 +5600,7 @@ class HubUi {
         _title("Lehrer", true);
         _textL(kFontSmall, kPad, kBodyY + 60, "Lehrer treten jeder Sitzung von selbst bei.",
                _c.muted);
-        const int16_t top = kBodyY + 70, bottom = kTabY - 60;
+        const int16_t top = kBodyY + 70, bottom = kTabY - 112;
         int16_t y = top;
         uint8_t more = 0;
         char buf[40];
@@ -5604,6 +5628,9 @@ class HubUi {
             snprintf(buf, sizeof(buf), "+%u weitere unter Geräte", more);
             _textL(kFontSmall, kPad, bottom - 4, buf, _c.muted);
         }
+        // What the keys of a Lehrer-Buzzer do (#620).
+        _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Tasten am Lehrer-Buzzer", Btn::Secondary,
+                Act::Sheet, (uint8_t)Sheet::TeacherKeys);
         _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::TeacherAdd);
     }
@@ -7777,6 +7804,152 @@ class HubUi {
     }
 
     // ── Teacher ──────────────────────────────────────────────────────────────
+    // The buzzer hochkant from above, drawn from docs/pictures/buzzer.svg
+    // (#591): its units times k, the body's top left at x/y. on: the keys in
+    // their colour, bit 0 Hoch, 1 Rechts, 2 Runter, 3 Links, 4 Mitte; the
+    // others grey in their place. The hub draws the file's shapes, it reads
+    // no SVG.
+    void _buzzerPic(int16_t x, int16_t y, float k, uint8_t on, bool buzz) {
+        static constexpr uint16_t kBody = hex565(0x2b2c36), kEdge = hex565(0x45465a),
+                                  kOff = hex565(0x3d3e4c), kBuzz = hex565(0xe8edf8),
+                                  kGlyph = hex565(0x1d1e26);
+        auto X = [&](float u) { return (int16_t)lroundf(x + u * k); };
+        auto Y = [&](float u) { return (int16_t)lroundf(y + u * k); };
+        auto L = [&](float u) { return (int16_t)lroundf(u * k); };
+        // Body with its edge and the port at the top.
+        _frame->fillRoundRect(X(28.1f), Y(-1.6f), L(9), L(3), L(1.2f), kEdge);
+        _frame->fillRoundRect(X(0), Y(0), L(65.2f), L(118.2f), L(7.7f), kEdge);
+        _frame->fillRoundRect(X(0.8f), Y(0.8f), L(63.6f), L(116.6f), L(6.9f), kBody);
+        // Säule: 21 places from the bottom.
+        for (uint8_t i = 0; i < 21; i++)
+            _frame->fillRoundRect(X(2.45f), Y(11.3f + i * 4.595f), L(3), L(3.6f), L(0.6f), kOff);
+        // Ring: 8 places around the Großer Knopf; the Punkt.
+        const int16_t cx = X(39.36f), cy = Y(28.35f);
+        for (uint8_t i = 0; i < 8; i++)
+            _segment(cx, cy, L(16.4f), L(14.0f), i * 45.0f - 20, i * 45.0f + 20, kOff);
+        _disc(cx, cy, L(11.6f), buzz ? kBuzz : kOff);
+        _disc(X(58.6f), Y(7.4f), L(1.3f) > 1 ? L(1.3f) : 1, kOff);
+        // Kreuz: caps with the triangle at the outer edge, Mitte with its X.
+        static const float kKey[5][2] = {{32.76f, 61.45f},
+                                         {49.26f, 77.95f},
+                                         {32.76f, 94.45f},
+                                         {16.26f, 77.95f},
+                                         {32.76f, 77.95f}};
+        const uint16_t magenta = hex565(game::room::screenRgb((uint8_t)game::Color::Magenta));
+        for (uint8_t i = 0; i < 5; i++) {
+            const bool lit = on & (1 << i);
+            const uint16_t cap = !lit ? kOff : i < 4 ? kKeyCol[i] : magenta;
+            const uint16_t ink = lit ? kGlyph : kEdge;
+            _frame->fillRoundRect(X(kKey[i][0]), Y(kKey[i][1]), L(13.2f), L(13.2f), L(2.64f), cap);
+            const float mx = x + (kKey[i][0] + 6.6f) * k, my = y + (kKey[i][1] + 6.6f) * k;
+            const float in = (6.6f - 3.43f) * k, side = 4.62f * k;
+            switch (i) {
+                case 0:
+                    _tri(mx, my - in, 0, side, ink);
+                    break;
+                case 1:
+                    _tri(mx + in, my, 1, side, ink);
+                    break;
+                case 2:
+                    _tri(mx, my + in, 2, side, ink);
+                    break;
+                case 3:
+                    _tri(mx - in, my, 3, side, ink);
+                    break;
+                default:
+                    _mitte(mx, my, 10.3f * k, ink);
+                    break;
+            }
+        }
+    }
+
+    // A key's mark before its label (docs/glossary.md, Pictures): the
+    // Großer Knopf white, the keys as caps in their colour, the Kreuz a
+    // plus. Size s, centred on cx/cy.
+    enum class KeyMark : uint8_t { Buzz, Mitte, Left, Right, Cross };
+    void _keyMark(int16_t cx, int16_t cy, int16_t s, KeyMark m) {
+        const uint16_t glyph = hex565(0x1d1e26);
+        const int16_t h = s / 2;
+        switch (m) {
+            case KeyMark::Buzz:
+                _ring(cx, cy, h, h - 2, hex565(0x3d3e4c));
+                _disc(cx, cy, h - 3, hex565(0xe8edf8));
+                break;
+            case KeyMark::Mitte:
+                _frame->fillRoundRect(cx - h, cy - h, s, s, 3,
+                                      hex565(game::room::screenRgb((uint8_t)game::Color::Magenta)));
+                _mitte(cx, cy, s * 0.78f, glyph);
+                break;
+            case KeyMark::Left:
+            case KeyMark::Right: {
+                const uint8_t d = m == KeyMark::Left ? 3 : 1;
+                _frame->fillRoundRect(cx - h, cy - h, s, s, 3, kKeyCol[d]);
+                _tri(cx + (d == 1 ? 1 : -1) * s * 0.24f, cy, d, s * 0.35f, glyph);
+                break;
+            }
+            default:
+                _fill(cx - h + 1, cy - 1, s - 2, 3, _c.text);
+                _fill(cx - 1, cy - h + 1, 3, s - 2, _c.text);
+                break;
+        }
+    }
+
+    // Lehrer-Buzzer (owner, 2026-12-16, #620): what its keys do, with the
+    // buzzer picture of #591. Right after a device became the Lehrer-Buzzer
+    // and from the sheet Lehrer. The keys as in docs/hub.md, "Teacher
+    // device".
+    void _drawTeacherKeys(const HubView& v) {
+        char buf[64], who[28];
+        _title("Lehrer-Buzzer", true);
+        const HubDev* d = nullptr;
+        if (_keysNew)
+            for (uint8_t i = 0; i < v.devCount && !d; i++)
+                if (memcmp(v.dev[i].mac, _keysMac, 6) == 0) d = &v.dev[i];
+        if (d) {
+            _who(*d, who, sizeof(who));
+            snprintf(buf, sizeof(buf), "%s ist jetzt Lehrer-Buzzer.", who);
+        } else {
+            strlcpy(buf, "Deine Fernbedienung, er spielt nicht mit.", sizeof(buf));
+        }
+        _fitText(kFontSmall, buf, W - 2 * kPad);
+        _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
+        // The picture at the left, every key lit; the labels at the right.
+        const float k = 1.4f;
+        const int16_t px = kPad, py = kBodyY + 72;
+        _buzzerPic(px, py, k, 0x1F, true);
+        const int16_t lx = px + (int16_t)(65.2f * k) + 12, tw = W - kPad - lx;
+        struct Row {
+            KeyMark mark;
+            const char* name;
+            const char* what;
+        };
+        static const Row kRows[4] = {
+            {KeyMark::Buzz, "Großer Knopf", "Stellen, schließen, auflösen"},
+            {KeyMark::Mitte, "Mitte", "Einen Schritt zurück"},
+            {KeyMark::Right, "Links, Rechts", "Andere Frage oder Rundenart"},
+            {KeyMark::Cross, "Kreuz bei Auswahl",
+             "Antwort ankreuzen, nach dem Schließen die richtige"},
+        };
+        int16_t y = py;
+        for (const Row& r : kRows) {
+            int16_t nx = lx + 22;
+            if (r.mark == KeyMark::Right) {
+                _keyMark(lx + 7, y + 7, 14, KeyMark::Left);
+                _keyMark(lx + 25, y + 7, 14, KeyMark::Right);
+                nx = lx + 40;
+            } else {
+                _keyMark(lx + 7, y + 7, 14, r.mark);
+            }
+            _textL(kFontBodyBold, nx, y + 13, r.name, _c.text);
+            y = _wrap(kFontSmall, lx, y + 31, tw, 16, r.what, _c.text2) + 4;
+        }
+        const int16_t picEnd = py + (int16_t)(118.2f * k);
+        _textL(kFontSmall, kPad, (y > picEnd ? y : picEnd) + 10,
+               "Am Buzzer leuchten nur Tasten, die wirken.", _c.muted);
+        if (_keysNew)
+            _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Fertig", Btn::Primary, Act::Close);
+    }
+
     void _drawTeacherAdd(const HubView& v) {
         _title("Lehrer hinzufügen", true);
         uint8_t count;
@@ -7790,9 +7963,10 @@ class HubUi {
             snprintf(buf, sizeof(buf), "Noch kein Lehrer-Gerät");
         }
         _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
-        static const char* kTitles[3] = {"Aus der Liste", "Zufälliges Gerät", "Buzzer anlehrern"};
+        // "Am Buzzer selbst" until 2026-12-16 "Buzzer anlehrern" (#620).
+        static const char* kTitles[3] = {"Aus der Liste", "Zufälliges Gerät", "Am Buzzer selbst"};
         static const char* kTexts[3] = {"Antippen, es blinkt, dann bestätigen",
-                                        "Der Hub wählt eins, es leuchtet",
+                                        "Der Hub wählt eins, wenn es egal ist",
                                         "Mitte und eine kurze Folge drücken"};
         static const Sheet kSheets[3] = {Sheet::TeacherList, Sheet::TeacherRandom, Sheet::Pair};
         for (uint8_t i = 0; i < 3; i++) {
@@ -7878,7 +8052,7 @@ class HubUi {
 
     void _drawPair(const HubView& v) {
         char buf[48], who[28];
-        _title("Buzzer anlehrern", true);
+        _title("Am Buzzer selbst", true);
         int16_t tx = kPad + _textL(kFontBody, kPad, kBodyY + 66, "Am Buzzer ", _c.text2);
         tx += _mitteText(kFontBody, tx, kBodyY + 66, _c.text2);
         _textL(kFontBody, tx, kBodyY + 66, " drücken,", _c.text2);

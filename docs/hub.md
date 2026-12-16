@@ -659,10 +659,20 @@ the held keys do and the hub leaves the presses alone. Add one
 with "Lehrer hinzufügen":
 
 - from the list,
-- at random: the hub picks a device and it lights up,
-- "Buzzer anlehrern": press Mitte (X) and the three directions the hub
-  shows, in that order, on the buzzer that should become the teacher
-  device. A wrong key starts the sequence again.
+- at random, when it does not matter which: the hub picks a device and it
+  lights up,
+- "Am Buzzer selbst" (until 2026-12-16 "Buzzer anlehrern", #620): press
+  Mitte (X) and the three directions the hub shows, in that order, on the
+  buzzer that should become the teacher device. A wrong key starts the
+  sequence again.
+
+Right after a device became the teacher device the hub opens the sheet
+"Lehrer-Buzzer" (#620): the buzzer picture of #591 with every key lit and
+what each does (Großer Knopf: stellen, schließen, auflösen; Mitte: one
+step back; Links, Rechts: another question or kind of round; the Kreuz in a
+choice: tick the answer, after closing the right one), and that the device
+lights only the keys that act. "Fertig" closes it. The sheet "Lehrer"
+opens it again with "Tasten am Lehrer-Buzzer".
 
 A teacher device belongs to the hub that made it the teacher (owner,
 2026-12-10): without a press it joins only that hub's sessions. A teacher

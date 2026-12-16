@@ -123,6 +123,10 @@ that file and draw no buzzer of their own.
   pink square with a cross (owner, 2026-12-15). A label for the Kreuz as
   a whole ends on the key left of the Mitte and carries a plus.
 - Show the keys that do nothing in the moment grey; keep the layout.
+- The hub reads no SVG: it draws the shapes and colours of
+  `pictures/buzzer.svg` with its own primitives (`HubUi::_buzzerPic`, #620)
+  and labels keys with the marks above, without lines at its size. A change
+  to the picture changes that function too.
 
 ## Modes
 
