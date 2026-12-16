@@ -1647,16 +1647,25 @@ class HubUi {
                 char nv[24];
                 fwver::format(v.newest, nv, sizeof(nv));
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle aktualisieren?");
+                // #623: one device by its name; the sentence about this hub
+                // only when it is older (it installs only a newer firmware).
+                const char* self = fwver::compare(caps::own().fw, v.newest) < 0
+                                       ? " Danach aktualisiert sich der Hub und startet neu."
+                                       : "";
+                char who[32] = "";
                 if (v.outdated == 1)
+                    for (uint8_t i = 0; i < v.devCount + v.hubCount && !who[0]; i++) {
+                        const HubDev& d = i < v.devCount ? v.dev[i] : v.hubs[i - v.devCount];
+                        if (d.outdated && d.state != HubDev::State::Gone)
+                            _shortName(d, who, sizeof(who));
+                    }
+                if (who[0])
                     snprintf(_confirmText, sizeof(_confirmText),
-                             "1 Gerät holt %s über das WLAN und startet neu. Danach "
-                             "aktualisiert sich der Hub.",
-                             nv);
+                             "%s holt %s über das WLAN und startet neu.%s", who, nv, self);
                 else
                     snprintf(_confirmText, sizeof(_confirmText),
-                             "%u Geräte holen %s über das WLAN und starten neu. Danach "
-                             "aktualisiert sich der Hub.",
-                             v.outdated, nv);
+                             "%u Geräte holen %s über das WLAN und starten neu.%s", v.outdated, nv,
+                             self);
                 snprintf(_confirmKey, sizeof(_confirmKey), "Aktualisieren");
                 return;
             }
@@ -2414,8 +2423,11 @@ class HubUi {
     }
 
     // Signal: four bars by RSSI.
+    static uint8_t _bars(int8_t rssi, bool heard) {
+        return !heard ? 0 : rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+    }
     void _signal(int16_t x, int16_t y, int8_t rssi, bool heard) {
-        uint8_t bars = !heard ? 0 : rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+        uint8_t bars = _bars(rssi, heard);
         for (uint8_t i = 0; i < 4; i++) {
             int16_t h = 4 + 3 * i;
             uint16_t c = i < bars ? (bars == 1 ? _c.accent : _c.text2) : _c.line2;
@@ -2833,28 +2845,32 @@ class HubUi {
     // What the strip's marks mean, each on a sample tile.
     void _drawLegend() {
         _title("Zeichen erklärt", true);
-        _textL(kFontSmall, kPad, kBodyY + 60, "Die Leiste oben zeigt jedes Gerät der Sitzung,",
-               _c.muted);
-        _textL(kFontSmall, kPad, kBodyY + 77,
-               "ohne Sitzung jedes in Reichweite. Antippen öffnet es.", _c.muted);
+        const int16_t top =
+            _wrap(kFontSmall, kPad, kBodyY + 60, W - 2 * kPad, 17,
+                  "Die Leiste oben zeigt jedes Gerät der Sitzung, ohne Sitzung jedes in "
+                  "Reichweite. Antippen öffnet es.",
+                  _c.muted) +
+            2;
         struct Sample {
             const char* text;
             HubDev::State state;
             uint8_t look;  // 1 answered, 2 right, 3 wrong, 4 teacher, 5 low, 6 open
         };
+        // The short words at the left, the long ones at the right, where
+        // they have the room (#629).
         static const Sample kSamples[10] = {
-            {"in Reichweite", HubDev::State::Nearby, 0},
-            {"nicht erreichbar", HubDev::State::Away, 0},
-            {"hat gedrückt", HubDev::State::Playing, 1},
-            {"am Kabel", HubDev::State::Charging, 0},
             {"richtig", HubDev::State::Playing, 2},
-            {"geparkt", HubDev::State::Parked, 0},
+            {"hat gedrückt", HubDev::State::Playing, 1},
             {"falsch", HubDev::State::Playing, 3},
+            {"in Reichweite", HubDev::State::Nearby, 0},
             {"Lehrer", HubDev::State::Playing, 4},
+            {"nicht erreichbar", HubDev::State::Away, 0},
+            {"geparkt", HubDev::State::Parked, 0},
             {"Akku schwach", HubDev::State::Playing, 5},
+            {"am Kabel", HubDev::State::Charging, 0},
             {"gerade geöffnet", HubDev::State::Playing, 6},
         };
-        const int16_t colW = (W - 2 * kPad) / 2, t = 26, top = kBodyY + 96, step = 50;
+        const int16_t colW = 128, t = 26, step = 50;
         for (uint8_t i = 0; i < 10; i++) {
             const Sample& s = kSamples[i];
             HubDev d{};
@@ -6673,14 +6689,22 @@ class HubUi {
             snprintf(out, len, "%u %%", d.battery);
     }
 
-    // The board of a buzzer as a tag right-aligned at xr: V1 (rev 1) or V2
-    // (rev 2), framed in ink; nothing for another board or none reported.
-    // Returns the width it takes, with a gap.
-    int16_t _revTag(const HubDev& d, int16_t xr, int16_t y, uint16_t ink, uint16_t fill) {
-        const char* t = d.ident.board == caps::kBoardBuzzerRev1   ? "V1"
-                        : d.ident.board == caps::kBoardBuzzerRev2 ? "V2"
-                                                                  : nullptr;
-        if (!t) return 0;
+    // The board of a buzzer, its Bauart: V1 (rev 1) or V2 (rev 2); nullptr
+    // for another board or none reported.
+    static const char* _bauart(const HubDev& d) {
+        return d.ident.board == caps::kBoardBuzzerRev1   ? "V1"
+               : d.ident.board == caps::kBoardBuzzerRev2 ? "V2"
+                                                         : nullptr;
+    }
+    // The Bauart as a tag right-aligned at xr, framed in ink: "V2" on a
+    // tile, "Bauart V2" on the card (#625). Returns the width it takes,
+    // with a gap; 0 without a Bauart.
+    int16_t _revTag(const HubDev& d, int16_t xr, int16_t y, uint16_t ink, uint16_t fill,
+                    bool word = false) {
+        const char* b = _bauart(d);
+        if (!b) return 0;
+        char t[12];
+        snprintf(t, sizeof(t), word ? "Bauart %s" : "%s", b);
         const int16_t w = _w(kFontSmall, t) + 8, h = 14;
         _frame->fillRoundRect(xr - w, y, w, h, 3, ink);
         _textC(kFontSmall, xr - w / 2, y + 11, t, fill);
@@ -6741,9 +6765,13 @@ class HubUi {
             _textC(kFontLabel, kx, ky + 5, "K", _c.accent);
         }
         const int16_t tx = x + 38, tw = x + w - 4 - tx;
-        // V1 or V2 at the right (owner, 2026-12-15: old or new at a glance).
-        const int16_t tag = _revTag(d, x + w - 4, y + 3, ink, fill);
+        // V1 or V2 at the right (owner, 2026-12-15: old or new at a glance);
+        // a name that does not fit beside it keeps the room (#629).
         _shortName(d, buf, sizeof(buf));
+        const char* bauart = _bauart(d);
+        const int16_t tagW = bauart ? _w(kFontSmall, bauart) + 12 : 0;
+        const int16_t tag =
+            _w(kFontLabel, buf) <= tw - tagW ? _revTag(d, x + w - 4, y + 3, ink, fill) : 0;
         _fitText(kFontLabel, buf, tw - tag);
         _textL(kFontLabel, tx, y + 15, buf, ink);
         if (d.outdated) _oldDot(x, y + h - 16, w);
@@ -6803,24 +6831,27 @@ class HubUi {
         _fill(x, y, w, h, fill);
         _rect(x, y, w, h, sel ? _c.accent : _pressed(x, y, w, h) ? _c.text : edge);
         _hubGlyph(x + 18, y + h / 2, ink);
-        char buf[24];
+        char buf[24], power[12];
         const int16_t tx = x + 38, tw = x + w - 6 - tx;
+        // The name with the power at the right; below the room's colour and
+        // the role with the word Hub in it (#628), the dot for old firmware
+        // where a device tile has it.
+        _hubPower(d, power, sizeof(power));
+        const int16_t pw = _w(kFontSmall, power);
+        _textR(kFontSmall, x + w - 6, y + 15, power, ink2);
         _shortName(d, buf, sizeof(buf));
-        _fitText(kFontLabel, buf, tw - (d.outdated ? 10 : 0));
+        _fitText(kFontLabel, buf, tw - pw - 6);
         _textL(kFontLabel, tx, y + 15, buf, ink);
-        if (d.outdated) _oldDot(x, y, w);
-        // Below: the room's colour, the role, and the power at the right.
+        if (d.outdated) _oldDot(x, y + h - 16, w);
         int16_t lx = tx;
         if (d.hubHeard && game::room::valid(d.hubColor)) {
             _fill(lx, y + 21, 9, 9, hex565(game::room::screenRgb(d.hubColor)));
             lx += 13;
         }
         const char* role = !d.hubHeard                        ? "Hub"
-                           : d.hubRole == game::kHubRoleTutor ? "Tutor"
-                                                              : "Haupt";
+                           : d.hubRole == game::kHubRoleTutor ? "Tutor-Hub"
+                                                              : "Haupt-Hub";
         _textL(kFontSmall, lx, y + 30, role, ink2);
-        _hubPower(d, buf, sizeof(buf));
-        _textR(kFontSmall, x + w - 6, y + 30, buf, ink2);
         _hit(x, y, w, h, Act::HubDev, i);
     }
 
@@ -6918,9 +6949,10 @@ class HubUi {
         char buf[64], who[28];
         _badge(px + 26, py + 25, 15, *d);
         _shortName(*d, who, sizeof(who));
-        _fitText(kFontTitle, who, pw - 52 - 52 - 30);
+        const int16_t tagW = _bauart(*d) ? _w(kFontSmall, "Bauart V2") + 8 : 0;
+        _fitText(kFontTitle, who, pw - 52 - 52 - tagW);
         const int16_t nx = px + 50 + _textL(kFontTitle, px + 50, py + 36, who, _c.text) + 8;
-        _revTag(*d, nx + _w(kFontSmall, "V2") + 8, py + 18, _c.text2, _c.bg);
+        _revTag(*d, nx + tagW, py + 18, _c.text2, _c.bg, true);
         _cardClose(px + pw - 44, py + 8);
         // Facts: label above value, two columns.
         const int16_t gx = px + 10, gw = (pw - 20 - 8) / 2;
@@ -6952,12 +6984,9 @@ class HubUi {
                            : d->save == 1                    ? "AKKU SPART"
                                                              : "AKKU";
         fact(0, akku, buf, _low(*d) || d->warn ? _c.accent : _c.text, Sheet::None);
-        char path[24];
-        if (_meshPath(v, *d, path, sizeof(path)))
-            snprintf(buf, sizeof(buf), "%d dBm  %s", d->rssi, path);
-        else
-            snprintf(buf, sizeof(buf), "%d dBm", d->rssi);
-        fact(1, "EMPFANG", buf, _c.text, Sheet::None);
+        char path[24] = "";
+        _meshPath(v, *d, path, sizeof(path));
+        _cardSignal(gx + gw + 8, y, gw, d->rssi, _reach(*d), path);
         y += 40;
         char ver[24];
         if (!_version(*d, ver, sizeof(ver))) strlcpy(ver, "–", sizeof(ver));
@@ -7072,6 +7101,26 @@ class HubUi {
         _textL(f, ix, y + 31, t, ink);
     }
 
+    // EMPFANG on a card (#624): bars and a word, the dBm value small at the
+    // label's right; the mesh path behind the word when it fits.
+    void _cardSignal(int16_t x, int16_t y, int16_t w, int8_t rssi, bool heard, const char* path) {
+        static const char* const kWord[5] = {"–", "schwach", "mittel", "gut", "stark"};
+        const uint8_t bars = _bars(rssi, heard);
+        _label(x, y + 14, "EMPFANG");
+        if (!bars) {
+            _textL(kFontBodyBold, x, y + 31, kWord[0], _c.text);
+            return;
+        }
+        char t[12];
+        snprintf(t, sizeof(t), "%d dBm", rssi);
+        _textR(kFontSmall, x + w - 2, y + 14, t, _c.muted);
+        _signal(x, y + 18, rssi, true);
+        int16_t tx = x + 24;
+        tx += _textL(kFontBodyBold, tx, y + 31, kWord[bars], bars == 1 ? _c.accent : _c.text);
+        if (path && path[0] && tx + 6 + _w(kFontSmall, path) <= x + w - 2)
+            _textL(kFontSmall, tx + 6, y + 31, path, _c.muted);
+    }
+
     // A hub's card (owner, 2026-12-15): its role, session, power, signal,
     // firmware and board; Details and Neu starten. A hub has no light, keys
     // or session seat: the devices' actions stay off its card.
@@ -7116,8 +7165,7 @@ class HubUi {
         else
             snprintf(buf, sizeof(buf), "%u %%", d.battery);
         _cardFact(gx, y, gw, "STROM", buf, _c.text, Sheet::None);
-        snprintf(buf, sizeof(buf), "%d dBm", d.rssi);
-        _cardFact(gx + gw + 8, y, gw, "EMPFANG", buf, _c.text, Sheet::None);
+        _cardSignal(gx + gw + 8, y, gw, d.rssi, d.state != HubDev::State::Gone, nullptr);
         y += 40;
         char ver[24];
         if (!_version(d, ver, sizeof(ver))) strlcpy(ver, "–", sizeof(ver));
@@ -7453,9 +7501,9 @@ class HubUi {
     static const char* _boardText(uint8_t board) {
         switch (board) {
             case caps::kBoardBuzzerRev1:
-                return "Buzzerboard Rev 1";
+                return "V1 (Buzzerboard Rev 1)";
             case caps::kBoardBuzzerRev2:
-                return "Buzzerboard Rev 2";
+                return "V2 (Buzzerboard Rev 2)";
             case caps::kBoardHubC5:
                 return "Hub C5";
             case caps::kBoardHubS3:
@@ -7471,7 +7519,7 @@ class HubUi {
         if (!d) return;
         int16_t y = _devSheetHead(*d, "Ausstattung");
         bool known = caps::known(d->ident);
-        _infoRow(y, "Board", known ? _boardText(d->ident.board) : "–", _c.text);
+        _infoRow(y, "Bauart", known ? _boardText(d->ident.board) : "–", _c.text);
         y += 22;
         _label(kPad, y, "SEITENTASTEN");
         if (known && d->ident.board == caps::kBoardBuzzerRev1) {
@@ -7978,29 +8026,45 @@ class HubUi {
                        (uint8_t)Kb::HubName);
             y += kRowStep;
         }
-        {
-            // Several hubs (docs/hub.md): tap to change; a hub that runs its
-            // own session stays main hub until it ends.
-            bool change = tutor || !v.roleLock;
-            if (!change)
-                strlcpy(buf, "Haupt-Hub (Sitzung)", sizeof(buf));
-            else if (!tutor && v.tutors)
-                snprintf(buf, sizeof(buf), "Haupt-Hub, %u Tutor", v.tutors);
+        if (tutor || !v.roleLock) {
+            // Several hubs (docs/hub.md): a button switches the role after a
+            // confirmation, with what the other role does below it (#627).
+            if (!tutor && v.tutors)
+                snprintf(buf, sizeof(buf),
+                         v.tutors == 1 ? "Haupt-Hub, 1 Tutor-Hub" : "Haupt-Hub, %u Tutor-Hubs",
+                         v.tutors);
             else if (!tutor && v.ownRoom && v.roomCount)
                 strlcpy(buf, "Haupt-Hub, eigener Raum", sizeof(buf));
             else
                 strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
-            Hit* h = _choiceRow(y, "ROLLE", buf, _c.text, RowIcon::Pencil, change, Act::Confirm);
-            if (h)
-                h->cmd = _cmd(HubCmd::Kind::Role, tutor ? game::kHubRoleMain : game::kHubRoleTutor);
+            const int16_t rh = kRowH + 38, bw = 108, bx = W - kPad - 4 - bw;
+            _panel(kPad, y, W - 2 * kPad, rh);
+            _label(kPad + 12, y + 17, "ROLLE");
+            const int16_t avail = bx - 5 - (kPad + 12);
+            const AaFont& f = _w(kFontBodyBold, buf) <= avail ? kFontBodyBold : kFontSmall;
+            _fitText(f, buf, avail);
+            _textL(f, kPad + 12, y + 34, buf, _c.text);
+            _confirmButton(
+                bx, y + 5, bw, 30, tutor ? "Zum Haupt-Hub" : "Zum Tutor-Hub", Btn::Secondary,
+                _cmd(HubCmd::Kind::Role, tutor ? game::kHubRoleMain : game::kHubRoleTutor));
+            _wrap(kFontSmall, kPad + 12, y + 56, W - 2 * kPad - 24, 17,
+                  tutor ? "Ein Haupt-Hub startet die Sitzungen. Je Raum gibt es nur einen."
+                        : "Ein Tutor-Hub zeigt und steuert die Sitzung des Haupt-Hubs.",
+                  _c.muted);
+            y += rh + 6;
+        } else {
+            // A hub that runs its own session stays main hub until it ends.
+            _choiceRow(y, "ROLLE", "Haupt-Hub (Sitzung)", _c.text, RowIcon::Pencil, false,
+                       Act::Confirm);
             y += kRowStep;
         }
         if (v.joinAvailable) {
-            // The network key (owner, 2026-12-08: set up at the hub).
-            size_t l = v.joinKeyed ? snprintf(buf, sizeof(buf), "%02x%02x", v.netId[0], v.netId[1])
-                                   : strlcpy(buf, "fehlt", sizeof(buf));
-            if (v.session && l < sizeof(buf))
-                snprintf(buf + l, sizeof(buf) - l, ", Kanal %u", v.channel);
+            // The network key (owner, 2026-12-08: set up at the hub) and the
+            // radio channel, also outside a session (#626).
+            size_t l = v.joinKeyed
+                           ? snprintf(buf, sizeof(buf), "Netz %02x%02x", v.netId[0], v.netId[1])
+                           : strlcpy(buf, "fehlt", sizeof(buf));
+            if (l < sizeof(buf)) snprintf(buf + l, sizeof(buf) - l, ", Kanal %u", v.channel);
             _choiceRow(y, "FUNKNETZ", buf, v.joinKeyed ? _c.text : _c.accent,
                        v.joinKeyed ? RowIcon::Pencil : RowIcon::Plus, true, Act::Sheet,
                        (uint8_t)Sheet::Net);
@@ -8081,10 +8145,11 @@ class HubUi {
         y += 66;
         _roomColorRow(v, y);
         y += 56;
-        // The radio's numbers, for a look when something hakt.
-        size_t l = snprintf(buf, sizeof(buf), "Kanal %u", v.channel);
-        if (_mesh) l += snprintf(buf + l, sizeof(buf) - l, ", %+d dBm", _mesh->txDbm());
-        _infoRow(y, "Funk", buf, _c.text);
+        // The radio's numbers, for a look when something hakt; the channel
+        // stands at FUNKNETZ on the page Hub when that row is there (#626).
+        size_t l = v.joinAvailable ? 0 : snprintf(buf, sizeof(buf), "Kanal %u", v.channel);
+        if (_mesh) snprintf(buf + l, sizeof(buf) - l, "%s%+d dBm", l ? ", " : "", _mesh->txDbm());
+        if (l || _mesh) _infoRow(y, "Funk", buf, _c.text);
         if (v.session) {
             snprintf(buf, sizeof(buf), "%lu / %lu", (unsigned long)v.rxFrames,
                      (unsigned long)v.txFrames);

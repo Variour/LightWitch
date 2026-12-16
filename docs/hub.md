@@ -61,11 +61,12 @@ The screen has three tabs:
 
 The logo at the top right sits on a gear (owner, 2026-12-12): a tap opens
 Einstellungen, everything of the hub itself. Page "Hub": Name, Rolle
-([Several hubs](#several-hubs)), Funknetz ([Set up the network](#set-up-the-network)),
+([Several hubs](#several-hubs)), Funknetz with the network and the radio
+channel ("Netz 57e5, Kanal 6"; [Set up the network](#set-up-the-network)),
 Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
 mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
 display brightness (kept after a restart), Figuren (Fest or Wählen),
-Raumfarbe ([Rooms](#rooms)) and the radio's channel.
+Raumfarbe ([Rooms](#rooms)) and the radio's transmit power.
 Einstellungen hang from the gear (owner, 2026-12-15): the gear turns amber,
 an amber band runs under the header in place of the strip and the tabs give
 way, also for the sheets opened from there (Funknetz, Name, Rolle). The
@@ -564,16 +565,18 @@ The console does the same with `core offer` over the cable.
 ## Devices
 
 The Geräte tab shows every device as a tile (owner, 2026-12-15): its
-figure's colour and pictogram, its name, V1 or V2 for its board (Rev 1 or
-Rev 2), and below the runtime left, the percent, LÄDT, VOLL or USB, or what
-is up with it (fehlt, nicht dabei, geparkt). A low battery or fehlt stands
+figure's colour and pictogram, its name, V1 or V2 for its Bauart (board
+Rev 1 or Rev 2; left out when the name needs the room), and below the
+runtime left, the percent, LÄDT, VOLL or USB, or what is up with it (fehlt,
+nicht dabei, geparkt). A low battery or fehlt stands
 on a dark ground. Out of reach or outside the session the colour fades; a
 teacher's pictogram has a ring; an amber dot marks old firmware. Fourteen
 tiles fit on a page; more page with the arrows.
 
-Tap a device for its card over the page: state, role, battery, signal,
-firmware and Lage, then its buttons. The cross or a tap beside the card
-closes it.
+Tap a device for its card over the page: its Bauart ("Bauart V2"), state,
+role, battery, signal (bars and stark, gut, mittel or schwach, the dBm
+small beside the label), firmware and Lage, then its buttons. The cross or
+a tap beside the card closes it.
 
 | Button | The device |
 |---|---|
@@ -589,7 +592,7 @@ closes it.
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
 | Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
-| Mehr > Ausstattung | its board; on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
+| Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
 | Mehr > Ladeziel | charges to about 80 % or full, with how long a full charge lasts in a session; outside a session |
 | Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
@@ -599,8 +602,9 @@ the hub knows (its own or one a device reports) or reports none ("vor
 1.0"); its card shows the version. With outdated devices Alle Geräte shows
 "Alle aktualisieren": after a confirmation each outdated device and hub
 fetches the newest version over WLAN (from its PR for a PR build, else the
-latest release) and restarts, and then the hub updates itself. Use it
-outside a session.
+latest release) and restarts, and then the hub updates itself when it is
+older. The confirmation names a single device and mentions the hub only
+when it is older (#623). Use it outside a session.
 
 To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
 anonymous devices ask their player, and only a press on that device makes
@@ -671,8 +675,9 @@ laptop the console reads the roles from the bridge (`player.set`,
 ## Several hubs
 
 One hub leads, the others read along. Each hub has a role, kept over
-restarts. Set it in Einstellungen: tap the row "Rolle". With a second main
-hub in reach, the Sitzung tab offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
+restarts. Set it in Einstellungen: the row "Rolle" has "Zum Tutor-Hub" (or
+"Zum Haupt-Hub") with what that role does below, and asks before it
+switches (#627). With a second main hub in reach, the Sitzung tab offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
 and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
 | Role | What it does |
@@ -686,8 +691,9 @@ left and the logo in ink. A main hub keeps the dark header.
 
 Geräte lists the other hubs first, square tiles of their own: a main hub
 black with a blue frame, a tutor hub white with a black frame (owner,
-2026-12-15), each with its room's colour, its role and its power (percent
-of its cell, or Kabel). A hub's card shows its role, session, power,
+2026-12-15), each with its name and its power (percent of its cell, or
+Kabel), below its room's colour and its role with the word Hub in it
+(Haupt-Hub, Tutor-Hub; #628). A hub's card shows its role, session, power,
 signal, firmware and board, with Details and Neu starten; a main hub in its
 session does not restart from another hub. A hub's role changes at that
 hub only: Einstellungen, Rolle.
@@ -774,7 +780,7 @@ wall.
   von …" (same room: this hub becomes that hub's tutor hub and follows only
   it) and "Eigener Raum" (another room: this hub keeps its own room, kept
   over restarts, and takes a colour no other room in reach has). Hub, Rolle
-  shows "Haupt-Hub · eigener Raum". Making the hub a tutor hub ends its own
+  shows "Haupt-Hub, eigener Raum". Making the hub a tutor hub ends its own
   room.
 - **Where a device plays.** While another room runs a session in reach,
   each main hub sends its members, and the other hub shows such a device as
