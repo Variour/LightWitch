@@ -458,7 +458,8 @@ offered and passed over, or taken back while open, stays open.
 
 The level switch stays on the question page and applies from the next
 question. The number in a category counts the questions not yet played at
-this level; a grey category has none at this level.
+this level; a grey category has none at this level ("Grau: Kategorie ohne
+Kinderfragen."). A name too long for its cell takes the small type.
 
 The hub plays the mechanics `quiz`, `wahr-falsch` and `schaetzen` of the
 levels (`stufe`) `familie` and `standard`, without the themes religion,
@@ -611,6 +612,14 @@ fetches the newest version over WLAN (from its PR for a PR build, else the
 latest release) and restarts, and then the hub updates itself when it is
 older. The confirmation names a single device and mentions the hub only
 when it is older (#623). Use it outside a session.
+
+The row for the update stays in Alle Geräte (#623): a single outdated
+device by name ("Hummer veraltet"), more as a number, each with the new
+version. While devices update it says "Hummer wird aktualisiert" or "2
+Geräte werden aktualisiert" and the button goes. An outdated device out of
+reach shows "nicht erreichbar"; with none outdated the row says "Alle
+aktuell" and the version. The count at the top of Geräte names a single
+outdated device where it fits ("1 veraltet: Hummer").
 
 To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
 anonymous devices ask their player, and only a press on that device makes

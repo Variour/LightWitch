@@ -4925,9 +4925,11 @@ class HubUi {
         strlcpy(buf, label, sizeof(buf) - 3);
         _fitText(kFontLabel, buf, tw, 1);
         _label(ix, y + 17, buf, labelInk);
+        // A value too long for its room takes the small type (#629).
         strlcpy(buf, value, sizeof(buf) - 3);
-        _fitText(kFontBodyBold, buf, tw);
-        _textL(kFontBodyBold, ix, y + 34, buf, valueInk);
+        const AaFont& vf = _w(kFontBodyBold, buf) <= tw ? kFontBodyBold : kFontSmall;
+        _fitText(vf, buf, tw);
+        _textL(vf, ix, y + 34, buf, valueInk);
         _tri(x + w - 11, y + kRowH / 2, 1, 7, _c.muted);
         return _hit(x, y, w, kRowH, act, arg);
     }
@@ -6355,7 +6357,7 @@ class HubUi {
             if (v.quizCats[i].total && !v.quizCats[i].open) allPlayed = true;
         }
         _textL(kFontSmall, kPad, kBodyY + 106 + dy,
-               kinderEmpty ? "Grau: in der Kategorie gibt es keine Kinderfragen."
+               kinderEmpty ? "Grau: Kategorie ohne Kinderfragen."
                : allPlayed ? "Bei 0 ist alles gespielt, Antippen gibt frei."
                : v.quizOn  ? "Antippen wählt, woher die Fragen kommen."
                            : "Antippen startet das Quiz. Zahl = neue Fragen",
@@ -6422,17 +6424,14 @@ class HubUi {
         if (pages > 1) _pager(py, 36, _quizPage, pages, Act::QuizPage);
     }
 
-    // A category's name, cut to the cell.
+    // A category's name in the cell: in the small type when it is too
+    // long, cut with "…" only when even that does not fit (#629).
     void _cellName(const char* src, int16_t x, int16_t y, int16_t maxW, uint16_t col) {
         char name[40];
-        strlcpy(name, src, sizeof(name));
-        while (name[0] && _w(kFontLabel, name) > maxW) {
-            size_t l = strlen(name);
-            do l--;
-            while (l > 0 && ((uint8_t)name[l] & 0xC0) == 0x80);
-            name[l] = 0;
-        }
-        _textL(kFontLabel, x, y, name, col);
+        strlcpy(name, src, sizeof(name) - 3);
+        const AaFont& f = _w(kFontLabel, name) <= maxW ? kFontLabel : kFontSmall;
+        _fitText(f, name, maxW);
+        _textL(f, x, y, name, col);
     }
 
     // Tapping a category: start the quiz with it, pick it in a running quiz,
@@ -6705,6 +6704,28 @@ class HubUi {
     static constexpr uint16_t kHubBlack = 0x0000, kHubWhite = 0xFFFF;
     static constexpr uint16_t kHubBlue = hex565(0x3d5fb6);
 
+    // The update of the outdated devices (#623): how many are outdated and
+    // how many of them update now, with the first one's name.
+    struct UpdState {
+        uint16_t outdated = 0, updating = 0, gone = 0;  // gone: outdated, out of reach
+        char first[20] = "", firstUpd[20] = "", firstGone[20] = "";
+    };
+    UpdState _updState(const HubView& v) const {
+        UpdState u;
+        for (uint8_t i = 0; i < v.devCount + v.hubCount; i++) {
+            const HubDev& d = i < v.devCount ? v.dev[i] : v.hubs[i - v.devCount];
+            if (!d.outdated) continue;
+            if (d.state == HubDev::State::Gone) {
+                if (!u.gone++) _shortName(d, u.firstGone, sizeof(u.firstGone));
+                continue;
+            }
+            if (!u.outdated++) _shortName(d, u.first, sizeof(u.first));
+            if (d.state == HubDev::State::Updating && !u.updating++)
+                _shortName(d, u.firstUpd, sizeof(u.firstUpd));
+        }
+        return u;
+    }
+
     // The title, Alle Geräte and the counts as words with room between them
     // (no dots as separators). "veraltet" opens Alle Geräte, where they get
     // the update. Returns the y where the tiles start.
@@ -6753,8 +6774,15 @@ class HubUi {
             part(buf, _c.text2);
         }
         if (v.outdated) {
+            // One by name where it fits: "1 veraltet: Hummer" (#623).
             const int16_t x0 = x;
+            const UpdState u = _updState(v);
             snprintf(buf, sizeof(buf), "%u veraltet", v.outdated);
+            if (v.outdated == 1 && u.first[0]) {
+                char named[40];
+                snprintf(named, sizeof(named), "1 veraltet: %s", u.first);
+                if (x + _w(kFontSmall, named) <= W - kPad) strlcpy(buf, named, sizeof(buf));
+            }
             part(buf, _c.accent);
             _hit(x0 - 8, y - 18, x - x0, 26, Act::Sheet, (uint8_t)Sheet::DevAll);
         }
@@ -7886,23 +7914,57 @@ class HubUi {
         _teacherTile(v, kPad, y, half);
         _powerTile(v, kPad + half + 8, y, half);
         y += kRowStep;
-        if (v.outdated) {
+        {
             // Every outdated device to the newest version the hub knows,
-            // outside a session (devices take updates only there).
+            // outside a session (devices take updates only there). The row
+            // stays when all are current, so nothing below moves; while
+            // devices update it says so, and the button goes (#623).
             char nv[24];
             fwver::format(v.newest, nv, sizeof(nv));
-            snprintf(buf, sizeof(buf), v.outdated == 1 ? "1 Gerät veraltet" : "%u Geräte veraltet",
-                     v.outdated);
-            _textL(kFontBodyBold, kPad, y + 18, buf, _c.accent);
-            snprintf(buf, sizeof(buf), "neu: %s", nv);
-            _textL(kFontSmall, kPad, y + 35, buf, _c.muted);
+            const UpdState u = _updState(v);
             fwver::Channel ch = fwver::channelOf(v.newest);
             bool can = !v.session && (ch == fwver::Channel::Release || ch == fwver::Channel::Pr);
-            int16_t bw = 152, bx = W - kPad - bw;
-            if (can)
+            const bool offer = u.outdated && !u.updating;
+            const int16_t bw = 152, bx = W - kPad - bw;
+            const int16_t tw = (offer ? bx - 8 : W - kPad) - kPad;
+            uint16_t ink = _c.accent;
+            const char* sub = "neu";  // before the version; nullptr: out of reach
+            if (u.updating == 1) {
+                snprintf(buf, sizeof(buf), "%s wird aktualisiert", u.firstUpd);
+                ink = _c.text;
+            } else if (u.updating) {
+                snprintf(buf, sizeof(buf), "%u Geräte werden aktualisiert", u.updating);
+                ink = _c.text;
+            } else if (u.outdated == 1 && u.first[0]) {
+                snprintf(buf, sizeof(buf), "%s veraltet", u.first);
+            } else if (u.outdated) {
+                snprintf(buf, sizeof(buf), "%u Geräte veraltet", u.outdated);
+            } else if (u.gone == 1 && u.firstGone[0]) {
+                snprintf(buf, sizeof(buf), "%s veraltet", u.firstGone);
+                ink = _c.text2;
+                sub = nullptr;
+            } else if (u.gone) {
+                snprintf(buf, sizeof(buf), "%u Geräte veraltet", u.gone);
+                ink = _c.text2;
+                sub = nullptr;
+            } else {
+                strlcpy(buf, "Alle aktuell", sizeof(buf));
+                ink = _c.text2;
+                sub = "Stand";
+            }
+            const AaFont& f = _w(kFontBodyBold, buf) <= tw ? kFontBodyBold : kFontSmall;
+            _fitText(f, buf, tw);
+            _textL(f, kPad, y + 18, buf, ink);
+            if (sub)
+                snprintf(buf, sizeof(buf), "%s: %s", sub, nv);
+            else
+                strlcpy(buf, "nicht erreichbar", sizeof(buf));
+            _fitText(kFontSmall, buf, tw);
+            _textL(kFontSmall, kPad, y + 35, buf, _c.muted);
+            if (offer && can)
                 _confirmButton(bx, y + 4, bw, 36, "Alle aktualisieren", Btn::Primary,
                                _cmd(HubCmd::Kind::UpdateAll));
-            else
+            else if (offer)
                 _button(bx, y + 4, bw, 36,
                         v.session ? "Erst nach der Sitzung" : "Alle aktualisieren", Btn::Off,
                         Act::Cmd);
