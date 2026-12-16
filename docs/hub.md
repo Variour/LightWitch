@@ -151,9 +151,9 @@ in every round, as in the bridge's lines.
    answered. The ring is one closed ring as on the buzzer: it runs down
    with the time, else it fills with the share that answered; in an
    anonymous Auswahl it shows the counts so far in the answers' colours.
-   Its outer half carries fine radial lines like a knurled edge, its inner
-   half stays a whole band (owner, 2026-12-16). The count and its word
-   stand close together, centred in the ring.
+   It carries 48 radial lines between a thin whole edge inside and
+   outside (owner, 2026-12-16). The count stands in the title type with
+   its word close below, centred in the ring.
    The answers sit around it as on the cross: up above, down below, right
    and left beside it, each with its key and its count. Where the round
    shows who answered, their figures gather at their answer, nearest to the

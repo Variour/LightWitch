@@ -3066,21 +3066,21 @@ class HubUi {
         _texture(cx, cy, rOut, rIn);
     }
 
-    // The ring's texture (owner, 2026-12-16: "visuell spannender"): fine
-    // radial lines on the outer half, like a knurled edge; the inner half
-    // stays a whole band, so the ring never reads as segments.
+    // The ring's texture (owner, 2026-12-16: "visuell spannender", radial
+    // and coarse): 48 radial lines 2 px wide across the ring, a thin edge
+    // left whole inside and outside, so the ring still reads as one.
     void _texture(int16_t cx, int16_t cy, int16_t rOut, int16_t rIn) {
-        const float tau = 6.2831853f, n = 120, mid = rIn + (rOut - rIn) * 0.5f;
+        const float tau = 6.2831853f, n = 48, half = 1.0f;
         for (int16_t y = cy - rOut; y <= cy + rOut; y++)
             for (int16_t x = cx - rOut; x <= cx + rOut; x++) {
                 const float dx = x - cx, dy = y - cy, r = sqrtf(dx * dx + dy * dy);
-                if (r < mid || r > rOut - 0.8f) continue;
+                if (r < rIn + 1.3f || r > rOut - 1.3f) continue;
                 float t = (atan2f(dy, dx) / tau + 0.5f) * n;
                 t -= floorf(t);
                 const float d = fabsf(t - 0.5f) * tau * r / n;  // px from the line
-                float a = 1.2f - d * 1.6f;
+                float a = half + 0.5f - d;
                 a = a < 0 ? 0 : a > 1 ? 1 : a;
-                if (a > 0) _blend(x, y, _c.bg, (uint8_t)(a * 8));
+                if (a > 0) _blend(x, y, _c.bg, (uint8_t)(a * 6));
             }
     }
 
@@ -5806,15 +5806,15 @@ class HubUi {
         return _countIn(cx, cy, r, buf, word, wc);
     }
 
-    // A count in a ring of radius r (owner, 2026-12-16): the number and the
-    // word below it close together as one block, centred in the ring and
-    // 2 px higher, where the eye puts the middle. An empty word keeps its
-    // line for what the caller draws there. Returns that line's baseline.
-    int16_t _countIn(int16_t cx, int16_t cy, int16_t r, const char* num, const char* word,
+    // A count in a ring (owner, 2026-12-16): the number in the title type
+    // and the word below it close together as one block, centred in the
+    // ring. An empty word keeps its line for what the caller draws there.
+    // Returns that line's baseline.
+    int16_t _countIn(int16_t cx, int16_t cy, int16_t, const char* num, const char* word,
                      uint16_t wc) {
-        const AaFont& nf = _w(kFontNum, num) <= 2 * (r - 10) ? kFontNum : kFontTitle;
+        const AaFont& nf = kFontTitle;
         const int16_t nh = AaText::capHeight(nf), wh = word ? AaText::capHeight(kFontSmall) : 0;
-        const int16_t gap = word ? 5 : 0, top = cy - (nh + gap + wh + 1) / 2 - 2;
+        const int16_t gap = word ? 5 : 0, top = cy - (nh + gap + wh + 1) / 2;
         _textC(nf, cx, top + nh, num, _c.text);
         const int16_t wy = top + nh + gap + wh;
         if (word && word[0]) _textC(kFontSmall, cx, wy, word, wc);
