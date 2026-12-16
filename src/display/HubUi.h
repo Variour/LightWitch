@@ -568,6 +568,7 @@ class HubUi {
         Operate,   // Bedienen: who moves the session on between rounds (#573)
         Mesh,      // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
         PlanPick,  // Regie > + Eigene Frage: the Kategorien, to the flow's end
+        LogHelp,   // Protokoll > Auswertung: how the log comes about and how to open it (#622)
     };
 
     enum class Act : uint8_t {
@@ -600,7 +601,7 @@ class HubUi {
         CallOk,    // main hub: the tutor hub's call was seen
         SetInfo,   // a: index in HubView::settings; opens its explanation
         SetsPage,  // a: page of Einstellungen (0 Hub, 1 Anzeige)
-        Results,   // the sessions of the picked group, to delete (Sitzung)
+        Log,       // Protokoll: the sessions of the picked group (Sitzung, #622)
         HubDev,    // a: index in HubView::hubs; opens its card
         PlanSel,   // a: index in HubView::plan, its row shows Früher, Später, Entfernen
     };
@@ -1275,7 +1276,14 @@ class HubUi {
                     _page = Page::Live;
                     _drop = 0;
                 }
-                if (h.cmd.kind == HubCmd::Kind::GroupPick) _closeSheet();
+                if (h.cmd.kind == HubCmd::Kind::GroupPick) {
+                    _closeSheet();
+                    // Picked from Protokoll: its list follows the group (#622).
+                    if (_sheet == Sheet::Sessions) {
+                        _push(_cmd(HubCmd::Kind::Sessions, h.cmd.a));
+                        _sessPage = 0;
+                    }
+                }
                 // A deleted group: back to the list.
                 if (h.cmd.kind == HubCmd::Kind::GroupDelete && _sheet == Sheet::GroupEdit)
                     _closeSheet();
@@ -1351,8 +1359,8 @@ class HubUi {
             case Act::SetsPage:
                 _setsPage = h.a;
                 return;
-            case Act::Results:
-                // "Ergebnisse löschen" on Sitzung (owner, 2026-12-12): the
+            case Act::Log:
+                // "Protokoll" on Sitzung (owner, 2026-12-16, #622): the
                 // picked group's sessions, each with what it played.
                 _push(_cmd(HubCmd::Kind::Sessions, v.groupAt >= 0 ? (uint8_t)v.groupAt : 0xFF));
                 _sessPage = 0;
@@ -2516,6 +2524,9 @@ class HubUi {
                 break;
             case Sheet::Sessions:
                 _drawSessions(v);
+                break;
+            case Sheet::LogHelp:
+                _drawLogHelp(v);
                 break;
             case Sheet::Keyboard:
                 _drawKeyboard(v);
@@ -4490,17 +4501,23 @@ class HubUi {
                        (uint8_t)Kb::Rename);
             y += kRowStep;
         }
-        // Sessions: how many, the newest one's date.
+        // Protokoll (#622): how many sessions, the newest one's day.
         if (!v.sessListed) {
             strlcpy(val, "werden gelesen …", sizeof(val));
         } else if (!v.sessTotal) {
-            strlcpy(val, "keine", sizeof(val));
+            strlcpy(val, "keine Sitzung", sizeof(val));
         } else {
             char when[40], what[8];
             _sessLabel(v.sessName[0], when, sizeof(when), what, sizeof(what));
-            snprintf(val, sizeof(val), "%u, zuletzt %s", v.sessTotal, when);
+            // The day without the year and time: "15.12."
+            if (char* comma = strchr(when, ',')) *comma = 0;
+            if (strlen(when) == 10 && when[2] == '.' && when[5] == '.') when[6] = 0;
+            if (v.sessTotal == 1)
+                snprintf(val, sizeof(val), "1 Sitzung, zuletzt %s", when);
+            else
+                snprintf(val, sizeof(val), "%u Sitzungen, zuletzt %s", v.sessTotal, when);
         }
-        _choiceRow(y, "SITZUNGEN", val, v.sessTotal ? _c.text : _c.muted, RowIcon::Pencil,
+        _choiceRow(y, "PROTOKOLL", val, v.sessTotal ? _c.text : _c.muted, RowIcon::Pencil,
                    v.sessListed && v.sessTotal, Act::Sheet, (uint8_t)Sheet::Sessions);
         y += kRowStep;
         // Subgroups: the levels right inside, adding one.
@@ -4582,40 +4599,73 @@ class HubUi {
         strlcpy(what + at, rest, ml - at);
     }
 
-    // A group's sessions, newest first; tapping one deletes it after a
-    // confirmation, and its questions count as not played again.
+    // Protokoll (#622): a group's sessions, newest first; the bin deletes one
+    // after a confirmation, and its questions count as not played again.
+    // Opened from Sitzung the group can change here; from a group's sheet
+    // it stays that group. Below: how to get to the file.
     void _drawSessions(const HubView& v) {
         if (_groupSheetsGone(v)) return _drawPage(v);
         char buf[96], when[40], what[96], path[HubGroups::kPathLen];
-        _title("Sitzungen", true);
-        // The group, and how the list works.
-        _levelPath(v, v.sessListed ? v.sessLevel : -1, path, sizeof(path));
-        const char* hint = v.sessListed && v.sessCount ? ": neueste zuerst, Antippen löscht" : "";
-        _groupFit(kFontSmall, path, buf, sizeof(buf) - 3, W - 2 * kPad - _w(kFontSmall, hint));
-        int16_t bw = _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
-        _textL(kFontSmall, kPad + bw, kBodyY + 60, hint, _c.muted);
+        _title("Protokoll", true);
+        const bool fromGroup = _depth && _stack[_depth - 1] == Sheet::GroupEdit;
+        // The group, changeable unless a group's sheet opened the list.
+        int16_t y = kBodyY + 54;
+        {
+            const bool change = !fromGroup && v.groupCard;
+            const bool down = change && _pressed(kPad, y, W - 2 * kPad, kRowH);
+            _levelPath(v, v.sessListed ? v.sessLevel : v.groupAt, path, sizeof(path));
+            _panel(kPad, y, W - 2 * kPad, kRowH, down);
+            _folder(kPad + 10, y + 12, path[0] ? _c.text2 : _c.grey);
+            _label(kPad + 42, y + 17, "GRUPPE");
+            _groupFit(kFontBodyBold, path, buf, sizeof(buf) - 3, W - 2 * kPad - 42 - 48);
+            _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
+            if (change) {
+                _rowButton(W - kPad - 5, y + kRowH / 2, RowIcon::Pencil, down);
+                _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Group);
+            }
+        }
+        // How to get to the file, at the foot of every state.
+        const int16_t helpY = kTabY - kRowH - 6;
+        {
+            const bool down = _pressed(kPad, helpY, W - 2 * kPad, kRowH);
+            _panel(kPad, helpY, W - 2 * kPad, kRowH, down);
+            _textL(kFontBodyBold, kPad + 12, helpY + 26, "So kommst du an die Auswertung", _c.text);
+            _tri(W - kPad - 11, helpY + kRowH / 2, 1, 7, _c.muted);
+            _hit(kPad, helpY, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::LogHelp);
+        }
+        const int16_t textY = y + kRowH + 30;
         if (!v.groupCard) {
-            _textL(kFontBody, kPad, kBodyY + 96, _noCard(v), _c.text);
+            _textL(kFontBody, kPad, textY, _noCard(v), _c.text);
             return;
         }
         if (!v.sessListed) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Werden gelesen …", _c.muted);
+            _textL(kFontBody, kPad, textY, "Werden gelesen …", _c.muted);
             return;
         }
         if (!v.sessCount) {
-            _textL(kFontBody, kPad, kBodyY + 96, "Keine Sitzungen in dieser Gruppe.", _c.text2);
+            _textL(kFontBody, kPad, textY, "Noch keine Sitzung in dieser Gruppe.", _c.text2);
+            _wrap(kFontSmall, kPad, textY + 24, W - 2 * kPad, 18,
+                  "Der Hub schreibt jede Sitzung von selbst mit, sobald sie läuft.", _c.muted);
             return;
         }
-        const int16_t top = kBodyY + 70, rowH = 50, step = 54;
-        const uint8_t perPage = 4;
+        const int16_t top = y + kRowH + 26, rowH = 46, step = 50;
+        const uint8_t perPage = 3;
         uint8_t pages = (uint8_t)((v.sessCount + perPage - 1) / perPage);
         if (_sessPage >= pages) _sessPage = pages - 1;
+        // The hint; on the last page the older ones the hub does not list.
+        if (v.sessTotal > v.sessCount && _sessPage + 1 == pages)
+            snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Rechner.",
+                     v.sessTotal - v.sessCount);
+        else
+            strlcpy(buf, "Der Papierkorb löscht nach Rückfrage.", sizeof(buf));
+        _textL(kFontSmall, kPad, top - 8, buf, _c.muted);
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t i = (uint8_t)(_sessPage * perPage + k);
             if (i >= v.sessCount) break;
-            int16_t y = top + k * step;
-            bool down = _pressed(kPad, y, W - 2 * kPad, rowH);
-            _panel(kPad, y, W - 2 * kPad, rowH, down);
+            int16_t ry = top + k * step;
+            const int16_t bx = W - kPad - 48;
+            bool down = _pressed(bx, ry, 48, rowH);
+            _panel(kPad, ry, W - 2 * kPad, rowH, false);
             _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
             // The catalog questions it played: free again once deleted.
             int16_t qw = 0;
@@ -4623,24 +4673,57 @@ class HubUi {
                 snprintf(buf, sizeof(buf), v.sessPlayed[i] == 1 ? "1 Quizfrage" : "%u Quizfragen",
                          v.sessPlayed[i]);
                 qw = _w(kFontSmall, buf) + 8;
-                _textR(kFontSmall, W - kPad - 48, y + 22, buf, _c.text2);
+                _textR(kFontSmall, bx, ry + 20, buf, _c.text2);
             }
             strlcpy(buf, when, sizeof(buf) - 3);
-            _fitText(kFontBodyBold, buf, W - 2 * kPad - 12 - 48 - qw);
-            _textL(kFontBodyBold, kPad + 12, y + 22, buf, _c.text);
-            _fitText(kFontSmall, what, W - 2 * kPad - 12 - 48);
-            _textL(kFontSmall, kPad + 12, y + 41, what, _c.muted);
-            _rowButton(W - kPad - 5, y + rowH / 2, RowIcon::Trash, down);
-            Hit* h = _hit(kPad, y, W - 2 * kPad, rowH, Act::Confirm);
+            _fitText(kFontBodyBold, buf, bx - kPad - 12 - qw);
+            _textL(kFontBodyBold, kPad + 12, ry + 20, buf, _c.text);
+            _fitText(kFontSmall, what, bx - kPad - 12);
+            _textL(kFontSmall, kPad + 12, ry + 38, what, _c.muted);
+            // Only the bin deletes (#622): the row itself does nothing.
+            _rowButton(W - kPad - 5, ry + rowH / 2, RowIcon::Trash, down);
+            Hit* h = _hit(bx, ry, 48, rowH, Act::Confirm);
             if (h) h->cmd = _cmd(HubCmd::Kind::SessionDelete, v.sessSerial, i);
         }
-        int16_t py = top + perPage * step + 2;
-        if (pages > 1) _pager(py, 36, _sessPage, pages, Act::SessPage);
-        if (v.sessTotal > v.sessCount && _sessPage + 1 == pages) {
-            snprintf(buf, sizeof(buf), "Dazu %u ältere, am Rechner im Ordner sitzungen.",
-                     v.sessTotal - v.sessCount);
-            _textL(kFontSmall, kPad, kTabY - 10, buf, _c.muted);
-        }
+        if (pages > 1) _pager(top + perPage * step, 36, _sessPage, pages, Act::SessPage);
+    }
+
+    // Protokoll > Auswertung (owner, 2026-12-16, #622): how the hub writes
+    // the log and where a computer finds it for the listed group.
+    void _drawLogHelp(const HubView& v) {
+        char path[HubGroups::kPathLen], buf[HubGroups::kPathLen + 24];
+        _title("Auswertung", true);
+        int16_t y = kBodyY + 72;
+        _label(kPad, y, "SO ENTSTEHT DAS PROTOKOLL");
+        y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
+                  "Der Hub schreibt jede Sitzung von selbst mit, auch ohne Laptop: je Runde eine "
+                  "Zeile mit Antworten und Ergebnis, bei anonymen Runden nur Summen. Die Sitzung "
+                  "kommt zur Gruppe, die beim Start gewählt ist.",
+                  _c.text2);
+        y += 14;
+        _label(kPad, y, "SO KOMMST DU AN DIE AUSWERTUNG");
+#if defined(FEATURE_USB_DRIVE) && FEATURE_USB_DRIVE
+        const char* how =
+            "Jede Sitzung ist ein Ordner mit der Datei protokoll.csv, die Excel und Numbers "
+            "öffnen. Laptop per USB anstecken und „An Laptop“ tippen. Im Laufwerk liegen die "
+            "Ordner hier:";
+#else
+        const char* how =
+            "Jede Sitzung ist ein Ordner mit der Datei protokoll.csv, die Excel und Numbers "
+            "öffnen. Die SD-Karte in einen Kartenleser am Laptop stecken. Dort liegen die Ordner "
+            "hier:";
+#endif
+        y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18, how, _c.text2);
+        // The listed level's folder; the picked one before the list came.
+        _levelPath(v, v.sessListed ? v.sessLevel : v.groupAt, path, sizeof(path));
+        if (path[0])
+            snprintf(buf, sizeof(buf), "gruppen/%s/sitzungen", path);
+        else
+            strlcpy(buf, "sitzungen", sizeof(buf));
+        const AaFont& f = _w(kFontBodyBold, buf) <= W - 2 * kPad ? kFontBodyBold : kFontSmall;
+        _fitText(f, buf, W - 2 * kPad);
+        _textL(f, kPad, y + 8, buf, _c.text);
+        _laptopCard(v, kTabY - kRowH - 6);
     }
 
     // ── Keyboard: names for groups ───────────────────────────────────────────
@@ -5164,7 +5247,7 @@ class HubUi {
             int16_t y = kBodyY + 192;
             if (_powerWarn(v, y)) y += kRowStep;
             if (_laptopCard(v, y)) y += kRowStep;
-            if (y + kRowH < by) _resultsTile(v, y);
+            if (y + kRowH < by) _logTile(v, y);
             _cmdButton(kPad, by, W - 2 * kPad, 56, "Hier am Hub starten", Btn::Secondary,
                        _cmd(HubCmd::Kind::SessionStart));
             return;
@@ -5195,7 +5278,7 @@ class HubUi {
             _groupLine(v, y, true);
             y += kRowStep;
         }
-        if (_resultsTile(v, y)) y += kRowStep;
+        if (_logTile(v, y)) y += kRowStep;
         // Owner, 2026-12-11: both ways to a session, the laptop's and the
         // hub's own; clear at a glance that no laptop is needed.
         // Owner, 2026-12-15: "Sitzung starten" first, the Zufallsquiz in it.
@@ -5225,16 +5308,22 @@ class HubUi {
         return true;
     }
 
-    // "Ergebnisse löschen" (owner, 2026-12-12, #590): the picked group's
-    // sessions, to delete one by one; outside a session, with an SD card.
-    bool _resultsTile(const HubView& v, int16_t y) {
+    // "Protokoll" (owner, 2026-12-16, #622; "Ergebnisse löschen" until
+    // then): the picked group's saved sessions, to look at and delete one by
+    // one, and how to get to the file; outside a session, with an SD card.
+    bool _logTile(const HubView& v, int16_t y) {
         if (v.session || !v.groupCard) return false;
-        char g[64];
-        _groupFit(kFontBodyBold, v.group, g, sizeof(g) - 3, W - 2 * kPad - 42 - 16);
+        char g[64], val[80];
+        if (v.group[0]) {
+            _groupFit(kFontBodyBold, v.group, g, sizeof(g) - 3,
+                      W - 2 * kPad - 42 - 16 - _w(kFontBodyBold, "Sitzungen von "));
+            snprintf(val, sizeof(val), "Sitzungen von %s", g);
+        } else {
+            strlcpy(val, "Sitzungen ohne Gruppe", sizeof(val));
+        }
         _tileGround(kPad, y, W - 2 * kPad);
         _folder(kPad + 10, y + 12, _c.text2);
-        _tileText(kPad, y, W - 2 * kPad, kPad + 42, "ERGEBNISSE LÖSCHEN", g, _c.muted, _c.text,
-                  Act::Results);
+        _tileText(kPad, y, W - 2 * kPad, kPad + 42, "PROTOKOLL", val, _c.muted, _c.text, Act::Log);
         return true;
     }
 

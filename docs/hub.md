@@ -55,7 +55,7 @@ The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Ergebnisse löschen" for the picked group ([Groups on the SD card](#groups-on-the-sd-card)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
+| Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
 | Regie | what comes next (owner, 2026-12-12, 2026-12-15): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Regie: the flow](#regie-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 | Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
 
@@ -286,11 +286,8 @@ card and can sit inside each other, up to four levels deep:
   once.
 - The pencil of a group opens its sheet; the pick stays as it is:
   - Name: rename it; its sessions, questions and subgroups stay in it.
-  - Sitzungen: its sessions, newest first, with date, people, minutes,
-    rounds and the catalog questions each played. Tap one to delete it with
-    its log; its questions count as not played again.
-    "Ergebnisse löschen" on the Sitzung tab opens the same list for the
-    picked group, outside a session.
+  - Protokoll: how many sessions, the newest one's day; opens the list
+    "Protokoll" of this group ([Session log](#session-log)).
   - Untergruppen: the groups inside it; the plus makes one there.
   - Eigene Fragen: the files in its own `fragen` folder.
   - Gruppe löschen: deletes it with its sessions; when it was picked, the
@@ -362,7 +359,21 @@ screen), `teacher` (its Lehrer-Buzzer), `tutor` (a Tutor-Hub), `console` (the
 console in Präsentation and Showtime) or `api` (a program in API).
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
-id per line. If the ESP32-S3 hub's card is on the laptop as a drive, eject
+id per line.
+
+"Protokoll" (owner, 2026-12-16, #622; before "Ergebnisse löschen") opens the
+saved sessions: on the Sitzung tab outside a session for the picked group,
+in a group's sheet for that group. The list shows the group (from the
+Sitzung tab with a pencil to pick another one, and the list follows),
+then the sessions newest first, three a page, with date, mode, people,
+minutes, rounds and the catalog questions each played. Only the bin
+deletes a session, after a confirmation, with its folder; its questions
+count as not played again. The hub lists the newest 64; the last page names
+the older ones ("Dazu 12 ältere, nur am Rechner."). "So kommst du an die
+Auswertung" at the foot opens the sheet "Auswertung": how the hub writes the
+log, where the group's folder lies on the card, and how a computer gets it
+(the card in a card reader; on the S3 hub "An Laptop", with the button when
+a computer is on the cable). If the ESP32-S3 hub's card is on the laptop as a drive, eject
 it there before the session, so the hub can write to the card.
 
 When a row cannot be written, the header shows SD! and the hub tries again

@@ -167,6 +167,8 @@ examples fill gaps and serve demos.
 | Bediener | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Lehrer, Mit Bedienern, Alle; who besides the hub and the Lehrer-Buzzer moves the session on in „Bereit“ (#573) |
+| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
+| Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
 | Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |
