@@ -8,6 +8,7 @@
 #include "../logging/Logger.h"
 #include "HubGroups.h"
 #include "HubView.h"
+#include "PsramJson.h"
 
 namespace display {
 
@@ -294,15 +295,6 @@ class HubQuiz {
         char name[32];
         bool bonus;  // its questions carry a level other than familie and standard
         bool mixes;  // Bonus with the level albern: joins "every category" when on
-    };
-
-    struct PsramAllocator : ArduinoJson::Allocator {
-        void* allocate(size_t n) override { return _big(n); }
-        void deallocate(void* p) override { heap_caps_free(p); }
-        void* reallocate(void* p, size_t n) override {
-            void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            return q ? q : heap_caps_realloc(p, n, MALLOC_CAP_8BIT);
-        }
     };
 
     FsFn _fs = nullptr;

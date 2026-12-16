@@ -7,6 +7,7 @@
 #include "../game/Link.h"
 #include "../logging/Logger.h"
 #include "HubName.h"
+#include "PsramJson.h"
 
 namespace display {
 
@@ -216,7 +217,8 @@ class HubLook {
         size_t size = 0;
         uint8_t* buf = _readAll(fs, "/stil/stil.json", size, 8192);
         if (!buf) return;
-        JsonDocument doc;
+        PsramAllocator alloc;
+        JsonDocument doc(&alloc);
         DeserializationError err = deserializeJson(doc, (const char*)buf, size);
         heap_caps_free(buf);
         if (err || strcmp(doc["format"] | "", "hub-stil/1") != 0) {
@@ -270,20 +272,29 @@ class HubLook {
         heap_caps_free(buf);
     }
 
+    // The pictograms are read once the document is gone.
     void _loadFigures(fs::FS& fs) {
+        uint8_t sizes[kMaxSizes];
+        uint8_t n = _readFigures(fs, sizes);
+        for (uint8_t i = 0; i < n; i++) _loadIcons(fs, sizes[i]);
+    }
+
+    // figuren.json; the pictogram sizes it names into `sizes`, their count.
+    uint8_t _readFigures(fs::FS& fs, uint8_t (&sizes)[kMaxSizes]) {
         size_t size = 0;
         uint8_t* buf = _readAll(fs, "/figuren/figuren.json", size, 64 * 1024);
-        if (!buf) return;
-        JsonDocument doc;
+        if (!buf) return 0;
+        PsramAllocator alloc;
+        JsonDocument doc(&alloc);
         DeserializationError err = deserializeJson(doc, (const char*)buf, size);
         heap_caps_free(buf);
         if (err || strcmp(doc["format"] | "", "buzzer-figuren-sd/1") != 0) {
             Logger::w("[look] /figuren/figuren.json: %s",
                       err ? err.c_str() : "no buzzer-figuren-sd/1");
-            return;
+            return 0;
         }
         _figures = (Figure*)_big(sizeof(Figure) * kMaxFigures);
-        if (!_figures) return;
+        if (!_figures) return 0;
         memset(_figures, 0, sizeof(Figure) * kMaxFigures);
         for (JsonObjectConst f : doc["figuren"].as<JsonArrayConst>()) {
             int nr = f["nr"] | 0;
@@ -298,10 +309,12 @@ class HubLook {
             x.set = true;
             if (nr > _figureCount) _figureCount = (uint16_t)nr;
         }
+        uint8_t n = 0;
         for (JsonVariantConst g : doc["groessen"].as<JsonArrayConst>()) {
             int d = g | 0;
-            if (d >= 8 && d <= 64 && _sizeCount < kMaxSizes) _loadIcons(fs, (uint8_t)d);
+            if (d >= 8 && d <= 64 && n < kMaxSizes) sizes[n++] = (uint8_t)d;
         }
+        return n;
     }
 
     // "BZFI", version 1, d, u16 count; then d*d bytes per figure 1..count.
