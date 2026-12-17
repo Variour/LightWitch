@@ -3987,6 +3987,7 @@ class HubUi {
         for (uint8_t d = 0; d < 4; d++)
             if (has[d]) val[n++] = (uint8_t)(d + 1);
         if (v.keyMask & (1u << (uint8_t)game::Key::Enter)) val[n++] = 5;
+        if (!n) return;
         uint16_t cnt[5] = {}, most = 0;
         uint32_t all = 0;
         for (uint8_t i = 0; i < n; i++) {
