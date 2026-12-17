@@ -5896,12 +5896,12 @@ class HubUi {
     }
 
     // A count in a ring (owner, 2026-12-16): the number in the title type
-    // and the word below it close together as one block, centred in the
-    // ring. An empty word keeps its line for what the caller draws there.
-    // Returns that line's baseline.
-    int16_t _countIn(int16_t cx, int16_t cy, int16_t, const char* num, const char* word,
+    // (in a small ring the head type) and the word below it close together
+    // as one block, centred in the ring. An empty word keeps its line for
+    // what the caller draws there. Returns that line's baseline.
+    int16_t _countIn(int16_t cx, int16_t cy, int16_t r, const char* num, const char* word,
                      uint16_t wc) {
-        const AaFont& nf = kFontTitle;
+        const AaFont& nf = r < 44 ? kFontHead : kFontTitle;
         const int16_t nh = AaText::capHeight(nf), wh = word ? AaText::capHeight(kFontSmall) : 0;
         const int16_t gap = word ? 5 : 0, top = cy - (nh + gap + wh + 1) / 2;
         _textC(nf, cx, top + nh, num, _c.text);
@@ -6263,41 +6263,6 @@ class HubUi {
         return 0;
     }
 
-    // One answer of the cross: its key's triangle (a check on the right one),
-    // its text and, once the question is closed, how many chose it.
-    void _answerBox(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t slot, const char* text,
-                    bool closed, bool right, bool resolved, uint16_t count) {
-        uint8_t dir = (uint8_t)(slot - 1);
-        _fill(x, y, w, h, right ? _c.right : resolved ? _c.bg : _c.panel);
-        _rect(x, y, w, h, right ? _c.right : resolved ? _c.line2 : kKeyCol[dir]);
-        const int16_t my = h < 40 ? y + h / 2 : y + 14;
-        if (right)
-            _check(x + 12, my, 12, _c.text);
-        else
-            _tri(x + 12, my, dir, 11, resolved ? _c.grey : kKeyCol[dir]);
-        // The count under the mark; in a low box at the right end.
-        const bool side = closed && h < 40;
-        if (closed) {
-            char buf[8];
-            snprintf(buf, sizeof(buf), "%u", count);
-            if (side)
-                _textR(kFontLabel, x + w - 6, y + (h + AaText::capHeight(kFontLabel)) / 2, buf,
-                       right ? _c.text : _c.text2);
-            else
-                _textC(kFontLabel, x + 12, y + h - 6, buf, right ? _c.text : _c.text2);
-        }
-        static const AaFont* const kFonts[2] = {&kFontLabel, &kFontSmall};
-        static const int16_t kLineH[2] = {17, 13};
-        const int16_t tx = x + 24, tw = w - 24 - (side ? 24 : 6), th = h - 6;
-        // Vertically centred: measure first.
-        uint16_t at[8], len[8];
-        int16_t used = (int16_t)(_wrap(kFontLabel, text, tw, (uint8_t)(th / 17), at, len) * 17);
-        if (!used) used = (int16_t)(_wrap(kFontSmall, text, tw, (uint8_t)(th / 13), at, len) * 13);
-        if (!used) used = th;
-        _textBox(text, tx, y + (h - used) / 2, tw, th, resolved && !right ? _c.muted : _c.text,
-                 false, kFonts, kLineH, 2);
-    }
-
     void _drawQuiz(const HubView& v) {
         char buf[48];
         const QuizQuestion* q = v.quizQ;
@@ -6345,51 +6310,23 @@ class HubUi {
         const bool resolved = closed && v.correct >= 1 && v.correct <= 4;
         _textL(kFontSmall, kPad, kBodyY + 48, q->category, _c.muted);
         // Once resolved, the question offered next below (owner, 2026-12-15:
-        // in sight before Weiter), with Überspringen; all of it moves closer.
+        // in sight before Weiter), with Überspringen; the question, already
+        // read out, then takes less room.
         const bool next = closed && v.nextQ && _nextRandom(v);
-        // The question; once resolved, the catalog's solution under it.
-        int16_t qy = kBodyY + 56, qh = next ? 62 : 80;
-        if (resolved && q->solution[0]) {
-            static const AaFont* const kSol[2] = {&kFontBody, &kFontSmall};
-            static const int16_t kSolH[2] = {20, 16};
-            int16_t sh = _textBox(q->solution, kPad, qy + qh - 36, W - 2 * kPad, 40, _c.rightHi,
-                                  false, kSol, kSolH, 2);
-            qh -= sh ? sh + 4 : 0;
-        }
         static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
         static const int16_t kQH[3] = {25, 20, 16};
-        _textBox(q->question, kPad, qy, W - 2 * kPad, qh, _c.text, false, kQ, kQH, 3);
-
-        // The cross: each answer at its key (the console's answerSlots).
-        const int16_t top = kBodyY + (next ? 122 : 142), rowH = next ? 36 : 46, gap = 3;
-        uint8_t slotOf[5] = {};
-        for (uint8_t k = 1; k <= q->count; k++) slotOf[quizSlot(q->count, k)] = k;
-        for (uint8_t slot = 1; slot <= 4; slot++) {
-            uint8_t k = slotOf[slot];
-            if (!k) continue;
-            int16_t x, y, w;
-            bool wide = q->count == 2;
-            switch (slot) {
-                case 1:
-                    x = wide ? kPad : 48, w = wide ? W - 2 * kPad : W - 96, y = top;
-                    break;
-                case 3:
-                    x = wide ? kPad : 48, w = wide ? W - 2 * kPad : W - 96;
-                    y = top + 2 * (rowH + gap);
-                    break;
-                case 2:
-                    x = W / 2 + 17, w = W / 2 - 17 - kPad, y = top + rowH + gap;
-                    break;
-                default:
-                    x = kPad, w = W / 2 - 17 - kPad, y = top + rowH + gap;
-                    break;
-            }
-            _answerBox(x, y, w, rowH, slot, q->answers[k - 1], closed,
-                       resolved && v.correct == slot, resolved, v.counts[slot]);
+        int16_t y0 = kBodyY + 56;
+        y0 += _textBox(q->question, kPad, y0, W - 2 * kPad, resolved ? 32 : 62, _c.text, false,
+                       resolved ? kQ + 2 : kQ, resolved ? kQH + 2 : kQH, resolved ? 1 : 3);
+        // Once resolved, the catalog's solution under it.
+        if (resolved && q->solution[0]) {
+            static const AaFont* const kSol[1] = {&kFontSmall};
+            static const int16_t kSolH[1] = {16};
+            y0 += 4 + _textBox(q->solution, kPad, y0 + 4, W - 2 * kPad, 32, _c.rightHi, false, kSol,
+                               kSolH, 1);
         }
-        // Middle: answers so far.
-        snprintf(buf, sizeof(buf), "%u/%u", v.answered, v.inRound());
-        _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
+        const int16_t ny = by - 66;
+        _quizCross(v, *q, y0 + 8, next ? ny - 6 : by - 8, true);
 
         if (!closed) {
             _cmdButton(kPad, by, 108, 48, "Quiz beenden", Btn::Secondary,
@@ -6398,12 +6335,202 @@ class HubUi {
                        _cmd(HubCmd::Kind::RoundClose));
             return;
         }
-        if (next) _nextPreview(v, *v.nextQ, top + 3 * rowH + 2 * gap + 6, by - 4);
+        if (next) _nextPreview(v, *v.nextQ, ny, by - 4);
         // The session sheet ends the quiz; Weiter asks the question shown
         // below, starts the flow's next step or goes back.
         _button(kPad, by, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::Session);
         _weiter(v, kPad + 116, by, W - 2 * kPad - 116, 48, Btn::Primary);
+    }
+
+    // A Zufallsfrage's answers around the ring (owner, 2026-12-17: as in the
+    // other rounds), from y0 to y1: each field with its key, its answer and
+    // its count, the figures that chose it lined up in it. Up and down span
+    // the width, the figures beside the answer, then in rows; right and left
+    // stand beside the ring, the answer below the key, the figures below
+    // it. Before it is asked the ring counts who is there.
+    void _quizCross(const HubView& v, const QuizQuestion& q, int16_t y0, int16_t y1, bool asked) {
+        char buf[96];
+        const bool closed = asked && v.phase == game::Phase::Closed;
+        const bool resolved = closed && v.correct >= 1 && v.correct <= 4;
+        uint8_t slotOf[5] = {};
+        for (uint8_t k = 1; k <= q.count && k <= 4; k++) slotOf[quizSlot(q.count, k)] = k;
+        const bool sides = slotOf[2] || slotOf[4];
+        uint16_t cnt[4] = {}, need[4] = {};
+        if (asked)
+            for (uint8_t d = 0; d < 4; d++)
+                if (slotOf[d + 1]) cnt[d] = _count(v, (uint8_t)(d + 1));
+        if (asked && !v.anonymous)
+            for (uint8_t i = 0; i < v.devCount; i++) {
+                const HubDev& d = v.dev[i];
+                if (d.inSession && d.answered && d.value >= 1 && d.value <= 4) need[d.value - 1]++;
+            }
+        const int16_t x0 = kPad, x1 = W - kPad, cx = W / 2, kh = 28, all = y1 - y0;
+        // Up and down first: their answer and the figures that fit beside
+        // it; where more chose it, one row is kept for them. Right and left
+        // then take the middle row up to what is left, up and down the rest.
+        // The figures 20 px while all fit, else 16 px.
+        struct Box {
+            int16_t x, y, w, h;
+            int16_t lx, l1;  // line 1: where its figures start, how many fit
+            uint8_t cols, rows, lines;
+            uint16_t room;
+        };
+        Box bx[4] = {};
+        int16_t fr = 10, mid = 0, rr = 26, cy = 0;
+        for (;;) {
+            const int16_t p = 2 * fr + 4;
+            int16_t keep[4] = {}, want[4] = {};
+            for (uint8_t d = 0; d < 4; d += 2) {
+                const uint8_t k = slotOf[d + 1];
+                if (!k) continue;
+                Box& b = bx[d];
+                b = Box{};
+                snprintf(buf, sizeof(buf), "%u", cnt[d]);
+                const int16_t cw = (asked ? _w(kFontHead, buf) + 10 : 0) +
+                                   (resolved && v.correct == d + 1 ? 24 : 0);
+                b.x = x0, b.w = x1 - x0;
+                strlcpy(buf, q.answers[k - 1], sizeof(buf));
+                _fitText(kFontLabel, buf, b.w - 30 - cw);
+                b.lx = b.x + 30 + _w(kFontLabel, buf) + 8;
+                const int16_t end = b.x + b.w - 6 - cw;
+                b.l1 = end > b.lx ? (end - b.lx) / p : 0;
+                b.cols = (uint8_t)((b.w - 2 * kFieldPad) / p);
+                const uint16_t rest = need[d] > (uint16_t)b.l1 ? need[d] - b.l1 : 0;
+                const int16_t rows = (int16_t)((rest + b.cols - 1) / b.cols);
+                keep[d] = kh + kFieldGap + (rows ? p + kFieldPad : 0);
+                want[d] = kh + kFieldGap + (rows ? rows * p + kFieldPad : 0);
+            }
+            const int16_t room = all - keep[0] - keep[2];  // the middle row at most
+            rr = room / 2;
+            if (rr > 40) rr = 40;
+            if (rr < 26) rr = 26;
+            const int16_t sw = cx - rr - kFieldGap - x0;
+            bool fits = true;
+            mid = 2 * rr;
+            for (uint8_t d = 1; d < 4; d += 2) {
+                const uint8_t k = slotOf[d + 1];
+                if (!k) continue;
+                Box& b = bx[d];
+                b = Box{};
+                b.w = sw, b.x = d == 1 ? x1 - sw : x0;
+                uint16_t at[2], len[2];
+                b.lines = _wrap(kFontSmall, q.answers[k - 1], b.w - 12, 2, at, len);
+                if (!b.lines) b.lines = 2;
+                const int16_t th = 22 + b.lines * 14 + 2;
+                b.cols = (uint8_t)((b.w - 2 * kFieldPad) / p);
+                const int16_t rows = room > th + kFieldPad ? (room - th - kFieldPad) / p : 0;
+                b.rows = (uint8_t)(need[d] ? (need[d] + b.cols - 1) / b.cols : 0);
+                if (b.rows > rows) b.rows = (uint8_t)rows;
+                b.room = (uint16_t)(b.rows * b.cols);
+                b.h = th + (b.rows ? b.rows * p + kFieldPad : 0);
+                if (b.h > mid) mid = b.h;
+                fits = fits && b.room >= need[d];
+            }
+            // Up and down: what they want, else what is left; the whole
+            // block centred between y0 and y1.
+            int16_t left = all - mid, band[4] = {};
+            band[0] = want[0] < left - keep[2] ? want[0] : left - keep[2];
+            band[2] = want[2] < left - band[0] ? want[2] : left - band[0];
+            const int16_t top = y0 + (left - band[0] - band[2]) / 2;
+            cy = top + band[0] + mid / 2;
+            for (uint8_t d = 0; d < 4; d++) {
+                if (!slotOf[d + 1]) continue;
+                Box& b = bx[d];
+                if (d == 1 || d == 3) {
+                    b.y = cy - b.h / 2;
+                    continue;
+                }
+                const int16_t h = band[d] - kFieldGap;
+                const int16_t rows = h > kh + kFieldPad ? (h - kh - kFieldPad) / p : 0;
+                const uint16_t rest = need[d] > (uint16_t)b.l1 ? need[d] - b.l1 : 0;
+                b.rows = (uint8_t)(rest ? (rest + b.cols - 1) / b.cols : 0);
+                if (b.rows > rows) b.rows = (uint8_t)rows;
+                b.room = (uint16_t)(b.l1 + b.rows * b.cols);
+                b.h = kh + (b.rows ? b.rows * p + kFieldPad : 0);
+                b.y = d == 0 ? cy - mid / 2 - kFieldGap - b.h : cy + mid / 2 + kFieldGap;
+                fits = fits && b.room >= need[d];
+            }
+            if (fits || fr == 8) break;
+            fr = 8;
+        }
+        const int16_t p = 2 * fr + 4;
+        for (uint8_t d = 0; d < 4; d++) {
+            const uint8_t k = slotOf[d + 1];
+            if (!k) continue;
+            const Box& b = bx[d];
+            const uint8_t value = (uint8_t)(d + 1);
+            const bool right = resolved && v.correct == value;
+            const bool other = resolved && !right;
+            const bool row = d == 0 || d == 2;
+            _frame->fillRoundRect(b.x, b.y, b.w, b.h, kRadius, right ? _c.right : _c.panel);
+            const uint16_t keyCol = right ? _c.text : other ? _c.grey : kKeyCol[d];
+            const int16_t ky = b.y + (row ? kh / 2 : 13);
+            _tri(b.x + 15, ky, d, 11, keyCol);
+            int16_t cr = b.x + b.w - 8;
+            if (asked) {
+                snprintf(buf, sizeof(buf), "%u", cnt[d]);
+                _textR(kFontHead, cr, ky + 8, buf, other ? _c.muted : _c.text);
+                cr -= _w(kFontHead, buf) + 8;
+            }
+            if (right) {
+                _check(cr - 8, ky, 12, _c.text);
+                cr -= 24;
+            }
+            const uint16_t tc = other ? _c.muted : _c.text;
+            if (row) {
+                strlcpy(buf, q.answers[k - 1], sizeof(buf));
+                _fitText(kFontLabel, buf, cr - b.x - 30);
+                _textL(kFontLabel, b.x + 30, ky + AaText::capHeight(kFontLabel) / 2, buf, tc);
+            } else {
+                static const AaFont* const kA[1] = {&kFontSmall};
+                static const int16_t kAH[1] = {14};
+                _textBox(q.answers[k - 1], b.x + 6, b.y + 24, b.w - 12, b.lines * 14, tc, false, kA,
+                         kAH, 1);
+            }
+            // The figures in their answer's colour; after the resolution the
+            // right ones green, the others faded.
+            for (uint16_t i = 0, n = 0; i < v.devCount && n < b.room; i++) {
+                const HubDev& dv = v.dev[i];
+                if (!dv.inSession || !dv.answered || dv.value != value || v.anonymous) continue;
+                int16_t sx, sy;
+                if (row && n < (uint16_t)b.l1) {
+                    sx = b.lx + p / 2 + n * p, sy = ky;
+                } else {
+                    const uint16_t m = row ? n - b.l1 : n;
+                    const int16_t top = row ? b.y + kh : b.y + 22 + b.lines * 14 + 2;
+                    sx = b.x + kFieldPad + p / 2 + (m % b.cols) * p;
+                    sy = top + p / 2 + (m / b.cols) * p;
+                }
+                if (n + 1 == b.room && need[d] > b.room) {
+                    snprintf(buf, sizeof(buf), "+%u", need[d] - n);
+                    _textC(kFontLabel, sx, sy + AaText::capHeight(kFontLabel) / 2, buf,
+                           right ? _c.text : _c.muted);
+                    break;
+                }
+                _figureDisc(sx, sy, fr, _figureNo(dv), dv.n, other,
+                            fr > 8 ? kFontLabel : kFontSmall);
+                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : kKeyCol[d]);
+                n++;
+            }
+        }
+        // The middle: x of y inside the ring; before the question who is there.
+        _disc(cx, cy, rr + 2, _c.bg);
+        if (!asked) {
+            _ring(cx, cy, rr, rr - 6, _c.line2);
+            _texture(cx, cy, rr, rr - 6);
+            snprintf(buf, sizeof(buf), "%u", v.present);
+            _countIn(cx, cy, rr, buf, "dabei", _c.muted);
+            return;
+        }
+        const uint16_t good = resolved ? v.counts[v.correct] : 0;
+        _roundRing(v, cx, cy, rr, closed, resolved, good);
+        _ringCount(v, cx, cy, rr, resolved ? good : v.answered,
+                   resolved        ? "richtig"
+                   : closed        ? "zu"
+                   : v.countdownMs ? "noch Zeit"
+                                   : "dabei",
+                   resolved ? _c.rightHi : _c.muted);
     }
 
     // The flow's next step is a Zufallsfrage: the one offered next.
@@ -6449,7 +6576,6 @@ class HubUi {
             if (v.quizCats[i].id == v.quizCat) cat = &v.quizCats[i];
         snprintf(buf, sizeof(buf), "noch %u offen", cat->open);
         _textR(kFontSmall, W - kPad, kBodyY + 48, buf, _c.muted);
-        const int16_t top = kBodyY + 134, rowH = 40, gap = 3;
         if (v.operating) {
             // Bediener look on (#573): category and number only.
             snprintf(buf, sizeof(buf), "Frage %u", v.quizNo + 1);
@@ -6457,7 +6583,7 @@ class HubUi {
             _wrap(kFontBody, kPad, kBodyY + 124, W - 2 * kPad, 22,
                   "Die Bediener sind dran. Die Frage zeigt der Hub, sobald sie läuft.", _c.text2);
         } else {
-            _quizOfferCross(v, q, top, rowH, gap);
+            _quizOfferCross(v, q, by - 38);
         }
         // Time per question, for every question until changed.
         _label(kPad, by - 12, "ZEIT");
@@ -6468,31 +6594,15 @@ class HubUi {
                    _cmd(v.planCount ? HubCmd::Kind::PlanGo : HubCmd::Kind::QuizNext));
     }
 
-    // The question offered with its answers as the devices will show them.
-    void _quizOfferCross(const HubView& v, const QuizQuestion& q, int16_t top, int16_t rowH,
-                         int16_t gap) {
-        char buf[8];
+    // The question offered with its answers around the ring as the round
+    // will show them; the ring counts who is there.
+    void _quizOfferCross(const HubView& v, const QuizQuestion& q, int16_t y1) {
         static const AaFont* const kQ[3] = {&kFontHead, &kFontBodyBold, &kFontSmall};
         static const int16_t kQH[3] = {25, 20, 16};
-        _textBox(q.question, kPad, kBodyY + 56, W - 2 * kPad, 72, _c.text, false, kQ, kQH, 3);
-        uint8_t slotOf[5] = {};
-        for (uint8_t k = 1; k <= q.count; k++) slotOf[quizSlot(q.count, k)] = k;
-        for (uint8_t slot = 1; slot <= 4; slot++) {
-            uint8_t k = slotOf[slot];
-            if (!k) continue;
-            bool wide = q.count == 2;
-            int16_t x = kPad, w = W / 2 - 17 - kPad, y = top + rowH + gap;
-            if (slot == 1 || slot == 3) {
-                x = wide ? kPad : 48;
-                w = wide ? W - 2 * kPad : W - 96;
-                y = slot == 1 ? top : top + 2 * (rowH + gap);
-            } else if (slot == 2) {
-                x = W / 2 + 17;
-            }
-            _answerBox(x, y, w, rowH, slot, q.answers[k - 1], false, false, false, 0);
-        }
-        snprintf(buf, sizeof(buf), "%u", v.present);
-        _textC(kFontLabel, W / 2, top + rowH + gap + rowH / 2 + 6, buf, _c.text2);
+        const int16_t y0 =
+            kBodyY + 56 +
+            _textBox(q.question, kPad, kBodyY + 56, W - 2 * kPad, 62, _c.text, false, kQ, kQH, 3);
+        _quizCross(v, q, y0 + 8, y1, false);
     }
 
     void _timeSwitch(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {

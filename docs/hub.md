@@ -456,16 +456,24 @@ runs its quizzes, and the hub hides the quiz mode.
    category except the IT specialist ones and skips the last three
    categories asked.
 3. Between two questions the hub shows the question it offers next with
-   its answers, how many questions are still open, and the time per
+   its answers around the ring as the question will show them, the ring
+   counting who is there, how many questions are still open, and the time per
    question (ohne, 15 s, 30 s or 60 s; it applies to every question until
    changed and runs out by closing the question). "Überspringen" offers
    another one, "Frage stellen" asks it. A new session first opens the
    login: players press a key.
-4. The hub shows the question and the answers on the cross at their
-   directions and colours (up green, right blue, down red, left yellow), to
-   read out or to draw on the board. The centre counts who has answered.
-5. "Auflösen" closes the question and shows the right answer and the
-   solution. Below it the hub shows the question it offers next, its
+4. The hub shows the question and its answers as a choice round does
+   (owner, 2026-12-17): the ring in the middle counts who has answered or
+   shows the time left, and each answer has its Antwortfeld at its
+   direction and colour (up green, right blue, down red, left yellow) with
+   its text, to read out or to draw on the board, and its count. The
+   figures of those who chose it line up in it: up and down span the width,
+   the figures beside the answer, then in rows; right and left stand beside
+   the ring with the answer below the key and the figures below it; "+3" in
+   the last place when they do not fit. Anonymous rounds show counts only.
+5. "Auflösen" closes the question and shows the right answer in green with
+   its figures, the others fainter, the ring with how many were right, and
+   the solution. Below it the hub shows the question it offers next, its
    category and text, only on the hub (owner, 2026-12-15); "Überspringen"
    offers another one, "Weiter" asks it, or starts the next step of the
    flow in Ablauf. "Übersicht" opens the sheet "Sitzung", where
