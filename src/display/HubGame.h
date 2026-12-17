@@ -93,9 +93,6 @@ class HubGame : public game::Bridge::Listener {
         v.operate = _operate;
         v.operating = _opCount != 0;
         v.operatedBy = _opLast && millis() - _opLastAt < kOpShowMs ? _opLast : 0;
-        v.teacherOffer = leads() && v.session && !_quizOn && _stage() == Stage::Ready
-                             ? (uint8_t)_offerPreset
-                             : 0xFF;
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         _fillSettings(v, r);
         v.avatarsPick = _avatarsPick;
@@ -340,14 +337,16 @@ class HubGame : public game::Bridge::Listener {
         _setLocal(false);
     }
     // The teacher device as the hub's remote without a console (owner,
-    // 2026-12-08, variant A; hub.md "Teacher device"): a short press acts at
+    // 2026-12-08, variant A; hub.md "Presenter-Buzzer"): a short press acts at
     // once, holds are the console's. Buzz leads through the stages of a
     // question: ready (devices blank, the next question or kind of round at
     // the hub), open, closed, resolved, ready again. The centre key goes one
-    // stage back, Left and Right pick another question or kind of round
-    // while ready. In a choice a direction marks that answer right while
-    // open, sets it once closed and changes it once resolved; the same
-    // direction again takes it out (#589).
+    // stage back. While ready with a flow in Ablauf (owner, 2026-12-17) Buzz
+    // starts "Als Nächstes", Right skips it to the end of the flow, Left
+    // brings back the last one skipped; without a flow Left and Right pick
+    // another question or kind of round. In a choice a direction marks that
+    // answer right while open, sets it once closed and changes it once
+    // resolved; the same direction again takes it out (#589).
     void onTeacher(uint16_t, const uint8_t*, uint8_t key, bool hold) override {
         if (hold || !leads() || !_session()) return;
         _src = HubSrc::Teacher;
@@ -357,10 +356,7 @@ class HubGame : public game::Bridge::Listener {
         game::Key k = (game::Key)key;
         switch (_stage()) {
             case Stage::Ready:
-                if (k == game::Key::Buzz) return _openOffer(now);
-                if (k == game::Key::Left || k == game::Key::Right)
-                    return _stepOffer(k == game::Key::Right ? 1 : -1);
-                return;
+                return _readyKey(k, now);
             case Stage::Open: {
                 // Melden: Buzz calls on the next in line.
                 if (k == game::Key::Buzz && r.raise) return _callOn(_nextInRace(0), now);
@@ -380,10 +376,10 @@ class HubGame : public game::Bridge::Listener {
                 // A catalog question resolves with its answer, any other
                 // round goes back to ready.
                 if (_quizAsking() && r.type == game::RoundType::Choice) return _quizResolve(now);
-                return _toReady(now, false);
+                return _teacherReady(now);
             }
             case Stage::Resolved: {
-                if (k == game::Key::Buzz) return _toReady(now, false);
+                if (k == game::Key::Buzz) return _teacherReady(now);
                 if (k == game::Key::Enter) return _unresolve(now);
                 // Another answer changes the Auflösung, the same takes it back.
                 uint8_t v = _choiceValue(k);
@@ -965,6 +961,13 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // ── Teacher device: the stages ───────────────────────────────────────────
+    // Back to ready after a round, as "Weiter": a single Zufallsfrage of the
+    // flow ends the quiz with it.
+    void _teacherReady(uint32_t now) {
+        _toReady(now, false);
+        if (_quizOnce) _quizStop(now);
+    }
+
     // Ready: Buzz asks the offered question, or starts the offered kind of
     // round as the hub's last round ran (anonymous, time).
     void _openOffer(uint32_t now) {
@@ -984,7 +987,7 @@ class HubGame : public game::Bridge::Listener {
         return 0;
     }
 
-    // The role picked at the hub: Teilnehmer, Bediener or Lehrer. The
+    // The role picked at the hub: Teilnehmer, Bediener or Presenter. The
     // teacher device is stored on the device; a teacher device made Bediener
     // becomes a player first and Bediener with its next status.
     void _playerRole(const uint8_t* mac, uint8_t role, uint32_t now) {
@@ -1075,7 +1078,7 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // What an operator's device shows while it may act: Links and Rechts
-    // white, the ring faint for Buzz (as on the Lehrer-Buzzer).
+    // white, the ring faint for Buzz (as on the Presenter-Buzzer).
     static const uint8_t (*_opPicture())[3] {
         static uint8_t px[game::kDirectPixels][3];
         static bool made = false;
@@ -1098,9 +1101,8 @@ class HubGame : public game::Bridge::Listener {
         return px;
     }
 
-    // An operator's press while ready: Buzz asks the question offered or
-    // starts the kind of round offered, Links and Rechts offer another. The
-    // Griff-Sekunde: one operator at a time, the Lehrer-Buzzer first.
+    // An operator's press while ready, as the Presenter-Buzzer's (_readyKey).
+    // The Griff-Sekunde: one operator at a time, the Presenter-Buzzer first.
     void _operatorKey(uint16_t n, game::Key k, uint32_t now) {
         if (!_operating()) return;
         if (_teacherAt && now - _teacherAt < kOpGripMs) return;
@@ -1110,11 +1112,19 @@ class HubGame : public game::Bridge::Listener {
         _opLast = n;
         _opLastAt = now;
         Logger::i("[hub] device %u operates: %u", n, (unsigned)k);
-        if (k == game::Key::Buzz) {
-            _openOffer(now);
-            _syncOperators(now);  // back into the round at once
-            return;
-        }
+        _readyKey(k, now);
+        if (k == game::Key::Buzz) _syncOperators(now);  // back into the round at once
+    }
+
+    // Ready (owner, 2026-12-17): with a flow in Ablauf Buzz starts "Als
+    // Nächstes", Right skips it, Left brings back the last one skipped;
+    // without a flow Buzz asks the question offered or starts the kind of
+    // round offered, Left and Right offer another.
+    void _readyKey(game::Key k, uint32_t now) {
+        const bool flow = _planCount && !(_quizOn && !_quizOnce);
+        if (k == game::Key::Buzz) return flow ? _planGo(now) : _openOffer(now);
+        if (k != game::Key::Left && k != game::Key::Right) return;
+        if (flow) return _planTurn(k == game::Key::Right);
         _stepOffer(k == game::Key::Right ? 1 : -1);
     }
 
@@ -1171,7 +1181,7 @@ class HubGame : public game::Bridge::Listener {
         if (r.id != _timedRound || !_timedSeconds) return;
         _closeAt = now + (uint32_t)_timedSeconds * 1000;
         if (_closeAt == 0) _closeAt = 1;
-        if (r.type != game::RoundType::Race) b.countdown((uint16_t)(_timedSeconds * 1000u), now);
+        b.countdown((uint16_t)(_timedSeconds * 1000u), now);
     }
 
     // Resolved to closed: the result goes.
@@ -1234,8 +1244,7 @@ class HubGame : public game::Bridge::Listener {
             _timedRound = c.round;
             _timedSeconds = _pendingSeconds;
             // The devices without an answer see the time run down.
-            if (c.type != game::RoundType::Race)
-                b.countdown((uint16_t)(_pendingSeconds * 1000u), now);
+            b.countdown((uint16_t)(_pendingSeconds * 1000u), now);
         }
     }
 
@@ -1407,7 +1416,7 @@ class HubGame : public game::Bridge::Listener {
                 _timedSeconds = sec;
                 _closeAt = sec ? now + (uint32_t)sec * 1000 : 0;
                 if (sec && !_closeAt) _closeAt = 1;
-                if (r.type != game::RoundType::Race) b.countdown((uint16_t)(sec * 1000u), now);
+                b.countdown((uint16_t)(sec * 1000u), now);
                 return;
             }
             case 2:  // Auflösung: An alle, Nur am Hub
@@ -1790,6 +1799,24 @@ class HubGame : public game::Bridge::Listener {
         const uint8_t t = _plan[i];
         _plan[i] = _plan[j];
         _plan[j] = t;
+    }
+
+    // Ready (_readyKey): Right moves "Als Nächstes" to the end of the flow,
+    // Left brings the last step to the front.
+    void _planTurn(bool skip) {
+        if (_planCount < 2 || !leads()) return;
+        const uint8_t n = _planCount;
+        uint8_t t;
+        if (skip) {
+            t = _plan[0];
+            memmove(&_plan[0], &_plan[1], n - 1);
+            _plan[n - 1] = t;
+        } else {
+            t = _plan[n - 1];
+            memmove(&_plan[1], &_plan[0], n - 1);
+            _plan[0] = t;
+        }
+        Logger::i("[hub] flow: %s, next %u", skip ? "skipped" : "back", _plan[0]);
     }
 
     // Weiter or Stellen: the first step starts and leaves the flow. Not

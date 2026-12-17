@@ -306,7 +306,7 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
-- In a `move` round (owner, 2026-12-07, Felder ganz anonym): every device but the teacher device sends its `key` lines under a pseudonym with its colour mark, in both anonymity modes, see "Colour marks in move rounds" below. The teacher device's lines keep its number.
+- In a `move` round (owner, 2026-12-07, Felder ganz anonym): every device but the Presenter-Buzzer sends its `key` lines under a pseudonym with its colour mark, in both anonymity modes, see "Colour marks in move rounds" below. The Presenter-Buzzer's lines keep its number.
 
 ### Three levels of anonymity (owner, 2026-12-04)
 
@@ -350,7 +350,7 @@ a value or a key press of such a device to its number:
 ### Colour marks in move rounds (owner, 2026-12-07)
 
 In a `move` round each device that plays under a pseudonym gets a colour
-mark: every device but the teacher device in an anonymous round, each device
+mark: every device but the Presenter-Buzzer in an anonymous round, each device
 that plays anonymously by its own choice in any other. Its ring lights in the
 mark for the whole round, and its `key` lines carry it, so the console draws
 the pill of the pseudonym in the same colours and every player finds their
@@ -456,16 +456,16 @@ choice) in two lines. `scope` says which group: `round` or `self`.
 - Owner, 2026-11-28: a block of the quiz ended ("Runde beendet"). The console sends it with the final standings of each block. The devices fill the column once in white in reading direction (1.5 s), then the column goes dark and the ring glows steady white at the dimmed level until the next state. While login is open, the naming display takes precedence.
 - On the radio bit 4 of the `QuizState` header `flags`. Devices before this flag ignore it and stay dark as in every idle round.
 
-### Teacher device (`game` event `teacher`)
+### Presenter-Buzzer (`game` event `teacher`)
 
-Owner, 2026-11-18: one Rev-1 buzzer per session can be the teacher device. Since 2026-12-08 it is a remote and plays in no round (it sends no `value` lines); it stays easy to spot.
+Owner, 2026-11-18: one Rev-1 buzzer per session can be the Presenter-Buzzer. Since 2026-12-08 it is a remote and plays in no round (it sends no `value` lines); it stays easy to spot.
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
 - Firmware before 2026-12-08 still answers: its `value` lines end with `"teacher":true` and carry `"arr":0`. Leave them out of every count, score, race and result. `tally` lines leave them out.
 - A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
-- The device shows no round; its keys light for the hub's stages (hub.md, "Teacher device"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
+- The device shows no round; its keys light for the hub's stages (hub.md, "Presenter-Buzzer"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
 
 ### Goodbye from a device (`game` event `bye`, owner 2026-12-10)
@@ -519,8 +519,9 @@ A device's help key (R1 on Rev 2, Up and Down held 2 s on Rev 1, see
 
 The hub runs a session and its rounds from its touch screen, with or
 without a console. Without a console the hub leads: it admits devices, runs
-its rounds and takes the teacher device as its remote (hub.md, "Teacher
-device"). It stores the session and picks it up again after a restart.
+its rounds and takes the Presenter-Buzzer as its remote (hub.md,
+"Presenter-Buzzer"). It stores the session and picks it up again after a
+restart.
 
 With a console connected and a session the console started, the console
 leads. The hub applies its actions to
@@ -668,16 +669,18 @@ While it runs:
 `{"ns":"game","cmd":"countdown","id":13,"ms":10000}` →
 `{"ns":"game","ev":"countdown","id":13,"ms":10000}`
 
-- In an open `choice` or `scale` (`bad_phase`, "countdown only in an open
-  choice or scale"): `ms` 1000-60000 starts it when the bridge takes the
-  command, 0 ends it (`bad_field`, "ms must be 0 or 1000-60000"). The same
-  `ms` again changes nothing. The console still closes the round itself.
+- In an open `choice`, `scale` or `race` (in a race while no device has the
+  turn, not in Melden; `bad_phase`, "countdown only in an open choice, scale
+  or race"): `ms` 1000-60000 starts it when the bridge takes the command, 0
+  ends it (`bad_field`, "ms must be 0 or 1000-60000"). The same `ms` again
+  changes nothing. The console still closes the round itself.
 - On the radio it is `turn` 0 with `turnMs` and `turnLeftMs`.
-- Device without an answer (not in a rainbow scale): the ring is the clock,
-  white at 40 %, ceil(8 · left / ms) of its 8 places clockwise from the top
-  (rev 1: ceil(4 · left / ms) corners from the upper right). In a `choice`
-  the clock stays in the answer's colour once the device answered; in a
-  `scale` a device with a value shows its value as before.
+- Device without an answer (not in a rainbow scale; in a race until it
+  presses): the ring is the clock, white at 40 %, ceil(8 · left / ms) of its
+  8 places clockwise from the top (rev 1: ceil(4 · left / ms) corners from
+  the upper right). In a `choice` the clock stays in the answer's colour
+  once the device answered; in a `scale` a device with a value shows its
+  value as before; in a `race` a device that pressed shows its press.
 
 ### Answer keys, Enter to log in
 
@@ -927,7 +930,7 @@ without a choice.
   open round, and on the race device that answers, the centre key works as
   before. While the device offers a new orientation (hold `waehlen`), the
   centre key only takes it when let go, and the review does not show. The
-  teacher device shows its own review like any device (since 2026-12-07).
+  Presenter-Buzzer shows its own review like any device (since 2026-12-07).
 
 | LED | Question |
 |---|---|
@@ -1001,8 +1004,8 @@ Every level is scaled to the device's brightness (at least one LED step).
   the race winner celebrate for 2 s: a bright head runs up the column twice
   (once per second, in reading direction) and leaves it green, the ring
   shows the right result. Then the result shows.
-- Race start: no countdown. With `openInMs` the device stays dark until the
-  announced start, then the ring lights. Use `openInMs` of at least 200 ms
+- Race start: with `openInMs` the device stays dark until the announced
+  start, then the ring lights, as the clock while a `game countdown` runs. Use `openInMs` of at least 200 ms
   (the bridge repeats a new state after 50 and 150 ms): every device then
   knows the start in time, even when it missed the first frame.
 - Announced rounds, joining, the green ring after admission, the status dot,
@@ -1169,9 +1172,9 @@ Kind), from the bridge's `player.set` or from the hub's device card:
 `{"ns":"game","cmd":"role","n":7,"operator":true,"kid":false}` → `{"ns":"game","ev":"role","n":7,"operator":true,"kid":false}`
 
 - `operator` and `kid` are each optional; one left out stays.
-- Only a device that plays visibly and is not the teacher device operates;
+- Only a device that plays visibly and is not the Presenter-Buzzer operates;
   else `bad_field` on `operator`. A device that turns anonymous or becomes
-  the teacher device stops operating.
+  the Presenter-Buzzer stops operating.
 - `device` lines carry `"operator":true` and `"kid":true`, left out while
   false; a role set at the hub comes as a new `device` line.
 - The roles stay with the device through renumbering and end with its
@@ -1257,12 +1260,12 @@ A look for devices while no round runs.
 
 | Field | Values |
 |---|---|
-| `targets` | required: `null` (every admitted device but the teacher device, also devices admitted later) or a list of 1-60 numbers 1-999 |
+| `targets` | required: `null` (every admitted device but the Presenter-Buzzer, also devices admitted later) or a list of 1-60 numbers 1-999 |
 | `show` | required: 0-4 layers without `$choice`, `$key` and `$value`, or `null` (back to rest) |
 
 - Each device shows the newest `game scene` that names it, until the next
   `game round` with a type other than `idle`. A `null` target list replaces
-  every earlier look. A teacher device shows a look only when `targets`
+  every earlier look. A Presenter-Buzzer shows a look only when `targets`
   lists it.
 - Layers only while the round is `idle` (`bad_phase`, "scene only while no
   round runs (type idle)"); `show` `null` works any time.
@@ -1335,7 +1338,7 @@ A note: `hz` required, 0 (a rest) or 200-12000; `ms` required, 1-5000;
   `raw` and every orientation it takes as `sensor`. The value it held in the
   round goes out as `value` `null`; its reports count again only after
   `"on":false`, as a new answer. The same `on` again changes nothing.
-- Only a device that plays visibly, or the teacher device: one that plays
+- Only a device that plays visibly, or the Presenter-Buzzer: one that plays
   anonymously, or has sent no status yet, gets `anonymous`, "n plays
   anonymously and takes no part in direct mode".
 - At most 60 devices at once with cap `beat`, else 10 (`busy`, "at most 60
@@ -1567,7 +1570,7 @@ The beat of a device in direct mode, timed and rated on the device.
   key (every board) or R2 (side keys) shows it on the column for 3 s.
 - Every key hold fills the column white while it is held (owner,
   2026-12-15), in two lengths: 1 s for the centre key taking an answer back,
-  a teacher device's command and R2 bringing the configured brightness back;
+  a Presenter-Buzzer's command and R2 bringing the configured brightness back;
   3 s for Buzz + centre key leaving the session and L1 + R2 opening the
   maintenance AP. In a session it fills in reading direction, otherwise from
   LED1. When a hold goes off the column shows white for 0.3 s.
@@ -1664,7 +1667,7 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   1-31 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Stored in
   the config file, it applies from the next restart. Without one a device is
   `light-` and the last 6 hex digits of its MAC.
-- `role`: `player` or `teacher` (the teacher device, see "Teacher device" above). Stored in NVS, default `player`. Outside a session it applies at once, in a session from the next one; `store_failed` if NVS does not take it.
+- `role`: `player` or `teacher` (the Presenter-Buzzer, see "Presenter-Buzzer" above). Stored in NVS, default `player`. Outside a session it applies at once, in a session from the next one; `store_failed` if NVS does not take it.
 - `equip` (Buzzerboard): what the device has on top of its board. `side`: side keys
   `l1`, `l2`, `r1`, `r2` fitted on a rev 1 board, at the places of rev 2.
   Stored in NVS, kept across updates, applied at once; the capability
@@ -1767,7 +1770,7 @@ on `brightness`, `volume` and `op`.
   session only get it while they listen on that channel.
 - `op`: the device ops the hub sends from its device menus, with the same
   frame. `op` one of `identify` (`arg` seconds of blinking, 0 stops),
-  `light` (`arg` 0 dark, 1 lit), `role` (`arg` 1 teacher device, 0 player;
+  `light` (`arg` 0 dark, 1 lit), `role` (`arg` 1 Presenter-Buzzer, 0 player;
   the device follows this gateway's room), `anonymous` (the device plays
   anonymously in its session), `lage` (`arg` 1 `hochkant`, 2 `quer`,
   3 `quer-links`, 4 `liegend`, 0 the rounds decide), `park` (`arg` 1
@@ -1950,6 +1953,7 @@ group picked at the hub.
 | Command | Reply |
 |---|---|
 | `{"ns":"hub","cmd":"question","id":1,"round":51234,"qid":"z-x-001","question":"…","answers":["…","…","…"],"correct":2,"category":"…","solution":"…"}` | `{"ns":"hub","ev":"question","id":1,"round":51234,"known":false}` |
+| `{"ns":"hub","cmd":"round","id":8,"round":51235,"poll":true}` | `{"ns":"hub","ev":"round","id":8,"round":51235,"poll":true}` |
 | `{"ns":"hub","cmd":"group","id":2}` | `{"ns":"hub","ev":"group","id":2,"name":"Schule/5A"}` |
 
 - `question`: send it right before or after the `game round` of that round,
@@ -1964,6 +1968,12 @@ group picked at the hub.
   whole line within 512 bytes; leave `solution` out when it does not fit.
 - `known`: `true` when the picked group, a group above it or a group below
   it already played the question. The hub counts it as played either way.
+- `round`: send `"poll":true` with the `game round` that opens a `choice`
+  without a right answer (an Abstimmung). The hub then names the round
+  "Abstimmung" and shows one Ergebnisbalken per answer once it closes, as
+  for its own Abstimmung; `"poll":false` takes it back. `round` is the id
+  from `game round`. A hub lists `"poll"` in `caps` of its reply to `link
+  hello`.
 - `group`: the level picked at the hub as a path below `/gruppen` on the
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level

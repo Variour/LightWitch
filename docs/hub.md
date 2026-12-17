@@ -1,6 +1,6 @@
 ---
 title: Hub
-description: "The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, teacher device, quiz from the SD card, session log, firmware updates and battery."
+description: "The display hub between the presenter's laptop and the buzzers: sessions and rounds at the hub, device menus, Presenter-Buzzer, quiz from the SD card, session log, firmware updates and battery."
 audience: user
 ---
 
@@ -62,7 +62,7 @@ The screen has three tabs:
 Whatever starts a round at the hub shows it on Sitzung (owner,
 2026-12-17): "Stellen" and "Nochmal" on Ablauf too. While a round runs and
 another tab shows, the tab Sitzung carries a dot in the accent. Rounds
-started elsewhere (teacher device, tutor hub, laptop) and the console's
+started elsewhere (Presenter-Buzzer, tutor hub, laptop) and the console's
 "Zurück" and "Weiter" leave the tab as it is.
 
 The gear at the top right (owner, 2026-12-12; since 2026-12-16 a small,
@@ -120,7 +120,7 @@ who answered and who is missing; a tap on a person opens the card. With figures 
 pictogram, else it is neutral with the device's number. The circle gets a
 white ring when the device has answered, a green or copper ring for a right
 or wrong answer, a dashed ring when it is out of reach, and a second ring
-for a teacher device. Anonymous devices stay neutral with their number.
+for a Presenter-Buzzer. Anonymous devices stay neutral with their number.
 In the lists an anonymous device goes by "Anonym" and a number that is new
 in every round, as in the bridge's lines.
 
@@ -138,7 +138,9 @@ in every round, as in the bridge's lines.
      evaluation) or Hardware-anonym (nobody stores who pressed what, no
      program either; no evaluation per person, no correction of single
      answers).
-   - Zeit: ohne, 15, 30 or 60 s; not for Melden.
+   - Zeit: ohne, 15, 30 or 60 s; not for Melden. The buzzers without an
+     answer show the time left on the ring, in a Schnellrunde until they
+     press (owner, 2026-12-17).
    - Auflösung: An alle (every buzzer shows whether it was right) or Nur am
      Hub (hub and log know the right answer, the buzzers keep showing their
      own choice).
@@ -175,7 +177,11 @@ in every round, as in the bridge's lines.
    The figures are 20 px while all fit, else 16 px; a field that is still
    too small counts the rest in its last place ("+3") (owner, 2026-12-16).
    Anonymous rounds show the counts every 5 s and only once 3 more answers
-   came in. A Skala shows its bars below the ring.
+   came in. A Skala shows its bars below the ring and the average at the
+   right beside the ring; with up to 10 values the figures of those who
+   chose a value stand in its bar from the bottom, "+3" in the last place
+   when they do not fit; anonymous rounds and wider scales show bars only
+   (owner, 2026-12-17).
 5. A Quizfrage asks for the right answer: "Wähle bitte die korrekte Antwort
    aus, damit du die Frage auflösen kannst." Tap it; only the hubs show the
    tick, the buzzers show nothing. Tap it again to take it out. Then
@@ -191,10 +197,12 @@ in every round, as in the bridge's lines.
    them), the others fainter. Count and share (whole percent that add up
    to 100) stand at the right, the figures of those who chose it inside
    the bar, "+3" in its last place when they do not fit; an anonymous
-   round shows bars and numbers only (owner, 2026-12-17). In a
+   round shows bars and numbers only (owner, 2026-12-17). An Abstimmung
+   of the laptop looks the same once the console names it one (`hub
+   round`, see [usb-link.md](usb-link.md)). In a
    Schnellrunde the hub names the first one with the figure as soon as
    they press ("Löwe war zuerst"; an anonymous round says "Gedrückt!").
-   After closing the figure stands in the ring with "Ist Wal (7)
+   After closing the figure stands in the ring with "Ist Wal
    richtig?" and the next ones by name ("Danach: Kiesel, Nova"; numbers
    in an anonymous round); answer with Ja or Nein, and Nein moves to the
    next fastest (#619).
@@ -255,7 +263,7 @@ the next round.
   names the player until "Fertig". The others keep their places.
 - "Alle runter" takes every hand down and goes on with Melden; "Beenden"
   ends it, the buzzers go blank.
-- The teacher device's Buzz calls on the next in line, the centre key
+- The Presenter-Buzzer's Buzz calls on the next in line, the centre key
   ends Melden.
 - The session log has one row for it: how many hands went up, and whom
   the hub called on after how many seconds.
@@ -383,7 +391,7 @@ another verdict, new answers after the round opened again) adds a row
 or deleted. Read the last row of each round. "Geändert" is the time of the correction, "Vorher"
 the value it replaces (the right answer, or else the result; "keine" when
 there was none), "Quelle" where the result came from: `hub` (the hub's
-screen), `teacher` (its Lehrer-Buzzer), `tutor` (a Tutor-Hub), `console` (the
+screen), `teacher` (its Presenter-Buzzer), `tutor` (a Tutor-Hub), `console` (the
 console in Präsentation and Showtime) or `api` (a program in API).
 
 `gespielt.txt` lists the session's catalog questions, one hash of the round
@@ -537,7 +545,7 @@ runs its quizzes, and the hub hides the quiz mode.
    "Zufallsquiz beenden" ends the quiz mode and keeps the session. A round
    of the hub's own in between ("Aktion wählen" or the flow) keeps the
    quiz; "Weiter" after it goes on with the next question. The teacher
-   device runs the same steps, see "Teacher device".
+   device runs the same steps, see "Presenter-Buzzer".
 
 The Ablauf tab steers the quiz while it runs ([Ablauf: the flow](#ablauf-the-flow)):
 the pencil in the box under "+ Zufallsfrage" picks the category and level
@@ -688,7 +696,7 @@ a tap beside the card closes it.
 |---|---|
 | Blinken | blinks yellow for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
-| Rolle | Teilnehmer, Bediener or Lehrer (the teacher device), and Kind Ja or Nein. Bediener and Kind hold for the session; only the main hub sets them, a Tutor-Hub sets the Lehrer. Anonymous devices do not operate ([Operators](#operators)) |
+| Rolle | Teilnehmer, Bediener or Presenter (the Presenter-Buzzer), and Kind Ja or Nein. Bediener and Kind hold for the session; only the main hub sets them, a Tutor-Hub sets the Presenter. Anonymous devices do not operate ([Operators](#operators)) |
 | Anonym schalten | plays anonymously in this session |
 | Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again ("Lage: wie Runde") |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
@@ -724,70 +732,74 @@ To make an anonymous player visible, tap "Anonyme fragen, ob sichtbar": the
 anonymous devices ask their player, and only a press on that device makes
 it visible.
 
-## Teacher device
+## Presenter-Buzzer
 
-The teacher device is the hub's remote (owner, 2026-12-08). It plays in no
+The Presenter-Buzzer (until 2026-12-17 Lehrer-Buzzer; code: the teacher
+device) is the hub's remote (owner, 2026-12-08). It plays in no
 round. Without a console each press acts at once; Buzz leads a question
 through four stages and the centre key (Mitte) goes one stage back:
 
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
-| Bereit | blank (idle round); the hub shows the next question or, outside the quiz, the kind of round ("Lehrer-Buzzer startet" on the Sitzung tab) | ask it, with the hub's time per question, or start that round as the hub's last round ran (anonymous, time) | – | Left and Right: another question or kind of round |
+| Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
 | Offen | the round | close it; with an answer ticked at the hub, resolve with it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | in a choice: tick that answer at the hubs, the same again takes it out |
 | Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
 | Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
-On the teacher device the keys that act light white: Buzz, Left and Right
+On the Presenter-Buzzer the keys that act light white: Buzz, Left and Right
 in Bereit, Mitte in a round, and in a choice the answer keys in their
 colours. Each press flashes the column. A key held for
-1 s goes to the console (see usb-link.md, "Teacher device"); the column
+1 s goes to the console (see usb-link.md, "Presenter-Buzzer"); the column
 fills while it is held. With the console connected the console decides what
 the held keys do and the hub leaves the presses alone. Add one
-with "Lehrer hinzufügen":
+with "Presenter hinzufügen":
 
 - from the list,
 - at random, when it does not matter which: the hub picks a device and it
   lights up,
 - "Am Buzzer selbst" (until 2026-12-16 "Buzzer anlehrern", #620): press
   Mitte (X) and the three directions the hub shows, in that order, on the
-  buzzer that should become the teacher device. A wrong key starts the
+  buzzer that should become the Presenter-Buzzer. A wrong key starts the
   sequence again.
 
-Right after a device became the teacher device the hub opens the sheet
-"Lehrer-Buzzer" (#620): the buzzer picture of #591 with every key lit and
-what each does (Großer Knopf: stellen, schließen, auflösen; Mitte: one
-step back; Links, Rechts: another question or kind of round; the Kreuz in a
-choice: tick the answer, after closing the right one), and that the device
-lights only the keys that act. "Fertig" closes it. The sheet "Lehrer"
-opens it again with "Tasten am Lehrer-Buzzer".
+Right after a device became the Presenter-Buzzer the hub opens the sheet
+"Presenter-Buzzer" (#620): the buzzer picture of #591 with every key lit and
+what each does (Großer Knopf: Als Nächstes stellen, schließen, auflösen;
+Mitte: one step back; Links, Rechts: im Ablauf zurück oder überspringen,
+ohne Ablauf eine andere Frage oder Rundenart; the Kreuz in a choice: tick
+the answer, after closing the right one), and that the device lights only
+the keys that act. "Fertig" closes it. The sheet "Presenter" opens it again
+with "Tasten am Presenter-Buzzer".
 
-A teacher device belongs to the hub that made it the teacher (owner,
-2026-12-10): without a press it joins only that hub's sessions. A teacher
-device made by a console or an older hub joins the nearest room once it
-heard the invites for 2.5 s.
+A Presenter-Buzzer belongs to the hub that made it one (owner, 2026-12-10):
+without a press it joins only that hub's sessions. A Presenter-Buzzer made
+by a console or an older hub joins the nearest room once it heard the
+invites for 2.5 s.
 
 ## Operators
 
-Besides the hub and its teacher device, players can move the hub's own
+Besides the hub and its Presenter-Buzzer, players can move the hub's own
 session on between rounds (owner, 2026-12-11, #573). The tile "Bedienen" on
 the Sitzung sheet (tap the session in the header) sets who:
 
 | Bedienen | Who moves the session on |
 |---|---|
-| Nur Lehrer | the hub and the teacher device; each session starts with it |
+| Nur Presenter | the hub and the Presenter-Buzzer; each session starts with it |
 | Mit Bedienern | also the devices with the role Bediener |
 | Alle | also every device that plays with its name |
 
 Operators act in Bereit while the hub leads its session (no laptop leads).
-Their Left and Right keys light white, the ring faintly: Buzz asks the
-question offered or starts the kind of round offered, Left and Right offer
-another, as on the teacher device. After a press the other operators wait
-1 s, and a press of the teacher device goes first. The header shows
-"WEITER · NAME" for 2 s. While operators may act, the hub shows the next
+Their Left and Right keys light white, the ring faintly: as on the
+Presenter-Buzzer, Buzz starts "Als Nächstes" of the flow in Ablauf, Right
+skips it and Left brings back the last one skipped; without a flow Buzz
+asks the question offered or starts the kind of round offered, Left and
+Right offer another. After a press the other operators wait 1 s, and a
+press of the Presenter-Buzzer goes first. The header shows "WEITER: NAME"
+for 2 s. While operators may act, the hub shows the next
 question only by its category and number, on Sitzung and on Ablauf.
 
 Closing, the Auflösung, verdicts and the right answer of a spontaneous
-round stay with the hub and the teacher device. In Bereit an operator's
+round stay with the hub and the Presenter-Buzzer. In Bereit an operator's
 device is in direct mode: it shows the operator keys in place of the last
 round's result.
 
@@ -1108,10 +1120,10 @@ The percent shows where room is left after the mode and the session.
 
 | Shown | Meaning |
 |---|---|
-| Akku 78 % · 3:20 h | on battery, with the runtime left |
+| Akku 78 %, noch 3:20 h | on battery, with the runtime left |
 | Akku 78 % | on battery, the runtime still unknown |
-| Kabel, lädt · 64 % | on the cable, the cell charges |
-| Kabel · 100 % | on the cable, the cell is full |
+| Kabel, lädt, 64 % | on the cable, the cell charges |
+| Kabel, 100 % | on the cable, the cell is full |
 | Kabel | on the cable, no cell |
 
 The hub reads the cell every 5 s. The power chip measures no current, so

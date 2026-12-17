@@ -573,7 +573,8 @@ class HubUi {
         Mesh,         // Alle Geräte > Funknetz prüfen (owner, 2026-12-15)
         PlanPick,     // Regie > + Eigene Frage: the Kategorien, to the flow's end
         LogHelp,      // Protokoll > Auswertung: how the log comes about and how to open it (#622)
-        TeacherKeys,  // Lehrer-Buzzer: what its keys do, after the setup and from Lehrer (#620)
+        TeacherKeys,  // Presenter-Buzzer: what its keys do, after the setup and from Presenter
+                      // (#620)
     };
 
     enum class Act : uint8_t {
@@ -752,7 +753,7 @@ class HubUi {
     bool _tapWaiting = false;
     uint8_t _selMac[6] = {};
     bool _selValid = false;
-    // The Lehrer-Buzzer just set up, named on its key guide (#620).
+    // The Presenter-Buzzer just set up, named on its key guide (#620).
     uint8_t _keysMac[6] = {};
     bool _keysNew = false;
     uint32_t _rnd = 0x9e3779b9u;
@@ -1186,7 +1187,7 @@ class HubUi {
         }
     }
 
-    // The key guide for a Lehrer-Buzzer just set up (#620).
+    // The key guide for a Presenter-Buzzer just set up (#620).
     void _openKeys(const uint8_t* mac) {
         memcpy(_keysMac, mac, 6);
         _keysNew = true;
@@ -1270,7 +1271,7 @@ class HubUi {
                     _page = Page::Regie;
                 }
                 if (h.cmd.kind == HubCmd::Kind::PairStop) {
-                    // Done: what the new Lehrer-Buzzer's keys do (#620).
+                    // Done: what the new Presenter-Buzzer's keys do (#620).
                     const bool done =
                         v.pairDone && v.pairBestDev >= 0 && v.pairBestDev < v.devCount;
                     _leaveTeacherFlow();
@@ -2884,7 +2885,7 @@ class HubUi {
             {"hat gedrückt", HubDev::State::Playing, 1},
             {"falsch", HubDev::State::Playing, 3},
             {"in Reichweite", HubDev::State::Nearby, 0},
-            {"Lehrer", HubDev::State::Playing, 4},
+            {"Presenter", HubDev::State::Playing, 4},
             {"nicht erreichbar", HubDev::State::Away, 0},
             {"geparkt", HubDev::State::Parked, 0},
             {"Akku schwach", HubDev::State::Playing, 5},
@@ -3973,7 +3974,8 @@ class HubUi {
         const bool closed = v.phase == game::Phase::Closed;
         const bool resolved = closed && v.correct >= 1 && v.correct <= 5;
         uint8_t ci = 0, vi = 0;
-        const bool vote = _catOf(v.roundPreset, v.roundQuiz, ci, vi) && !v.roundQuiz;
+        const bool vote =
+            (_catOf(v.roundPreset, v.roundQuiz, ci, vi) && !v.roundQuiz) || v.roundPoll;
         _bar(v, true);
         const int16_t top = kBarY + _barH(v);
         _roundHead(v, top + 22);
@@ -4532,7 +4534,7 @@ class HubUi {
         return first;
     }
 
-    // "Lehrer: Wal (7)" with the double circle, as a button to add one.
+    // "Presenter: Wal (7)" with the double circle, as a button to add one.
     // "Schule / 5A", "Ohne Gruppe" for the top level.
     static void _groupText(const char* path, char* out, size_t len) {
         if (!path[0]) {
@@ -5230,23 +5232,6 @@ class HubUi {
         _button(kPad, by, W - 2 * kPad, bh, go, ok ? Btn::Primary : Btn::Off, Act::KbDone);
     }
 
-    // What the teacher buzzer's Buzz starts outside a session (Left and
-    // Right pick another), when there is a teacher: on the first page,
-    // where it is used. Opens the teachers.
-    bool _offerRow(const HubView& v, int16_t y) {
-        uint8_t count;
-        if (!_firstTeacher(v, count) || v.teacherOffer >= kHubPresetCount) return false;
-        static const char* kOffer[kHubPresetCount] = {"Ja / Nein",    "3 Antworten", "4 Antworten",
-                                                      "Schnellrunde", "Skala 1–10",  "Melden",
-                                                      "Skala 1–5"};
-        _tileGround(kPad, y, W - 2 * kPad);
-        _ring(kPad + 20, y + 20, 8, 6, _c.text2);
-        _ring(kPad + 20, y + 20, 13, 11, _c.text2);
-        _tileText(kPad, y, W - 2 * kPad, kPad + 42, "LEHRER-BUZZER STARTET", kOffer[v.teacherOffer],
-                  _c.muted, _c.text, Act::Sheet, (uint8_t)Sheet::Teachers);
-        return true;
-    }
-
     // A tile (owner, 2026-12-11): a label above its value, the whole tile one
     // button with an arrow at the right. _tileGround first, then the icon,
     // then _tileText from ix.
@@ -5292,12 +5277,12 @@ class HubUi {
         } else {
             strlcpy(buf, "Keins", sizeof(buf));
         }
-        _tileText(x, y, w, x + 38, "LEHRER", buf, _c.muted, t ? _c.text : _c.muted, Act::Sheet,
+        _tileText(x, y, w, x + 38, "PRESENTER", buf, _c.muted, t ? _c.text : _c.muted, Act::Sheet,
                   (uint8_t)(t ? Sheet::Teachers : Sheet::TeacherAdd));
     }
 
     static const char* _operateName(uint8_t o) {
-        static const char* kNames[3] = {"Nur Lehrer", "Mit Bedienern", "Alle"};
+        static const char* kNames[3] = {"Nur Presenter", "Mit Bedienern", "Alle"};
         return kNames[o < 3 ? o : 0];
     }
 
@@ -5308,7 +5293,7 @@ class HubUi {
                   Act::Sheet, (uint8_t)Sheet::Operate);
     }
 
-    // Bedienen (#573): besides the hub and its Lehrer-Buzzer, the Bediener or
+    // Bedienen (#573): besides the hub and its Presenter-Buzzer, the Bediener or
     // every device with a name moves the session on while it is ready. Set
     // on the main hub while it leads; a Tutor-Hub shows it.
     void _drawOperate(const HubView& v) {
@@ -5317,7 +5302,7 @@ class HubUi {
             _depth = 0;
             return _drawPage(v);
         }
-        static const char* kWhat[3] = {"Hub und Lehrer-Buzzer schalten weiter.",
+        static const char* kWhat[3] = {"Hub und Presenter-Buzzer schalten weiter.",
                                        "Dazu die Geräte mit der Rolle Bediener.",
                                        "Dazu jedes Gerät mit Namen."};
         char buf[32];
@@ -5340,8 +5325,9 @@ class HubUi {
         _wrap(kFontSmall, kPad, y + 6, W - 2 * kPad, 18,
               v.role == game::kHubRoleTutor ? "Bedienen stellt der Haupt-Hub ein."
               : !v.leads                    ? "Gilt, wenn der Hub die Sitzung führt."
-                         : "Nur in „Bereit“: Großer Knopf stellt die Frage, Links und Rechts "
-                           "wählen eine andere. Auflösen und Urteile bleiben beim Lehrer.",
+                         : "Nur in „Bereit“, wie am Presenter-Buzzer: Großer Knopf stellt Als "
+                           "Nächstes, Links und Rechts wählen. Auflösen und Urteile bleiben "
+                           "beim Presenter.",
               _c.muted);
     }
 
@@ -5589,7 +5575,6 @@ class HubUi {
         _textC(kFontBody, W / 2, kBodyY + 68, buf, _c.muted);
         int16_t y = kBodyY + 82;
         if (_powerWarn(v, y)) y += kRowStep;
-        if (_offerRow(v, y)) y += kRowStep;
         // The group the next session belongs to (owner, 2026-12-15: no
         // longer behind "Quiz starten").
         if (v.groupCard) {
@@ -5892,8 +5877,8 @@ class HubUi {
     // The teachers: each with its state and a button to make it a player
     // again; below, adding one.
     void _drawTeachers(const HubView& v) {
-        _title("Lehrer", true);
-        _textL(kFontSmall, kPad, kBodyY + 60, "Lehrer treten jeder Sitzung von selbst bei.",
+        _title("Presenter", true);
+        _textL(kFontSmall, kPad, kBodyY + 60, "Presenter treten jeder Sitzung von selbst bei.",
                _c.muted);
         const int16_t top = kBodyY + 70, bottom = kTabY - 112;
         int16_t y = top;
@@ -5918,16 +5903,16 @@ class HubUi {
                        _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, 0, d.mac));
             y += kRowStep;
         }
-        if (y == top) _textL(kFontBody, kPad, top + 28, "Kein Lehrer-Gerät", _c.text2);
+        if (y == top) _textL(kFontBody, kPad, top + 28, "Kein Presenter-Buzzer", _c.text2);
         if (more) {
             snprintf(buf, sizeof(buf), "+%u weitere unter Geräte", more);
             _textL(kFontSmall, kPad, bottom - 4, buf, _c.muted);
         }
-        // What the keys of a Lehrer-Buzzer do (#620).
-        _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Tasten am Lehrer-Buzzer", Btn::Secondary,
+        // What the keys of a Presenter-Buzzer do (#620).
+        _button(kPad, kTabY - 104, W - 2 * kPad, 44, "Tasten am Presenter-Buzzer", Btn::Secondary,
                 Act::Sheet, (uint8_t)Sheet::TeacherKeys);
-        _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::TeacherAdd);
+        _button(kPad, kTabY - 52, W - 2 * kPad, 44, "Presenter hinzufügen", Btn::Secondary,
+                Act::Sheet, (uint8_t)Sheet::TeacherAdd);
     }
 
     // Pick round (owner, 2026-12-08): the card's figures on the grid the
@@ -6034,8 +6019,9 @@ class HubUi {
         _frame->fillRoundRect(cx - 10, cy - 1, 21, 15, 2, c);
     }
 
-    // The round's line: category and variant of a round the hub started,
-    // else its type; the round's number at the right.
+    // The round's line: category and variant of a round the hub started or
+    // the console called an Abstimmung, else its type; the round's number at
+    // the right.
     void _roundHead(const HubView& v, int16_t y) {
         uint8_t ci = 0, vi = 0;
         if (_catOf(v.roundPreset, v.roundQuiz, ci, vi)) {
@@ -6044,6 +6030,16 @@ class HubUi {
             _upper(c.name, up, sizeof(up));
             const int16_t lx = kPad + _label(kPad, y, up) + 10;
             _textL(kFontSmall, lx, y, c.var[vi], _c.text2);
+        } else if (v.roundPoll && v.type == game::RoundType::Choice) {
+            // As the hub's own: Ja / Nein on Up and Down, else the answers.
+            const uint16_t ud = (1u << (uint8_t)game::Key::Up) | (1u << (uint8_t)game::Key::Down);
+            uint8_t n = 0;
+            for (game::Key k : {game::Key::Up, game::Key::Right, game::Key::Down, game::Key::Left})
+                if (v.keyMask & (1u << (uint8_t)k)) n++;
+            char var[16] = "Ja / Nein";
+            if ((v.keyMask & 0x3E) != ud) snprintf(var, sizeof(var), "%u Antworten", n);
+            const int16_t lx = kPad + _label(kPad, y, "ABSTIMMUNG") + 10;
+            _textL(kFontSmall, lx, y, var, _c.text2);
         } else {
             _label(kPad, y, v.raise ? "MELDEN" : _typeName(v.type, v.keyMask));
         }
@@ -6107,7 +6103,7 @@ class HubUi {
                     _textL(kFontSmall, kPad, y + 6, "Anonym: der Stand alle 5 s", _c.accent);
                     y += 14;
                 }
-                _drawScale(v, kPad, y, W - 2 * kPad, by - 12 - y);
+                _drawScale(v, kPad, y, W - 2 * kPad, by - 12 - y, cy);
             } else if (race) {
                 _raceFirst(v, (y + by) / 2 + 6);
             }
@@ -6297,7 +6293,8 @@ class HubUi {
         }
     }
 
-    // Race, closed: "Ist Wal (7) richtig?" with Ja / Nein, then the result.
+    // Race, closed: "Ist Wal richtig?" with Ja / Nein, then the result; the
+    // round's head is the only heading.
     void _drawRaceVerdict(const HubView& v, int16_t top) {
         char buf[48], who[28];
         const int16_t by = kTabY - 56;
@@ -6309,7 +6306,7 @@ class HubUi {
         }
         const HubDev* d = v.byNumber(v.winner);
         if (d)
-            _who(*d, who, sizeof(who));
+            _shortName(*d, who, sizeof(who));
         else
             snprintf(who, sizeof(who), "Nr. %u", v.winner);
         // The winner's figure in the ring (#619), the ring green once rated
@@ -6321,7 +6318,6 @@ class HubUi {
               : v.winnerWrong ? _c.wrong
                               : _c.text2);
         _bigFigure(W / 2, cy, 36, d, v.winner, right ? _c.right : _c.bg);
-        _label(kPad, top + 44, "SCHNELLSTE");
         if (right) {
             snprintf(buf, sizeof(buf), "%s richtig", who);
             _textC(kFontHead, W / 2, cy + 82, buf, _c.text);
@@ -6965,7 +6961,10 @@ class HubUi {
 
     // The scale's bars in the values' colours on the buzzers
     // (game::scaleDefaultRgb); in an anonymous round as _count shows them.
-    void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+    // Up to 10 values the figures stand in their value's bar from the bottom
+    // (owner, 2026-12-17), one place each, "+x" in the top place when full.
+    // The average stands at the right on the height avgY (the ring's row).
+    void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, int16_t avgY) {
         char buf[24];
         uint8_t lo = v.max ? v.min : 1, hi = v.max > lo ? v.max : lo;
         if (hi > HubView::kMaxValue) hi = HubView::kMaxValue;
@@ -6986,16 +6985,37 @@ class HubUi {
         } else {
             snprintf(buf, sizeof(buf), "Ø –");
         }
-        _textR(kFontHead, x + w, y + 20, buf, _c.text);
-        int16_t gy = y + 30, gh = h - 30 - 18;
+        _textR(kFontHead, x + w, avgY + AaText::capHeight(kFontHead) / 2, buf, _c.text);
+        int16_t gy = y, gh = h - 18;
         int16_t bw = w / steps;
+        // One place per figure, as high as the most chosen value lets all
+        // fit (16 to 24 px); at most `places` in a bar.
+        int16_t p = bw - 4 > 24 ? 24 : bw - 4;
+        if (most && (gh - 16) / most < p) p = (int16_t)((gh - 16) / most);
+        if (p < 16) p = bw - 4 >= 16 ? 16 : bw - 4;
+        const bool figures = !v.anonymous && steps <= 10 && p >= 16;
+        const uint16_t places = figures ? (uint16_t)((gh - 16) / p) : 0;
         _hline(x, gy + gh, w, _c.line2);
         for (uint8_t s = lo; s <= hi; s++) {
             game::Rgb c = game::scaleDefaultRgb(lo == 0, steps, (uint8_t)(s - lo));
             uint16_t col = rgb565(c.r, c.g, c.b);
             int16_t bh = (int16_t)((int32_t)(gh - 16) * n[s] / most);
+            if (places) bh = (int16_t)((n[s] < places ? n[s] : places) * p);
             int16_t bx = x + (s - lo) * bw;
             _fill(bx + 2, gy + gh - bh, bw - 4, bh, col);
+            for (uint16_t i = 0, k = 0; places && i < v.devCount && k < places; i++) {
+                const HubDev& d = v.dev[i];
+                if (!d.inSession || !d.answered || d.value != s) continue;
+                const int16_t sx = bx + bw / 2, sy = gy + gh - p / 2 - k * p;
+                if (k + 1 == places && n[s] > places) {
+                    snprintf(buf, sizeof(buf), "+%u", n[s] - k);
+                    _textC(kFontLabel, sx, sy + AaText::capHeight(kFontLabel) / 2, buf, _c.ink);
+                    break;
+                }
+                _figureDisc(sx, sy, (p - 4) / 2, _figureNo(d), d.n, false,
+                            p >= 20 ? kFontLabel : kFontSmall);
+                k++;
+            }
             if (steps <= 12 && n[s]) {
                 snprintf(buf, sizeof(buf), "%u", n[s]);
                 _textC(kFontLabel, bx + bw / 2, gy + gh - bh - 4, buf, _c.text);
@@ -7174,7 +7194,7 @@ class HubUi {
     // The page holds the devices alone: tiles of kDevCols x kDevRows, first
     // the other hubs (main hubs, then tutor hubs), then the teachers, then
     // the rest. A tap opens the card over the page with every fact and
-    // action. Lehrer, Akku and "Alle aktualisieren" sit in Alle Geräte.
+    // action. Presenter, Akku and "Alle aktualisieren" sit in Alle Geräte.
     static constexpr uint8_t kDevCols = 2, kDevRows = 7;
     static constexpr int16_t kDevTileH = 34, kDevGap = 4, kDevColGap = 6;
     // A hub's tile and card: main hub black with a blue frame, tutor hub
@@ -7831,16 +7851,16 @@ class HubUi {
     }
 
     static const char* _roleName(const HubDev& d) {
-        return d.teacher ? "Lehrer" : d.operates ? "Bediener" : "Teilnehmer";
+        return d.teacher ? "Presenter" : d.operates ? "Bediener" : "Teilnehmer";
     }
 
-    // A device's role (#573): Teilnehmer, Bediener or Lehrer, and Kind.
+    // A device's role (#573): Teilnehmer, Bediener or Presenter, and Kind.
     // Bediener and Kind hold for the session and only the main hub sets
-    // them; the Lehrer stays stored on the device.
+    // them; the Presenter stays stored on the device.
     void _drawRole(const HubView& v) {
         const HubDev* d = _sel(v);
         if (!d) return;
-        static const char* kNames[3] = {"Teilnehmer", "Bediener", "Lehrer"};
+        static const char* kNames[3] = {"Teilnehmer", "Bediener", "Presenter"};
         int16_t y = _devSheetHead(*d, "Rolle");
         const bool tutor = v.role == game::kHubRoleTutor;
         const bool reach = _reach(*d);
@@ -7855,7 +7875,7 @@ class HubUi {
                         Act::Cmd);
                 continue;
             }
-            // A Tutor-Hub sets only the Lehrer, on the device as before.
+            // A Tutor-Hub sets only the Presenter, on the device as before.
             HubCmd c =
                 tutor ? _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, i == 2 ? 1 : 0, d->mac)
                       : _cmd(HubCmd::Kind::PlayerRole, i, 0, d->mac);
@@ -8407,20 +8427,20 @@ class HubUi {
         }
     }
 
-    // Lehrer-Buzzer (owner, 2026-12-16, #620): what its keys do, with the
-    // buzzer picture of #591. Right after a device became the Lehrer-Buzzer
-    // and from the sheet Lehrer. The keys as in docs/hub.md, "Teacher
-    // device".
+    // Presenter-Buzzer (owner, 2026-12-16, #620): what its keys do, with the
+    // buzzer picture of #591. Right after a device became the Presenter-Buzzer
+    // and from the sheet Presenter. The keys as in docs/hub.md,
+    // "Presenter-Buzzer".
     void _drawTeacherKeys(const HubView& v) {
         char buf[64], who[28];
-        _title("Lehrer-Buzzer", true);
+        _title("Presenter-Buzzer", true);
         const HubDev* d = nullptr;
         if (_keysNew)
             for (uint8_t i = 0; i < v.devCount && !d; i++)
                 if (memcmp(v.dev[i].mac, _keysMac, 6) == 0) d = &v.dev[i];
         if (d) {
             _who(*d, who, sizeof(who));
-            snprintf(buf, sizeof(buf), "%s ist jetzt Lehrer-Buzzer.", who);
+            snprintf(buf, sizeof(buf), "%s ist jetzt Presenter-Buzzer.", who);
         } else {
             strlcpy(buf, "Deine Fernbedienung, er spielt nicht mit.", sizeof(buf));
         }
@@ -8437,9 +8457,10 @@ class HubUi {
             const char* what;
         };
         static const Row kRows[4] = {
-            {KeyMark::Buzz, "Großer Knopf", "Stellen, schließen, auflösen"},
+            {KeyMark::Buzz, "Großer Knopf", "Als Nächstes stellen, schließen, auflösen"},
             {KeyMark::Mitte, "Mitte", "Einen Schritt zurück"},
-            {KeyMark::Right, "Links, Rechts", "Andere Frage oder Rundenart"},
+            {KeyMark::Right, "Links, Rechts",
+             "Im Ablauf zurück oder überspringen, sonst andere Frage oder Rundenart"},
             {KeyMark::Cross, "Kreuz bei Auswahl",
              "Antwort ankreuzen, nach dem Schließen die richtige"},
         };
@@ -8464,7 +8485,7 @@ class HubUi {
     }
 
     void _drawTeacherAdd(const HubView& v) {
-        _title("Lehrer hinzufügen", true);
+        _title("Presenter hinzufügen", true);
         uint8_t count;
         const HubDev* t = _firstTeacher(v, count);
         char buf[48], who[28];
@@ -8473,7 +8494,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), count > 1 ? "Jetzt: %s und %u weitere" : "Jetzt: %s", who,
                      count - 1);
         } else {
-            snprintf(buf, sizeof(buf), "Noch kein Lehrer-Gerät");
+            snprintf(buf, sizeof(buf), "Noch kein Presenter-Buzzer");
         }
         _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         // "Am Buzzer selbst" until 2026-12-16 "Buzzer anlehrern" (#620).
@@ -8504,10 +8525,10 @@ class HubUi {
         if (d) {
             char buf[40], who[28];
             _who(*d, who, sizeof(who));
-            snprintf(buf, sizeof(buf), "%s als Lehrer", who);
+            snprintf(buf, sizeof(buf), "%s als Presenter", who);
             _button(kPad, kTabY - 56, W - 2 * kPad, 48, buf, Btn::Primary, Act::TeacherSet);
         } else {
-            _button(kPad, kTabY - 56, W - 2 * kPad, 48, "Als Lehrer", Btn::Off, Act::TeacherSet);
+            _button(kPad, kTabY - 56, W - 2 * kPad, 48, "Als Presenter", Btn::Off, Act::TeacherSet);
         }
     }
 
@@ -8529,7 +8550,8 @@ class HubUi {
         _textC(kFontBody, W / 2, cy + 120, "blinkt jetzt", _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
         _button(kPad, kTabY - 56, half, 48, "Anderes", Btn::Secondary, Act::RandomAgain);
-        _button(kPad + half + 8, kTabY - 56, half, 48, "Als Lehrer", Btn::Primary, Act::TeacherSet);
+        _button(kPad + half + 8, kTabY - 56, half, 48, "Als Presenter", Btn::Primary,
+                Act::TeacherSet);
     }
 
     // A key symbol for the pairing sequence: Mitte (X) or an arrow.
@@ -8588,7 +8610,7 @@ class HubUi {
             _who(*d, who, sizeof(who));
             _disc(kPad + 14, sy - 6, 14, _c.right);
             _check(kPad + 14, sy - 6, 16, _c.text);
-            snprintf(buf, sizeof(buf), "%s ist Lehrer", who);
+            snprintf(buf, sizeof(buf), "%s ist Presenter", who);
             _textL(kFontHead, kPad + 38, sy + 2, buf, _c.text);
             _cmdButton(kPad, kTabY - 56, W - 2 * kPad, 48, "Fertig", Btn::Primary,
                        _cmd(HubCmd::Kind::PairStop));
@@ -8618,9 +8640,9 @@ class HubUi {
     // mean.
     // Geräte > Alle Geräte (owner, 2026-12-15: what concerns all devices
     // left the Geräte page for the list to fit): the standards for all
-    // (owner, 2026-12-16), Lehrer and Akku, the update of the outdated
+    // (owner, 2026-12-16), Presenter and Akku, the update of the outdated
     // devices, light and power for all, Funknetz prüfen, Gerät aufnehmen and
-    // the signs. Lehrer hinzufügen is on the Lehrer sheet.
+    // the signs. Presenter hinzufügen is on the Presenter sheet.
     void _drawDevAll(const HubView& v) {
         char buf[48];
         _title("Alle Geräte", true);

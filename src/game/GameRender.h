@@ -1225,8 +1225,12 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                     fillRing(kZones, px, colorRgb(p.confirmed() ? Color::Blue : Color::White));
                 } else if (r.phase == Phase::Open && inMask(Key::Buzz) && r.startKnown &&
                            !p.beforeStart(now)) {
-                    // Owner (2026-11-10): no countdown; the ring lights at the start.
-                    fillRing(kZones, px, freeKeyRgb());
+                    // The ring lights at the start; with a time limit it is the
+                    // clock until the device presses (owner, 2026-12-17).
+                    if (p.countdownMe())
+                        renderRingClock(p, now, freeKeyRgb(), px);
+                    else
+                        fillRing(kZones, px, freeKeyRgb());
                 }
                 break;
             }

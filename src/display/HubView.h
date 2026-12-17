@@ -161,11 +161,11 @@ inline const char* hubModeName(uint8_t m) {
 }
 
 // Bedienen (#573): who operates the hub's session between rounds besides the
-// hub and the Lehrer-Buzzer.
+// hub and the Presenter-Buzzer.
 enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
 
 // Who changed a round's result (#589, docs/glossary.md "Corrections"): the
-// program on the cable, the hub's screen, its Lehrer-Buzzer or a Tutor-Hub.
+// program on the cable, the hub's screen, its Presenter-Buzzer or a Tutor-Hub.
 enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
 
 // What the hub display shows, filled each refresh from the bridge, the
@@ -290,6 +290,9 @@ struct HubView {
     uint8_t roundPreset = 0xFF;
     bool roundQuiz = false;
     bool hubOnly = false;
+    // The console's round is an Abstimmung (`hub round` with poll): closed,
+    // it shows Ergebnisbalken as the hub's own.
+    bool roundPoll = false;
     // The last round the hub started (Nochmal): HubPreset, 0xFF = none.
     uint8_t lastPreset = 0xFF;
     bool lastQuiz = false;
@@ -316,9 +319,6 @@ struct HubView {
     uint16_t orderWaitS[kOrder] = {};
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
     uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
-    // Ready, no quiz: the kind of round the teacher device starts next
-    // (HubPreset), 0xFF = the hub does not take the teacher's keys.
-    uint8_t teacherOffer = 0xFF;
 
     // Pick round (owner, 2026-12-08): the figures 1-pickCount on a grid of
     // pickCols columns, a frame per device (HubDev pickAt, mark).
@@ -401,7 +401,7 @@ struct HubView {
     uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
     uint8_t groupFail = 0;  // counts up when a group change at the hub fails
 
-    // Pairing (Lehrer anlernen)
+    // Pairing a Presenter-Buzzer (Am Buzzer selbst)
     bool pairing = false;
     uint8_t pairSeq[8] = {};  // game::Key values; [0] is the centre key (Mitte)
     uint8_t pairLen = 0;
@@ -722,7 +722,7 @@ struct HubCmd {
         QuizSkip,      // Regie: another question offered in place of the one offered
         QuizCat,       // Regie: a: category id the next questions come from
         QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
-        // #573: mac; a: 0 Teilnehmer, 1 Bediener, 2 Lehrer (HubDevOp::Role)
+        // #573: mac; a: 0 Teilnehmer, 1 Bediener, 2 Presenter (HubDevOp::Role)
         PlayerRole,
         Kid,      // mac; a: 1 a kid plays, 0 not (#573)
         Operate,  // a: HubOperate (#573)

@@ -594,12 +594,14 @@ class Participant {
     }
 
     // The console's countdown for the devices without an answer (link
-    // `game countdown`) runs for this one: an open choice or zone scale.
+    // `game countdown`) runs for this one: an open choice, zone scale or race
+    // (not Melden).
     bool countdownMe() const {
         return _round.known && _round.phase == Phase::Open && _round.answering == 0 &&
                _round.answerMs != 0 && _round.deadlineKnown && _val == kNoValue &&
                (_round.type == RoundType::Choice ||
-                (_round.type == RoundType::Scale && !_round.rainbow));
+                (_round.type == RoundType::Scale && !_round.rainbow) ||
+                (_round.type == RoundType::Race && !_round.raise));
     }
 
     bool namingOpen(uint32_t now) const {

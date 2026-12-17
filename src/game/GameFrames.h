@@ -740,6 +740,7 @@ static constexpr uint8_t kHubSetTime = 3 << kHubSetTimeShift;  // timeIdx 0-3
 static constexpr uint8_t kHubSetHubShare = 1 << 4;             // Auflösung nur am Hub
 static constexpr uint8_t kHubSetQuiz = 1 << 5;     // the round asks for its right answer
 static constexpr uint8_t kHubSetHubOnly = 1 << 6;  // correct is set at the hub only
+static constexpr uint8_t kHubSetPoll = 1 << 7;     // the console's round is an Abstimmung
 // HubStateMsg set2 (since 2026-12-16): Töne of the hub's session, a
 // game::Tones in bits 0-1 plus one (0 from older firmware: not sent).
 static constexpr uint8_t kHubSet2Tones = 0x03;

@@ -51,7 +51,7 @@ Rules for screens, manuals, slides and pictures:
 | Ladebuchse | USB-C port | | charging and the cable to a computer |
 | Bauart V1, V2 | build V1, V2 | `ident.board` (`kBoardBuzzerRev1`, `kBoardBuzzerRev2`) | which board a buzzer has: V1 is Rev 1, V2 is Rev 2. The tag V1 or V2 on its tile, „Bauart V2“ on its card, „V2 (Buzzerboard Rev 2)“ under Ausstattung (#625) |
 | Hochkant, Quer, Liegend | upright, sideways, flat | `hochkant`, `quer`, `liegend` | how a buzzer is held: hochkant is the default for every question; quer (big button right) only when the screen or a game asks, as in all minigames ([USB link](usb-link.md)) |
-| Lehrer-Buzzer | teacher device | role `teacher` | a buzzer that runs the session instead of playing |
+| Presenter-Buzzer | presenter buzzer | role `teacher` | a buzzer that runs the session instead of playing; until 2026-12-17 Lehrer-Buzzer, renamed beside the Tutor-Hub (owner) |
 
 ## Hub
 
@@ -68,7 +68,7 @@ Rules for screens, manuals, slides and pictures:
 | Standard | standard | `display::HubStandards` | Lautstärke, Helligkeit or Ladeziel set under Alle Geräte for every device: sent to all in reach, stored there, given once to devices that come later; a value for one device under Mehr holds until the next standard (owner, 2026-12-16) |
 | Nach Einsatzzeit | by event time | `HubStandards::kChargeAuto` | the third Ladeziel: the hub picks 80 % or voll per device from „Wie lange läuft es noch?“ and what a charge to 80 % lasts on it, with 20 % reserve (owner, 2026-12-16) |
 | Antwortfeld | answer field | `HubUi::Field` | in a round on Sitzung one per answer around the ring, as on the cross: key, count and the figures of those who chose it; all the same size while empty, each grows away from the ring as figures line up in it, „+x“ in its last place when full (owner, 2026-12-16); a Zufallsfrage's field also carries its answer, across the width up and down, beside the ring right and left (owner, 2026-12-17); a closed Abstimmung shows Ergebnisbalken in their place |
-| Ergebnisbalken | result bar | `HubUi::_voteBars` | on Sitzung once an Abstimmung closes, one per answer below a smaller ring, in the order of the cross with the Mitte last: as long as its count against the answer chosen most, which stands in its key's full colour (each of them in a tie), the others fainter; count and share at the right, the figures of those who chose it inside, „+x“ in its last place; none in an anonymous round (owner, 2026-12-17) |
+| Ergebnisbalken | result bar | `HubUi::_voteBars` | on Sitzung once an Abstimmung closes (also the console's, `hub round` with `poll`), one per answer below a smaller ring, in the order of the cross with the Mitte last: as long as its count against the answer chosen most, which stands in its key's full colour (each of them in a tie), the others fainter; count and share at the right, the figures of those who chose it inside, „+x“ in its last place; none in an anonymous round (owner, 2026-12-17) |
 | Aktion wählen | action picker | | the button on Sitzung and the sheet it opens: the tiles Quizfrage, Abstimmung, Skala, Hot Button, each with its Varianten, and the row Zufallsfrage (owner, 2026-12-15) |
 | Nochmal | again | | starts the round that ran last once more |
 | Weiter | next | | after a round: the console's next step, the Ablauf's first step (named on the button), the Zufallsquiz's next question, else back to the session's page |
@@ -81,7 +81,7 @@ Rules for screens, manuals, slides and pictures:
 | Stellen | ask | | starts the first step of the Ablauf, between rounds; the hub then shows the round on Sitzung (owner, 2026-12-17) |
 | Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
-| Alle Geräte | all devices sheet | | the button with an arrow at the top of Geräte and the sheet it opens: the Standards Lautstärke, Helligkeit and Ladeziel, Lehrer, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen and Zeichen erklärt (owner, 2026-12-15, 2026-12-16) |
+| Alle Geräte | all devices sheet | | the button with an arrow at the top of Geräte and the sheet it opens: the Standards Lautstärke, Helligkeit and Ladeziel, Presenter, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen and Zeichen erklärt (owner, 2026-12-15, 2026-12-16) |
 | Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte and from Alle Geräte; without a key of the hub's own the tile opens the network first |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
@@ -174,11 +174,11 @@ examples fill gaps and serve demos.
 | Gruppe | group | | a class or team that gets each catalog question once |
 | Spielleitung | presenter | | the person who runs the session |
 | Spieler | player | `player` | a person with a buzzer in the session |
-| Rolle | role | | what a device does in the session: Teilnehmer, Bediener or Lehrer-Buzzer; set on its card at the hub (#573) |
+| Rolle | role | | what a device does in the session: Teilnehmer, Bediener or Presenter-Buzzer; set on its card at the hub (#573) |
 | Teilnehmer | participant | | the role of a Spieler who plays and answers; the default |
 | Bediener | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
-| Bedienen | operating | | the session's setting on the hub: Nur Lehrer, Mit Bedienern, Alle; who besides the hub and the Lehrer-Buzzer moves the session on in „Bereit“ (#573) |
+| Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bedienern, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
 | Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
@@ -244,7 +244,7 @@ When:
 
 Who:
 
-- in Direkt the hub, its Lehrer-Buzzer and a Tutor-Hub; the hub that leads
+- in Direkt the hub, its Presenter-Buzzer and a Tutor-Hub; the hub that leads
   the session orders the corrections, the last one counts
 - in Präsentation and Showtime the console and the hub next to it
 - in API the presenter's program

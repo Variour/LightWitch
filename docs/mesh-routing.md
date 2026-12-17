@@ -30,7 +30,7 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
   neighbour below 15 % battery off USB or saving power (fleet op `save`,
   [Technical log](techlog.md)), +4 ETX for 5 s after 3 unanswered
   unicasts. A new parent must be 0.75 ETX cheaper, at most one change per 2 s.
-- Never a parent: a device flagged mobile (teacher device), a device whose
+- Never a parent: a device flagged mobile (Presenter-Buzzer), a device whose
   parent is this one, a route of 6 hops or more, and for a device in a
   session a neighbour whose route belongs to another session (owner,
   2026-12-10: two rooms of one kit side by side). A device outside a session

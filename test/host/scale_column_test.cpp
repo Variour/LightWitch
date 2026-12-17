@@ -3,7 +3,7 @@
 // gateway sends them in QuizState and QuizPalette; the device draws the dark
 // scale in the colour of each value, the own value marked or filled, gaps,
 // the 0 of a scale from 0, up to 41 values on 21 LEDs, and the console's
-// countdown on the ring.
+// countdown on the ring, in a scale and in a race.
 // Build and run from the repository root (ArduinoJson 7 on the include path):
 //   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src
 //       test/host/scale_column_test.cpp -o /tmp/sct
@@ -393,6 +393,40 @@ void countdownRing() {
     printf("  a countdown runs on the ring until the device has a value\n");
 }
 
+// A race with a countdown (owner, 2026-12-17): the ring is the clock until
+// the device presses; Melden takes no countdown.
+void raceClock() {
+    Rig r;
+    r.cmd(
+        "{\"ns\":\"game\",\"cmd\":\"round\",\"id\":1,\"round\":30,\"type\":\"race\","
+        "\"phase\":\"open\",\"keys\":{\"buzz\":\"white\"}}");
+    assert(r.port.out.find("\"error\"") == std::string::npos);
+    r.cmd("{\"ns\":\"game\",\"cmd\":\"countdown\",\"id\":2,\"ms\":8000}");
+    assert(r.port.out.find("\"error\"") == std::string::npos);
+    r.now += 50;
+    r.air2device();
+    assert(r.p.countdownMe());
+    Rgb px[kLedCount];
+    r.now += 4000;
+    r.p.tick(r.now);
+    r.draw(px);
+    for (uint8_t k = 0; k < kRingPlaces; k++)
+        assert(same(px[kZones.ringPlaceLed(k)], k < kRingPlaces / 2 ? freeKeyRgb() : Rgb{}));
+    // Pressed: the whole ring shows the press.
+    r.press(Key::Buzz, 1);
+    assert(!r.p.countdownMe());
+    r.draw(px);
+    for (uint8_t k = 0; k < kRingPlaces; k++) assert(!dark(px[kZones.ringPlaceLed(k)]));
+    // Melden: no countdown.
+    r.cmd(
+        "{\"ns\":\"game\",\"cmd\":\"round\",\"id\":3,\"round\":31,\"type\":\"race\","
+        "\"phase\":\"open\",\"keys\":{\"buzz\":\"white\"},\"raise\":true}");
+    assert(r.port.out.find("\"error\"") == std::string::npos);
+    r.cmd("{\"ns\":\"game\",\"cmd\":\"countdown\",\"id\":4,\"ms\":8000}");
+    assert(r.port.out.find("bad_phase") != std::string::npos);
+    printf("  a race shows the countdown on the ring until the device presses\n");
+}
+
 int main() {
     printf("scale_column_test\n");
     colours();
@@ -404,6 +438,7 @@ int main() {
     faintValues();
     baseLevel();
     countdownRing();
+    raceClock();
     printf("scale_column_test: ok\n");
     return 0;
 }

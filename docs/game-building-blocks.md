@@ -19,7 +19,7 @@ gateway protocol v0).
 | --- | --- |
 | `GameTypes.h` `RoundType` | Race, Scale, Choice, Move as closed list |
 | `Participant::_onMemberPress` | one input rule per round type: race takes Buzz once, choice maps Up/Right/Down/Left/Enter to 1-5 (first or last counts), scale counts Up/Down with "first tap sets the middle" and optional Enter confirm, move logs direction presses |
-| `Participant` | answering device of a race, countdown only for choice and plain scale, naming phase with Up/Down |
+| `Participant` | answering device of a race, countdown for choice, plain scale and race, naming phase with Up/Down |
 | `GameRender.h` `renderParticipant` | one LED picture per round type and phase: free keys white, chosen pulse, confirmed ring colour, scale column in each value's colour, rainbow scale, race winner celebration, answer timer, wrong answer orange red |
 | `GameFrames.h` header flags | `firstOnly`, `winnerWrong`, `rainbow` carry game meaning instead of display or input parameters |
 | `GameTypes.h` | 9 colour palette, 21 rainbow steps, wrong colour, direction colours |
@@ -193,7 +193,7 @@ QuizHeader h            12
 uint16 session           2
 uint16 roundId           2   the bridge's idle round
 uint16 gen               2   +1 per `game scene`
-uint8  flags             1   bit 0: every device but the teacher device
+uint8  flags             1   bit 0: every device but the Presenter-Buzzer
 uint8  count             1   layers, 0 = back to rest
 Layer  layers[4]        28   unused ones zero
 uint8  mapBytes          1   target bytes that follow, 0 with bit 0
@@ -211,7 +211,7 @@ uint8  seq               1   per effect, 1-255
 uint8  effect            1   1 flash
 uint8  rgb[3]            3
 uint16 ms                2   flash time left at send
-uint8  flags             1   bit 0: every device but the teacher device
+uint8  flags             1   bit 0: every device but the Presenter-Buzzer
 uint8  mapBytes          1
 uint8  targets[]  mapBytes   as in QuizScene
                         23 + mapBytes, at most 148 bytes
@@ -373,7 +373,7 @@ applies:
    orientation change and beat press as `QuizRaw`, takes
    no part in the round and sends no reports, no `QuizLive`. It leaves
    direct mode when a `QuizDirect` no longer lists it or none came for 5 s.
-2. The teacher device shows its own display unless a look names it.
+2. The Presenter-Buzzer shows its own display unless a look names it.
 3. The change animation, a device locked by the round's hold (keys and
    column dark, the ring shows the turn), the name choice.
 4. A scene look: while an idle round runs, the look with the newest `gen`
@@ -416,7 +416,7 @@ device's own frame.
 
 | v0 | Input | Display rules (short) |
 | --- | --- | --- |
-| race | `once` Buzz | free: ring white; chosen: ring white; confirmed: ring blue; turn: timer; winner: run, then green |
+| race | `once` Buzz | free: ring white, with a countdown the clock; chosen: ring white; confirmed: ring blue; turn: timer; winner: run, then green |
 | choice | `pick` Up/Right/Down/Left/Enter = 1-5 | free: keys in their colours, Enter cycles through them (Farbkarussell); chosen: key pulse, Enter in its colour; confirmed: ring in key colour; right: run, green waves clockwise; wrong: orange red wave counterclockwise; none: violet wave slowly counterclockwise |
 | scale | `counter` Up/Down, optional Enter | free: Up/Down white, the scale dark in each value's colour; value: its group at half brightness, marked or filled, optional gaps |
 | scale rainbow | `counter` 1-21 | as scale, in the rainbow colours, marked |

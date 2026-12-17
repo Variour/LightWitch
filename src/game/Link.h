@@ -2427,7 +2427,7 @@ class Link : public Bridge::Listener {
             }
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "countdown", nullptr,
-                              "countdown only in an open choice or scale");
+                              "countdown only in an open choice, scale or race");
             default:
                 return _error(id, "no_session", "game", "countdown", nullptr, "no active session");
         }

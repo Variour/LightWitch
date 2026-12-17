@@ -33,11 +33,16 @@ class HubLink : public game::Link::Extension {
     }
     const char* names() const override { return "hub"; }
     void addSpaces(JsonObject spaces) override { spaces["hub"] = kVersion; }
-    // "settings": `hub settings` and `hub setting` (2026-12-10).
-    void addCaps(JsonArray caps) override { caps.add("settings"); }
+    // "settings": `hub settings` and `hub setting` (2026-12-10); "poll":
+    // `hub round` (2026-12-17).
+    void addCaps(JsonArray caps) override {
+        caps.add("settings");
+        caps.add("poll");
+    }
     // A new client publishes its own settings.
     void onHello() override {
         _groupSent = false;
+        _pollRound = 0;
         _clearSettings();
     }
 
@@ -87,6 +92,7 @@ class HubLink : public game::Link::Extension {
         (void)ns;
         (void)now;
         if (strcmp(cmd, "question") == 0) return _question(link, o, id);
+        if (strcmp(cmd, "round") == 0) return _round(link, o, id);
         if (strcmp(cmd, "settings") == 0) return _settings(link, o, id);
         if (strcmp(cmd, "setting") == 0) return _setting(link, o, id);
         if (strcmp(cmd, "group") == 0) {
@@ -95,13 +101,17 @@ class HubLink : public game::Link::Extension {
             if (len > 0 && len < (int)sizeof(line)) link.emitLine(line, len);
             return;
         }
-        link.error(id, "unknown_cmd", "hub", cmd, nullptr, "question, group, settings or setting");
+        link.error(id, "unknown_cmd", "hub", cmd, nullptr,
+                   "question, round, group, settings or setting");
     }
 
     // The question the console sent for round `round`, nullptr = none.
     const QuizQuestion* question(uint16_t round) const {
         return round && round == _round ? &_q : nullptr;
     }
+
+    // The console said round `round` is an Abstimmung (`hub round`).
+    bool poll(uint16_t round) const { return round && round == _pollRound; }
 
    private:
     HubQuiz* _quiz = nullptr;
@@ -110,6 +120,7 @@ class HubLink : public game::Link::Extension {
     uint16_t _sentGen = 0;
     uint16_t _round = 0;
     QuizQuestion _q = {};
+    uint16_t _pollRound = 0;  // the round the console called an Abstimmung
     HubSettings _set;
     uint16_t _tell = 0;  // settings picked at the hub, bit i = item i
     bool _linkUp = false;
@@ -209,6 +220,28 @@ class HubLink : public game::Link::Extension {
         Link::head(d, "hub", "question", id);
         d["round"] = _round;
         d["known"] = known;
+        link.emit(d);
+    }
+
+    // What the console's round is for the screen: poll true for an
+    // Abstimmung (a choice without a right answer).
+    void _round(Link& link, JsonObjectConst o, const ReqId& id) {
+        long long round;
+        if (Link::intField(o, "round", 1, 65535, round) != Link::Field::Ok)
+            return link.error(id, "bad_field", "hub", "round", "round",
+                              "round must be an integer 1-65535");
+        JsonVariantConst p = o["poll"];
+        if (!p.is<bool>())
+            return link.error(id, "bad_field", "hub", "round", "poll",
+                              "poll must be true or false");
+        if (p.as<bool>())
+            _pollRound = (uint16_t)round;
+        else if (_pollRound == round)
+            _pollRound = 0;
+        JsonDocument d;
+        Link::head(d, "hub", "round", id);
+        d["round"] = (uint16_t)round;
+        d["poll"] = p.as<bool>();
         link.emit(d);
     }
 
