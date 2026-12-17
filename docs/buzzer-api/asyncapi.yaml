@@ -78,7 +78,7 @@ components:
           type: string
           enum: [hello, state.get, session.open, session.set, session.end, player.admit, player.set, player.release,
             round.start, round.set, show, sound.play, direct.set, device.set, device.do, network.offer, network.pair,
-            mesh.test, hub.question, hub.settings, breakout.set, breakout.end, breakout.report,
+            mesh.test, hub.question, hub.round, hub.settings, breakout.set, breakout.end, breakout.report,
             sim.add, sim.key, sim.pose, sim.power, sim.crowd, sim.list]
         args: { type: object }
       allOf:
@@ -116,6 +116,8 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/MeshTestArgs' } } }
         - if: { properties: { cmd: { const: hub.question } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubQuestionArgs' } } }
+        - if: { properties: { cmd: { const: hub.round } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubRoundArgs' } } }
         - if: { properties: { cmd: { const: hub.settings } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubSettingsArgs' } } }
         - if: { properties: { cmd: { const: breakout.set } } }
@@ -467,6 +469,13 @@ components:
         correct: { type: integer, minimum: 1, maximum: 4, description: 'only with answers' }
         category: { type: string }
         solution: { type: string }
+
+    HubRoundArgs:
+      type: object
+      required: [round, poll]
+      properties:
+        round: { type: integer, minimum: 1, maximum: 65535 }
+        poll: { type: boolean, description: 'true: an Abstimmung (a choice without a right answer); the hub shows result bars once it closes' }
 
     HubSettingsArgs:
       type: object

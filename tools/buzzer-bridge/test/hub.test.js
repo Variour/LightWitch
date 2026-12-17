@@ -178,6 +178,27 @@ test('hub.question goes to a hub within 512 bytes; the group in bridge.status fo
   assert.equal((await t.run('state.get')).data.gateway.group, null);
 });
 
+// An Abstimmung of the client (owner, 2026-12-17): the hub shows result bars.
+test('hub.round marks an Abstimmung at a hub with the feature poll', async () => {
+  const t = await scriptedReady({
+    hello: { spaces: { link: 0, game: 0, hub: 0 }, caps: ['hub', 'poll'] },
+    answer: (c) => (c.ns === 'hub' && c.cmd === 'round' ? [{ ns: 'hub', ev: 'round', id: c.id, round: c.round, poll: c.poll }] : undefined),
+  });
+  await t.tick(2000);
+  const res = await t.run('hub.round', { round: 812, poll: true });
+  assert.deepEqual(res.data, { round: 812, poll: true });
+  const line = t.sent('hub', 'round').at(-1);
+  assert.deepEqual(line, { ns: 'hub', cmd: 'round', id: line.id, round: 812, poll: true });
+  assert.equal((await t.run('hub.round', { round: 812 })).error.code, 'bad_args');
+  assert.equal((await t.run('hub.round', { round: 0, poll: true })).error.code, 'bad_args');
+});
+
+test('hub.round needs the feature poll', async () => {
+  const t = await scriptedReady({ hello: { spaces: { link: 0, game: 0, hub: 0 }, caps: ['hub'] } });
+  await t.tick(2000);
+  assert.equal((await t.run('hub.round', { round: 1, poll: true })).error.code, 'unsupported');
+});
+
 test('hub.question needs a hub', async () => {
   const t = await scriptedReady();
   await t.tick(2000);

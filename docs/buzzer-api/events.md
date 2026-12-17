@@ -67,6 +67,7 @@ firmware: a client that also serves those checks it before a function.
 | `core` | seals radio frames with the network key ([Network](commands.md#network)) |
 | `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
 | `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings)) |
+| `poll` | shows an Abstimmung of the client with result bars ([`hub.round`](commands.md#hubround)) |
 | `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
 | `latejoin` | keeps its channel while a round runs, so login can stay open for the whole session ([`session.set`](commands.md#sessionset)) |
 | `room` | names the room colour of its session (`color` in [`session.state`](#sessionstate)) |

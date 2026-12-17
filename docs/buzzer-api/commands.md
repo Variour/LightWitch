@@ -10,7 +10,7 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
-The API has 29 commands: one per subject, and one `*.set` per subject
+The API has 30 commands: one per subject, and one `*.set` per subject
 that takes every field it changes in one go.
 
 | Subject | Commands |
@@ -23,7 +23,7 @@ that takes every field it changes in one go.
 | direct mode | [`direct.set`](#directset) |
 | devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest) |
 | network | [`network.offer`](#network), [`network.pair`](#network) |
-| hub | [`hub.question`](#hubquestion), [`hub.settings`](#hubsettings) |
+| hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings) |
 | breakouts | [`breakout.set`](#breakoutset), [`breakout.end`](#breakoutend), [`breakout.report`](#breakoutreport) |
 | simulator | [`sim.add`, `sim.key`, `sim.pose`, `sim.power`, `sim.crowd`, `sim.list`](#simulator) |
 
@@ -352,6 +352,15 @@ hub keeps (question 203 bytes, each answer 83, category 31, solution 127)
 and keeps the line within 512 bytes: without the solution, then with
 shorter texts. Reply: `{round, known}`; `known` is true when the picked
 group, a group above it or one below it played the question already.
+
+### `hub.round`
+
+`{round, poll}`: what a round is for the hub's screen. Send `"poll": true`
+right after the `round.start` of a `choice` without a right answer (an
+Abstimmung): once it closes, the hub names it Abstimmung and shows one
+result bar per answer, as for its own; `"poll": false` takes it back.
+`round` is the round's id. Reply: `{round, poll}`. A gateway without the
+feature `poll` answers `unsupported`.
 
 ### `hub.settings`
 

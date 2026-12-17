@@ -10,7 +10,7 @@ import { API_VERSION } from './bridge.js';
 import { BOARDS, CAP_WORDS } from './caps.js';
 import { ALL_KEYS, keyToGateway, orientationToGateway, ORIENTATIONS } from './names.js';
 import { deviceDo, deviceSet, gatewayConfig, meshStatus, meshTest } from './fleet.js';
-import { hubQuestion } from './hub.js';
+import { hubQuestion, hubRound } from './hub.js';
 import { networkOffer, networkPair, networkStatus } from './network.js';
 import { soundPlay } from './sound.js';
 import { isRoomId, needInRoom } from './breakout.js';
@@ -341,6 +341,7 @@ export class ApiHost {
       'network.pair': c((a) => networkPair(core, a)),
       'mesh.test': c((a) => meshTest(core, a)),
       'hub.question': c((a) => hubQuestion(core, a)),
+      'hub.round': c((a) => hubRound(core, a)),
       'hub.settings': c((a) => core.hubSettings.set(a)),
       'breakout.set': c((a) => core.breakout.set(a)),
       'breakout.end': c(() => core.breakout.end()),

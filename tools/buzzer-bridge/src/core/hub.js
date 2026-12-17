@@ -62,3 +62,14 @@ export async function hubQuestion(core, { round, qid, question, answers, correct
   const ev = await request(core, line);
   return { round, known: ev.known === true };
 }
+
+// What a round is for the hub's screen: poll true for an Abstimmung (a
+// choice without a right answer); once it closes, the hub shows one result
+// bar per answer. Reply: the round and poll as the hub took them.
+export async function hubRound(core, { round, poll } = {}) {
+  if (!Number.isInteger(round) || round < 1 || round > 65535) throw bad('round must be the id of a round');
+  if (typeof poll !== 'boolean') throw bad('poll must be true or false');
+  need(core, 'poll');
+  const ev = await request(core, { ns: 'hub', cmd: 'round', round, poll });
+  return { round, poll: ev.poll === true };
+}
