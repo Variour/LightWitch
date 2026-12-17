@@ -444,6 +444,7 @@ class GameManager {
         calm = calm && _calmFn;
         if (calm) _calmFn(now, under);
         uint8_t lvl = showLevel();
+        uint8_t faintLvl = game::scaleBaseLevel(lvl);
         for (uint16_t i = 0; i < game::kLedCount; i++) {
             const game::Rgb& c = px[i];
             const game::Rgb& f = faint[i];
@@ -452,7 +453,7 @@ class GameManager {
             } else if ((c.r || c.g || c.b) && c.r == f.r && c.g == f.g && c.b == f.b) {
                 // A very dark LED of a scale that nothing drew over.
                 uint16_t q[3];
-                dither::faintFine(c.r, c.g, c.b, lvl, q);
+                dither::faintFine(c.r, c.g, c.b, faintLvl, q);
                 _led->setPixelFine(i, q[0], q[1], q[2]);
             } else {
                 _led->setPixelFine(i, scaleToLevelFine(c.r, lvl), scaleToLevelFine(c.g, lvl),

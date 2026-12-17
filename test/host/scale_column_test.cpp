@@ -340,6 +340,28 @@ void faintValues() {
     printf("  very dark values down to half a step with their hue, the own value apart\n");
 }
 
+// Owner (2026-12-17): the dark values follow the brightness up to 4 % and its
+// square root above, so 4 % -> 100 % brightens them 5 times, not 25.
+void baseLevel() {
+    for (uint16_t l = 0; l <= kScaleBaseKnee; l++) assert(scaleBaseLevel((uint8_t)l) == l);
+    assert(scaleBaseLevel(38) == 19);   // 15 %
+    assert(scaleBaseLevel(128) == 35);  // 50 %
+    assert(scaleBaseLevel(255) == 50);  // 100 %
+    uint8_t last = 0;
+    for (uint16_t l = 0; l <= 255; l++) {
+        uint8_t b = scaleBaseLevel((uint8_t)l);
+        assert(b >= last && b <= l);
+        last = b;
+    }
+    // Own value against a dark value, in LED steps: 1:20 at 4 %, 1:100 at 100 %.
+    uint16_t q[3];
+    dither::faintFine(kLevelScale, 0, 0, scaleBaseLevel(10), q);
+    assert(10u * 256 / q[0] == 19);
+    dither::faintFine(kLevelScale, 0, 0, scaleBaseLevel(255), q);
+    assert(255u * 256 / q[0] == 100);
+    printf("  dark values grow with the square root of the brightness above 4 %%\n");
+}
+
 int main() {
     printf("scale_column_test\n");
     colours();
@@ -349,6 +371,7 @@ int main() {
     manyValues();
     refused();
     faintValues();
+    baseLevel();
     printf("scale_column_test: ok\n");
     return 0;
 }

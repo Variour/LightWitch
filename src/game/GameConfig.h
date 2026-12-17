@@ -523,4 +523,19 @@ static constexpr uint8_t kLevelScale = 13;
 static constexpr uint8_t kLevelBetween = 128;
 static constexpr uint8_t kLevelSelect = 255;
 
+// Owner (2026-12-17): a brighter session lights the own value, the dark
+// values of a scale stay dark. They follow the session brightness up to
+// kScaleBaseKnee (4 %, the factory step) and its square root above: from
+// 4 % to 100 % the own value gets 25 times brighter, the dark values 5 times.
+static constexpr uint8_t kScaleBaseKnee = 10;
+
+// The session brightness the dark values of a scale use at `level`.
+inline uint8_t scaleBaseLevel(uint8_t level) {
+    if (level <= kScaleBaseKnee) return level;
+    uint16_t x = (uint16_t)level * kScaleBaseKnee;
+    uint8_t r = kScaleBaseKnee;
+    while ((uint16_t)(r + 1) * (r + 1) <= x) r++;
+    return r;
+}
+
 }  // namespace game

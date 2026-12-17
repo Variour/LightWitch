@@ -272,7 +272,7 @@ inline uint8_t scaleValueAt(uint8_t steps, bool fromZero, uint8_t n) {
 // values than LEDs (scaleSpot()) the neighbour on the value's side lights at
 // kLevelBetween of kLevelSelect; filling lights every LED up to the value.
 // faint (optional, kLedCount entries) takes the colour of each very dark LED
-// (GameManager scales those with dither::faintFine()).
+// (GameManager scales those with dither::faintFine() at scaleBaseLevel()).
 inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint8_t level, bool rev,
                               Rgb* px, Rgb* faint = nullptr) {
     const Participant::Round& r = p.round();

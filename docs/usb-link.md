@@ -730,7 +730,10 @@ the gateway protocol.
 - Column, every scale (owner, levels 2026-12-16): each value glows in its
   colour at 5 % (with `gaps` the first LED of each group dark; at a low
   brightness down to half an LED step, keeping its hue), the own value at
-  full brightness, pulsing down to 50 % until confirmed. A scale from 0
+  full brightness. Above the factory brightness (4 %) the dark values grow
+  with the square root of the brightness only (owner 2026-12-17): at 100 %
+  the own value is 25 times brighter than at 4 %, the dark values 5 times.
+  The own value pulses down to 50 % until confirmed. A scale from 0
   gives the 0 its own LED (LED1 in reading direction); it lights at full
   brightness while 0 is the value and stays at 5 % once a value above it
   is chosen, also when filling. With `mark` false every value below the
