@@ -1,6 +1,7 @@
 #pragma once
 // What a short press of the Presenter-Buzzer does at the hub (owner,
-// 2026-12-08, variant A; docs/hub.md "Presenter-Buzzer"), in one place:
+// 2026-12-08, variant A; docs/hub.md "Presenter-Buzzer"), in one place. Buzz
+// does what the hub's amber button does (owner, 2026-12-17: "Weiter" too):
 // HubGame acts on it (onTeacher) and the Presenter-Zeile (owner, 2026-12-17)
 // shows it on the pages of the session, on a Tutor-Hub too. Pure: no hub,
 // no bridge, no clock.
@@ -18,14 +19,16 @@ enum class PresenterDo : uint8_t {
     PlanBack,   // Ablauf: the last step comes back to the front
     Offer,      // the question or the kind of round offered starts
     OfferStep,  // another question or kind of round is offered
-    CallOn,     // Melden: the next hand
-    Close,      // the round closes; with an answer marked right it resolves
+    CallOn,     // Melden: the next hand (Drannehmen)
+    Close,      // as the hub's "Runde schließen": a Zufallsfrage resolves, Melden
+                // ends, a round with an answer marked right resolves
     Withdraw,   // the open round is taken back: it counts nowhere
     Mark,       // open: that answer marked right, the same again takes it out
     Reopen,     // closed: open again
     SetRight,   // closed: that answer is right
     Resolve,    // closed Zufallsfrage: the catalog's answer
-    Ready,      // back to Bereit (the hub's pause)
+    Weiter,     // as the hub's "Weiter" after a round: the flow's next step, the
+                // Zufallsquiz's next question, else Bereit
     Unresolve,  // resolved: the result goes, closed again
     Change,     // resolved: that answer right instead, the right one again takes it back
     // With a console the held keys are the console's (usb-link.md,
@@ -80,16 +83,17 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             if (!c.flowMore) return PresenterDo::None;
             return k == Key::Right ? PresenterDo::PlanSkip : PresenterDo::PlanBack;
         case PresenterStage::Open:
+            // Melden: Buzz calls on the next hand, Mitte ends it as "Beenden".
             if (k == Key::Buzz) return c.raise ? PresenterDo::CallOn : PresenterDo::Close;
-            if (k == Key::Enter) return PresenterDo::Withdraw;
+            if (k == Key::Enter) return c.raise ? PresenterDo::Close : PresenterDo::Withdraw;
             return answer && !c.catalog && !c.pending ? PresenterDo::Mark : PresenterDo::None;
         case PresenterStage::Closed:
             if (k == Key::Enter) return PresenterDo::Reopen;
             if (k == Key::Buzz)
-                return c.catalog && c.choice ? PresenterDo::Resolve : PresenterDo::Ready;
+                return c.catalog && c.choice ? PresenterDo::Resolve : PresenterDo::Weiter;
             return answer ? PresenterDo::SetRight : PresenterDo::None;
         case PresenterStage::Resolved:
-            if (k == Key::Buzz) return PresenterDo::Ready;
+            if (k == Key::Buzz) return PresenterDo::Weiter;
             if (k == Key::Enter) return PresenterDo::Unresolve;
             return answer ? PresenterDo::Change : PresenterDo::None;
     }

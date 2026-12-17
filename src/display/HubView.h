@@ -298,6 +298,9 @@ struct HubView {
     // Presenter-Buzzer's keys see it (PresenterKeys.h); on a Tutor-Hub the
     // main hub's.
     PresenterCtx presenter;
+    // Its last press for 1.5 s: the game::Key + 1, 0 = none; held for 1 s.
+    uint8_t presenterPress = 0;
+    bool presenterPressHold = false;
     // The last round the hub started (Nochmal): HubPreset, 0xFF = none.
     uint8_t lastPreset = 0xFF;
     bool lastQuiz = false;

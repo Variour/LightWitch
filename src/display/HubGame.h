@@ -97,6 +97,9 @@ class HubGame : public game::Bridge::Listener {
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         _fillSettings(v, r);
         v.presenter = _presenterCtx();
+        const bool pressed = _pressAt && millis() - _pressAt < kPressShowMs;
+        v.presenterPress = pressed ? (uint8_t)(_pressKey + 1) : 0;
+        v.presenterPressHold = pressed && _pressHold;
         v.avatarsPick = _avatarsPick;
         v.pickReady = _pickCount != 0;
         v.laptopGoneS = _goneS;
@@ -350,6 +353,12 @@ class HubGame : public game::Bridge::Listener {
     // answer right while open, sets it once closed and changes it once
     // resolved; the same direction again takes it out (#589).
     void onTeacher(uint16_t, const uint8_t*, uint8_t key, bool hold) override {
+        // Every press shows in the Presenter-Zeile for a moment (owner,
+        // 2026-12-17: which buzzer is in my hand?).
+        _pressKey = key;
+        _pressHold = hold;
+        _pressAt = millis();
+        if (!_pressAt) _pressAt = 1;
         if (hold || !leads() || !_session()) return;
         _src = HubSrc::Teacher;
         _teacherAt = millis();
@@ -377,6 +386,9 @@ class HubGame : public game::Bridge::Listener {
             case PresenterDo::CallOn:
                 return _callOn(_nextInRace(0), now);
             case PresenterDo::Close:
+                // As "Runde schließen" (handle, RoundClose).
+                if (_quizRoundOpen()) return _quizResolve(now);
+                if (r.raise) return _toReady(now, false);
                 return _close(now);
             case PresenterDo::Withdraw:
                 return _toReady(now, true);
@@ -388,8 +400,8 @@ class HubGame : public game::Bridge::Listener {
                 return _correct(v, now);
             case PresenterDo::Resolve:
                 return _quizResolve(now);
-            case PresenterDo::Ready:
-                return _teacherReady(now);
+            case PresenterDo::Weiter:
+                return _teacherWeiter(now);
             case PresenterDo::Unresolve:
                 return _unresolve(now);
             case PresenterDo::Change:
@@ -602,6 +614,11 @@ class HubGame : public game::Bridge::Listener {
     uint16_t _opLast = 0;
     uint32_t _opLastAt = 0;
     uint32_t _teacherAt = 0;
+    // The Presenter-Buzzer's last press (HubView::presenterPress).
+    static constexpr uint32_t kPressShowMs = 1500;
+    uint8_t _pressKey = 0;
+    bool _pressHold = false;
+    uint32_t _pressAt = 0;
     uint8_t _opPendingMac[6] = {};
     uint16_t _timedRound = 0;
     uint8_t _timedSeconds = 0;
@@ -1004,9 +1021,12 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // ── Teacher device: the stages ───────────────────────────────────────────
-    // Back to ready after a round, as "Weiter": a single Zufallsfrage of the
-    // flow ends the quiz with it.
-    void _teacherReady(uint32_t now) {
+    // After a round as the hub's "Weiter" (HubUi::_weiter): the flow's next
+    // step, the Zufallsquiz's next question, else back to ready; a single
+    // Zufallsfrage of the flow ends the quiz with it.
+    void _teacherWeiter(uint32_t now) {
+        if (_planCount) return _planGo(now);
+        if (_quizOn && !_quizOnce) return _quizNext(now);
         _toReady(now, false);
         if (_quizOnce) _quizStop(now);
     }

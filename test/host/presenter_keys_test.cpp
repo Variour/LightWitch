@@ -5,12 +5,12 @@
 // - Bereit with a flow in Ablauf: Buzz Stellen, Right Überspringen, Left
 //   Vorige (only with more than one step); without: Buzz starts the offer,
 //   Left and Right offer another.
-// - Offen: Buzz closes (Melden: the next hand), Mitte takes it back, an
-//   answer key marks it right in a choice, never in an Abstimmung (owner,
-//   2026-12-17) or a Zufallsfrage.
-// - Geschlossen: Mitte opens again, Buzz resolves a Zufallsfrage, else to
-//   Bereit; an answer key sets the right one, never in an Abstimmung.
-// - Aufgelöst: Buzz to Bereit, Mitte takes the result back, an answer key
+// - Offen: Buzz as "Runde schließen" (Melden: the next hand, Mitte ends it),
+//   Mitte takes it back, an answer key marks it right in a choice, never in
+//   an Abstimmung (owner, 2026-12-17) or a Zufallsfrage.
+// - Geschlossen: Mitte opens again, Buzz resolves a Zufallsfrage, else Weiter
+//   as at the hub; an answer key sets the right one, never in an Abstimmung.
+// - Aufgelöst: Buzz Weiter, Mitte takes the result back, an answer key
 //   changes it.
 // - With the console the held keys are its: Right Weiter, Left Zurück, Buzz
 //   closes, an answer key of a closed choice sets the right one first.
@@ -93,7 +93,7 @@ void open() {
     m.stage = PresenterStage::Open;
     m.raise = true;
     assert(presenterDo(m, Key::Buzz) == D::CallOn);
-    assert(presenterDo(m, Key::Enter) == D::Withdraw);
+    assert(presenterDo(m, Key::Enter) == D::Close);
     assert(presenterDo(m, Key::Up) == D::None);
     puts("open ok");
 }
@@ -101,7 +101,7 @@ void open() {
 void closedAndResolved() {
     PresenterCtx c = choice(PresenterStage::Closed);
     assert(presenterDo(c, Key::Enter) == D::Reopen);
-    assert(presenterDo(c, Key::Buzz) == D::Ready);
+    assert(presenterDo(c, Key::Buzz) == D::Weiter);
     assert(presenterDo(c, Key::Down) == D::SetRight);
     c.catalog = true;
     assert(presenterDo(c, Key::Buzz) == D::Resolve);
@@ -109,10 +109,10 @@ void closedAndResolved() {
     c = choice(PresenterStage::Closed);
     c.vote = true;
     assert(presenterDo(c, Key::Down) == D::None);
-    assert(presenterDo(c, Key::Buzz) == D::Ready);
+    assert(presenterDo(c, Key::Buzz) == D::Weiter);
 
     c = choice(PresenterStage::Resolved);
-    assert(presenterDo(c, Key::Buzz) == D::Ready);
+    assert(presenterDo(c, Key::Buzz) == D::Weiter);
     assert(presenterDo(c, Key::Enter) == D::Unresolve);
     assert(presenterDo(c, Key::Right) == D::Change);
     c.vote = true;
@@ -122,7 +122,7 @@ void closedAndResolved() {
     PresenterCtx r;
     r.stage = PresenterStage::Resolved;
     assert(presenterDo(r, Key::Up) == D::None);
-    assert(presenterDo(r, Key::Buzz) == D::Ready);
+    assert(presenterDo(r, Key::Buzz) == D::Weiter);
     puts("closed, resolved ok");
 }
 

@@ -2284,15 +2284,18 @@ class HubUi {
         if (fill != edge)
             _frame->fillRoundRect(x + kLine, y + kLine, w - 2 * kLine, h - 2 * kLine,
                                   kRadius - kLine, fill);
+        // The label keeps clear of the big key's mark (_tagRoom).
+        const int16_t tw = w - _tagR;
+        _tagR = 0;
         // The biggest type the label fits in: head, label (tracked, then
         // not), small.
-        bool big = h >= 40 && _w(kFontHead, label) <= w - 10;
-        int8_t tr = big ? 0 : _w(kFontLabel, label, 1) <= w - 8 ? 1 : 0;
-        const AaFont& f = big                                    ? kFontHead
-                          : tr || _w(kFontLabel, label) <= w - 8 ? kFontLabel
-                                                                 : kFontSmall;
+        bool big = h >= 40 && _w(kFontHead, label) <= tw - 10;
+        int8_t tr = big ? 0 : _w(kFontLabel, label, 1) <= tw - 8 ? 1 : 0;
+        const AaFont& f = big                                     ? kFontHead
+                          : tr || _w(kFontLabel, label) <= tw - 8 ? kFontLabel
+                                                                  : kFontSmall;
         int16_t base = y + (h + AaText::capHeight(f)) / 2;
-        _textC(f, x + w / 2, base, label, ink, tr);
+        _textC(f, x + tw / 2, base, label, ink, tr);
         return style == Btn::Off ? nullptr : _hit(x, y, w, h, act, a);
     }
 
@@ -3608,16 +3611,16 @@ class HubUi {
     // button), the quiz's next question, else back to the session (the
     // devices go blank).
     void _weiter(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, Btn style) {
+        if (!v.console) _tagRoom(v, PresenterDo::Weiter);
         if (v.console)
             _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::Next));
         else if (v.planCount)
             _nextButton(v, x, y, w, h, "Weiter", _cmd(HubCmd::Kind::PlanGo));
         else if (v.quizOn && !v.quizOnce)
             _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::QuizNext));
-        else {
+        else
             _cmdButton(x, y, w, h, "Weiter", style, _cmd(HubCmd::Kind::Ready));
-            _buzzTag(v, PresenterDo::Ready, x, y, w, h);
-        }
+        if (!v.console) _buzzTag(v, PresenterDo::Weiter, x, y, w, h);
     }
 
     // A step of the flow in two lines: what it is and its variant, the
@@ -3651,7 +3654,8 @@ class HubUi {
             _textL(kFontHead, x + 12, y + (h + AaText::capHeight(kFontHead)) / 2, label, _c.ink);
         char l1[32], l2[32];
         _stepText(v, 0, l1, l2, sizeof(l1));
-        const int16_t tx = x + 12 + lw + 10, tw = x + w - 8 - tx;
+        const int16_t tx = x + 12 + lw + 10, tw = x + w - 8 - _tagR - tx;
+        _tagR = 0;
         _fitText(kFontSmall, l1, tw);
         _fitText(kFontSmall, l2, tw);
         _textL(kFontSmall, tx, y + h / 2 - 2, l1, _c.ink);
@@ -3807,6 +3811,7 @@ class HubUi {
             // Regie has a flow: Weiter starts its first step.
             _button(kPad, by, 108, 48, "Aktion", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::RoundPick);
+            _tagRoom(v, PresenterDo::PlanGo);
             _nextButton(v, kPad + 116, by, W - 2 * kPad - 116, 48, "Weiter",
                         _cmd(HubCmd::Kind::PlanGo));
             _buzzTag(v, PresenterDo::PlanGo, kPad + 116, by, W - 2 * kPad - 116, 48);
@@ -6243,6 +6248,7 @@ class HubUi {
             const bool resolves = _marks(v) && v.preCorrect && v.roundQuiz;
             // Without the right answer the fields lead on (_choiceRound).
             const bool need = _marks(v) && !v.preCorrect && v.roundQuiz;
+            _tagRoom(v, PresenterDo::Close);
             _cmdButton(kPad, by, W - 2 * kPad, 48,
                        !resolves ? "Runde schließen"
                        : v.share ? "Auflösen"
@@ -6275,8 +6281,10 @@ class HubUi {
             const HubCmd c = v.planCount               ? _cmd(HubCmd::Kind::PlanGo)
                              : v.quizOn && !v.quizOnce ? _cmd(HubCmd::Kind::QuizNext)
                                                        : _cmd(HubCmd::Kind::Ready);
+            _tagRoom(v, PresenterDo::Weiter);
             _cmdButton(kPad + 116, y, W - 2 * kPad - 116, 48, "Ohne Auflösung weiter",
                        Btn::Secondary, c);
+            _buzzTag(v, PresenterDo::Weiter, kPad + 116, y, W - 2 * kPad - 116, 48);
             return;
         }
         _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
@@ -6555,8 +6563,10 @@ class HubUi {
         if (!closed) {
             _cmdButton(kPad, by, 108, 48, "Quiz beenden", Btn::Secondary,
                        _cmd(HubCmd::Kind::QuizStop));
+            _tagRoom(v, PresenterDo::Close);
             _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Auflösen", Btn::Primary,
                        _cmd(HubCmd::Kind::RoundClose));
+            _buzzTag(v, PresenterDo::Close, kPad + 116, by, W - 2 * kPad - 116, 48);
             return;
         }
         if (next) _nextPreview(v, *v.nextQ, ny, by - 4);
@@ -8501,47 +8511,53 @@ class HubUi {
     // With the console connected the held keys are the console's.
     static bool _presenterHolds(const HubView& v) { return v.console; }
 
+    // The words of the hub's buttons that do the same (owner, 2026-12-17).
     const char* _presenterWord(const HubView& v, PresenterDo d) const {
         static char buf[28];
         const PresenterCtx& c = v.presenter;
         switch (d) {
             case PresenterDo::PlanGo:
-                return "Stellen";
+                return _page == Page::Regie ? "Stellen" : "Weiter";
             case PresenterDo::PlanSkip:
                 return "Überspringen";
             case PresenterDo::PlanBack:
-                return "Vorige";
+            case PresenterDo::Back:
+                return "Zurück";
             case PresenterDo::Offer: {
                 if (c.ready == PresenterReady::Quiz) return "Nächste Frage";
                 static const char* kOffer[kHubPresetCount] = {
                     "Ja / Nein",  "3 Antworten", "4 Antworten", "Schnellrunde",
                     "Skala 1–10", "Melden",      "Skala 1–5"};
-                snprintf(buf, sizeof(buf), "Startet %s",
+                snprintf(buf, sizeof(buf), "%s starten",
                          c.offer < kHubPresetCount ? kOffer[c.offer] : "Runde");
                 return buf;
             }
             case PresenterDo::OfferStep:
                 return c.ready == PresenterReady::Quiz ? "Andere Frage" : "Andere Art";
             case PresenterDo::CallOn:
-                return "Nächste Hand";
+                return "Drannehmen";
             case PresenterDo::Close:
-                return c.choice && v.preCorrect && !_presenterHolds(v) ? "Auflösen" : "Schließen";
+                if (c.raise) return "Beenden";
+                if (c.catalog || (c.choice && v.preCorrect && !_presenterHolds(v)))
+                    return "Auflösen";
+                return "Schließen";
             case PresenterDo::Mark:
             case PresenterDo::SetRight:
                 return "Richtige";
             case PresenterDo::Resolve:
                 return "Auflösen";
-            case PresenterDo::Ready:
-                return "Zur Pause";
+            case PresenterDo::Weiter:
+                return "Weiter";
             case PresenterDo::Change:
                 return "Ändern";
             case PresenterDo::Next:
                 return "Weiter";
             case PresenterDo::Withdraw:
+                return "Zurückziehen";
             case PresenterDo::Reopen:
+                return "Öffnen";
             case PresenterDo::Unresolve:
-            case PresenterDo::Back:
-                return "Zurück";
+                return "Zurücknehmen";
             default:
                 return "";
         }
@@ -8562,31 +8578,27 @@ class HubUi {
         if (keys & presenterKeyBit(Key::Down)) _tri(cx, cy + o, 2, t, kKeyCol[2]);
         if (keys & presenterKeyBit(Key::Left)) _tri(cx - o, cy, 3, t, kKeyCol[3]);
     }
-    // One hint's keys at x, centred on cy; returns the width.
-    int16_t _hintKeys(int16_t x, int16_t cy, const PresenterHint& h) {
+    // One hint's keys: the width, drawn at x centred on cy when draw.
+    int16_t _hintKeys(int16_t x, int16_t cy, const PresenterHint& h, bool draw) {
         using game::Key;
-        const int16_t s = 14;
+        const int16_t s = 13;
         const bool answer = h.does == PresenterDo::Mark || h.does == PresenterDo::SetRight ||
                             h.does == PresenterDo::Change;
         if (answer) {
-            _crossMark(x + 9, cy, 18, h.keys);
-            return 18;
+            if (draw) _crossMark(x + 8, cy, 17, h.keys);
+            return 16;
         }
+        static const Key kKeys[4] = {Key::Buzz, Key::Enter, Key::Left, Key::Right};
         int16_t w = 0;
-        if (h.keys & presenterKeyBit(Key::Buzz)) {
-            _bigKey(x + s / 2, cy, s);
-            w += s + 3;
-        }
-        if (h.keys & presenterKeyBit(Key::Enter)) {
-            _keyMark(x + w + s / 2, cy, s, KeyMark::Mitte);
-            w += s + 3;
-        }
-        if (h.keys & presenterKeyBit(Key::Left)) {
-            _keyMark(x + w + s / 2, cy, s, KeyMark::Left);
-            w += s + 3;
-        }
-        if (h.keys & presenterKeyBit(Key::Right)) {
-            _keyMark(x + w + s / 2, cy, s, KeyMark::Right);
+        for (Key k : kKeys) {
+            if (!(h.keys & presenterKeyBit(k))) continue;
+            if (draw && k == Key::Buzz)
+                _bigKey(x + w + s / 2, cy, s);
+            else if (draw)
+                _keyMark(x + w + s / 2, cy, s,
+                         k == Key::Enter  ? KeyMark::Mitte
+                         : k == Key::Left ? KeyMark::Left
+                                          : KeyMark::Right);
             w += s + 3;
         }
         return w - 3;
@@ -8597,18 +8609,39 @@ class HubUi {
         const int16_t y = _tabY, h = kKeysH, cy = y + h / 2;
         _fill(0, y, W, h, _c.panel);
         _hline(0, y, W, _c.line);
-        // The presenter: its figure in the double ring of the Geräteleiste.
-        int16_t x = kPad + 9;
-        _figureDisc(x, cy, 8, _figureNo(*t), t->n, false, kFontSmall);
-        _ring(x, cy, 12, 10, _c.text2);
-        x += 20;
         const bool hold = _presenterHolds(v);
         PresenterHint hints[4];
         const uint8_t n = presenterHints(v.presenter, hold, hints);
-        if (hold) x += _textL(kFontLabel, x, cy + 5, "1 S HALTEN", _c.muted, 1) + 10;
+        // Its last press lights the ring and what the press did (owner,
+        // 2026-12-17: which buzzer is in my hand?).
+        const uint16_t pressed =
+            v.presenterPress ? presenterKeyBit((game::Key)(v.presenterPress - 1)) : 0;
+        // The presenter: its figure in the double ring of the Geräteleiste,
+        // as on its cap; its name where the keys leave room.
+        int16_t x = kPad + 4;
+        _figureDisc(x, cy, 8, _figureNo(*t), t->n, false, kFontSmall);
+        _ring(x, cy, pressed ? 13 : 12, 10, pressed ? _c.text : _c.text2);
+        x += 18;
+        constexpr int16_t kGap = 9, kKeyGap = 4;
+        int16_t need = hold ? _w(kFontLabel, "1 S HALTEN", 1) + kGap : 0;
+        for (uint8_t i = 0; i < n; i++)
+            need += _hintKeys(0, 0, hints[i], false) + kKeyGap +
+                    _w(kFontSmall, _presenterWord(v, hints[i].does)) + kGap;
+        char name[24];
+        _shortName(*t, name, sizeof(name));
+        const int16_t nw = _w(kFontSmall, name);
+        if (name[0] && x + nw + kGap + need <= W - kPad + kGap)
+            x += _textL(kFontSmall, x, cy + 5, name, _c.text2) + kGap;
+        if (hold) x += _textL(kFontLabel, x, cy + 5, "1 S HALTEN", _c.muted, 1) + kGap;
         for (uint8_t i = 0; i < n; i++) {
-            x += _hintKeys(x, cy, hints[i]) + 5;
-            x += _textL(kFontSmall, x, cy + 5, _presenterWord(v, hints[i].does), _c.text) + 12;
+            const char* word = _presenterWord(v, hints[i].does);
+            const int16_t kw = _hintKeys(0, 0, hints[i], false);
+            const int16_t iw = kw + kKeyGap + _w(kFontSmall, word);
+            const bool lit = (hints[i].keys & pressed) != 0;
+            if (lit) _frame->fillRoundRect(x - 3, y + 4, iw + 6, h - 8, 4, _c.text);
+            _hintKeys(x, cy, hints[i], true);
+            _textL(kFontSmall, x + kw + kKeyGap, cy + 5, word, lit ? _c.ink : _c.text);
+            x += iw + kGap;
         }
         _hit(0, y, W, h, Act::Sheet, (uint8_t)Sheet::TeacherKeys);
     }
@@ -8617,6 +8650,9 @@ class HubUi {
         return _presenter(v) && !_presenterHolds(v) &&
                presenterDo(v.presenter, game::Key::Buzz) == d;
     }
+    // Room at the right of the next button for the big key's mark.
+    int16_t _tagR = 0;
+    void _tagRoom(const HubView& v, PresenterDo d) { _tagR = _buzzSame(v, d) ? 26 : 0; }
     // The big key's mark on such a button.
     void _buzzTag(const HubView& v, PresenterDo d, int16_t x, int16_t y, int16_t w, int16_t h) {
         if (_buzzSame(v, d)) _bigKey(x + w - 18, y + h / 2, 18);
@@ -8652,7 +8688,8 @@ class HubUi {
             const char* what;
         };
         static const Row kRows[4] = {
-            {KeyMark::Buzz, "Großer Knopf", "Als Nächstes stellen, schließen, auflösen"},
+            {KeyMark::Buzz, "Großer Knopf",
+             "Wie der gelbe Knopf am Hub: stellen, schließen, weiter"},
             {KeyMark::Mitte, "Mitte", "Einen Schritt zurück"},
             {KeyMark::Right, "Links, Rechts",
              "Im Ablauf zurück oder überspringen, sonst andere Frage oder Rundenart"},

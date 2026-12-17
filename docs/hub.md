@@ -745,9 +745,9 @@ through four stages and the centre key (Mitte) goes one stage back:
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
-| Offen | the round | close it; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
-| Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
+| Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
+| Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
 A choice here is one with a right answer: an Abstimmung has none, and its
 directions do nothing (owner, 2026-12-17). The keys act as
@@ -772,19 +772,23 @@ with "Presenter hinzufügen":
 
 While a Presenter-Buzzer is in the session, the Presenter-Zeile stands
 above the tabs on Sitzung, Ablauf and Geräte (owner, 2026-12-17): its
-figure in the double ring, then each key that acts now with what it does,
-for example "Stellen", "Überspringen" and "Vorige" in Bereit with a flow,
-"Schließen", "Zurück" and "Richtige" in an open Quizfrage. With the console
-connected it starts with "1 S HALTEN" and shows the held keys. A tap opens
-the sheet "Presenter-Buzzer". The hub button that does the same as the big
-key carries its mark: "Runde schließen" in an open round, "Weiter" between
-rounds with a flow, "Stellen" on Ablauf. A Tutor-Hub shows the main hub's
-line. On every page one button is filled in amber, the step that leads on;
-every other button is an option and outlined.
+figure in the double ring, its name where it fits, then each key that acts
+now with what it does. The big key does what the amber button of the hub
+does and carries that button's word: "Weiter" between rounds and after a
+round, "Stellen" on Ablauf, "Schließen" or "Auflösen" in an open round. For
+example "Weiter", "Überspringen" and "Zurück" in Bereit with a flow,
+"Schließen", "Zurückziehen" and "Richtige" in an open Quizfrage. With the
+console connected it starts with "1 S HALTEN" and shows the held keys. A
+tap opens the sheet "Presenter-Buzzer". The hub button that does the same
+as the big key carries its mark. Each press lights the figure's ring and
+the entry of that key for 1.5 s, so one press shows which buzzer is in the
+hand. A Tutor-Hub shows the main hub's line. On every page one button is
+filled in amber, the step that leads on; every other button is an option
+and outlined.
 
 Right after a device became the Presenter-Buzzer the hub opens the sheet
 "Presenter-Buzzer" (#620): the buzzer picture of #591 with every key lit and
-what each does (Großer Knopf: Als Nächstes stellen, schließen, auflösen;
+what each does (Großer Knopf: wie der gelbe Knopf am Hub, stellen, schließen, weiter;
 Mitte: one step back; Links, Rechts: im Ablauf zurück oder überspringen,
 ohne Ablauf eine andere Frage oder Rundenart; the Kreuz in a choice: tick
 the answer, after closing the right one), and that the device lights only
