@@ -155,8 +155,9 @@ class HubStandards {
         _std.value[kind] = value;
         if (++_std.gen[kind] == 0) _std.gen[kind] = 1;
         _stdDirty = true;
+        const uint8_t bit = (uint8_t)(1u << kind);
         if (_recs)
-            for (uint8_t i = 0; i < kMaxDevs; i++) _recs[i].own &= (uint8_t) ~(1u << kind);
+            for (uint8_t i = 0; i < kMaxDevs; i++) _recs[i].own &= (uint8_t)~bit;
         const bool broadcast = !(kind == kCharge && value == kChargeAuto);
         for (uint8_t i = 0; i < n && broadcast; i++) {
             if (!reaches(kind, devs[i])) continue;
