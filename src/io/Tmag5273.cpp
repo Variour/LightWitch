@@ -13,6 +13,7 @@ constexpr uint8_t kIntConfig1 = 0x08;     // MASK_INTB bit 0
 constexpr uint8_t kDeviceId = 0x0D;       // VER bits 1-0
 constexpr uint8_t kManufacturerIdLsb = 0x0E;
 constexpr uint8_t kXMsb = 0x12;
+constexpr uint8_t kConvStatus = 0x18;
 
 constexpr uint8_t kTrigger = 0x80;  // MSB of the register byte starts a conversion (standby)
 
@@ -70,8 +71,7 @@ bool Tmag5273::begin(TwoWire& wire, uint8_t address, uint8_t avg) {
     if (!standby) return false;
 
     // First conversion; the first read() returns its result.
-    uint8_t first[6];
-    if (!_read(kXMsb | kTrigger, first, sizeof(first))) return false;
+    if (!_trigger()) return false;
     _online = true;
     return true;
 }
@@ -79,11 +79,18 @@ bool Tmag5273::begin(TwoWire& wire, uint8_t address, uint8_t avg) {
 bool Tmag5273::read(Field& out) {
     if (!_online) return false;
     uint8_t b[6];
-    if (!_read(kXMsb | kTrigger, b, 6)) return false;
+    if (!_read(kXMsb, b, 6)) return false;
     out.x = int16_t(uint16_t(b[0]) << 8 | b[1]);
     out.y = int16_t(uint16_t(b[2]) << 8 | b[3]);
     out.z = int16_t(uint16_t(b[4]) << 8 | b[5]);
-    return true;
+    return _trigger();
+}
+
+// A one-byte read of CONV_STATUS with the trigger bit: the conversion runs
+// after the frame, while the bus is free (as the Zephyr driver triggers).
+bool Tmag5273::_trigger() {
+    uint8_t status;
+    return _read(kConvStatus | kTrigger, &status, 1);
 }
 
 bool Tmag5273::sleep() {

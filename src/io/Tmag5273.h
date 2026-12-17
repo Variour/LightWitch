@@ -10,10 +10,11 @@ class TwoWire;
 // the sensors are polled and MASK_INTB is set (SLYS045C table 4-1).
 //
 // The sensor stays in standby (0.45 mA) and converts X, Y and Z once per
-// read(): the read takes the last result and starts the next conversion
-// with the trigger bit of the register byte. Continuous conversion would
-// draw 2.3 mA per sensor all the time. sleep() before the ESP deep sleep
-// (5 nA). The caller begins the bus (Wire) first.
+// read(): the read takes the last result, then starts the next conversion
+// in a frame of its own, a one-byte read of CONV_STATUS with the trigger
+// bit of the register byte. Continuous conversion would draw 2.3 mA per
+// sensor all the time. sleep() before the ESP deep sleep (5 nA). The caller
+// begins the bus (Wire) first.
 class Tmag5273 {
    public:
     struct Field {
@@ -34,8 +35,8 @@ class Tmag5273 {
     bool online() const { return _online; }
     uint8_t address() const { return _address; }
 
-    // The result of the conversion the previous read() started; starts the
-    // next one. Call it at most every ~1 ms (3 axes at 32 samples take ~2.5 ms;
+    // The result of the conversion the previous read() started; then starts
+    // the next one. Call it at most every ~1 ms (3 axes at 32 samples take ~2.5 ms;
     // a read during a conversion returns the result before it).
     bool read(Field& out);
 
@@ -50,6 +51,7 @@ class Tmag5273 {
    private:
     bool _write(uint8_t reg, uint8_t value);
     bool _read(uint8_t reg, uint8_t* buf, uint8_t len);
+    bool _trigger();
 
     TwoWire* _wire = nullptr;
     uint8_t _address = 0;

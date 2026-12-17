@@ -41,8 +41,10 @@ detected board.
 ## Sensor mode
 
 The sensors stay in standby and convert X, Y and Z once per read: each read
-takes the result of the conversion the last read started and starts the
-next one (trigger bit in the register address). The loop polls each sensor
+takes the result of the conversion the last read started, then starts the
+next one in a frame of its own (a one-byte read of CONV_STATUS with the
+trigger bit in the register address), so the conversion runs while the bus
+is free. The loop polls each sensor
 every 10 ms, so a key reading is at most 10 ms old. Setup per sensor:
 
 | Register | Value | Meaning |
