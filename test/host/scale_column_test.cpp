@@ -2,7 +2,8 @@
 // Buzzerboard rev 2. The link's `game round` takes colors, mark and gaps; the
 // gateway sends them in QuizState and QuizPalette; the device draws the dark
 // scale in the colour of each value, the own value marked or filled, gaps,
-// the 0 of a scale from 0, and up to 41 values on 21 LEDs.
+// the 0 of a scale from 0, up to 41 values on 21 LEDs, and the console's
+// countdown on the ring.
 // Build and run from the repository root (ArduinoJson 7 on the include path):
 //   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src
 //       test/host/scale_column_test.cpp -o /tmp/sct
@@ -362,6 +363,36 @@ void baseLevel() {
     printf("  dark values grow with the square root of the brightness above 4 %%\n");
 }
 
+// The console's countdown (link `game countdown`): the ring is the clock on
+// a device without a value, as in a choice; with a value the ring is free.
+void countdownRing() {
+    Rig r;
+    r.round(20, 1, 10, "");
+    r.cmd("{\"ns\":\"game\",\"cmd\":\"countdown\",\"id\":2,\"ms\":8000}");
+    assert(r.port.out.find("\"error\"") == std::string::npos);
+    r.now += 50;
+    r.air2device();
+    assert(r.p.countdownMe());
+    Rgb px[kLedCount];
+    r.draw(px);
+    uint8_t lit = 0;
+    for (uint8_t k = 0; k < kRingPlaces; k++)
+        if (same(px[kZones.ringPlaceLed(k)], freeKeyRgb())) lit++;
+    assert(lit == kRingPlaces);
+    // Half the time left: half the places, from the top clockwise.
+    r.now += 4000;
+    r.p.tick(r.now);
+    r.draw(px);
+    for (uint8_t k = 0; k < kRingPlaces; k++)
+        assert(same(px[kZones.ringPlaceLed(k)], k < kRingPlaces / 2 ? freeKeyRgb() : Rgb{}));
+    // A value: the column shows it, the ring stays free.
+    r.press(Key::Up, 1);
+    assert(!r.p.countdownMe());
+    r.draw(px);
+    for (uint8_t k = 0; k < kRingPlaces; k++) assert(dark(px[kZones.ringPlaceLed(k)]));
+    printf("  a countdown runs on the ring until the device has a value\n");
+}
+
 int main() {
     printf("scale_column_test\n");
     colours();
@@ -372,6 +403,7 @@ int main() {
     refused();
     faintValues();
     baseLevel();
+    countdownRing();
     printf("scale_column_test: ok\n");
     return 0;
 }
