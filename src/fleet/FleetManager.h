@@ -1317,13 +1317,9 @@ class FleetManager {
         if (!fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetCommand, m)) return;
         // A detected board acts on fleet commands, and every hub build on
         // `update`, with its own release file (Updater::firmwareAssetName());
-        // in a game session only on `brightness` (owner, 2026-11-10,
-        // FleetConfig.h).
+        // in a game session and parked only on some (fleet::opReaches).
         if (!_fleetDevice && !(kHubBuild && (fleet::Op)m.op == fleet::Op::Update)) return;
-        if (_game->radioQuiet() && !_opInSession((fleet::Op)m.op)) return;
-        // Parked: only the hub's ops and `update`.
-        if (_parked && (fleet::Op)m.op < fleet::Op::Identify &&
-            (fleet::Op)m.op != fleet::Op::Update)
+        if (!fleet::opReaches((fleet::Op)m.op, _game->radioQuiet(), _parked, m.targetCount > 0))
             return;
         if (!_filter.accept(m, now)) return;
         if ((fleet::Op)m.op >= fleet::Op::Identify && m.op <= fleet::kOpLast) {
@@ -1365,12 +1361,6 @@ class FleetManager {
     }
 
     // ── The hub's device ops ─────────────────────────────────────────────────
-    // What reaches a device in a game session (as participant or bridge).
-    static bool _opInSession(fleet::Op op) {
-        return op == fleet::Op::Brightness || (op >= fleet::Op::Identify && op != fleet::Op::Join &&
-                                               (uint8_t)op <= fleet::kOpLast);
-    }
-
     void _hubOp(const fleet::FleetCommandMsg& m, uint32_t now) {
         bool answer = true;  // a FleetInfo goes out as the answer
         switch ((fleet::Op)m.op) {

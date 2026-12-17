@@ -53,8 +53,11 @@ static_assert(kStatusLenNoHelp == 32, "FleetStatusMsg before the help mark");
 enum class Op : uint8_t {
     Update = 1,  // arg: Source; pr: PR number for Source::Pr
     Charge = 2,  // arg: Target
-    Off = 3,     // devices on battery enter ship mode; devices on USB ignore it
-    Ap = 4,      // arg: minutes of the maintenance AP
+    // Devices on battery enter ship mode; devices on USB ignore it. Aimed at
+    // a device (the hub's Ausschalten on its card) it also reaches a device
+    // in a game session; it reaches parked devices too (opReaches).
+    Off = 3,
+    Ap = 4,  // arg: minutes of the maintenance AP
     // arg: brightness 0-255 for light 0's brightness override; also reaches
     // devices in a game session
     Brightness = 5,
@@ -94,6 +97,20 @@ enum class Op : uint8_t {
     Forget = 21,
 };
 static constexpr uint8_t kOpLast = 21;
+
+// Whether a device acts on a fleet command with op: in a game session
+// (inSession) only on brightness, the hub's ops from Identify on except Join,
+// and an off aimed at it (aimed: the command lists targets); parked only on
+// the hub's ops, update and off. The hub offers Ausschalten on a device's
+// card also in a session and for a parked device.
+inline bool opReaches(Op op, bool inSession, bool parked, bool aimed) {
+    const bool hubOp = op >= Op::Identify && (uint8_t)op <= kOpLast;
+    if (inSession &&
+        !(op == Op::Brightness || (hubOp && op != Op::Join) || (op == Op::Off && aimed)))
+        return false;
+    if (parked && !hubOp && op != Op::Update && op != Op::Off) return false;
+    return true;
+}
 
 // Pair: the directions of the sequence, in the device's current key mapping.
 static constexpr uint8_t kPairUp = 0, kPairRight = 1, kPairDown = 2, kPairLeft = 3;
