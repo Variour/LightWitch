@@ -56,8 +56,14 @@ The screen has three tabs:
 | Tab | What it shows |
 |---|---|
 | Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
-| Regie | what comes next (owner, 2026-12-12, 2026-12-15): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Regie: the flow](#regie-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
+| Ablauf | what comes next (owner, 2026-12-12, 2026-12-15; called Regie until 2026-12-17): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Ablauf: the flow](#ablauf-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 | Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
+
+Whatever starts a round at the hub shows it on Sitzung (owner,
+2026-12-17): "Stellen" and "Nochmal" on Ablauf too. While a round runs and
+another tab shows, the tab Sitzung carries a dot in the accent. Rounds
+started elsewhere (teacher device, tutor hub, laptop) and the console's
+"Zurück" and "Weiter" leave the tab as it is.
 
 The gear at the top right (owner, 2026-12-12; since 2026-12-16 a small,
 quiet gear in place of the logo, amber while Einstellungen are open)
@@ -180,13 +186,13 @@ in every round, as in the bridge's lines.
    next fastest (#619).
 6. "Nochmal" starts the same round again, "Weiter" goes back to the page of
    the session, where "Zuletzt" keeps the last round's result with
-   "Nochmal". With a flow in Regie, "Weiter" starts its next step instead
+   "Nochmal". With a flow in Ablauf, "Weiter" starts its next step instead
    and names it on the button; the page of the session then has "Aktion"
    and "Weiter" in place of "Aktion wählen".
 
-### Regie: the flow
+### Ablauf: the flow
 
-Regie plans what comes next (owner, 2026-12-15): one list that mixes
+Ablauf plans what comes next (owner, 2026-12-15): one list that mixes
 Zufallsfragen from the SD card and the hub's own rounds.
 
 - "+ Zufallsfrage" puts a question from the allowed categories at the end;
@@ -194,13 +200,13 @@ Zufallsfragen from the SD card and the hub's own rounds.
   hub draws the question once it is first in the list.
 - "+ Eigene Frage" opens the tiles of "Aktion wählen" titled "In den
   Ablauf": a tap puts the variant shown at the end.
-- On top Regie shows the round running now (locked) or the last one with
-  "Nochmal". Below "Als Nächstes": the first step framed with "Stellen"; a
+- On top Ablauf shows the round running now with "Zur Runde", which shows
+  it on Sitzung (owner, 2026-12-17), or the last one with "Nochmal". Below "Als Nächstes": the first step framed with "Stellen"; a
   Zufallsfrage there shows its category and its text, only on the hub, and
   "Überspringen" draws another one. A tap on a step opens Früher, Später
   and Entfernen.
-- "Stellen" in Regie and "Weiter" on Sitzung start the first step, which
-  then leaves the list. A step starts only between rounds; the settings
+- "Stellen" in Ablauf and "Weiter" on Sitzung start the first step, which
+  then leaves the list; the hub shows it on Sitzung. A step starts only between rounds; the settings
   line applies to it as to "Aktion wählen".
 - In a running Zufallsquiz the list comes first; after it the quiz goes on
   with its next question. A Zufallsfrage of the list outside the quiz asks
@@ -285,7 +291,7 @@ card and can sit inside each other, up to four levels deep:
   pick a level. "Ohne Gruppe" is the top level. The group holds for the
   next session and its log.
 - In a session the hub leads, the "Gruppe" line on "Erlaubte Kategorien"
-  (pencil in Regie, or of "Zufallsfrage") picks another group (owner,
+  (pencil in Ablauf, or of "Zufallsfrage") picks another group (owner,
   2026-12-15): the session's folder with its log and played list moves to
   that group's `sitzungen`, and the questions the group played count from
   then on. Making, renaming and deleting groups stay outside a session.
@@ -454,18 +460,18 @@ runs its quizzes, and the hub hides the quiz mode.
    solution. Below it the hub shows the question it offers next, its
    category and text, only on the hub (owner, 2026-12-15); "Überspringen"
    offers another one, "Weiter" asks it, or starts the next step of the
-   flow in Regie. "Übersicht" opens the sheet "Sitzung", where
+   flow in Ablauf. "Übersicht" opens the sheet "Sitzung", where
    "Zufallsquiz beenden" ends the quiz mode and keeps the session. A round
    of the hub's own in between ("Aktion wählen" or the flow) keeps the
    quiz; "Weiter" after it goes on with the next question. The teacher
    device runs the same steps, see "Teacher device".
 
-The Regie tab steers the quiz while it runs ([Regie: the flow](#regie-the-flow)):
+The Ablauf tab steers the quiz while it runs ([Ablauf: the flow](#ablauf-the-flow)):
 the pencil in the box under "+ Zufallsfrage" picks the category and level
 the next questions come from; the question asked now stays. Without steps in
 the list "Als Nächstes" shows the question offered next with "Überspringen"
-and "Stellen". While a question runs, Regie shows it locked; Sitzung leads
-it.
+and "Stellen". While a question runs, Ablauf shows it with "Zur Runde";
+Sitzung leads it.
 
 A question counts as played once it was asked and closed. A question
 offered and passed over, or taken back while open, stays open.
@@ -705,7 +711,7 @@ question offered or starts the kind of round offered, Left and Right offer
 another, as on the teacher device. After a press the other operators wait
 1 s, and a press of the teacher device goes first. The header shows
 "WEITER · NAME" for 2 s. While operators may act, the hub shows the next
-question only by its category and number, on Sitzung and on Regie.
+question only by its category and number, on Sitzung and on Ablauf.
 
 Closing, the Auflösung, verdicts and the right answer of a spontaneous
 round stay with the hub and the teacher device. In Bereit an operator's

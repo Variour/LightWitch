@@ -1887,7 +1887,7 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   (average, maximum) and the rows sent per frame. Draw is the time to draw
   the frame, send to compare it with the last one and hand the changed rows
   to SPI, screen from the start of drawing until the last pixel is out.
-  `full` switches between the tabs Sitzung, Regie and Geräte, `small` turns a
+  `full` switches between the tabs Sitzung, Ablauf and Geräte, `small` turns a
   note in the header on and off, `same` draws the same frame again.
   `spiHz` is the panel's SPI clock. The hub draws its own page again
   afterwards.

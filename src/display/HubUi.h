@@ -50,7 +50,7 @@ constexpr uint16_t hex565(uint32_t c) {
 //   header  y 0-40    session (a tap opens the session sheet), state of the round
 //   strip   y 40-80   every device as a tile by number, on every page
 //   body    y 80-445  the page or a sheet over it
-//   tabs    y 445-480 Sitzung | Regie | Geräte (owner, 2026-12-15: 2/3 of 52 px)
+//   tabs    y 445-480 Sitzung | Ablauf | Geräte (owner, 2026-12-15: 2/3 of 52 px)
 // Live follows the session by itself; a picked page falls back to Live after
 // kManualMs without input. Every touch acts on the press and redraws at once.
 // What the touch screen asks for leaves through popCmd() (HubCmd); main.cpp
@@ -117,8 +117,10 @@ class RowCanvas : public GFXcanvas16 {
 
 class HubUi {
    public:
-    // The tabs Sitzung, Regie, Geräte (owner, 2026-12-12, #590); the hub's
-    // own settings open from the gear in the header (Sheet::Settings).
+    // The tabs Sitzung, Ablauf, Geräte (owner, 2026-12-12, #590; Regie
+    // renamed Ablauf 2026-12-17, the page keeps its name Regie in the code);
+    // the hub's own settings open from the gear in the header
+    // (Sheet::Settings).
     enum class Page : uint8_t { Live, Regie, Devices };
 
     bool begin() {
@@ -251,7 +253,7 @@ class HubUi {
 
     // `test display` (src/fleet/FleetLink.h): three fixed loads, each frame
     // drawn and sent kBenchFrames times, with the time of each step in µs.
-    // full: the pages Sitzung, Regie and Geräte in turn (most of the screen
+    // full: the pages Sitzung, Ablauf and Geräte in turn (most of the screen
     // changes); small: a note in the header on and off; same: nothing
     // changes. From the loop task; the UI task waits meanwhile and draws its
     // own page again afterwards.
@@ -1284,9 +1286,13 @@ class HubUi {
                     _planSel = 0xFF;
                     if (_sheet == Sheet::PlanPick) _closeSheet();
                 }
+                // Whatever starts a round here shows it on Sitzung (owner,
+                // 2026-12-17): Stellen and Nochmal on Ablauf too. The
+                // console's Zurück and Weiter stay on Ablauf.
                 if (h.cmd.kind == HubCmd::Kind::QuizStart ||
                     h.cmd.kind == HubCmd::Kind::PickStart ||
-                    (h.cmd.kind == HubCmd::Kind::RoundStart && _sheet == Sheet::RoundPick)) {
+                    h.cmd.kind == HubCmd::Kind::RoundStart || h.cmd.kind == HubCmd::Kind::PlanGo ||
+                    h.cmd.kind == HubCmd::Kind::QuizNext) {
                     _sheet = Sheet::None;
                     _depth = 0;
                     _page = Page::Live;
@@ -2895,11 +2901,14 @@ class HubUi {
         }
     }
 
-    // The tab bar; on a tutor hub the same light band as its header.
+    // The tab bar; on a tutor hub the same light band as its header. While
+    // a round runs and another tab shows, Sitzung carries a dot and the
+    // accent (owner, 2026-12-17).
     void _drawTabs(const HubView& v) {
         // Owner, 2026-12-12 (#590): the session, what comes next and the
-        // devices; the hub's own settings sit behind the gear.
-        static const char* kNames[3] = {"Sitzung", "Regie", "Geräte"};
+        // devices; the hub's own settings sit behind the gear. Regie is
+        // called Ablauf since 2026-12-17.
+        static const char* kNames[3] = {"Sitzung", "Ablauf", "Geräte"};
         const bool band = v.role == game::kHubRoleTutor;
         _fill(0, kTabY, W, kTabH, band ? _c.text2 : _c.bg);
         if (!band) _hline(0, kTabY, W, _c.line);
@@ -2909,10 +2918,24 @@ class HubUi {
             bool active = (uint8_t)_page == i;
             int16_t x = i * tw, w = i == 2 ? W - 2 * tw : tw;
             if (active) _fill(x + 20, kTabY, w - 40, 4, _c.accent);
-            _textC(kFontHead, x + w / 2, kTabY + (kTabH + AaText::capHeight(kFontHead)) / 2 + 1,
-                   kNames[i], active ? on : off);
+            const int16_t base = kTabY + (kTabH + AaText::capHeight(kFontHead)) / 2 + 1;
+            if (i == (uint8_t)Page::Live && !active && _roundRuns(v)) {
+                const uint16_t mark = band ? on : _c.accent;
+                const int16_t nw = _w(kFontHead, kNames[i]);
+                _disc(x + (w - nw) / 2 - 10, base - AaText::capHeight(kFontHead) / 2, 5, mark);
+                _textC(kFontHead, x + w / 2 + 2, base, kNames[i], mark);
+            } else {
+                _textC(kFontHead, x + w / 2, base, kNames[i], active ? on : off);
+            }
             _hit(x, kTabY, w, kTabH, Act::Tab, i);
         }
+    }
+
+    // A round is open in the session: its answers or its result wait on
+    // Sitzung.
+    static bool _roundRuns(const HubView& v) {
+        return v.session && v.type != game::RoundType::Idle && v.type != game::RoundType::Move &&
+               v.phase != game::Phase::Closed;
     }
 
     // Body title with an optional close cross at the right.
@@ -3978,13 +4001,13 @@ class HubUi {
     void _drawRegie(const HubView& v) {
         char buf[112];
         if (v.role == game::kHubRoleTutor) {
-            _textL(kFontTitle, kPad, kBodyY + 44, "Regie", _c.text);
+            _textL(kFontTitle, kPad, kBodyY + 44, "Ablauf", _c.text);
             if (v.mainHeard)
                 snprintf(buf, sizeof(buf),
-                         "Die Regie führt der Haupt-Hub %s. Zurufe an ihn gehen auf Sitzung.",
+                         "Den Ablauf führt der Haupt-Hub %s. Zurufe an ihn gehen auf Sitzung.",
                          v.mainName);
             else
-                strlcpy(buf, "Die Regie führt der Haupt-Hub. Gerade ist keiner in Reichweite.",
+                strlcpy(buf, "Den Ablauf führt der Haupt-Hub. Gerade ist keiner in Reichweite.",
                         sizeof(buf));
             _wrap(kFontBody, kPad, kBodyY + 76, W - 2 * kPad, 22, buf, _c.text2);
             return;
@@ -3993,9 +4016,9 @@ class HubUi {
         _regieFlow(v);
     }
 
-    // Regie while the hub leads (owner, 2026-12-15): the flow as one list,
+    // Ablauf while the hub leads (owner, 2026-12-15): the flow as one list,
     // Zufallsfragen and the hub's own rounds mixed. On top what runs now
-    // (locked) or ran last (Nochmal); then Als Nächstes: the first step with
+    // (Zur Runde) or ran last (Nochmal); then Als Nächstes: the first step with
     // Stellen (a Zufallsfrage with its question, only on this hub), the
     // others with their grip (Früher, Später, Entfernen). At the bottom
     // "+ Zufallsfrage" over the allowed categories and "+ Eigene Frage".
@@ -4025,10 +4048,13 @@ class HubUi {
                              v.phase != game::Phase::Closed;
         uint8_t lc = 0, lv = 0;
         if (running) {
+            // The running round as the way to it (owner, 2026-12-17): a tap
+            // shows it on Sitzung.
             _label(kPad, y + 14, "JETZT");
             const int16_t ry = y + 20, rh = 40;
-            _panel(kPad, ry, W - 2 * kPad, rh);
-            _lock(kPad + 18, ry + rh / 2, _c.muted, _c.panel);
+            _panel(kPad, ry, W - 2 * kPad, rh, _pressed(kPad, ry, W - 2 * kPad, rh));
+            _frameRect(kPad, ry, W - 2 * kPad, rh, _c.accent);
+            _disc(kPad + 16, ry + rh / 2, 5, _c.accent);
             if (v.quizAsking && v.quizQ) {
                 strlcpy(l1, "Zufallsfrage", sizeof(l1));
                 strlcpy(l2, v.quizQ->category, sizeof(l2));
@@ -4039,8 +4065,10 @@ class HubUi {
                 strlcpy(l1, "Runde", sizeof(l1));
                 l2[0] = 0;
             }
-            _stepLine(kPad + 38, ry + rh / 2 + 6, W - 2 * kPad - 50, l1, l2, _c.text);
-            _textR(kFontSmall, W - kPad - 8, ry + rh / 2 + 5, "läuft", _c.accent);
+            _stepLine(kPad + 32, ry + rh / 2 + 6, W - 2 * kPad - 32 - 92, l1, l2, _c.text);
+            _textR(kFontLabel, W - kPad - 22, ry + rh / 2 + 6, "Zur Runde", _c.accent);
+            _tri(W - kPad - 11, ry + rh / 2, 1, 8, _c.accent);
+            _hit(kPad, ry, W - 2 * kPad, rh, Act::Tab, (uint8_t)Page::Live);
             y = ry + rh + 8;
         } else if (_last.round && _catOf(v.lastPreset, v.lastQuiz, lc, lv)) {
             _label(kPad, y + 14, "ZULETZT");

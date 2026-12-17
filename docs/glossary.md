@@ -68,11 +68,11 @@ Rules for screens, manuals, slides and pictures:
 | Weiter | next | | after a round: the console's next step, the Ablauf's first step (named on the button), the Zufallsquiz's next question, else back to the session's page |
 | Auflösen | resolve | | closes a Quizfrage once its right answer is picked; „Auflösen, nur am Hub“ where Auflösung is Nur am Hub |
 | Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
-| Reiter Sitzung, Regie, Geräte | tabs | | the three tabs at the bottom (owner, 2026-12-12, #590) |
-| Regie | director tab | | what comes next and how to change it; in Showtime the next items, at the hub its flow (#593, owner 2026-12-15) |
-| Ablauf | flow | `HubView::plan` | the list on Regie: Zufallsfragen and the hub's own rounds mixed, "+ Zufallsfrage" and "+ Eigene Frage" add to it, Weiter and Stellen start its first step; the sheet of "+ Eigene Frage" is titled „In den Ablauf“ |
-| Als Nächstes | up next | | the coming steps of the Ablauf on Regie, the first with „Stellen“; a round running is locked above them (#593). Also the question the Zufallsquiz offers next, below a resolved one. The list of a console comes with #593 |
-| Stellen | ask | | starts the first step of the Ablauf, between rounds |
+| Reiter Sitzung, Ablauf, Geräte | tabs | `HubUi::Page` | the three tabs at the bottom (owner, 2026-12-12, #590); whatever starts a round at the hub shows it on Sitzung, and Sitzung carries a dot while a round runs and another tab shows (owner, 2026-12-17) |
+| Ablauf | flow | `HubView::plan`, `HubUi::Page::Regie` | the tab with what comes next and how to change it (called Regie until 2026-12-17; in Showtime the next items, at the hub its flow, #593) and the list on it: Zufallsfragen and the hub's own rounds mixed, "+ Zufallsfrage" and "+ Eigene Frage" add to it, Weiter and Stellen start its first step; the sheet of "+ Eigene Frage" is titled „In den Ablauf“ |
+| Zur Runde | to the round | | on Ablauf the line of the round running now; a tap shows it on Sitzung (owner, 2026-12-17) |
+| Als Nächstes | up next | | the coming steps of the Ablauf on the tab Ablauf, the first with „Stellen“; the round running stands above them with „Zur Runde“ (#593). Also the question the Zufallsquiz offers next, below a resolved one. The list of a console comes with #593 |
+| Stellen | ask | | starts the first step of the Ablauf, between rounds; the hub then shows the round on Sitzung (owner, 2026-12-17) |
 | Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |
 | Blatt | sheet | | a page that opens over a tab, with its own title and a back arrow |
 | Alle Geräte | all devices sheet | | the button with an arrow at the top of Geräte and the sheet it opens: Lehrer, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen (owner, 2026-12-15) |
@@ -161,7 +161,7 @@ examples fill gaps and serve demos.
 | Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
 | Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen or as a step of the Ablauf |
-| Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Regie; the hub's own rounds in between keep it |
+| Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
 | Eigene Fragen | own questions | | questions the presenter writes |
