@@ -788,8 +788,14 @@ struct __attribute__((packed)) HubMember {
     uint8_t battery;
     int8_t rssi;
     char name[12];  // display name, cut, zero-padded; empty for an anonymous device
+    // Since 2026-12-17: display::HubDev value (0 for an anonymous device) and
+    // score. Older firmware sends kHubMemberLenOld bytes per entry.
+    uint8_t value;
+    uint8_t score;
 };
-static_assert(sizeof(HubMember) == 30, "HubMember layout");
+static_assert(sizeof(HubMember) == 32, "HubMember layout");
+static constexpr size_t kHubMemberLenOld = offsetof(HubMember, value);
+static_assert(kHubMemberLenOld == 30, "HubMember before value");
 
 static constexpr uint8_t kHubMembersPerFrame = 6;
 struct __attribute__((packed)) HubMembersMsg {

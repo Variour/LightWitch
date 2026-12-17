@@ -621,6 +621,14 @@ struct HubView {
             if (memcmp(hubs[i].mac, mac, 6) == 0) return &hubs[i];
         return nullptr;
     }
+    // A device or another hub: HubDevices keeps the hubs apart in hubs.
+    const HubDev* anyByMac(const uint8_t* mac) const {
+        const HubDev* d = byMac(mac);
+        return d ? d : hubByMac(mac);
+    }
+    // The devices and then the other hubs as one list, i < allCount().
+    uint8_t allCount() const { return (uint8_t)(devCount + hubCount); }
+    const HubDev& all(uint8_t i) const { return i < devCount ? dev[i] : hubs[i - devCount]; }
 };
 
 // What the hub's touch screen asks for; main.cpp hands each one to the

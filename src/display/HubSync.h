@@ -306,11 +306,7 @@ class HubSync {
                     return;
                 }
                 game::HubMembersMsg m;
-                _copy(m, d, len);
-                uint8_t count = m.count;
-                size_t have = (len - game::kHubMembersHeadLen) / sizeof(game::HubMember);
-                if (count > have) count = (uint8_t)have;
-                if (count > game::kHubMembersPerFrame) count = game::kHubMembersPerFrame;
+                const uint8_t count = _readMembers(m, d, len);
                 _mbTotal = m.total > HubView::kMaxDevs ? HubView::kMaxDevs : m.total;
                 for (uint8_t i = 0; i < count; i++) {
                     uint16_t at = (uint16_t)m.first + i;
@@ -540,6 +536,23 @@ class HubSync {
         memcpy(&out, d, len < sizeof(T) ? len : sizeof(T));
     }
 
+    // A member list frame, its entries in m.member: from older firmware with
+    // game::kHubMemberLenOld bytes each. Returns how many entries came.
+    static uint8_t _readMembers(game::HubMembersMsg& m, const uint8_t* d, size_t len) {
+        const size_t head = game::kHubMembersHeadLen;
+        memset(&m, 0, sizeof(m));
+        memcpy(&m, d, len < head ? len : head);
+        uint8_t count = m.count < game::kHubMembersPerFrame ? m.count : game::kHubMembersPerFrame;
+        if (len <= head || !count) return 0;
+        const size_t body = len - head;
+        const size_t each = body >= (size_t)count * sizeof(game::HubMember)
+                                ? sizeof(game::HubMember)
+                                : game::kHubMemberLenOld;
+        if (body / each < count) count = (uint8_t)(body / each);
+        for (uint8_t i = 0; i < count; i++) memcpy(&m.member[i], d + head + i * each, each);
+        return count;
+    }
+
     static void _copyName(char* out, const char* in) {
         memset(out, 0, 16);
         if (in) strncpy(out, in, 15);
@@ -691,13 +704,9 @@ class HubSync {
     // Another main hub's member list: which devices play there.
     void _onElsewhere(const uint8_t* d, size_t len, uint32_t now) {
         game::HubMembersMsg m;
-        _copy(m, d, len);
+        const uint8_t count = _readMembers(m, d, len);
         const Peer* p = _peerOf(m.s.hub, now);
         if (!p || p->role != game::kHubRoleMain || !m.s.session) return;
-        uint8_t count = m.count;
-        size_t have = (len - game::kHubMembersHeadLen) / sizeof(game::HubMember);
-        if (count > have) count = (uint8_t)have;
-        if (count > game::kHubMembersPerFrame) count = game::kHubMembersPerFrame;
         for (uint8_t i = 0; i < count; i++) {
             Elsewhere* slot = nullptr;
             Elsewhere* old = nullptr;
@@ -856,6 +865,8 @@ class HubSync {
         e.avatar = d.anonymous ? 0 : d.avatar;
         e.battery = d.battery;
         e.rssi = d.rssi;
+        e.value = d.anonymous ? 0 : d.value;
+        e.score = d.score;
         if (!d.anonymous) {
             size_t l = strnlen(d.name, sizeof(e.name));
             memcpy(e.name, d.name, l);
@@ -1107,6 +1118,8 @@ class HubSync {
             d.avatar = e.avatar;
             d.battery = e.battery;
             d.rssi = e.rssi;
+            d.value = e.value;
+            d.score = e.score;
             memset(d.name, 0, sizeof(d.name));
             memcpy(d.name, e.name, sizeof(e.name));
             if (HubView::batteryLow(d)) v.lowBattery++;

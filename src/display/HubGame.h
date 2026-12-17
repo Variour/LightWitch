@@ -1656,7 +1656,9 @@ class HubGame : public game::Bridge::Listener {
         HubPreset p = q.count == 2   ? HubPreset::YesNo
                       : q.count == 3 ? HubPreset::Choice3
                                      : HubPreset::Choice4;
-        _pendingCmd = _preset(p, false);
+        // Anonym of the settings line holds for every round of the session,
+        // the catalog's too; the quiz keeps its own time.
+        _pendingCmd = _preset(p, _anonRounds);
         _pendingPreset = p;
         _pendingSeconds = _quizSeconds;
         _pendingQuiz = true;

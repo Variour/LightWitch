@@ -190,6 +190,11 @@ int main() {
     va.dev[2] = dev(12, 3, "Unke", true);
     va.dev[3] = dev(13, 4, "Kiesel", false);
     va.devCount = 4;
+    // The answer and the right answers of the session go along.
+    va.dev[0].value = 2;
+    va.dev[0].score = 3;
+    va.dev[1].value = 4;
+    va.dev[1].score = 1;
     display::QuizQuestion q;
     memset(&q, 0, sizeof(q));
     strcpy(q.category, "Kat");
@@ -224,8 +229,10 @@ int main() {
     assert(vt.devCount == 4);
     assert(vt.dev[0].n == 1 && vt.dev[0].inSession && strcmp(vt.dev[0].name, "Wal") == 0);
     assert(vt.dev[0].hops == 2 && vt.dev[0].fw == 0x01000000);  // its own details
+    assert(vt.dev[0].value == 2 && vt.dev[0].score == 3);
     assert(vt.dev[1].n == 2 && vt.dev[1].anonymous && vt.dev[1].name[0] == 0);
     assert(vt.dev[1].avatar == 0 && vt.dev[1].pseudo == 4711);
+    assert(vt.dev[1].value == 0 && vt.dev[1].score == 1);
     assert(vt.dev[2].n == 3 && vt.dev[2].inSession);
     assert(vt.dev[3].n == 9 && !vt.dev[3].inSession);
     // The question, put together from its parts.
@@ -236,6 +243,39 @@ int main() {
     assert(vt.roundQ->answers[3][0] == 0);
     assert(vt.roundQ->count == 3 && vt.roundQ->correct == 2);
     assert(strcmp(vt.roundQ->solution, "Loesung") == 0);
+
+    // A member list from older firmware: entries without value and score.
+    {
+        std::vector<uint8_t> f;
+        for (uint32_t i = 0; i < 40 && f.empty(); i++) {
+            now += 50;
+            a.sync.tick(va, false, now);
+            for (const Frame& fr : a.out) {
+                const game::HubSyncHead* s = (const game::HubSyncHead*)fr.d.data();
+                if (fr.d.size() >= sizeof(*s) && s->kind == (uint8_t)game::HubSyncKind::Members)
+                    f = fr.d;
+            }
+            a.out.clear();
+        }
+        assert(!f.empty());
+        const game::HubMembersMsg* m = (const game::HubMembersMsg*)f.data();
+        assert(m->count == 3 && f.size() == game::kHubMembersHeadLen + 3 * sizeof(game::HubMember));
+        std::vector<uint8_t> old(f.begin(), f.begin() + game::kHubMembersHeadLen);
+        for (uint8_t i = 0; i < m->count; i++) {
+            const uint8_t* e = f.data() + game::kHubMembersHeadLen + i * sizeof(game::HubMember);
+            old.insert(old.end(), e, e + game::kHubMemberLenOld);
+        }
+        t.sync.onFrame(old.data(), old.size(), now);
+        HubView vo = own;
+        t.sync.fillView(vo, now);
+        assert(vo.dev[0].n == 1 && strcmp(vo.dev[0].name, "Wal") == 0);
+        assert(vo.dev[0].value == 0 && vo.dev[0].score == 0);
+        assert(vo.dev[2].n == 3 && strcmp(vo.dev[2].name, "Unke") == 0);
+        t.sync.onFrame(f.data(), f.size(), now);
+        vo = own;
+        t.sync.fillView(vo, now);
+        assert(vo.dev[0].value == 2 && vo.dev[0].score == 3);
+    }
 
     // A tutor hub's action runs once on the main hub, for the round it showed.
     HubCmd c;

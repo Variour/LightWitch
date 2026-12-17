@@ -1231,8 +1231,7 @@ class HubUi {
     // The device or hub whose card or sheet is open.
     const HubDev* _sel(const HubView& v) const {
         if (!_selValid) return nullptr;
-        const HubDev* d = v.byMac(_selMac);
-        return d ? d : v.hubByMac(_selMac);
+        return v.anyByMac(_selMac);
     }
 
     void _act(const HubView& v, const Hit& h) {
@@ -1562,7 +1561,7 @@ class HubUi {
 
     void _confirmTexts(const HubView& v, const HubCmd& c) {
         char who[28] = "";
-        if (const HubDev* d = v.byMac(c.mac)) _who(*d, who, sizeof(who));
+        if (const HubDev* d = v.anyByMac(c.mac)) _who(*d, who, sizeof(who));
         switch (c.kind) {
             case HubCmd::Kind::SessionEnd:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Sitzung beenden?");
@@ -6701,7 +6700,7 @@ class HubUi {
                 snprintf(out, len, "ohne Mesh");
             } else if (memcmp(n.parent, _mesh->mac(), 6) == 0) {
                 snprintf(out, len, "direkt");
-            } else if (const HubDev* p = v.byMac(n.parent)) {
+            } else if (const HubDev* p = v.anyByMac(n.parent)) {
                 char name[20];
                 _shortName(*p, name, sizeof(name));
                 snprintf(out, len, "über %s", name);

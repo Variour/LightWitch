@@ -120,9 +120,10 @@ class HubTechLog {
         }
     }
 
+    // The devices and the other hubs.
     void _deviceEvents(const HubView& v, uint32_t now) {
-        for (uint8_t i = 0; i < v.devCount; i++) {
-            const HubDev& d = v.dev[i];
+        for (uint8_t i = 0; i < v.allCount(); i++) {
+            const HubDev& d = v.all(i);
             Seen* s = _find(d.mac);
             if (!s) {
                 if (d.state == HubDev::State::Gone) continue;
@@ -164,8 +165,8 @@ class HubTechLog {
     void _rows(const HubView& v, HubEnergy& en, uint32_t now) {
         uint32_t latSum[kDepths] = {};
         uint16_t latCount[kDepths] = {}, latMax[kDepths] = {};
-        for (uint8_t i = 0; i < v.devCount; i++) {
-            const HubDev& d = v.dev[i];
+        for (uint8_t i = 0; i < v.allCount(); i++) {
+            const HubDev& d = v.all(i);
             HubEnergy::Minute m = en.takeMinute(d.mac);
             uint8_t hops = 0xFF;
             const uint8_t* parent = nullptr;
@@ -190,7 +191,7 @@ class HubTechLog {
             _mode(e ? e->last.mode : 0, e ? e->last.save : 0, e != nullptr, d);
             _num(d.rssi != 0, d.rssi);
             _num(hops != 0xFF, hops);
-            const HubDev* p = parent ? v.byMac(parent) : nullptr;
+            const HubDev* p = parent ? v.anyByMac(parent) : nullptr;
             char via[24] = "";
             if (parent && _mesh && memcmp(parent, _mesh->mac(), 6) == 0)
                 strlcpy(via, "Hub", sizeof(via));
