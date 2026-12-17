@@ -55,9 +55,9 @@ The screen has three tabs:
 
 | Tab | What it shows |
 |---|---|
-| Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
+| Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
 | Ablauf | what comes next (owner, 2026-12-12, 2026-12-15; called Regie until 2026-12-17): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Ablauf: the flow](#ablauf-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
-| Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices)) |
+| Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: the standards Lautstärke, Helligkeit and Ladeziel, teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices), [Settings for all devices](#settings-for-all-devices)) |
 
 Whatever starts a round at the hub shows it on Sitzung (owner,
 2026-12-17): "Stellen" and "Nochmal" on Ablauf too. While a round runs and
@@ -142,9 +142,15 @@ in every round, as in the bridge's lines.
    - Auflösung: An alle (every buzzer shows whether it was right) or Nur am
      Hub (hub and log know the right answer, the buzzers keep showing their
      own choice).
+   - Töne (owner, 2026-12-16): Nur Sieger (the default: only a device that
+     is right or wins the Schnellrunde beeps), Alle (every sound of the
+     round: pressing, the last 5 s, right or wrong) or Aus. Only Bauart V2
+     has a piezo; its volume is under Alle Geräte.
    They hold until changed and change during a round as well: Zeit then
    runs from the tap; Anonym only goes on in a running round, which from
-   then on hides who answered, and stays on for it.
+   then on hides who answered, and stays on for it. Töne holds at once.
+   Every field and list of the hub looks the same ([Settings
+   menu](#settings-menu)).
 3. "Aktion wählen" opens the tiles: Quizfrage (4 Antworten, 3 Antworten,
    Wahr/Falsch), Abstimmung (Ja / Nein, 3 Antworten, 4 Antworten), Skala
    (1 bis 10, 1 bis 5) and Hot Button (Schnellrunde, [Melden](#melden)).
@@ -417,18 +423,69 @@ either opens the sheet "Akku":
 
 - **Wie lange läuft es noch?**: 1 h, 2 h, 4 h, 8 h, 1 Tag or Offen. The
   hub then names the devices that fall short and marks them with "!". The
-  choice holds until the hub restarts.
+  hub keeps the choice, also over a restart: Ladeziel nach Einsatzzeit
+  charges by it ([Settings for all devices](#settings-for-all-devices)).
 - **Nachladen**: "Leuchten lassen" makes the 1 to 10 devices that run out
   first blink for 60 s, also in a session, and the sheet names them. Bring
   them for charging and hand out charged ones.
 - **Ladeziel für alle**: "80 %" or "Voll" for every device outside a
   session, with how long the weakest one lasts on a full charge. With a
-  need beyond the 80 % runtime the hub highlights "Voll".
+  need beyond the 80 % runtime the hub highlights "Voll". It sets the
+  standard Ladeziel of Alle Geräte.
 
 A device with "!" offers power saving on its card: first the gentle level
 (at most 2 % brightness, dimming 30 s after a round, a relay for others
 only without another way), the strong one (its LED strip also off while
 dimmed) only when the gentle one does not reach the need.
+
+## Settings menu
+
+Every setting of the hub looks the same (owner, 2026-12-16): a line of
+fields under the title, each with its name above and its value below and a
+small triangle when it opens a list. A value away from the standard
+stands in amber; a lock in the triangle's place says it waits for the end
+of the session. A tap opens the field's list under the line, over the
+page: the setting's name, a tag that says what it holds for ("FÜR SITZUNG
+A" in the room's colour, "FÜR ALLE GERÄTE", "FÜR WAL"), one sentence on what
+it says, then its choices, each with what it means, or its steps with − and
++ over a scale, and at the foot when it takes effect. A choice closes the
+list; steps keep it open for a few taps. A tap beside the list closes it.
+The settings line of Sitzung, the standards of Alle Geräte and the fields of
+a device under Mehr use it.
+
+## Settings for all devices
+
+Alle Geräte starts with three fields (owner, 2026-12-16), the standards for
+every device:
+
+- **Lautstärke**: 0 (stumm) to 10, from the factory 2. Only Bauart V2 has a
+  piezo.
+- **Helligkeit**: the steps of Hoch and Runter at the device, from the
+  factory 4 %.
+- **Ladeziel**: 80 % (spares the batteries), Voll, or Nach Einsatzzeit:
+  the hub picks 80 % or Voll for each device. A device gets 80 % when a
+  charge to 80 % lasts the time set under Akku ("Wie lange läuft es
+  noch?") with a reserve of 20 %, else Voll; without that time all charge
+  full. A device whose runtime the hub has not learned yet counts with
+  4500 mAh (HubEnergy) (owner, 2026-12-16, option A).
+
+A standard goes to every device in reach at once and the devices store it.
+The hub keeps it, also over a restart, and gives it once to every device it
+hears later; a device that still reports another value gets it again, at
+most three times. Devices take a new Ladeziel only outside a session;
+parked ones keep their brightness. Each hub serves only the standards set
+on it.
+
+Mehr on a device's card has the same three fields for that device alone,
+with the values it reports. It keeps such a value until the next standard
+of that kind: "An alle muss ja überschreiben" (owner, 2026-12-16). Nach
+Einsatzzeit leaves a device with a Ladeziel of its own alone.
+
+The devices report their volume and brightness to the hub (owner,
+2026-12-17), in their status outside a session and in the session's
+status, at once when they change, also when Hoch and Runter or R2 at the
+device changed the brightness. Older firmware reports none: its fields
+show "–".
 
 ## Technical log
 
@@ -639,10 +696,10 @@ a tap beside the card closes it.
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
+| Mehr: Lautstärke, Helligkeit, Ladeziel | the fields of Alle Geräte for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
 | Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
-| Mehr > Ladeziel | charges to about 80 % or full, with how long a full charge lasts in a session; outside a session |
 | Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 

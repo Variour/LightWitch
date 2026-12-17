@@ -13,6 +13,10 @@
 //
 // Personal cues (who pressed, how it went) stay off in an anonymous round and
 // for a player who plays anonymously (owner, 2026-12-08).
+//
+// Töne of the session (owner, 2026-12-16, QuizState kState2Tones): Alle
+// plays every cue, Nur Sieger only `right` and `winner`, Aus none. Join
+// waits for the session's first state, so it follows the session's Töne.
 namespace game {
 
 class GameSounds {
@@ -36,8 +40,14 @@ class GameSounds {
         bool anon = r.anonymous || p.naming() == Participant::Naming::Anonymous;
         bool first = !_seen;
 
+        if (r.known) _tones = r.tones;
         // Join and leave.
-        if (_seen && member && _state != S::Member) _play(sound::Cue::Join);
+        if (_seen && member && _state != S::Member) _joinDue = true;
+        if (!member) _joinDue = false;
+        if (_joinDue && r.known) {
+            _joinDue = false;
+            _play(sound::Cue::Join);
+        }
         if (_seen && p.state() == S::Leaving && _state != S::Leaving) _play(sound::Cue::Leave);
         _state = p.state();
         _seen = true;
@@ -92,6 +102,8 @@ class GameSounds {
    private:
     Out _out;
     bool _seen = false;
+    bool _joinDue = false;  // admitted, the join cue waits for the first state
+    Tones _tones = Tones::All;
     Participant::State _state = Participant::State::Normal;
     bool _roundKnown = false;
     uint16_t _roundId = 0;
@@ -112,9 +124,23 @@ class GameSounds {
     bool _directDone = false;
 
     void _play(sound::Cue c, uint32_t holdMs = 0) {
-        if (_out.play) _out.play(c, holdMs);
+        if (_out.play && allowed(_tones, c)) _out.play(c, holdMs);
     }
 
+   public:
+    // Whether Töne t lets cue c play.
+    static bool allowed(Tones t, sound::Cue c) {
+        switch (t) {
+            case Tones::All:
+                return true;
+            case Tones::Winners:
+                return c == sound::Cue::Right || c == sound::Cue::Winner;
+            default:
+                return false;
+        }
+    }
+
+   private:
     void _resetRound() {
         _roundKnown = false;
         _open = false;

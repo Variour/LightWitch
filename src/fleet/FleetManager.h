@@ -91,6 +91,11 @@ class FleetManager {
         std::function<uint8_t()> meshHops;
         // Light 0's brightness 0-255 for the power report.
         std::function<uint8_t()> brightness;
+        // What the device keeps for the hub's settings (SettingsReport.h):
+        // light 0's brightness 0-255 before the board's scale and limit, and
+        // the stored volume 0-10 (unset without a piezo).
+        std::function<uint8_t()> brightSet;
+        std::function<uint8_t()> volume;
         // Light 0's LED output for `test info` (Ws2812bDriver::outputPath).
         std::function<const char*()> ledOutput;
         // `test display` (FleetLink::Io::displayBench); unset without a display.
@@ -459,6 +464,19 @@ class FleetManager {
             fleet::StatusBeacon::Snapshot s = _snapshot(told);
             if (_beacon.tick(s, now)) _sendStatus(s, told, now);
         }
+    }
+
+    // Volume and brightness as the device keeps them, for FleetStatus and
+    // the session's QuizStatus (owner, 2026-12-17: the hub shows them).
+    fleet::SettingsReport settingsReport() const {
+        fleet::SettingsReport r{};
+        r.flags = fleet::kSetKnown;
+        if (_io.volume) {
+            r.flags |= fleet::kSetPiezo;
+            r.volume = _io.volume();
+        }
+        r.bright = _io.brightSet ? _io.brightSet() : 0;
+        return r;
     }
 
     // The battery's report since the last one (energy::Meter), for
@@ -1673,6 +1691,7 @@ class FleetManager {
         s.errors = _errors;
         s.number = _game->number();
         s.help = _help.report(millis());
+        s.settings = settingsReport();
         return s;
     }
 
@@ -1698,6 +1717,7 @@ class FleetManager {
         m.errors = s.errors;
         m.power = powerReport(now);
         m.help = s.help;
+        m.settings = s.settings;
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
         if (_table.allocated()) _table.onStatus(_mac, m, 0, now);
     }

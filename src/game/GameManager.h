@@ -62,6 +62,9 @@ class GameManager {
     void setHealthFn(HealthFn f) { _health = f; }
     // The battery's report in each status (energy::Meter); call before begin().
     void setPowerFn(PowerFn f) { _power = f; }
+    // Volume and brightness in each status (FleetManager::settingsReport);
+    // call before begin().
+    void setSettingsFn(std::function<fleet::SettingsReport()> f) { _settings = f; }
 
 #ifdef BOARD_BUZZERBOARD
     // The piezo (docs/sound.md), only on a board with one. Call before
@@ -148,6 +151,7 @@ class GameManager {
         };
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         if (_power) pio.power = _power;
+        if (_settings) pio.settings = _settings;
         pio.fwBuild = [this]() { return _fwBuild(); };
 #ifdef BOARD_BUZZERBOARD
         if (_consoleSound) {
@@ -598,6 +602,7 @@ class GameManager {
     std::function<void()> _leaveQuiet;
     HealthFn _health;
     PowerFn _power;
+    std::function<fleet::SettingsReport()> _settings;
     LedDriver* _led = nullptr;
     uint8_t _mac[6] = {};
     bool _hasBuzzKey = false;

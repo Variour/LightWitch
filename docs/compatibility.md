@@ -171,6 +171,10 @@ before the addition.
 | 40 `QuizStatus` | `help`: running number of the last [help key](hub.md#help-key) press, for 60 s, else 0 | 1 | 47 | #615 |
 | 44 `FleetStatus` | `help`, as in `QuizStatus` | 1 | 20 | #615 |
 | 52 `MeshFleetUp` | carries the longer `FleetStatus` | 1 | 30 | #615 |
+| 40 `QuizStatus` | `settings`: `flags` (bit 0 reported, bit 1 has a piezo), `volume` 0-10, `bright` light 0's brightness 0-255 as op brightness and the keys set it (`fleet::SettingsReport`); sent at once on a change | 3 | 47 | |
+| 44 `FleetStatus` | `settings`, as in `QuizStatus` | 3 | 20 | |
+| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 3 | 30 | |
+| 66 `HubSync` state | `set2`: Töne of the main hub's session, `game::Tones` + 1 in bits 0-1 (0 from older firmware) | 1 | 137 | |
 
 ### FleetStatus flags
 
@@ -191,7 +195,8 @@ before the addition.
 | Bit | Name | PR |
 |---|---|---|
 | 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
-| 1-7 | free | |
+| 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger, 2 Aus (3 reads as Alle) | |
+| 3-7 | free | |
 
 ### MeshBeacon flags
 

@@ -55,6 +55,7 @@ class HubGame : public game::Bridge::Listener {
         _tickScore();
         _tickQuiz(now);
         _tickOperate(now);
+        _syncTones(now);
         if (now - _savedCheckAt >= kSaveCheckMs) {
             _savedCheckAt = now;
             _saveSession();
@@ -198,11 +199,8 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::AllOff:
                 if (!_session()) _devs->all(fleet::Op::Off, 0, now);
                 return;
-            case HubCmd::Kind::ChargeAll:
-                _devs->all(fleet::Op::Charge, c.a ? 1 : 0, now);
-                return;
             case HubCmd::Kind::Need:
-                _devs->setNeed(c.b);
+                _devs->setNeed(c.b, now);
                 return;
             case HubCmd::Kind::Mode:
                 return _setSecret(c.a != 0);
@@ -291,6 +289,9 @@ class HubGame : public game::Bridge::Listener {
                 return;
             case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
             case HubCmd::Kind::ShowWeakest:
+            case HubCmd::Kind::ChargeAll:  // a standard (HubDevices::setStandard)
+            case HubCmd::Kind::AllSet:
+            case HubCmd::Kind::DevSet:
             case HubCmd::Kind::JoinStart:  // main.cpp: the radio core
             case HubCmd::Kind::JoinStop:
             case HubCmd::Kind::Role:  // main.cpp: it goes to HubSync
@@ -500,6 +501,9 @@ class HubGame : public game::Bridge::Listener {
     bool _anonRounds = false;
     uint8_t _timeIdx = 0;
     bool _share = true;
+    // Töne (owner, 2026-12-16): the bridge carries them while the hub leads
+    // its session; a console's session keeps all.
+    game::Tones _tones = game::Tones::Winners;
     // A visible round made anonymous while it runs: the hub shows it as one.
     uint16_t _anonRound = 0;
     // The hub's round (HubView roundPreset, roundQuiz).
@@ -1416,9 +1420,20 @@ class HubGame : public game::Bridge::Listener {
                     _correct(right, now);
                 }
                 return;
+            case 3:  // Töne: a game::Tones
+                if (value >= game::kTonesCount) return;
+                _tones = (game::Tones)value;
+                _syncTones(now);
+                Logger::i("[hub] Töne %u", (unsigned)value);
+                return;
             default:
                 return;
         }
+    }
+
+    void _syncTones(uint32_t now) {
+        game::Bridge& b = _game->bridgeMut();
+        if (b.active()) b.setTones(leads() ? _tones : game::Tones::All, now);
     }
 
     // The right answers per number (HubDev::score): a resolved choice that
@@ -1458,6 +1473,7 @@ class HubGame : public game::Bridge::Listener {
         v.anonLevel = _anonRounds ? (_secret ? 2 : 1) : 0;
         v.timeIdx = _timeIdx;
         v.share = _share;
+        v.tones = (uint8_t)_tones;
         v.lastPreset = _hasLast ? (uint8_t)_lastPreset : 0xFF;
         v.lastQuiz = _lastQuiz;
         const bool mine = leads() && r.id && r.id == _presetRound;

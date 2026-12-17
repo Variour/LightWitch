@@ -129,6 +129,20 @@ it:
 | direct mode: a rated press | `perfect`, `good`, `miss` (`double` stays silent) |
 | direct mode: the hold set with `direct.set` | `hold`, then `done` |
 
+Töne of the session (owner, 2026-12-16): the hub's settings line sets which
+of the session's sounds play, `QuizState.flags2` bits 1-2
+([compatibility.md](compatibility.md#quizstate-flags2)):
+
+| Töne | What plays |
+|---|---|
+| Nur Sieger (the hub's default) | `right` and `winner` only: whoever is right or wins the race |
+| Alle (also from a console or an older bridge, which send 0) | every sound of the table |
+| Aus | none |
+
+`join` waits for the session's first state, so a device admitted to a
+session set to Nur Sieger or Aus stays silent. Sounds from the console and
+games are not affected.
+
 ## From the console and games
 
 USB link (cap `sound`, [usb-link.md](usb-link.md)): `game sound` with
@@ -146,7 +160,10 @@ explosions).
 
 - `fleet volume` (op 16, `level` 0-10, default 2): stored per device, also
   reaches devices in a session; a Buzzerboard bridge sets its own volume
-  too. Devices without a sounder keep nothing.
+  too. Devices without a sounder keep nothing. The hub sets it as the
+  standard Lautstärke of Alle Geräte or for one device under Mehr
+  ([hub.md](hub.md#settings-for-all-devices)); each device reports its
+  volume back in `FleetStatus` and `QuizStatus`.
 - `identify` from the hub plays `locate` for as long as the device blinks;
   identify 0 stops it.
 

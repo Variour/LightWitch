@@ -1,5 +1,7 @@
 #pragma once
 #include <Arduino.h>
+#include <Preferences.h>
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 
 #include <new>
@@ -8,6 +10,7 @@
 #include "../game/GameManager.h"
 #include "HubEnergy.h"
 #include "HubPlan.h"
+#include "HubStandards.h"
 #include "HubView.h"
 
 namespace display {
@@ -38,13 +41,57 @@ class HubDevices {
         if (!_known) Logger::e("[hub] out of memory for the device list");
         if (!_energy.allocate()) Logger::e("[hub] out of memory for the battery list");
         if (!fleet->allocateTable()) Logger::e("[hub] out of memory for the fleet table");
+        _beginStandards();
         fleet->setInfoListener([this](const uint8_t* mac, const fleet::FleetInfoMsg& m, int8_t rssi,
                                       uint32_t now) { _onInfo(mac, m, rssi, now); });
     }
 
-    void tick(uint32_t now) {
+    // v: the view fill() filled last.
+    void tick(const HubView& v, uint32_t now) {
         _askInfos(now);
         if (_pairing && !_pairDone && now - _pairSentAt >= kPairResendMs) _sendPair(now);
+        _serveStandards(v, now);
+    }
+
+    // A member's volume and brightness from its session status
+    // (game::Bridge::setSettingsFn).
+    void noteSettings(const uint8_t* mac, const fleet::SettingsReport& r) {
+        if (!_seen) return;
+        SetSeen* e = nullptr;
+        for (uint8_t i = 0; i < _seenCount && !e; i++)
+            if (memcmp(_seen[i].mac, mac, 6) == 0) e = &_seen[i];
+        if (!e) {
+            // Full: the first one goes, the newest comes last.
+            if (_seenCount == HubStandards::kMaxDevs) {
+                memmove(&_seen[0], &_seen[1], sizeof(SetSeen) * (HubStandards::kMaxDevs - 1));
+                _seenCount--;
+            }
+            e = &_seen[_seenCount++];
+            memcpy(e->mac, mac, 6);
+        }
+        e->r = r;
+    }
+
+    // ── Standards (Alle Geräte, HubStandards) ────────────────────────────────
+    // A standard for all (HubCmd AllSet): at once to every device in reach,
+    // stored on the hub, later to the devices that come. Ladeziel nach
+    // Einsatzzeit sends nothing at once: each device gets its target.
+    void setStandard(const HubView& v, uint8_t kind, uint8_t value, uint32_t now) {
+        const uint8_t n = _stdDevs(v, _stdScratch);
+        if (!_std.setAll(kind, value, _stdScratch, n)) return;
+        Logger::i("[hub] standard %u: %u", kind, value);
+        if (!(kind == HubStandards::kCharge && value == HubStandards::kChargeAuto))
+            _fleet->command(_stdOp(kind), HubStandards::arg(kind, value), 0, nullptr, 0, now);
+        _storeStandards(now, true);
+    }
+
+    // The same for one device (HubCmd DevSet, Gerät > Mehr): it keeps it
+    // until the next standard of its kind.
+    void setOne(const uint8_t* mac, uint8_t kind, uint8_t value, uint32_t now) {
+        if (!_std.setOne(mac, kind, value)) return;
+        const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};
+        _fleet->command(_stdOp(kind), HubStandards::arg(kind, value), 0, targets, 1, now);
+        _storeStandards(now, false);
     }
 
     // ── Ops ──────────────────────────────────────────────────────────────────
@@ -86,6 +133,9 @@ class HubDevices {
         if (o == HubDevOp::Info) {
             if (Known* k = _find(mac)) k->askedAt = now;
         }
+        // A charge target for this device alone (HubStandards::setOne).
+        if (o == HubDevOp::Charge && _std.setOne(mac, HubStandards::kCharge, a))
+            _storeStandards(now, false);
         // A teacher device follows this hub's sessions (its room tag).
         uint16_t pr = o == HubDevOp::Role ? _game->roomTag() : 0;
         return _fleet->command((fleet::Op)o, a, pr, targets, 1, now);
@@ -144,9 +194,12 @@ class HubDevices {
     HubEnergy& energy() { return _energy; }
     const HubEnergy& energy() const { return _energy; }
 
-    // How long the event still runs (HubCmd Need), 0 = not set; until the
-    // hub restarts.
-    void setNeed(uint16_t minutes) { _needMin = minutes; }
+    // How long the event still runs (HubCmd Need), 0 = not set; stored
+    // with the standards: Ladeziel nach Einsatzzeit charges by it.
+    void setNeed(uint16_t minutes, uint32_t now) {
+        _std.setNeed(minutes);
+        _storeStandards(now, true);
+    }
 
     // The `count` devices on battery that run out first blink for `seconds`
     // (op identify, also in a session), to bring them for charging. Devices
@@ -170,7 +223,10 @@ class HubDevices {
         v.lowRuntime = 0;
         v.storeTarget = 0;
         v.fleetStoreMin = v.fleetEventMin = 0;
-        v.needMin = _needMin;
+        v.needMin = _std.needMin();
+        v.allVolume = _std.value(HubStandards::kVolume);
+        v.allBright = _std.value(HubStandards::kBright);
+        v.allCharge = _std.value(HubStandards::kCharge);
         v.shortCount = 0;
         uint16_t fleetMa = _energy.fleetSessionMa();
         const game::Bridge::RoundModel& r = b.roundModel();
@@ -202,6 +258,7 @@ class HubDevices {
                 h.lage = d->lage;
                 h.fw = d->fw;
                 h.help = d->help;
+                if (const SetSeen* r = _setSeen(d->mac)) _settings(h, r->r);
                 if (d->hasStatus) {
                     h.ident = d->ident;
                     h.reported = true;
@@ -236,6 +293,7 @@ class HubDevices {
                 h.errors = s.errors;
                 h.updErr = s.updateError;
                 h.help = s.help;
+                _settings(h, s.settings);
                 h.chargeTarget = s.target <= (uint8_t)fleet::Target::Event ? s.target : 0xFF;
                 _energy.feed(e->mac, s.power, s.battery, e->heardMs);
                 bool updating = s.update == (uint8_t)fleet::Update::Checking ||
@@ -359,7 +417,7 @@ class HubDevices {
                 v.weakestMin = h.runtimeMin;
             }
         }
-        markWarnings(v, _needMin);
+        markWarnings(v, _std.needMin());
         _helpCalls(v, now);
 
         v.pairing = _pairing;
@@ -417,7 +475,18 @@ class HubDevices {
     Known* _known = nullptr;
     uint32_t _lastAsk = 0;
     HubEnergy _energy;
-    uint16_t _needMin = 0;
+    HubStandards _std;
+    HubStandards::Dev* _stdScratch = nullptr;  // HubView::kMaxDevs, PSRAM
+    HubStandards::Send* _stdSend = nullptr;    // kSends, PSRAM
+    // The members' volume and brightness (noteSettings), PSRAM.
+    struct SetSeen {
+        uint8_t mac[6];
+        fleet::SettingsReport r;
+    };
+    SetSeen* _seen = nullptr;
+    uint8_t _seenCount = 0;
+    uint32_t _stdCheckAt = 0;
+    uint32_t _recsDirtyAt = 0;  // records changed and not stored yet, 0 = none
 
     HelpSeen _helpSeen[kMax] = {};
     uint8_t _helpSeenCount = 0;
@@ -607,6 +676,144 @@ class HubDevices {
             keep++;
         }
         v.devCount = keep;
+    }
+
+    // ── Standards ────────────────────────────────────────────────────────────
+    using Dev = HubStandards::Dev;
+    static constexpr const char* kStdNs = "hubstd";
+    static constexpr uint32_t kStdCheckMs = 1000;    // latecomers looked for
+    static constexpr uint32_t kRecsStoreMs = 10000;  // records stored after a change
+    static constexpr uint8_t kSends = 4;
+
+    const SetSeen* _setSeen(const uint8_t* mac) const {
+        for (uint8_t i = 0; _seen && i < _seenCount; i++)
+            if (memcmp(_seen[i].mac, mac, 6) == 0) return &_seen[i];
+        return nullptr;
+    }
+
+    static fleet::Op _stdOp(uint8_t kind) {
+        return kind == HubStandards::kVolume   ? fleet::Op::Volume
+               : kind == HubStandards::kBright ? fleet::Op::Brightness
+                                               : fleet::Op::Charge;
+    }
+
+    static void _settings(HubDev& h, const fleet::SettingsReport& r) {
+        h.setFlags = r.flags;
+        h.volume = r.volume;
+        h.bright = r.bright;
+    }
+
+    // The records in PSRAM where there is some (the C5 hub's internal RAM is
+    // short), then what the hub stored.
+    void _beginStandards() {
+        const size_t recs = sizeof(HubStandards::Rec) * HubStandards::kMaxDevs;
+        const size_t run = sizeof(uint32_t) * HubStandards::kMaxDevs * HubStandards::kRun;
+        void* r = heap_caps_calloc(1, recs, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!r) r = calloc(1, recs);
+        void* t = heap_caps_calloc(1, run, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!t) t = calloc(1, run);
+        // Room to work in: the devices as HubStandards sees them, the sends,
+        // and the members' reports (noteSettings).
+        const size_t work = sizeof(Dev) * HubView::kMaxDevs + sizeof(HubStandards::Send) * kSends +
+                            sizeof(SetSeen) * HubStandards::kMaxDevs;
+        void* w = heap_caps_calloc(1, work, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!w) w = calloc(1, work);
+        if (!r || !t || !w) {
+            Logger::e("[hub] out of memory for the standards");
+            free(r);
+            free(t);
+            free(w);
+            r = t = w = nullptr;
+        }
+        _stdScratch = (Dev*)w;
+        _stdSend =
+            w ? (HubStandards::Send*)((uint8_t*)w + sizeof(Dev) * HubView::kMaxDevs) : nullptr;
+        _seen = w ? (SetSeen*)((uint8_t*)_stdSend + sizeof(HubStandards::Send) * kSends) : nullptr;
+        _std.begin((HubStandards::Rec*)r, (uint32_t*)t);
+        Preferences p;
+        if (!p.begin(kStdNs, true)) return;
+        HubStandards::Saved saved{};
+        const bool hasStd = p.getBytesLength("std") == sizeof(saved) &&
+                            p.getBytes("std", &saved, sizeof(saved)) == sizeof(saved);
+        size_t len = p.getBytesLength("devs");
+        uint8_t n = 0;
+        HubStandards::Rec* buf = nullptr;
+        if (r && len && len % sizeof(HubStandards::Rec) == 0 && len <= recs) {
+            buf = (HubStandards::Rec*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!buf) buf = (HubStandards::Rec*)malloc(len);
+            if (buf && p.getBytes("devs", buf, len) == len)
+                n = (uint8_t)(len / sizeof(HubStandards::Rec));
+        }
+        p.end();
+        _std.load(hasStd ? &saved : nullptr, buf, n);
+        free(buf);
+        Logger::i("[hub] standards: volume %u, brightness step %u, charge %u, %u devices",
+                  _std.value(HubStandards::kVolume), _std.value(HubStandards::kBright),
+                  _std.value(HubStandards::kCharge), n);
+    }
+
+    // The standards at once; the records kRecsStoreMs after their last
+    // change (now: right away).
+    void _storeStandards(uint32_t now, bool recsNow) {
+        const bool std = _std.takeStdDirty();
+        if (_std.takeRecsDirty() && !_recsDirtyAt) _recsDirtyAt = now ? now : 1;
+        const bool recs = _recsDirtyAt && (recsNow || now - _recsDirtyAt >= kRecsStoreMs);
+        if (!std && !recs) return;
+        Preferences p;
+        if (!p.begin(kStdNs, false)) {
+            Logger::e("[hub] standards could not be stored");
+            return;
+        }
+        bool ok = true;
+        if (std) {
+            const HubStandards::Saved& s = _std.saved();
+            ok = p.putBytes("std", &s, sizeof(s)) == sizeof(s);
+        }
+        if (recs && _std.recs()) {
+            const size_t len = sizeof(HubStandards::Rec) * _std.recCount();
+            ok = (len ? p.putBytes("devs", _std.recs(), len) == len : p.remove("devs")) && ok;
+            _recsDirtyAt = 0;
+        }
+        p.end();
+        if (!ok) Logger::e("[hub] standards could not be stored");
+    }
+
+    // The devices of v as HubStandards sees them (the hubs are not in v.dev).
+    static uint8_t _stdDevs(const HubView& v, Dev* out) {
+        uint8_t n = 0;
+        if (!out) return 0;
+        for (uint8_t i = 0; i < v.devCount && n < HubView::kMaxDevs; i++) {
+            const HubDev& h = v.dev[i];
+            Dev& d = out[n++];
+            d = Dev{};
+            d.mac = h.mac;
+            d.reach = h.state != HubDev::State::Gone && h.state != HubDev::State::Elsewhere &&
+                      h.state != HubDev::State::Updating && h.state != HubDev::State::Away;
+            d.session = h.inSession;
+            d.parked = h.state == HubDev::State::Parked;
+            d.reported = h.setFlags & fleet::kSetKnown;
+            d.piezo = h.setFlags & fleet::kSetPiezo;
+            d.volume = h.volume;
+            d.bright = h.bright;
+            d.battery = h.battery != fleet::kNoBattery;
+            d.chargeTarget = h.chargeTarget;
+            d.fullStoreMin = h.fullStoreMin;
+        }
+        return n;
+    }
+
+    // Latecomers and Ladeziel nach Einsatzzeit, every kStdCheckMs.
+    void _serveStandards(const HubView& v, uint32_t now) {
+        if (now - _stdCheckAt < kStdCheckMs || !_stdSend) return;
+        _stdCheckAt = now;
+        const uint8_t n = _stdDevs(v, _stdScratch);
+        HubStandards::Send* out = _stdSend;
+        const uint8_t k = _std.due(_stdScratch, n, now, out, kSends);
+        for (uint8_t i = 0; i < k; i++) {
+            _fleet->command(_stdOp(out[i].kind), out[i].arg, 0, out[i].macs, out[i].count, now);
+            Logger::i("[hub] standard %u: %u to %u devices", out[i].kind, out[i].arg, out[i].count);
+        }
+        _storeStandards(now, false);
     }
 
     static HubDev& _add(HubView& v, const uint8_t* mac) {

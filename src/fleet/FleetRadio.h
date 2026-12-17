@@ -33,10 +33,14 @@ class StatusBeacon {
         uint16_t errors = 0;
         uint16_t number = 0;
         uint8_t help = 0;  // HelpKey::report(): a new help mark goes out at once
+        // Volume and brightness: a change at the device goes out at once.
+        SettingsReport settings{};
 
         bool sameKey(const Snapshot& o) const {
             return state == o.state && charge == o.charge && target == o.target && usb == o.usb &&
-                   update == o.update && errors == o.errors && number == o.number && help == o.help;
+                   update == o.update && errors == o.errors && number == o.number &&
+                   help == o.help && settings.flags == o.settings.flags &&
+                   settings.volume == o.settings.volume && settings.bright == o.settings.bright;
         }
     };
 

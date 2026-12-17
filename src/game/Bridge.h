@@ -275,6 +275,10 @@ class Bridge {
         _powerFn = power;
         _latencyFn = latency;
     }
+    // The hub's device list: each member's volume and brightness as its
+    // status reports them (owner, 2026-12-17).
+    using SettingsFn = std::function<void(const uint8_t* mac, const fleet::SettingsReport& r)>;
+    void setSettingsFn(SettingsFn f) { _settingsFn = f; }
 
     // ── Commands (fields already validated by the link) ──────────────────────
     Err session(uint16_t id, uint8_t channel, uint16_t fleet, bool login, uint32_t now) {
@@ -317,6 +321,7 @@ class Bridge {
             _review = false;
             _ask = false;
             _askAnon = false;
+            _tones = Tones::All;
             _soundLeft = 0;
             _tune(channel);
             _round = RoundModel{};
@@ -1001,6 +1006,17 @@ class Bridge {
     // their name (kInviteAskAnon); the invites carry it while login is open.
     void setAskAnon(bool on) { _askAnon = on; }
     bool askingAnon() const { return _askAnon; }
+    // Töne of the session (owner, 2026-12-16): which game sounds the members
+    // play; every QuizState carries it (kState2Tones). A new session starts
+    // with all.
+    void setTones(Tones t, uint32_t now) {
+        if (t == _tones || (uint8_t)t >= kTonesCount) return;
+        _tones = t;
+        if (!_active) return;
+        _round.seq++;
+        _markStateChanged(now);
+    }
+    Tones tones() const { return _tones; }
 
     // Plays anonymously by its own choice. The teacher device and a device
     // that plays visibly do not; a device without a status yet does.
@@ -1206,6 +1222,7 @@ class Bridge {
     Listener* _listener = nullptr;
     PowerFn _powerFn;
     LatencyFn _latencyFn;
+    SettingsFn _settingsFn;
     Device* _devs = nullptr;  // index = number, 1..kMaxNumber
     bool _quiet = false;
     bool _active = false;
@@ -1217,6 +1234,7 @@ class Bridge {
     bool _review = false;   // the answer review is released (kStateReview)
     bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
     bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
+    Tones _tones = Tones::All;
     uint16_t _msgId = 0;
     uint8_t _roomColor = 0;
     uint16_t _roomTag = 0;
@@ -1659,7 +1677,7 @@ class Bridge {
         m.scaleMin = _round.min;
         m.scaleMax = _round.max;
         m.scaleLook = _round.look;
-        m.flags2 = _round.raise ? kState2Raise : 0;
+        m.flags2 = (uint8_t)((_round.raise ? kState2Raise : 0) | tonesBits(_tones));
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);
@@ -1937,6 +1955,7 @@ class Bridge {
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
         if (m.power.seq && _powerFn) _powerFn(m.mac, m.power, m.battery);
+        if (m.settings.flags && _settingsFn) _settingsFn(m.mac, m.settings);
         if (m.h.flags & (kByeOff | kByeLeave)) {
             _onBye(m);
             return;

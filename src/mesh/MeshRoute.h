@@ -148,7 +148,7 @@ struct __attribute__((packed)) FleetUpMsg {
     // firmware (kFleetUpLenNoPower bytes in all).
     fleet::FleetStatusMsg status;
 };
-static_assert(sizeof(FleetUpMsg) == 43, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 46, "FleetUpMsg layout");
 static constexpr size_t kFleetUpLenNoPower =
     offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
 static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");

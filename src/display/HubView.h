@@ -108,6 +108,12 @@ struct HubDev {
     // Its last help mark (owner, 2026-12-15, #603): the running number
     // 1-255 while the device reports it, 0 = none.
     uint8_t help;
+    // Volume 0-10 and light 0's brightness 0-255 as the device reports them
+    // (owner, 2026-12-17, fleet::SettingsReport); setFlags fleet::kSet*, 0 =
+    // not reported (older firmware).
+    uint8_t setFlags;
+    uint8_t volume;
+    uint8_t bright;
 
     // A hub in HubView::hubs (owner, 2026-12-15): what HubSync heard of it,
     // valid with hubHeard: its role (game::kHubRole*), the session it runs
@@ -267,6 +273,17 @@ struct HubView {
     uint8_t anonLevel = 0;
     uint8_t timeIdx = 0;
     bool share = true;
+    // Töne (owner, 2026-12-16, fourth field of the line): a game::Tones,
+    // Nur Sieger from the start.
+    uint8_t tones = (uint8_t)game::Tones::Winners;
+    // The standards for all devices (owner, 2026-12-16, Alle Geräte,
+    // HubStandards): sent to every device in reach and kept there; devices
+    // that come later get them too. volume 0-10 (sound::kVolumeMax), bright a
+    // step of fleet::kBrightnessSteps, charge 0 80 %, 1 voll, 2 nach
+    // Einsatzzeit (needMin).
+    uint8_t allVolume = 2;
+    uint8_t allBright = 2;
+    uint8_t allCharge = 0;
     // The hub's running round: its HubPreset (0xFF = not the hub's) and
     // whether it asks for the right answer (Quizfrage; else an Abstimmung).
     // hubOnly: correct is set at the hub only, the buzzers did not get it.
@@ -716,7 +733,7 @@ struct HubCmd {
         HelpOk,
         // The settings line (owner, 2026-12-15): a: 0 Anonym (b: anonLevel),
         // 1 Zeit (b: timeIdx; in an open round its time runs from now), 2
-        // Auflösung (b: 1 An alle, 0 Nur am Hub).
+        // Auflösung (b: 1 An alle, 0 Nur am Hub), 3 Töne (b: a game::Tones).
         RoundSet,
         // After a round: the devices go blank, the hub waits for the next
         // one (Weiter without a flow in Regie).
@@ -728,6 +745,12 @@ struct HubCmd {
         PlanMove,
         // Weiter or Stellen: the flow's first step starts and leaves it.
         PlanGo,
+        // A standard of Alle Geräte (HubView all*): a: 0 Lautstärke, 1
+        // Helligkeit, 2 Ladeziel; b: its value.
+        AllSet,
+        // The same for one device (Gerät > Mehr): mac; a, b as AllSet
+        // (Ladeziel 0 or 1).
+        DevSet,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

@@ -833,6 +833,7 @@ class HubSync {
                           (v.roundQuiz ? game::kHubSetQuiz : 0) |
                           (v.hubOnly ? game::kHubSetHubOnly : 0));
         m.preset = v.roundPreset < kHubPresetCount ? (uint8_t)(v.roundPreset + 1) : 0;
+        m.set2 = v.tones < game::kTonesCount ? (uint8_t)((v.tones + 1) & game::kHubSet2Tones) : 0;
         // What changes by itself (time) stays out of the comparison.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
@@ -1072,6 +1073,7 @@ class HubSync {
         v.roundQuiz = (m.set & game::kHubSetQuiz) != 0;
         v.hubOnly = (m.set & game::kHubSetHubOnly) != 0;
         v.roundPreset = m.preset ? (uint8_t)(m.preset - 1) : 0xFF;
+        if (m.set2 & game::kHubSet2Tones) v.tones = (uint8_t)((m.set2 & game::kHubSet2Tones) - 1);
         // The main hub's own Nochmal is its own; this hub starts what it shows.
         v.lastPreset = v.roundPreset;
         v.lastQuiz = v.roundQuiz;

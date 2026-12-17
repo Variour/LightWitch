@@ -7,6 +7,7 @@
 #include "../power/PowerReport.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
+#include "SettingsReport.h"
 
 // Radio frames of the fleet package (fleet protocol v0): status from every
 // device, commands from the bridge. Packed, no padding,
@@ -43,12 +44,18 @@ struct __attribute__((packed)) FleetStatusMsg {
     // device's last help mark while it is younger than kHelpReportMs, else
     // 0. Older firmware sends the frame without it (kStatusLenNoHelp).
     uint8_t help;
+    // Since 2026-12-17: volume and brightness as the device keeps them
+    // (SettingsReport.h). Older firmware sends the frame without it
+    // (kStatusLenNoSettings).
+    SettingsReport settings;
 };
-static_assert(sizeof(FleetStatusMsg) == 33, "FleetStatusMsg layout");
+static_assert(sizeof(FleetStatusMsg) == 36, "FleetStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(FleetStatusMsg, power);
 static_assert(kStatusLenNoPower == 20, "FleetStatusMsg before the power report");
 static constexpr size_t kStatusLenNoHelp = offsetof(FleetStatusMsg, help);
 static_assert(kStatusLenNoHelp == 32, "FleetStatusMsg before the help mark");
+static constexpr size_t kStatusLenNoSettings = offsetof(FleetStatusMsg, settings);
+static_assert(kStatusLenNoSettings == 33, "FleetStatusMsg before the settings report");
 
 enum class Op : uint8_t {
     Update = 1,  // arg: Source; pr: PR number for Source::Pr

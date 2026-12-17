@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../config/CapWords.h"
+#include "../fleet/SettingsReport.h"
 #include "../power/PowerReport.h"
 #include "../sound/Cues.h"
 #include "GameConfig.h"
@@ -96,6 +97,23 @@ static constexpr uint8_t kStateStart = 1 << 7;
 // (`turn`) is called on, its hand goes down. Devices before this flag show
 // it as a race round.
 static constexpr uint8_t kState2Raise = 1 << 0;
+// kState2Tones, bits 1-2: Töne of the session (owner, 2026-12-16), which
+// game sounds the members play (GameSounds). 0 from bridges before then.
+static constexpr uint8_t kState2TonesShift = 1;
+static constexpr uint8_t kState2Tones = 3 << kState2TonesShift;
+enum class Tones : uint8_t {
+    All = 0,      // every game sound
+    Winners = 1,  // Nur Sieger: right and winner only
+    Off = 2,      // none
+};
+static constexpr uint8_t kTonesCount = 3;
+inline Tones tonesOf(uint8_t flags2) {
+    uint8_t t = (uint8_t)((flags2 & kState2Tones) >> kState2TonesShift);
+    return t < kTonesCount ? (Tones)t : Tones::All;
+}
+inline uint8_t tonesBits(Tones t) {
+    return (uint8_t)(((uint8_t)t << kState2TonesShift) & kState2Tones);
+}
 // Places in line the echo carries in a Melden round; later places read as
 // the last one.
 static constexpr uint8_t kRaisePlaceMax = 126;
@@ -144,7 +162,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t scaleMin;
     uint8_t scaleMax;
     uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
-    uint8_t flags2;        // kState2Raise; 0 from bridges before 2026-12-15
+    uint8_t flags2;        // kState2Raise, kState2Tones; 0 from bridges before 2026-12-15
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
@@ -210,12 +228,18 @@ struct __attribute__((packed)) QuizStatusMsg {
     // device's last help mark while it is younger than fleet::kHelpReportMs,
     // else 0. Older firmware sends the frame without it (kStatusLenNoHelp).
     uint8_t help;
+    // Since 2026-12-17: volume and brightness as the device keeps them
+    // (fleet/SettingsReport.h); R2 changes the brightness in a session.
+    // Older firmware sends the frame without it (kStatusLenNoSettings).
+    fleet::SettingsReport settings;
 };
-static_assert(sizeof(QuizStatusMsg) == 60, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 63, "QuizStatusMsg layout");
 static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
 static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
 static constexpr size_t kStatusLenNoHelp = offsetof(QuizStatusMsg, help);
 static_assert(kStatusLenNoHelp == 59, "QuizStatusMsg before the help mark");
+static constexpr size_t kStatusLenNoSettings = offsetof(QuizStatusMsg, settings);
+static_assert(kStatusLenNoSettings == 60, "QuizStatusMsg before the settings report");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -716,6 +740,9 @@ static constexpr uint8_t kHubSetTime = 3 << kHubSetTimeShift;  // timeIdx 0-3
 static constexpr uint8_t kHubSetHubShare = 1 << 4;             // Auflösung nur am Hub
 static constexpr uint8_t kHubSetQuiz = 1 << 5;     // the round asks for its right answer
 static constexpr uint8_t kHubSetHubOnly = 1 << 6;  // correct is set at the hub only
+// HubStateMsg set2 (since 2026-12-16): Töne of the hub's session, a
+// game::Tones in bits 0-1 plus one (0 from older firmware: not sent).
+static constexpr uint8_t kHubSet2Tones = 0x03;
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
@@ -758,8 +785,11 @@ struct __attribute__((packed)) HubStateMsg {
     // them.
     uint8_t set;
     uint8_t preset;
+    // Since 2026-12-16: kHubSet2*; 0 from older firmware, which sends the
+    // frame without it.
+    uint8_t set2;
 };
-static_assert(sizeof(HubStateMsg) == 141, "HubStateMsg layout");
+static_assert(sizeof(HubStateMsg) == 142, "HubStateMsg layout");
 static constexpr size_t kHubStateLenNoAway = offsetof(HubStateMsg, answeredAway);
 static_assert(kHubStateLenNoAway == 137, "HubStateMsg before answeredAway");
 

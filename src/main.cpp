@@ -1222,6 +1222,7 @@ void setup() {
         };
         fio.hallSound.endTest = []() { soundPlayer.endTest(); };
         fio.hallSound.volume = []() { return soundPlayer.volume(); };
+        fio.volume = []() { return soundPlayer.volume(); };
     }
 #endif
 #ifdef BOARD_BUZZERBOARD
@@ -1287,6 +1288,12 @@ void setup() {
     };
     // Light 0's brightness after its hardware clamp (applyLedClamp), without
     // the dimmed mode, which the power report carries as a bit.
+    // Light 0's brightness as op brightness and the keys set it.
+    fio.brightSet = []() -> uint8_t {
+        const LightHardwareConfig& l = Config::get().lights[0];
+        auto* g = Config::group(l.groupId);
+        return l.brightnessOverrideEnabled ? l.brightnessOverride : g ? g->light.brightness : 0;
+    };
     fio.brightness = []() -> uint8_t {
         const LightHardwareConfig& l = Config::get().lights[0];
         auto* g = Config::group(l.groupId);
@@ -1419,6 +1426,7 @@ void setup() {
         return h;
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
+    gameSession.setSettingsFn([]() { return fleetManager.settingsReport(); });
     gameSession.setCalmFn(
         [](uint32_t now, fleet::RgbFine* px) { fleetManager.calmFrame(now, px); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
@@ -1456,6 +1464,9 @@ void setup() {
                 hubDevices.energy().feed(m, r, pct, millis());
             },
             [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
+        gameSession.bridgeMut().setSettingsFn([](const uint8_t* m, const fleet::SettingsReport& r) {
+            hubDevices.noteSettings(m, r);
+        });
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
@@ -2127,7 +2138,7 @@ void loop() {
                      join.phase() == core::pair::Hub::Phase::Searching)
                 hubView.joinName[0] = '\0';
         }
-        hubDevices.tick(now);
+        hubDevices.tick(hubView, now);
         hubGame.tick(now);
         // The hub's own cell in its FleetStatus: the other hubs list it.
         const display::HubBattery::State ownBat = hubUi.ownBattery();
@@ -2141,6 +2152,13 @@ void loop() {
                 hubDevices.updateOutdated(hubView, now);
             else if (c.kind == display::HubCmd::Kind::ShowWeakest)
                 hubDevices.showWeakest(hubView, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
+            // The standards of Alle Geräte and the values of one device.
+            else if (c.kind == display::HubCmd::Kind::AllSet)
+                hubDevices.setStandard(hubView, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
+            else if (c.kind == display::HubCmd::Kind::ChargeAll)
+                hubDevices.setStandard(hubView, display::HubStandards::kCharge, c.a ? 1 : 0, now);
+            else if (c.kind == display::HubCmd::Kind::DevSet)
+                hubDevices.setOne(c.mac, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
             else if (c.kind == display::HubCmd::Kind::JoinStart)
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)

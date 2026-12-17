@@ -98,6 +98,9 @@ class Participant {
         // The battery's report for the hub's technical log (energy::Meter),
         // taken with each status. Unset without a charger.
         std::function<energy::Report()> power;
+        // Volume and brightness as the device keeps them (FleetManager::
+        // settingsReport), in each status; a change goes out at once.
+        std::function<fleet::SettingsReport()> settings;
     };
 
     struct Round {
@@ -127,6 +130,7 @@ class Participant {
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
         bool raise = false;        // Melden (kState2Raise): a race round of raised hands
+        Tones tones = Tones::All;  // Töne of the session (kState2Tones), with every state
         bool deadlineKnown = false;
         uint32_t deadline = 0;    // local end of the answer time
         uint32_t turnSeenMs = 0;  // when this turn came
@@ -355,6 +359,7 @@ class Participant {
     }
 
     void tick(uint32_t now) {
+        _tickNow = now;
         if (_help && now - _helpAt >= kHelpReportMs) _help = 0;
         if (_state != State::Normal && _state != State::Leaving) _tickLage(now);
         switch (_state) {
@@ -411,6 +416,11 @@ class Participant {
         if ((int32_t)(now - _nextStatusAt) >= 0) {
             _sendStatus(0);
             _nextStatusAt = now + _statusInterval();
+        }
+        // R2 changed the brightness, the hub the volume: the hub shows it.
+        if (_state == State::Member && _io.settings && now - _settingsSentAt >= kSettingsGapMs) {
+            const fleet::SettingsReport r = _io.settings();
+            if (memcmp(&r, &_settingsSent, sizeof(r)) != 0) _sendStatus(0);
         }
         if (_helpRepeats && (int32_t)(now - _helpNextAt) >= 0) {
             _helpRepeats--;
@@ -960,7 +970,12 @@ class Participant {
     uint32_t _askAnonUntil = 0;
     Lage _lageOverride = Lage::Unknown;  // set from the hub, Unknown = the round decides
     uint32_t _nextStatusAt = 0;
-    uint8_t _help = 0;        // running number of the last help mark, 0 = none (#603)
+    uint8_t _help = 0;  // running number of the last help mark, 0 = none (#603)
+    // The settings report in the last status and when it went (tick's now).
+    static constexpr uint32_t kSettingsGapMs = 1000;
+    fleet::SettingsReport _settingsSent{};
+    uint32_t _settingsSentAt = 0;
+    uint32_t _tickNow = 0;
     uint8_t _raisePlace = 0;  // Melden: the place in line of the last echo
     uint32_t _helpAt = 0;
     uint8_t _helpRepeats = 0;
@@ -1315,6 +1330,7 @@ class Participant {
                 _round.fixedKnown = true;
             }
         }
+        _round.tones = tonesOf(m.flags2);
         // Local round start = receive time - openOffsetMs; keep the smallest,
         // since every delay only makes it larger (gateway protocol v0).
         if (m.roundType != (uint8_t)RoundType::Idle && m.phase != (uint8_t)Phase::Announced) {
@@ -2236,6 +2252,11 @@ class Participant {
                 m.power.mode |= energy::kModeRound;
         }
         m.help = _help;
+        if (_io.settings) {
+            m.settings = _io.settings();
+            _settingsSent = m.settings;
+            _settingsSentAt = _tickNow;
+        }
         _send(&m, sizeof(m));
     }
 

@@ -10,12 +10,14 @@
 
 #include "../config/HostName.h"
 #include "../config/Identity.h"
+#include "../fleet/FleetConfig.h"
 #include "../game/GameTypes.h"
 #include "../game/Lage.h"
 #include "../game/LedEffects.h"
 #include "../logging/Logger.h"
 #include "../mesh/MeshRoute.h"
 #include "../mesh/MeshTestRender.h"
+#include "../sound/Loudness.h"
 #include "AaFont.h"
 #include "HubBattery.h"
 #include "HubBoard.h"
@@ -1156,6 +1158,7 @@ class HubUi {
         if (_sheet != Sheet::None && _sheet != s && _depth < sizeof(_stack) / sizeof(_stack[0]))
             _stack[_depth++] = _sheet;
         _sheet = s;
+        _drop = 0;
     }
 
     // Back to the sheet under the open one, or to the page.
@@ -1280,7 +1283,11 @@ class HubUi {
                     _sheet = Sheet::None;
                     _depth = 0;
                 }
-                if (h.cmd.kind == HubCmd::Kind::RoundSet) _drop = 0;
+                // A choice closes its list, a step keeps it open.
+                if (h.cmd.kind == HubCmd::Kind::RoundSet ||
+                    ((h.cmd.kind == HubCmd::Kind::AllSet || h.cmd.kind == HubCmd::Kind::DevSet) &&
+                     h.cmd.a == 2))
+                    _drop = 0;
                 if (h.cmd.kind == HubCmd::Kind::PlanAdd || h.cmd.kind == HubCmd::Kind::PlanMove ||
                     h.cmd.kind == HubCmd::Kind::PlanGo) {
                     _planSel = 0xFF;
@@ -3010,8 +3017,11 @@ class HubUi {
     }
     uint8_t _catVar[4] = {};  // the variant each tile shows
     uint8_t _planSel = 0xFF;  // Regie: the flow's row with Früher, Später, Entfernen
-    uint8_t _drop = 0;        // the open list of the settings line: 1 Anonym, 2 Zeit, 3 Auflösung
-    bool _people = false;     // the participants' list (a tap on the strip)
+    // The open list of a settings line: 1 Anonym, 2 Zeit, 3 Auflösung, 4 Töne
+    // (the session's), 5 Lautstärke, 6 Helligkeit, 7 Ladeziel (Alle Geräte),
+    // 8 Lautstärke, 9 Helligkeit, 10 Ladeziel (one device, Gerät > Mehr).
+    uint8_t _drop = 0;
+    bool _people = false;  // the participants' list (a tap on the strip)
 
     // The Kategorie and variant of a hub round; false for another's round.
     static bool _catOf(uint8_t preset, bool quiz, uint8_t& cat, uint8_t& var) {
@@ -3113,39 +3123,79 @@ class HubUi {
     static int16_t _barH(const HubView& v) { return _barOn(v) ? kBarH : 0; }
     void _caret(int16_t cx, int16_t cy, uint16_t c) { _tri(cx, cy, 2, 7, c); }
 
-    // Anonym at the left, Zeit in the middle, Auflösung at the right; each
-    // opens its list. In a round Zeit shows the time left.
+    // ── Einstellungen: one look everywhere (owner, 2026-12-16) ────────────────
+    // A setting is a field in a line: its name above, its value below with a
+    // caret. A tap opens its list right under the line: whom it holds for
+    // (the tag), what it says, its choices with what each means or its
+    // steps, and when it takes effect. The session's Einstellungszeile and
+    // the standards of Alle Geräte are made of the same parts.
+    struct SetField {
+        const char* label;
+        const char* value;
+        const char* widest;  // the widest value: the field keeps its width
+        uint16_t ink;        // the value's colour: accent where it is not the standard
+        uint8_t drop;        // the list it opens (_drop)
+        bool on;             // changeable now; else no caret
+        bool lock;           // a lock in the caret's place
+    };
+    static constexpr int16_t kCaretW = 11;
+    // The fields side by side in x0..x0+w, each as wide as its name or its
+    // widest value needs, the rest shared out.
+    void _fieldLine(int16_t x0, int16_t y, int16_t w, int16_t h, const SetField* f, uint8_t n) {
+        const int16_t gap = 4;
+        int16_t need[4], sum = 0;
+        for (uint8_t i = 0; i < n; i++) {
+            const int16_t lw = _w(kFontLabel, f[i].label);
+            const int16_t vw = _w(kFontLabel, f[i].widest) + kCaretW;
+            need[i] = lw > vw ? lw : vw;
+            sum += need[i];
+        }
+        const int16_t extra = (int16_t)((w - sum - gap * (n - 1)) / n);
+        int16_t x = x0;
+        for (uint8_t i = 0; i < n; i++) {
+            const int16_t fw = i + 1 == n ? (int16_t)(x0 + w - x) : (int16_t)(need[i] + extra);
+            const bool open = _drop == f[i].drop;
+            const uint16_t ground = open ? _c.line2 : _c.panel;
+            _frame->fillRoundRect(x, y, fw, h, kRadius, ground);
+            const int16_t cx = x + fw / 2, ly = y + h / 2 - 3, vy = y + h / 2 + 12;
+            _textC(kFontLabel, cx, ly, f[i].label, _c.muted);
+            const int16_t vw = _w(kFontLabel, f[i].value);
+            const int16_t vx = cx - (vw + (f[i].on || f[i].lock ? kCaretW : 0)) / 2;
+            _textL(kFontLabel, vx, vy, f[i].value, f[i].ink);
+            if (f[i].lock)
+                _smallLock(vx + vw + 7, vy - 5, _c.muted, ground);
+            else if (f[i].on)
+                _caret(vx + vw + 7, vy - 5, open ? _c.accent : _c.muted);
+            if (f[i].on) _hit(x, y, fw, h, Act::Drop, f[i].drop);
+            x += fw + gap;
+        }
+    }
+
+    // Anonym, Zeit, Auflösung, Töne; each opens its list. In a round Zeit
+    // shows the time left.
     void _bar(const HubView& v, bool round) {
         static const char* kT[4] = {"ohne", "15 s", "30 s", "60 s"};
         static const char* kA[3] = {"sichtbar", "anonym", "Hardware"};
+        static const char* kS[game::kTonesCount] = {"alle", "Sieger", "aus"};  // a game::Tones
         if (!_barOn(v)) return;
         const int16_t y = kBarY, h = kBarH;
         _fill(0, y, W, h, _c.bg);
         _hline(0, y + h - kLine, W, _c.line);
-        const int16_t gap = 6, cw = 96, sw = (W - 2 * kPad - cw - 2 * gap) / 2;
-        const int16_t fy = y + 4, fh = h - 9;
-        auto field = [&](int16_t x, int16_t w, const char* label, const char* value, uint16_t vc,
-                         uint8_t drop, bool on) {
-            const bool open = _drop == drop;
-            _frame->fillRoundRect(x, fy, w, fh, kRadius, open ? _c.line2 : _c.panel);
-            const int16_t ly = fy + fh / 2 - 3, vy = fy + fh / 2 + 12;
-            _textL(kFontSmall, x + 8, ly, label, _c.muted);
-            _textL(kFontLabel, x + 8, vy, value, vc);
-            if (!on) return;
-            _caret(x + w - 12, vy - 5, open ? _c.accent : _c.muted);
-            _hit(x, fy, w, fh, Act::Drop, drop);
-        };
-        const int16_t xl = kPad, xc = kPad + sw + gap, xr = xc + cw + gap;
-        field(xl, sw, "ANONYM", kA[v.anonLevel % 3], v.anonLevel ? _c.accent : _c.text, 1, true);
         const bool closed = round && v.phase == game::Phase::Closed;
+        const bool left = round && !closed && v.countdownMs;
         char t[16];
         strlcpy(t, kT[v.timeIdx & 3], sizeof(t));
-        if (round && !closed && v.countdownMs) _mmss(t, sizeof(t), v.remainingMs + 999);
-        field(xc, cw, round && !closed && v.countdownMs ? "NOCH" : "ZEIT", t,
-              v.timeIdx ? _c.accent : _c.text, 2, !closed && !v.raise);
-        if (closed) _lock(xc + cw - 16, fy + fh / 2, _c.muted, _c.panel);
-        field(xr, sw, "AUFLÖSUNG", v.share ? "an alle" : "nur Hub", v.share ? _c.text : _c.accent,
-              3, true);
+        if (left) _mmss(t, sizeof(t), v.remainingMs + 999);
+        const SetField f[4] = {
+            {"ANONYM", kA[v.anonLevel % 3], "Hardware", v.anonLevel ? _c.accent : _c.text, 1, true,
+             false},
+            {left ? "NOCH" : "ZEIT", t, "ohne", v.timeIdx ? _c.accent : _c.text, 2,
+             !closed && !v.raise, closed},
+            {"AUFLÖSUNG", v.share ? "an alle" : "nur Hub", "nur Hub", v.share ? _c.text : _c.accent,
+             3, true, false},
+            {"TÖNE", kS[v.tones % game::kTonesCount], "Sieger",
+             v.tones == (uint8_t)game::Tones::Winners ? _c.text : _c.accent, 4, true, false}};
+        _fieldLine(kPad, y + 4, W - 2 * kPad, h - 9, f, 4);
     }
 
     // How many lines _wrap takes for s.
@@ -3176,15 +3226,120 @@ class HubUi {
         return (uint8_t)(n + (len ? 1 : 0));
     }
 
-    // The open list under the settings line: each choice with what it means.
+    // The list of one setting, under its line from y0: the setting's name and
+    // whom it holds for (the tag, in the colour of what it holds for), what
+    // it says, then its choices, each with what it means, or its steps, and
+    // at the foot when it takes effect. Choices close it; steps keep it
+    // open, so a few taps go up or down.
+    struct SetOpt {
+        const char* name;
+        const char* text;
+        bool warn;
+    };
+    struct SetList {
+        const char* title;  // as the field says it
+        const char* scope;  // FÜR SITZUNG A, FÜR ALLE GERÄTE
+        uint16_t scopeFill;
+        const char* about;  // what the setting says
+        const SetOpt* opt;  // the choices; nullptr: steps
+        uint8_t n;          // choices or steps
+        uint8_t sel;
+        const uint16_t* val;   // the command's value per choice; nullptr: the index
+        bool zero;             // steps: the first step shows no segment (0 = silent)
+        const char* stepText;  // steps: the current step in words
+        const char* lo;        // steps: the scale's ends
+        const char* hi;
+        const char* foot;  // when it takes effect, nullptr: none
+        HubCmd::Kind kind;
+        uint8_t field;       // the command's a
+        const uint8_t* mac;  // the command's device, nullptr: none
+    };
+    void _setList(int16_t y0, const SetList& l) {
+        for (int16_t y = y0; y < kTabY; y++)
+            for (int16_t x = 0; x < W; x++) _blend(x, y, _c.bg, 11);
+        _hit(0, y0, W, kTabY - y0, Act::Drop, 0);
+        const int16_t px = kPad - 4, pw = W - 2 * px, tx = px + 12, tw = pw - 24;
+        const int16_t aboutH = (int16_t)(17 * _wrapN(kFontSmall, tw, l.about));
+        const int16_t headH = 30 + aboutH + 8;
+        int16_t rhs[4] = {};
+        int16_t bodyH = 0;
+        if (l.opt) {
+            for (uint8_t i = 0; i < l.n && i < 4; i++) {
+                rhs[i] = l.opt[i].text[0]
+                             ? (int16_t)(28 + 17 * _wrapN(kFontSmall, tw, l.opt[i].text))
+                             : 34;
+                bodyH += rhs[i];
+            }
+        } else {
+            bodyH = 92;
+        }
+        const int16_t footH = l.foot ? (int16_t)(8 + 17 * _wrapN(kFontSmall, tw, l.foot)) : 4;
+        const int16_t ph = 4 + headH + bodyH + footH;
+        _frame->fillRoundRect(px, y0, pw, ph, kRadius, _c.line2);
+        _frame->fillRoundRect(px + kLine, y0 + kLine, pw - 2 * kLine, ph - 2 * kLine,
+                              kRadius - kLine, _c.bg);
+        _hit(px, y0, pw, ph, Act::Drop, 0xFF);
+        // The head: name, tag, what it says.
+        int16_t y = y0 + 4;
+        _textL(kFontBodyBold, tx, y + 22, l.title, _c.text);
+        const int16_t sw = _w(kFontLabel, l.scope, 1) + 14;
+        _frame->fillRoundRect(px + pw - 10 - sw, y + 4, sw, 24, 4, l.scopeFill);
+        _textL(kFontLabel, px + pw - 10 - sw + 7, y + 22, l.scope, _c.ink, 1);
+        _wrap(kFontSmall, tx, y + 42, tw, 17, l.about, _c.text2);
+        y += headH;
+        _hline(px + 8, y - 5, pw - 16, _c.line);
+        if (l.opt) {
+            for (uint8_t i = 0; i < l.n && i < 4; i++) {
+                const int16_t rh = rhs[i];
+                if (i == l.sel) {
+                    _frame->fillRoundRect(px + 4, y, pw - 8, rh - 2, kRadius, _c.panel);
+                    _check(px + pw - 22, y + 15, 14, _c.accent);
+                }
+                _textL(kFontBodyBold, tx, y + 21, l.opt[i].name,
+                       l.opt[i].warn ? _c.accent : _c.text);
+                if (l.opt[i].text[0])
+                    _wrap(kFontSmall, tx, y + 38, tw, 17, l.opt[i].text, _c.text2);
+                Hit* hh = _hit(px, y, pw, rh, Act::Cmd);
+                if (hh) hh->cmd = _cmd(l.kind, l.field, l.val ? l.val[i] : i, l.mac);
+                y += rh;
+            }
+        } else {
+            // Steps: − the step in words +, under it the scale; a tap on
+            // the scale takes that step.
+            const int16_t bw = 52, bh = 40, cx = px + pw / 2;
+            const uint8_t top = (uint8_t)(l.n - 1);
+            // Fewer and more, as signs drawn on the buttons.
+            for (uint8_t k = 0; k < 2; k++) {
+                const int16_t kx = k ? tx + tw - bw : tx, kc = kx + bw / 2, ky = y + 2 + bh / 2;
+                const bool can = k ? l.sel < top : l.sel > 0;
+                _cmdButton(kx, y + 2, bw, bh, "", can ? Btn::Secondary : Btn::Off,
+                           _cmd(l.kind, l.field, k ? l.sel + 1 : l.sel - 1, l.mac));
+                const uint16_t ink = can ? _c.text : _c.grey;
+                _stroke(kc - 7, ky, kc + 7, ky, 2.6f, ink);
+                if (k) _stroke(kc, ky - 7, kc, ky + 7, 2.6f, ink);
+            }
+            _textC(kFontHead, cx, y + 31, l.stepText, _c.text);
+            const uint8_t segs = (uint8_t)(l.zero ? l.n - 1 : l.n);
+            const int16_t g = 3, sy = y + 54, shh = 12;
+            const int16_t segW = (int16_t)((tw - g * (segs - 1)) / segs);
+            for (uint8_t i = 0; i < segs; i++) {
+                const int16_t sx = tx + i * (segW + g);
+                const bool lit = l.zero ? i < l.sel : i <= l.sel;
+                _frame->fillRoundRect(sx, sy, segW, shh, 2, lit ? _c.accent : _c.line);
+                Hit* hh = _hit(sx, sy - 10, segW + g, shh + 20, Act::Cmd);
+                if (hh) hh->cmd = _cmd(l.kind, l.field, l.zero ? i + 1 : i, l.mac);
+            }
+            _textL(kFontSmall, tx, sy + 30, l.lo, _c.muted);
+            _textR(kFontSmall, tx + tw, sy + 30, l.hi, _c.muted);
+            y += bodyH;
+        }
+        if (l.foot) _wrap(kFontSmall, tx, y + 13, tw, 17, l.foot, _c.muted);
+    }
+
+    // The list of the session's line: Anonym, Zeit, Auflösung or Töne.
     void _dropList(const HubView& v) {
-        if (!_drop || !_barOn(v)) return;
-        struct Opt {
-            const char* name;
-            const char* text;
-            bool warn;
-        };
-        static const Opt kAnon[3] = {
+        if (!_drop || _drop > 4 || !_barOn(v)) return;
+        static const SetOpt kAnon[3] = {
             {"Sichtbar", "Hub und Leinwand zeigen, wer was drückt.", false},
             {"Anonym",
              "Nur Summen, der Stand alle 5 s. Gespeichert wird je Person, für Korrekturen und "
@@ -3194,60 +3349,62 @@ class HubUi {
              "Vorsicht: Niemand speichert, wer was drückt, auch kein Programm. Keine Auswertung "
              "je Person, keine Korrektur einzelner Antworten.",
              true}};
-        static const Opt kTime[4] = {{"ohne", "Die Runde läuft, bis du sie schließt.", false},
-                                     {"15 s", "", false},
-                                     {"30 s", "", false},
-                                     {"60 s", "", false}};
-        static const Opt kShare[2] = {
+        static const SetOpt kTime[4] = {{"ohne", "Die Runde läuft, bis du sie schließt.", false},
+                                        {"15 s", "", false},
+                                        {"30 s", "", false},
+                                        {"60 s", "", false}};
+        static const SetOpt kShare[2] = {
             {"An alle", "Jeder Buzzer zeigt nach dem Auflösen, ob er richtig lag.", false},
             {"Nur am Hub",
              "Hub und Protokoll kennen die richtige Antwort, die Buzzer zeigen nur die eigene "
              "Wahl. So sammelst du erst Antworten.",
              false}};
-        const Opt* o = _drop == 1 ? kAnon : _drop == 2 ? kTime : kShare;
-        const uint8_t n = _drop == 1 ? 3 : _drop == 2 ? 4 : 2;
-        const uint8_t sel = _drop == 1   ? v.anonLevel % 3
-                            : _drop == 2 ? (v.timeIdx & 3)
-                                         : (v.share ? 0 : 1);
+        static const SetOpt kTones[3] = {
+            {"Nur Sieger", "Nur wer richtig liegt oder die Schnellrunde gewinnt, hört einen Ton.",
+             false},
+            {"Alle",
+             "Jeder Buzzer piept beim Drücken, in den letzten 5 s und bei richtig oder falsch.",
+             false},
+            {"Aus", "Kein Buzzer piept.", false}};
+        static const char* kTitle[4] = {"Anonym", "Zeit", "Auflösung", "Töne"};
+        static const char* kAbout[4] = {
+            "Wer sehen kann, wer was drückt.", "Wie lange eine Runde offen bleibt.",
+            "Was die Buzzer nach dem Auflösen zeigen.", "Wann die Buzzer piepen."};
+        static const uint16_t kShareVal[2] = {1, 0};
+        static const uint16_t kTonesVal[3] = {
+            (uint16_t)game::Tones::Winners, (uint16_t)game::Tones::All, (uint16_t)game::Tones::Off};
+        const uint8_t tonesSel = v.tones == (uint8_t)game::Tones::All   ? 1
+                                 : v.tones == (uint8_t)game::Tones::Off ? 2
+                                                                        : 0;
         // In a running round: Zeit runs from the tap, anonymous goes off
         // only for the next round.
         const bool running = v.type != game::RoundType::Idle && v.phase == game::Phase::Open;
-        const char* foot = !running                    ? nullptr
-                           : _drop == 2                ? "Die Zeit läuft ab jetzt."
-                           : _drop == 1 && v.anonymous ? "Diese Runde bleibt anonym."
-                                                       : nullptr;
-        const int16_t y0 = kBarY + kBarH - 2;
-        for (int16_t y = y0; y < kTabY; y++)
-            for (int16_t x = 0; x < W; x++) _blend(x, y, _c.bg, 11);
-        _hit(0, y0, W, kTabY - y0, Act::Drop, 0);
-        const int16_t px = kPad - 4, pw = W - 2 * px;
-        int16_t rhs[4];
-        int16_t ph = 8 + (foot ? 26 : 0);
-        for (uint8_t i = 0; i < n; i++) {
-            rhs[i] =
-                o[i].text[0] ? (int16_t)(34 + 17 * _wrapN(kFontSmall, pw - 48, o[i].text)) : 38;
-            ph += rhs[i];
-        }
-        _frame->fillRoundRect(px, y0, pw, ph, kRadius, _c.line2);
-        _frame->fillRoundRect(px + kLine, y0 + kLine, pw - 2 * kLine, ph - 2 * kLine,
-                              kRadius - kLine, _c.bg);
-        _hit(px, y0, pw, ph, Act::Drop, 0xFF);
-        int16_t y = y0 + 4;
-        static const uint8_t kField[4] = {0, 0, 1, 2};
-        for (uint8_t i = 0; i < n; i++) {
-            const int16_t rh = rhs[i];
-            if (i == sel) {
-                _frame->fillRoundRect(px + 4, y, pw - 8, rh - 4, kRadius, _c.panel);
-                _check(px + pw - 22, y + 18, 14, _c.accent);
-            }
-            _textL(kFontBodyBold, px + 12, y + 22, o[i].name, o[i].warn ? _c.accent : _c.text);
-            if (o[i].text[0]) _wrap(kFontSmall, px + 12, y + 40, pw - 48, 17, o[i].text, _c.text2);
-            const uint16_t val = _drop == 3 ? (i == 0 ? 1 : 0) : i;
-            Hit* hh = _hit(px, y, pw, rh, Act::Cmd);
-            if (hh) hh->cmd = _cmd(HubCmd::Kind::RoundSet, kField[_drop], val);
-            y += rh;
-        }
-        if (foot) _textL(kFontSmall, px + 12, y + 16, foot, _c.muted);
+        const uint8_t k = (uint8_t)(_drop - 1);
+        const char* foot = k == 3     ? "Gilt sofort. Nur Bauart V2 hat einen Summer; die "
+                                        "Lautstärke steht unter Alle Geräte."
+                           : !running ? "Gilt ab der nächsten Runde, bis du es änderst."
+                           : k == 1   ? "Die Zeit läuft ab jetzt."
+                           : k == 0 && v.anonymous ? "Diese Runde bleibt anonym."
+                                                   : "Gilt schon für diese Runde.";
+        char scope[24];
+        snprintf(scope, sizeof(scope), "FÜR SITZUNG %c", game::room::letter(v.roomColor));
+        SetList l = {};
+        l.title = kTitle[k];
+        l.scope = scope;
+        l.scopeFill = hex565(game::room::screenRgb(
+            game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
+        l.about = kAbout[k];
+        l.opt = k == 0 ? kAnon : k == 1 ? kTime : k == 2 ? kShare : kTones;
+        l.n = k == 0 ? 3 : k == 1 ? 4 : k == 2 ? 2 : 3;
+        l.sel = k == 0   ? v.anonLevel % 3
+                : k == 1 ? (v.timeIdx & 3)
+                : k == 2 ? (v.share ? 0 : 1)
+                         : tonesSel;
+        l.val = k == 2 ? kShareVal : k == 3 ? kTonesVal : nullptr;
+        l.foot = foot;
+        l.kind = HubCmd::Kind::RoundSet;
+        l.field = k;
+        _setList(kBarY + kBarH - 2, l);
     }
 
     // ── Aktion wählen ────────────────────────────────────────────────────────
@@ -5858,6 +6015,14 @@ class HubUi {
         }
     }
 
+    // A lock as wide as a field's caret (kCaretW), centred at cx/cy.
+    void _smallLock(int16_t cx, int16_t cy, uint16_t c, uint16_t ground) {
+        _ring(cx, cy - 2, 4, 2, c);
+        _fill(cx - 5, cy - 2, 11, 4, ground);
+        _fill(cx - 4, cy - 2, 2, 3, c);
+        _fill(cx + 3, cy - 2, 2, 3, c);
+        _frame->fillRoundRect(cx - 5, cy + 1, 11, 8, 1, c);
+    }
     void _lock(int16_t cx, int16_t cy, uint16_t c) { _lock(cx, cy, c, _c.bg); }
     // ground: the colour it is drawn on.
     void _lock(int16_t cx, int16_t cy, uint16_t c, uint16_t ground) {
@@ -7816,7 +7981,10 @@ class HubUi {
                    _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Info, 0, d->mac));
     }
 
-    // Device > Mehr: details, updates and equipment.
+    // Device > Mehr: its settings (owner, 2026-12-16: the fields of Alle
+    // Geräte for one device, with what the device reports), details,
+    // updates, equipment and Netz abgeben.
+    static constexpr int16_t kDevLineY = kBodyY + 70, kDevLineH = 36;
     void _drawDevMore(const HubView& v) {
         const HubDev* d = _sel(v);
         if (!d) return;
@@ -7827,47 +7995,133 @@ class HubUi {
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Gerät", _c.text);
         _textL(kFontSmall, kPad, kSubY, who, _c.muted);
+        // Lautstärke, Helligkeit, Ladeziel as the device reports them; in
+        // the accent where they differ from the standard of Alle Geräte.
+        const bool reach = _reach(*d), known = d->setFlags & fleet::kSetKnown;
+        const bool piezo = d->setFlags & fleet::kSetPiezo, bat = d->battery != game::kNoBattery;
+        char vol[16], bri[8];
+        if (known && piezo)
+            snprintf(vol, sizeof(vol), "%u von %u", d->volume, sound::kVolumeMax);
+        else
+            strlcpy(vol, "–", sizeof(vol));
+        if (known)
+            _levelText(d->bright, bri, sizeof(bri));
+        else
+            strlcpy(bri, "–", sizeof(bri));
+        const char* charge = !bat || d->chargeTarget > 1 ? "–" : _chargeWord(d->chargeTarget);
+        const bool volOff = known && piezo && d->volume != v.allVolume;
+        const bool briOff =
+            known &&
+            d->bright != fleet::kBrightnessSteps[v.allBright % sizeof(fleet::kBrightnessSteps)];
+        const bool chgOff =
+            bat && v.allCharge < 2 && d->chargeTarget <= 1 && d->chargeTarget != v.allCharge;
+        const bool chgLock = bat && d->inSession;
+        const SetField f[3] = {
+            {"LAUTSTÄRKE", vol, "10 von 10", volOff ? _c.accent : _c.text, 8,
+             reach && (!known || piezo), false},
+            {"HELLIGKEIT", bri, "100 %", briOff ? _c.accent : _c.text, 9, reach, false},
+            {"LADEZIEL", charge, "80 %", chgOff ? _c.accent : _c.text, 10, bat && reach && !chgLock,
+             chgLock}};
+        _fieldLine(kPad, kDevLineY, W - 2 * kPad, kDevLineH, f, 3);
         // Two by two; the fourth gives the device up for another kit (owner,
         // 2026-12-10): it leaves its session, forgets the network and restarts.
-        const int16_t gw = (W - 2 * kPad - 8) / 2;
+        const int16_t gw = (W - 2 * kPad - 8) / 2, by = kDevLineY + kDevLineH + 10;
         for (uint8_t i = 0; i < 3; i++) {
-            int16_t bx = kPad + (i % 2) * (gw + 8), y = kBodyY + 78 + (i / 2) * 52;
+            int16_t bx = kPad + (i % 2) * (gw + 8), y = by + (i / 2) * 52;
             _button(bx, y, gw, 44, kNames[i], Btn::Secondary, Act::Sheet, (uint8_t)kSheets[i]);
             _tri(bx + gw - 18, y + 22, 1, 10, _c.text2);
         }
-        if (_reach(*d))
-            _confirmButton(kPad + gw + 8, kBodyY + 130, gw, 44, "Netz abgeben", Btn::Secondary,
+        if (reach)
+            _confirmButton(kPad + gw + 8, by + 52, gw, 44, "Netz abgeben", Btn::Secondary,
                            _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Forget, 0, d->mac));
         else
-            _button(kPad + gw + 8, kBodyY + 130, gw, 44, "Netz abgeben", Btn::Off, Act::Cmd);
-        // Charge target of this device (owner, 2026-12-08): about 80 % or
-        // full, with how long a full charge lasts in a session.
-        if (d->battery == game::kNoBattery) return;
-        int16_t y = kBodyY + 252;
-        _label(kPad, y, "LADEZIEL");
-        char a[24], b[24], t[16];
-        if (d->fullStoreMin) {
-            _runtime(d->fullStoreMin, t, sizeof(t));
-            snprintf(a, sizeof(a), "80 %% · %s", t);
-        } else {
-            snprintf(a, sizeof(a), "80 %%");
-        }
-        if (d->fullEventMin) {
-            _runtime(d->fullEventMin, t, sizeof(t));
-            snprintf(b, sizeof(b), "Voll · %s", t);
-        } else {
-            snprintf(b, sizeof(b), "Voll");
-        }
-        const char* names[2] = {a, b};
-        HubCmd cmds[2] = {_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Charge, 0, d->mac),
-                          _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Charge, 1, d->mac)};
-        bool off = (v.session && d->inSession) || !_reach(*d);
-        int8_t at = d->chargeTarget <= 1 ? (int8_t)d->chargeTarget : -1;
-        _segments(kPad, y + 10, W - 2 * kPad, 44, names, 2, at, cmds, off);
-        _wrap(kFontSmall, kPad, y + 76, W - 2 * kPad, 17,
-              off && _reach(*d) ? "Ladeziel nach der Sitzung ändern."
-                                : "Die Zeit gilt für eine volle Ladung in einer Sitzung.",
+            _button(kPad + gw + 8, by + 52, gw, 44, "Netz abgeben", Btn::Off, Act::Cmd);
+        _wrap(kFontSmall, kPad, by + 124, W - 2 * kPad, 17,
+              chgLock ? "Die Felder oben gelten nur für dieses Gerät. Das Ladeziel ändert sich "
+                        "nach der Sitzung."
+                      : "Die Felder oben gelten nur für dieses Gerät. Unter Alle Geräte setzt du "
+                        "sie für alle.",
               _c.muted);
+        _devList(v, *d);
+    }
+
+    // The list of a field of Gerät > Mehr under its line.
+    void _devList(const HubView& v, const HubDev& d) {
+        if (_drop < 8 || _drop > 10) return;
+        const uint8_t k = (uint8_t)(_drop - 8);
+        char name[24], scope[32], foot[200], step[16], store[64], event[64], t[16];
+        SetOpt opt[2] = {};
+        _shortName(d, name, sizeof(name));
+        snprintf(scope, sizeof(scope), "FÜR %s", name);
+        _upper(scope);
+        int n = snprintf(foot, sizeof(foot),
+                         "Gilt gleich für %s und bleibt dort gespeichert, bis du es unter Alle "
+                         "Geräte für alle setzt.",
+                         name);
+        if (n < 0) n = 0;
+        if (k == 1)
+            snprintf(foot + n, sizeof(foot) - n, " Am Buzzer lässt sie sich auch selbst stellen.");
+        const bool known = d.setFlags & fleet::kSetKnown;
+        SetList l = {};
+        l.scope = scope;
+        l.scopeFill = _c.text2;
+        l.kind = HubCmd::Kind::DevSet;
+        l.field = k;
+        l.mac = d.mac;
+        l.foot = foot;
+        if (k == 0) {
+            l.title = "Lautstärke";
+            l.about = "Wie laut dieser Buzzer piept. 0 ist stumm.";
+            l.n = sound::kVolumeMax + 1;
+            l.sel = known ? d.volume : v.allVolume;
+            l.zero = true;
+            snprintf(step, sizeof(step), "%u von %u", l.sel, sound::kVolumeMax);
+            l.lo = "stumm";
+            l.hi = "laut";
+        } else if (k == 1) {
+            l.title = "Helligkeit";
+            l.about = "Wie hell dieser Buzzer leuchtet.";
+            l.n = sizeof(fleet::kBrightnessSteps);
+            l.sel = known ? _brightStep(d.bright) : v.allBright;
+            if (known)
+                _levelText(d.bright, step, sizeof(step));
+            else
+                _brightText(l.sel, step, sizeof(step));
+            l.lo = "dunkel";
+            l.hi = "hell";
+        } else {
+            int m = snprintf(store, sizeof(store), "Schont den Akku, wenn das Gerät lagert.");
+            if (d.fullStoreMin && m > 0) {
+                _runtime(d.fullStoreMin, t, sizeof(t));
+                snprintf(store + m, sizeof(store) - m, " Hält dann etwa %s.", t);
+            }
+            m = snprintf(event, sizeof(event), "Für den Einsatz: lädt bis 100 %%.");
+            if (d.fullEventMin && m > 0) {
+                _runtime(d.fullEventMin, t, sizeof(t));
+                snprintf(event + m, sizeof(event) - m, " Hält dann etwa %s.", t);
+            }
+            opt[0] = {"80 %", store, false};
+            opt[1] = {"Voll", event, false};
+            l.title = "Ladeziel";
+            l.about = "Bis wohin der Akku am Kabel lädt.";
+            l.opt = opt;
+            l.n = 2;
+            l.sel = d.chargeTarget <= 1 ? d.chargeTarget : 0xFF;
+        }
+        l.stepText = step;
+        _setList(kDevLineY + kDevLineH + 4, l);
+    }
+
+    // Upper case in place, for a tag: a-z and ä, ö, ü.
+    static void _upper(char* s) {
+        for (uint8_t* p = (uint8_t*)s; *p; p++) {
+            if (*p >= 'a' && *p <= 'z') {
+                *p = (uint8_t)(*p - 'a' + 'A');
+            } else if (*p == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) {
+                p[1] = (uint8_t)(p[1] - 0x20);
+                p++;
+            }
+        }
     }
 
     // A sheet of one device: back, title, who; returns the y for its rows.
@@ -8364,14 +8618,24 @@ class HubUi {
     // test, taking in a device, adding a teacher and what the strip's marks
     // mean.
     // Geräte > Alle Geräte (owner, 2026-12-15: what concerns all devices
-    // left the Geräte page for the list to fit): Lehrer and Akku, the update
-    // of the outdated devices, light and power for all, Funknetz prüfen,
-    // Gerät aufnehmen, Lehrer hinzufügen and the signs.
+    // left the Geräte page for the list to fit): the standards for all
+    // (owner, 2026-12-16), Lehrer and Akku, the update of the outdated
+    // devices, light and power for all, Funknetz prüfen, Gerät aufnehmen and
+    // the signs. Lehrer hinzufügen is on the Lehrer sheet.
     void _drawDevAll(const HubView& v) {
         char buf[48];
         _title("Alle Geräte", true);
         const int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
-        int16_t y = kBodyY + 54;
+        // The standards: Lautstärke, Helligkeit, Ladeziel, each with its list.
+        char vol[16], bri[8];
+        snprintf(vol, sizeof(vol), "%u von %u", v.allVolume, sound::kVolumeMax);
+        _brightText(v.allBright, bri, sizeof(bri));
+        const SetField f[3] = {
+            {"LAUTSTÄRKE", vol, "10 von 10", _c.text, 5, true, false},
+            {"HELLIGKEIT", bri, "100 %", _c.text, 6, true, false},
+            {"LADEZIEL", _chargeWord(v.allCharge), "Einsatzzeit", _c.text, 7, true, false}};
+        _fieldLine(kPad, kAllLineY, W - 2 * kPad, kAllLineH, f, 3);
+        int16_t y = kAllLineY + kAllLineH + 8;
         _teacherTile(v, kPad, y, half);
         _powerTile(v, kPad + half + 8, y, half);
         y += kRowStep;
@@ -8461,16 +8725,119 @@ class HubUi {
         }
         if (v.joinAvailable) {
             if (v.joinKeyed)
-                _button(kPad, kTabY - 100, W - 2 * kPad, 44, "Gerät aufnehmen", Btn::Secondary,
-                        Act::Sheet, (uint8_t)Sheet::Join);
+                _button(kPad, kTabY - 50, half, 44, "Gerät aufnehmen", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::Join);
             else
-                _button(kPad, kTabY - 100, W - 2 * kPad, 44, "Erst Netz einrichten", Btn::Primary,
+                _button(kPad, kTabY - 50, half, 44, "Erst Netz einrichten", Btn::Primary,
                         Act::Sheet, (uint8_t)Sheet::Net);
         }
-        _button(kPad, kTabY - 50, half, 44, "Lehrer hinzufügen", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::TeacherAdd);
         _button(kPad + half + 8, kTabY - 50, half, 44, "Zeichen erklärt", Btn::Secondary,
                 Act::Sheet, (uint8_t)Sheet::Legend);
+        _allList(v);
+    }
+
+    static constexpr int16_t kAllLineY = kBodyY + 52, kAllLineH = 36;
+    // A step of fleet::kBrightnessSteps in percent of full.
+    static void _brightText(uint8_t step, char* out, size_t n) {
+        constexpr uint8_t kN = sizeof(fleet::kBrightnessSteps);
+        _levelText(fleet::kBrightnessSteps[step < kN ? step : kN - 1], out, n);
+    }
+    // A brightness 0-255 in percent of full, 0 = aus.
+    static void _levelText(uint8_t level, char* out, size_t n) {
+        if (!level)
+            snprintf(out, n, "aus");
+        else
+            snprintf(out, n, "%u %%", (unsigned)((level * 100 + 127) / 255));
+    }
+    // The step of fleet::kBrightnessSteps a brightness stands on: the highest
+    // one not above it.
+    static uint8_t _brightStep(uint8_t level) {
+        uint8_t k = 0;
+        for (uint8_t i = 0; i < sizeof(fleet::kBrightnessSteps); i++)
+            if (fleet::kBrightnessSteps[i] <= level) k = i;
+        return k;
+    }
+    // A Ladeziel (HubStandards): 80 %, voll, nach Einsatzzeit.
+    static const char* _chargeWord(uint8_t c) {
+        return c == 1 ? "voll" : c == 2 ? "Einsatzzeit" : "80 %";
+    }
+
+    // The list of a standard of Alle Geräte under its line.
+    void _allList(const HubView& v) {
+        if (_drop < 5 || _drop > 7) return;
+        // What a charge to each target lasts, from the weakest device.
+        char store[80], event[80], t[16];
+        int m = snprintf(store, sizeof(store), "Schont die Akkus.");
+        if (v.fleetStoreMin && m > 0) {
+            _runtime(v.fleetStoreMin, t, sizeof(t));
+            snprintf(store + m, sizeof(store) - m, " Hält etwa %s.", t);
+        }
+        m = snprintf(event, sizeof(event), "Lädt bis 100 %%.");
+        if (v.fleetEventMin && m > 0) {
+            _runtime(v.fleetEventMin, t, sizeof(t));
+            snprintf(event + m, sizeof(event) - m, " Hält etwa %s.", t);
+        }
+        char need[120];
+        if (v.needMin) {
+            _runtime(v.needMin, t, sizeof(t));
+            snprintf(need, sizeof(need),
+                     "Der Hub nimmt je Gerät 80 %%, wo das für %s mit Reserve reicht, sonst voll.",
+                     t);
+        } else {
+            snprintf(need, sizeof(need),
+                     "Je Gerät 80 %% oder voll, nach der Einsatzzeit unter Akku. Ohne sie: voll.");
+        }
+        const SetOpt kCharge[3] = {
+            {"80 %", store, false}, {"Voll", event, false}, {"Nach Einsatzzeit", need, false}};
+        uint8_t reach = 0;
+        for (uint8_t i = 0; i < v.devCount; i++)
+            if (v.dev[i].state != HubDev::State::Gone && v.dev[i].state != HubDev::State::Elsewhere)
+                reach++;
+        const uint8_t k = (uint8_t)(_drop - 5);
+        char foot[200], step[16];
+        int n = snprintf(foot, sizeof(foot),
+                         "Geht gleich an %u Geräte in Reichweite und bleibt dort gespeichert. "
+                         "Wer später dazukommt, bekommt es auch.",
+                         reach);
+        if (n < 0) n = 0;
+        if (k == 0)
+            snprintf(foot + n, sizeof(foot) - n, " Einen Summer hat nur Bauart V2.");
+        else if (k == 1)
+            snprintf(foot + n, sizeof(foot) - n, " Am Buzzer lässt sie sich auch selbst stellen.");
+        else if (v.session)
+            snprintf(foot + n, sizeof(foot) - n, " Geräte in der Sitzung laden erst danach so.");
+        SetList l = {};
+        l.scope = "FÜR ALLE GERÄTE";
+        l.scopeFill = _c.text2;
+        l.kind = HubCmd::Kind::AllSet;
+        l.field = k;
+        l.foot = foot;
+        if (k == 0) {
+            l.title = "Lautstärke";
+            l.about = "Wie laut die Buzzer piepen. 0 ist stumm.";
+            l.n = sound::kVolumeMax + 1;
+            l.sel = v.allVolume;
+            l.zero = true;
+            snprintf(step, sizeof(step), "%u von %u", v.allVolume, sound::kVolumeMax);
+            l.lo = "stumm";
+            l.hi = "laut";
+        } else if (k == 1) {
+            l.title = "Helligkeit";
+            l.about = "Wie hell die Buzzer leuchten.";
+            l.n = sizeof(fleet::kBrightnessSteps);
+            l.sel = v.allBright;
+            _brightText(v.allBright, step, sizeof(step));
+            l.lo = "dunkel";
+            l.hi = "hell";
+        } else {
+            l.title = "Ladeziel";
+            l.about = "Bis wohin die Akkus am Kabel laden.";
+            l.opt = kCharge;
+            l.n = 3;
+            l.sel = v.allCharge;
+        }
+        l.stepText = step;
+        _setList(kAllLineY + kAllLineH + 4, l);
     }
 
     // Geräte > Alle Geräte > Funknetz prüfen: the mesh analysis.
