@@ -92,7 +92,7 @@ class HubLink : public game::Link::Extension {
         (void)ns;
         (void)now;
         if (strcmp(cmd, "question") == 0) return _question(link, o, id);
-        if (strcmp(cmd, "round") == 0) return _round(link, o, id);
+        if (strcmp(cmd, "round") == 0) return _roundCmd(link, o, id);
         if (strcmp(cmd, "settings") == 0) return _settings(link, o, id);
         if (strcmp(cmd, "setting") == 0) return _setting(link, o, id);
         if (strcmp(cmd, "group") == 0) {
@@ -225,7 +225,7 @@ class HubLink : public game::Link::Extension {
 
     // What the console's round is for the screen: poll true for an
     // Abstimmung (a choice without a right answer).
-    void _round(Link& link, JsonObjectConst o, const ReqId& id) {
+    void _roundCmd(Link& link, JsonObjectConst o, const ReqId& id) {
         long long round;
         if (Link::intField(o, "round", 1, 65535, round) != Link::Field::Ok)
             return link.error(id, "bad_field", "hub", "round", "round",
