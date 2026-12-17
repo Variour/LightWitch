@@ -182,12 +182,15 @@ in every round, as in the bridge's lines.
    chose a value stand in its bar from the bottom, "+3" in the last place
    when they do not fit; anonymous rounds and wider scales show bars only
    (owner, 2026-12-17).
-5. A Quizfrage asks for the right answer: "Wähle bitte die korrekte Antwort
-   aus, damit du die Frage auflösen kannst." Tap it; only the hubs show the
-   tick, the buzzers show nothing. Tap it again to take it out. Then
-   "Auflösen" (with Auflösung Nur am Hub "Auflösen, nur am Hub") closes the
-   round and shows the result; without a tick "Runde schließen" closes it,
-   or the time limit does, and the right answer can be tapped then. To
+5. A Quizfrage asks for the right answer: "Richtige Antwort antippen". Its
+   Antwortfelder are buttons, each with an Auswahlkreis at the left; while
+   the right answer is missing the fields carry the amber (frame and empty
+   circle) and "Runde schließen" is outlined (owner, 2026-12-17). Tap it;
+   only the hubs show the tick, the buzzers show nothing. Tap it again to
+   take it out. Then "Auflösen" (with Auflösung Nur am Hub "Auflösen, nur
+   am Hub") closes the round and shows the result; without a tick "Runde
+   schließen" closes it, or the time limit does, and the right answer can
+   be tapped then; "Ohne Auflösung weiter" moves on without one. To
    correct the result, tap another answer; tap the right one again to take
    the Auflösung back (#589). An Abstimmung has no right answer. Once it
    closes, by "Runde schließen" or the time limit, the ring gets smaller
@@ -742,9 +745,14 @@ through four stages and the centre key (Mitte) goes one stage back:
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
-| Offen | the round | close it; with an answer ticked at the hub, resolve with it | take it back: answers lapse, the session log leaves it out, a quiz question stays open | in a choice: tick that answer at the hubs, the same again takes it out |
+| Offen | the round | close it; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open | in a choice: tick that answer at the hubs, the same again takes it out |
 | Geschlossen | own answer stays | a quiz question: resolve with the catalog's answer; else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
 | Aufgelöst | right and wrong | back to Bereit | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
+
+A choice here is one with a right answer: an Abstimmung has none, and its
+directions do nothing (owner, 2026-12-17). The keys act as
+`src/display/PresenterKeys.h` says; HubGame and the Presenter-Zeile both
+read it.
 
 On the Presenter-Buzzer the keys that act light white: Buzz, Left and Right
 in Bereit, Mitte in a round, and in a choice the answer keys in their
@@ -761,6 +769,18 @@ with "Presenter hinzufügen":
   Mitte (X) and the three directions the hub shows, in that order, on the
   buzzer that should become the Presenter-Buzzer. A wrong key starts the
   sequence again.
+
+While a Presenter-Buzzer is in the session, the Presenter-Zeile stands
+above the tabs on Sitzung, Ablauf and Geräte (owner, 2026-12-17): its
+figure in the double ring, then each key that acts now with what it does,
+for example "Stellen", "Überspringen" and "Vorige" in Bereit with a flow,
+"Schließen", "Zurück" and "Richtige" in an open Quizfrage. With the console
+connected it starts with "1 S HALTEN" and shows the held keys. A tap opens
+the sheet "Presenter-Buzzer". The hub button that does the same as the big
+key carries its mark: "Runde schließen" in an open round, "Weiter" between
+rounds with a flow, "Stellen" on Ablauf. A Tutor-Hub shows the main hub's
+line. On every page one button is filled in amber, the step that leads on;
+every other button is an option and outlined.
 
 Right after a device became the Presenter-Buzzer the hub opens the sheet
 "Presenter-Buzzer" (#620): the buzzer picture of #591 with every key lit and

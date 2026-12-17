@@ -1,0 +1,185 @@
+// Host test: the Presenter-Buzzer's keys at the hub (docs/hub.md
+// "Presenter-Buzzer", src/display/PresenterKeys.h). HubGame acts on
+// presenterDo, the Presenter-Zeile shows presenterHints, so both say the
+// same:
+// - Bereit with a flow in Ablauf: Buzz Stellen, Right Überspringen, Left
+//   Vorige (only with more than one step); without: Buzz starts the offer,
+//   Left and Right offer another.
+// - Offen: Buzz closes (Melden: the next hand), Mitte takes it back, an
+//   answer key marks it right in a choice, never in an Abstimmung (owner,
+//   2026-12-17) or a Zufallsfrage.
+// - Geschlossen: Mitte opens again, Buzz resolves a Zufallsfrage, else to
+//   Bereit; an answer key sets the right one, never in an Abstimmung.
+// - Aufgelöst: Buzz to Bereit, Mitte takes the result back, an answer key
+//   changes it.
+// - With the console the held keys are its: Right Weiter, Left Zurück, Buzz
+//   closes, an answer key of a closed choice sets the right one first.
+// Build and run from the repository root:
+//   g++ -std=c++17 -Wall -Wextra -I src test/host/presenter_keys_test.cpp -o /tmp/pkt && /tmp/pkt
+#include <assert.h>
+#include <stdio.h>
+
+#include <initializer_list>
+
+#include "../../src/display/PresenterKeys.h"
+
+using namespace display;
+using game::Key;
+using D = PresenterDo;
+
+namespace {
+
+uint16_t bits(std::initializer_list<Key> keys) {
+    uint16_t m = 0;
+    for (Key k : keys) m |= presenterKeyBit(k);
+    return m;
+}
+
+PresenterCtx choice(PresenterStage st) {
+    PresenterCtx c;
+    c.stage = st;
+    c.choice = true;
+    c.keyMask = bits({Key::Up, Key::Right, Key::Down, Key::Left});
+    return c;
+}
+
+void ready() {
+    PresenterCtx c;
+    c.ready = PresenterReady::Flow;
+    c.flowMore = true;
+    assert(presenterDo(c, Key::Buzz) == D::PlanGo);
+    assert(presenterDo(c, Key::Right) == D::PlanSkip);
+    assert(presenterDo(c, Key::Left) == D::PlanBack);
+    assert(presenterDo(c, Key::Enter) == D::None);
+    assert(presenterDo(c, Key::Up) == D::None);
+    c.flowMore = false;
+    assert(presenterDo(c, Key::Buzz) == D::PlanGo);
+    assert(presenterDo(c, Key::Right) == D::None);
+    assert(presenterDo(c, Key::Left) == D::None);
+
+    c.ready = PresenterReady::Offer;
+    assert(presenterDo(c, Key::Buzz) == D::Offer);
+    assert(presenterDo(c, Key::Right) == D::OfferStep);
+    assert(presenterDo(c, Key::Left) == D::OfferStep);
+    c.ready = PresenterReady::Quiz;
+    assert(presenterDo(c, Key::Buzz) == D::Offer);
+    assert(presenterDo(c, Key::Left) == D::OfferStep);
+    puts("ready ok");
+}
+
+void open() {
+    PresenterCtx c = choice(PresenterStage::Open);
+    assert(presenterDo(c, Key::Buzz) == D::Close);
+    assert(presenterDo(c, Key::Enter) == D::Withdraw);
+    assert(presenterDo(c, Key::Up) == D::Mark);
+    assert(presenterDo(c, Key::Left) == D::Mark);
+    // Ja / Nein: only its answer keys.
+    c.keyMask = bits({Key::Up, Key::Down});
+    assert(presenterDo(c, Key::Up) == D::Mark);
+    assert(presenterDo(c, Key::Right) == D::None);
+    c = choice(PresenterStage::Open);
+    c.vote = true;
+    assert(presenterDo(c, Key::Up) == D::None);
+    assert(presenterDo(c, Key::Buzz) == D::Close);
+    c = choice(PresenterStage::Open);
+    c.catalog = true;
+    assert(presenterDo(c, Key::Up) == D::None);
+    c = choice(PresenterStage::Open);
+    c.pending = true;
+    assert(presenterDo(c, Key::Up) == D::None);
+    assert(presenterDo(c, Key::Buzz) == D::Close);
+
+    PresenterCtx m;
+    m.stage = PresenterStage::Open;
+    m.raise = true;
+    assert(presenterDo(m, Key::Buzz) == D::CallOn);
+    assert(presenterDo(m, Key::Enter) == D::Withdraw);
+    assert(presenterDo(m, Key::Up) == D::None);
+    puts("open ok");
+}
+
+void closedAndResolved() {
+    PresenterCtx c = choice(PresenterStage::Closed);
+    assert(presenterDo(c, Key::Enter) == D::Reopen);
+    assert(presenterDo(c, Key::Buzz) == D::Ready);
+    assert(presenterDo(c, Key::Down) == D::SetRight);
+    c.catalog = true;
+    assert(presenterDo(c, Key::Buzz) == D::Resolve);
+    assert(presenterDo(c, Key::Down) == D::SetRight);
+    c = choice(PresenterStage::Closed);
+    c.vote = true;
+    assert(presenterDo(c, Key::Down) == D::None);
+    assert(presenterDo(c, Key::Buzz) == D::Ready);
+
+    c = choice(PresenterStage::Resolved);
+    assert(presenterDo(c, Key::Buzz) == D::Ready);
+    assert(presenterDo(c, Key::Enter) == D::Unresolve);
+    assert(presenterDo(c, Key::Right) == D::Change);
+    c.vote = true;
+    assert(presenterDo(c, Key::Right) == D::None);
+
+    // Schnellrunde: no answer keys.
+    PresenterCtx r;
+    r.stage = PresenterStage::Resolved;
+    assert(presenterDo(r, Key::Up) == D::None);
+    assert(presenterDo(r, Key::Buzz) == D::Ready);
+    puts("closed, resolved ok");
+}
+
+void holds() {
+    PresenterCtx c = choice(PresenterStage::Open);
+    assert(presenterHoldDo(c, Key::Buzz) == D::Close);
+    assert(presenterHoldDo(c, Key::Right) == D::Next);
+    assert(presenterHoldDo(c, Key::Left) == D::Back);
+    assert(presenterHoldDo(c, Key::Up) == D::None);
+    assert(presenterHoldDo(c, Key::Enter) == D::None);
+    c.stage = PresenterStage::Closed;
+    assert(presenterHoldDo(c, Key::Right) == D::SetRight);
+    assert(presenterHoldDo(c, Key::Buzz) == D::None);
+    c.vote = true;
+    assert(presenterHoldDo(c, Key::Right) == D::Next);
+    PresenterCtx m;
+    m.stage = PresenterStage::Open;
+    m.raise = true;
+    assert(presenterHoldDo(m, Key::Buzz) == D::CallOn);
+    puts("holds ok");
+}
+
+void hints() {
+    PresenterHint h[4];
+    PresenterCtx c = choice(PresenterStage::Open);
+    uint8_t n = presenterHints(c, false, h);
+    assert(n == 3);
+    assert(h[0].does == D::Close && h[0].keys == bits({Key::Buzz}));
+    assert(h[1].does == D::Withdraw && h[1].keys == bits({Key::Enter}));
+    assert(h[2].does == D::Mark && h[2].keys == bits({Key::Up, Key::Right, Key::Down, Key::Left}));
+
+    PresenterCtx f;
+    f.ready = PresenterReady::Flow;
+    f.flowMore = true;
+    n = presenterHints(f, false, h);
+    assert(n == 3);
+    assert(h[0].does == D::PlanGo && h[1].does == D::PlanSkip && h[2].does == D::PlanBack);
+
+    PresenterCtx o;
+    n = presenterHints(o, false, h);
+    assert(n == 2);
+    assert(h[1].does == D::OfferStep && h[1].keys == bits({Key::Left, Key::Right}));
+
+    c.stage = PresenterStage::Closed;
+    n = presenterHints(c, true, h);
+    assert(n == 1 && h[0].does == D::SetRight);
+    puts("hints ok");
+}
+
+}  // namespace
+
+int main() {
+    ready();
+    open();
+    closedAndResolved();
+    holds();
+    hints();
+    puts("presenter_keys_test: all ok");
+    return 0;
+}

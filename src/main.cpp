@@ -2074,6 +2074,8 @@ void loop() {
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubView.roundPoll = hubView.type == game::RoundType::Choice && !hubView.leads &&
                             hubLink->poll(hubView.round);
+        // The console's Abstimmung has no right answer either (Presenter-Zeile).
+        if (hubView.roundPoll) hubView.presenter.vote = true;
         // Who is on the cable, the SD card and the session log (Einstellungen,
         // header).
         strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));

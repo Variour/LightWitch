@@ -5,6 +5,7 @@
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
 #include "HubSettings.h"
+#include "PresenterKeys.h"
 
 namespace display {
 
@@ -293,6 +294,10 @@ struct HubView {
     // The console's round is an Abstimmung (`hub round` with poll): closed,
     // it shows Ergebnisbalken as the hub's own.
     bool roundPoll = false;
+    // Presenter-Zeile (owner, 2026-12-17): the hub's state as the
+    // Presenter-Buzzer's keys see it (PresenterKeys.h); on a Tutor-Hub the
+    // main hub's.
+    PresenterCtx presenter;
     // The last round the hub started (Nochmal): HubPreset, 0xFF = none.
     uint8_t lastPreset = 0xFF;
     bool lastQuiz = false;

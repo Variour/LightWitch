@@ -206,6 +206,14 @@ int main() {
     q.correct = 2;
     strcpy(q.solution, "Loesung");
     va.roundQ = &q;
+    // The Presenter-Zeile: the main hub's Quizfrage, its Bereit in set2.
+    va.roundPreset = (uint8_t)display::HubPreset::Choice3;
+    va.roundQuiz = true;
+    va.keyMask = (uint16_t)((1u << (uint8_t)game::Key::Up) | (1u << (uint8_t)game::Key::Right) |
+                            (1u << (uint8_t)game::Key::Down));
+    va.presenter.ready = display::PresenterReady::Flow;
+    va.presenter.flowMore = true;
+    va.presenter.offer = (uint8_t)display::HubPreset::Scale5;
 
     HubView own = idle();  // what the tutor hub hears itself
     own.dev[0] = dev(10, 1, "Wal", false);
@@ -243,6 +251,15 @@ int main() {
     assert(vt.roundQ->answers[3][0] == 0);
     assert(vt.roundQ->count == 3 && vt.roundQ->correct == 2);
     assert(strcmp(vt.roundQ->solution, "Loesung") == 0);
+    // The Presenter-Zeile shows the main hub's keys.
+    {
+        const display::PresenterCtx& c = vt.presenter;
+        assert(c.stage == display::PresenterStage::Open && c.choice && !c.vote && !c.raise);
+        assert(c.keyMask == va.keyMask);
+        assert(c.ready == display::PresenterReady::Flow && c.flowMore);
+        assert(c.offer == (uint8_t)display::HubPreset::Scale5);
+        assert(display::presenterDo(c, game::Key::Right) == display::PresenterDo::Mark);
+    }
 
     // A member list from older firmware: entries without value and score.
     {
