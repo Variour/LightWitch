@@ -3848,6 +3848,11 @@ class HubUi {
         bool has[4] = {};
         for (uint8_t d = 0; d < 4; d++) has[d] = (v.keyMask & (1u << (uint8_t)kKeys[d])) != 0;
         const int16_t by = kTabY - 56, x0 = kPad, x1 = W - kPad, y0 = ay, yb = by - 8;
+        if (vote && closed) {
+            _voteBars(v, has, y0, yb);
+            _afterRound(v, by);
+            return _dropList(v);
+        }
         const int16_t cx = W / 2, cy = (y0 + yb) / 2, rr = 48;
         const bool anon = v.anonymous;
         // The answers' fields: the key with its count, the figures that chose
@@ -3968,6 +3973,97 @@ class HubUi {
         else
             _afterRound(v, by);
         _dropList(v);
+    }
+
+    // An Abstimmung once closed (owner, 2026-12-17): x of y in a smaller
+    // ring, below it one bar per answer in the order of the cross. A bar is
+    // as long as its count against the most chosen answer's, in the key's
+    // colour (the most chosen full, the others fainter), with its count and
+    // its share of all answers at the right; the figures that chose it line
+    // up in it, "+x" where it ends.
+    void _voteBars(const HubView& v, const bool has[4], int16_t y0, int16_t y1) {
+        char buf[16];
+        uint8_t val[5], n = 0;
+        for (uint8_t d = 0; d < 4; d++)
+            if (has[d]) val[n++] = (uint8_t)(d + 1);
+        if (v.keyMask & (1u << (uint8_t)game::Key::Enter)) val[n++] = 5;
+        uint16_t cnt[5] = {}, most = 0;
+        uint32_t all = 0;
+        for (uint8_t i = 0; i < n; i++) {
+            cnt[i] = _count(v, val[i]);
+            all += cnt[i];
+            if (cnt[i] > most) most = cnt[i];
+        }
+        // Shares in whole percent that add up to 100 (largest remainder).
+        uint8_t pct[5] = {};
+        if (all) {
+            uint32_t rest[5];
+            int16_t left = 100;
+            for (uint8_t i = 0; i < n; i++) {
+                pct[i] = (uint8_t)(cnt[i] * 100u / all);
+                rest[i] = cnt[i] * 100u % all;
+                left -= pct[i];
+            }
+            for (; left > 0; left--) {
+                uint8_t b = 0;
+                for (uint8_t i = 1; i < n; i++)
+                    if (rest[i] > rest[b]) b = i;
+                pct[b]++;
+                rest[b] = 0;
+            }
+        }
+        // The ring and the bars as one block, centred in the room.
+        const int16_t rr = 46, gap = 6, ringH = 2 * rr + 14, room = y1 - y0;
+        int16_t rh = (int16_t)((room - ringH - (n - 1) * gap) / n);
+        if (rh > 40) rh = 40;
+        const int16_t top = y0 + (room - ringH - n * rh - (n - 1) * gap) / 2;
+        const int16_t cx = W / 2, cy = top + rr;
+        _roundRing(v, cx, cy, rr, true, false, 0);
+        _ringCount(v, cx, cy, rr, v.answered, "zu", _c.muted);
+        const int16_t fr = rh >= 32 ? 10 : 8, p = 2 * fr + 4;
+        const int16_t bx = kPad + 24, bw = W - kPad - 78 - bx;
+        int16_t y = top + ringH;
+        for (uint8_t i = 0; i < n; i++, y += rh + gap) {
+            const uint8_t value = val[i];
+            const uint16_t key = value <= 4 ? kKeyCol[value - 1] : _c.text;
+            const bool lead = cnt[i] && cnt[i] == most;
+            const int16_t mid = y + rh / 2;
+            if (value <= 4)
+                _tri(kPad + 9, mid, value - 1, 12, key);
+            else
+                _mitte(kPad + 9, mid, 14, key);
+            _frame->fillRoundRect(bx, y, bw, rh, kRadius, _c.panel);
+            int16_t len = most ? (int16_t)((int32_t)bw * cnt[i] / most) : 0;
+            if (cnt[i] && len < rh) len = rh;
+            if (len)
+                _frame->fillRoundRect(bx, y, len, rh, kRadius,
+                                      lead ? key : AaText::blend(_c.panel, key, 7));
+            uint16_t need = 0;
+            if (!v.anonymous)
+                for (uint8_t k = 0; k < v.devCount; k++) {
+                    const HubDev& d = v.dev[k];
+                    if (d.inSession && d.answered && d.value == value) need++;
+                }
+            const uint16_t slots = len > 4 + p ? (uint16_t)((len - 4) / p) : 0;
+            for (uint16_t k = 0, j = 0; j < v.devCount && k < slots && need; j++) {
+                const HubDev& d = v.dev[j];
+                if (!d.inSession || !d.answered || d.value != value) continue;
+                const int16_t sx = bx + 2 + p / 2 + k * p;
+                if (k + 1 == slots && need > slots) {
+                    snprintf(buf, sizeof(buf), "+%u", need - k);
+                    _textC(kFontLabel, sx, mid + AaText::capHeight(kFontLabel) / 2, buf,
+                           lead ? _c.ink : _c.text);
+                    break;
+                }
+                _figureDisc(sx, mid, fr, _figureNo(d), d.n, false,
+                            fr > 8 ? kFontLabel : kFontSmall);
+                k++;
+            }
+            snprintf(buf, sizeof(buf), "%u", cnt[i]);
+            _textL(kFontHead, bx + bw + 8, mid + 8, buf, lead ? _c.text : _c.text2);
+            snprintf(buf, sizeof(buf), "%u %%", pct[i]);
+            _textR(kFontSmall, W - kPad, mid + 6, buf, _c.muted);
+        }
     }
 
     // ── Live ─────────────────────────────────────────────────────────────────

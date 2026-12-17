@@ -177,7 +177,15 @@ in every round, as in the bridge's lines.
    round and shows the result; without a tick "Runde schließen" closes it,
    or the time limit does, and the right answer can be tapped then. To
    correct the result, tap another answer; tap the right one again to take
-   the Auflösung back (#589). An Abstimmung has no right answer. In a
+   the Auflösung back (#589). An Abstimmung has no right answer. Once it
+   closes, by "Runde schließen" or the time limit, the ring gets smaller
+   and below it each answer gets an Ergebnisbalken, in the order of the
+   cross with the Mitte last: as long as its count against the answer
+   chosen most, which stands in its key's full colour (in a tie each of
+   them), the others fainter. Count and share (whole percent that add up
+   to 100) stand at the right, the figures of those who chose it inside
+   the bar, "+3" in its last place when they do not fit; an anonymous
+   round shows bars and numbers only (owner, 2026-12-17). In a
    Schnellrunde the hub names the first one with the figure as soon as
    they press ("Löwe war zuerst"; an anonymous round says "Gedrückt!").
    After closing the figure stands in the ring with "Ist Wal (7)
