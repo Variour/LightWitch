@@ -673,9 +673,11 @@ While it runs:
   command, 0 ends it (`bad_field`, "ms must be 0 or 1000-60000"). The same
   `ms` again changes nothing. The console still closes the round itself.
 - On the radio it is `turn` 0 with `turnMs` and `turnLeftMs`.
-- Device without an answer (not in a rainbow scale): the column runs down
-  evenly in reading direction, white at 40 %. Devices with an answer show
-  their answer as before.
+- Device without an answer (not in a rainbow scale): the ring is the clock,
+  white at 40 %, ceil(8 · left / ms) of its 8 places clockwise from the top
+  (rev 1: ceil(4 · left / ms) corners from the upper right). In a `choice`
+  the clock stays in the answer's colour once the device answered; in a
+  `scale` a device with a value shows its value as before.
 
 ### Answer keys, Enter to log in
 
@@ -956,7 +958,7 @@ Every level is scaled to the device's brightness (at least one LED step).
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
 | `choice` | answer keys in their direction colours at 40 %; Enter shows the Farbkarussell (below); the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key in its colour, pulsing; the others off; Enter steady in that colour at 30 % | the given key steady in its colour at 90 %; the clock on the ring in that colour; Enter steady in that colour at 30 %, turning white and brightening toward full while held toward the 1 s that releases |
-| `scale` | Up and Down white at 40 %; the column shows the scale at 5 % | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at full brightness; the ring glows steadily in its colour |
+| `scale` | Up and Down white at 40 %; the column shows the scale at 5 %; the ring is the clock while a `countdown` runs, as in `choice` | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at full brightness; the ring glows steadily in its colour |
 | `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
 
 - With `firstOnly` the other answer keys (Up and Down in `scale`) go dark
@@ -987,7 +989,8 @@ Every level is scaled to the device's brightness (at least one LED step).
   counterclockwise once per 3.2 s. No answer: violet (RGB 120, 0, 255) at
   40 %, one spot at 60 % slowly counterclockwise once per 4 s. A moving
   spot follows the angle of the ring LEDs and fades between the two LEDs
-  around it. The countdown no longer runs on the column in `choice`.
+  around it. The countdown runs on the ring, not on the column, in `choice`
+  and `scale`.
 - The chosen key and the ring stay after the round closes, until the result:
   `winner` in `race` (the winner's column green and the right result on
   the ring, or the column "wrong" with `verdict` `wrong`).

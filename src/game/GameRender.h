@@ -138,17 +138,6 @@ inline void renderCelebration(uint32_t t, bool rev, Rgb* px) {
     renderResultRing(RingResult::Right, t, px);
 }
 
-// The console's countdown on a device without an answer (link `game
-// countdown`): the column runs down evenly in reading direction, white at
-// kLevelFree.
-inline void renderCountdown(const Participant& p, uint32_t now, Rgb* px) {
-    const Participant::Round& r = p.round();
-    int32_t left = (int32_t)(r.deadline - now);
-    if (left <= 0 || r.answerMs == 0) return;
-    float lit = (float)left * kZones.columnCount / (float)r.answerMs;
-    columnLevel(kZones, px, lit, freeKeyRgb(), columnReversed(p.inputLage()));
-}
-
 // The race device that answers now (kAnswerOverMs, owner 2026-11-10): for
 // the first half of its answer time the full column and the ring glow green
 // and pulse softly once per kPulsePeriodMs; in the second half the column
@@ -1183,7 +1172,6 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
-        if (p.countdownMe() && r.type != RoundType::Choice) renderCountdown(p, now, px);
         switch (r.type) {
             case RoundType::Scale: {
                 if (r.tilt && r.phase == Phase::Open) {
@@ -1211,6 +1199,9 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                 } else {
                     renderScaleColumn(p, kNoValue, {}, 0, rev, px, faint);
                 }
+                // The console's countdown (link `game countdown`) on a device
+                // without a value: the ring is the clock, as in a choice.
+                if (p.countdownMe()) renderRingClock(p, now, freeKeyRgb(), px);
                 break;
             }
             case RoundType::Race: {

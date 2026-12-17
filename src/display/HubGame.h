@@ -555,7 +555,7 @@ class HubGame : public game::Bridge::Listener {
     static constexpr uint8_t kOpMax = 32;
     static constexpr uint32_t kOpCheckMs = 250;
     static constexpr uint32_t kOpGripMs = 1000;  // Griff-Sekunde
-    static constexpr uint32_t kOpShowMs = 2000;  // "WEITER · NAME" in the header
+    static constexpr uint32_t kOpShowMs = 2000;  // "WEITER: NAME" in the header
     uint8_t _operate = 0;
     uint16_t _opOn[kOpMax] = {};
     uint8_t _opCount = 0;
