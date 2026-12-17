@@ -45,6 +45,7 @@ Rules for screens, manuals, slides and pictures:
 | Punkt | status dot | `dot` | the single status light |
 | Seitentasten L1, L2, R2 | side keys | `l1`, `l2`, `r2` | keys on the sides, where fitted; R1 is the Hilfe-Taste |
 | Hilfe-Taste | help key | `r1`, cap `help` | the small round key at the bottom edge (Rev 2), red in a yellow ring; one press marks a problem or calls for help, in every state, and is never a game key. Rev 1: Hoch and Runter held together for 2 s (owner, 2026-12-15, #603) |
+| Helligkeit stellen | brightness setting | `fleet::BrightKey` | in a session: R2 opens it (Rev 2), Links and Rechts held together for 2 s (Rev 1); the Säule shows the step, Hoch lights green at the step above, Runter red at the step below, each press one step. It closes after 3 s without a key, with R2, with any other key (which counts in the round) and when a round opens; a round that uses a side key keeps R2 (owner, 2026-12-17) |
 | Ein-Taste | power key | | switches the buzzer on and off |
 | RESET | reset | | restarts the buzzer; press with a thin pen |
 | Ladebuchse | USB-C port | | charging and the cable to a computer |

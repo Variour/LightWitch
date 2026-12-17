@@ -338,6 +338,17 @@ class GameManager {
         return _participant.state() == game::Participant::State::Member && r.known &&
                r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
     }
+    // The running round uses a side key (L1, L2, R2), or the device is in
+    // direct mode: R2 stays the game's key there (fleet::BrightKey).
+    bool sideInRound() const {
+        if (_participant.direct()) return true;
+        const game::Participant::Round& r = _participant.round();
+        const uint16_t side =
+            (uint16_t)((1u << (uint8_t)game::Key::L1) | (1u << (uint8_t)game::Key::L2) |
+                       (1u << (uint8_t)game::Key::R2));
+        return r.known && r.type != game::RoundType::Idle && r.phase != game::Phase::Closed &&
+               (r.keyMask & side);
+    }
     bool playsAnonymously() const {
         return _participant.naming() == game::Participant::Naming::Anonymous;
     }

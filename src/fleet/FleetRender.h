@@ -7,6 +7,7 @@
 #include "../game/LedEffects.h"
 #include "../led/Dither.h"
 #include "../led/TemporalDither.h"
+#include "BrightKey.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 
@@ -189,6 +190,24 @@ inline void renderHold(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFine* p
         uint16_t v = (uint16_t)((uint32_t)top * part / 256u);
         px[columnLedFromLed1(i)] = {v, v, v};
     }
+}
+
+// Helligkeit stellen (owner, 2026-12-17, BrightKey.h): the column fills
+// white from LED1 up to the brightness step, at the brightness itself; Hoch
+// lights in its green at the step above, Runter in its red at the step below
+// (the same at either end). The rest stays dark.
+inline void renderBright(uint8_t level, RgbFine* px) {
+    clearFrame(px);
+    const uint8_t n = (uint8_t)((brightIndex(level) + 1) * game::kScoreCount / kBrightStepCount);
+    const uint16_t v = dither::fine(level);
+    for (uint8_t i = 0; i < n; i++) px[columnLedFromLed1(i)] = {v, v, v};
+    auto key = [](game::Color c, uint8_t lvl) -> RgbFine {
+        const Rgb k = game::colorRgb(c);
+        const uint16_t f = dither::fine(lvl);
+        return {dither::scale(k.r, f), dither::scale(k.g, f), dither::scale(k.b, f)};
+    };
+    px[game::kLedUp] = key(game::Color::Green, brightStep(level, 1));
+    px[game::kLedDown] = key(game::Color::Red, brightStep(level, -1));
 }
 
 // The power key held toward switching off (owner, 2026-12-15: a strip that

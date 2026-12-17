@@ -1526,7 +1526,19 @@ The beat of a device in direct mode, timed and rated on the device.
   brightness at once; idle, the calm breath's bar is as wide and bright as
   the new step. A press that wakes the device (from `standby` or sleep) only
   wakes it, and while a session invite shows Up and Down do nothing. On a
-  participant in a session Up and Down stay answer keys.
+  participant in a session Up and Down stay answer keys; Helligkeit stellen
+  steps the brightness there.
+- Helligkeit stellen (owner, 2026-12-17, `src/fleet/BrightKey.h`): in a
+  session R2 opens it on boards with R2 (Rev 2); on Rev 1 Left and Right
+  held together for 2 s open it, the column filling while they are held.
+  While it is open:
+  - Up steps the brightness up and Down down through the steps, down to the
+    lowest step; the step is stored like a step outside a session.
+  - The column shows the step in white from LED1, Up lights green at the
+    step above, Down red at the step below.
+  - It closes after 3 s without a key, with R2, with any other key, which
+    then counts in the round, and when a round opens.
+  - A round that uses a side key, and direct mode, keep R2 as their key.
 - Calm breath: active and idle outside a session (no invite, update, test or
   maintenance AP), the column breathes calmly in the device's own colours
   (`config look`: its end and middle colour; without them the colour of the

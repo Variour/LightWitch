@@ -174,8 +174,10 @@ class FleetManager {
         // Rev 1 has no help key fitted: Up + Down held instead (#603).
 #if defined(BOARD_BUZZERBOARD) && !(defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2)
         _help.begin(_fleetDevice, (uint8_t)esp_random());
+        _bright.begin(_fleetDevice);  // no R2 either: Links + Rechts held
 #else
         _help.begin(false, (uint8_t)esp_random());
+        _bright.begin(false);
 #endif
         if (Config::wifiCount() == 0) Config::loadWifi();
 
@@ -272,6 +274,15 @@ class FleetManager {
         if (pressed) {
             _dim.wake(millis());
             _inputAt = millis();
+        }
+        // Helligkeit stellen in a session (owner, 2026-12-17, BrightKey.h).
+        if (_fleetDevice && _led && _game->ownsLeds() && !dimWake && !keyTest && !_dark) {
+            int8_t step = 0;
+            if (_bright.onKey(k, pressed, _game->sideInRound(), millis(), step)) {
+                if (step) _stepBright(step);
+                if (pressed) _quietMask |= bit;
+                return true;
+            }
         }
         // R2 (Timo, 2026-11-09) or the centre key (Timo, 2026-12-09: the
         // battery level only on a key press, on every board), active and
@@ -421,6 +432,7 @@ class FleetManager {
         _tickHubOps(now);
         _tickCombo(now);
         _tickHelp(now);
+        _tickBright(now);
         _tickR2(now);
         _tickIdle(now);
         SoftAp::tick(now);
@@ -591,8 +603,8 @@ class FleetManager {
     // progress, dark, parked.
     bool overridesLeds() const {
         return _led && !_test.running() && !_updShowing() &&
-               (_holdView(millis()).needMs != 0 || _help.blinking(millis()) || _identifying() ||
-                _pairShowing() || _dark || _parked);
+               (_holdView(millis()).needMs != 0 || _help.blinking(millis()) || _bright.open() ||
+                _identifying() || _pairShowing() || _dark || _parked);
     }
 
     // The fleet draws the light: factory test, update, update result,
@@ -624,6 +636,11 @@ class FleetManager {
                 fleet::renderPowerOff(h.heldMs, h.needMs, showLevel(), f);
             else
                 fleet::renderHold(h.heldMs, h.needMs, showLevel(), f);
+            _showFine(f);
+            return;
+        } else if (_bright.open()) {
+            fleet::RgbFine f[game::kLedCount];
+            fleet::renderBright(showLevel(), f);
             _showFine(f);
             return;
         } else if (_identifying())
@@ -776,7 +793,9 @@ class FleetManager {
     bool _comboHeld = false;
     uint32_t _comboSince = 0;
     bool _comboFired = false;
-    uint32_t _r2From = 0;  // R2 down since (millis), 0 = up
+    fleet::BrightKey _bright;   // Helligkeit stellen in a session
+    bool _brightRound = false;  // a round ran at the last tick
+    uint32_t _r2From = 0;       // R2 down since (millis), 0 = up
     bool _r2Done = false;
     uint8_t _r2Index = 0;
     uint32_t _holdDoneAt = 0;  // a fleet hold went off, 0 = none
@@ -1200,6 +1219,9 @@ class FleetManager {
             return {now - _comboSince, fleet::kApComboMs};
         fleet::HelpKey::Hold help = _help.hold(now);
         if (help.needMs && help.heldMs >= fleet::kHelpShowMs) return {help.heldMs, help.needMs};
+        fleet::BrightKey::Hold bright = _bright.hold(now);
+        if (bright.needMs && bright.heldMs >= fleet::kHelpShowMs)
+            return {bright.heldMs, bright.needMs};
         if (_r2Counts()) return {now - _r2From, game::kShortHoldMs};
         return {};
     }
@@ -1255,6 +1277,25 @@ class FleetManager {
         if (!_help.takeNew()) return;
         Logger::i("[fleet] help key: mark %u", _help.seq());
         _game->noteHelp(_help.seq(), now);
+    }
+
+    // Helligkeit stellen: only in a session, closed by the hub's Licht aus
+    // and by a round that opens.
+    void _tickBright(uint32_t now) {
+        if (!_game->ownsLeds() || _dark) _bright.reset();
+        const bool round = _game->roundRunning();
+        if (round && !_brightRound) _bright.close();
+        _brightRound = round;
+        _bright.tick(now);
+    }
+
+    // One brightness step in a session, stored like the steps outside it.
+    void _stepBright(int8_t dir) {
+        const uint8_t was = currentLightLevel(0);
+        const uint8_t next = fleet::brightStep(was, dir);
+        if (next == was || !_io.setBrightness) return;
+        _io.setBrightness(next);
+        Logger::i("[fleet] brightness %u in the session", next);
     }
 
     // A help mark: the ring blinks amber twice (owner, #603).
