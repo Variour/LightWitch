@@ -1573,9 +1573,9 @@ class HubUi {
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Sitzung beenden?");
                 snprintf(_confirmText, sizeof(_confirmText),
                          v.consoleWaits
-                             ? "Alle Geräte verlassen die Sitzung %u. Danach übernimmt der Laptop."
-                             : "Alle Geräte verlassen die Sitzung %u.",
-                         v.sessionId);
+                             ? "Alle Geräte verlassen die Sitzung %c. Danach übernimmt der Laptop."
+                             : "Alle Geräte verlassen die Sitzung %c.",
+                         game::room::letter(v.roomColor));
                 snprintf(_confirmKey, sizeof(_confirmKey), "Beenden");
                 return;
             case HubCmd::Kind::Add: {
@@ -2393,20 +2393,20 @@ class HubUi {
                 (b.runtimeMin && b.runtimeMin < HubView::kWarnMin));
     }
 
-    // The hub's own power for the Strom line of Einstellungen: "Akku 78 % ·
-    // 3:20 h", "Akku 78 %" before the runtime is known, "Kabel, lädt ·
-    // 78 %", "Kabel · 100 %", "Kabel" without a cell.
+    // The hub's own power for the Strom line of Einstellungen: "Akku 78 %,
+    // noch 3:20 h", "Akku 78 %" before the runtime is known, "Kabel, lädt,
+    // 78 %", "Kabel, 100 %", "Kabel" without a cell.
     static void _ownPower(const HubBattery::State& b, char* out, size_t len) {
         if (!b.known) {
             strlcpy(out, "–", len);
         } else if (!b.r.present) {
             strlcpy(out, "Kabel", len);
         } else if (b.r.usb) {
-            snprintf(out, len, b.r.charging ? "Kabel, lädt · %u %%" : "Kabel · %u %%", b.r.percent);
+            snprintf(out, len, b.r.charging ? "Kabel, lädt, %u %%" : "Kabel, %u %%", b.r.percent);
         } else if (b.runtimeMin) {
             char t[16];
             _runtime(b.runtimeMin, t, sizeof(t));
-            snprintf(out, len, "Akku %u %% · %s", b.r.percent, t);
+            snprintf(out, len, "Akku %u %%, noch %s", b.r.percent, t);
         } else {
             snprintf(out, len, "Akku %u %%", b.r.percent);
         }
@@ -2681,7 +2681,7 @@ class HubUi {
         if (_note[0] && _now - _noteAt < kNoteMs) {
             strlcpy(note, _note, sizeof(note));
         } else if (v.operatedBy) {
-            // An operator went on (#573): "WEITER · FUCHS".
+            // An operator went on (#573): "WEITER: FUCHS".
             char who[20];
             const HubDev* d = v.byNumber(v.operatedBy);
             if (d)
@@ -2693,14 +2693,14 @@ class HubUi {
                 if (p[0] == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) p[1] -= 0x20;
                 *p = (unsigned char)toupper(*p);
             }
-            snprintf(note, sizeof(note), "WEITER · %s", who);
+            snprintf(note, sizeof(note), "WEITER: %s", who);
         } else if (_noKey(v)) {
             strlcpy(note, "KEIN NETZ", sizeof(note));
         } else if (v.session && v.logFail) {
             // A row of the session log failed (owner, 2026-12-08); Info says more.
             strlcpy(note, "SD!", sizeof(note));
         }
-        // The tag: SITZUNG 4711, the number alone where that does not fit;
+        // The tag: SITZUNG A, the letter alone where that does not fit;
         // TUTOR on a tutor hub. In the session's colour: the room's
         // (game::room; yellow for the standard session, a breakout's own).
         char tag[24] = "";
@@ -2820,7 +2820,7 @@ class HubUi {
                 if (!v.dev[idx[j]].answered) idx[k++] = idx[j];
             count = k;
             if (!count) {
-                _textL(kFontSmall, kPad, kStripY + 25, "Alle haben abgestimmt", _c.text2);
+                _textL(kFontSmall, kPad, kStripY + 25, "Alle haben abgegeben", _c.text2);
                 return;
             }
         }
@@ -3407,7 +3407,7 @@ class HubUi {
             _shortName(d, buf, sizeof(buf));
             _textL(kFontBody, kPad + 64, y + rh / 2 + 6, buf, _c.text);
             if (open && !d.anonymous)
-                _textL(kFontSmall, kPad + 160, y + rh / 2 + 5, d.answered ? "abgestimmt" : "fehlt",
+                _textL(kFontSmall, kPad + 160, y + rh / 2 + 5, d.answered ? "abgegeben" : "fehlt",
                        d.answered ? _c.muted : _c.accent);
             snprintf(buf, sizeof(buf), "%u", d.score);
             _textR(kFontHead, W - kPad, y + rh / 2 + 8, buf, _c.text);
@@ -3711,12 +3711,12 @@ class HubUi {
             _shownAt = _now;
         }
         uint32_t sum = 0, was = 0;
-        for (uint8_t k = 1; k <= HubView::kMaxValue; k++) {
+        for (uint8_t k = 0; k <= HubView::kMaxValue; k++) {
             sum += v.counts[k];
             was += _shown[k];
         }
         if (_now - _shownAt >= 5000 && sum >= was + 3) {
-            for (uint8_t k = 1; k <= HubView::kMaxValue; k++) _shown[k] = v.counts[k];
+            for (uint8_t k = 0; k <= HubView::kMaxValue; k++) _shown[k] = v.counts[k];
             _shownAt = _now;
         }
         return _shown[value];
@@ -5166,7 +5166,7 @@ class HubUi {
         char buf[32];
         int16_t x = _back();
         _textL(kFontHead, x, kBodyY + 34, "Bedienen", _c.text);
-        snprintf(buf, sizeof(buf), "Sitzung %u", v.sessionId);
+        snprintf(buf, sizeof(buf), "Sitzung %c", game::room::letter(v.roomColor));
         _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
         const bool can = v.role != game::kHubRoleTutor && v.leads;
         int16_t y = kBodyY + 82;
@@ -5225,13 +5225,13 @@ class HubUi {
         const HubDev* d = &v.dev[v.weakest];
         char lab[40], buf[48], who[20], t[16];
         if (v.lowRuntime == 1)
-            snprintf(lab, sizeof(lab), "AKKU · 1 GERÄT UNTER %u MIN", HubView::kWarnMin);
+            snprintf(lab, sizeof(lab), "AKKU: 1 GERÄT UNTER %u MIN", HubView::kWarnMin);
         else if (v.lowRuntime)
-            snprintf(lab, sizeof(lab), "AKKU · %u GERÄTE UNTER %u MIN", v.lowRuntime,
+            snprintf(lab, sizeof(lab), "AKKU: %u GERÄTE UNTER %u MIN", v.lowRuntime,
                      HubView::kWarnMin);
         else
             snprintf(lab, sizeof(lab),
-                     v.shortCount == 1 ? "AKKU · 1 REICHT NICHT" : "AKKU · %u REICHEN NICHT",
+                     v.shortCount == 1 ? "AKKU: 1 REICHT NICHT" : "AKKU: %u REICHEN NICHT",
                      v.shortCount);
         _tileGround(kPad, y, W - 2 * kPad, true);
         _battery(kPad + 10, y + 15, *d);
@@ -5253,8 +5253,9 @@ class HubUi {
             for (uint8_t i = 0; i < v.settings->count && n < HubSettings::kPinned; i++)
                 if (v.settings->item[i].pin) pin[n++] = i;
         const int16_t gap = 8, tw = (W - 2 * kPad - n * gap) / (n + 1);
-        const char* anon = n ? (v.secret ? "Geheim" : "Verborgen")
-                             : (v.secret ? "Geheim: nur Summen" : "Verborgen: nicht angezeigt");
+        const char* anon =
+            n ? (v.secret ? "Hardware-anonym" : "Anonym")
+              : (v.secret ? "Hardware-anonym: nichts gespeichert" : "Anonym: nur Summen");
         int16_t x = kPad;
         _tileGround(x, y, tw);
         _tileText(x, y, tw, x + 12, n ? "ANONYM" : "ANONYM HEISST", anon, _c.muted, _c.text,
@@ -5487,7 +5488,7 @@ class HubUi {
         return true;
     }
 
-    // "12 dabei · Wal fehlt", the low batteries after it unless the page
+    // "12 dabei", "Wal fehlt", the low batteries after it unless the page
     // shows the battery row (#621); returns the x after the text.
     int16_t _presence(const HubView& v, int16_t x, int16_t y, bool count, bool battery = true) {
         char buf[40];
@@ -5557,7 +5558,7 @@ class HubUi {
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
         if (v.ask) {
-            snprintf(buf, sizeof(buf), "Frage läuft · noch %u anonym", anon);
+            snprintf(buf, sizeof(buf), "Frage läuft, noch %u anonym", anon);
             _button(kPad, y, W - 2 * kPad, 44, buf, Btn::Off, Act::Cmd);
         } else {
             _cmdButton(kPad, y, W - 2 * kPad, 44, "Anonyme fragen, ob sichtbar", Btn::Secondary,
@@ -5569,8 +5570,9 @@ class HubUi {
                        _cmd(HubCmd::Kind::QuizStop));
             y += 52;
         }
-        _powerWarn(v, y + 4);
         const int16_t by = kTabY - 56;
+        // The power warning only where it fits above the buttons at the bottom.
+        if (y + 4 + kRowH <= by - 8) _powerWarn(v, y + 4);
         if (v.role == game::kHubRoleTutor) {
             char call[32];
             snprintf(call, sizeof(call), "Zuruf an %s", v.mainName);
@@ -5607,7 +5609,7 @@ class HubUi {
         char buf[24];
         uint8_t n = _missing(v);
         if (n)
-            snprintf(buf, sizeof(buf), "Wer fehlt · %u", n);
+            snprintf(buf, sizeof(buf), "Wer fehlt: %u", n);
         else
             strlcpy(buf, "Wer fehlt", sizeof(buf));
         _button(x, y, w, h, buf, Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Missing);
@@ -5625,9 +5627,9 @@ class HubUi {
         char buf[48];
         const bool open = v.phase == game::Phase::Open;
         if (open)
-            snprintf(buf, sizeof(buf), v.anonymous ? "Runde %u · anonym" : "Runde %u", v.roundNo);
+            snprintf(buf, sizeof(buf), v.anonymous ? "Runde %u, anonym" : "Runde %u", v.roundNo);
         else
-            snprintf(buf, sizeof(buf), "Sitzung %u", v.sessionId);
+            snprintf(buf, sizeof(buf), "Sitzung %c", game::room::letter(v.roomColor));
         _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         const int16_t top = kBodyY + 70, bottom = kTabY - 8;
         const uint8_t rows = (uint8_t)((bottom - top) / kRowStep);
@@ -5652,7 +5654,7 @@ class HubUi {
             _hit(0, y, W - kPad - 124, kRowStep, Act::Dev, idx[k]);
             if (reach) {
                 if (uint32_t left = _blinkLeft(d)) {
-                    snprintf(buf, sizeof(buf), "Stopp · %lu s", (unsigned long)left);
+                    snprintf(buf, sizeof(buf), "Stopp (%lu s)", (unsigned long)left);
                     _cmdButton(W - kPad - 112, y + 6, 112, 34, buf, Btn::Primary,
                                _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, 0, d.mac));
                 } else {
@@ -5697,7 +5699,7 @@ class HubUi {
     void _drawHelpBanner(const HubView& v) {
         char buf[48];
         if (v.helpAgeS >= 60)
-            snprintf(buf, sizeof(buf), "%s braucht Hilfe · %u min", v.helpName, v.helpAgeS / 60);
+            snprintf(buf, sizeof(buf), "%s braucht Hilfe (%u min)", v.helpName, v.helpAgeS / 60);
         else
             snprintf(buf, sizeof(buf), "%s braucht Hilfe", v.helpName);
         _fill(0, kStripY, W, kStripH, _c.wrong);
@@ -5816,8 +5818,7 @@ class HubUi {
                 _pickFrame(cx, cy, rOut, on[j] == holder ? wide : thin, j * arc + gap / 2,
                            arc - gap, on[j]->mark);
         }
-        _textC(kFontSmall, W / 2, kTabY - 64, "Pfeile bewegen den Rahmen, Mitte nimmt die Figur.",
-               _c.muted);
+        _textC(kFontSmall, W / 2, kTabY - 64, "Pfeile wählen, Mitte nimmt die Figur.", _c.muted);
         _cmdButton(kPad, kTabY - 52, W - 2 * kPad, 44, "Fertig", Btn::Primary,
                    _cmd(HubCmd::Kind::RoundClose));
     }
@@ -6797,10 +6798,11 @@ class HubUi {
         if (t) t->cmd = _quizPickCmd(v, c, done);
     }
 
-    // The scale's bars; in an anonymous round as _count shows them.
+    // The scale's bars in the values' colours on the buzzers
+    // (game::scaleDefaultRgb); in an anonymous round as _count shows them.
     void _drawScale(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
         char buf[24];
-        uint8_t lo = v.min ? v.min : 1, hi = v.max > lo ? v.max : lo;
+        uint8_t lo = v.max ? v.min : 1, hi = v.max > lo ? v.max : lo;
         if (hi > HubView::kMaxValue) hi = HubView::kMaxValue;
         uint8_t steps = (uint8_t)(hi - lo + 1);
         uint16_t n[HubView::kMaxValue + 1] = {};
@@ -6824,11 +6826,8 @@ class HubUi {
         int16_t bw = w / steps;
         _hline(x, gy + gh, w, _c.line2);
         for (uint8_t s = lo; s <= hi; s++) {
-            uint16_t col = _c.text2;
-            if (v.rainbow && s >= 1 && s <= game::kRainbowSteps) {
-                game::Rgb c = game::kRainbow[s - 1];
-                col = rgb565(c.r, c.g, c.b);
-            }
+            game::Rgb c = game::scaleDefaultRgb(lo == 0, steps, (uint8_t)(s - lo));
+            uint16_t col = rgb565(c.r, c.g, c.b);
             int16_t bh = (int16_t)((int32_t)(gh - 16) * n[s] / most);
             int16_t bx = x + (s - lo) * bw;
             _fill(bx + 2, gy + gh - bh, bw - 4, bh, col);
@@ -6868,7 +6867,7 @@ class HubUi {
         char ver[24];
         if (_version(d, ver, sizeof(ver))) {
             char fit[40];
-            snprintf(fit, sizeof(fit) - 3, d.outdated ? "veraltet · %s" : "%s", ver);
+            snprintf(fit, sizeof(fit) - 3, d.outdated ? "veraltet: %s" : "%s", ver);
             _fitText(kFontSmall, fit, W - kPad - (runtime ? 100 : 40) - (nx + 8));
             _textL(kFontSmall, nx + 8, y + 20, fit, d.outdated ? _c.accent : _c.muted);
         }
@@ -6893,14 +6892,14 @@ class HubUi {
         char where[40];
         size_t len = snprintf(buf, sizeof(buf), "%s", _stateText(v, d, where, sizeof(where)));
         if ((d.teacher || d.operates) && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · %s", _roleName(d));
+            len += snprintf(buf + len, sizeof(buf) - len, ", %s", _roleName(d));
         if (d.dark && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · Licht aus");
+            len += snprintf(buf + len, sizeof(buf) - len, ", Licht aus");
         if (d.lage && reach && len < sizeof(buf))
-            len += snprintf(buf + len, sizeof(buf) - len, " · %s", _lageText(d.lage));
+            len += snprintf(buf + len, sizeof(buf) - len, ", %s", _lageText(d.lage));
         char path[24];
         if (len < sizeof(buf) && _meshPath(v, d, path, sizeof(path)))
-            snprintf(buf + len, sizeof(buf) - len, " · %s", path);
+            snprintf(buf + len, sizeof(buf) - len, ", %s", path);
         int16_t bw = bat[0] ? _w(kFontSmall, bat) + 8 : 0;
         _fitText(kFontSmall, buf, rx - 30 - bw - (kPad + 44));
         _textL(kFontSmall, kPad + 44, y + 37, buf, _c.muted);
@@ -7772,7 +7771,7 @@ class HubUi {
             if (d->hops == 0xFF)
                 snprintf(buf, sizeof(buf), "ohne Mesh");
             else
-                snprintf(buf, sizeof(buf), "Stufe %u · %+d dBm", d->hops, d->txDbm);
+                snprintf(buf, sizeof(buf), "Stufe %u, %+d dBm", d->hops, d->txDbm);
             row("Mesh", buf);
             snprintf(buf, sizeof(buf), d->errors ? "0x%04x" : "keine", d->errors);
             row("Fehler", buf);
@@ -7808,7 +7807,7 @@ class HubUi {
                 size_t l = d->drainMa ? snprintf(buf, sizeof(buf), "%u mA", d->drainMa)
                                       : snprintf(buf, sizeof(buf), "–");
                 if (d->capMah && l < sizeof(buf))
-                    snprintf(buf + l, sizeof(buf) - l, " · %u mAh", d->capMah);
+                    snprintf(buf + l, sizeof(buf) - l, ", %u mAh", d->capMah);
                 row("Verbrauch", buf);
             }
         }
@@ -7848,13 +7847,13 @@ class HubUi {
         char a[24], b[24], t[16];
         if (d->fullStoreMin) {
             _runtime(d->fullStoreMin, t, sizeof(t));
-            snprintf(a, sizeof(a), "80 %% · %s", t);
+            snprintf(a, sizeof(a), "80 %%, %s", t);
         } else {
             snprintf(a, sizeof(a), "80 %%");
         }
         if (d->fullEventMin) {
             _runtime(d->fullEventMin, t, sizeof(t));
-            snprintf(b, sizeof(b), "Voll · %s", t);
+            snprintf(b, sizeof(b), "Voll, %s", t);
         } else {
             snprintf(b, sizeof(b), "Voll");
         }
@@ -8045,8 +8044,8 @@ class HubUi {
     void _drawLaptopGone(const HubView& v) {
         char buf[72];
         _textL(kFontTitle, kPad, kBodyY + 36, "Laptop getrennt", _c.text);
-        snprintf(buf, sizeof(buf), "Kommt der Laptop nicht zurück, endet Sitzung %u von selbst.",
-                 v.sessionId);
+        snprintf(buf, sizeof(buf), "Kommt der Laptop nicht zurück, endet Sitzung %c von selbst.",
+                 game::room::letter(v.roomColor));
         _wrap(kFontBody, kPad, kSubY + 4, W - 2 * kPad, 22, buf, _c.text2);
         const int16_t cx = W / 2, cy = kBodyY + 166, out = 58, in = 48;
         _arc(cx, cy, out, in, (float)v.laptopGoneS / HubView::kLaptopGoneS, _c.accent, _c.line);
@@ -9145,7 +9144,7 @@ class HubUi {
         _textC(kFontHead, kPad + 64, cy + 26, buf, _c.text);
         int16_t bx = kPad + 136, bw = W - kPad - bx;
         if (blinking) {
-            snprintf(buf, sizeof(buf), "Leuchten · %lu s",
+            snprintf(buf, sizeof(buf), "Leuchten (%lu s)",
                      (unsigned long)((_weakUntil - _now + 999) / 1000));
             _button(bx, cy, bw, 34, buf, Btn::Off, Act::Cmd);
         } else {
@@ -9186,13 +9185,13 @@ class HubUi {
         char a[24], b[24];
         if (v.fleetStoreMin) {
             _runtime(v.fleetStoreMin, t, sizeof(t));
-            snprintf(a, sizeof(a), "80 %% · %s", t);
+            snprintf(a, sizeof(a), "80 %%, %s", t);
         } else {
             snprintf(a, sizeof(a), "Alle auf 80 %%");
         }
         if (v.fleetEventMin) {
             _runtime(v.fleetEventMin, t, sizeof(t));
-            snprintf(b, sizeof(b), "Voll · %s", t);
+            snprintf(b, sizeof(b), "Voll, %s", t);
         } else {
             snprintf(b, sizeof(b), "Alle voll");
         }

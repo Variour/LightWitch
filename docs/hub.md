@@ -111,7 +111,7 @@ The strip under the header shows the devices of the session (outside a
 session the devices in reach) as circles. In a session they go by place,
 the right answers of the session first (owner, 2026-12-15); in an Auswahl
 or Skala the strip keeps only those still to answer, the others moved down
-to their answer, and says "Alle haben abgestimmt" once nobody is left. A
+to their answer, and says "Alle haben abgegeben" once nobody is left. A
 circle is at least 22 px; "+3" stands for the ones that do not fit. A tap
 on the strip opens Teilnehmende: place, name and right answers of the
 session (anonymous rounds count for nobody, nor does a teacher), in a round
