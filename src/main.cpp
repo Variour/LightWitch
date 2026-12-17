@@ -33,6 +33,7 @@
 #include "led/Ws2812bDriver.h"
 #include "logging/Logger.h"
 #include "mesh/ChannelManager.h"
+#include "mesh/HubWifi.h"
 #include "mesh/MeshManager.h"
 #include "mesh/SoftAp.h"
 #include "mesh/WifiElection.h"
@@ -176,6 +177,10 @@ static bool _otaActive = false;
 #if FEATURE_GAME
 static constexpr uint32_t HUB_SEEK_TICK_MS = 10;
 static uint32_t _lastHubSeekMs = 0;
+#if FEATURE_DISPLAY
+// The hub's WiFi in the background (src/mesh/HubWifi.h).
+static hubwifi::Retry hubWifi;
+#endif
 #endif
 
 // Last-published battery reading, so mqtt/mesh-telemetry pushes only fire on
@@ -630,9 +635,10 @@ static void setupWifi() {
 #if FEATURE_GAME
 // Buzzers and hubs start without a WiFi connection (owner, 2026-12-16: the
 // hub is enough for them, WiFi only for updates or a device without a hub).
-// WiFi connects for an update (WifiElection::requestTemporary) and on a
-// device that finds no hub (ChannelManager). A board with a fallback AP
-// opens it as after a failed connection.
+// WiFi connects for an update (WifiElection::requestTemporary), on a
+// device that finds no hub (ChannelManager) and on a hub in the background
+// (owner, 2026-12-17, HubWifi.h). A board with a fallback AP opens it as
+// after a failed connection.
 static void setupWifiGame() {
     WiFi.mode(SoftAp::fallbackAllowed() ? WIFI_AP_STA : WIFI_STA);
     configureWifiRadio();
@@ -1126,6 +1132,9 @@ void setup() {
     wifiElection.begin(&mesh.peers);
 #if FEATURE_GAME
     wifiElection.setTemporaryOnly(true);
+#endif
+#if FEATURE_DISPLAY
+    hubWifi.begin(millis());
 #endif
     mesh.setWifiAttemptingProvider([]() { return wifiElection.isAttempting(); });
     mesh.setWifiConnectedProvider([]() { return wifiElection.isAdvertisableConnected(); });
@@ -2300,6 +2309,18 @@ void loop() {
         if (!gameQuiet && !fleetSweep && (!fleetInactive || fleetUpdate) &&
             (!channelMgr.wifiParked() || wifiElection.holding()))
             wifiElection.tick();
+#if FEATURE_DISPLAY
+        // The hub tries its stored networks in the background (owner,
+        // 2026-12-17), outside a session and while it leads its channel.
+        {
+            hubwifi::Env w;
+            w.connected = WiFi.status() == WL_CONNECTED;
+            w.trying = wifiElection.isAttempting() || wifiElection.holding();
+            w.may = Config::wifiCount() > 0 && !gameQuiet && !fleetSweep && !fleetInactive &&
+                    !channelMgr.wifiParked() && !channelMgr.followsHub() && hubSeekEnv().free;
+            if (hubWifi.tick(w, now)) wifiElection.tryConnect();
+        }
+#endif
         if (!radioIdle) {
             if (_startupUpdateCheckPending && wifiElection.isAdvertisableConnected()) {
                 _startupUpdateCheckPending = false;

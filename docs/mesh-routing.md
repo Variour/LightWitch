@@ -108,6 +108,13 @@ buzzers and hubs. The lamps keep the channel search of `ChannelManager`.
   without a hub. A search turns WiFi off the same way. A hub with WiFi
   does not call. A hub that follows a better hub turns WiFi off and
   connects again once it heard no better hub for 20 s.
+- Hub WiFi in the background (owner, 2026-12-17, `src/mesh/HubWifi.h`): a
+  hub that leads its channel tries its stored networks 5 s after start,
+  then after pauses of 30 s, 30 s, 1, 2 and 5 min, then every 10 min; each
+  pause counts from the end of a round. A dropped connection starts the
+  pauses again. No round in a game session, during an update or channel
+  sweep, in standby, or while the hub follows a better hub. A connected hub
+  stays connected outside a session and gets its time by NTP.
 - The radio leaves its channel only while nothing else needs it: no WiFi
   connection attempt or temporary connection, no update or ArduinoOTA
   transfer, no mesh test, no maintenance AP and no station on the AP. A

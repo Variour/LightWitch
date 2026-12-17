@@ -212,6 +212,8 @@ class ChannelManager {
     // WiFi stays off for a search, a hub on another channel or (device) any
     // hub: run the WiFi election only for a temporary connection (update).
     bool wifiParked() const { return _wifiParked; }
+    // A hub that follows a better hub (HubSeek): it leaves WiFi to that one.
+    bool followsHub() const { return _gameHub && _seek.hasHub(millis()); }
 #else
     uint8_t lockedChannel() const { return _lockedChannel; }
     bool isSearching() const { return _state == State::Searching; }
