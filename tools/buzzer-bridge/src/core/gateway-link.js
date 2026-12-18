@@ -8,6 +8,7 @@
 // are transports.
 import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
+import { helloTooOld } from './gateway-info.js';
 import { LineSplitter, parseLine, serialize } from './lines.js';
 
 const HELLO_RETRY_MS = 2000;
@@ -27,7 +28,7 @@ export class GatewayLink extends Emitter {
     this.client = client;
     this.mode = mode;
     this.refusal = null; // the gateway's answer to a refused hello (msg), until a hello succeeds
-    this.state = 'closed'; // closed | handshake | connected
+    this.state = 'closed'; // closed | handshake | connected | refused (a gateway before 1.0)
     this.port = null; // transport info from 'open'
     this.hello = null; // last hello reply
     this.transportStatus = '';
@@ -188,6 +189,22 @@ export class GatewayLink extends Emitter {
     }
     if (ev.ns === 'link' && ev.ev === 'hello') {
       if (this.state !== 'connected' || ev.id === this.helloId) {
+        // A gateway before release 1.0 gets `bye` and waits for its next
+        // boot (an update) or a new port.
+        const old = helloTooOld(ev);
+        if (old) {
+          if (this.state === 'refused') return;
+          const wasConnected = this.state === 'connected';
+          this.state = 'refused';
+          this.hello = null;
+          this.refusal = old;
+          this._failAll();
+          this._write({ ns: 'link', cmd: 'bye' });
+          if (wasConnected) this.emit('disconnected');
+          this.emit('status', old);
+          this.emit('change');
+          return;
+        }
         this.hello = ev;
         this.refusal = null;
         this.state = 'connected';
@@ -196,6 +213,7 @@ export class GatewayLink extends Emitter {
       }
       return;
     }
+    if (this.state === 'refused') return;
     if (ev.id !== undefined && this.pending.has(ev.id)) {
       const p = this.pending.get(ev.id);
       this.pending.delete(ev.id);

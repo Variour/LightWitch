@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { GatewayLink } from "../src/core/gateway-link.js";
 import { ManualClock } from "../src/core/clock.js";
 import { Emitter } from "../src/core/emitter.js";
+import { BASELINE_CAPS } from "../src/core/gateway-info.js";
+
+// The fields of a 1.0 gateway's hello: its version and every baseline word.
+const V1 = `"ver":"1.0.0","caps":${JSON.stringify(BASELINE_CAPS)}`;
 
 // A transport that keeps every line the link writes and lets a test feed the
 // gateway's lines.
@@ -24,7 +28,7 @@ function memLink() {
   t.emit("open", { path: "/dev/ttyACM0" });
   const hello = () =>
     t.feed(
-      `{"ns":"link","ev":"hello","id":${t.lines[0].id},"link":0,"spaces":{"link":0,"game":0}}\n`,
+      `{"ns":"link","ev":"hello","id":${t.lines[0].id},"link":0,"spaces":{"link":0,"game":0},${V1}}\n`,
     );
   // A connected link says bye and waits for the reply; step past its timeout.
   const stop = async () => {
@@ -48,7 +52,7 @@ test("says hello on open, ignores boot noise and connects on the reply", async (
   const events = [];
   link.on("event", (e) => events.push(e));
   t.feed(
-    `{"ns":"link","ev":"hello","id":${t.lines[0].id},"link":0,"spaces":{"link":0,"game":0},"fw":"1a2b3c4d","mac":"02:00:00:00:00:01","proto":1,"uptimeMs":5230}\n`,
+    `{"ns":"link","ev":"hello","id":${t.lines[0].id},"link":0,"spaces":{"link":0,"game":0},"fw":"1a2b3c4d","mac":"02:00:00:00:00:01","proto":2,${V1},"uptimeMs":5230}\n`,
   );
   t.feed(
     '{"ns":"game","ev":"session","session":0,"channel":0,"fleet":0,"login":false,"active":false}\n',
@@ -155,6 +159,42 @@ test("ping after 2 s without other lines; the pong goes on as an event", async (
   await stop();
 });
 
+test("a gateway before release 1.0 gets bye, its lines go nowhere, its next boot gets hello", async () => {
+  const { clock, t, link, stop } = memLink();
+  const events = [];
+  link.on("event", (e) => events.push(e));
+  t.feed(
+    `{"ns":"link","ev":"hello","id":${t.lines[0].id},"link":0,"spaces":{"link":0,"game":0},"fw":"0e9d8c7b","proto":2}\n{"ns":"game","ev":"session","session":0,"channel":0,"fleet":0,"login":false,"active":false}\n`,
+  );
+  assert.equal(link.state, "refused");
+  assert.equal(link.connected, false);
+  assert.match(link.refusal, /older than release 1\.0/);
+  assert.deepEqual(
+    t.lines.slice(1).map((l) => [l.ns, l.cmd]),
+    [["link", "bye"]],
+  );
+  assert.deepEqual(events, []);
+  // No hello while it waits.
+  clock.advance(5000);
+  assert.equal(t.lines.length, 2);
+  // An update restarts it: hello again; it now names a 1.0 version but not
+  // every word of 1.0.
+  t.feed('{"ns":"link","ev":"boot"}\n');
+  assert.equal(t.lines.at(-1).cmd, "hello");
+  t.feed(
+    `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0},"ver":"1.0.0","caps":["lage2","avatar"]}\n`,
+  );
+  assert.equal(link.state, "refused");
+  assert.match(link.refusal, /lacks beat, direct, latejoin, raise, role, room, scene, sound, tilt/);
+  t.feed('{"ns":"link","ev":"boot"}\n');
+  t.feed(
+    `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0},${V1}}\n`,
+  );
+  assert.equal(link.state, "connected");
+  assert.equal(link.refusal, null);
+  await stop();
+});
+
 test("a gateway that restarts with the port open gets hello at once", async () => {
   const { t, link, hello, stop } = memLink();
   hello();
@@ -167,7 +207,7 @@ test("a gateway that restarts with the port open gets hello at once", async () =
     [["link", "hello"]],
   );
   t.feed(
-    `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0}}\n`,
+    `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0},${V1}}\n`,
   );
   assert.equal(link.state, "connected");
   await stop();

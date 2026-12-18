@@ -1,5 +1,6 @@
 import { createBridge, ManualClock } from '../src/core/index.js';
 import { Emitter } from '../src/core/emitter.js';
+import { BASELINE_CAPS } from '../src/core/gateway-info.js';
 
 // Commands, events and time for a bridge on a manual clock, with one client
 // that records everything it gets.
@@ -71,13 +72,15 @@ export async function ready({ anonymity = 'secret', ...opts } = {}) {
   return t;
 }
 
-const HELLO = { link: 0, spaces: { link: 0, game: 0 }, fw: 'aaaa0001', mac: '02:5a:00:00:00:00', proto: 2, uptimeMs: 1000 };
+const HELLO = { link: 0, spaces: { link: 0, game: 0 }, fw: 'aaaa0001', ver: '1.0.0', mac: '02:5a:00:00:00:00', proto: 2, uptimeMs: 1000 };
+// The hello of a 1.0 gateway: every baseline word, plus the test's own.
+const helloOf = (own) => ({ ...HELLO, ...own, caps: [...new Set([...BASELINE_CAPS, ...(own.caps ?? [])])] });
 const NO_SESSION = { ns: 'game', ev: 'session', session: 0, channel: 0, fleet: 0, login: false, active: false, anonymity: 'hidden', ask: false };
 
 // The plain answers of a gateway to the lines the bridge sends.
 function plainAnswer(c, g) {
   const re = (ns, ev, fields = {}) => [{ ns, ev, ...(c.id !== undefined ? { id: c.id } : {}), ...fields }];
-  if (c.ns === 'link' && c.cmd === 'hello') return [...re('link', 'hello', { ...HELLO, ...g.hello }), ...g.replay];
+  if (c.ns === 'link' && c.cmd === 'hello') return [...re('link', 'hello', helloOf(g.hello)), ...g.replay];
   if (c.ns === 'link' && c.cmd === 'ping') return re('link', 'pong', { uptimeMs: 5000, rxFrames: 10, txFrames: 20, rxOverflow: 0, dropped: 1 });
   if (c.ns === 'link' && c.cmd === 'bye') return re('link', 'bye');
   if (c.ns !== 'game') return re('link', 'error', { code: 'unknown_ns', refNs: c.ns, refCmd: c.cmd, msg: 'supported namespaces: link, game' });

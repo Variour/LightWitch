@@ -1178,7 +1178,12 @@ Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
 in its reply to `link hello` as `caps`; the bridge reports them as
 `gateway.features` (docs/buzzer-api/).
 
-`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0},"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"uptimeMs":5120,"caps":["direct","scene","beat"]}`
+`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","sound","latejoin","room","raise"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
+
+Every gateway of release 1.0 lists all these words; a hub adds `hub`,
+`settings` and `poll`. The bridge uses a gateway only when its hello names
+`ver` 1 or later and every one of these words; it sends `link bye` to any
+other and says hello again after the gateway's next `link boot`.
 
 | Cap | Lines |
 |---|---|

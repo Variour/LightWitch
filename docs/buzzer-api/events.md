@@ -47,7 +47,7 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
 | `stats` | `{uptimeMs, rxFrames, txFrames, rxOverflow, dropped}`, the gateway's counters from its last ping, or null. A `bridge.status` with new counters comes at most every 10 s |
-| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101", or the gateway's answer while it refuses the connection (a hub after "Laptop trennen") |
+| `detail` | a human-readable line such as "connected to /dev/cu.usbmodem1101", the gateway's answer while it refuses the connection (a hub after "Laptop trennen"), or why the bridge does not use the gateway (firmware before release 1.0) |
 | `control` | the name of the controlling client, or null |
 | `group` | a hub only, once it named it: the group picked at the hub as a path below the hub's group folder such as `Schule/5A`, null for none. It changes only between sessions. The hub counts the questions of [`hub.question`](commands.md#hubquestion) as played in this group |
 | `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
@@ -55,7 +55,11 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 
 Every gateway has every feature but `hub`, `settings` and `poll`, which
 only a hub has. A client checks those three before a function; a feature
-added after release 1.0 gets a new name here.
+added after release 1.0 gets a new name here. The bridge connects only to a
+gateway whose hello names version 1 or later and every feature of release
+1.0 but those three; it says `bye` to any other, keeps `connected` false
+with the reason in `detail` and says hello again when the gateway restarts
+(after an update) or the port opens again.
 
 | Feature | The gateway |
 |---|---|
