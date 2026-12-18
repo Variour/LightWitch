@@ -67,6 +67,7 @@ const INPUT_TYPES = {
   'input.raw': 'key',
   'input.beat': 'beat',
   'input.tilt': 'tilt',
+  'input.count': 'count',
 };
 const ROUND_SET = ['open', 'startInMs', 'reveal', 'winner', 'verdict', 'answering', 'seconds', 'countdown'];
 const SESSION_SET = ['login', 'admission', 'anonymity', 'ask', 'review'];
@@ -879,6 +880,8 @@ export class BridgeCore extends Emitter {
         return this.direct.onTiming(ev);
       case 'tilt':
         return this.direct.onTilt(ev);
+      case 'count':
+        return this.direct.onCount(ev);
       default:
     }
   }

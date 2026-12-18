@@ -500,8 +500,9 @@ class Hub:
 
         ``players`` with ``on=True`` takes them into it (up to 60 at once, in
         one gateway line), ``on=False`` ends it for ``players`` or everyone;
-        ``beat``, ``hold`` and ``tilt`` set what the buzzers of the players do
-        themselves (``None`` ends each). Returns ``{players, layout}`` and
+        ``beat``, ``hold``, ``tilt`` and ``count`` set what the buzzers of the
+        players do themselves (``None`` ends beat, hold and tilt, ``False``
+        counting). Returns ``{players, layout}`` and
         ``failed`` for players the gateway refused.
         """
         if "players" in args and args["players"] is not None:

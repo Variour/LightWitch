@@ -6,13 +6,15 @@
 // its `timing` lines and the hold run on the virtual buzzer (sim-beat.js).
 // `game tilt` (cap "tilt"): the virtual buzzer reports its tilt (sim.pose x, y)
 // against the posture at zeroing, bundled into one `tilt` line per 50 ms.
+// `game count` (cap "count"): the virtual buzzer counts the presses of its
+// buzz key after the first and reports them as `count` lines.
 // Checks every line like the firmware: `bad_field` with `field`. No
 // animation: a look names its patterns.
 import { DIRECTION, HEX, MAX_LAYERS, PATTERNS, STATES, ZONES } from '../core/scene.js';
 import { keyFromGateway } from '../core/names.js';
 import { Beat, drawHold, RING_TOP } from './sim-beat.js';
 
-export const CAPS = ['beat', 'direct', 'scene', 'sound', 'tilt'];
+export const CAPS = ['beat', 'count', 'direct', 'scene', 'sound', 'tilt'];
 // Buzzerboard rev 1 (src/game/GameConfig.h, LedZones.h).
 export const LAYOUT = { column: 21, ring: 8, dot: 1, keys: ['up', 'right', 'down', 'left', 'enter'] };
 const LED_KEYS = LAYOUT.keys;
@@ -34,6 +36,8 @@ const TILT_LINE_MS = 50; // the gateway bundles tilts per this time
 const TILT_STEP = 2; // a device sends a change of at least this much
 const TILT_REFRESH_MS = 1000; // and its tilt at least this often
 const FLASH_GAP_MS = 333; // a device starts at most one flash per this time
+const COUNT_REPORT_MS = 500; // counting: a report of the presses this often (GameConfig.h kCountReportMs)
+const COUNT_MAX = 255; // counting: presses in one report at most
 const CHOICE_STATES = ['chosen', 'closed', 'right', 'wrong'];
 const DIR = { up: DIRECTION.up, right: DIRECTION.right, down: DIRECTION.down, left: DIRECTION.left, enter: DIRECTION.center };
 const SLOT_KEYS = ['', 'up', 'right', 'down', 'left', 'enter'];
@@ -320,6 +324,24 @@ export function cmdTilt(sim, c) {
   if (c.id !== undefined) sim._reply(c, 'tilt', { n: d.n });
 }
 
+// `game count`: the device in direct mode counts the presses of its buzz key
+// after the first and reports their number every COUNT_REPORT_MS; on false
+// ends it and reports the presses still counted. Replies only to a line
+// with an id.
+export function cmdCount(sim, c) {
+  if (!activeSession(sim, c)) return;
+  const d = Number.isInteger(c.n) ? sim._dev(c.n) : null;
+  if (!d) return sim._error(c, 'bad_field', 'n must be an admitted device', 'n');
+  if (typeof c.on !== 'boolean') return sim._error(c, 'bad_field', 'on must be a boolean', 'on');
+  if (!d.direct) return sim._error(c, 'bad_phase', 'the device is not in direct mode');
+  if (c.on && !d.count) d.count = { run: false, n: 0 };
+  if (!c.on && d.count) {
+    reportCount(sim, d);
+    d.count = null;
+  }
+  if (c.id !== undefined) sim._reply(c, 'count', { n: d.n });
+}
+
 const clampTilt = (v) => Math.max(-100, Math.min(100, v));
 
 // Every TILT_LINE_MS while a device has tilt: what each device sends (a
@@ -353,16 +375,63 @@ function endDirect(d) {
   d.beat = null;
   d.hold = null;
   d.tilt = null;
+  d.count = null;
+  d.countHidden = false;
 }
 
 // ── Device side ────────────────────────────────────────────────────────────
 // A key edge of a device in direct mode: a `raw` line, and for a key of the
-// beat going down its rating as a `timing` line.
+// beat going down its rating as a `timing` line. A press the device counts
+// sends neither.
 export function keyDirect(sim, d, key, edge) {
+  if (key === 'buzz' && !countEdge(sim, d, edge)) return;
   sim._out({ ns: 'game', ev: 'raw', n: d.n, key, edge });
   if (edge !== 'down' || !d.beat) return;
   const t = d.beat.press(key, sim._now());
   if (t) sim._out({ ns: 'game', ev: 'timing', n: d.n, key, offset: t.offset, period: t.period, rating: t.rating, beat: t.n });
+}
+
+// Counting, as the firmware does it (Participant.h _countEdge): whether this
+// edge of the buzz key goes out. The first press goes out with both edges
+// and starts the report times; each press after it counts until a report
+// time passes without one. The release of a counted press stays back, also
+// once counting is off.
+function countEdge(sim, d, edge) {
+  if (edge === 'up') {
+    const out = !d.countHidden;
+    d.countHidden = false;
+    return out;
+  }
+  const c = d.count;
+  if (!c) return true;
+  if (!c.run) {
+    c.run = true;
+    countTimer(sim, d, c);
+    return true;
+  }
+  d.countHidden = true;
+  if (++c.n === COUNT_MAX) reportCount(sim, d);
+  return false;
+}
+
+// Every COUNT_REPORT_MS while counting runs: a `count` line with the presses
+// since the last one; a report time without a press ends the run.
+function countTimer(sim, d, c) {
+  sim.clock.setTimeout(() => {
+    if (d.count !== c || !c.run) return;
+    if (!c.n) {
+      c.run = false;
+      return;
+    }
+    reportCount(sim, d);
+    countTimer(sim, d, c);
+  }, COUNT_REPORT_MS);
+}
+
+function reportCount(sim, d) {
+  if (!d.count?.n) return;
+  sim._out({ ns: 'game', ev: 'count', n: d.n, key: 'buzz', presses: d.count.n });
+  d.count.n = 0;
 }
 
 // sim.key on a device in direct mode: down now, up RAW_UP_MS later.

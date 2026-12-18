@@ -16,7 +16,7 @@ import { LINE_MAX, LineSplitter, parseLine, serialize } from '../core/lines.js';
 import { orientationFromGateway } from '../core/names.js';
 import { BOARD_CAPS, maskFromCaps } from '../core/caps.js';
 import { PICK_CAPS, PICK_KEYS, avatarView, cmdAvatar, cmdLooks, moveAvatar, pickError, pickKey, placeFrame, startPick } from './sim-pick.js';
-import { CAPS, clearScenes, cmdBeat, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdSound, cmdTilt, keyDirect, look, pressDirect, resetLook, showError } from './sim-scenes.js';
+import { CAPS, clearScenes, cmdBeat, cmdCount, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdSound, cmdTilt, keyDirect, look, pressDirect, resetLook, showError } from './sim-scenes.js';
 
 const FW = 'b51d0001';
 const VERSION = '1.0.0-dev';
@@ -433,11 +433,12 @@ export class SimGateway extends Emitter {
       beat: () => cmdBeat(this, c),
       hold: () => cmdHold(this, c),
       tilt: () => cmdTilt(this, c),
+      count: () => cmdCount(this, c),
       avatar: () => cmdAvatar(this, c),
       looks: () => cmdLooks(this, c),
       role: () => this._cmdRole(c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks, role');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, tilt, count, sound, avatar, looks, role');
     fn();
   }
 

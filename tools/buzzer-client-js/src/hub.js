@@ -375,9 +375,10 @@ export class Hub {
   /**
    * Direct mode (`direct.set`): `{players, on: true}` takes players into it
    * (up to 60 at once, in one gateway line), `{on: false}` ends it for the
-   * players or everyone; `beat`, `hold` and `tilt` set what the buzzers of
-   * the players do themselves (null ends each).
-   * @param {object} args `{players?, on?, beat?, hold?, tilt?}`
+   * players or everyone; `beat`, `hold`, `tilt` and `count` set what the
+   * buzzers of the players do themselves (null ends beat, hold and tilt,
+   * false counting).
+   * @param {object} args `{players?, on?, beat?, hold?, tilt?, count?}`
    * @returns {Promise<{players: number[], layout: object|null, failed?: Array<{player: number, code: string}>}>}
    */
   setDirect(args) {
