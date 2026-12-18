@@ -98,6 +98,8 @@ enum class MsgType : uint8_t {
     HubSync = 66,
     // The colours of a scale round with colours of its own.
     QuizPalette = 67,
+    // The LED colours of the answer keys.
+    QuizKeyColors = 68,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -122,7 +124,8 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizLooks == game::kMsgQuizLooks &&
                   (uint8_t)MsgType::QuizTilt == game::kMsgQuizTilt &&
                   (uint8_t)MsgType::HubSync == game::kMsgHubSync &&
-                  (uint8_t)MsgType::QuizPalette == game::kMsgQuizPalette,
+                  (uint8_t)MsgType::QuizPalette == game::kMsgQuizPalette &&
+                  (uint8_t)MsgType::QuizKeyColors == game::kMsgQuizKeyColors,
               "quiz MsgTypes must match src/game/GameFrames.h");
 static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
                   (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&

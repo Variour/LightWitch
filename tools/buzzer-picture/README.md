@@ -55,8 +55,10 @@ or `rev1` for the square big button with four corner lights), `body`,
 `edge`, `button`, `caps` (keys that do nothing), `ledOff`, `ink` (labels on
 a light ground), `paper`, `sideKeys` (`l1`, `l2`, `r1`, `r2` where fitted),
 `font`, `textFont` and `charWidth` (average glyph width in em, for placing
-labels). Key colours are not part of the look: they are the colours of the
-LEDs.
+labels). `keys` holds the key colours of a design: `{ dark: { up, right,
+down, left, enter }, light: { … } }`, `#rrggbb` each; what it leaves out
+keeps `KEY_COLORS`. The design gives the LEDs the same colours (the hub
+sends them, `docs/hub.md`, `tasten`).
 
 ### Other functions
 
@@ -67,7 +69,7 @@ LEDs.
 - `markSvg(part, { ground, size, title }, look)`: the mark of a label alone
   (triangle, Mitte, big button, Ring, Säule, Kreuz, Punkt), for legends in
   running text next to a picture.
-- `keyColor(part, ground)`: the key colour on that ground.
+- `keyColor(part, ground, look)`: the key colour on that ground.
 
 ## Other languages
 

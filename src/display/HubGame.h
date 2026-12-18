@@ -11,6 +11,7 @@
 #include "HubQuiz.h"
 #include "HubSessions.h"
 #include "HubView.h"
+#include "PresenterKeys.h"
 
 namespace display {
 
@@ -95,6 +96,10 @@ class HubGame : public game::Bridge::Listener {
         v.operatedBy = _opLast && millis() - _opLastAt < kOpShowMs ? _opLast : 0;
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
         _fillSettings(v, r);
+        v.presenter = _presenterCtx();
+        const bool pressed = _pressAt && millis() - _pressAt < kPressShowMs;
+        v.presenterPress = pressed ? (uint8_t)(_pressKey + 1) : 0;
+        v.presenterPressHold = pressed && _pressHold;
         v.avatarsPick = _avatarsPick;
         v.pickReady = _pickCount != 0;
         v.laptopGoneS = _goneS;
@@ -348,45 +353,64 @@ class HubGame : public game::Bridge::Listener {
     // answer right while open, sets it once closed and changes it once
     // resolved; the same direction again takes it out (#589).
     void onTeacher(uint16_t, const uint8_t*, uint8_t key, bool hold) override {
+        // Every press shows in the Presenter-Zeile for a moment (owner,
+        // 2026-12-17: which buzzer is in my hand?).
+        _pressKey = key;
+        _pressHold = hold;
+        _pressAt = millis();
+        if (!_pressAt) _pressAt = 1;
         if (hold || !leads() || !_session()) return;
         _src = HubSrc::Teacher;
         _teacherAt = millis();
         uint32_t now = millis();
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         game::Key k = (game::Key)key;
-        switch (_stage()) {
-            case Stage::Ready:
-                return _readyKey(k, now);
-            case Stage::Open: {
-                // Melden: Buzz calls on the next in line.
-                if (k == game::Key::Buzz && r.raise) return _callOn(_nextInRace(0), now);
-                if (k == game::Key::Buzz) return _close(now);
-                if (k == game::Key::Enter) return _toReady(now, true);
-                // A direction marks that answer right, again takes it out.
-                uint8_t v = _choiceValue(k);
-                if (v && !_pending) _mark(v);
+        const uint8_t v = _choiceValue(k);
+        // What each key does: PresenterKeys.h, the same the Presenter-Zeile
+        // shows.
+        const PresenterDo d = presenterDo(_presenterCtx(), k);
+        switch (d) {
+            case PresenterDo::None:
+            case PresenterDo::Next:
+            case PresenterDo::Back:
                 return;
-            }
-            case Stage::Closed: {
-                if (k == game::Key::Enter) return _reopen(now);
-                uint8_t v = _choiceValue(k);
-                if (v && r.type == game::RoundType::Choice && (r.keyMask & _bit(k)))
-                    return _correct(v, now);
-                if (k != game::Key::Buzz) return;
-                // A catalog question resolves with its answer, any other
-                // round goes back to ready.
-                if (_quizAsking() && r.type == game::RoundType::Choice) return _quizResolve(now);
-                return _teacherReady(now);
-            }
-            case Stage::Resolved: {
-                if (k == game::Key::Buzz) return _teacherReady(now);
-                if (k == game::Key::Enter) return _unresolve(now);
-                // Another answer changes the Auflösung, the same takes it back.
-                uint8_t v = _choiceValue(k);
-                if (!v || r.type != game::RoundType::Choice) return;
-                if (v == r.correct) return _unresolve(now);
+            case PresenterDo::PlanGo:
+                return _planGo(now);
+            case PresenterDo::PlanSkip:
+                return _planTurn(true);
+            case PresenterDo::PlanBack:
+                return _planTurn(false);
+            case PresenterDo::Offer:
+                return _openOffer(now);
+            case PresenterDo::OfferStep:
+                return _stepOffer(k == game::Key::Right ? 1 : -1);
+            case PresenterDo::CallOn:
+                return _callOn(_nextInRace(0), now);
+            case PresenterDo::Close:
+                // As "Runde schließen" (handle, RoundClose).
+                if (_quizRoundOpen()) return _quizResolve(now);
+                if (r.raise) return _toReady(now, false);
+                return _close(now);
+            case PresenterDo::Withdraw:
+                return _toReady(now, true);
+            case PresenterDo::Mark:
+                return _mark(v);
+            case PresenterDo::Reopen:
+                return _reopen(now);
+            case PresenterDo::SetRight:
                 return _correct(v, now);
-            }
+            case PresenterDo::Resolve:
+                return _quizResolve(now);
+            case PresenterDo::Weiter:
+                return _teacherWeiter(now);
+            case PresenterDo::RateRight:
+            case PresenterDo::RateWrong:
+                return _verdict(d == PresenterDo::RateRight, r.answering, now);
+            case PresenterDo::Unresolve:
+                return _unresolve(now);
+            case PresenterDo::Change:
+                // The right answer again takes the Auflösung back.
+                return v == r.correct ? _unresolve(now) : _correct(v, now);
         }
     }
 
@@ -480,6 +504,44 @@ class HubGame : public game::Bridge::Listener {
                       (r.type == game::RoundType::Race && r.winner && !r.winnerWrong);
         return result ? Stage::Resolved : Stage::Closed;
     }
+    // The hub's state as the Presenter-Buzzer's keys see it (PresenterKeys.h).
+    PresenterCtx _presenterCtx() const {
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        PresenterCtx c;
+        switch (_stage()) {
+            case Stage::Ready:
+                c.stage = PresenterStage::Ready;
+                break;
+            case Stage::Open:
+                c.stage = PresenterStage::Open;
+                break;
+            case Stage::Closed:
+                c.stage = PresenterStage::Closed;
+                break;
+            case Stage::Resolved:
+                c.stage = PresenterStage::Resolved;
+                break;
+        }
+        const bool flow = _planCount && !(_quizOn && !_quizOnce);
+        c.ready = flow      ? PresenterReady::Flow
+                  : _quizOn ? PresenterReady::Quiz
+                            : PresenterReady::Offer;
+        c.offer = (uint8_t)_offerPreset;
+        c.flowMore = _planCount > 1;
+        c.pending = _pending;
+        if (_pending || r.type == game::RoundType::Idle) return c;
+        c.raise = r.raise;
+        c.choice = r.type == game::RoundType::Choice && !r.raise;
+        // An Abstimmung of the hub's own (Aktion wählen) has no right answer.
+        c.vote = c.choice && r.id == _presetRound && !_roundQuiz;
+        c.catalog = _quizAsking();
+        c.keyMask = r.keyMask;
+        // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
+        c.judge = r.type == game::RoundType::Race && !r.raise &&
+                  c.stage == PresenterStage::Closed && r.answering;
+        return c;
+    }
+
     // Ready without the quiz: the kind of round Buzz starts.
     HubPreset _offerPreset = HubPreset::Choice4;
     uint16_t _withdrawn = 0;  // HubView::withdrawn
@@ -559,6 +621,11 @@ class HubGame : public game::Bridge::Listener {
     uint16_t _opLast = 0;
     uint32_t _opLastAt = 0;
     uint32_t _teacherAt = 0;
+    // The Presenter-Buzzer's last press (HubView::presenterPress).
+    static constexpr uint32_t kPressShowMs = 1500;
+    uint8_t _pressKey = 0;
+    bool _pressHold = false;
+    uint32_t _pressAt = 0;
     uint8_t _opPendingMac[6] = {};
     uint16_t _timedRound = 0;
     uint8_t _timedSeconds = 0;
@@ -961,9 +1028,12 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // ── Teacher device: the stages ───────────────────────────────────────────
-    // Back to ready after a round, as "Weiter": a single Zufallsfrage of the
-    // flow ends the quiz with it.
-    void _teacherReady(uint32_t now) {
+    // After a round as the hub's "Weiter" (HubUi::_weiter): the flow's next
+    // step, the Zufallsquiz's next question, else back to ready; a single
+    // Zufallsfrage of the flow ends the quiz with it.
+    void _teacherWeiter(uint32_t now) {
+        if (_planCount) return _planGo(now);
+        if (_quizOn && !_quizOnce) return _quizNext(now);
         _toReady(now, false);
         if (_quizOnce) _quizStop(now);
     }
@@ -1121,11 +1191,22 @@ class HubGame : public game::Bridge::Listener {
     // without a flow Buzz asks the question offered or starts the kind of
     // round offered, Left and Right offer another.
     void _readyKey(game::Key k, uint32_t now) {
-        const bool flow = _planCount && !(_quizOn && !_quizOnce);
-        if (k == game::Key::Buzz) return flow ? _planGo(now) : _openOffer(now);
-        if (k != game::Key::Left && k != game::Key::Right) return;
-        if (flow) return _planTurn(k == game::Key::Right);
-        _stepOffer(k == game::Key::Right ? 1 : -1);
+        PresenterCtx c = _presenterCtx();
+        c.stage = PresenterStage::Ready;
+        switch (presenterDo(c, k)) {
+            case PresenterDo::PlanGo:
+                return _planGo(now);
+            case PresenterDo::PlanSkip:
+                return _planTurn(true);
+            case PresenterDo::PlanBack:
+                return _planTurn(false);
+            case PresenterDo::Offer:
+                return _openOffer(now);
+            case PresenterDo::OfferStep:
+                return _stepOffer(k == game::Key::Right ? 1 : -1);
+            default:
+                return;
+        }
     }
 
     void _stepOffer(int8_t step) {

@@ -2015,6 +2015,9 @@ void loop() {
             if (figures > game::kPickMaxCount) figures = game::kPickMaxCount;
             hubGame.setFigures((uint8_t)figures, display::HubUi::pickCols(figures));
             game::Bridge& bm = gameSession.bridgeMut();
+            // The card's key colours (stil.json "tasten"): every session of
+            // this hub sends them to its devices.
+            bm.setKeyColors(hubLook->keyLed());
             for (uint16_t a = 1; a <= hubLook->figureCount() && a <= game::kMaxAvatar; a++) {
                 const display::HubLook::Figure* f = hubLook->figure(a);
                 if (!f) continue;
@@ -2059,6 +2062,8 @@ void loop() {
         if (!hubView.roundQ) hubView.roundQ = hubLink->question(hubView.round);
         hubView.roundPoll = hubView.type == game::RoundType::Choice && !hubView.leads &&
                             hubLink->poll(hubView.round);
+        // The console's Abstimmung has no right answer either (Presenter-Zeile).
+        if (hubView.roundPoll) hubView.presenter.vote = true;
         // Who is on the cable, the SD card and the session log (Einstellungen,
         // header).
         strlcpy(hubView.linkClient, gameSession.link()->client(), sizeof(hubView.linkClient));

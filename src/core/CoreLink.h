@@ -41,6 +41,8 @@ inline bool moduleOfType(uint8_t type, Module& out) {
         case 62:  // QuizMarks
         case 64:  // QuizLooks
         case 66:  // HubSync
+        case 67:  // QuizPalette
+        case 68:  // QuizKeyColors
             out = Module::Quiz;
             return true;
         case 44:  // FleetStatus

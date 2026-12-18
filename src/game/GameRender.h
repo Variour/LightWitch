@@ -36,7 +36,7 @@ inline uint8_t logicalLed(Lage l, Key logical) {
 // minus), right blue, left yellow; enter (answer 5) rose. At full level the
 // four draw about 60 mA together (12 mA per channel at 255, Buzzerboard
 // hardware/README.md current budget), well inside the 300 mA LED cap.
-inline Rgb directionRgb(Key logical) {
+inline Rgb builtInDirectionRgb(Key logical) {
     switch (logical) {
         case Key::Up:
             return colorRgb(Color::Green);
@@ -51,6 +51,42 @@ inline Rgb directionRgb(Key logical) {
         default:
             return {0, 0, 0};
     }
+}
+
+// The key colours of the session the device draws (QuizKeyColors, the hub's
+// design), copied from the participant at the start of each frame
+// (renderParticipantState()). Five keys in white at full level stay inside
+// the LED cap too (15 channels at 12 mA).
+inline Participant::KeyColors& sessionKeyColors() {
+    static Participant::KeyColors k;
+    return k;
+}
+
+// Slot of a logical key in QuizKeyColors (up, right, down, left, enter), -1
+// for any other key.
+inline int8_t keyColorSlot(Key logical) {
+    switch (logical) {
+        case Key::Up:
+            return 0;
+        case Key::Right:
+            return 1;
+        case Key::Down:
+            return 2;
+        case Key::Left:
+            return 3;
+        case Key::Enter:
+            return 4;
+        default:
+            return -1;
+    }
+}
+
+// A direction's colour: the session's when it brought its own, else the
+// built-in one.
+inline Rgb directionRgb(Key logical) {
+    const Participant::KeyColors& k = sessionKeyColors();
+    int8_t i = keyColorSlot(logical);
+    return k.set && i >= 0 ? k.rgb[i] : builtInDirectionRgb(logical);
 }
 
 // A key that takes input in an open round, without an answer colour.
@@ -860,15 +896,23 @@ inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
 // no round. The keys that act at the hub light white: Buzz, and Left and
 // Right between rounds (another question), the centre key in a round (one
 // stage back); in a choice the answer keys too, in their colours (they mark,
-// set, change or take out the right answer, #589). Each press flashes the
-// column for kTeacherPressShowMs.
+// set, change or take out the right answer, #589). A closed Schnellrunde
+// waiting for Ja or Nein lights Up green and Down red instead of Buzz
+// (owner, 2026-12-18). Each press flashes the column for kTeacherPressShowMs.
 inline void renderTeacherKeys(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     auto lit = [&](Key k, Rgb c) {
         if (kZones.keyLed(k) != kNoLed) px[kZones.keyLed(k)] = c;
     };
     bool ready = !r.known || r.type == RoundType::Idle;
-    lit(Key::Buzz, freeKeyRgb());
+    bool judge = !ready && r.type == RoundType::Race && !r.raise && r.phase == Phase::Closed &&
+                 r.answering && !(r.winner && !r.winnerWrong);
+    if (judge) {
+        lit(Key::Up, freeAnswerRgb(Key::Up));
+        lit(Key::Down, freeAnswerRgb(Key::Down));
+    } else {
+        lit(Key::Buzz, freeKeyRgb());
+    }
     if (ready) {
         lit(Key::Left, freeKeyRgb());
         lit(Key::Right, freeKeyRgb());
@@ -1085,6 +1129,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                                    Rgb* faint = nullptr) {
     if (calm) *calm = false;
     if (centre) *centre = false;
+    sessionKeyColors() = p.keyColors();
     allOff(kZones, px);
     using S = Participant::State;
     if (p.state() == S::Joining) {

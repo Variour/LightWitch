@@ -48,6 +48,8 @@ static constexpr uint8_t kMsgQuizTilt = 65;
 static constexpr uint8_t kMsgHubSync = 66;
 // The colours of a scale round with colours of its own:
 static constexpr uint8_t kMsgQuizPalette = 67;
+// The LED colours of the answer keys (the hub's design, stil.json "tasten"):
+static constexpr uint8_t kMsgQuizKeyColors = 68;
 
 struct __attribute__((packed)) QuizHeader {
     uint8_t type;
@@ -417,6 +419,19 @@ inline size_t paletteFrameLen(const QuizPaletteMsg& m) {
     return kQuizPaletteHeadLen + (size_t)(m.count <= kScaleMaxSteps ? m.count : kScaleMaxSteps) * 3;
 }
 
+// Bridge -> devices, with the companions of each QuizState while the bridge
+// has key colours (Bridge::setKeyColors; the hub takes them from stil.json
+// "tasten"): the LED colour of each answer key in the order up, right, down,
+// left, enter (kKeyColorOrder). A device shows the built-in colours
+// (directionRgb()) until they arrive and again after the session.
+static constexpr uint8_t kKeyColorCount = 5;
+struct __attribute__((packed)) QuizKeyColorsMsg {
+    QuizHeader h;
+    uint16_t session;
+    uint8_t rgb[kKeyColorCount][3];
+};
+static_assert(sizeof(QuizKeyColorsMsg) == 29, "QuizKeyColorsMsg layout");
+
 inline uint8_t showLayerCount(const uint8_t* count) {
     uint8_t n = 0;
     for (uint8_t s = 0; s < kShowStates; s++) n = (uint8_t)(n + count[s]);
@@ -723,6 +738,15 @@ static constexpr uint8_t kHubSetPoll = 1 << 7;     // the console's round is an 
 // HubStateMsg set2: Töne of the hub's session, a game::Tones in bits 0-1
 // plus one (0 = not sent).
 static constexpr uint8_t kHubSet2Tones = 0x03;
+// Since 2026-12-17, for the Presenter-Zeile of a Tutor-Hub
+// (display::PresenterCtx): what Buzz of the Presenter-Buzzer starts while
+// ready in bits 2-3 (display::PresenterReady), more than one step in Ablauf
+// in bit 4, the kind of round offered in bits 5-7 (display::HubPreset).
+static constexpr uint8_t kHubSet2ReadyShift = 2;
+static constexpr uint8_t kHubSet2Ready = 3 << kHubSet2ReadyShift;
+static constexpr uint8_t kHubSet2FlowMore = 1 << 4;
+static constexpr uint8_t kHubSet2OfferShift = 5;
+static constexpr uint8_t kHubSet2Offer = 7 << kHubSet2OfferShift;
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
@@ -867,7 +891,8 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizDirectMsg) <= kMaxFrameLen && sizeof(QuizRawMsg) <= kMaxFrameLen &&
                   sizeof(QuizLocalMsg) <= kMaxFrameLen && sizeof(QuizMarksMsg) <= kMaxFrameLen &&
                   sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen &&
-                  sizeof(QuizPaletteMsg) <= kMaxFrameLen,
+                  sizeof(QuizPaletteMsg) <= kMaxFrameLen &&
+                  sizeof(QuizKeyColorsMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(HubStateMsg) <= kMaxFrameLen && sizeof(HubMembersMsg) <= kMaxFrameLen &&
@@ -879,7 +904,8 @@ inline bool isQuizType(uint8_t type) {
            type == kMsgQuizRules || type == kMsgQuizTeacher || type == kMsgQuizLive ||
            (type >= kMsgQuizShow && type <= kMsgQuizRaw) || type == kMsgQuizLocal ||
            type == kMsgQuizMarks || type == kMsgQuizSound || type == kMsgQuizLooks ||
-           type == kMsgQuizTilt || type == kMsgHubSync || type == kMsgQuizPalette;
+           type == kMsgQuizTilt || type == kMsgHubSync || type == kMsgQuizPalette ||
+           type == kMsgQuizKeyColors;
 }
 
 // Framing: the length of the part of a frame this firmware knows, 0 when
@@ -991,6 +1017,8 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
             uint8_t count = d[offsetof(QuizPaletteMsg, count)];
             return count <= kScaleMaxSteps ? kQuizPaletteHeadLen + (size_t)count * 3 : 0;
         }
+        case kMsgQuizKeyColors:
+            return sizeof(QuizKeyColorsMsg);
         case kMsgQuizTilt: {
             if (len < sizeof(QuizTiltMsg)) return 0;
             int8_t x = (int8_t)d[offsetof(QuizTiltMsg, x)], y = (int8_t)d[offsetof(QuizTiltMsg, y)];

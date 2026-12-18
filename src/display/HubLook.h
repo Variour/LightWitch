@@ -16,7 +16,7 @@ namespace display {
 // figures (colour and pictogram per number). See docs/hub.md, "Look and
 // figures from the SD card".
 //
-//   /stil/stil.json          colours of the screen and hub names (hub-stil/1)
+//   /stil/stil.json          colours of the screen and the keys, hub names (hub-stil/1)
 //   /stil/logo.bin           logo for the header
 //   /figuren/figuren.json    colour, ink and LED look per figure (buzzer-figuren-sd/1)
 //   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
@@ -29,6 +29,9 @@ class HubLook {
     static constexpr uint8_t kMaxNames = 64;
     static constexpr uint16_t kLogoMaxW[2] = {280, 60};
     static constexpr uint16_t kLogoMaxH[2] = {120, 30};
+    // The keys in stil.json "tasten": up, right, down, left, enter.
+    static constexpr uint8_t kKeyCount = 5;
+    using KeyRgb = uint8_t[3];
 
     // The screen's colours, in the order of kColourKeys.
     enum Colour : uint8_t {
@@ -76,8 +79,10 @@ class HubLook {
         _loadStyle(*fs);
         _loadLogo(*fs);
         _loadFigures(*fs);
-        Logger::i("[look] %u colours, %u names, %u logos, %u figures, %u icon sizes",
-                  _colourCount(), _nameCount, _logoCount, _figureCount, _sizeCount);
+        Logger::i(
+            "[look] %u colours, key colours %s, %u names, %u logos, %u figures, %u icon sizes",
+            _colourCount(), _keyLedSet ? "yes" : "no", _nameCount, _logoCount, _figureCount,
+            _sizeCount);
         _gen++;
     }
 
@@ -88,6 +93,18 @@ class HubLook {
     bool colour(uint8_t i, uint16_t& out) const {
         if (i >= kColourCount || !(_colourSet & (1u << i))) return false;
         out = _colours[i];
+        return true;
+    }
+
+    // The keys' LED colours on the devices (stil.json "tasten" "led"), up,
+    // right, down, left, enter; nullptr unless the card gives all five.
+    const KeyRgb* keyLed() const { return _keyLedSet ? _keyLed : nullptr; }
+
+    // The card's screen colour of key i (stil.json "tasten" "anzeige", same
+    // order); false: the firmware's own.
+    bool keyColour(uint8_t i, uint16_t& out) const {
+        if (i >= kKeyCount || !(_keyScreenSet & (1u << i))) return false;
+        out = _keyScreen[i];
         return true;
     }
 
@@ -129,6 +146,8 @@ class HubLook {
     static constexpr const char* kColourKeys[kColourCount] = {
         "hintergrund", "flaeche", "linie", "linie2",  "text",   "text2",   "gedaempft",
         "grau",        "akzent",  "tinte", "richtig", "falsch", "richtig2"};
+    static constexpr const char* kKeyKeys[kKeyCount] = {"hoch", "rechts", "runter", "links",
+                                                        "mitte"};
 
     struct Size {
         uint8_t d;
@@ -142,6 +161,10 @@ class HubLook {
     uint16_t _gen = 0;
     uint16_t _colours[kColourCount] = {};
     uint16_t _colourSet = 0;
+    uint8_t _keyLed[kKeyCount][3] = {};
+    bool _keyLedSet = false;
+    uint16_t _keyScreen[kKeyCount] = {};
+    uint8_t _keyScreenSet = 0;
     char _names[kMaxNames][hubname::kMax + 1] = {};
     const char* _namePtrs[kMaxNames] = {};
     uint8_t _nameCount = 0;
@@ -165,11 +188,19 @@ class HubLook {
 
     // "#rrggbb"; false for anything else.
     static bool _hex(const char* s, uint16_t& out) {
+        uint8_t rgb[3];
+        if (!_hexRgb(s, rgb)) return false;
+        out = _rgb565(rgb[0], rgb[1], rgb[2]);
+        return true;
+    }
+    static bool _hexRgb(const char* s, uint8_t* rgb) {
         if (!s || s[0] != '#' || strlen(s) != 7) return false;
         char* end = nullptr;
         unsigned long v = strtoul(s + 1, &end, 16);
         if (!end || *end) return false;
-        out = _rgb565((uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v);
+        rgb[0] = (uint8_t)(v >> 16);
+        rgb[1] = (uint8_t)(v >> 8);
+        rgb[2] = (uint8_t)v;
         return true;
     }
 
@@ -181,6 +212,8 @@ class HubLook {
 
     void _clear() {
         _colourSet = 0;
+        _keyLedSet = false;
+        _keyScreenSet = 0;
         _nameCount = 0;
         for (uint8_t i = 0; i < _logoCount; i++) heap_caps_free((void*)_logos[i].px);
         _logoCount = 0;
@@ -228,6 +261,16 @@ class HubLook {
         JsonObjectConst c = doc["farben"];
         for (uint8_t i = 0; i < kColourCount; i++)
             if (_hex(c[kColourKeys[i]] | "", _colours[i])) _colourSet |= 1u << i;
+        JsonObjectConst led = doc["tasten"]["led"];
+        JsonObjectConst screen = doc["tasten"]["anzeige"];
+        uint8_t ledSet = 0;
+        for (uint8_t i = 0; i < kKeyCount; i++) {
+            if (_hexRgb(led[kKeyKeys[i]] | "", _keyLed[i])) ledSet |= 1u << i;
+            if (_hex(screen[kKeyKeys[i]] | "", _keyScreen[i])) _keyScreenSet |= 1u << i;
+        }
+        _keyLedSet = ledSet == (1u << kKeyCount) - 1;
+        if (ledSet && !_keyLedSet)
+            Logger::w("[look] /stil/stil.json: tasten.led needs all five keys");
         for (JsonVariantConst v : doc["namen"].as<JsonArrayConst>()) {
             const char* n = v | "";
             if (_nameCount >= kMaxNames || !hubname::valid(n)) continue;

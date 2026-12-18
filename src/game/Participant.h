@@ -282,6 +282,8 @@ class Participant {
                     _onShow(d, len);
                 else if (h.type == kMsgQuizPalette)
                     _onPalette(d, len);
+                else if (h.type == kMsgQuizKeyColors)
+                    _onKeyColors(d, len);
                 else if (h.type == kMsgQuizScene)
                     _onScene(d, len);
                 else if (h.type == kMsgQuizEffect)
@@ -878,6 +880,15 @@ class Participant {
         return count ? &_show.layers[from] : nullptr;
     }
 
+    // The answer keys' LED colours of the session (QuizKeyColors), in the
+    // order up, right, down, left, enter. set false: the built-in colours
+    // (GameRender.h directionRgb()); a new session starts with them.
+    struct KeyColors {
+        bool set = false;
+        Rgb rgb[kKeyColorCount] = {};
+    };
+    const KeyColors& keyColors() const { return _keyColors; }
+
     // The colour of value idx (0 = min) of the running scale: the round's
     // own colour once its QuizPalette arrived, else the default colour
     // (scaleDefaultRgb()).
@@ -1069,6 +1080,7 @@ class Participant {
     bool _showKnown = false;
     QuizPaletteMsg _palette{};  // the last QuizPalette frame
     bool _paletteKnown = false;
+    KeyColors _keyColors{};  // the last QuizKeyColors frame of the session
     ShowLayer _look[kShowLayersMax] = {};
     uint8_t _lookCount = 0;
     bool _lookKnown = false;  // _lookGen holds the newest look taken
@@ -1179,6 +1191,7 @@ class Participant {
         memset(_invites, 0, sizeof(_invites));
         _naming = Naming::None;
         _reviewCount = 0;
+        _keyColors = KeyColors{};
         _tune(channel);
         _lastGatewayMs = now;
         _startJoin(pressed, /*rejoin=*/false, now);
@@ -1542,6 +1555,14 @@ class Participant {
         if (!decodeFrame(d, len, kMsgQuizPalette, m)) return;
         _palette = m;
         _paletteKnown = true;
+    }
+
+    void _onKeyColors(const uint8_t* d, size_t len) {
+        QuizKeyColorsMsg m;
+        if (!decodeFrame(d, len, kMsgQuizKeyColors, m)) return;
+        for (uint8_t i = 0; i < kKeyColorCount; i++)
+            _keyColors.rgb[i] = {m.rgb[i][0], m.rgb[i][1], m.rgb[i][2]};
+        _keyColors.set = true;
     }
 
     // A scene or effect frame names this device: kTargetAll (every device

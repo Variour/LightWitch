@@ -976,6 +976,19 @@ class Bridge {
     }
     uint8_t roomColor() const { return _roomColor; }
     uint16_t roomTag() const { return _roomTag; }
+    // The answer keys' LED colours the members show (the hub's design,
+    // stil.json "tasten"), in the order up, right, down, left, enter; the
+    // companions of each QuizState carry them (QuizKeyColors). nullptr: no
+    // frame, the devices keep their built-in colours. They stay for every
+    // later session, as the room colour does.
+    void setKeyColors(const uint8_t (*rgb)[3]) {
+        bool on = rgb != nullptr;
+        if (on == _keyColorsOn && (!on || memcmp(_keyColors, rgb, sizeof(_keyColors)) == 0)) return;
+        _keyColorsOn = on;
+        if (on) memcpy(_keyColors, rgb, sizeof(_keyColors));
+        _companionsDue = true;
+    }
+    bool keyColorsSet() const { return _keyColorsOn; }
     uint8_t channel() const { return _pendingChannel ? _pendingChannel : _channel; }
     uint16_t fleet() const { return _fleet; }
     bool login() const { return _login; }
@@ -1236,6 +1249,8 @@ class Bridge {
     uint16_t _msgId = 0;
     uint8_t _roomColor = 0;
     uint16_t _roomTag = 0;
+    bool _keyColorsOn = false;
+    uint8_t _keyColors[kKeyColorCount][3] = {};
     QuizSoundMsg _sound{};  // the sound going out (kSoundRepeats times)
     uint8_t _soundSeq = 0;
     uint8_t _soundLeft = 0;
@@ -1499,6 +1514,15 @@ class Bridge {
         _send(&pm, paletteFrameLen(pm));
     }
 
+    // The answer keys' colours (setKeyColors()).
+    void _sendKeyColors() {
+        QuizKeyColorsMsg km{};
+        _fillHeader(km.h, kMsgQuizKeyColors);
+        km.session = _session;
+        memcpy(km.rgb, _keyColors, sizeof(km.rgb));
+        _send(&km, sizeof(km));
+    }
+
     // After each QuizState: the devices in direct mode, a share of their
     // pictures, every beat and hold; with companions also the round's
     // display rules and every scene look.
@@ -1726,6 +1750,7 @@ class Bridge {
             _send(&rm, sizeof(rm));
         }
         if ((_round.look & kScaleOwnColors) && companions) _sendPalette();
+        if (_keyColorsOn && companions) _sendKeyColors();
         _sendScenes(now, companions);
 
         _lastStateAt = now;
