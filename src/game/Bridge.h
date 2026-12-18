@@ -192,13 +192,13 @@ class Bridge {
         uint8_t map[kTargetBytes] = {};
     };
 
-    // A key edge, an orientation change or a rated press of a device in
-    // direct mode (QuizRaw), waiting for its USB line.
+    // A key edge, an orientation change, a rated press or counted presses
+    // of a device in direct mode (QuizRaw), waiting for its USB line.
     struct RawEvent {
         uint16_t n;
         RawKind kind;
         uint8_t key;     // Key of an edge or a press
-        uint8_t value;   // Key: 1 down, 0 up; Lage: the Lage; Beat: BeatRating
+        uint8_t value;   // Key: 1 down, 0 up; Lage: the Lage; Beat: BeatRating; Count: presses
         int16_t offset;  // Beat: ms from the full moment
         uint16_t beat;   // Beat: the full moment
         uint16_t period;
@@ -832,6 +832,17 @@ class Bridge {
         return Err::None;
     }
 
+    // Counting of device n in direct mode: it counts the presses of its buzz
+    // key after the first and reports their number every kCountReportMs.
+    Err count(uint16_t n, bool on, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        Direct* d = _findDirect(n);
+        if (!d) return Err::BadPhase;
+        d->counting = on;
+        _localChanged(*d, now);
+        return Err::None;
+    }
+
     // The tilt of device n in direct mode: hz kTiltHzMin-kTiltHzMax, 0 ends
     // it. The device zeroes when the tilt starts or with zero. Full: already
     // kTiltDevicesMax devices with tilt.
@@ -1330,6 +1341,7 @@ class Bridge {
         bool pending;          // its picture waits to go out at once
         QuizLedsMsg leds;      // header filled at send
         LocalEntry local;      // its beat, hold and tilt
+        bool counting;         // it counts its buzz presses (QuizLocal list)
         uint8_t localLeft;     // sends of a new beat, hold or tilt still to go
         uint32_t localNextAt;  // the next of them
         int8_t tiltX, tiltY;   // its newest tilt report
@@ -1455,8 +1467,9 @@ class Bridge {
         if (_directCount) _ledsNext = (uint8_t)((_ledsNext + kLedsPerState) % _directCount);
     }
 
-    static bool _hasLocal(const LocalEntry& e) {
-        return e.period != 0 || e.holdKey != kNoHoldKey || e.tiltHz != 0;
+    static bool _hasLocal(const Direct& d) {
+        const LocalEntry& e = d.local;
+        return e.period != 0 || e.holdKey != kNoHoldKey || e.tiltHz != 0 || d.counting;
     }
 
     uint8_t _tiltCount() const {
@@ -1483,26 +1496,30 @@ class Bridge {
         if (!_offChannel) _serviceLocal(now);
     }
 
-    // Beats and holds in frames of kLocalPerFrame entries: the new ones
-    // that are due (all: every one that runs, after a QuizState).
+    // Beats, holds, tilts and counting in frames of kLocalPerFrame entries:
+    // the new ones that are due (all: every one that runs, after a
+    // QuizState).
     void _serviceLocal(uint32_t now, bool all = false) {
         QuizLocalMsg m{};
+        uint16_t counting = 0;  // bit i: entries[i] counts
         for (uint8_t i = 0; i <= _directCount; i++) {
             if (i < _directCount) {
                 Direct& d = _directs[i];
                 bool due = d.localLeft > 0 && (int32_t)(now - d.localNextAt) >= 0;
-                if (!due && !(all && _hasLocal(d.local))) continue;
+                if (!due && !(all && _hasLocal(d))) continue;
                 if (due) {
                     d.localLeft--;
                     d.localNextAt = now + kLocalRepeatMs;
                 }
+                if (d.counting) counting |= (uint16_t)(1u << m.count);
                 m.entries[m.count++] = d.local;
             }
             if (m.count == kLocalPerFrame || (i == _directCount && m.count > 0)) {
                 _fillHeader(m.h, kMsgQuizLocal);
                 m.session = _session;
-                _send(&m, localFrameLen(m));
+                _send(&m, localFrameWithCounting(m, counting));
                 m.count = 0;
+                counting = 0;
             }
         }
     }
@@ -1953,6 +1970,9 @@ class Bridge {
                     break;
                 case RawKind::Beat:
                     ok = e.key < (uint8_t)Key::Power && e.value < kBeatRatings && e.beat != 0;
+                    break;
+                case RawKind::Count:
+                    ok = e.key < (uint8_t)Key::Power && e.value != 0;
                     break;
                 default:
                     break;

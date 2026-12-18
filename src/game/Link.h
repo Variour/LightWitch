@@ -607,9 +607,9 @@ class Link : public Bridge::Listener {
         return true;
     }
 
-    // One `raw` line per key edge, one `sensor` line per orientation change
-    // and one `timing` line per rated press of a device in direct mode, in
-    // order.
+    // One `raw` line per key edge, one `sensor` line per orientation change,
+    // one `timing` line per rated press and one `count` line per report of
+    // counted presses of a device in direct mode, in order.
     bool _flushRaw() {
         static constexpr const char* kRatingNames[] = {"perfect", "good", "miss", "double"};
         char line[kEventLineMax];
@@ -626,6 +626,11 @@ class Link : public Bridge::Listener {
                                "\"offset\":%d,\"period\":%u,\"rating\":\"%s\",\"beat\":%u}\n",
                                e.n, kKeyNames[e.key], (int)e.offset, e.period,
                                kRatingNames[e.value], e.beat);
+            else if (e.kind == RawKind::Count)
+                len = snprintf(line, sizeof(line),
+                               "{\"ns\":\"game\",\"ev\":\"count\",\"n\":%u,\"key\":\"%s\","
+                               "\"presses\":%u}\n",
+                               e.n, kKeyNames[e.key], e.value);
             else
                 len = snprintf(line, sizeof(line),
                                "{\"ns\":\"game\",\"ev\":\"raw\",\"n\":%u,\"key\":\"%s\","
@@ -1049,6 +1054,8 @@ class Link : public Bridge::Listener {
             caps.add("scene");
             caps.add("beat");
             caps.add("tilt");
+            // "count": `game count`, the event `count` (2026-12-18).
+            caps.add("count");
             // "sound": `game sound` for the devices with a piezo (2026-12-08).
             caps.add("sound");
             // "latejoin": login may stay open for the whole session; rounds
@@ -1135,13 +1142,15 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "beat") == 0) return _cmdBeat(o, id, now);
         if (strcmp(cmd, "hold") == 0) return _cmdHold(o, id, now);
         if (strcmp(cmd, "tilt") == 0) return _cmdTilt(o, id, now);
+        if (strcmp(cmd, "count") == 0) return _cmdCount(o, id, now);
         if (strcmp(cmd, "sound") == 0) return _cmdSound(o, id, now);
         if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
         if (strcmp(cmd, "role") == 0) return _cmdRole(o, id);
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
-        _error(id, "unknown_cmd", "game", cmd, nullptr,
-               "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, scene, effect, direct, leds, beat, hold, tilt, sound, avatar, looks");
+        _error(
+            id, "unknown_cmd", "game", cmd, nullptr,
+            "game commands: session, end, admit, release, round, number, answering, countdown, "
+            "review, scene, effect, direct, leds, beat, hold, tilt, count, sound, avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -2349,6 +2358,17 @@ class Link : public Bridge::Listener {
             return _badField(id, "tilt", "zero", "zero must be a boolean");
         bool z = zero.is<bool>() && zero.as<bool>();
         _localReply(_bridge->tilt((uint16_t)n, (uint8_t)hz, z, now), id, "tilt", n);
+    }
+
+    // Counting of a device in direct mode on or off. Replies only to a line
+    // with an id.
+    void _cmdCount(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long n;
+        if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
+            return _badField(id, "count", "n", "n must be 1-999");
+        JsonVariantConst on = o["on"];
+        if (!on.is<bool>()) return _badField(id, "count", "on", "on must be a boolean");
+        _localReply(_bridge->count((uint16_t)n, on.as<bool>(), now), id, "count", n);
     }
 
     void _localReply(Bridge::Err e, const ReqId& id, const char* cmd, long long n) {

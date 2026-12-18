@@ -533,10 +533,11 @@ struct __attribute__((packed)) QuizLedsMsg {
 };
 static_assert(sizeof(QuizLedsMsg) == 121, "QuizLedsMsg layout");
 
-// What a QuizRawEvent reports: a key edge, an orientation change, or a press
-// rated against the beat (QuizLocal).
-enum class RawKind : uint8_t { Key, Lage, Beat };
-static constexpr uint8_t kRawKinds = 3;
+// What a QuizRawEvent reports: a key edge, an orientation change, a press
+// rated against the beat (QuizLocal), or the number of presses the device
+// counted (QuizLocal list entry counting).
+enum class RawKind : uint8_t { Key, Lage, Beat, Count };
+static constexpr uint8_t kRawKinds = 4;
 
 // The rating of a press of the beat: within `perfect` or `good` of its full
 // moment, further off, or a further press of the same full moment.
@@ -546,8 +547,9 @@ static constexpr uint8_t kBeatRatings = 4;
 struct __attribute__((packed)) QuizRawEvent {
     uint8_t seq;      // per device, on across direct modes: 1-255, after 255 comes 1
     uint8_t kind;     // RawKind
-    uint8_t key;      // Key (physical) of an edge or a press of the beat; 0 for Lage
-    uint8_t value;    // Key: 1 down, 0 up; Lage: the accepted Lage; Beat: BeatRating
+    uint8_t key;      // Key (physical) of an edge, a press or counted presses; 0 for Lage
+    uint8_t value;    // Key: 1 down, 0 up; Lage: the accepted Lage; Beat: BeatRating;
+                      // Count: the presses since the last report, 1-255
     int16_t offset;   // Beat: ms from its full moment, negative = early; else 0
     uint16_t beat;    // Beat: that full moment, from 1 since the beat (re)started; else 0
     uint16_t period;  // Beat: ms of the period that ended in that full moment; else 0
@@ -596,17 +598,26 @@ static_assert(sizeof(LocalEntry) == 23, "LocalEntry layout");
 
 static constexpr uint8_t kLocalPerFrame = 9;
 
-// Bridge -> devices in direct mode: beats and holds, a new one at once
-// (kLocalRepeats times), every one after each QuizState.
+// After the entries of QuizLocal comes a list of `type`, `len`, value
+// (docs/protocol.md, "Modules"); receivers skip types they do not know.
+// counting: a uint16_t, bit i = the device of entries[i] counts the presses
+// of its buzz key (link `game count`, kCountReportMs). A frame without it:
+// nobody counts.
+static constexpr uint8_t kLocalListCounting = 1;
+static constexpr size_t kLocalCountingLen = 4;  // type, len and the value
+
+// Bridge -> devices in direct mode: beats, holds, tilts and counting, a new
+// one at once (kLocalRepeats times), every one after each QuizState.
 struct __attribute__((packed)) QuizLocalMsg {
     QuizHeader h;
     uint16_t session;
     uint8_t count;  // 1-kLocalPerFrame
     LocalEntry entries[kLocalPerFrame];
+    uint8_t list[kLocalCountingLen];  // room for the list after a full frame
 };
 static constexpr size_t kQuizLocalHeadLen = offsetof(QuizLocalMsg, entries);
 static_assert(kQuizLocalHeadLen == 15, "QuizLocalMsg layout");
-static_assert(sizeof(QuizLocalMsg) == 222, "QuizLocalMsg layout");
+static_assert(sizeof(QuizLocalMsg) == 226, "QuizLocalMsg layout");
 
 // Device in direct mode with tilt -> bridge: how far it leans from its zero
 // posture, once per report (a lost one is replaced by the next).
@@ -1095,6 +1106,33 @@ inline size_t rawFrameLen(const QuizRawMsg& m) {
 }
 inline size_t localFrameLen(const QuizLocalMsg& m) {
     return kQuizLocalHeadLen + (size_t)m.count * sizeof(LocalEntry);
+}
+
+// Writes the list entry counting after the entries of m when a bit is set;
+// returns the frame's length on air.
+inline size_t localFrameWithCounting(QuizLocalMsg& m, uint16_t counting) {
+    size_t len = localFrameLen(m);
+    if (!counting) return len;
+    uint8_t* p = (uint8_t*)&m + len;
+    p[0] = kLocalListCounting;
+    p[1] = sizeof(counting);
+    memcpy(p + 2, &counting, sizeof(counting));
+    return len + kLocalCountingLen;
+}
+
+// The list entry counting of a valid QuizLocal frame d of len bytes; 0
+// without one.
+inline uint16_t localCounting(const uint8_t* d, size_t len) {
+    size_t at = kQuizLocalHeadLen + (size_t)d[offsetof(QuizLocalMsg, count)] * sizeof(LocalEntry);
+    while (at + 2 <= len && at + 2 + d[at + 1] <= len) {
+        if (d[at] == kLocalListCounting && d[at + 1] >= 2) {
+            uint16_t bits;
+            memcpy(&bits, d + at + 2, sizeof(bits));
+            return bits;
+        }
+        at += 2 + (size_t)d[at + 1];
+    }
+    return 0;
 }
 
 inline void setKeyColor(uint8_t* keyColor, uint8_t key, uint8_t color) {
