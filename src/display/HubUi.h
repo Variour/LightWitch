@@ -8471,7 +8471,7 @@ class HubUi {
     // A key's mark before its label (docs/glossary.md, Pictures): the
     // Großer Knopf white, the keys as caps in their colour, the Kreuz a
     // plus. Size s, centred on cx/cy.
-    enum class KeyMark : uint8_t { Buzz, Mitte, Left, Right, Cross };
+    enum class KeyMark : uint8_t { Buzz, Mitte, Left, Right, Cross, Up, Down };
     void _keyMark(int16_t cx, int16_t cy, int16_t s, KeyMark m) {
         const uint16_t glyph = hex565(0x1d1e26);
         const int16_t h = s / 2;
@@ -8486,10 +8486,22 @@ class HubUi {
                 _mitte(cx, cy, s * 0.78f, glyph);
                 break;
             case KeyMark::Left:
-            case KeyMark::Right: {
-                const uint8_t d = m == KeyMark::Left ? 3 : 1;
+            case KeyMark::Right:
+            case KeyMark::Up:
+            case KeyMark::Down: {
+                const uint8_t d = m == KeyMark::Up      ? 0
+                                  : m == KeyMark::Right ? 1
+                                  : m == KeyMark::Down  ? 2
+                                                        : 3;
+                const float o = s * 0.24f;
                 _frame->fillRoundRect(cx - h, cy - h, s, s, 3, kKeyCol[d]);
-                _tri(cx + (d == 1 ? 1 : -1) * s * 0.24f, cy, d, s * 0.35f, glyph);
+                _tri(cx + (d == 1   ? o
+                           : d == 3 ? -o
+                                    : 0),
+                     cy + (d == 2   ? o
+                           : d == 0 ? -o
+                                    : 0),
+                     d, s * 0.35f, glyph);
                 break;
             }
             default:
@@ -8558,6 +8570,10 @@ class HubUi {
                 return "Öffnen";
             case PresenterDo::Unresolve:
                 return "Zurücknehmen";
+            case PresenterDo::RateRight:
+                return "Ja";
+            case PresenterDo::RateWrong:
+                return "Nein";
             default:
                 return "";
         }
@@ -8588,7 +8604,8 @@ class HubUi {
             if (draw) _crossMark(x + 8, cy, 17, h.keys);
             return 16;
         }
-        static const Key kKeys[4] = {Key::Buzz, Key::Enter, Key::Left, Key::Right};
+        static const Key kKeys[6] = {Key::Buzz,  Key::Enter, Key::Left,
+                                     Key::Right, Key::Up,    Key::Down};
         int16_t w = 0;
         for (Key k : kKeys) {
             if (!(h.keys & presenterKeyBit(k))) continue;
@@ -8598,6 +8615,8 @@ class HubUi {
                 _keyMark(x + w + s / 2, cy, s,
                          k == Key::Enter  ? KeyMark::Mitte
                          : k == Key::Left ? KeyMark::Left
+                         : k == Key::Up   ? KeyMark::Up
+                         : k == Key::Down ? KeyMark::Down
                                           : KeyMark::Right);
             w += s + 3;
         }
@@ -8691,10 +8710,9 @@ class HubUi {
             {KeyMark::Buzz, "Großer Knopf",
              "Wie der gelbe Knopf am Hub: stellen, schließen, weiter"},
             {KeyMark::Mitte, "Mitte", "Einen Schritt zurück"},
-            {KeyMark::Right, "Links, Rechts",
-             "Im Ablauf zurück oder überspringen, sonst andere Frage oder Rundenart"},
-            {KeyMark::Cross, "Kreuz bei Auswahl",
-             "Antwort ankreuzen, nach dem Schließen die richtige"},
+            {KeyMark::Right, "Links, Rechts", "Zurück, überspringen oder eine andere Frage"},
+            {KeyMark::Cross, "Kreuz",
+             "Die richtige Antwort, in der Schnellrunde oben Ja und unten Nein"},
         };
         int16_t y = py;
         for (const Row& r : kRows) {

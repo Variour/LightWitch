@@ -31,6 +31,8 @@ enum class PresenterDo : uint8_t {
                 // Zufallsquiz's next question, else Bereit
     Unresolve,  // resolved: the result goes, closed again
     Change,     // resolved: that answer right instead, the right one again takes it back
+    RateRight,  // Schnellrunde: the one asked is right (Ja)
+    RateWrong,  // Schnellrunde: the one asked is wrong (Nein), the next fastest's turn
     // With a console the held keys are the console's (usb-link.md,
     // "Presenter-Buzzer"); the hub leaves the presses alone.
     Next,  // the console's next step
@@ -57,6 +59,7 @@ struct PresenterCtx {
     bool vote = false;      // an Abstimmung: it has no right answer
     bool catalog = false;   // the Zufallsfrage asked from the catalog
     bool pending = false;   // the round waits to start
+    bool judge = false;     // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
     uint16_t keyMask = 0;   // the round's answer keys (game::Key bits)
 };
 
@@ -89,6 +92,12 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             return answer && !c.catalog && !c.pending ? PresenterDo::Mark : PresenterDo::None;
         case PresenterStage::Closed:
             if (k == Key::Enter) return PresenterDo::Reopen;
+            // Schnellrunde (owner, 2026-12-18): Oben Ja, Unten Nein, as the
+            // hub's buttons; the hub has no amber button then.
+            if (c.judge)
+                return k == Key::Up     ? PresenterDo::RateRight
+                       : k == Key::Down ? PresenterDo::RateWrong
+                                        : PresenterDo::None;
             if (k == Key::Buzz)
                 return c.catalog && c.choice ? PresenterDo::Resolve : PresenterDo::Weiter;
             return answer ? PresenterDo::SetRight : PresenterDo::None;

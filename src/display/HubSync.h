@@ -1101,12 +1101,16 @@ class HubSync {
         c.ready = (PresenterReady)((m.set2 & game::kHubSet2Ready) >> game::kHubSet2ReadyShift);
         c.flowMore = (m.set2 & game::kHubSet2FlowMore) != 0;
         c.offer = (uint8_t)((m.set2 & game::kHubSet2Offer) >> game::kHubSet2OfferShift);
-        const bool resolved = (c.choice && v.correct >= 1 && v.correct <= 5) ||
-                              (v.type == game::RoundType::Race && v.winner && !v.winnerWrong);
+        // A Schnellrunde shows the one to rate as its winner (HubView), rated
+        // once verdictKnown.
+        const bool race = v.type == game::RoundType::Race && !raise;
+        const bool resolved =
+            (c.choice && v.correct >= 1 && v.correct <= 5) || (race && v.verdictKnown);
         c.stage = v.type == game::RoundType::Idle  ? PresenterStage::Ready
                   : v.phase != game::Phase::Closed ? PresenterStage::Open
                   : resolved                       ? PresenterStage::Resolved
                                                    : PresenterStage::Closed;
+        c.judge = race && c.stage == PresenterStage::Closed && v.winner;
     }
 
     void _fillDevices(HubView& v) {

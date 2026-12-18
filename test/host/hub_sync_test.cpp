@@ -260,6 +260,36 @@ int main() {
         assert(c.offer == (uint8_t)display::HubPreset::Scale5);
         assert(display::presenterDo(c, game::Key::Right) == display::PresenterDo::Mark);
     }
+    // A Schnellrunde waiting for Ja or Nein: the tutor hub's line shows Oben
+    // and Unten; rated right, the round is resolved.
+    {
+        const HubView keep = va;
+        va.type = game::RoundType::Race;
+        va.phase = game::Phase::Closed;
+        va.roundPreset = (uint8_t)display::HubPreset::Race;
+        va.roundQuiz = false;
+        va.keyMask = 0;
+        va.winner = 2;
+        va.winnerWrong = false;
+        va.verdictKnown = false;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.type == game::RoundType::Race && vt.winner == 2 && !vt.verdictKnown);
+        assert(vt.presenter.stage == display::PresenterStage::Closed && vt.presenter.judge);
+        assert(display::presenterDo(vt.presenter, game::Key::Up) ==
+               display::PresenterDo::RateRight);
+        va.verdictKnown = true;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.presenter.stage == display::PresenterStage::Resolved && !vt.presenter.judge);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.type == game::RoundType::Choice && vt.phase == game::Phase::Open);
+    }
 
     // A member list from older firmware: entries without value and score.
     {

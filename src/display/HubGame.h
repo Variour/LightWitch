@@ -368,7 +368,8 @@ class HubGame : public game::Bridge::Listener {
         const uint8_t v = _choiceValue(k);
         // What each key does: PresenterKeys.h, the same the Presenter-Zeile
         // shows.
-        switch (presenterDo(_presenterCtx(), k)) {
+        const PresenterDo d = presenterDo(_presenterCtx(), k);
+        switch (d) {
             case PresenterDo::None:
             case PresenterDo::Next:
             case PresenterDo::Back:
@@ -402,6 +403,9 @@ class HubGame : public game::Bridge::Listener {
                 return _quizResolve(now);
             case PresenterDo::Weiter:
                 return _teacherWeiter(now);
+            case PresenterDo::RateRight:
+            case PresenterDo::RateWrong:
+                return _verdict(d == PresenterDo::RateRight, r.answering, now);
             case PresenterDo::Unresolve:
                 return _unresolve(now);
             case PresenterDo::Change:
@@ -532,6 +536,9 @@ class HubGame : public game::Bridge::Listener {
         c.vote = c.choice && r.id == _presetRound && !_roundQuiz;
         c.catalog = _quizAsking();
         c.keyMask = r.keyMask;
+        // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
+        c.judge = r.type == game::RoundType::Race && !r.raise &&
+                  c.stage == PresenterStage::Closed && r.answering;
         return c;
     }
 

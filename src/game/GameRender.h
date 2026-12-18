@@ -860,15 +860,23 @@ inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
 // no round. The keys that act at the hub light white: Buzz, and Left and
 // Right between rounds (another question), the centre key in a round (one
 // stage back); in a choice the answer keys too, in their colours (they mark,
-// set, change or take out the right answer, #589). Each press flashes the
-// column for kTeacherPressShowMs.
+// set, change or take out the right answer, #589). A closed Schnellrunde
+// waiting for Ja or Nein lights Up green and Down red instead of Buzz
+// (owner, 2026-12-18). Each press flashes the column for kTeacherPressShowMs.
 inline void renderTeacherKeys(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     auto lit = [&](Key k, Rgb c) {
         if (kZones.keyLed(k) != kNoLed) px[kZones.keyLed(k)] = c;
     };
     bool ready = !r.known || r.type == RoundType::Idle;
-    lit(Key::Buzz, freeKeyRgb());
+    bool judge = !ready && r.type == RoundType::Race && !r.raise && r.phase == Phase::Closed &&
+                 r.answering && !(r.winner && !r.winnerWrong);
+    if (judge) {
+        lit(Key::Up, freeAnswerRgb(Key::Up));
+        lit(Key::Down, freeAnswerRgb(Key::Down));
+    } else {
+        lit(Key::Buzz, freeKeyRgb());
+    }
     if (ready) {
         lit(Key::Left, freeKeyRgb());
         lit(Key::Right, freeKeyRgb());

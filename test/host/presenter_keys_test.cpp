@@ -126,6 +126,30 @@ void closedAndResolved() {
     puts("closed, resolved ok");
 }
 
+// Schnellrunde, "Ist Wal richtig?" (owner, 2026-12-18): Oben Ja, Unten Nein;
+// Buzz waits for the verdict, Mitte opens again.
+void judge() {
+    PresenterCtx r;
+    r.stage = PresenterStage::Closed;
+    r.judge = true;
+    assert(presenterDo(r, Key::Up) == D::RateRight);
+    assert(presenterDo(r, Key::Down) == D::RateWrong);
+    assert(presenterDo(r, Key::Left) == D::None);
+    assert(presenterDo(r, Key::Right) == D::None);
+    assert(presenterDo(r, Key::Buzz) == D::None);
+    assert(presenterDo(r, Key::Enter) == D::Reopen);
+    PresenterHint h[4];
+    assert(presenterHints(r, false, h) == 3);
+    assert(h[0].does == D::Reopen);
+    assert(h[1].does == D::RateRight && h[1].keys == presenterKeyBit(Key::Up));
+    assert(h[2].does == D::RateWrong && h[2].keys == presenterKeyBit(Key::Down));
+    // Nobody left to rate: Weiter as the hub's button.
+    r.judge = false;
+    assert(presenterDo(r, Key::Up) == D::None);
+    assert(presenterDo(r, Key::Buzz) == D::Weiter);
+    puts("judge ok");
+}
+
 void holds() {
     PresenterCtx c = choice(PresenterStage::Open);
     assert(presenterHoldDo(c, Key::Buzz) == D::Close);
@@ -178,6 +202,7 @@ int main() {
     ready();
     open();
     closedAndResolved();
+    judge();
     holds();
     hints();
     puts("presenter_keys_test: all ok");

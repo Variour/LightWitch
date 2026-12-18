@@ -746,7 +746,7 @@ through four stages and the centre key (Mitte) goes one stage back:
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
 | Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
 | Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
 A choice here is one with a right answer: an Abstimmung has none, and its
@@ -756,7 +756,8 @@ read it.
 
 On the Presenter-Buzzer the keys that act light white: Buzz, Left and Right
 in Bereit, Mitte in a round, and in a choice the answer keys in their
-colours. Each press flashes the column. A key held for
+colours. A Schnellrunde waiting for Ja or Nein lights Up green and Down red
+and leaves Buzz dark. Each press flashes the column. A key held for
 1 s goes to the console (see usb-link.md, "Presenter-Buzzer"); the column
 fills while it is held. With the console connected the console decides what
 the held keys do and the hub leaves the presses alone. Add one
@@ -789,9 +790,9 @@ and outlined.
 Right after a device became the Presenter-Buzzer the hub opens the sheet
 "Presenter-Buzzer" (#620): the buzzer picture of #591 with every key lit and
 what each does (Großer Knopf: wie der gelbe Knopf am Hub, stellen, schließen, weiter;
-Mitte: one step back; Links, Rechts: im Ablauf zurück oder überspringen,
-ohne Ablauf eine andere Frage oder Rundenart; the Kreuz in a choice: tick
-the answer, after closing the right one), and that the device lights only
+Mitte: one step back; Links, Rechts: zurück, überspringen oder eine andere
+Frage; Kreuz: die richtige Antwort, in der Schnellrunde oben Ja und unten
+Nein), and that the device lights only
 the keys that act. "Fertig" closes it. The sheet "Presenter" opens it again
 with "Tasten am Presenter-Buzzer".
 
