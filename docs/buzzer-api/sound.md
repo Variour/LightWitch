@@ -14,7 +14,7 @@ so that it works without sound. Firmware details: [Sound](../sound.md).
 
 | Needs | |
 |---|---|
-| `sound.play`, `device.set` with `volume` | gateway firmware with sound, else `unsupported`; the [simulator](simulator.md) has it |
+| `sound.play`, `device.set` with `volume` | every gateway; buzzers with `sound` in `caps` play it; the [simulator](simulator.md) has it |
 
 ## Play a sound (`sound.play`)
 

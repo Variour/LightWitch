@@ -42,7 +42,7 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 | `simulated` | true for the simulator |
 | `port` | the serial port, or null |
 | `firmware` | the gateway's build, or null |
-| `version` | the gateway's firmware version such as `1.0.0`, or null before firmware 1.0.0 |
+| `version` | the gateway's firmware version such as `1.0.0`, or null |
 | `board` | the gateway's board, see [Boards](../compatibility.md#boards), or null |
 | `mac` | the gateway's address, or null |
 | `features` | sorted list of what the gateway can do, see below |
@@ -53,14 +53,12 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 | `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
 | `restarted` | present once, after the gateway restarted: `{round}`. The gateway lost the session, or took it up again from its memory without the running round. The bridge has sent the session and the running round again (`round`: its id, or null) and the review if it was on. Treat a buzz ranking of that round as invalid |
 
-From firmware 1.0 every gateway has every feature but `hub` and
-`settings`, which only a hub has, and `raise`, new in December 2026. The list is there for gateways with older
-firmware: a client that also serves those checks it before a function.
+Every gateway has every feature but `hub`, `settings` and `poll`, which
+only a hub has. A client checks those three before a function; a feature
+added after release 1.0 gets a new name here.
 
 | Feature | The gateway |
 |---|---|
-| `verdict` | rates buzz answers right or wrong on the buzzers (`round.set` with `winner` and `verdict`) |
-| `countdown` | counts down on the buzzers (`round.set` with `countdown`) |
 | `fleet` | takes [`device.set`](commands.md#deviceset) and [`device.do`](commands.md#devicedo) for the buzzers |
 | `config` | takes `device.set` for the device on the cable (`"devices": "gateway"`) |
 | `mesh` | takes [`mesh.test`](commands.md#meshtest) |
@@ -114,8 +112,8 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 |---|---|
 | `number` | 1-999 |
 | `buzzer` | the buzzer's address: stays the same when numbers change |
-| `online` | true: heard from within the last 40 s; false at once when the buzzer is switched off (firmware from 2026-12-10) |
-| `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode). A buzzer whose firmware has no anonymity levels plays visibly |
+| `online` | true: heard from within the last 40 s; false at once when the buzzer is switched off |
+| `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode) |
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
 | `lead` | true for the lead (teacher) device |
 | `battery` | percent, or null |
@@ -125,9 +123,9 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
 | `meets` | true or false: whether the player meets the orientation the running round or pause asks for; null when it asks for none (see [Rounds](rounds.md#orientation-hold-allow)) |
 | `firmware` | build id |
-| `version` | firmware version such as `1.0.0` or `1.0.0-pr.522.311`; null before firmware 1.0.0 |
-| `board` | `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`, `hub-s3-lcd35`, `sim` or `unknown`; null before firmware 1.0.0 |
-| `caps` | list of [capability words](../compatibility.md#capability-words) such as `["keys", "buzz", "tilt", …]`; null before firmware 1.0.0: treat such a player as `buzzerboard-rev1` without `side` |
+| `version` | firmware version such as `1.0.0` or `1.0.0-pr.522.311` |
+| `board` | `buzzerboard-rev1`, `buzzerboard-rev2`, `hub-c5-lcd35`, `hub-s3-lcd35`, `sim` or `unknown` |
+| `caps` | list of [capability words](../compatibility.md#capability-words) such as `["keys", "buzz", "tilt", …]` |
 | `avatar` | the player's avatar 1-250 ([`pick`](rounds.md#pick-everyone-picks-an-avatar), [`player.set`](commands.md#playerset)), or null |
 | `operator` | true: the player operates the application between rounds ([`player.set`](commands.md#playerset)) |
 | `kid` | true: a child plays, the application balances for it ([`player.set`](commands.md#playerset)) |
@@ -141,8 +139,7 @@ answers of the session, and `"named": false` hides them again.
 
 A buzzer switched off with its power key reports `"online": false` at once
 and keeps its number. Switched on again while the session runs, it comes
-back by itself with `"online": true`, without a press (firmware from
-2026-12-10; older firmware goes offline after 40 s).
+back by itself with `"online": true`, without a press.
 
 Besides the fields of `player.joined`:
 
@@ -290,10 +287,7 @@ with `anonymous`. Inputs of anonymous players carry `hidden` (mode
 `buzz`, `answer`, `hold`, `key` and scene `action`; then without
 `orientation`).
 
-The lead device is a remote and gives no answers (firmware from
-2026-12-08). Answers of older firmware come with `source` `lead`; leave
-them out of every count, score, race and result. `round.tally` leaves them
-out, `rank` is null.
+The lead device is a remote and gives no answers.
 
 ```json
 {"ev": "input", "t": 81234, "data": {"type": "choice", "source": "buzzer", "round": 7, "player": 3, "answer": 2, "key": "right", "ms": 1840, "late": false}}

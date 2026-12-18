@@ -66,11 +66,8 @@ the bridge reports it.
 - Events: `input` of type `value` and `release`, `round.tally`.
 - With `start`, a player who never taps reports nothing: count them as
   `start` if the game wants that.
-- `start` goes only to a gateway that knows it. Every gateway that sends
-  `caps` in its hello knows it. For an older gateway the bridge asks once
-  per firmware build, with the running round, so there start a scale with
-  `start` after another round. The round data's `scale.start` shows the
-  start value in force (null: the first tap sets the middle).
+- The round data's `scale.start` shows the start value in force (null:
+  the first tap sets the middle).
 
 ## `buzz`: who is first
 
@@ -137,8 +134,7 @@ the big button and waits to be called on. Needs the gateway feature
 `{"preset": "pick", "count": 24, "cols": 6}`
 
 For events with neutral buzzers that all look alike: every player picks an
-avatar, a figure of your game, before the game starts. A gateway with older
-firmware, without avatars, answers `unsupported`.
+avatar, a figure of your game, before the game starts.
 
 | Option | Values | Default |
 |---|---|---|
@@ -223,9 +219,7 @@ Each player's `meets` (in `player.joined` and `player.changed`) says who
 meets the request: true or false while a round or pause asks with `choose`,
 `upright`, `sideways` or `flat`, else null. With `choose` a player meets it
 once the buzzer took the orientation it stands in (`mapping` equals
-`orientation`, or it lies flat). `choose`, `allow` and a `hold` with `pause`
-need the gateway feature `lage2` (`unsupported` otherwise); update the
-gateway and every buzzer first.
+`orientation`, or it lies flat).
 
 ## What the buzzers show
 

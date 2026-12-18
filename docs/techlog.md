@@ -31,8 +31,7 @@ it until the next full charge.
 
 The report is 12 bytes at the end of `FleetStatus` (outside a session, every
 30 s, over the mesh to the root) and `QuizStatus` (in a session, every 15 s,
-to the bridge). Frames from older firmware end before it and read as
-`seq` 0 (see [Compatibility](compatibility.md#fields-added-at-the-end-of-frames)).
+to the bridge), see [Compatibility](compatibility.md#lengths-in-1-0).
 
 | Field | Bytes | Meaning |
 |---|---|---|

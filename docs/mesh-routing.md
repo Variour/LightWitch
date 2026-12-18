@@ -15,9 +15,9 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
 
 - Every device sends a beacon (`MeshBeacon`, 31 bytes) to its neighbours:
   root, hops and path cost to the root, its parent, the transmit power of this
-  very beacon, number of children, battery, the mesh test state and, since
-  2026-12-10, the session of its route (a root: its own session; else its
-  parent's; 0 = none). Beacons of older firmware (29 bytes) carry no session.
+  very beacon, number of children, battery, the mesh test state and the
+  session of its route (a root: its own session; else its parent's; 0 =
+  none).
 - Period: trickle from 0.5 s, doubling to 4 s while nothing changes; back to
   0.5 s when the device's route changes, it takes over a new test state or a
   neighbour without route shows up. 1 s during the mesh test, 4 s while a

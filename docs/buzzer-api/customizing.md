@@ -79,16 +79,15 @@ catalog feeds the hub, the application's screen and the avatar looks.
 Check what the gateway and each buzzer report before using a function:
 
 - [`bridge.status`](events.md#bridgestatus) carries the gateway's
-  `version`, `board` and `features`. From firmware 1.0 every gateway has
-  every feature but `hub` and `settings` (hubs only). A command or field
-  the gateway's firmware lacks answers `unsupported`.
+  `version`, `board` and `features`. Every gateway has every feature but
+  `hub`, `settings` and `poll` (hubs only). A command or field the
+  gateway's firmware lacks answers `unsupported`.
 - [`player.joined`](events.md#playerjoined) carries each buzzer's
   `version`, `board` and `caps`, its list of
   [capability words](../compatibility.md#capability-words) (`keys`, `side`,
   `tilt`, `ring`, `column`, `dot`, `sound`, …). Offer side keys only to
   buzzers with `side`, tilt only to buzzers with `tilt` and sounds only to
-  buzzers with `sound`. `caps` is null before firmware 1.0.0: treat such a
-  buzzer as `buzzerboard-rev1` without `side`.
+  buzzers with `sound`.
 - The bridge answers `unsupported` when a player lacks the capability a
   direct-mode command needs.
 - In the simulator, `sim.add` with `board` and `caps` adds virtual buzzers

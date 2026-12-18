@@ -60,8 +60,8 @@ pull request, with the interface and its docs.
   [compatibility registry](compatibility.md), check the open pull requests
   for numbers already in use, and register the number in the pull request
   that uses it.
-- Radio frames from protocol 1.0 follow [protocol](protocol.md); frames
-  before 1.0 follow [mesh compatibility](mesh-compatibility.md).
+- Radio frames of the buzzer family follow [protocol](protocol.md); the
+  light mesh of the lamps follows [mesh compatibility](mesh-compatibility.md).
 
 ## Branches and pull requests
 

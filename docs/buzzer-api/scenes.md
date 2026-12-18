@@ -17,7 +17,7 @@ and with `flash` flashes them.
 | Part | Gateway and buzzer firmware |
 |---|---|
 | Scene inputs: `round.start` with `"preset": "scene"` and no `show` | every firmware of API v1 |
-| `show` in a scene round, the command [`show`](#look-between-rounds-show-with-layers) with `layers` or [`flash`](#flash-show-with-flash) | firmware of this release, and the [simulator](simulator.md); older firmware answers `unsupported` |
+| `show` in a scene round, the command [`show`](#look-between-rounds-show-with-layers) with `layers` or [`flash`](#flash-show-with-flash) | every firmware of API v1, and the [simulator](simulator.md) |
 
 ## A scene round
 

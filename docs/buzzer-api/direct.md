@@ -16,8 +16,7 @@ such as a showcase device, or for a game of your own on up to 60 buzzers.
 One command, [`direct.set`](commands.md#directset), takes players into
 direct mode and out of it and sets what their buzzers do by themselves;
 [`show`](commands.md#show) with `pixels` draws their picture. Gateway and
-buzzer firmware of this release take all of it, and the
-[simulator](simulator.md) has it; older firmware answers `unsupported`.
+buzzer firmware take all of it, and the [simulator](simulator.md) has it.
 
 ## Starting and ending
 

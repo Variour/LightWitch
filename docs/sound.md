@@ -136,7 +136,7 @@ of the session's sounds play, `QuizState.flags2` bits 1-2
 | Töne | What plays |
 |---|---|
 | Nur Sieger (the hub's default) | `right` and `winner` only: whoever is right or wins the race |
-| Alle (also from a console or an older bridge, which send 0) | every sound of the table |
+| Alle (also from a console, which sends 0) | every sound of the table |
 | Aus | none |
 
 `join` waits for the session's first state, so a device admitted to a

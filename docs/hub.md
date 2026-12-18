@@ -31,8 +31,7 @@ the default
 Hubi, Hubbel, HubiQui, Hubo, Hubsi, Hubine, Hubertus, Hubertine, Hubix,
 Hubbo, Hubsala, Hubert, Hubschrauber, Hubraum, Hubwagen, Hubble and
 Hubelino, picked by the last three bytes of its MAC, so hubs with
-neighbouring MACs get different names. A hub that kept the factory name of
-the firmware before 2026-12-10 takes its new one once.
+neighbouring MACs get different names.
 An SD card can bring a list of names of its own (`namen` in
 [`stil.json`](#look-and-figures-from-the-sd-card)): the hub then takes the
 name for its MAC from that list, the same way, in place of the default
@@ -492,8 +491,8 @@ Einsatzzeit leaves a device with a Ladeziel of its own alone.
 The devices report their volume and brightness to the hub (owner,
 2026-12-17), in their status outside a session and in the session's
 status, at once when they change, also when Hoch and Runter or R2 at the
-device changed the brightness. Older firmware reports none: its fields
-show "–".
+device changed the brightness. Until a device reported, its fields show
+"–".
 
 ## Technical log
 
@@ -773,8 +772,7 @@ with "Tasten am Presenter-Buzzer".
 
 A Presenter-Buzzer belongs to the hub that made it one (owner, 2026-12-10):
 without a press it joins only that hub's sessions. A Presenter-Buzzer made
-by a console or an older hub joins the nearest room once it heard the
-invites for 2.5 s.
+by a console joins the nearest room once it heard the invites for 2.5 s.
 
 ## Operators
 

@@ -9,8 +9,8 @@ audience: developer
 A LightWitch device speaks NDJSON on its USB serial port (USB-Serial-JTAG on
 the ESP32-C5/S3, the UART bridge on the ESP32, TinyUSB CDC on the ESP32-S3
 hub next to its SD card drive). One JSON object per line, at
-most 512 bytes per line in both directions (2048 to a gateway with `caps`,
-see "Scenes and direct mode"). Commands carry `"ns"` and
+most 2048 bytes per line to the device and 512 from it (see "Scenes and
+direct mode"). Commands carry `"ns"` and
 `"cmd"`, replies and events carry `"ns"` and `"ev"`, and an optional `"id"`
 (integer, or a string of 1-16 characters) is echoed in the reply.
 
@@ -37,21 +37,24 @@ do not.
   Einstellungen. `"mode"` (since 2026-12-12, optional) names how the program
   uses the devices ([glossary](glossary.md), "Modes"): `"presentation"`,
   `"showtime"` or `"api"`; a quiz console sends `presentation` or `showtime`,
-  any other program `api`. The hub reads `"powerpoint"` as `presentation`,
-  and a hello without a known mode as `api`, or as `showtime` from the
+  any other program `api`. The hub reads a hello without a known mode as
+  `api`, or as `showtime` from the
   client `game-console`. It shows the mode in its header
   and writes it into the session log's folder name ([hub.md](hub.md),
   "Session log"). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
-  and the features beyond them in `caps`: `"lage2"` (since 2026-12-07) for
+  and the features beyond them in `caps` ([compatibility.md](compatibility.md),
+  "USB link feature words"): `"lage2"` for
   `hold` `waehlen`, `allow`, `hold` with `idle` and `belegung` (see "`hold` in
-  `game round`"), `"latejoin"` (since 2026-12-10) for a login that stays
-  open for the whole session (see "Goodbye"), `"room"` (since 2026-12-10)
+  `game round`"), `"latejoin"` for a login that stays
+  open for the whole session (see "Goodbye"), `"room"`
   for the room colour in the `session` line (see "Room colour"), `"raise"`
-  (since 2026-12-15) for `raise` in `game round` and the `help` line (see
+  for `raise` in `game round` and the `help` line (see
   "Melden" and "Help key"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
-  `"settings"` in `caps` (since 2026-12-10, see "`hub` (hub as bridge)"). From firmware 1.0.0 the reply also carries the
+  `"settings"` and `"poll"` in `caps` (see "`hub` (hub as bridge)"). Every
+  gateway of release 1.0 lists all words but the hub's three; a client
+  checks only those. The reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
 - Any device can be the bridge. On a Buzzerboard, while the link is open after
@@ -118,10 +121,6 @@ carry the device's identity:
   [compatibility.md](compatibility.md) ("Capability words"). It is the
   board profile plus the device's equipment (`config equip`).
 
-A `join` or `device` line without these fields comes from firmware before
-1.0.0: treat that device as `buzzerboard-rev1` without `side`, and as
-outdated.
-
 `{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":0,"seq":1,"named":true,"chosen":false,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291}`
 
 On the radio: the last 15 bytes of `QuizStatus`
@@ -181,8 +180,8 @@ person holding the device:
 orientation, and leave it out otherwise:
 
 - `join`, `device`: `lage` is the orientation the device stands in.
-  `belegung` is its key mapping in use (`hochkant` until one is chosen); a
-  device with firmware before 2026-12-07 sends none. A device sends its
+  `belegung` is its key mapping in use (`hochkant` until one is chosen). A
+  device sends its
   status at once when it takes a new orientation and when its key mapping
   changes, so a `device` line follows right away.
 - `value`: `lage` is the key mapping the input was read in.
@@ -224,9 +223,6 @@ device sends none.
   orientation (for `quer`: `quer` or `quer-links`). Not with `frei` and
   `fest` (`bad_field`). On the radio in the high nibble of the `QuizState`
   `hold` byte (bit 4 hochkant to bit 7 liegend, 0 = all).
-- `waehlen` and `allow` are new on 2026-12-07, like `auto` on 2026-11-28: a
-  device with older firmware drops a round state that carries them. Update
-  every device and the gateway before sending them.
 - Also with `idle` (since 2026-12-07), all but `fest`: the console asks
   between rounds, e.g. `waehlen` at the start or `liegend` to lay the
   devices down. Like type, keys and scale, `hold` and `allow` are fixed for a
@@ -382,8 +378,7 @@ reach has. The bridge's invites and admissions carry it; a device's
 invite ring pulses in it, a member shows it when it joins and on the centre
 key between rounds. The `session` line names it as `"color"`: `turquoise`,
 `green`, `yellow`, `orange`, `red`, `pink` or `blue`. The console cannot set
-it. When the hub changes it, a `session` line without `id` follows. Gateways
-before 2026-12-10 send no `color` and lack `"room"` in `caps`.
+it. When the hub changes it, a `session` line without `id` follows.
 
 ### Anonymity mode (`anonymity` in `game session`, owner, 2026-12-04)
 
@@ -462,7 +457,6 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the Presenter-Buzzer. Sin
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
-- Firmware before 2026-12-08 still answers: its `value` lines end with `"teacher":true` and carry `"arr":0`. Leave them out of every count, score, race and result. `tally` lines leave them out.
 - A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
 - The device shows no round; its keys light for the hub's stages (hub.md, "Presenter-Buzzer"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
@@ -568,8 +562,7 @@ Presets of `did start`:
 - `did end` (owner, 2026-12-08): the hub keeps the end of a session it did
   not start. After every `link hello` it sends `did end` again, before the
   `session` line, until another session of a console runs: a console that
-  still has that session ends it as well. Firmware before 2026-12-08 sends
-  `did end` without `session`.
+  still has that session ends it as well.
 - After a restart the hub picks up its stored session (`session` line with
   `"active":true`) without its round. A console that still has that session
   sends `game session` again; the hub ends a picked-up session after one
@@ -895,14 +888,12 @@ without a choice.
 | `true` | `false` | no choice, plays visibly (level 1) |
 | `true` | `true` | chose the name (level 1) |
 | `false` | `true` | chose anonymous (level 2 or 3, after the anonymity mode) |
-| `false` | `false` | firmware before 2026-12-04 without a choice: plays anonymously |
 
 - Anonymous devices reach the console with `"hidden":true`, or as sums or
   under a pseudonym, see "Anonymity mode".
 - A choice sends a status at once, so a `device` line follows right away.
 - On the radio: `QuizStatus` `flags` bit 4 (name chosen), bit 6 (anonymous
-  chosen), bit 7 (plays visibly without a choice). A device without bit 7
-  runs firmware before 2026-12-04 and plays anonymously unless bit 4 is set.
+  chosen); without bit 6 the device plays visibly.
 - Display while the console asks: Up and Down white at 40 %; the chosen
   key pulses once per second between white and green (Up) or dimmed white
   (Down); the ring glows green (named) or white at 40 % (anonymous). The
@@ -1185,9 +1176,7 @@ Kind), from the bridge's `player.set` or from the hub's device card:
 
 Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
 in its reply to `link hello` as `caps`; the bridge reports them as
-`gateway.features` (docs/buzzer-api/). A gateway that sends no `caps` has
-none of the lines in this section. Gateway and buzzers need the same
-firmware for them.
+`gateway.features` (docs/buzzer-api/).
 
 `{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0},"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"uptimeMs":5120,"caps":["direct","scene","beat"]}`
 
@@ -1199,7 +1188,7 @@ firmware for them.
 | `sound` | `game sound`, `fleet volume` ([sound.md](sound.md)) |
 | `tilt` | `game tilt`, the event `tilt` |
 
-A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
+A gateway takes lines of up to 2048 bytes, so a `game round`
 with `show` fits; its lines to the computer stay below 320 bytes. A longer
 line gets `line_too_long`, "line longer than 2048 bytes".
 
@@ -1832,7 +1821,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `pct` | update progress 0-100 |
 | `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
-| `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none or from older firmware. Take each number of a device once |
+| `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none. Take each number of a device once |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
 

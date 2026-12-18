@@ -25,11 +25,11 @@ Rules:
 
 | Item | Current | Rule |
 |---|---|---|
-| Firmware | `1.0.0` in `version.txt` (not released yet); date form `YYYY.MM.DD.N` before | From 1.0: `MAJOR.MINOR.PATCH`, releases on `main` tagged `vMAJOR.MINOR.PATCH`, PR builds `MAJOR.MINOR.PATCH-pr.N.RUN`. Compared as semantic versions, a pre-release is older than its release. |
-| Core protocol | none (pre-1.0 frames below) | Core 1 from firmware 1.0, `magic` 0xC1 ([Protocol](protocol.md)). |
-| Quiz frames | `proto` 2 | Pre-1.0, exact match. Becomes module `quiz` 1.0. |
-| Fleet frames | `proto` 1 | Pre-1.0, exact match. Becomes module `fleet` 1.0. |
-| Mesh routing frames | `ver` 1 | Pre-1.0, exact match. Becomes part of core 1. |
+| Firmware | `1.0.0` in `version.txt` (not released yet); date form `YYYY.MM.DD.N` for the lamps' firmware before | `MAJOR.MINOR.PATCH`, releases on `main` tagged `vMAJOR.MINOR.PATCH`, PR builds `MAJOR.MINOR.PATCH-pr.N.RUN`. Compared as semantic versions, a pre-release is older than its release. |
+| Core protocol | core 1 | `magic` 0xC1 ([Protocol](protocol.md)). Release 1.0 is the baseline: receivers take the frames and lengths of 1.0. |
+| Quiz frames | module `quiz` 1.0, `proto` 2 inside | `proto` exact match. |
+| Fleet frames | module `fleet` 1.0, `proto` 1 inside | `proto` exact match. |
+| Mesh routing frames | part of core 1, `ver` 1 | `ver` exact match. |
 | USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw` | Fields are only added. Receivers ignore unknown fields. |
 | Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
 
@@ -66,8 +66,7 @@ What a device can do, in `caps` of the device info, the USB link and the
 Buzzer API (`players[].caps`). The list is the board profile plus the
 device's own equipment (stored on the device, see [Protocol](protocol.md),
 "Equipment"). On the radio and as `hw` in the USB link the words travel as a
-32-bit mask, the bit is fixed here. A device without `caps` runs firmware older than 1.0: treat it
-as `buzzerboard-rev1` without `side`.
+32-bit mask, the bit is fixed here.
 
 | Bit | Word | Meaning | Rev 1 | Rev 2 | Hubs |
 |---|---|---|---|---|---|
@@ -94,27 +93,35 @@ also send presses, so a game that does not read travel uses them like
 ## USB link feature words
 
 `caps` in the USB link `hello` names link features of the gateway firmware.
-They are not hardware capabilities.
+They are not hardware capabilities. Every gateway of release 1.0 names the
+words without a mark; only hubs name `hub`, `settings` and `poll`, so
+clients check those three. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
 | `lage2` | orientation hold, allow and mapping | #517 |
-| `hub` | `game hub` actions of the hub | #527 |
+| `hub` | hubs only: `game hub` actions of the hub | #527 |
 | `direct` | direct mode | #524 |
 | `scene` | scenes | #524 |
 | `beat` | beat and hold in direct mode | #528 |
 | `tilt` | tilt in direct mode | #528 |
 | `avatar` | avatar pick rounds | #534 |
-| `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
+| `sound` | `game sound` for the devices with a piezo | #536 |
+| `latejoin` | login open for the whole session, `game bye` | |
+| `room` | room colour in the invites and the session line | |
+| `settings` | hubs only: `hub settings` and `hub setting`, the client's settings on the hub's screen | #560 |
+| `raise` | Melden rounds and `game help` lines | #615 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
+| `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 
-## Radio frame types before 1.0
+## Radio frame types
 
-The first byte of every pre-1.0 frame. Types 1-36 belong to the light mesh
-of the LightWitch lamps, 37 and up to the buzzer family. From 1.0 the buzzer
-family sends core frames (`magic` 0xC1): each of these frames, type byte
-first, is the body of a message of the module in the last column, with
-`kind` = type. The light mesh keeps its types.
+Types 1-36 belong to the light mesh of the LightWitch lamps and are the
+first byte of its frames. Types 37 and up belong to the buzzer family and
+travel only in core frames (`magic` 0xC1): each frame, type byte first, is
+the body of a message of the module in the last column, with `kind` =
+type. A device drops a frame of the buzzer family that comes without a core
+header.
 
 A new type of the buzzer family: add it here and in `core::moduleOfType`
 (`src/core/CoreLink.h`), and keep the frame at most 226 bytes.
@@ -130,7 +137,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 42 | `QuizRelease` | quiz | | quiz |
 | 43 | `QuizChannel` | quiz | | quiz |
 | 44 | `FleetStatus` | fleet | | fleet |
-| 45 | `FleetCommand` | fleet | | fleet; `update` also goes out as a pre-1.0 frame, to update pre-1.0 devices |
+| 45 | `FleetCommand` | fleet | | fleet |
 | 46 | `QuizKeys` | quiz | #487 | quiz |
 | 47 | `QuizRules` | quiz | | quiz |
 | 48 | `QuizTeacher` | quiz | #506 | quiz |
@@ -157,24 +164,31 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
 
+### Lengths in 1.0
+
+The frames with a fixed layout and their length in release 1.0. A receiver
+takes a frame of at least this length and skips bytes past the fields it
+knows.
+
+| Frame | Length | Last fields |
+|---|---|---|
+| 37 `QuizInvite` | 19 | `color`, `room` (room colour and tag) |
+| 40 `QuizStatus` | 63 | `power` ([power report](techlog.md#power-report)), `help` (running number of the last [help key](hub.md#help-key) press, for 60 s, else 0), `settings` (`flags` bit 0 reported, bit 1 has a piezo; `volume` 0-10; `bright` light 0's brightness 0-255 as op brightness and the keys set it, `fleet::SettingsReport`; sent at once on a change) |
+| 41 `QuizAdmit` | 23 | `color` |
+| 44 `FleetStatus` | 36 | `power`, `help`, `settings`, as in `QuizStatus` |
+| 50 `MeshBeacon` | 31 | `session` of the route |
+| 52 `MeshFleetUp` | 46 | the whole `FleetStatus` |
+| 60 `FleetInfo` | 53 | `ident` (version, board, capabilities) |
+| 66 `HubSync` announce | 40 | `color` |
+| 66 `HubSync` state | 142 | `answeredAway`, `set`, `preset`, `set2` (Töne of the main hub's session, `game::Tones` + 1 in bits 0-1) |
+| 66 `HubSync` members | 24 + 32 per entry | `value`, `score` per entry |
+
 ### Fields added at the end of frames
 
-A frame grows only at its end. Receivers read a shorter frame from older
-firmware with the added fields zero; the minimum length stays the length
-before the addition.
-
-| Frame | Added | Bytes | Minimum length | PR |
-|---|---|---|---|---|
-| 40 `QuizStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 47 | #544 |
-| 44 `FleetStatus` | `power` ([power report](techlog.md#power-report)) | 12 | 20 | #544 |
-| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 12 | 30 | #544 |
-| 40 `QuizStatus` | `help`: running number of the last [help key](hub.md#help-key) press, for 60 s, else 0 | 1 | 47 | #615 |
-| 44 `FleetStatus` | `help`, as in `QuizStatus` | 1 | 20 | #615 |
-| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 1 | 30 | #615 |
-| 40 `QuizStatus` | `settings`: `flags` (bit 0 reported, bit 1 has a piezo), `volume` 0-10, `bright` light 0's brightness 0-255 as op brightness and the keys set it (`fleet::SettingsReport`); sent at once on a change | 3 | 47 | |
-| 44 `FleetStatus` | `settings`, as in `QuizStatus` | 3 | 20 | |
-| 52 `MeshFleetUp` | carries the longer `FleetStatus` | 3 | 30 | |
-| 66 `HubSync` state | `set2`: Töne of the main hub's session, `game::Tones` + 1 in bits 0-1 (0 from older firmware) | 1 | 137 | |
+A frame grows only at its end, from release 1.0 on. Receivers read a
+shorter frame of an earlier release with the added fields zero; the minimum
+length stays the length before the addition. List every addition here,
+with frame, field, bytes, minimum length and PR. None so far.
 
 ### FleetStatus flags
 
@@ -190,7 +204,7 @@ before the addition.
 
 ### QuizState flags2
 
-`flags2` of `QuizState` (type 38), the byte that was spare before.
+`flags2` of `QuizState` (type 38).
 
 | Bit | Name | PR |
 |---|---|---|
@@ -211,7 +225,7 @@ before the addition.
 | 4 | `saving` (power saving, a parent only without a better way) | #544 |
 | 5-7 | free | |
 
-## Fleet ops before 1.0
+## Fleet ops
 
 `op` of `FleetCommand` (type 45).
 
@@ -243,7 +257,7 @@ before the addition.
 ## Core 1 modules
 
 `module` in the core header ([Protocol](protocol.md)). Messages (`kind`)
-of the modules 1-5 are the pre-1.0 types above; core messages are listed
+of the modules 1-5 are the frame types above; core messages are listed
 below.
 
 | Id | Module | Current version |
@@ -279,14 +293,14 @@ below.
 
 ### Sizes in 1.0
 
-A sealed body holds 226 bytes. These frames were cut for 1.0:
+A sealed body holds 226 bytes. The limits that follow from it:
 
-| Frame | Before 1.0 | 1.0 |
-|---|---|---|
-| `QuizState` | echo page 200 numbers, 248 bytes | 178 numbers, 226 bytes |
-| `QuizMarks` | 200 numbers | 178 numbers |
-| `QuizLocal` | 10 entries, 245 bytes | 9 entries, 222 bytes |
-| `QuizLooks` | 32 looks | 29 looks, 222 bytes |
-| `QuizSound` | 229 bytes of targets and steps | 207 bytes, 226 bytes in all |
-| `QuizLeds` | 34 pixels in the rev 1 layout, 118 bytes | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
-| `QuizState` scale | `redMax`, `greenMin`, at most 21 values | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |
+| Frame | 1.0 |
+|---|---|
+| `QuizState` | echo page 178 numbers, 226 bytes |
+| `QuizMarks` | 178 numbers |
+| `QuizLocal` | 9 entries, 222 bytes |
+| `QuizLooks` | 29 looks, 222 bytes |
+| `QuizSound` | 207 bytes of targets and steps, 226 bytes in all |
+| `QuizLeds` | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
+| `QuizState` scale | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |

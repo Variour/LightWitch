@@ -182,7 +182,7 @@ the operators' keys in [direct mode](direct.md) between rounds.
 Errors: `unknown_player`, `taken` (another player has the avatar),
 `anonymous` (`operator` for a player who plays anonymously), `bad_args`
 (the number is taken, a value is out of range, or `operator` for the lead
-device), `unsupported` (a gateway with older firmware, without avatars).
+device).
 
 ### `player.release`
 
@@ -246,8 +246,7 @@ and outside a session. `devices` names them:
 Each reply comes once the gateway has the command. The buzzers report
 what they did in [`device.changed`](events.md#devicechanged): `status` from
 time to time outside a session, `info` after every command but `reboot`,
-`join`, `move` and `forget`. A gateway with older firmware answers a field
-or action it does not take with `unsupported`.
+`join`, `move` and `forget`.
 
 ### `device.set`
 
@@ -311,10 +310,9 @@ refuses it while another main hub is in reach (`hub_role`).
 
 ## Network
 
-From firmware 1.0 the buzzers seal every radio frame with the network key
+The buzzers seal every radio frame with the network key
 ([protocol](../protocol.md#security)). These commands work on the key of
-the device on the cable; a gateway before firmware 1.0 answers
-`unsupported`. No reply and no event carries the key.
+the device on the cable. No reply and no event carries the key.
 [`state.get`](#stateget) with `gateway` true reads the gateway's network
 and the devices in radio range that have no key as `network`:
 `{keyed, network, otherNetwork, offering, stats, keyless}`.
@@ -386,9 +384,8 @@ picked value the client turns down: the bridge sends the hub only what
 changed, and the hub shows a picked value as waiting until the list carries
 it. The bridge keeps the list and sends it again after every hello of the
 gateway and once the hub's own session ends. Reply: `{shown}`; `shown` is
-true when the hub shows the list now. A gateway without settings (no hub,
-or older firmware) shows nothing; the bridge sends the list once a gateway
-with them connects.
+true when the hub shows the list now. A gateway that is no hub shows
+nothing; the bridge sends the list once a hub connects.
 
 ## Breakouts
 
@@ -449,9 +446,8 @@ A look of `looks`:
 | `pattern` | `none`, `breathe`, `wave`, `sparkle`, `flicker`, `hop`, `beat`, `shimmer` or `dash` |
 | `tempo` | `slow`, `medium` or `fast`; default `medium` |
 
-The bridge sends the looks again to a gateway that restarted. Avatars and
-their looks need firmware with avatars (`unsupported`); only the client
-that controls the bridge sets looks.
+The bridge sends the looks again to a gateway that restarted. Only the
+client that controls the bridge sets looks.
 
 ### `sound.play`
 

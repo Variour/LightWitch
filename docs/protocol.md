@@ -15,9 +15,9 @@ hardware as capabilities. A device on 1.0 keeps taking part when the rest of
 the family has moved on.
 
 Numbers and names (modules, messages, capabilities, boards, release files)
-are assigned in the [compatibility registry](compatibility.md). Frames
-before 1.0 are described in [Mesh compatibility](mesh-compatibility.md);
-they are a same-firmware protocol.
+are assigned in the [compatibility registry](compatibility.md). The light
+mesh of the lamps is described in [Mesh compatibility](mesh-compatibility.md);
+it is a same-firmware protocol.
 
 Status: owner decision 2026-12-08; firmware 1.0 sends and takes only core
 frames. The code: `src/core/CoreFrame.h` (header, sealing, replay window,
@@ -46,7 +46,7 @@ Little endian, packed.
 
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
-| 0 | 1 | `magic` | 0xC1, core 1. Pre-1.0 frames start with 1-64. |
+| 0 | 1 | `magic` | 0xC1, core 1. Light mesh frames start with 1-36. |
 | 1 | 1 | `flags` | bit 0 `up`: forward toward the root. Bit 1 `down`: forward away from the root. Bit 2 `sealed`: body encrypted, check value follows. Bit 3 `reply`: the sender wants an answer if the receiver cannot handle it. Bits 4-7: 0, receivers ignore them. |
 | 2 | 1 | `module` | module id |
 | 3 | 1 | `major` | major version of the module |
@@ -75,8 +75,8 @@ renewed.
 
 ### Forwarding
 
-- Module messages of 1.0 (the pre-1.0 frames, see "Modules") go through
-  the mesh tree as before 1.0 ([Mesh routing](mesh-routing.md)): the router
+- Module messages (see "Modules") go through the mesh tree
+  ([Mesh routing](mesh-routing.md)): the router
   changes fields in the body (hops, the clock of the quiz frames), so each
   transmission is a frame of the device that sends it, with its own
   `origin` and `seq`, sealed anew.
@@ -177,13 +177,13 @@ Module 0, major 1.
 | 8 | `pairKey` | hub, unsealed | `session`, `target`, network key encrypted (16 bytes), tag (8 bytes) |
 | 9 | `hub` | hub, `down`, and unsealed | `channel` (the hub's own channel), `flags` (bit 0: `channel` is the hub's WiFi channel, bit 1: the hub has a network key) |
 | 10 | `rekey` | hub, `down`, sealed | the new network key (16 bytes), `inMs` (2 bytes): ms from this frame to the switch |
-| 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)), as the pre-1.0 frame |
-| 51 | `topo` | device | mesh topology report, as the pre-1.0 frame |
-| 52 | `fleetUp` | device | fleet status on its way to the root, as the pre-1.0 frame |
-| 53 | `trace` | root | mesh test trace, as the pre-1.0 frame |
+| 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)) |
+| 51 | `topo` | device | mesh topology report |
+| 52 | `fleetUp` | device | fleet status on its way to the root |
+| 53 | `trace` | root | mesh test trace |
 
 The mesh tree's messages 50-53 are module messages in the sense of
-"Modules": their body is the pre-1.0 frame, type byte first.
+"Modules": their body starts with the type byte (`src/mesh/MeshRoute.h`).
 
 A device answers `unsupported` only to a frame with `reply` that was sent
 to it alone (unicast), never to a broadcast.
@@ -252,11 +252,9 @@ module a device has.
 - The bridge sends every device only what its module version can handle,
   and tells games through the Buzzer API what each player has.
 
-Messages of each module are listed in the registry. In 1.0 every module
-message is a pre-1.0 frame as it is, type byte first, and `kind` is that
-type (37-65): the module code and the mesh router keep working on the
-known layouts. Frames that were longer than a sealed body allows were cut
-for 1.0 (registry, "Sizes in 1.0"). A receiver takes a frame that is
+Messages of each module are listed in the registry. Every module message
+starts with its type byte, and `kind` is that type (37-67). A message fits
+a sealed body (registry, "Sizes in 1.0"). A receiver takes a frame that is
 longer than the layout it knows and reads the fields it knows.
 
 ## Capabilities and equipment
@@ -291,9 +289,7 @@ version), `board` and `caps` (list of capability words); `firmware` stays
 the build id. With the core frames they also carry `modules`
 (`{"quiz":"1.0", …}`). `player.changed` reports a change. The bridge
 rejects a command that needs a capability a player lacks, with the error
-`unsupported` that names the player. A player with `caps` `null` runs
-firmware before 1.0: games treat it as `buzzerboard-rev1` without `side`.
-`sim.add` takes `board` and `caps`.
+`unsupported` that names the player. `sim.add` takes `board` and `caps`.
 
 ## Versions and updates
 
@@ -304,8 +300,7 @@ firmware before 1.0: games treat it as `buzzerboard-rev1` without `side`.
   versions; PR builds of one version compare by run number.
 - The hub shows each device's version and marks it outdated when it is
   older than the newest version the hub knows: its own or the newest one a
-  device reports. A device that reports no version runs firmware before
-  1.0 and counts as outdated. "Update all" on the hub sends `update` to
+  device reports. "Update all" on the hub sends `update` to
   every outdated device, from the source of the newest version (release or
   PR build), and the hub updates itself after it.
 - Auto-update is a setting per Buzzerboard (on by default, set from the
@@ -318,17 +313,19 @@ firmware before 1.0: games treat it as `buzzerboard-rev1` without `side`.
   builds. The firmware major version is the core protocol's major
   version.
 
-## Migration from pre-1.0
+## Release 1.0 as the baseline
 
-1. Firmware 1.0 speaks only core frames. It keeps two kinds of pre-1.0
-   frames: it sends `FleetCommand` with op `update` also as a pre-1.0 frame,
-   to bring older devices to 1.0, and it takes pre-1.0 `FleetStatus` and
-   `FleetInfo` into the device lists, where such devices count as outdated.
-2. Every device gets firmware 1.0 in one update round (owner go needed).
-3. The gateway sends `keyOffer` once at home (`network.offer`); from then
+No firmware of the buzzer family was handed out before release 1.0, so 1.0
+reads nothing of earlier builds (owner, 2026-12-18): it takes only core
+frames and the lengths of 1.0 ([registry](compatibility.md), "Lengths in
+1.0").
+
+1. Every device gets the first release in one update round, devices out of
+   reach by cable (owner go needed).
+2. The gateway sends `keyOffer` once at home (`network.offer`); from then
    on every frame is sealed.
 
-There are no mixed sessions of devices before and after 1.0.
+There are no mixed sessions of devices before and after the first release.
 
 ## Tests
 

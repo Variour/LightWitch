@@ -69,9 +69,6 @@ always says which mode applies.
 | Data kept after the game | whatever the game stores | none tied to the player |
 
 - An anonymous round stays summed in both modes.
-- A gateway that does not report a mode (firmware before this API) sends
-  anonymous players' answers with their number: the bridge reports
-  `hidden` for it.
 
 ## Two ways to be anonymous
 
