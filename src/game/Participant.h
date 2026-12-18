@@ -51,7 +51,9 @@ namespace game {
 // leaves the round, shows the pixels of QuizLeds and sends its key edges and
 // orientation changes as QuizRaw. In direct mode QuizLocal adds a beat (the
 // device rates presses against it itself, Beat.h, and sends the result as
-// QuizRaw) and a hold (the column fills while a key is held).
+// QuizRaw), a hold (the column fills while a key is held) and counting (the
+// device counts quick presses of the buzz key and sends their number every
+// kCountReportMs).
 //
 // Plain C++: time, randomness, radio, storage and restart come in through Io,
 // so this builds and runs on the host.
@@ -319,8 +321,9 @@ class Participant {
         if (pressed) _downAt[(uint8_t)k] = ms;
         _serviceLive(now);
         // Direct mode: every key edge goes to the bridge as it is, a press of
-        // the beat with its rating.
+        // the beat with its rating; a press the device counts sends nothing.
         if (_state == State::Member && _direct) {
+            if (k == Key::Buzz && !_countEdge(pressed, now)) return;
             _pushRaw(QuizRawEvent{0, (uint8_t)RawKind::Key, (uint8_t)k, (uint8_t)(pressed ? 1 : 0),
                                   0, 0, 0});
             Beat::Press b;
@@ -408,6 +411,7 @@ class Participant {
         _serviceSearch(now);
         if (_direct && now - _directSeenMs >= kDirectHoldMs) _leaveDirect();
         if (_direct) _beat.advance(now);
+        if (_direct) _serviceCount(now);
         _serviceRaw(now);
         _serviceTeacher(now);
         _serviceSend(now);
@@ -1099,6 +1103,14 @@ class Participant {
 #ifdef BOARD_BUZZERBOARD
     DirectTilt _directTilt;
 #endif
+    // Counting (QuizLocal list entry counting): on, a report time runs, the
+    // presses counted since the last report, the buzz key is down from a
+    // press that did not go out.
+    bool _counting = false;
+    bool _countRun = false;
+    uint8_t _countN = 0;
+    bool _countHidden = false;
+    uint32_t _countAt = 0;          // the next report time
     uint8_t _holdKey = kNoHoldKey;  // Key of the hold (QuizLocal), kNoHoldKey = none
     uint16_t _holdMs = 0;
     uint8_t _holdRgb[3] = {};
@@ -1628,6 +1640,10 @@ class Participant {
         _rawLeft = 0;
         _beat.stop();
         _holdKey = kNoHoldKey;
+        _counting = false;
+        _countRun = false;
+        _countN = 0;
+        _countHidden = false;
 #ifdef BOARD_BUZZERBOARD
         _directTilt.stop();
 #endif
@@ -1639,7 +1655,8 @@ class Participant {
         memcpy(_pixels, m.rgb, sizeof(_pixels));
     }
 
-    // The beat, the hold and the tilt of this device in direct mode.
+    // The beat, the hold, the tilt and the counting of this device in direct
+    // mode.
     void _onLocal(const uint8_t* d, size_t len, uint32_t now) {
         QuizLocalMsg m;
         if (!_direct || !decodeFrame(d, len, kMsgQuizLocal, m)) return;
@@ -1647,6 +1664,7 @@ class Participant {
             const LocalEntry& e = m.entries[i];
             if (e.number != _number) continue;
             _beat.apply(e, now);
+            _setCounting((localCounting(d, len) >> i & 1) != 0, now);
             bool hold = e.holdKey < kKeySlots && e.holdMs >= kHoldMinMs && e.holdMs <= kHoldMaxMs;
             _holdKey = hold ? e.holdKey : kNoHoldKey;
             _holdMs = e.holdMs;
@@ -1656,6 +1674,54 @@ class Participant {
 #endif
             return;
         }
+    }
+
+    // Counting: whether this edge of the buzz key goes out. The first press
+    // goes out at once with both edges and starts the report times; each
+    // press after it counts until a report time passes without one. The
+    // release of a counted press stays back, also once counting is off.
+    bool _countEdge(bool pressed, uint32_t now) {
+        if (!pressed) {
+            bool out = !_countHidden;
+            _countHidden = false;
+            return out;
+        }
+        if (!_counting) return true;
+        if (!_countRun) {
+            _countRun = true;
+            _countAt = now + kCountReportMs;
+            return true;
+        }
+        _countHidden = true;
+        if (++_countN == UINT8_MAX) _reportCount(now);
+        return false;
+    }
+
+    // Every kCountReportMs while counting runs: the presses since the last
+    // report as one Count event; a report time without a press ends the run.
+    void _serviceCount(uint32_t now) {
+        if (!_countRun || (int32_t)(now - _countAt) < 0) return;
+        if (_countN == 0) {
+            _countRun = false;
+            return;
+        }
+        _reportCount(now);
+        _countAt = now + kCountReportMs;
+    }
+
+    void _reportCount(uint32_t now) {
+        _pushRaw(QuizRawEvent{0, (uint8_t)RawKind::Count, (uint8_t)Key::Buzz, _countN, 0, 0, 0});
+        _countN = 0;
+        _sendRawNow(now);
+    }
+
+    // Counting off reports the presses still counted.
+    void _setCounting(bool on, uint32_t now) {
+        if (on == _counting) return;
+        _counting = on;
+        if (on) return;
+        if (_countN) _reportCount(now);
+        _countRun = false;
     }
 
     // A key edge, orientation change or rated press in direct mode: the

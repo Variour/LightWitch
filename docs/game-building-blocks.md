@@ -259,10 +259,12 @@ Event  events[]         10 each
 
 ```
 uint8  seq               1   1-255 per device, after 255 comes 1
-uint8  kind              1   0 key edge, 1 orientation, 2 beat press
+uint8  kind              1   0 key edge, 1 orientation, 2 beat press,
+                             3 counted presses
 uint8  key               1   physical Key index; 0 for an orientation
 uint8  value             1   edge: 1 down, 0 up; orientation: the accepted
-                             Lage; beat: 0 perfect, 1 good, 2 miss, 3 double
+                             Lage; beat: 0 perfect, 1 good, 2 miss, 3 double;
+                             counted: presses since the last report, 1-255
 int16  offset            2   beat: ms from its full moment, negative = early
 uint16 beat              2   beat: that full moment, from 1 since the start
 uint16 period            2   beat: ms of the period that ended in it
@@ -286,10 +288,12 @@ QuizHeader h            12
 uint16 session           2
 uint8  count             1   1-9 
 Entry  entries[]        23 each
-                        15 + 23 per entry, at most 222 bytes
+List   list              0 or 4: counting (see "Counting")
+                        15 + 23 per entry + the list, at most 226 bytes
 ```
 
-**Entry**, one per device in direct mode with a beat, a hold or a tilt:
+**Entry**, one per device in direct mode with a beat, a hold, a tilt or
+counting:
 
 ```
 uint16 number            2
@@ -333,6 +337,33 @@ while it runs, else the column of the beat; the ring of the beat at a full
 moment and after a press. A `QuizEffect` flash draws over everything.
 Leaving direct mode ends beat, hold and tilt.
 
+## Counting
+
+Link `game count`, cap `count` (2026-12-18). For games where many players
+hammer the buzz key at once: a spamming player sends about two `QuizRaw`
+frames a second instead of one per key edge.
+
+**List of 61 `QuizLocal`.** After the entries comes a list of `type`,
+`len`, value (docs/protocol.md, "Modules"); a receiver skips types it does
+not know. A frame without an entry `counting` turns counting off for every
+device in it.
+
+```
+uint8  type              1   1 = counting
+uint8  len               1   2
+uint16 bits              2   bit i: the device of entries[i] counts
+                        4 bytes
+```
+
+**On the device.** The first press of the buzz key goes out at once as its
+two key edges and starts the report times. The device counts every further
+press; every 500 ms it sends their number as a `QuizRaw` event of kind 3,
+until a report time passes without a press. Then the next press is a first
+press again. A counted press sends no key edge, no beat press and no
+release, also when it is held long. Counting off sends the presses still
+counted at once. Leaving direct mode ends counting. The other keys send
+their edges as before.
+
 ## Tilt: frame 65
 
 Link `game tilt`, cap `tilt` (2026-12-08). A device takes each `tiltGen`
@@ -370,7 +401,7 @@ applies:
 1. Direct mode: a `QuizDirect` lists the device and it does not play
    anonymously. It shows only the pixels of `QuizLeds` (dark until the
    first) with its beat and hold over it, sends every key edge,
-   orientation change and beat press as `QuizRaw`, takes
+   orientation change, beat press and counted presses as `QuizRaw`, takes
    no part in the round and sends no reports, no `QuizLive`. It leaves
    direct mode when a `QuizDirect` no longer lists it or none came for 5 s.
 2. The Presenter-Buzzer shows its own display unless a look names it.

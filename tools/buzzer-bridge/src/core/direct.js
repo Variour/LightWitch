@@ -2,7 +2,7 @@
 // leave rounds and scenes, show the pixels the game sends and report raw key
 // edges and their orientation. Needs the gateway feature "direct"; the beat
 // and the hold, which the buzzer times and draws by itself, need "beat", the
-// tilt "tilt".
+// tilt "tilt", counting "count".
 // Players who play anonymously take no part.
 import { ApiError, bad } from './errors.js';
 import { requireCaps } from './caps.js';
@@ -60,25 +60,28 @@ export class Direct {
     this.players = new Set();
     this.layout = null; // from the gateway's reply
     this.out = new Map(); // player -> { lastAt, pending, timer, last }
-    this.local = new Map(); // player -> { beat, hold, tilt }: the last `game beat`, `game hold` and `game tilt`
+    this.local = new Map(); // player -> { beat, hold, tilt, count }: the last `game beat`, `game hold`, `game tilt` and `game count`
     this.told = new Set(); // the players player.changed last named as in direct mode
   }
 
   // direct.set: players into direct mode (on true) or out of it (on false;
   // without players everyone), and the beat, hold and tilt of players in
-  // it (null ends each).
+  // it (null ends each) and their counting (true or false).
   async set(args = {}) {
-    for (const k of Object.keys(args)) if (!['players', 'on', 'beat', 'hold', 'tilt'].includes(k)) throw bad('direct.set takes players, on, beat, hold and tilt');
-    const { on, beat, hold, tilt } = args;
+    for (const k of Object.keys(args)) if (!['players', 'on', 'beat', 'hold', 'tilt', 'count'].includes(k)) throw bad('direct.set takes players, on, beat, hold, tilt and count');
+    const { on, beat, hold, tilt, count } = args;
     if (on !== undefined && typeof on !== 'boolean') throw bad('on must be a boolean');
-    const local = beat !== undefined || hold !== undefined || tilt !== undefined;
+    const local = beat !== undefined || hold !== undefined || tilt !== undefined || count !== undefined;
     if (on === false) {
-      if (local) throw bad('beat, hold and tilt go with players in direct mode, not with on false');
+      if (local) throw bad('beat, hold, tilt and count go with players in direct mode, not with on false');
       await this.end({ players: args.players });
       return { players: this.list(), layout: this._layout() };
     }
-    if (on === undefined && !local) throw bad('direct.set needs on, beat, hold or tilt');
+    if (on === undefined && !local) throw bad('direct.set needs on, beat, hold, tilt or count');
     const list = playerList(args.players, MAX_DIRECT);
+    if (count !== undefined) {
+      if (typeof count !== 'boolean') throw bad('count must be true or false');
+    }
     const failed = on ? await this.begin(list) : [];
     const refused = new Set(failed.map((f) => f.player));
     for (const n of list) {
@@ -86,6 +89,7 @@ export class Direct {
       if (beat !== undefined) this.beat({ ...(beat === null ? { period: null } : objArg(beat, 'beat')), player: n });
       if (hold !== undefined) this.hold({ ...(hold === null ? { ms: null } : objArg(hold, 'hold')), player: n });
       if (tilt !== undefined) this.tilt({ ...(tilt === null ? { hz: null } : objArg(tilt, 'tilt')), player: n });
+      if (count !== undefined) this.count({ player: n, on: count });
     }
     return { players: this.list(), layout: this._layout(), ...(failed.length ? { failed } : {}) };
   }
@@ -280,6 +284,17 @@ export class Direct {
     return {};
   }
 
+  // Counting of a player in direct mode: the buzzer sends the first press of
+  // its buzz key at once, counts the presses after it and reports their
+  // number about every 500 ms (input count). on false ends it.
+  count(args = {}) {
+    const n = this._player(args.player);
+    if (typeof args.on !== 'boolean') throw bad('count must be true or false');
+    this.core.link.send({ ns: 'game', cmd: 'count', n, on: args.on });
+    this._local(n).count = args.on;
+    return {};
+  }
+
   // A player number of a player in direct mode.
   _player(n) {
     this.core._needSession();
@@ -295,7 +310,7 @@ export class Direct {
 
   _local(n) {
     let l = this.local.get(n);
-    if (!l) this.local.set(n, (l = { beat: null, hold: null, tilt: null }));
+    if (!l) this.local.set(n, (l = { beat: null, hold: null, tilt: null, count: false }));
     return l;
   }
 
@@ -353,6 +368,13 @@ export class Direct {
     this.core._event('input.beat', { player: ev.n, key: keyFromGateway(ev.key), offset: ev.offset, period: ev.period, rating: ev.rating, n: ev.beat });
   }
 
+  // Presses of the buzz key the buzzer counted (line `count`): also the last
+  // ones after counting ended.
+  onCount(ev) {
+    if (!this._reporting(ev.n) || !isInt(ev.presses) || ev.presses < 1 || typeof ev.key !== 'string') return;
+    this.core._event('input.count', { player: ev.n, key: keyFromGateway(ev.key), n: ev.presses });
+  }
+
   // The tilts of players with tilt on, bundled by the gateway (line `tilt`,
   // `t` = [[n, x, y], …]).
   onTilt(ev) {
@@ -397,6 +419,7 @@ export class Direct {
         if (local?.hold) this.core.link.send(local.hold);
         // A buzzer that still runs the tilt keeps its zero.
         if (local?.tilt) this.core.link.send({ ...local.tilt, zero: undefined });
+        if (local?.count) this.core.link.send({ ns: 'game', cmd: 'count', n, on: true });
       } catch {
         this._drop(n);
         this._changed();

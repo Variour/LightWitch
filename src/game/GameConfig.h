@@ -76,9 +76,9 @@ static constexpr uint16_t kUsbTxBufferBytes = 4096;  // fixed v0: USB send buffe
 // firmware: USB receive buffer, two full lines.
 static constexpr uint16_t kUsbRxBufferBytes = 2 * kLineMax;
 // firmware: longest queued event line. The hub's `link hello` reply is the
-// longest (about 370 bytes with all its namespaces and caps); keep it at
+// longest (about 455 bytes with all its namespaces and caps); keep it at
 // least 64 bytes below (test/host/link_hello_test.cpp).
-static constexpr uint16_t kEventLineMax = 512;
+static constexpr uint16_t kEventLineMax = 576;
 // owner (2026-12-04): a device that plays anonymously by its own choice gives
 // no value under its number. In choice and scale the link reports the sums of
 // these devices, and only while at least this many take part.
@@ -247,6 +247,12 @@ static constexpr uint8_t kRawRepeats = 3;
 static constexpr uint32_t kRawRepeatMs = 40;
 // firmware: raw events (QuizRaw) the bridge holds until their USB line is written.
 static constexpr uint8_t kRawQueueBridge = 64;
+// Buzzer API: counting in direct mode (direct.set count, link `game count`,
+// owner 2026-12-18): the first press of the buzz key goes out at once as its
+// key edges, the buzzer counts the presses after it and sends their number
+// every kCountReportMs, until a report time passes without a press. A
+// spamming player then sends 2 frames a second instead of one per edge.
+static constexpr uint32_t kCountReportMs = 500;
 // ── Beat and hold in direct mode (Buzzer API direct.beat, direct.hold) ──────
 // Buzzer API: period of a beat, 3 per second (the fastest anything blinks)
 // to one per 2 s.

@@ -185,7 +185,7 @@ test("a gateway before release 1.0 gets bye, its lines go nowhere, its next boot
     `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0},"ver":"1.0.0","caps":["lage2","avatar"]}\n`,
   );
   assert.equal(link.state, "refused");
-  assert.match(link.refusal, /lacks beat, direct, latejoin, raise, role, room, scene, sound, tilt/);
+  assert.match(link.refusal, /lacks beat, count, direct, latejoin, raise, role, room, scene, sound, tilt/);
   t.feed('{"ns":"link","ev":"boot"}\n');
   t.feed(
     `{"ns":"link","ev":"hello","id":${t.lines.at(-1).id},"link":0,"spaces":{"link":0,"game":0},${V1}}\n`,

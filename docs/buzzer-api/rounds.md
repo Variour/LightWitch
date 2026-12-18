@@ -83,8 +83,7 @@ the bridge reports it.
 ## `raise`: raising hands (Melden)
 
 `{"preset": "raise"}`, for a normal lesson: a player raises the hand with
-the big button and waits to be called on. Needs the gateway feature
-`raise`.
+the big button and waits to be called on.
 
 - A raised hand comes as an `input` of type `raise` with `rank`: the
   order of the line, the lowest rank is next. Holding the center key for

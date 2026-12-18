@@ -44,8 +44,8 @@ holding and letting go; with `edge` it holds with `down` and lets go with
 ([`input`](events.md#input) of type `press`). Outside direct mode a key
 going `down` acts as a press. In [direct mode](direct.md) every edge is an
 `input` of type `key`, `sim.key` without `edge` sends the key down and,
-80 ms later, up, and the virtual buzzer runs its beat, hold and tilt on
-the bridge's clock like the firmware.
+80 ms later, up, and the virtual buzzer runs its beat, hold, tilt and
+counting on the bridge's clock like the firmware.
 
 Every admitted virtual buzzer reports its status every 10 s, so players stay
 `online`. The simulated gateway takes every command of the API, its
