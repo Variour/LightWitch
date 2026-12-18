@@ -541,9 +541,9 @@ class HubUi {
         hex565(game::room::screenRgb((uint8_t)game::Color::Red)),
         hex565(game::room::screenRgb((uint8_t)game::Color::Yellow)),
         hex565(game::room::screenRgb((uint8_t)game::Color::Magenta))};
-    static inline uint16_t _keyCol[HubLook::kKeyCount] = {
-        kKeyColBuiltIn[0], kKeyColBuiltIn[1], kKeyColBuiltIn[2], kKeyColBuiltIn[3],
-        kKeyColBuiltIn[4]};
+    static inline uint16_t _keyCol[HubLook::kKeyCount] = {kKeyColBuiltIn[0], kKeyColBuiltIn[1],
+                                                          kKeyColBuiltIn[2], kKeyColBuiltIn[3],
+                                                          kKeyColBuiltIn[4]};
 
     enum class Sheet : uint8_t {
         None,

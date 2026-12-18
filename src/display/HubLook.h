@@ -79,9 +79,10 @@ class HubLook {
         _loadStyle(*fs);
         _loadLogo(*fs);
         _loadFigures(*fs);
-        Logger::i("[look] %u colours, key colours %s, %u names, %u logos, %u figures, %u icon sizes",
-                  _colourCount(), _keyLedSet ? "yes" : "no", _nameCount, _logoCount, _figureCount,
-                  _sizeCount);
+        Logger::i(
+            "[look] %u colours, key colours %s, %u names, %u logos, %u figures, %u icon sizes",
+            _colourCount(), _keyLedSet ? "yes" : "no", _nameCount, _logoCount, _figureCount,
+            _sizeCount);
         _gen++;
     }
 
@@ -268,7 +269,8 @@ class HubLook {
             if (_hex(screen[kKeyKeys[i]] | "", _keyScreen[i])) _keyScreenSet |= 1u << i;
         }
         _keyLedSet = ledSet == (1u << kKeyCount) - 1;
-        if (ledSet && !_keyLedSet) Logger::w("[look] /stil/stil.json: tasten.led needs all five keys");
+        if (ledSet && !_keyLedSet)
+            Logger::w("[look] /stil/stil.json: tasten.led needs all five keys");
         for (JsonVariantConst v : doc["namen"].as<JsonArrayConst>()) {
             const char* n = v | "";
             if (_nameCount >= kMaxNames || !hubname::valid(n)) continue;

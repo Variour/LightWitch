@@ -922,7 +922,8 @@ static_assert(sizeof(QuizShowMsg) <= kMaxFrameLen && sizeof(QuizSceneMsg) <= kMa
                   sizeof(QuizDirectMsg) <= kMaxFrameLen && sizeof(QuizRawMsg) <= kMaxFrameLen &&
                   sizeof(QuizLocalMsg) <= kMaxFrameLen && sizeof(QuizMarksMsg) <= kMaxFrameLen &&
                   sizeof(QuizLooksMsg) <= kMaxFrameLen && sizeof(QuizTiltMsg) <= kMaxFrameLen &&
-                  sizeof(QuizPaletteMsg) <= kMaxFrameLen && sizeof(QuizKeyColorsMsg) <= kMaxFrameLen,
+                  sizeof(QuizPaletteMsg) <= kMaxFrameLen &&
+                  sizeof(QuizKeyColorsMsg) <= kMaxFrameLen,
               "RxRing slots hold every quiz frame");
 static_assert(sizeof(QuizSoundMsg) <= kMaxFrameLen, "RxRing slots hold every quiz frame");
 static_assert(sizeof(HubStateMsg) <= kMaxFrameLen && sizeof(HubMembersMsg) <= kMaxFrameLen &&
