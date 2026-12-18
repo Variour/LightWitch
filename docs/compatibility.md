@@ -107,7 +107,7 @@ They are not hardware capabilities.
 | `avatar` | avatar pick rounds | #534 |
 | `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
-| `count` | `game count` and the event `count`: counting in direct mode | #PRNUM |
+| `count` | `game count` and the event `count`: counting in direct mode | #646 |
 
 ## Radio frame types before 1.0
 
@@ -188,7 +188,7 @@ before the addition.
 | 0 | key edge | #524 |
 | 1 | orientation | #524 |
 | 2 | beat press | #528 |
-| 3 | counted presses: `value` = presses since the last report | #PRNUM |
+| 3 | counted presses: `value` = presses since the last report | #646 |
 
 ### QuizLocal list entries
 
@@ -196,7 +196,7 @@ The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
 
 | Type | Name | Value | PR |
 |---|---|---|---|
-| 1 | `counting` | uint16, bit i: the device of entries[i] counts its buzz presses | #PRNUM |
+| 1 | `counting` | uint16, bit i: the device of entries[i] counts its buzz presses | #646 |
 
 ### FleetStatus flags
 
