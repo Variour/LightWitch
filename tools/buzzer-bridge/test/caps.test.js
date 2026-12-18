@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ready } from './helpers.js';
-import { BOARD_CAPS, LEGACY_CAPS, requireCaps } from '../src/core/index.js';
+import { BOARD_CAPS, requireCaps } from '../src/core/index.js';
 import { capsFromMask, maskFromCaps } from '../src/core/caps.js';
 
 test('players carry version, board and caps; sim.add takes board and caps', async () => {
@@ -43,11 +43,10 @@ test('a change of caps comes as player.changed, an unchanged list does not', asy
   assert.ok(changed[0].caps.includes('side'));
 });
 
-test('requireCaps: players without caps count as rev 1 without side keys', () => {
+test('requireCaps: a player has only the caps it reported', () => {
   assert.doesNotThrow(() => requireCaps({ number: 1, caps: ['keys', 'side'] }, ['side']));
   assert.throws(() => requireCaps({ number: 2, caps: ['keys'] }, ['side', 'sound'], 'beat'), (e) => e.code === 'unsupported' && /player 2 has no side, sound for beat/.test(e.message));
-  assert.doesNotThrow(() => requireCaps({ number: 3, caps: null }, LEGACY_CAPS));
-  assert.throws(() => requireCaps({ number: 3 }, ['side']), (e) => e.code === 'unsupported');
+  assert.throws(() => requireCaps({ number: 3 }, ['keys']), (e) => e.code === 'unsupported');
   assert.deepEqual(capsFromMask(maskFromCaps(['motor', 'keys'])), ['keys', 'motor']);
   assert.deepEqual(capsFromMask(0x2000), ['motor']);
 });

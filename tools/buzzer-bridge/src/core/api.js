@@ -117,18 +117,14 @@ export class ApiHost {
 
   // state.get; with gateway true it also reads from the device on the cable
   // its stored settings, its network and the devices near it without a key,
-  // and its place in the mesh (each null where the gateway lacks it).
+  // and its place in the mesh.
   async _stateGet(c, args) {
     for (const k of Object.keys(args)) if (k !== 'gateway') throw bad('state.get takes gateway');
     if (args.gateway !== undefined && typeof args.gateway !== 'boolean') throw bad('gateway must be a boolean');
     if (!args.gateway) return this._stateFor(c);
     if (c.room) throw new ApiError('not_allowed', 'the client of a room reads the state without gateway');
     const core = this.core;
-    const ask = (fn) => fn(core).catch((err) => {
-      if (err.code === 'unsupported') return null;
-      throw err;
-    });
-    const [config, network, mesh] = [await ask(gatewayConfig), await ask(networkStatus), await ask(meshStatus)];
+    const [config, network, mesh] = [await gatewayConfig(core), await networkStatus(core), await meshStatus(core)];
     const state = this._stateFor(c);
     return { ...state, gateway: { ...state.gateway, config, mesh }, network };
   }

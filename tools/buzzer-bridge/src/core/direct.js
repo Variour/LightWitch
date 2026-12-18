@@ -7,7 +7,7 @@
 import { ApiError, bad } from './errors.js';
 import { requireCaps } from './caps.js';
 import { ALL_KEYS, KEYS, keyFromGateway, keyToGateway, orientationFromGateway } from './names.js';
-import { checkLine, colorHex, needFeature, PALETTE } from './scene.js';
+import { checkLine, colorHex, PALETTE } from './scene.js';
 
 export const MAX_DIRECT = 60; // players in direct mode at once
 export const BEAT_PERIOD_MIN = 333; // ms: 3 per second, the fastest anything blinks
@@ -99,7 +99,6 @@ export class Direct {
   async begin(list) {
     const core = this.core;
     core._needSession();
-    needFeature(core, 'direct');
     for (const n of list) {
       const p = core.players.get(n);
       if (!p) throw new ApiError('unknown_player', `no player ${n}`);
@@ -166,7 +165,6 @@ export class Direct {
   leds(args = {}) {
     const core = this.core;
     core._needSession();
-    needFeature(core, 'direct');
     const n = args.player;
     if (!isInt(n)) throw bad('player must be a number');
     if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.set)`);
@@ -237,7 +235,6 @@ export class Direct {
       if (args.fill === 'center') cmd.fill = 'center';
       if (args.base) cmd.base = args.base;
     }
-    needFeature(this.core, 'beat');
     this.core.link.send(cmd);
     this._local(n).beat = cmd.period === null ? null : cmd;
     return {};
@@ -256,7 +253,6 @@ export class Direct {
       this._needSide(n, [args.key], 'direct.set hold');
       Object.assign(cmd, { key: keyToGateway(args.key), ms: args.ms, color: color(args.color ?? 'white', 'color') });
     }
-    needFeature(this.core, 'beat');
     this.core.link.send(cmd);
     this._local(n).hold = cmd.ms === null ? null : cmd;
     return {};
@@ -279,7 +275,6 @@ export class Direct {
       cmd.hz = args.hz;
       if (args.zero) cmd.zero = true;
     }
-    needFeature(this.core, 'tilt');
     this.core.link.send(cmd);
     this._local(n).tilt = cmd.hz === null ? null : cmd;
     return {};
@@ -288,7 +283,6 @@ export class Direct {
   // A player number of a player in direct mode.
   _player(n) {
     this.core._needSession();
-    needFeature(this.core, 'direct');
     if (!isInt(n)) throw bad('player must be a number');
     if (!this.players.has(n)) throw new ApiError('bad_phase', `player ${n} is not in direct mode (direct.set)`);
     return n;
@@ -309,7 +303,6 @@ export class Direct {
     const core = this.core;
     core._needSession();
     const list = players === undefined ? this.list() : playerList(players, 999);
-    needFeature(core, 'direct');
     const leaving = list.filter((n) => this.players.has(n));
     try {
       if (leaving.length) await this._switch(leaving, false, (n) => this._drop(n));
@@ -391,7 +384,7 @@ export class Direct {
   // has forgotten direct mode, so the bridge sends it again with the last
   // picture; the same `on` again changes nothing on one that did not.
   async relink() {
-    if (!this.players.size || !this.core.session || !this.core.features().includes('direct')) return;
+    if (!this.players.size || !this.core.session || !this.core.link.connected) return;
     for (const n of this.list()) {
       try {
         await this.core._gw({ ns: 'game', cmd: 'direct', n, on: true });
@@ -400,10 +393,10 @@ export class Direct {
         // The beat goes on where it is: without restart a buzzer that still
         // runs it keeps its phase.
         const local = this.local.get(n);
-        if (local?.beat && this.core.features().includes('beat')) this.core.link.send({ ...local.beat, restart: undefined });
-        if (local?.hold && this.core.features().includes('beat')) this.core.link.send(local.hold);
+        if (local?.beat) this.core.link.send({ ...local.beat, restart: undefined });
+        if (local?.hold) this.core.link.send(local.hold);
         // A buzzer that still runs the tilt keeps its zero.
-        if (local?.tilt && this.core.features().includes('tilt')) this.core.link.send({ ...local.tilt, zero: undefined });
+        if (local?.tilt) this.core.link.send({ ...local.tilt, zero: undefined });
       } catch {
         this._drop(n);
         this._changed();

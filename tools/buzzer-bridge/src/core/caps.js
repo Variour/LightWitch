@@ -19,10 +19,6 @@ export const BOARD_CAPS = {
   sim: ['keys', 'buzz', 'tilt', 'ring', 'column', 'dot', 'battery', 'help'],
 };
 
-// A player without reported capabilities runs firmware before 1.0: it counts
-// as a rev 1 buzzer without side keys and without the help key.
-export const LEGACY_CAPS = BOARD_CAPS['buzzerboard-rev1'].filter((w) => w !== 'help');
-
 export const capsFromMask = (mask) => CAP_WORDS.filter((_, bit) => (mask >>> bit) & 1);
 
 export const maskFromCaps = (words) => words.reduce((m, w) => {
@@ -30,8 +26,8 @@ export const maskFromCaps = (words) => words.reduce((m, w) => {
   return bit < 0 ? m : (m | (1 << bit)) >>> 0;
 }, 0);
 
-// The capabilities a player has, also for a player without them.
-export const playerCaps = (p) => p?.caps ?? LEGACY_CAPS;
+// The capabilities a player has (none before its device reported them).
+export const playerCaps = (p) => p?.caps ?? [];
 
 // Throws `unsupported` when player p lacks one of the words.
 export function requireCaps(p, words, what) {

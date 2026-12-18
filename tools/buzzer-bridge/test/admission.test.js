@@ -104,15 +104,15 @@ test('online: a player not heard from for 40 s goes offline', async () => {
 test('the gateway\'s admitted counts as joined; buzzer.pressed', async () => {
   const session = { ns: 'game', ev: 'session', session: 5, channel: 6, fleet: 0, login: true, active: true, anonymity: 'hidden', ask: false };
   const t = await scriptedReady({ replay: [session] });
-  const join = { ns: 'game', ev: 'join', mac: '02:00:00:00:00:11', n: 4, fw: 'f00d0001', proto: 2, fleet: 0, bat: 77, chg: false, rssi: -40, pressed: true, rejoin: false, named: false, chosen: true, lage: 'quer' };
+  const join = { ns: 'game', ev: 'join', mac: '02:00:00:00:00:11', n: 4, fw: 'f00d0001', proto: 2, fleet: 0, bat: 77, chg: false, rssi: -40, pressed: true, rejoin: false, named: false, chosen: true, lage: 'quer', ver: '1.0.0', board: 'buzzerboard-rev1', hw: 3 };
   t.push(join);
   await t.tick(50);
   assert.deepEqual(t.sent('game', 'admit').map((c) => [c.mac, c.n]), [['02:00:00:00:00:11', 4]], 'its stored number');
   assert.deepEqual(t.events('player.joined'), [
-    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: null, board: null, caps: null, avatar: null, operator: false, kid: false },
+    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: '1.0.0', board: 'buzzerboard-rev1', caps: ['keys', 'buzz'], avatar: null, operator: false, kid: false },
   ]);
   assert.deepEqual(t.inputs('press'), [{ buzzer: '02:00:00:00:00:11', player: null }]);
-  t.push({ ns: 'game', ev: 'device', n: 4, mac: '02:00:00:00:00:11', fw: 'f00d0001', proto: 2, bat: 76, chg: false, rssi: -40, round: 0, seq: 1, named: false, chosen: true, lage: 'quer' });
+  t.push({ ns: 'game', ev: 'device', n: 4, mac: '02:00:00:00:00:11', fw: 'f00d0001', proto: 2, bat: 76, chg: false, rssi: -40, round: 0, seq: 1, named: false, chosen: true, lage: 'quer', ver: '1.0.0', board: 'buzzerboard-rev1', hw: 3 });
   t.push(join);
   await t.tick(50);
   assert.equal(t.events('player.joined').length, 1);
@@ -142,25 +142,23 @@ test('the big button during login: buzzer.pressed with the player, or null while
   assert.equal(t.events('device.changed').filter((d) => d.waiting).length, 1, 'waiting is reported once');
 });
 
-test('status lines without named, chosen or lage: visible without a choice, orientation kept', async () => {
+test('status lines without lage keep the orientation; named and chosen as the line says', async () => {
   const t = await scriptedReady();
   await t.tick(50);
   await t.run('session.open');
   const mac = '02:00:00:00:00:21';
-  t.push({ ns: 'game', ev: 'join', mac, n: 4, fw: 'aaaa0001', proto: 2, fleet: 0, bat: 80, chg: false, rssi: -50, pressed: true, rejoin: false });
+  const id = { ver: '1.0.0', board: 'buzzerboard-rev1', hw: 3 };
+  t.push({ ns: 'game', ev: 'join', mac, n: 4, fw: 'aaaa0001', proto: 2, fleet: 0, bat: 80, chg: false, rssi: -50, pressed: true, rejoin: false, named: true, chosen: false, ...id });
   await t.tick(50);
   const joined = t.events('player.joined').at(-1);
-  assert.deepEqual([joined.number, joined.named, joined.chosen], [4, true, false], 'firmware before the levels: plays visibly');
-  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 80, chg: false, rssi: -50, round: 0, seq: 1, lage: 'quer' });
+  assert.deepEqual([joined.number, joined.named, joined.chosen], [4, true, false], 'plays visibly without a choice');
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 80, chg: false, rssi: -50, round: 0, seq: 1, named: true, chosen: false, lage: 'quer', ...id });
   await t.tick(50);
   assert.deepEqual(t.events('player.changed').at(-1), { number: 4, orientation: 'sideways' });
-  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 2 });
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 2, named: true, chosen: false, ...id });
   await t.tick(50);
   assert.deepEqual(t.events('player.changed').at(-1), { number: 4, battery: 79 }, 'no lage: the orientation stays');
-  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 3, named: false, chosen: true });
+  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 3, named: false, chosen: true, ...id });
   await t.tick(50);
   assert.deepEqual(t.events('player.changed').at(-1), { number: 4, named: false, chosen: true });
-  t.push({ ns: 'game', ev: 'device', n: 4, mac, fw: 'aaaa0001', proto: 2, bat: 79, chg: false, rssi: -50, round: 0, seq: 4 });
-  await t.tick(50);
-  assert.equal(t.players()[0].named, false, 'a line without the fields keeps the choice');
 });

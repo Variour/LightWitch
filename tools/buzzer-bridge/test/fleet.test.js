@@ -146,24 +146,6 @@ test('mesh.test: the test on the LEDs, the table as device.changed, the status i
   }
 });
 
-test('unsupported without fleet, config or mesh in the hello', async () => {
-  const t = await scriptedReady({ hello: { spaces: { link: 0, game: 0 } } });
-  const cases = [
-    ['device.do', { devices: 'all', action: 'off' }],
-    ['device.set', { devices: 'all', brightness: 8 }],
-    ['device.set', { devices: 'gateway', name: 'a' }],
-    ['device.set', { devices: 'gateway', wifi: { ssid: 'a', password: '' } }],
-    ['mesh.test', {}],
-  ];
-  for (const [cmd, args] of cases) {
-    const r = await t.run(cmd, args);
-    assert.equal(r.error?.code, 'unsupported', cmd);
-  }
-  const s = (await t.run('state.get', { gateway: true })).data;
-  assert.deepEqual([s.gateway.config, s.gateway.mesh, s.network], [null, null, null]);
-  assert.equal(t.sent('fleet').length + t.sent('config').length + t.sent('mesh').length, 0);
-});
-
 test('input key from the keys of the device on the cable; gateway.error for errors that answer no command', async () => {
   const t = await scriptedReady();
   t.push({ ns: 'game', ev: 'remote', key: 'enter' }, { ns: 'game', ev: 'remote', key: 'up' });

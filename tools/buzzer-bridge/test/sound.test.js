@@ -4,7 +4,6 @@ import { ready } from './helpers.js';
 import { SOUNDS } from '../src/core/sound.js';
 
 const soundOf = (t, n) => t.bridge.sim.list().find((b) => b.number === n).sound;
-const err = (r) => ({ code: r.error?.code, message: r.error?.message });
 const numbers = (t) => t.players().filter((p) => !p.lead).map((p) => p.number);
 
 test('sound.play: a built-in sound for all or some players', async () => {
@@ -52,16 +51,11 @@ test('sound.play checks its arguments', async () => {
   for (const s of SOUNDS) assert.ok((await t.run('sound.play', { sound: s })).data, s);
 });
 
-test('sound.play needs a session and the gateway feature sound', async () => {
+test('sound.play needs a session', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   await t.run('session.end');
   await t.tick(2000);
   assert.equal((await t.run('sound.play', { sound: 'right' })).error.code, 'no_session');
-  await t.run('session.open', { anonymity: 'secret' });
-  await t.tick(2000);
-  t.bridge.link.hello.caps = ['lage2', 'scene'];
-  assert.deepEqual(err(await t.run('sound.play', { sound: 'right' })), { code: 'unsupported', message: 'the gateway firmware cannot play sounds yet' });
-  assert.equal((await t.run('device.set', { devices: 'all', volume: 3 })).error.code, 'unsupported');
 });
 
 test('device.set volume sets the volume of every buzzer, also in a session', async () => {

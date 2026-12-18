@@ -2,7 +2,7 @@
 // lines (docs/usb-link.md, docs/protocol.md "Security"). The key itself
 // never leaves the gateway: no reply and no event carries it.
 import { bad } from './errors.js';
-import { need, request } from './fleet.js';
+import { needGateway, request } from './fleet.js';
 
 const isInt = (v) => Number.isInteger(v);
 const num = (v) => (isInt(v) ? v : null);
@@ -10,14 +10,14 @@ const text = (v) => (typeof v === 'string' && v !== '' ? v : null);
 const DIRS = ['up', 'right', 'down', 'left'];
 
 async function core(c, command) {
-  need(c, 'core');
+  needGateway(c);
   return request(c, { ns: 'core', ...command });
 }
 
 // The gateway's network and the devices near it that have no key yet. The
 // gateway sends one `keyless` line per device ahead of its reply.
 export async function networkStatus(c) {
-  need(c, 'core');
+  needGateway(c);
   const seen = new Map();
   const off = c.link.on('event', (ev) => {
     if (ev.ns === 'core' && ev.ev === 'keyless' && ev.id === undefined) seen.set(ev.mac, ev);

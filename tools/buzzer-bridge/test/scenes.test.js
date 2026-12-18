@@ -6,14 +6,14 @@ const lookOf = (t, n) => t.bridge.sim.list().find((b) => b.number === n).look;
 const err = (r) => ({ code: r.error?.code, message: r.error?.message });
 const numbers = (t, named) => t.players().filter((p) => !p.lead && p.named === named).map((p) => p.number);
 
-test('gateway.features: namespaces, radio proto and the link hello caps', async () => {
+test('gateway.features: namespaces and the link hello caps', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   assert.deepEqual((await t.run('state.get')).data.gateway.features, t.bridge.core.features());
-  assert.deepEqual(t.bridge.core.features(), ['avatar', 'beat', 'config', 'core', 'countdown', 'direct', 'fleet', 'lage2', 'latejoin', 'mesh', 'raise', 'role', 'room', 'scene', 'sound', 'tilt', 'verdict']);
+  assert.deepEqual(t.bridge.core.features(), ['avatar', 'beat', 'config', 'core', 'direct', 'fleet', 'lage2', 'latejoin', 'mesh', 'raise', 'role', 'room', 'scene', 'sound', 'tilt']);
   t.bridge.link.hello.caps = ['scene', 'direct', 'scene', 7];
-  assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'countdown', 'direct', 'fleet', 'mesh', 'scene', 'verdict']);
+  assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'direct', 'fleet', 'mesh', 'scene']);
   delete t.bridge.link.hello.caps;
-  assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'countdown', 'fleet', 'mesh', 'verdict']);
+  assert.deepEqual(t.bridge.core.features(), ['config', 'core', 'fleet', 'mesh']);
   t.bridge.link.hello.caps = ['scene'];
   await t.bridge.sim.stop();
   assert.deepEqual(t.bridge.core.features(), [], 'none while the gateway is not connected');
@@ -303,20 +303,6 @@ test('round.start checks a scene', async () => {
   const big = Object.fromEntries(['announced', 'open', 'chosen', 'closed', 'right', 'wrong', 'turn'].map((s) => [s, [third, third, third, third]]));
   assert.match((await t.run('round.start', { preset: 'scene', scene: { inputs: choose, show: big } })).error.message, /bytes on the gateway line/);
   assert.equal(t.bridge.sim.round, null, 'nothing reached the gateway');
-});
-
-test('a gateway without the feature scene: inputs run, show and looks are unsupported', async () => {
-  const t = await ready({ named: 2, anonymous: 0 });
-  delete t.bridge.link.hello.caps;
-  const inputs = { up: { do: 'choose' }, down: { do: 'choose' } };
-  const show = await t.run('round.start', { preset: 'scene', scene: { inputs, show: { open: [{ zone: 'keys', pattern: 'fill', color: '$key' }] } } });
-  assert.deepEqual(err(show), { code: 'unsupported', message: 'the gateway firmware cannot draw scenes yet' });
-  assert.equal((await t.run('round.start', { preset: 'scene', scene: { inputs } })).data.preset, 'scene');
-  await t.run('round.start', { preset: 'pause' });
-  assert.equal((await t.run('show', { layers: [{ zone: 'dot', pattern: 'fill', color: 'red' }] })).error.code, 'unsupported');
-  assert.equal((await t.run('show', { layers: null })).error.code, 'unsupported');
-  assert.equal((await t.run('show', { flash: {} })).error.code, 'unsupported');
-  assert.deepEqual(err(await t.run('direct.set', { players: [t.numberOf(true)], on: true })), { code: 'unsupported', message: 'the gateway firmware has no direct mode yet' });
 });
 
 test('show with layers: the look at rest, until the next round', async () => {

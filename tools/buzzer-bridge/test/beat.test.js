@@ -186,7 +186,7 @@ test('direct.set beat: base and fill to the middle for a buzzer held sideways', 
   assert.equal(t.inputs('beat').at(-1).rating, 'perfect', 'rated as always');
 });
 
-test('direct.set beat checks its arguments and needs the feature beat', async () => {
+test('direct.set beat checks its arguments', async () => {
   const { t, a, b } = await direct();
   const beat = (args, players = [a]) => t.run('direct.set', { players, beat: { period: 500, color: 'white', perfect: 40, good: 100, ...args } });
   assert.equal((await beat({ period: 300 })).error.code, 'bad_args', 'faster than 3 per second');
@@ -204,16 +204,12 @@ test('direct.set beat checks its arguments and needs the feature beat', async ()
   assert.equal((await beat({ base: 12.5 })).error.code, 'bad_args');
   assert.equal((await beat({}, [b])).error.code, 'bad_phase', 'not in direct mode');
   assert.equal((await beat({ player: a })).error.code, 'bad_args', 'the players go in players');
-  let e = (await beat({ keys: ['buzz', 'l1'] })).error;
+  const e = (await beat({ keys: ['buzz', 'l1'] })).error;
   assert.deepEqual([e.code, e.message], ['unsupported', `player ${a} has no side for direct.set beat`], 'trigger keys need side keys');
   assert.equal((await t.run('direct.set', { players: [a], hold: { key: 'r2', ms: 1000 } })).error.code, 'unsupported');
   await side(t, a);
   assert.deepEqual((await beat({ keys: ['l1'] })).data.players, [a]);
   assert.deepEqual((await t.run('direct.set', { players: [a], hold: { key: 'r2', ms: 1000 } })).data.players, [a]);
-  t.bridge.link.hello.caps = ['direct', 'scene'];
-  e = (await beat({})).error;
-  assert.deepEqual([e.code, e.message], ['unsupported', 'the gateway firmware has no beat and hold in direct mode yet']);
-  assert.equal((await t.run('direct.set', { players: [a], hold: { key: 'center', ms: 1000 } })).error.code, 'unsupported');
 });
 
 test('direct.set hold: the column fills while the key is held, then flashes white', async () => {

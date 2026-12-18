@@ -35,59 +35,17 @@ test('scale start: a gateway that knows the field gets it', async () => {
   const scale = await t.run('round.start', { preset: 'scale', min: 0, max: 10, start: 4 });
   assert.equal(scale.data.scale.start, 4);
   assert.equal(t.bridge.sim.round.start, 4);
-  assert.equal(t.bridge.core.scaleStart, true);
   t.bridge.sim.press(t.numberOf(true), 'down');
   await t.tick(50);
   assert.equal(t.inputs('value').at(-1).value, 3);
 });
 
-test('scale start: asked once per build, left out for a gateway that ignores it', async () => {
-  // A gateway that takes any round, unknown fields too.
+test('scale start: goes to the gateway with the first round', async () => {
   const t = await scriptedReady();
   await t.run('session.open');
-  let scale = await t.run('round.start', { preset: 'scale', start: 5 });
-  assert.equal(scale.data.scale.start, null, 'no round to ask with');
-  assert.equal(t.sent('game', 'round').at(-1).start, undefined);
-  assert.equal(t.bridge.core.scaleStart, null);
-
-  const choice = (await t.run('round.start', { preset: 'choice' })).data.round;
-  const asked = t.sent('game', 'round').length;
-  scale = await t.run('round.start', { preset: 'scale', start: 5 });
-  const probe = t.sent('game', 'round')[asked];
-  assert.deepEqual([probe.round, probe.type, probe.phase, probe.start], [choice, 'choice', 'open', 0], 'the running round again, with start 0');
-  assert.equal(scale.data.scale.start, null);
-  assert.equal(t.sent('game', 'round').at(-1).start, undefined);
-  assert.equal(t.bridge.core.scaleStart, false);
-
-  await t.run('round.start', { preset: 'choice' });
-  const n = t.sent('game', 'round').length;
-  await t.run('round.start', { preset: 'scale', start: 5 });
-  assert.equal(t.sent('game', 'round').length, n + 1, 'no second question for the same build');
-
-  // Another build: asked again.
-  t.g.hello = { fw: 'bbbb0002' };
-  t.transport.emit('close');
-  t.transport.emit('open', { path: 'scripted' });
-  await t.tick(50);
-  assert.equal(t.bridge.core.scaleStart, null);
-});
-
-test('scale start: a refusal of another field leaves start out and asks again', async () => {
-  let refuse = true;
-  const t = await scriptedReady({
-    answer: (c) =>
-      c.cmd === 'round' && c.start === 0 && refuse
-        ? [{ ns: 'link', ev: 'error', id: c.id, code: 'bad_field', refNs: 'game', refCmd: 'round', field: 'keys', msg: 'no' }]
-        : undefined,
-  });
-  await t.run('session.open');
-  await t.run('round.start', { preset: 'choice' });
-  assert.equal((await t.run('round.start', { preset: 'scale', start: 2 })).data.scale.start, null);
-  assert.equal(t.bridge.core.scaleStart, null);
-  refuse = false;
-  await t.run('round.start', { preset: 'choice' });
-  await t.run('round.start', { preset: 'scale', start: 2 });
-  assert.equal(t.bridge.core.scaleStart, false);
+  const scale = await t.run('round.start', { preset: 'scale', start: 5 });
+  assert.equal(scale.data.scale.start, 5);
+  assert.equal(t.sent('game', 'round').at(-1).start, 5);
 });
 
 test('move: each key press once by its kseq, from 1 again after a join', async () => {
@@ -111,14 +69,14 @@ test('move: each key press once by its kseq, from 1 again after a join', async (
   assert.equal(t.inputs('key').at(-1).key, 'right', 'a line without kseq passes');
 });
 
-test('round.answering: a turn with its time, the end of the turn without one', async () => {
+test('round.answering: a turn with its time, the end of the turn with 0', async () => {
   const t = await scriptedReady({ answer: (c) => (c.cmd === 'answering' ? [{ ns: 'game', ev: 'answering', id: c.id, n: c.n }] : undefined) });
   await t.tick(50);
   await t.run('session.open');
   await t.run('round.start', { preset: 'buzz', answers: 4 });
   await t.run('round.set', { answering: 3, seconds: 0 });
   await t.run('round.set', { answering: null });
-  assert.deepEqual(t.sent('game', 'answering').map(({ n, ms }) => ({ n, ms })), [{ n: 3, ms: 0 }, { n: 0, ms: undefined }]);
+  assert.deepEqual(t.sent('game', 'answering').map(({ n, ms }) => ({ n, ms })), [{ n: 3, ms: 0 }, { n: 0, ms: 0 }]);
 });
 
 test('scale look: colors, show and gaps go to the gateway; red and green are gone', async () => {

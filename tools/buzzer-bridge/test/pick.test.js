@@ -71,7 +71,7 @@ test('the avatar stays for the session; a new pick round starts each frame on it
   assert.equal(t.bridge.core.avatars.size, 0);
 });
 
-test('pick checks its arguments and needs the feature avatar', async () => {
+test('pick checks its arguments', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   assert.equal(err(await t.run('round.start', { preset: 'pick', count: 0, cols: 2 })), 'bad_args');
   assert.equal(err(await t.run('round.start', { preset: 'pick', count: 101, cols: 2 })), 'bad_args');
@@ -83,10 +83,6 @@ test('pick checks its arguments and needs the feature avatar', async () => {
   assert.equal(err(await t.run('show', { looks: { 0: null } })), 'bad_args');
   assert.equal(err(await t.run('show', { looks: { 1: { a: '#ff0000', b: '#00ff00', pattern: 'spin' } } })), 'bad_args');
   assert.equal(err(await t.run('show', { looks: { 1: { a: 'red', b: '#00ff00', pattern: 'breathe' } } })), 'bad_args');
-  t.bridge.link.hello.caps = ['lage2', 'scene'];
-  assert.equal(err(await t.run('round.start', { preset: 'pick', count: 10, cols: 4 })), 'unsupported');
-  assert.equal(err(await t.run('player.set', { player: 1, avatar: 1 })), 'unsupported');
-  assert.equal(err(await t.run('show', { looks: {} })), 'unsupported');
 });
 
 test('avatar.looks: lines of neighbouring avatars, null drops one', async () => {

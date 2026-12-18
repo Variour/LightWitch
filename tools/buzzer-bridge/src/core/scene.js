@@ -53,15 +53,7 @@ export function colorHex(c) {
   return null;
 }
 
-// What a command needs from the gateway (its features).
-export function needFeature(core, name) {
-  if (core.features().includes(name)) return;
-  const what = { scene: 'cannot draw scenes yet', direct: 'has no direct mode yet', beat: 'has no beat and hold in direct mode yet', tilt: 'has no tilt in direct mode yet', sound: 'cannot play sounds yet' }[name];
-  throw new ApiError('unsupported', `the gateway firmware ${what}`);
-}
-
-// Every gateway line fits the link (LINE_MAX bytes to a gateway with the
-// feature "scene"; lines without show, scene or effect stay far below 512).
+// Every gateway line fits the link (LINE_MAX bytes).
 export function checkLine(cmd, what) {
   const bytes = new TextEncoder().encode(JSON.stringify(cmd)).length + ID_ROOM;
   if (bytes > LINE_MAX) throw bad(`${what} needs ${bytes} bytes on the gateway line, which takes ${LINE_MAX}`);
@@ -230,10 +222,9 @@ function valueRange(value) {
 // The preset a scene round works like: choice, buzz, scale or move.
 export const sceneWorksLike = (scene) => WORKS_LIKE[scene.kind];
 
-// round.start of a scene: the feature for show, and the line's size with
-// the fields it may take later (phase, correct, winner).
+// round.start of a scene: the line's size with the fields it may take
+// later (phase, correct, winner).
 export function checkSceneRound(core, cmd, scene) {
-  if (cmd.show) needFeature(core, 'scene');
   const later = { phase: 'announced', ...(scene.kind === 'choose' ? { correct: 254 } : {}), ...(scene.kind === 'buzz' ? { winner: 9999, verdict: 'wrong' } : {}) };
   checkLine({ ...cmd, ...later }, 'this scene');
 }
@@ -294,7 +285,7 @@ export class Scenes {
   // has forgotten every look, so the bridge sends them again in order.
   async relink() {
     const core = this.core;
-    if (!this.sent.length || !core.session || (core.round && core.round.type !== 'idle') || !core.features().includes('scene')) return;
+    if (!this.sent.length || !core.session || (core.round && core.round.type !== 'idle') || !core.link.connected) return;
     for (const cmd of this.sent) await core._gw({ ...cmd }).catch(() => {});
   }
 
@@ -303,7 +294,6 @@ export class Scenes {
     core._needSession();
     const t = targets(core, target);
     const layers = gatewayLayers(show, 'show');
-    needFeature(core, 'scene');
     if (core.round && core.round.type !== 'idle') throw new ApiError('bad_phase', 'end the round first (round.start with preset pause)');
     const cmd = { ns: 'game', cmd: 'scene', targets: t, show: layers };
     checkLine(cmd, 'this look');
@@ -317,7 +307,6 @@ export class Scenes {
     const core = this.core;
     core._needSession();
     const t = targets(core, target);
-    needFeature(core, 'scene');
     const cmd = { ns: 'game', cmd: 'scene', targets: t, show: null };
     checkLine(cmd, 'this target');
     await core._gw(cmd);
@@ -334,7 +323,6 @@ export class Scenes {
     const hex = colorHex(color);
     if (!hex) throw bad(`color must be a palette name (${Object.keys(PALETTE).join(', ')}), answer.<key> or #rrggbb`);
     if (!isInt(ms) || ms < 100 || ms > 2000) throw bad('ms must be 100-2000');
-    needFeature(core, 'scene');
     const cmd = { ns: 'game', cmd: 'effect', targets: t, effect, color: hex, ms };
     checkLine(cmd, 'this target');
     await core._gw(cmd);

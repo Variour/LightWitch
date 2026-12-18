@@ -7,7 +7,7 @@ import { ready, scriptedReady } from "./helpers.js";
 
 const code = (r) => r.error?.code;
 
-test("hold and allow: checked by the bridge; choose, allow and a hold with pause need lage2", async () => {
+test("hold and allow: checked by the bridge", async () => {
   const t = await scriptedReady();
   await t.run("session.open");
   for (const args of [
@@ -26,25 +26,13 @@ test("hold and allow: checked by the bridge; choose, allow and a hold with pause
       "bad_args",
       JSON.stringify(args),
     );
-  for (const args of [
-    { preset: "pause", hold: "choose" },
-    { preset: "pause", hold: "flat" },
-    { preset: "choice", hold: "choose" },
-    { preset: "choice", hold: "upright", allow: ["upright", "flat"] },
-  ])
-    assert.equal(
-      code(await t.run("round.start", args)),
-      "unsupported",
-      JSON.stringify(args),
-    );
-  // The holds every gateway knows still go out.
   const r = await t.run("round.start", { preset: "choice", hold: "sideways" });
   assert.equal(r.data.hold, "sideways");
   assert.equal(t.sent("game", "round").at(-1).hold, "quer");
 });
 
-test("a gateway with lage2 gets hold and allow in its names", async () => {
-  const t = await scriptedReady({ hello: { caps: ["lage2"] } });
+test("the gateway gets hold and allow in its names", async () => {
+  const t = await scriptedReady();
   await t.run("session.open");
   const pause = await t.run("round.start", {
     preset: "pause",

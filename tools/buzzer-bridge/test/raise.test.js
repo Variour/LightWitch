@@ -44,13 +44,10 @@ test('raise: hands up in line, down with the center key, called on with answerin
   assert.equal(t.inputs('raise').filter((i) => i.player === a).length, 2);
 });
 
-test('raise: no options, and only on a gateway with the feature', async () => {
+test('raise: no options', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   const bad = await t.run('round.start', { preset: 'raise', answers: 2 });
   assert.equal(bad.error.code, 'bad_args');
-  t.bridge.link.hello.caps = t.bridge.link.hello.caps.filter((w) => w !== 'raise');
-  const old = await t.run('round.start', { preset: 'raise' });
-  assert.equal(old.error.code, 'unsupported');
 });
 
 test('help key: an input once per mark, in the session and outside it', async () => {

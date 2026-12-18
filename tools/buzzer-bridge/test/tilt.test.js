@@ -43,7 +43,7 @@ test('direct.set tilt: zero at the start, changes at most hz times a second, onc
   assert.deepEqual(tilts(t).slice(4), [[a, 0, 40]], 'still: once a second');
 });
 
-test('direct.set tilt: zero again, hz changes keep the zero, the end, 12 at once, caps, the feature', async () => {
+test('direct.set tilt: zero again, hz changes keep the zero, the end, 12 at once, caps', async () => {
   const t = await ready({ named: 14, anonymous: 0 });
   const players = named(t);
   const [a, b] = players;
@@ -76,15 +76,12 @@ test('direct.set tilt: zero again, hz changes keep the zero, the end, 12 at once
   d.caps = d.caps.filter((w) => w !== 'tilt');
   t.bridge.sim._deviceLine(d);
   await t.tick(50);
-  let e = (await t.run('direct.set', { players: [a], tilt: { hz: 10 } })).error;
+  const e = (await t.run('direct.set', { players: [a], tilt: { hz: 10 } })).error;
   assert.deepEqual([e.code, e.message], ['unsupported', `player ${a} has no tilt for direct.set tilt`], 'a board without tilt');
   assert.equal((await t.run('direct.set', { players: [a], tilt: null })).error, undefined, 'ending always works');
   assert.equal((await t.run('sim.pose', { player: 999, x: 0, y: 0 })).error.code, 'unknown_player');
   await t.run('direct.set', { players: [a], on: false });
   assert.equal((await t.run('direct.set', { players: [a], tilt: { hz: 10 } })).error.code, 'bad_phase');
-  t.bridge.link.hello.caps = ['beat', 'direct', 'scene'];
-  e = (await t.run('direct.set', { players: [b], tilt: { hz: 10 } })).error;
-  assert.deepEqual([e.code, e.message], ['unsupported', 'the gateway firmware has no tilt in direct mode yet']);
 });
 
 test('a new link hello: the bridge sends the tilt again without zero', async () => {

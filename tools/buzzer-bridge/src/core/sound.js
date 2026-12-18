@@ -3,7 +3,7 @@
 // feature "sound"; buzzers without a piezo (every Buzzerboard rev 1) stay
 // silent, so a game works the same without sound.
 import { ApiError, bad } from './errors.js';
-import { checkLine, needFeature, targets } from './scene.js';
+import { checkLine, targets } from './scene.js';
 
 // The built-in sounds, in the order of their numbers 1-24 on the radio
 // (src/sound/Cues.h). Never reorder, only add at the end.
@@ -60,7 +60,6 @@ export async function soundPlay(core, { target, sound, notes } = {}) {
     if (!Array.isArray(notes) || notes.length < 1 || notes.length > MAX_NOTES) throw bad(`notes must list 1-${MAX_NOTES} notes`);
     cmd.notes = notes.map(note);
   }
-  needFeature(core, 'sound');
   checkLine(cmd, 'this sound');
   try {
     await core._gw(cmd);

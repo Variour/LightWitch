@@ -39,11 +39,16 @@ export function request(core, command) {
   });
 }
 
-// The gateway must name the feature in its hello.
+// The gateway must be connected.
+export function needGateway(core) {
+  if (!core.status().connected) throw new ApiError('gateway', 'the gateway is not connected');
+}
+
+// The gateway must name the feature in its hello: the hub's (hub, settings,
+// poll).
 export function need(core, feature) {
-  const g = core.status();
-  if (!g.connected) throw new ApiError('gateway', 'the gateway is not connected');
-  if (!core.features().includes(feature)) throw new ApiError('unsupported', `the gateway does not support ${feature} (firmware ${g.firmware})`);
+  needGateway(core);
+  if (!core.features().includes(feature)) throw new ApiError('unsupported', `the gateway does not support ${feature} (firmware ${core.status().firmware})`);
 }
 
 // `devices`: "gateway", "all" or a list of 1-32 MACs. Returns { kind, macs }.
@@ -62,7 +67,7 @@ const boolField = (args, k) => {
 };
 
 async function fleet(core, command) {
-  need(core, 'fleet');
+  needGateway(core);
   await request(core, { ns: 'fleet', ...command });
 }
 
@@ -72,7 +77,7 @@ function op(core, macs, name, arg = 0, value = 0) {
 }
 
 async function config(core, command) {
-  need(core, 'config');
+  needGateway(core);
   return request(core, { ns: 'config', ...command });
 }
 
@@ -152,7 +157,6 @@ async function setBuzzers(core, macs, k, v, args) {
       return v;
     case 'volume':
       if (!isInt(v) || v < 0 || v > 10) throw bad('volume must be 0-10');
-      need(core, 'sound');
       await fleet(core, { cmd: 'volume', level: v });
       return v;
     case 'role':
@@ -252,14 +256,14 @@ export async function gatewayConfig(core) {
 export async function meshTest(core, { mode = 'tree', seconds = 300 } = {}) {
   if (!MESH_MODES.includes(mode)) throw bad(`mode must be one of ${MESH_MODES.join(', ')}`);
   if (mode !== 'off' && (!isInt(seconds) || seconds < 10 || seconds > 3600)) throw bad('seconds must be 10-3600');
-  need(core, 'mesh');
+  needGateway(core);
   const ev = await request(core, { ns: 'mesh', cmd: 'test', mode, ...(mode !== 'off' ? { s: seconds } : {}) });
   return { mode: ev.mode ?? mode, seconds: isInt(ev.s) ? ev.s : 0 };
 }
 
 // The gateway's mesh status (state.get with gateway).
 export async function meshStatus(core) {
-  need(core, 'mesh');
+  needGateway(core);
   const ev = await request(core, { ns: 'mesh', cmd: 'status' });
   const rest = { ...ev };
   for (const k of ['ns', 'ev', 'id', 'neighbors']) delete rest[k];

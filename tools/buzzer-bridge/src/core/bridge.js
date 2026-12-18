@@ -109,12 +109,10 @@ export class BridgeCore extends Emitter {
     this.hubGroup = undefined; // the group picked at the hub (null: none), once it named one
     this.hubLocal = false; // the hub runs a session started at the hub (`game hub` local)
     this.hubLocalEnded = false; // that session just ended: the next session line is its end
-    this.gatewayFw = null; // build of the last hello
     // The gateway's address and uptime from its last hello or pong: a hello
     // with a lower uptime from the same gateway says it restarted.
     this.gatewayUptime = null; // { mac, ms }
     this.gatewayRestarted = false; // since this hello, until its replay is done
-    this.scaleStart = null; // whether that build knows `start` of a scale; null: not asked yet
     this.scenes = new Scenes(this);
     this.direct = new Direct(this);
     this.breakout = new Breakout(this);
@@ -151,8 +149,8 @@ export class BridgeCore extends Emitter {
   }
 
   // gateway.features: what the gateway announces in its link hello
-  // (namespaces, radio proto and `caps`, see gateway-info.js); the bridge
-  // checks them before a command (unsupported).
+  // (namespaces and `caps`, see gateway-info.js); the bridge checks the
+  // hub's (hub, settings, poll) before a command (unsupported).
   features() {
     return this.link.connected && this.link.hello ? gatewayFeatures(this.link.hello) : [];
   }
@@ -399,8 +397,8 @@ export class BridgeCore extends Emitter {
   }
 
   async _role(p, { operator, kid }) {
-    // A gateway with roles keeps them too: the hub shows them (#573).
-    if (this.features().includes('role')) await this._gw({ ns: 'game', cmd: 'role', n: p.number, operator, kid });
+    // The gateway keeps the roles too: the hub shows them (#573).
+    await this._gw({ ns: 'game', cmd: 'role', n: p.number, operator, kid });
     const changed = {};
     if (operator !== undefined && operator !== (p.operator === true)) changed.operator = p.operator = operator;
     if (kid !== undefined && kid !== (p.kid === true)) changed.kid = p.kid = kid;
@@ -427,7 +425,6 @@ export class BridgeCore extends Emitter {
   // have joined yet: an application restores the avatars of a session this
   // way. Each avatar belongs to one player at most.
   async _avatar(player, avatar) {
-    this._needAvatar();
     if (!isNumber(player)) throw bad('player must be 1-999');
     if (avatar !== null && (!isInt(avatar) || avatar < 1 || avatar > MAX_AVATAR)) throw bad('avatar must be 1-250 or null');
     const holder = avatar === null ? undefined : [...this.avatars].find(([n, a]) => a === avatar && n !== player);
@@ -452,7 +449,6 @@ export class BridgeCore extends Emitter {
   // b in its middle. null drops a look. The bridge keeps them and sends
   // them again to a gateway that restarted.
   async avatarLooks({ looks } = {}) {
-    this._needAvatar();
     if (!looks || typeof looks !== 'object' || Array.isArray(looks)) throw bad('looks must be an object of avatar numbers');
     const next = new Map();
     for (const [k, l] of Object.entries(looks)) {
@@ -482,11 +478,6 @@ export class BridgeCore extends Emitter {
     return Promise.all(this.link.requestAll(lines).map((p) => p.catch((err) => Promise.reject(gatewayError(err)))));
   }
 
-  _needAvatar() {
-    if (!this.features().includes('avatar'))
-      throw new ApiError('unsupported', `the gateway does not support avatar (pick rounds, avatars and looks; firmware ${this.status().firmware})`);
-  }
-
   // What the gateway says about the avatar of number n.
   _noteAvatar(n, avatar) {
     if (avatar === undefined) return;
@@ -504,19 +495,6 @@ export class BridgeCore extends Emitter {
   async roundStart(args = {}) {
     this._needSession();
     const { fields, info } = buildRound(args);
-    // Turning on request (docs/usb-link.md, caps lage2): choose, allow, and a
-    // hold between rounds.
-    if (info.hold === 'choose' || info.allow || (fields.type === 'idle' && info.hold)) {
-      if (!this.features().includes('lage2'))
-        throw new ApiError('unsupported', `the gateway does not support lage2 (hold choose, allow, hold with pause; firmware ${this.status().firmware})`);
-    }
-    if (info.pick) this._needAvatar();
-    if (fields.raise && !this.features().includes('raise'))
-      throw new ApiError('unsupported', `the gateway does not support raise (firmware ${this.status().firmware})`);
-    if (fields.start !== undefined && !(await this._knowsScaleStart())) {
-      delete fields.start;
-      if (info.scale) info.scale.start = null;
-    }
     const id = this._newRoundId();
     const phase = fields.type === 'idle' ? null : args.announce ? 'announced' : 'open';
     const cmd = { ns: 'game', cmd: 'round', round: id, ...fields };
@@ -574,29 +552,6 @@ export class BridgeCore extends Emitter {
       cmd.verdict = next.verdict;
     }
     return cmd;
-  }
-
-  // Whether the gateway knows `start` of a scale. Older firmware ignores
-  // unknown fields, so the bridge asks once per gateway build: it sends the
-  // running round again, unchanged, with a `start` only a scale may have. A
-  // gateway that knows the field refuses it (bad_field start), an older one
-  // takes the same round again. Without a running non-scale round to ask
-  // with: false, and it asks next time.
-  async _knowsScaleStart() {
-    if (this.scaleStart !== null) return this.scaleStart;
-    // Every build with caps (lage2 from 2026-12-07, scene) knows `start`
-    // (firmware since 2026-11-10).
-    if (this.features().some((f) => f === 'lage2' || f === 'scene')) return (this.scaleStart = true);
-    const r = this.round;
-    if (!this.link.connected || !this.session || this.ending || !r || r.adopted || r.type === 'scale') return false;
-    try {
-      await this.link.request({ ...this._roundCmd(r), start: 0 });
-      this.scaleStart = false;
-    } catch (err) {
-      if (err.code !== 'bad_field' || err.field !== 'start') return false;
-      this.scaleStart = true;
-    }
-    return this.scaleStart;
   }
 
   _roundDataOf(r) {
@@ -711,9 +666,7 @@ export class BridgeCore extends Emitter {
     const r = this._needRound(['buzz', 'raise']);
     if (player !== null && (!isInt(player) || player < 1 || player > 9999)) throw bad('player must be a number or null');
     if (!isInt(seconds) || seconds < 0 || seconds > 60) throw bad('seconds must be 0 or 1-60');
-    // Ending the turn (player null) goes without a time: older firmware
-    // refuses ms 0.
-    await this._gw({ ns: 'game', cmd: 'answering', n: player ?? 0, ...(player !== null ? { ms: seconds * 1000 } : {}) });
+    await this._gw({ ns: 'game', cmd: 'answering', n: player ?? 0, ms: player !== null ? seconds * 1000 : 0 });
     r.answering = player ?? 0;
     this._event('round.state', this._roundData());
     return this._roundData();
@@ -750,8 +703,6 @@ export class BridgeCore extends Emitter {
   }
 
   _onHello(h) {
-    if (h.fw !== this.gatewayFw) this.scaleStart = null; // another build: ask again
-    this.gatewayFw = h.fw;
     const up = this.gatewayUptime;
     this.gatewayRestarted = !!up && up.mac === h.mac && isInt(h.uptimeMs) && h.uptimeMs < up.ms;
     this.gatewayUptime = isInt(h.uptimeMs) ? { mac: h.mac, ms: h.uptimeMs } : null;
@@ -775,7 +726,7 @@ export class BridgeCore extends Emitter {
     this._event('bridge.status', this.status());
     this.scenes.relink().then(() => this.direct.relink());
     this.hubSettings.relink();
-    if (this.looks.size && this.features().includes('avatar')) this._sendLooks([...this.looks.keys()]).catch(() => {});
+    if (this.looks.size) this._sendLooks([...this.looks.keys()]).catch(() => {});
   }
 
   _linkDown() {
@@ -969,9 +920,8 @@ export class BridgeCore extends Emitter {
     const r = this.round && !this.round.adopted ? this.round : null;
     const commands = [this._sessionCmd()];
     // The avatars before the round: a pick round sets each frame on its own.
-    if (this.features().includes('avatar')) for (const [n, a] of this.avatars) commands.push({ ns: 'game', cmd: 'avatar', n, avatar: a });
-    if (this.features().includes('role'))
-      for (const p of this.players.values()) if (p.operator || p.kid) commands.push({ ns: 'game', cmd: 'role', n: p.number, operator: p.operator === true, kid: p.kid === true });
+    for (const [n, a] of this.avatars) commands.push({ ns: 'game', cmd: 'avatar', n, avatar: a });
+    for (const p of this.players.values()) if (p.operator || p.kid) commands.push({ ns: 'game', cmd: 'role', n: p.number, operator: p.operator === true, kid: p.kid === true });
     if (r && round) commands.push(this._roundCmd(r));
     for (const p of this.link.requestAll(commands)) p.catch(() => {});
     if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
@@ -1056,8 +1006,8 @@ export class BridgeCore extends Emitter {
   _onDevice(ev) {
     if (!this.session || !isNumber(ev.n) || typeof ev.mac !== 'string' || this._justReleased(ev.mac)) return;
     const data = this._statusData(ev, this._knownData(ev.mac));
-    // A gateway with roles (#573) names them: the hub may have set them.
-    if (this.features().includes('role')) Object.assign(data, { operator: ev.operator === true, kid: ev.kid === true });
+    // The device line names the roles (#573): the hub may have set them.
+    Object.assign(data, { operator: ev.operator === true, kid: ev.kid === true });
     this._seat(ev.mac, ev.n, data);
   }
 
@@ -1068,14 +1018,12 @@ export class BridgeCore extends Emitter {
     return this.buzzers.get(mac)?.data ?? null;
   }
 
-  // What a join or device line says about a buzzer. A line without `named`
-  // and `chosen` (firmware before the anonymity levels) keeps what the
-  // bridge knows, else the player plays visibly without a choice; a line
-  // without `lage` keeps the orientation.
+  // What a join or device line says about a buzzer. A line without `lage`
+  // keeps the orientation.
   _statusData(ev, prev = null) {
     return {
-      named: typeof ev.named === 'boolean' ? ev.named : (prev?.named ?? true),
-      chosen: typeof ev.chosen === 'boolean' ? ev.chosen : (prev?.chosen ?? false),
+      named: ev.named !== false,
+      chosen: ev.chosen === true,
       lead: ev.teacher === true,
       battery: isInt(ev.bat) ? ev.bat : null,
       charging: !!ev.chg,
@@ -1083,10 +1031,10 @@ export class BridgeCore extends Emitter {
       orientation: ev.lage !== undefined ? orientationFromGateway(ev.lage) : (prev?.orientation ?? null),
       mapping: ev.belegung !== undefined ? orientationFromGateway(ev.belegung) : (prev?.mapping ?? null),
       firmware: ev.fw ?? null,
-      // Firmware from 2026-12-08: version, board and capabilities (`hw` bits).
+      // Version, board and capabilities (`hw` bits).
       version: typeof ev.ver === 'string' ? ev.ver : (prev?.version ?? null),
       board: typeof ev.board === 'string' ? ev.board : (prev?.board ?? null),
-      caps: isInt(ev.hw) && ev.hw >= 0 ? capsFromMask(ev.hw) : (prev?.caps ?? null),
+      caps: isInt(ev.hw) && ev.hw >= 0 ? capsFromMask(ev.hw) : (prev?.caps ?? []),
       // A device line names the avatar while the player has one; a join
       // line keeps what the bridge knows (undefined: the number's, _seat).
       avatar: ev.ev === 'device' ? (isInt(ev.avatar) && ev.avatar > 0 ? ev.avatar : null) : prev?.avatar,
