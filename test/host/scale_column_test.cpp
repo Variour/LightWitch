@@ -76,7 +76,7 @@ struct Rig {
         m.session = kSession;
         m.channel = 6;
         m.color = room::kNone;
-        p.onFrame((const uint8_t*)&m, kInviteLenNoRoom, -40, now);
+        p.onFrame((const uint8_t*)&m, sizeof(m), -40, now);
         p.onKey(Key::Buzz, true, now + 100, now + 100);
         p.onKey(Key::Buzz, false, now + 150, now + 150);
         QuizAdmitMsg a{};

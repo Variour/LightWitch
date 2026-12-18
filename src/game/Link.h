@@ -437,8 +437,8 @@ class Link : public Bridge::Listener {
                  caps::boardName(id.board), (unsigned long)id.caps);
     }
 
-    // `,"belegung":"quer-links"`: the key mapping a device reports (firmware
-    // from 2026-12-07), else empty. out: 32 bytes.
+    // `,"belegung":"quer-links"`: the key mapping a device reports, else
+    // empty. out: 32 bytes.
     static void _keymapPart(char* out, uint8_t keymap) {
         const char* name = lageName(keymap);
         if (name)
@@ -1007,15 +1007,13 @@ class Link : public Bridge::Listener {
             for (; name[n] && n < sizeof(_client) - 1; n++)
                 _client[n] = name[n] >= 0x20 && name[n] < 0x7F ? name[n] : '?';
             _client[n] = '\0';
-            // How it uses the buzzers; "powerpoint" was the first name of
-            // "presentation" (owner, 2026-12-12).
+            // How it uses the buzzers (owner, 2026-12-12).
             JsonVariantConst mode = o["mode"];
             const char* m = mode.is<const char*>() ? mode.as<const char*>() : "";
-            _mode = strcmp(m, "presentation") == 0 || strcmp(m, "powerpoint") == 0
-                        ? Mode::Presentation
-                    : strcmp(m, "showtime") == 0 ? Mode::Showtime
-                    : strcmp(m, "api") == 0      ? Mode::Api
-                                                 : Mode::None;
+            _mode = strcmp(m, "presentation") == 0 ? Mode::Presentation
+                    : strcmp(m, "showtime") == 0   ? Mode::Showtime
+                    : strcmp(m, "api") == 0        ? Mode::Api
+                                                   : Mode::None;
             // A participant in a session keeps its role: the link answers,
             // but the device does not become the bridge (a laptop it charges
             // on, say). Leaving the session restarts it.

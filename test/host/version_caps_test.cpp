@@ -76,8 +76,8 @@ int main() {
     id.fw = v("1.0.0");
     assert(caps::known(id));
 
-    // Frames from 1.0 on: QuizStatus always carries the identity, longer
-    // frames of later versions are read up to the known fields.
+    // QuizStatus carries the identity; longer frames of later versions are
+    // read up to the known fields.
     game::QuizStatusMsg st{};
     st.h.type = game::kMsgQuizStatus;
     st.h.proto = game::kProto;
@@ -86,15 +86,12 @@ int main() {
     memcpy(raw, &st, sizeof(st));
     assert(game::quizFrameLenOk(raw, sizeof(st)));
     assert(game::quizFrameLenOk(raw, sizeof(st) + 4));
-    // Without the power report (firmware before 2026-12-08): still read.
-    assert(game::quizFrameLenOk(raw, game::kStatusLenNoPower));
-    assert(!game::quizFrameLenOk(raw, game::kStatusLenNoPower - 1));
+    assert(!game::quizFrameLenOk(raw, sizeof(st) - 1));
     game::QuizStatusMsg back{};
     assert(game::decodeFrame(raw, sizeof(st) + 4, game::kMsgQuizStatus, back));
     assert(caps::known(back.ident) && fwver::compare(back.ident.fw, id.fw) == 0);
 
-    // FleetInfo of pre-1.0 firmware (device lists): without the identity,
-    // read with a zero identity.
+    // FleetInfo carries the identity; one cut before it is broken.
     fleet::FleetInfoMsg info{};
     info.type = fleet::kMsgFleetInfo;
     info.proto = fleet::kProto;
@@ -102,9 +99,8 @@ int main() {
     uint8_t rawInfo[sizeof(info)];
     memcpy(rawInfo, &info, sizeof(info));
     fleet::FleetInfoMsg infoBack{};
-    assert(
-        fleet::decodeFleetFrame(rawInfo, fleet::kInfoLenNoIdent, fleet::kMsgFleetInfo, infoBack));
-    assert(!caps::known(infoBack.ident));
+    assert(!fleet::decodeFleetFrame(rawInfo, offsetof(fleet::FleetInfoMsg, ident),
+                                    fleet::kMsgFleetInfo, infoBack));
     assert(fleet::decodeFleetFrame(rawInfo, sizeof(info), fleet::kMsgFleetInfo, infoBack));
     assert(caps::known(infoBack.ident));
     assert(!fleet::decodeFleetFrame(rawInfo, sizeof(info) - 1, fleet::kMsgFleetInfo, infoBack));

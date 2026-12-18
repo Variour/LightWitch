@@ -95,13 +95,10 @@ struct __attribute__((packed)) BeaconMsg {
     uint16_t testNonce;  // newer nonce wins
     uint8_t testMode;    // TestMode
     uint16_t testLeftS;  // seconds left
-    // Since 2026-12-10: the session the route leads to (the root's), 0 =
-    // none or unknown. Beacons from older firmware end before it.
+    // The session the route leads to (the root's), 0 = none or unknown.
     uint16_t session;
 };
 static_assert(sizeof(BeaconMsg) == 31, "BeaconMsg layout");
-static constexpr size_t kBeaconLenNoSession = offsetof(BeaconMsg, session);
-static_assert(kBeaconLenNoSession == 29, "BeaconMsg before the session");
 
 struct __attribute__((packed)) TopoMsg {
     uint8_t type;  // kMsgTopo
@@ -141,17 +138,12 @@ static_assert(sizeof(TraceMsg) == 7, "TraceMsg layout");
 struct __attribute__((packed)) FleetUpMsg {
     uint8_t type;  // kMsgFleetUp
     uint8_t ver;
-    uint8_t origin[6];  // the device the status is from
-    uint8_t fwd;        // relays so far
-    int8_t rssi;        // the status as the origin's parent received it
-    // The status as the device sent it; without the power report from older
-    // firmware (kFleetUpLenNoPower bytes in all).
-    fleet::FleetStatusMsg status;
+    uint8_t origin[6];             // the device the status is from
+    uint8_t fwd;                   // relays so far
+    int8_t rssi;                   // the status as the origin's parent received it
+    fleet::FleetStatusMsg status;  // the status as the device sent it
 };
 static_assert(sizeof(FleetUpMsg) == 46, "FleetUpMsg layout");
-static constexpr size_t kFleetUpLenNoPower =
-    offsetof(FleetUpMsg, status) + fleet::kStatusLenNoPower;
-static_assert(kFleetUpLenNoPower == 30, "FleetUpMsg before the power report");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
@@ -161,11 +153,11 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
     if (len < 2 || d[1] != kVersion) return false;
     switch (d[0]) {
         case kMsgBeacon:
-            return len >= kBeaconLenNoSession;
+            return len >= sizeof(BeaconMsg);
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len >= kFleetUpLenNoPower &&
+            return len >= sizeof(FleetUpMsg) &&
                    d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len >= sizeof(TraceMsg);

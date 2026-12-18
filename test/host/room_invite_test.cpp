@@ -89,17 +89,19 @@ void freshBeatsStale() {
     printf("  an invite heard just now beats an old one\n");
 }
 
-// An invite of an older bridge: no colour, the ring stays blue.
-void oldInvite() {
+// An invite without a colour pulses blue; one cut before the room is broken.
+void inviteWithoutColor() {
     Participant p;
     start(p, 0);
-    hear(p, invite(100, 6, kGreen, 0x1111, 0), -50, 1000, kInviteLenNoRoom);
+    hear(p, invite(100, 6, kGreen, 0x1111, 0), -50, 1000, sizeof(QuizInviteMsg) - 3);
+    assert(!p.inviteVisible(1100));
+    hear(p, invite(100, 6, room::kNone, 0x1111, 0), -50, 1000);
     assert(p.inviteVisible(1100));
     assert(p.inviteColor(1100) == room::kNone);
     Rgb ring[kRingCount];
     assert(renderInviteOverlay(p, 1100, ring));
     assert(ring[0].r == 0 && ring[0].g == 0 && ring[0].b > 0);
-    printf("  an older bridge's invite pulses blue\n");
+    printf("  an invite without a colour pulses blue\n");
 }
 
 // A teacher device of hub 0x2222 joins only that hub's session by itself.
@@ -136,7 +138,7 @@ void teacherWithoutHub() {
 void memberShowsRoom() {
     Participant p;
     start(p, 0);
-    hear(p, invite(100, 6, room::kNone, 0, 0), -40, 1000, kInviteLenNoRoom);
+    hear(p, invite(100, 6, room::kNone, 0, 0), -40, 1000);
     press(p, 1100);
     QuizAdmitMsg a{};
     a.h.type = kMsgQuizAdmit;
@@ -223,7 +225,7 @@ int main() {
     directBeatsRelayed();
     strongerWins();
     freshBeatsStale();
-    oldInvite();
+    inviteWithoutColor();
     teacherFollowsItsHub();
     teacherWithoutHub();
     memberShowsRoom();

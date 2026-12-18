@@ -38,7 +38,7 @@ void dedupeAndDrain() {
     HubEnergy e;
     assert(e.allocate());
     assert(e.runtimeMin(kA, 80) == 0);  // nothing heard
-    // A report without a seq (older firmware) is no report.
+    // A report without a seq is no report.
     e.feed(kA, rep(0, -150, 30, 0), 80, 1000);
     assert(!e.find(kA));
 

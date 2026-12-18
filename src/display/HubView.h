@@ -58,12 +58,11 @@ struct HubDev {
     uint8_t lage;     // game::Lage it stands in, 0 = unknown
     uint8_t lageSet;  // game::Lage set from the hub, 0 = the round decides
     uint32_t fw;
-    // Version, board and capabilities (2026-12-08), from the session status
-    // or the FleetInfo; reported: one of them came in. All zero with
-    // reported: firmware before 2026-12-08.
+    // Version, board and capabilities, from the session status or the
+    // FleetInfo; reported: one of them came in.
     caps::Ident ident;
     bool reported;
-    bool outdated;    // reported and older than HubView::newest (or no version)
+    bool outdated;    // reported and older than HubView::newest
     bool autoUpdate;  // FleetInfo: auto-update on
     // Details (FleetInfo kind details), valid with detailsKnown.
     bool detailsKnown;
@@ -110,7 +109,7 @@ struct HubDev {
     uint8_t help;
     // Volume 0-10 and light 0's brightness 0-255 as the device reports them
     // (owner, 2026-12-17, fleet::SettingsReport); setFlags fleet::kSet*, 0 =
-    // not reported (older firmware).
+    // not reported yet.
     uint8_t setFlags;
     uint8_t volume;
     uint8_t bright;
@@ -453,7 +452,7 @@ struct HubView {
     struct Room {
         uint8_t mac[6];
         char name[16];
-        uint8_t color;     // game::room, 0 = an older hub
+        uint8_t color;     // game::room, 0 = none
         uint16_t session;  // 0 = none running
         bool ownRoom;
         bool followed;  // tutor: the main hub it follows

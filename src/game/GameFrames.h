@@ -90,15 +90,14 @@ static constexpr uint8_t kStateTilt = 1 << 6;
 // carries the start value.
 static constexpr uint8_t kStateStart = 1 << 7;
 
-// QuizState flags2 (the byte was spare and 0 until 2026-12-15):
+// QuizState flags2:
 // kState2Raise: a race round is Melden (owner, 2026-12-15): the big button
 // raises the hand, the centre key held takes it down, the echo carries each
 // raised hand's place in line (1 = next) and the device with the turn
-// (`turn`) is called on, its hand goes down. Devices before this flag show
-// it as a race round.
+// (`turn`) is called on, its hand goes down.
 static constexpr uint8_t kState2Raise = 1 << 0;
 // kState2Tones, bits 1-2: Töne of the session (owner, 2026-12-16), which
-// game sounds the members play (GameSounds). 0 from bridges before then.
+// game sounds the members play (GameSounds).
 static constexpr uint8_t kState2TonesShift = 1;
 static constexpr uint8_t kState2Tones = 3 << kState2TonesShift;
 enum class Tones : uint8_t {
@@ -140,15 +139,12 @@ struct __attribute__((packed)) QuizInviteMsg {
     uint16_t session;
     uint8_t channel;
     uint8_t inviteFlags;  // kInviteAskChoice | kInviteAskAnon
-    // Since 2026-12-10 (src/game/RoomColor.h): the bridge's room colour
-    // (game::Color, room::kNone = none) and its room tag (0 = none).
-    // Invites of older bridges end before them.
+    // The bridge's room colour (src/game/RoomColor.h; game::Color,
+    // room::kNone = none) and its room tag (0 = none).
     uint8_t color;
     uint16_t room;
 };
 static_assert(sizeof(QuizInviteMsg) == 19, "QuizInviteMsg layout");
-static constexpr size_t kInviteLenNoRoom = offsetof(QuizInviteMsg, color);
-static_assert(kInviteLenNoRoom == 16, "QuizInviteMsg before the room");
 
 struct __attribute__((packed)) QuizStateMsg {
     QuizHeader h;
@@ -162,7 +158,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t scaleMin;
     uint8_t scaleMax;
     uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
-    uint8_t flags2;        // kState2Raise, kState2Tones; 0 from bridges before 2026-12-15
+    uint8_t flags2;        // kState2Raise, kState2Tones
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
@@ -196,8 +192,7 @@ struct __attribute__((packed)) QuizReportMsg {
 };
 static_assert(sizeof(QuizReportMsg) == 25, "QuizReportMsg layout");
 
-// QuizStatus header flags (owner, 2026-12-10): a member says goodbye. Older
-// firmware sends 0, and an older bridge reads such a status as any other.
+// QuizStatus header flags (owner, 2026-12-10): a member says goodbye.
 // kByeOff: switched off with the power key (or fleet `off`); it keeps its
 // session and comes back with it when switched on. kByeLeave: it left the
 // session at the device (leave combination) and does not come back by itself.
@@ -216,44 +211,31 @@ struct __attribute__((packed)) QuizStatusMsg {
     uint16_t lastRoundId;
     uint16_t lastStateSeq;
     // Low nibble: accepted Lage, 0 = unknown; high nibble: the Lage of the key
-    // mapping in use (firmware from 2026-12-07, 0 before).
+    // mapping in use.
     uint8_t lage;
-    // Version, board and capabilities (always there from 1.0 on).
+    // Version, board and capabilities.
     caps::Ident ident;
-    // Since 2026-12-08: the battery's current and consumption
-    // (docs/techlog.md); zero (seq 0) from firmware that sends the frame
-    // without it (kStatusLenNoPower bytes).
+    // The battery's current and consumption (docs/techlog.md).
     energy::Report power;
-    // Since 2026-12-15 (LightWitch #603): the running number 1-255 of the
-    // device's last help mark while it is younger than fleet::kHelpReportMs,
-    // else 0. Older firmware sends the frame without it (kStatusLenNoHelp).
+    // The running number 1-255 of the device's last help mark while it is
+    // younger than fleet::kHelpReportMs (LightWitch #603), else 0.
     uint8_t help;
-    // Since 2026-12-17: volume and brightness as the device keeps them
+    // Volume and brightness as the device keeps them
     // (fleet/SettingsReport.h); R2 changes the brightness in a session.
-    // Older firmware sends the frame without it (kStatusLenNoSettings).
     fleet::SettingsReport settings;
 };
 static_assert(sizeof(QuizStatusMsg) == 63, "QuizStatusMsg layout");
-static constexpr size_t kStatusLenNoPower = offsetof(QuizStatusMsg, power);
-static_assert(kStatusLenNoPower == 47, "QuizStatusMsg before the power report");
-static constexpr size_t kStatusLenNoHelp = offsetof(QuizStatusMsg, help);
-static_assert(kStatusLenNoHelp == 59, "QuizStatusMsg before the help mark");
-static constexpr size_t kStatusLenNoSettings = offsetof(QuizStatusMsg, settings);
-static_assert(kStatusLenNoSettings == 60, "QuizStatusMsg before the settings report");
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
     uint16_t session;
     uint8_t mac[6];
     uint16_t number;
-    // Since 2026-12-10: the bridge's room colour (src/game/RoomColor.h),
-    // also for a device the hub fetched while login is closed. Admits of
-    // older bridges end before it.
+    // The bridge's room colour (src/game/RoomColor.h), also for a device the
+    // hub fetched while login is closed.
     uint8_t color;
 };
 static_assert(sizeof(QuizAdmitMsg) == 23, "QuizAdmitMsg layout");
-static constexpr size_t kAdmitLenNoRoom = offsetof(QuizAdmitMsg, color);
-static_assert(kAdmitLenNoRoom == 22, "QuizAdmitMsg before the room colour");
 
 struct __attribute__((packed)) QuizReleaseMsg {
     QuizHeader h;
@@ -705,14 +687,11 @@ struct __attribute__((packed)) HubAnnounceMsg {
     uint8_t role;  // kHubRoleMain | kHubRoleTutor
     uint8_t flags;
     char name[16];  // device name, cut, zero-padded
-    // Since 2026-12-10: the room colour (game::room, src/game/RoomColor.h;
-    // a tutor hub's is its main hub's), 0 = none. Older hubs send the frame
-    // without it (kHubAnnounceLenNoColor bytes).
+    // The room colour (game::room, src/game/RoomColor.h; a tutor hub's is
+    // its main hub's), 0 = none.
     uint8_t color;
 };
 static_assert(sizeof(HubAnnounceMsg) == 40, "HubAnnounceMsg layout");
-static constexpr size_t kHubAnnounceLenNoColor = offsetof(HubAnnounceMsg, color);
-static_assert(kHubAnnounceLenNoColor == 39, "HubAnnounceMsg before the room colour");
 
 // HubStateMsg flags.
 static constexpr uint8_t kHubStLogin = 1 << 0;
@@ -732,7 +711,7 @@ static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
 static constexpr uint8_t kHubSt2OperateShift = 4;
 static constexpr uint8_t kHubSt2Operate = 3 << kHubSt2OperateShift;
 static constexpr uint8_t kHubSt2Operating = 1 << 6;
-// HubStateMsg set (since 2026-12-15): the settings line of the hub's rounds
+// HubStateMsg set: the settings line of the hub's rounds
 // (display::HubView anonLevel, timeIdx, share) and its round.
 static constexpr uint8_t kHubSetAnon = 0x03;  // anonLevel 0-2
 static constexpr uint8_t kHubSetTimeShift = 2;
@@ -741,8 +720,8 @@ static constexpr uint8_t kHubSetHubShare = 1 << 4;             // Auflösung nur
 static constexpr uint8_t kHubSetQuiz = 1 << 5;     // the round asks for its right answer
 static constexpr uint8_t kHubSetHubOnly = 1 << 6;  // correct is set at the hub only
 static constexpr uint8_t kHubSetPoll = 1 << 7;     // the console's round is an Abstimmung
-// HubStateMsg set2 (since 2026-12-16): Töne of the hub's session, a
-// game::Tones in bits 0-1 plus one (0 from older firmware: not sent).
+// HubStateMsg set2: Töne of the hub's session, a game::Tones in bits 0-1
+// plus one (0 = not sent).
 static constexpr uint8_t kHubSet2Tones = 0x03;
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
@@ -758,7 +737,7 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t type;   // RoundType
     uint8_t phase;  // Phase
     // Choice: the right key value 1-5; while open the answer the main hub
-    // marked ahead (since 2026-12-15), 0 = none.
+    // marked ahead, 0 = none.
     uint8_t correct;
     uint16_t round;
     uint16_t roundNo;
@@ -777,22 +756,15 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t orderCount;
     uint16_t order[kHubOrder];
     uint16_t counts[kHubValues];
-    // Since 2026-12-15: members out of reach that gave an answer in the
-    // round (HubView::answeredAway); 0 from older firmware, which sends the
-    // frame without it (kHubStateLenNoAway bytes).
+    // Members out of reach that gave an answer in the round
+    // (HubView::answeredAway).
     uint16_t answeredAway;
-    // Since 2026-12-15: kHubSet* and the hub's round as its HubPreset + 1 (0
-    // = not the hub's); 0 from older firmware, which sends the frame without
-    // them.
+    // kHubSet* and the hub's round as its HubPreset + 1 (0 = not the hub's).
     uint8_t set;
     uint8_t preset;
-    // Since 2026-12-16: kHubSet2*; 0 from older firmware, which sends the
-    // frame without it.
-    uint8_t set2;
+    uint8_t set2;  // kHubSet2*
 };
 static_assert(sizeof(HubStateMsg) == 142, "HubStateMsg layout");
-static constexpr size_t kHubStateLenNoAway = offsetof(HubStateMsg, answeredAway);
-static_assert(kHubStateLenNoAway == 137, "HubStateMsg before answeredAway");
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;
@@ -819,14 +791,11 @@ struct __attribute__((packed)) HubMember {
     uint8_t battery;
     int8_t rssi;
     char name[12];  // display name, cut, zero-padded; empty for an anonymous device
-    // Since 2026-12-17: display::HubDev value (0 for an anonymous device) and
-    // score. Older firmware sends kHubMemberLenOld bytes per entry.
+    // display::HubDev value (0 for an anonymous device) and score.
     uint8_t value;
     uint8_t score;
 };
 static_assert(sizeof(HubMember) == 32, "HubMember layout");
-static constexpr size_t kHubMemberLenOld = offsetof(HubMember, value);
-static_assert(kHubMemberLenOld == 30, "HubMember before value");
 
 static constexpr uint8_t kHubMembersPerFrame = 6;
 struct __attribute__((packed)) HubMembersMsg {
@@ -875,9 +844,9 @@ static_assert(sizeof(HubRequestMsg) == 35, "HubRequestMsg layout");
 inline size_t hubSyncMinLen(uint8_t kind) {
     switch ((HubSyncKind)kind) {
         case HubSyncKind::Announce:
-            return kHubAnnounceLenNoColor;
+            return sizeof(HubAnnounceMsg);
         case HubSyncKind::State:
-            return kHubStateLenNoAway;
+            return sizeof(HubStateMsg);
         case HubSyncKind::Members:
             return kHubMembersHeadLen;
         case HubSyncKind::Text:
@@ -929,7 +898,7 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
     if (len < 1) return 0;
     switch (d[0]) {
         case kMsgQuizInvite:
-            return kInviteLenNoRoom;
+            return sizeof(QuizInviteMsg);
         case kMsgQuizState: {
             if (len < kQuizStateHeadLen) return 0;
             uint8_t count = d[offsetof(QuizStateMsg, echoCount)];
@@ -938,9 +907,9 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         case kMsgQuizReport:
             return sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return kStatusLenNoPower;
+            return sizeof(QuizStatusMsg);
         case kMsgQuizAdmit:
-            return kAdmitLenNoRoom;
+            return sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:
             return sizeof(QuizReleaseMsg);
         case kMsgQuizChannel:
@@ -1037,18 +1006,15 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
     return need != 0 && len >= need;
 }
 
-// Copies the known part of a validated frame into its struct (QuizStatus,
-// QuizInvite and QuizAdmit as far as the frame reaches); the tail of
+// Copies the known part of a validated frame into its struct; the tail of
 // QuizStateMsg.echo past echoCount, of QuizMarksMsg.mark and of
-// QuizKeysMsg.keys past count stays zero, and so does the power report of a
-// QuizStatus without one. Returns false if the frame is not of type T's kind.
+// QuizKeysMsg.keys past count stays zero. Returns false if the frame is not
+// of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len)) return false;
     size_t need = quizFrameNeed(d, len);
     if (need > sizeof(T)) return false;
-    if (type == kMsgQuizStatus || type == kMsgQuizInvite || type == kMsgQuizAdmit)
-        need = len < sizeof(T) ? len : sizeof(T);
     memset(&out, 0, sizeof(T));
     memcpy(&out, d, need);
     return true;

@@ -538,7 +538,7 @@ class HubDevices {
     }
 
     // v.newest: this hub's version or a newer one a device reports. A device
-    // is outdated when it reported and is older, or reported no version.
+    // is outdated when it reported and is older.
     static void _markOutdated(HubView& v) {
         v.newest = caps::own().fw;
         for (uint8_t i = 0; i < v.devCount; i++) {
@@ -549,8 +549,7 @@ class HubDevices {
         v.outdated = 0;
         for (uint8_t i = 0; i < v.devCount; i++) {
             HubDev& h = v.dev[i];
-            h.outdated =
-                h.reported && (!caps::known(h.ident) || fwver::compare(h.ident.fw, v.newest) < 0);
+            h.outdated = h.reported && fwver::compare(h.ident.fw, v.newest) < 0;
             if (h.outdated && h.state != HubDev::State::Gone) v.outdated++;
         }
     }

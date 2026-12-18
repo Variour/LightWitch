@@ -142,8 +142,9 @@ void ownRoom() {
     printf("  two main hubs lead once one keeps its own room\n");
 }
 
-// An older hub's announce, without a colour: a room without one.
-void olderHub() {
+// A hub's announce without a colour: a room without one. One cut before the
+// colour is broken.
+void hubWithoutColor() {
     Hub a;
     begin(a, 1, game::kHubRoleMain, "Hubert", kGreen);
     game::HubAnnounceMsg m{};
@@ -154,12 +155,17 @@ void olderHub() {
     m.role = game::kHubRoleMain;
     strcpy(m.name, "Alt");
     m.color = kYellow;  // cut off below
-    a.sync.onFrame((const uint8_t*)&m, game::kHubAnnounceLenNoColor, now);
+    a.sync.onFrame((const uint8_t*)&m, sizeof(m) - 1, now);
     HubView v = idle();
+    a.sync.fillView(v, now);
+    assert(v.roomCount == 0 && !v.otherMain);
+    m.color = game::room::kNone;
+    a.sync.onFrame((const uint8_t*)&m, sizeof(m), now);
+    v = idle();
     a.sync.fillView(v, now);
     assert(v.roomCount == 1 && v.rooms[0].color == game::room::kNone);
     assert(v.otherMain);
-    printf("  an older hub's announce is a room without a colour\n");
+    printf("  a hub's announce without a colour is a room without one\n");
 }
 
 // A device that plays at the other main hub shows as there, and as itself
@@ -277,7 +283,7 @@ void tutorFollows() {
 int main() {
     printf("hub_rooms_test\n");
     ownRoom();
-    olderHub();
+    hubWithoutColor();
     elsewhere();
     membersOnlyForRooms();
     tutorFollows();

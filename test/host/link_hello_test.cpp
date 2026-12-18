@@ -101,17 +101,16 @@ int main() {
     // Room to grow: the reply stays 64 bytes below the limit.
     assert(line.size() + 64 <= kEventLineMax);
 
-    // The mode the program names (docs/usb-link.md); "powerpoint" is read as
-    // Präsentation, anything else as none.
+    // The mode the program names (docs/usb-link.md); anything else is none.
     assert(link.mode() == Link::Mode::None);
     struct Case {
         const char* mode;
         Link::Mode want;
     };
     for (const Case& c :
-         {Case{"presentation", Link::Mode::Presentation},
-          Case{"powerpoint", Link::Mode::Presentation}, Case{"showtime", Link::Mode::Showtime},
-          Case{"api", Link::Mode::Api}, Case{"direct", Link::Mode::None}}) {
+         {Case{"presentation", Link::Mode::Presentation}, Case{"powerpoint", Link::Mode::None},
+          Case{"showtime", Link::Mode::Showtime}, Case{"api", Link::Mode::Api},
+          Case{"direct", Link::Mode::None}}) {
         std::string again = "{\"ns\":\"link\",\"cmd\":\"hello\",\"link\":0,\"id\":2,\"mode\":\"";
         again += c.mode;
         again += "\"}\n";

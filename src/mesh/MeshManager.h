@@ -170,9 +170,6 @@ class MeshManager {
     void setCore(core::Link* link) { _core = link; }
     void setOnCore(CoreCb cb) { _onCore = cb; }
     void setOnPass(CoreCb cb) { _onPass = cb; }
-    // Pre-1.0 FleetStatus and FleetInfo frames: devices that still need the
-    // update to 1.0, for the device lists only.
-    void setOnLegacyFleet(FleetFrameCb cb) { _onLegacyFleet = cb; }
 
     // Quiet: a game session owns the radio. Only quiz frames and fleet
     // commands (fleet `brightness` reaches a session) are sent and handled;
@@ -607,14 +604,10 @@ class MeshManager {
     }
 
     // Sends one fleet frame after the same framing check the receive path
-    // applies. A FleetCommand `update` also goes out as a pre-1.0 frame, so
-    // devices before 1.0 update to it (docs/protocol.md, "Migration").
+    // applies.
     void broadcastFleetFrame(const uint8_t* data, size_t len) {
         if (!_ready || !fleet::fleetFrameLenOk(data, len)) return;
         _sendGame(nullptr, data, len);
-        if (data[0] == fleet::kMsgFleetCommand &&
-            data[offsetof(fleet::FleetCommandMsg, op)] == (uint8_t)fleet::Op::Update)
-            esp_now_send(_bcast, (uint8_t*)data, len);
     }
 
     // A core message, sealed when this device has the network key (mac null:
@@ -716,7 +709,6 @@ class MeshManager {
     core::Link* _core = nullptr;
     CoreCb _onCore;
     CoreCb _onPass;
-    FleetFrameCb _onLegacyFleet;
 #endif
 
     // ── Config push encryption (issue #252) ───────────────────────────────────
@@ -780,7 +772,7 @@ class MeshManager {
                type == fleet::kMsgFleetInfo || meshnet::isMeshType(type);
     }
 
-    // A type of the buzzer family's pre-1.0 frames.
+    // A type of the buzzer family: these travel only inside core frames.
     static bool _buzzerType(uint8_t type) {
         return game::isQuizType(type) || fleet::isFleetFrameType(type) || meshnet::isMeshType(type);
     }
@@ -1127,10 +1119,7 @@ class MeshManager {
             _onCoreFrame(info, data, len);
             return;
         }
-        if (_buzzerType(data[0])) {
-            _onLegacy(info, data, len);
-            return;
-        }
+        if (_buzzerType(data[0])) return;
         if (!_instance->_receives(data[0])) {
             _heardFleetOnly(mac, data[0]);
             return;
@@ -1487,18 +1476,7 @@ class MeshManager {
         }
     }
 
-    // A pre-1.0 frame of the buzzer family: only FleetStatus and FleetInfo,
-    // for the device lists.
-    static void _onLegacy(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
-        if (data[0] != fleet::kMsgFleetStatus && data[0] != fleet::kMsgFleetInfo) return;
-        if (!fleet::fleetFrameLenOk(data, (size_t)len)) return;
-        if (data[0] == fleet::kMsgFleetStatus && _instance->_onPeerHeard)
-            _instance->_onPeerHeard(info->src_addr);
-        int8_t rssi = info->rx_ctrl ? (int8_t)info->rx_ctrl->rssi : 0;
-        if (_instance->_onLegacyFleet) _instance->_onLegacyFleet(info->src_addr, data, len, rssi);
-    }
-
-    // A 1.0 module message, in its pre-1.0 layout.
+    // A module message: its body starts with the type byte.
     static void _onGameFrame(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
         const uint8_t* mac = info->src_addr;
         MsgType type = (MsgType)data[0];

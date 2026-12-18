@@ -120,9 +120,8 @@ int main() {
         m.s.h.proto = game::kProto;
         m.s.kind = (uint8_t)game::HubSyncKind::Announce;
         assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
-        // An older hub's announce, without the room colour.
-        assert(game::quizFrameLenOk((const uint8_t*)&m, game::kHubAnnounceLenNoColor));
-        assert(!game::quizFrameLenOk((const uint8_t*)&m, game::kHubAnnounceLenNoColor - 1));
+        // An announce needs the room colour.
+        assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m) - 1));
         m.s.kind = 9;
         assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
     }
@@ -244,7 +243,7 @@ int main() {
     assert(vt.roundQ->count == 3 && vt.roundQ->correct == 2);
     assert(strcmp(vt.roundQ->solution, "Loesung") == 0);
 
-    // A member list from older firmware: entries without value and score.
+    // A member list cut short: only the whole entries count.
     {
         std::vector<uint8_t> f;
         for (uint32_t i = 0; i < 40 && f.empty(); i++) {
@@ -260,21 +259,17 @@ int main() {
         assert(!f.empty());
         const game::HubMembersMsg* m = (const game::HubMembersMsg*)f.data();
         assert(m->count == 3 && f.size() == game::kHubMembersHeadLen + 3 * sizeof(game::HubMember));
-        std::vector<uint8_t> old(f.begin(), f.begin() + game::kHubMembersHeadLen);
-        for (uint8_t i = 0; i < m->count; i++) {
-            const uint8_t* e = f.data() + game::kHubMembersHeadLen + i * sizeof(game::HubMember);
-            old.insert(old.end(), e, e + game::kHubMemberLenOld);
-        }
-        t.sync.onFrame(old.data(), old.size(), now);
+        std::vector<uint8_t> cut(f.begin(), f.end() - 2);
+        t.sync.onFrame(cut.data(), cut.size(), now);
         HubView vo = own;
         t.sync.fillView(vo, now);
         assert(vo.dev[0].n == 1 && strcmp(vo.dev[0].name, "Wal") == 0);
-        assert(vo.dev[0].value == 0 && vo.dev[0].score == 0);
-        assert(vo.dev[2].n == 3 && strcmp(vo.dev[2].name, "Unke") == 0);
+        assert(vo.dev[0].value == 2 && vo.dev[0].score == 3);
         t.sync.onFrame(f.data(), f.size(), now);
         vo = own;
         t.sync.fillView(vo, now);
         assert(vo.dev[0].value == 2 && vo.dev[0].score == 3);
+        assert(vo.dev[2].n == 3 && strcmp(vo.dev[2].name, "Unke") == 0);
     }
 
     // A tutor hub's action runs once on the main hub, for the round it showed.

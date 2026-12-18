@@ -75,7 +75,7 @@ class HubSync {
         uint8_t flags;  // game::kHubAnn*
         uint16_t session;
         char name[16];
-        uint8_t color;  // game::room, 0 = an older hub
+        uint8_t color;  // game::room, 0 = none
         uint32_t at;
     };
 
@@ -536,18 +536,16 @@ class HubSync {
         memcpy(&out, d, len < sizeof(T) ? len : sizeof(T));
     }
 
-    // A member list frame, its entries in m.member: from older firmware with
-    // game::kHubMemberLenOld bytes each. Returns how many entries came.
+    // A member list frame, its entries in m.member. Returns how many entries
+    // came.
     static uint8_t _readMembers(game::HubMembersMsg& m, const uint8_t* d, size_t len) {
         const size_t head = game::kHubMembersHeadLen;
+        const size_t each = sizeof(game::HubMember);
         memset(&m, 0, sizeof(m));
         memcpy(&m, d, len < head ? len : head);
         uint8_t count = m.count < game::kHubMembersPerFrame ? m.count : game::kHubMembersPerFrame;
         if (len <= head || !count) return 0;
         const size_t body = len - head;
-        const size_t each = body >= (size_t)count * sizeof(game::HubMember)
-                                ? sizeof(game::HubMember)
-                                : game::kHubMemberLenOld;
         if (body / each < count) count = (uint8_t)(body / each);
         for (uint8_t i = 0; i < count; i++) memcpy(&m.member[i], d + head + i * each, each);
         return count;

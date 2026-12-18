@@ -27,7 +27,7 @@ static constexpr uint8_t kModeHost = 1u << 6;   // USB data connection to a comp
 static constexpr uint8_t kModeEvent = 1u << 7;  // charge target event (full), else store
 
 struct __attribute__((packed)) Report {
-    uint8_t seq;     // counts the reports 1-255, 0 = no report (older firmware)
+    uint8_t seq;     // counts the reports 1-255, 0 = no report
     int16_t ibatMa;  // mean battery current over spanS, + charging, kNoCurrent = unknown
     uint16_t spanS;  // seconds the mean covers
     // Charge taken out since the last full charge, charging counted back,

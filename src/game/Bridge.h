@@ -45,12 +45,12 @@ class Bridge {
         int8_t rssi;
         bool pressed;
         bool rejoin;
-        bool named;         // plays visibly (playsVisibly)
-        bool chosen;        // the player chose name or anonymous
-        bool teacher;       // the teacher device (kStatusTeacher)
-        uint8_t lage;       // Lage it stands in, 0 = unknown
-        uint8_t keymap;     // Lage of its key mapping, 0 = not reported (older firmware)
-        caps::Ident ident;  // zero: not reported (older firmware)
+        bool named;      // plays visibly (playsVisibly)
+        bool chosen;     // the player chose name or anonymous
+        bool teacher;    // the teacher device (kStatusTeacher)
+        uint8_t lage;    // Lage it stands in, 0 = unknown
+        uint8_t keymap;  // Lage of its key mapping, 0 = unknown
+        caps::Ident ident;
     };
 
     struct Listener {
@@ -990,13 +990,8 @@ class Bridge {
     }
 
     // A status's flags: the device plays visibly (owner, 2026-12-04: visible
-    // is the default). A device with kStatusVisibleDefault plays visibly
-    // unless its player chose anonymous; an older one only with the name
-    // chosen.
-    static bool playsVisibly(uint8_t flags) {
-        if (flags & kStatusVisibleDefault) return !(flags & kStatusAnonymous);
-        return (flags & kStatusNamed) != 0;
-    }
+    // is the default) unless its player chose anonymous.
+    static bool playsVisibly(uint8_t flags) { return !(flags & kStatusAnonymous); }
     static bool choseNaming(uint8_t flags) {
         return (flags & (kStatusNamed | kStatusAnonymous)) != 0;
     }
@@ -1966,7 +1961,7 @@ class Bridge {
         uint16_t n = m.h.origin;
         bool hasNumber = n >= 1 && n <= kMaxNumber;
         // Low nibble: the orientation it stands in; high nibble: its key
-        // mapping (firmware from 2026-12-07; 0 before).
+        // mapping.
         uint8_t lage = (m.lage & 0x0F) < kLageCount ? (m.lage & 0x0F) : 0;
         uint8_t keymap = (m.lage >> 4) < kLageCount ? (m.lage >> 4) : 0;
         if (m.flags & kStatusJoin) {

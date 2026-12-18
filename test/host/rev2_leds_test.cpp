@@ -199,7 +199,7 @@ void member() {
     m.session = 100;
     m.channel = 6;
     m.color = room::kNone;
-    p.onFrame((const uint8_t*)&m, kInviteLenNoRoom, -40, 1000);
+    p.onFrame((const uint8_t*)&m, sizeof(m), -40, 1000);
     p.onKey(Key::Buzz, true, 1100, 1100);
     p.onKey(Key::Buzz, false, 1150, 1150);
     QuizAdmitMsg a{};

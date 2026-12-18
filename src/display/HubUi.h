@@ -2159,14 +2159,11 @@ class HubUi {
         else
             snprintf(out, len, "Gerät %02X%02X", d.mac[4], d.mac[5]);
     }
-    // The device's firmware version ("1.0.0", "1.0.0-pr.522.311"), "vor 1.0"
-    // for firmware that reports none; false before the device reported.
+    // The device's firmware version ("1.0.0", "1.0.0-pr.522.311"); false
+    // before the device reported.
     static bool _version(const HubDev& d, char* out, size_t len) {
         if (!d.reported) return false;
-        if (caps::known(d.ident))
-            fwver::format(d.ident.fw, out, len);
-        else
-            snprintf(out, len, "vor 1.0");
+        fwver::format(d.ident.fw, out, len);
         return true;
     }
 
@@ -8200,9 +8197,9 @@ class HubUi {
                  d->outdated ? _c.accent : _c.text);
         y += 22;
         _label(kPad, y, "AUTO-UPDATE");
-        // Buzzerboards with the version report take it; it runs on release
-        // firmware, outside a session, while the device rests.
-        bool can = caps::known(d->ident) && _buzzerBoard(*d) && _reach(*d);
+        // Buzzerboards take it; it runs on release firmware, outside a
+        // session, while the device rests.
+        bool can = d->reported && _buzzerBoard(*d) && _reach(*d);
         int16_t half = (W - 2 * kPad - 8) / 2;
         auto put = [&](int16_t bx, const char* label, bool sel, uint8_t on) {
             if (!can)
@@ -8218,8 +8215,6 @@ class HubUi {
             hint = "Noch keine Angaben vom Gerät.";
         else if (!_reach(*d))
             hint = "Das Gerät ist gerade nicht erreichbar.";
-        else if (!caps::known(d->ident))
-            hint = "Erst ab Firmware 1.0.";
         else if (!_buzzerBoard(*d))
             hint = "Hubs kommen mit „Alle aktualisieren“ mit.";
         else if (fwver::channelOf(d->ident.fw) != fwver::Channel::Release)
@@ -8270,8 +8265,7 @@ class HubUi {
                   can ? "Das Gerät speichert es." : "Das Gerät ist gerade nicht erreichbar.",
                   _c.muted);
         } else {
-            const char* text = !d->reported ? "Noch keine Angaben vom Gerät."
-                               : !known     ? "Erst ab Firmware 1.0."
+            const char* text = !known ? "Noch keine Angaben vom Gerät."
                                : d->ident.board == caps::kBoardBuzzerRev2 ? "Fest eingebaut."
                                                                           : "Keine.";
             _textL(kFontBody, kPad, y + 26, text, _c.text2);

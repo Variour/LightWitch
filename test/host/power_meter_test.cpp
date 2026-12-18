@@ -111,7 +111,7 @@ void keepOverSleep() {
 }
 
 void framesWithAndWithout() {
-    // FleetStatus: older firmware sends 20 bytes, read with a zero report.
+    // FleetStatus carries the report; a frame cut short is broken.
     fleet::FleetStatusMsg st{};
     st.type = fleet::kMsgFleetStatus;
     st.proto = fleet::kProto;
@@ -125,17 +125,18 @@ void framesWithAndWithout() {
     memcpy(raw, &st, sizeof(st));
 
     fleet::FleetStatusMsg back{};
-    assert(fleet::decodeFleetFrame(raw, fleet::kStatusLenNoPower, fleet::kMsgFleetStatus, back));
-    assert(back.battery == 77 && back.power.seq == 0 && back.power.ibatMa == 0);
-    assert(!fleet::fleetFrameLenOk(raw, fleet::kStatusLenNoPower - 1));
+    assert(!fleet::fleetFrameLenOk(raw, sizeof(st) - 1));
+    assert(!fleet::decodeFleetFrame(raw, offsetof(fleet::FleetStatusMsg, power),
+                                    fleet::kMsgFleetStatus, back));
     assert(fleet::decodeFleetFrame(raw, sizeof(st), fleet::kMsgFleetStatus, back));
+    assert(back.battery == 77);
     assert(back.power.seq == 9 && back.power.ibatMa == -160 && back.power.usedMah == 420);
     assert(back.power.mode == energy::kModeSession && back.power.save == 1);
     // Longer frames of later versions: the known part.
     assert(fleet::decodeFleetFrame(raw, sizeof(raw), fleet::kMsgFleetStatus, back));
     assert(back.power.seq == 9);
 
-    // QuizStatus: the same without the report (47 bytes).
+    // QuizStatus: the same.
     game::QuizStatusMsg qs{};
     qs.h.type = game::kMsgQuizStatus;
     qs.h.proto = game::kProto;
@@ -146,17 +147,14 @@ void framesWithAndWithout() {
     uint8_t q[sizeof(qs) + 4] = {};
     memcpy(q, &qs, sizeof(qs));
     game::QuizStatusMsg qb{};
-    assert(game::quizFrameLenOk(q, game::kStatusLenNoPower));
-    assert(!game::quizFrameLenOk(q, game::kStatusLenNoPower - 1));
-    assert(game::decodeFrame(q, game::kStatusLenNoPower, game::kMsgQuizStatus, qb));
-    assert(qb.battery == 55 && qb.power.seq == 0 && qb.power.level == 0);
+    assert(game::quizFrameLenOk(q, sizeof(qs)));
+    assert(!game::quizFrameLenOk(q, sizeof(qs) - 1));
+    assert(!game::decodeFrame(q, offsetof(game::QuizStatusMsg, power), game::kMsgQuizStatus, qb));
     assert(game::decodeFrame(q, sizeof(qs), game::kMsgQuizStatus, qb));
+    assert(qb.battery == 55);
     assert(qb.power.seq == 3 && qb.power.ibatMa == -170 && qb.power.level == 10);
     assert(game::decodeFrame(q, sizeof(q), game::kMsgQuizStatus, qb));
     assert(qb.power.seq == 3);
-    // A cut report (part of it): what arrived, the rest zero.
-    assert(game::decodeFrame(q, game::kStatusLenNoPower + 3, game::kMsgQuizStatus, qb));
-    assert(qb.power.seq == 3 && qb.power.ibatMa == -170 && qb.power.level == 0);
 }
 
 // Power saving dims after kSaveDimMs instead of kDimMs.

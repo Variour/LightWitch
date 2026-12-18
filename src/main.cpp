@@ -877,23 +877,13 @@ void setup() {
     Config::load();
 #if FEATURE_DISPLAY
     // A hub gets a name from display::hubname in place of the default
-    // "light-" name (owner, 2026-12-08); a name given by hand stays. Once
-    // per hub, the first factory name gives way to the current one (NVS
-    // hubname/v).
+    // "light-" name (owner, 2026-12-08); a name given by hand stays.
     {
         uint8_t mac[6] = {};
         esp_read_mac(mac, ESP_MAC_BASE);
         char def[sizeof(DeviceConfig::deviceName)];
         snprintf(def, sizeof(def), "light-%02x%02x%02x", mac[3], mac[4], mac[5]);
-        bool renew = false;
-        Preferences p;
-        if (p.begin("hubname", false)) {
-            renew = p.getUChar("v", 0) < 2;
-            if (renew) p.putUChar("v", 2);
-            p.end();
-        }
-        if (const char* name =
-                display::hubname::startName(Config::get().deviceName, def, mac, renew)) {
+        if (const char* name = display::hubname::startName(Config::get().deviceName, def, mac)) {
             Logger::i("[hub] name %s in place of %s", name, Config::get().deviceName);
             strlcpy(Config::get().deviceName, name, sizeof(Config::get().deviceName));
             Config::save();
@@ -1194,11 +1184,6 @@ void setup() {
     });
     mesh.setOnPass([](const uint8_t* mac, bool toMe, const core::Received& r, int8_t rssi) {
         meshRouter->pushPass(mac, toMe, r.h, r.body, r.len, rssi, millis());
-    });
-    // Devices before 1.0, heard through their FleetStatus and FleetInfo: in
-    // the device lists, to update them.
-    mesh.setOnLegacyFleet([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
-        fleetManager.onFrame(mac, data, len, rssi);
     });
     // Wire the fleet package (src/fleet/): device states, fleet frames, USB
     // namespaces config/fleet/test on the game session's link. The mesh

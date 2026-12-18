@@ -224,21 +224,21 @@ void relayOnlyOwnSession() {
     printf("  a node relays its route's session only\n");
 }
 
-// Beacons from older firmware carry no session: they still count.
-void oldBeaconAccepted() {
+// A beacon carries the session; one cut before it is broken.
+void beaconNeedsSession() {
     BeaconMsg b{};
     b.type = kMsgBeacon;
     b.ver = kVersion;
-    assert(meshFrameLenOk((const uint8_t*)&b, kBeaconLenNoSession));
-    assert(!meshFrameLenOk((const uint8_t*)&b, kBeaconLenNoSession - 1));
-    printf("  a beacon without the session is valid\n");
+    assert(meshFrameLenOk((const uint8_t*)&b, sizeof(b)));
+    assert(!meshFrameLenOk((const uint8_t*)&b, sizeof(b) - 1));
+    printf("  a beacon needs its session\n");
 }
 
 }  // namespace
 
 int main() {
     printf("mesh_session_test\n");
-    oldBeaconAccepted();
+    beaconNeedsSession();
     memberTakesItsOwnRoute();
     freeDeviceTakesCheapest();
     framesOfTwoBridges();

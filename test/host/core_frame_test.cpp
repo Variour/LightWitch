@@ -111,7 +111,7 @@ static void testSealedChecks() {
     memcpy(copy, frame, n);
     CHECK(core::open(copy, 20, net, f) == core::Verdict::Short);
     CHECK(core::open(copy, 0, net, f) == core::Verdict::NotCore);
-    uint8_t pre[4] = {40, 2, 0, 0};  // a pre-1.0 QuizStatus starts with its type
+    uint8_t pre[4] = {40, 2, 0, 0};  // a bare module message starts with its type
     CHECK(core::open(pre, sizeof(pre), net, f) == core::Verdict::NotCore);
 }
 

@@ -23,8 +23,8 @@ namespace core {
 
 static constexpr uint8_t kModuleMajor = 1;  // every module of 1.0
 
-// The module of a 1.0 module message, by its type byte (the pre-1.0 frame
-// type, docs/compatibility.md). False for a type outside the buzzer family.
+// The module of a module message, by its type byte (docs/compatibility.md).
+// False for a type outside the buzzer family.
 inline bool moduleOfType(uint8_t type, Module& out) {
     switch (type) {
         case 37:  // QuizInvite
@@ -79,9 +79,9 @@ inline bool coreMessage(uint8_t kind) { return kind <= (uint8_t)Kind::Rekey; }
 
 struct Received {
     enum class What : uint8_t {
-        NotCore,  // not a core frame: the light mesh or a pre-1.0 frame
+        NotCore,  // not a core frame: the light mesh
         Drop,     // not genuine, not for this network, or already taken
-        Message,  // a 1.0 module message: body is the pre-1.0 frame layout
+        Message,  // a module message: body starts with its type byte
         Core,     // a core message (info, key offer, pairing ...)
         Pass,     // a module, major or kind this device does not know
     };
@@ -144,8 +144,8 @@ class Link {
     // When a frame of another network was last heard (millis, 0 = never).
     uint32_t otherNetAt() const { return _otherNetAt; }
 
-    // A module message in its 1.0 layout (the pre-1.0 frame, type byte
-    // first) as a core frame into out (kFrameMax bytes). 0 when nothing may
+    // A module message (type byte first) as a core frame into out
+    // (kFrameMax bytes). 0 when nothing may
     // go out: no key, epochs used up, not a buzzer-family type, too long.
     size_t wrap(const uint8_t* msg, size_t len, uint8_t* out) {
         Module m;

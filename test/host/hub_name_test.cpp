@@ -67,17 +67,15 @@ void startNames() {
     const uint8_t s3[6] = {0x84, 0xc7, 0xbb, 0x74, 0xd5, 0x94};
     const char* defHubert = "light-f3c364";
     const char* defS3 = "light-74d594";
-    // The default name takes the factory name, with and without renew.
-    assert(strcmp(startName(defS3, defS3, s3, false), "Hubbel") == 0);
-    assert(strcmp(startName(defS3, defS3, s3, true), "Hubbel") == 0);
-    // The first factory name gives way once: the S3 hub stored "Hubert".
-    assert(strcmp(startName("Hubert", defS3, s3, true), "Hubbel") == 0);
-    assert(startName("Hubert", defS3, s3, false) == nullptr);
-    // Hubert's first factory name is its current one.
-    assert(startName("Hubert", defHubert, hubert, true) == nullptr);
+    // The default name takes the factory name.
+    assert(strcmp(startName(defS3, defS3, s3), "Hubbel") == 0);
+    assert(strcmp(startName(defHubert, defHubert, hubert), "Hubert") == 0);
+    // The factory name stays.
+    assert(startName("Hubert", defHubert, hubert) == nullptr);
     // A name given by hand stays.
-    assert(startName("Bühne", defS3, s3, true) == nullptr);
-    assert(startName("Hubi", defS3, s3, true) == nullptr);
+    assert(startName("Hubert", defS3, s3) == nullptr);
+    assert(startName("Bühne", defS3, s3) == nullptr);
+    assert(startName("Hubi", defS3, s3) == nullptr);
 }
 
 void cardNames() {

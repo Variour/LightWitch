@@ -19,7 +19,7 @@ static constexpr uint8_t kColors[] = {
     (uint8_t)Color::Cyan, (uint8_t)Color::Green,   (uint8_t)Color::Yellow, (uint8_t)Color::Orange,
     (uint8_t)Color::Red,  (uint8_t)Color::Magenta, (uint8_t)Color::Blue};
 static constexpr uint8_t kCount = sizeof(kColors) / sizeof(kColors[0]);
-// An invite without a colour (older bridges): the ring pulses blue as before.
+// No colour (none set or heard yet): the ring pulses blue.
 static constexpr uint8_t kNone = 0;
 
 inline bool valid(uint8_t c) {

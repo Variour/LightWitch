@@ -84,7 +84,7 @@ inline uint32_t maskFor(uint8_t board, const Equipment& e, bool touch) {
 }
 
 // What a device reports about itself: firmware version, board and
-// capabilities. All zero = not reported (firmware before 2026-12-08).
+// capabilities. All zero = not heard yet.
 struct __attribute__((packed)) Ident {
     fwver::Version fw;
     uint8_t board;

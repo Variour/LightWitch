@@ -32,7 +32,7 @@ static constexpr uint8_t kReply = 1u << 3;
 enum class Module : uint8_t { Core = 0, Fleet = 1, Quiz = 2, Direct = 3, Scene = 4, Sound = 5 };
 
 // Messages of the core module. 50-53 are the mesh tree's messages, with the
-// numbers and layouts of their pre-1.0 frames.
+// numbers and layouts of their type bytes (src/mesh/MeshRoute.h).
 enum class Kind : uint8_t {
     Info = 0,
     InfoRequest = 1,
@@ -149,7 +149,7 @@ inline size_t build(const Header& h, const uint8_t* body, size_t len, const Net&
 
 enum class Verdict : uint8_t {
     Ok = 0,
-    NotCore,   // magic is not 0xC1 (a pre-1.0 frame or the light mesh)
+    NotCore,   // magic is not 0xC1 (the light mesh)
     Short,     // shorter than the header (and the tag when sealed)
     Long,      // longer than an ESP-NOW frame
     OtherNet,  // net is neither ours nor 0 0

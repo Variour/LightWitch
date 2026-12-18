@@ -30,23 +30,13 @@ inline const char* factoryName(const uint8_t* mac) {
     return kNames[nic % kNameCount];
 }
 
-// The factory name of the firmware from 2026-12-08 to 2026-12-10: the last
-// byte of the MAC over eight names (startName).
-inline const char* firstFactoryName(const uint8_t* mac) {
-    static constexpr const char* kFirst[] = {"Hubi",   "Hubsi",  "HubiQui", "Hubo",
-                                             "Hubert", "Hubine", "Hubbel",  "Hubertine"};
-    return kFirst[mac[5] % 8];
-}
-
 // The name a hub takes at its start in place of stored, or nullptr to keep
-// stored: the factory name in place of the default "light-" name (def);
-// with renew (once per hub) also in place of the first factory name. A name
-// given by hand stays.
-inline const char* startName(const char* stored, const char* def, const uint8_t* mac, bool renew) {
+// stored: the factory name in place of the default "light-" name (def). A
+// name given by hand stays.
+inline const char* startName(const char* stored, const char* def, const uint8_t* mac) {
     const char* name = factoryName(mac);
     if (strcmp(stored, name) == 0) return nullptr;
     if (strcmp(stored, def) == 0) return name;
-    if (renew && strcmp(stored, firstFactoryName(mac)) == 0) return name;
     return nullptr;
 }
 

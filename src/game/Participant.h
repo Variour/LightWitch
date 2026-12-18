@@ -452,7 +452,7 @@ class Participant {
         bool used;
         uint16_t session;
         uint8_t channel;
-        uint8_t color;      // room::kNone = none (an older bridge)
+        uint8_t color;      // room::kNone = none
         uint16_t room;      // room tag, 0 = none
         int8_t rssi;        // smoothed while it keeps coming
         uint32_t at;        // last heard
@@ -2235,10 +2235,9 @@ class Participant {
         m.fwBuild = _io.fwBuild ? _io.fwBuild() : 0;
         Health hl = _health();
         m.battery = hl.battery;
-        m.flags =
-            (uint8_t)(flags | (hl.charging ? kStatusCharging : 0) | (named() ? kStatusNamed : 0) |
-                      (_teacher ? kStatusTeacher : 0) | kStatusVisibleDefault |
-                      (_naming == Naming::Anonymous ? kStatusAnonymous : 0));
+        m.flags = (uint8_t)(flags | (hl.charging ? kStatusCharging : 0) |
+                            (named() ? kStatusNamed : 0) | (_teacher ? kStatusTeacher : 0) |
+                            (_naming == Naming::Anonymous ? kStatusAnonymous : 0));
         m.rssi = _lastRssi;
         m.lastRoundId = _round.known ? _round.id : 0;
         m.lastStateSeq = _round.known ? _round.seq : 0;
