@@ -107,6 +107,7 @@ They are not hardware capabilities.
 | `avatar` | avatar pick rounds | #534 |
 | `settings` | `hub settings` and `hub setting`: the client's settings on the hub's screen | #560 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
+| `count` | `game count` and the event `count`: counting in direct mode | #PRNUM |
 
 ## Radio frame types before 1.0
 
@@ -177,6 +178,25 @@ before the addition.
 | 52 `MeshFleetUp` | carries the longer `FleetStatus` | 3 | 30 | |
 | 66 `HubSync` state | `set2`: Töne of the main hub's session, `game::Tones` + 1 in bits 0-1 (0 from older firmware) | 1 | 137 | |
 | 66 `HubSync` state | `set2` bits 2-7 for the Presenter-Zeile of a Tutor-Hub: what Buzz starts in Bereit (`display::PresenterReady`) in bits 2-3, more than one step in Ablauf in bit 4, the kind of round offered (`display::HubPreset`) in bits 5-7 (0 from older firmware) | 0 | 137 | |
+
+### QuizRaw event kinds
+
+`kind` of each event in `QuizRaw` (type 59).
+
+| Kind | Name | PR |
+|---|---|---|
+| 0 | key edge | #524 |
+| 1 | orientation | #524 |
+| 2 | beat press | #528 |
+| 3 | counted presses: `value` = presses since the last report | #PRNUM |
+
+### QuizLocal list entries
+
+The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
+
+| Type | Name | Value | PR |
+|---|---|---|---|
+| 1 | `counting` | uint16, bit i: the device of entries[i] counts its buzz presses | #PRNUM |
 
 ### FleetStatus flags
 

@@ -469,7 +469,7 @@ See [Direct mode](direct.md).
 
 ### `direct.set`
 
-`{players, on, beat, hold, tilt}`: who is in direct mode, and what their
+`{players, on, beat, hold, tilt, count}`: who is in direct mode, and what their
 buzzers do by themselves. Reply `{players, layout}`: everybody in direct
 mode and `{column: 21, ring: 8, dot: 1, keys: ["up","right","down","left","center"]}`
 (null before the gateway named it), plus `failed` when the gateway refused
@@ -482,8 +482,9 @@ some players.
 | `beat` | `{period, color, perfect, good, keys, restart, fill, base}`, null ends it: the buzzer fills its column over each `period` (333-2000 ms) in `color` and rates every press of `keys` (default `["buzz"]`) against the full moment itself, as [`input`](events.md#input) with type `beat`. `perfect` and `good`: half the width of each window in ms, 1 ≤ `perfect` ≤ `good` ≤ half the period. `restart` true starts the beat anew now; without it a new period starts at the next full moment. `fill` `up` or `center`, `base` 0-100. See [Beat](direct.md#beat) |
 | `hold` | `{key, ms, color}`, null ends it: while `key` is held the column fills over `ms` (200-5000) in `color` (default `white`), then flashes white for 0.3 s. See [Hold](direct.md#hold) |
 | `tilt` | `{hz, zero}`, null ends it: the buzzer takes its posture as zero and reports how far it leans from it, at most `hz` (5-20) times a second, as [`input`](events.md#input) with type `tilt`. `zero` true makes the posture now zero again. At most 12 players at once (`busy`). See [Tilt](direct.md#tilt) |
+| `count` | true or false: the buzzer sends the first press of its buzz key at once, counts the presses after it and reports their number about every 500 ms, as [`input`](events.md#input) with type `count`. Needs the gateway feature `count`. See [Counting](direct.md#counting) |
 
-`beat`, `hold` and `tilt` go with players in direct mode (`bad_phase` for
+`beat`, `hold`, `tilt` and `count` go with players in direct mode (`bad_phase` for
 another), with `on` true or on their own; not with `on` false.
 
 `failed` lists `{player, code}` for each player the gateway refused, e.g.

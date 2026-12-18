@@ -1198,6 +1198,7 @@ firmware for them.
 | `beat` | `game beat`, `game hold`, the event `timing`; `game effect` reaches devices in direct mode; up to 60 devices in direct mode |
 | `sound` | `game sound`, `fleet volume` ([sound.md](sound.md)) |
 | `tilt` | `game tilt`, the event `tilt` |
+| `count` | `game count`, the event `count` |
 
 A gateway with `caps` takes lines of up to 2048 bytes, so a `game round`
 with `show` fits; its lines to the computer stay below 320 bytes. A longer
@@ -1205,7 +1206,7 @@ line gets `line_too_long`, "line longer than 2048 bytes".
 
 The radio frames behind these lines (message types 54-59, 61 and 65) are in
 docs/game-building-blocks.md, "Scenes and direct mode: frames 54-59",
-"Beat and hold: frame 61" and "Tilt: frame 65".
+"Beat and hold: frame 61", "Tilt: frame 65" and "Counting".
 
 ### Layers
 
@@ -1493,6 +1494,35 @@ The beat of a device in direct mode, timed and rated on the device.
   once with its newest report.
 - A device reports `0, 0` first after zeroing, then a change of at least 2
   at most `hz` times a second, and its tilt once a second while it stays.
+
+### `game count` (cap `count`)
+
+`{"ns":"game","cmd":"count","n":3,"on":true}`
+
+| Field | Values |
+|---|---|
+| `n` | required: a device in direct mode |
+| `on` | required: true turns counting on, false ends it |
+
+- With counting on, the device sends the first press of its buzz key as
+  `raw` `down` and `up`, counts every further press and sends their number
+  as the event `count` every 500 ms. Once 500 ms pass without a press, the
+  next press is a first press again.
+- A press it counts sends no `raw` and no `timing`, also not its release.
+  The other keys send `raw` as before.
+- `on` false sends the presses still counted at once. Leaving direct mode
+  ends counting.
+- The gateway sends it like `game beat`. Reply only to a line with `id`:
+  `{"ns":"game","ev":"count","id":13,"n":3}`.
+
+### Event `count` (cap `count`)
+
+`{"ns":"game","ev":"count","n":3,"key":"buzz","presses":5}`
+
+- `presses`: how often a device with counting on pressed `key` (`buzz`)
+  since its last `count` line, or since the first press, which came as
+  `raw`. 1-255.
+- Comes in order with `raw`, `sensor` and `timing`.
 
 ## Device states (Buzzerboard, outside a game session)
 

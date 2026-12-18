@@ -1,6 +1,6 @@
 ---
 title: Direct mode
-description: Buzzers as free LED panels with raw keys, orientation, tilt, a beat and a hold, for game logic of your own.
+description: Buzzers as free LED panels with raw keys, orientation, tilt, a beat, a hold and counting, for game logic of your own.
 audience: developer
 nav_order: 10
 ---
@@ -10,7 +10,8 @@ nav_order: 10
 In direct mode a buzzer leaves rounds and scenes: it shows only the pixels
 your program sends and reports every key edge and every change of its
 orientation. On request it also keeps a beat and shows how long a key is
-held, timed on the buzzer itself, and reports how far it is tilted. Use it for devices with a special role,
+held, timed on the buzzer itself, reports how far it is tilted, and counts
+quick presses of its buzz key itself. Use it for devices with a special role,
 such as a showcase device, or for a game of your own on up to 60 buzzers.
 
 One command, [`direct.set`](commands.md#directset), takes players into
@@ -180,6 +181,37 @@ The buzzer measures the tilt with its accelerometer: shaking it moves the
 values as well. Switching the tilt on and off by a key is up to your game:
 the key edges come as type `key`.
 
+## Counting
+
+For games where many players hammer the buzz key at once: the buzzer
+counts the presses itself and sends their number twice a second, instead
+of a radio frame for every key edge.
+
+```json
+{"cmd": "direct.set", "args": {"players": [3, 7], "count": true}}
+```
+
+`count` `true` turns counting on, `false` ends it. It needs the gateway
+feature `count`. One `direct.set` can take players into direct mode and
+turn counting on at once.
+
+- The first press of the buzz key goes out at once, as type `key` with
+  `edge` `down` and then `up`, as without counting.
+- The buzzer counts every further press. About every 500 ms it sends their
+  number as [`input`](events.md#input) with type `count`
+  `{player, key, n}` (`key` is `buzz`). Count each as one press.
+- Once 500 ms pass without a press, the next press is a first press again
+  and goes out at once.
+- A press it counts sends no key edges and no beat rating; its release
+  sends nothing either, also when it is held long.
+- `count` `false` sends the presses still counted at once. Leaving direct
+  mode ends counting.
+- The other keys send their edges as before, so players walk with the
+  cross and hammer the buzz key.
+
+Presses add up in steps of up to 500 ms: show the effect of each press
+when its `count` comes, not as a reaction to the moment of the press.
+
 ## Keys and orientation
 
 - [`input`](events.md#input) with type `key` `{player, key, edge}` for
@@ -199,7 +231,9 @@ changes, not as an animation. Every key edge and every rated press is a
 radio frame from the buzzer: sent once where the radio confirms it to the
 next buzzer on the way, else three times. A buzzer
 with tilt sends up to `hz` small frames a second, once each; switch the
-tilt off for players who do not steer. How many
+tilt off for players who do not steer. With [counting](#counting) a player
+who hammers the buzz key sends about two frames a second instead of one
+per key edge: turn it on where many players press quickly at once. How many
 players can press in time at once depends on the room; measure it with
 the real number of buzzers before an event.
 
@@ -221,7 +255,8 @@ mode. No event of direct mode names a player who plays anonymously (see
 ## In the simulator
 
 `sim.key {player, key, edge}` sends one key edge, so a key stays held until
-its `up`; without `edge` it sends the key down and, 80 ms later, up.
+its `up`; without `edge` it sends the key down and, 80 ms later, up. A
+virtual buzzer with counting on counts its presses as the firmware does.
 `sim.pose {player, orientation}` turns a virtual buzzer, `sim.pose
 {player, x, y}` leans it (-100 to 100, as in the input `tilt`); with tilt
 on it reports that against its posture at zeroing, by the same rules as

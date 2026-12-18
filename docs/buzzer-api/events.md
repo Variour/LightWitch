@@ -54,7 +54,7 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 | `restarted` | present once, after the gateway restarted: `{round}`. The gateway lost the session, or took it up again from its memory without the running round. The bridge has sent the session and the running round again (`round`: its id, or null) and the review if it was on. Treat a buzz ranking of that round as invalid |
 
 From firmware 1.0 every gateway has every feature but `hub` and
-`settings`, which only a hub has, and `raise`, new in December 2026. The list is there for gateways with older
+`settings`, which only a hub has, and `raise` and `count`, new in December 2026. The list is there for gateways with older
 firmware: a client that also serves those checks it before a function.
 
 | Feature | The gateway |
@@ -74,6 +74,7 @@ firmware: a client that also serves those checks it before a function.
 | `scene` | takes [scenes](scenes.md) |
 | `direct` | takes [direct mode](direct.md) |
 | `beat`, `tilt` | take beat and hold, and tilt, in [direct mode](direct.md#beat) |
+| `count` | takes counting in [direct mode](direct.md#counting): the buzzer counts quick presses of its buzz key itself |
 | `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
 | `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
 | `raise` | takes [`raise`](rounds.md#raise-raising-hands-melden) rounds and reports the help key in a session ([`input`](#input) type `help`) |
@@ -277,6 +278,7 @@ device on the cable, the presenter's remote).
 | `action` | `round, player, name, key` | a press of a bound key in a scene round with `action` keys ([Scenes](scenes.md#inputs-sceneinputs)), in order per player. `name` is the binding's name; `round` tells it apart from a key of the lead device |
 | `beat` | `player, key, offset, period, rating, n` | a player in direct mode pressed a key of its [beat](direct.md#beat), rated by the buzzer. `offset`: ms from the full moment the press belongs to, negative = early. `period`: the period that ended in that full moment. `rating`: `perfect`, `good`, `miss`, or `double` for every further press in the same window. `n`: that full moment, counted from 1 since the beat (re)started. The key edge comes as type `key` as well |
 | `tilt` | `player, x, y` | how far a player's buzzer leans from its posture at zeroing, with [tilt](direct.md#tilt) on. `x` to the right, `y` forward (away from the player), each -100 to 100 for 45° either way |
+| `count` | `player, key, n` | a player in direct mode with [counting](direct.md#counting) on pressed `key` (`buzz`) `n` more times since the last report (or since the first press, which came as type `key`). Count each as one press. Reports come about every 500 ms while the player keeps pressing, and once more when counting ends |
 | `press` | `buzzer, player` | someone pressed the big button of a buzzer while login is open, to join or to say "here". `player`: its number when it is a player, else null |
 | `help` | `buzzer, player` | someone pressed the help key of a buzzer ([hub.md](../hub.md#help-key)), in a session or outside one: once per press, at most one every 10 s per buzzer. `player`: its number when it is a player, else null. Show it to the presenter until seen; it names the buzzer even when its player plays anonymously |
 

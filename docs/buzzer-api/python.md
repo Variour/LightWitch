@@ -149,7 +149,7 @@ as described in [Commands](commands.md).
 | `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
 | `hub.show(**args)` | `show` | one form: `layers=[…]` (None takes them away) or `flash={"color", "ms"}`, each with `target="all"` or `{"players": [n, …]}`; `player=n, pixels={…}` for a player in direct mode; `looks={avatar: {"a", "b", "pattern", "tempo"} or None}`. See [`show`](commands.md#show) |
 | `hub.play_sound(sound=None, notes=None, target=None)` | `sound.play` ([Sound](sound.md)) | `{players}` |
-| `hub.set_direct(**args)` | `direct.set` | `{players, layout}`, plus `failed`; `players=[…], on=True` takes them in, `on=False` lets them go (without `players` everybody), `beat={…}`, `hold={…}`, `tilt={…}` set what the buzzers do, None ends each. See [Direct mode](direct.md) |
+| `hub.set_direct(**args)` | `direct.set` | `{players, layout}`, plus `failed`; `players=[…], on=True` takes them in, `on=False` lets them go (without `players` everybody), `beat={…}`, `hold={…}`, `tilt={…}`, `count=True` set what the buzzers do, None ends beat, hold and tilt, `count=False` counting. See [Direct mode](direct.md) |
 | `hub.set_devices(devices, **fields)` | `device.set` | the fields applied; `devices` is `"gateway"`, `"all"` or a list of addresses, e.g. `set_devices("all", volume=4)` |
 | `hub.do_devices(devices, action, **options)` | `device.do` | `{}`; e.g. `do_devices(["02:00:00:00:00:11"], "identify", seconds=5)` |
 | `hub.mesh_test(mode=None, seconds=None)` | `mesh.test` | `{mode, seconds}` |

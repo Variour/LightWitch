@@ -360,7 +360,7 @@ components:
     DirectSetArgs:
       type: object
       additionalProperties: false
-      description: 'beat, hold and tilt go with players in direct mode, not with on false'
+      description: 'beat, hold, tilt and count go with players in direct mode, not with on false'
       properties:
         players: { type: array, items: { type: integer, minimum: 1, maximum: 999 }, minItems: 1, maxItems: 60, uniqueItems: true }
         on: { type: boolean, description: 'true - into direct mode, in one gateway line; false - back to the session (default: everyone)' }
@@ -398,6 +398,7 @@ components:
               properties:
                 hz: { type: integer, minimum: 5, maximum: 20, description: reports per second at most }
                 zero: { type: boolean, default: false, description: 'true - the posture now becomes zero again' }
+        count: { type: boolean, description: 'true - the buzzer sends the first press of its buzz key at once and counts the presses after it (input count, about every 500 ms); false ends it. Gateway feature count' }
 
     BoardKey:
       type: string
@@ -882,14 +883,14 @@ components:
       required: [type, source]
       description: 'everything a player, the lead device or the device on the cable puts in; the fields by type are in docs/buzzer-api/events.md#input'
       properties:
-        type: { type: string, enum: [choice, release, value, buzz, raise, answer, hold, key, pick, action, beat, tilt, press, help] }
+        type: { type: string, enum: [choice, release, value, buzz, raise, answer, hold, key, pick, action, beat, tilt, count, press, help] }
         source: { type: string, enum: [buzzer, lead, gateway], description: 'buzzer - a player; lead - the lead device; gateway - a key of the device on the cable' }
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
         anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         answer: { type: integer, description: 'choice, answer' }
-        key: { type: string, description: 'choice, answer, key, action, beat: the key; in direct mode as built on the board' }
+        key: { type: string, description: 'choice, answer, key, action, beat, count: the key; in direct mode as built on the board' }
         value: { type: integer, description: value }
         rank: { type: [integer, 'null'], description: 'buzz, raise, hold' }
         state: { type: string, enum: [holding, released, out], description: hold }
@@ -901,7 +902,7 @@ components:
         offset: { type: integer, description: 'beat: ms from the full moment, negative = early' }
         period: { type: integer, description: 'beat: ms of the period that ended in that full moment' }
         rating: { type: string, enum: [perfect, good, miss, double], description: beat }
-        n: { type: integer, minimum: 1, description: 'beat: the full moment, counted since the beat (re)started' }
+        n: { type: integer, minimum: 1, description: 'beat: the full moment, counted since the beat (re)started; count: the presses since the last report' }
         x: { type: integer, minimum: -100, maximum: 100, description: 'tilt: to the right, 100 = 45 degrees' }
         y: { type: integer, minimum: -100, maximum: 100, description: 'tilt: forward, 100 = 45 degrees' }
         buzzer: { $ref: '#/components/schemas/Buzzer', description: 'press, help' }

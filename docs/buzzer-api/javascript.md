@@ -287,11 +287,12 @@ colours are described in [Scenes](scenes.md). Players pick avatars in a
 | Method | Command |
 |---|---|
 | `hub.setDirect({players, on: true})` | [`direct.set`](commands.md#directset); resolves with `{players, layout}`, plus `failed` |
-| `hub.setDirect({players, beat, hold, tilt})` | `direct.set`; `null` ends each |
+| `hub.setDirect({players, beat, hold, tilt, count})` | `direct.set`; `null` ends beat, hold and tilt, `count: false` counting |
 | `hub.setDirect({on: false})` | `direct.set`; without `players` for everybody in direct mode |
 
 Players in direct mode report `input` of type `key` and, with a beat,
-`beat`, with tilt, `tilt`, and `player.changed` with `orientation`; see
+`beat`, with tilt, `tilt`, with counting, `count`, and `player.changed`
+with `orientation`; see
 [Direct mode](direct.md).
 
 ### Devices
