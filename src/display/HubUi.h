@@ -528,13 +528,18 @@ class HubUi {
         hex565(0xe6e8eb), hex565(0xa3a9b3), hex565(0x666d78), hex565(0xf5a524), hex565(0x1d2026),
         hex565(0x2e7d4f), hex565(0xb4532a), hex565(0x5cc28a)};
     static inline Colours _c = kNeutral;
-    // The keys' LED colours (Timo, 2026-11-28): up green, right blue, down
-    // red, left yellow, as on the devices and the console.
-    static constexpr uint16_t kKeyCol[4] = {
+    // The keys' colours on the screen (Timo, 2026-11-28): up green, right
+    // blue, down red, left yellow, Mitte magenta, as on the devices and the
+    // console; the card's design replaces them (stil.json "tasten" "anzeige").
+    static constexpr uint16_t kKeyColBuiltIn[HubLook::kKeyCount] = {
         hex565(game::room::screenRgb((uint8_t)game::Color::Green)),
         hex565(game::room::screenRgb((uint8_t)game::Color::Blue)),
         hex565(game::room::screenRgb((uint8_t)game::Color::Red)),
-        hex565(game::room::screenRgb((uint8_t)game::Color::Yellow))};
+        hex565(game::room::screenRgb((uint8_t)game::Color::Yellow)),
+        hex565(game::room::screenRgb((uint8_t)game::Color::Magenta))};
+    static inline uint16_t _keyCol[HubLook::kKeyCount] = {
+        kKeyColBuiltIn[0], kKeyColBuiltIn[1], kKeyColBuiltIn[2], kKeyColBuiltIn[3],
+        kKeyColBuiltIn[4]};
 
     enum class Sheet : uint8_t {
         None,
@@ -2473,6 +2478,10 @@ class HubUi {
             &_c.bg,   &_c.panel,  &_c.line, &_c.line2, &_c.text,  &_c.text2,  &_c.muted,
             &_c.grey, &_c.accent, &_c.ink,  &_c.right, &_c.wrong, &_c.rightHi};
         for (uint8_t i = 0; i < HubLook::kColourCount; i++) _look->colour(i, *slot[i]);
+        for (uint8_t i = 0; i < HubLook::kKeyCount; i++) {
+            _keyCol[i] = kKeyColBuiltIn[i];
+            _look->keyColour(i, _keyCol[i]);
+        }
     }
 
     void _draw(const HubView& v) {
@@ -3066,10 +3075,10 @@ class HubUi {
                 return;
             default:
                 _disc(cx, cy, 3, _c.muted);
-                _tri(cx, cy - 11, 0, 10, kKeyCol[0]);
-                _tri(cx, cy + 11, 2, 10, kKeyCol[2]);
-                if (p != HubPreset::YesNo) _tri(cx + 11, cy, 1, 10, kKeyCol[1]);
-                if (p == HubPreset::Choice4) _tri(cx - 11, cy, 3, 10, kKeyCol[3]);
+                _tri(cx, cy - 11, 0, 10, _keyCol[0]);
+                _tri(cx, cy + 11, 2, 10, _keyCol[2]);
+                if (p != HubPreset::YesNo) _tri(cx + 11, cy, 1, 10, _keyCol[1]);
+                if (p == HubPreset::Choice4) _tri(cx - 11, cy, 3, 10, _keyCol[3]);
                 return;
         }
     }
@@ -3898,7 +3907,7 @@ class HubUi {
                 const float part = 360.0f * _count(v, kVal[k]) / all;
                 if (part <= 0) continue;
                 at += part;
-                ends[n] = at, cols[n++] = kKeyCol[k];
+                ends[n] = at, cols[n++] = _keyCol[k];
             }
             if (at < 360) ends[n] = 360, cols[n++] = _c.line;
             ends[n - 1] = 360;
@@ -4052,7 +4061,7 @@ class HubUi {
                 _frame->drawRoundRect(f.x + 1, f.y + 1, f.w - 2, f.h - 2, kRadius - 1, _c.rightHi);
             }
             snprintf(buf, sizeof(buf), "%u", cnt[d]);
-            const uint16_t keyCol = right ? _c.text : other ? _c.grey : kKeyCol[d];
+            const uint16_t keyCol = right ? _c.text : other ? _c.grey : _keyCol[d];
             const uint16_t numCol = other ? _c.muted : _c.text;
             const uint16_t tick = right ? _c.text : _c.rightHi;
             const bool row = d == 0 || d == 2;
@@ -4084,7 +4093,7 @@ class HubUi {
                 }
                 _figureDisc(sx, sy, fr, _figureNo(dv), dv.n, other,
                             fr > 8 ? kFontLabel : kFontSmall);
-                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : kKeyCol[d]);
+                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : _keyCol[d]);
                 k++;
             }
         }
@@ -4185,7 +4194,7 @@ class HubUi {
         int16_t y = top + ringH;
         for (uint8_t i = 0; i < n; i++, y += rh + gap) {
             const uint8_t value = val[i];
-            const uint16_t key = value <= 4 ? kKeyCol[value - 1] : _c.text;
+            const uint16_t key = value <= 4 ? _keyCol[value - 1] : _c.text;
             const bool lead = cnt[i] && cnt[i] == most;
             const int16_t mid = y + rh / 2;
             if (value <= 4)
@@ -6626,7 +6635,7 @@ class HubUi {
             const bool other = resolved && !right;
             const bool row = d == 0 || d == 2;
             _frame->fillRoundRect(b.x, b.y, b.w, b.h, kRadius, right ? _c.right : _c.panel);
-            const uint16_t keyCol = right ? _c.text : other ? _c.grey : kKeyCol[d];
+            const uint16_t keyCol = right ? _c.text : other ? _c.grey : _keyCol[d];
             const int16_t ky = b.y + (row ? kh / 2 : 13);
             _tri(b.x + 15, ky, d, 11, keyCol);
             int16_t cr = b.x + b.w - 8;
@@ -6672,7 +6681,7 @@ class HubUi {
                 }
                 _figureDisc(sx, sy, fr, _figureNo(dv), dv.n, other,
                             fr > 8 ? kFontLabel : kFontSmall);
-                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : kKeyCol[d]);
+                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : _keyCol[d]);
                 n++;
             }
         }
@@ -8368,10 +8377,9 @@ class HubUi {
                                          {32.76f, 94.45f},
                                          {16.26f, 77.95f},
                                          {32.76f, 77.95f}};
-        const uint16_t magenta = hex565(game::room::screenRgb((uint8_t)game::Color::Magenta));
         for (uint8_t i = 0; i < 5; i++) {
             const bool lit = on & (1 << i);
-            const uint16_t cap = !lit ? kOff : i < 4 ? kKeyCol[i] : magenta;
+            const uint16_t cap = !lit ? kOff : _keyCol[i];
             const uint16_t ink = lit ? kGlyph : kEdge;
             _frame->fillRoundRect(X(kKey[i][0]), Y(kKey[i][1]), L(13.2f), L(13.2f), L(2.64f), cap);
             const float mx = x + (kKey[i][0] + 6.6f) * k, my = y + (kKey[i][1] + 6.6f) * k;
@@ -8416,7 +8424,7 @@ class HubUi {
             case KeyMark::Left:
             case KeyMark::Right: {
                 const uint8_t d = m == KeyMark::Left ? 3 : 1;
-                _frame->fillRoundRect(cx - h, cy - h, s, s, 3, kKeyCol[d]);
+                _frame->fillRoundRect(cx - h, cy - h, s, s, 3, _keyCol[d]);
                 _tri(cx + (d == 1 ? 1 : -1) * s * 0.24f, cy, d, s * 0.35f, glyph);
                 break;
             }

@@ -28,7 +28,8 @@ export const GEOMETRY = Object.freeze({
 // The key colours on screens. On a dark ground they are the hub's screen
 // tones (src/game/RoomColor.h screenRgb: green, blue, red, yellow, magenta);
 // on a light ground the darker tones that read on white. The LEDs on the
-// device show the same five colours.
+// device show the same five colours. A design brings its own in the look
+// (`keys`), as the hub's card does for the LEDs (docs/hub.md, "tasten").
 export const KEY_COLORS = Object.freeze({
   dark: Object.freeze({ up: '#35d07f', right: '#4aa8ff', down: '#ff5a52', left: '#ffb000', enter: '#ff5fd2' }),
   light: Object.freeze({ up: '#17914b', right: '#1f6fd1', down: '#d8362e', left: '#d18e00', enter: '#c8399f' }),
@@ -85,24 +86,27 @@ export function luminance(hex) {
   return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
 }
 const isDark = (hex) => luminance(hex) < 0.5;
-const palette = (ground) => KEY_COLORS[isDark(ground) ? 'dark' : 'light'];
-
-/**
- * The colour of a key on a ground: keyColor('up', '#0f2557') -> '#35d07f'.
- * @param {string} part
- * @param {string} [ground]
- * @returns {string | null}
- */
-export function keyColor(part, ground = LOOK.paper) {
-  return palette(color(ground, LOOK.paper))[part] || null;
-}
+const palette = (ground, look) => look.keys[isDark(ground) ? 'dark' : 'light'];
 
 function lookOf(look) {
   const l = { ...LOOK, ...(look || {}) };
   for (const k of ['body', 'edge', 'button', 'caps', 'ledOff', 'ink', 'paper']) l[k] = color(l[k], LOOK[k]);
   l.form = l.form === 'rev1' ? 'rev1' : 'rev2';
   l.sideKeys = (Array.isArray(l.sideKeys) ? l.sideKeys : []).filter((k) => k in GEOMETRY.side);
+  const own = look && look.keys && typeof look.keys === 'object' ? look.keys : {};
+  l.keys = Object.fromEntries(['dark', 'light'].map((g) => [g, Object.fromEntries(CROSS.map((p) => [p, color(own[g] && own[g][p], KEY_COLORS[g][p])]))]));
   return l;
+}
+
+/**
+ * The colour of a key on a ground: keyColor('up', '#0f2557') -> '#35d07f'.
+ * @param {string} part
+ * @param {string} [ground]
+ * @param {Record<string, any>} [look] its `keys` replace KEY_COLORS
+ * @returns {string | null}
+ */
+export function keyColor(part, ground = LOOK.paper, look = {}) {
+  return palette(color(ground, LOOK.paper), lookOf(look))[part] || null;
 }
 
 // Equilateral triangle around cx/cy with side s, pointing to dir.
@@ -190,8 +194,8 @@ export function buzzerSvg(state = {}, look = {}) {
   const G = GEOMETRY;
   const quer = state.pose === 'quer';
   const ground = color(state.ground, L.paper);
-  const onGround = palette(ground); // labels, lines, marks
-  const onBody = palette(L.body); // key caps
+  const onGround = palette(ground, L); // labels, lines, marks
+  const onBody = palette(L.body, L); // key caps
   const ink = isDark(ground) ? '#e8edf8' : L.ink;
   const keys = state.keys || {};
   const ids = state.ids !== false;
@@ -368,7 +372,7 @@ export function buzzerSvg(state = {}, look = {}) {
 export function crossSvg(state = {}, look = {}) {
   const L = lookOf(look);
   const G = GEOMETRY;
-  const colors = palette(color(state.ground, L.paper));
+  const colors = palette(color(state.ground, L.paper), L);
   const keys = state.keys || Object.fromEntries(CROSS.map((k) => [k, 'on']));
   const ids = state.ids !== false;
   const pre = state.idPrefix ? String(state.idPrefix).replace(/[^\w-]/g, '') : '';
@@ -399,7 +403,7 @@ export function markSvg(part, options = {}, look = {}) {
   const size = typeof options.size === 'string' && /^[\d.]+(em|px|rem|%)$/.test(options.size) ? options.size
     : Number(options.size) > 0 ? `${Number(options.size)}px` : '1em';
   const title = given(options.title) ? String(options.title) : NAMES[part] || String(part);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 6 6" width="${size}" height="${size}" role="img" aria-label="${esc(title)}">${mark(part, palette(ground), L, ink)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 6 6" width="${size}" height="${size}" role="img" aria-label="${esc(title)}">${mark(part, palette(ground, L), L, ink)}</svg>`;
 }
 
 /**
@@ -414,7 +418,7 @@ export function markSvg(part, options = {}, look = {}) {
  */
 export function keySvg(part, options = {}, look = {}) {
   const L = lookOf(look);
-  const colors = palette(color(options.ground, L.paper));
+  const colors = palette(color(options.ground, L.paper), L);
   const st = ['on', 'off', 'chosen'].includes(options.state) ? options.state : 'on';
   const size = typeof options.size === 'string' && /^[\d.]+(em|px|rem|%)$/.test(options.size) ? options.size
     : Number(options.size) > 0 ? `${Number(options.size)}px` : '1em';

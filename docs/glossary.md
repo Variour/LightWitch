@@ -110,8 +110,8 @@ that file and draw no buzzer of their own.
   2026-12-15).
 - Key colours: on a dark ground the hub's screen tones (green, blue, red,
   yellow, magenta in `src/game/RoomColor.h`), on a light ground darker
-  tones of the same colours. A design changes the device, never the key
-  colours: they are the colours of the LEDs.
+  tones of the same colours. A design may set its own (look `keys`); it
+  then gives the LEDs its colours too (`docs/hub.md`, `tasten`).
 - A key is off (grey cap, kept in its place), on (its colour) or chosen
   (white with a border in its colour). Held quer, each key takes the colour
   of the direction the player sees. Where a game lights a key in its own

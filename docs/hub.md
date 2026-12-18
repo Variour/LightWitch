@@ -944,7 +944,7 @@ whenever the card comes back; each file is optional, and whatever is
 missing stays neutral.
 
 ```
-/stil/stil.json           colours of the screen, names of the hubs
+/stil/stil.json           colours of the screen and the keys, names of the hubs
 /stil/logo.bin            logo (shown nowhere at the moment)
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
@@ -963,8 +963,20 @@ figure with its device number.
  "linie":"#353b45","linie2":"#4b5360","text":"#ffffff","text2":"#e6e8eb",
  "gedaempft":"#a3a9b3","grau":"#666d78","akzent":"#f5a524","tinte":"#1d2026",
  "richtig":"#2e7d4f","falsch":"#b4532a","richtig2":"#5cc28a"},
+ "tasten":{"led":{"hoch":"#00ff00","rechts":"#0000ff","runter":"#ff0000",
+   "links":"#ffaa00","mitte":"#ff2896"},
+  "anzeige":{"hoch":"#35d07f","rechts":"#4aa8ff","runter":"#ff5a52",
+   "links":"#ffb000","mitte":"#ff5fd2"}},
  "namen":["Stage left","Stage right","Back office"]}
 ```
+
+`tasten` (optional) sets the colours of the answer keys Hoch, Rechts,
+Runter, Links and Mitte. `led` is what the devices' LEDs show: the hub's
+bridge sends the five colours to every device of its sessions
+(`QuizKeyColors`, docs/mesh-compatibility.md); the hub takes them only
+when all five are given. `anzeige` is the keys' colours on the hub's
+screen, each one optional. Without `tasten` devices and screen keep the
+built-in colours.
 
 `namen` (optional) lists up to 64 hub names, each 1 to 15 bytes without a
 space at either end; the hub skips any other entry. It picks the name for

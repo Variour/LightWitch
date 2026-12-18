@@ -2030,6 +2030,9 @@ void loop() {
             if (figures > game::kPickMaxCount) figures = game::kPickMaxCount;
             hubGame.setFigures((uint8_t)figures, display::HubUi::pickCols(figures));
             game::Bridge& bm = gameSession.bridgeMut();
+            // The card's key colours (stil.json "tasten"): every session of
+            // this hub sends them to its devices.
+            bm.setKeyColors(hubLook->keyLed());
             for (uint16_t a = 1; a <= hubLook->figureCount() && a <= game::kMaxAvatar; a++) {
                 const display::HubLook::Figure* f = hubLook->figure(a);
                 if (!f) continue;

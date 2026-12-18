@@ -178,3 +178,13 @@ test('the pictures in docs/pictures are drawn by this file', async () => {
   assert.ok(before['buzzer.svg'].includes(b({ keys: ALL }).slice(200, 600)));
   assert.ok(before['cross.svg'].includes(c().slice(200, 600)));
 });
+
+test('a design brings its own key colours in the look, the rest stays', () => {
+  const look = { keys: { dark: { up: '#8040ff' }, light: { up: '#5020a0', enter: 'pink' } } };
+  assert.equal(keyColor('up', '#0f2557', look), '#8040ff');
+  assert.equal(keyColor('right', '#0f2557', look), KEY_COLORS.dark.right);
+  assert.equal(keyColor('up', '#ffffff', look), '#5020a0');
+  assert.equal(keyColor('enter', '#ffffff', look), KEY_COLORS.light.enter);
+  assert.equal(firstRect(group(crossSvg({ keys: { up: 'on' } }, look), 'up'))[3], '#5020a0');
+  assert.match(group(buzzerSvg({ keys: { up: 'on' }, ground: '#0f2557' }, look), 'up'), /#8040ff/);
+});
