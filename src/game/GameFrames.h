@@ -759,6 +759,15 @@ static constexpr uint8_t kHubSetPoll = 1 << 7;     // the console's round is an 
 // HubStateMsg set2 (since 2026-12-16): Töne of the hub's session, a
 // game::Tones in bits 0-1 plus one (0 from older firmware: not sent).
 static constexpr uint8_t kHubSet2Tones = 0x03;
+// Since 2026-12-17, for the Presenter-Zeile of a Tutor-Hub
+// (display::PresenterCtx): what Buzz of the Presenter-Buzzer starts while
+// ready in bits 2-3 (display::PresenterReady), more than one step in Ablauf
+// in bit 4, the kind of round offered in bits 5-7 (display::HubPreset).
+static constexpr uint8_t kHubSet2ReadyShift = 2;
+static constexpr uint8_t kHubSet2Ready = 3 << kHubSet2ReadyShift;
+static constexpr uint8_t kHubSet2FlowMore = 1 << 4;
+static constexpr uint8_t kHubSet2OfferShift = 5;
+static constexpr uint8_t kHubSet2Offer = 7 << kHubSet2OfferShift;
 
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24

@@ -176,6 +176,7 @@ before the addition.
 | 44 `FleetStatus` | `settings`, as in `QuizStatus` | 3 | 20 | |
 | 52 `MeshFleetUp` | carries the longer `FleetStatus` | 3 | 30 | |
 | 66 `HubSync` state | `set2`: Töne of the main hub's session, `game::Tones` + 1 in bits 0-1 (0 from older firmware) | 1 | 137 | |
+| 66 `HubSync` state | `set2` bits 2-7 for the Presenter-Zeile of a Tutor-Hub: what Buzz starts in Bereit (`display::PresenterReady`) in bits 2-3, more than one step in Ablauf in bit 4, the kind of round offered (`display::HubPreset`) in bits 5-7 (0 from older firmware) | 0 | 137 | |
 
 ### FleetStatus flags
 

@@ -835,6 +835,11 @@ class HubSync {
                           (v.roundPoll ? game::kHubSetPoll : 0));
         m.preset = v.roundPreset < kHubPresetCount ? (uint8_t)(v.roundPreset + 1) : 0;
         m.set2 = v.tones < game::kTonesCount ? (uint8_t)((v.tones + 1) & game::kHubSet2Tones) : 0;
+        m.set2 |=
+            (uint8_t)((((uint8_t)v.presenter.ready << game::kHubSet2ReadyShift) &
+                       game::kHubSet2Ready) |
+                      (v.presenter.flowMore ? game::kHubSet2FlowMore : 0) |
+                      ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
         // What changes by itself (time) stays out of the comparison.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
@@ -1079,6 +1084,33 @@ class HubSync {
         // The main hub's own Nochmal is its own; this hub starts what it shows.
         v.lastPreset = v.roundPreset;
         v.lastQuiz = v.roundQuiz;
+        _fillPresenter(v, m);
+    }
+
+    // The Presenter-Zeile shows the main hub's state (PresenterKeys.h): its
+    // round as the state carries it, its Bereit from set2.
+    static void _fillPresenter(HubView& v, const game::HubStateMsg& m) {
+        PresenterCtx& c = v.presenter;
+        c = PresenterCtx{};
+        const bool raise = v.roundPreset == (uint8_t)HubPreset::Raise;
+        c.raise = raise;
+        c.choice = v.type == game::RoundType::Choice && !raise;
+        c.vote = c.choice && ((v.roundPreset < kHubPresetCount && !v.roundQuiz) || v.roundPoll);
+        c.catalog = v.quizAsking;
+        c.keyMask = v.keyMask;
+        c.ready = (PresenterReady)((m.set2 & game::kHubSet2Ready) >> game::kHubSet2ReadyShift);
+        c.flowMore = (m.set2 & game::kHubSet2FlowMore) != 0;
+        c.offer = (uint8_t)((m.set2 & game::kHubSet2Offer) >> game::kHubSet2OfferShift);
+        // A Schnellrunde shows the one to rate as its winner (HubView), rated
+        // once verdictKnown.
+        const bool race = v.type == game::RoundType::Race && !raise;
+        const bool resolved =
+            (c.choice && v.correct >= 1 && v.correct <= 5) || (race && v.verdictKnown);
+        c.stage = v.type == game::RoundType::Idle  ? PresenterStage::Ready
+                  : v.phase != game::Phase::Closed ? PresenterStage::Open
+                  : resolved                       ? PresenterStage::Resolved
+                                                   : PresenterStage::Closed;
+        c.judge = race && c.stage == PresenterStage::Closed && v.winner;
     }
 
     void _fillDevices(HubView& v) {
