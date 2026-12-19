@@ -315,11 +315,13 @@ int main() {
         t.sync.fillView(vt, now);
         assert(vt.multi && vt.rights == va.rights && vt.marks == 0);
         assert(vt.presenter.stage == display::PresenterStage::Resolved);
+        // Nochmal on this hub starts mehrere richtig again.
+        assert(vt.lastMulti && vt.lastQuiz);
         va = keep;
         run({&a, &t}, {&va, &vt}, 1500);
         vt = own;
         t.sync.fillView(vt, now);
-        assert(!vt.multi && vt.marks == 1u << 2 && vt.phase == game::Phase::Open);
+        assert(!vt.multi && !vt.lastMulti && vt.marks == 1u << 2 && vt.phase == game::Phase::Open);
     }
 
     // A member list cut short: only the whole entries count.

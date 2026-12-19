@@ -1096,6 +1096,7 @@ class HubSync {
         // The main hub's own Nochmal is its own; this hub starts what it shows.
         v.lastPreset = v.roundPreset;
         v.lastQuiz = v.roundQuiz;
+        v.lastMulti = v.multi;
         _fillPresenter(v, m);
     }
 
