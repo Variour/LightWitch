@@ -452,6 +452,7 @@ device's own frame.
 | scale | `counter` Up/Down, optional Enter | free: Up/Down white, the scale dark in each value's colour; value: its group at half brightness, marked or filled, optional gaps |
 | scale rainbow | `counter` 1-21 | as scale, in the rainbow colours, marked |
 | move | `log` directions | per press: key flash |
+| votes (2026-12-19) | `spread` Up/Right/Down/Left, `max` = votes per player; each press adds a vote, Enter held takes back every vote. Preset only, no `QuizRules` | open: own votes in the column in the answer colours, free votes faint white, keys faint while votes are free, Enter cycles while votes are free, then white; closed: ring warm white, column dimmed |
 
 ## Order of the pull requests
 

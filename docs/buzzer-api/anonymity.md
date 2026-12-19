@@ -73,7 +73,7 @@ always says which mode applies.
 ## Two ways to be anonymous
 
 - **Anonymous round**: `round.start` with `"anonymous": true` (`choice`,
-  `scale`, `move`, and [scenes](scenes.md) with choose, adjust or action).
+  `votes`, `scale`, `move`, and [scenes](scenes.md) with choose, adjust or action).
   It holds for every player of that round, always at level 3; in `move` and
   action scenes the lead device keeps its number.
 - **Anonymous player**: a player who chose Down while the presenter asked.
@@ -98,7 +98,7 @@ Every input event of an anonymous player carries the player's number and
 
 | Round | Visible player | Anonymous player or anonymous round |
 |---|---|---|
-| `choice`, `scale` | `input` of type `choice` or `value` with the number | no input event; the answer counts in `round.tally`: in `answered` while open, in `counts` once closed |
+| `choice`, `votes`, `scale` | `input` of type `choice`, `votes` or `value` with the number | no input event; the answer counts in `round.tally`: in `answered` while open, in `counts` once closed |
 | `buzz`, `letgo`, `move`, action scenes | input events with the number | input events with a **pseudonym**: a random number 1000-9999, new in every round, with `"anonymous": true` and without orientation, signal or battery |
 
 - Sums of anonymous players need at least 3 anonymous players in the

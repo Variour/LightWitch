@@ -142,6 +142,7 @@ as described in [Commands](commands.md).
 | `hub.release_player(player)` | `player.release` | `{}` |
 | `hub.start_round(preset, **args)` | `round.start` | a `Round`; `args` with their API names, e.g. `answers=4`, `anonymous=True`, `firstOnly=True`, `startInMs=500`, `meta={…}` |
 | `hub.start_choice(answers=4, **opts)` | `round.start`, preset `choice` | a `Round` |
+| `hub.start_votes(votes=3, answers=4, **opts)` | preset `votes` | a `Round`; its result counts the votes per answer |
 | `hub.start_buzz(**opts)` | preset `buzz` | a `Round` |
 | `hub.start_raise(**opts)` | preset `raise` | a `Round` |
 | `hub.start_scale(**opts)` | preset `scale` | a `Round`, e.g. `start_scale(min=1, max=10)` |

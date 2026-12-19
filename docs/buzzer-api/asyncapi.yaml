@@ -225,7 +225,8 @@ components:
       type: object
       required: [preset]
       properties:
-        preset: { type: string, enum: [choice, scale, buzz, raise, letgo, move, pick, pause, custom, scene] }
+        preset: { type: string, enum: [choice, votes, scale, buzz, raise, letgo, move, pick, pause, custom, scene] }
+        votes: { type: integer, minimum: 2, maximum: 6, default: 3, description: 'votes only: the votes per player; answers then 2-4 directions' }
         count: { type: integer, minimum: 1, maximum: 100, description: 'pick only: the avatars 1 to count' }
         cols: { type: integer, minimum: 1, maximum: 20, description: 'pick only: the columns of the grid' }
         scene: { $ref: '#/components/schemas/Scene', description: scene only }
@@ -817,6 +818,7 @@ components:
         phase: { type: string, enum: [announced, open, closed, ended] }
         anonymous: { type: boolean }
         answers: { type: [array, 'null'], items: { $ref: '#/components/schemas/AnswerKey' } }
+        votes: { type: integer, description: 'votes: the votes per player' }
         scale:
           type: object
           properties:
@@ -855,6 +857,7 @@ components:
         answered: { type: integer }
         players: { type: integer }
         counts: { type: object, additionalProperties: { type: integer } }
+        cast: { type: integer, description: 'votes only: every vote counted in counts' }
         complete: { type: boolean }
         anonymous:
           oneOf:
@@ -883,13 +886,14 @@ components:
       required: [type, source]
       description: 'everything a player, the lead device or the device on the cable puts in; the fields by type are in docs/buzzer-api/events.md#input'
       properties:
-        type: { type: string, enum: [choice, release, value, buzz, raise, answer, hold, key, pick, action, beat, tilt, count, press, help] }
+        type: { type: string, enum: [choice, votes, release, value, buzz, raise, answer, hold, key, pick, action, beat, tilt, count, press, help] }
         source: { type: string, enum: [buzzer, lead, gateway], description: 'buzzer - a player; lead - the lead device; gateway - a key of the device on the cable' }
         round: { type: integer }
         player: { $ref: '#/components/schemas/Player' }
         anonymous: { const: true, description: 'mode secret (level 3): player is a pseudonym of this round' }
         hidden: { const: true, description: 'mode hidden (level 2): the player plays anonymously; show nothing of it tied to the player' }
         answer: { type: integer, description: 'choice, answer' }
+        votes: { type: array, items: { type: integer, minimum: 0 }, minItems: 4, maxItems: 4, description: 'votes: the votes on up, right, down, left' }
         key: { type: string, description: 'choice, answer, key, action, beat, count: the key; in direct mode as built on the board' }
         value: { type: integer, description: value }
         rank: { type: [integer, 'null'], description: 'buzz, raise, hold' }
@@ -944,8 +948,9 @@ components:
         buzzer: { $ref: '#/components/schemas/Buzzer' }
         on: { type: boolean }
         anonymity: { type: string, enum: [hidden, secret] }
-        preset: { type: string, enum: [choice, buzz, raise, scale] }
+        preset: { type: string, enum: [choice, votes, buzz, raise, scale] }
         answers: { type: array, items: { $ref: '#/components/schemas/AnswerKey' } }
+        votes: { type: integer, minimum: 2, maximum: 6, description: 'start of a votes round: the votes per player' }
         anonymous: { const: true }
         seconds: { type: integer, minimum: 1 }
         key: { type: string, description: 'setting: the key of hub.settings' }

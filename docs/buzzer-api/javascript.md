@@ -217,6 +217,7 @@ Each resolves with the command's reply. See [Anonymity](anonymity.md) for
 |---|---|
 | `hub.startRound(args)` | any [`round.start`](commands.md#roundstart), e.g. `{preset: 'custom', …}` |
 | `hub.startChoice(answers = 4, options)` | `{preset: 'choice', answers, ...options}` |
+| `hub.startVotes(votes = 3, answers = 4, options)` | `{preset: 'votes', votes, answers, ...options}` |
 | `hub.startBuzz(options)` | `{preset: 'buzz', ...options}` |
 | `hub.startRaise(options)` | `{preset: 'raise', ...options}` |
 | `hub.startScale(options)` | `{preset: 'scale', ...options}` |

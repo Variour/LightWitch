@@ -1,6 +1,6 @@
 ---
 title: Rounds
-description: The round presets choice, scale, buzz, raise, letgo, move, pick, pause and custom with their options.
+description: The round presets choice, votes, scale, buzz, raise, letgo, move, pick, pause and custom with their options.
 audience: developer
 nav_order: 6
 ---
@@ -31,6 +31,32 @@ the bridge reports it.
   [`round.set`](commands.md#roundset) with `reveal`.
 - Events: [`input`](events.md#input) of type `choice` and `release`,
   `round.tally`.
+
+## `votes`: spread votes over the answers
+
+`{"preset": "votes", "answers": 4, "votes": 3}`
+
+"Stimmen verteilen" (owner, 2026-12-19): every player has several votes and
+puts them on the answers, several on the same answer too.
+
+| Option | Values | Default |
+|---|---|---|
+| `answers` | 2-4, or a list of directions such as `["up","down","left"]` | 4 |
+| `votes` | 2-6: the votes per player | 3 |
+| `anonymous` | boolean | false |
+
+- A count takes the keys in answer order: 2 → up, down; 3 → up, right,
+  down; 4 → up, right, down, left. The center key is no answer here, and
+  there is no `firstOnly` and no right answer.
+- Each press of an answer key adds a vote at once. With every vote given a
+  press changes nothing. Holding the center key for 1 s takes back every
+  vote. What lights when the round closes counts; votes not given lapse.
+- The column shows the own votes in the answer colours, ordered up, right,
+  down, left, and the free votes faint white; the keys glow while votes are
+  free. The buzzers never show the group's votes.
+- Events: [`input`](events.md#input) of type `votes` and `release`,
+  `round.tally` with the votes per answer.
+- Needs the gateway feature `votes` (every gateway of release 1.0).
 
 ## `scale`: rate, estimate, agree
 

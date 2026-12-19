@@ -198,7 +198,7 @@ Starts a new round; the one before it ends. Arguments by preset are in
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `preset` | `choice`, `scale`, `buzz`, `letgo`, `move`, `pick`, `pause`, `custom`, `scene` | the kind of round |
+| `preset` | `choice`, `votes`, `scale`, `buzz`, `letgo`, `move`, `pick`, `pause`, `custom`, `scene` | the kind of round |
 | `announce` | boolean | start in phase `announced`: the buzzers show the round but take no input until `round.set` with `open` |
 | `startInMs` | 0-5000 | the round opens this long after the command (shared start for everyone) |
 | `hold` | `free`, `choose`, `auto`, `upright`, `sideways`, `flat`, `fixed` | how the key mapping follows the buzzer's orientation, see [Rounds](rounds.md#orientation-hold-allow); with `pause` all but `fixed` |

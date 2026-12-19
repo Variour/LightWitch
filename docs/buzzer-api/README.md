@@ -59,7 +59,7 @@ is internal and may change with the firmware. Build on the Buzzer API.
 - **Session**: the set of players of one game. Login open means new buzzers
   may join.
 - **Round**: one question or game step. A round has a preset (`choice`,
-  `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene`) and goes through the
+  `votes`, `scale`, `buzz`, `letgo`, `move`, `pause`, `custom`, `scene`) and goes through the
   phases `announced` (optional), `open`, `closed`, and finally `ended` when
   the next round starts.
 - **Answers** sit on the cross: 1 up, 2 right, 3 down, 4 left, 5 center.

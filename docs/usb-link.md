@@ -297,7 +297,7 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
-- For `choice`, `scale` and `move` (`bad_field`, "only for scale, choice and move"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
+- For `choice`, `scale`, `votes` and `move` (`bad_field`, "only for scale, choice, votes and move"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
 - Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
@@ -327,7 +327,7 @@ a value or a key press of such a device to its number:
 
 | Round | What the link sends for it |
 |---|---|
-| `choice`, `scale` | no `value` line; its values go into the sums with `"scope":"self"`, and only while at least 3 admitted devices play anonymously by their own choice. Below that its values do not leave the bridge. |
+| `choice`, `scale`, `votes` | no `value` line; its values go into the sums with `"scope":"self"`, and only while at least 3 admitted devices play anonymously by their own choice. Below that its values do not leave the bridge. |
 | `race` | `value` lines under a pseudonym: `{"ns":"game","ev":"value","n":4711,"anon":true,"round":23419,"v":1,"vseq":1,"t":412,"arr":2,"late":false}`, without `rssi`, `bat` and `lage` |
 | `letgo` | `value` lines under the pseudonym, without `rssi`, `bat` and `lage`, as in `race` |
 | `move` | `key` lines under the pseudonym, without `lage`: `{"ns":"game","ev":"key","n":4711,"anon":true,"round":23417,"key":"up","kseq":3}`. `key` is the key as the device read it. Presses of an earlier round stay out. |
@@ -425,7 +425,7 @@ login closes or with the next `game session` without it.
 
 ### Sums (`answered`, `tally`)
 
-`choice` and `scale` report the summed devices (every device in an
+`choice`, `scale` and `votes` report the summed devices (every device in an
 anonymous round, else the devices that play anonymously by their own
 choice) in two lines. `scope` says which group: `round` or `self`.
 
@@ -436,6 +436,9 @@ choice) in two lines. `scope` says which group: `round` or `self`.
   `{"ns":"game","ev":"tally","round":23425,"scope":"round","v":2,"count":4,"answered":9}`.
   `v` is the slot of the key (`choice`, 1-5) or the scale value, `count`
   the devices holding it now, `answered` the summed devices with a value.
+  In a `votes` round `v` is the answer (1 up, 2 right, 3 down, 4 left),
+  `count` the votes on it and `answered` the summed devices with at least
+  one vote.
   At the close every value of the round's range comes once, also with
   `count` 0; after that only changes.
 - Late values and releases do not count.
@@ -662,9 +665,9 @@ While it runs:
 `{"ns":"game","cmd":"countdown","id":13,"ms":10000}` →
 `{"ns":"game","ev":"countdown","id":13,"ms":10000}`
 
-- In an open `choice`, `scale` or `race` (in a race while no device has the
-  turn, not in Melden; `bad_phase`, "countdown only in an open choice, scale
-  or race"): `ms` 1000-60000 starts it when the bridge takes the command, 0
+- In an open `choice`, `votes`, `scale` or `race` (in a race while no device
+  has the turn, not in Melden; `bad_phase`, "countdown only in an open
+  choice, votes, scale or race"): `ms` 1000-60000 starts it when the bridge takes the command, 0
   ends it (`bad_field`, "ms must be 0 or 1000-60000"). The same `ms` again
   changes nothing. The console still closes the round itself.
 - On the radio it is `turn` 0 with `turnMs` and `turnLeftMs`.
@@ -672,7 +675,8 @@ While it runs:
   presses): the ring is the clock, white at 40 %, ceil(8 · left / ms) of its
   8 places clockwise from the top (rev 1: ceil(4 · left / ms) corners from
   the upper right). In a `choice` the clock stays in the answer's colour
-  once the device answered; in a `scale` a device with a value shows its
+  once the device answered; in a `votes` round it shows on every device,
+  brighter once its votes are all given; in a `scale` a device with a value shows its
   value as before; in a `race` a device that pressed shows its press.
 
 ### Answer keys, Enter to log in
@@ -937,7 +941,7 @@ The colours are scaled to the device's brightness like every display.
 | `choice` with `correct` (quiz, true or false) | once `correct` comes | the own answer is `correct`; no answer: not answered |
 | `race` | once it has a `winner` or is closed | the winner as rated (`verdict`); a device keeps the last rating it had as the winner; every other device: not answered |
 | `scale` with `"display":"rainbow"` and `correct` | once `correct` comes | the own step is at most 2 steps off `correct` (the steps that score points: 3 exact, 2 one off, 1 two off); no step: not answered |
-| `choice` without `correct` (poll), zone `scale`, `move`, `letgo`, `idle` | never | |
+| `choice` without `correct` (poll), `votes`, zone `scale`, `move`, `letgo`, `idle` | never | |
 | any round with `anonymous` | never | |
 
 - Every device keeps its review in RAM from its join on, named and anonymous
@@ -1082,6 +1086,47 @@ start, lets go after it, and the console decides who wins.
   the close on.
 - On the radio: `roundType` 5.
 
+### Votes rounds (`"type":"votes"`, owner 2026-12-19)
+
+"Stimmen verteilen": every player has 2-6 votes and puts them on up to four
+answers, several on the same answer too. What lights at the close counts;
+votes not given lapse. A poll: no `correct`, no points.
+
+`{"ns":"game","cmd":"round","round":23501,"type":"votes","phase":"open","votes":3,"keys":{"up":"white","right":"white","down":"white","left":"white"}}`
+
+- `votes`: required, 2-6, the votes per player (`bad_field`, "votes must be
+  2-6"); only in this type (`bad_field`, "only for votes"). Fixed
+  for a running round like `keys`.
+- `keys`: 2-4 of `up`, `right`, `down`, `left` (`bad_field`, "votes takes
+  2-4 of up, right, down, left"). Enter is no answer here.
+- `input`, `firstOnly`, `correct` and `winner` do not go with this type;
+  `anonymous` and `game countdown` do.
+- Device: each press of an answer key adds a vote at once. With every vote
+  given a press changes nothing and flashes the column white once. Enter
+  held for 1 s takes back every vote. A tap on Enter does nothing.
+- Each change goes out as the device's whole spread, as one line:
+
+`{"ns":"game","ev":"value","n":7,"round":23501,"votes":[2,1,0,0],"vseq":3,"t":5230,"arr":2,"late":false,"rssi":-51,"bat":80}`
+
+- `votes`: the votes on up, right, down, left, in this order, always four
+  numbers; `null` once the device took every vote back (count it as not
+  answered). There is no `v` in these lines.
+- Anonymous round and devices that play anonymously by their own choice:
+  no `value` line, only the sums (see "Sums").
+- Display: the column shows the own votes from the bottom in the answer
+  colours, ordered up, right, down, left, the free votes faint white, one
+  group per vote with a dark LED between groups (21 places on rev 1 and
+  rev 2). A new vote pulses until the echo confirms it. Answer keys glow
+  faint while votes are free, bright with an own vote; with every vote
+  given the keys without a vote go dark. Enter runs the colour carousel
+  while votes are free and stands white once all are given. The ring is
+  the clock as in a `choice`. After the close the ring glows warm white as
+  in a poll and the column keeps the own spread dimmed.
+- The devices never show a sum of the group.
+- On the radio: `roundType` 6, `scaleMax` = votes per player, the spread as
+  one byte in `QuizReport.value` and the echo
+  ([mesh-compatibility.md](mesh-compatibility.md)).
+
 ### Pick rounds and avatars (`"type":"pick"`, owner 2026-12-08)
 
 For events with neutral devices that all look alike: in a pick round every
@@ -1178,7 +1223,7 @@ Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
 in its reply to `link hello` as `caps`; the bridge reports them as
 `gateway.features` (docs/buzzer-api/).
 
-`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","sound","latejoin","room","raise"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
+`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
 
 Every gateway of release 1.0 lists all these words; a hub adds `hub`,
 `settings` and `poll`. The bridge uses a gateway only when its hello names

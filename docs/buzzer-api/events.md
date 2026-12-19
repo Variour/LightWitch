@@ -219,7 +219,8 @@ The round started or changed:
 | `preset` | as in `round.start` |
 | `phase` | `announced`, `open`, `closed`, or `ended` (the next round started, or the session ended) |
 | `anonymous` | true for an anonymous round |
-| `answers` | answer keys of a `choice` or `buzz` round, e.g. `["up","right","down","left"]` |
+| `answers` | answer keys of a `choice`, `votes` or `buzz` round, e.g. `["up","right","down","left"]` |
+| `votes` | the votes per player of a `votes` round |
 | `scale` | `{min, max, colors, show, gaps, rainbow, via, start}` for a scale; `colors`: the zones of `round.start` with `#rrggbb` colours, or null for the default colours; `show`: `fill` or `mark` in force; `start`: the start value in force, or null |
 | `players` | number of players (without the lead device) |
 | `correct` | the revealed answer, if any |
@@ -233,14 +234,15 @@ The round started or changed:
 
 ### `round.tally`
 
-The counts of a `choice` or `scale` round, whenever they change:
+The counts of a `choice`, `votes` or `scale` round, whenever they change:
 
 | Field | Meaning |
 |---|---|
 | `round` | round id |
-| `answered` | players with an answer |
+| `answered` | players with an answer (in a `votes` round: with at least one vote) |
 | `players` | players in the session (without the lead device) |
-| `counts` | answer (1-5) or scale value to the number of players holding it |
+| `counts` | answer (1-5) or scale value to the number of players holding it; in a `votes` round answer (1 up, 2 right, 3 down, 4 left) to the votes on it |
+| `cast` | only in a `votes` round: every vote counted in `counts` |
 | `complete` | true once the round is closed: `counts` then includes the anonymous answers |
 | `anonymous` | null, or `{scope, answered, counts}`: `scope` is `round` (anonymous round) or `players` (players who play anonymously, hidden or secret); `answered` how many of them answered; `counts`, once `complete`, the counts of the answers that reached the bridge only as sums (mode `secret`, or an anonymous round), null while open |
 | `rooms` | only while a [breakout](breakouts.md#polls-and-rounds-per-room) runs: room id to `{answered, players, counts}`, counted like the round; answers that came only as sums count in `anonymous` |
@@ -265,7 +267,8 @@ device on the cable, the presenter's remote).
 | `type` | Fields | When |
 |---|---|---|
 | `choice` | `round, player, answer, key, ms, late` | a player answered a `choice` (answer 1-5, `key` its position) or changed the answer |
-| `release` | `round, player` | the player took the answer back with the center key; in a `raise` round the hand went down (center key held, or the player was called on) |
+| `votes` | `round, player, votes, ms, late` | a player's votes in a `votes` round changed: `votes` the votes on up, right, down, left, in this order, `[2, 1, 0, 0]` |
+| `release` | `round, player` | the player took the answer back with the center key (in a `votes` round every vote); in a `raise` round the hand went down (center key held, or the player was called on) |
 | `value` | `round, player, value, ms, late` | a player's value in a `scale` |
 | `buzz` | `round, player, rank, ms, late` | a player pressed in a `buzz` round. `rank` is the order of arrival at the gateway; `ms` decides who was first |
 | `raise` | `round, player, rank, ms` | a player raised the hand in a `raise` round. `rank` is the place in the line: the lowest rank is next. A hand raised again gets a new, higher rank |
@@ -286,7 +289,7 @@ device on the cable, the presenter's remote).
 Inputs of a round carry, where it applies, `ms` (the moment of the press in
 ms since the round opened, measured on the buzzer) and `late` (the press
 came after the round closed or the answer time ran out). `choice`,
-`value`, `buzz`, `answer` and `hold` carry `orientation` (as in
+`votes`, `value`, `buzz`, `answer` and `hold` carry `orientation` (as in
 `player.joined`) when the gateway reports how the buzzer was held, never
 with `anonymous`. Inputs of anonymous players carry `hidden` (mode
 `hidden`), or `anonymous` with a pseudonym as `player` (mode `secret`,
@@ -336,7 +339,7 @@ as usual. `done: false`: a wish for the client's next step.
 | `ask` | true | `on`: the hub asks the anonymous buzzers for name or anonymous (a player leaves anonymous only by its own press; asking opens login), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
 | `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
-| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `buzz`, `raise`, `scale` 1-10), `answers` (choice), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
+| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `votes` with 2-4 answers, `buzz`, `raise`, `scale` 1-10), `answers` (choice, votes), `votes` (votes), `anonymous`, `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
 | `call` | true | `round`, `player` (null for nobody): the hub called a player on in a `raise` round (`answering`) |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 | `setting` | false | `key`, `value`: someone picked this value at the hub for a setting of [`hub.settings`](commands.md#hubsettings), in the form the client gave it (`switch` true or false, `number` an integer, `choice` the option's `value`). The client decides: it sends `hub.settings` again with the value it keeps. Until then the hub shows the picked value as waiting, and after 3 s it shows the client's value again |

@@ -29,7 +29,7 @@ anonymous. The virtual buzzers join by themselves while login is open.
 | `sim.key` `{player, key, edge}` | one edge of a key: `down` or `up`, so a key stays held until its `up`; `key` also `l1`, `l2`, `r2` in direct mode |
 | `sim.pose` `{player, orientation}` | player `player` comes to stand `upright`, `sideways`, `sideways-left` or `flat`; the buzzer follows the round's `hold`: `auto` takes the mapping, `choose` offers it (`sim.key` with `center` takes it), the others keep it; [`player.changed`](events.md#playerchanged) with `orientation` follows, in direct mode too |
 | `sim.pose` `{player, x, y}` | leans player `player`'s buzzer (or `mac`'s): `x` to the right, `y` forward, -100 to 100; with [tilt](direct.md#tilt) on, an [`input`](events.md#input) of type `tilt` reports it against the posture at zeroing |
-| `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, letting go in `letgo`, a few presses in `move`, a few moves and the centre key in `pick` |
+| `sim.crowd` `{on, minMs, maxMs}` | every player acts once per round at a random moment between `minMs` and `maxMs` after the start: a random answer, value or buzz, random votes in `votes`, letting go in `letgo`, a few presses in `move`, a few moves and the centre key in `pick` |
 | `sim.list` | the virtual buzzers, each with `off` (switched off with `sim.power`), its `orientation`, its `look` (below), its `volume` (0-10), the last `sound` it played (`{sound, at}` or `{notes, at}`, null for none; every virtual buzzer has a sounder), and `avatar`, `at` (the avatar under its frame in a `pick` round, else null) and `avatarLook` (the look of the avatar it shows, or null) |
 | `sim.power` `{player, on}` | switches player `player`'s buzzer (or `mac`'s) off or on with its power key: off, the player is offline at once ([`player.changed`](events.md#playerchanged) with `online` false) and keeps its number; on, it comes back into the session with it |
 
@@ -37,6 +37,9 @@ anonymous. The virtual buzzers join by themselves while login is open.
 ([`input`](events.md#input) of type `help`, at most one every 10 s per
 buzzer). In a `raise` round `center` puts the hand down, as holding it for
 1 s does on a buzzer.
+
+In `votes` rounds each `sim.key` with an answer key adds a vote, and
+`center` takes back every vote, as holding it for 1 s does on a buzzer.
 
 In `letgo` rounds `sim.key` with `buzz` and no `edge` switches between
 holding and letting go; with `edge` it holds with `down` and lets go with

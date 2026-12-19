@@ -168,6 +168,8 @@ examples fill gaps and serve demos.
 | Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
 | Quizfrage | quiz question | | a round with a right answer: 4 Antworten, 3 Antworten or Wahr/Falsch; the hub asks for the right answer before Auflösen |
 | Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten |
+| Stimmen verteilen | votes | preset `votes` | an Abstimmung in which every Spieler has 2-6 Stimmen and puts them on the Antworten with the cross, several on the same one too; Mitte held 1 s takes them all back; what lights at the close counts, Stimmen not given lapse (owner, 2026-12-19) |
+| Stimme | vote | | one of the Stimmen a Spieler puts on the Antworten in Stimmen verteilen |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
 | Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen or as a step of the Ablauf |
 | Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |

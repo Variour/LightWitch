@@ -114,6 +114,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
+| `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | |
 
 ## Radio frame types
 
@@ -232,6 +233,30 @@ The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
 | 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
 | 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger, 2 Aus (3 reads as Alle) | |
 | 3-7 | free | |
+
+### QuizState round types
+
+`roundType` of `QuizState` (type 38). A device drops a `QuizState` with a
+round type it does not know and keeps its last state.
+
+| Type | Round | Value in `QuizReport` and echo | PR |
+|---|---|---|---|
+| 0 | `idle` | none | |
+| 1 | `race` | buzz 1; with bit 7 (`kEchoAnswer`) the answer key of the device with the turn | |
+| 2 | `scale` | the value | |
+| 3 | `choice` | the answer's slot 1-5 | |
+| 4 | `move` and `pick` | echo: the last `kseq` passed on | |
+| 5 | `letgo` | 0, 1 or 2 | |
+| 6 | `votes` | the spread of the votes as one byte, see below | |
+| 7-255 | free | | |
+
+The `votes` byte: `scaleMax` (2-6) is the votes per player. A spread
+(votes on up, right, down, left) with at most 6 votes in all is its place
+in the list of all such spreads, counted with the vote on left running
+fastest, then down, then right, then up: (0, 0, 0, 0) is place 0, (0, 0,
+0, 1) place 1, (0, 0, 1, 0) place 7, (6, 0, 0, 0) place 209. Place 0 goes
+out as 255 (`kNoValue`, no vote). `src/game/Votes.h` encodes and decodes
+it; the bridge in `tools/buzzer-bridge` does the same.
 
 ### MeshBeacon flags
 
