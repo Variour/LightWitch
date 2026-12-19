@@ -796,12 +796,14 @@ class HubSync {
                       (v.quizOn ? game::kHubSt2Quiz : 0) |
                       (v.quizAsking ? game::kHubSt2Asking : 0) | (v.pick ? game::kHubSt2Pick : 0) |
                       ((v.operate << game::kHubSt2OperateShift) & game::kHubSt2Operate) |
-                      (v.operating ? game::kHubSt2Operating : 0));
+                      (v.operating ? game::kHubSt2Operating : 0) |
+                      (v.multi ? game::kHubSt2Multi : 0));
         m.channel = v.channel;
         m.type = (uint8_t)v.type;
         m.phase = (uint8_t)v.phase;
-        // Open: the answer marked ahead (HubView::preCorrect), never a result.
-        m.correct = v.phase == game::Phase::Open ? v.preCorrect : v.correct;
+        // Open: the answer marked ahead (HubView::marks), never a result;
+        // several as a mask (kHubSt2Multi), marks with kHubCorrectMarks.
+        m.correct = _correctByte(v);
         m.round = v.round;
         m.roundNo = v.roundNo;
         m.countdownMs = v.countdownMs;
@@ -1047,8 +1049,20 @@ class HubSync {
         v.winner = m.winner;
         v.winnerWrong = (m.flags & game::kHubStWinnerWrong) != 0;
         v.verdictKnown = (m.flags2 & game::kHubSt2Verdict) != 0;
-        v.correct = v.phase == game::Phase::Open ? 0 : m.correct;
-        v.preCorrect = v.phase == game::Phase::Open ? m.correct : 0;
+        v.multi = (m.flags2 & game::kHubSt2Multi) != 0;
+        const bool open = v.phase == game::Phase::Open;
+        const bool choice = v.type == game::RoundType::Choice;
+        if (v.multi) {
+            const bool marks = open || (m.correct & game::kHubCorrectMarks);
+            const uint8_t mask = m.correct & 0x1F;
+            v.correct = 0;
+            v.rights = !marks && choice ? mask : 0;
+            v.marks = marks ? mask : 0;
+        } else {
+            v.correct = open ? 0 : m.correct;
+            v.rights = !open && choice ? game::rightMask(m.correct, false) : 0;
+            v.marks = open ? game::rightMask(m.correct, false) : 0;
+        }
         v.min = m.min;
         v.max = m.max;
         v.rainbow = (m.flags & game::kHubStRainbow) != 0;
@@ -1085,6 +1099,16 @@ class HubSync {
         _fillPresenter(v, m);
     }
 
+    // HubStateMsg::correct of the view: one answer as its value (a rainbow
+    // scale's step as it is), several as a mask.
+    static uint8_t _correctByte(const HubView& v) {
+        if (v.multi)
+            return v.rights ? v.rights : v.marks ? (uint8_t)(v.marks | game::kHubCorrectMarks) : 0;
+        bool multi = false;
+        if (v.phase == game::Phase::Open) return game::correctOfMask(v.marks, multi);
+        return v.type == game::RoundType::Choice ? game::correctOfMask(v.rights, multi) : v.correct;
+    }
+
     // The Presenter-Zeile shows the main hub's state (PresenterKeys.h): its
     // round as the state carries it, its Bereit from set2.
     static void _fillPresenter(HubView& v, const game::HubStateMsg& m) {
@@ -1102,8 +1126,9 @@ class HubSync {
         // A Schnellrunde shows the one to rate as its winner (HubView), rated
         // once verdictKnown.
         const bool race = v.type == game::RoundType::Race && !raise;
-        const bool resolved =
-            (c.choice && v.correct >= 1 && v.correct <= 5) || (race && v.verdictKnown);
+        const bool resolved = (c.choice && v.rights) || (race && v.verdictKnown);
+        c.multi = c.choice && !c.vote && v.multi;
+        c.marked = v.marks != 0;
         c.stage = v.type == game::RoundType::Idle  ? PresenterStage::Ready
                   : v.phase != game::Phase::Closed ? PresenterStage::Open
                   : resolved                       ? PresenterStage::Resolved

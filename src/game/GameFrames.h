@@ -102,6 +102,9 @@ static constexpr uint8_t kState2Raise = 1 << 0;
 // game sounds the members play (GameSounds).
 static constexpr uint8_t kState2TonesShift = 1;
 static constexpr uint8_t kState2Tones = 3 << kState2TonesShift;
+// kState2Multi: a choice with several right answers (owner, 2026-12-19):
+// `correct` is a mask, bit v - 1 for the answer value v (game::rightMask).
+static constexpr uint8_t kState2Multi = 1 << 3;
 enum class Tones : uint8_t {
     All = 0,      // every game sound
     Winners = 1,  // Nur Sieger: right and winner only
@@ -737,6 +740,11 @@ static constexpr uint8_t kHubSt2Pick = 1 << 3;     // a pick round
 static constexpr uint8_t kHubSt2OperateShift = 4;
 static constexpr uint8_t kHubSt2Operate = 3 << kHubSt2OperateShift;
 static constexpr uint8_t kHubSt2Operating = 1 << 6;
+// The round takes several right answers (owner, 2026-12-19): correct is a
+// mask, bit v - 1 for the answer value v; kHubCorrectMarks set while the
+// answers are only marked, not resolved.
+static constexpr uint8_t kHubSt2Multi = 1 << 7;
+static constexpr uint8_t kHubCorrectMarks = 1 << 7;
 // HubStateMsg set: the settings line of the hub's rounds
 // (display::HubView anonLevel, timeIdx, share) and its round.
 static constexpr uint8_t kHubSetAnon = 0x03;  // anonLevel 0-2
@@ -772,7 +780,7 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t type;   // RoundType
     uint8_t phase;  // Phase
     // Choice: the right key value 1-5; while open the answer the main hub
-    // marked ahead, 0 = none.
+    // marked ahead, 0 = none. With kHubSt2Multi a mask (kHubCorrectMarks).
     uint8_t correct;
     uint16_t round;
     uint16_t roundNo;

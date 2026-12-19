@@ -152,11 +152,19 @@ in every round, as in the bridge's lines.
    then on hides who answered, and stays on for it. Töne holds at once.
    Every field and list of the hub looks the same ([Settings
    menu](#settings-menu)).
-3. "Aktion wählen" opens the tiles: Quizfrage (4 Antworten, 3 Antworten,
-   Wahr/Falsch), Abstimmung (Ja / Nein, 3 Antworten, 4 Antworten), Skala
-   (1 bis 10, 1 bis 5) and Hot Button (Schnellrunde, [Melden](#melden)).
-   The arrows in the dark part of a tile page through its variants; the
-   upper part starts the variant shown and closes the sheet. "Zufallsfrage"
+3. "Aktion wählen" opens the tiles Frage, Skala (1 bis 10, 1 bis 5) and
+   Hot Button (Schnellrunde, [Melden](#melden)) (owner, 2026-12-19). The
+   tile Frage has two rows, every value open: Antworten 2, 3 or 4 (2 are
+   up and down, 3 add right, 4 add left) and Richtige Antworten 0, 1 or
+   mehrere. Under each number of Richtige Antworten stands what it makes:
+   0 an Abstimmung, 1 and mehrere a Quizfrage. A tap picks the value; the
+   upper part of the tile names the round it starts in amber
+   ("Abstimmung, 4 Antworten", "Quizfrage, Wahr/Falsch", with 2 Antworten
+   Ja / Nein or Wahr/Falsch) and starts it. Mehrere takes 3 or 4
+   Antworten; with 2 it is greyed out, and switching to 2 sets 1. The rows
+   keep the last choice; the first is 4 Antworten, 1 richtige. On Skala
+   and Hot Button the arrows page through the variants and the name
+   starts the variant shown; every start closes the sheet. "Zufallsfrage"
    asks a question from the SD card out of the allowed categories, its
    pencil picks them ([Quiz at the hub](#quiz-at-the-hub)). "Figuren
    wählen" on the sheet "Sitzung" starts a [pick round](#pick-a-figure).
@@ -191,7 +199,14 @@ in every round, as in the bridge's lines.
    schließen" closes it, or the time limit does, and the right answer can
    be tapped then; "Ohne Auflösung weiter" moves on without one. To
    correct the result, tap another answer; tap the right one again to take
-   the Auflösung back (#589). An Abstimmung has no right answer. Once it
+   the Auflösung back (#589). A Quizfrage with mehrere richtig says "Alle
+   richtigen antippen": each tap ticks one more answer, the same again
+   takes it out, and "Auflösen" resolves with every answer ticked. Every
+   player still gives one answer, each right one counts, and "6 von 9
+   richtig" counts all who chose one of them. While a device of an older
+   firmware plays, a round with several right answers resolves at the hub
+   only ("Auflösen, nur am Hub"), and the line above the buttons names the
+   devices that need the update. An Abstimmung has no right answer. Once it
    closes, by "Runde schließen" or the time limit, the ring gets smaller
    and below it each answer gets an Ergebnisbalken, in the order of the
    cross with the Mitte last: as long as its count against the answer
@@ -223,7 +238,8 @@ Zufallsfragen from the SD card and the hub's own rounds.
   the box under it names them with the level, its pencil changes them. The
   hub draws the question once it is first in the list.
 - "+ Eigene Frage" opens the tiles of "Aktion wählen" titled "In den
-  Ablauf": a tap puts the variant shown at the end.
+  Ablauf": a tap puts the round shown at the end, the Frage with both of
+  its rows.
 - On top Ablauf shows the round running now with "Zur Runde", which shows
   it on Sitzung (owner, 2026-12-17), or the last one with "Nochmal". Below "Als Nächstes": the first step framed with "Stellen"; a
   Zufallsfrage there shows its category and its text, only on the hub, and
@@ -745,7 +761,7 @@ through four stages and the centre key (Mitte) goes one stage back:
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
 | Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; mehrere richtig with an answer ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; with mehrere richtig tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
 | Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
 A choice here is one with a right answer: an Abstimmung has none, and its

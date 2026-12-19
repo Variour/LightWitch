@@ -270,7 +270,9 @@ class HubDevices {
                 h.answered = open && value;
                 h.value = open && value ? d->value : 0;
                 if (open && resolved && here)
-                    h.outcome = !value ? 3 : (d->value == r.correct ? 1 : 2);
+                    h.outcome = !value                                            ? 3
+                                : game::rightAnswer(r.correct, r.multi, d->value) ? 1
+                                                                                  : 2;
                 if (!h.teacher) {
                     v.members++;
                     if (here) v.present++;

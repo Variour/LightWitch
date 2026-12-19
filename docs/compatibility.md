@@ -85,6 +85,7 @@ device's own equipment (stored on the device, see [Protocol](protocol.md),
 | 12 | `vibration` | vibration motor | when equipped | when equipped | no |
 | 13 | `motor` | stepper motor | when equipped | when equipped | no |
 | 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
+| 15 | `multi` | shows several right answers of a `choice` ([QuizState flags2](#quizstate-flags2) bit 3) | yes | yes | no |
 
 Key names are the same on every board, after the rev 2 layout. Hall keys
 also send presses, so a game that does not read travel uses them like
@@ -114,6 +115,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
+| `multi` | `correct` of a `choice` as a list: several right answers | |
 
 ## Radio frame types
 
@@ -182,7 +184,7 @@ knows.
 | 52 `MeshFleetUp` | 46 | the whole `FleetStatus` |
 | 60 `FleetInfo` | 53 | `ident` (version, board, capabilities) |
 | 66 `HubSync` announce | 40 | `color` |
-| 66 `HubSync` state | 142 | `answeredAway`, `set`, `preset`, `set2` (Töne of the main hub's session, `game::Tones` + 1 in bits 0-1) |
+| 66 `HubSync` state | 142 | `answeredAway`, `set`, `preset`, `set2` (Töne of the main hub's session, `game::Tones` + 1 in bits 0-1); `flags2` bit 7: the round takes several right answers, `correct` is a mask, its bit 7 set while they are only marked |
 | 66 `HubSync` members | 24 + 32 per entry | `value`, `score` per entry |
 
 ### Fields added at the end of frames
@@ -231,7 +233,8 @@ The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
 |---|---|---|
 | 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
 | 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger, 2 Aus (3 reads as Alle) | |
-| 3-7 | free | |
+| 3 | `multi`: a closed `choice` with several right answers; `correct` is a mask, bit v − 1 for the answer value v | |
+| 4-7 | free | |
 
 ### MeshBeacon flags
 

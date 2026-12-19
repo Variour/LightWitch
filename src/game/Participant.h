@@ -117,6 +117,7 @@ class Participant {
         uint8_t look = 0;  // how the column shows a scale (QuizState scaleLook)
         uint16_t winner = 0;
         uint8_t correct = 0;
+        bool multi = false;  // correct is a mask of the right answers (kState2Multi)
         Hold hold = Hold::Frei;
         uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only the first answer counts (kStateFirstOnly)
@@ -861,7 +862,8 @@ class Participant {
         Key own = ownKey();
         if (r.type == RoundType::Choice && r.phase == Phase::Closed && r.correct != 0 &&
             !r.anonymous && own != Key::None)
-            return choiceAnswer(own) == r.correct ? ShowState::Right : ShowState::Wrong;
+            return rightAnswer(r.correct, r.multi, choiceAnswer(own)) ? ShowState::Right
+                                                                      : ShowState::Wrong;
         if (answeringMe()) return ShowState::Turn;
         if (r.phase == Phase::Closed) return ShowState::Closed;
         if (_rule.mode == InputMode::Log)
@@ -1316,11 +1318,13 @@ class Participant {
             _round.max = m.scaleMax;
             _round.look = m.scaleLook;
             bool winnerWrong = (m.h.flags & kStateWinnerWrong) != 0;
-            if (m.winner != _round.winner || m.correct != _round.correct ||
+            const bool multi = (m.flags2 & kState2Multi) != 0;
+            if (m.winner != _round.winner || m.correct != _round.correct || multi != _round.multi ||
                 winnerWrong != _round.winnerWrong)
                 _round.resultMs = now;
             _round.winner = m.winner;
             _round.correct = m.correct;
+            _round.multi = multi;
             _round.winnerWrong = winnerWrong;
             _round.hold = (Hold)(m.hold & kHoldModeMask);
             _round.allow = (uint8_t)(m.hold >> 4);
@@ -1769,7 +1773,8 @@ class Participant {
         switch (r.type) {
             case RoundType::Choice:
                 if (r.phase != Phase::Closed || r.correct == 0) return;
-                if (_val != kNoValue) o = _val == r.correct ? Outcome::Right : Outcome::Wrong;
+                if (_val != kNoValue)
+                    o = rightAnswer(r.correct, r.multi, _val) ? Outcome::Right : Outcome::Wrong;
                 break;
             case RoundType::Scale:
                 if (!r.rainbow || r.phase != Phase::Closed || r.correct == 0) return;
@@ -1818,7 +1823,8 @@ class Participant {
                ((m.h.flags & kStateStart) != 0) == r.hasStart && m.turn == r.answering &&
                m.turnMs == r.answerMs &&
                ((m.flags2 & kState2Raise) != 0 && m.roundType == (uint8_t)RoundType::Race) ==
-                   r.raise;
+                   r.raise &&
+               ((m.flags2 & kState2Multi) != 0) == r.multi;
     }
 
     void _resetValue() {

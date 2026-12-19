@@ -41,12 +41,15 @@ static constexpr uint32_t kMotor = 1u << 13;
 // The device marks a problem or calls for help (owner, 2026-12-15, #603):
 // R1 on rev 2, Up + Down held on rev 1.
 static constexpr uint32_t kHelp = 1u << 14;
-static constexpr uint8_t kWordCount = 15;
+// The device shows several right answers of a choice (owner, 2026-12-19,
+// QuizState kState2Multi); a device without it reads one right answer.
+static constexpr uint32_t kMulti = 1u << 15;
+static constexpr uint8_t kWordCount = 16;
 
 inline const char* word(uint8_t bit) {
     static const char* const kWords[kWordCount] = {
         "keys",    "buzz",  "side",  "hall",    "tilt",      "ring",  "column", "dot",
-        "display", "touch", "sound", "battery", "vibration", "motor", "help"};
+        "display", "touch", "sound", "battery", "vibration", "motor", "help",   "multi"};
     return bit < kWordCount ? kWords[bit] : nullptr;
 }
 
@@ -68,7 +71,8 @@ static constexpr uint8_t kEquipSide = 1;
 // The capabilities of a board with this equipment. touch: the hub's touch
 // chip answered.
 inline uint32_t maskFor(uint8_t board, const Equipment& e, bool touch) {
-    const uint32_t buzzer = kKeys | kBuzz | kTilt | kRing | kColumn | kDot | kBattery | kHelp;
+    const uint32_t buzzer =
+        kKeys | kBuzz | kTilt | kRing | kColumn | kDot | kBattery | kHelp | kMulti;
     switch (board) {
         case kBoardBuzzerRev1:
             return buzzer | (e.side ? kSide : 0);
@@ -96,5 +100,8 @@ inline bool known(const Ident& i) {
     static const Ident zero{};
     return memcmp(&i, &zero, sizeof(i)) != 0;
 }
+
+// A device that reported its capabilities without cap (an older firmware).
+inline bool lacks(const Ident& i, uint32_t cap) { return known(i) && !(i.caps & cap); }
 
 }  // namespace caps

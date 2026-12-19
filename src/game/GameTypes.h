@@ -85,6 +85,37 @@ static constexpr uint8_t kRoundTypeCount = 6;
 enum class Phase : uint8_t { Announced = 0, Open = 1, Closed = 2 };
 static constexpr uint8_t kPhaseCount = 3;
 
+// The right answers of a choice round. `correct` is the one right answer
+// value 1-5; with `multi` (owner, 2026-12-19, mehrere richtige) it is a mask
+// of them, bit v - 1 for the answer value v. Every player still gives one
+// answer, each right one counts.
+inline uint8_t rightMask(uint8_t correct, bool multi) {
+    if (multi) return correct & 0x1F;
+    return correct >= 1 && correct <= 5 ? (uint8_t)(1u << (correct - 1)) : 0;
+}
+inline bool rightAnswer(uint8_t correct, bool multi, uint8_t value) {
+    return value >= 1 && value <= 5 && ((rightMask(correct, multi) >> (value - 1)) & 1);
+}
+// The answer values of a mask, counted.
+inline uint8_t maskCount(uint8_t mask) {
+    uint8_t n = 0;
+    for (; mask; mask &= (uint8_t)(mask - 1)) n++;
+    return n;
+}
+// `correct` and `multi` for a mask of right answers: one answer as its
+// value (every firmware reads it), several as the mask with multi.
+inline uint8_t correctOfMask(uint8_t mask, bool& multi) {
+    mask &= 0x1F;
+    multi = maskCount(mask) > 1;
+    if (multi || !mask) return mask;
+    uint8_t v = 1;
+    while (!(mask & 1)) {
+        mask >>= 1;
+        v++;
+    }
+    return v;
+}
+
 // QuizStatus.flags bits (fixed v0).
 static constexpr uint8_t kStatusCharging = 1 << 0;
 static constexpr uint8_t kStatusJoin = 1 << 1;

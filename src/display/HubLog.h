@@ -127,6 +127,7 @@ class HubLog {
         uint32_t valueSum;
         uint16_t valueCount;
         uint8_t correct;
+        uint8_t rights;  // a choice's right answers as a mask (HubView::rights)
         bool closed;
         uint32_t closedAt;
         uint32_t atS;   // seconds into the session when it opened
@@ -274,6 +275,7 @@ class HubLog {
         r.valueSum = v.valueSum;
         r.valueCount = v.valueCount;
         r.correct = v.correct;
+        r.rights = v.rights;
         r.keyMask = v.keyMask;
         r.src = v.resultSrc;
         r.mode = v.mode;
@@ -290,7 +292,7 @@ class HubLog {
         if (r.raise) _trackRaise(v);
         if (!closed) return;
         if (r.type == game::RoundType::Race && !r.raise) _trackRace(v);
-        bool result = (r.type == game::RoundType::Choice && r.correct) ||
+        bool result = (r.type == game::RoundType::Choice && r.rights) ||
                       (r.type == game::RoundType::Race && r.decided) ||
                       r.type == game::RoundType::Scale;
         if (result || (!r.written && now - r.closedAt >= kSettleMs)) _writeIfChanged(now);
@@ -388,6 +390,7 @@ class HubLog {
     uint32_t _sig() const {
         const Rec& r = _rec;
         uint32_t s = r.correct | (uint32_t)r.answered << 8 | (uint32_t)r.decided << 24;
+        s = s * 31 + r.rights;
         s = s * 31 + r.hands;
         s = s * 31 + r.calls;
         for (uint8_t i = 0; i < r.raceCount; i++) s = s * 31 + r.raceVerdict[i] + 1;
@@ -633,22 +636,29 @@ class HubLog {
         _field(buf);
         _result(_curResult, sizeof(_curResult));
         _field(_curResult);
-        // Right answer: the direction, with the catalog's text.
-        bool right = r.type == game::RoundType::Choice && r.correct >= 1 && r.correct <= 5;
+        // Right answer: the direction, with the catalog's text; several
+        // (mehrere richtige) joined with "+", their counts added up.
+        const uint8_t rights = r.type == game::RoundType::Choice ? r.rights : 0;
         _curRight[0] = 0;
-        if (right) {
-            const char* text = "";
-            if (r.hasQ)
-                for (uint8_t k = 1; k <= r.q.count; k++)
-                    if (quizSlot(r.q.count, k) == r.correct) text = r.q.answers[k - 1];
-            if (text[0])
-                snprintf(_curRight, sizeof(_curRight), "%s: %s", _dirName(r.correct), text);
-            else
-                snprintf(_curRight, sizeof(_curRight), "%s", _dirName(r.correct));
+        uint16_t rightCount = 0;
+        size_t rat = 0;
+        for (uint8_t value = 1; value <= 5; value++) {
+            if (!(rights & (1u << (value - 1)))) continue;
+            rightCount += r.counts[value];
+            rat += snprintf(_curRight + rat, rat < sizeof(_curRight) ? sizeof(_curRight) - rat : 0,
+                            "%s%s", rat ? "+" : "", _dirName(value));
+        }
+        if (game::maskCount(rights) == 1 && r.hasQ) {
+            bool multi = false;
+            const uint8_t value = game::correctOfMask(rights, multi);
+            for (uint8_t k = 1; k <= r.q.count; k++)
+                if (quizSlot(r.q.count, k) == value)
+                    snprintf(_curRight, sizeof(_curRight), "%s: %s", _dirName(value),
+                             r.q.answers[k - 1]);
         }
         _field(_curRight);
-        if (right)
-            snprintf(buf, sizeof(buf), "%u", r.counts[r.correct]);
+        if (rights)
+            snprintf(buf, sizeof(buf), "%u", rightCount);
         else
             buf[0] = 0;
         _field(buf);

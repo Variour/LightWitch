@@ -110,6 +110,15 @@ void closedAndResolved() {
     c.vote = true;
     assert(presenterDo(c, Key::Down) == D::None);
     assert(presenterDo(c, Key::Buzz) == D::Weiter);
+    // Mehrere richtige: each direction turns its answer on and off, Buzz
+    // resolves once one is marked.
+    c = choice(PresenterStage::Closed);
+    c.multi = true;
+    assert(presenterDo(c, Key::Down) == D::Mark);
+    assert(presenterHoldDo(c, Key::Down) == D::Mark);
+    assert(presenterDo(c, Key::Buzz) == D::Weiter);
+    c.marked = true;
+    assert(presenterDo(c, Key::Buzz) == D::Close);
 
     c = choice(PresenterStage::Resolved);
     assert(presenterDo(c, Key::Buzz) == D::Weiter);

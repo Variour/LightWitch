@@ -50,7 +50,8 @@ do not.
   open for the whole session (see "Goodbye"), `"room"`
   for the room colour in the `session` line (see "Room colour"), `"raise"`
   for `raise` in `game round` and the `help` line (see
-  "Melden" and "Help key"), and on a hub `"hub"` for the
+  "Melden" and "Help key"), `"multi"` for a list in `correct` (see
+  "Several right answers"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"` and `"poll"` in `caps` (see "`hub` (hub as bridge)"). Every
   gateway of release 1.0 lists all words but the hub's three; a client
@@ -526,9 +527,9 @@ carry them out in the console.
 
 | Line | The hub |
 |---|---|
-| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set |
+| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers |
 | `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
-| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round |
+| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round; `"correct":[1,3]` for several right answers |
 | `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
 | `{"ns":"game","ev":"hub","did":"call","round":51234,"n":7}` | called number 7 on in a `raise` round (`game answering`); `"n":0` for nobody |
 | `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
@@ -698,6 +699,24 @@ While it runs:
   confirmed value as in every scale. Without Enter no value goes out. On the
   radio the scale's `keyMask` holds Enter as well.
   `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"confirm":"enter"}`
+
+### Several right answers (`correct` as a list, owner 2026-12-19)
+
+`{"ns":"game","cmd":"round","round":23424,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":[1,3]}`
+
+- A list of answer numbers in `correct` resolves a `choice` with several
+  right answers. Every player still gives one answer; each right one counts.
+  Each number must be the answer of one of the round's keys (`bad_field`,
+  "correct must list answers of the keys"), the list must hold at least one
+  (`bad_field`, "correct must list at least one answer"), and it goes with
+  `choice` in phase `closed` only (`bad_field`, "a list only for choice in
+  phase closed"). A list of one answer is the same as that number.
+- The devices light every right key green and count the own answer right
+  when it is one of them.
+- On the radio bit 3 of the `QuizState` `flags2`; `correct` then carries a
+  mask, bit v − 1 for the answer v ([compatibility.md](compatibility.md#quizstate-flags2)).
+  A device whose capabilities lack `multi` reads one right answer only.
+- `link hello` lists `"multi"` in `caps`.
 
 ### The scale's column (`colors`, `mark`, `gaps` in `game round`)
 
@@ -934,7 +953,7 @@ The colours are scaled to the device's brightness like every display.
 
 | Round | Counts | Right |
 |---|---|---|
-| `choice` with `correct` (quiz, true or false) | once `correct` comes | the own answer is `correct`; no answer: not answered |
+| `choice` with `correct` (quiz, true or false) | once `correct` comes | the own answer is `correct` or in its list; no answer: not answered |
 | `race` | once it has a `winner` or is closed | the winner as rated (`verdict`); a device keeps the last rating it had as the winner; every other device: not answered |
 | `scale` with `"display":"rainbow"` and `correct` | once `correct` comes | the own step is at most 2 steps off `correct` (the steps that score points: 3 exact, 2 one off, 1 two off); no step: not answered |
 | `choice` without `correct` (poll), zone `scale`, `move`, `letgo`, `idle` | never | |
@@ -973,8 +992,8 @@ Every level is scaled to the device's brightness (at least one LED step).
   Anonymous rounds show it the same way: the device shows only the round's
   colours and its own answer.
 - `choice` after closing: the given key yellow at 20 %, the ring warm white
-  (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key steady
-  green at 60 %; the own key pulses in its colour. The ring shows the
+  (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key (every right
+  key of a list) steady green at 60 %; the own key pulses in its colour. The ring shows the
   result until the next state, the same on every board (owner, 2026-11-14;
   clockwise means good, counterclockwise no or nothing): 80 ms in the full
   colour, then over 0.3 s into a wave. Right: green at 50 %, two brighter
@@ -1230,7 +1249,7 @@ name choice and the change animation stay over the layers.
 | State | Device |
 |---|---|
 | `announced` | phase `announced` |
-| `right`, `wrong` | `race`: the device is the `winner`, by `verdict`. A closed `choice` with `correct`, not anonymous: whether the key of the own answer is the key of `correct` (answer slots up 1, right 2, down 3, left 4, enter 5) |
+| `right`, `wrong` | `race`: the device is the `winner`, by `verdict`. A closed `choice` with `correct`, not anonymous: whether the key of the own answer is the key of `correct` or of one answer in its list (answer slots up 1, right 2, down 3, left 4, enter 5) |
 | `turn` | `race`: the device answers now (`game answering`) |
 | `closed` | phase `closed` |
 | `chosen` | an own answer, value or buzz (with a confirm key: once given); not in `move` |
