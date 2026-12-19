@@ -15,22 +15,29 @@ struct ZoneBox {
     int16_t y, h;
 };
 
-// Portrait (320 x 480): header 30 px, schmal Geräte 44, Jetzt 64, Ablauf 78,
-// 2 px between the zones; the groß zone takes the rest (Jetzt 324, Geräte
-// 304, Ablauf 338).
+// Hochformat (320 x 480): header 30 px, schmal Geräte 44, Jetzt 64, Ablauf
+// 78, 2 px between the zones; the groß zone takes the rest (Jetzt 324,
+// Geräte 304, Ablauf 338). Querformat (480 x 320): schmal Geräte 40, Jetzt
+// 56, Ablauf 66 (Jetzt groß 180, Geräte 164, Ablauf 190).
 struct ZoneLayout {
     static constexpr int16_t kTop = 30, kGap = 2;
     static constexpr int16_t kNarrow[kZones] = {44, 64, 78};
+    static constexpr int16_t kNarrowQuer[kZones] = {40, 56, 66};
+
+    // A schmal zone's height on a screen screenH high.
+    static int16_t narrow(uint8_t z, int16_t screenH) {
+        return screenH < 400 ? kNarrowQuer[z] : kNarrow[z];
+    }
 
     // The boxes with `big` groß, top to bottom, on a screen screenH high.
     static void boxes(Zone big, int16_t screenH, ZoneBox out[kZones]) {
         int16_t rest = (int16_t)(screenH - kTop - (kZones - 1) * kGap);
         for (uint8_t z = 0; z < kZones; z++)
-            if (z != (uint8_t)big) rest = (int16_t)(rest - kNarrow[z]);
+            if (z != (uint8_t)big) rest = (int16_t)(rest - narrow(z, screenH));
         int16_t y = kTop;
         for (uint8_t z = 0; z < kZones; z++) {
             out[z].y = y;
-            out[z].h = z == (uint8_t)big ? rest : kNarrow[z];
+            out[z].h = z == (uint8_t)big ? rest : narrow(z, screenH);
             y = (int16_t)(y + out[z].h + kGap);
         }
     }
@@ -66,6 +73,10 @@ inline int8_t swipeStep(int16_t dx, int16_t dy) {
     if (ax < kSwipePx || ax * 2 <= ay * 3) return 0;
     return dx < 0 ? 1 : -1;
 }
+
+// The same up or down (a sheet taller than the screen): +1 a page on (the
+// finger went up), -1 a page back, 0 none.
+inline int8_t swipeStepV(int16_t dx, int16_t dy) { return swipeStep(dy, dx); }
 
 // The Zeitstrahl in a row of viewW px (owner, 2026-12-19): past rounds as
 // small cards at the left, the Jetzt-Marke, then the steps that come. It

@@ -2017,7 +2017,8 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   afterwards.
 - `screen` (hubs): the frame on the screen, 64 pixels of a row per line,
   RGB565 big-endian in base64, top row first:
-  `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines).
+  `{"ns":"test","ev":"screen","y":0,"x":64,"px":"…"}` (320 × 480: 2400 lines;
+  in Querformat 480 × 320, the last line of a row 32 pixels).
   With `"info":true` the frame is Einstellungen (page Hub), drawn for this; the screen
   stays as it is. Read the lines as they come (about 0.5 MB).
 - `hall` (Buzzerboard rev 2, [hall-keys.md](hall-keys.md)): the keys and

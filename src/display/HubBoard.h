@@ -102,8 +102,19 @@ class HubBoard {
 #endif
     }
 
+    // Querformat (Einstellungen > Anzeige > Ausrichtung): the panel turned a
+    // quarter, width() x height() 480 x 320; frames and touch points turn
+    // with it. The panel takes the turn with the next queueRows().
+    void setLandscape(bool on) {
+        _land = on;
+        _turnDue = true;
+    }
+    uint16_t width() const { return _land ? kHeight : kWidth; }
+    uint16_t height() const { return _land ? kWidth : kHeight; }
+
     // A frame for queueRows(): kWidth x kHeight RGB565 in PSRAM, aligned for
-    // DMA; nullptr without the memory.
+    // DMA; nullptr without the memory. Querformat keeps its rows of width()
+    // pixels in the same frame.
     static uint16_t* newFrame() {
         return (uint16_t*)heap_caps_aligned_alloc(kAlign, (size_t)kWidth * kHeight * 2,
                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -120,12 +131,17 @@ class HubBoard {
             _held = true;
         }
         _open = true;
-        const uint8_t caset[4] = {0, 0, (uint8_t)((kWidth - 1) >> 8), (uint8_t)(kWidth - 1)};
+        if (_turnDue) {
+            if (!_queue(0, 0x36) || !_queue(1, _land ? kMadctlLand : kMadctl)) return false;
+            _turnDue = false;
+        }
+        const uint16_t w = width();
+        const uint8_t caset[4] = {0, 0, (uint8_t)((w - 1) >> 8), (uint8_t)(w - 1)};
         const uint8_t raset[4] = {(uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1};
         return _queue(0, 0x2A) && _queue(1, caset, 4) && _queue(0, 0x2B) && _queue(1, raset, 4) &&
                _queue(0, 0x2C) &&
-               _queuePixels((const uint8_t*)(frame + (size_t)y0 * kWidth),
-                            (size_t)(y1 - y0 + 1) * kWidth * 2);
+               _queuePixels((const uint8_t*)(frame + (size_t)y0 * w),
+                            (size_t)(y1 - y0 + 1) * w * 2);
     }
 
     // Until every queued row is out; false after kWaitMs without progress
@@ -163,14 +179,22 @@ class HubBoard {
     // a touch is held, so both of its INT modes are caught.
     bool readTouch(uint16_t& x, uint16_t& y) {
 #if defined(BOARD_HUB_S3_LCD35)
-        return _readTouchPoint(x, y);
+        if (!_readTouchPoint(x, y)) return false;
 #else
         bool pulse = _touchPulse;
         _touchPulse = false;
         if (!pulse && !_touchHeld && digitalRead(kTouchInt) == HIGH) return false;
         _touchHeld = _readTouchPoint(x, y);
-        return _touchHeld;
+        if (!_touchHeld) return false;
 #endif
+        if (_land) {
+            // MADCTL kMadctlLand: x along the panel's long side, y from its
+            // right edge in Hochformat.
+            const uint16_t tx = x;
+            x = y;
+            y = (uint16_t)(kWidth - 1 - tx);
+        }
+        return true;
     }
 
     bool bootKeyDown() const { return digitalRead(kBootKey) == LOW; }
@@ -235,6 +259,11 @@ class HubBoard {
     bool _ioOk = false;
     bool _spiOk = false;
     bool _touchOk = false;
+    // The panel's orientation (MADCTL): Hochformat as Waveshare's examples,
+    // Querformat the same with rows and columns swapped.
+    static constexpr uint8_t kMadctl = 0x48, kMadctlLand = 0x28;
+    volatile bool _land = false;
+    bool _turnDue = false;
     spi_device_handle_t _dev = nullptr;
     // Queued transactions: a ring, oldest at (_head - _inflight).
     spi_transaction_t _trans[kSlots] = {};
@@ -474,7 +503,7 @@ class HubBoard {
         delay(20);
         _cmdNow(0x11);
         delay(100);
-        _cmdNow(0x36, {0x48});
+        _cmdNow(0x36, {kMadctl});
         _cmdNow(0x3A, {0x55});
         _cmdNow(0xF0, {0xC3});
         _cmdNow(0xF0, {0x96});

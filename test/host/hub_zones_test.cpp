@@ -3,8 +3,11 @@
 // - Portrait: header 30, schmal Geräte 44, Jetzt 64, Ablauf 78, 2 px
 //   between; groß Jetzt 324, Geräte 304, Ablauf 338; the zones fill the
 //   screen to its last row.
+// - Landscape (Ausrichtung Querformat, 480 x 320): schmal Geräte 40, Jetzt
+//   56, Ablauf 66; groß Jetzt 180, Geräte 164, Ablauf 190.
 // - A change glides: halfway between the two layouts, at its end the new one.
-// - A swipe is 30 px sideways and more sideways than up or down.
+// - A swipe is 30 px sideways and more sideways than up or down; on a
+//   sheet taller than the screen the same up or down.
 // - The Zeitstrahl starts at the Jetzt-Marke with three past rounds; a
 //   swipe moves it a page, older rounds lie left, later steps right; a
 //   chosen step comes whole into view.
@@ -21,13 +24,13 @@ using namespace display;
 
 namespace {
 
-void checkBoxes(Zone big, int16_t g, int16_t j, int16_t a) {
+void checkBoxes(Zone big, int16_t g, int16_t j, int16_t a, int16_t screenH = 480) {
     ZoneBox b[kZones];
-    ZoneLayout::boxes(big, 480, b);
+    ZoneLayout::boxes(big, screenH, b);
     assert(b[0].y == 30 && b[0].h == g);
     assert(b[1].y == 30 + g + 2 && b[1].h == j);
     assert(b[2].y == 30 + g + 2 + j + 2 && b[2].h == a);
-    assert(b[2].y + b[2].h == 480);
+    assert(b[2].y + b[2].h == screenH);
 }
 
 }  // namespace
@@ -36,6 +39,10 @@ int main() {
     checkBoxes(Zone::Now, 44, 324, 78);
     checkBoxes(Zone::Devices, 304, 64, 78);
     checkBoxes(Zone::Flow, 44, 64, 338);
+    // Querformat.
+    checkBoxes(Zone::Now, 40, 180, 66, 320);
+    checkBoxes(Zone::Devices, 164, 56, 66, 320);
+    checkBoxes(Zone::Flow, 40, 56, 190, 320);
 
     // Gliding from Jetzt to Ablauf.
     ZoneBox m[kZones];
@@ -58,6 +65,11 @@ int main() {
     assert(swipeStep(-29, 0) == 0);
     assert(swipeStep(-40, 30) == 0);  // too steep
     assert(swipeStep(-60, 30) == 1);
+    // Up or down on a tall sheet: the finger up shows what lies below.
+    assert(swipeStepV(5, -40) == 1);
+    assert(swipeStepV(-10, 40) == -1);
+    assert(swipeStepV(0, -29) == 0);
+    assert(swipeStepV(30, -40) == 0);  // too sideways
 
     // Zeitstrahl, Ablauf groß: 2 past rounds, 8 steps.
     Timeline t;

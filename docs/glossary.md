@@ -84,6 +84,8 @@ Rules for screens, manuals, slides and pictures:
 | Geräte | devices zone | `Zone::Devices` | the top zone: schmal the Geräteleiste, groß every device as a tile with „Alle Geräte“ |
 | Jetzt | now zone | `Zone::Now` | the middle zone: the settings line, the round running or the pause, Aktion wählen, the Presenter-Zeile; only a round's start makes it groß by itself (owner, 2026-12-19) |
 | groß, schmal | large, narrow | | the tapped zone and the two others |
+| Ausrichtung | orientation | `HubBoard::setLandscape`, NVS `land` | Einstellungen > Anzeige: Hochformat or Querformat, kept after a restart (owner, 2026-12-19); a device's key mapping is its Lage |
+| Hochformat, Querformat | portrait, landscape | | the hub's screen 320 × 480 (the standard) or 480 × 320, turned to the right; in Querformat the zones keep their order, Jetzt groß in two columns, Geräte groß in four columns, Ablauf groß with a column at the right; a Blatt taller than the screen moves with a swipe up or down |
 | Ablauf | flow | `HubView::plan`, `Zone::Flow` | the bottom zone: the Zeitstrahl with Play (called Regie until 2026-12-17; in Showtime the next items, at the hub its flow, #593): Zufallsfragen and the hub's own rounds mixed, „+ Zufallsfrage“ and „+ Eigene Frage“ add a Karte at the end, the „+“ at the Jetzt-Marke as the next one |
 | Zeitstrahl | timeline | `display::Timeline` | Ablauf from left to right: the past rounds, the Jetzt-Marke with the round running, the planned Karten; a swipe pages it (owner, 2026-12-19) |
 | Jetzt-Marke | now mark | | the point on the Zeitstrahl between the past and the planned; the round running stands on it as a card in Jetzt's blue with its steps Gestellt, Zu, Aufgelöst; a tap makes Jetzt groß |
@@ -93,7 +95,7 @@ Rules for screens, manuals, slides and pictures:
 | wie vorher | as before | `display::PlanSet` | the value of a Karte's field that is not set: it takes the settings line as it stands when the Karte starts; a set value becomes the settings line's value then (owner, 2026-12-19) |
 | Kartenblatt | card sheet | | the grey sheet that plans or changes a Karte („In den Ablauf“, „Als Nächstes“, „Karte ändern“): the line of the Karte's fields, each opening its list („FÜR DIESE KARTE“, „Wie vorher“ first), the tiles of Aktion wählen with white buttons; grey so it never looks like Jetzt |
 | Ändern | change | `HubCmd::PlanEdit` | on a picked Karte: opens it on the Kartenblatt and replaces it in its place |
-| Play | play | `HubUi::_drawPlay` | the button at the bottom left of Ablauf, schmal and groß at the same place: the Schritt, der weiterführt in the hub's own session (Stellen, Schließen, Auflösen, Weiter), amber with its word, grey without a step (owner, 2026-12-19) |
+| Play | play | `HubUi::_drawPlay` | the button at the bottom left of Ablauf (in Querformat at the bottom right, groß as wide as the column there), schmal and groß at the same place: the Schritt, der weiterführt in the hub's own session (Stellen, Schließen, Auflösen, Weiter), amber with its word, grey without a step (owner, 2026-12-19) |
 | Als Nächstes | up next | | on a picked Karte: makes it the next one; the sheet of the „+“ at the Jetzt-Marke; „Nochmal als Nächstes“ on a past round plans it again as the next Karte (owner, 2026-12-19). Also the question the Zufallsquiz offers next, below a resolved one |
 | Stellen | ask | | starts the next Karte of the Ablauf, between rounds, on Play; the Karte flies into Jetzt (owner, 2026-12-17, 2026-12-19) |
 | Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |

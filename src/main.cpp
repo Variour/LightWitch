@@ -1320,20 +1320,22 @@ void setup() {
             static const char kB64[] =
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
             constexpr uint16_t kRun = 64;
-            for (uint16_t x = 0; x < display::HubBoard::kWidth; x += kRun) {
+            const uint16_t w = (uint16_t)display::HubUi::width();
+            for (uint16_t x = 0; x < w; x += kRun) {
                 char line[96 + kRun * 8 / 3];
                 int n = snprintf(line, sizeof(line),
                                  "{\"ns\":\"test\",\"ev\":\"screen\",\"y\":%u,\"x\":%u,\"px\":\"",
                                  (unsigned)y, (unsigned)x);
                 const uint8_t* b = (const uint8_t*)(row + x);
-                for (uint16_t i = 0; i < kRun * 2; i += 3) {
+                const uint16_t len = (uint16_t)((w - x < kRun ? w - x : kRun) * 2);
+                for (uint16_t i = 0; i < len; i += 3) {
                     uint32_t v = (uint32_t)b[i] << 16 |
-                                 (i + 1 < kRun * 2 ? (uint32_t)b[i + 1] << 8 : 0) |
-                                 (i + 2 < kRun * 2 ? b[i + 2] : 0);
+                                 (i + 1 < len ? (uint32_t)b[i + 1] << 8 : 0) |
+                                 (i + 2 < len ? b[i + 2] : 0);
                     line[n++] = kB64[v >> 18 & 63];
                     line[n++] = kB64[v >> 12 & 63];
-                    line[n++] = i + 1 < kRun * 2 ? kB64[v >> 6 & 63] : '=';
-                    line[n++] = i + 2 < kRun * 2 ? kB64[v & 63] : '=';
+                    line[n++] = i + 1 < len ? kB64[v >> 6 & 63] : '=';
+                    line[n++] = i + 2 < len ? kB64[v & 63] : '=';
                 }
                 n += snprintf(line + n, sizeof(line) - n, "\"}\n");
                 uint32_t t0 = millis();

@@ -57,7 +57,7 @@ them always on screen, from top to bottom:
 |---|---|
 | Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
 | Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
-| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
+| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 
 A tap on a schmal zone makes it groß and the other two schmal, in a glide
 of 300 ms. Each zone has its own blue: Geräte the darkest, Jetzt the
@@ -72,11 +72,30 @@ with the network and the radio channel ("Netz 57e5, Kanal 6"; [Set up the
 network](#set-up-the-network)), Strom ([Battery](#battery)), SD-Karte with "An
 Laptop", Laptop (the console's mode or the program's name, with "Trennen")
 and Firmware. Page "Anzeige": the display brightness (kept after a
-restart), Akku oben (Prozent or Restzeit, the hub's battery in the header;
+restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzeit, the hub's battery in the header;
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
 ([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
 open the gear is amber, also for the sheets opened from there (Funknetz,
 Name, Rolle). The cross or the island again closes them.
+
+### Querformat
+
+Einstellungen > Anzeige > Ausrichtung turns the screen (owner,
+2026-12-19): Hochformat (320 × 480, the standard) or Querformat
+(480 × 320, the hub turned to the right). The hub keeps the choice after a
+restart. In Querformat the zones keep their order from top to bottom,
+schmal Geräte 40 px, Jetzt 56 and Ablauf 66 high:
+
+| Zone groß | In Querformat |
+|---|---|
+| Geräte | the tiles in four columns, nine devices and "Gerät aufnehmen" without paging; "Gerät aufnehmen" on two lines |
+| Jetzt | two columns: at the left the settings line as 2 × 2 fields, the state in words and the buttons; at the right the round with its Antwortfelder around the ring, between rounds the ring, Zuletzt and "Sitzung". The Presenter-Zeile spans both at the bottom |
+| Ablauf | the Zeitstrahl at the left with the cards in full height, at the right a column with the moves of the picked Karte, "Nochmal als Nächstes" for a past round, else "+ Zufallsfrage", "+ Eigene Frage" and the Kategorien; Play at its foot, as wide as the column |
+
+Play stands at the bottom right in Querformat, schmal and groß. A Blatt
+taller than the screen (Einstellungen, Aktion wählen, the Kartenblatt)
+moves with a swipe up or down, a bar at the right edge shows where it
+stands. The field lists open over the whole screen.
 
 Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
 program on the cable, or a session the hub leads; with a program it is the
@@ -333,8 +352,9 @@ rounds mixed.
 
 ### Play
 
-Play, the button at the bottom left of Ablauf (owner, 2026-12-19), takes
-the one step that leads on, schmal and groß at the same place: "Stellen"
+Play, the button at the bottom left of Ablauf (owner, 2026-12-19; at the
+bottom right in [Querformat](#querformat)), takes the one step that leads
+on, schmal and groß at the same place: "Stellen"
 for the next card, "Schließen" for an open round, "Auflösen" once a right
 answer is tapped, "Weiter" after a round. It is amber with its word below
 when it has a step, grey without one (a Quizfrage without a tapped right
