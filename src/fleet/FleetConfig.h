@@ -216,22 +216,23 @@ static constexpr uint32_t kFullColumnMs = 60UL * 60UL * 1000UL;
 static constexpr uint32_t kTipPulseMs = 2000;  // firmware: slow pulse of the column tip
 // owner (2026-11-10): every level on the column runs red at LED1 to green
 // at the USB-C end, as with the LEDs switched off. While the battery
-// charges, the level shows at kChargeFillPercent of lvl, and only its last
-// kChargeGlowLeds LEDs glow up together per kTipGlowMs to kChargeGlowPercent
-// of lvl. A full column shows at the fill level.
-// Timo (2026-11-28): the level shows at kLevelBarPercent of lvl, as bright as
-// the free answer keys (game::kLevelFree). The glow peaks one step above the
-// fill.
+// charges, only its last kChargeGlowLeds LEDs glow up together per
+// kTipGlowMs. A full column shows at the fill level.
+// Timo (2026-11-28): the level shows as bright as the free answer keys
+// (game::kLevelFree). The glow peaks above the fill.
+// owner (2026-12-19, brightness stages, led/Brightness.h): the level, the
+// charged LEDs and the status dot show at Aktiv, the glow at Highlight, each
+// a share of lvl (FleetRender.h, stageLevel()).
 // Timo (2026-12-11): the level looks the same at every brightness, one even
 // run from red to green. Every view of it (R2 or centre key, charging, full,
 // switched off) shows at least kLevelMinSteps LED steps: from there the 24
 // LEDs show at least 22 shades of the run (dither::onGrid).
-static constexpr uint8_t kLevelBarPercent = 40;
+static constexpr uint8_t kLevelBarStage = brightness::kActive;
 static constexpr uint8_t kLevelMinSteps = 4;
-static constexpr int16_t kFlowMinMa = 20;          // firmware: charging from this current
-static constexpr uint8_t kChargeFillPercent = 20;  // owner (2026-11-10)
-static constexpr uint8_t kChargeGlowPercent = 40;  // owner (2026-11-10)
-static constexpr uint8_t kChargeGlowLeds = 3;      // owner (2026-11-10)
+static constexpr int16_t kFlowMinMa = 20;  // firmware: charging from this current
+static constexpr uint8_t kChargeFillStage = brightness::kActive;
+static constexpr uint8_t kChargeGlowStage = brightness::kHighlight;
+static constexpr uint8_t kChargeGlowLeds = 3;  // owner (2026-11-10)
 
 // The one rule for "charging" on the devices and the hub (owner,
 // 2026-12-15): at least kFlowMinMa flow into the battery. On the cable
@@ -340,5 +341,10 @@ static constexpr uint32_t kTestChaseStepMs = 60;     // firmware: chase, per LED
 static constexpr uint32_t kTestChargeMs = 10000;     // spec: charge for 10 s
 static constexpr uint32_t kTestAdcIntervalMs = 300;  // firmware: charger ADC during the test
 static constexpr uint32_t kTestRebootDelayMs = 300;  // firmware: reply first, then restart
+// The brightness test picture (`test light`, owner, 2026-12-19): the zone
+// just chosen goes dark for kTestLightMarkMs; Hoch and Runter change its gain
+// by a tenth, between kTestLightGainMin and 255.
+static constexpr uint32_t kTestLightMarkMs = 300;
+static constexpr uint8_t kTestLightGainMin = 8;
 
 }  // namespace fleet

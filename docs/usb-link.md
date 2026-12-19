@@ -96,7 +96,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `no_sound` | `test sound` on a device without a piezo |
 | `no_readings` | `test hall-cal`: the sensor stopped delivering readings for 15 s |
 | `cal_incomplete` | `test hall-cal` `save` before `rest` and `pressed` were measured on this link |
-| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/hall/hall-cal/sound` on a participant in a session |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
@@ -291,7 +291,7 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 
 - `choice`: a direction key gives the answer at once; the other keys then do nothing. Enter held for 1 s releases the answer, then every answer key is free again. A `choice` whose `keys` name `enter` has five answers: Enter is answer 5 and the first press stays.
 - `scale` with `"confirm":"enter"`: Up and Down set the value, Enter gives it, Enter held for 1 s releases it.
-- The centre key (owner, 2026-12-07: shown as "Mitte" with its symbol, an X without a centre, four lines toward the corners between the directions; `enter` on the link): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once. While it is held toward a release, Enter brightens from 25 % toward full and the column fills white in reading direction; full means released, and the whole column flashes white for 0.3 s. Let go before, the column goes dark and nothing happens. This keeps a press of the centre key "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
+- The centre key (owner, 2026-12-07: shown as "Mitte" with its symbol, an X without a centre, four lines toward the corners between the directions; `enter` on the link): a press counts when it is let go, and only when no direction key was held during it. A tap never releases an answer; held for 1 s it releases it at once. While it is held toward a release, Enter brightens from Aktiv toward full and the column fills white in reading direction; full means released, and the whole column flashes white for 0.3 s. Let go before, the column goes dark and nothing happens. This keeps a press of the centre key "to confirm" right after an answer, or rolling over the D-pad, from taking the answer back.
 - A release goes out as a report with value 255 and a new `valueSeq`. The bridge then holds no value for the device and its `value` line carries `"v":null`: count the device as not answered. The device keeps resending the release until the echo shows no value.
 
 ### `anonymous` in `game round`
@@ -646,7 +646,7 @@ While it runs:
   a choice (see "Answer keys" below):
   `{"ns":"game","cmd":"round","round":23421,"type":"race","phase":"open","keys":{"buzz":"white","up":"white","right":"white","down":"white","left":"white"}}`.
   Only the answering device takes them, during its answer time and in any
-  phase: they glow white at 40 %, the first press is the answer (no change
+  phase: they glow white at Aktiv, the first press is the answer (no change
   of mind) and shows like a chosen answer, its column stops where it was.
   The answer comes as a `value` line with `"v"` 1-4 (as in a choice), `t`
   its moment and `"answer":true`; `late` is true after the answer time.
@@ -670,7 +670,7 @@ While it runs:
   changes nothing. The console still closes the round itself.
 - On the radio it is `turn` 0 with `turnMs` and `turnLeftMs`.
 - Device without an answer (not in a rainbow scale; in a race until it
-  presses): the ring is the clock, white at 40 %, ceil(8 · left / ms) of its
+  presses): the ring is the clock, white at Aktiv, ceil(8 · left / ms) of its
   8 places clockwise from the top (rev 1: ceil(4 · left / ms) corners from
   the upper right). In a `choice` the clock stays in the answer's colour
   once the device answered; in a `scale` a device with a value shows its
@@ -689,13 +689,13 @@ While it runs:
   `correct` must be the answer of one of the round's keys (`bad_field`,
   "correct must be the answer of one of the keys"). Other sets get
   `bad_field` ("choice takes 2-5 of up, right, down, left, enter"). The device shows the
-  centre key like the other answer keys (white at 40 %, chosen: pulse toward its
+  centre key like the other answer keys (white at Aktiv, chosen: pulse toward its
   colour, rose, RGB 255, 40, 150).
   `{"ns":"game","cmd":"round","round":23422,"type":"choice","phase":"open","keys":{"up":"white","right":"white","down":"white","left":"white","enter":"white"}}`
 - `scale` with `"confirm":"enter"` (`bad_field`, "only for scale", "confirm
   must be enter"): Up and Down set the value on the device only; Enter logs
   it in: the value goes out at once and then stays, further keys do nothing.
-  Enter glows white at 40 % once a value is set; the ring shows the
+  Enter glows white at Aktiv once a value is set; the ring shows the
   confirmed value as in every scale. Without Enter no value goes out. On the
   radio the scale's `keyMask` holds Enter as well.
   `{"ns":"game","cmd":"round","round":23423,"type":"scale","phase":"open","keys":{"up":"white","down":"white"},"min":0,"max":10,"confirm":"enter"}`
@@ -744,24 +744,21 @@ the gateway protocol.
   every colour to full strength (its largest channel to 255): dark and
   bright come from the levels below, so a gradient differs by hue and
   white.
-- Column, every scale (owner, levels 2026-12-16): each value glows in its
-  colour at 5 % (with `gaps` the first LED of each group dark; at a low
-  brightness down to half an LED step, keeping its hue), the own value at
-  full brightness. Above the factory brightness (4 %) the dark values grow
-  with the square root of the brightness only (owner 2026-12-17): at 100 %
-  the own value is 25 times brighter than at 4 %, the dark values 5 times.
-  The own value pulses down to 50 % until confirmed. A scale from 0
-  gives the 0 its own LED (LED1 in reading direction); it lights at full
-  brightness while 0 is the value and stays at 5 % once a value above it
-  is chosen, also when filling. With `mark` false every value below the
+- Column, every scale (owner, levels 2026-12-16, stages 2026-12-19): each
+  value glows in its colour at Grund (with `gaps` the first LED of each
+  group dark), the own value at Highlight (see "Brightness stages" under
+  "Display in rounds"). The own value pulses down to Aktiv until
+  confirmed. A scale from 0 gives the 0 its own LED (LED1 in reading
+  direction); it lights at Highlight while 0 is the value and stays at
+  Grund once a value above it is chosen, also when filling. With `mark` false every value below the
   own one lights at full brightness in its own colour.
 - Up to as many values as the column has LEDs (21 on rev 2, 24 on rev 1)
   each value lights its group of LEDs, the groups differ by at most one
   LED. With more values (up to 41) the value sits at value · (LEDs - 1) /
   (values - 1): the nearest LED lights at full brightness and, while the
-  value lies between two LEDs, the neighbour on its side at 50 % (0-30 on
+  value lies between two LEDs, the neighbour on its side at Aktiv (0-30 on
   21 LEDs: LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to
-  the value at full brightness, the upper one of the two around it at 50 %.
+  the value at full brightness, the upper one of the two around it at Aktiv.
 - On the radio: `QuizState` `scaleLook` (bit 0 mark, bit 1 gaps, bit 2 own
   colours) and, with `colors`, a `QuizPalette` frame with one colour per
   value after each state (see mesh-compatibility.md).
@@ -807,8 +804,8 @@ the gateway protocol.
   "correct must be 1-21, in phase closed").
 - On the radio: bit 2 of the `QuizState` header `flags`; `correct` carries
   the right step.
-- Device, open: the whole column shows the rainbow at 5 % of the
-  brightness, Up and Down white at 40 %. Before the first tap no step is
+- Device, open: the whole column shows the rainbow at Grund, Up and Down
+  white at Aktiv. Before the first tap no step is
   chosen; the first tap sets step 11, the middle, as in every scale.
   Holding Up or Down steps on after 400 ms, once per 120 ms (in every scale
   round). The chosen step shows like a chosen answer at full brightness: steady white
@@ -881,7 +878,7 @@ value k of n at hue 230 · k / (n - 1), the 0 of a scale from 0 lilac.
   round.
 - The orientation at the open stays for the round, as with `hold` `fest`:
   no change animation, the column keeps its reading direction.
-- Display, open: the whole column glows at 20 % in the colour of the own
+- Display, open: the whole column glows at Aktiv in the colour of the own
   value, white LEDs mark the value's place (its group, or the nearest LED
   with more values than LEDs), and the ring takes the colour once the
   bridge confirmed the value. Closed: as in every scale.
@@ -913,9 +910,9 @@ without a choice.
 - A choice sends a status at once, so a `device` line follows right away.
 - On the radio: `QuizStatus` `flags` bit 4 (name chosen), bit 6 (anonymous
   chosen); without bit 6 the device plays visibly.
-- Display while the console asks: Up and Down white at 40 %; the chosen
+- Display while the console asks: Up and Down white at Aktiv; the chosen
   key pulses once per second between white and green (Up) or dimmed white
-  (Down); the ring glows green (named) or white at 40 % (anonymous). The
+  (Down); the ring glows green (named) or white at Aktiv (anonymous). The
   green ring after the admission shows first, for 2 s.
 
 ### Answer review (`game review`)
@@ -945,7 +942,7 @@ without a choice.
 | LED | Question |
 |---|---|
 | green, RGB 0, 255, 0 | right |
-| orange red, RGB 128, 40, 0 | wrong |
+| orange red, RGB 77, 24, 0 | wrong |
 | faint white, RGB 13, 13, 13 | not answered |
 | dark | no question |
 
@@ -966,13 +963,37 @@ The colours are scaled to the device's brightness like every display.
 
 ### Display in rounds (Buzzerboard)
 
-Every level is scaled to the device's brightness (at least one LED step).
+Brightness stages (owner, 2026-12-19, `src/led/Brightness.h`): every LED
+shows one of four stages, the same in every zone: Aus, Grund (about 5 %:
+there, not meant), Aktiv (about 30 %: can be pressed or counts now) and
+Highlight (full: the own answer, the result). A pulse or wave runs between
+two neighbouring stages; "half as bright" is one stage lower. The device
+brightness sets Highlight; Aktiv follows in proportion, Grund up to the
+factory brightness (4 %) as well and above it with the square root of the
+brightness only (owner, 2026-12-17): from 4 % to 100 % Highlight gets 25
+times brighter, Grund 5 times. Each stage keeps a floor per LED, so the
+stages stay apart at the lowest brightness and a colour keeps its hue:
+Grund at least half an LED step, Aktiv at least one step and twice Grund,
+Highlight at least three steps and three times Aktiv. Each zone (Säule,
+Ring, the four directions, Mitte, Punkt) has its own gain, set by eye once
+per board revision with `test light` (see `test`).
+
+| Device brightness | Grund | Aktiv | Highlight (LED steps) |
+|---|---|---|---|
+| 3 | 0.5 | 1 | 3 |
+| 10 (factory) | 0.5 | 3 | 10 |
+| 38 | 1 | 11 | 38 |
+| 255 | 2.5 | 77 | 255 |
+
+Colours from the console (scenes, `game direct`, `game leds`, looks) pass
+through the same stages: a colour's largest channel names its stage (13
+Grund, 77 Aktiv, 255 Highlight, straight lines between them).
 
 | Round | Open, no answer | Answer, not yet confirmed | Answer confirmed by the bridge's echo |
 |---|---|---|---|
-| `choice` | answer keys in their direction colours at 40 %; Enter shows the Farbkarussell (below); the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key in its colour, pulsing; the others off; Enter steady in that colour at 30 % | the given key steady in its colour at 90 %; the clock on the ring in that colour; Enter steady in that colour at 30 %, turning white and brightening toward full while held toward the 1 s that releases |
-| `scale` | Up and Down white at 40 %; the column shows the scale at 5 %; the ring is the clock while a `countdown` runs, as in `choice` | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at full brightness; the ring glows steadily in its colour |
-| `race` | the ring white at 40 % from the announced start, dark before it | the ring steady white | the ring steady blue |
+| `choice` | answer keys in their direction colours at Aktiv; Enter shows the Farbkarussell (below); the ring is the clock: white, the whole ring, or ceil(8 · left / ms) of its 8 places clockwise from the top while a `countdown` runs (rev 1 shows two places per corner, so ceil(4 · left / ms) corners from the upper right) | the given key in its colour, pulsing; the others off; Enter steady in that colour at Aktiv | the given key steady in its colour at Highlight; the clock on the ring in that colour; Enter steady in that colour at Aktiv, turning white and brightening toward full while held toward the 1 s that releases |
+| `scale` | Up and Down white at Aktiv; the column shows the scale at Grund; the ring is the clock while a `countdown` runs, as in `choice` | Up and Down stay; the column shows the value in its colour, pulsing (see "The scale's column") | Up and Down stay; the column shows the value at full brightness; the ring glows steadily in its colour |
+| `race` | the ring white at Aktiv from the announced start, dark before it | the ring steady white | the ring steady blue |
 
 - With `firstOnly` the other answer keys (Up and Down in `scale`) go dark
   once the device has sent its answer.
@@ -980,27 +1001,28 @@ Every level is scaled to the device's brightness (at least one LED step).
   Enter invites a press of the keys around it. It shows the colours of the
   round's answer keys one after the other in answer order (up, right, down,
   left: clockwise around the cross, held upright or sideways), 1 s each,
-  fading over 0.4 s from the colour before. Its LEDs hold 10 % and a light
-  raises them to 30 %, once around per second, clockwise from the top: rev 2
+  fading over 0.4 s from the colour before. Its LEDs hold Grund and a light
+  raises them to Aktiv, once around per second, clockwise from the top: rev 2
   has three LEDs under Enter (above, the window with the status dot, below),
   rev 1 one, which pulses once per second. The answer key whose colour
-  Enter shows glows up from 40 % to 60 % and back within its second. Every
+  Enter shows glows up from Aktiv to Highlight and back within its second. Every
   device counts from the round's start, so a room shows the same colour at
   the same time. Not before the announced start and not in a round with
   Enter as an answer. A press of Enter glows white as on a dark key; a
   status dot with a warning (no gateway, orientation) keeps the warning.
   Anonymous rounds show it the same way: the device shows only the round's
   colours and its own answer.
-- `choice` after closing: the given key yellow at 20 %, the ring warm white
+- `choice` after closing: the given key yellow at Aktiv, the ring warm white
   (RGB 255, 170, 90) for 2 s, then off. With `correct`: the right key (every right
-  key of a list) steady green at 60 %; the own key pulses in its colour. The ring shows the
+  key of a list) steady green at Highlight; the own key pulses in its colour. The ring shows the
   result until the next state, the same on every board (owner, 2026-11-14;
   clockwise means good, counterclockwise no or nothing): 80 ms in the full
-  colour, then over 0.3 s into a wave. Right: green at 50 %, two brighter
-  spots at 75 % turn clockwise once per second, each LED sways slightly
-  (after the celebration). Wrong: orange red, half as bright, one spot
-  counterclockwise once per 3.2 s. No answer: violet (RGB 120, 0, 255) at
-  40 %, one spot at 60 % slowly counterclockwise once per 4 s. A moving
+  colour, then over 0.3 s into a wave. Right: green at Aktiv, two spots
+  at Highlight turn clockwise once per second, each LED sways slightly
+  (after the celebration). Wrong: orange red one stage lower, the flash at
+  Aktiv, the wave at Grund with one spot at Aktiv counterclockwise once per
+  3.2 s. No answer: violet (RGB 120, 0, 255) at Grund, one spot at Aktiv
+  slowly counterclockwise once per 4 s. A moving
   spot follows the angle of the ring LEDs and fades between the two LEDs
   around it. The countdown runs on the ring, not on the column, in `choice`
   and `scale`.
@@ -1008,8 +1030,8 @@ Every level is scaled to the device's brightness (at least one LED step).
   `winner` in `race` (the winner's column green and the right result on
   the ring, or the column "wrong" with `verdict` `wrong`).
 - "Wrong" (a wrong answer, a race winner rated wrong) is no punishment: the
-  column shows orange red, RGB 128, 40, 0 (`#802800`), half as bright as the
-  green of a right answer (RGB 0, 255, 0), both scaled to the brightness.
+  column shows orange red, RGB 77, 24, 0 (`#4d1800`), one stage below the
+  green of a right answer (RGB 0, 255, 0): Aktiv against Highlight.
 - Celebration: a device that answered right (`choice` with `correct`) and
   the race winner celebrate for 2 s: a bright head runs up the column twice
   (once per second, in reading direction) and leaves it green, the ring
@@ -1091,9 +1113,9 @@ start, lets go after it, and the console decides who wins.
 | 1 | holding (at the close: held to the end) |
 | 2 | let go after the start, at `t` |
 
-- Display: before the start the ring glows white at 40 %; held, steady
+- Display: before the start the ring glows white at Aktiv; held, steady
   white. After the start a held buzzer pulses white once per second (still
-  in); let go, the ring glows blue and the column blue at 20 % (secured). A
+  in); let go, the ring glows blue and the column blue at Aktiv (secured). A
   device that does not hold at the start stays dark. A device that restarts
   in the round shows `"v":2` again from the bridge's echo.
 - While the round is announced or open, holding buzz and the centre key
@@ -1231,7 +1253,7 @@ drawn bottom to top over a dark device (`[]` keeps every LED dark):
 | Field | Values |
 |---|---|
 | `zone` | `all`, `column`, `ring`, `dot`, `keys`. `keys`: the LEDs of the round's keys among `up`, `right`, `down`, `left`, `enter`; all five in `game scene`. `all`: column, ring, dot and those keys |
-| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between 20 % and full, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring places clockwise from the top: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
+| `pattern` | `off` (dark, without `color`), `fill`, `pulse` (between Aktiv and Highlight, once per second), `blink` (once per second; its dark half leaves the layers below), `bar` (column only, with `level`), `run` (column only: a head runs up in reading direction once per second), `timer` (column, or ring places clockwise from the top: the share left of `game countdown`, of the device's own answer time in state `turn`; full without one) |
 | `color` | `#rrggbb` (either case). In `game round` also `$choice` (the direction colour of the own answer's key; nothing without an own answer) and `$key` (zone `keys` only: each key in its direction colour, see "Answer keys") |
 | `level` | `bar` only: 0-1, the lit share of the column; in `game round` also `"$value"`: (value - min + 1) / (max - min + 1) for the device's value, before the first tap its start value |
 
@@ -1914,6 +1936,8 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"hall-cal","key":"l1","step":"rest","id":11}` | `hall-cal` with the mean, see below |
 | `{"ns":"test","cmd":"sound","step":"cues","id":12}` | `tone` lines, then `{"ns":"test","ev":"sound","id":12,"ok":true,"step":"cues","n":24}` (piezo only) |
 | `{"ns":"test","cmd":"sound-end","id":13}` | `{"ns":"test","ev":"sound-end","id":13,"ok":true,"stopped":true}` |
+| `{"ns":"test","cmd":"light","id":14}` | `{"ns":"test","ev":"light","id":14,"ok":true,"zone":"column","stage":"highlight","level":0,"gains":{"column":255,"ring":255,"directions":255,"enter":255,"dot":255}}`, then a `light` line per press (Buzzerboard) |
+| `{"ns":"test","cmd":"light-end","id":15}` | `{"ns":"test","ev":"light-end","id":15,"ok":true,"gains":{"column":230,"ring":255,"directions":186,"enter":255,"dot":120}}` |
 
 - `info`:
   `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","led":"spi","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
@@ -1983,6 +2007,22 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   `{"ns":"test","ev":"tone","i":3,"n":29,"hz":1750,"volume":6,"eq":false,"ok":true}`
   (`cue` instead of `hz` for a built-in sound). The stored volume stays as
   it is. `sound-end` stops early.
+- `light` (Buzzerboard, owner 2026-12-19): the brightness test picture for
+  setting the zone gains by eye, once per board revision in its case (see
+  "Brightness stages" under "Display in rounds"). Every LED shows white at
+  one stage, each zone with its gain; `level` 1-255 sets the device
+  brightness for the picture (default: the display brightness, `level` 0
+  in the replies). The keys go to the picture: Links and Rechts choose the
+  zone (`column`, `ring`, `directions`, `enter`, `dot`), which goes dark for
+  0.3 s; Hoch and Runter raise or lower its gain by a tenth (8-255); Mitte
+  steps the stage from Highlight to Aktiv to Grund and back. Every press
+  answers with a `light` line without `id` and the state after it:
+  `{"ns":"test","ev":"light","zone":"dot","stage":"active","level":0,"gains":{"column":230,"ring":255,"directions":186,"enter":255,"dot":120}}`.
+  Keep the zone that looks darkest at Highlight at 255 and lower the
+  others until each stage looks alike in every zone. `light-end` answers
+  with the gains reached; the device takes its own gains again
+  (`kZoneGain` in `src/game/GameConfig.h`, where the values go for good).
+  Refused on a participant in a session (`session_active`).
 - The link closing ends a running test.
 
 ## `hub` (hub as bridge)

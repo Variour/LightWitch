@@ -78,6 +78,25 @@ static_assert(kRingCount <= kMaxRingLeds, "ring LEDs");
 static_assert(kCentreCount <= kMaxCentreLeds && kCentreLeds[0] == kLedEnter, "centre LEDs");
 static_assert(kRingPlaces == 8, "ring places");
 static_assert(kScoreCount >= kColumnValues, "the column shows every place");
+static_assert(kWrongRgb.r == kWrongFullRgb.r * brightness::kActive / 255 &&
+                  kWrongRgb.g == kWrongFullRgb.g * brightness::kActive / 255 &&
+                  kWrongRgb.b == kWrongFullRgb.b * brightness::kActive / 255,
+              "kWrongRgb is kWrongFullRgb at Aktiv");
+
+// The zone gains the brightness model uses now, kLightZones order: kZoneGain
+// of this build; the brightness test picture (USB `test light`) changes them
+// until it ends.
+struct ZoneGains {
+    uint8_t v[kLightZones];
+};
+inline ZoneGains& zoneGains() {
+    static ZoneGains g = {{kZoneGain[0], kZoneGain[1], kZoneGain[2], kZoneGain[3], kZoneGain[4]}};
+    return g;
+}
+static_assert(kLightZones == 5, "zoneGains() lists every zone");
+
+// The gain of chain LED `led` now.
+inline uint8_t ledGain(uint16_t led) { return zoneGains().v[(uint8_t)lightZone(led)]; }
 
 // The twin LED takes its original's colour; call once the frame is drawn,
 // unless the frame drew every centre LED itself (GameRender.h, Farbkarussell).

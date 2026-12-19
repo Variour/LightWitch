@@ -2,6 +2,9 @@
 #include <stdint.h>
 
 #include "../game/GameConfig.h"
+#include "../game/GameTypes.h"
+#include "../game/LedZones.h"
+#include "../led/Brightness.h"
 #include "Config.h"
 
 // The brightness light `index` renders at now: its brightness override when
@@ -31,10 +34,17 @@ inline uint8_t scaleToLevel(uint8_t v, uint8_t level) {
     return s == 0 ? 1 : s;
 }
 
-// scaleToLevel() with 8 fractional bits (0-65280 for 0-255, led/Dither.h):
-// at least one whole step while v is above 0.
-inline uint16_t scaleToLevelFine(uint8_t v, uint8_t level) {
-    if (v == 0) return 0;
-    uint32_t s = (uint32_t)v * level * 256 / 255;
-    return s < 256 ? (uint16_t)256 : (uint16_t)s;
+// The brightness ladder of every zone at device brightness `level`, with
+// the zone gains in use now (game::zoneGains()), into out[kLightZones].
+inline void zoneLadders(uint8_t level, brightness::Ladder* out) {
+    for (uint8_t z = 0; z < game::kLightZones; z++)
+        out[z] = brightness::ladder(level, game::zoneGains().v[z]);
+}
+
+// A drawn colour on chain LED `led` (its stage in its brightness, GameConfig.h
+// "stages") as the LED shows it, fine into out[3]: the brightness model
+// (led/Brightness.h) with the LED's zone ladder from zoneLadders().
+inline void stagedFine(uint16_t led, game::Rgb c, const brightness::Ladder* ladders,
+                       uint16_t* out) {
+    brightness::fine(c.r, c.g, c.b, ladders[(uint8_t)game::lightZone(led)], out);
 }

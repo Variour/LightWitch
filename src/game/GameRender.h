@@ -147,9 +147,10 @@ inline void renderResultRing(RingResult res, uint32_t t, Rgb* px) {
     bool none = res == RingResult::None;
     uint32_t turn = right ? kRightWaveMs : none ? kNoneWaveMs : kWrongWaveMs;
     float a = 360.0f * (float)(t % turn) / (float)turn;
+    Rgb full = res == RingResult::Wrong ? kWrongFullRgb : c;
     ringWave(kZones, px, right ? a : -a, right ? 2 : 1,
-             scaleRgb(c, none ? kLevelNoneBase : kLevelWaveBase),
-             scaleRgb(c, none ? kLevelNonePeak : kLevelWavePeak));
+             scaleRgb(full, right ? kLevelWaveBase : kLevelLowWaveBase),
+             scaleRgb(full, right ? kLevelWavePeak : kLevelLowWavePeak));
     if (right)
         for (uint8_t i = 0; i < kZones.ringCount; i++) {
             // Each LED sways by up to a tenth, out of step with its neighbours.
@@ -296,10 +297,8 @@ inline uint8_t scaleValueAt(uint8_t steps, bool fromZero, uint8_t n) {
 // the 0 of a scale from 0 lights only while it is the value. With more
 // values than LEDs (scaleSpot()) the neighbour on the value's side lights at
 // kLevelBetween of kLevelSelect; filling lights every LED up to the value.
-// faint (optional, kLedCount entries) takes the colour of each very dark LED
-// (GameManager scales those with dither::faintFine() at scaleBaseLevel()).
 inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint8_t level, bool rev,
-                              Rgb* px, Rgb* faint = nullptr) {
+                              Rgb* px) {
     const Participant::Round& r = p.round();
     if (r.max < r.min) return;
     uint8_t steps = (uint8_t)(r.max - r.min + 1);
@@ -315,7 +314,6 @@ inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint
         bool dark = gaps && gap(scaleGroup(steps, zero, v), n);
         uint8_t led = kZones.columnLed(n, rev);
         px[led] = dark ? Rgb{} : scaleRgb(p.scaleColor(v), kLevelScale);
-        if (faint) faint[led] = px[led];
     }
     if (shown == kNoValue || shown >= steps) return;
     auto light = [&](ColumnSpan g, Rgb c) {
@@ -361,14 +359,14 @@ inline uint8_t scaleSelectLevel(const Participant& p, uint32_t now) {
 // white and its colour. On the right step the device celebrates and the
 // ring shows the right result; one step off the own step shows in its colour
 // and the ring pulses once; further off the own step shows in kWrongRgb.
-inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px, Rgb* faint = nullptr) {
+inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
     bool rev = columnReversed(l);
     uint8_t val = p.value();
     int own = val != kNoValue && val >= 1 && val <= kRainbowSteps ? val - 1 : -1;
     auto group = [&](int v) { return scaleGroup(kRainbowSteps, false, (uint8_t)v); };
-    renderScaleColumn(p, kNoValue, {}, 0, rev, px, faint);
+    renderScaleColumn(p, kNoValue, {}, 0, rev, px);
     if (r.phase == Phase::Closed && r.correct >= 1 && r.correct <= kRainbowSteps) {
         int right = r.correct - 1;
         int off = own < 0 ? 0xFF : (own > right ? own - right : right - own);
@@ -396,7 +394,7 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px, Rgb* fain
     }
     if (own < 0) return;
     Rgb c = p.scaleColor((uint8_t)own);
-    renderScaleColumn(p, (uint8_t)own, chosenKeyRgb(p, c, now), kLevelSelect, rev, px, faint);
+    renderScaleColumn(p, (uint8_t)own, chosenKeyRgb(p, c, now), kLevelSelect, rev, px);
     if (p.confirmed()) fillRing(kZones, px, c);
 }
 
@@ -751,7 +749,7 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
             if (given) px[logicalLed(l, answers[val - 1])] = scaleRgb(own, kLevelDimmed);
             fillRing(kZones, px, scaleRgb(kWarmWhiteRgb, kLevelFaint));
             px[logicalLed(l, Key::Enter)] = scaleRgb(
-                colorRgb(Color::White), softPulse(now, kBreathMs, kLevelShowMin, kLevelRelease));
+                colorRgb(Color::White), softPulse(now, kBreathMs, kLevelFaint, kLevelRelease));
             return;
         }
         uint32_t t = now - (peek ? p.peekMs() : r.resultMs);
@@ -1124,11 +1122,9 @@ inline void renderDirect(const Participant& p, uint32_t now, Rgb* px) {
 // breath: between rounds without an avatar's look (owner, 2026-12-15), while
 // no hold and no answer review draw on it. centre (optional) tells whether
 // the frame drew every centre LED itself (choiceCentre()), so the twin keeps
-// its own colour; a status dot with a warning keeps the warning. faint
-// (optional) as in renderScaleColumn().
+// its own colour; a status dot with a warning keeps the warning.
 inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
-                                   bool* calm = nullptr, bool* centre = nullptr,
-                                   Rgb* faint = nullptr) {
+                                   bool* calm = nullptr, bool* centre = nullptr) {
     if (calm) *calm = false;
     if (centre) *centre = false;
     sessionKeyColors() = p.keyColors();
@@ -1226,7 +1222,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                     break;
                 }
                 if (r.rainbow) {
-                    renderRainbow(p, now, px, faint);
+                    renderRainbow(p, now, px);
                     break;
                 }
                 if (r.phase == Phase::Open && !p.answerLocked()) {
@@ -1241,10 +1237,10 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                 if (shown != kNoValue && r.max >= r.min && shown >= r.min && shown <= r.max) {
                     uint8_t idx = (uint8_t)(shown - r.min);
                     Rgb c = p.scaleColor(idx);
-                    renderScaleColumn(p, idx, c, scaleSelectLevel(p, now), rev, px, faint);
+                    renderScaleColumn(p, idx, c, scaleSelectLevel(p, now), rev, px);
                     if (p.confirmed()) fillRing(kZones, px, c);
                 } else {
-                    renderScaleColumn(p, kNoValue, {}, 0, rev, px, faint);
+                    renderScaleColumn(p, kNoValue, {}, 0, rev, px);
                 }
                 // The console's countdown (link `game countdown`) on a device
                 // without a value: the ring is the clock, as in a choice.
@@ -1345,10 +1341,9 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
 
 // A member's light; the centre key between rounds shows the room colour on
 // the ring for kRoomFlashMs (owner, 2026-12-10), outside direct mode.
-inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px, bool* calm = nullptr,
-                              Rgb* faint = nullptr) {
+inline void renderParticipant(const Participant& p, uint32_t now, Rgb* px, bool* calm = nullptr) {
     bool centre = false;
-    renderParticipantState(p, now, px, calm, &centre, faint);
+    renderParticipantState(p, now, px, calm, &centre);
     if (p.roomFlashOn(now) && !p.direct()) fillRing(kZones, px, colorRgb((Color)p.roomColor()));
     renderGlow(p, now, px);
     if (!centre) showTwin(kZones, px);

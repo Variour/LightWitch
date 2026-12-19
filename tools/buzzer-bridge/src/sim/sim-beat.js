@@ -9,7 +9,7 @@ export const BEAT_RATED_MS = 220; // the ring in the rating colour after a press
 export const HOLD_DONE_MS = 300; // the column white once a hold is full
 // Firmware palette green and yellow; a miss shows in the orange red of a
 // wrong answer (GameTypes.h kWrongRgb), never in red.
-export const RATING_COLOR = { perfect: '#00ff00', good: '#ffaa00', miss: '#802800', double: '#802800' };
+export const RATING_COLOR = { perfect: '#00ff00', good: '#ffaa00', miss: '#4d1800', double: '#4d1800' };
 
 export class Beat {
   constructor() {
