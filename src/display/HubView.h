@@ -821,8 +821,9 @@ static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymo
 // HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
 // an Abstimmung).
 static constexpr uint8_t kHubQuiz = 0x40;
-// With kHubQuiz: the Quizfrage takes several right answers (owner,
-// 2026-12-19, Kachel Frage, mehrere richtige), from 3 answers on.
+// With kHubQuiz: the Quizfrage takes several right answers. The hub's own
+// Quizfrage takes one or more anyway (owner, 2026-12-19) and no longer sets
+// it; a console or an older main hub still may.
 static constexpr uint8_t kHubMulti = 0x20;
 // Without kHubQuiz: Stimmen verteilen (owner, 2026-12-19), every player
 // spreads kHubVotesEach votes over the answers (row Stimmen of the Frage).

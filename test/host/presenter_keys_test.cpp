@@ -121,6 +121,9 @@ void closedAndResolved() {
     assert(presenterDo(c, Key::Buzz) == D::Close);
     c.multi = false;
     assert(presenterDo(c, Key::Buzz) == D::Close);
+    // Marked during the question, closed by the time: a direction goes on
+    // marking (owner 2026-12-19).
+    assert(presenterDo(c, Key::Down) == D::Mark);
 
     c = choice(PresenterStage::Resolved);
     assert(presenterDo(c, Key::Buzz) == D::Weiter);

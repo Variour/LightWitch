@@ -1464,14 +1464,16 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // A right answer from the screen or the tutor hub: marked while the
-    // question is open, the result once it is closed. Mehrere richtige
-    // (owner, 2026-12-19): each tap turns its answer on and off, closed
-    // without a result as a mark, resolved in the result.
+    // question is open, the result once it is closed. One or more right
+    // answers (owner, 2026-12-19): each tap turns its answer on and off,
+    // closed without a result as a mark while there are marks, resolved in
+    // the result.
     void _setCorrect(uint8_t value, uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (!_pending && r.phase == game::Phase::Open) return _mark(value);
         const bool mine = leads() && !_pending && r.type == game::RoundType::Choice;
+        if (mine && !_quizAsking() && !_resolved(r) && _marked(r)) return _mark(value);
         const uint8_t bit = value >= 1 && value <= 5 ? (uint8_t)(1u << (value - 1)) : 0;
         // One or more right answers (owner, 2026-12-19): resolved, each tap
         // adds its answer or takes it out, the last one out takes the

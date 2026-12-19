@@ -50,54 +50,57 @@ and the hub's actions reach the console as well ([usb-link.md](usb-link.md),
 the hub leads it, and a console on the cable waits until it ends
 ([At the laptop](#at-the-laptop)).
 
-The screen has three tabs:
+The screen has three zones under the header (owner, 2026-12-19), all of
+them always on screen, from top to bottom:
 
-| Tab | What it shows |
+| Zone | What it shows |
 |---|---|
-| Sitzung | everything to run a session: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running, what ran last with "Nochmal", "Aktion wählen", the sheet "Sitzung" (login, teachers, Figuren wählen, end) and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)) |
-| Ablauf | what comes next (owner, 2026-12-12, 2026-12-15; called Regie until 2026-12-17): the flow, one list of Zufallsfragen and the hub's own rounds mixed ([Ablauf: the flow](#ablauf-the-flow)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
-| Geräte | the counts (dabei, fehlen, nicht dabei, veraltet) and every device in reach and in the session as a tile, two columns of seven rows (owner, 2026-12-15): first the other hubs, then the teachers, then the rest. Tap one for its card. The last tile, "Gerät aufnehmen", takes in a new device. "Alle Geräte", the button with the arrow at the top: the standards Lautstärke, Helligkeit and Ladeziel, teachers, battery, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen ([Devices](#devices), [Settings for all devices](#settings-for-all-devices)) |
+| Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
+| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
+| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 
-Whatever starts a round at the hub shows it on Sitzung (owner,
-2026-12-17): "Stellen" and "Nochmal" on Ablauf too. While a round runs and
-another tab shows, the tab Sitzung carries a dot in the accent. Rounds
-started elsewhere (Presenter-Buzzer, tutor hub, laptop) and the console's
-"Zurück" and "Weiter" leave the tab as it is.
+A tap on a schmal zone makes it groß and the other two schmal, in a glide
+of 300 ms. Each zone has its own blue: Geräte the darkest, Jetzt the
+lightest, Ablauf between them with a grid of dots. Only the start of a
+round makes Jetzt groß by itself; anything else leaves the zones as they
+are. A swipe sideways pages Geräte and the Zeitstrahl.
 
-The gear at the top right (owner, 2026-12-12; since 2026-12-16 a small,
-quiet gear in place of the logo, amber while Einstellungen are open)
-opens Einstellungen, everything of the hub itself. Page "Hub": Name,
-Rolle ([Several hubs](#several-hubs)), Funknetz with the network and the radio
-channel ("Netz 57e5, Kanal 6"; [Set up the network](#set-up-the-network)),
-Strom ([Battery](#battery)), SD-Karte with "An Laptop", Laptop (the console's
-mode or the program's name, with "Trennen") and Firmware. Page "Anzeige": the
-display brightness (kept after a restart), Figuren (Fest or Wählen),
-Raumfarbe ([Rooms](#rooms)) and the radio's transmit power.
-Einstellungen hang from the gear (owner, 2026-12-15): the gear turns amber,
-an amber band runs under the header in place of the strip and the tabs give
-way, also for the sheets opened from there (Funknetz, Name, Rolle). The
-cross or the gear again closes them.
+A tap on the island in the middle of the header (owner, 2026-12-19)
+drops Einstellungen in from the top over the zones, everything of the hub
+itself. Page "Hub": Name, Rolle ([Several hubs](#several-hubs)), Funknetz
+with the network and the radio channel ("Netz 57e5, Kanal 6"; [Set up the
+network](#set-up-the-network)), Strom ([Battery](#battery)), SD-Karte with "An
+Laptop", Laptop (the console's mode or the program's name, with "Trennen")
+and Firmware. Page "Anzeige": the display brightness (kept after a
+restart), Akku oben (Prozent or Restzeit, the hub's battery in the header;
+the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
+([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
+open the gear is amber, also for the sheets opened from there (Funknetz,
+Name, Rolle). The cross or the island again closes them.
 
 Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
 program on the cable, or a session the hub leads; with a program it is the
 mode the program names in `link hello` ([usb-link.md](usb-link.md)):
 Präsentation, Showtime, or API for any other program.
 
-The header holds the hub's name and, in a session, SITZUNG A on the
-session's colour (owner, 2026-12-15): A in yellow, the room colour of a new
-hub; a room of its own in its colour gets the next letter, B, C …
-([Rooms](#rooms)); the letter alone where both do not fit. The session
+The header is a narrow band in the blue of Geräte (owner, 2026-12-19).
+In the middle sits the island, dark, with the hub's name and the gear; it
+opens Einstellungen. At the left, in a session, SITZUNG A on the session's
+colour (owner, 2026-12-15): A in yellow, the room colour of a new hub; a
+room of its own in its colour gets the next letter, B, C …
+([Rooms](#rooms)); the letter alone where it does not fit. The session
 number stays inside: in the radio frames, the pseudonyms and the logs; the
 session folders go by date and content. A tutor hub shows TUTOR on that
-colour instead. Name and session open the session sheet (login, teachers,
-Figuren wählen, asking anonymous players, end). At the far right sits the
-gear (owner, 2026-12-16: no logo in the header); tapping it opens
-Einstellungen. Left of the gear the hub's own battery always has its place, with the percent
-([Battery](#battery)); it opens Einstellungen too. In the accent between
-them, where it fits: KEIN NETZ while the hub has no network key, for a
+colour instead. The left side opens the session sheet (login, teachers,
+Figuren wählen, asking anonymous players, end). At the right the hub's own
+battery always has its place, in percent or as the runtime left
+(Einstellungen > Anzeige > Akku oben; [Battery](#battery)), and it opens
+Einstellungen too; in the corner the card's logo (`/stil/logo.bin`,
+[Look and figures from the SD card](#look-and-figures-from-the-sd-card)),
+none without one. Beside SITZUNG A, in the accent where it fits: KEIN NETZ while the hub has no network key, for a
 moment GESENDET, AN KONSOLE or AN HAUPT-HUB after a button sent something,
 and SD! when the session log could not write a row (Einstellungen then
-shows "Fehler" at SD-Karte). The round's state shows on Sitzung, the mode
+shows "Fehler" at SD-Karte). The round's state shows in Jetzt, the mode
 in Einstellungen. Rows that open a choice
 carry a pencil (change) or a plus (add) at their right end. Long lists page
 with an arrow left and right of "Seite 1/3". Devices show the figure's name
@@ -106,27 +109,27 @@ from the card ("Löwe"), else the name from their network name.
 A tap frames what it hit in white at once; the page with the result
 follows right after.
 
-The strip under the header shows the devices of the session (outside a
-session the devices in reach) as circles. In a session they go by place,
-the right answers of the session first (owner, 2026-12-15); in an Auswahl
-or Skala the strip keeps only those still to answer, the others moved down
-to their answer, and says "Alle haben abgegeben" once nobody is left. A
-circle is at least 22 px; "+3" stands for the ones that do not fit. A tap
-on the strip opens Teilnehmende: place, name and right answers of the
-session (anonymous rounds count for nobody, nor does a teacher), in a round
-who answered and who is missing; a tap on a person opens the card. With figures on the SD card (see
-"Look and figures from the SD card") a circle has its figure's colour and
-pictogram, else it is neutral with the device's number. The circle gets a
-white ring when the device has answered, a green or copper ring for a right
-or wrong answer, a dashed ring when it is out of reach, and a second ring
-for a Presenter-Buzzer. Anonymous devices stay neutral with their number.
-In the lists an anonymous device goes by "Anonym" and a number that is new
-in every round, as in the bridge's lines.
+The Geräteleiste, Geräte schmal, shows the devices of the session
+(outside a session the devices in reach) as circles, by place, the right
+answers of the session first (owner, 2026-12-15). In a round each player
+stands at one place only (owner, 2026-12-19): once it answers it leaves the
+Geräteleiste and Geräte groß and flies to its answer in Jetzt in 400 ms, so
+who is still in the Geräteleiste is who is missing; it says "Alle haben
+abgegeben" once nobody is left. The Presenter-Buzzer stays; an anonymous
+round names nobody. The circles carry no ring for pressed, right or wrong:
+the place says it, and Alle Geräte fills each row in the device's state. A
+circle is at least 22 px; more devices page sideways. A tap on Geräte
+schmal makes it groß. With figures on the SD card (see "Look and figures
+from the SD card") a circle has its figure's colour and pictogram, else it
+is neutral with the device's number; a dashed ring marks a device out of
+reach, a second ring the Presenter-Buzzer. Anonymous devices stay neutral
+with their number. In the lists an anonymous device goes by "Anonym" and a
+number that is new in every round, as in the bridge's lines.
 
-1. "Sitzung starten", then on "Sitzung" "Anmeldung öffnen". Each player
+1. "Sitzung starten", then on the sheet "Sitzung" "Anmeldung öffnen". Each player
    presses a direction key on their buzzer and is in. How many are in stands
    large as x/y inside the ring in the middle of the page (owner,
-   2026-12-15); a tap on it opens Teilnehmende. While login is open, y
+   2026-12-15); a tap on it makes Geräte groß. While login is open, y
    counts the devices in reach, and below the ring the hub says what to
    press and names the devices in reach that are not in yet (#621).
 2. The settings line under the strip holds what applies to the rounds
@@ -146,32 +149,33 @@ in every round, as in the bridge's lines.
    - Töne (owner, 2026-12-16): Nur Sieger (the default: only a device that
      is right or wins the Schnellrunde beeps), Alle (every sound of the
      round: pressing, the last 5 s, right or wrong) or Aus. Only Bauart V2
-     has a piezo; its volume is under Alle Geräte.
+     has a piezo; its volume is under Alle Geräte > Alle bedienen.
    They hold until changed and change during a round as well: Zeit then
    runs from the tap; Anonym only goes on in a running round, which from
    then on hides who answered, and stays on for it. Töne holds at once.
    Every field and list of the hub looks the same ([Settings
    menu](#settings-menu)).
-3. "Aktion wählen" opens the tiles Frage, Skala (1 bis 10, 1 bis 5) and
-   Hot Button (Schnellrunde, [Melden](#melden)) (owner, 2026-12-19). The
-   tile Frage has three rows, every value open: Antworten 2, 3 or 4 (2 are
-   up and down, 3 add right, 4 add left), Richtige Antworten 0, 1 or
-   mehrere, and Stimmen 1 or 3. Under each number of Richtige Antworten
-   stands what it makes: 0 an Abstimmung, 1 and mehrere a Quizfrage.
-   Stimmen 3 makes the Abstimmung [Stimmen verteilen](#stimmen-verteilen),
-   a dot per vote beside the number; with 1 or mehrere richtige the row is
-   greyed out. A tap picks the value. The amber button Starten in the
-   upper part of the tile names the round with its answers ("Abstimmung
-   starten, 4 Antworten", "Abstimmung starten, 4 Antworten, 3 Stimmen",
-   "Quizfrage starten, Wahr/Falsch", with 2 Antworten Ja / Nein or
-   Wahr/Falsch) and starts it; in "In den Ablauf" it reads "… anhängen". Mehrere takes 3 or 4
-   Antworten; with 2 it is greyed out, and switching to 2 sets 1. The rows
-   keep the last choice; the first is 4 Antworten, 1 richtige, 1 Stimme. On Skala
+3. "Aktion wählen" in Jetzt opens the tiles Frage, Skala (1 bis 10, 1 bis
+   5) and Hot Button (Schnellrunde, [Melden](#melden)) (owner, 2026-12-19).
+   The tile Frage has three rows, every value open: Antworten 2, 3 or 4 (2
+   are up and down, 3 add right, 4 add left), Richtige Antworten 0 or ab 1,
+   and Stimmen 1 or 3. Under each choice of Richtige Antworten stands what
+   it makes: 0 an Abstimmung, ab 1 a Quizfrage, whose right answers are
+   tapped during the question, one or more. Stimmen 3 makes the Abstimmung
+   [Stimmen verteilen](#stimmen-verteilen), a dot per vote beside the
+   number; with a Quizfrage the row is greyed out. A tap picks the value.
+   The amber button Starten in the upper part of the tile names the round
+   with its answers ("Abstimmung starten, 4 Antworten", "Abstimmung
+   starten, 4 Antworten, 3 Stimmen", "Quizfrage starten, Wahr/Falsch", with
+   2 Antworten Ja / Nein or Wahr/Falsch) and starts it. The rows keep the
+   last choice; the first is 4 Antworten, Quizfrage, 1 Stimme. On Skala
    and Hot Button the arrows page through the variants and the name
    starts the variant shown; every start closes the sheet. "Zufallsfrage"
    asks a question from the SD card out of the allowed categories, its
-   pencil picks them ([Quiz at the hub](#quiz-at-the-hub)). "Figuren
-   wählen" on the sheet "Sitzung" starts a [pick round](#pick-a-figure).
+   pencil picks them ([Quiz at the hub](#quiz-at-the-hub)). The same tiles
+   plan a card in Ablauf, on a grey sheet ([Ablauf: the
+   Zeitstrahl](#ablauf-the-zeitstrahl)). "Figuren wählen" on the sheet
+   "Sitzung" starts a [pick round](#pick-a-figure).
 4. While a round runs, x/y large inside the ring in the middle counts who
    answered. The ring is one closed ring as on the buzzer: it runs down
    with the time, else it fills with the share that answered; in an
@@ -193,26 +197,26 @@ in every round, as in the bridge's lines.
    chose a value stand in its bar from the bottom, "+3" in the last place
    when they do not fit; anonymous rounds and wider scales show bars only
    (owner, 2026-12-17).
-5. A Quizfrage asks for the right answer: "Richtige Antwort antippen". Its
-   Antwortfelder are buttons, each with an Auswahlkreis at the left; while
-   the right answer is missing the fields carry the amber (frame and empty
-   circle) and "Runde schließen" is outlined (owner, 2026-12-17). Tap it;
-   only the hubs show the tick, the buzzers show nothing. Tap it again to
-   take it out. Then "Auflösen" (with Auflösung Nur am Hub "Auflösen, nur
-   am Hub") closes the round and shows the result; without a tick "Runde
-   schließen" closes it, or the time limit does, and the right answer can
-   be tapped then; "Ohne Auflösung weiter" moves on without one. To
-   correct the result, tap another answer; tap the right one again to take
-   the Auflösung back (#589). A Quizfrage with mehrere richtig says "Alle
-   richtigen antippen": each tap ticks one more answer, the same again
-   takes it out. After the first tick it says "Noch eine richtige
-   antippen", from the second on how many are ticked; "Auflösen" comes
-   with the second tick and resolves with every answer ticked (owner,
-   2026-12-19). Closing the round with one tick keeps the tick. Every
-   player still gives one answer, each right one counts, and "6 von 9
-   richtig" counts all who chose one of them. While a device of an older
-   firmware plays, a round with several right answers resolves at the hub
-   only ("Auflösen, nur am Hub"), and the line above the buttons names the
+5. A Quizfrage asks for its right answers: "Richtige Antwort antippen".
+   Its Antwortfelder are buttons, each with an Auswahlkreis at the left;
+   while no right answer is tapped the fields carry the amber (frame and
+   empty circle) and Play has no step (owner, 2026-12-17). Each tap during
+   the question marks an answer as right or takes the mark out, one or
+   more (owner, 2026-12-19): "1 richtige angetippt. Weitere antippen geht
+   auch.", then "2 richtige angetippt, nochmal nimmt zurück.". Only the
+   hubs show the marks, the buzzers show nothing. From the first mark Play
+   reads "Auflösen" (with Auflösung Nur am Hub "Auflösen, nur am Hub"): it
+   closes the round and shows the result with every marked answer. Without
+   a mark "Runde schließen" closes it, or the time limit does, and the
+   right answers can be tapped then; "Ohne Auflösung weiter" moves on
+   without one. After the Auflösung a tap on an answer adds a forgotten
+   right one or takes one out; taking out the last takes the Auflösung back
+   (#589). A Zufallsfrage brings its one right answer; a tap on another
+   answer changes it. Every player still gives one answer, each right one
+   counts, and "6 von 9 richtig" counts all who chose one of them. While a
+   device of an older firmware plays, a round with several right answers
+   resolves at the hub only ("Auflösen, nur am Hub"), and the line above the
+   buttons names the
    devices that need the update. An Abstimmung has no right answer. Once it
    closes, by "Runde schließen" or the time limit, the ring gets smaller
    and below it each answer gets an Ergebnisbalken, in the order of the
@@ -231,11 +235,13 @@ in every round, as in the bridge's lines.
    richtig?" and the next ones by name ("Danach: Kiesel, Nova"; numbers
    in an anonymous round); answer with Ja or Nein, and Nein moves to the
    next fastest (#619).
-6. "Nochmal" starts the same round again, "Weiter" goes back to the page of
-   the session, where "Zuletzt" keeps the last round's result with
-   "Nochmal". With a flow in Ablauf, "Weiter" starts its next step instead
-   and names it on the button; the page of the session then has "Aktion"
-   and "Weiter" in place of "Aktion wählen".
+6. "Nochmal" starts the same round again; "Weiter" goes back to the
+   pause, where "Zuletzt" keeps the last round's result with "Nochmal".
+   With a flow in Ablauf, "Weiter" starts its next step instead and names
+   it; Jetzt then has "Aktion" and "Weiter" in place of "Aktion wählen". In
+   the hub's own session the one step that leads on (Stellen, Schließen,
+   Auflösen, Weiter) sits on Play ([Play](#play)); Jetzt keeps the same
+   buttons as options in their frame.
 
 ### Stimmen verteilen
 
@@ -267,30 +273,66 @@ the console and the [Buzzer API](buzzer-api/rounds.md) take 2 to 6.
   kind and "Hoch 9 | Rechts 6 | Runter 3 | Links 4 (22 von 27 Stimmen)" as
   the result.
 
-### Ablauf: the flow
+### Ablauf: the Zeitstrahl
 
-Ablauf plans what comes next (owner, 2026-12-15): one list that mixes
-Zufallsfragen from the SD card and the hub's own rounds.
+Ablauf plans what comes next (owner, 2026-12-15, 2026-12-19): a Zeitstrahl
+from left to right, with Zufallsfragen from the SD card and the hub's own
+rounds mixed.
 
+- Left of the Jetzt-Marke stand the past rounds of the session as small
+  cards: their mark and their result ("5/9" right, or how many answered).
+  On the Marke stands the round running now as a card in Jetzt's blue: its
+  mark, its name and its steps Gestellt, Zu and, for a Quizfrage,
+  Aufgelöst; a tap on it makes Jetzt groß. Right of the Marke come the
+  planned steps as cards, the next one first.
+- Schmal, Ablauf shows Play and right of it the Marke and the next cards.
+  Groß, the cards grow; the next Zufallsfrage shows its category and its
+  text, only on the hub, with "Überspringen", which draws another one. A
+  swipe sideways or the arrows under the Zeitstrahl page it.
 - "+ Zufallsfrage" puts a question from the allowed categories at the end;
-  the box under it names them with the level, its pencil changes them. The
-  hub draws the question once it is first in the list.
-- "+ Eigene Frage" opens the tiles of "Aktion wählen" titled "In den
-  Ablauf": a tap puts the round shown at the end, the Frage with all of
-  its rows.
-- On top Ablauf shows the round running now with "Zur Runde", which shows
-  it on Sitzung (owner, 2026-12-17), or the last one with "Nochmal". Below "Als Nächstes": the first step framed with "Stellen"; a
-  Zufallsfrage there shows its category and its text, only on the hub, and
-  "Überspringen" draws another one. A tap on a step opens Früher, Später
-  and Entfernen.
-- "Stellen" in Ablauf and "Weiter" on Sitzung start the first step, which
-  then leaves the list; the hub shows it on Sitzung. A step starts only between rounds; the settings
-  line applies to it as to "Aktion wählen".
-- In a running Zufallsquiz the list comes first; after it the quiz goes on
-  with its next question. A Zufallsfrage of the list outside the quiz asks
-  that one question; "Weiter" after it goes back to the session.
+  the box beside Play names them with the level, its pencil changes them.
+  The hub draws the question once it is the next card. "+ Eigene Frage"
+  opens the tiles of "Aktion wählen" titled "In den Ablauf" and puts the
+  round at the end. The "+" right of the Marke puts a card in as the next
+  one (sheet "Als Nächstes").
+- A tap on a planned card picks it: "Früher", "Später" and "Entfernen"
+  move it or take it out, "Als Nächstes" makes it the next one, "Ändern"
+  opens its sheet ("Karte ändern", "Karte 2 von 4") and replaces it in its
+  place. A tap on a past round shows its result with "Nochmal als
+  Nächstes" (a Zufallsfrage: "Zufallsfrage als Nächstes"), which plans the
+  same round again as the next card.
+- The sheet of a card is grey with a grey frame, the tiles' buttons white
+  ("… anhängen", "… als Nächstes", "… übernehmen"); the sheet of "Aktion
+  wählen" in Jetzt keeps the amber, so a planned card never looks like the
+  round running. Its first line holds the card's own Anonym, Zeit and
+  Auflösung, each "wie vorher" until set; a tap steps through the values.
+  A card names its set values in the accent (schmal an accent dot). When it
+  starts, its set values become the settings line's values, and the fields
+  they changed carry a frame in the accent while its round shows; values
+  "wie vorher" take the settings line as it stands then, so a change in
+  Jetzt holds for every later card "wie vorher".
+- Play starts the next card ([Play](#play)), which flies into Jetzt and
+  becomes the card on the Marke. A step starts only between rounds; the
+  settings line applies to it as to "Aktion wählen".
+- In a running Zufallsquiz the cards come first; after them the quiz goes
+  on with its next question. A Zufallsfrage of the list outside the quiz
+  asks that one question; "Weiter" after it goes back to the session.
 - The list lives on the main hub and empties when the session ends or a
   laptop takes over.
+
+### Play
+
+Play, the button at the bottom left of Ablauf (owner, 2026-12-19), takes
+the one step that leads on, schmal and groß at the same place: "Stellen"
+for the next card, "Schließen" for an open round, "Auflösen" once a right
+answer is tapped, "Weiter" after a round. It is amber with its word below
+when it has a step, grey without one (a Quizfrage without a tapped right
+answer, nothing planned). The card it acts on carries the accent's frame:
+the round on the Marke until it is done, then the next card. Jetzt keeps
+the same buttons as options in their frame. A Presenter-Buzzer's big key
+does what Play does, and Play carries the key's mark. Play shows in the
+hub's own session; with a laptop or on a tutor hub Jetzt keeps the amber
+button.
 
 The buzzers never show counts while a round runs: each shows its own
 choice and the time. The hubs alone get the counts and the ticked answer;
@@ -365,7 +407,7 @@ card and can sit inside each other, up to four levels deep:
 /gruppen/Schule/5B/...
 ```
 
-- Tap the "Gruppe" line on the Sitzung tab before "Sitzung starten" and
+- Tap the "Gruppe" line in Jetzt before "Sitzung starten" and
   pick a level. "Ohne Gruppe" is the top level. The group holds for the
   next session and its log.
 - In a session the hub leads, the "Gruppe" line on "Erlaubte Kategorien"
@@ -454,9 +496,9 @@ console in Präsentation and Showtime) or `api` (a program in API).
 id per line.
 
 "Protokoll" (owner, 2026-12-16, #622; before "Ergebnisse löschen") opens the
-saved sessions: on the Sitzung tab outside a session for the picked group,
+saved sessions: in Jetzt outside a session for the picked group,
 in a group's sheet for that group. The list shows the group (from the
-Sitzung tab with a pencil to pick another one, and the list follows),
+zone Jetzt with a pencil to pick another one, and the list follows),
 then the sessions newest first, three a page, with date, mode, people,
 minutes, rounds and the catalog questions each played. Only the bin
 deletes a session, after a confirmation, with its folder; its questions
@@ -481,7 +523,7 @@ battery and "VOLL" without it (the same rule as on the devices: at least
 event still runs, or whose cell holds clearly less than the others'.
 
 Geräte shows the device that runs out first in the tile "Akku" ("Rose
-1:29 h"). The Sitzung tab warns in amber once a device has less than 90 min
+1:29 h"). Jetzt warns in amber once a device has less than 90 min
 left, or a need set below does not last ("Rose hält noch 1:12 h"). Tapping
 either opens the sheet "Akku":
 
@@ -495,7 +537,7 @@ either opens the sheet "Akku":
 - **Ladeziel für alle**: "80 %" or "Voll" for every device outside a
   session, with how long the weakest one lasts on a full charge. With a
   need beyond the 80 % runtime the hub highlights "Voll". It sets the
-  standard Ladeziel of Alle Geräte.
+  standard Ladeziel of Alle bedienen.
 
 A device with "!" offers power saving on its card: first the gentle level
 (at most 2 % brightness, dimming 30 s after a round, a relay for others
@@ -514,12 +556,13 @@ A" in the room's colour, "FÜR ALLE GERÄTE", "FÜR WAL"), one sentence on what
 it says, then its choices, each with what it means, or its steps with − and
 + over a scale, and at the foot when it takes effect. A choice closes the
 list; steps keep it open for a few taps. A tap beside the list closes it.
-The settings line of Sitzung, the standards of Alle Geräte and the fields of
+The settings line of Jetzt, the standards of Alle bedienen and the fields of
 a device under Mehr use it.
 
 ## Settings for all devices
 
-Alle Geräte starts with three fields (owner, 2026-12-16), the standards for
+Alle bedienen (Alle Geräte with no device picked, then "Alle bedienen")
+starts with three fields (owner, 2026-12-16), the standards for
 every device:
 
 - **Lautstärke**: 0 (stumm) to 10, from the factory 2. Only Bauart V2 has a
@@ -603,12 +646,12 @@ runs its quizzes, and the hub hides the quiz mode.
    quiz; "Weiter" after it goes on with the next question. The teacher
    device runs the same steps, see "Presenter-Buzzer".
 
-The Ablauf tab steers the quiz while it runs ([Ablauf: the flow](#ablauf-the-flow)):
+Ablauf steers the quiz while it runs ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)):
 the pencil in the box under "+ Zufallsfrage" picks the category and level
-the next questions come from; the question asked now stays. Without steps in
-the list "Als Nächstes" shows the question offered next with "Überspringen"
-and "Stellen". While a question runs, Ablauf shows it with "Zur Runde";
-Sitzung leads it.
+the next questions come from; the question asked now stays. Without planned
+cards the next card shows the question offered next with "Überspringen";
+Play asks it. While a question runs, it is the card on the Jetzt-Marke;
+Jetzt leads it.
 
 A question counts as played once it was asked and closed. A question
 offered and passed over, or taken back while open, stays open.
@@ -649,12 +692,12 @@ session in the group's sheet (see "Groups on the SD card").
 
 ### At the laptop
 
-With the console connected (owner, 2026-12-08), the Sitzung tab says "Laptop
+With the console connected (owner, 2026-12-08), Jetzt says "Laptop
 verbunden": the console on the laptop starts its session. "Sitzung am Hub"
 and "Quiz am Hub" start one at the hub anyway, for example with the laptop
 only as a power supply. While that session runs:
 
-- the hub leads it as without a laptop; the Sitzung tab says "Der Laptop wartet, bis
+- the hub leads it as without a laptop; Jetzt says "Der Laptop wartet, bis
   du hier beendest."
 - the console's commands for the game answer `hub_local`, and the game's
   lines stay off the cable ([usb-link.md](usb-link.md), "The hub's own
@@ -686,7 +729,7 @@ A console that publishes its settings (owner, 2026-12-10, for example
 whether players vote for topics) shows them at the hub:
 
 - The header shows three sliders in place of "LAPTOP": a tap opens the
-  settings on every page. On the Sitzung tab without a session the line
+  settings on every page. In Jetzt without a session the line
   "KONSOLE" does the same.
 - Each setting is a row with its name and value: a switch, or minus and plus
   for a number, or arrows for a choice. Six rows fit on a page; with more,
@@ -696,7 +739,7 @@ whether players vote for topics) shows them at the hub:
   3 s.
 - A small "i" after a name says the console explains the setting: a tap on
   the name shows the explanation with the setting.
-- Settings the console pins (for example Drehen) show on the Sitzung tab
+- Settings the console pins (for example Drehen) show in Jetzt
   during a session too, beside "Anonym"; a tap there opens the explanation
   with the setting.
 
@@ -708,14 +751,14 @@ from the hub ([usb-link.md](usb-link.md), "Settings of the client").
 
 The devices take the hub's messages only with the same network key
 ([protocol.md](protocol.md)). Without a key the header says KEIN NETZ and
-the Sitzung tab says "Noch kein Funknetz":
+Jetzt says "Noch kein Funknetz":
 
 1. "Netz einrichten": the hub creates a key and offers it for 10 seconds.
    Every device without a key in radio reach takes it.
 2. More devices later: Hub, Funknetz, "Schlüssel verteilen" offers the key
    again for 10 seconds.
 3. A device without a key: Geräte, the last tile "Gerät aufnehmen" (also
-   under Alle Geräte). A hub taken in this way shows Mitte and the four
+   at the foot of Alle Geräte). A hub taken in this way shows Mitte and the four
    directions as buttons; tap them in the order the other hub shows.
 4. A device that has the key of another network: at a hub of that network
    tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
@@ -734,14 +777,27 @@ The console does the same with `core offer` over the cable.
 
 ## Devices
 
-The Geräte tab shows every device as a tile (owner, 2026-12-15): its
+Geräte groß shows every device as a tile (owner, 2026-12-15): its
 figure's colour and pictogram, its name, V1 or V2 for its Bauart (board
 Rev 1 or Rev 2; left out when the name needs the room), and below the
 runtime left, the percent, LÄDT, VOLL or USB, or what is up with it (fehlt,
 nicht dabei, geparkt). A low battery or fehlt stands
 on a dark ground. Out of reach or outside the session the colour fades; a
 teacher's pictogram has a ring; an amber dot marks old firmware. Fourteen
-tiles fit on a page; more page with the arrows.
+tiles fit on a page; more page with the arrows. In a round a player who
+answered stands at its answer in Jetzt and leaves the tiles.
+
+"Alle Geräte", the button at the top of Geräte groß, opens the list of
+every device (owner, 2026-12-19), the ones at an answer too: number,
+figure, name and battery, sorted by Nr., Name, Farbe, Punkte or Akku (the
+buttons at the top). In a round each row is filled in the device's state
+(gedrückt, richtig, falsch, nicht erreichbar) and names it. The circle at
+the left of a row picks the device, "Alle wählen" picks every one; a pick
+shows as the amber frame and circle. One device picked opens its card,
+several open "3 Geräte" with Blinken, Licht aus, Licht an, Parken and
+Zurückholen for those; with none or all picked the button "Alle bedienen"
+opens the actions for every device ([Settings for all
+devices](#settings-for-all-devices)). "Gerät aufnehmen" stands at the foot.
 
 Tap a device for its card over the page: its Bauart ("Bauart V2"), state,
 role, battery, signal (bars and stark, gut, mittel or schwach, the dBm
@@ -760,7 +816,7 @@ a tap beside the card closes it.
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
-| Mehr: Lautstärke, Helligkeit, Ladeziel | the fields of Alle Geräte for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
+| Mehr: Lautstärke, Helligkeit, Ladeziel | the fields of Alle bedienen for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
 | Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
@@ -769,14 +825,14 @@ a tap beside the card closes it.
 
 A device is "veraltet" when its firmware is older than the newest version
 the hub knows (its own or one a device reports) or reports none ("vor
-1.0"); its card shows the version. With outdated devices Alle Geräte shows
+1.0"); its card shows the version. With outdated devices Alle bedienen shows
 "Alle aktualisieren": after a confirmation each outdated device and hub
 fetches the newest version over WLAN (from its PR for a PR build, else the
 latest release) and restarts, and then the hub updates itself when it is
 older. The confirmation names a single device and mentions the hub only
 when it is older (#623). Use it outside a session.
 
-The row for the update stays in Alle Geräte (#623): a single outdated
+The row for the update stays in Alle bedienen (#623): a single outdated
 device by name ("Hummer veraltet"), more as a number, each with the new
 version. While devices update it says "Hummer wird aktualisiert" or "2
 Geräte werden aktualisiert" and the button goes. An outdated device out of
@@ -799,8 +855,8 @@ through four stages and the centre key (Mitte) goes one stage back:
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
 | Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; mehrere richtig with two or more answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; with mehrere richtig tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
-| Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; with answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; with answers ticked tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
+| Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right as well, a right one again is right no more; the last one out takes the result back; a Zufallsfrage changes its one |
 
 A choice here is one with a right answer: an Abstimmung has none, and its
 directions do nothing (owner, 2026-12-17). The keys act as
@@ -825,20 +881,21 @@ with "Presenter hinzufügen":
   sequence again.
 
 While a Presenter-Buzzer is in the session, the Presenter-Zeile stands
-above the tabs on Sitzung, Ablauf and Geräte (owner, 2026-12-17): its
+at the bottom of Jetzt groß (owner, 2026-12-17, 2026-12-19): its
 figure in the double ring, its name where it fits, then each key that acts
 now with what it does. The big key does what the amber button of the hub
-does and carries that button's word: "Weiter" between rounds and after a
-round, "Stellen" on Ablauf, "Schließen" or "Auflösen" in an open round. For
+does, in the hub's own session Play, and carries its word: "Weiter"
+between rounds and after a round, "Stellen", "Schließen" or "Auflösen" in
+an open round. For
 example "Weiter", "Überspringen" and "Zurück" in Bereit with a flow,
 "Schließen", "Zurückziehen" and "Richtige" in an open Quizfrage. With the
 console connected it starts with "1 S HALTEN" and shows the held keys. A
-tap opens the sheet "Presenter-Buzzer". The hub button that does the same
-as the big key carries its mark. Each press lights the figure's ring and
+tap opens the sheet "Presenter-Buzzer". Play, or the hub button that does
+the same as the big key, carries its mark. Each press lights the figure's ring and
 the entry of that key for 1.5 s, so one press shows which buzzer is in the
-hand. A Tutor-Hub shows the main hub's line. On every page one button is
-filled in amber, the step that leads on; every other button is an option
-and outlined.
+hand. A Tutor-Hub shows the main hub's line. One button is filled in
+amber, the step that leads on (in the hub's own session Play); every other
+button is an option and outlined.
 
 Right after a device became the Presenter-Buzzer the hub opens the sheet
 "Presenter-Buzzer" (#620): the buzzer picture of #591 with every key lit and
@@ -873,7 +930,7 @@ asks the question offered or starts the kind of round offered, Left and
 Right offer another. After a press the other operators wait 1 s, and a
 press of the Presenter-Buzzer goes first. The header shows "WEITER: NAME"
 for 2 s. While operators may act, the hub shows the next
-question only by its category and number, on Sitzung and on Ablauf.
+question only by its category and number, in Jetzt and in Ablauf.
 
 Closing, the Auflösung, verdicts and the right answer of a spontaneous
 round stay with the hub and the Presenter-Buzzer. In Bereit an operator's
@@ -890,7 +947,7 @@ laptop the console reads the roles from the bridge (`player.set`,
 One hub leads, the others read along. Each hub has a role, kept over
 restarts. Set it in Einstellungen: the row "Rolle" has "Zum Tutor-Hub" (or
 "Zum Haupt-Hub") with what that role does below, and asks before it
-switches (#627). With a second main hub in reach, the Sitzung tab offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
+switches (#627). With a second main hub in reach, Jetzt offers "Tutor-Hub von …" and "Eigener Raum" ([Rooms](#rooms)),
 and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 
 | Role | What it does |
@@ -898,7 +955,7 @@ and a tutor hub without a main hub offers "Zum Haupt-Hub machen".
 | Haupt-Hub (main hub, the default) | starts the session, the quiz mode and the mesh analysis, takes the console's session, is the root of the mesh, writes the session log |
 | Tutor-Hub | shows the main hub's session live and sends its actions to the main hub |
 
-The role shows at first sight. A tutor hub draws its header and tab bar as
+The role shows at first sight. A tutor hub draws its header as
 a light band in the look's ink, with TUTOR on the session's colour at the
 left and the gear in ink. A main hub keeps the dark header.
 
@@ -922,12 +979,12 @@ block the change.
 
 ### At the tutor hub
 
-- The Sitzung tab and Geräte show the main hub's session: the round, its results, the
+- Jetzt and Geräte show the main hub's session: the round, its results, the
   members and, when the main hub has one, the round's question. After the
   members come the devices only the tutor hub hears. Anonymous devices come
   without name and figure, as on the main hub.
-- The header and tab bar are the light band of the tutor hub. Before the
-  main hub's session starts, the Sitzung tab shows the main hub's name.
+- The header is the light band of the tutor hub. Before the
+  main hub's session starts, Jetzt shows the main hub's name.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
   Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
@@ -952,19 +1009,19 @@ block the change.
     beside "Wer fehlt".
 - Light on or off for all, pairing and a device's equipment act from the
   tutor hub directly.
-- Geräte, Alle Geräte, Funknetz prüfen shows the mesh analysis the main hub runs; its tree
+- Geräte, Alle Geräte, Alle bedienen, Funknetz prüfen shows the mesh analysis the main hub runs; its tree
   shows on the main hub.
 
 ### Cases
 
 | Case | What the hubs do |
 |---|---|
-| Two main hubs in reach, no session, neither with a room of its own | neither starts a session, the quiz mode or the mesh analysis; the Sitzung tab names the other one and offers "Tutor-Hub von …" and "Eigener Raum" |
+| Two main hubs in reach, no session, neither with a room of its own | neither starts a session, the quiz mode or the mesh analysis; Jetzt names the other one and offers "Tutor-Hub von …" and "Eigener Raum" |
 | A second main hub comes into reach of a running session | the session goes on; the second hub starts none until one of them keeps its own room |
 | Two main hubs, one with its own room | each leads its own session in its own colour; neither starts the mesh analysis while the other is in reach |
 | Console at a tutor hub | `game session` and `mesh test` answer `hub_role` ([usb-link.md](usb-link.md#errors)); connect the console to the main hub |
 | Console at the main hub | the console leads, the tutor hub shows its session as on the main hub |
-| Tutor hub without a main hub in reach | The Sitzung tab shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
+| Tutor hub without a main hub in reach | Jetzt shows "Tutor-Hub allein" with "Zum Haupt-Hub machen" |
 | The main hub goes off or out of reach | after 5 s the tutor hub shows no session |
 | Outside a session | hubs hear each other in direct reach only; in a session the tutor hub follows the main hub anywhere in the mesh |
 
@@ -989,7 +1046,7 @@ wall.
 - **Which room a press joins.** A device collects the invites of 2.5 s:
   one heard straight from its hub wins over one passed on by other devices,
   then the stronger one. The last heard no longer decides.
-- **A second room.** With another main hub in reach, the Sitzung tab offers "Tutor-Hub
+- **A second room.** With another main hub in reach, Jetzt offers "Tutor-Hub
   von …" (same room: this hub becomes that hub's tutor hub and follows only
   it) and "Eigener Raum" (another room: this hub keeps its own room, kept
   over restarts, and takes a colour no other room in reach has). Hub, Rolle
@@ -1117,7 +1174,7 @@ events with devices that all look alike.
 
 1. "Figuren wählen" on the sheet "Sitzung". With Einstellungen > Figuren
    "Wählen" every session the hub starts begins with it.
-2. The Sitzung tab shows the card's figures (1 to the highest `nr`, at most 100) on a
+2. Jetzt shows the card's figures (1 to the highest `nr`, at most 100) on a
    grid. Each device has a frame on it in its colour mark, the colours its
    ring shows. A direction key moves the frame, Mitte takes the figure
    under it. A figure that belongs to another device is faded; the holder's
@@ -1155,7 +1212,7 @@ internet access on 2.4 GHz.
 
 The console's update for all devices updates the hub too when the hub is
 the bridge: the hub sends the update to the buzzers, restarts, installs its
-own file and restarts again. Until then the Sitzung tab shows "Update läuft" with the
+own file and restarts again. Until then Jetzt shows "Update läuft" with the
 download's progress, and the hub starts no session. The start for the
 update runs without the web interface; an update that ends without a new
 firmware restarts the hub into normal operation. Enter the hub's WiFi over USB with `config wifi`
@@ -1172,7 +1229,7 @@ two things on that cable:
 
 The hub keeps the card, so its quiz, groups and logs work with the laptop
 plugged in. To get the drive on the laptop, tap "An Laptop" beside
-"SD-Karte" in Einstellungen, or on the Sitzung tab outside a session. The
+"SD-Karte" in Einstellungen, or in Jetzt outside a session. The
 button shows while a computer is awake on the cable and the port has USB
 power (AXP2101, three readings in a row 0.5 s apart). The
 drive then belongs to the laptop, and the hub

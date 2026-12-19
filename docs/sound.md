@@ -161,7 +161,7 @@ explosions).
 - `fleet volume` (op 16, `level` 0-10, default 2): stored per device, also
   reaches devices in a session; a Buzzerboard bridge sets its own volume
   too. Devices without a sounder keep nothing. The hub sets it as the
-  standard Lautstärke of Alle Geräte or for one device under Mehr
+  standard Lautstärke of Alle bedienen or for one device under Mehr
   ([hub.md](hub.md#settings-for-all-devices)); each device reports its
   volume back in `FleetStatus` and `QuizStatus`.
 - `identify` from the hub plays `locate` for as long as the device blinks;

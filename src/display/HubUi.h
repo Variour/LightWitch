@@ -4896,9 +4896,9 @@ class HubUi {
     // Kachel Frage (owner, 2026-12-19, "Aktionen am Hub modular wählen"):
     // the upper part starts and names what the round becomes, in amber;
     // the darker part shows the rows with every value, a tap chooses.
-    // Antworten 2, 3, 4; Richtige Antworten 0 (Abstimmung), 1 or mehrere
-    // (Quizfrage), mehrere from 3 answers on; Stimmen 1 or kHubVotesEach
-    // (Stimmen verteilen), for 0 richtige only.
+    // Antworten 2, 3, 4; Richtige Antworten 0 (Abstimmung) or ab 1
+    // (Quizfrage, its right answers tapped during the question); Stimmen 1
+    // or kHubVotesEach (Stimmen verteilen), for 0 richtige only.
     static constexpr int16_t kQuestionTileH = 159;
     void _questionTile(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, bool add) {
         const int16_t mh = 40;
