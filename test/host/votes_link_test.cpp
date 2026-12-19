@@ -4,7 +4,7 @@
 // with `votes` per answer, null once it took them all back; an anonymous
 // round sends `answered` (devices with a vote) and, once closed, `tally`
 // lines with the votes per answer; the countdown runs; hello names
-// `votes`.
+// `votes`. The hub's view counts the votes per answer.
 // Build and run from the repository root (ArduinoJson 7 on the include path):
 //   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src
 //       test/host/votes_link_test.cpp -lmbedcrypto -o /tmp/vlt
@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "../../src/display/HubView.h"
 #include "../../src/game/Bridge.h"
 #include "../../src/game/Link.h"
 #include "../../src/game/Participant.h"
@@ -201,6 +202,14 @@ int main() {
     assert(has(values[0], "\"votes\":[1,0,0,0]") && !has(values[0], "\"v\":"));
     assert(has(values[2], "\"votes\":[2,0,0,1]") && has(values[2], "\"n\":4"));
     assert(r.p.confirmed());
+    // The hub's view: the votes per answer, the device counts once.
+    static display::HubView view;
+    view.fillSession(r.bridge, true, true, 0, r.now);
+    assert(view.type == RoundType::Votes && view.max == 3 && view.keyMask == 0x1E);
+    assert(view.counts[1] == 2 && view.counts[2] == 0 && view.counts[3] == 0 &&
+           view.counts[4] == 1);
+    assert(view.answered == 1 && view.valueCount == 0);
+    printf("  the hub counts the votes per answer\n");
     // The countdown runs in a votes round.
     r.cmd("{\"ns\":\"game\",\"cmd\":\"countdown\",\"id\":\"c\",\"ms\":10000}");
     assert(has(r.reply("c"), "\"ev\":\"countdown\""));

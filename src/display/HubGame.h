@@ -133,7 +133,8 @@ class HubGame : public game::Bridge::Listener {
                 // 2026-12-15: Zufallsfragen and own rounds mixed).
                 _quizPause(now);
                 return _queueRound((HubPreset)(c.a & kHubPresetMask), c.a & kHubAnonymous,
-                                   (uint8_t)c.b, now, c.a & kHubQuiz, c.a & kHubMulti);
+                                   (uint8_t)c.b, now, c.a & kHubQuiz, c.a & kHubMulti,
+                                   c.a & kHubVotes);
             case HubCmd::Kind::RoundClose:
                 if (_quizRoundOpen()) return _quizResolve(now);
                 // Melden ends with every hand down and the devices blank.
@@ -556,6 +557,7 @@ class HubGame : public game::Bridge::Listener {
     uint8_t _lastSeconds = 0;
     bool _lastQuiz = false;
     bool _lastMulti = false;
+    bool _lastVotes = false;  // Stimmen verteilen
 
     // The settings line (owner, 2026-12-15; HubView anonLevel, timeIdx,
     // share), for the session's rounds; the round itself keeps how it
@@ -593,6 +595,7 @@ class HubGame : public game::Bridge::Listener {
     uint8_t _pendingSeconds = 0;
     bool _pendingQuiz = false;   // a Quizfrage (HubView::roundQuiz)
     bool _pendingMulti = false;  // with mehrere richtige
+    bool _pendingVotes = false;  // Stimmen verteilen
 
     bool _pendingPick = false;  // the waiting round is a pick round
     bool _pendingIdle = false;  // the waiting round is idle (ready)
@@ -907,7 +910,9 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
-    static const char* _presetName(HubPreset p) {
+    // votes: Stimmen verteilen over the answers of p.
+    static const char* _presetName(HubPreset p, bool votes) {
+        if (votes) return "votes";
         switch (p) {
             case HubPreset::Race:
                 return "buzz";
@@ -941,7 +946,8 @@ class HubGame : public game::Bridge::Listener {
         game::setKeyColor(c.keyColor, (uint8_t)k, (uint8_t)col);
     }
 
-    game::Bridge::RoundCmd _preset(HubPreset p, bool anon) const {
+    // votes: Stimmen verteilen over the answers of p, kHubVotesEach each.
+    game::Bridge::RoundCmd _preset(HubPreset p, bool anon, bool votes = false) const {
         game::Bridge::RoundCmd c;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         do {
@@ -972,6 +978,10 @@ class HubGame : public game::Bridge::Listener {
                 if (p != HubPreset::YesNo) _key(c, game::Key::Right, game::Color::Blue);
                 _key(c, game::Key::Down, game::Color::Red);
                 if (p == HubPreset::Choice4) _key(c, game::Key::Left, game::Color::Yellow);
+                if (votes) {
+                    c.type = game::RoundType::Votes;
+                    c.max = kHubVotesEach;
+                }
                 break;
         }
         c.anonymous = anon && p != HubPreset::Race && p != HubPreset::Raise;
@@ -979,22 +989,26 @@ class HubGame : public game::Bridge::Listener {
     }
 
     void _queueRound(HubPreset p, bool anon, uint8_t seconds, uint32_t now, bool quiz = false,
-                     bool multi = false) {
+                     bool multi = false, bool votes = false) {
         if (!_session() || (uint8_t)p >= kHubPresetCount) return;
         if (p == HubPreset::Raise) seconds = 0;  // hands stay up until called on
         // Only a choice asks for its right answer; several from 3 answers on.
         quiz = quiz && _answers(p);
         multi = multi && quiz && _answers(p) >= 3;
+        // Stimmen verteilen: an Abstimmung with answers.
+        votes = votes && !quiz && _answers(p);
         _hasLast = true;
         _lastPreset = p;
         _lastAnon = anon;
         _lastSeconds = seconds;
         _lastQuiz = quiz;
         _lastMulti = multi;
+        _lastVotes = votes;
         _pendingQuiz = quiz;
         _pendingMulti = multi;
+        _pendingVotes = votes;
         _offerPreset = p;
-        _pendingCmd = _preset(p, anon);
+        _pendingCmd = _preset(p, anon, votes);
         _pendingPreset = p;
         _pendingSeconds = seconds;
         _pendingPick = false;
@@ -1039,7 +1053,8 @@ class HubGame : public game::Bridge::Listener {
 
     void _again(uint32_t now) {
         if (_hasLast)
-            _queueRound(_lastPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz, _lastMulti);
+            _queueRound(_lastPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz, _lastMulti,
+                        _lastVotes);
     }
 
     // ── Teacher device: the stages ───────────────────────────────────────────
@@ -1058,7 +1073,7 @@ class HubGame : public game::Bridge::Listener {
     void _openOffer(uint32_t now) {
         if (!_quizOn)
             return _queueRound(_offerPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz,
-                               _lastMulti);
+                               _lastMulti, _lastVotes);
         if (!_offered || _offerDirty) _quizOffer(0);
         if (_offered) _quizOpen(now);
     }
@@ -1326,17 +1341,19 @@ class HubGame : public game::Bridge::Listener {
         _roundPreset = _pendingPreset;
         _roundQuiz = _pendingQuiz;
         _roundMulti = _pendingMulti;
-        char extra[64] = "";
+        char extra[80] = "";
         size_t len = 0;
         if (uint8_t a = _answers(_pendingPreset))
             len += snprintf(extra + len, sizeof(extra) - len, ",\"answers\":%u", a);
         if (_pendingMulti) len += snprintf(extra + len, sizeof(extra) - len, ",\"multi\":true");
+        if (_pendingVotes)
+            len += snprintf(extra + len, sizeof(extra) - len, ",\"votes\":%u", kHubVotesEach);
         if (c.anonymous) len += snprintf(extra + len, sizeof(extra) - len, ",\"anonymous\":true");
         if (_pendingSeconds)
             snprintf(extra + len, sizeof(extra) - len, ",\"seconds\":%u", _pendingSeconds);
         _emit(
             "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"start\",\"round\":%u,\"preset\":\"%s\"%s}\n",
-            c.round, _presetName(_pendingPreset), extra);
+            c.round, _presetName(_pendingPreset, _pendingVotes), extra);
         _closeAt = 0;
         if (_pendingSeconds) {
             _closeAt = now + (uint32_t)_pendingSeconds * 1000;
@@ -1584,7 +1601,8 @@ class HubGame : public game::Bridge::Listener {
                 // In the running round only on: from now on the hub shows
                 // nobody's answer; off counts from the next round.
                 if (_anonRounds && open && !r.anonymous &&
-                    (r.type == game::RoundType::Choice || r.type == game::RoundType::Scale))
+                    (r.type == game::RoundType::Choice || r.type == game::RoundType::Scale ||
+                     r.type == game::RoundType::Votes))
                     _anonRound = r.id;
                 Logger::i("[hub] Anonym %u", (unsigned)value);
                 return;
@@ -1660,6 +1678,43 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
+    // Stimmen verteilen, anonymous and open (owner, 2026-12-19): new counts
+    // at most every kVotesShowMs, and only once kVotesShowPersons persons
+    // changed their votes since the counts shown, so the counts never show
+    // one person's votes. A Tutor-Hub gets the counts shown here.
+    static constexpr uint32_t kVotesShowMs = 5000;
+    static constexpr uint16_t kVotesShowPersons = 3;
+    mutable uint16_t _votesRound = 0;
+    mutable uint32_t _votesAt = 0;
+    mutable uint16_t _votesCounts[game::votes::kAnswers] = {};
+    // Per number its votes (the byte) when the counts were shown.
+    mutable uint8_t* _votesSeen = nullptr;
+    void _votesShown(HubView& v, const game::Bridge::RoundModel& r, uint32_t now) const {
+        const game::Bridge& b = _game->bridge();
+        if (!_votesSeen) _votesSeen = new (std::nothrow) uint8_t[game::kMaxNumber + 1];
+        if (r.id != _votesRound) {
+            _votesRound = r.id;
+            _votesAt = now;
+            memset(_votesCounts, 0, sizeof(_votesCounts));
+            if (_votesSeen) memset(_votesSeen, game::kNoValue, game::kMaxNumber + 1);
+        }
+        uint16_t changed = 0;
+        for (uint16_t n = 1; _votesSeen && n <= b.maxNumber() && n <= game::kMaxNumber; n++) {
+            const game::Bridge::Device* d = b.device(n);
+            if (!d || !d->macKnown || d->teacher) continue;
+            if ((d->hasValue ? d->value : game::kNoValue) != _votesSeen[n]) changed++;
+        }
+        if (changed >= kVotesShowPersons && now - _votesAt >= kVotesShowMs) {
+            for (uint8_t k = 0; k < game::votes::kAnswers; k++) _votesCounts[k] = v.counts[k + 1];
+            for (uint16_t n = 1; n <= b.maxNumber() && n <= game::kMaxNumber; n++) {
+                const game::Bridge::Device* d = b.device(n);
+                _votesSeen[n] = d && d->hasValue ? d->value : game::kNoValue;
+            }
+            _votesAt = now;
+        }
+        for (uint8_t k = 0; k < game::votes::kAnswers; k++) v.counts[k + 1] = _votesCounts[k];
+    }
+
     // The view's settings line, the hub's round and what only the hub knows
     // of its result and the scores.
     void _fillSettings(HubView& v, const game::Bridge::RoundModel& r) const {
@@ -1670,6 +1725,7 @@ class HubGame : public game::Bridge::Listener {
         v.lastPreset = _hasLast ? (uint8_t)_lastPreset : 0xFF;
         v.lastQuiz = _lastQuiz;
         v.lastMulti = _lastMulti;
+        v.lastVotes = _lastVotes;
         const bool mine = leads() && r.id && r.id == _presetRound;
         v.roundPreset = mine ? (uint8_t)_roundPreset : 0xFF;
         v.roundQuiz = mine && _roundQuiz;
@@ -1683,6 +1739,8 @@ class HubGame : public game::Bridge::Listener {
                 v.dev[i].outcome = 0;
             }
         }
+        if (v.anonymous && r.type == game::RoundType::Votes && r.phase == game::Phase::Open)
+            _votesShown(v, r, millis());
         const uint8_t here = r.correct ? 0 : _resolved(r);
         if (here) {
             v.rights = here;
@@ -2013,7 +2071,7 @@ class HubGame : public game::Bridge::Listener {
         if (step != kHubPlanRandom) {
             _quizPause(now);
             return _queueRound((HubPreset)(step & kHubPresetMask), _anonRounds, kHubTimes[_timeIdx],
-                               now, step & kHubQuiz, step & kHubMulti);
+                               now, step & kHubQuiz, step & kHubMulti, step & kHubVotes);
         }
         if (!_quizOn) {
             // The quiz for this one question: back to the session after it.

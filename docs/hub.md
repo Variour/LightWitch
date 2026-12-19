@@ -154,15 +154,19 @@ in every round, as in the bridge's lines.
    menu](#settings-menu)).
 3. "Aktion wählen" opens the tiles Frage, Skala (1 bis 10, 1 bis 5) and
    Hot Button (Schnellrunde, [Melden](#melden)) (owner, 2026-12-19). The
-   tile Frage has two rows, every value open: Antworten 2, 3 or 4 (2 are
-   up and down, 3 add right, 4 add left) and Richtige Antworten 0, 1 or
-   mehrere. Under each number of Richtige Antworten stands what it makes:
-   0 an Abstimmung, 1 and mehrere a Quizfrage. A tap picks the value; the
+   tile Frage has three rows, every value open: Antworten 2, 3 or 4 (2 are
+   up and down, 3 add right, 4 add left), Richtige Antworten 0, 1 or
+   mehrere, and Stimmen 1 or 3. Under each number of Richtige Antworten
+   stands what it makes: 0 an Abstimmung, 1 and mehrere a Quizfrage.
+   Stimmen 3 makes the Abstimmung [Stimmen verteilen](#stimmen-verteilen),
+   a dot per vote beside the number; with 1 or mehrere richtige the row is
+   greyed out. A tap picks the value; the
    upper part of the tile names the round it starts in amber
-   ("Abstimmung, 4 Antworten", "Quizfrage, Wahr/Falsch", with 2 Antworten
-   Ja / Nein or Wahr/Falsch) and starts it. Mehrere takes 3 or 4
+   ("Abstimmung, 4 Antworten", "Abstimmung, 4 Antworten, 3 Stimmen",
+   "Quizfrage, Wahr/Falsch", with 2 Antworten Ja / Nein or Wahr/Falsch)
+   and starts it. Mehrere takes 3 or 4
    Antworten; with 2 it is greyed out, and switching to 2 sets 1. The rows
-   keep the last choice; the first is 4 Antworten, 1 richtige. On Skala
+   keep the last choice; the first is 4 Antworten, 1 richtige, 1 Stimme. On Skala
    and Hot Button the arrows page through the variants and the name
    starts the variant shown; every start closes the sheet. "Zufallsfrage"
    asks a question from the SD card out of the allowed categories, its
@@ -216,7 +220,8 @@ in every round, as in the bridge's lines.
    the bar, "+3" in its last place when they do not fit; an anonymous
    round shows bars and numbers only (owner, 2026-12-17). An Abstimmung
    of the laptop looks the same once the console names it one (`hub
-   round`, see [usb-link.md](usb-link.md)). In a
+   round`, see [usb-link.md](usb-link.md)). [Stimmen
+   verteilen](#stimmen-verteilen) counts votes in its fields and bars. In a
    Schnellrunde the hub names the first one with the figure as soon as
    they press ("Löwe war zuerst"; an anonymous round says "Gedrückt!").
    After closing the figure stands in the ring with "Ist Wal
@@ -229,6 +234,36 @@ in every round, as in the bridge's lines.
    and names it on the button; the page of the session then has "Aktion"
    and "Weiter" in place of "Aktion wählen".
 
+### Stimmen verteilen
+
+An Abstimmung where every person has 3 votes and puts them on the
+answers, several on one answer too (owner, 2026-12-19, round type `votes`,
+see [usb-link.md](usb-link.md)). The hub starts it from the tile Frage
+with Richtige Antworten 0 and Stimmen 3; the number is fixed at the hub,
+the console and the [Buzzer API](buzzer-api/rounds.md) take 2 to 6.
+
+- The round's line reads "ABSTIMMUNG 3 Stimmen", the line below "20 von 27
+  Stimmen vergeben": the votes cast of all there are. The ring counts the
+  persons with one vote or more.
+- Each Antwortfeld counts the votes on it, and each vote is a figure in
+  it: two votes on Up put the figure there twice. The strip keeps those
+  without a vote.
+- Anonymous, the fields show counts only, every 5 s and only once 3
+  persons changed their votes since the counts shown, so the counts never
+  show one person's votes. A [Tutor-Hub](#at-the-tutor-hub) gets the counts the
+  main hub shows. The ring shows them in the answers' colours against all
+  votes there are.
+- Closed, the Ergebnisbalken count votes, the figures stand in them once
+  per vote, the share is of all votes cast.
+- Devices of an older firmware (capability `votes` missing, see
+  [compatibility.md](compatibility.md)) sit the round out; the line above
+  the buttons names them ("Nicht dabei, alte Firmware: Wal").
+- Zuletzt reads "22 Stimmen"; the steps in Ablauf and Nochmal keep the
+  votes ("Abstimmung, 3 Stimmen").
+- The [session log](#session-log) writes "Abstimmung (4), 3 Stimmen" as the
+  kind and "Hoch 9 | Rechts 6 | Runter 3 | Links 4 (22 von 27 Stimmen)" as
+  the result.
+
 ### Ablauf: the flow
 
 Ablauf plans what comes next (owner, 2026-12-15): one list that mixes
@@ -238,7 +273,7 @@ Zufallsfragen from the SD card and the hub's own rounds.
   the box under it names them with the level, its pencil changes them. The
   hub draws the question once it is first in the list.
 - "+ Eigene Frage" opens the tiles of "Aktion wählen" titled "In den
-  Ablauf": a tap puts the round shown at the end, the Frage with both of
+  Ablauf": a tap puts the round shown at the end, the Frage with all of
   its rows.
 - On top Ablauf shows the round running now with "Zur Runde", which shows
   it on Sitzung (owner, 2026-12-17), or the last one with "Nochmal". Below "Als Nächstes": the first step framed with "Stellen"; a

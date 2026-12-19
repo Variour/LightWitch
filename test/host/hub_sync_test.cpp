@@ -321,6 +321,33 @@ int main() {
         t.sync.fillView(vt, now);
         assert(!vt.multi && vt.marks == 1u << 2 && vt.phase == game::Phase::Open);
     }
+    // Stimmen verteilen: the votes per answer past 255, the votes each,
+    // Nochmal starts it again; the spread byte of a visible member.
+    {
+        const HubView keep = va;
+        va.type = game::RoundType::Votes;
+        va.roundQuiz = false;
+        va.roundPreset = (uint8_t)display::HubPreset::Choice4;
+        va.max = 6;
+        va.marks = 0;
+        va.counts[1] = 300;
+        va.counts[3] = 2;
+        const uint8_t spread[4] = {2, 0, 0, 1};
+        va.dev[0].value = game::votes::encode(spread);
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.type == game::RoundType::Votes && vt.max == 6);
+        assert(vt.counts[1] == 300 && vt.counts[3] == 2);
+        assert(vt.lastVotes && !vt.lastQuiz && vt.lastPreset == va.roundPreset);
+        assert(vt.dev[0].value == va.dev[0].value);
+        assert(!vt.presenter.choice);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.type == game::RoundType::Choice && !vt.lastVotes);
+    }
 
     // A member list cut short: only the whole entries count.
     {

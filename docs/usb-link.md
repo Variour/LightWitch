@@ -530,7 +530,7 @@ carry them out in the console.
 
 | Line | The hub |
 |---|---|
-| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers |
+| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers; `"votes":3` with the preset `votes` |
 | `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
 | `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round; `"correct":[1,3]` for several right answers |
 | `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
@@ -550,6 +550,7 @@ Presets of `did start`:
 | `choice`, `answers` 2 | Ja/Nein: Up green, Down red |
 | `choice`, `answers` 3 | Up green, Right blue, Down red |
 | `choice`, `answers` 4 | Up green, Right blue, Down red, Left yellow |
+| `votes`, `answers` 2-4, `votes` 3 | Stimmen verteilen over the answers of `choice` with the same `answers` and colours, 3 votes each (see "Votes rounds") |
 | `buzz` | race on the buzz key (white); never `anonymous` |
 | `raise` | Melden: race on the buzz key with `raise` (see "Melden"); never `anonymous`, no `seconds` |
 | `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
@@ -1142,6 +1143,7 @@ votes not given lapse. A poll: no `correct`, no points.
   the clock as in a `choice`. After the close the ring glows warm white as
   in a poll and the column keeps the own spread dimmed.
 - The devices never show a sum of the group.
+- A device whose capabilities lack `votes` sits the round out.
 - On the radio: `roundType` 6, `scaleMax` = votes per player, the spread as
   one byte in `QuizReport.value` and the echo
   ([mesh-compatibility.md](mesh-compatibility.md)).

@@ -320,6 +320,7 @@ struct HubView {
     uint8_t lastPreset = 0xFF;
     bool lastQuiz = false;
     bool lastMulti = false;
+    bool lastVotes = false;  // Stimmen verteilen
     // HubSrc of the round's result as it stands (HubLog).
     uint8_t resultSrc = 0;
     // Bedienen (#573, docs/glossary.md): who operates the hub's session
@@ -331,7 +332,8 @@ struct HubView {
     uint16_t operatedBy = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
-    uint16_t counts[kMaxValue + 1] = {};  // index = value
+    // index = value; Stimmen verteilen: the votes on answer 1-4
+    uint16_t counts[kMaxValue + 1] = {};
     uint32_t valueSum = 0;
     uint16_t valueCount = 0;
     uint16_t order[kOrder] = {};  // race: numbers by arrival
@@ -388,8 +390,8 @@ struct HubView {
     // (owner, 2026-12-15: in sight before Weiter); only on this hub.
     const QuizQuestion* nextQ = nullptr;
     // Regie (owner, 2026-12-15): the flow, Zufallsfragen and the hub's own
-    // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz | kHubMulti. Weiter and
-    // Stellen start the first one.
+    // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz | kHubMulti | kHubVotes.
+    // Weiter and Stellen start the first one.
     static constexpr uint8_t kPlanMax = 10;
     uint8_t plan[kPlanMax] = {};
     uint8_t planCount = 0;
@@ -603,7 +605,12 @@ struct HubView {
             if (value) answered++;
             if (value && !here) answeredAway++;
             if (d->avatar) picked++;
-            if (value && d->value <= kMaxValue) {
+            if (value && r.type == game::RoundType::Votes) {
+                // Stimmen verteilen: the votes on each answer.
+                uint8_t c[game::votes::kAnswers];
+                if (game::votes::decode(d->value, c))
+                    for (uint8_t k = 0; k < game::votes::kAnswers; k++) counts[k + 1] += c[k];
+            } else if (value && d->value <= kMaxValue) {
                 counts[d->value]++;
                 valueSum += d->value;
                 valueCount++;
@@ -686,8 +693,8 @@ struct HubCmd {
         SessionStart,
         SessionEnd,
         Login,       // a: 1 open, 0 close
-        RoundStart,  // a: HubPreset | kHubAnonymous | kHubQuiz | kHubMulti, b: seconds (0 = no
-                     // limit)
+        RoundStart,  // a: HubPreset | kHubAnonymous | kHubQuiz | kHubMulti | kHubVotes, b:
+                     // seconds (0 = no limit)
         RoundClose,
         Correct,  // a: value 1-5
         Verdict,  // a: 1 right, 0 wrong; b: number rated
@@ -806,7 +813,10 @@ static constexpr uint8_t kHubQuiz = 0x40;
 // With kHubQuiz: the Quizfrage takes several right answers (owner,
 // 2026-12-19, Kachel Frage, mehrere richtige), from 3 answers on.
 static constexpr uint8_t kHubMulti = 0x20;
-// Bit 0x10 stays free for Stimmen verteilen (a third row of the Frage).
+// Without kHubQuiz: Stimmen verteilen (owner, 2026-12-19), every player
+// spreads kHubVotesEach votes over the answers (row Stimmen of the Frage).
+static constexpr uint8_t kHubVotes = 0x10;
+static constexpr uint8_t kHubVotesEach = 3;  // the hub's Stimmen verteilen: 3 each
 static constexpr uint8_t kHubPresetMask = 0x0F;
 // HubView::plan, HubCmd PlanAdd: a Zufallsfrage from the allowed categories.
 static constexpr uint8_t kHubPlanRandom = 0xFF;

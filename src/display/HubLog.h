@@ -294,7 +294,7 @@ class HubLog {
         if (r.type == game::RoundType::Race && !r.raise) _trackRace(v);
         bool result = (r.type == game::RoundType::Choice && r.rights) ||
                       (r.type == game::RoundType::Race && r.decided) ||
-                      r.type == game::RoundType::Scale;
+                      r.type == game::RoundType::Scale || r.type == game::RoundType::Votes;
         if (result || (!r.written && now - r.closedAt >= kSettleMs)) _writeIfChanged(now);
     }
 
@@ -479,6 +479,13 @@ class HubLog {
             case game::RoundType::Letgo:
                 snprintf(out, len, "Loslassen");
                 return;
+            case game::RoundType::Votes:
+                // Stimmen verteilen: the answers and the votes each.
+                if (n == 2 && values[0] == 1 && values[1] == 3)
+                    snprintf(out, len, "Ja / Nein, %u Stimmen", r.max);
+                else
+                    snprintf(out, len, "Abstimmung (%u), %u Stimmen", n, r.max);
+                return;
             default:
                 snprintf(out, len, "Runde");
                 return;
@@ -493,11 +500,19 @@ class HubLog {
             if (at < len) at += snprintf(out + at, len - at, fmt, a...);
         };
         switch (r.type) {
-            case game::RoundType::Choice: {
+            case game::RoundType::Choice:
+            case game::RoundType::Votes: {
                 uint8_t values[5];
                 uint8_t n = _keys(r.keyMask, values);
-                for (uint8_t i = 0; i < n; i++)
+                uint32_t cast = 0;
+                for (uint8_t i = 0; i < n; i++) {
                     add("%s%s %u", i ? " | " : "", _dirName(values[i]), r.counts[values[i]]);
+                    cast += r.counts[values[i]];
+                }
+                // Stimmen verteilen: the votes cast of all there were.
+                if (r.type == game::RoundType::Votes)
+                    add(" (%lu von %lu Stimmen)", (unsigned long)cast,
+                        (unsigned long)r.present * r.max);
                 return;
             }
             case game::RoundType::Scale: {
