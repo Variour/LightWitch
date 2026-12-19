@@ -279,10 +279,17 @@ Ablauf plans what comes next (owner, 2026-12-15, 2026-12-19): a Zeitstrahl
 from left to right, with Zufallsfragen from the SD card and the hub's own
 rounds mixed.
 
+- Every card carries the symbol of its kind of round (owner, 2026-12-19):
+  a speech bubble for a Frage asked at the hub, its dots the answers in the
+  keys' colours; a die for a Zufallsfrage; bars for a Skala; a button for
+  Hot Button; a hand for Melden. What has a right answer (Quizfrage,
+  Zufallsfrage) carries a green tick, Stimmen verteilen a badge with three
+  dots. The same symbols stand in Zuletzt and on the tiles of "Aktion
+  wählen".
 - Left of the Jetzt-Marke stand the past rounds of the session as small
-  cards: their mark and their result ("5/9" right, or how many answered).
+  cards: their symbol and their result ("5/9" right, or how many answered).
   On the Marke stands the round running now as a card in Jetzt's blue: its
-  mark, its name and its steps Gestellt, Zu and, for a Quizfrage,
+  symbol, its name and its steps Gestellt, Zu and, for a Quizfrage,
   Aufgelöst; a tap on it makes Jetzt groß. Right of the Marke come the
   planned steps as cards, the next one first.
 - Schmal, Ablauf shows Play and right of it the Marke and the next cards.
@@ -296,7 +303,9 @@ rounds mixed.
   round at the end. The "+" right of the Marke puts a card in as the next
   one (sheet "Als Nächstes").
 - A tap on a planned card picks it: "Früher", "Später" and "Entfernen"
-  move it or take it out, "Als Nächstes" makes it the next one, "Ändern"
+  move it or take it out, "Als Nächstes" makes it the next one. Where a
+  card left, "Rückgängig" stands for 5 s and puts it back at its place with
+  its settings (owner, 2026-12-19); any other change of the list ends it. "Ändern"
   opens its sheet ("Karte ändern", "Karte 2 von 4") and replaces it in its
   place. A tap on a past round shows its result with "Nochmal als
   Nächstes" (a Zufallsfrage: "Zufallsfrage als Nächstes"), which plans the
@@ -305,7 +314,9 @@ rounds mixed.
   ("… anhängen", "… als Nächstes", "… übernehmen"); the sheet of "Aktion
   wählen" in Jetzt keeps the amber, so a planned card never looks like the
   round running. Its first line holds the card's own Anonym, Zeit and
-  Auflösung, each "wie vorher" until set; a tap steps through the values.
+  Auflösung, each "wie vorher" until set; a tap opens the same list as the
+  settings line in Jetzt, tagged "FÜR DIESE KARTE", with "Wie vorher"
+  first (owner, 2026-12-19).
   A card names its set values in the accent (schmal an accent dot). When it
   starts, its set values become the settings line's values, and the fields
   they changed carry a frame in the accent while its round shows; values
@@ -635,6 +646,9 @@ runs its quizzes, and the hub hides the quiz mode.
    the figures beside the answer, then in rows; right and left stand beside
    the ring with the answer below the key and the figures below it; "+3" in
    the last place when they do not fit. Anonymous rounds show counts only.
+   Jetzt names it "ZUFALLSFRAGE" with its category and counts it with the
+   other rounds ("Runde 3"); its one button is "Auflösen" (owner,
+   2026-12-19). "Zufallsquiz beenden" sits on the sheet "Sitzung" only.
 5. "Auflösen" closes the question and shows the right answer in green with
    its figures, the others fainter, the ring with how many were right, and
    the solution. Below it the hub shows the question it offers next, its

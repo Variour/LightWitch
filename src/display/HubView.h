@@ -782,7 +782,9 @@ struct HubCmd {
         Ready,
         // Regie's flow (HubView::plan): a: kHubPlanRandom or HubPreset |
         // kHubQuiz | kHubMulti | kHubVotes; b: bit 0 as the next step (else
-        // to the end), bits 8-15 the card's settings (HubFlow.h PlanSet).
+        // to the end), bits 1-4 one more than the place to put it back at
+        // (Rückgängig), bits 8-15 the card's settings (HubFlow.h PlanSet,
+        // PlanAddArg).
         PlanAdd,
         // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it, 3
         // to the front (Als Nächstes)

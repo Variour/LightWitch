@@ -109,6 +109,21 @@ int main() {
     }
     t.nowW = 0;
     assert(t.marker() == 94 && t.nextX(0) == 108);
+    // Rückgängig: a gap before step 1, the steps after it move on.
+    const int16_t x1 = t.nextX(1), end0 = t.end();
+    t.gapAt = 1;
+    t.gapW = 96;
+    assert(t.gapX() == x1 && t.nextX(0) == 108 && t.nextX(1) == x1 + 96 + 8);
+    assert(t.end() == end0 + 96 + 8);
+    for (int16_t sh = 0; sh <= t.maxShift(); sh += 40) {
+        const int16_t x = (int16_t)(t.gapX() - t.keepGap(sh));
+        assert(x >= 8 && x + 96 <= 312);
+    }
+    // After the last step.
+    t.gapAt = 3;
+    assert(t.gapX() == t.nextX(2) + t.nextWidth(2) + 8 && t.end() == t.gapX() + 96);
+    t.gapAt = 0xFF;
+    t.gapW = 0;
 
     printf("hub_zones_test: ok\n");
     return 0;

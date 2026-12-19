@@ -53,6 +53,22 @@ struct PlanSet {
     }
 };
 
+// HubCmd PlanAdd's b: bit 0 as the next step, bits 1-4 one more than the
+// place to put the step at (Rückgängig after Entfernen, owner, 2026-12-19),
+// bits 8-15 the card's settings.
+struct PlanAddArg {
+    static uint16_t make(uint8_t set, bool front, uint8_t at = 0xFF) {
+        return (uint16_t)((uint16_t)set << 8 | (at < 15 ? (at + 1) << 1 : 0) | (front ? 1 : 0));
+    }
+    static uint8_t set(uint16_t b) { return (uint8_t)(b >> 8); }
+    static bool front(uint16_t b) { return (b & 1) != 0; }
+    // The place, 0xFF: none (the end, or the front).
+    static uint8_t at(uint16_t b) {
+        const uint8_t a = (uint8_t)((b >> 1) & 0x0F);
+        return a ? (uint8_t)(a - 1) : 0xFF;
+    }
+};
+
 // The steps of the flow and their settings.
 template <uint8_t N>
 struct Flow {
@@ -61,19 +77,23 @@ struct Flow {
     uint8_t count = 0;
 
     // Into the flow: at the end, or as the next step (front).
-    bool add(uint8_t s, uint8_t st, bool front) {
+    bool add(uint8_t s, uint8_t st, bool front) { return insert(front ? 0 : count, s, st); }
+    // Into the flow at place i (at most the end).
+    bool insert(uint8_t i, uint8_t s, uint8_t st) {
         if (count >= N) return false;
-        if (front) {
-            memmove(step + 1, step, count);
-            memmove(set + 1, set, count);
-            step[0] = s;
-            set[0] = st;
-        } else {
-            step[count] = s;
-            set[count] = st;
-        }
+        if (i > count) i = count;
+        memmove(step + i + 1, step + i, count - i);
+        memmove(set + i + 1, set + i, count - i);
+        step[i] = s;
+        set[i] = st;
         count++;
         return true;
+    }
+    // HubCmd PlanAdd (PlanAddArg).
+    bool add(uint8_t s, uint16_t b) {
+        const uint8_t at = PlanAddArg::at(b);
+        return at != 0xFF ? insert(at, s, PlanAddArg::set(b))
+                          : add(s, PlanAddArg::set(b), PlanAddArg::front(b));
     }
     // how: 0 earlier, 1 later, 2 out of the flow, 3 to the front (Als
     // Nächstes). Returns where the step stands now (N when out or refused).

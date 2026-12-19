@@ -304,7 +304,7 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::None:
                 return;
             case HubCmd::Kind::PlanAdd:
-                return _planAdd(c.a, (uint8_t)(c.b >> 8), (c.b & 1) != 0);
+                return _planAdd(c.a, c.b);
             case HubCmd::Kind::PlanMove:
                 return _planMove(c.a, (uint8_t)c.b);
             case HubCmd::Kind::PlanGo:
@@ -2040,15 +2040,20 @@ class HubGame : public game::Bridge::Listener {
     // ── Regie's flow (owner, 2026-12-15) ─────────────────────────────────────
     // Zufallsfragen and the hub's own rounds mixed. A Zufallsfrage draws its
     // question once it is first, from the allowed categories.
-    // Into the flow with the card's settings (HubFlow.h PlanSet): at the
-    // end, or as the next step (the + at the Jetzt-Marke).
-    void _planAdd(uint8_t step, uint8_t set, bool front) {
+    // Into the flow with the card's settings (HubFlow.h PlanSet, b as
+    // PlanAddArg): at the end, as the next step (the + at the Jetzt-Marke)
+    // or back at its place (Rückgängig).
+    void _planAdd(uint8_t step, uint16_t b) {
         if (!_session() || !leads()) return;
         if (step != kHubPlanRandom && (step & kHubPresetMask) >= kHubPresetCount) return;
         if (step == kHubPlanRandom && (!_quiz || _quiz->state() != HubQuiz::State::Ready)) return;
+        const uint8_t set = PlanAddArg::set(b);
         if (!PlanSet::valid(set, sizeof(kHubTimes))) return;
-        if (!_flow.add(step, set, front)) return;
-        Logger::i("[hub] flow: +%u (%02x)%s, %u steps", step, set, front ? " next" : "",
+        if (!_flow.add(step, b)) return;
+        Logger::i("[hub] flow: +%u (%02x) at %u, %u steps", step, set,
+                  PlanAddArg::at(b) != 0xFF ? PlanAddArg::at(b)
+                  : PlanAddArg::front(b)    ? 0
+                                            : _flow.count - 1,
                   _flow.count);
     }
 

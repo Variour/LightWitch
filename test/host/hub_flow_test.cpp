@@ -65,6 +65,17 @@ int main() {
     assert(f.pop(s, st) && s == 20 && st == all);
     assert(f.pop(s, st) && s == 10 && !f.pop(s, st) && f.count == 0);
 
+    // Rückgängig: Entfernen, then back at its place with its settings.
+    assert(PlanAddArg::at(PlanAddArg::make(anon, false)) == 0xFF);
+    assert(PlanAddArg::front(PlanAddArg::make(0, true)));
+    const uint16_t back = PlanAddArg::make(all, false, 1);
+    assert(PlanAddArg::at(back) == 1 && PlanAddArg::set(back) == all && !PlanAddArg::front(back));
+    assert(f.add(1, 0, false) && f.add(2, all, false) && f.add(3, 0, false));
+    assert(f.move(1, 2) == 4 && f.count == 2 && f.step[1] == 3);
+    assert(f.add(2, back) && f.count == 3 && f.step[1] == 2 && f.set[1] == all && f.step[2] == 3);
+    // A place past the end: at the end.
+    assert(f.add(4, PlanAddArg::make(0, false, 9)) && f.step[3] == 4 && !f.add(5, back));
+
     printf("hub_flow_test: ok\n");
     return 0;
 }

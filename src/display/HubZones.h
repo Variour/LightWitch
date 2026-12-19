@@ -90,6 +90,10 @@ struct Timeline {
     int16_t nowW = 0;
     // Room for the + right of the Marke (Ablauf groß), 0 = none.
     int16_t plusW = 0;
+    // A gap before step gapAt (Rückgängig where a card left, owner,
+    // 2026-12-19), gapW wide; 0xFF = none.
+    uint8_t gapAt = 0xFF;
+    int16_t gapW = 0;
 
     // Where the Marke and each card sit before the shift.
     int16_t pastX(uint8_t i) const { return (int16_t)(kLeft + i * s.pastStep); }
@@ -104,12 +108,21 @@ struct Timeline {
     int16_t nextX(uint8_t j) const {
         int16_t x = after();
         for (uint8_t k = 0; k < j; k++) x = (int16_t)(x + nextWidth(k) + s.gap);
+        if (gapAt <= j) x = (int16_t)(x + gapW + s.gap);
+        return x;
+    }
+    // Where the gap starts.
+    int16_t gapX() const {
+        int16_t x = after();
+        for (uint8_t k = 0; k < gapAt && k < next; k++) x = (int16_t)(x + nextWidth(k) + s.gap);
         return x;
     }
     int16_t nextWidth(uint8_t j) const { return j == 0 ? s.firstW : s.nextW; }
     int16_t end() const {
-        return next ? (int16_t)(nextX((uint8_t)(next - 1)) + nextWidth((uint8_t)(next - 1)))
-                    : after();
+        int16_t e =
+            next ? (int16_t)(nextX((uint8_t)(next - 1)) + nextWidth((uint8_t)(next - 1))) : after();
+        if (gapAt != 0xFF && gapX() + gapW > e) e = (int16_t)(gapX() + gapW);
+        return e;
     }
 
     int16_t pageW() const { return (int16_t)(viewW - kPageLess); }
@@ -138,6 +151,14 @@ struct Timeline {
         }
         if (x - sh < kInset) return clamp(x - kInset);
         if (r - sh > viewW - kInset) return clamp(r - (viewW - kInset));
+        return clamp(sh);
+    }
+    // The nearest shift to sh that shows the gap whole.
+    int16_t keepGap(int16_t sh) const {
+        if (gapAt == 0xFF) return clamp(sh);
+        const int16_t x = gapX();
+        if (x - sh < kInset) return clamp(x - kInset);
+        if (x + gapW - sh > viewW - kInset) return clamp(x + gapW - (viewW - kInset));
         return clamp(sh);
     }
     // The nearest shift to sh that shows the card on the Marke whole.
