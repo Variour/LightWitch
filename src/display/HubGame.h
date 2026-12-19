@@ -7,6 +7,7 @@
 #include "../game/GameManager.h"
 #include "../mesh/MeshRoute.h"
 #include "HubDevices.h"
+#include "HubFlow.h"
 #include "HubGroups.h"
 #include "HubQuiz.h"
 #include "HubSessions.h"
@@ -303,11 +304,13 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::None:
                 return;
             case HubCmd::Kind::PlanAdd:
-                return _planAdd(c.a);
+                return _planAdd(c.a, (uint8_t)(c.b >> 8), (c.b & 1) != 0);
             case HubCmd::Kind::PlanMove:
                 return _planMove(c.a, (uint8_t)c.b);
             case HubCmd::Kind::PlanGo:
                 return _planGo(now);
+            case HubCmd::Kind::PlanEdit:
+                return _planEdit((uint8_t)(c.b & 0xFF), c.a, (uint8_t)(c.b >> 8));
         }
     }
 
@@ -456,8 +459,11 @@ class HubGame : public game::Bridge::Listener {
     bool _offered = false, _offerDirty = true;
     uint16_t _offerScans = 0;
     // Regie's flow (HubView::plan).
-    uint8_t _plan[HubView::kPlanMax] = {};
-    uint8_t _planCount = 0;
+    Flow<HubView::kPlanMax> _flow;
+    // The settings line fields the card of the running round set
+    // (PlanSet::kAnon ...), for the highlight; with the round they belong to.
+    uint8_t _setHi = 0;
+    uint16_t _setHiFrom = 0, _setHiRound = 0;
 
     // The hub's own rounds are counted 1, 2, 3 in the session (their ids are
     // random); stored with the session.
@@ -524,12 +530,12 @@ class HubGame : public game::Bridge::Listener {
                 c.stage = PresenterStage::Resolved;
                 break;
         }
-        const bool flow = _planCount && !(_quizOn && !_quizOnce);
+        const bool flow = _flow.count && !(_quizOn && !_quizOnce);
         c.ready = flow      ? PresenterReady::Flow
                   : _quizOn ? PresenterReady::Quiz
                             : PresenterReady::Offer;
         c.offer = (uint8_t)_offerPreset;
-        c.flowMore = _planCount > 1;
+        c.flowMore = _flow.count > 1;
         c.pending = _pending;
         if (_pending || r.type == game::RoundType::Idle) return c;
         c.raise = r.raise;
@@ -537,7 +543,7 @@ class HubGame : public game::Bridge::Listener {
         // An Abstimmung of the hub's own (Aktion wählen) has no right answer.
         c.vote = c.choice && r.id == _presetRound && !_roundQuiz;
         c.multi = c.choice && _multiRound(r);
-        c.marked = game::marksResolve(_marked(r), c.multi);
+        c.marked = game::marksResolve(_marked(r));
         c.catalog = _quizAsking();
         c.keyMask = r.keyMask;
         // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
@@ -1062,7 +1068,7 @@ class HubGame : public game::Bridge::Listener {
     // step, the Zufallsquiz's next question, else back to ready; a single
     // Zufallsfrage of the flow ends the quiz with it.
     void _teacherWeiter(uint32_t now) {
-        if (_planCount) return _planGo(now);
+        if (_flow.count) return _planGo(now);
         if (_quizOn && !_quizOnce) return _quizNext(now);
         _toReady(now, false);
         if (_quizOnce) _quizStop(now);
@@ -1433,17 +1439,15 @@ class HubGame : public game::Bridge::Listener {
     void _close(uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
-        // Mehrere richtige, closed without a result: Auflösen with the marks,
-        // from two on.
-        if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && _multiRound(r) &&
-            !_resolved(r) && game::marksResolve(_marked(r), true))
+        // Closed without a result but with marks: Auflösen with them.
+        if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && !_resolved(r) &&
+            game::marksResolve(_marked(r)))
             return _resolveMask(_marked(r), now);
         if (r.type == game::RoundType::Idle || r.phase == game::Phase::Closed) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.phase = game::Phase::Closed;
-        // Mehrere richtige with one mark closes without a result, the mark
-        // stays (_marksShown).
-        const uint8_t mark = game::marksResolve(_marked(r), _multiRound(r)) ? _marked(r) : 0;
+        // The marks resolve as the round closes.
+        const uint8_t mark = game::marksResolve(_marked(r)) ? _marked(r) : 0;
         // Nur am Hub: the buzzers get no right answer, the hub keeps it.
         const bool here = mark && _hereOnly(mark);
         c.correct = here ? 0 : game::correctOfMask(mark, c.multi);
@@ -1460,23 +1464,25 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // A right answer from the screen or the tutor hub: marked while the
-    // question is open, the result once it is closed. Mehrere richtige
-    // (owner, 2026-12-19): each tap turns its answer on and off, closed
-    // without a result as a mark, resolved in the result.
+    // question is open, the result once it is closed. One or more right
+    // answers (owner, 2026-12-19): each tap turns its answer on and off,
+    // closed without a result as a mark while there are marks, resolved in
+    // the result.
     void _setCorrect(uint8_t value, uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (!_pending && r.phase == game::Phase::Open) return _mark(value);
         const bool mine = leads() && !_pending && r.type == game::RoundType::Choice;
+        if (mine && !_quizAsking() && !_resolved(r) && _marked(r)) return _mark(value);
         const uint8_t bit = value >= 1 && value <= 5 ? (uint8_t)(1u << (value - 1)) : 0;
-        if (mine && _multiRound(r)) {
-            if (!_resolved(r)) return _mark(value);
+        // One or more right answers (owner, 2026-12-19): resolved, each tap
+        // adds its answer or takes it out, the last one out takes the
+        // Auflösung back (#589). A catalog question changes its one.
+        if (mine && !_quizAsking() && _resolved(r)) {
             if (!_answerOf(r, value)) return;
             const uint8_t rest = (uint8_t)(_resolved(r) ^ bit);
             return rest ? _resolveMask(rest, now) : _unresolve(now);
         }
-        // The right answer again takes the Auflösung back (#589); with a
-        // console the console's own way.
         if (mine && _resolved(r) == bit) return _unresolve(now);
         _correct(value, now);
     }
@@ -1491,7 +1497,7 @@ class HubGame : public game::Bridge::Listener {
         if (!leads() || _quizAsking() || !_answerOf(r, value)) return;
         const uint8_t was = _marked(r), bit = (uint8_t)(1u << (value - 1));
         _preRound = r.id;
-        _preMarks = _multiRound(r) ? (uint8_t)(was ^ bit) : was == bit ? 0 : bit;
+        _preMarks = (uint8_t)(was ^ bit);
         Logger::i("[hub] round %u: right answers marked 0x%02x", r.id, _preMarks);
     }
 
@@ -1504,7 +1510,7 @@ class HubGame : public game::Bridge::Listener {
     // closed until resolved.
     uint8_t _marksShown(const game::Bridge::RoundModel& r) const {
         if (r.phase == game::Phase::Open) return _marked(r);
-        return r.phase == game::Phase::Closed && _multiRound(r) && !_resolved(r) ? _marked(r) : 0;
+        return r.phase == game::Phase::Closed && !_resolved(r) ? _marked(r) : 0;
     }
 
     // The hub's own Quizfrage with mehrere richtige.
@@ -1875,7 +1881,7 @@ class HubGame : public game::Bridge::Listener {
     // the flow; not while the asked one is open.
     bool _wantOffer() const {
         return (_quizOn && !_quizOnce) ||
-               (_planCount && _plan[0] == kHubPlanRandom && _session() && leads());
+               (_flow.count && _flow.step[0] == kHubPlanRandom && _session() && leads());
     }
     bool _offerNow() const { return _wantOffer() && (!_quizRound || _quizPlayed); }
 
@@ -2001,8 +2007,22 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
+    // The highlight belongs to the round the card started, from its first
+    // moment until the next round or Weiter.
+    void _tickSetHi() {
+        if (!_setHi) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (!_setHiRound) {
+            if (!_pending && r.id != _setHiFrom && r.type != game::RoundType::Idle)
+                _setHiRound = r.id;
+            return;
+        }
+        if (r.id != _setHiRound || r.type == game::RoundType::Idle) _setHi = 0;
+    }
+
     void _tickQuiz(uint32_t now) {
-        if (_planCount && (!leads() || !_session())) _planCount = 0;
+        _tickSetHi();
+        if (_flow.count && (!leads() || !_session())) _flow.count = 0;
         if (!_quiz) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         bool open = _session() && r.type != game::RoundType::Idle && r.phase != game::Phase::Closed;
@@ -2020,57 +2040,70 @@ class HubGame : public game::Bridge::Listener {
     // ── Regie's flow (owner, 2026-12-15) ─────────────────────────────────────
     // Zufallsfragen and the hub's own rounds mixed. A Zufallsfrage draws its
     // question once it is first, from the allowed categories.
-    void _planAdd(uint8_t step) {
-        if (!_session() || !leads() || _planCount >= HubView::kPlanMax) return;
+    // Into the flow with the card's settings (HubFlow.h PlanSet): at the
+    // end, or as the next step (the + at the Jetzt-Marke).
+    void _planAdd(uint8_t step, uint8_t set, bool front) {
+        if (!_session() || !leads()) return;
         if (step != kHubPlanRandom && (step & kHubPresetMask) >= kHubPresetCount) return;
         if (step == kHubPlanRandom && (!_quiz || _quiz->state() != HubQuiz::State::Ready)) return;
-        _plan[_planCount++] = step;
-        Logger::i("[hub] flow: +%u, %u steps", step, _planCount);
+        if (!PlanSet::valid(set, sizeof(kHubTimes))) return;
+        if (!_flow.add(step, set, front)) return;
+        Logger::i("[hub] flow: +%u (%02x)%s, %u steps", step, set, front ? " next" : "",
+                  _flow.count);
     }
 
     void _planMove(uint8_t i, uint8_t how) {
-        if (i >= _planCount || !leads()) return;
-        if (how == 2) {
-            memmove(&_plan[i], &_plan[i + 1], _planCount - i - 1);
-            _planCount--;
+        if (!leads()) return;
+        _flow.move(i, how);
+    }
+
+    // Ändern (owner, 2026-12-19): the card takes another step in its place.
+    void _planEdit(uint8_t i, uint8_t step, uint8_t set) {
+        if (!leads() || i >= _flow.count) return;
+        if (step != kHubPlanRandom && (step & kHubPresetMask) >= kHubPresetCount) return;
+        if (step == kHubPlanRandom && step != _flow.step[i] &&
+            (!_quiz || _quiz->state() != HubQuiz::State::Ready))
             return;
-        }
-        const uint8_t j = how == 0 ? (uint8_t)(i - 1) : (uint8_t)(i + 1);
-        if ((how == 0 && i == 0) || j >= _planCount) return;
-        const uint8_t t = _plan[i];
-        _plan[i] = _plan[j];
-        _plan[j] = t;
+        if (!PlanSet::valid(set, sizeof(kHubTimes))) return;
+        // A Zufallsfrage made another step lets go of its question.
+        if (i == 0 && _flow.step[0] == kHubPlanRandom && step != kHubPlanRandom) _offerDirty = true;
+        _flow.edit(i, step, set);
+        Logger::i("[hub] flow: %u is %u (%02x)", i, step, set);
     }
 
     // Ready (_readyKey): Right moves "Als Nächstes" to the end of the flow,
     // Left brings the last step to the front.
     void _planTurn(bool skip) {
-        if (_planCount < 2 || !leads()) return;
-        const uint8_t n = _planCount;
-        uint8_t t;
-        if (skip) {
-            t = _plan[0];
-            memmove(&_plan[0], &_plan[1], n - 1);
-            _plan[n - 1] = t;
-        } else {
-            t = _plan[n - 1];
-            memmove(&_plan[1], &_plan[0], n - 1);
-            _plan[0] = t;
-        }
-        Logger::i("[hub] flow: %s, next %u", skip ? "skipped" : "back", _plan[0]);
+        if (_flow.count < 2 || !leads()) return;
+        _flow.turn(skip);
+        Logger::i("[hub] flow: %s, next %u", skip ? "skipped" : "back", _flow.step[0]);
+    }
+
+    // The card's settings become the settings line's (owner, 2026-12-19):
+    // a field it set overrides the line from now on, "wie vorher" keeps it.
+    void _planSettings(uint8_t set, uint32_t now) {
+        uint8_t level = _anonRounds ? (_secret ? 2 : 1) : 0, time = _timeIdx;
+        bool share = _share;
+        _setHi = PlanSet::apply(set, level, time, share);
+        if (_setHi & PlanSet::kAnon) _roundSet(0, level, now);
+        if (_setHi & PlanSet::kTime) _roundSet(1, time, now);
+        if (_setHi & PlanSet::kReveal) _roundSet(2, share ? 1 : 0, now);
     }
 
     // Weiter or Stellen: the first step starts and leaves the flow. Not
     // while a round is open.
     void _planGo(uint32_t now) {
-        if (!_planCount || !_session() || !leads() || _pending) return;
+        if (!_flow.count || !_session() || !leads() || _pending) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (r.type != game::RoundType::Idle && r.phase != game::Phase::Closed) return;
-        const uint8_t step = _plan[0];
+        const uint8_t step = _flow.step[0];
         if (step == kHubPlanRandom && !_offerNow()) return;
         if (step == kHubPlanRandom && (!_offered || _offerDirty) && !_quizOffer(0)) return;
-        memmove(&_plan[0], &_plan[1], _planCount - 1);
-        _planCount--;
+        uint8_t set = 0, first = 0;
+        _flow.pop(first, set);
+        _setHiFrom = r.id;
+        _setHiRound = 0;
+        _planSettings(set, now);
         if (step != kHubPlanRandom) {
             _quizPause(now);
             return _queueRound((HubPreset)(step & kHubPresetMask), _anonRounds, kHubTimes[_timeIdx],
@@ -2113,8 +2146,10 @@ class HubGame : public game::Bridge::Listener {
         }
         v.quizOn = _quizOn;
         v.quizOnce = _quizOnce;
-        v.planCount = _planCount;
-        memcpy(v.plan, _plan, _planCount);
+        v.planCount = _flow.count;
+        memcpy(v.plan, _flow.step, _flow.count);
+        memcpy(v.planSet, _flow.set, _flow.count);
+        v.setHi = _setHiRound ? _setHi : 0;
         v.quizLevel = (uint8_t)_quizLevel;
         v.quizCat = _quizCat;
         v.quizNo = _quizNo;

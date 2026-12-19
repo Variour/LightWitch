@@ -23,8 +23,8 @@ enum class PresenterDo : uint8_t {
     Close,      // as the hub's "Runde schließen": a Zufallsfrage resolves, Melden
                 // ends, a round with an answer marked right resolves
     Withdraw,   // the open round is taken back: it counts nowhere
-    Mark,       // open: that answer marked right, the same again takes it out; with
-                // mehrere richtige also closed without a result
+    Mark,       // open: that answer marked right, the same again takes it out; also
+                // closed without a result while answers are marked
     Reopen,     // closed: open again
     SetRight,   // closed: that answer is right
     Resolve,    // closed Zufallsfrage: the catalog's answer
@@ -61,7 +61,7 @@ struct PresenterCtx {
     // A Quizfrage with mehrere richtige (owner, 2026-12-19): each direction
     // turns its answer on and off; closed, Buzz resolves with the marks.
     bool multi = false;
-    bool marked = false;   // the marks resolve (game::marksResolve), not resolved yet
+    bool marked = false;   // answers marked right (game::marksResolve), not resolved yet
     bool catalog = false;  // the Zufallsfrage asked from the catalog
     bool pending = false;  // the round waits to start
     bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
@@ -105,9 +105,11 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
                                         : PresenterDo::None;
             if (k == Key::Buzz)
                 return c.catalog && c.choice ? PresenterDo::Resolve
-                       : c.multi && c.marked ? PresenterDo::Close
+                       : c.marked            ? PresenterDo::Close
                                              : PresenterDo::Weiter;
-            if (answer && c.multi) return PresenterDo::Mark;
+            // Marked during the question (owner, 2026-12-19): a direction
+            // turns its answer on and off until the Auflösung.
+            if (answer && (c.multi || c.marked)) return PresenterDo::Mark;
             return answer ? PresenterDo::SetRight : PresenterDo::None;
         case PresenterStage::Resolved:
             if (k == Key::Buzz) return PresenterDo::Weiter;

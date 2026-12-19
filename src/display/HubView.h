@@ -394,7 +394,13 @@ struct HubView {
     // Weiter and Stellen start the first one.
     static constexpr uint8_t kPlanMax = 10;
     uint8_t plan[kPlanMax] = {};
+    // Each card's Zeit, Anonym and Auflösung (HubFlow.h PlanSet, 0 = all
+    // wie vorher; owner, 2026-12-19).
+    uint8_t planSet[kPlanMax] = {};
     uint8_t planCount = 0;
+    // The settings line fields the card of the running round changed
+    // (PlanSet::kAnon | kTime | kReveal), marked while the round shows.
+    uint8_t setHi = 0;
     // The question the running round asks: the quiz mode's or the one the
     // console sent (`hub question`), nullptr = unknown.
     const QuizQuestion* roundQ = nullptr;
@@ -775,9 +781,11 @@ struct HubCmd {
         // one (Weiter without a flow in Regie).
         Ready,
         // Regie's flow (HubView::plan): a: kHubPlanRandom or HubPreset |
-        // kHubQuiz | kHubMulti, to the end of it.
+        // kHubQuiz | kHubMulti | kHubVotes; b: bit 0 as the next step (else
+        // to the end), bits 8-15 the card's settings (HubFlow.h PlanSet).
         PlanAdd,
-        // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it
+        // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it, 3
+        // to the front (Als Nächstes)
         PlanMove,
         // Weiter or Stellen: the flow's first step starts and leaves it.
         PlanGo,
@@ -787,6 +795,9 @@ struct HubCmd {
         // The same for one device (Gerät > Mehr): mac; a, b as AllSet
         // (Ladeziel 0 or 1).
         DevSet,
+        // Ändern (owner, 2026-12-19): a: the card's new step as in PlanAdd;
+        // b: bits 0-7 its index in HubView::plan, bits 8-15 its settings.
+        PlanEdit,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -810,8 +821,9 @@ static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymo
 // HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
 // an Abstimmung).
 static constexpr uint8_t kHubQuiz = 0x40;
-// With kHubQuiz: the Quizfrage takes several right answers (owner,
-// 2026-12-19, Kachel Frage, mehrere richtige), from 3 answers on.
+// With kHubQuiz: the Quizfrage takes several right answers. The hub's own
+// Quizfrage takes one or more anyway (owner, 2026-12-19) and no longer sets
+// it; a console or an older main hub still may.
 static constexpr uint8_t kHubMulti = 0x20;
 // Without kHubQuiz: Stimmen verteilen (owner, 2026-12-19), every player
 // spreads kHubVotesEach votes over the answers (row Stimmen of the Frage).
