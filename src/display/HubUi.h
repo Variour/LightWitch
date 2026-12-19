@@ -3736,7 +3736,7 @@ class HubUi {
             return false;
         }
         _cmdButton(x, y, w, h, "Nochmal", Btn::Secondary,
-                   _startCmd(v, (HubPreset)v.lastPreset, v.lastQuiz));
+                   _startCmd(v, (HubPreset)v.lastPreset, v.lastQuiz, v.lastMulti));
         return true;
     }
 
