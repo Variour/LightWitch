@@ -2492,6 +2492,7 @@ class HubUi {
                                   kRadius - kLine, fill);
         // The label keeps clear of the big key's mark (_tagRoom).
         const int16_t tw = w - _tagR;
+        _tagWas = _tagR > 0;
         _tagR = 0;
         // The biggest type the label fits in: head, label (tracked, then
         // not), small.
@@ -2511,12 +2512,13 @@ class HubUi {
     // 2026-12-19): _nowStep() draws Jetzt hidden with _stepCatch on, and
     // the first amber button keeps its words and its tap here. The caller
     // fills the tap's command through the pointer it gets back.
-    bool _stepCatch = false, _stepFound = false;
+    bool _stepCatch = false, _stepFound = false, _stepTag = false, _tagWas = false;
     Hit _stepHit = {};
     char _stepLabel[24] = "", _stepSub[32] = "";
     Hit* _keepStep(Hit* t, const char* label, const char* sub) {
         if (!_stepCatch || _stepFound || !t) return t;
         _stepFound = true;
+        _stepTag = _tagWas;
         _stepHit = *t;
         strlcpy(_stepLabel, label, sizeof(_stepLabel));
         strlcpy(_stepSub, sub ? sub : "", sizeof(_stepSub));
@@ -2525,6 +2527,7 @@ class HubUi {
 
     Hit* _cmdButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label, Btn style,
                     const HubCmd& c) {
+        if (style == Btn::Primary && _playHas(c)) style = Btn::Secondary;
         Hit* t = _button(x, y, w, h, label, style, Act::Cmd);
         if (t) t->cmd = c;
         return t;
@@ -2743,6 +2746,7 @@ class HubUi {
         const bool sheet =
             sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen || v.keyInDone;
         _zonesOn = !sheet;
+        _playOn = _zonesOn && v.session && v.leads && !v.console && v.role != game::kHubRoleTutor;
         _keepFlash(v);
         for (uint8_t i = 0; i < HubView::kMaxDevs; i++) _devAtX[i] = -1;
         for (uint8_t i = 0; i < 6; i++) _ansX[i] = -1;
@@ -2926,6 +2930,7 @@ class HubUi {
     // Jetzt groß by itself, nothing jumps back on a timer.
     static constexpr uint32_t kZoneMs = 300;
     bool _zonesOn = false;    // this frame shows the zones, no sheet over them
+    bool _playOn = false;     // and Play in Ablauf takes the step (_drawPlay)
     uint16_t _roundSeen = 0;  // the last round whose start made Jetzt groß
 
     void _makeBig(Zone z) {
@@ -2993,6 +2998,7 @@ class HubUi {
         else
             memcpy(box, fin, sizeof(box));
         const Colours keep = _c;
+        if (_playOn) _catchStep(v);
         for (uint8_t i = 0; i < kZones; i++) {
             const Zone z = (Zone)i;
             const ZoneBox& b = box[i];
@@ -3055,22 +3061,78 @@ class HubUi {
     // A small ring with how far the round is, what runs and where it
     // stands; at the right the one amber step of Jetzt groß (owner,
     // 2026-12-19), the same button with the same effect.
-    void _nowNarrow(const HubView& v) {
+    // ── Play (owner, 2026-12-19: "Weiter wie ein Play-Button unten in der
+    // Timeline") ──────────────────────────────────────────────────────────────
+    // In the hub's own session the step that leads on (Stellen, Schließen,
+    // Auflösen, Weiter) is amber only on Play at the bottom left of Ablauf,
+    // at the same place schmal and groß; Jetzt keeps it as an option in its
+    // frame.
+    static constexpr int16_t kPlayW = 72, kPlayH = 52;
+    static bool _flowCmd(const HubCmd& c) {
+        return c.kind == HubCmd::Kind::RoundClose || c.kind == HubCmd::Kind::PlanGo ||
+               c.kind == HubCmd::Kind::QuizNext || c.kind == HubCmd::Kind::Ready;
+    }
+    bool _playHas(const HubCmd& c) const { return _playOn && !_stepCatch && _flowCmd(c); }
+    bool _playReady() const {
+        return _stepFound && _stepHit.act == Act::Cmd && _flowCmd(_stepHit.cmd);
+    }
+    // Play's word: what its tap does now.
+    const char* _playWord() const {
+        if (strncmp(_stepLabel, "Auflösen", strlen("Auflösen")) == 0) return "Auflösen";
+        switch (_stepHit.cmd.kind) {
+            case HubCmd::Kind::RoundClose:
+                return strcmp(_stepLabel, "Beenden") == 0 ? "Beenden" : "Schließen";
+            case HubCmd::Kind::Ready:
+                return "Weiter";
+            default:
+                return strcmp(_stepLabel, "Weiter") == 0 ? "Weiter" : "Stellen";
+        }
+    }
+    void _drawPlay() {
+        const int16_t x = kPad, y = (int16_t)(_tabY - kPlayH - 8);
+        const bool on = _playReady();
+        const bool down = on && _pressed(x, y, kPlayW, kPlayH);
+        _frame->fillRoundRect(x, y, kPlayW, kPlayH, kRadius,
+                              !on    ? _c.line
+                              : down ? _c.text2
+                                     : _c.accent);
+        const uint16_t ink = on ? _c.ink : _c.muted;
+        _tri((float)(x + kPlayW / 2 + 2), (float)(y + 19), 1, 20, ink);
+        if (on) {
+            char w[16];
+            strlcpy(w, _playWord(), sizeof(w));
+            _fitText(kFontSmall, w, kPlayW - 6);
+            _textC(kFontSmall, x + kPlayW / 2, (int16_t)(y + kPlayH - 9), w, ink);
+            if (_stepTag) _bigKey((int16_t)(x + kPlayW - 11), (int16_t)(y + 11), 12);
+            if (Hit* t = _hit(x, y, kPlayW, kPlayH, _stepHit.act, _stepHit.a))
+                t->cmd = _stepHit.cmd;
+        }
+    }
+
+    // The one amber step of Jetzt groß: Jetzt drawn hidden, the first
+    // amber button keeps its words and its tap (_keepStep).
+    void _catchStep(const HubView& v) {
         const int16_t tabY = _tabY;
         const int16_t vx = _vx, vy = _vy, x0 = _v0x, y0 = _v0y, x1 = _v1x, y1 = _v1y;
         ZoneBox fin[kZones];
         ZoneLayout::boxes(Zone::Now, H, fin);
         _view(vx, vy, 0, 0, 0, 0);
         _tabY = (int16_t)(kBodyY + fin[(uint8_t)Zone::Now].h);
-        const uint8_t hits = _hitCount;
+        const uint8_t hits = _hitCount, swipes = _swipeCount;
         _stepCatch = true;
-        _stepFound = false;
+        _stepFound = _stepTag = false;
         _drawLive(v);
         _stepCatch = false;
         _hitCount = hits;
+        _swipeCount = swipes;
         _view(vx, vy, x0, y0, x1, y1);
         _tabY = tabY;
+    }
 
+    void _nowNarrow(const HubView& v) {
+        // With Play in Ablauf the step is there (owner, 2026-12-19).
+        if (!_playOn) _catchStep(v);
+        const bool button = _stepFound && !_playOn;
         char title[40], sub[40];
         float frac = 0;
         uint16_t ink = _c.text;
@@ -3079,7 +3141,7 @@ class HubUi {
         const int16_t r = 20, cx = kPad + r;
         for (uint8_t a = 0; a < 6; a++) _ansAt(a, cx, cy);
         _arc(cx, cy, r, r - 5, frac, ink, _c.line);
-        const int16_t bw = _stepFound ? 124 : 0, bx = (int16_t)(W - kPad - bw);
+        const int16_t bw = button ? 124 : 0, bx = (int16_t)(W - kPad - bw);
         const int16_t tx = (int16_t)(cx + r + 10), tw = (int16_t)((bw ? bx - 8 : W - kPad) - tx);
         char up[40];
         _upper(title, up, sizeof(up));
@@ -3087,7 +3149,7 @@ class HubUi {
         _label(tx, (int16_t)(cy - 5), up, _c.text2);
         _fitText(kFontBodyBold, sub, tw);
         _textL(kFontBodyBold, tx, (int16_t)(cy + 16), sub, _c.text);
-        if (!_stepFound) return;
+        if (!button) return;
         const int16_t bh = 44, by = (int16_t)(cy - bh / 2);
         const bool down = _pressed(bx, by, bw, bh);
         _frame->fillRoundRect(bx, by, bw, bh, kRadius, down ? _c.text2 : _c.accent);
@@ -3348,11 +3410,16 @@ class HubUi {
             strlcpy(buf, quiz ? "Zufallsquiz" : "", sizeof(buf));
         _textR(kFontSmall, W - kPad, ly, buf, _c.muted);
 
+        // Schmal the Zeitstrahl starts right of Play.
+        const int16_t lx = _playOn && !big ? (int16_t)(kPad + kPlayW + 6) : 0;
+        const int16_t vx = _vx, vy = _vy, x0 = _v0x, y0 = _v0y, x1 = _v1x, y1 = _v1y;
+        if (lx) _view((int16_t)(vx + lx), vy, x0 > vx + lx ? x0 : (int16_t)(vx + lx), y0, x1, y1);
+        const int16_t vw = (int16_t)(W - lx);
         Timeline& tl = _tl;
         tl.s = big ? Timeline::Sizes{36, 40, 200, 128, 8} : Timeline::Sizes{32, 36, 116, 100, 6};
         tl.past = _pastCount;
         tl.next = steps;
-        tl.viewW = W;
+        tl.viewW = vw;
         int16_t sh = big && _tlShift >= 0 ? tl.clamp(_tlShift) : tl.anchor();
         if (steps && (!big || _tlShift < 0)) sh = tl.keep(0, sh);
         if (big && _planSel < steps) sh = tl.keep(_planSel, sh);
@@ -3360,21 +3427,21 @@ class HubUi {
         const int16_t cy0 = (int16_t)(top + (big ? 32 : 20)), ch = big ? 150 : 48;
         const int16_t axis = (int16_t)(cy0 + ch + (big ? 10 : 5));
         if (big) _swipeArea(0, cy0, W, (int16_t)(axis + 8 - cy0), Swipe::Flow);
-        _hline(0, axis, W, _c.line2);
+        _hline(0, axis, vw, _c.line2);
         const bool running = v.type != game::RoundType::Idle && v.type != game::RoundType::Move &&
                              v.phase != game::Phase::Closed;
 
         // Past rounds, oldest at the left.
         for (uint8_t i = 0; i < _pastCount; i++) {
             const int16_t x = (int16_t)(tl.pastX(i) - sh), w = tl.s.pastW;
-            if (x + w < 0 || x >= W) continue;
+            if (x + w < 0 || x >= vw) continue;
             _pastCard(_past[i], x, cy0, w, big ? 64 : ch, big);
             _disc((int16_t)(x + w / 2), axis, 2, _c.line2);
         }
         // The Jetzt-Marke: a bar in amber, a disc on the line; a round that
         // runs fills it.
         const int16_t mx = (int16_t)(tl.marker() - sh);
-        if (mx > -8 && mx < W + 8) {
+        if (mx > -8 && mx < vw + 8) {
             _fill((int16_t)(mx - 1), (int16_t)(cy0 - 4), 3, (int16_t)(axis - cy0 + 4), _c.accent);
             _disc(mx, axis, running ? 7 : 5, _c.accent);
             if (running) _disc(mx, axis, 3, _c.bg);
@@ -3392,11 +3459,15 @@ class HubUi {
         }
         for (uint8_t j = 0; j < steps; j++) {
             const int16_t x = (int16_t)(tl.nextX(j) - sh), w = tl.nextWidth(j);
-            if (x + w < 0 || x >= W) continue;
+            if (x + w < 0 || x >= vw) continue;
             _stepCard(v, j, x, cy0, w, big && j ? 72 : ch, big, running);
             _disc((int16_t)(x + w / 2), axis, 3, j == 0 ? _c.accent : _c.text2);
         }
-        if (!big) return;
+        if (lx) _view(vx, vy, x0, y0, x1, y1);
+        if (!big) {
+            if (_playOn) _drawPlay();
+            return;
+        }
         _dots((int16_t)(axis + 16), tl.dot(sh), tl.dots(), Act::TlPage, true);
 
         // Below: the moves of the card picked, else adding to the flow.
@@ -3421,7 +3492,10 @@ class HubUi {
                     "+ Eigene Frage", can ? Btn::Secondary : Btn::Off, Act::Sheet,
                     (uint8_t)Sheet::PlanPick);
         }
-        _catBox(v, kPad, (int16_t)(by + bh + 6), W - 2 * kPad, 44);
+        // Play at the bottom left, the Kategorien beside it.
+        const int16_t cx = _playOn ? (int16_t)(kPad + kPlayW + 6) : kPad;
+        _catBox(v, cx, (int16_t)(by + bh + 6), (int16_t)(W - kPad - cx), 44);
+        if (_playOn) _drawPlay();
     }
 
     // A past round: its mark, below how it went (right of all, or the
@@ -3460,7 +3534,9 @@ class HubUi {
             strlcpy(l1, "Zufallsfrage", sizeof(l1));
             strlcpy(l2, v.nextQ ? v.nextQ->category : "", sizeof(l2));
         }
-        const bool down = big && v.planCount && _pressed(x, y, w, big && !j ? h - 44 : h);
+        // With Play the first card keeps only Überspringen for a Zufallsfrage.
+        const int16_t foot = big && !j && (!_playOn || random) ? 44 : 0;
+        const bool down = big && v.planCount && _pressed(x, y, w, (int16_t)(h - foot));
         _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line : _c.panel);
         if (sel)
             _frameRect(x, y, w, h, _c.text);
@@ -3485,7 +3561,7 @@ class HubUi {
         _fitText(kFontSmall, l2, w - (big ? 20 : 12));
         _textL(kFontSmall, (int16_t)(x + (big ? 10 : 6)), (int16_t)(y + (big ? 48 : 38)), l2,
                _c.text2);
-        if (v.planCount && big) _hit(x, y, w, (int16_t)(j ? h : h - 44), Act::PlanSel, j);
+        if (v.planCount && big) _hit(x, y, w, (int16_t)(h - foot), Act::PlanSel, j);
         if (!big || j != 0) return;
         // The question of a Zufallsfrage, then Überspringen and Stellen.
         const int16_t qy = (int16_t)(y + 56), by = (int16_t)(y + h - 38), bh = 32;
@@ -3509,6 +3585,12 @@ class HubUi {
         const HubCmd cmd = _cmd(v.planCount ? HubCmd::Kind::PlanGo : HubCmd::Kind::QuizNext);
         const PresenterDo pd = v.planCount ? PresenterDo::PlanGo : PresenterDo::Offer;
         int16_t sx = (int16_t)(x + 6), sw = (int16_t)(w - 12);
+        if (_playOn) {
+            if (random)
+                _cmdButton(sx, by, sw, bh, "Überspringen", v.nextQ ? Btn::Secondary : Btn::Off,
+                           _cmd(HubCmd::Kind::QuizSkip));
+            return;
+        }
         if (random) {
             const int16_t kw = 98;
             _cmdButton((int16_t)(x + 6), by, kw, bh, "Überspringen",
@@ -4834,19 +4916,29 @@ class HubUi {
     // "Weiter" with the flow's first step beside it in small type.
     void _nextButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
                      const char* label, const HubCmd& c) {
+        // With Play in Ablauf an option in Jetzt, in its frame.
+        const bool quiet = _playHas(c);
+        const int16_t tagR = _tagR;
         const bool down = _pressed(x, y, w, h);
-        _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.text2 : _c.accent);
+        Hit* t = nullptr;
+        if (quiet)
+            t = _button(x, y, w, h, "", Btn::Secondary, Act::Cmd);
+        else
+            _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.text2 : _c.accent);
+        _tagR = 0;
+        const uint16_t ink = quiet ? _c.text : _c.ink;
         const int16_t lw =
-            _textL(kFontHead, x + 12, y + (h + AaText::capHeight(kFontHead)) / 2, label, _c.ink);
+            _textL(kFontHead, x + 12, y + (h + AaText::capHeight(kFontHead)) / 2, label, ink);
         char l1[32], l2[32];
         _stepText(v, 0, l1, l2, sizeof(l1));
-        const int16_t tx = x + 12 + lw + 10, tw = x + w - 8 - _tagR - tx;
-        _tagR = 0;
+        const int16_t tx = x + 12 + lw + 10, tw = x + w - 8 - tagR - tx;
         _fitText(kFontSmall, l1, tw);
         _fitText(kFontSmall, l2, tw);
-        _textL(kFontSmall, tx, y + h / 2 - 2, l1, _c.ink);
-        _textL(kFontSmall, tx, y + h / 2 + 14, l2, _c.ink);
-        if (Hit* t = _keepStep(_hit(x, y, w, h, Act::Cmd), label, l1)) t->cmd = c;
+        _textL(kFontSmall, tx, y + h / 2 - 2, l1, ink);
+        _textL(kFontSmall, tx, y + h / 2 + 14, l2, quiet ? _c.text2 : _c.ink);
+        _tagWas = tagR > 0;
+        if (!quiet) t = _keepStep(_hit(x, y, w, h, Act::Cmd), label, l1);
+        if (t) t->cmd = c;
     }
 
     // What the last round of the hub gave, in one line.
@@ -9791,10 +9883,14 @@ class HubUi {
     }
     // Room at the right of the next button for the big key's mark.
     int16_t _tagR = 0;
-    void _tagRoom(const HubView& v, PresenterDo d) { _tagR = _buzzSame(v, d) ? 26 : 0; }
+    // With Play in Ablauf the big key's mark is on Play (_drawPlay).
+    bool _playTakes() const { return _playOn && !_stepCatch; }
+    void _tagRoom(const HubView& v, PresenterDo d) {
+        _tagR = !_playTakes() && _buzzSame(v, d) ? 26 : 0;
+    }
     // The big key's mark on such a button.
     void _buzzTag(const HubView& v, PresenterDo d, int16_t x, int16_t y, int16_t w, int16_t h) {
-        if (_buzzSame(v, d)) _bigKey(x + w - 18, y + h / 2, 18);
+        if (!_playTakes() && _buzzSame(v, d)) _bigKey(x + w - 18, y + h / 2, 18);
     }
 
     // Presenter-Buzzer (owner, 2026-12-16, #620): what its keys do, with the
