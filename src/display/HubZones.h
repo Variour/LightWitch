@@ -127,11 +127,17 @@ struct Timeline {
     }
     // One page on (step 1) or back (-1) from shift sh.
     int16_t page(int16_t sh, int8_t step) const { return clamp(sh + (int32_t)step * pageW()); }
-    // The shift nearest to sh that shows next step j whole.
+    // The shift nearest to sh that shows next step j whole; the first step
+    // with the Marke and its + where both fit.
     int16_t keep(uint8_t j, int16_t sh) const {
-        const int16_t x = nextX(j), w = nextWidth(j);
+        int16_t x = nextX(j);
+        const int16_t r = (int16_t)(x + nextWidth(j));
+        if (j == 0) {
+            const int16_t m = (int16_t)(nowW ? nowX() : marker() - 6);
+            if (r - m <= viewW - 2 * kInset) x = m;
+        }
         if (x - sh < kInset) return clamp(x - kInset);
-        if (x + w - sh > viewW - kInset) return clamp(x + w - (viewW - kInset));
+        if (r - sh > viewW - kInset) return clamp(r - (viewW - kInset));
         return clamp(sh);
     }
     // The nearest shift to sh that shows the card on the Marke whole.

@@ -76,6 +76,14 @@ int main() {
             assert(x >= 8 && x + t.nextWidth(j) <= 312);
         }
     assert(t.keep(0, 0) == 0);
+    // The first step brings the Marke and its + along.
+    t.plusW = 32;
+    for (int16_t sh = 0; sh <= t.maxShift(); sh += 50) {
+        const int16_t k = t.keep(0, sh);
+        assert(t.marker() - k >= 8 && t.plusX() - 16 - k >= 0);
+        assert(t.nextX(0) + t.nextWidth(0) - k <= 312);
+    }
+    t.plusW = 0;
     // 12 past rounds: the start shows three before the Marke; older ones
     // lie to the left.
     t.past = 12;
