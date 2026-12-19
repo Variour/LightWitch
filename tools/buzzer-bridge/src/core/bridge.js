@@ -1505,6 +1505,7 @@ export class BridgeCore extends Emitter {
           preset: ev.preset,
           ...(answers ? { answers } : {}),
           ...(ev.anonymous === true ? { anonymous: true } : {}),
+          ...(ev.multi === true && answers ? { multi: true } : {}),
           ...(isInt(ev.seconds) && ev.seconds > 0 ? { seconds: ev.seconds } : {}),
         });
         break;

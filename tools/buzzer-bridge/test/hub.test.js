@@ -140,6 +140,18 @@ test('hub did start: the hub round runs, a join from the hub is admitted with lo
   assert.ok(!t.players().some((p) => p.number === 4), 'without hub: not with login closed');
 });
 
+test('hub did start with multi, then correct as a list: several right answers', async () => {
+  const t = await withPlayers();
+  t.push(hub({ did: 'start', round: 7003, preset: 'choice', answers: 4, multi: true }), { ns: 'game', ev: 'state', round: 7003, seq: 1, type: 'choice', phase: 'open', changed: true, sinceOpenMs: 0, closedAtMs: null });
+  await t.tick(50);
+  assert.deepEqual(t.events('hub.action').at(-1), { action: 'start', done: true, round: 7003, preset: 'choice', answers: ['up', 'right', 'down', 'left'], multi: true });
+  t.push(hub({ did: 'correct', round: 7003, correct: [1, 3] }));
+  await t.tick(50);
+  assert.deepEqual(t.events('hub.action').at(-1), { action: 'correct', done: true, round: 7003, correct: [1, 3] });
+  const st = t.events('round.state').at(-1);
+  assert.deepEqual([st.phase, st.correct], ['closed', [1, 3]]);
+});
+
 // The hub as the bridge: catalog questions for its log, the group picked at
 // the hub (namespace `hub`).
 test('hub.question goes to a hub within 512 bytes; the group in bridge.status follows the hub', async () => {
