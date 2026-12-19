@@ -141,9 +141,11 @@ inline Rgb colorRgb(Color c) {
 }
 
 // owner (2026-11-10): a wrong or lost answer is no punishment: the device
-// shows it in an orange red at half the brightness of the green of a right
-// one (the console's screen takes the same colour).
-static constexpr Rgb kWrongRgb = {128, 40, 0};
+// shows it in an orange red, kWrongFullRgb, one stage below the green of a
+// right one (owner, 2026-12-19: "half as bright" is one stage lower), so at
+// Aktiv (led/Brightness.h kActive).
+static constexpr Rgb kWrongFullRgb = {255, 80, 0};
+static constexpr Rgb kWrongRgb = {77, 24, 0};
 // Owner (2026-11-18, SYSTEM.md v7): the ring after closing, and of a round
 // without an answer at the resolution.
 static constexpr Rgb kWarmWhiteRgb = {255, 170, 90};

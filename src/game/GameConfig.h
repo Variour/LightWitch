@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "../led/Brightness.h"
+
 // Every tunable of the game session module in one place. Values marked
 // "fixed v0" come from the round format's "Feste Werte in v0" list or the
 // gateway protocol; "proposal N" refers to item N of the round format's
@@ -358,16 +360,51 @@ static constexpr uint8_t kCentreCount = 1;
 static constexpr uint8_t kCentreLeds[kCentreCount] = {kLedEnter};
 #endif
 
-// Brightness levels ("hell", "gedimmt" ~20 %, "schwach" ~5 %). The light's
-// brightness clamp and the driver's current budget still apply on top.
-static constexpr uint8_t kLevelBright = 255;
-static constexpr uint8_t kLevelDimmed = 51;
-static constexpr uint8_t kLevelFaint = 13;
+// Zones of the brightness model (led/Brightness.h): the column, the ring,
+// the four direction keys, the centre key's LEDs and the status dot (rev 1:
+// the window LED in the big button).
+enum class LightZone : uint8_t { Column, Ring, Directions, Centre, Dot };
+static constexpr uint8_t kLightZones = 5;
+// Their names on the USB link (docs/glossary.md, Lichtzone).
+static constexpr const char* kLightZoneNames[kLightZones] = {"column", "ring", "directions",
+                                                             "enter", "dot"};
+
+// The zone of chain LED `led`.
+constexpr LightZone lightZone(uint16_t led) {
+    return led >= kScoreFirst && led < kScoreFirst + kScoreCount ? LightZone::Column
+           : led == kStatusDot                                   ? LightZone::Dot
+           : led == kLedEnter || led == kLedEnterTwin            ? LightZone::Centre
+           : led == kLedUp || led == kLedDown || led == kLedLeft || led == kLedRight
+               ? LightZone::Directions
+               : LightZone::Ring;
+}
+
+// Zone gains, kLightZones order (255 = x1.0): how bright each zone shows the
+// same stage, so a stage looks alike in every zone. Set by eye once per
+// revision in its case with the brightness test picture (USB `test light`,
+// docs/usb-link.md); the zone that looks darkest at full brightness keeps
+// 255. Not measured yet: every zone 255. Rev 2 has no case yet and takes rev
+// 1's values (owner, 2026-12-17: the decisions of V1 hold roughly).
+#if defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2
+static constexpr uint8_t kZoneGain[kLightZones] = {255, 255, 255, 255, 255};
+#else
+static constexpr uint8_t kZoneGain[kLightZones] = {255, 255, 255, 255, 255};
+#endif
+
+// The stages of every drawing (owner, 2026-12-19, led/Brightness.h): Aus,
+// Grund, Aktiv, Highlight. Each role below is one of them; a pulse or wave
+// runs between two neighbouring stages, and "half as bright" is one stage
+// lower. The device brightness, the zone gains and the floors of each stage
+// apply at the output (GameManager, LightLevel.h). The light's brightness
+// clamp and the driver's current budget still apply on top.
+static constexpr uint8_t kLevelBright = brightness::kHighlight;
+static constexpr uint8_t kLevelDimmed = brightness::kActive;
+static constexpr uint8_t kLevelFaint = brightness::kBase;
 // owner (2026-11-14, farben-standard "Aufglimmen"): a dark key pressed, or the
-// buzz key while the ring is dark, glows white at kLevelGlow (~12 %) for
+// buzz key while the ring is dark, glows white at kLevelGlow (Aktiv) for
 // kGlowMs and goes dark again; the press counts for nothing. The device shows
 // it is on and that the key does nothing right now.
-static constexpr uint8_t kLevelGlow = 31;
+static constexpr uint8_t kLevelGlow = brightness::kActive;
 static constexpr uint32_t kGlowMs = 350;
 // owner (2026-12-15, Video begleiten): in a scene round of presses (link
 // `show` over the move rule `log`) the device is in state `chosen` for
@@ -380,17 +417,17 @@ static constexpr uint32_t kPressShownMs = 600;
 // the same brightness (showLevel(), config/LightLevel.h).
 static constexpr uint8_t kLevelShowMin = 2;
 // owner (2026-11-10): in an open round the keys that take an answer glow
-// white at kLevelFree (40 %): the choice answers, Up and Down of a scale,
+// white at kLevelFree (Aktiv): the choice answers, Up and Down of a scale,
 // the buzzer ring of a race. The chosen answer shows steady white at
 // kLevelBright until the bridge confirms it, then pulses once per
 // kPulsePeriodMs between white and its direction colour, while the other
 // answer keys stay at kLevelFree (dark once a firstOnly round has the
 // answer). Confirmed, the ring glows steadily in the answer's colour:
 // direction colour, the scale value's zone colour, blue for a race. The
-// result of a closed round shows as before. GameManager scales every level
-// to the brightness with at least one LED step above 0 (scaleToLevelFine), so
-// kLevelFree stays visible at the lowest brightness.
-static constexpr uint8_t kLevelFree = 102;
+// result of a closed round shows as before. GameManager shows every stage
+// at the brightness with its floor (led/Brightness.h), so kLevelFree stays
+// visible at the lowest brightness.
+static constexpr uint8_t kLevelFree = brightness::kActive;
 static constexpr uint32_t kPulsePeriodMs = 1000;  // firmware: one pulse per second
 // owner (2026-11-10): a right answer at the resolution (choice with
 // correct) and the race winner celebrate for kCelebrateMs: a bright head
@@ -419,7 +456,7 @@ static constexpr uint32_t kLookTakenShowMs = 1500;
 static constexpr uint32_t kAnswerOverMs = 600;
 // owner (2026-11-10): the first half of the answer time warns instead of
 // running down: the green pulses softly down to kLevelTurnLow and back.
-static constexpr uint8_t kLevelTurnLow = 128;
+static constexpr uint8_t kLevelTurnLow = brightness::kActive;
 // owner (2026-11-10): the answer review. Once the console releases it (link
 // `game review`), a participant that holds the centre key while no round is
 // open sees on its column its last questions with a right answer, one LED
@@ -461,12 +498,13 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // the column; the ring shows the result (below) until the next state.
 // Result on the ring (owner, 2026-11-14 "Buzzer-Ring", SYSTEM.md v7):
 // clockwise means good or on, counterclockwise no or nothing. A flash of
-// kRingFlashMs in the full target colour fades over kRingFlashFadeMs into a
-// wave that stays: right green at kLevelWaveBase with two heads at
-// kLevelWavePeak clockwise, one turn per kRightWaveMs, each LED swaying
-// slightly (kRightSwayMs); wrong kWrongRgb (half as bright as green) at the
-// same levels, one head counterclockwise per kWrongWaveMs; no answer
-// kNotGivenRgb at kLevelNoneBase with one head at kLevelNonePeak, slowly
+// kRingFlashMs in the target colour (wrong: kWrongRgb, one stage below green)
+// fades over kRingFlashFadeMs into a wave that stays: right green at
+// kLevelWaveBase with two heads at kLevelWavePeak clockwise, one turn per
+// kRightWaveMs, each LED swaying slightly (kRightSwayMs); wrong one stage
+// lower (owner, 2026-12-19: "half as bright" is one stage lower), its colour
+// at kLevelLowWaveBase with one head at kLevelLowWavePeak counterclockwise
+// per kWrongWaveMs; no answer kNotGivenRgb at the same stages, slowly
 // counterclockwise per kNoneWaveMs.
 // Anonymous round after the resolution: no result colours, the given key at
 // kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
@@ -484,8 +522,9 @@ static constexpr uint32_t kTeacherFlashMs = 80;
 static constexpr uint32_t kTeacherPressShowMs = 150;
 // A hold that went off (centre key release, teacher command): the column
 // flashes white for kHoldDoneMs, as a hold of direct mode.
-static constexpr uint8_t kLevelGiven = 230;
-static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehension test
+static constexpr uint8_t kLevelGiven = brightness::kHighlight;
+// 25 % after the v7 comprehension test, Aktiv since the stages (2026-12-19).
+static constexpr uint8_t kLevelRelease = brightness::kActive;
 // Farbkarussell (owner, 2026-12-15): in an open choice round the centre key
 // invites a press of the answer keys around it. While the device has no
 // answer it shows the colours of the answer keys the round frees, one after
@@ -503,45 +542,31 @@ static constexpr uint8_t kLevelRelease = 64;  // 25 %, after the v7 comprehensio
 // no Farbkarussell.
 static constexpr uint32_t kCarouselStepMs = 1000;
 static constexpr uint32_t kCarouselFadeMs = 400;
-static constexpr uint8_t kLevelCarouselBase = 26;  // about 10 %
-static constexpr uint8_t kLevelCarouselPeak = 77;  // about 30 %
-static constexpr uint8_t kLevelCarouselKey = 153;  // about 60 %
-static constexpr uint8_t kLevelRight = 153;
+static constexpr uint8_t kLevelCarouselBase = brightness::kBase;
+static constexpr uint8_t kLevelCarouselPeak = brightness::kActive;
+static constexpr uint8_t kLevelCarouselKey = brightness::kHighlight;
+static constexpr uint8_t kLevelRight = brightness::kHighlight;
 static constexpr uint32_t kClosedShowMs = 2000;
 static constexpr uint32_t kRingFlashMs = 80;
 static constexpr uint32_t kRingFlashFadeMs = 300;
-static constexpr uint8_t kLevelWaveBase = 128;  // about 50 %
-static constexpr uint8_t kLevelWavePeak = 191;  // about 75 %
+static constexpr uint8_t kLevelWaveBase = brightness::kActive;
+static constexpr uint8_t kLevelWavePeak = brightness::kHighlight;
 static constexpr uint32_t kRightWaveMs = 1000;
 static constexpr uint32_t kRightSwayMs = 1300;
 static constexpr uint32_t kWrongWaveMs = 3200;
-static constexpr uint8_t kLevelNoneBase = 102;  // about 40 %
-static constexpr uint8_t kLevelNonePeak = 153;  // about 60 %
+static constexpr uint8_t kLevelLowWaveBase = brightness::kBase;
+static constexpr uint8_t kLevelLowWavePeak = brightness::kActive;
 static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
 static constexpr uint32_t kBreathMs = 3000;
-// Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16): the
-// column of a scale glows very dark in the colour of each value
-// (kLevelScale, about 5 %, down to half an LED step with its hue,
-// dither::faintFine()), the own value at kLevelSelect (full), a value
-// between two LEDs lights the neighbour at kLevelBetween (about 50 %).
-static constexpr uint8_t kLevelScale = 13;
-static constexpr uint8_t kLevelBetween = 128;
-static constexpr uint8_t kLevelSelect = 255;
-
-// Owner (2026-12-17): a brighter session lights the own value, the dark
-// values of a scale stay dark. They follow the session brightness up to
-// kScaleBaseKnee (4 %, the factory step) and its square root above: from
-// 4 % to 100 % the own value gets 25 times brighter, the dark values 5 times.
-static constexpr uint8_t kScaleBaseKnee = 10;
-
-// The session brightness the dark values of a scale use at `level`.
-inline uint8_t scaleBaseLevel(uint8_t level) {
-    if (level <= kScaleBaseKnee) return level;
-    uint16_t x = (uint16_t)level * kScaleBaseKnee;
-    uint8_t r = kScaleBaseKnee;
-    while ((uint16_t)(r + 1) * (r + 1) <= x) r++;
-    return r;
-}
+// Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16, stages
+// 2026-12-19): the column of a scale glows at Grund in the colour of each
+// value (kLevelScale; above the factory brightness Grund grows with the
+// square root of the brightness only, owner 2026-12-17, led/Brightness.h),
+// the own value at kLevelSelect (Highlight), a value between two LEDs lights
+// the neighbour at kLevelBetween (Aktiv).
+static constexpr uint8_t kLevelScale = brightness::kBase;
+static constexpr uint8_t kLevelBetween = brightness::kActive;
+static constexpr uint8_t kLevelSelect = brightness::kHighlight;
 
 }  // namespace game

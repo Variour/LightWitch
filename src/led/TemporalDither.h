@@ -95,18 +95,4 @@ inline uint32_t capFrame(uint16_t* v, size_t n, uint32_t budget) {
     return shown;
 }
 
-// A very dark colour (the scale's values, owner 2026-12-16) at `level` with
-// 8 fractional bits into out[3], keeping its hue: its largest channel at
-// least half a step, the finest step temporal() shows below 1, the others
-// in proportion.
-inline void faintFine(uint8_t r, uint8_t g, uint8_t b, uint8_t level, uint16_t* out) {
-    static constexpr uint32_t kHalfStep = 128;
-    uint32_t c[3] = {(uint32_t)r * level * 256 / 255, (uint32_t)g * level * 256 / 255,
-                     (uint32_t)b * level * 256 / 255};
-    uint32_t m = c[0] > c[1] ? c[0] : c[1];
-    if (c[2] > m) m = c[2];
-    for (int k = 0; k < 3; k++)
-        out[k] = (uint16_t)(m != 0 && m < kHalfStep ? c[k] * kHalfStep / m : c[k]);
-}
-
 }  // namespace dither

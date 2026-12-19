@@ -100,7 +100,7 @@ test('direct.set beat: the buzzer fills its column and rates each press against 
   await until(t, t0 + 2610);
   assert.deepEqual(t.inputs('beat').at(-1), { player: a, key: 'buzz', offset: -400, period: 1000, rating: 'miss', n: 3 }, 'past the middle: the next full moment');
   t.bridge.sim.key(a, 'buzz', 'up');
-  assert.deepEqual(lookOf(t, a).leds.ring, Array(8).fill('#802800'), 'a miss in the orange red of a wrong answer');
+  assert.deepEqual(lookOf(t, a).leds.ring, Array(8).fill('#4d1800'), 'a miss in the orange red of a wrong answer');
   await until(t, t0 + 4100);
   t.bridge.sim.key(a, 'buzz', 'down');
   await until(t, t0 + 4110);

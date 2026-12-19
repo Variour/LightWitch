@@ -21,7 +21,7 @@
 #include "../../src/game/GameRender.h"
 #include "../../src/game/Link.h"
 #include "../../src/game/Participant.h"
-#include "../../src/led/TemporalDither.h"
+#include "../../src/led/Brightness.h"
 
 using namespace game;
 
@@ -301,66 +301,68 @@ void refused() {
 
 }  // namespace
 
-// Owner, 2026-12-16: the very dark values go down to half an LED step and
-// keep their hue; renderParticipant names them in faint, the own value and
-// its neighbours stay out of it.
-void faintValues() {
+// Owner, 2026-12-19 (brightness stages, led/Brightness.h): the scale draws
+// every value at Grund and the own value above it; at the output Grund goes
+// down to half an LED step and keeps its hue.
+void stagedValues() {
     Rig g;
     g.round(8, 1, 10,
             ",\"colors\":[{\"from\":1,\"to\":3,\"color\":\"#ff0000\"},{\"from\":4,\"to\":7,"
             "\"color\":\"#ffaa00\"},{\"from\":8,\"to\":10,\"color\":\"#00ff00\"}]");
     g.press(Key::Up, 1);
     uint8_t idx = (uint8_t)(g.p.value() - 1);
-    Rgb px[kLedCount], faint[kLedCount] = {};
+    Rgb px[kLedCount];
     for (auto& c : px) c = Rgb{};
-    renderParticipant(g.p, g.now, px, nullptr, faint);
+    renderParticipant(g.p, g.now, px, nullptr);
     uint8_t dim = 0, lit = 0;
     for (uint8_t n = 0; n < kZones.columnCount; n++) {
-        uint8_t led = kZones.columnLed(n, false);
+        const Rgb& c = px[kZones.columnLed(n, false)];
+        uint8_t m = c.r > c.g ? c.r : c.g;
+        if (c.b > m) m = c.b;
         bool own = columnValueAt(21, 10, false, n) == idx;
-        bool marked = same(px[led], faint[led]) && !dark(px[led]);
-        assert(marked == !own);
+        assert(own ? m > kLevelScale : m == kLevelScale);
         own ? lit++ : dim++;
     }
     assert(lit >= 2 && dim >= 18);
-    for (uint16_t i = kZones.columnCount; i < kLedCount; i++) assert(dark(faint[i]));
 
     // At 4 % (level 10) yellow keeps its hue at half a step; at level 3 red
-    // goes up to half a step; at 50 % nothing changes.
+    // goes up to half a step; at 50 % Grund follows the square root.
     uint16_t q[3];
     Rgb y = scaleRgb(Rgb{255, 170, 0}, kLevelScale);
-    dither::faintFine(y.r, y.g, y.b, 10, q);
-    assert(q[0] == (uint16_t)(y.r * 10u * 256 / 255) && q[2] == 0);
-    assert(q[1] < q[0] && q[1] == (uint16_t)(y.g * 10u * 256 / 255));
-    dither::faintFine(kLevelScale, 0, 0, 3, q);
+    brightness::Ladder l = brightness::ladder(10, 255);
+    brightness::fine(y.r, y.g, y.b, l, q);
+    assert(q[0] == 130 && q[2] == 0);
+    assert(q[1] < q[0] && q[1] == (uint16_t)(130u * y.g / y.r));
+    brightness::fine(kLevelScale, 0, 0, brightness::ladder(3, 255), q);
     assert(q[0] == 128 && q[1] == 0 && q[2] == 0);
-    dither::faintFine(kLevelScale, kLevelScale / 2, 0, 3, q);
+    brightness::fine(kLevelScale, kLevelScale / 2, 0, brightness::ladder(3, 255), q);
     assert(q[0] == 128 && q[1] > 0 && q[1] < 128);
-    dither::faintFine(kLevelScale, 0, 0, 128, q);
-    assert(q[0] == (uint16_t)(kLevelScale * 128u * 256 / 255));
-    printf("  very dark values down to half a step with their hue, the own value apart\n");
+    brightness::fine(kLevelScale, 0, 0, brightness::ladder(128, 255), q);
+    assert(q[0] == (uint16_t)(kLevelScale * 35u * 256 / 255));
+    printf("  values at Grund down to half a step with their hue, the own value above\n");
 }
 
-// Owner (2026-12-17): the dark values follow the brightness up to 4 % and its
-// square root above, so 4 % -> 100 % brightens them 5 times, not 25.
+// Owner (2026-12-17): Grund follows the brightness up to 4 % and its square
+// root above, so 4 % -> 100 % brightens it 5 times, not 25.
 void baseLevel() {
-    for (uint16_t l = 0; l <= kScaleBaseKnee; l++) assert(scaleBaseLevel((uint8_t)l) == l);
-    assert(scaleBaseLevel(38) == 19);   // 15 %
-    assert(scaleBaseLevel(128) == 35);  // 50 %
-    assert(scaleBaseLevel(255) == 50);  // 100 %
+    using brightness::baseLevel;
+    for (uint16_t l = 0; l <= brightness::kBaseKnee; l++) assert(baseLevel((uint8_t)l) == l);
+    assert(baseLevel(38) == 19);   // 15 %
+    assert(baseLevel(128) == 35);  // 50 %
+    assert(baseLevel(255) == 50);  // 100 %
     uint8_t last = 0;
     for (uint16_t l = 0; l <= 255; l++) {
-        uint8_t b = scaleBaseLevel((uint8_t)l);
+        uint8_t b = baseLevel((uint8_t)l);
         assert(b >= last && b <= l);
         last = b;
     }
-    // Own value against a dark value, in LED steps: 1:20 at 4 %, 1:100 at 100 %.
-    uint16_t q[3];
-    dither::faintFine(kLevelScale, 0, 0, scaleBaseLevel(10), q);
-    assert(10u * 256 / q[0] == 19);
-    dither::faintFine(kLevelScale, 0, 0, scaleBaseLevel(255), q);
-    assert(255u * 256 / q[0] == 100);
-    printf("  dark values grow with the square root of the brightness above 4 %%\n");
+    // Own value against a value at Grund, in LED steps: 1:20 at 4 %, 1:100
+    // at 100 %.
+    brightness::Ladder l = brightness::ladder(10, 255);
+    assert(l.highlight / l.base == 19);
+    l = brightness::ladder(255, 255);
+    assert(l.highlight / l.base == 100);
+    printf("  Grund grows with the square root of the brightness above 4 %%\n");
 }
 
 // The console's countdown (link `game countdown`): the ring is the clock on
@@ -435,7 +437,7 @@ int main() {
     defaults();
     manyValues();
     refused();
-    faintValues();
+    stagedValues();
     baseLevel();
     countdownRing();
     raceClock();

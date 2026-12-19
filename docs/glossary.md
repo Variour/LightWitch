@@ -46,6 +46,9 @@ Rules for screens, manuals, slides and pictures:
 | Seitentasten L1, L2, R2 | side keys | `l1`, `l2`, `r2` | keys on the sides, where fitted; R1 is the Hilfe-Taste |
 | Hilfe-Taste | help key | `r1`, cap `help` | the small round key at the bottom edge (Rev 2), red in a yellow ring; one press marks a problem or calls for help, in every state, and is never a game key. Rev 1: Hoch and Runter held together for 2 s (owner, 2026-12-15, #603) |
 | Helligkeit stellen | brightness setting | `fleet::BrightKey` | in a session: R2 opens it (Rev 2), Links and Rechts held together for 2 s (Rev 1); the Säule shows the step, Hoch lights green at the step above, Runter red at the step below, each press one step. It closes after 3 s without a key, with R2, with any other key (which counts in the round) and when a round opens; a round that uses a side key keeps R2 (owner, 2026-12-17) |
+| Stufen Aus, Grund, Aktiv, Highlight | stages off, base, active, highlight | `brightness::kOff`, `kBase`, `kActive`, `kHighlight`; `base`, `active`, `highlight` on the link | the four brightness stages every LED shows, the same in every zone: Grund (about 5 %) there but not meant, Aktiv (about 30 %) can be pressed or counts now, Highlight (full) the own answer and the result; half as bright is one stage lower (owner, 2026-12-19, [USB link](usb-link.md)) |
+| Lichtzone | light zone | `game::LightZone`; `column`, `ring`, `directions`, `enter`, `dot` on the link | a group of LEDs with one gain: Säule, Ring, the four directions, Mitte, Punkt |
+| Helligkeits-Testbild | brightness test picture | USB `test light` | every LED white at one stage; Links and Rechts choose the Lichtzone, Hoch and Runter set its gain, Mitte steps the stage; for setting the gains by eye once per board revision |
 | Ein-Taste | power key | | switches the buzzer on and off |
 | RESET | reset | | restarts the buzzer; press with a thin pen |
 | Ladebuchse | USB-C port | | charging and the cable to a computer |
