@@ -1015,14 +1015,14 @@ wall.
 ## Look and figures from the SD card
 
 The firmware brings a neutral look: dark grey, an amber accent and
-numbered circles for the devices. Colours, logo and the
+numbered circles for the devices. Colours, symbols and the
 devices' figures come from the SD card. The hub reads them at start and
 whenever the card comes back; each file is optional, and whatever is
 missing stays neutral.
 
 ```
 /stil/stil.json           colours of the screen and the keys, names of the hubs
-/stil/logo.bin            logo (shown nowhere at the moment)
+/stil/symbole.bin         the design's Ja, Nein, Richtig, Falsch
 /figuren/figuren.json     colour and ink per figure
 /figuren/icons-16.bin     pictograms per figure, one file per diameter
 /figuren/icons-20.bin
@@ -1072,23 +1072,23 @@ gave, so the next card may replace it.
 | `tinte` | text on the accent colour |
 | `richtig`, `richtig2`, `falsch` | right answer (fill and on dark), wrong answer |
 
-`logo.bin` (version 1, little-endian):
+`symbole.bin` (version 1) carries the design's symbols for what a round
+means (owner, 2026-12-19). Operating icons (arrows, gear, keys, the check of
+a chosen setting) stay in the firmware. The hub draws Richtig on the right
+answer in the Antwortfelder and the quiz cross at 12 px, Ja and Nein on the
+two buttons of „Ist … richtig?“ at 28 px. Without the file, or without a
+size, it draws its own check and the words alone.
 
 | Bytes | Content |
 |---|---|
-| 4 | `LWLG` |
+| 4 | `BZSY` |
 | 1 | version, 1 |
-| 1 | colour count C, 0-15 |
-| 1 | image count, 1 or 2 |
-| 1 | 0 |
-| 3 × C | the colours as R, G, B |
-| per image | u16 width, u16 height, then one byte per pixel, row by row: colour index in the high nibble (0 = `text2`, 1-C = the file's colours), coverage 0-15 in the low nibble |
+| 1 | size count N, 1-4 |
+| 2 | 0 |
+| per size | diameter d (8-64), then d × d bytes for each of Ja, Nein, Richtig, Falsch in this order, coverage 0-15 per pixel, row by row |
 
-Image 0 is the large logo (at most 280 × 120 px), image 1 the small one (at
-most 60 × 30 px). The firmware shows neither at the moment: image 0 went
-with Info into Einstellungen (2026-12-12), image 1 left the header for the
-gear (owner, 2026-12-16; later perhaps as a splash screen or a faint shadow
-in the background). Keep both in the file.
+The hub has no logo (owner, 2026-12-19: the gear stays in the header); a
+`logo.bin` from an older card is ignored.
 
 `figuren.json`:
 

@@ -47,7 +47,7 @@ constexpr uint16_t hex565(uint32_t c) {
 
 // Hub display (FEATURE_DISPLAY): dark surfaces, Barlow, 2 px lines, filled
 // buttons, the accent colour only for what can be pressed or is active.
-// Colours, logo and the devices' figures come from the SD card (HubLook);
+// Colours, symbols and the devices' figures come from the SD card (HubLook);
 // without them the hub draws its neutral look. Portrait 320 x 480:
 //   header  y 0-40    session (a tap opens the session sheet), state of the round
 //   strip   y 40-80   every device as a tile by number, on every page
@@ -164,7 +164,7 @@ class HubUi {
 
     // The mesh router (src/mesh/MeshRoute.h) for the device list and mesh test.
     void setMesh(meshnet::Router* r) { _mesh = r; }
-    // Colours, logo and figures from the SD card; the UI task loads them.
+    // Colours, symbols and figures from the SD card; the UI task loads them.
     void setLook(HubLook* l) { _look = l; }
 
     // Starts the input and UI tasks; after setMesh() and setLook().
@@ -516,6 +516,8 @@ class HubUi {
     static constexpr const char* kNvs = "hubui";
     static constexpr int16_t kLine = 2;    // lines and frames
     static constexpr int16_t kRadius = 6;  // buttons
+    // Sizes of the design's symbols on the card (/stil/symbole.bin): marks in lists, buttons.
+    static constexpr uint8_t kSymbolSmall = 12, kSymbolBig = 28;
 
     // The screen's colours: the neutral look of the firmware, replaced
     // colour by colour from /stil/stil.json on the SD card (HubLook).
@@ -2027,6 +2029,22 @@ class HubUi {
             p[2 * i + 1] = cy + ry;
         }
         _poly(p, 3, c);
+    }
+
+    // The design's symbol from the SD card at size d in colour c, centred;
+    // false when the card has none at that size (the caller draws its own).
+    bool _symbol(HubLook::Symbol sym, int16_t cx, int16_t cy, uint8_t d, uint16_t c) {
+        const uint8_t* px = _look ? _look->symbol(sym, d) : nullptr;
+        if (!px) return false;
+        const int16_t x0 = cx - d / 2, y0 = cy - d / 2;
+        for (int16_t y = 0; y < d; y++)
+            for (int16_t x = 0; x < d; x++)
+                if (uint8_t a = px[y * d + x]) _blend(x0 + x, y0 + y, c, (uint8_t)(a * 16 / 15));
+        return true;
+    }
+    // The answer that counts as right: the design's Richtig, else the check.
+    void _rightMark(int16_t cx, int16_t cy, int16_t w, uint16_t c) {
+        if (!_symbol(HubLook::Symbol::Richtig, cx, cy, kSymbolSmall, c)) _check(cx, cy, w, c);
     }
 
     // Check mark from two strokes, ~w px wide.
@@ -4386,7 +4404,7 @@ class HubUi {
                 const int16_t rx = hx0 + 15;
                 if (marked || right) {
                     _disc(rx, hy, 9, right ? _c.text : _c.rightHi);
-                    _check(rx, hy, 11, _c.ink);
+                    _rightMark(rx, hy, 11, _c.ink);
                 } else {
                     _ring(rx, hy, 9, 7, due ? _c.accent : _c.text2);
                 }
@@ -6717,6 +6735,10 @@ class HubUi {
                    _cmd(HubCmd::Kind::Verdict, 0, v.winner));
         _cmdButton(kPad + half + 8, by - 20, half, 68, "Ja", Btn::Right,
                    _cmd(HubCmd::Kind::Verdict, 1, v.winner));
+        // The design's Nein and Ja before the words, when the card has them.
+        _symbol(HubLook::Symbol::Nein, kPad + kSymbolBig / 2 + 12, by + 14, kSymbolBig, _c.text);
+        _symbol(HubLook::Symbol::Ja, kPad + half + 8 + kSymbolBig / 2 + 12, by + 14, kSymbolBig,
+                _c.text);
     }
 
     // ── Quiz mode ────────────────────────────────────────────────────────────
@@ -7019,7 +7041,7 @@ class HubUi {
                 cr -= _w(kFontHead, buf) + 8;
             }
             if (right) {
-                _check(cr - 8, ky, 12, _c.text);
+                _rightMark(cr - 8, ky, 12, _c.text);
                 cr -= 24;
             }
             const uint16_t tc = other ? _c.muted : _c.text;
