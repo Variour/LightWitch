@@ -7,6 +7,7 @@
 #include "LedEffects.h"
 #include "LedZones.h"
 #include "Participant.h"
+#include "Votes.h"
 
 // Turns the participant's state into the Buzzerboard's LEDs (round format
 // v0, "Verhalten am Gerät"): 34 on rev 1, 36 on rev 2 (GameConfig.h "LEDs").
@@ -665,16 +666,21 @@ struct Carousel {
     Key before() const { return keys[(step() + count - 1) % count]; }
 };
 
-inline Carousel choiceCarousel(const Participant& p, uint32_t now) {
+// The Farbkarussell over the answer keys of round r, from its start.
+inline Carousel keyCarousel(const Participant::Round& r, uint32_t now) {
     Carousel c;
-    const Participant::Round& r = p.round();
-    if (!r.known || r.type != RoundType::Choice || r.phase != Phase::Open) return c;
-    if (p.value() != kNoValue || (r.keyMask & (1u << (uint8_t)Key::Enter))) return c;
     if (!r.startKnown || (int32_t)(now - r.startMs) < 0) return c;
     for (Key k : kAnswerKeys)
         if (r.keyMask & (1u << (uint8_t)k)) c.keys[c.count++] = k;
     c.t = now - r.startMs;
     return c;
+}
+
+inline Carousel choiceCarousel(const Participant& p, uint32_t now) {
+    const Participant::Round& r = p.round();
+    if (!r.known || r.type != RoundType::Choice || r.phase != Phase::Open) return {};
+    if (p.value() != kNoValue || (r.keyMask & (1u << (uint8_t)Key::Enter))) return {};
+    return keyCarousel(r, now);
 }
 
 // The centre LEDs (LedZones centre, clockwise from the top) in the
@@ -795,6 +801,93 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     uint8_t lvl = p.confirmed() ? kLevelGiven : pulseLevel(now);
     px[logicalLed(l, answers[val - 1])] = scaleRgb(own, lvl);
     renderRingClock(p, now, scaleRgb(own, kLevelGiven), px);
+}
+
+// Stimmen verteilen (owner, 2026-12-19): the column shows the round's votes
+// per player as groups of LEDs from where it starts in reading direction
+// (columnGroup(), the first LED of each group of two or more dark): the own
+// votes in their answer colours, up, right, down, left, then the free ones
+// faintly white. The newest vote pulses until the bridge confirms it. Answer
+// keys glow faintly while votes are free and light up with an own vote;
+// once every vote is given the keys without one go out. The ring is the
+// clock in white, brighter with every vote given. A direction pressed with
+// every vote given flashes the column (kVotesFullMs). Closed: the own votes
+// dimmed until the next round, the ring warm white as in a choice. The
+// centre key's light comes from votesCentre().
+inline void renderVotes(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    if (r.max < 1 || r.max > votes::kMax) return;
+    Lage l = p.inputLage();
+    bool rev = columnReversed(l);
+    bool open = r.phase == Phase::Open;
+    uint8_t c[votes::kAnswers];
+    votes::decode(p.value(), c);
+    bool full = p.votesFull();
+    uint8_t count = kZones.columnCount;
+    auto group = [&](uint8_t g, Rgb col) {
+        ColumnSpan s = columnGroup(count, r.max, false, g);
+        for (uint8_t n = s.first; n < s.end && n < count; n++)
+            if (!(s.end - s.first >= 2 && n == s.first)) px[kZones.columnLed(n, rev)] = col;
+    };
+    bool newest = open && !p.confirmed() && p.lastVote() < votes::kAnswers && c[p.lastVote()] != 0;
+    uint8_t g = 0;
+    for (uint8_t a = 0; a < votes::kAnswers; a++)
+        for (uint8_t i = 0; i < c[a] && g < r.max; i++, g++) {
+            uint8_t lvl = open ? kLevelGiven : kLevelDimmed;
+            bool pulse =
+                open && !p.confirmed() && (!newest || (a == p.lastVote() && i + 1 == c[a]));
+            if (pulse) lvl = pulseLevel(now);
+            group(g, scaleRgb(directionRgb(kAnswerKeys[a]), lvl));
+        }
+    if (open)
+        for (; g < r.max; g++) group(g, freeKeyRgb());
+    for (uint8_t a = 0; a < votes::kAnswers; a++) {
+        Key k = kAnswerKeys[a];
+        if (!(r.keyMask & (1u << (uint8_t)k))) continue;
+        if (c[a] != 0)
+            px[logicalLed(l, k)] = scaleRgb(directionRgb(k), open ? kLevelGiven : kLevelDimmed);
+        else if (open && !full)
+            px[logicalLed(l, k)] = freeAnswerRgb(k);
+    }
+    if (!open) {
+        uint32_t t = now - r.closedMs;
+        if (t < kClosedShowMs)
+            fillRing(kZones, px,
+                     scaleRgb(kWarmWhiteRgb,
+                              softPulse(t, kClosedShowMs / 2, kLevelDimmed, kLevelBright)));
+        return;
+    }
+    renderRingClock(p, now, full ? scaleRgb(colorRgb(Color::White), kLevelGiven) : freeKeyRgb(),
+                    px);
+    uint32_t hit = p.votesFullMs();
+    if (hit != 0 && now - hit < kVotesFullMs)
+        fillColumn(kZones, px, count, colorRgb(Color::White), rev);
+}
+
+// The centre key's light in an open votes round: the Farbkarussell while
+// votes are free, white at kLevelCarouselPeak once every vote is given; with
+// an own vote it turns white and brightens while the centre key is held
+// toward taking the votes back. mute: the centre key takes no input then.
+inline bool votesCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute) {
+    const Participant::Round& r = p.round();
+    if (!r.known || r.type != RoundType::Votes || r.phase != Phase::Open) return false;
+    if (p.votesFull()) {
+        Rgb w = scaleRgb(colorRgb(Color::White), kLevelCarouselPeak);
+        for (uint8_t i = 0; i < kZones.centreCount; i++) out[i] = w;
+    } else {
+        Carousel k = keyCarousel(r, now);
+        if (k.count == 0) return false;
+        carouselCentre(k, out);
+    }
+    mute = p.value() == kNoValue;
+    if (!mute) {
+        uint32_t held = p.enterHeldMs(now);
+        if (held > kReleaseHoldMs) held = kReleaseHoldMs;
+        for (uint8_t i = 0; i < kZones.centreCount; i++)
+            out[i] =
+                blendRgb(out[i], colorRgb(Color::White), (uint8_t)(255u * held / kReleaseHoldMs));
+    }
+    return true;
 }
 
 // An orientation that waits for Enter (owner, 2026-11-28; hold waehlen): one
@@ -1282,6 +1375,10 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
             case RoundType::Choice:
                 renderChoice(p, now, px);
                 midOn = choiceCentre(p, now, mid, midMute);
+                break;
+            case RoundType::Votes:
+                renderVotes(p, now, px);
+                midOn = votesCentre(p, now, mid, midMute);
                 break;
             case RoundType::Move:
                 renderMove(p, now, px);

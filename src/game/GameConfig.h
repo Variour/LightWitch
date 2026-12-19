@@ -507,6 +507,9 @@ static constexpr uint8_t kLevelCarouselBase = 26;  // about 10 %
 static constexpr uint8_t kLevelCarouselPeak = 77;  // about 30 %
 static constexpr uint8_t kLevelCarouselKey = 153;  // about 60 %
 static constexpr uint8_t kLevelRight = 153;
+// Stimmen verteilen (owner, 2026-12-19): a direction pressed with every
+// vote given changes nothing; the column flashes white for kVotesFullMs.
+static constexpr uint32_t kVotesFullMs = 150;
 static constexpr uint32_t kClosedShowMs = 2000;
 static constexpr uint32_t kRingFlashMs = 80;
 static constexpr uint32_t kRingFlashFadeMs = 300;

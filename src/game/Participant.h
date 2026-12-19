@@ -15,6 +15,7 @@
 #include "Lage.h"
 #include "RoomColor.h"
 #include "Tilt.h"
+#include "Votes.h"
 
 namespace game {
 
@@ -528,11 +529,22 @@ class Participant {
     // When the bridge's echo last confirmed the value (millis()).
     uint32_t confirmedMs() const { return _confirmedMs; }
     // A round with firstOnly or release whose answer has gone out: the keys
-    // take no other answer (with release, until Enter releases it).
+    // take no other answer (with release, until Enter releases it). A votes
+    // round takes votes until all are given.
     bool answerLocked() const {
-        return (_round.firstOnly || confirmEnter() || _rule.release) && _val != kNoValue &&
-               _reported;
+        return (_round.firstOnly || confirmEnter() || _rule.release) &&
+               _rule.mode != InputMode::Spread && _val != kNoValue && _reported;
     }
+    // Votes round (Stimmen verteilen): the votes given and whether all of
+    // them are; the answer (0-3, kAnswerKeys) of the newest vote, kNoValue
+    // when unknown; when a direction last met a full hand (millis(), 0 =
+    // not in this round).
+    uint8_t votesGiven() const { return votes::total(_val); }
+    bool votesFull() const {
+        return _rule.mode == InputMode::Spread && votes::total(_val) >= _rule.max;
+    }
+    uint8_t lastVote() const { return _lastVote; }
+    uint32_t votesFullMs() const { return _votesFullMs; }
     // An anonymous round with its resolution (kStateAnonymous).
     bool anonymousResolved() const {
         return _round.known && _round.anonymous && _round.phase == Phase::Closed &&
@@ -605,7 +617,7 @@ class Participant {
     bool countdownMe() const {
         return _round.known && _round.phase == Phase::Open && _round.answering == 0 &&
                _round.answerMs != 0 && _round.deadlineKnown && _val == kNoValue &&
-               (_round.type == RoundType::Choice ||
+               (_round.type == RoundType::Choice || _round.type == RoundType::Votes ||
                 (_round.type == RoundType::Scale && !_round.rainbow) ||
                 (_round.type == RoundType::Race && !_round.raise));
     }
@@ -993,7 +1005,9 @@ class Participant {
     fleet::SettingsReport _settingsSent{};
     uint32_t _settingsSentAt = 0;
     uint32_t _tickNow = 0;
-    uint8_t _raisePlace = 0;  // Melden: the place in line of the last echo
+    uint8_t _raisePlace = 0;       // Melden: the place in line of the last echo
+    uint8_t _lastVote = kNoValue;  // votes round: answer of the newest vote
+    uint32_t _votesFullMs = 0;     // votes round: a direction met a full hand
     uint32_t _helpAt = 0;
     uint8_t _helpRepeats = 0;
     uint32_t _helpNextAt = 0;
@@ -1400,7 +1414,8 @@ class Participant {
         }
         // The bridge holds this device's race answer (kEchoAnswer): after a
         // restart in the round it is the device's answer again.
-        bool echoAnswer = echo != kNoValue && (echo & kEchoAnswer);
+        bool echoAnswer =
+            _round.type == RoundType::Race && echo != kNoValue && (echo & kEchoAnswer);
         if (echoAnswer && !_answerGiven) {
             _answerGiven = true;
             _val = (uint8_t)(echo & ~kEchoAnswer);
@@ -1824,6 +1839,8 @@ class Participant {
     void _resetValue() {
         _val = kNoValue;
         _raisePlace = 0;
+        _lastVote = kNoValue;
+        _votesFullMs = 0;
         _vseq = 0;
         _inputMs = 0;
         _valLage = 0;
@@ -1921,9 +1938,28 @@ class Participant {
                 // directions, and enter and buzz when the round has them).
                 _pressKey(k, phys, now);
                 break;
+            case InputMode::Spread:
+                _spreadVote(_rule.valueOf(k), ms, now);
+                break;
             default:
                 break;
         }
+    }
+
+    // One vote more on answer a (1-4) of a votes round (owner, 2026-12-19);
+    // with every vote given the press changes nothing and the column shows
+    // it (votesFullMs).
+    void _spreadVote(uint8_t a, uint32_t ms, uint32_t now) {
+        if (a < 1 || a > votes::kAnswers) return;
+        uint8_t c[votes::kAnswers];
+        votes::decode(_val, c);
+        if (votes::total(_val) >= _rule.max) {
+            _votesFullMs = now ? now : 1;
+            return;
+        }
+        c[a - 1]++;
+        _lastVote = (uint8_t)(a - 1);
+        _setValue(votes::encode(c), ms, now, _rule.sendDelayMs);
     }
 
     // One step of a counter with its up or down key (k: logical).

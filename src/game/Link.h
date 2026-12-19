@@ -13,6 +13,7 @@
 #include "InputRule.h"
 #include "Lage.h"
 #include "RoomColor.h"
+#include "Votes.h"
 
 namespace game {
 
@@ -424,6 +425,17 @@ class Link : public Bridge::Listener {
             strcpy(out, "null");
     }
 
+    // The votes of byte v per answer, `[2,1,0,0]`, or null for none
+    // (Votes.h). out: 24 bytes.
+    static void _votesPart(char* out, uint8_t v) {
+        uint8_t c[votes::kAnswers];
+        if (!votes::decode(v, c)) {
+            strcpy(out, "null");
+            return;
+        }
+        snprintf(out, 24, "[%u,%u,%u,%u]", c[0], c[1], c[2], c[3]);
+    }
+
     // `,"ver":"1.0.0","board":"buzzerboard-rev1","hw":2291` when the device
     // reported its identity, else empty. `hw`: the capability bits of
     // docs/compatibility.md. out: kIdentPartMax bytes.
@@ -662,7 +674,9 @@ class Link : public Bridge::Listener {
         return true;
     }
 
-    static bool _summedType(RoundType t) { return t == RoundType::Choice || t == RoundType::Scale; }
+    static bool _summedType(RoundType t) {
+        return t == RoundType::Choice || t == RoundType::Scale || t == RoundType::Votes;
+    }
 
     // Hidden anonymity in the running round (owner, 2026-12-04). A change of
     // the session's mode applies from the next round, so no round shows a
@@ -706,16 +720,28 @@ class Link : public Bridge::Listener {
         uint16_t maxN = _bridge->maxNumber();
         if (r.anonymous || (!_hiddenMode() && _bridge->selfAnonymousCount() >= kSelfAnonMin)) {
             const char* scope = r.anonymous ? "round" : "self";
-            uint8_t lo = r.type == RoundType::Choice ? 1 : r.min;
-            uint8_t hi = r.type == RoundType::Choice ? 5 : r.max;
+            // A votes round sums the votes per answer 1-4; answered counts
+            // the devices with at least one vote.
+            bool spread = r.type == RoundType::Votes;
+            uint8_t lo = r.type == RoundType::Choice || spread ? 1 : r.min;
+            uint8_t hi = r.type == RoundType::Choice ? 5 : spread ? votes::kAnswers : r.max;
             if (hi >= kTallyValues) hi = kTallyValues - 1;
             uint16_t counts[kTallyValues] = {};
             uint16_t answered = 0;
             for (uint16_t n = 1; n <= maxN; n++) {
                 const Bridge::Device* dv = _bridge->device(n);
                 if (!_summed(n) || !dv->hasValue || dv->late || dv->teacher ||
-                    dv->value == kNoValue || dv->value < lo || dv->value > hi)
+                    dv->value == kNoValue)
                     continue;
+                if (spread) {
+                    uint8_t c[votes::kAnswers];
+                    if (!votes::decode(dv->value, c)) continue;
+                    for (uint8_t i = 0; i < votes::kAnswers; i++)
+                        counts[i + 1] = (uint16_t)(counts[i + 1] + c[i]);
+                    answered++;
+                    continue;
+                }
+                if (dv->value < lo || dv->value > hi) continue;
                 counts[dv->value]++;
                 answered++;
             }
@@ -800,29 +826,35 @@ class Link : public Bridge::Listener {
             if (dv->dirtyValue && _summed(n)) {
                 _bridge->clearDirtyValue(n);  // goes out with the sums
             } else if (dv->dirtyValue) {
-                char bat[8], lage[24], val[8];
+                char bat[8], lage[24], val[24];
                 // null: the device released its answer (InputRule::release).
-                _numOrNull(val, dv->value != kNoValue, dv->value);
+                // A votes round names its votes per answer instead of v.
+                if (r.type == RoundType::Votes)
+                    _votesPart(val, dv->value);
+                else
+                    _numOrNull(val, dv->value != kNoValue, dv->value);
+                const char* vkey = r.type == RoundType::Votes ? "votes" : "v";
                 int len;
                 bool self = _bridge->selfAnonymous(n);
                 if (self && !_hiddenMode()) {
                     // Race, letgo: under its pseudonym, without rssi, bat and lage.
-                    len = snprintf(line, sizeof(line),
-                                   "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"anon\":true,"
-                                   "\"round\":%u,\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,"
-                                   "\"late\":%s%s}\n",
-                                   _bridge->pseudonym(n), r.id, val, dv->vseq, (long)dv->t, dv->arr,
-                                   _b(dv->late), dv->answerTaken ? ",\"answer\":true" : "");
+                    len =
+                        snprintf(line, sizeof(line),
+                                 "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"anon\":true,"
+                                 "\"round\":%u,\"%s\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,"
+                                 "\"late\":%s%s}\n",
+                                 _bridge->pseudonym(n), r.id, vkey, val, dv->vseq, (long)dv->t,
+                                 dv->arr, _b(dv->late), dv->answerTaken ? ",\"answer\":true" : "");
                 } else {
                     _numOrNull(bat, dv->valueBattery != kNoBattery, dv->valueBattery);
                     _lagePart(lage, dv->valueLage);
                     len = snprintf(
                         line, sizeof(line),
                         "{\"ns\":\"game\",\"ev\":\"value\",\"n\":%u,\"round\":%u,"
-                        "\"v\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
+                        "\"%s\":%s,\"vseq\":%u,\"t\":%ld,\"arr\":%u,\"late\":%s,"
                         "\"rssi\":%d,\"bat\":%s%s%s%s%s}\n",
-                        n, r.id, val, dv->vseq, (long)dv->t, dv->arr, _b(dv->late), dv->valueRssi,
-                        bat, lage, dv->answerTaken ? ",\"answer\":true" : "",
+                        n, r.id, vkey, val, dv->vseq, (long)dv->t, dv->arr, _b(dv->late),
+                        dv->valueRssi, bat, lage, dv->answerTaken ? ",\"answer\":true" : "",
                         self ? ",\"hidden\":true" : "", dv->teacher ? ",\"teacher\":true" : "");
                 }
                 if (!_write(line, len)) return false;
@@ -1054,6 +1086,8 @@ class Link : public Bridge::Listener {
             caps.add("tilt");
             // "count": `game count`, the event `count` (2026-12-18).
             caps.add("count");
+            // "votes": votes rounds, Stimmen verteilen (2026-12-19).
+            caps.add("votes");
             // "sound": `game sound` for the devices with a piezo (2026-12-08).
             caps.add("sound");
             // "latejoin": login may stay open for the whole session; rounds
@@ -1276,7 +1310,7 @@ class Link : public Bridge::Listener {
             c.pick ? (int)RoundType::Move : indexOfName(ts, kRoundTypeNames, kRoundTypeCount);
         if (type < 0) {
             _badField(id, cmd, "type",
-                      "type must be idle, race, scale, choice, move, letgo or pick");
+                      "type must be idle, race, scale, choice, move, letgo, votes or pick");
             return false;
         }
         c.type = (RoundType)type;
@@ -1393,6 +1427,11 @@ class Link : public Bridge::Listener {
             } else if (c.type == RoundType::Letgo) {
                 ok = c.keyMask == keyBit(Key::Buzz);
                 rule = "letgo takes exactly buzz";
+            } else if (c.type == RoundType::Votes) {
+                // The answers: 2-4 of the directions, as in a choice
+                // without enter.
+                ok = answerSet(c.keyMask) && !(c.keyMask & keyBit(Key::Enter));
+                rule = "votes takes 2-4 of up, right, down, left";
             } else if (c.type == RoundType::Move) {
                 // The four directions, optionally with enter and buzz.
                 uint16_t dirs =
@@ -1404,11 +1443,26 @@ class Link : public Bridge::Listener {
                 ok = answerSet(c.keyMask);
                 rule = "choice takes 2-5 of up, right, down, left, enter";
             }
-            // With `input` the rule names the keys' roles instead.
-            if (!ok && o["input"].isUnbound()) {
+            // With `input` the rule names the keys' roles instead; a votes
+            // round takes no input.
+            if (!ok && (o["input"].isUnbound() || c.type == RoundType::Votes)) {
                 _badField(id, cmd, "keys", rule);
                 return false;
             }
+        }
+
+        // votes (votes, required): the votes per player, 2-6 (owner,
+        // 2026-12-19, Stimmen verteilen); the devices take it as scaleMax
+        Field fv = _int(o, "votes", votes::kMin, votes::kMax, v);
+        if (c.type == RoundType::Votes) {
+            if (fv != Field::Ok) {
+                _badField(id, cmd, "votes", "votes must be 2-6");
+                return false;
+            }
+            c.max = (uint8_t)v;
+        } else if (fv != Field::Missing) {
+            _badField(id, cmd, "votes", "only for votes");
+            return false;
         }
 
         // display (scale; absent = zones): "rainbow" shows 21 steps in the
@@ -1606,9 +1660,9 @@ class Link : public Bridge::Listener {
         JsonVariantConst anon = o["anonymous"];
         if (!anon.isUnbound()) {
             if ((c.type != RoundType::Scale && c.type != RoundType::Choice &&
-                 c.type != RoundType::Move) ||
+                 c.type != RoundType::Move && c.type != RoundType::Votes) ||
                 c.pick) {
-                _badField(id, cmd, "anonymous", "only for scale, choice and move");
+                _badField(id, cmd, "anonymous", "only for scale, choice, votes and move");
                 return false;
             }
             if (!anon.is<bool>()) {
@@ -1724,8 +1778,11 @@ class Link : public Bridge::Listener {
         // input (absent = the preset of type): the round's input rule
         JsonVariantConst input = o["input"];
         if (!input.isUnbound()) {
-            if (idle || c.pick) {
-                _badField(id, cmd, "input", idle ? "omit input for idle" : "omit input for pick");
+            if (idle || c.pick || c.type == RoundType::Votes) {
+                _badField(id, cmd, "input",
+                          idle     ? "omit input for idle"
+                          : c.pick ? "omit input for pick"
+                                   : "omit input for votes");
                 return false;
             }
             if (!_parseInput(input, id, c)) return false;
@@ -2445,7 +2502,7 @@ class Link : public Bridge::Listener {
             }
             case Bridge::Err::BadPhase:
                 return _error(id, "bad_phase", "game", "countdown", nullptr,
-                              "countdown only in an open choice, scale or race");
+                              "countdown only in an open choice, votes, scale or race");
             default:
                 return _error(id, "no_session", "game", "countdown", nullptr, "no active session");
         }

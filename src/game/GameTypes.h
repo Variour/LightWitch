@@ -80,8 +80,19 @@ static constexpr const char* kTempoNames[] = {"slow", "medium", "fast"};
 
 // Letgo (owner, 2026-11-10, "Wer traut sich am längsten"): hold the buzzer
 // before the start, let go after it; see kLetgoOff.
-enum class RoundType : uint8_t { Idle = 0, Race = 1, Scale = 2, Choice = 3, Move = 4, Letgo = 5 };
-static constexpr uint8_t kRoundTypeCount = 6;
+// Votes (owner, 2026-12-19, "Stimmen verteilen"): every player spreads
+// scaleMax votes over the answer keys, several on one answer too; the value
+// is the whole spread in one byte (Votes.h).
+enum class RoundType : uint8_t {
+    Idle = 0,
+    Race = 1,
+    Scale = 2,
+    Choice = 3,
+    Move = 4,
+    Letgo = 5,
+    Votes = 6,
+};
+static constexpr uint8_t kRoundTypeCount = 7;
 enum class Phase : uint8_t { Announced = 0, Open = 1, Closed = 2 };
 static constexpr uint8_t kPhaseCount = 3;
 
@@ -225,8 +236,8 @@ static constexpr const char* kKeyNames[] = {"buzz", "up", "down", "left", "right
                                             "l1",   "l2", "r1",   "r2",   "power"};
 static constexpr const char* kColorNames[] = {"off",  "white",   "red",  "green", "yellow",
                                               "blue", "magenta", "cyan", "orange"};
-static constexpr const char* kRoundTypeNames[] = {"idle",   "race", "scale",
-                                                  "choice", "move", "letgo"};
+static constexpr const char* kRoundTypeNames[] = {"idle", "race",  "scale", "choice",
+                                                  "move", "letgo", "votes"};
 static constexpr const char* kPhaseNames[] = {"announced", "open", "closed"};
 
 // Maps a key role name ("buzz", "up", ..., "power") to a Key; Key::None if unknown.

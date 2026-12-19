@@ -10,6 +10,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "Votes.h"
 
 namespace game {
 
@@ -536,13 +537,14 @@ class Bridge {
     }
 
     // A countdown for every device without an answer (ms 0 = none): an open
-    // choice or scale, or an open race (not Melden) while no device has the
-    // turn.
+    // choice, votes or scale round, or an open race (not Melden) while no
+    // device has the turn.
     Err countdown(uint16_t ms, uint32_t now) {
         if (!_active || _ending) return Err::NoSession;
         RoundModel& r = _round;
         const bool race = r.type == RoundType::Race && !r.raise && r.answering == 0;
-        if ((r.type != RoundType::Choice && r.type != RoundType::Scale && !race) ||
+        if ((r.type != RoundType::Choice && r.type != RoundType::Votes &&
+             r.type != RoundType::Scale && !race) ||
             r.phase != Phase::Open)
             return Err::BadPhase;
         if (r.answering == 0 && ms == r.answerMs) return Err::None;
@@ -1877,6 +1879,9 @@ class Bridge {
         }
         // firstOnly: the first value stays, with its time.
         if (_round.firstOnly && dv.hasValue) return;
+        // Votes: at most the round's votes, on its answer keys.
+        if (_round.type == RoundType::Votes && !votes::valid(m.value, _round.max, _round.keyMask))
+            return;
         if (dv.hasValue && !dv.vseqReset && !seq8Newer(m.valueSeq, dv.vseq)) return;
         // Melden: the device called on raises no hand while it has the turn.
         if (_round.raise && n == _round.answering && m.value != kNoValue) return;

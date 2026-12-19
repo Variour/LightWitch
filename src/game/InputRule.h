@@ -18,6 +18,10 @@ enum class InputMode : uint8_t {
         2,  // each key maps to a value; the last press counts, the first with firstOnly or release
     Counter = 3,  // upKey / downKey step a value between min and max
     Log = 4,      // every press goes into the key log (QuizKeys)
+    // Each key adds one vote on its answer (keyValue 1-4, kAnswerKeys) until
+    // max votes are given; the value is the spread (Votes.h). Only the
+    // preset of a votes round; a QuizRules frame does not carry it.
+    Spread = 5,
 };
 
 struct InputRule {
@@ -27,7 +31,7 @@ struct InputRule {
     uint8_t keyValue[kKeySlots] = {};
     // Pick and Counter: the first value that goes out stays.
     bool firstOnly = false;
-    // Counter.
+    // Counter; Spread: max is the votes per player.
     Key upKey = Key::None;
     Key downKey = Key::None;
     Key confirmKey = Key::None;  // Key::None: every step goes out, else this key sends it
@@ -36,7 +40,7 @@ struct InputRule {
     bool repeat = false;                 // holding upKey / downKey steps on
     // Pick, and Counter with confirmKey Enter: a value given stays until Enter
     // releases it (owner, 2026-11-18: one press gives the answer, the middle
-    // takes it back). Not with firstOnly.
+    // takes it back). Not with firstOnly. Spread: Enter takes back every vote.
     bool release = false;
     // Send policy: a value goes out sendDelayMs after its input (0 = at once).
     uint16_t sendDelayMs = 0;
@@ -107,6 +111,15 @@ inline InputRule presetRule(RoundType type, uint16_t keyMask, uint8_t min, uint8
             r.sendDelayMs = (uint16_t)(firstOnly ? kScaleCommitMs : kScaleSendDelayMs);
             break;
         }
+        case RoundType::Votes:
+            // Owner (2026-12-19): each direction adds a vote at once, the
+            // centre key held takes all of them back.
+            r.mode = InputMode::Spread;
+            setChoiceValues(r);
+            r.keyValue[(uint8_t)Key::Enter] = 0;
+            r.max = max;
+            r.release = true;
+            break;
         case RoundType::Move:
             // The directions, and enter and buzz when the round frees them.
             r.mode = InputMode::Log;
