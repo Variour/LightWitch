@@ -97,6 +97,25 @@ class ChoiceTest(BridgeTest):
         self.assertEqual(sum(result["counts"].values()), 3)
         self.assertEqual(sorted(i["player"] for i in result["inputs"]), [1, 2, 3])
 
+    def test_votes_round(self) -> None:
+        self.join(3)
+        rnd = self.hub.start_votes(3, 4)
+        self.assertEqual((rnd.data["preset"], rnd.data["votes"]), ("votes", 3))
+        for key in ("up", "up", "left"):
+            self.hub.sim.press(1, key)
+        self.hub.wait_for(
+            "round.tally", lambda d: d.get("cast") == 3, timeout=TIMEOUT
+        )
+        rnd.close()
+        result = rnd.result(timeout=TIMEOUT)
+        self.assertEqual(
+            (result["counts"], result["answered"]), ({"1": 2, "4": 1}, 1)
+        )
+        self.assertEqual(
+            [i["votes"] for i in result["inputs"] if i["player"] == 1],
+            [[1, 0, 0, 0], [2, 0, 0, 0], [2, 0, 0, 1]],
+        )
+
     def test_scale_round(self) -> None:
         self.join(3)
         rnd = self.hub.start_scale(min=1, max=5)

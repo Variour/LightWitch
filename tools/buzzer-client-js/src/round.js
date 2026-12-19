@@ -17,7 +17,7 @@ import { WAIT, emit, subscribe } from './util.js';
  * @typedef {object} RoundResult
  * @property {number} round round id
  * @property {string} preset
- * @property {Object<string, number>|null} counts answer or value to the number of players, from the last `round.tally`; null for a round without counts
+ * @property {Object<string, number>|null} counts answer or value to the number of players (in a `votes` round: of votes), from the last `round.tally`; null for a round without counts
  * @property {number|null} answered players with an answer, from the last `round.tally`; null for a round without counts
  * @property {number} players players in the session (without the lead device)
  * @property {{scope: string, answered: number}|null} anonymous as in the last `round.tally`, else null
@@ -26,7 +26,7 @@ import { WAIT, emit, subscribe } from './util.js';
 
 // Rounds whose answers the bridge counts in round.tally.
 export function tallied(args) {
-  if (args.preset === 'choice' || args.preset === 'scale') return true;
+  if (args.preset === 'choice' || args.preset === 'votes' || args.preset === 'scale') return true;
   if (args.preset === 'custom') return args.type === 'choice' || args.type === 'scale';
   if (args.preset === 'scene') return Object.values(args.scene?.inputs ?? {}).some((b) => b?.do === 'choose' || b?.do === 'adjust');
   return false;
@@ -179,7 +179,8 @@ export class Round {
 
   /**
    * Waits until the round is closed, and for a round with counts (`choice`,
-   * `scale`, a custom `choice` or `scale`, a scene with `choose` or `adjust`)
+   * `votes`, `scale`, a custom `choice` or `scale`, a scene with `choose` or
+   * `adjust`)
    * until `round.tally` says `complete: true`; or until the round has ended.
    * @param {number} [timeoutMs] give up after this long (ApiError `timeout`); no limit when left out
    * @returns {Promise<RoundResult>}

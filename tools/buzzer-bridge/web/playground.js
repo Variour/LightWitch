@@ -241,6 +241,7 @@ document.addEventListener('click', (e) => {
     const answers = Number($('answers').value);
     const args = {
       choice: { preset: 'choice', answers, anonymous },
+      votes: { preset: 'votes', answers: Math.min(answers, 4), votes: 3, anonymous },
       scale: { preset: 'scale', min: 1, max: 10, anonymous },
       rainbow: { preset: 'scale', display: 'rainbow', anonymous },
       buzz: { preset: 'buzz' },

@@ -422,6 +422,15 @@ class Hub:
         """
         return self.start_round("choice", answers=answers, **opts)
 
+    def start_votes(
+        self, votes: int = 3, answers: int | Sequence[str] = 4, **opts: Any
+    ) -> Round:
+        """Start a ``votes`` round (Stimmen verteilen): every player spreads
+        ``votes`` (2-6) votes over ``answers`` (2-4, or a list of
+        directions), several on one answer too. ``opts`` as for
+        :meth:`start_round`."""
+        return self.start_round("votes", votes=votes, answers=answers, **opts)
+
     def start_buzz(self, **opts: Any) -> Round:
         """Start a ``buzz`` round. ``opts`` as for :meth:`start_round`."""
         return self.start_round("buzz", **opts)

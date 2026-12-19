@@ -23,7 +23,7 @@ def gets_tally(args: Mapping[str, Any]) -> bool:
     ``choose`` or ``adjust``.
     """
     preset = args.get("preset")
-    if preset in ("choice", "scale"):
+    if preset in ("choice", "votes", "scale"):
         return True
     if preset == "custom":
         return args.get("type") in ("choice", "scale")

@@ -4,8 +4,8 @@ import { ANSWER_KEYS, DIRECTIONS, KEYS, HOLDS, HOLD_MEETS, ORIENTATIONS, keyToGa
 import { bad } from './errors.js';
 import { colorHex, PALETTE, sceneFields } from './scene.js';
 
-export const PRESETS = ['choice', 'scale', 'buzz', 'raise', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
-const GATEWAY_TYPES = { choice: 'choice', scale: 'scale', buzz: 'race', raise: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
+export const PRESETS = ['choice', 'votes', 'scale', 'buzz', 'raise', 'letgo', 'move', 'pause', 'custom', 'scene', 'pick'];
+const GATEWAY_TYPES = { choice: 'choice', votes: 'votes', scale: 'scale', buzz: 'race', raise: 'race', letgo: 'letgo', move: 'move', pause: 'idle', pick: 'pick' };
 const CUSTOM_TYPES = { buzz: 'race', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo' };
 
 const isInt = (v) => Number.isInteger(v);
@@ -28,8 +28,23 @@ export function answerKeys(answers, { min = 2 } = {}) {
   throw bad('answers must be a number or a list of keys');
 }
 
+// Stimmen verteilen (owner, 2026-12-19): every player has 2-6 votes, 3
+// without a number.
+export const VOTES_MIN = 2;
+export const VOTES_MAX = 6;
+export const VOTES_STANDARD = 3;
+
+// The answers of a votes round: a count (2-4) or a list of 2-4 directions;
+// the center key is no answer there.
+export function voteKeys(answers) {
+  if (isInt(answers) && (answers < 2 || answers > 4)) throw bad('answers must be 2-4');
+  if (Array.isArray(answers) && answers.includes('center')) throw bad('answers of a votes round are directions');
+  return answerKeys(answers);
+}
+
 const allowed = {
   choice: ['answers', 'anonymous', 'firstOnly'],
+  votes: ['answers', 'votes', 'anonymous'],
   scale: ['min', 'max', 'colors', 'show', 'gaps', 'display', 'via', 'start', 'confirm', 'anonymous', 'firstOnly'],
   buzz: ['answers', 'firstOnly'],
   raise: [],
@@ -57,6 +72,13 @@ export function buildRound(args) {
   if (preset === 'choice') {
     info.answers = answerKeys(args.answers ?? 4);
     fields.keys = Object.fromEntries(info.answers.map((k) => [keyToGateway(k), 'white']));
+  } else if (preset === 'votes') {
+    info.answers = voteKeys(args.answers ?? 4);
+    fields.keys = Object.fromEntries(info.answers.map((k) => [keyToGateway(k), 'white']));
+    const votes = args.votes ?? VOTES_STANDARD;
+    if (!isInt(votes) || votes < VOTES_MIN || votes > VOTES_MAX) throw bad(`votes must be ${VOTES_MIN}-${VOTES_MAX}`);
+    fields.votes = votes;
+    info.votes = votes;
   } else if (preset === 'scale') {
     Object.assign(fields, scaleFields(args, info));
     if (args.via !== undefined && args.via !== 'keys' && args.via !== 'tilt') throw bad('via must be keys or tilt');
@@ -123,8 +145,8 @@ export function buildRound(args) {
     if (!isBool(args[flag])) throw bad(`${flag} must be a boolean`);
     if (args[flag]) fields[flag] = true;
   }
-  if (fields.anonymous && fields.type !== 'choice' && fields.type !== 'scale' && fields.type !== 'move')
-    throw bad('anonymous only for choice, scale and move rounds');
+  if (fields.anonymous && !['choice', 'votes', 'scale', 'move'].includes(fields.type))
+    throw bad('anonymous only for choice, votes, scale and move rounds');
   if (args.hold !== undefined) {
     if (!HOLDS.includes(args.hold)) throw bad(`hold must be one of ${HOLDS.join(', ')}`);
     if (fields.type === 'idle' && args.hold === 'fixed') throw bad('hold fixed does not go with preset pause');

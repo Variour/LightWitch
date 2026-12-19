@@ -293,6 +293,18 @@ export class Hub {
   }
 
   /**
+   * Starts a `votes` round (Stimmen verteilen): every player spreads
+   * `votes` votes over the answers, several on one answer too.
+   * @param {number} [votes] 2-6; default 3
+   * @param {number|string[]} [answers] 2-4, or a list of directions; default 4
+   * @param {object} [options] more arguments of `round.start`, e.g. `{anonymous: true}`
+   * @returns {Promise<Round>}
+   */
+  startVotes(votes = 3, answers = 4, options = {}) {
+    return this.startRound({ ...options, preset: 'votes', votes, answers });
+  }
+
+  /**
    * Starts a `buzz` round.
    * @param {object} [options] more arguments of `round.start`, e.g. `{answers: 4}`
    * @returns {Promise<Round>}

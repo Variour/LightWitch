@@ -23,7 +23,7 @@ const VERSION = '1.0.0-dev';
 const SLOT_OF_KEY = { up: 1, right: 2, down: 3, left: 4, enter: 5 };
 const KEY_OF_SLOT = ['', 'up', 'right', 'down', 'left', 'enter'];
 const DIRS = ['up', 'right', 'down', 'left'];
-const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo', 'pick'];
+const TYPES = ['idle', 'race', 'scale', 'choice', 'move', 'letgo', 'votes', 'pick'];
 const PHASES = ['announced', 'open', 'closed'];
 const SELF_ANON_MIN = 3;
 const KEY_NAMES = ['buzz', 'up', 'down', 'left', 'right', 'enter'];
@@ -52,6 +52,22 @@ const HELP_GAP_MS = 10000;
 const HELP_REPORT_MS = 60000;
 
 const hex2 = (n) => n.toString(16).padStart(2, '0');
+
+// The value of a value line: v, or in a votes round the votes per answer
+// (null once taken back).
+const valueField = (r, d) => (r.type === 'votes' ? { votes: d.value } : { v: d.value });
+
+// The fields of a votes round (Link::_parseRound): votes 2-6 on 2-4 of the
+// directions, no input and no firstOnly; [field, message] or null.
+function votesError(c) {
+  if (c.type !== 'votes') return c.votes === undefined ? null : ['votes', 'only for votes'];
+  if (!Number.isInteger(c.votes) || c.votes < 2 || c.votes > 6) return ['votes', 'votes must be 2-6'];
+  const keys = Object.keys(c.keys ?? {});
+  if (keys.length < 2 || keys.length > 4 || !keys.every((k) => DIRS.includes(k))) return ['keys', 'votes takes 2-4 of up, right, down, left'];
+  if (c.input !== undefined) return ['input', 'omit input for votes'];
+  if (c.firstOnly !== undefined) return ['firstOnly', 'only for race, scale and choice'];
+  return null;
+}
 
 export class SimGateway extends Emitter {
   constructor({ clock = systemClock, random = Math.random, endMs = 5000 } = {}) {
@@ -450,7 +466,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', 'latejoin', 'room', 'raise', 'role', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', 'room', 'raise', 'role', 'votes', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -831,7 +847,7 @@ export class SimGateway extends Emitter {
   _cmdRound(c) {
     if (!this.session || this.session.ending) return this._error(c, 'no_session', 'no active session');
     if (!Number.isInteger(c.round) || c.round < 1 || c.round > 65535) return this._error(c, 'bad_field', 'round must be 1-65535', 'round');
-    if (!TYPES.includes(c.type)) return this._error(c, 'bad_field', 'type must be idle, race, scale, choice, move, letgo or pick', 'type');
+    if (!TYPES.includes(c.type)) return this._error(c, 'bad_field', 'type must be idle, race, scale, choice, move, letgo, votes or pick', 'type');
     const idle = c.type === 'idle';
     if (!idle && !PHASES.includes(c.phase)) return this._error(c, 'bad_field', 'phase must be announced, open or closed', 'phase');
     const phase = idle ? 'closed' : c.phase;
@@ -845,11 +861,13 @@ export class SimGateway extends Emitter {
     if (pickBad) return this._error(c, 'bad_field', pickBad[1], pickBad[0]);
     const showBad = showError(c.show, c.type);
     if (showBad) return this._error(c, 'bad_field', showBad, 'show');
+    const votesBad = votesError(c);
+    if (votesBad) return this._error(c, 'bad_field', votesBad[1], votesBad[0]);
     if (c.raise !== undefined && typeof c.raise !== 'boolean') return this._error(c, 'bad_field', 'raise must be a boolean', 'raise');
     if (c.raise && (c.type !== 'race' || JSON.stringify(Object.keys(c.keys ?? {})) !== '["buzz"]' || c.firstOnly || c.input))
       return this._error(c, 'bad_field', 'only for race with keys buzz alone', 'raise');
     const verdict = c.verdict === 'wrong' ? 'wrong' : 'right';
-    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, colors: c.colors ?? null, mark: c.mark ?? null, gaps: !!c.gaps, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null, count: c.count, cols: c.cols, raise: !!c.raise });
+    const fixed = JSON.stringify({ type: c.type, keys: c.keys ?? null, min: c.min, max: c.max, colors: c.colors ?? null, mark: c.mark ?? null, gaps: !!c.gaps, hold: c.hold, allow: c.allow, firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, input: c.input ?? null, display: c.display, confirm: c.confirm, via: c.via, start: c.start, show: c.show ?? null, count: c.count, cols: c.cols, raise: !!c.raise, votes: c.votes });
     let winner = 0;
     if (c.winner !== undefined) {
       if (c.type !== 'race') return this._error(c, 'bad_field', 'only for race', 'winner');
@@ -864,7 +882,7 @@ export class SimGateway extends Emitter {
         id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.type === 'pick' ? PICK_KEYS : c.keys ?? {}, min: c.min, max: c.max,
         pick: c.type === 'pick' ? { count: c.count, cols: c.cols } : null,
         firstOnly: !!c.firstOnly, anonymous: !!c.anonymous, confirm: c.confirm === 'enter', input: c.input ?? null,
-        tilt: c.via === 'tilt', start: c.start ?? null, show: c.show ?? null, raise: !!c.raise,
+        tilt: c.via === 'tilt', start: c.start ?? null, show: c.show ?? null, raise: !!c.raise, votes: c.votes ?? 0,
         winner, verdict, correct: c.correct ?? 0, answering: 0, answerMs: 0, answerAt: 0,
         openAt: null, closedAtMs: null, hidden: !!this.session.hidden,
       };
@@ -981,7 +999,7 @@ export class SimGateway extends Emitter {
 
   _cmdCountdown(c) {
     const r = this.round;
-    if (!r || (r.type !== 'choice' && r.type !== 'scale') || r.phase !== 'open') return this._error(c, 'bad_phase', 'countdown only in an open choice or scale');
+    if (!r || !['choice', 'votes', 'scale'].includes(r.type) || r.phase !== 'open') return this._error(c, 'bad_phase', 'countdown only in an open choice, votes, scale or race');
     if (!Number.isInteger(c.ms) || (c.ms !== 0 && (c.ms < 1000 || c.ms > 60000))) return this._error(c, 'bad_field', 'ms must be 0 or 1000-60000', 'ms');
     this._reply(c, 'countdown', { ms: c.ms });
   }
@@ -1032,6 +1050,7 @@ export class SimGateway extends Emitter {
       else if (key === 'enter' && d.value !== null) this._report(d, r, null);
       return;
     }
+    if (r.type === 'votes') return this._vote(d, r, key);
     if (!(key in r.keys) && !(key === 'enter' && r.confirm)) return;
     if (r.input) return this._inputRule(d, r, key, r.input);
     if (r.type === 'choice') {
@@ -1073,6 +1092,21 @@ export class SimGateway extends Emitter {
       return;
     }
     if (r.type === 'move' && DIRS.includes(key)) this._keyLine(d, r, key);
+  }
+
+  // Stimmen verteilen: a direction of the round adds a vote until all are
+  // given; the center key (held on a buzzer) takes them all back.
+  _vote(d, r, key) {
+    if (key === 'enter') {
+      if (d.value !== null) this._report(d, r, null);
+      return;
+    }
+    const i = DIRS.indexOf(key);
+    if (i < 0 || !(key in r.keys)) return;
+    const votes = d.value ? [...d.value] : [0, 0, 0, 0];
+    if (votes.reduce((a, b) => a + b, 0) >= r.votes) return;
+    votes[i]++;
+    this._report(d, r, votes);
   }
 
   // The link field `input` (docs/game-building-blocks.md), simplified.
@@ -1135,7 +1169,7 @@ export class SimGateway extends Emitter {
 
   _summedType() {
     const t = this.round?.type;
-    return t === 'choice' || t === 'scale';
+    return t === 'choice' || t === 'votes' || t === 'scale';
   }
 
   // Hidden anonymity (session `anonymity`): the running round's mode.
@@ -1163,12 +1197,12 @@ export class SimGateway extends Emitter {
       return;
     }
     if (this._selfAnon(d) && !this._hidden()) {
-      const o = { ns: 'game', ev: 'value', n: this._pseudonym(d), anon: true, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late };
+      const o = { ns: 'game', ev: 'value', n: this._pseudonym(d), anon: true, round: r.id, ...valueField(r, d), vseq: d.vseq, t: d.t, arr: d.arr, late: d.late };
       if (d.answerTaken) o.answer = true;
       this._out(o);
       return;
     }
-    const o = { ns: 'game', ev: 'value', n: d.n, round: r.id, v: d.value, vseq: d.vseq, t: d.t, arr: d.arr, late: d.late, rssi: d.rssi, bat: d.bat, lage: d.lage };
+    const o = { ns: 'game', ev: 'value', n: d.n, round: r.id, ...valueField(r, d), vseq: d.vseq, t: d.t, arr: d.arr, late: d.late, rssi: d.rssi, bat: d.bat, lage: d.lage };
     if (d.answerTaken) o.answer = true;
     if (this._selfAnon(d)) o.hidden = true;
     if (d.lead) o.teacher = true;
@@ -1235,12 +1269,20 @@ export class SimGateway extends Emitter {
     const selfCount = this.devices.filter((d) => d.admitted && this._selfAnon(d)).length;
     if (!r.anonymous && (this._hidden() || selfCount < SELF_ANON_MIN)) return;
     const scope = r.anonymous ? 'round' : 'self';
-    const lo = r.type === 'choice' ? 1 : r.min;
-    const hi = r.type === 'choice' ? 5 : r.max;
+    // A votes round sums the votes per answer 1-4.
+    const spread = r.type === 'votes';
+    const lo = r.type === 'choice' || spread ? 1 : r.min;
+    const hi = r.type === 'choice' ? 5 : spread ? 4 : r.max;
     const counts = {};
     let answered = 0;
     for (const d of this.devices) {
-      if (!d.admitted || !this._summed(d) || !d.hasValue || d.late || d.value === null || d.value < lo || d.value > hi) continue;
+      if (!d.admitted || !this._summed(d) || !d.hasValue || d.late || d.value === null) continue;
+      if (spread) {
+        d.value.forEach((n, i) => (counts[i + 1] = (counts[i + 1] ?? 0) + n));
+        answered++;
+        continue;
+      }
+      if (d.value < lo || d.value > hi) continue;
       counts[d.value] = (counts[d.value] ?? 0) + 1;
       answered++;
     }
@@ -1287,7 +1329,16 @@ export class SimGateway extends Emitter {
     for (const d of this.devices) {
       if (!d.admitted || d.lead || d.direct) continue;
       const press = (key) => this._input(d, r, key);
-      if (r.type === 'choice' || (r.input && r.input.mode !== 'counter' && r.type !== 'move')) {
+      if (r.type === 'votes') {
+        // Random votes on the round's answers, one after the other.
+        const keys = Object.keys(r.keys).filter((k) => DIRS.includes(k));
+        let at = start + this._delay();
+        for (let i = 0; i < r.votes; i++) {
+          const key = keys[Math.floor(this.random() * keys.length)];
+          this._later(() => press(key), at);
+          at += 200 + Math.floor(this.random() * 800);
+        }
+      } else if (r.type === 'choice' || (r.input && r.input.mode !== 'counter' && r.type !== 'move')) {
         const keys = Object.keys(r.input?.values ?? r.keys).filter((k) => r.input || SLOT_OF_KEY[k]);
         if (keys.length) this._later(() => press(keys[Math.floor(this.random() * keys.length)]), start + this._delay());
       } else if (r.type === 'scale' && r.tilt) {

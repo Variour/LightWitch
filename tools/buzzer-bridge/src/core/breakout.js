@@ -223,7 +223,10 @@ export class Breakout {
       for (const [player, x] of r.values) {
         if (!room.players.has(player) || x.v === null || x.late) continue;
         answered++;
-        if (!x.hidden || closed) counts[x.v] = (counts[x.v] ?? 0) + 1;
+        if (x.hidden && !closed) continue;
+        // A votes round: the votes per answer.
+        if (Array.isArray(x.v)) x.v.forEach((n, i) => n > 0 && (counts[i + 1] = (counts[i + 1] ?? 0) + n));
+        else counts[x.v] = (counts[x.v] ?? 0) + 1;
       }
       const players = [...room.players].filter((n) => {
         const p = this.core.players.get(n);

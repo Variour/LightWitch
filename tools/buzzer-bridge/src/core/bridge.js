@@ -14,7 +14,7 @@
 import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad, gatewayError } from './errors.js';
-import { answerKeys, buildRound } from './presets.js';
+import { answerKeys, buildRound, voteKeys, VOTES_MAX, VOTES_MIN } from './presets.js';
 import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, markOf, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { Devices } from './devices.js';
@@ -26,7 +26,7 @@ import { capsFromMask } from './caps.js';
 import { Breakout } from './breakout.js';
 
 export const API_VERSION = 1;
-const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
+const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', votes: 'votes', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
 const HOLD_STATES = ['out', 'holding', 'released'];
 const ANONYMITY = ['hidden', 'secret'];
 // The room colour of the hub that runs the session (gateway cap `room`).
@@ -49,11 +49,15 @@ const seq8Newer = (a, b) => {
   return d >= 1 && d <= 127;
 };
 const isNumber = (v) => isInt(v) && v >= 1 && v <= 999;
+// The votes of a value line of a votes round: four counts, or null.
+const votesOf = (v) => (Array.isArray(v) && v.length === 4 && v.every((n) => isInt(n) && n >= 0) && v.some((n) => n > 0) ? v : null);
+const sameValue = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.every((n, i) => n === b[i]));
 
 // The kinds of input the bridge passes on as one event `input` with `type`
 // (docs/buzzer-api/events.md#input).
 const INPUT_TYPES = {
   'input.choice': 'choice',
+  'input.votes': 'votes',
   'input.release': 'release',
   'input.value': 'value',
   'input.buzz': 'buzz',
@@ -240,6 +244,7 @@ export class BridgeCore extends Emitter {
       players: this._playerCount(),
     };
     if (r.scale) d.scale = r.scale;
+    if (r.votes) d.votes = r.votes;
     if (r.correct) d.correct = r.correct;
     if (r.scene) d.scene = r.scene.given;
     if (r.pick) d.pick = r.pick;
@@ -514,6 +519,7 @@ export class BridgeCore extends Emitter {
       fields,
       answers: info.answers,
       scale: info.scale,
+      votes: info.votes ?? null,
       input: info.input ?? null,
       hold: info.hold,
       allow: info.allow,
@@ -674,7 +680,7 @@ export class BridgeCore extends Emitter {
   }
 
   async _countdown(seconds) {
-    this._needRound(['choice', 'scale']);
+    this._needRound(['choice', 'votes', 'scale']);
     if (!isInt(seconds) || seconds < 0 || seconds > 60) throw bad('seconds must be 0 or 1-60');
     await this._gw({ ns: 'game', cmd: 'countdown', ms: seconds * 1000 });
     return { seconds };
@@ -1200,8 +1206,11 @@ export class BridgeCore extends Emitter {
     const lead = ev.teacher === true || this.players.get(player)?.lead === true || (anon && ev.arr === 0);
     const values = lead ? (r.leadValues ??= new Map()) : r.values;
     const prev = values.get(player);
-    if (prev && prev.v === ev.v && prev.vseq === ev.vseq && prev.late === !!ev.late && prev.answer === !!ev.answer) return;
-    values.set(player, { v: ev.v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer, hidden: ev.hidden === true });
+    // A votes round: the votes per answer (up, right, down, left) in place
+    // of v, null once taken back.
+    const v = r.type === 'votes' ? votesOf(ev.votes) : ev.v;
+    if (prev && sameValue(prev.v, v) && prev.vseq === ev.vseq && prev.late === !!ev.late && prev.answer === !!ev.answer) return;
+    values.set(player, { v, vseq: ev.vseq, late: !!ev.late, answer: !!ev.answer, hidden: ev.hidden === true });
     const base = { round: r.id, player, ...(anon ? { anonymous: true } : {}), ...(ev.hidden === true ? { hidden: true } : {}), ...(lead ? { lead: true } : {}), ms: ev.t, late: !!ev.late };
     if (ev.lage && !anon) base.orientation = orientationFromGateway(ev.lage);
     if (r.preset === 'raise') {
@@ -1227,8 +1236,10 @@ export class BridgeCore extends Emitter {
       if (HOLD_STATES[ev.v]) this._event('input.hold', { ...base, state: HOLD_STATES[ev.v], rank: lead ? null : ev.arr });
       return;
     }
-    if (ev.v === null) {
+    if (v === null) {
       if (prev && prev.v !== null) this._event('input.release', { round: r.id, player, ...(ev.hidden === true ? { hidden: true } : {}), ...(lead ? { lead: true } : {}) });
+    } else if (r.type === 'votes') {
+      this._event('input.votes', { ...base, votes: [...v] });
     } else if (r.type === 'choice') {
       this._event('input.choice', { ...base, answer: ev.v, key: r.preset === 'choice' ? ANSWER_KEYS[ev.v - 1] : this._keyOfValue(r, ev.v) });
     } else {
@@ -1303,7 +1314,7 @@ export class BridgeCore extends Emitter {
   }
 
   _tallyType(r = this.round) {
-    return r?.type === 'choice' || r?.type === 'scale';
+    return r?.type === 'choice' || r?.type === 'votes' || r?.type === 'scale';
   }
 
   _queueTally(r = this.round) {
@@ -1330,16 +1341,21 @@ export class BridgeCore extends Emitter {
   // What every client may know about the answers: the values of visible
   // players at any time, those of anonymous players (sums, or hidden
   // values) once the round is closed.
+  // A votes round counts votes per answer (1 up, 2 right, 3 down, 4 left),
+  // answered the players with at least one vote, cast every vote counted.
   _tallyData(r = this.round) {
     const counts = {};
     let answered = 0;
     let hidden = 0;
     const closed = r.phase === 'closed';
+    const spread = r.type === 'votes';
     for (const [player, x] of r.values) {
       if (player > 999 || x.v === null || x.late) continue;
       answered++;
       if (x.hidden) hidden++;
-      if (!x.hidden || closed) counts[x.v] = (counts[x.v] ?? 0) + 1;
+      if (x.hidden && !closed) continue;
+      if (spread) x.v.forEach((n, i) => n > 0 && (counts[i + 1] = (counts[i + 1] ?? 0) + n));
+      else counts[x.v] = (counts[x.v] ?? 0) + 1;
     }
     if (closed) for (const [v, c] of Object.entries(r.summed.counts)) if (c > 0) counts[v] = (counts[v] ?? 0) + c;
     answered += r.summed.answered;
@@ -1348,6 +1364,7 @@ export class BridgeCore extends Emitter {
       answered,
       players: this._playerCount(),
       counts,
+      ...(spread ? { cast: Object.values(counts).reduce((a, b) => a + b, 0) } : {}),
       complete: closed,
       // counts: once closed, the answers that reached the bridge only as sums.
       anonymous: r.summed.scope
@@ -1461,18 +1478,20 @@ export class BridgeCore extends Emitter {
         Object.assign(out, { round: r.id, player: ev.n || null });
         break;
       case 'start': {
-        const type = { choice: 'choice', buzz: 'race', raise: 'race', scale: 'scale' }[ev.preset];
+        const type = { choice: 'choice', votes: 'votes', buzz: 'race', raise: 'race', scale: 'scale' }[ev.preset];
         if (!type || !isInt(ev.round)) return;
+        const votes = type === 'votes' && isInt(ev.votes) && ev.votes >= VOTES_MIN && ev.votes <= VOTES_MAX ? ev.votes : null;
+        if (type === 'votes' && !votes) return;
         let answers;
         try {
-          answers = ev.preset === 'choice' ? answerKeys(ev.answers) : null;
+          answers = ev.preset === 'choice' ? answerKeys(ev.answers) : type === 'votes' ? voteKeys(ev.answers) : null;
         } catch {
           return;
         }
         if (this.round && this.round.id !== ev.round) this.prevRound = this.round;
-        // The hub's templates: choice 2 (up, down), 3, 4; buzz; scale 1-10.
+        // The hub's templates: choice 2 (up, down), 3, 4; votes; buzz; scale 1-10.
         this.round = {
-          id: ev.round, preset: ev.preset, type, phase: 'open', fields: ev.anonymous === true ? { anonymous: true } : {}, answers,
+          id: ev.round, preset: ev.preset, type, phase: 'open', fields: ev.anonymous === true ? { anonymous: true } : {}, answers, votes,
           scale: ev.preset === 'scale' ? { min: 1, max: 10, colors: null, show: 'mark', gaps: false, rainbow: false, start: null } : null,
           correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
           summed: { scope: null, answered: 0, counts: {} }, adopted: true, hub: true,
@@ -1485,6 +1504,7 @@ export class BridgeCore extends Emitter {
           round: ev.round,
           preset: ev.preset,
           ...(answers ? { answers } : {}),
+          ...(votes ? { votes } : {}),
           ...(ev.anonymous === true ? { anonymous: true } : {}),
           ...(isInt(ev.seconds) && ev.seconds > 0 ? { seconds: ev.seconds } : {}),
         });

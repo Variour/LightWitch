@@ -49,6 +49,21 @@ test('choice round end to end: presses, close, result, reveal', async (t) => {
   assert.equal((await round.waitClosed(1000)).phase, 'closed');
 });
 
+test('votes round: every change of the votes, the votes per answer in the result', async (t) => {
+  const { hub, named } = await session(t, { named: 2 });
+  const [a, b] = named;
+  const round = await hub.startVotes(3, 4);
+  assert.deepEqual([round.data.preset, round.data.votes], ['votes', 3]);
+  const votes = inputs(round, 'votes');
+  for (const key of ['up', 'up', 'left']) await hub.sim.press(a, key);
+  await hub.sim.press(b, 'down');
+  await until(hub, () => votes.length === 4 && hub.state.tally?.answered === 2);
+  assert.deepEqual(votes.at(-2).votes, [2, 0, 0, 1]);
+  await round.close();
+  const result = await round.result(2000);
+  assert.deepEqual([result.counts, result.answered], [{ 1: 2, 3: 1, 4: 1 }, 2]);
+});
+
 test('custom round: an answer, its release and a new answer, in order', async (t) => {
   const { hub, named } = await session(t, { named: 1 });
   const [a] = named;
