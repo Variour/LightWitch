@@ -537,7 +537,10 @@ function deviceState(d, r, now) {
   if (r.type === 'race' && r.answering && r.answering === d.n) return 'turn';
   const given = d.hasValue && d.value !== null;
   if (r.phase === 'closed') {
-    if (r.type === 'choice' && r.correct && given) return d.value === r.correct ? 'right' : 'wrong';
+    if (r.type === 'choice' && r.correct && given) {
+      const right = Array.isArray(r.correct) ? r.correct.includes(d.value) : d.value === r.correct;
+      return right ? 'right' : 'wrong';
+    }
     return 'closed';
   }
   if (r.type === 'move') return d.pressedAt !== undefined && d.pressedRound === r.id && now - d.pressedAt < PRESS_SHOWN_MS ? 'chosen' : 'open';

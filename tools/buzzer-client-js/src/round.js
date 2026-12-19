@@ -110,7 +110,8 @@ export class Round {
 
   /**
    * Reveals the right answer; closes the round if it is open.
-   * @param {number|string} correct 1-5 or the answer's key (`"right"`), or the right step of a rainbow scale
+   * @param {number|string|Array<number|string>} correct 1-5 or the answer's key (`"right"`), a list of
+   *   them for a `choice` with several right answers, or the right step of a rainbow scale
    * @returns {Promise<RoundData>}
    */
   reveal(correct) {

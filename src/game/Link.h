@@ -1100,6 +1100,9 @@ class Link : public Bridge::Listener {
             // "raise": Melden rounds (`raise` in `game round`) and help marks
             // as `game help` lines (2026-12-15).
             caps.add("raise");
+            // "multi": `correct` of a choice as a list of answers, several
+            // right ones (2026-12-19).
+            caps.add("multi");
             if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
@@ -1752,8 +1755,35 @@ class Link : public Bridge::Listener {
             c.winnerWrong = strcmp(vs, "wrong") == 0;
         }
 
-        // correct: the choice answer, or the right step of a rainbow scale
-        f = _int(o, "correct", 1, kRainbowSteps, v);
+        // correct: the choice answer, or the right step of a rainbow scale.
+        // A list of answers (feature "multi", owner 2026-12-19): a choice
+        // with several right answers, each player still gives one.
+        JsonArrayConst rights = o["correct"].as<JsonArrayConst>();
+        if (!rights.isNull()) {
+            if (c.type != RoundType::Choice || c.phase != Phase::Closed) {
+                _badField(id, cmd, "correct", "a list only for choice in phase closed");
+                return false;
+            }
+            const Key answerKey[6] = {Key::None, Key::Up,   Key::Right,
+                                      Key::Down, Key::Left, Key::Enter};
+            uint8_t mask = 0;
+            for (JsonVariantConst e : rights) {
+                const long long a = e.is<long long>() ? e.as<long long>() : 0;
+                if (a < 1 || a > 5 || !(c.keyMask & (1u << (uint8_t)answerKey[a]))) {
+                    _badField(id, cmd, "correct", "correct must list answers of the keys");
+                    return false;
+                }
+                mask |= (uint8_t)(1u << (a - 1));
+            }
+            if (!mask) {
+                _badField(id, cmd, "correct", "correct must list at least one answer");
+                return false;
+            }
+            c.correct = correctOfMask(mask, c.multi);
+            f = Field::Missing;
+        } else {
+            f = _int(o, "correct", 1, kRainbowSteps, v);
+        }
         if (f != Field::Missing && c.rainbow) {
             if (c.phase != Phase::Closed || f != Field::Ok) {
                 _badField(id, cmd, "correct", "correct must be 1-21, in phase closed");

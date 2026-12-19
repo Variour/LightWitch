@@ -181,7 +181,7 @@ int main() {
     va.answered = 2;
     va.counts[1] = 1;
     va.counts[3] = 1;
-    va.preCorrect = 3;
+    va.marks = 1u << 2;  // answer 3 marked ahead
     va.dev[0] = dev(10, 1, "Wal", true);
     va.dev[1] = dev(11, 2, "Koi", true);
     va.dev[1].anonymous = true;
@@ -230,7 +230,7 @@ int main() {
     assert(vt.phase == game::Phase::Open && vt.answered == 2 && vt.members == 3);
     assert(vt.counts[1] == 1 && vt.counts[3] == 1 && vt.leads);
     // The answer marked at the main hub shows on the tutor hub, not as a result.
-    assert(vt.preCorrect == 3 && vt.correct == 0);
+    assert(vt.marks == 1u << 2 && vt.rights == 0 && vt.correct == 0 && !vt.multi);
     assert(vt.remainingMs > 0 && vt.remainingMs <= 20000);
     // Members first, in the main hub's order; then the devices only this hub hears.
     assert(vt.devCount == 4);
@@ -288,6 +288,38 @@ int main() {
         vt = own;
         t.sync.fillView(vt, now);
         assert(vt.type == game::RoundType::Choice && vt.phase == game::Phase::Open);
+    }
+    // Mehrere richtige: the marks, then the right answers, as masks.
+    {
+        const HubView keep = va;
+        va.multi = true;
+        va.marks = (1u << 0) | (1u << 2);
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.multi && vt.marks == va.marks && vt.rights == 0);
+        assert(vt.presenter.multi && vt.presenter.marked);
+        assert(display::presenterDo(vt.presenter, game::Key::Up) == display::PresenterDo::Mark);
+        // Closed with the answers only marked: still marks.
+        va.phase = game::Phase::Closed;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.multi && vt.marks == va.marks && vt.rights == 0);
+        assert(vt.presenter.stage == display::PresenterStage::Closed);
+        // Resolved: the right answers.
+        va.marks = 0;
+        va.rights = (1u << 0) | (1u << 2);
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.multi && vt.rights == va.rights && vt.marks == 0);
+        assert(vt.presenter.stage == display::PresenterStage::Resolved);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.multi && vt.marks == 1u << 2 && vt.phase == game::Phase::Open);
     }
 
     // A member list cut short: only the whole entries count.

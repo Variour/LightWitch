@@ -750,7 +750,8 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     uint8_t val = p.value();
     bool given = val >= 1 && val <= 4;
     Rgb own = given ? directionRgb(answers[val - 1]) : Rgb{};
-    if (r.phase == Phase::Closed && r.correct >= 1 && r.correct <= 4) {
+    const uint8_t rights = rightMask(r.correct, r.multi) & 0x0F;
+    if (r.phase == Phase::Closed && rights) {
         bool peek = p.peeking(now);
         if (r.anonymous && !peek) {
             if (given) px[logicalLed(l, answers[val - 1])] = scaleRgb(own, kLevelDimmed);
@@ -760,7 +761,7 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
             return;
         }
         uint32_t t = now - (peek ? p.peekMs() : r.resultMs);
-        bool right = given && val == r.correct;
+        bool right = given && rightAnswer(r.correct, r.multi, val);
         if (right && t < kCelebrateMs)
             renderCelebration(t, rev, px);
         else
@@ -768,8 +769,9 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
                              : given ? RingResult::Wrong
                                      : RingResult::None,
                              t, px);
-        Key ck = answers[r.correct - 1];
-        px[logicalLed(l, ck)] = scaleRgb(directionRgb(ck), kLevelRight);
+        for (uint8_t a = 0; a < 4; a++)
+            if (rights & (1u << a))
+                px[logicalLed(l, answers[a])] = scaleRgb(directionRgb(answers[a]), kLevelRight);
         if (given)
             px[logicalLed(l, answers[val - 1])] =
                 scaleRgb(own, softPulse(t, kPulsePeriodMs, kLevelDimmed, kLevelBright));

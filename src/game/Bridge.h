@@ -160,6 +160,9 @@ class Bridge {
         uint16_t openInMs = 0;
         uint16_t winner = 0;
         uint8_t correct = 0;
+        // A choice with several right answers (kState2Multi): correct is a
+        // mask (game::rightMask). Part of the result like correct.
+        bool multi = false;
         Hold hold = Hold::Frei;
         uint8_t allow = 0;         // allowed orientations (lageBit), 0 = all
         bool firstOnly = false;    // only each device's first answer counts
@@ -436,6 +439,7 @@ class Bridge {
             memcpy(r.colors, c.colors, sizeof(r.colors));
             r.winner = c.winner;
             r.correct = c.correct;
+            r.multi = c.multi && c.correct;
             r.hold = c.hold;
             r.allow = c.allow;
             r.firstOnly = c.firstOnly;
@@ -479,13 +483,15 @@ class Bridge {
             return Err::RoundFixed;
         Phase phase = r.type == RoundType::Idle ? Phase::Closed : c.phase;
         if ((uint8_t)phase < (uint8_t)r.phase) return Err::BadPhase;
+        const bool multi = c.multi && c.correct;
         if (phase == r.phase && c.winner == r.winner && c.correct == r.correct &&
-            c.winnerWrong == r.winnerWrong)
+            multi == r.multi && c.winnerWrong == r.winnerWrong)
             return Err::None;
         if (phase != r.phase) _enterPhase(phase, c, now);
         r.phase = phase;
         r.winner = c.winner;
         r.correct = c.correct;
+        r.multi = multi;
         r.winnerWrong = c.winnerWrong;
         r.seq++;
         changed = true;
@@ -526,6 +532,7 @@ class Bridge {
         if (r.type == RoundType::Idle || r.phase != Phase::Closed) return Err::BadPhase;
         r.phase = Phase::Open;
         r.correct = 0;
+        r.multi = false;
         r.winner = 0;
         r.winnerWrong = false;
         r.answering = 0;
@@ -1112,6 +1119,7 @@ class Bridge {
         uint8_t colors[kScaleMaxSteps][3] = {};  // with kScaleOwnColors
         uint16_t winner = 0;
         uint8_t correct = 0;
+        bool multi = false;  // correct is a mask (RoundCmd::multi)
         Hold hold = Hold::Frei;
         uint8_t allow = 0;
         bool firstOnly = false;
@@ -1718,7 +1726,8 @@ class Bridge {
         m.scaleMin = _round.min;
         m.scaleMax = _round.max;
         m.scaleLook = _round.look;
-        m.flags2 = (uint8_t)((_round.raise ? kState2Raise : 0) | tonesBits(_tones));
+        m.flags2 = (uint8_t)((_round.raise ? kState2Raise : 0) | tonesBits(_tones) |
+                             (_round.multi && !_round.hasStart ? kState2Multi : 0));
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);

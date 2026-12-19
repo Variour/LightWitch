@@ -86,7 +86,7 @@ class HubGame : public game::Bridge::Listener {
         v.secret = _game->link()->secret();
         v.ask = v.session && b.login() && (b.asking() || b.askingAnon());
         v.roundSeconds = _closeAt && b.roundModel().id == _timedRound ? _timedSeconds : 0;
-        v.preCorrect = b.roundModel().phase == game::Phase::Open ? _marked(b.roundModel()) : 0;
+        v.marks = _marksShown(b.roundModel());
         // A result the hub set and nobody changed since; else the program's.
         const game::Bridge::RoundModel& r = b.roundModel();
         v.resultSrc = r.id && r.id == _resRound && _resultSig(r) == _resSig ? (uint8_t)_resSrc : 0;
@@ -133,7 +133,7 @@ class HubGame : public game::Bridge::Listener {
                 // 2026-12-15: Zufallsfragen and own rounds mixed).
                 _quizPause(now);
                 return _queueRound((HubPreset)(c.a & kHubPresetMask), c.a & kHubAnonymous,
-                                   (uint8_t)c.b, now, c.a & kHubQuiz);
+                                   (uint8_t)c.b, now, c.a & kHubQuiz, c.a & kHubMulti);
             case HubCmd::Kind::RoundClose:
                 if (_quizRoundOpen()) return _quizResolve(now);
                 // Melden ends with every hand down and the devices blank.
@@ -334,7 +334,7 @@ class HubGame : public game::Bridge::Listener {
         memset(_opPendingMac, 0, sizeof(_opPendingMac));
         _closeAt = 0;
         _preRound = 0;
-        _preCorrect = 0;
+        _preMarks = 0;
         _pending = false;
         _pendingIdle = false;
         _withdrawn = 0;
@@ -409,8 +409,9 @@ class HubGame : public game::Bridge::Listener {
             case PresenterDo::Unresolve:
                 return _unresolve(now);
             case PresenterDo::Change:
-                // The right answer again takes the Auflösung back.
-                return v == r.correct ? _unresolve(now) : _correct(v, now);
+                // The right answer again takes the Auflösung back; with
+                // mehrere richtige each direction turns its answer on and off.
+                return _setCorrect(v, now);
         }
     }
 
@@ -534,6 +535,8 @@ class HubGame : public game::Bridge::Listener {
         c.choice = r.type == game::RoundType::Choice && !r.raise;
         // An Abstimmung of the hub's own (Aktion wählen) has no right answer.
         c.vote = c.choice && r.id == _presetRound && !_roundQuiz;
+        c.multi = c.choice && _multiRound(r);
+        c.marked = _marked(r) != 0;
         c.catalog = _quizAsking();
         c.keyMask = r.keyMask;
         // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
@@ -552,6 +555,7 @@ class HubGame : public game::Bridge::Listener {
     bool _lastAnon = false;
     uint8_t _lastSeconds = 0;
     bool _lastQuiz = false;
+    bool _lastMulti = false;
 
     // The settings line (owner, 2026-12-15; HubView anonLevel, timeIdx,
     // share), for the session's rounds; the round itself keeps how it
@@ -564,14 +568,17 @@ class HubGame : public game::Bridge::Listener {
     game::Tones _tones = game::Tones::Winners;
     // A visible round made anonymous while it runs: the hub shows it as one.
     uint16_t _anonRound = 0;
-    // The hub's round (HubView roundPreset, roundQuiz).
+    // The hub's round (HubView roundPreset, roundQuiz, multi).
     uint16_t _presetRound = 0;
     HubPreset _roundPreset = HubPreset::Choice4;
     bool _roundQuiz = false;
-    // Auflösung nur am Hub: round _hubRound resolved with _hubCorrect at the
-    // hub only; the buzzers have no correct.
+    bool _roundMulti = false;  // a Quizfrage with mehrere richtige
+    // Auflösung nur am Hub: round _hubRound resolved with the answers
+    // _hubRights (a mask, game::rightMask) at the hub only; the buzzers have
+    // no correct. Also a Quizfrage with mehrere richtige while devices of an
+    // older firmware play (_oldForMulti).
     uint16_t _hubRound = 0;
-    uint8_t _hubCorrect = 0;
+    uint8_t _hubRights = 0;
     // The right answers of each number in the session (HubDev::score) and
     // which numbers count one for round _scoreRound (_tickScore).
     uint8_t _score[game::kMaxNumber + 1] = {};
@@ -584,7 +591,8 @@ class HubGame : public game::Bridge::Listener {
     game::Bridge::RoundCmd _pendingCmd;
     HubPreset _pendingPreset = HubPreset::Choice4;
     uint8_t _pendingSeconds = 0;
-    bool _pendingQuiz = false;  // a Quizfrage (HubView::roundQuiz)
+    bool _pendingQuiz = false;   // a Quizfrage (HubView::roundQuiz)
+    bool _pendingMulti = false;  // with mehrere richtige
 
     bool _pendingPick = false;  // the waiting round is a pick round
     bool _pendingIdle = false;  // the waiting round is idle (ready)
@@ -597,9 +605,11 @@ class HubGame : public game::Bridge::Listener {
 
     // The hub's time limit of its round.
     uint32_t _closeAt = 0;  // 0 = none
-    // The right answer marked while the round _preRound is open (_mark).
+    // The right answers marked while the round _preRound is open (_mark), a
+    // mask (game::rightMask); with mehrere richtige also once it is closed
+    // without a result.
     uint16_t _preRound = 0;
-    uint8_t _preCorrect = 0;
+    uint8_t _preMarks = 0;
     // Who acts now (handle, onTeacher, tick) and who set the result of
     // round _resRound as it stood then (_noteResult).
     HubSrc _src = HubSrc::Hub;
@@ -968,17 +978,21 @@ class HubGame : public game::Bridge::Listener {
         return c;
     }
 
-    void _queueRound(HubPreset p, bool anon, uint8_t seconds, uint32_t now, bool quiz = false) {
+    void _queueRound(HubPreset p, bool anon, uint8_t seconds, uint32_t now, bool quiz = false,
+                     bool multi = false) {
         if (!_session() || (uint8_t)p >= kHubPresetCount) return;
         if (p == HubPreset::Raise) seconds = 0;  // hands stay up until called on
-        // Only a choice asks for its right answer.
+        // Only a choice asks for its right answer; several from 3 answers on.
         quiz = quiz && _answers(p);
+        multi = multi && quiz && _answers(p) >= 3;
         _hasLast = true;
         _lastPreset = p;
         _lastAnon = anon;
         _lastSeconds = seconds;
         _lastQuiz = quiz;
+        _lastMulti = multi;
         _pendingQuiz = quiz;
+        _pendingMulti = multi;
         _offerPreset = p;
         _pendingCmd = _preset(p, anon);
         _pendingPreset = p;
@@ -1024,7 +1038,8 @@ class HubGame : public game::Bridge::Listener {
     }
 
     void _again(uint32_t now) {
-        if (_hasLast) _queueRound(_lastPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz);
+        if (_hasLast)
+            _queueRound(_lastPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz, _lastMulti);
     }
 
     // ── Teacher device: the stages ───────────────────────────────────────────
@@ -1042,7 +1057,8 @@ class HubGame : public game::Bridge::Listener {
     // round as the hub's last round ran (anonymous, time).
     void _openOffer(uint32_t now) {
         if (!_quizOn)
-            return _queueRound(_offerPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz);
+            return _queueRound(_offerPreset, _anonRounds, kHubTimes[_timeIdx], now, _lastQuiz,
+                               _lastMulti);
         if (!_offered || _offerDirty) _quizOffer(0);
         if (_offered) _quizOpen(now);
     }
@@ -1271,9 +1287,10 @@ class HubGame : public game::Bridge::Listener {
         if (r.type == game::RoundType::Idle || r.phase != game::Phase::Closed) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.correct = 0;
+        c.multi = false;
         c.winner = 0;
         c.winnerWrong = false;
-        if (r.id == _preRound) _preCorrect = 0;
+        if (r.id == _preRound) _preMarks = 0;
         if (r.id == _hubRound) _hubRound = 0;
         _apply(c, now);
     }
@@ -1292,7 +1309,7 @@ class HubGame : public game::Bridge::Listener {
         if (!_apply(c, now)) return;
         _closeAt = 0;
         _preRound = 0;
-        _preCorrect = 0;
+        _preMarks = 0;
         if (_pendingIdle) {
             _pendingIdle = false;
             return;
@@ -1308,10 +1325,12 @@ class HubGame : public game::Bridge::Listener {
         _presetRound = c.round;
         _roundPreset = _pendingPreset;
         _roundQuiz = _pendingQuiz;
-        char extra[48] = "";
+        _roundMulti = _pendingMulti;
+        char extra[64] = "";
         size_t len = 0;
         if (uint8_t a = _answers(_pendingPreset))
             len += snprintf(extra + len, sizeof(extra) - len, ",\"answers\":%u", a);
+        if (_pendingMulti) len += snprintf(extra + len, sizeof(extra) - len, ",\"multi\":true");
         if (c.anonymous) len += snprintf(extra + len, sizeof(extra) - len, ",\"anonymous\":true");
         if (_pendingSeconds)
             snprintf(extra + len, sizeof(extra) - len, ",\"seconds\":%u", _pendingSeconds);
@@ -1357,7 +1376,7 @@ class HubGame : public game::Bridge::Listener {
 
     static uint32_t _resultSig(const game::Bridge::RoundModel& r) {
         return (uint32_t)r.correct | (uint32_t)r.winner << 8 | (uint32_t)r.winnerWrong << 24 |
-               (uint32_t)r.phase << 25;
+               (uint32_t)r.phase << 25 | (uint32_t)r.multi << 27;
     }
 
     // The running round as a command, to change its phase or result.
@@ -1374,6 +1393,7 @@ class HubGame : public game::Bridge::Listener {
         memcpy(c.colors, r.colors, sizeof(c.colors));
         c.winner = r.winner;
         c.correct = r.correct;
+        c.multi = r.multi;
         c.hold = r.hold;
         c.allow = r.allow;
         c.firstOnly = r.firstOnly;
@@ -1396,21 +1416,22 @@ class HubGame : public game::Bridge::Listener {
     void _close(uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        // Mehrere richtige, closed without a result: Auflösen with the marks.
+        if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && _multiRound(r) &&
+            !_resolved(r) && _marked(r))
+            return _resolveMask(_marked(r), now);
         if (r.type == game::RoundType::Idle || r.phase == game::Phase::Closed) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.phase = game::Phase::Closed;
         const uint8_t mark = _marked(r);
         // Nur am Hub: the buzzers get no right answer, the hub keeps it.
-        c.correct = _share ? mark : 0;
+        const bool here = mark && _hereOnly(mark);
+        c.correct = here ? 0 : game::correctOfMask(mark, c.multi);
         if (!_apply(c, now)) return;
-        if (!_share && mark) _resolveHere(c.round, mark);
+        if (here) _resolveHere(c.round, mark);
         _closeAt = 0;
         _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"close\",\"round\":%u}\n", c.round);
-        if (c.correct)
-            _emit(
-                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,\"correct\":%u}"
-                "\n",
-                c.round, c.correct);
+        if (c.correct) _emitCorrect(c.round, mark);
         // Race without a console: the fastest answers now.
         if (r.type == game::RoundType::Race && !r.raise && leads()) {
             uint16_t first = _nextInRace(0);
@@ -1419,35 +1440,114 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // A right answer from the screen or the tutor hub: marked while the
-    // question is open, the result once it is closed.
+    // question is open, the result once it is closed. Mehrere richtige
+    // (owner, 2026-12-19): each tap turns its answer on and off, closed
+    // without a result as a mark, resolved in the result.
     void _setCorrect(uint8_t value, uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (!_pending && r.phase == game::Phase::Open) return _mark(value);
+        const bool mine = leads() && !_pending && r.type == game::RoundType::Choice;
+        const uint8_t bit = value >= 1 && value <= 5 ? (uint8_t)(1u << (value - 1)) : 0;
+        if (mine && _multiRound(r)) {
+            if (!_resolved(r)) return _mark(value);
+            if (!_answerOf(r, value)) return;
+            const uint8_t rest = (uint8_t)(_resolved(r) ^ bit);
+            return rest ? _resolveMask(rest, now) : _unresolve(now);
+        }
         // The right answer again takes the Auflösung back (#589); with a
         // console the console's own way.
-        if (leads() && !_pending && r.type == game::RoundType::Choice && _resolved(r) == value)
-            return _unresolve(now);
+        if (mine && _resolved(r) == bit) return _unresolve(now);
         _correct(value, now);
     }
 
     // Choice, open (owner, 2026-12-12, Direkt: the right answer at any
     // time): only the hubs show the mark; the same answer again takes it
-    // out. Closing the round resolves with it. A catalog question has its
+    // out. Closing the round resolves with it. Mehrere richtige: each answer
+    // on and off, also closed without a result. A catalog question has its
     // answer already.
     void _mark(uint8_t value) {
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (!leads() || _quizAsking() || !_answerOf(r, value)) return;
-        uint8_t was = _marked(r);
+        const uint8_t was = _marked(r), bit = (uint8_t)(1u << (value - 1));
         _preRound = r.id;
-        _preCorrect = was == value ? 0 : value;
-        Logger::i("[hub] round %u: right answer marked %u", r.id, _preCorrect);
+        _preMarks = _multiRound(r) ? (uint8_t)(was ^ bit) : was == bit ? 0 : bit;
+        Logger::i("[hub] round %u: right answers marked 0x%02x", r.id, _preMarks);
     }
 
     uint8_t _marked(const game::Bridge::RoundModel& r) const {
-        return leads() && r.id && r.id == _preRound && r.type == game::RoundType::Choice
-                   ? _preCorrect
-                   : 0;
+        return leads() && r.id && r.id == _preRound && r.type == game::RoundType::Choice ? _preMarks
+                                                                                         : 0;
+    }
+
+    // The marks the screen shows: while open, with mehrere richtige also
+    // closed until resolved.
+    uint8_t _marksShown(const game::Bridge::RoundModel& r) const {
+        if (r.phase == game::Phase::Open) return _marked(r);
+        return r.phase == game::Phase::Closed && _multiRound(r) && !_resolved(r) ? _marked(r) : 0;
+    }
+
+    // The hub's own Quizfrage with mehrere richtige.
+    bool _multiRound(const game::Bridge::RoundModel& r) const {
+        return leads() && r.id && r.id == _presetRound && _roundMulti;
+    }
+
+    // Resolve at the hub only: Auflösung "Nur am Hub", or several right
+    // answers while a device of an older firmware plays (owner, 2026-12-19:
+    // it would read the mask as one answer).
+    bool _hereOnly(uint8_t mask) const {
+        if (!leads()) return false;
+        return !_share || (game::maskCount(mask) > 1 && _oldForMulti());
+    }
+
+    // A member that reported a firmware without kMulti (caps::kMulti).
+    bool _oldForMulti() const {
+        const game::Bridge& b = _game->bridge();
+        const uint16_t top = b.maxNumber() < game::kMaxNumber ? b.maxNumber() : game::kMaxNumber;
+        for (uint16_t n = 1; n <= top; n++) {
+            const game::Bridge::Device* d = b.device(n);
+            if (d && d->macKnown && d->hasStatus && !d->teacher &&
+                caps::lacks(d->ident, caps::kMulti))
+                return true;
+        }
+        return false;
+    }
+
+    // The result of the running choice as the answers of mask (several
+    // right answers: the hub's mehrere richtige).
+    void _resolveMask(uint8_t mask, uint32_t now) {
+        if (!_session()) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.type != game::RoundType::Choice || !mask) return;
+        game::Bridge::RoundCmd c = _fromModel(r);
+        c.phase = game::Phase::Closed;
+        const bool here = _hereOnly(mask);
+        c.correct = here ? 0 : game::correctOfMask(mask, c.multi);
+        if (here) c.multi = false;
+        if (!_apply(c, now)) return;
+        _closeAt = 0;
+        if (here) return _resolveHere(c.round, mask);
+        if (r.id == _hubRound) _hubRound = 0;
+        _emitCorrect(c.round, mask);
+    }
+
+    // `game hub` correct: one right answer as its value, several as a list.
+    void _emitCorrect(uint16_t round, uint8_t mask) {
+        char list[16];
+        size_t len = 0;
+        for (uint8_t v = 1; v <= 5; v++)
+            if (mask & (1u << (v - 1)))
+                len += snprintf(list + len, sizeof(list) - len, "%s%u", len ? "," : "", v);
+        if (game::maskCount(mask) > 1)
+            _emit(
+                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
+                "\"correct\":[%s]}\n",
+                round, list);
+        else
+            _emit(
+                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
+                "\"correct\":%s}\n",
+                round, list);
     }
 
     static bool _answerOf(const game::Bridge::RoundModel& r, uint8_t value) {
@@ -1457,17 +1557,17 @@ class HubGame : public game::Bridge::Listener {
                (r.keyMask & _bit(kKeys[value]));
     }
 
-    // The right answer the round has: the buzzers', else the one set at the
-    // hub only (Nur am Hub).
+    // The right answers the round has, as a mask: the buzzers', else the
+    // ones set at the hub only (Nur am Hub).
     uint8_t _resolved(const game::Bridge::RoundModel& r) const {
-        if (r.correct) return r.correct;
-        return r.id && r.id == _hubRound && r.phase == game::Phase::Closed ? _hubCorrect : 0;
+        if (r.correct) return game::rightMask(r.correct, r.multi);
+        return r.id && r.id == _hubRound && r.phase == game::Phase::Closed ? _hubRights : 0;
     }
 
-    void _resolveHere(uint16_t round, uint8_t value) {
+    void _resolveHere(uint16_t round, uint8_t mask) {
         _hubRound = round;
-        _hubCorrect = value;
-        Logger::i("[hub] round %u resolved at the hub only: %u", round, value);
+        _hubRights = mask;
+        Logger::i("[hub] round %u resolved at the hub only: 0x%02x", round, mask);
     }
 
     // The settings line (owner, 2026-12-15), in the session and its round.
@@ -1505,9 +1605,9 @@ class HubGame : public game::Bridge::Listener {
                 // A round resolved at the hub only goes to the buzzers now.
                 if (_share && leads() && r.id && r.id == _hubRound && !r.correct &&
                     r.phase == game::Phase::Closed) {
-                    const uint8_t right = _hubCorrect;
+                    const uint8_t right = _hubRights;
                     _hubRound = 0;
-                    _correct(right, now);
+                    _resolveMask(right, now);
                 }
                 return;
             case 3:  // Töne: a game::Tones
@@ -1539,11 +1639,14 @@ class HubGame : public game::Bridge::Listener {
         const uint8_t right =
             r.type == game::RoundType::Choice && r.phase == game::Phase::Closed ? _resolved(r) : 0;
         const bool counts = right && !r.anonymous && r.id != _anonRound;
+        auto isRight = [right](uint8_t value) {
+            return value >= 1 && value <= 5 && ((right >> (value - 1)) & 1);
+        };
         const uint16_t top = b.maxNumber() < game::kMaxNumber ? b.maxNumber() : game::kMaxNumber;
         for (uint16_t n = 1; n <= top; n++) {
             const game::Bridge::Device* d = b.device(n);
             const bool got = counts && d && d->macKnown && !d->teacher && d->hasValue &&
-                             d->value == right && !b.selfAnonymous(n);
+                             isRight(d->value) && !b.selfAnonymous(n);
             const uint8_t bit = (uint8_t)(1u << (n & 7));
             const bool had = (_scoreGot[n >> 3] & bit) != 0;
             if (got == had) continue;
@@ -1566,9 +1669,11 @@ class HubGame : public game::Bridge::Listener {
         v.tones = (uint8_t)_tones;
         v.lastPreset = _hasLast ? (uint8_t)_lastPreset : 0xFF;
         v.lastQuiz = _lastQuiz;
+        v.lastMulti = _lastMulti;
         const bool mine = leads() && r.id && r.id == _presetRound;
         v.roundPreset = mine ? (uint8_t)_roundPreset : 0xFF;
         v.roundQuiz = mine && _roundQuiz;
+        if (mine && _roundMulti) v.multi = true;
         if (!v.session) return;
         if (r.id && r.id == _anonRound) {
             v.anonymous = true;
@@ -1580,13 +1685,16 @@ class HubGame : public game::Bridge::Listener {
         }
         const uint8_t here = r.correct ? 0 : _resolved(r);
         if (here) {
-            v.correct = here;
+            v.rights = here;
             v.hubOnly = true;
+            if (game::maskCount(here) > 1) v.multi = true;
             for (uint8_t i = 0; i < v.devCount && !v.anonymous; i++) {
                 HubDev& d = v.dev[i];
                 if (!d.inSession || d.teacher || d.anonymous || d.state != HubDev::State::Playing)
                     continue;
-                d.outcome = !d.answered ? 3 : d.value == here ? 1 : 2;
+                d.outcome = !d.answered                                                   ? 3
+                            : d.value >= 1 && d.value <= 5 && (here >> (d.value - 1)) & 1 ? 1
+                                                                                          : 2;
             }
         }
         for (uint8_t i = 0; i < v.devCount; i++) {
@@ -1595,21 +1703,12 @@ class HubGame : public game::Bridge::Listener {
         }
     }
 
+    // One right answer: the result of the running choice. Nur am Hub
+    // (owner, 2026-12-15): the buzzers keep their own choice.
     void _correct(uint8_t value, uint32_t now) {
-        if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
         if (!_answerOf(r, value)) return;
-        game::Bridge::RoundCmd c = _fromModel(r);
-        c.phase = game::Phase::Closed;
-        // Nur am Hub (owner, 2026-12-15): the buzzers keep their own choice.
-        const bool here = !_share && leads();
-        c.correct = here ? 0 : value;
-        if (!_apply(c, now)) return;
-        _closeAt = 0;
-        if (here) return _resolveHere(c.round, value);
-        if (r.id == _hubRound) _hubRound = 0;
-        _emit("{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,\"correct\":%u}\n",
-              c.round, value);
+        _resolveMask((uint8_t)(1u << (value - 1)), now);
     }
 
     // Race (owner, 2026-12-07: "ist X richtig? ja/nein"): Nein hands the
@@ -1914,7 +2013,7 @@ class HubGame : public game::Bridge::Listener {
         if (step != kHubPlanRandom) {
             _quizPause(now);
             return _queueRound((HubPreset)(step & kHubPresetMask), _anonRounds, kHubTimes[_timeIdx],
-                               now, step & kHubQuiz);
+                               now, step & kHubQuiz, step & kHubMulti);
         }
         if (!_quizOn) {
             // The quiz for this one question: back to the session after it.

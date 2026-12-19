@@ -260,11 +260,26 @@ struct HubView {
     uint16_t winner = 0;
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
-    uint8_t correct = 0;        // choice: right key value 1-5, 0 = none
-    // Choice, open (owner, 2026-12-12, Direkt): the right answer marked at
-    // the hub during the question, 1-4, 0 = none. Only hubs show it; closing
-    // the round resolves with it.
-    uint8_t preCorrect = 0;
+    // As the round has it: a choice's right key value 1-5 (a mask with the
+    // bridge's multi), a rainbow scale's step 1-21, 0 = none.
+    uint8_t correct = 0;
+    // Choice: its right answers as a mask, bit v - 1 for the answer value v
+    // (game::rightMask), 0 = not resolved; also a result at the hub only.
+    uint8_t rights = 0;
+    // Choice, open (owner, 2026-12-12, Direkt): the right answers marked at
+    // the hub during the question, a mask like rights. Only hubs show them;
+    // closing the round resolves with them.
+    uint8_t marks = 0;
+    // The round takes several right answers (owner, 2026-12-19): the hub's
+    // Frage with mehrere richtige, or a result with several.
+    bool multi = false;
+    // The answers of the round that are right ones, counted.
+    uint16_t rightCount() const {
+        uint16_t n = 0;
+        for (uint8_t v = 1; v <= 5; v++)
+            if (rights & (1u << (v - 1))) n += counts[v];
+        return n;
+    }
     // The settings of the hub's rounds (owner, 2026-12-15, the line under
     // the strip, changeable in the round): anonLevel 0 Sichtbar, 1 Anonym, 2
     // Hardware-anonym (secret); timeIdx 0 ohne, 1 15 s, 2 30 s, 3 60 s
@@ -300,9 +315,11 @@ struct HubView {
     // Its last press for 1.5 s: the game::Key + 1, 0 = none; held for 1 s.
     uint8_t presenterPress = 0;
     bool presenterPressHold = false;
-    // The last round the hub started (Nochmal): HubPreset, 0xFF = none.
+    // The last round the hub started (Nochmal): HubPreset, 0xFF = none;
+    // a Quizfrage, with mehrere richtige.
     uint8_t lastPreset = 0xFF;
     bool lastQuiz = false;
+    bool lastMulti = false;
     // HubSrc of the round's result as it stands (HubLog).
     uint8_t resultSrc = 0;
     // Bedienen (#573, docs/glossary.md): who operates the hub's session
@@ -371,7 +388,7 @@ struct HubView {
     // (owner, 2026-12-15: in sight before Weiter); only on this hub.
     const QuizQuestion* nextQ = nullptr;
     // Regie (owner, 2026-12-15): the flow, Zufallsfragen and the hub's own
-    // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz. Weiter and
+    // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz | kHubMulti. Weiter and
     // Stellen start the first one.
     static constexpr uint8_t kPlanMax = 10;
     uint8_t plan[kPlanMax] = {};
@@ -519,7 +536,8 @@ struct HubView {
         answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
         correct = 0;
-        preCorrect = 0;
+        rights = marks = 0;
+        multi = false;
         hubOnly = false;
         resultSrc = 0;
         operate = 0;
@@ -561,6 +579,9 @@ struct HubView {
         winner = r.winner;
         winnerWrong = r.winnerWrong;
         correct = r.correct;
+        if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed)
+            rights = game::rightMask(r.correct, r.multi);
+        multi = r.multi;
         min = r.min;
         max = r.max;
         rainbow = r.rainbow;
@@ -665,7 +686,8 @@ struct HubCmd {
         SessionStart,
         SessionEnd,
         Login,       // a: 1 open, 0 close
-        RoundStart,  // a: HubPreset | kHubAnonymous | kHubQuiz, b: seconds (0 = no limit)
+        RoundStart,  // a: HubPreset | kHubAnonymous | kHubQuiz | kHubMulti, b: seconds (0 = no
+                     // limit)
         RoundClose,
         Correct,  // a: value 1-5
         Verdict,  // a: 1 right, 0 wrong; b: number rated
@@ -746,7 +768,7 @@ struct HubCmd {
         // one (Weiter without a flow in Regie).
         Ready,
         // Regie's flow (HubView::plan): a: kHubPlanRandom or HubPreset |
-        // kHubQuiz, to the end of it.
+        // kHubQuiz | kHubMulti, to the end of it.
         PlanAdd,
         // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it
         PlanMove,
@@ -781,7 +803,11 @@ static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymo
 // HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
 // an Abstimmung).
 static constexpr uint8_t kHubQuiz = 0x40;
-static constexpr uint8_t kHubPresetMask = 0x3F;
+// With kHubQuiz: the Quizfrage takes several right answers (owner,
+// 2026-12-19, Kachel Frage, mehrere richtige), from 3 answers on.
+static constexpr uint8_t kHubMulti = 0x20;
+// Bit 0x10 stays free for Stimmen verteilen (a third row of the Frage).
+static constexpr uint8_t kHubPresetMask = 0x0F;
 // HubView::plan, HubCmd PlanAdd: a Zufallsfrage from the allowed categories.
 static constexpr uint8_t kHubPlanRandom = 0xFF;
 // The round times of the settings line (HubView::timeIdx), in seconds.

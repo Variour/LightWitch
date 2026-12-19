@@ -23,7 +23,8 @@ enum class PresenterDo : uint8_t {
     Close,      // as the hub's "Runde schließen": a Zufallsfrage resolves, Melden
                 // ends, a round with an answer marked right resolves
     Withdraw,   // the open round is taken back: it counts nowhere
-    Mark,       // open: that answer marked right, the same again takes it out
+    Mark,       // open: that answer marked right, the same again takes it out; with
+                // mehrere richtige also closed without a result
     Reopen,     // closed: open again
     SetRight,   // closed: that answer is right
     Resolve,    // closed Zufallsfrage: the catalog's answer
@@ -57,10 +58,14 @@ struct PresenterCtx {
     bool choice = false;    // a choice round (not Melden)
     bool raise = false;     // Melden
     bool vote = false;      // an Abstimmung: it has no right answer
-    bool catalog = false;   // the Zufallsfrage asked from the catalog
-    bool pending = false;   // the round waits to start
-    bool judge = false;     // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
-    uint16_t keyMask = 0;   // the round's answer keys (game::Key bits)
+    // A Quizfrage with mehrere richtige (owner, 2026-12-19): each direction
+    // turns its answer on and off; closed, Buzz resolves with the marks.
+    bool multi = false;
+    bool marked = false;   // an answer is marked right (multi, not resolved)
+    bool catalog = false;  // the Zufallsfrage asked from the catalog
+    bool pending = false;  // the round waits to start
+    bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
+    uint16_t keyMask = 0;  // the round's answer keys (game::Key bits)
 };
 
 inline uint16_t presenterKeyBit(game::Key k) { return (uint16_t)(1u << (uint8_t)k); }
@@ -99,7 +104,10 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
                        : k == Key::Down ? PresenterDo::RateWrong
                                         : PresenterDo::None;
             if (k == Key::Buzz)
-                return c.catalog && c.choice ? PresenterDo::Resolve : PresenterDo::Weiter;
+                return c.catalog && c.choice ? PresenterDo::Resolve
+                       : c.multi && c.marked ? PresenterDo::Close
+                                             : PresenterDo::Weiter;
+            if (answer && c.multi) return PresenterDo::Mark;
             return answer ? PresenterDo::SetRight : PresenterDo::None;
         case PresenterStage::Resolved:
             if (k == Key::Buzz) return PresenterDo::Weiter;
@@ -117,7 +125,7 @@ inline PresenterDo presenterHoldDo(const PresenterCtx& c, game::Key k) {
     using game::Key;
     if (presenterDirection(k) && c.stage == PresenterStage::Closed && c.choice && !c.vote &&
         (c.keyMask & presenterKeyBit(k)))
-        return PresenterDo::SetRight;
+        return c.multi ? PresenterDo::Mark : PresenterDo::SetRight;
     if (k == Key::Buzz) {
         if (c.raise) return PresenterDo::CallOn;
         return c.stage == PresenterStage::Open ? PresenterDo::Close : PresenterDo::None;

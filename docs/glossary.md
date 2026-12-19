@@ -70,7 +70,8 @@ Rules for screens, manuals, slides and pictures:
 | Antwortfeld | answer field | `HubUi::Field` | in a round on Sitzung one per answer around the ring, as on the cross: key, count and the figures of those who chose it; all the same size while empty, each grows away from the ring as figures line up in it, „+x“ in its last place when full (owner, 2026-12-16); a Zufallsfrage's field also carries its answer, across the width up and down, beside the ring right and left (owner, 2026-12-17); a closed Abstimmung shows Ergebnisbalken in their place |
 | Ergebnisbalken | result bar | `HubUi::_voteBars` | on Sitzung once an Abstimmung closes (also the console's, `hub round` with `poll`), one per answer below a smaller ring, in the order of the cross with the Mitte last: as long as its count against the answer chosen most, which stands in its key's full colour (each of them in a tie), the others fainter; count and share at the right, the figures of those who chose it inside, „+x“ in its last place; none in an anonymous round (owner, 2026-12-17) |
 | Auswahlkreis | choice circle | | the round mark at the left of an Antwortfeld the hub takes a tap on: empty until the field is picked as the right answer, then filled with a tick; amber with an amber frame on every field while the right answer is missing (owner, 2026-12-17) |
-| Aktion wählen | action picker | | the button on Sitzung and the sheet it opens: the tiles Quizfrage, Abstimmung, Skala, Hot Button, each with its Varianten, and the row Zufallsfrage (owner, 2026-12-15) |
+| Aktion wählen | action picker | | the button on Sitzung and the sheet it opens: the tiles Frage, Skala, Hot Button and the row Zufallsfrage (owner, 2026-12-15; Frage 2026-12-19) |
+| Frage | question tile | `HubUi::_questionTile` | the first tile of Aktion wählen and of „In den Ablauf“: the rows Antworten (2, 3, 4) and Richtige Antworten (0, 1, mehrere), every value open, a tap picks it; under each number of Richtige Antworten what it makes (0 Abstimmung, 1 and mehrere Quizfrage), the upper part names the round in amber and starts it; mehrere from 3 Antworten; first 4 Antworten, 1 richtige (owner, 2026-12-19) |
 | Nochmal | again | | starts the round that ran last once more |
 | Weiter | next | | after a round: the console's next step, the Ablauf's first step (named on the button), the Zufallsquiz's next question, else back to the session's page |
 | Auflösen | resolve | | closes a Quizfrage once its right answer is picked; „Auflösen, nur am Hub“ where Auflösung is Nur am Hub |
@@ -166,8 +167,9 @@ examples fill gaps and serve demos.
 | Drannehmen | call on | `answering` | the presenter picks a raised hand: that buzzer shows it is its turn, its hand goes down |
 | Alle runter | all hands down | | starts the Melden round afresh: every hand goes down |
 | Quiz | quiz | | rounds with points, from the catalog or from the presenter's own questions |
-| Quizfrage | quiz question | | a round with a right answer: 4 Antworten, 3 Antworten or Wahr/Falsch; the hub asks for the right answer before Auflösen |
-| Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten |
+| Quizfrage | quiz question | | a round with one or mehrere richtige Antworten: 4 Antworten, 3 Antworten or Wahr/Falsch; the hub asks for the right answer before Auflösen; the Frage with 1 or mehrere Richtige Antworten |
+| Mehrere richtig | several right | `multi` | a Quizfrage with more than one Richtige Antwort, from 3 Antworten: every player gives one answer, each right one counts; the hub ticks each right answer; while a device of an older firmware plays it resolves at the hub only and names those devices (owner, 2026-12-19) |
+| Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten; the Frage with 0 Richtige Antworten |
 | Stimmen verteilen | votes | preset `votes` | an Abstimmung in which every Spieler has 2-6 Stimmen and puts them on the Antworten with the cross, several on the same one too; Mitte held 1 s takes them all back; what lights at the close counts, Stimmen not given lapse (owner, 2026-12-19) |
 | Stimme | vote | | one of the Stimmen a Spieler puts on the Antworten in Stimmen verteilen |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
@@ -192,7 +194,7 @@ examples fill gaps and serve demos.
 | Video begleiten | follow a video | `video` | a round as long as a video: every press of the Großer Knopf marks the moment of the video (owner, 2026-12-15) |
 | Zeitkurve | time curve | | the result of Video begleiten: how many players pressed in each stretch of the video, and per topic of the Videoskript |
 | Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
-| Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right; the target of a Skala or Schätzen |
+| Richtige Antwort | right answer | `correct` | the answer of an Auswahl or Ja / Nein that counts as right, with mehrere richtig each of them; the target of a Skala or Schätzen |
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer („An alle“) or only at the hub („Nur am Hub“: the buzzers keep showing their own choice) |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
