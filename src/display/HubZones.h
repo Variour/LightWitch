@@ -15,11 +15,11 @@ struct ZoneBox {
     int16_t y, h;
 };
 
-// Portrait (320 x 480): header 40 px, schmal Geräte 44, Jetzt 64, Ablauf 78,
-// 2 px between the zones; the groß zone takes the rest (Jetzt 314, Geräte
-// 294, Ablauf 328).
+// Portrait (320 x 480): header 30 px, schmal Geräte 44, Jetzt 64, Ablauf 78,
+// 2 px between the zones; the groß zone takes the rest (Jetzt 324, Geräte
+// 304, Ablauf 338).
 struct ZoneLayout {
-    static constexpr int16_t kTop = 40, kGap = 2;
+    static constexpr int16_t kTop = 30, kGap = 2;
     static constexpr int16_t kNarrow[kZones] = {44, 64, 78};
 
     // The boxes with `big` groß, top to bottom, on a screen screenH high.

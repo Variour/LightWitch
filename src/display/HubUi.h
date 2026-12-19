@@ -175,6 +175,7 @@ class HubUi {
             if (p.begin(kNvs, true)) {
                 uint8_t b = p.getUChar("bright", 0);
                 _brightness = b < 3 ? b : 0;
+                _batTime = p.getUChar("battime", 0) != 0;
                 p.end();
             }
         }
@@ -486,7 +487,9 @@ class HubUi {
    private:
     // ── Look ─────────────────────────────────────────────────────────────────
     static constexpr int16_t W = HubBoard::kWidth, H = HubBoard::kHeight;
-    static constexpr int16_t kHeadH = 40, kStripY = 40, kStripH = 40, kBodyY = 80;
+    // The header 30 px (owner, 2026-12-19: narrower), under it the
+    // Geräteleiste of a sheet.
+    static constexpr int16_t kHeadH = 30, kStripY = 30, kStripH = 40, kBodyY = 70;
     static constexpr int16_t kTabY = 445, kTabH = 35, kPad = 12;
     // The grid of every page and sheet (owner, 2026-12-08: even spacing):
     // the line under the title, the first row, rows of kRowH every kRowStep,
@@ -563,6 +566,10 @@ class HubUi {
     // The bottom of a page's content: the tabs, or the Presenter-Zeile above
     // them (kKeysH high).
     int16_t _tabY = kTabY;
+    // Jetzt groß in the zones has less room than a page had: the pages lay
+    // out closer (owner, 2026-12-19).
+    static constexpr int16_t kTightH = 340;
+    bool _tight() const { return _tabY - kBodyY < kTightH; }
     static constexpr int16_t kKeysH = 30;
     // The keys' colours on the screen (Timo, 2026-11-28): up green, right
     // blue, down red, left yellow, Mitte magenta, as on the devices and the
@@ -628,6 +635,7 @@ class HubUi {
         DevPage,
         Confirm,
         Bright,
+        BatShow,  // a: 0 the header's battery in percent, 1 the runtime left
         LagePick,
         TeacherPick,
         TeacherSet,
@@ -714,6 +722,7 @@ class HubUi {
     // Main hub: the tutor hub's call tapped away (HubView::callNo).
     uint8_t _callSeen = 0;
     uint8_t _brightness = 0;
+    bool _batTime = false;  // the header shows the runtime left, not the percent
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
     uint8_t _setPage = 0;
@@ -1133,6 +1142,7 @@ class HubUi {
         // The end of a glide gets its exact frame.
         if (_morphAt && now - _morphAt >= kZoneMs) _morphAt = 0, _dirty = true;
         if (_flyAt && now - _flyAt >= kZoneMs) _flyAt = 0, _dirty = true;
+        if (_slideAt && now - _slideAt >= kZoneMs) _slideAt = 0, _dirty = true;
         if (!_dirty && !changed && !_morphing() &&
             now - _lastDraw < (_moving(now) ? kFrameMs : kIdleFrameMs)) {
             _refreshRows(now);
@@ -1408,6 +1418,8 @@ class HubUi {
                     _leaveSettings();
                     return;
                 }
+                if (_zonesOn && ((Sheet)h.a == Sheet::Settings || (Sheet)h.a == Sheet::Session))
+                    _slideAt = _now ? _now : 1;
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Console) _setPage = 0;
@@ -1523,6 +1535,15 @@ class HubUi {
                 Preferences p;
                 if (p.begin(kNvs, false)) {
                     p.putUChar("bright", _brightness);
+                    p.end();
+                }
+                return;
+            }
+            case Act::BatShow: {
+                _batTime = h.a != 0;
+                Preferences p;
+                if (p.begin(kNvs, false)) {
+                    p.putUChar("battime", _batTime ? 1 : 0);
                     p.end();
                 }
                 return;
@@ -2127,19 +2148,16 @@ class HubUi {
         _poly(b, 4, c);
     }
 
-    // The gear at the right of the header (owner, 2026-12-16: the logo goes,
-    // a compact gear in its place so it reads as Einstellungen; then
-    // smaller and quieter): 8 teeth, 20 px across, a wide hole that keeps
-    // the body thin, whole inside the header. Its coverage is worked out
-    // once (4 x 4 samples per pixel) and blended each frame.
+    // The gear in the header's island (owner, 2026-12-16: a compact gear
+    // so it reads as Einstellungen; then smaller and quieter): 8 teeth, 20
+    // px across, a wide hole that keeps the body thin. Its coverage is
+    // worked out once (4 x 4 samples per pixel) and blended each frame.
     static constexpr int16_t kGearR = 10, kGearS = 2 * kGearR + 3;
-    static constexpr int16_t kGearCx = W - kPad - kGearR, kGearCy = (kHeadH - kLine) / 2;
-    static constexpr int16_t kGearX0 = kGearCx - kGearR - 1, kGearY0 = kGearCy - kGearR - 1;
     uint8_t _gearMask[kGearS * kGearS];
     bool _gearReady = false;
 
-    // Draws it; returns its left edge.
-    int16_t _gear(uint16_t c) {
+    // Draws it around cx/cy.
+    void _gear(uint16_t c, int16_t cx, int16_t cy) {
         if (!_gearReady) {
             const float tau = 6.2831853f, rOut = kGearR, rIn = kGearR * 0.8f, rHole = kGearR * 0.5f;
             for (int16_t y = 0; y < kGearS; y++)
@@ -2147,8 +2165,8 @@ class HubUi {
                     uint8_t n = 0;
                     for (uint8_t sy = 0; sy < 4; sy++)
                         for (uint8_t sx = 0; sx < 4; sx++) {
-                            const float dx = kGearX0 + x + (sx + 0.5f) / 4 - 0.5f - kGearCx;
-                            const float dy = kGearY0 + y + (sy + 0.5f) / 4 - 0.5f - kGearCy;
+                            const float dx = x + (sx + 0.5f) / 4 - 0.5f - (kGearR + 1);
+                            const float dy = y + (sy + 0.5f) / 4 - 0.5f - (kGearR + 1);
                             const float r = sqrtf(dx * dx + dy * dy);
                             if (r > rOut || r < rHole) continue;
                             // A tooth: full height on the middle 45 % of its
@@ -2163,10 +2181,53 @@ class HubUi {
                 }
             _gearReady = true;
         }
+        const int16_t x0 = (int16_t)(cx - kGearR - 1), y0 = (int16_t)(cy - kGearR - 1);
         for (int16_t y = 0; y < kGearS; y++)
             for (int16_t x = 0; x < kGearS; x++)
-                if (uint8_t n = _gearMask[y * kGearS + x]) _blend(kGearX0 + x, kGearY0 + y, c, n);
-        return kGearX0 + 1;
+                if (uint8_t n = _gearMask[y * kGearS + x]) _blend(x0 + x, y0 + y, c, n);
+    }
+
+    // The card's logo (HubLook) in the box bx/by/bw/bh, centred or at its
+    // right edge: scaled down to fit (owner, 2026-12-08), never up. Colour
+    // index 0 in c, 1-15 the file's colours; a scaled pixel averages the
+    // coverage of the pixels it covers and takes the colour that covers
+    // most.
+    static int16_t _logoW(const HubLook::Logo& l, int16_t bw, int16_t bh) {
+        if (l.w <= bw && l.h <= bh) return (int16_t)l.w;
+        if ((int32_t)l.w * bh > (int32_t)l.h * bw) return bw;
+        return (int16_t)((int32_t)l.w * bh / l.h);
+    }
+    void _logo(const HubLook::Logo& l, int16_t bx, int16_t by, int16_t bw, int16_t bh, bool right,
+               uint16_t c) {
+        const int16_t dw = _logoW(l, bw, bh);
+        const int16_t dh =
+            l.w <= bw && l.h <= bh ? (int16_t)l.h : (int16_t)((int32_t)l.h * dw / l.w);
+        if (dw < 1 || dh < 1) return;
+        const int16_t x0 = right ? bx + bw - dw : bx + (bw - dw) / 2, y0 = by + (bh - dh) / 2;
+        for (int16_t y = 0; y < dh; y++) {
+            uint16_t sy0 = (uint16_t)((int32_t)y * l.h / dh);
+            uint16_t sy1 = (uint16_t)((int32_t)(y + 1) * l.h / dh);
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            for (int16_t x = 0; x < dw; x++) {
+                uint16_t sx0 = (uint16_t)((int32_t)x * l.w / dw);
+                uint16_t sx1 = (uint16_t)((int32_t)(x + 1) * l.w / dw);
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                uint16_t cover[16] = {};
+                uint32_t sum = 0, n = 0;
+                for (uint16_t sy = sy0; sy < sy1; sy++)
+                    for (uint16_t sx = sx0; sx < sx1; sx++, n++) {
+                        uint8_t v = l.px[(size_t)sy * l.w + sx];
+                        sum += v & 0x0F;
+                        cover[v >> 4] += v & 0x0F;
+                    }
+                uint8_t a = (uint8_t)((sum * 16 + n * 15 / 2) / (n * 15));
+                if (!a) continue;
+                uint8_t id = 0;
+                for (uint8_t k = 1; k < 16; k++)
+                    if (cover[k] > cover[id]) id = k;
+                _blend(x0 + x, y0 + y, id ? _look->logoColour(id) : c, a > 16 ? 16 : a);
+            }
+        }
     }
 
     // ── Text ─────────────────────────────────────────────────────────────────
@@ -2635,13 +2696,36 @@ class HubUi {
         const bool sheet =
             sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen || v.keyInDone;
         _zonesOn = !sheet;
-        _fill(0, 0, W, H, sheet ? _c.bg : _gapCol());
+        // Einstellungen and the session sheet drop in from the header over
+        // the zones (owner, 2026-12-19).
+        const bool slide = sheet && _slideAt && _now - _slideAt < kZoneMs;
+        _fill(0, 0, W, H, sheet && !slide ? _c.bg : _gapCol());
+        if (slide) {
+            _zonesOn = true;
+            _drawZones(v);
+            _zonesOn = false;
+            _hitCount = 0;
+            _swipeCount = 0;
+        }
         _drawHeader(v);
         if (!sheet) {
             _drawZones(v);
             _drawBanner(v, sets);
             return;
         }
+        if (slide) {
+            const int32_t t = ZoneLayout::ease(_now - _slideAt, kZoneMs);
+            const int16_t off = (int16_t)(-(int32_t)(H - kHeadH) * (256 - t) / 256);
+            _view(0, off, 0, kHeadH, W, (int16_t)(H + off));
+            _fill(0, kHeadH, W, H - kHeadH, _c.bg);
+        }
+        _drawSheet(v, sets);
+        _fullView();
+    }
+
+    // A sheet over the zones in today's frame: the Geräteleiste under the
+    // header, the sheet down to the bottom.
+    void _drawSheet(const HubView& v, bool sets) {
         if (!_drawBanner(v, sets)) _drawStrip(v, kStripY, kStripH, false);
         _tabY = H;
         if (v.laptopGoneS) return _drawLaptopGone(v);
@@ -2800,8 +2884,10 @@ class HubUi {
         _dirty = true;
     }
     bool _morphing() const {
-        return (_morphAt && _now - _morphAt < kZoneMs) || (_flyAt && _now - _flyAt < kZoneMs);
+        return (_morphAt && _now - _morphAt < kZoneMs) || (_flyAt && _now - _flyAt < kZoneMs) ||
+               (_slideAt && _now - _slideAt < kZoneMs);
     }
+    uint32_t _slideAt = 0;  // a sheet from the header drops in
 
     // A round that started without a tap here (Presenter-Buzzer, laptop,
     // tutor hub) makes Jetzt groß too, under an open sheet.
@@ -3486,44 +3572,66 @@ class HubUi {
     // hear it (docs/protocol.md, "Security").
     static bool _noKey(const HubView& v) { return v.joinAvailable && !v.joinKeyed; }
 
-    // The header (owner, 2026-12-15): the hub's name and, in a session, the
-    // session as a tag in the session's colour; a tutor hub shows TUTOR in
-    // that place. At the right the hub's own battery and the gear. Nothing
-    // else, so the battery always has room. A note after a
-    // button (GESENDET …), an operator going on, KEIN NETZ and SD! show in
-    // the accent where they fit, else in the tag's place.
+    // The header (owner, 2026-12-19: narrower and new): an island in the
+    // middle, dark like the device, with the hub's name and the gear; a tap
+    // drops Einstellungen in from the top. Left and right of it the band in
+    // the colour of what lies below: at the left the session as a tag in
+    // its colour (TUTOR on a tutor hub), at the right the hub's own battery
+    // (percent or runtime, Einstellungen > Anzeige) and the card's logo in
+    // the corner. A note after a button (GESENDET …), an operator going on,
+    // KEIN NETZ and SD! show in the accent beside the tag, else in its place.
     void _drawHeader(const HubView& v) {
         const bool tutor = v.role == game::kHubRoleTutor;
         // Einstellungen open: the gear in amber closes them; the header opens
         // nothing else.
         const bool sets = _inSettings();
         const Colours keep = _c;
-        if (tutor) {
-            // A tutor hub's header is a light band in ink (owner, 2026-12-10).
-            _fill(0, 0, W, kHeadH, _c.text2);
-            _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
-        } else {
-            // The header is the device itself (owner, 2026-12-19): its own
-            // colour, Tinte, above the zones.
-            _fill(0, 0, W, kHeadH, _zoneCol[0]);
+        // A tutor hub's band is light in ink (owner, 2026-12-10).
+        _fill(0, 0, W, kHeadH, tutor ? keep.text2 : _zoneCol[1]);
+        if (tutor) _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
+        const int16_t base = (int16_t)((kHeadH + AaText::capHeight(kFontLabel)) / 2);
+
+        // The island: the name, the gear.
+        char name[sizeof(v.selfName) + 4];
+        strlcpy(name, v.selfName, sizeof(name));
+        _fitText(kFontLabel, name, 112, 1);
+        const int16_t nw = name[0] ? _w(kFontLabel, name, 1) : 0;
+        const int16_t ih = kHeadH - 4, iy = 2;
+        const int16_t iw = (int16_t)((nw ? 12 + nw + 8 : 8) + 2 * kGearR + 1 + 8);
+        const int16_t ix = (int16_t)((W - iw) / 2), ir = (int16_t)(ix + iw);
+        _frame->fillRoundRect(ix, iy, iw, ih, ih / 2, _zoneCol[0]);
+        if (nw) _textL(kFontLabel, ix + 12, base, name, keep.text, 1);
+        _gear(sets ? keep.accent : keep.text2, (int16_t)(ir - 8 - kGearR), (int16_t)(kHeadH / 2));
+
+        // Right: the logo in the corner, left of it the battery.
+        int16_t right = W - 6;
+        if (const HubLook::Logo* l = _look ? _look->logo(1) : nullptr) {
+            const int16_t lw = _logoW(*l, 52, ih - 4);
+            if (right - lw > ir + 70) {
+                _logo(*l, (int16_t)(right - 52), iy + 2, 52, ih - 4, true, _c.text2);
+                right = (int16_t)(right - lw - 10);
+            }
         }
-        // Right: the gear, left of it the hub's own battery (#597): its
-        // level, a bolt while it charges, the percent beside it. Both open
-        // Einstellungen.
-        int16_t right = _gear(sets ? keep.accent : _c.muted) - 10;
         const HubBattery::State bat = _ownBattery();
         if (bat.known && bat.r.present) {
-            char pct[8];
-            snprintf(pct, sizeof(pct), "%u%%", bat.r.percent);
+            char txt[12];
+            const bool charging = bat.r.usb && bat.r.charging;
+            if (_batTime && !charging && bat.runtimeMin)
+                _runtime(bat.runtimeMin, txt, sizeof(txt));
+            else
+                snprintf(txt, sizeof(txt), "%u%%", bat.r.percent);
             const bool low = _ownLow(bat);
-            right -= _w(kFontLabel, pct);
-            _textL(kFontLabel, right, 26, pct, low ? _c.accent : _c.text2);
-            right -= 5 + 22;
-            _cell(right, 15, bat.r.percent, low, bat.r.usb && bat.r.charging);
-            right -= 10;
+            right = (int16_t)(right - _w(kFontLabel, txt));
+            _textL(kFontLabel, right, base, txt, low ? _c.accent : _c.text2);
+            right = (int16_t)(right - 5 - 22);
+            _cell(right, (int16_t)(base - 11), bat.r.percent, low, charging);
         }
-        _hit(right, 0, W - right, kHeadH, Act::Sheet, (uint8_t)Sheet::Settings);
-        // The note in the accent, if any.
+        if (right > ir + 4)
+            _hit((int16_t)(right - 6), 0, W - right + 6, kHeadH, Act::Sheet,
+                 (uint8_t)Sheet::Settings);
+        _hit((int16_t)(ix - 4), 0, (int16_t)(iw + 8), kHeadH, Act::Sheet, (uint8_t)Sheet::Settings);
+
+        // Left: the tag and the note.
         char note[28] = "";
         if (_note[0] && _now - _noteAt < kNoteMs) {
             strlcpy(note, _note, sizeof(note));
@@ -3558,34 +3666,26 @@ class HubUi {
             snprintf(tag, sizeof(tag), "SITZUNG %c", game::room::letter(v.roomColor));
         const uint16_t tagCol = hex565(game::room::screenRgb(
             game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
-        int16_t x = kPad;
-        char name[sizeof(v.selfName) + 4];
-        strlcpy(name, v.selfName, sizeof(name));
-        const int16_t room = right - 8 - x;
+        int16_t x = 6;
+        const int16_t room = (int16_t)(ix - 6 - x);
         auto tagW = [&]() -> int16_t { return tag[0] ? _w(kFontLabel, tag, 1) + 14 : 0; };
-        int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 10 : 0;
-        // Tracked type is about 1 px wider per character.
-        auto nameW = [&]() -> int16_t { return name[0] ? _w(kFontLabel, name, 1) + 10 : 0; };
-        if (tag[0] && !tutor && nameW() + tagW() + noteW > room)
+        const int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 8 : 0;
+        if (tag[0] && !tutor && tagW() + noteW > room)
             snprintf(tag, sizeof(tag), "%c", game::room::letter(v.roomColor));
         // Too little room for the note beside the tag: it takes the tag's place.
-        if (noteW && nameW() + tagW() + noteW > room) tag[0] = 0;
-        if (name[0]) {
-            _fitText(kFontLabel, name, room - tagW() - noteW - 10 - (int16_t)strlen(name), 1);
-            x += _textL(kFontLabel, x, 26, name, _c.text, 1) + 10;
-        }
+        if (noteW && tagW() + noteW > room) tag[0] = 0;
         if (tag[0]) {
             const int16_t w = tagW();
-            _frame->fillRoundRect(x, 8, w, 24, 4, tagCol);
-            _textL(kFontLabel, x + 7, 26, tag, keep.ink, 1);
-            x += w;
+            _frame->fillRoundRect(x, 4, w, kHeadH - 8, 4, tutor ? keep.ink : tagCol);
+            _textL(kFontLabel, x + 7, base, tag, tutor ? keep.text2 : keep.ink, 1);
+            x = (int16_t)(x + w + 8);
         }
-        // The session sheet opens from the name and the tag, on every page.
-        if ((v.session || v.quizOn) && !sets)
-            _hit(0, 0, x + 8, kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
+        // The session sheet opens from the tag, on every page.
+        if ((v.session || v.quizOn) && !sets && !tutor)
+            _hit(0, 0, (int16_t)(ix - 4), kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
         if (note[0]) {
-            int8_t tr = _w(kFontLabel, note, 1) <= right - x - 10 ? 1 : 0;
-            _textR(kFontLabel, right - 8, 26, note, _c.accent, tr);
+            _fitText(kFontLabel, note, ix - 6 - x, 1);
+            _textL(kFontLabel, x, base, note, _c.accent, 1);
         }
         if (!tutor && !_zonesOn) _hline(0, kHeadH - kLine, W, _c.line);
         _c = keep;
@@ -4705,7 +4805,7 @@ class HubUi {
                 (uint8_t)Sheet::Session);
         // The ring: who is in of the session's players; smaller with the
         // Presenter-Zeile and in Jetzt groß, so Zuletzt keeps its place.
-        const bool tight = _tabY - kBodyY < 320;
+        const bool tight = _tight();
         const int16_t rr = tight           ? 30
                            : _tabY < kTabY ? 40
                                            : 48,
@@ -4786,7 +4886,7 @@ class HubUi {
         }
         _button(W - kPad - 88, top + 6, 88, 30, "Sitzung", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::Session);
-        const bool tight = _tabY - kBodyY < 320;
+        const bool tight = _tight();
         const int16_t rr = tight ? 32 : 44, cx = W / 2, cy = top + (tight ? 40 : 46) + rr;
         const uint16_t all = v.login                 ? v.present + _notIn(v)
                              : v.members > v.present ? v.members
@@ -5022,7 +5122,7 @@ class HubUi {
         const int16_t top = kBarY + _barH(v);
         // Jetzt groß with little room (owner, 2026-12-19, the zones): the
         // lines closer, the ring as large as the fields leave room for.
-        const bool tight = _tabY - kBodyY < 320;
+        const bool tight = _tight();
         _roundHead(v, top + (tight ? 18 : 22));
         // One line: what to do now, else how fresh the counts are.
         const int16_t y1 = top + (tight ? 36 : 42);
@@ -7233,7 +7333,7 @@ class HubUi {
         char buf[48], who[28];
         const int16_t by = _tabY - 56;
         if (!v.winner) {
-            _textC(kFontTitle, W / 2, top + (_tabY - kBodyY < 320 ? 100 : 146),
+            _textC(kFontTitle, W / 2, top + (_tight() ? 100 : 146),
                    v.orderCount ? "Keiner richtig" : "Niemand hat gedrückt", _c.text);
             _afterRound(v, by);
             return;
@@ -7245,7 +7345,7 @@ class HubUi {
             snprintf(who, sizeof(who), "Nr. %u", v.winner);
         // The winner's figure in the ring (#619), the ring green once rated
         // right; in Jetzt groß all of it closer.
-        const bool tight = _tabY - kBodyY < 320;
+        const bool tight = _tight();
         int16_t cy = top + (tight ? 70 : 100);
         const bool right = v.verdictKnown && !v.winnerWrong;
         _ring(W / 2, cy, 44, right ? 38 : 42,
@@ -7370,7 +7470,7 @@ class HubUi {
         // Row 1: the question's number, the level switch. In Jetzt groß
         // (owner, 2026-12-19, the zones) an asked question keeps the room:
         // the category beside the number, the level in Ablauf's box.
-        const bool tight = asking && _tabY - kBodyY < 320;
+        const bool tight = asking && _tight();
         if (asking)
             snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo);
         else
@@ -7680,7 +7780,7 @@ class HubUi {
         // In Jetzt groß (owner, 2026-12-19, the zones) the level sits in
         // Ablauf's box, the category beside the number, the question in two
         // lines at most.
-        const bool tight = _tabY - kBodyY < 320;
+        const bool tight = _tight();
         snprintf(buf, sizeof(buf), "FRAGE %u", v.quizNo + 1);
         const int16_t lw = _label(kPad, kBodyY + (tight ? 20 : 24), buf);
         if (!tight) _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
@@ -10260,6 +10360,18 @@ class HubUi {
             _button(kPad + i * (third + 8), y + 18, third, kRowH, kB[i],
                     i == _brightness ? Btn::Primary : Btn::Secondary, Act::Bright, i);
         y += 74;
+        // The hub's battery in the header (owner, 2026-12-19): the percent or
+        // the runtime left; while it charges the percent.
+        _label(kPad, y, "AKKU OBEN");
+        _textR(kFontSmall, W - kPad, y, "beim Laden Prozent", _c.muted);
+        {
+            const int16_t half = (W - 2 * kPad - 8) / 2;
+            _button(kPad, y + 8, half, kRowH, "Prozent", _batTime ? Btn::Secondary : Btn::Primary,
+                    Act::BatShow, 0);
+            _button(kPad + half + 8, y + 8, half, kRowH, "Restzeit",
+                    _batTime ? Btn::Primary : Btn::Secondary, Act::BatShow, 1);
+        }
+        y += 66;
         // Avatars: players pick a figure at the start of each session, or
         // each device shows its own.
         _label(kPad, y, "FIGUREN");

@@ -1,7 +1,7 @@
 // Host test: the hub's three zones (docs/hub.md "Zonen",
 // src/display/HubZones.h):
-// - Portrait: header 40, schmal Geräte 44, Jetzt 64, Ablauf 78, 2 px
-//   between; groß Jetzt 314, Geräte 294, Ablauf 328; the zones fill the
+// - Portrait: header 30, schmal Geräte 44, Jetzt 64, Ablauf 78, 2 px
+//   between; groß Jetzt 324, Geräte 304, Ablauf 338; the zones fill the
 //   screen to its last row.
 // - A change glides: halfway between the two layouts, at its end the new one.
 // - A swipe is 30 px sideways and more sideways than up or down.
@@ -22,28 +22,28 @@ namespace {
 void checkBoxes(Zone big, int16_t g, int16_t j, int16_t a) {
     ZoneBox b[kZones];
     ZoneLayout::boxes(big, 480, b);
-    assert(b[0].y == 40 && b[0].h == g);
-    assert(b[1].y == 40 + g + 2 && b[1].h == j);
-    assert(b[2].y == 40 + g + 2 + j + 2 && b[2].h == a);
+    assert(b[0].y == 30 && b[0].h == g);
+    assert(b[1].y == 30 + g + 2 && b[1].h == j);
+    assert(b[2].y == 30 + g + 2 + j + 2 && b[2].h == a);
     assert(b[2].y + b[2].h == 480);
 }
 
 }  // namespace
 
 int main() {
-    checkBoxes(Zone::Now, 44, 314, 78);
-    checkBoxes(Zone::Devices, 294, 64, 78);
-    checkBoxes(Zone::Flow, 44, 64, 328);
+    checkBoxes(Zone::Now, 44, 324, 78);
+    checkBoxes(Zone::Devices, 304, 64, 78);
+    checkBoxes(Zone::Flow, 44, 64, 338);
 
     // Gliding from Jetzt to Ablauf.
     ZoneBox m[kZones];
     ZoneLayout::morph(Zone::Now, Zone::Flow, 0, 480, m);
-    assert(m[1].h == 314 && m[2].h == 78);
+    assert(m[1].h == 324 && m[2].h == 78);
     ZoneLayout::morph(Zone::Now, Zone::Flow, 128, 480, m);
-    assert(m[1].h == 189 && m[2].y == 277 && m[2].h == 203);
+    assert(m[1].h == 194 && m[2].y == 272 && m[2].h == 208);
     assert(m[2].y + m[2].h == 480);
     ZoneLayout::morph(Zone::Now, Zone::Flow, 256, 480, m);
-    assert(m[1].h == 64 && m[2].h == 328);
+    assert(m[1].h == 64 && m[2].h == 338);
     assert(ZoneLayout::ease(0, 300) == 0);
     assert(ZoneLayout::ease(150, 300) > 128);  // eases out
     assert(ZoneLayout::ease(300, 300) == 256 && ZoneLayout::ease(900, 300) == 256);
