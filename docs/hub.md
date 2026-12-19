@@ -160,11 +160,11 @@ in every round, as in the bridge's lines.
    stands what it makes: 0 an Abstimmung, 1 and mehrere a Quizfrage.
    Stimmen 3 makes the Abstimmung [Stimmen verteilen](#stimmen-verteilen),
    a dot per vote beside the number; with 1 or mehrere richtige the row is
-   greyed out. A tap picks the value; the
-   upper part of the tile names the round it starts in amber
-   ("Abstimmung, 4 Antworten", "Abstimmung, 4 Antworten, 3 Stimmen",
-   "Quizfrage, Wahr/Falsch", with 2 Antworten Ja / Nein or Wahr/Falsch)
-   and starts it. Mehrere takes 3 or 4
+   greyed out. A tap picks the value. The amber button Starten in the
+   upper part of the tile names the round with its answers ("Abstimmung
+   starten, 4 Antworten", "Abstimmung starten, 4 Antworten, 3 Stimmen",
+   "Quizfrage starten, Wahr/Falsch", with 2 Antworten Ja / Nein or
+   Wahr/Falsch) and starts it; in "In den Ablauf" it reads "… anhängen". Mehrere takes 3 or 4
    Antworten; with 2 it is greyed out, and switching to 2 sets 1. The rows
    keep the last choice; the first is 4 Antworten, 1 richtige, 1 Stimme. On Skala
    and Hot Button the arrows page through the variants and the name
@@ -205,7 +205,10 @@ in every round, as in the bridge's lines.
    correct the result, tap another answer; tap the right one again to take
    the Auflösung back (#589). A Quizfrage with mehrere richtig says "Alle
    richtigen antippen": each tap ticks one more answer, the same again
-   takes it out, and "Auflösen" resolves with every answer ticked. Every
+   takes it out. After the first tick it says "Noch eine richtige
+   antippen", from the second on how many are ticked; "Auflösen" comes
+   with the second tick and resolves with every answer ticked (owner,
+   2026-12-19). Closing the round with one tick keeps the tick. Every
    player still gives one answer, each right one counts, and "6 von 9
    richtig" counts all who chose one of them. While a device of an older
    firmware plays, a round with several right answers resolves at the hub
@@ -796,7 +799,7 @@ through four stages and the centre key (Mitte) goes one stage back:
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
 | Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; mehrere richtig with an answer ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; with mehrere richtig tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; mehrere richtig with two or more answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; with mehrere richtig tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
 | Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right instead; the right one again takes the result back |
 
 A choice here is one with a right answer: an Abstimmung has none, and its

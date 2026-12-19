@@ -111,7 +111,7 @@ void closedAndResolved() {
     assert(presenterDo(c, Key::Down) == D::None);
     assert(presenterDo(c, Key::Buzz) == D::Weiter);
     // Mehrere richtige: each direction turns its answer on and off, Buzz
-    // resolves once one is marked.
+    // resolves once the marks do (game::marksResolve: two or more).
     c = choice(PresenterStage::Closed);
     c.multi = true;
     assert(presenterDo(c, Key::Down) == D::Mark);

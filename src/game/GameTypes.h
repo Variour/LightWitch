@@ -113,6 +113,11 @@ inline uint8_t maskCount(uint8_t mask) {
     for (; mask; mask &= (uint8_t)(mask - 1)) n++;
     return n;
 }
+// The marked answers can resolve the round: one, with mehrere richtige two
+// or more (owner, 2026-12-19: Auflösen waits for the second one).
+inline bool marksResolve(uint8_t mask, bool multi) {
+    return maskCount((uint8_t)(mask & 0x1F)) >= (multi ? 2 : 1);
+}
 // `correct` and `multi` for a mask of right answers: one answer as its
 // value (every firmware reads it), several as the mask with multi.
 inline uint8_t correctOfMask(uint8_t mask, bool& multi) {

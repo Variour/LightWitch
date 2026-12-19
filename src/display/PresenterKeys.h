@@ -61,7 +61,7 @@ struct PresenterCtx {
     // A Quizfrage with mehrere richtige (owner, 2026-12-19): each direction
     // turns its answer on and off; closed, Buzz resolves with the marks.
     bool multi = false;
-    bool marked = false;   // an answer is marked right (multi, not resolved)
+    bool marked = false;   // the marks resolve (game::marksResolve), not resolved yet
     bool catalog = false;  // the Zufallsfrage asked from the catalog
     bool pending = false;  // the round waits to start
     bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")

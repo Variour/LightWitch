@@ -3536,7 +3536,7 @@ class HubUi {
         const int16_t mh = 40;
         const bool down = _pressed(x, y, w, mh);
         const bool votes = !_qRight && _qVotes > 1;
-        _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line2 : _c.line);
+        _frame->fillRoundRect(x, y, w, h, kRadius, _c.line);
         _frame->fillRoundRect(x, y + mh, w, h - mh, kRadius, _c.panel);
         _fill(x, y + mh, w, kRadius, _c.panel);
         _textL(kFontHead, x + 10, y + 28, "Frage", _c.text);
@@ -3555,11 +3555,19 @@ class HubUi {
             const size_t at = strlen(sub);
             snprintf(sub + at, sizeof(sub) - at, ", %u Stimmen", kHubVotesEach);
         }
-        const int16_t rx = x + w - 46;
-        _fitText(kFontSmall, sub, rx - (x + 20 + _w(kFontHead, "Frage")));
-        _textR(kFontLabel, rx, y + 18, _cats()[c].name, _c.accent);
-        _textR(kFontSmall, rx, y + 34, sub, _c.text2);
-        _answerCross(x + w - 22, y + mh / 2, 7, _qAnswers, false, down ? _c.line2 : _c.line);
+        // Starten (owner, 2026-12-19, from the Bedientest): an amber button
+        // names the round and its answers and starts it, in „In den Ablauf“
+        // it adds it; the whole upper part takes the tap.
+        const int16_t bx = x + 20 + _w(kFontHead, "Frage"), by0 = y + 4;
+        const int16_t bw = x + w - 4 - bx, sh = mh - 8;
+        _frame->fillRoundRect(bx, by0, bw, sh, kRadius, down ? _c.text2 : _c.accent);
+        _tri(bx + 13, by0 + sh / 2, 1, 10, _c.ink);
+        char go[32];
+        snprintf(go, sizeof(go), "%s %s", _cats()[c].name, add ? "anhängen" : "starten");
+        _fitText(kFontLabel, go, bw - 30);
+        _fitText(kFontSmall, sub, bw - 30);
+        _textL(kFontLabel, bx + 24, by0 + 14, go, _c.ink);
+        _textL(kFontSmall, bx + 24, by0 + sh - 3, sub, _c.ink);
         // The last round of the hub was a Frage.
         if (!add && _catOf(v.lastPreset, v.lastQuiz, c, var) && c < 2) _picked(x, y, w, h);
         if (Hit* hh = _hit(x, y, w, mh, Act::Cmd)) {
@@ -4257,16 +4265,22 @@ class HubUi {
         // The fields are buttons where a tap sets the right answer (owner,
         // 2026-12-17); due: the answer is missing, the fields lead on.
         const bool tappable = !vote && (closed || _marks(v));
-        const bool due = tappable && v.leads && !resolved && !v.marks;
+        // Mehrere richtige: due until two are marked (game::marksResolve).
+        const bool due = tappable && v.leads && !resolved && !game::marksResolve(v.marks, v.multi);
         if (due) {
             _textL(kFontBodyBold, kPad, y1 + 2,
-                   v.multi ? "Alle richtigen antippen" : "Richtige Antwort antippen", _c.accent);
+                   !v.multi  ? "Richtige Antwort antippen"
+                   : v.marks ? "Noch eine richtige antippen"
+                             : "Alle richtigen antippen",
+                   _c.accent);
             ay = y1 + 8;
         } else if (!vote && v.leads && !resolved && v.marks) {
-            _textL(kFontSmall, kPad, y1,
-                   v.multi ? "Alle richtigen antippen, nochmal nimmt zurück."
-                           : "Nochmal antippen nimmt die Wahl zurück.",
-                   _c.muted);
+            if (v.multi)
+                snprintf(buf, sizeof(buf), "%u richtige angetippt, nochmal nimmt zurück.",
+                         game::maskCount(v.marks));
+            else
+                strlcpy(buf, "Nochmal antippen nimmt die Wahl zurück.", sizeof(buf));
+            _textL(kFontSmall, kPad, y1, buf, _c.muted);
             ay = y1 + 6;
         } else if (resolved) {
             snprintf(buf, sizeof(buf), "%u von %u richtig", v.rightCount(), v.inRound());
@@ -6532,9 +6546,11 @@ class HubUi {
     // the hub only where Auflösung says so.
     void _closeRound(const HubView& v, int16_t by) {
         if (v.role != game::kHubRoleTutor) {
-            const bool resolves = _marks(v) && v.marks && v.roundQuiz;
-            // Without the right answer the fields lead on (_choiceRound).
-            const bool need = _marks(v) && !v.marks && v.roundQuiz;
+            const bool ok = game::marksResolve(v.marks, v.multi);
+            const bool resolves = _marks(v) && ok && v.roundQuiz;
+            // Without the right answer (mehrere richtige: two) the fields
+            // lead on (_choiceRound).
+            const bool need = _marks(v) && !ok && v.roundQuiz;
             _tagRoom(v, PresenterDo::Close);
             _cmdButton(kPad, by, W - 2 * kPad, 48,
                        !resolves           ? "Runde schließen"
@@ -6563,8 +6579,8 @@ class HubUi {
         // A Quizfrage closed without its right answer: the fields lead on,
         // going on without one is an option.
         const bool need = v.leads && v.roundQuiz && v.type == game::RoundType::Choice && !v.rights;
-        // Mehrere richtige, closed with answers marked: they resolve.
-        if (need && v.multi && v.marks) {
+        // Mehrere richtige, closed with two or more marked: they resolve.
+        if (need && v.multi && game::marksResolve(v.marks, true)) {
             _tagRoom(v, PresenterDo::Close);
             _cmdButton(kPad + 116, y, W - 2 * kPad - 116, 48,
                        _resolvesHere(v) ? "Auflösen, nur am Hub" : "Auflösen", Btn::Primary,
@@ -8840,7 +8856,9 @@ class HubUi {
                 return "Drannehmen";
             case PresenterDo::Close:
                 if (c.raise) return "Beenden";
-                if (c.catalog || (c.choice && v.marks && !_presenterHolds(v))) return "Auflösen";
+                if (c.catalog ||
+                    (c.choice && game::marksResolve(v.marks, v.multi) && !_presenterHolds(v)))
+                    return "Auflösen";
                 return "Schließen";
             case PresenterDo::Mark:
             case PresenterDo::SetRight:

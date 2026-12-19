@@ -146,6 +146,10 @@ int main() {
     assert(rightAnswer(0x05, true, 1) && !rightAnswer(0x05, true, 2) && rightAnswer(0x05, true, 3));
     assert(rightAnswer(2, false, 2) && !rightAnswer(2, false, 3) && !rightAnswer(0x05, true, 0));
     assert(maskCount(0) == 0 && maskCount(0x05) == 2 && maskCount(0x1F) == 5);
+    // Auflösen: one mark, with mehrere richtige two or more.
+    assert(!marksResolve(0, false) && marksResolve(0x04, false));
+    assert(!marksResolve(0x04, true) && marksResolve(0x05, true) && marksResolve(0x1F, true));
+    assert(!marksResolve(0x20, false));
     bool multi = true;
     assert(correctOfMask(0x04, multi) == 3 && !multi);  // one answer: its value
     assert(correctOfMask(0x0A, multi) == 0x0A && multi);

@@ -537,7 +537,7 @@ class HubGame : public game::Bridge::Listener {
         // An Abstimmung of the hub's own (Aktion wählen) has no right answer.
         c.vote = c.choice && r.id == _presetRound && !_roundQuiz;
         c.multi = c.choice && _multiRound(r);
-        c.marked = _marked(r) != 0;
+        c.marked = game::marksResolve(_marked(r), c.multi);
         c.catalog = _quizAsking();
         c.keyMask = r.keyMask;
         // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
@@ -1433,14 +1433,17 @@ class HubGame : public game::Bridge::Listener {
     void _close(uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
-        // Mehrere richtige, closed without a result: Auflösen with the marks.
+        // Mehrere richtige, closed without a result: Auflösen with the marks,
+        // from two on.
         if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && _multiRound(r) &&
-            !_resolved(r) && _marked(r))
+            !_resolved(r) && game::marksResolve(_marked(r), true))
             return _resolveMask(_marked(r), now);
         if (r.type == game::RoundType::Idle || r.phase == game::Phase::Closed) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.phase = game::Phase::Closed;
-        const uint8_t mark = _marked(r);
+        // Mehrere richtige with one mark closes without a result, the mark
+        // stays (_marksShown).
+        const uint8_t mark = game::marksResolve(_marked(r), _multiRound(r)) ? _marked(r) : 0;
         // Nur am Hub: the buzzers get no right answer, the hub keeps it.
         const bool here = mark && _hereOnly(mark);
         c.correct = here ? 0 : game::correctOfMask(mark, c.multi);
