@@ -605,6 +605,8 @@ class HubUi {
         Teachers,
         Legend,
         DevAll,
+        DevPicked,  // Alle Geräte > n bedienen (owner, 2026-12-19)
+        DevAllOps,  // Alle Geräte > Alle bedienen
         Join,
         Net,
         Power,
@@ -635,7 +637,12 @@ class HubUi {
         DevPage,
         Confirm,
         Bright,
-        BatShow,  // a: 0 the header's battery in percent, 1 the runtime left
+        BatShow,     // a: 0 the header's battery in percent, 1 the runtime left
+        AllSort,     // Alle Geräte: a: AllSort
+        AllPick,     // Alle Geräte: a: index in v.dev, picked or not
+        AllPickAll,  // Alle Geräte: a: 1 every device, 0 none
+        AllPage,     // Alle Geräte: a: the page
+        PickedDo,    // n bedienen: a: what (_pickedDo)
         LagePick,
         TeacherPick,
         TeacherSet,
@@ -831,7 +838,8 @@ class HubUi {
     bool _ackPending = false;
     uint32_t _ackTapAt = 0;
 
-    HubCmd _cmds[8];
+    // A pick of Alle Geräte sends one command per device.
+    HubCmd _cmds[HubView::kMaxDevs + 8];
     uint8_t _cmdCount = 0;
 
     static constexpr uint16_t kTimes[4] = {0, 15, 30, 60};
@@ -1541,6 +1549,25 @@ class HubUi {
                 }
                 return;
             }
+            case Act::AllSort:
+                _allSort = (AllSort)h.a;
+                _allPage = 0;
+                return;
+            case Act::AllPick:
+                if (h.a < v.devCount) _togglePick(v.dev[h.a].mac);
+                return;
+            case Act::AllPickAll:
+                _pickedN = 0;
+                if (h.a)
+                    for (uint8_t i = 0; i < v.devCount; i++)
+                        if (v.dev[i].state != HubDev::State::Gone) _togglePick(v.dev[i].mac);
+                return;
+            case Act::AllPage:
+                _allPage = h.a;
+                return;
+            case Act::PickedDo:
+                _pickedDo(v, h.a);
+                return;
             case Act::BatShow: {
                 _batTime = h.a != 0;
                 Preferences p;
@@ -2802,6 +2829,12 @@ class HubUi {
             case Sheet::Legend:
                 _drawLegend();
                 break;
+            case Sheet::DevPicked:
+                _drawDevPicked(v);
+                break;
+            case Sheet::DevAllOps:
+                _drawDevAllOps(v);
+                break;
             case Sheet::DevAll:
                 _drawDevAll(v);
                 break;
@@ -3130,18 +3163,19 @@ class HubUi {
     // Geräte groß and the Zeitstrahl page sideways. A touch that starts on
     // one waits for its release: sideways far enough it pages
     // (swipeStep), else it is the tap at its start.
-    enum class Swipe : uint8_t { None, Devices, Flow };
+    enum class Swipe : uint8_t { None, Devices, Flow, AllList, Strip };
     struct SwipeArea {
         int16_t x, y, w, h;
         Swipe kind;
     };
-    SwipeArea _swipes[2] = {};
+    SwipeArea _swipes[4] = {};
     uint8_t _swipeCount = 0;
     Swipe _heldKind = Swipe::None;
     int16_t _heldX = 0, _heldY = 0;
     uint32_t _heldAt = 0;
-    uint16_t _devPages = 1;  // Geräte groß as drawn last
-    int16_t _tlShown = 0;    // the Zeitstrahl's shift as drawn last
+    uint16_t _devPages = 1;                    // Geräte groß as drawn last
+    uint16_t _stripPage = 0, _stripPages = 1;  // Geräte schmal
+    int16_t _tlShown = 0;                      // the Zeitstrahl's shift as drawn last
 
     void _swipeArea(int16_t x, int16_t y, int16_t w, int16_t h, Swipe kind) {
         int32_t x0 = x + _vx, y0 = y + _vy, x1 = x0 + w, y1 = y0 + h;
@@ -3167,6 +3201,12 @@ class HubUi {
         } else if (kind == Swipe::Flow) {
             _tlShift = _tl.page(_tlShown, step);
             _planSel = 0xFF;
+        } else if (kind == Swipe::AllList) {
+            const int32_t p = (int32_t)_allPage + step;
+            if (p >= 0 && p < _allPages) _allPage = (uint16_t)p;
+        } else if (kind == Swipe::Strip) {
+            const int32_t p = (int32_t)_stripPage + step;
+            if (p >= 0 && p < _stripPages) _stripPage = (uint16_t)p;
         }
     }
 
@@ -3833,9 +3873,8 @@ class HubUi {
                 continue;
             }
             const HubDev& d = v.dev[f.dev];
-            const uint8_t to = !v.anonymous && d.value >= 1 && d.value <= 5 && _ansX[d.value] >= 0
-                                   ? d.value
-                                   : 0;
+            const uint8_t to =
+                !v.anonymous && d.value >= 1 && d.value <= 5 && _ansX[d.value] >= 0 ? d.value : 0;
             if (_ansX[to] < 0) continue;
             const int32_t t = ZoneLayout::ease(_now - f.at, kFlightMs);
             const int16_t x = (int16_t)(f.x + ((int32_t)(_ansX[to] - f.x) * t) / 256);
@@ -3888,29 +3927,48 @@ class HubUi {
         uint8_t fits = (uint8_t)((avail + gap) / (t + gap));
         bool more = count > fits;
         uint8_t shown = more ? fits - 1 : count;
+        // Geräte schmal pages sideways (owner, 2026-12-19: "Kann ich die
+        // Spieler auch durchwischen?"); "+x" counts the ones further on.
+        uint8_t from = 0;
+        if (zone) {
+            _stripPages = more ? (uint16_t)((count + shown - 1) / shown) : 1;
+            if (_stripPage >= _stripPages) _stripPage = (uint16_t)(_stripPages - 1);
+            from = (uint8_t)(_stripPage * shown);
+            if (from + shown > count) shown = (uint8_t)(count - from);
+            if (_stripPages > 1) _swipeArea(0, top, W, h, Swipe::Strip);
+        }
         int16_t y = (int16_t)(top + (h - t) / 2 - 1);
         bool roundOpen = v.phase == game::Phase::Open;
         const HubDev* sel = _devSheet() ? _sel(v) : nullptr;
         for (uint8_t k = 0; k < shown; k++) {
-            const HubDev& d = v.dev[idx[k]];
+            const uint8_t i = idx[from + k];
+            const HubDev& d = v.dev[i];
             int16_t x = kPad + k * (t + gap);
-            const bool flash =
-                idx[k] < 64 && _flashAt[idx[k]] && _now - _flashAt[idx[k]] < kFlashMs;
+            const bool flash = i < 64 && _flashAt[i] && _now - _flashAt[i] < kFlashMs;
             if (flash)
                 _disc((int16_t)(x + t / 2), (int16_t)(y + t / 2), (int16_t)(t / 2 + 1), _c.text);
             _tile(d, x, y, t, roundOpen, &d == sel);
-            if (zone) _devAt(idx[k], (int16_t)(x + t / 2), (int16_t)(y + t / 2));
+            if (zone) _devAt(i, (int16_t)(x + t / 2), (int16_t)(y + t / 2));
             if (asked && d.answered && !flash && v.phase == game::Phase::Open)
                 for (int16_t py = y - 1; py < y + t + 1; py++)
                     for (int16_t px = x - 1; px < x + t + 1; px++) _blend(px, py, _c.bg, 9);
-            if (!v.session) _hit((int16_t)(x - 1), top, (int16_t)(t + gap), h, Act::Card, idx[k]);
+            if (!v.session) _hit((int16_t)(x - 1), top, (int16_t)(t + gap), h, Act::Card, i);
         }
-        if (more) {
+        const uint8_t after = (uint8_t)(count - from - shown);
+        if (after) {
             char m[8];
-            snprintf(m, sizeof(m), "+%u", count - shown);
-            int16_t x = kPad + shown * (t + gap);
+            snprintf(m, sizeof(m), "+%u", after);
+            int16_t x = kPad + (fits - 1) * (t + gap);
             _textC(kFontLabel, (int16_t)(x + t / 2), (int16_t)(y + (t + 11) / 2), m, _c.muted);
             if (!v.session) _hit(x, top, t, h, Act::Zone, (uint8_t)Zone::Devices);
+        }
+        // Small page dots under the tiles of Geräte schmal.
+        if (zone && _stripPages > 1 && _stripPages <= 12) {
+            const int16_t dy = (int16_t)(y + t + (top + h - y - t) / 2);
+            const int16_t x0 = (int16_t)(W / 2 - (_stripPages - 1) * 4);
+            for (uint16_t p = 0; p < _stripPages; p++)
+                _disc((int16_t)(x0 + p * 8), dy, p == _stripPage ? 2 : 1,
+                      p == _stripPage ? _c.text : _c.muted);
         }
     }
 
@@ -9930,18 +9988,267 @@ class HubUi {
                    _cmd(HubCmd::Kind::PairStart));
     }
 
-    // ── All devices ──────────────────────────────────────────────────────────
-    // Geräte > Alle Geräte: light and power for every device, the mesh
-    // test, taking in a device, adding a teacher and what the strip's marks
-    // mean.
-    // Geräte > Alle Geräte (owner, 2026-12-15: what concerns all devices
-    // left the Geräte page for the list to fit): the standards for all
-    // (owner, 2026-12-16), Presenter and Akku, the update of the outdated
-    // devices, light and power for all, Funknetz prüfen, Gerät aufnehmen and
-    // the signs. Presenter hinzufügen is on the Presenter sheet.
+    // ── Alle Geräte ──────────────────────────────────────────────────────────
+    // Every device as a list (owner, 2026-12-19: the overlay where devices
+    // are sorted and picked): by Nr., Name, Farbe, Punkte or Akku. The
+    // circle at the left picks a device, the rest of its row opens it.
+    // Bedienen acts on the devices picked; with none or all picked on every
+    // device (the standards for all, light and power, Funknetz prüfen).
+    enum class AllSort : uint8_t { Number, Name, Colour, Score, Battery };
+    AllSort _allSort = AllSort::Number;
+    uint16_t _allPage = 0, _allPages = 1;
+    uint8_t _pickMac[HubView::kMaxDevs][6] = {};
+    uint8_t _pickedN = 0;
+
+    bool _isPicked(const uint8_t* mac) const {
+        for (uint8_t i = 0; i < _pickedN; i++)
+            if (memcmp(_pickMac[i], mac, 6) == 0) return true;
+        return false;
+    }
+    void _togglePick(const uint8_t* mac) {
+        for (uint8_t i = 0; i < _pickedN; i++)
+            if (memcmp(_pickMac[i], mac, 6) == 0) {
+                memmove(_pickMac[i], _pickMac[i + 1], (size_t)(_pickedN - i - 1) * 6);
+                _pickedN--;
+                return;
+            }
+        if (_pickedN < HubView::kMaxDevs) memcpy(_pickMac[_pickedN++], mac, 6);
+    }
+    // The picks of devices still known, as indices into v.dev.
+    uint8_t _pickedIdx(const HubView& v, uint8_t* idx) const {
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < v.devCount; i++)
+            if (v.dev[i].state != HubDev::State::Gone && _isPicked(v.dev[i].mac)) idx[n++] = i;
+        return n;
+    }
+
+    // A colour's hue, 0-359, for Farbe; greys after the colours.
+    static uint16_t _hue(uint16_t c565) {
+        const int r = ((c565 >> 11) & 31) * 255 / 31, g = ((c565 >> 5) & 63) * 255 / 63,
+                  b = (c565 & 31) * 255 / 31;
+        const int hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const int lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        if (hi - lo < 24) return 400 + (uint16_t)hi;
+        int h;
+        if (hi == r)
+            h = 60 * (g - b) / (hi - lo);
+        else if (hi == g)
+            h = 120 + 60 * (b - r) / (hi - lo);
+        else
+            h = 240 + 60 * (r - g) / (hi - lo);
+        return (uint16_t)(h < 0 ? h + 360 : h);
+    }
+
+    // The devices of the list in the order picked; returns how many.
+    uint8_t _allIdx(const HubView& v, uint8_t* idx) {
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < v.devCount; i++)
+            if (v.dev[i].state != HubDev::State::Gone) idx[n++] = i;
+        auto before = [&](uint8_t a, uint8_t b) -> bool {
+            const HubDev &x = v.dev[a], &y = v.dev[b];
+            switch (_allSort) {
+                case AllSort::Name: {
+                    char p[24], q[24];
+                    _shortName(x, p, sizeof(p));
+                    _shortName(y, q, sizeof(q));
+                    const int c = strcmp(p, q);
+                    if (c) return c < 0;
+                    break;
+                }
+                case AllSort::Colour: {
+                    const HubLook::Figure* f = _look ? _look->figure(_figureNo(x)) : nullptr;
+                    const HubLook::Figure* g = _look ? _look->figure(_figureNo(y)) : nullptr;
+                    const uint16_t hx = f ? _hue(f->colour) : 999, hy = g ? _hue(g->colour) : 999;
+                    if (hx != hy) return hx < hy;
+                    break;
+                }
+                case AllSort::Score:
+                    if (x.score != y.score) return x.score > y.score;
+                    break;
+                case AllSort::Battery: {
+                    const uint16_t bx = x.battery == game::kNoBattery ? 999 : x.battery;
+                    const uint16_t by = y.battery == game::kNoBattery ? 999 : y.battery;
+                    if (bx != by) return bx < by;
+                    break;
+                }
+                case AllSort::Number:
+                    break;
+            }
+            return (x.n ? x.n : 0xFFFF) < (y.n ? y.n : 0xFFFF);
+        };
+        for (uint8_t i = 1; i < n; i++)
+            for (uint8_t k = i; k > 0 && before(idx[k], idx[k - 1]); k--) {
+                const uint8_t t = idx[k];
+                idx[k] = idx[k - 1];
+                idx[k - 1] = t;
+            }
+        return n;
+    }
+
     void _drawDevAll(const HubView& v) {
         char buf[48];
         _title("Alle Geräte", true);
+        // Sorted by: five segments.
+        static const char* const kSorts[5] = {"Nr.", "Name", "Farbe", "Punkte", "Akku"};
+        const int16_t sy = kBodyY + 52, sh = 30, sg = 4;
+        const int16_t sw = (int16_t)((W - 2 * kPad - 4 * sg) / 5);
+        for (uint8_t i = 0; i < 5; i++)
+            _button((int16_t)(kPad + i * (sw + sg)), sy, sw, sh, kSorts[i],
+                    (uint8_t)_allSort == i ? Btn::Primary : Btn::Secondary, Act::AllSort, i);
+        uint8_t idx[HubView::kMaxDevs];
+        const uint8_t count = _allIdx(v, idx);
+        uint8_t pidx[HubView::kMaxDevs];
+        const uint8_t picked = _pickedIdx(v, pidx);
+        // Alle wählen, and how many are picked.
+        const int16_t py = (int16_t)(sy + sh + 8);
+        {
+            const bool all = count && picked == count;
+            const int16_t rx = kPad + 15, ry = (int16_t)(py + 15);
+            if (all) {
+                _disc(rx, ry, 9, _c.rightHi);
+                _check(rx, ry, 11, _c.ink);
+            } else {
+                _ring(rx, ry, 9, 7, _c.text2);
+            }
+            _textL(kFontBodyBold, kPad + 32, (int16_t)(py + 21),
+                   all ? "Keins wählen" : "Alle wählen", _c.text);
+            _hit(kPad - 4, py, 150, 30, Act::AllPickAll, all ? 0 : 1);
+            snprintf(buf, sizeof(buf), picked ? "%u von %u gewählt" : "%u Geräte",
+                     picked ? picked : count, count);
+            _textR(kFontSmall, W - kPad, (int16_t)(py + 20), buf, _c.muted);
+        }
+        // The list: a row per device, paged by a swipe or the dots.
+        const int16_t ly = (int16_t)(py + 36), rowH = 40, by = (int16_t)(_tabY - 52);
+        const int16_t dotsH = 20;
+        int16_t rows = (int16_t)((by - 6 - dotsH - ly) / rowH);
+        if (rows < 1) rows = 1;
+        _allPages = (uint16_t)((count + rows - 1) / rows);
+        if (!_allPages) _allPages = 1;
+        if (_allPage >= _allPages) _allPage = 0;
+        if (_allPages > 1) _swipeArea(0, ly, W, (int16_t)(rows * rowH), Swipe::AllList);
+        for (int16_t r = 0; r < rows; r++) {
+            const uint16_t at = (uint16_t)(_allPage * rows + r);
+            if (at >= count) break;
+            const HubDev& d = v.dev[idx[at]];
+            const int16_t y = (int16_t)(ly + r * rowH);
+            const bool on = _isPicked(d.mac);
+            const bool down = _pressed(kPad + 40, y, W - 2 * kPad - 40, rowH - 4);
+            _frame->fillRoundRect(kPad, y, W - 2 * kPad, rowH - 4, kRadius,
+                                  on     ? _c.line
+                                  : down ? _c.line2
+                                         : _c.panel);
+            const int16_t cy = (int16_t)(y + (rowH - 4) / 2);
+            if (on) {
+                _disc(kPad + 18, cy, 9, _c.rightHi);
+                _check(kPad + 18, cy, 11, _c.ink);
+            } else {
+                _ring(kPad + 18, cy, 9, 7, _c.text2);
+            }
+            _hit(kPad - 4, y, 44, rowH - 4, Act::AllPick, idx[at]);
+            _figureDisc(kPad + 52, cy, 13, _figureNo(d), d.n, false, kFontLabel);
+            if (d.teacher) _ring(kPad + 52, cy, 16, 14, _c.text2);
+            _shortName(d, buf, sizeof(buf));
+            _fitText(kFontBodyBold, buf, 120);
+            _textL(kFontBodyBold, kPad + 74, (int16_t)(cy + 6), buf, _c.text);
+            // At the right what it was sorted by; else its battery.
+            char val[16] = "";
+            if (_allSort == AllSort::Score && v.session && d.inSession && !d.teacher)
+                snprintf(val, sizeof(val), "%u richtig", d.score);
+            else if (d.battery != game::kNoBattery)
+                snprintf(val, sizeof(val), "%u %%", d.battery);
+            const char* state = d.teacher                            ? "Presenter"
+                                : d.state == HubDev::State::Parked   ? "geparkt"
+                                : d.state == HubDev::State::Charging ? "am Kabel"
+                                : d.state == HubDev::State::Away     ? "weg"
+                                : v.session && !d.inSession          ? "nicht dabei"
+                                                                     : "";
+            const int16_t vr = W - kPad - 10;
+            if (val[0])
+                _textR(kFontBody, vr, (int16_t)(cy + 6), val, _low(d) ? _c.accent : _c.text2);
+            if (state[0]) {
+                const int16_t sx = (int16_t)(vr - (val[0] ? _w(kFontBody, val) + 10 : 0));
+                _textR(kFontSmall, sx, (int16_t)(cy + 5), state, _c.muted);
+            }
+            _hit(kPad + 40, y, W - 2 * kPad - 40, rowH - 4, Act::Dev, idx[at]);
+        }
+        if (!count) _textC(kFontBody, W / 2, (int16_t)(ly + 30), "Kein Gerät bekannt", _c.muted);
+        _dots((int16_t)(by - 6 - dotsH / 2), _allPage, _allPages, Act::AllPage);
+        // Gerät aufnehmen; Bedienen for the picks, else for every device.
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        if (v.joinAvailable) {
+            if (v.joinKeyed)
+                _button(kPad, by, half, 44, "Gerät aufnehmen", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::Join);
+            else
+                _button(kPad, by, half, 44, "Erst Netz einrichten", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::Net);
+        } else {
+            _button(kPad, by, half, 44, "Zeichen erklärt", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Legend);
+        }
+        if (picked == 1) {
+            _button(kPad + half + 8, by, half, 44, "Öffnen", Btn::Primary, Act::Dev, pidx[0]);
+        } else if (picked && picked < count) {
+            snprintf(buf, sizeof(buf), "%u bedienen", picked);
+            _button(kPad + half + 8, by, half, 44, buf, Btn::Primary, Act::Sheet,
+                    (uint8_t)Sheet::DevPicked);
+        } else {
+            _button(kPad + half + 8, by, half, 44, "Alle bedienen", Btn::Primary, Act::Sheet,
+                    (uint8_t)Sheet::DevAllOps);
+        }
+    }
+
+    // Alle Geräte > n bedienen: what acts on each device picked.
+    void _drawDevPicked(const HubView& v) {
+        char buf[160];
+        uint8_t pidx[HubView::kMaxDevs];
+        const uint8_t n = _pickedIdx(v, pidx);
+        if (!n) return _drawPage(v);
+        snprintf(buf, sizeof(buf), "%u Geräte", n);
+        _title(buf, true);
+        size_t at = 0;
+        buf[0] = 0;
+        for (uint8_t i = 0; i < n && at < sizeof(buf) - 24; i++) {
+            char who[20];
+            _shortName(v.dev[pidx[i]], who, sizeof(who));
+            at += snprintf(buf + at, sizeof(buf) - at, "%s%s", i ? ", " : "", who);
+        }
+        int16_t y = _wrap(kFontSmall, kPad, kBodyY + 64, W - 2 * kPad, 17, buf, _c.muted) + 10;
+        const int16_t half = (W - 2 * kPad - 8) / 2;
+        _label(kPad, y + 10, "FINDEN");
+        _button(kPad, y + 18, W - 2 * kPad, kRowH, "Blinken", Btn::Secondary, Act::PickedDo, 0);
+        y += 72;
+        _label(kPad, y + 10, "LICHT");
+        _button(kPad, y + 18, half, kRowH, "Licht aus", Btn::Secondary, Act::PickedDo, 1);
+        _button(kPad + half + 8, y + 18, half, kRowH, "Licht an", Btn::Secondary, Act::PickedDo, 2);
+        y += 72;
+        _label(kPad, y + 10, "PARKEN");
+        _textR(kFontSmall, W - kPad, y + 10, "geparkt spielt ein Gerät nicht mit", _c.muted);
+        _button(kPad, y + 18, half, kRowH, "Parken", Btn::Secondary, Act::PickedDo, 3);
+        _button(kPad + half + 8, y + 18, half, kRowH, "Zurückholen", Btn::Secondary, Act::PickedDo,
+                4);
+    }
+
+    // What Bedienen does to each device picked (_drawDevPicked).
+    void _pickedDo(const HubView& v, uint8_t what) {
+        uint8_t pidx[HubView::kMaxDevs];
+        const uint8_t n = _pickedIdx(v, pidx);
+        static const HubDevOp kOp[5] = {HubDevOp::Identify, HubDevOp::Light, HubDevOp::Light,
+                                        HubDevOp::Park, HubDevOp::Park};
+        static const uint8_t kArg[5] = {kIdentifyS, 0, 1, 1, 0};
+        if (what >= 5) return;
+        for (uint8_t i = 0; i < n; i++)
+            _push(_cmd(HubCmd::Kind::Device, (uint8_t)kOp[what], kArg[what], v.dev[pidx[i]].mac));
+        _say(what == 0 ? "BLINKEN" : "GESENDET");
+    }
+
+    // Alle Geräte > Alle bedienen: the standards for all (owner,
+    // 2026-12-16), Presenter and Akku, the update of the outdated devices,
+    // light and power for all, Funknetz prüfen and the signs. Presenter
+    // hinzufügen is on the Presenter sheet.
+    void _drawDevAllOps(const HubView& v) {
+        char buf[48];
+        _title("Alle bedienen", true);
         const int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
         // The standards: Lautstärke, Helligkeit, Ladeziel, each with its list.
         char vol[16], bri[8];
