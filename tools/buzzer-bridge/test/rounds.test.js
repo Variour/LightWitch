@@ -108,3 +108,22 @@ test('scale look: colors, show and gaps go to the gateway; red and green are gon
   assert.equal(await code({ min: 0, max: 10, colors: [{ from: 0, to: 3, color: 'lila' }] }), 'bad_args');
   assert.equal(await code({ display: 'rainbow', colors: [{ from: 1, to: 3, color: 'red' }] }), 'bad_args');
 });
+
+test('reveal: several right answers of a choice as a list (mehrere richtige)', async () => {
+  const t = await ready({ named: 4, anonymous: 0 });
+  await t.run('round.start', { preset: 'choice', answers: 4 });
+  const [a, b, c, d] = t.players().map((p) => p.number);
+  t.bridge.sim.press(a, 'up');
+  t.bridge.sim.press(b, 'down');
+  t.bridge.sim.press(c, 'right');
+  t.bridge.sim.press(d, 'down');
+  await t.tick(50);
+  const two = await t.run('round.set', { reveal: ['down', 1, 'up'] });
+  assert.deepEqual([two.data.phase, two.data.correct], ['closed', [1, 3]]);
+  assert.deepEqual(t.bridge.sim.round.correct, [1, 3]);
+  // One answer in the list is a plain reveal.
+  assert.equal((await t.run('round.set', { reveal: ['right'] })).data.correct, 2);
+  assert.equal(t.bridge.sim.round.correct, 2);
+  assert.equal((await t.run('round.set', { reveal: [] })).error.code, 'bad_args');
+  assert.equal((await t.run('round.set', { reveal: ['up', 'enter'] })).error.code, 'bad_args');
+});

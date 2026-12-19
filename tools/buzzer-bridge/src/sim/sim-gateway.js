@@ -450,7 +450,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', 'latejoin', 'room', 'raise', 'role', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', 'room', 'raise', 'role', 'multi', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -879,7 +879,7 @@ export class SimGateway extends Emitter {
     } else {
       if (fixed !== r.fixed) return this._error(c, 'round_fixed', 'type, keys, hold, firstOnly, anonymous, scale, count and cols of a running round are fixed');
       if (PHASES.indexOf(phase) < PHASES.indexOf(r.phase)) return this._error(c, 'bad_phase', 'phases only move forward');
-      if (phase !== r.phase || winner !== r.winner || verdict !== r.verdict || (c.correct ?? 0) !== r.correct) {
+      if (phase !== r.phase || winner !== r.winner || verdict !== r.verdict || JSON.stringify(c.correct ?? 0) !== JSON.stringify(r.correct)) {
         const was = r.phase;
         r.phase = phase;
         r.winner = winner;

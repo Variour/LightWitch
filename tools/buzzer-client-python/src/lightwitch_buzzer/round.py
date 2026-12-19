@@ -110,8 +110,10 @@ class Round:
         """
         return self.set(open=False)
 
-    def reveal(self, correct: int | str) -> dict[str, Any]:
+    def reveal(self, correct: int | str | list[int | str]) -> dict[str, Any]:
         """Reveal the right answer: 1-5 or its key name.
+
+        A list (``[1, "down"]``) reveals several right answers of a choice.
 
         Closes the round if it is open. Returns the round data.
         """

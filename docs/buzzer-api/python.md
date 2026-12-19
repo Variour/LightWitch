@@ -171,7 +171,7 @@ has ended raises `ApiError` with the code `no_round`.
 | `rnd.set(**fields)` | `round.set` | round data; any of its fields, e.g. `set(open=False, reveal=2)` |
 | `rnd.open(start_in_ms=None)` | `round.set` with `open=True` | round data |
 | `rnd.close()` | `round.set` with `open=False` | round data |
-| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5 or a key name |
+| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5, a key name or a list of them |
 | `rnd.winner(player, verdict=None)` | `round.set` with `winner` | round data; `player` None for none, `verdict` `right` or `wrong` |
 | `rnd.answering(player, seconds=None)` | `round.set` with `answering` | round data; `player` None ends the answering; in a `raise` round it calls the player on |
 | `rnd.countdown(seconds)` | `round.set` with `countdown` | round data |

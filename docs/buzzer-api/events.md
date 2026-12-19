@@ -222,7 +222,7 @@ The round started or changed:
 | `answers` | answer keys of a `choice` or `buzz` round, e.g. `["up","right","down","left"]` |
 | `scale` | `{min, max, colors, show, gaps, rainbow, via, start}` for a scale; `colors`: the zones of `round.start` with `#rrggbb` colours, or null for the default colours; `show`: `fill` or `mark` in force; `start`: the start value in force, or null |
 | `players` | number of players (without the lead device) |
-| `correct` | the revealed answer, if any |
+| `correct` | the revealed answer, if any; a list (`[1, 3]`) for several right answers |
 | `winner`, `verdict`, `answering` | `buzz` rounds |
 | `ended` | true for a `pause` that shows the end of a block |
 | `meta` | as given to `round.start` |
@@ -329,7 +329,7 @@ as usual. `done: false`: a wish for the client's next step.
 | `action` | `done` | Fields |
 |---|---|---|
 | `close` | true | `round`: the hub closed the open round |
-| `correct` | true | `round`, `correct` (answer number): the hub marked it and resolved |
+| `correct` | true | `round`, `correct` (answer number, or a list of them for several right answers): the hub marked it and resolved |
 | `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round |
 | `release` | true | `player`, `buzzer`: the hub released the player |
 | `login` | true | `on`: the hub opened or closed login |

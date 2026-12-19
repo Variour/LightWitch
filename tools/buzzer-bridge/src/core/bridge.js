@@ -634,6 +634,7 @@ export class BridgeCore extends Emitter {
 
   async _reveal(correct) {
     const r = this._needRound(['choice', 'scale']);
+    if (Array.isArray(correct)) return this._revealList(r, correct);
     let slot = correct;
     if (r.scene) {
       slot = sceneCorrect(r.scene, correct);
@@ -646,6 +647,24 @@ export class BridgeCore extends Emitter {
       throw bad('correct goes with choice rounds and rainbow scales (1-21)');
     }
     return this._update({ phase: 'closed', correct: slot });
+  }
+
+  // Several right answers of a choice (owner, 2026-12-19, mehrere richtige):
+  // every player still gave one answer, each right one counts. One answer
+  // in the list is a plain reveal.
+  async _revealList(r, list) {
+    if (r.type !== 'choice' || r.scene) throw bad('a list of right answers goes with choice rounds');
+    const keys = r.answers ?? [];
+    const slots = [];
+    for (const a of list) {
+      const slot = typeof a === 'string' ? ANSWER_KEYS.indexOf(a) + 1 : a;
+      if (!isInt(slot) || slot < 1 || slot > 5 || (r.preset === 'choice' && !keys.includes(ANSWER_KEYS[slot - 1])))
+        throw bad('each right answer must be one of the round\'s answers (1-5 or its key)');
+      if (!slots.includes(slot)) slots.push(slot);
+    }
+    if (!slots.length) throw bad('reveal needs at least one answer');
+    slots.sort((a, b) => a - b);
+    return this._update({ phase: 'closed', correct: slots.length === 1 ? slots[0] : slots });
   }
 
   // The Auflösung taken back (#589): the round stays closed, the buzzers
@@ -1398,7 +1417,7 @@ export class BridgeCore extends Emitter {
         out.round = r.id;
         break;
       case 'correct':
-        if (!r || !isInt(ev.correct)) return;
+        if (!r || !(isInt(ev.correct) || (Array.isArray(ev.correct) && ev.correct.length && ev.correct.every(isInt)))) return;
         r.correct = ev.correct;
         then = this._hubPhase(r, 'closed', true);
         Object.assign(out, { round: r.id, correct: ev.correct });
