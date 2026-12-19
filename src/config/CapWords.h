@@ -44,12 +44,15 @@ static constexpr uint32_t kHelp = 1u << 14;
 // The device shows several right answers of a choice (owner, 2026-12-19,
 // QuizState kState2Multi); a device without it reads one right answer.
 static constexpr uint32_t kMulti = 1u << 15;
-static constexpr uint8_t kWordCount = 16;
+// The device plays Stimmen verteilen (owner, 2026-12-19, RoundType::Votes);
+// a device without it sits the round out.
+static constexpr uint32_t kVotes = 1u << 16;
+static constexpr uint8_t kWordCount = 17;
 
 inline const char* word(uint8_t bit) {
     static const char* const kWords[kWordCount] = {
-        "keys",    "buzz",  "side",  "hall",    "tilt",      "ring",  "column", "dot",
-        "display", "touch", "sound", "battery", "vibration", "motor", "help",   "multi"};
+        "keys",  "buzz",  "side",    "hall",      "tilt",  "ring", "column", "dot",  "display",
+        "touch", "sound", "battery", "vibration", "motor", "help", "multi",  "votes"};
     return bit < kWordCount ? kWords[bit] : nullptr;
 }
 
@@ -72,7 +75,7 @@ static constexpr uint8_t kEquipSide = 1;
 // chip answered.
 inline uint32_t maskFor(uint8_t board, const Equipment& e, bool touch) {
     const uint32_t buzzer =
-        kKeys | kBuzz | kTilt | kRing | kColumn | kDot | kBattery | kHelp | kMulti;
+        kKeys | kBuzz | kTilt | kRing | kColumn | kDot | kBattery | kHelp | kMulti | kVotes;
     switch (board) {
         case kBoardBuzzerRev1:
             return buzzer | (e.side ? kSide : 0);

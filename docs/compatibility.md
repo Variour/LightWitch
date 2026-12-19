@@ -86,6 +86,7 @@ device's own equipment (stored on the device, see [Protocol](protocol.md),
 | 13 | `motor` | stepper motor | when equipped | when equipped | no |
 | 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
 | 15 | `multi` | shows several right answers of a `choice` ([QuizState flags2](#quizstate-flags2) bit 3) | yes | yes | no |
+| 16 | `votes` | plays Stimmen verteilen ([QuizState round types](#quizstate-round-types) 6) | yes | yes | no |
 
 Key names are the same on every board, after the rev 2 layout. Hall keys
 also send presses, so a game that does not read travel uses them like

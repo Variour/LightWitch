@@ -5,18 +5,18 @@ import { ApiError } from './errors.js';
 
 export const CAP_WORDS = [
   'keys', 'buzz', 'side', 'hall', 'tilt', 'ring', 'column', 'dot',
-  'display', 'touch', 'sound', 'battery', 'vibration', 'motor', 'help', 'multi',
+  'display', 'touch', 'sound', 'battery', 'vibration', 'motor', 'help', 'multi', 'votes',
 ];
 
 export const BOARDS = ['buzzerboard-rev1', 'buzzerboard-rev2', 'hub-c5-lcd35', 'hub-s3-lcd35', 'sim'];
 
 // What a board has without extra equipment (rev 1: side keys only when fitted).
 export const BOARD_CAPS = {
-  'buzzerboard-rev1': ['keys', 'buzz', 'tilt', 'ring', 'column', 'dot', 'battery', 'help', 'multi'],
-  'buzzerboard-rev2': ['keys', 'buzz', 'side', 'hall', 'tilt', 'ring', 'column', 'dot', 'sound', 'battery', 'help', 'multi'],
+  'buzzerboard-rev1': ['keys', 'buzz', 'tilt', 'ring', 'column', 'dot', 'battery', 'help', 'multi', 'votes'],
+  'buzzerboard-rev2': ['keys', 'buzz', 'side', 'hall', 'tilt', 'ring', 'column', 'dot', 'sound', 'battery', 'help', 'multi', 'votes'],
   'hub-c5-lcd35': ['display', 'touch'],
   'hub-s3-lcd35': ['display', 'touch', 'battery'],
-  sim: ['keys', 'buzz', 'tilt', 'ring', 'column', 'dot', 'battery', 'help', 'multi'],
+  sim: ['keys', 'buzz', 'tilt', 'ring', 'column', 'dot', 'battery', 'help', 'multi', 'votes'],
 };
 
 export const capsFromMask = (mask) => CAP_WORDS.filter((_, bit) => (mask >>> bit) & 1);
