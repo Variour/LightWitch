@@ -48,6 +48,12 @@ class HubLook {
         Right,
         Wrong,
         RightHi,
+        // The hub's header and its three zones (owner, 2026-12-19); without
+        // them HubUi takes Tinte, Hintergrund, Linie and Fläche.
+        Head,
+        ZoneDevices,
+        ZoneNow,
+        ZoneFlow,
         kColourCount
     };
 
@@ -144,8 +150,9 @@ class HubLook {
 
    private:
     static constexpr const char* kColourKeys[kColourCount] = {
-        "hintergrund", "flaeche", "linie", "linie2",  "text",   "text2",   "gedaempft",
-        "grau",        "akzent",  "tinte", "richtig", "falsch", "richtig2"};
+        "hintergrund", "flaeche", "linie",   "linie2", "text",    "text2",
+        "gedaempft",   "grau",    "akzent",  "tinte",  "richtig", "falsch",
+        "richtig2",    "kopf",    "geraete", "jetzt",  "ablauf"};
     static constexpr const char* kKeyKeys[kKeyCount] = {"hoch", "rechts", "runter", "links",
                                                         "mitte"};
 

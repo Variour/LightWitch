@@ -36,6 +36,18 @@ class AaText {
         _px = frame;
         _w = w;
         _h = h;
+        setView(0, 0, 0, 0, w, h);
+    }
+
+    // Text moves by (ox, oy) and stays inside [x0, x1) x [y0, y1) of the
+    // frame (the hub's zones).
+    void setView(int16_t ox, int16_t oy, int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
+        _ox = ox;
+        _oy = oy;
+        _x0 = x0 < 0 ? 0 : x0;
+        _y0 = y0 < 0 ? 0 : y0;
+        _x1 = x1 > _w ? _w : x1;
+        _y1 = y1 > _h ? _h : y1;
     }
 
     // Pen at x, baseline y; tracking adds px between letters. Returns the advance.
@@ -90,6 +102,7 @@ class AaText {
 
     static uint16_t _swap(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
     int16_t _w = 0, _h = 0;
+    int16_t _ox = 0, _oy = 0, _x0 = 0, _y0 = 0, _x1 = 0, _y1 = 0;
 
     static uint32_t _next(const char*& s) {
         const uint8_t* p = (const uint8_t*)s;
@@ -128,7 +141,8 @@ class AaText {
 
     void _glyph(const AaFont& f, const AaGlyph& g, int16_t x, int16_t y, uint16_t color) {
         const uint8_t* b = f.bits + g.offset;
-        int16_t gx = x + g.left, gy = y - g.top;
+        int16_t gx = x + g.left + _ox, gy = y - g.top + _oy;
+        if (gy >= _y1 || gy + g.h <= _y0 || gx >= _x1 || gx + g.w <= _x0) return;
         uint32_t i = 0;
         for (uint8_t r = 0; r < g.h; r++) {
             int16_t py = gy + r;
@@ -136,7 +150,7 @@ class AaText {
                 uint8_t a = (i & 1) ? (b[i >> 1] >> 4) : (b[i >> 1] & 0x0F);
                 if (!a) continue;
                 int16_t px = gx + c;
-                if (px < 0 || py < 0 || px >= _w || py >= _h) continue;
+                if (px < _x0 || py < _y0 || px >= _x1 || py >= _y1) continue;
                 uint16_t& d = _px[(size_t)py * _w + px];
                 d = _swap(blend(_swap(d), color, a));
             }
