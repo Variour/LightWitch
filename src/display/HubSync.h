@@ -248,6 +248,7 @@ class HubSync {
             case HubCmd::Kind::PlanAdd:  // Regie's flow lives on the main hub
             case HubCmd::Kind::PlanMove:
             case HubCmd::Kind::PlanGo:
+            case HubCmd::Kind::PlanEdit:
                 return true;
             default:
                 return false;

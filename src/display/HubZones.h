@@ -88,13 +88,19 @@ struct Timeline {
     // The round in Jetzt as a card on the Marke (owner, 2026-12-19), its
     // width; 0 = none, the Marke alone.
     int16_t nowW = 0;
+    // Room for the + right of the Marke (Ablauf groß), 0 = none.
+    int16_t plusW = 0;
 
     // Where the Marke and each card sit before the shift.
     int16_t pastX(uint8_t i) const { return (int16_t)(kLeft + i * s.pastStep); }
     int16_t marker() const { return (int16_t)(kLeft + past * s.pastStep + 4 + nowW / 2); }
     int16_t nowX() const { return (int16_t)(marker() - nowW / 2); }
     // Right of the Marke, or of the card on it.
-    int16_t after() const { return (int16_t)(marker() + (nowW ? nowW / 2 + s.gap + 4 : 14)); }
+    int16_t after() const {
+        return (int16_t)(marker() + (nowW ? nowW / 2 + s.gap + 4 : 14) + plusW);
+    }
+    // The + between the Marke (or its card) and the next step.
+    int16_t plusX() const { return (int16_t)(after() - plusW / 2 - 2); }
     int16_t nextX(uint8_t j) const {
         int16_t x = after();
         for (uint8_t k = 0; k < j; k++) x = (int16_t)(x + nextWidth(k) + s.gap);
