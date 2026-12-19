@@ -3749,13 +3749,10 @@ class HubUi {
         int16_t cx = x + t / 2, cy = y + t / 2, r = t / 2;
         bool reach = d.state == HubDev::State::Playing || d.state == HubDev::State::Nearby;
         _devMark(cx, cy, r - 3, d, reach, t >= 22 && d.n < 100 ? kFontLabel : kFontSmall);
-        if (d.outcome == 1)
-            _ring(cx, cy, r, r - 2, _c.rightHi);
-        else if (d.outcome == 2)
-            _ring(cx, cy, r, r - 2, _c.wrong);
-        else if (roundOpen && d.answered)
-            _ring(cx, cy, r, r - 2, _c.text);
-        else if (!reach && d.state != HubDev::State::Charging)
+        // No ring for pressed, right or wrong (owner, 2026-12-19): a player's
+        // place says it, Alle Geräte marks the whole row.
+        (void)roundOpen;
+        if (!reach && d.state != HubDev::State::Charging)
             for (uint8_t i = 0; i < 12; i += 2)
                 _segment(cx, cy, r, r - 2, i * 30.0f, i * 30.0f + 15, _c.grey);
         if (d.teacher) _ring(cx, cy, r + 3, r + 1, _c.text2);
@@ -3978,7 +3975,7 @@ class HubUi {
         const int16_t top =
             _wrap(kFontSmall, kPad, kBodyY + 60, W - 2 * kPad, 17,
                   "Die Leiste oben zeigt jedes Gerät der Sitzung, ohne Sitzung jedes in "
-                  "Reichweite. Antippen öffnet es.",
+                  "Reichweite. Wer in einer Runde gedrückt hat, steht bei seiner Antwort.",
                   _c.muted) +
             2;
         struct Sample {
@@ -3988,10 +3985,7 @@ class HubUi {
         };
         // The short words at the left, the long ones at the right, where
         // they have the room (#629).
-        static const Sample kSamples[10] = {
-            {"richtig", HubDev::State::Playing, 2},
-            {"hat gedrückt", HubDev::State::Playing, 1},
-            {"falsch", HubDev::State::Playing, 3},
+        static const Sample kSamples[] = {
             {"in Reichweite", HubDev::State::Nearby, 0},
             {"Presenter", HubDev::State::Playing, 4},
             {"nicht erreichbar", HubDev::State::Away, 0},
@@ -4001,7 +3995,7 @@ class HubUi {
             {"gerade geöffnet", HubDev::State::Playing, 6},
         };
         const int16_t colW = 128, t = 26, step = 50;
-        for (uint8_t i = 0; i < 10; i++) {
+        for (uint8_t i = 0; i < sizeof(kSamples) / sizeof(kSamples[0]); i++) {
             const Sample& s = kSamples[i];
             HubDev d{};
             d.n = (uint16_t)(i + 1);
@@ -10105,7 +10099,7 @@ class HubUi {
             const bool all = count && picked == count;
             const int16_t rx = kPad + 15, ry = (int16_t)(py + 15);
             if (all) {
-                _disc(rx, ry, 9, _c.rightHi);
+                _disc(rx, ry, 9, _c.accent);
                 _check(rx, ry, 11, _c.ink);
             } else {
                 _ring(rx, ry, 9, 7, _c.text2);
@@ -10133,13 +10127,23 @@ class HubUi {
             const int16_t y = (int16_t)(ly + r * rowH);
             const bool on = _isPicked(d.mac);
             const bool down = _pressed(kPad + 40, y, W - 2 * kPad - 40, rowH - 4);
-            _frame->fillRoundRect(kPad, y, W - 2 * kPad, rowH - 4, kRadius,
-                                  on     ? _c.line
-                                  : down ? _c.line2
-                                         : _c.panel);
+            // The whole row in the device's state (owner, 2026-12-19): right,
+            // wrong, pressed in the open round, out of reach; the strip and
+            // the zones show it by place only.
+            const bool open = v.phase == game::Phase::Open && _roundRuns(v);
+            const bool gone = !_reach(d) || (v.session && !d.inSession);
+            const uint16_t fill = d.outcome == 1       ? _c.right
+                                  : d.outcome == 2     ? _c.wrong
+                                  : down               ? _c.line2
+                                  : open && d.answered ? _c.line
+                                  : gone               ? _c.bg
+                                                       : _c.panel;
+            _frame->fillRoundRect(kPad, y, W - 2 * kPad, rowH - 4, kRadius, fill);
+            if (gone && !d.outcome) _frameRect(kPad, y, W - 2 * kPad, rowH - 4, _c.line);
+            if (on) _picked(kPad, y, W - 2 * kPad, rowH - 4);
             const int16_t cy = (int16_t)(y + (rowH - 4) / 2);
             if (on) {
-                _disc(kPad + 18, cy, 9, _c.rightHi);
+                _disc(kPad + 18, cy, 9, _c.accent);
                 _check(kPad + 18, cy, 11, _c.ink);
             } else {
                 _ring(kPad + 18, cy, 9, 7, _c.text2);
@@ -10157,17 +10161,24 @@ class HubUi {
             else if (d.battery != game::kNoBattery)
                 snprintf(val, sizeof(val), "%u %%", d.battery);
             const char* state = d.teacher                            ? "Presenter"
+                                : d.outcome == 1                     ? "richtig"
+                                : d.outcome == 2                     ? "falsch"
+                                : open && d.answered                 ? "hat gedrückt"
                                 : d.state == HubDev::State::Parked   ? "geparkt"
                                 : d.state == HubDev::State::Charging ? "am Kabel"
                                 : d.state == HubDev::State::Away     ? "weg"
                                 : v.session && !d.inSession          ? "nicht dabei"
                                                                      : "";
             const int16_t vr = W - kPad - 10;
+            const bool marked = d.outcome == 1 || d.outcome == 2;
             if (val[0])
-                _textR(kFontBody, vr, (int16_t)(cy + 6), val, _low(d) ? _c.accent : _c.text2);
+                _textR(kFontBody, vr, (int16_t)(cy + 6), val,
+                       marked    ? _c.text
+                       : _low(d) ? _c.accent
+                                 : _c.text2);
             if (state[0]) {
                 const int16_t sx = (int16_t)(vr - (val[0] ? _w(kFontBody, val) + 10 : 0));
-                _textR(kFontSmall, sx, (int16_t)(cy + 5), state, _c.muted);
+                _textR(kFontSmall, sx, (int16_t)(cy + 5), state, marked ? _c.text : _c.text2);
             }
             _hit(kPad + 40, y, W - 2 * kPad - 40, rowH - 4, Act::Dev, idx[at]);
         }
