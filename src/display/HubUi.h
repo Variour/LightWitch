@@ -3539,7 +3539,7 @@ class HubUi {
                       "Noch nichts geplant. Häng unten Fragen an; Play stellt sie der Reihe "
                       "nach.",
                       _c.text2);
-            else
+            else if (tx + _w(kFontSmall, "Noch nichts geplant") <= vw - 4)
                 _textL(kFontSmall, tx, (int16_t)(cy0 + ch / 2 + 5), "Noch nichts geplant",
                        _c.muted);
         }
@@ -5658,7 +5658,7 @@ class HubUi {
         } else if (!vote && v.leads && !resolved && v.marks) {
             const uint8_t n = game::maskCount(v.marks);
             snprintf(buf, sizeof(buf),
-                     n == 1 ? "1 richtige angetippt. Weitere antippen geht auch."
+                     n == 1 ? "1 richtige angetippt, weitere gehen auch."
                             : "%u richtige angetippt, nochmal nimmt zurück.",
                      n);
             _textL(kFontSmall, kPad, y1, buf, _c.muted);

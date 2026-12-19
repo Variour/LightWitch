@@ -202,8 +202,8 @@ number that is new in every round, as in the bridge's lines.
    while no right answer is tapped the fields carry the amber (frame and
    empty circle) and Play has no step (owner, 2026-12-17). Each tap during
    the question marks an answer as right or takes the mark out, one or
-   more (owner, 2026-12-19): "1 richtige angetippt. Weitere antippen geht
-   auch.", then "2 richtige angetippt, nochmal nimmt zurück.". Only the
+   more (owner, 2026-12-19): "1 richtige angetippt, weitere gehen auch.",
+   then "2 richtige angetippt, nochmal nimmt zurück.". Only the
    hubs show the marks, the buzzers show nothing. From the first mark Play
    reads "Auflösen" (with Auflösung Nur am Hub "Auflösen, nur am Hub"): it
    closes the round and shows the result with every marked answer. Without
