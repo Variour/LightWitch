@@ -1143,6 +1143,8 @@ class HubUi {
         if (_morphAt && now - _morphAt >= kZoneMs) _morphAt = 0, _dirty = true;
         if (_flyAt && now - _flyAt >= kZoneMs) _flyAt = 0, _dirty = true;
         if (_slideAt && now - _slideAt >= kZoneMs) _slideAt = 0, _dirty = true;
+        for (Flight& f : _flights)
+            if (f.at && now - f.at >= kFlightMs) f.at = 0, _dirty = true;
         if (!_dirty && !changed && !_morphing() &&
             now - _lastDraw < (_moving(now) ? kFrameMs : kIdleFrameMs)) {
             _refreshRows(now);
@@ -2696,6 +2698,9 @@ class HubUi {
         const bool sheet =
             sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen || v.keyInDone;
         _zonesOn = !sheet;
+        _keepFlash(v);
+        for (uint8_t i = 0; i < HubView::kMaxDevs; i++) _devAtX[i] = -1;
+        for (uint8_t i = 0; i < 6; i++) _ansX[i] = -1;
         // Einstellungen and the session sheet drop in from the header over
         // the zones (owner, 2026-12-19).
         const bool slide = sheet && _slideAt && _now - _slideAt < kZoneMs;
@@ -2885,7 +2890,7 @@ class HubUi {
     }
     bool _morphing() const {
         return (_morphAt && _now - _morphAt < kZoneMs) || (_flyAt && _now - _flyAt < kZoneMs) ||
-               (_slideAt && _now - _slideAt < kZoneMs);
+               (_slideAt && _now - _slideAt < kZoneMs) || _flying();
     }
     uint32_t _slideAt = 0;  // a sheet from the header drops in
 
@@ -2957,6 +2962,7 @@ class HubUi {
         _c = keep;
         _tabY = H;
         _drawFly(fin[(uint8_t)Zone::Now]);
+        _drawFlights(v);
     }
 
     void _bigZone(const HubView& v, Zone z) {
@@ -3020,6 +3026,7 @@ class HubUi {
         _nowWords(v, title, sub, sizeof(title), frac, ink);
         const int16_t h = (int16_t)(_tabY - kBodyY), cy = (int16_t)(kBodyY + h / 2);
         const int16_t r = 20, cx = kPad + r;
+        for (uint8_t a = 0; a < 6; a++) _ansAt(a, cx, cy);
         _arc(cx, cy, r, r - 5, frac, ink, _c.line);
         const int16_t bw = _stepFound ? 124 : 0, bx = (int16_t)(W - kPad - bw);
         const int16_t tx = (int16_t)(cx + r + 10), tw = (int16_t)((bw ? bx - 8 : W - kPad) - tx);
@@ -3512,7 +3519,7 @@ class HubUi {
         };
         const uint8_t first = count;
         for (uint8_t i = 0; i < v.devCount; i++) {
-            if (v.dev[i].state == HubDev::State::Gone) continue;
+            if (v.dev[i].state == HubDev::State::Gone || _atAnswer(v, v.dev[i])) continue;
             const uint32_t k = key(v.dev[i]);
             uint8_t at = count++;
             while (at > first && key(v.dev[idx[at - 1]]) > k) {
@@ -3554,8 +3561,10 @@ class HubUi {
                 _joinTile(v, x, y, tw, kDevTileH);
             else if (idx[at] & 0x80)
                 _hubTile(v, idx[at] & 0x7F, x, y, tw, kDevTileH);
-            else
+            else {
                 _devTile(v, idx[at], x, y, tw, kDevTileH);
+                _devAt(idx[at], (int16_t)(x + kDevTileH / 2), (int16_t)(y + kDevTileH / 2));
+            }
         }
         _dots((int16_t)(_tabY - dotsH / 2 - 2), _devPage, pages, Act::DevPage);
     }
@@ -3760,6 +3769,79 @@ class HubUi {
             _flashSeen |= bit;
             _flashAt[i] = _now ? _now : 1;
             _flashUntil = _now + kFlashMs;
+            if (_zonesOn && _atAnswer(v, v.dev[i])) _startFlight(i);
+        }
+    }
+
+    // A player's place in a round (owner, 2026-12-19): once it answered it
+    // leaves the Geräteleiste and Geräte groß and stands at its answer in
+    // Jetzt, so who is missing is who is still in the strip. The Presenter
+    // stays.
+    static bool _atAnswer(const HubView& v, const HubDev& d) {
+        if (v.type == game::RoundType::Idle || v.type == game::RoundType::Move || d.teacher)
+            return false;
+        if (v.phase != game::Phase::Open && !v.opened) return false;
+        return d.answered || d.outcome == 1 || d.outcome == 2;
+    }
+
+    // Where each device stood last in the strip or Geräte groß (its centre
+    // on the screen, x < 0: not shown), and the answers' places in Jetzt
+    // (0 the ring, 1-5 the fields): a device that answers flies from the
+    // one to the other.
+    int16_t _devAtX[HubView::kMaxDevs] = {}, _devAtY[HubView::kMaxDevs] = {};
+    int16_t _ansX[6] = {-1, -1, -1, -1, -1, -1}, _ansY[6] = {};
+    struct Flight {
+        uint8_t dev;
+        uint32_t at;
+        int16_t x, y;
+    };
+    static constexpr uint8_t kFlights = 8;
+    static constexpr uint32_t kFlightMs = 400;
+    Flight _flights[kFlights] = {};
+    void _devAt(uint8_t i, int16_t cx, int16_t cy) {
+        if (i >= HubView::kMaxDevs || _stepCatch) return;
+        _devAtX[i] = (int16_t)(cx + _vx);
+        _devAtY[i] = (int16_t)(cy + _vy);
+    }
+    void _ansAt(uint8_t value, int16_t cx, int16_t cy) {
+        if (value > 5 || _stepCatch) return;
+        _ansX[value] = (int16_t)(cx + _vx);
+        _ansY[value] = (int16_t)(cy + _vy);
+    }
+    bool _flying() const {
+        for (const Flight& f : _flights)
+            if (f.at && _now - f.at < kFlightMs) return true;
+        return false;
+    }
+    void _startFlight(uint8_t i) {
+        if (i >= HubView::kMaxDevs || _devAtX[i] < 0) return;
+        Flight* slot = &_flights[0];
+        for (Flight& f : _flights)
+            if (!f.at || _now - f.at >= kFlightMs) {
+                slot = &f;
+                break;
+            }
+        *slot = Flight{i, _now ? _now : 1, _devAtX[i], _devAtY[i]};
+    }
+    // The flights over the zones: the figure from its place in the strip to
+    // its answer, to the ring where it plays anonymously.
+    void _drawFlights(const HubView& v) {
+        for (Flight& f : _flights) {
+            if (!f.at) continue;
+            if (_now - f.at >= kFlightMs || f.dev >= v.devCount) {
+                f.at = 0;
+                continue;
+            }
+            const HubDev& d = v.dev[f.dev];
+            const uint8_t to = !v.anonymous && d.value >= 1 && d.value <= 5 && _ansX[d.value] >= 0
+                                   ? d.value
+                                   : 0;
+            if (_ansX[to] < 0) continue;
+            const int32_t t = ZoneLayout::ease(_now - f.at, kFlightMs);
+            const int16_t x = (int16_t)(f.x + ((int32_t)(_ansX[to] - f.x) * t) / 256);
+            const int16_t y = (int16_t)(f.y + ((int32_t)(_ansY[to] - f.y) * t) / 256);
+            _figureDisc(x, y, 10, _figureNo(d), d.n, false, kFontLabel);
+            _ring(x, y, 11, 9, to ? _keyCol[to - 1] : _c.text);
         }
     }
 
@@ -3769,6 +3851,7 @@ class HubUi {
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
             if (!(v.session ? d.inSession : d.state != HubDev::State::Gone)) continue;
+            if (zone && _atAnswer(v, d)) continue;
             // By place (owner, 2026-12-15: the right answers of the
             // session), then by number, devices without one last.
             auto key = [&](const HubDev& e) -> uint32_t {
@@ -3787,7 +3870,6 @@ class HubUi {
         const int16_t avail = W - 2 * kPad;
         // In a session the whole strip makes Geräte groß.
         if (v.session) _hit(0, top, W, h, Act::Zone, (uint8_t)Zone::Devices);
-        _keepFlash(v);
         const bool asked = ((v.type == game::RoundType::Choice && !v.raise) ||
                             v.type == game::RoundType::Scale || v.type == game::RoundType::Votes) &&
                            (v.phase == game::Phase::Open || v.opened);
@@ -3817,6 +3899,7 @@ class HubUi {
             if (flash)
                 _disc((int16_t)(x + t / 2), (int16_t)(y + t / 2), (int16_t)(t / 2 + 1), _c.text);
             _tile(d, x, y, t, roundOpen, &d == sel);
+            if (zone) _devAt(idx[k], (int16_t)(x + t / 2), (int16_t)(y + t / 2));
             if (asked && d.answered && !flash && v.phase == game::Phase::Open)
                 for (int16_t py = y - 1; py < y + t + 1; py++)
                     for (int16_t px = x - 1; px < x + t + 1; px++) _blend(px, py, _c.bg, 9);
@@ -5222,10 +5305,12 @@ class HubUi {
             if (fits || fr == 8) break;
             fr = 8;
         }
+        _ansAt(0, cx, cy);
         for (uint8_t d = 0; d < 4; d++) {
             if (!has[d]) continue;
             const Field& f = fd[d];
             const uint8_t value = (uint8_t)(d + 1);
+            _ansAt(value, (int16_t)(f.x + f.w / 2), (int16_t)(f.y + f.h / 2));
             const bool right = resolved && ((v.rights >> d) & 1);
             const bool other = resolved && !right;
             const bool marked = !resolved && ((v.marks >> d) & 1);
@@ -7665,11 +7750,13 @@ class HubUi {
             fr = 8;
         }
         const int16_t p = 2 * fr + 4;
+        if (asked) _ansAt(0, cx, cy);
         for (uint8_t d = 0; d < 4; d++) {
             const uint8_t k = slotOf[d + 1];
             if (!k) continue;
             const Box& b = bx[d];
             const uint8_t value = (uint8_t)(d + 1);
+            if (asked) _ansAt(value, (int16_t)(b.x + b.w / 2), (int16_t)(b.y + b.h / 2));
             const bool right = resolved && ((v.rights >> d) & 1);
             const bool other = resolved && !right;
             const bool row = d == 0 || d == 2;
