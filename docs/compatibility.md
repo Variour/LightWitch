@@ -114,7 +114,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
-| `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | |
+| `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
 
 ## Radio frame types
 
@@ -247,7 +247,7 @@ round type it does not know and keeps its last state.
 | 3 | `choice` | the answer's slot 1-5 | |
 | 4 | `move` and `pick` | echo: the last `kseq` passed on | |
 | 5 | `letgo` | 0, 1 or 2 | |
-| 6 | `votes` | the spread of the votes as one byte, see below | |
+| 6 | `votes` | the spread of the votes as one byte, see below | #648 |
 | 7-255 | free | | |
 
 The `votes` byte: `scaleMax` (2-6) is the votes per player. A spread
