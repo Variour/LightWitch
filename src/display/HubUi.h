@@ -3759,8 +3759,10 @@ class HubUi {
                       _c.text2);
             else if (big)
                 _wrap(kFontBody, tx, cy0 + 30, vw - kPad - tx, 22,
-                      "Noch nichts geplant. Häng unten Fragen an; Play stellt sie der Reihe "
-                      "nach.",
+                      side ? "Noch nichts geplant. Häng rechts Fragen an; Play stellt sie der "
+                             "Reihe nach."
+                           : "Noch nichts geplant. Häng unten Fragen an; Play stellt sie der "
+                             "Reihe nach.",
                       _c.text2);
             else if (tx + _w(kFontSmall, "Noch nichts geplant") <= vw - 4)
                 _textL(kFontSmall, tx, (int16_t)(cy0 + ch / 2 + 5), "Noch nichts geplant",
@@ -7545,7 +7547,8 @@ class HubUi {
                        _cmd(HubCmd::Kind::SessionStart));
             return;
         }
-        _textC(kFontTitle, W / 2, kBodyY + 44, "Bereit", _c.text);
+        // Querformat's left column: higher, for the label above the button.
+        _textC(kFontTitle, W / 2, (int16_t)(kBodyY + (_cols ? 36 : 44)), "Bereit", _c.text);
         uint16_t near = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone && v.dev[i].state != HubDev::State::Elsewhere)
@@ -7562,7 +7565,7 @@ class HubUi {
                 snprintf(buf + l, sizeof(buf) - l, ", nebenan %s", r->name);
         }
         _fitText(kFontBody, buf, W - 2 * kPad);
-        _textC(kFontBody, W / 2, kBodyY + 68, buf, _c.muted);
+        _textC(kFontBody, W / 2, (int16_t)(kBodyY + (_cols ? 60 : 68)), buf, _c.muted);
         // Querformat: the tiles and the laptop in the right column.
         _colRight();
         int16_t y = _cols ? kBodyY + 6 : kBodyY + 82;
