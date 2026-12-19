@@ -4216,11 +4216,14 @@ class HubUi {
                            (v.phase == game::Phase::Open || v.opened);
         const int16_t base = (int16_t)(top + h / 2 + 5);
         if (!count) {
+            // Everyone at an answer: nobody is missing.
+            const bool allIn = v.session && zone && v.members;
             _textL(kFontSmall, kPad, base,
                    _noKey(v)   ? "Ohne Funknetz hört kein Gerät"
+                   : allIn     ? "Alle haben abgegeben."
                    : v.session ? "Noch kein Gerät in der Sitzung"
                                : "Kein Gerät in Reichweite",
-                   _c.muted);
+                   allIn ? _c.text2 : _c.muted);
             return;
         }
         int16_t t = 26, gap = 3;
