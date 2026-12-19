@@ -1131,7 +1131,7 @@ class HubSync {
         const bool race = v.type == game::RoundType::Race && !raise;
         const bool resolved = (c.choice && v.rights) || (race && v.verdictKnown);
         c.multi = c.choice && !c.vote && v.multi;
-        c.marked = game::marksResolve(v.marks, c.multi);
+        c.marked = game::marksResolve(v.marks);
         c.stage = v.type == game::RoundType::Idle  ? PresenterStage::Ready
                   : v.phase != game::Phase::Closed ? PresenterStage::Open
                   : resolved                       ? PresenterStage::Resolved

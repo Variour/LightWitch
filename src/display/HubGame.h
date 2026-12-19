@@ -543,7 +543,7 @@ class HubGame : public game::Bridge::Listener {
         // An Abstimmung of the hub's own (Aktion wählen) has no right answer.
         c.vote = c.choice && r.id == _presetRound && !_roundQuiz;
         c.multi = c.choice && _multiRound(r);
-        c.marked = game::marksResolve(_marked(r), c.multi);
+        c.marked = game::marksResolve(_marked(r));
         c.catalog = _quizAsking();
         c.keyMask = r.keyMask;
         // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
@@ -1439,17 +1439,15 @@ class HubGame : public game::Bridge::Listener {
     void _close(uint32_t now) {
         if (!_session()) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
-        // Mehrere richtige, closed without a result: Auflösen with the marks,
-        // from two on.
-        if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && _multiRound(r) &&
-            !_resolved(r) && game::marksResolve(_marked(r), true))
+        // Closed without a result but with marks: Auflösen with them.
+        if (r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && !_resolved(r) &&
+            game::marksResolve(_marked(r)))
             return _resolveMask(_marked(r), now);
         if (r.type == game::RoundType::Idle || r.phase == game::Phase::Closed) return;
         game::Bridge::RoundCmd c = _fromModel(r);
         c.phase = game::Phase::Closed;
-        // Mehrere richtige with one mark closes without a result, the mark
-        // stays (_marksShown).
-        const uint8_t mark = game::marksResolve(_marked(r), _multiRound(r)) ? _marked(r) : 0;
+        // The marks resolve as the round closes.
+        const uint8_t mark = game::marksResolve(_marked(r)) ? _marked(r) : 0;
         // Nur am Hub: the buzzers get no right answer, the hub keeps it.
         const bool here = mark && _hereOnly(mark);
         c.correct = here ? 0 : game::correctOfMask(mark, c.multi);
@@ -1475,14 +1473,14 @@ class HubGame : public game::Bridge::Listener {
         if (!_pending && r.phase == game::Phase::Open) return _mark(value);
         const bool mine = leads() && !_pending && r.type == game::RoundType::Choice;
         const uint8_t bit = value >= 1 && value <= 5 ? (uint8_t)(1u << (value - 1)) : 0;
-        if (mine && _multiRound(r)) {
-            if (!_resolved(r)) return _mark(value);
+        // One or more right answers (owner, 2026-12-19): resolved, each tap
+        // adds its answer or takes it out, the last one out takes the
+        // Auflösung back (#589). A catalog question changes its one.
+        if (mine && !_quizAsking() && _resolved(r)) {
             if (!_answerOf(r, value)) return;
             const uint8_t rest = (uint8_t)(_resolved(r) ^ bit);
             return rest ? _resolveMask(rest, now) : _unresolve(now);
         }
-        // The right answer again takes the Auflösung back (#589); with a
-        // console the console's own way.
         if (mine && _resolved(r) == bit) return _unresolve(now);
         _correct(value, now);
     }
@@ -1497,7 +1495,7 @@ class HubGame : public game::Bridge::Listener {
         if (!leads() || _quizAsking() || !_answerOf(r, value)) return;
         const uint8_t was = _marked(r), bit = (uint8_t)(1u << (value - 1));
         _preRound = r.id;
-        _preMarks = _multiRound(r) ? (uint8_t)(was ^ bit) : was == bit ? 0 : bit;
+        _preMarks = (uint8_t)(was ^ bit);
         Logger::i("[hub] round %u: right answers marked 0x%02x", r.id, _preMarks);
     }
 
@@ -1510,7 +1508,7 @@ class HubGame : public game::Bridge::Listener {
     // closed until resolved.
     uint8_t _marksShown(const game::Bridge::RoundModel& r) const {
         if (r.phase == game::Phase::Open) return _marked(r);
-        return r.phase == game::Phase::Closed && _multiRound(r) && !_resolved(r) ? _marked(r) : 0;
+        return r.phase == game::Phase::Closed && !_resolved(r) ? _marked(r) : 0;
     }
 
     // The hub's own Quizfrage with mehrere richtige.

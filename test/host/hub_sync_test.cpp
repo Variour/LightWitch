@@ -293,12 +293,12 @@ int main() {
     {
         const HubView keep = va;
         va.multi = true;
-        // One mark does not resolve yet (game::marksResolve).
+        // One mark resolves already (game::marksResolve, owner 2026-12-19).
         va.marks = 1u << 0;
         run({&a, &t}, {&va, &vt}, 1500);
         vt = own;
         t.sync.fillView(vt, now);
-        assert(vt.multi && vt.marks == va.marks && !vt.presenter.marked);
+        assert(vt.multi && vt.marks == va.marks && vt.presenter.marked);
         va.marks = (1u << 0) | (1u << 2);
         run({&a, &t}, {&va, &vt}, 1500);
         vt = own;

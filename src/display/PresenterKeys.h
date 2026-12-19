@@ -61,7 +61,7 @@ struct PresenterCtx {
     // A Quizfrage with mehrere richtige (owner, 2026-12-19): each direction
     // turns its answer on and off; closed, Buzz resolves with the marks.
     bool multi = false;
-    bool marked = false;   // the marks resolve (game::marksResolve), not resolved yet
+    bool marked = false;   // answers marked right (game::marksResolve), not resolved yet
     bool catalog = false;  // the Zufallsfrage asked from the catalog
     bool pending = false;  // the round waits to start
     bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
@@ -105,7 +105,7 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
                                         : PresenterDo::None;
             if (k == Key::Buzz)
                 return c.catalog && c.choice ? PresenterDo::Resolve
-                       : c.multi && c.marked ? PresenterDo::Close
+                       : c.marked            ? PresenterDo::Close
                                              : PresenterDo::Weiter;
             if (answer && c.multi) return PresenterDo::Mark;
             return answer ? PresenterDo::SetRight : PresenterDo::None;
