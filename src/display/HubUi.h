@@ -3076,6 +3076,13 @@ class HubUi {
     bool _playReady() const {
         return _stepFound && _stepHit.act == Act::Cmd && _flowCmd(_stepHit.cmd);
     }
+    // The card Play acts on has the accent's frame: the round on the Marke
+    // until it is done, then the flow's first step.
+    bool _playGoes() const {
+        return _playReady() && (_stepHit.cmd.kind == HubCmd::Kind::PlanGo ||
+                                _stepHit.cmd.kind == HubCmd::Kind::QuizNext);
+    }
+    bool _nextLit() const { return !_playOn || _playGoes(); }
     // Play's word: what its tap does now.
     const char* _playWord() const {
         if (strncmp(_stepLabel, "Auflösen", strlen("Auflösen")) == 0) return "Auflösen";
@@ -3415,13 +3422,21 @@ class HubUi {
         const int16_t vx = _vx, vy = _vy, x0 = _v0x, y0 = _v0y, x1 = _v1x, y1 = _v1y;
         if (lx) _view((int16_t)(vx + lx), vy, x0 > vx + lx ? x0 : (int16_t)(vx + lx), y0, x1, y1);
         const int16_t vw = (int16_t)(W - lx);
+        // The round in Jetzt is the card on the Marke; closed, it is not
+        // yet one of the past ones.
+        const bool now = _nowRound(v);
+        const uint8_t pastN = now && _pastCount && _past[_pastCount - 1].round == v.round
+                                  ? _pastCount - 1
+                                  : _pastCount;
         Timeline& tl = _tl;
         tl.s = big ? Timeline::Sizes{36, 40, 200, 128, 8} : Timeline::Sizes{32, 36, 116, 100, 6};
-        tl.past = _pastCount;
+        tl.past = pastN;
         tl.next = steps;
         tl.viewW = vw;
+        tl.nowW = now ? (big ? 150 : 96) : 0;
         int16_t sh = big && _tlShift >= 0 ? tl.clamp(_tlShift) : tl.anchor();
         if (steps && (!big || _tlShift < 0)) sh = tl.keep(0, sh);
+        if (now && (!big || _tlShift < 0)) sh = tl.keepNow(sh);
         if (big && _planSel < steps) sh = tl.keep(_planSel, sh);
         if (big) _tlShown = sh;
         const int16_t cy0 = (int16_t)(top + (big ? 32 : 20)), ch = big ? 150 : 48;
@@ -3432,7 +3447,7 @@ class HubUi {
                              v.phase != game::Phase::Closed;
 
         // Past rounds, oldest at the left.
-        for (uint8_t i = 0; i < _pastCount; i++) {
+        for (uint8_t i = 0; i < pastN; i++) {
             const int16_t x = (int16_t)(tl.pastX(i) - sh), w = tl.s.pastW;
             if (x + w < 0 || x >= vw) continue;
             _pastCard(_past[i], x, cy0, w, big ? 64 : ch, big);
@@ -3446,11 +3461,12 @@ class HubUi {
             _disc(mx, axis, running ? 7 : 5, _c.accent);
             if (running) _disc(mx, axis, 3, _c.bg);
         }
+        if (now) _nowCard(v, (int16_t)(tl.nowX() - sh), cy0, tl.nowW, ch, big);
         if (!steps) {
-            const int16_t tx = (int16_t)(mx + 16);
+            const int16_t tx = (int16_t)(tl.after() - sh + 2);
             if (big)
                 _wrap(kFontBody, tx, cy0 + 30, W - kPad - tx, 22,
-                      "Noch nichts geplant. Häng unten Fragen an; Weiter startet sie der Reihe "
+                      "Noch nichts geplant. Häng unten Fragen an; Play stellt sie der Reihe "
                       "nach.",
                       _c.text2);
             else
@@ -3461,7 +3477,7 @@ class HubUi {
             const int16_t x = (int16_t)(tl.nextX(j) - sh), w = tl.nextWidth(j);
             if (x + w < 0 || x >= vw) continue;
             _stepCard(v, j, x, cy0, w, big && j ? 72 : ch, big, running);
-            _disc((int16_t)(x + w / 2), axis, 3, j == 0 ? _c.accent : _c.text2);
+            _disc((int16_t)(x + w / 2), axis, 3, j == 0 && _nextLit() ? _c.accent : _c.text2);
         }
         if (lx) _view(vx, vy, x0, y0, x1, y1);
         if (!big) {
@@ -3496,6 +3512,70 @@ class HubUi {
         const int16_t cx = _playOn ? (int16_t)(kPad + kPlayW + 6) : kPad;
         _catBox(v, cx, (int16_t)(by + bh + 6), (int16_t)(W - kPad - cx), 44);
         if (_playOn) _drawPlay();
+    }
+
+    // A round in Jetzt (owner, 2026-12-19): from Gestellt to Zu, then
+    // Weiter or another step makes it a past one.
+    static bool _nowRound(const HubView& v) {
+        return v.session && v.round && v.type != game::RoundType::Idle &&
+               v.type != game::RoundType::Move && (v.phase != game::Phase::Closed || v.opened);
+    }
+
+    // The round in Jetzt on the Marke (owner, 2026-12-19: "die laufende Frage
+    // als Karte aus dem Zeitstrahl, mit Schritten"): in Jetzt's blue in the
+    // accent's frame, its mark and name, its steps Gestellt, Zu and, for a
+    // Quizfrage, Aufgelöst. A tap makes Jetzt groß.
+    void _nowCard(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, bool big) {
+        _frame->fillRoundRect(x, y, w, h, kRadius, _zoneCol[1 + (uint8_t)Zone::Now]);
+        _frameRect(x, y, w, h, _playGoes() ? _c.text2 : _c.accent);
+        const int16_t gx = (int16_t)(x + (big ? 18 : 16)), gy = (int16_t)(y + (big ? 20 : 16));
+        if (v.quizAsking)
+            _die(gx, gy, _c.text);
+        else if (v.roundPreset < kHubPresetCount)
+            _presetGlyph((HubPreset)v.roundPreset, gx, gy, _c.text);
+        char title[40], sub[40];
+        float frac = 0;
+        uint16_t ink = _c.text;
+        _nowWords(v, title, sub, sizeof(title), frac, ink);
+        const int16_t tx = (int16_t)(gx + (big ? 18 : 14));
+        const AaFont& tf = big ? kFontBodyBold : kFontSmall;
+        _fitText(tf, title, (int16_t)(x + w - 6 - tx));
+        _textL(tf, tx, (int16_t)(gy + (big ? 6 : 5)), title, _c.text);
+        // The steps: reached ones filled in the accent.
+        const bool choiceQuiz =
+            v.type == game::RoundType::Choice && (v.roundQuiz || v.quizAsking || v.multi);
+        const uint8_t n = choiceQuiz ? 3 : 2;
+        const bool reached[3] = {v.phase != game::Phase::Announced, v.phase == game::Phase::Closed,
+                                 v.rights != 0};
+        static const char* const kStep[3] = {"Gestellt", "Zu", "Aufgelöst"};
+        if (big) {
+            _fitText(kFontSmall, sub, (int16_t)(w - 20));
+            _textL(kFontSmall, (int16_t)(x + 10), (int16_t)(y + 48), sub, ink);
+            for (uint8_t k = 0; k < n; k++) {
+                const int16_t ry = (int16_t)(y + 76 + k * 22), cx = (int16_t)(x + 18);
+                if (k) _fill((int16_t)(cx - 1), (int16_t)(ry - 16), 2, 12, _c.text2);
+                if (reached[k])
+                    _disc(cx, ry, 6, _c.accent);
+                else
+                    _ring(cx, ry, 6, 4, _c.text2);
+                _textL(kFontSmall, (int16_t)(cx + 14), (int16_t)(ry + 5), kStep[k],
+                       reached[k] ? _c.text : _c.text2);
+            }
+            _textR(kFontSmall, (int16_t)(x + w - 8), (int16_t)(y + h - 10), "JETZT", _c.accent);
+        } else {
+            const int16_t ry = (int16_t)(y + h - 12), x0 = (int16_t)(x + 12);
+            _hline(x0, ry, (int16_t)((n - 1) * 16), _c.text2);
+            for (uint8_t k = 0; k < n; k++) {
+                const int16_t cx = (int16_t)(x0 + k * 16);
+                if (reached[k])
+                    _disc(cx, ry, 4, _c.accent);
+                else {
+                    _disc(cx, ry, 4, _c.text2);
+                    _disc(cx, ry, 2, _zoneCol[1 + (uint8_t)Zone::Now]);
+                }
+            }
+        }
+        _hit(x, y, w, h, Act::Zone, (uint8_t)Zone::Now);
     }
 
     // A past round: its mark, below how it went (right of all, or the
@@ -3540,7 +3620,7 @@ class HubUi {
         _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line : _c.panel);
         if (sel)
             _frameRect(x, y, w, h, _c.text);
-        else if (j == 0)
+        else if (j == 0 && _nextLit())
             _frameRect(x, y, w, h, _c.accent);
         if (j == 0) {
             _firstX = (int16_t)(x + _vx);

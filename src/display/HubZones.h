@@ -85,19 +85,25 @@ struct Timeline {
     Sizes s{};
     uint8_t past = 0, next = 0;
     int16_t viewW = 0;
+    // The round in Jetzt as a card on the Marke (owner, 2026-12-19), its
+    // width; 0 = none, the Marke alone.
+    int16_t nowW = 0;
 
     // Where the Marke and each card sit before the shift.
     int16_t pastX(uint8_t i) const { return (int16_t)(kLeft + i * s.pastStep); }
-    int16_t marker() const { return (int16_t)(kLeft + past * s.pastStep + 4); }
+    int16_t marker() const { return (int16_t)(kLeft + past * s.pastStep + 4 + nowW / 2); }
+    int16_t nowX() const { return (int16_t)(marker() - nowW / 2); }
+    // Right of the Marke, or of the card on it.
+    int16_t after() const { return (int16_t)(marker() + (nowW ? nowW / 2 + s.gap + 4 : 14)); }
     int16_t nextX(uint8_t j) const {
-        int16_t x = (int16_t)(marker() + 14);
+        int16_t x = after();
         for (uint8_t k = 0; k < j; k++) x = (int16_t)(x + nextWidth(k) + s.gap);
         return x;
     }
     int16_t nextWidth(uint8_t j) const { return j == 0 ? s.firstW : s.nextW; }
     int16_t end() const {
         return next ? (int16_t)(nextX((uint8_t)(next - 1)) + nextWidth((uint8_t)(next - 1)))
-                    : (int16_t)(marker() + 14);
+                    : after();
     }
 
     int16_t pageW() const { return (int16_t)(viewW - kPageLess); }
@@ -120,6 +126,13 @@ struct Timeline {
         const int16_t x = nextX(j), w = nextWidth(j);
         if (x - sh < kInset) return clamp(x - kInset);
         if (x + w - sh > viewW - kInset) return clamp(x + w - (viewW - kInset));
+        return clamp(sh);
+    }
+    // The nearest shift to sh that shows the card on the Marke whole.
+    int16_t keepNow(int16_t sh) const {
+        if (!nowW) return clamp(sh);
+        if (nowX() - sh < kInset) return clamp(nowX() - kInset);
+        if (nowX() + nowW - sh > viewW - kInset) return clamp(nowX() + nowW - (viewW - kInset));
         return clamp(sh);
     }
     // Page dots: how many, and the one for shift sh.

@@ -8,6 +8,8 @@
 // - The Zeitstrahl starts at the Jetzt-Marke with three past rounds; a
 //   swipe moves it a page, older rounds lie left, later steps right; a
 //   chosen step comes whole into view.
+// - The round in Jetzt sits as a card on the Marke, between the past rounds
+//   and the steps, and comes whole into view.
 // Build and run from the repository root:
 //   g++ -std=c++17 -Wall -Wextra -I src test/host/hub_zones_test.cpp -o /tmp/hzt && /tmp/hzt
 #include <assert.h>
@@ -85,6 +87,20 @@ int main() {
     t.past = 0;
     t.next = 1;
     assert(t.maxShift() == 0 && t.dots() == 1 && t.page(0, 1) == 0);
+
+    // A round in Jetzt: its card on the Marke, the steps after it.
+    t.past = 2;
+    t.next = 3;
+    t.nowW = 150;
+    assert(t.nowX() == 10 + 2 * 40 + 4 && t.marker() == t.nowX() + 75);
+    assert(t.nextX(0) == t.nowX() + 150 + 8 + 4);
+    assert(t.pastX(1) + 36 <= t.nowX());
+    for (int16_t sh = 0; sh <= t.maxShift(); sh += 30) {
+        const int16_t x = (int16_t)(t.nowX() - t.keepNow(sh));
+        assert(x >= 8 && x + 150 <= 312);
+    }
+    t.nowW = 0;
+    assert(t.marker() == 94 && t.nextX(0) == 108);
 
     printf("hub_zones_test: ok\n");
     return 0;
