@@ -12,12 +12,12 @@
 namespace display {
 
 // The hub's look and figures from the SD card (owner, 2026-12-08): the
-// firmware brings a neutral look, the card brings colours, logo and the
+// firmware brings a neutral look, the card brings colours, symbols and the
 // figures (colour and pictogram per number). See docs/hub.md, "Look and
 // figures from the SD card".
 //
 //   /stil/stil.json          colours of the screen and the keys, hub names (hub-stil/1)
-//   /stil/logo.bin           logo for the header
+//   /stil/symbole.bin        the design's Ja, Nein, Richtig, Falsch (owner, 2026-12-19)
 //   /figuren/figuren.json    colour, ink and LED look per figure (buzzer-figuren-sd/1)
 //   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
 class HubLook {
@@ -25,10 +25,7 @@ class HubLook {
     using FsFn = fs::FS* (*)();
     static constexpr uint16_t kMaxFigures = 200;
     static constexpr uint8_t kMaxSizes = 4;
-    static constexpr uint8_t kMaxLogoColours = 15;
     static constexpr uint8_t kMaxNames = 64;
-    static constexpr uint16_t kLogoMaxW[2] = {280, 60};
-    static constexpr uint16_t kLogoMaxH[2] = {120, 30};
     // The keys in stil.json "tasten": up, right, down, left, enter.
     static constexpr uint8_t kKeyCount = 5;
     using KeyRgb = uint8_t[3];
@@ -65,10 +62,11 @@ class HubLook {
         bool hasLook;         // the card gives its LED look
         game::QuizLook look;  // colours and pattern on the devices (game::Link::parseLook)
     };
-    struct Logo {
-        uint16_t w, h;
-        const uint8_t* px;  // per pixel: colour index << 4 | coverage 0-15
-    };
+    // The design's symbols in the order of /stil/symbole.bin. Operating
+    // icons (arrows, gear, the check of a chosen option) stay in the firmware.
+    enum class Symbol : uint8_t { Ja, Nein, Richtig, Falsch, kCount };
+    static constexpr uint8_t kSymbolCount = (uint8_t)Symbol::kCount;
+    static constexpr uint8_t kMaxSymbolSizes = 4;
 
     void begin(FsFn fs) { _fs = fs; }
 
@@ -83,11 +81,12 @@ class HubLook {
         if (!present) return;
         _clear();
         _loadStyle(*fs);
-        _loadLogo(*fs);
+        _loadSymbols(*fs);
         _loadFigures(*fs);
         Logger::i(
-            "[look] %u colours, key colours %s, %u names, %u logos, %u figures, %u icon sizes",
-            _colourCount(), _keyLedSet ? "yes" : "no", _nameCount, _logoCount, _figureCount,
+            "[look] %u colours, key colours %s, %u names, %u symbol sizes, %u figures, %u icon "
+            "sizes",
+            _colourCount(), _keyLedSet ? "yes" : "no", _nameCount, _symbolSizeCount, _figureCount,
             _sizeCount);
         _gen++;
     }
@@ -140,12 +139,13 @@ class HubLook {
         return nullptr;
     }
 
-    // 0: the large logo (shown nowhere since Info went into Einstellungen),
-    // 1: the header's; nullptr when the card has none.
-    const Logo* logo(uint8_t i) const { return i < _logoCount ? &_logos[i] : nullptr; }
-    // Colour index 1-15 of the logo file.
-    uint16_t logoColour(uint8_t index) const {
-        return index >= 1 && index <= _logoColourCount ? _logoColours[index - 1] : 0;
+    // The design's symbol s at size d (one byte per pixel, coverage 0-15),
+    // nullptr when the card has none at that size.
+    const uint8_t* symbol(Symbol s, uint8_t d) const {
+        if (s >= Symbol::kCount) return nullptr;
+        for (uint8_t i = 0; i < _symbolSizeCount; i++)
+            if (_symbolSizes[i] == d) return _symbolPx[i] + (size_t)s * d * d;
+        return nullptr;
     }
 
    private:
@@ -175,10 +175,10 @@ class HubLook {
     char _names[kMaxNames][hubname::kMax + 1] = {};
     const char* _namePtrs[kMaxNames] = {};
     uint8_t _nameCount = 0;
-    Logo _logos[2] = {};
-    uint8_t _logoCount = 0;
-    uint16_t _logoColours[kMaxLogoColours] = {};
-    uint8_t _logoColourCount = 0;
+    uint8_t* _symbolBuf = nullptr;
+    uint8_t _symbolSizes[kMaxSymbolSizes] = {};
+    const uint8_t* _symbolPx[kMaxSymbolSizes] = {};
+    uint8_t _symbolSizeCount = 0;
     Figure* _figures = nullptr;
     uint16_t _figureCount = 0;
     Size _sizes[kMaxSizes] = {};
@@ -222,9 +222,9 @@ class HubLook {
         _keyLedSet = false;
         _keyScreenSet = 0;
         _nameCount = 0;
-        for (uint8_t i = 0; i < _logoCount; i++) heap_caps_free((void*)_logos[i].px);
-        _logoCount = 0;
-        _logoColourCount = 0;
+        heap_caps_free(_symbolBuf);
+        _symbolBuf = nullptr;
+        _symbolSizeCount = 0;
         heap_caps_free(_figures);
         _figures = nullptr;
         _figureCount = 0;
@@ -287,39 +287,31 @@ class HubLook {
         }
     }
 
-    // "LWLG", version 1, colour count, image count, 0; the colours as RGB;
-    // per image u16 width, u16 height and one byte per pixel.
-    void _loadLogo(fs::FS& fs) {
+    // "BZSY", version 1, size count n, 0; then per size its diameter d and
+    // d*d bytes for each symbol in the order of Symbol.
+    void _loadSymbols(fs::FS& fs) {
         size_t size = 0;
-        uint8_t* buf = _readAll(fs, "/stil/logo.bin", size, 128 * 1024);
+        uint8_t* buf = _readAll(fs, "/stil/symbole.bin", size, 64 * 1024);
         if (!buf) return;
-        const uint8_t* p = buf;
-        const uint8_t* end = buf + size;
-        if (size < 8 || memcmp(p, "LWLG", 4) != 0 || p[4] != 1 || p[5] > kMaxLogoColours ||
-            p[6] < 1 || p[6] > 2) {
-            Logger::w("[look] /stil/logo.bin: no LWLG version 1");
+        if (size < 8 || memcmp(buf, "BZSY", 4) != 0 || buf[4] != 1) {
+            Logger::w("[look] /stil/symbole.bin: no BZSY version 1");
             heap_caps_free(buf);
             return;
         }
-        uint8_t colours = p[5], images = p[6];
-        p += 8;
-        if (end - p < colours * 3) images = 0;
-        for (uint8_t i = 0; i < colours && images; i++, p += 3)
-            _logoColours[i] = _rgb565(p[0], p[1], p[2]);
-        _logoColourCount = images ? colours : 0;
-        for (uint8_t i = 0; i < images; i++) {
-            if (end - p < 4) break;
-            uint16_t w = (uint16_t)(p[0] | p[1] << 8), h = (uint16_t)(p[2] | p[3] << 8);
-            p += 4;
-            size_t n = (size_t)w * h;
-            if (!w || !h || w > kLogoMaxW[i] || h > kLogoMaxH[i] || (size_t)(end - p) < n) break;
-            uint8_t* px = (uint8_t*)_big(n);
-            if (!px) break;
-            memcpy(px, p, n);
-            p += n;
-            _logos[_logoCount++] = {w, h, px};
+        size_t at = 8;
+        for (uint8_t i = 0; i < buf[5] && _symbolSizeCount < kMaxSymbolSizes; i++) {
+            if (at >= size) break;
+            uint8_t d = buf[at++];
+            size_t n = (size_t)d * d * kSymbolCount;
+            if (d < 8 || d > 64 || size - at < n) break;
+            _symbolSizes[_symbolSizeCount] = d;
+            _symbolPx[_symbolSizeCount++] = buf + at;
+            at += n;
         }
-        heap_caps_free(buf);
+        if (_symbolSizeCount)
+            _symbolBuf = buf;
+        else
+            heap_caps_free(buf);
     }
 
     // The pictograms are read once the document is gone.

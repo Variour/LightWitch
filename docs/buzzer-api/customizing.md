@@ -52,13 +52,13 @@ a game. LightWitch keeps the number per buzzer and its look on the LEDs.
 
 ## Figures and the hub's look
 
-The hub reads its colours, its logo and the figures from the SD card at
+The hub reads its colours, its symbols and the figures from the SD card at
 start and whenever the card comes back. The formats are on the
 [hub page](../hub.md#look-and-figures-from-the-sd-card):
 
 ```
 /stil/stil.json          colours of the screen, names of the hubs
-/stil/logo.bin           logo (the hub shows it nowhere at the moment)
+/stil/symbole.bin        Ja, Nein, Richtig, Falsch in the application's drawing
 /figuren/figuren.json    name, colour, ink and look per figure number
 /figuren/icons-<d>.bin   pictograms per figure, one file per diameter
 ```
