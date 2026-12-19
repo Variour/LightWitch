@@ -117,26 +117,29 @@ inline RgbFine blendFine(RgbFine a, RgbFine b, uint16_t w) {
     return {ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)};
 }
 
-// percent of lvl as a fine level, at least min.
-inline uint16_t shareOf(uint8_t lvl, uint8_t percent, uint16_t min) {
-    uint16_t v = (uint16_t)((uint32_t)dither::fine(lvl) * percent / 100);
+// A stage (led/Brightness.h, kBase/kActive/kHighlight) as a share of lvl,
+// fine, at least min.
+inline uint16_t stageLevel(uint8_t lvl, uint8_t stage, uint16_t min) {
+    uint16_t v = (uint16_t)((uint32_t)dither::fine(lvl) * stage / 255);
     return v < min ? min : v;
 }
 
 // The fewest steps any view of the level shows (kLevelMinSteps), fine.
 static constexpr uint16_t kLevelMin = (uint16_t)(kLevelMinSteps << 8);
 
-// The level while not charging: kLevelBarPercent of lvl, at least kLevelMin.
-inline uint16_t barLevel(uint8_t lvl) { return shareOf(lvl, kLevelBarPercent, kLevelMin); }
+// The level while not charging: kLevelBarStage of lvl, at least kLevelMin.
+inline uint16_t barLevel(uint8_t lvl) { return stageLevel(lvl, kLevelBarStage, kLevelMin); }
 
-// The charged LEDs while charging and when full: kChargeFillPercent of lvl,
+// The charged LEDs while charging and when full: kChargeFillStage of lvl,
 // at least kLevelMin.
-inline uint16_t chargeFillLevel(uint8_t lvl) { return shareOf(lvl, kChargeFillPercent, kLevelMin); }
+inline uint16_t chargeFillLevel(uint8_t lvl) {
+    return stageLevel(lvl, kChargeFillStage, kLevelMin);
+}
 
-// Peak of the glowing LEDs while charging: kChargeGlowPercent of lvl, at
+// Peak of the glowing LEDs while charging: kChargeGlowStage of lvl, at
 // least one step above the fill.
 inline uint16_t chargeGlowLevel(uint8_t lvl) {
-    return shareOf(lvl, kChargeGlowPercent, (uint16_t)(chargeFillLevel(lvl) + 256));
+    return stageLevel(lvl, kChargeGlowStage, (uint16_t)(chargeFillLevel(lvl) + 256));
 }
 
 // The switched-off view: kOffLevel, at least kLevelMin.

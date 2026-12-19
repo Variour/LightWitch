@@ -441,27 +441,23 @@ class GameManager {
     void render(uint32_t now) {
         if (!_led) return;
         game::Rgb px[game::kLedCount];
-        game::Rgb faint[game::kLedCount] = {};
         bool calm = false;
-        game::renderParticipant(_participant, now, px, &calm, faint);
+        game::renderParticipant(_participant, now, px, &calm);
         fleet::RgbFine under[game::kLedCount];
         calm = calm && _calmFn;
         if (calm) _calmFn(now, under);
-        uint8_t lvl = showLevel();
-        uint8_t faintLvl = game::scaleBaseLevel(lvl);
+        brightness::Ladder ladders[game::kLightZones];
+        zoneLadders(showLevel(), ladders);
         for (uint16_t i = 0; i < game::kLedCount; i++) {
             const game::Rgb& c = px[i];
-            const game::Rgb& f = faint[i];
             if (calm && c.r == 0 && c.g == 0 && c.b == 0) {
-                _led->setPixelFine(i, under[i].r, under[i].g, under[i].b);
-            } else if ((c.r || c.g || c.b) && c.r == f.r && c.g == f.g && c.b == f.b) {
-                // A very dark LED of a scale that nothing drew over.
-                uint16_t q[3];
-                dither::faintFine(c.r, c.g, c.b, faintLvl, q);
-                _led->setPixelFine(i, q[0], q[1], q[2]);
+                fleet::RgbFine u = under[i];
+                brightness::gainFine(u.r, u.g, u.b, game::ledGain(i));
+                _led->setPixelFine(i, u.r, u.g, u.b);
             } else {
-                _led->setPixelFine(i, scaleToLevelFine(c.r, lvl), scaleToLevelFine(c.g, lvl),
-                                   scaleToLevelFine(c.b, lvl));
+                uint16_t q[3];
+                stagedFine(i, c, ladders, q);
+                _led->setPixelFine(i, q[0], q[1], q[2]);
             }
         }
         _led->show();
@@ -475,11 +471,13 @@ class GameManager {
         if (!_led) return Overlay::None;
         game::Rgb ring[game::kRingCount];
         if (game::renderInviteOverlay(_participant, now, ring)) {
-            uint8_t lvl = showLevel();
-            for (uint8_t i = 0; i < game::kRingCount; i++)
-                _led->setPixelFine(game::kRingLeds[i], scaleToLevelFine(ring[i].r, lvl),
-                                   scaleToLevelFine(ring[i].g, lvl),
-                                   scaleToLevelFine(ring[i].b, lvl));
+            brightness::Ladder ladders[game::kLightZones];
+            zoneLadders(showLevel(), ladders);
+            for (uint8_t i = 0; i < game::kRingCount; i++) {
+                uint16_t q[3];
+                stagedFine(game::kRingLeds[i], ring[i], ladders, q);
+                _led->setPixelFine(game::kRingLeds[i], q[0], q[1], q[2]);
+            }
             _led->show();
             _overlayOn = true;
             return Overlay::Drawn;

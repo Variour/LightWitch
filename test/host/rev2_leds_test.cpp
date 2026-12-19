@@ -112,8 +112,8 @@ void waves() {
     for (uint8_t i = 21; i < 29; i++) assert(same(px[i], kNotGivenRgb));
     clear(px);
     renderResultRing(RingResult::Wrong, kWrongWaveMs, px);
-    assert(same(px[24], scaleRgb(kWrongRgb, kLevelWavePeak)));
-    assert(same(px[28], scaleRgb(kWrongRgb, kLevelWaveBase)));
+    assert(same(px[24], scaleRgb(kWrongFullRgb, kLevelLowWavePeak)));
+    assert(same(px[28], scaleRgb(kWrongFullRgb, kLevelLowWaveBase)));
 
     // Right turns clockwise with two heads, wrong and none counterclockwise.
     clear(px);
@@ -128,7 +128,7 @@ void waves() {
     clear(px);
     renderResultRing(RingResult::None, kNoneWaveMs + kNoneWaveMs / 8, px);
     assert(brightest(px) == 23);
-    assert(same(px[27], scaleRgb(kNotGivenRgb, kLevelNoneBase)));
+    assert(same(px[27], scaleRgb(kNotGivenRgb, kLevelLowWaveBase)));
     printf("  results flash, then right turns clockwise, wrong and none against it\n");
 }
 

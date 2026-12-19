@@ -157,13 +157,19 @@ class FleetLink : public game::Link::Extension {
         }
     }
 
-    // A key press during `test keys`: report it. True if the test took it.
-    bool onTestKey(game::Key k) {
-        if (!_test || !_test->onKey(k)) return false;
+    // A key press during `test keys` or `test light`: report the key or the
+    // test picture's new state. True if the test took it.
+    bool onTestKey(game::Key k, uint32_t now) {
+        if (!_test || !_test->onKey(k, now)) return false;
         if (!_link || !_link->active()) return true;
         JsonDocument d;
-        Link::head(d, "test", "key", ReqId{});
-        d["key"] = game::kKeyNames[(uint8_t)k];
+        if (_test->kind() == FactoryTest::Kind::Light) {
+            Link::head(d, "test", "light", ReqId{});
+            _lightState(d, game::zoneGains());
+        } else {
+            Link::head(d, "test", "key", ReqId{});
+            d["key"] = game::kKeyNames[(uint8_t)k];
+        }
         _link->emit(d);
         return true;
     }
@@ -744,6 +750,16 @@ class FleetLink : public game::Link::Extension {
             link.emit(d);
             return;
         }
+        if (strcmp(cmd, "light-end") == 0) {
+            game::ZoneGains last;
+            bool ran = _test && _test->endLight(last);
+            JsonDocument d;
+            Link::head(d, "test", "light-end", id);
+            _ok(d);
+            if (ran) _gains(d, last);
+            link.emit(d);
+            return;
+        }
         bool ends = strcmp(cmd, "hall-end") == 0 || strcmp(cmd, "sound-end") == 0;
         if (ends || strcmp(cmd, "hall") == 0 || strcmp(cmd, "hall-cal") == 0 ||
             strcmp(cmd, "sound") == 0) {
@@ -756,10 +772,12 @@ class FleetLink : public game::Link::Extension {
         bool leds = strcmp(cmd, "leds") == 0;
         bool keys = strcmp(cmd, "keys") == 0;
         bool charge = strcmp(cmd, "charge") == 0;
-        if (!leds && !keys && !charge)
+        bool light = strcmp(cmd, "light") == 0;
+        if (!leds && !keys && !charge && !light)
             return link.error(id, "unknown_cmd", "test", cmd, nullptr,
-                              "test commands: info, leds, keys, keys-end, charge, reboot, display, "
-                              "screen, hall, hall-end, hall-cal, sound, sound-end");
+                              "test commands: info, leds, keys, keys-end, charge, light, "
+                              "light-end, reboot, display, screen, hall, hall-end, hall-cal, "
+                              "sound, sound-end");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");
@@ -775,11 +793,40 @@ class FleetLink : public game::Link::Extension {
             _test->startCharge(id, now);
             return;
         }
+        if (light) {
+            int level = o["level"] | 0;
+            if (level < 0 || level > 255)
+                return link.error(id, "bad_field", "test", cmd, "level", "level is 1-255");
+            _test->startLight(id, now, (uint8_t)level);
+            JsonDocument d;
+            Link::head(d, "test", "light", id);
+            _ok(d);
+            _lightState(d, game::zoneGains());
+            link.emit(d);
+            return;
+        }
         _test->startKeys(id, now);
         JsonDocument d;
         Link::head(d, "test", "keys", id);
         _ok(d);
         link.emit(d);
+    }
+
+    // The brightness test picture's state: chosen zone, stage, device
+    // brightness (0: the display brightness), the zone gains.
+    void _lightState(JsonDocument& d, const game::ZoneGains& g) const {
+        d["zone"] = game::kLightZoneNames[_test->lightZone()];
+        uint8_t st = _test->lightStage();
+        d["stage"] = st == brightness::kHighlight ? "highlight"
+                     : st == brightness::kActive  ? "active"
+                                                  : "base";
+        d["level"] = _test->lightLevel();
+        _gains(d, g);
+    }
+
+    static void _gains(JsonDocument& d, const game::ZoneGains& g) {
+        JsonObject o = d["gains"].to<JsonObject>();
+        for (uint8_t z = 0; z < game::kLightZones; z++) o[game::kLightZoneNames[z]] = g.v[z];
     }
 
     void _emitTestResult(const FactoryTest::Result& r) {

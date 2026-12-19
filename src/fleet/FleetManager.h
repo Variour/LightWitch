@@ -243,7 +243,7 @@ class FleetManager {
         if (index >= MAX_BUTTONS) return false;
         uint16_t bit = (uint16_t)(1u << index);
         game::Key k = game::keyFromName(role);
-        bool keyTest = _test.kind() == fleet::FactoryTest::Kind::Keys;
+        bool keyTest = _test.takesKeys();
         // Parked: the keys do nothing until the hub takes the device back.
         if (_parked && !keyTest) {
             if (pressed) _quietMask |= bit;
@@ -256,8 +256,7 @@ class FleetManager {
             return true;
         }
         // A press ends the update result display and does nothing else.
-        if (pressed && _updResult != fleet::UpdateResult::None &&
-            _test.kind() != fleet::FactoryTest::Kind::Keys &&
+        if (pressed && _updResult != fleet::UpdateResult::None && !_test.takesKeys() &&
             !(_managed() && _ps.state() == fleet::State::Standby)) {
             _updResult = fleet::UpdateResult::None;
             if (_managed() && _ps.state() == fleet::State::Active) _ps.interaction(millis());
@@ -307,8 +306,8 @@ class FleetManager {
         bool standbyWake = pressed && _managed() && _ps.state() == fleet::State::Standby;
         bool bootPress = !_ticked || ms - _firstTickMs < fleet::kBootPressGraceMs;
         bool take = false;
-        if (_test.kind() == fleet::FactoryTest::Kind::Keys) {
-            if (pressed && k != game::Key::None) _link.onTestKey(k);
+        if (_test.takesKeys()) {
+            if (pressed && k != game::Key::None) _link.onTestKey(k, millis());
             take = true;
         } else if (dimWake) {
             _ps.interaction(millis());
@@ -327,11 +326,12 @@ class FleetManager {
             take = bootPress;
         }
         // Up / Down step the brightness on the press, in every state outside
-        // a session and the key test; a wake press only wakes, and while an
-        // invite shows they do nothing (owner, 2026-11-10, FleetConfig.h).
+        // a session and the key tests (`test keys`, `test light`); a wake
+        // press only wakes, and while an invite shows they do nothing (owner,
+        // 2026-11-10, FleetConfig.h).
         if (pressed && (k == game::Key::Up || k == game::Key::Down) && _fleetDevice &&
-            !_game->ownsLeds() && _test.kind() != fleet::FactoryTest::Kind::Keys &&
-            _io.brightnessKey && _io.brightnessKey(index, false)) {
+            !_game->ownsLeds() && !_test.takesKeys() && _io.brightnessKey &&
+            _io.brightnessKey(index, false)) {
             take = true;
             if (!standbyWake && !dimWake && !bootPress && !_game->inviteVisible(millis())) {
                 _io.brightnessKey(index, true);
@@ -640,6 +640,15 @@ class FleetManager {
         if (!_led) return;
         _ledsOwned = true;
         game::Rgb px[game::kLedCount];
+        if (_test.kind() == fleet::FactoryTest::Kind::Light) {
+            // The zone gains are in the picture already.
+            fleet::RgbFine f[game::kLedCount];
+            _test.lightFrame(now, f, _test.lightLevel() ? _test.lightLevel() : showLevel());
+            for (uint16_t i = 0; i < game::kLedCount; i++)
+                _led->setPixelFine(i, f[i].r, f[i].g, f[i].b);
+            _led->show();
+            return;
+        }
         if (_test.running())
             _test.frame(now, px,
                         showLevel() < fleet::kTestLevelMin ? fleet::kTestLevelMin : showLevel());
@@ -703,7 +712,7 @@ class FleetManager {
         if (SoftAp::maintenanceOpen() && _ps.state() == fleet::State::Active) {
             game::Rgb c = fleet::level(game::colorRgb(game::Color::Blue),
                                        fleet::slowPulse(now, fleet::kApPulseMs, showLevel()));
-            _led->setPixel(game::kStatusDot, c.r, c.g, c.b);
+            _setPixel(game::kStatusDot, c);
             _led->show();
             _overlayOn = true;
             return Overlay::Drawn;
@@ -1045,14 +1054,30 @@ class FleetManager {
     }
 
     void _show(const game::Rgb* px) {
-        for (uint16_t i = 0; i < game::kLedCount; i++) _led->setPixel(i, px[i].r, px[i].g, px[i].b);
+        for (uint16_t i = 0; i < game::kLedCount; i++) _setPixel(i, px[i]);
         _led->show();
     }
 
     void _showFine(const fleet::RgbFine* px) {
-        for (uint16_t i = 0; i < game::kLedCount; i++)
-            _led->setPixelFine(i, px[i].r, px[i].g, px[i].b);
+        for (uint16_t i = 0; i < game::kLedCount; i++) {
+            uint16_t r = px[i].r, g = px[i].g, b = px[i].b;
+            brightness::gainFine(r, g, b, game::ledGain(i));
+            _led->setPixelFine(i, r, g, b);
+        }
         _led->show();
+    }
+
+    // One pixel of a display drawn for the device brightness, with its zone
+    // gain (led/Brightness.h).
+    void _setPixel(uint16_t i, game::Rgb c) {
+        uint8_t gain = game::ledGain(i);
+        if (gain == 255) {
+            _led->setPixel(i, c.r, c.g, c.b);
+            return;
+        }
+        uint16_t r = dither::fine(c.r), g = dither::fine(c.g), b = dither::fine(c.b);
+        brightness::gainFine(r, g, b, gain);
+        _led->setPixelFine(i, r, g, b);
     }
 
     // ── States ───────────────────────────────────────────────────────────────
@@ -1250,13 +1275,13 @@ class FleetManager {
         return _ps.state() == fleet::State::Active && !_game->radioQuiet();
     }
 
-    // R2 held toward its long press: outside a session and the key test,
+    // R2 held toward its long press: outside a session and the key tests,
     // active, its actions not muted, a long press action configured
     // (ButtonManager fires it after game::kShortHoldMs).
     bool _r2Counts() const {
         if (!_r2From || _r2Done || _r2Index >= MAX_BUTTONS) return false;
         if (_quietMask & (1u << _r2Index)) return false;
-        if (_test.kind() == fleet::FactoryTest::Kind::Keys || _game->ownsLeds()) return false;
+        if (_test.takesKeys() || _game->ownsLeds()) return false;
         if (_managed() && _ps.state() != fleet::State::Active) return false;
         return Config::get().buttons[_r2Index].onLongPress.action != ActionId::None;
     }
