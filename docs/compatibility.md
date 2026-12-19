@@ -1,0 +1,356 @@
+---
+title: Compatibility registry
+description: The one list of radio frame types, modules, fleet ops, capability words, boards, versions and release files of the buzzer family.
+audience: developer
+---
+
+# Compatibility registry
+
+This page is the single place where numbers and names of the buzzer family
+are assigned: radio frame types, protocol modules and their messages, fleet
+ops, capability words, board ids, USB link feature words, versions and
+release file names. The wire format and the rules behind them are in
+[Protocol](protocol.md).
+
+Rules:
+
+- Enter a number or name here first, in the same pull request that uses it,
+  with the PR number. Pick the next free value.
+- Never reuse a number or a name, also not after its PR closed unmerged.
+  Mark it `retired` instead.
+- Names and numbers that a released firmware sends stay as they are. A
+  change of meaning gets a new number.
+
+## Versions
+
+| Item | Current | Rule |
+|---|---|---|
+| Firmware | `1.0.0` in `version.txt` (not released yet); date form `YYYY.MM.DD.N` for the lamps' firmware before | `MAJOR.MINOR.PATCH`, releases on `main` tagged `vMAJOR.MINOR.PATCH`, PR builds `MAJOR.MINOR.PATCH-pr.N.RUN`. Compared as semantic versions, a pre-release is older than its release. |
+| Core protocol | core 1 | `magic` 0xC1 ([Protocol](protocol.md)). Release 1.0 is the baseline: receivers take the frames and lengths of 1.0. |
+| Quiz frames | module `quiz` 1.0, `proto` 2 inside | `proto` exact match. |
+| Fleet frames | module `fleet` 1.0, `proto` 1 inside | `proto` exact match. |
+| Mesh routing frames | part of core 1, `ver` 1 | `ver` exact match. |
+| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw` | Fields are only added. Receivers ignore unknown fields. |
+| Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
+
+## Release files
+
+A release holds one firmware file per board. The names are part of the
+update contract: devices look for exactly this name in the release, so a
+name never changes.
+
+| Board | File |
+|---|---|
+| `buzzerboard-rev1` | `firmware-esp32c5.bin` |
+| `buzzerboard-rev2` | `firmware-esp32c6.bin` |
+| `hub-c5-lcd35` | `firmware-esp32c5-hub.bin` |
+| `hub-s3-lcd35` | `firmware-esp32s3-hub.bin` |
+
+## Boards
+
+`board` in the device info, the USB link and the Buzzer API. The id is the
+byte on the radio.
+
+| Id | Name | Hardware |
+|---|---|---|
+| 0 | `unknown` | board not detected |
+| 1 | `buzzerboard-rev1` | Buzzerboard rev A0, ESP32-C5 |
+| 2 | `buzzerboard-rev2` | Buzzerboard rev 2, ESP32-C6 (#504, draft board) |
+| 3 | `hub-c5-lcd35` | Waveshare ESP32-C5 Touch LCD 3.5 |
+| 4 | `hub-s3-lcd35` | Waveshare ESP32-S3 Touch LCD 3.5 |
+| – | `sim` | simulated device of the bridge, never on the radio |
+
+## Capability words
+
+What a device can do, in `caps` of the device info, the USB link and the
+Buzzer API (`players[].caps`). The list is the board profile plus the
+device's own equipment (stored on the device, see [Protocol](protocol.md),
+"Equipment"). On the radio and as `hw` in the USB link the words travel as a
+32-bit mask, the bit is fixed here.
+
+| Bit | Word | Meaning | Rev 1 | Rev 2 | Hubs |
+|---|---|---|---|---|---|
+| 0 | `keys` | direction cross with centre key: `up`, `right`, `down`, `left`, `enter` | yes | yes | no |
+| 1 | `buzz` | buzz key `buzz` | yes | yes | no |
+| 2 | `side` | side keys `l1`, `l2`, `r2` as game keys (`r1` is the help key) | when equipped | yes | no |
+| 3 | `hall` | `l1` and `l2` also report travel 0-255 | no | yes | no |
+| 4 | `tilt` | orientation sensor | yes | yes | no |
+| 5 | `ring` | LED ring | yes | yes | no |
+| 6 | `column` | LED column | yes | yes | no |
+| 7 | `dot` | status dot | yes | yes | no |
+| 8 | `display` | screen | no | no | yes |
+| 9 | `touch` | touch screen input | no | no | when the touch chip is detected |
+| 10 | `sound` | piezo buzzer | never | yes | no |
+| 11 | `battery` | battery with level | yes | yes | S3 only |
+| 12 | `vibration` | vibration motor | when equipped | when equipped | no |
+| 13 | `motor` | stepper motor | when equipped | when equipped | no |
+| 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
+| 15 | `multi` | shows several right answers of a `choice` ([QuizState flags2](#quizstate-flags2) bit 3) | yes | yes | no |
+| 16 | `votes` | plays Stimmen verteilen ([QuizState round types](#quizstate-round-types) 6) | yes | yes | no |
+
+Key names are the same on every board, after the rev 2 layout. Hall keys
+also send presses, so a game that does not read travel uses them like
+`side` keys.
+
+## USB link feature words
+
+`caps` in the USB link `hello` names link features of the gateway firmware.
+They are not hardware capabilities. Every gateway of release 1.0 names the
+words without a mark; only hubs name `hub`, `settings` and `poll`, so
+clients check those three. A feature added after 1.0 gets a new word here.
+
+| Word | Meaning | PR |
+|---|---|---|
+| `lage2` | orientation hold, allow and mapping | #517 |
+| `hub` | hubs only: `game hub` actions of the hub | #527 |
+| `direct` | direct mode | #524 |
+| `scene` | scenes | #524 |
+| `beat` | beat and hold in direct mode | #528 |
+| `tilt` | tilt in direct mode | #528 |
+| `avatar` | avatar pick rounds | #534 |
+| `sound` | `game sound` for the devices with a piezo | #536 |
+| `latejoin` | login open for the whole session, `game bye` | |
+| `room` | room colour in the invites and the session line | |
+| `settings` | hubs only: `hub settings` and `hub setting`, the client's settings on the hub's screen | #560 |
+| `raise` | Melden rounds and `game help` lines | #615 |
+| `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
+| `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
+| `count` | `game count` and the event `count`: counting in direct mode | #646 |
+| `multi` | `correct` of a `choice` as a list: several right answers | |
+| `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
+
+## Radio frame types
+
+Types 1-36 belong to the light mesh of the LightWitch lamps and are the
+first byte of its frames. Types 37 and up belong to the buzzer family and
+travel only in core frames (`magic` 0xC1): each frame, type byte first, is
+the body of a message of the module in the last column, with `kind` =
+type. A device drops a frame of the buzzer family that comes without a core
+header.
+
+A new type of the buzzer family: add it here and in `core::moduleOfType`
+(`src/core/CoreLink.h`), and keep the frame at most 226 bytes.
+
+| Type | Name | Owner | PR | 1.0 |
+|---|---|---|---|---|
+| 1-36 | light mesh (`Presence` … `Hello`) | lamps | | stays |
+| 37 | `QuizInvite` | quiz | | quiz |
+| 38 | `QuizState` | quiz | | quiz |
+| 39 | `QuizReport` | quiz | | quiz |
+| 40 | `QuizStatus` | quiz | | quiz |
+| 41 | `QuizAdmit` | quiz | | quiz |
+| 42 | `QuizRelease` | quiz | | quiz |
+| 43 | `QuizChannel` | quiz | | quiz |
+| 44 | `FleetStatus` | fleet | | fleet |
+| 45 | `FleetCommand` | fleet | | fleet |
+| 46 | `QuizKeys` | quiz | #487 | quiz |
+| 47 | `QuizRules` | quiz | | quiz |
+| 48 | `QuizTeacher` | quiz | #506 | quiz |
+| 49 | `QuizLive` | quiz | #517 | quiz |
+| 50 | `MeshBeacon` | mesh | #507 | core |
+| 51 | `MeshTopo` | mesh | #507 | core |
+| 52 | `MeshFleetUp` | mesh | #521 | core |
+| 53 | `MeshTrace` | mesh | #507 | core |
+| 54 | `QuizShow` | direct | #524 | direct |
+| 55 | `QuizScene` | scene | #524 | scene |
+| 56 | `QuizEffect` | scene | #524 | scene |
+| 57 | `QuizDirect` | direct | #524 | direct |
+| 58 | `QuizLeds` | direct | #524 | direct |
+| 59 | `QuizRaw` | direct | #524 | direct |
+| 60 | `FleetInfo` | fleet | #527 | fleet |
+| 61 | `QuizLocal` | direct | #528 | direct |
+| 62 | `QuizMarks` | quiz | #530 | quiz |
+| 63 | `QuizSound` | sound | #536 | sound |
+| 64 | `QuizLooks` | quiz | #534 | quiz |
+| 65 | `QuizTilt` | direct | #528 | direct |
+| 66 | `HubSync` | hub | #541 | quiz |
+| 67 | `QuizPalette` | quiz | #609 | quiz |
+| 68 | `QuizKeyColors` | quiz | #645 | quiz |
+
+Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
+#515 (`TorchFlame`) uses 46. Both need a free number from this table.
+
+### Lengths in 1.0
+
+The frames with a fixed layout and their length in release 1.0. A receiver
+takes a frame of at least this length and skips bytes past the fields it
+knows.
+
+| Frame | Length | Last fields |
+|---|---|---|
+| 37 `QuizInvite` | 19 | `color`, `room` (room colour and tag) |
+| 40 `QuizStatus` | 63 | `power` ([power report](techlog.md#power-report)), `help` (running number of the last [help key](hub.md#help-key) press, for 60 s, else 0), `settings` (`flags` bit 0 reported, bit 1 has a piezo; `volume` 0-10; `bright` light 0's brightness 0-255 as op brightness and the keys set it, `fleet::SettingsReport`; sent at once on a change) |
+| 41 `QuizAdmit` | 23 | `color` |
+| 44 `FleetStatus` | 36 | `power`, `help`, `settings`, as in `QuizStatus` |
+| 50 `MeshBeacon` | 31 | `session` of the route |
+| 52 `MeshFleetUp` | 46 | the whole `FleetStatus` |
+| 60 `FleetInfo` | 53 | `ident` (version, board, capabilities) |
+| 66 `HubSync` announce | 40 | `color` |
+| 66 `HubSync` state | 142 | `answeredAway`, `set`, `preset`, `set2` (Töne of the main hub's session, `game::Tones` + 1 in bits 0-1); `flags2` bit 7: the round takes several right answers, `correct` is a mask, its bit 7 set while they are only marked |
+| 66 `HubSync` members | 24 + 32 per entry | `value`, `score` per entry |
+
+### Fields added at the end of frames
+
+A frame grows only at its end, from release 1.0 on. Receivers read a
+shorter frame of an earlier release with the added fields zero; the minimum
+length stays the length before the addition. List every addition here,
+with frame, field, bytes, minimum length and PR. None so far.
+
+### QuizRaw event kinds
+
+`kind` of each event in `QuizRaw` (type 59).
+
+| Kind | Name | PR |
+|---|---|---|
+| 0 | key edge | #524 |
+| 1 | orientation | #524 |
+| 2 | beat press | #528 |
+| 3 | counted presses: `value` = presses since the last report | #646 |
+
+### QuizLocal list entries
+
+The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
+
+| Type | Name | Value | PR |
+|---|---|---|---|
+| 1 | `counting` | uint16, bit i: the device of entries[i] counts its buzz presses | #646 |
+
+### FleetStatus flags
+
+`flags` of `FleetStatus` (type 44).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `usb` (USB power present) | |
+| 1 | `wifi` (a WiFi network configured) | |
+| 2 | `parked` | #527 |
+| 3 | `usbData` (a computer on the USB data lines) | #544 |
+| 4-7 | free | |
+
+### QuizState flags2
+
+`flags2` of `QuizState` (type 38).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
+| 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger, 2 Aus (3 reads as Alle) | |
+| 3 | `multi`: a closed `choice` with several right answers; `correct` is a mask, bit v − 1 for the answer value v | |
+| 4-7 | free | |
+
+### QuizState round types
+
+`roundType` of `QuizState` (type 38). A device drops a `QuizState` with a
+round type it does not know and keeps its last state.
+
+| Type | Round | Value in `QuizReport` and echo | PR |
+|---|---|---|---|
+| 0 | `idle` | none | |
+| 1 | `race` | buzz 1; with bit 7 (`kEchoAnswer`) the answer key of the device with the turn | |
+| 2 | `scale` | the value | |
+| 3 | `choice` | the answer's slot 1-5 | |
+| 4 | `move` and `pick` | echo: the last `kseq` passed on | |
+| 5 | `letgo` | 0, 1 or 2 | |
+| 6 | `votes` | the spread of the votes as one byte, see below | #648 |
+| 7-255 | free | | |
+
+The `votes` byte: `scaleMax` (2-6) is the votes per player. A spread
+(votes on up, right, down, left) with at most 6 votes in all is its place
+in the list of all such spreads, counted with the vote on left running
+fastest, then down, then right, then up: (0, 0, 0, 0) is place 0, (0, 0,
+0, 1) place 1, (0, 0, 1, 0) place 7, (6, 0, 0, 0) place 209. Place 0 goes
+out as 255 (`kNoValue`, no vote). `src/game/Votes.h` encodes and decodes
+it; the bridge in `tools/buzzer-bridge` does the same.
+
+### MeshBeacon flags
+
+`flags` of `MeshBeacon` (type 50).
+
+| Bit | Name | PR |
+|---|---|---|
+| 0 | `mobile` (never a parent) | #507 |
+| 1 | `powerMax` (root: whole mesh at full power) | #507 |
+| 2 | `usb` | #507 |
+| 3 | `roundOpen` | #507 |
+| 4 | `saving` (power saving, a parent only without a better way) | #544 |
+| 5-7 | free | |
+
+## Fleet ops
+
+`op` of `FleetCommand` (type 45).
+
+| Op | Name | PR |
+|---|---|---|
+| 0 | none | |
+| 1 | `update` | |
+| 2 | `charge` | |
+| 3 | `off` | |
+| 4 | `ap` | |
+| 5 | `brightness` | |
+| 6 | `identify` | #527 |
+| 7 | `light` | #527 |
+| 8 | `role` | #527 |
+| 9 | `anonymous` | #527 |
+| 10 | `lage` | #527 |
+| 11 | `park` | #527 |
+| 12 | `reboot` | #527 |
+| 13 | `info` | #527 |
+| 14 | `join` | #527 |
+| 15 | `pair` | #527 |
+| 16 | `volume` | #536 |
+| 17 | `autoupdate` | #522 |
+| 18 | `equip` | #522 |
+| 19 | `save` | #544 |
+| 20 | `move` (join from another session of the network) | #565 |
+| 21 | `forget` (give up the network key, listed devices only) | #565 |
+
+## Core 1 modules
+
+`module` in the core header ([Protocol](protocol.md)). Messages (`kind`)
+of the modules 1-5 are the frame types above; core messages are listed
+below.
+
+| Id | Module | Current version |
+|---|---|---|
+| 0 | `core` | 1.0 |
+| 1 | `fleet` | 1.0 |
+| 2 | `quiz` | 1.0 |
+| 3 | `direct` | 1.0 |
+| 4 | `scene` | 1.0 |
+| 5 | `sound` | 1.0 |
+| 6-254 | free | |
+| 255 | reserved | |
+
+### Core messages
+
+`kind` of module 0 ([Protocol](protocol.md#core-messages)).
+
+| Kind | Name |
+|---|---|
+| 0 | `info` |
+| 1 | `infoRequest` |
+| 2 | `unsupported` |
+| 3 | `keyOffer` |
+| 4 | `pairHello` |
+| 5 | `pairReply` |
+| 6 | `pairOpen` |
+| 7 | `pairConfirm` |
+| 8 | `pairKey` |
+| 9 | `hub` |
+| 10-49 | free |
+| 50-53 | mesh tree, types 50-53 above |
+| 54-255 | free |
+
+### Sizes in 1.0
+
+A sealed body holds 226 bytes. The limits that follow from it:
+
+| Frame | 1.0 |
+|---|---|
+| `QuizState` | echo page 178 numbers, 226 bytes |
+| `QuizMarks` | 178 numbers |
+| `QuizLocal` | 9 entries, 222 bytes |
+| `QuizLooks` | 29 looks, 222 bytes |
+| `QuizSound` | 207 bytes of targets and steps, 226 bytes in all |
+| `QuizLeds` | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
+| `QuizState` scale | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |

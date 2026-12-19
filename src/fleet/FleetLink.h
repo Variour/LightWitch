@@ -1,8 +1,10 @@
 #pragma once
 #include <ArduinoJson.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <functional>
@@ -14,6 +16,7 @@
 #include "FleetFrames.h"
 #include "FleetRadio.h"
 #include "FleetTypes.h"
+#include "HallSoundTest.h"
 
 // The fleet package's namespaces on the USB link (docs/usb-link.md):
 //   config  any device on USB: WiFi list, charge target, maintenance AP
@@ -63,6 +66,9 @@ class FleetLink : public game::Link::Extension {
         uint8_t imuId = 0;
         bool accelValid = false;
         float accelG[3] = {};
+        // Light 0's LED output: "spi", "rmt" or "direct"; nullptr without a
+        // WS2812B light (Ws2812bDriver::outputPath).
+        const char* ledOutput = nullptr;
     };
 
     struct Io {
@@ -77,18 +83,50 @@ class FleetLink : public game::Link::Extension {
         std::function<bool(Target)> setTarget;
         std::function<Target()> target;
         std::function<ApResult(uint8_t minutes)> openAp;
+        // Stores the device's own colours (NVS) and shows them; false if they
+        // could not be stored.
+        std::function<bool(const Look&)> setLook;
+        std::function<uint8_t()> lookLeds;
+        // Stores the device name (config file); it applies from the next
+        // restart. False if it could not be stored.
+        std::function<bool(const char*)> setName;
+        std::function<const char*()> name;
         std::function<uint16_t()> number;
+        // Teacher device (owner, 2026-11-18): stores the role (NVS); false if
+        // it could not be stored.
+        std::function<bool(bool teacher)> setTeacher;
+        std::function<bool()> teacher;
         std::function<uint32_t()> fwBuild;
+        // Equipment and auto-update (2026-12-08), stored on the device.
+        std::function<bool(bool fitted)> setSide;
+        std::function<bool(bool on)> setAutoUpdate;
+        std::function<bool()> autoUpdate;
+        std::function<const caps::Ident&()> ident;  // version, board, capabilities, side
         // fleet
         std::function<bool()> radioBusy;  // the bridge's radio belongs to a game session
+        // The room tag a teacher device follows (fleet op `role`, as the hub sends it).
+        std::function<uint16_t()> roomTag;
+        // The session this device bridges and its channel (fleet ops `join`
+        // and `move`); false without one.
+        std::function<bool(uint16_t& session, uint8_t& channel)> session;
         std::function<uint32_t()> nonce;
-        // A command was queued for sending (the bridge applies `update` to itself).
+        // A command was queued for sending (the bridge applies `charge`,
+        // `brightness`, `volume` and `update` to itself).
         std::function<void(const FleetCommandMsg&)> sent;
         // test
         std::function<void(TestInfo&)> testInfo;
         std::function<bool()> usbPower;
         std::function<bool()> participantBusy;  // in a session: LEDs and keys belong to it
         std::function<void()> reboot;
+        // `test display` on a device with a display: fills the reply's
+        // fields; false if it could not run.
+        std::function<bool(JsonObject reply)> displayBench;
+        // `test screen`: writes the frame as `screen` lines (the Info sheet
+        // with info); false if it could not.
+        std::function<bool(Link& link, bool info)> displayScreen;
+        // `test hall`, `hall-cal`, `sound` (HallSoundTest.h); unset parts
+        // answer no_hall or no_sound.
+        HallSoundTest::Io hallSound;
     };
 
     void begin(Link* link, const Io& io, FleetTable* table, CommandSender* sender,
@@ -98,6 +136,7 @@ class FleetLink : public game::Link::Extension {
         _table = table;
         _sender = sender;
         _test = test;
+        _hallSound.begin(io.hallSound);
     }
 
     // Every loop() pass: test results, the restart after `test reboot`.
@@ -108,19 +147,29 @@ class FleetLink : public game::Link::Extension {
             FactoryTest::Result r;
             if (_test->tick(now, r)) _emitTestResult(r);
         }
+        if (_link && _link->active())
+            _hallSound.tick(*_link, now);
+        else
+            _hallSound.abort();
         if (_rebootPending && _link && _link->queueEmpty() && (int32_t)(now - _rebootAt) >= 0) {
             _rebootPending = false;
             if (_io.reboot) _io.reboot();
         }
     }
 
-    // A key press during `test keys`: report it. True if the test took it.
-    bool onTestKey(game::Key k) {
-        if (!_test || !_test->onKey(k)) return false;
+    // A key press during `test keys` or `test light`: report the key or the
+    // test picture's new state. True if the test took it.
+    bool onTestKey(game::Key k, uint32_t now) {
+        if (!_test || !_test->onKey(k, now)) return false;
         if (!_link || !_link->active()) return true;
         JsonDocument d;
-        Link::head(d, "test", "key", ReqId{});
-        d["key"] = game::kKeyNames[(uint8_t)k];
+        if (_test->kind() == FactoryTest::Kind::Light) {
+            Link::head(d, "test", "light", ReqId{});
+            _lightState(d, game::zoneGains());
+        } else {
+            Link::head(d, "test", "key", ReqId{});
+            d["key"] = game::kKeyNames[(uint8_t)k];
+        }
         _link->emit(d);
         return true;
     }
@@ -165,31 +214,95 @@ class FleetLink : public game::Link::Extension {
         _now = now;
         if (strcmp(ns, "config") == 0) return _config(link, cmd, o, id);
         if (strcmp(ns, "fleet") == 0) return _fleet(link, cmd, o, id, now);
-        _testCmd(link, cmd, id, now);
+        _testCmd(link, cmd, o, id, now);
     }
 
     // One `fleet status` line with its newline; returns its length.
     static int formatStatus(const FleetTable::Entry& e, uint32_t now, char* out, size_t size) {
         const FleetStatusMsg& s = e.st;
-        char mac[18], n[8], bat[8], vbat[8];
+        char mac[18], n[8], bat[8], vbat[8], ibat[8], used[8];
         game::formatMac(e.mac, mac);
         _numOrNull(n, s.number != 0, s.number);
         _numOrNull(bat, s.battery != kNoBattery, s.battery);
         _numOrNull(vbat, s.vbatMv != 0, s.vbatMv);
+        _numOrNull(ibat, s.power.seq != 0 && s.power.ibatMa != energy::kNoCurrent, s.power.ibatMa);
+        _numOrNull(used, s.power.seq != 0 && s.power.usedMah != energy::kNoUsed, s.power.usedMah);
         uint32_t age = (now - e.heardMs) / 1000;
         return snprintf(
             out, size,
             "{\"ns\":\"fleet\",\"ev\":\"status\",\"mac\":\"%s\",\"n\":%s,\"state\":\"%s\","
             "\"bat\":%s,\"vbat\":%s,\"chg\":\"%s\",\"target\":\"%s\",\"usb\":%s,"
+            "\"usbData\":%s,\"ibat\":%s,\"used\":%s,"
             "\"wifi\":%s,\"fw\":\"%08lx\",\"upd\":\"%s\",\"pct\":%u,\"updErr\":\"%s\",\"err\":%u,"
-            "\"rssi\":%d,\"age\":%lu}\n",
+            "\"help\":%u,\"rssi\":%d,\"age\":%lu}\n",
             mac, n, _name(kStateNames, 3, s.state), bat, vbat, _name(kChargeNames, 5, s.charge),
-            _name(kTargetNames, 2, s.target), _b(s.flags & kFlagUsb), _b(s.flags & kFlagWifi),
-            (unsigned long)s.fw, _name(kUpdateNames, 5, s.update), s.updatePct,
+            _name(kTargetNames, 2, s.target), _b(s.flags & kFlagUsb), _b(s.flags & kFlagUsbData),
+            ibat, used, _b(s.flags & kFlagWifi), (unsigned long)s.fw,
+            _name(kUpdateNames, 5, s.update), s.updatePct,
             s.updateError == (uint8_t)UpdateError::None
                 ? ""
-                : _name(kUpdateErrorNames, 5, s.updateError),
-            s.errors, e.rssi, (unsigned long)age);
+                : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),
+            s.errors, s.help, e.rssi, (unsigned long)age);
+    }
+
+    // A FleetInfo a device sent (the answer to most device ops, or op info):
+    // one `info` line.
+    void onInfo(const uint8_t* mac, const FleetInfoMsg& m, int8_t rssi) {
+        if (!_link || !_link->active()) return;
+        JsonDocument d;
+        Link::head(d, "fleet", "info", ReqId{});
+        char a[18];
+        game::formatMac(mac, a);
+        d["mac"] = a;
+        if (m.number)
+            d["n"] = m.number;
+        else
+            d["n"] = nullptr;
+        char name[sizeof(m.name) + 1];
+        memcpy(name, m.name, sizeof(m.name));
+        name[sizeof(m.name)] = 0;
+        d["name"] = name;
+        d["teacher"] = (m.flags & kInfoTeacher) != 0;
+        d["anonymous"] = (m.flags & kInfoAnonymous) != 0;
+        d["dark"] = (m.flags & kInfoDark) != 0;
+        d["parked"] = (m.flags & kInfoParked) != 0;
+        d["session"] = (m.flags & kInfoSession) != 0;
+        d["identify"] = (m.flags & kInfoIdentify) != 0;
+        d["usb"] = (m.flags & kInfoUsb) != 0;
+        d["autoUpdate"] = (m.flags & kInfoAutoUpdate) != 0;
+        const char* lage = game::lageName(m.lage & 0x0F);
+        if (lage)
+            d["lage"] = lage;
+        else
+            d["lage"] = nullptr;
+        const char* fixed = game::lageName(m.lage >> 4);
+        if (fixed)
+            d["lageSet"] = fixed;
+        else
+            d["lageSet"] = nullptr;
+        d["uptimeS"] = m.uptimeS;
+        d["heapKb"] = m.heapKb;
+        d["channel"] = m.channel;
+        d["txDbm"] = m.txDbm;
+        if (m.hops != 0xFF)
+            d["hops"] = m.hops;
+        else
+            d["hops"] = nullptr;
+        if (m.battery != game::kNoBattery)
+            d["bat"] = m.battery;
+        else
+            d["bat"] = nullptr;
+        char fw[9];
+        snprintf(fw, sizeof(fw), "%08lx", (unsigned long)m.fw);
+        d["fw"] = fw;
+        if (caps::known(m.ident)) {
+            char ver[40];
+            d["ver"] = fwver::format(m.ident.fw, ver, sizeof(ver));
+            d["board"] = caps::boardName(m.ident.board);
+            d["hw"] = m.ident.caps;
+        }
+        d["rssi"] = rssi;
+        _link->emit(d);
     }
 
    private:
@@ -198,6 +311,7 @@ class FleetLink : public game::Link::Extension {
     FleetTable* _table = nullptr;
     CommandSender* _sender = nullptr;
     FactoryTest* _test = nullptr;
+    HallSoundTest _hallSound;
     uint32_t _now = 0;
     bool _rebootPending = false;
     uint32_t _rebootAt = 0;
@@ -215,6 +329,14 @@ class FleetLink : public game::Link::Extension {
         return i < count ? names[i] : "unknown";
     }
 
+    // A boolean field; false when it is missing or of another type.
+    static bool _bool(JsonObjectConst o, const char* key, bool& out) {
+        JsonVariantConst v = o[key];
+        if (!v.is<bool>()) return false;
+        out = v.as<bool>();
+        return true;
+    }
+
     static const char* _str(JsonObjectConst o, const char* key) {
         return o[key].is<const char*>() ? o[key].as<const char*>() : nullptr;
     }
@@ -229,6 +351,54 @@ class FleetLink : public game::Link::Extension {
     // ── config ───────────────────────────────────────────────────────────────
     void _config(Link& link, const char* cmd, JsonObjectConst o, const ReqId& id) {
         if (strcmp(cmd, "wifi") == 0) return _configWifi(link, o, id);
+        if (strcmp(cmd, "look") == 0) return _configLook(link, o, id);
+        if (strcmp(cmd, "name") == 0) return _configName(link, o, id);
+        if (strcmp(cmd, "role") == 0) {
+            static constexpr const char* kRoles[] = {"player", "teacher"};
+            int r = nameIndex(_str(o, "role"), kRoles, 2);
+            if (r < 0)
+                return _badField(link, id, "config", cmd, "role", "role must be player or teacher");
+            if (!_io.setTeacher || !_io.setTeacher(r == 1))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the role could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "role", id);
+            _ok(d);
+            d["role"] = kRoles[r];
+            link.emit(d);
+            return;
+        }
+#ifdef BOARD_BUZZERBOARD
+        if (strcmp(cmd, "equip") == 0) {
+            // Equipment of this device: side keys fitted (rev 1).
+            bool side = false;
+            if (!_bool(o, "side", side))
+                return _badField(link, id, "config", cmd, "side", "side must be true or false");
+            if (!_io.setSide || !_io.setSide(side))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the equipment could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "equip", id);
+            _ok(d);
+            d["side"] = side;
+            link.emit(d);
+            return;
+        }
+        if (strcmp(cmd, "autoupdate") == 0) {
+            bool on = false;
+            if (!_bool(o, "on", on))
+                return _badField(link, id, "config", cmd, "on", "on must be true or false");
+            if (!_io.setAutoUpdate || !_io.setAutoUpdate(on))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the auto-update setting could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "autoupdate", id);
+            _ok(d);
+            d["on"] = on;
+            link.emit(d);
+            return;
+        }
+#endif
         if (strcmp(cmd, "token") == 0) {
             // Never echoed or logged.
             const char* token = _str(o, "token");
@@ -283,6 +453,9 @@ class FleetLink : public game::Link::Extension {
             d["token"] = _io.hasToken ? _io.hasToken() : false;
             Target t = _io.target ? _io.target() : Target::Store;
             d["target"] = kTargetNames[(uint8_t)t];
+            d["look"] = _io.lookLeds ? _io.lookLeds() != 0 : false;
+            d["name"] = _io.name ? _io.name() : "";
+            d["role"] = _io.teacher && _io.teacher() ? "teacher" : "player";
             uint16_t n = _io.number ? _io.number() : 0;
             if (n)
                 d["number"] = n;
@@ -291,14 +464,85 @@ class FleetLink : public game::Link::Extension {
             char fw[9];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             d["fw"] = fw;
+            if (_io.ident) {
+                const caps::Ident& i = _io.ident();
+                char ver[40];
+                d["ver"] = fwver::format(i.fw, ver, sizeof(ver));
+                d["board"] = caps::boardName(i.board);
+                d["hw"] = i.caps;
+            }
+#ifdef BOARD_BUZZERBOARD
+            d["side"] = _io.ident && (_io.ident().caps & caps::kSide) != 0;
+            d["autoUpdate"] = _io.autoUpdate ? _io.autoUpdate() : false;
+#endif
             link.emit(d);
             return;
         }
         link.error(id, "unknown_cmd", "config", cmd, nullptr,
-                   "config commands: wifi, token, charge, ap, get");
+                   "config commands: wifi, token, charge, ap, look, name, role, get");
     }
 
     // Replaces the whole list. Passwords are never echoed or logged.
+    static bool _hexColor(const char* s, uint8_t rgb[3]) {
+        if (!s || strlen(s) != 7 || s[0] != '#') return false;
+        for (uint8_t i = 1; i < 7; i++)
+            if (!isxdigit((unsigned char)s[i])) return false;
+        unsigned long v = strtoul(s + 1, nullptr, 16);
+        rgb[0] = (uint8_t)(v >> 16);
+        rgb[1] = (uint8_t)(v >> 8);
+        rgb[2] = (uint8_t)v;
+        return true;
+    }
+
+    void _configLook(Link& link, JsonObjectConst o, const ReqId& id) {
+        JsonVariantConst v = o["leds"];
+        if (!v.is<JsonArrayConst>())
+            return _badField(link, id, "config", "look", "leds", "leds must be an array");
+        JsonArrayConst arr = v.as<JsonArrayConst>();
+        if (arr.size() != 0 && arr.size() != kLookLeds)
+            return _badField(link, id, "config", "look", "leds", "0 or 24 colours");
+        Look look;
+        for (JsonVariantConst c : arr) {
+            if (!c.is<const char*>() || !_hexColor(c.as<const char*>(), look.rgb[look.count]))
+                return _badField(link, id, "config", "look", "leds", "colour must be #rrggbb");
+            look.count++;
+        }
+        if (!_io.setLook || !_io.setLook(look))
+            return link.error(id, "store_failed", "config", "look", nullptr,
+                              "the colours could not be saved");
+        JsonDocument d;
+        Link::head(d, "config", "look", id);
+        _ok(d);
+        d["leds"] = look.count;
+        link.emit(d);
+    }
+
+    // One DNS label of 1-kNameMax characters: a-z, 0-9 and '-', not at either end.
+    static bool _validName(const char* s) {
+        if (!s) return false;
+        size_t n = strlen(s);
+        if (n == 0 || n > kNameMax || s[0] == '-' || s[n - 1] == '-') return false;
+        for (size_t i = 0; i < n; i++)
+            if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-'))
+                return false;
+        return true;
+    }
+
+    void _configName(Link& link, JsonObjectConst o, const ReqId& id) {
+        const char* name = _str(o, "name");
+        if (!_validName(name))
+            return _badField(link, id, "config", "name", "name",
+                             "name must be 1-31 of a-z, 0-9 and -, not starting or ending with -");
+        if (!_io.setName || !_io.setName(name))
+            return link.error(id, "store_failed", "config", "name", nullptr,
+                              "the name could not be saved");
+        JsonDocument d;
+        Link::head(d, "config", "name", id);
+        _ok(d);
+        d["name"] = name;
+        link.emit(d);
+    }
+
     void _configWifi(Link& link, JsonObjectConst o, const ReqId& id) {
         JsonVariantConst v = o["networks"];
         if (!v.is<JsonArrayConst>())
@@ -368,11 +612,28 @@ class FleetLink : public game::Link::Extension {
             m.op = (uint8_t)Op::Ap;
             m.arg = kApMinutesDefault;
             m.targetCount = 1;
+        } else if (strcmp(cmd, "brightness") == 0) {
+            long long level;
+            if (Link::intField(o, "level", 0, 255, level) != Link::Field::Ok)
+                return _badField(link, id, "fleet", cmd, "level", "level must be 0-255");
+            m.op = (uint8_t)Op::Brightness;
+            m.arg = (uint8_t)level;
+        } else if (strcmp(cmd, "volume") == 0) {
+            long long level;
+            if (Link::intField(o, "level", 0, 10, level) != Link::Field::Ok)
+                return _badField(link, id, "fleet", cmd, "level", "level must be 0-10");
+            m.op = (uint8_t)Op::Volume;
+            m.arg = (uint8_t)level;
+        } else if (strcmp(cmd, "op") == 0) {
+            if (!_op(link, o, id, m)) return;
         } else {
             return link.error(id, "unknown_cmd", "fleet", cmd, nullptr,
-                              "fleet commands: update, charge, off, ap");
+                              "fleet commands: update, charge, off, ap, brightness, volume, op");
         }
-        if (_io.radioBusy && _io.radioBusy())
+        // `brightness`, `volume` and `op` also reach the devices of a running
+        // session.
+        if ((Op)m.op < Op::Identify && (Op)m.op != Op::Brightness && _io.radioBusy &&
+            _io.radioBusy())
             return link.error(id, "session_active", "fleet", cmd, nullptr,
                               "the radio belongs to the game session");
         m.nonce = _io.nonce ? _io.nonce() : now;
@@ -385,8 +646,70 @@ class FleetLink : public game::Link::Extension {
         link.emit(d);
     }
 
+    // `fleet op`: a device op of the hub's menus (op 6-21 but pair and
+    // volume; `brightness` and `volume` have their own commands), to every
+    // device or to up to kMaxTargets listed ones. `arg` 0-255; `value`
+    // (equip) 0-65535. `role` carries this gateway's room tag, `join` and
+    // `move` the session it bridges and its channel, as the hub sends them.
+    static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == kOpLast + 1, "kOpNames");
+    bool _op(Link& link, JsonObjectConst o, const ReqId& id, FleetCommandMsg& m) {
+        int op = nameIndex(_str(o, "op"), kOpNames, kOpLast + 1);
+        if (op < (int)Op::Identify || op == (int)Op::Pair || op == (int)Op::Volume) {
+            _badField(link, id, "fleet", "op", "op",
+                      "op must be identify, light, role, anonymous, lage, park, reboot, info, "
+                      "join, autoupdate, equip, save, move or forget");
+            return false;
+        }
+        long long arg = 0, value = 0;
+        if (Link::intField(o, "arg", 0, 255, arg) == Link::Field::Bad) {
+            _badField(link, id, "fleet", "op", "arg", "arg must be 0-255");
+            return false;
+        }
+        if (Link::intField(o, "value", 0, 65535, value) == Link::Field::Bad) {
+            _badField(link, id, "fleet", "op", "value", "value must be 0-65535");
+            return false;
+        }
+        JsonVariantConst t = o["targets"];
+        if (!t.isUnbound() && !t.isNull()) {
+            if (!t.is<JsonArrayConst>() || t.size() > kMaxTargets) {
+                _badField(link, id, "fleet", "op", "targets", "targets must list 0-32 MACs");
+                return false;
+            }
+            for (JsonVariantConst v : t.as<JsonArrayConst>()) {
+                const char* mac = v.as<const char*>();
+                if (!mac || !game::parseMac(mac, m.targets[m.targetCount])) {
+                    _badField(link, id, "fleet", "op", "targets",
+                              "targets must list MACs like 02:00:00:00:00:11");
+                    return false;
+                }
+                m.targetCount++;
+            }
+        }
+        bool listed = (Op)op == Op::Forget || (Op)op == Op::Join || (Op)op == Op::Move;
+        if (listed && m.targetCount == 0) {
+            _badField(link, id, "fleet", "op", "targets",
+                      "forget, join and move need listed targets");
+            return false;
+        }
+        m.op = (uint8_t)op;
+        m.arg = (uint8_t)arg;
+        m.pr = (Op)op == Op::Role ? (_io.roomTag ? _io.roomTag() : 0) : (uint16_t)value;
+        if ((Op)op == Op::Join || (Op)op == Op::Move) {
+            uint16_t session = 0;
+            uint8_t channel = 0;
+            if (!_io.session || !_io.session(session, channel)) {
+                link.error(id, "no_session", "fleet", "op", nullptr,
+                           "join and move need a session");
+                return false;
+            }
+            m.pr = session;
+            m.arg = channel;
+        }
+        return true;
+    }
+
     // ── test ─────────────────────────────────────────────────────────────────
-    void _testCmd(Link& link, const char* cmd, const ReqId& id, uint32_t now) {
+    void _testCmd(Link& link, const char* cmd, JsonObjectConst o, const ReqId& id, uint32_t now) {
         if (strcmp(cmd, "info") == 0) return _testInfo(link, id);
         if (strcmp(cmd, "reboot") == 0) {
             JsonDocument d;
@@ -397,6 +720,28 @@ class FleetLink : public game::Link::Extension {
             _rebootAt = now + kTestRebootDelayMs;
             return;
         }
+        if (strcmp(cmd, "display") == 0) {
+            if (!_io.displayBench)
+                return link.error(id, "no_display", "test", cmd, nullptr,
+                                  "this device has no display");
+            JsonDocument d;
+            Link::head(d, "test", "display", id);
+            bool ok = _io.displayBench(d.as<JsonObject>());
+            d["ok"] = ok;
+            link.emit(d);
+            return;
+        }
+        if (strcmp(cmd, "screen") == 0) {
+            if (!_io.displayScreen)
+                return link.error(id, "no_display", "test", cmd, nullptr,
+                                  "this device has no display");
+            bool ok = _io.displayScreen(link, o["info"] | false);
+            JsonDocument d;
+            Link::head(d, "test", "screen", id);
+            d["ok"] = ok;
+            link.emit(d);
+            return;
+        }
         if (strcmp(cmd, "keys-end") == 0) {
             if (_test) _test->endKeys();
             JsonDocument d;
@@ -405,12 +750,34 @@ class FleetLink : public game::Link::Extension {
             link.emit(d);
             return;
         }
+        if (strcmp(cmd, "light-end") == 0) {
+            game::ZoneGains last;
+            bool ran = _test && _test->endLight(last);
+            JsonDocument d;
+            Link::head(d, "test", "light-end", id);
+            _ok(d);
+            if (ran) _gains(d, last);
+            link.emit(d);
+            return;
+        }
+        bool ends = strcmp(cmd, "hall-end") == 0 || strcmp(cmd, "sound-end") == 0;
+        if (ends || strcmp(cmd, "hall") == 0 || strcmp(cmd, "hall-cal") == 0 ||
+            strcmp(cmd, "sound") == 0) {
+            if (!ends && _io.participantBusy && _io.participantBusy())
+                return link.error(id, "session_active", "test", cmd, nullptr,
+                                  "this device is a participant in a session");
+            _hallSound.command(link, cmd, o, id, now);
+            return;
+        }
         bool leds = strcmp(cmd, "leds") == 0;
         bool keys = strcmp(cmd, "keys") == 0;
         bool charge = strcmp(cmd, "charge") == 0;
-        if (!leds && !keys && !charge)
+        bool light = strcmp(cmd, "light") == 0;
+        if (!leds && !keys && !charge && !light)
             return link.error(id, "unknown_cmd", "test", cmd, nullptr,
-                              "test commands: info, leds, keys, keys-end, charge, reboot");
+                              "test commands: info, leds, keys, keys-end, charge, light, "
+                              "light-end, reboot, display, screen, hall, hall-end, hall-cal, "
+                              "sound, sound-end");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");
@@ -426,11 +793,40 @@ class FleetLink : public game::Link::Extension {
             _test->startCharge(id, now);
             return;
         }
+        if (light) {
+            int level = o["level"] | 0;
+            if (level < 0 || level > 255)
+                return link.error(id, "bad_field", "test", cmd, "level", "level is 1-255");
+            _test->startLight(id, now, (uint8_t)level);
+            JsonDocument d;
+            Link::head(d, "test", "light", id);
+            _ok(d);
+            _lightState(d, game::zoneGains());
+            link.emit(d);
+            return;
+        }
         _test->startKeys(id, now);
         JsonDocument d;
         Link::head(d, "test", "keys", id);
         _ok(d);
         link.emit(d);
+    }
+
+    // The brightness test picture's state: chosen zone, stage, device
+    // brightness (0: the display brightness), the zone gains.
+    void _lightState(JsonDocument& d, const game::ZoneGains& g) const {
+        d["zone"] = game::kLightZoneNames[_test->lightZone()];
+        uint8_t st = _test->lightStage();
+        d["stage"] = st == brightness::kHighlight ? "highlight"
+                     : st == brightness::kActive  ? "active"
+                                                  : "base";
+        d["level"] = _test->lightLevel();
+        _gains(d, g);
+    }
+
+    static void _gains(JsonDocument& d, const game::ZoneGains& g) {
+        JsonObject o = d["gains"].to<JsonObject>();
+        for (uint8_t z = 0; z < game::kLightZones; z++) o[game::kLightZoneNames[z]] = g.v[z];
     }
 
     void _emitTestResult(const FactoryTest::Result& r) {
@@ -500,6 +896,10 @@ class FleetLink : public game::Link::Extension {
                 d[k] = nullptr;
         }
         d["chg"] = kChargeNames[(uint8_t)t.charge];
+        if (t.ledOutput)
+            d["led"] = t.ledOutput;
+        else
+            d["led"] = nullptr;
         if (t.imuFound) {
             JsonObject imu = d["imu"].to<JsonObject>();
             imu["id"] = t.imuId;

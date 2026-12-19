@@ -10,8 +10,9 @@
 #include "FleetTypes.h"
 
 // Radio side of the fleet package: when a device sends its FleetStatus,
-// which FleetCommands it acts on, how a bridge repeats a command, and the
-// bridge's table of the latest status per device. Plain C++.
+// which FleetCommands it acts on, how a bridge repeats a command and sends
+// it on the other channels, and the bridge's table of the latest status per
+// device. Plain C++.
 namespace fleet {
 
 // When to send FleetStatus: every kStatusPeriodMs +- kStatusJitterMs, at once
@@ -31,10 +32,15 @@ class StatusBeacon {
         uint8_t updatePct = 0;
         uint16_t errors = 0;
         uint16_t number = 0;
+        uint8_t help = 0;  // HelpKey::report(): a new help mark goes out at once
+        // Volume and brightness: a change at the device goes out at once.
+        SettingsReport settings{};
 
         bool sameKey(const Snapshot& o) const {
             return state == o.state && charge == o.charge && target == o.target && usb == o.usb &&
-                   update == o.update && errors == o.errors && number == o.number;
+                   update == o.update && errors == o.errors && number == o.number &&
+                   help == o.help && settings.flags == o.settings.flags &&
+                   settings.volume == o.settings.volume && settings.bright == o.settings.bright;
         }
     };
 
@@ -84,12 +90,18 @@ class CommandFilter {
         }
         for (const Seen& s : _seen)
             if (s.used && s.nonce == m.nonce && now - s.at < kNonceHoldMs) return false;
+        own(m.nonce, now);
+        return true;
+    }
+
+    // A command this device sent as the bridge: the mesh relays its copies
+    // back to it (src/mesh/MeshRoute.h).
+    void own(uint32_t nonce, uint32_t now) {
         Seen& slot = _seen[_next];
         _next = (uint8_t)((_next + 1) % kNonceMemory);
         slot.used = true;
-        slot.nonce = m.nonce;
+        slot.nonce = nonce;
         slot.at = now;
-        return true;
     }
 
    private:
@@ -151,6 +163,76 @@ class CommandSender {
     Slot _slots[kCommandSlots];
     SendFn _send;
     RandomFn _rnd;
+};
+
+// Bridge side: a command for every device (no MAC list) also goes out on
+// every other WiFi channel, 1 to kSweepLastChannel, kSweepCopies copies per
+// channel kSweepGapMs apart, for devices that stay on another channel than
+// the bridge. The sweep ends back on the home channel. setChannel returns
+// false for a channel the radio does not take; the sweep skips it.
+class ChannelSweep {
+   public:
+    using SendFn = std::function<void(const uint8_t*, size_t)>;
+    using ChannelFn = std::function<bool(uint8_t ch)>;
+
+    void begin(SendFn send, ChannelFn setChannel) {
+        _send = send;
+        _setChannel = setChannel;
+    }
+
+    // Keeps m for start(); false for a command with a MAC list.
+    bool hold(const FleetCommandMsg& m) {
+        if (m.targetCount != 0) return false;
+        memcpy(_frame, &m, kCommandHeadLen);
+        _held = true;
+        return true;
+    }
+    bool held() const { return _held; }
+    void drop() { _held = false; }
+
+    void start(uint8_t home, uint32_t now) {
+        if (!_held) return;
+        _held = false;
+        _home = home;
+        _ch = 0;
+        _left = 0;
+        _due = now;
+        _active = true;
+    }
+
+    // True on the call that ends the sweep.
+    bool tick(uint32_t now) {
+        if (!_active || (int32_t)(now - _due) < 0) return false;
+        if (_left == 0) {
+            do {
+                _ch++;
+            } while (_ch == _home);
+            if (_ch > kSweepLastChannel) {
+                if (_setChannel) _setChannel(_home);
+                _active = false;
+                return true;
+            }
+            if (_setChannel && !_setChannel(_ch)) return false;
+            _left = kSweepCopies;
+        }
+        if (_send) _send(_frame, kCommandHeadLen);
+        _left--;
+        _due = now + kSweepGapMs;
+        return false;
+    }
+
+    bool active() const { return _active; }
+
+   private:
+    uint8_t _frame[kCommandHeadLen] = {};
+    bool _held = false;
+    bool _active = false;
+    uint8_t _home = 0;
+    uint8_t _ch = 0;
+    uint8_t _left = 0;
+    uint32_t _due = 0;
+    SendFn _send;
+    ChannelFn _setChannel;
 };
 
 // Bridge side: the latest FleetStatus per device MAC, for the USB link's
@@ -221,6 +303,11 @@ class FleetTable {
         if (!e->dirty) return;
         e->dirty = false;
         _dirty--;
+    }
+
+    // Entry i (0 to kMaxFleetDevices - 1), nullptr when unused.
+    const Entry* at(uint16_t i) const {
+        return _entries && i < kMaxFleetDevices && _entries[i].used ? &_entries[i] : nullptr;
     }
 
     const Entry* find(const uint8_t* mac) const {

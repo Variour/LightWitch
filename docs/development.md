@@ -1,3 +1,9 @@
+---
+title: Development
+description: Build the firmware from source, flash it, update devices over WiFi and run the web UI on a laptop.
+audience: developer
+---
+
 # Development
 
 For building from source and updating devices over WiFi with PlatformIO installed.
@@ -14,6 +20,7 @@ pio run -e esp32c3 -t upload    # For ESP32-C3 devices (e.g., lightwitch1)
 pio run -e esp32dev -t upload   # For ESP32-WROOM-32 devices
 pio run -e esp32s3 -t upload    # For ESP32-S3 devices
 pio run -e esp32c5 -t upload    # For ESP32-C5 devices
+pio run -e esp32c6 -t upload    # For ESP32-C6 devices (Buzzerboard rev 2)
 ```
 
 **2. Flash the web UI filesystem**
@@ -22,6 +29,7 @@ pio run -e esp32c3 -t uploadfs    # For ESP32-C3 devices (e.g., lightwitch1)
 pio run -e esp32dev -t uploadfs   # For ESP32-WROOM-32 devices
 pio run -e esp32s3 -t uploadfs    # For ESP32-S3 devices
 pio run -e esp32c5 -t uploadfs    # For ESP32-C5 devices
+pio run -e esp32c6 -t uploadfs    # For ESP32-C6 devices (Buzzerboard rev 2)
 ```
 
 Both steps are required on a fresh device. Use the environment matching your device type. After this, all further updates can be done over WiFi.
@@ -70,7 +78,7 @@ pio run -e lightwitch1_ota -t upload && pio run -e lightwitch1_ota -t uploadfs
 
 ## Installing PR firmware builds (experimental)
 
-CI publishes every open PR's `esp32dev`, `esp32s3` and `esp32c5` builds as a GitHub prerelease (tag `pr-<number>`), so a device can install and track it directly over the air — no PlatformIO needed. `esp32c3` is built for PRs as a check but not published, so PR installs stay unsupported there.
+CI publishes every open PR's `esp32dev`, `esp32s3`, `esp32c5`, `esp32c6`, `esp32c5-hub` and `esp32s3-hub` builds as a GitHub prerelease (tag `pr-<number>`), so a device can install and track it directly over the air — no PlatformIO needed. For flashing a hub or a Buzzerboard rev 2 over USB the prerelease also holds `bootloader-esp32c5-hub.bin`, `bootloader-esp32s3-hub.bin`, `bootloader-esp32c6.bin` and `partitions-esp32c5.bin` (both hubs and rev 2 use the ESP32-C5 partition table; addresses as for ESP32-C5 in the [README](../README.md#first-install-from-a-github-release-no-tools-required), with the bootloader of the S3 hub and of rev 2 at `0x0`). `esp32c3` is built for PRs as a check but not published, so PR installs stay unsupported there.
 
 1. In the web UI, **Settings → Updates**: set `Repository` and a GitHub PAT, enable **"Allow installing PR builds"**, then click **Save** — none of these need a reboot to take effect. See [README: Firmware updates from GitHub releases](../README.md#firmware-updates-from-github-releases-device-web-ui) for the required token permissions.
 2. In **Firmware update**, click **"Load open PRs"**, pick the PR from the dropdown, then **"Install selected build"**.

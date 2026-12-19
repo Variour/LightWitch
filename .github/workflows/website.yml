@@ -1,0 +1,94 @@
+name: "Website: build and deploy"
+
+# Builds the website (tools/website) from docs/ and the buzzer bridge. Pull
+# requests get the site as a build artifact; main deploys it to GitHub Pages.
+# One-time setup: Settings -> Pages -> Source: GitHub Actions.
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'tools/website/**'
+      - 'tools/buzzer-bridge/**'
+      - 'tools/lamp-configurator/public/**'
+      - 'lightwitch.jpg'
+      - '.github/workflows/website.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'tools/website/**'
+      - 'tools/buzzer-bridge/**'
+      - 'tools/lamp-configurator/public/**'
+      - 'lightwitch.jpg'
+      - '.github/workflows/website.yml'
+  # The downloads page lists the files of the newest release: rebuild after one.
+  workflow_run:
+    workflows: ['Firmware: build and release']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/website
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tools/website/package-lock.json
+
+      - id: pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+
+      - run: npm ci
+
+      - run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}/
+
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: website
+          path: tools/website/.vitepress/dist
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: tools/website/.vitepress/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

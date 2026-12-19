@@ -1,3 +1,9 @@
+---
+title: Lamps
+description: "Physical brightness and spatial layout of lamps built from LED modules: the brightness model and the lamp file (lightwitch-lamp, version 1)."
+audience: developer
+---
+
 # Lamps: physical brightness and spatial layout
 
 A *lamp* is a device whose LEDs sit on modules (for now the LED triangles

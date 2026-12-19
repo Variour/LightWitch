@@ -1,8 +1,16 @@
+---
+title: Known issues
+description: Open problems in the firmware and how to work around them.
+audience: developer
+---
+
 # Known Issues
+
+The three channel issues below concern the lamps (`FEATURE_GAME=0`). Buzzers and hubs follow the hubs' channel instead, on channels 1-13 ([Mesh routing](mesh-routing.md), "Finding a hub").
 
 ## WiFi channel usage: non-standard channels can break peer discovery
 
-The mesh channel logic only auto-searches the previously stored channel plus channels `1`, `6`, and `11`. In addition, fallback AP mode is started on channel `1`.
+The mesh channel logic only auto-searches the previously stored channel plus channels `1`, `6`, and `11`.
 
 This means setups that rely on non-standard 2.4 GHz channels such as `2–5`, `7–10`, `12`, or `13` can behave unexpectedly:
 

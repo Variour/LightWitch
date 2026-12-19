@@ -191,6 +191,7 @@ void serializeButton(JsonObject o, const ButtonHardwareConfig& b) {
     o["pin"] = b.pin;
     o["activeLow"] = b.activeLow;
     o["viaExpander"] = b.viaExpander;
+    o["viaHall"] = b.viaHall;
     o["role"] = b.role;
     o["exists"] = b.exists;
     serializeButtonAction(o["onShortPress"].to<JsonObject>(), b.onShortPress);
@@ -203,6 +204,7 @@ void deserializeButton(JsonVariant o, ButtonHardwareConfig& b) {
     b.pin = o["pin"] | (uint8_t)0;
     b.activeLow = o["activeLow"] | true;
     b.viaExpander = o["viaExpander"] | false;
+    b.viaHall = o["viaHall"] | false;
     strlcpy(b.role, o["role"] | "", sizeof(b.role));
     b.exists = o["exists"] | false;
     b.onShortPress = deserializeButtonAction(o["onShortPress"], b.onShortPress);
@@ -296,6 +298,31 @@ void deserializeAudioGroup(JsonVariant o, AudioGroupConfig& g) {
     strlcpy(g.name, o["name"] | "Default", sizeof(g.name));
     g.volume =
         (uint8_t)constrain((int)(o["volume"] | (uint8_t)200), SOUND_VOLUME_MIN, SOUND_VOLUME_MAX);
+}
+
+// "light-" and the last three bytes of the base MAC. esp_read_mac() with
+// ESP_MAC_BASE always gives 6 bytes; esp_efuse_mac_get_default() gives an
+// 8-byte EUI-64 on chips with IEEE 802.15.4 (ESP32-C5).
+static void defaultDeviceName(char* out, size_t len) {
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_BASE);
+    snprintf(out, len, "light-%02x%02x%02x", mac[3], mac[4], mac[5]);
+}
+
+// Builds up to 2026-11-09 took the default name from the EUI-64's middle
+// bytes, the same on every ESP32-C5 of a batch ("light-feffb7"). Replace that
+// name with defaultDeviceName(); any other name stays.
+static bool renameEui64DeviceName(char* name, size_t len) {
+    uint8_t eui[8] = {};
+    esp_efuse_mac_get_default(eui);
+    char old[sizeof(DeviceConfig::deviceName)];
+    snprintf(old, sizeof(old), "light-%02x%02x%02x", eui[3], eui[4], eui[5]);
+    char fixed[sizeof(DeviceConfig::deviceName)];
+    defaultDeviceName(fixed, sizeof(fixed));
+    if (strcmp(name, old) != 0 || strcmp(old, fixed) == 0) return false;
+    Logger::i("[cfg] device name %s -> %s", name, fixed);
+    strlcpy(name, fixed, len);
+    return true;
 }
 
 static bool migrateDoc(JsonDocument& doc) {
@@ -461,6 +488,7 @@ bool Config::load() {
                 _ensureDefaultGroup();
                 _ensureDefaultAudioGroup();
                 Logger::d("[cfg] loaded from LittleFS");
+                if (renameEui64DeviceName(_cfg.deviceName, sizeof(_cfg.deviceName))) save();
                 return true;
             }
         }
@@ -473,6 +501,7 @@ bool Config::load() {
             _ensureDefaultGroup();
             _ensureDefaultAudioGroup();
             Logger::i("[cfg] no LittleFS config — restored from NVS");
+            renameEui64DeviceName(_cfg.deviceName, sizeof(_cfg.deviceName));
             save();
             return true;
         }
@@ -481,10 +510,7 @@ bool Config::load() {
     Logger::w("[cfg] no saved config — using defaults");
     _ensureDefaultGroup();
     _ensureDefaultAudioGroup();
-    uint8_t mac[6];
-    esp_efuse_mac_get_default(mac);
-    snprintf(_cfg.deviceName, sizeof(_cfg.deviceName), "light-%02x%02x%02x", mac[3], mac[4],
-             mac[5]);
+    defaultDeviceName(_cfg.deviceName, sizeof(_cfg.deviceName));
     // First boot of an unconfigured device: a board-specific build seeds its
     // board's hardware config when it finds that board, so identical devices
     // work without setup.
@@ -944,8 +970,8 @@ bool Config::isPinInUse(uint8_t pin, int8_t excludeButtonIndex, int8_t excludeSo
         // A button's pin only occupies the ESP32 GPIO address space when it's
         // a direct pin — on the device expander it's a pin index in a
         // separate space (see IoExpanderChip) and must not be cross-checked
-        // against real GPIOs.
-        if (b.exists && !b.viaExpander && b.pin == pin) return true;
+        // against real GPIOs. A Hall key's pin is its key index.
+        if (b.exists && !b.viaExpander && !b.viaHall && b.pin == pin) return true;
     }
     if (pin != PIN_UNUSED) {
         for (uint8_t i = 0; i < MAX_SOUNDS; i++) {

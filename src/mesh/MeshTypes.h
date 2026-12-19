@@ -4,6 +4,7 @@
 #include "../config/Config.h"
 #include "../fleet/FleetFrames.h"
 #include "../game/GameFrames.h"
+#include "MeshRoute.h"
 
 // Mesh wire protocol policy:
 // - On-wire payloads are the native C++ struct layouts declared in this header.
@@ -59,6 +60,46 @@ enum class MsgType : uint8_t {
     // Fleet frames: layouts in src/fleet/FleetFrames.h (fleet protocol v0).
     FleetStatus = 44,
     FleetCommand = 45,
+    // Game session: key presses of a move round (src/game/GameFrames.h).
+    QuizKeys = 46,
+    // Game session: the input rule of a round (src/game/GameFrames.h).
+    QuizRules = 47,
+    // Game session: a key of the teacher device (src/game/GameFrames.h).
+    QuizTeacher = 48,
+    // Game session: keys held and orientation during login (src/game/GameFrames.h).
+    QuizLive = 49,
+    // Mesh routing (src/mesh/MeshRoute.h): beacon, topology report, a
+    // FleetStatus passed on toward the root, trace.
+    MeshBeacon = 50,
+    MeshTopo = 51,
+    MeshFleetUp = 52,
+    MeshTrace = 53,
+    // Game session, scenes and direct mode (src/game/GameFrames.h).
+    QuizShow = 54,
+    QuizScene = 55,
+    QuizEffect = 56,
+    QuizDirect = 57,
+    QuizLeds = 58,
+    QuizRaw = 59,
+    // Fleet: name, role and settings of a device for the hub (src/fleet/FleetFrames.h).
+    FleetInfo = 60,
+    // Game session, beat, hold and tilt in direct mode (src/game/GameFrames.h).
+    QuizLocal = 61,
+    // Game session: the colour marks of a move round (src/game/GameFrames.h).
+    QuizMarks = 62,
+    // Game session: a sound for the devices with a piezo (src/game/GameFrames.h).
+    QuizSound = 63,
+    // Game session: the avatar looks of the devices (src/game/GameFrames.h).
+    QuizLooks = 64,
+    // Game session: the tilt of a device in direct mode (src/game/GameFrames.h).
+    QuizTilt = 65,
+    // Several hubs: announce, the main hub's session for tutor hubs, their
+    // requests (src/game/GameFrames.h).
+    HubSync = 66,
+    // The colours of a scale round with colours of its own.
+    QuizPalette = 67,
+    // The LED colours of the answer keys.
+    QuizKeyColors = 68,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -66,10 +107,34 @@ static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizStatus == game::kMsgQuizStatus &&
                   (uint8_t)MsgType::QuizAdmit == game::kMsgQuizAdmit &&
                   (uint8_t)MsgType::QuizRelease == game::kMsgQuizRelease &&
-                  (uint8_t)MsgType::QuizChannel == game::kMsgQuizChannel,
+                  (uint8_t)MsgType::QuizChannel == game::kMsgQuizChannel &&
+                  (uint8_t)MsgType::QuizKeys == game::kMsgQuizKeys &&
+                  (uint8_t)MsgType::QuizRules == game::kMsgQuizRules &&
+                  (uint8_t)MsgType::QuizTeacher == game::kMsgQuizTeacher &&
+                  (uint8_t)MsgType::QuizLive == game::kMsgQuizLive &&
+                  (uint8_t)MsgType::QuizShow == game::kMsgQuizShow &&
+                  (uint8_t)MsgType::QuizScene == game::kMsgQuizScene &&
+                  (uint8_t)MsgType::QuizEffect == game::kMsgQuizEffect &&
+                  (uint8_t)MsgType::QuizDirect == game::kMsgQuizDirect &&
+                  (uint8_t)MsgType::QuizLeds == game::kMsgQuizLeds &&
+                  (uint8_t)MsgType::QuizRaw == game::kMsgQuizRaw &&
+                  (uint8_t)MsgType::QuizLocal == game::kMsgQuizLocal &&
+                  (uint8_t)MsgType::QuizMarks == game::kMsgQuizMarks &&
+                  (uint8_t)MsgType::QuizSound == game::kMsgQuizSound &&
+                  (uint8_t)MsgType::QuizLooks == game::kMsgQuizLooks &&
+                  (uint8_t)MsgType::QuizTilt == game::kMsgQuizTilt &&
+                  (uint8_t)MsgType::HubSync == game::kMsgHubSync &&
+                  (uint8_t)MsgType::QuizPalette == game::kMsgQuizPalette &&
+                  (uint8_t)MsgType::QuizKeyColors == game::kMsgQuizKeyColors,
               "quiz MsgTypes must match src/game/GameFrames.h");
+static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
+                  (uint8_t)MsgType::MeshTopo == meshnet::kMsgTopo &&
+                  (uint8_t)MsgType::MeshFleetUp == meshnet::kMsgFleetUp &&
+                  (uint8_t)MsgType::MeshTrace == meshnet::kMsgTrace,
+              "mesh MsgTypes must match src/mesh/MeshRoute.h");
 static_assert((uint8_t)MsgType::FleetStatus == fleet::kMsgFleetStatus &&
-                  (uint8_t)MsgType::FleetCommand == fleet::kMsgFleetCommand,
+                  (uint8_t)MsgType::FleetCommand == fleet::kMsgFleetCommand &&
+                  (uint8_t)MsgType::FleetInfo == fleet::kMsgFleetInfo,
               "fleet MsgTypes must match src/fleet/FleetFrames.h");
 
 enum class FwState : uint8_t { Idle = 0, Checking = 1, Downloading = 2, Error = 3, Done = 4 };
