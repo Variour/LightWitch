@@ -5158,8 +5158,8 @@ class HubUi {
         const SetOpt* const kTime = kOptTime;
         const SetOpt* const kShare = kOptShare;
         static const SetOpt kTones[3] = {
-            {"Nur Sieger:innen", "Nur wer richtig liegt oder die Schnellrunde gewinnt, hört einen Ton.",
-             false},
+            {"Nur Sieger:innen",
+             "Nur wer richtig liegt oder die Schnellrunde gewinnt, hört einen Ton.", false},
             {"Alle",
              "Jeder Buzzer piept beim Drücken, in den letzten 5 s und bei richtig oder falsch.",
              false},
@@ -8936,7 +8936,8 @@ class HubUi {
             snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
             _textL(kFontTitle, kPad, kBodyY + 92, buf, _c.text);
             _wrap(kFontBody, kPad, kBodyY + 124, W - 2 * kPad, 22,
-                  "Die Bediener:innen sind dran. Die Frage zeigt der Hub, sobald sie läuft.", _c.text2);
+                  "Die Bediener:innen sind dran. Die Frage zeigt der Hub, sobald sie läuft.",
+                  _c.text2);
         } else if (_cols) {
             // The question left over the time, its answers right.
             static const AaFont* const kQ[2] = {&kFontBodyBold, &kFontSmall};
