@@ -106,7 +106,7 @@ void judge() {
     assert(off(px, Key::Up) && off(px, Key::Down));
     assert(lit(px, Key::Buzz, freeKeyRgb()));
 
-    // Keiner richtig: nobody left, Buzz goes on.
+    // Niemand richtig: nobody left, Buzz goes on.
     race(p, 4, 0, 5, true, now);
     clear(px);
     renderTeacherKeys(p, now, px);

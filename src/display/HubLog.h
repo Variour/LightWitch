@@ -556,7 +556,7 @@ class HubLog {
                             r.raceVerdict[i] == 1 ? "richtig" : "falsch");
                     }
                     if (r.decided && r.raceVerdict[r.raceCount - 1] == 2)
-                        add("%s", ", keiner richtig");
+                        add("%s", ", niemand richtig");
                     return;
                 }
                 add("Schnellste: %s", r.firstCount ? r.firstNames[0] : r.raceName[0]);

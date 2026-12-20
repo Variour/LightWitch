@@ -8624,7 +8624,7 @@ class HubUi {
         if (!v.winner) {
             _textC(_cols ? kFontHead : kFontTitle, W / 2,
                    _cols ? (top + _tabY) / 2 : top + (_tight() ? 100 : 146),
-                   v.orderCount ? "Keiner richtig" : "Niemand hat gedrückt", _c.text);
+                   v.orderCount ? "Niemand richtig" : "Niemand hat gedrückt", _c.text);
             _colLeft();
             _afterRound(v, by);
             return;
@@ -11176,7 +11176,8 @@ class HubUi {
         _title("Zufälliges Gerät", true);
         const HubDev* d = _sel(v);
         if (!d) {
-            _textC(kFontBody, W / 2, kBodyY + 160, "Kein Spieler-Gerät erreichbar", _c.muted);
+            _textC(kFontBody, W / 2, kBodyY + 160, "Kein Gerät zum Mitspielen erreichbar",
+                   _c.muted);
             return;
         }
         char buf[40];
