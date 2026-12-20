@@ -4,6 +4,7 @@
 
 #include <new>
 
+#include "../fleet/FleetConfig.h"
 #include "../power/PowerReport.h"
 
 namespace display {
@@ -47,6 +48,9 @@ class HubEnergy {
         uint8_t mac[6];
         uint32_t at;  // hub time of the last report
         energy::Report last;
+        // The last report's mean covers cable time only: it and the report
+        // before it came on USB power (cableCharging()).
+        bool cableSpan;
         uint8_t battery;     // percent with the last report, 0xFF = unknown
         int32_t drainX16;    // running mean of the discharge current in mA * 16, -1 = none yet
         int32_t sessionX16;  // the same over the reports from a session only
@@ -77,6 +81,8 @@ class HubEnergy {
             if (f->last.seq == r.seq || (int32_t)(now - f->at) < 0) return;
         Entry* e = _slot(mac);
         if (!e) return;
+        e->cableSpan =
+            e->last.seq && (e->last.mode & energy::kModeUsb) && (r.mode & energy::kModeUsb);
         e->at = now;
         e->last = r;
         e->battery = battery;
@@ -98,6 +104,16 @@ class HubEnergy {
             if (est >= kCapMinMah && est <= kCapMaxMah)
                 e->capMah = e->capMah ? (uint16_t)((e->capMah * 7u + est) / 8u) : (uint16_t)est;
         }
+    }
+
+    // Current flows into the battery of a device on the cable
+    // (fleet::charging, owner 2026-12-15), outside a session: by the last
+    // report's mean once it covers cable time only. The report sent on
+    // plugging in still averages the time on battery: until the next one
+    // its charger's own state says (FleetStatus charge, chargerCharging).
+    static bool cableCharging(const Entry& e, bool chargerCharging) {
+        if (!e.cableSpan || e.last.ibatMa == energy::kNoCurrent) return chargerCharging;
+        return fleet::charging(e.last.ibatMa);
     }
 
     // Time from a press to its arrival at the bridge.

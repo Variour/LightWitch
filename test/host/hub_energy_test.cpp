@@ -1,7 +1,8 @@
 // Host test: the hub's battery view (src/display/HubEnergy.h): reports
 // counted once, the mean discharge current on battery only, the capacity
 // learned from the charge used, the runtime left, the runtime of a full
-// charge per charge target, and the minute's sums for the technical log;
+// charge per charge target, LÄDT or VOLL on the cable, and the minute's
+// sums for the technical log;
 // the planning on the device list (src/display/HubPlan.h): "!" against the
 // need and for a weak cell, the weakest devices to bring for charging.
 // Build and run from the repository root:
@@ -159,6 +160,41 @@ void fullCharge() {
     assert(e.fleetSessionMa() == 160);
 }
 
+// LÄDT or VOLL outside a session: the report sent on plugging in still
+// averages the time on battery, so the charger's own state says until a
+// report covers cable time only (owner, 2026-12-20: not VOLL at 3 %).
+void cableCharging() {
+    HubEnergy e;
+    assert(e.allocate());
+    const uint8_t usb = energy::kModeUsb;
+    // On battery, then plugged in: the mean still discharges.
+    e.feed(kA, rep(1, -150, 30, 0), 3, 1000);
+    e.feed(kA, rep(2, -120, 2, usb), 3, 2000);
+    const HubEnergy::Entry* a = e.find(kA);
+    assert(a && !a->cableSpan);
+    assert(HubEnergy::cableCharging(*a, true));
+    assert(!HubEnergy::cableCharging(*a, false));
+    // The next report on the cable: its mean says.
+    e.feed(kA, rep(3, 900, 30, usb), 5, 32000);
+    assert(a->cableSpan);
+    assert(HubEnergy::cableCharging(*a, false));
+    // Full: the charger stopped, the mean is below 20 mA.
+    e.feed(kA, rep(4, 5, 30, usb), 100, 62000);
+    assert(!HubEnergy::cableCharging(*a, true));
+    // A mean without a reading leaves it to the charger.
+    e.feed(kA, rep(5, energy::kNoCurrent, 30, usb), 100, 92000);
+    assert(!HubEnergy::cableCharging(*a, false));
+    assert(HubEnergy::cableCharging(*a, true));
+    // Unplugged: the next plug-in starts over.
+    e.feed(kA, rep(6, -150, 30, 0), 99, 122000);
+    e.feed(kA, rep(7, -150, 1, usb), 99, 123000);
+    assert(!a->cableSpan);
+    // The first report heard from a device on the cable: the charger says.
+    e.feed(kB, rep(9, 3, 30, usb), 100, 5000);
+    const HubEnergy::Entry* b = e.find(kB);
+    assert(b && !b->cableSpan && !HubEnergy::cableCharging(*b, false));
+}
+
 void latency() {
     HubEnergy e;
     assert(e.allocate());
@@ -297,6 +333,7 @@ int main() {
     runtime();
     learnCapacity();
     fullCharge();
+    cableCharging();
     latency();
     fullTable();
     planning();

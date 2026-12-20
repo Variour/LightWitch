@@ -554,7 +554,8 @@ put in while the hub runs: Info, "SD neu einlesen".
 Each device row shows the battery: on battery the percent and the runtime
 left ("35 min", "3:20 h"); on a cable "LÄDT" while current flows into the
 battery and "VOLL" without it (the same rule as on the devices: at least
-20 mA), "USB-MODE" with a computer on its data lines. "!" marks a device that will not last as long as the
+20 mA; right after plugging in, until the device's next report, its
+charger's own state), "USB-MODE" with a computer on its data lines. "!" marks a device that will not last as long as the
 event still runs, or whose cell holds clearly less than the others'.
 
 Geräte shows the device that runs out first in the tile "Akku" ("Rose
