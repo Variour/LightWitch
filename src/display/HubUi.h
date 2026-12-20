@@ -5098,7 +5098,7 @@ class HubUi {
     void _bar(const HubView& v, bool round) {
         static const char* kT[4] = {"ohne", "15 s", "30 s", "60 s"};
         static const char* kA[3] = {"sichtbar", "anonym", "Hardware"};
-        static const char* kS[game::kTonesCount] = {"alle", "Sieger", "aus"};  // a game::Tones
+        static const char* kS[game::kTonesCount] = {"alle", "Sieger:in", "aus"};  // a game::Tones
         if (!_barOn(v)) return;
         const int16_t y = kBarY, h = _barH(v);
         _fill(0, y, W, h, _c.bg);
@@ -5115,7 +5115,7 @@ class HubUi {
              !closed && !v.raise, closed},
             {"AUFLÖSUNG", v.share ? "an alle" : "nur Hub", "nur Hub", v.share ? _c.text : _c.accent,
              3, true, false},
-            {"TÖNE", kS[v.tones % game::kTonesCount], "Sieger",
+            {"TÖNE", kS[v.tones % game::kTonesCount], "Sieger:in",
              v.tones == (uint8_t)game::Tones::Winners ? _c.text : _c.accent, 4, true, false}};
         // The card of this round set these (owner, 2026-12-19): marked so
         // one sees the line changed.
@@ -5313,8 +5313,8 @@ class HubUi {
         const SetOpt* const kTime = kOptTime;
         const SetOpt* const kShare = kOptShare;
         static const SetOpt kTones[3] = {
-            {"Nur Sieger", "Nur wer richtig liegt oder die Schnellrunde gewinnt, hört einen Ton.",
-             false},
+            {"Nur Sieger:innen",
+             "Nur wer richtig liegt oder die Schnellrunde gewinnt, hört einen Ton.", false},
             {"Alle",
              "Jeder Buzzer piept beim Drücken, in den letzten 5 s und bei richtig oder falsch.",
              false},
@@ -7457,14 +7457,16 @@ class HubUi {
     }
 
     static const char* _operateName(uint8_t o) {
-        static const char* kNames[3] = {"Nur Presenter", "Mit Bedienern", "Alle"};
+        static const char* kNames[3] = {"Nur Presenter", "Mit Bediener:innen", "Alle"};
         return kNames[o < 3 ? o : 0];
     }
 
     // Bedienen on Sitzung (#573): who moves the session on between rounds.
+    // The half tile names the Bediener:innen without „Mit“.
     void _operateTile(const HubView& v, int16_t x, int16_t y, int16_t w) {
         _tileGround(x, y, w);
-        _tileText(x, y, w, x + 12, "BEDIENEN", _operateName(v.operate), _c.muted, _c.text,
+        _tileText(x, y, w, x + 12, "BEDIENEN",
+                  v.operate == 1 ? "Bediener:innen" : _operateName(v.operate), _c.muted, _c.text,
                   Act::Sheet, (uint8_t)Sheet::Operate);
     }
 
@@ -7478,7 +7480,7 @@ class HubUi {
             return _drawPage(v);
         }
         static const char* kWhat[3] = {"Hub und Presenter-Buzzer schalten weiter.",
-                                       "Dazu die Geräte mit der Rolle Bediener.",
+                                       "Dazu die Geräte mit der Rolle Bediener:in.",
                                        "Dazu jedes Gerät mit Namen."};
         char buf[32];
         int16_t x = _back();
@@ -8127,7 +8129,7 @@ class HubUi {
             _textL(kFontSmall, kPad + 44, y + 37, _stateText(d), _c.muted);
             _hit(0, y, W - kPad - 132, kRowStep, Act::Dev, i);
             bool reach = _reach(d);
-            _cmdButton(W - kPad - 124, y + 6, 124, 34, "Wieder Spieler",
+            _cmdButton(W - kPad - 124, y + 6, 124, 34, "Wieder Spieler:in",
                        reach ? Btn::Secondary : Btn::Off,
                        _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, 0, d.mac));
             y += kRowStep;
@@ -9162,7 +9164,8 @@ class HubUi {
             snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
             _textL(kFontTitle, kPad, kBodyY + 92, buf, _c.text);
             _wrap(kFontBody, kPad, kBodyY + 124, W - 2 * kPad, 22,
-                  "Die Bediener sind dran. Die Frage zeigt der Hub, sobald sie läuft.", _c.text2);
+                  "Die Bediener:innen sind dran. Die Frage zeigt der Hub, sobald sie läuft.",
+                  _c.text2);
         } else if (_cols) {
             // The question left over the time, its answers right.
             static const AaFont* const kQ[2] = {&kFontBodyBold, &kFontSmall};
@@ -10287,7 +10290,7 @@ class HubUi {
     }
 
     static const char* _roleName(const HubDev& d) {
-        return d.teacher ? "Presenter" : d.operates ? "Bediener" : "Teilnehmer";
+        return d.teacher ? "Presenter" : d.operates ? "Bediener:in" : "Teilnehmer:in";
     }
 
     // A device's role (#573): Teilnehmer, Bediener or Presenter, and Kind.
@@ -10296,7 +10299,7 @@ class HubUi {
     void _drawRole(const HubView& v) {
         const HubDev* d = _sel(v);
         if (!d) return;
-        static const char* kNames[3] = {"Teilnehmer", "Bediener", "Presenter"};
+        static const char* kNames[3] = {"Teilnehmer:in", "Bediener:in", "Presenter"};
         int16_t y = _devSheetHead(*d, "Rolle");
         const bool tutor = v.role == game::kHubRoleTutor;
         const bool reach = _reach(*d);
@@ -10333,15 +10336,15 @@ class HubUi {
         put(kPad + half + 8, "Nein", !d->kid, 0);
         const char* hint;
         if (tutor)
-            hint = "Bediener und Kind stellt der Haupt-Hub ein.";
+            hint = "Bediener:in und Kind stellt der Haupt-Hub ein.";
         else if (!inSession)
-            hint = "Bediener und Kind gibt es nur in der Sitzung.";
+            hint = "Bediener:in und Kind gibt es nur in der Sitzung.";
         else if (d->anonymous)
             hint = "Anonyme Geräte bedienen nicht.";
         else if (role == 1 && v.operate == (uint8_t)HubOperate::Teacher)
-            hint = "Bediener schalten weiter, wenn Bedienen auf „Mit Bedienern“ steht.";
+            hint = "Bediener:innen schalten weiter, wenn Bedienen auf „Mit Bediener:innen“ steht.";
         else
-            hint = "Bediener und Kind gelten bis zum Ende der Sitzung.";
+            hint = "Bediener:in und Kind gelten bis zum Ende der Sitzung.";
         _wrap(kFontSmall, kPad, y + 68, W - 2 * kPad, 18, hint, _c.muted);
     }
 

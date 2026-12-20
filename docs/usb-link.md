@@ -1245,7 +1245,7 @@ colours and pulsing), up to 6 per line:
 
 ## Roles (`caps` "role")
 
-The roles of a device for the session (#573, docs/glossary.md: Bediener,
+The roles of a device for the session (#573, docs/glossary.md: Bediener:in,
 Kind), from the bridge's `player.set` or from the hub's device card:
 
 `{"ns":"game","cmd":"role","n":7,"operator":true,"kid":false}` → `{"ns":"game","ev":"role","n":7,"operator":true,"kid":false}`

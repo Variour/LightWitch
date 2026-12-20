@@ -2,7 +2,7 @@
 // game::Tones in QuizState flags2 bits 1-2 (kState2Tones) with every state;
 // each member's GameSounds plays
 // - Alle: every cue (0, also from bridges before then),
-// - Nur Sieger: only `right` and `winner`,
+// - Nur Sieger:innen: only `right` and `winner`,
 // - Aus: none.
 // The join cue waits for the session's first state, so it follows the Töne.
 // Build and run from the repository root:

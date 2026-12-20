@@ -169,7 +169,7 @@ number that is new in every round, as in the bridge's lines.
    - Auflösung: An alle (every buzzer shows whether it was right) or Nur am
      Hub (hub and log know the right answer, the buzzers keep showing their
      own choice).
-   - Töne (owner, 2026-12-16): Nur Sieger (the default: only a device that
+   - Töne (owner, 2026-12-16): Nur Sieger:innen (the default: only a device that
      is right or wins the Schnellrunde beeps), Alle (every sound of the
      round: pressing, the last 5 s, right or wrong) or Aus. Only Bauart V2
      has a piezo; its volume is under Alle Geräte > Alle bedienen.
@@ -846,7 +846,7 @@ a tap beside the card closes it.
 |---|---|
 | Blinken | blinks yellow for a few seconds |
 | Licht aus / Licht an | switches its LEDs off and on |
-| Rolle | Teilnehmer, Bediener or Presenter (the Presenter-Buzzer), and Kind Ja or Nein. Bediener and Kind hold for the session; only the main hub sets them, a Tutor-Hub sets the Presenter. Anonymous devices do not operate ([Operators](#operators)) |
+| Rolle | Teilnehmer:in, Bediener:in or Presenter (the Presenter-Buzzer), and Kind Ja or Nein. Bediener:in and Kind hold for the session; only the main hub sets them, a Tutor-Hub sets the Presenter. Anonymous devices do not operate ([Operators](#operators)) |
 | Anonym schalten | plays anonymously in this session |
 | Lage | uses the chosen key mapping (hochkant, quer, quer links, liegend), or the round's again ("Lage: wie Runde") |
 | Rausnehmen / Reinholen | leaves the session, or joins it without a key press |
@@ -957,7 +957,7 @@ the Sitzung sheet (tap the session in the header) sets who:
 | Bedienen | Who moves the session on |
 |---|---|
 | Nur Presenter | the hub and the Presenter-Buzzer; each session starts with it |
-| Mit Bedienern | also the devices with the role Bediener |
+| Mit Bediener:innen | also the devices with the role Bediener:in (the Sitzung tile shows Bediener:innen) |
 | Alle | also every device that plays with its name |
 
 Operators act in Bereit while the hub leads its session (no laptop leads).

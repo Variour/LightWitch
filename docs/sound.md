@@ -135,12 +135,12 @@ of the session's sounds play, `QuizState.flags2` bits 1-2
 
 | Töne | What plays |
 |---|---|
-| Nur Sieger (the hub's default) | `right` and `winner` only: whoever is right or wins the race |
+| Nur Sieger:innen (the hub's default) | `right` and `winner` only: whoever is right or wins the race |
 | Alle (also from a console, which sends 0) | every sound of the table |
 | Aus | none |
 
 `join` waits for the session's first state, so a device admitted to a
-session set to Nur Sieger or Aus stays silent. Sounds from the console and
+session set to Nur Sieger:innen or Aus stays silent. Sounds from the console and
 games are not affected.
 
 ## From the console and games
