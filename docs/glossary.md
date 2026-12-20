@@ -30,6 +30,9 @@ Rules for screens, manuals, slides and pictures:
   text it is a link too.
 - Manuals count pages ("Seite 12"); a step number is page and step
   ("12.3").
+- A role or title of a person takes the gender colon: Teilnehmer:in,
+  Bediener:in, Entdecker:in, in the plural Bediener:innen, Sieger:innen
+  (owner, 2026-12-20).
 
 ## Buzzer
 
@@ -68,7 +71,7 @@ Rules for screens, manuals, slides and pictures:
 | Einstellungszeile | settings line | | the line under the Geräteleiste while the hub leads a session: Anonym, Zeit, Auflösung, Töne, each an Einstellungsfeld; it changes during the round too (owner, 2026-12-15) |
 | Einstellungsfeld | settings field | `HubUi::SetField` | one setting in a line of them: its name above, its value below, a triangle when a tap opens its Einstellungsliste; the value in amber away from the standard, a lock while it waits for the session's end. The same in Jetzt, Alle bedienen and Gerät > Mehr (owner, 2026-12-16); a field a Karte changed at its start carries a frame in the accent while its round shows (owner, 2026-12-19) |
 | Einstellungsliste | settings list | `HubUi::SetList` | what an Einstellungsfeld opens under its line: name, a tag for what it holds for („FÜR SITZUNG A“, „FÜR ALLE GERÄTE“, „FÜR WAL“), one sentence on what it says, its choices with what each means or its steps with − and +, when it takes effect |
-| Töne | sounds | `game::Tones` | the fourth field of the Einstellungszeile: Nur Sieger (from the start), Alle, Aus; which sounds the buzzers of the session play (owner, 2026-12-16) |
+| Töne | sounds | `game::Tones` | the fourth field of the Einstellungszeile: Nur Sieger:innen (from the start, „Sieger:in“ in the field), Alle, Aus; which sounds the buzzers of the session play (owner, 2026-12-16) |
 | Standard | standard | `display::HubStandards` | Lautstärke, Helligkeit or Ladeziel set under Alle bedienen for every device: sent to all in reach, stored there, given once to devices that come later; a value for one device under Mehr holds until the next standard (owner, 2026-12-16) |
 | Nach Einsatzzeit | by event time | `HubStandards::kChargeAuto` | the third Ladeziel: the hub picks 80 % or voll per device from „Wie lange läuft es noch?“ and what a charge to 80 % lasts on it, with 20 % reserve (owner, 2026-12-16) |
 | Antwortfeld | answer field | `HubUi::Field` | in a round in Jetzt one per answer around the ring, as on the cross: key, count and the figures of those who chose it; all the same size while empty, each grows away from the ring as figures line up in it, „+x“ in its last place when full (owner, 2026-12-16); a Zufallsfrage's field also carries its answer, across the width up and down, beside the ring right and left (owner, 2026-12-17); a closed Abstimmung shows Ergebnisbalken in their place |
@@ -79,7 +82,7 @@ Rules for screens, manuals, slides and pictures:
 | Nochmal | again | | starts the round that ran last once more |
 | Weiter | next | | after a round: the console's next step, the Ablauf's next Karte (named on the button), the Zufallsquiz's next question, else back to the pause; in the hub's own session on Play |
 | Auflösen | resolve | | closes a Quizfrage with every right answer marked, from the first one on (owner, 2026-12-19); „Auflösen, nur am Hub“ where Auflösung is Nur am Hub |
-| Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
+| Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener:in's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
 | Zone | zone | `display::Zone`, `display::ZoneLayout` | one of the three parts of the screen under the Kopfzeile, always on screen: Geräte, Jetzt, Ablauf from top to bottom (owner, 2026-12-19, in place of the tabs Sitzung, Ablauf, Geräte); a tap makes a zone groß and the other two schmal; each in its own blue |
 | Geräte | devices zone | `Zone::Devices` | the top zone: schmal the Geräteleiste, groß every device as a tile with „Alle Geräte“ |
 | Jetzt | now zone | `Zone::Now` | the middle zone: the settings line, the round running or the pause, Aktion wählen, the Presenter-Zeile; only a round's start makes it groß by itself (owner, 2026-12-19) |
@@ -199,11 +202,11 @@ examples fill gaps and serve demos.
 | Gruppe | group | | a class or team that gets each catalog question once |
 | Spielleitung | presenter | | the person who runs the session |
 | Spieler | player | `player` | a person with a buzzer in the session |
-| Rolle | role | | what a device does in the session: Teilnehmer, Bediener or Presenter-Buzzer; set on its card at the hub (#573) |
-| Teilnehmer | participant | | the role of a Spieler who plays and answers; the default |
-| Bediener | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
+| Rolle | role | | what a device does in the session: Teilnehmer:in, Bediener:in or Presenter-Buzzer; set on its card at the hub (#573) |
+| Teilnehmer:in | participant | | the role of a Spieler who plays and answers; the default |
+| Bediener:in | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
-| Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bedienern, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
+| Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
 | Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |

@@ -234,7 +234,7 @@ The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
 | Bit | Name | PR |
 |---|---|---|
 | 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
-| 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger, 2 Aus (3 reads as Alle) | |
+| 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger:innen, 2 Aus (3 reads as Alle) | |
 | 3 | `multi`: a closed `choice` with several right answers; `correct` is a mask, bit v − 1 for the answer value v | |
 | 4-7 | free | |
 
