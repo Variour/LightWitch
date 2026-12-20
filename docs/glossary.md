@@ -33,6 +33,8 @@ Rules for screens, manuals, slides and pictures:
 - A role or title of a person takes the gender colon: Teilnehmer:in,
   Bediener:in, Entdecker:in, in the plural Bediener:innen, Sieger:innen
   (owner, 2026-12-20).
+- Running text names people without a gendered noun: alle, niemand,
+  Teilnehmende, Mitspielende, Personen (owner, 2026-12-20).
 
 ## Buzzer
 
