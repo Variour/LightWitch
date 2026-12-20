@@ -76,7 +76,8 @@ restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzei
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
 ([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
 open the gear is amber, also for the sheets opened from there (Funknetz,
-Name, Rolle). The cross or the island again closes them.
+Name, Rolle), and they start right under the amber band, without the
+Geräteleiste. The cross or the island again closes them.
 
 ### Querformat
 
@@ -92,10 +93,13 @@ schmal Geräte 40 px, Jetzt 56 and Ablauf 66 high:
 | Jetzt | two columns: at the left the settings line as 2 × 2 fields, the state in words and the buttons; at the right the round with its Antwortfelder around the ring, between rounds the ring, Zuletzt and "Sitzung". The Presenter-Zeile spans both at the bottom |
 | Ablauf | the Zeitstrahl at the left with the cards in full height, at the right a column with the moves of the picked Karte, "Nochmal als Nächstes" for a past round, else "+ Zufallsfrage", "+ Eigene Frage" and the Kategorien; Play at its foot, as wide as the column |
 
-Play stands at the bottom right in Querformat, schmal and groß. A Blatt
-taller than the screen (Einstellungen, Aktion wählen, the Kartenblatt)
-moves with a swipe up or down, a bar at the right edge shows where it
-stands. The field lists open over the whole screen.
+Play stands at the bottom right in Querformat, schmal and groß. Every
+Blatt fits on one page (owner, 2026-12-20): it starts right under the
+header, without the Geräteleiste, and uses the width. Where the Hochformat
+rows do not fit under each other, the Blatt sets them side by side or in
+two columns (Einstellungen, Akku, Aktion wählen, the Kartenblatt), Alle
+Geräte and Wer fehlt list the devices in two columns, a long list pages
+with "Seite 1/2". The field lists open over the whole screen.
 
 Modes ([glossary](glossary.md), "Modes"): Direkt is the hub without a
 program on the cable, or a session the hub leads; with a program it is the

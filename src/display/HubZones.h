@@ -74,10 +74,6 @@ inline int8_t swipeStep(int16_t dx, int16_t dy) {
     return dx < 0 ? 1 : -1;
 }
 
-// The same up or down (a sheet taller than the screen): +1 a page on (the
-// finger went up), -1 a page back, 0 none.
-inline int8_t swipeStepV(int16_t dx, int16_t dy) { return swipeStep(dy, dx); }
-
 // The Zeitstrahl in a row of viewW px (owner, 2026-12-19): past rounds as
 // small cards at the left, the Jetzt-Marke, then the steps that come. It
 // shows from a shift in px: at first the Marke with up to kPastShown past

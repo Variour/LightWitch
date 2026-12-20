@@ -6,8 +6,7 @@
 // - Landscape (Ausrichtung Querformat, 480 x 320): schmal Geräte 40, Jetzt
 //   56, Ablauf 66; groß Jetzt 180, Geräte 164, Ablauf 190.
 // - A change glides: halfway between the two layouts, at its end the new one.
-// - A swipe is 30 px sideways and more sideways than up or down; on a
-//   sheet taller than the screen the same up or down.
+// - A swipe is 30 px sideways and more sideways than up or down.
 // - The Zeitstrahl starts at the Jetzt-Marke with three past rounds; a
 //   swipe moves it a page, older rounds lie left, later steps right; a
 //   chosen step comes whole into view.
@@ -65,11 +64,6 @@ int main() {
     assert(swipeStep(-29, 0) == 0);
     assert(swipeStep(-40, 30) == 0);  // too steep
     assert(swipeStep(-60, 30) == 1);
-    // Up or down on a tall sheet: the finger up shows what lies below.
-    assert(swipeStepV(5, -40) == 1);
-    assert(swipeStepV(-10, 40) == -1);
-    assert(swipeStepV(0, -29) == 0);
-    assert(swipeStepV(30, -40) == 0);  // too sideways
 
     // Zeitstrahl, Ablauf groß: 2 past rounds, 8 steps.
     Timeline t;

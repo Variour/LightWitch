@@ -100,23 +100,40 @@ class RowCanvas : public GFXcanvas16 {
         _y1 = y1 > (int16_t)height() ? (int16_t)height() : y1;
     }
 
+    // The rows a drawing reaches before the view moves it, rows[y] = 1, in
+    // a fill not in the colour ground (HubUi::_sheetFit); nullptr for none.
+    void mark(uint8_t* r, int16_t n, uint16_t ground) {
+        _rows = r;
+        _rowsN = n;
+        _ground = ground;
+    }
+    void marked(int16_t y, int16_t h) {
+        if (!_rows) return;
+        if (h < 0) y = (int16_t)(y + h + 1), h = (int16_t)-h;
+        for (int16_t r = y < 0 ? 0 : y; r < y + h && r < _rowsN; r++) _rows[r] = 1;
+    }
+
     void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+        marked(y, 1);
         x = (int16_t)(x + _ox);
         y = (int16_t)(y + _oy);
         if (x < _x0 || y < _y0 || x >= _x1 || y >= _y1) return;
         GFXcanvas16::drawPixel(x, y, panel565(color));
     }
     void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override {
+        marked(y, h);
         int16_t w = 1;
         if (_clip(x, y, w, h)) GFXcanvas16::drawFastVLine(x, y, h, panel565(color));
     }
     void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override {
+        marked(y, 1);
         int16_t h = 1;
         if (_clip(x, y, w, h)) GFXcanvas16::drawFastHLine(x, y, w, panel565(color));
     }
     void fillScreen(uint16_t color) override { GFXcanvas16::fillScreen(panel565(color)); }
 
     void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
+        if (color != _ground) marked(y, h);
         uint16_t* buf = getBuffer();
         // Through drawFastVLine, which swaps.
         if (!buf || getRotation() != 0) return GFXcanvas16::fillRect(x, y, w, h, color);
@@ -131,6 +148,9 @@ class RowCanvas : public GFXcanvas16 {
 
    private:
     int16_t _ox = 0, _oy = 0, _x0 = 0, _y0 = 0, _x1 = 0, _y1 = 0;
+    uint8_t* _rows = nullptr;
+    int16_t _rowsN = 0;
+    uint16_t _ground = 0;
 
     // Moves the box by the view and cuts it to the view; false when nothing
     // is left.
@@ -1136,13 +1156,9 @@ class HubUi {
                 const Swipe held = _heldKind;
                 _heldKind = Swipe::None;
                 if (held == Swipe::None) continue;
-                const int8_t step = swipeStep(e.x, e.y), down = swipeStepV(e.x, e.y);
-                if (step || (down && _scrollAt(_heldX, _heldY))) {
+                if (const int8_t step = swipeStep(e.x, e.y)) {
                     _lastInput = now;
-                    if (step && held != Swipe::Sheet)
-                        _swipe(held, step);
-                    else
-                        _swipe(Swipe::Sheet, down);
+                    _swipe(held, step);
                     _dirty = true;
                     continue;
                 }
@@ -2045,8 +2061,8 @@ class HubUi {
         _text.setView(ox, oy, x0, y0, x1, y1);
     }
     void _fullView() { _view(0, 0, 0, 0, W, H); }
-    // The height a layout counts with: the screen's, or kHeight for a sheet
-    // (_drawSheetScrolled).
+    // The height a layout counts with: the screen's, or a sheet's
+    // (_drawSheetPage).
     static void _layoutH(int16_t h) {
         H = h;
         kTabY = (int16_t)(H - kTabH);
@@ -2061,12 +2077,15 @@ class HubUi {
     // picture (ring and fields, bars, list). A page draws each column as if
     // the screen were that column wide, from kBodyY down to _tabY; in
     // Hochformat both calls leave the one column as it is.
+    // A sheet in Querformat splits the same way under its title (top and
+    // bottom: where the line between the columns starts and ends, 0 = _tabY).
     static constexpr int16_t kColL = 232;
     bool _cols = false;
-    int16_t _colVy = 0, _colY0 = 0, _colY1 = 0, _colTab = 0;
-    void _colsBegin() {
+    int16_t _colVy = 0, _colY0 = 0, _colY1 = 0, _colTab = 0, _colTop = kBodyY;
+    void _colsBegin(int16_t top = kBodyY, int16_t bottom = 0) {
         _cols = true;
-        _colVy = _vy, _colY0 = _v0y, _colY1 = _v1y, _colTab = _tabY;
+        _colVy = _vy, _colY0 = _v0y, _colY1 = _v1y, _colTab = bottom ? bottom : _tabY;
+        _colTop = top;
         _colLeft();
     }
     void _colWidth(int16_t w) {
@@ -2082,7 +2101,7 @@ class HubUi {
         if (!_cols) return;
         _colWidth((int16_t)(_sw - kColL));
         _view(kColL, _colVy, kColL, _colY0, _sw, _colY1);
-        _vline(0, (int16_t)(kBodyY + 6), (int16_t)(_colTab - kBodyY - 12), _c.line);
+        _vline(0, (int16_t)(_colTop + 6), (int16_t)(_colTab - _colTop - 12), _c.line);
     }
     void _colsEnd() {
         if (!_cols) return;
@@ -2091,51 +2110,181 @@ class HubUi {
         _view(0, _colVy, 0, _colY0, _sw, _colY1);
     }
 
-    // ── Sheets taller than the screen (owner, 2026-12-19: Querformat) ───────
-    // A sheet keeps its Hochformat layout, kHeight rows high. Where its
-    // content reaches below the screen, a swipe up or down moves it by a
-    // page; a bar at the right edge shows where it stands. _sheetEnd is the
-    // lowest row a hit or a line of text took while drawing.
-    static constexpr int16_t kDescent = 6;  // below a text's baseline
-    int16_t _sheetEnd = 0;
-    int16_t _sheetScroll = 0, _sheetMax = 0;
-    uint16_t _scrollFor = 0xFFFF;  // the sheet _sheetScroll belongs to (_scrollKey)
-    void _reached(int16_t bottom) {
-        if (bottom > _sheetEnd) _sheetEnd = bottom;
-    }
-    uint16_t _scrollKey() const {
-        return (uint16_t)((uint8_t)_sheet | (_setsPage << 8) | ((_depth & 0x0F) << 12));
-    }
-    void _scrollSheet(int8_t step) {
-        const int16_t page = (int16_t)(H - kHeadH - 40);
-        int32_t s = _sheetScroll + (int32_t)step * page;
-        _sheetScroll = (int16_t)_clamp(s, 0, _sheetMax);
-    }
-    // The sheet at its scroll, kHeight high; slide (0 = none) is how far it
-    // still is above its place while it drops in.
-    void _drawSheetScrolled(const HubView& v, bool sets, int16_t slide) {
-        const int16_t screenH = H;
-        if (_scrollFor != _scrollKey()) _scrollFor = _scrollKey(), _sheetScroll = 0;
-        const int16_t oy = (int16_t)(slide - _sheetScroll);
-        _layoutH(HubBoard::kHeight);
-        _view(0, oy, 0, kHeadH, W, screenH);
-        if (slide) _fill(0, kHeadH, W, H - kHeadH, _c.bg);
-        _sheetEnd = 0;
+    // ── Sheets on one page (owner, 2026-12-20: "Querformat erfordert
+    // Scrollen ..., das müsste auch alles auf eine Seite angepasst werden") ─
+    // A sheet shows whole. In Hochformat it fills the screen as laid out. In
+    // Querformat it takes the first layout that fits (_sheetFit): the
+    // screen's width; else its Hochformat rows in two columns half as wide,
+    // as in a newspaper: down the left column and on at the top of the right
+    // one, the break in a gap between two rows (_sheetBreak). Above the
+    // columns the band (Geräteleiste, title, cross) keeps the screen's width.
+    // A column layout less than kHeight high pulls up the rows that hang from
+    // the bottom. A dry run (_sheetRows) draws nothing and marks the rows the
+    // sheet takes; where rows slide onto each other it marks fewer.
+    static constexpr int16_t kFitRows = HubBoard::kHeight + 8, kFitStep = 40;
+    uint8_t _rows[kFitRows] = {};
+    struct SheetFit {
+        int16_t w, h;   // the layout's width and height
+        int16_t band;   // the columns start here, under the title
+        int16_t a, b;   // the left column ends at a, the right one starts with b (0: none)
+        int16_t first;  // the first row in the columns
+    };
+    // The rows the sheet takes at width w and layout height h (_rows).
+    void _sheetRows(const HubView& v, bool sets, int16_t w, int16_t h) {
+        memset(_rows, 0, sizeof(_rows));
+        _colWidth(w);
+        _layoutH(h);
+        _view(0, 0, 0, 0, 0, 0);
+        _frame->mark(_rows, kFitRows, _c.bg);
         _drawSheet(v, sets);
-        const int16_t end = _sheetEnd;
+        _frame->mark(nullptr, 0, 0);
+    }
+    // Of those from row top down: how many; first and end (one past the
+    // last) through the references.
+    int16_t _rowsFrom(int16_t top, int16_t& first, int16_t& end) const {
+        int16_t n = 0;
+        first = end = 0;
+        for (int16_t y = top; y < kFitRows; y++) {
+            if (!_rows[y]) continue;
+            if (!first) first = y;
+            end = (int16_t)(y + 1);
+            n++;
+        }
+        return n;
+    }
+    // The band ends at the first free row under the title.
+    int16_t _bandEnd() const {
+        int16_t y = kBodyY + 40;
+        while (y < kFitRows && _rows[y]) y++;
+        return y;
+    }
+    // The gap for the break: rows [first, end) on screen rows first to
+    // bottom. The left column ends at a, the right one starts with b at
+    // first. Of the gaps that fit, the lowest at least kBreakGap high, else
+    // the lowest.
+    bool _sheetBreak(int16_t first, int16_t end, int16_t bottom, int16_t& a, int16_t& b) const {
+        static constexpr int16_t kBreakGap = 8;
+        int16_t fit[2] = {}, fitEnd[2] = {}, low = 0, lowEnd = 0;  // fit[1]: kBreakGap high
+        for (int16_t y = first; y < end;) {
+            if (_rows[y]) {
+                y++;
+                continue;
+            }
+            int16_t g = y;
+            while (g < end && !_rows[g]) g++;
+            if (y <= bottom) {
+                low = y, lowEnd = g;
+                if (end - g <= bottom - first) {
+                    fit[0] = y, fitEnd[0] = g;
+                    if (g - y >= kBreakGap) fit[1] = y, fitEnd[1] = g;
+                }
+            }
+            y = g;
+        }
+        const uint8_t i = fit[1] ? 1 : 0;
+        a = fit[i] ? fit[i] : low;
+        b = fit[i] ? fitEnd[i] : lowEnd;
+        return fit[i] != 0;
+    }
+    // Sheets that lay themselves out for the screen they get.
+    bool _ownFit() const {
+        switch (_sheet) {
+            case Sheet::RoundPick:
+            case Sheet::PlanPick:
+            case Sheet::Device:
+            case Sheet::Settings:
+            case Sheet::Info:
+            case Sheet::DevAll:
+            case Sheet::DevAllOps:
+            case Sheet::Power:
+            case Sheet::Keyboard:
+            case Sheet::Console:
+            case Sheet::Quiz:
+            case Sheet::TeacherKeys:
+            case Sheet::Lage:
+            case Sheet::Join:
+            case Sheet::Pair:
+            case Sheet::Missing:
+            case Sheet::Sessions:
+            case Sheet::Teachers:
+                return true;
+            default:
+                return false;
+        }
+    }
+    SheetFit _sheetFit(const HubView& v, bool sets) {
+        const int16_t screenH = (int16_t)(_board.height() + _sheetShift),
+                      bottom = (int16_t)(screenH - 4);
+        if (_ownFit() || v.laptopGoneS || v.keyInLen || v.keyInDone)
+            return {_sw, screenH, 0, 0, 0, 0};
+        const int16_t band = kBodyY + 40;
+        int16_t first, end;
+        // The screen's width, at Hochformat height and at the screen's.
+        _sheetRows(v, sets, _sw, HubBoard::kHeight);
+        const int16_t all = _rowsFrom(band, first, end);
+        if (end <= bottom) return {_sw, HubBoard::kHeight, 0, 0, 0, first};
+        _sheetRows(v, sets, _sw, screenH);
+        if (_rowsFrom(band, first, end) == all && end <= bottom)
+            return {_sw, screenH, 0, 0, 0, first};
+        // Two columns, the layout lower step by step while no rows overlap.
+        const int16_t cw = (int16_t)(_sw / 2);
+        SheetFit best = {cw, HubBoard::kHeight, 0, 0, 0, 0};
+        int16_t ref = -1;
+        for (int16_t h = HubBoard::kHeight; h > screenH; h = (int16_t)(h - kFitStep)) {
+            _sheetRows(v, sets, cw, h);
+            const int16_t top = _bandEnd();
+            const int16_t n = _rowsFrom(top, first, end);
+            if (ref < 0)
+                ref = n;
+            else if (n != ref)
+                break;
+            int16_t a, b;
+            const bool fits = _sheetBreak(first, end, bottom, a, b);
+            if (fits || h == HubBoard::kHeight) best = {cw, h, top, a, b, first};
+            if (fits) break;
+        }
+        return best;
+    }
+    // The sheet, whole; slide (0 = none) is how far it still is above its
+    // place while it drops in. Without the Geräteleiste it starts under the
+    // header (_sheetShift): in Querformat and under the Einstellungen band,
+    // save under a banner.
+    int16_t _sheetShift = 0;
+    void _drawSheetPage(const HubView& v, bool sets, int16_t slide) {
+        const int16_t screenW = _sw, screenH = (int16_t)_board.height();
+        const bool banner = v.helpCount || (v.call && v.callNo != _callSeen);
+        _sheetShift = !banner && (_land || sets) ? kStripH : 0;
+        const int16_t oy = (int16_t)(slide - _sheetShift);
+        // While it drops in, its ground moves with it over the zones.
+        if (slide) {
+            _view(0, oy, 0, kHeadH, screenW, screenH);
+            _fill(0, (int16_t)(kHeadH + _sheetShift), screenW, (int16_t)(screenH - kHeadH), _c.bg);
+        }
+        const SheetFit f = _land ? _sheetFit(v, sets)
+                                 : SheetFit{screenW, (int16_t)(screenH + _sheetShift), 0, 0, 0, 0};
+        _colWidth(screenW);
+        _layoutH(f.h);
+        if (!f.a) {
+            _view(0, oy, 0, kHeadH, screenW, screenH);
+            _drawSheet(v, sets);
+        } else {
+            const int16_t cw = f.w, top = (int16_t)(f.band + oy);
+            _view(0, oy, 0, kHeadH, screenW, top);
+            _drawSheet(v, sets);
+            _colWidth(cw);
+            _view(0, oy, 0, top, cw, (int16_t)(f.a + oy));
+            _drawSheet(v, sets);
+            const int16_t ry = (int16_t)(f.first + oy);
+            _view(cw, (int16_t)(ry - f.b), cw, ry, screenW, screenH);
+            _drawSheet(v, sets);
+            _colWidth(screenW);
+            _fullView();
+            _vline(cw, (int16_t)(top + 4), (int16_t)(screenH - top - 10), _c.line);
+        }
         _layoutH(screenH);
         _fullView();
-        _sheetMax = (int16_t)(end > H ? end + kPad - H : 0);
-        if (_sheetScroll > _sheetMax) _sheetScroll = _sheetMax, _dirty = true;
-        if (!_sheetMax || slide) return;
-        _swipeArea(0, kHeadH, W, (int16_t)(H - kHeadH), Swipe::Sheet);
-        // The bar: the screen's share of the sheet, at its place.
-        const int16_t top = kHeadH + 6, track = (int16_t)(H - 6 - top),
-                      all = (int16_t)(end + kPad - kHeadH);
-        const int16_t len = (int16_t)((int32_t)track * (H - kHeadH) / all);
-        const int16_t at = (int16_t)(top + (int32_t)(track - len) * _sheetScroll / _sheetMax);
-        _fill((int16_t)(W - 5), top, 3, track, _c.line);
-        _fill((int16_t)(W - 5), at, 3, len, _c.text2);
+        if (sets && _sheetShift) _fill(0, kHeadH - kLine, screenW, 4 + kLine, _c.accent);
+        _sheetShift = 0;
     }
 
     // Ausrichtung (Einstellungen > Anzeige): the panel, the screen's size and
@@ -2147,7 +2296,6 @@ class HubUi {
         _layoutH((int16_t)_board.height());
         _frame = _canvas[land ? 1 : 0];
         _text.begin(_px, W, H);
-        _sheetScroll = 0;
         _fullView();
         _refreshY = 0;
         _pushAll = true;
@@ -2155,6 +2303,7 @@ class HubUi {
     }
 
     void _blend(int16_t x, int16_t y, uint16_t c, uint8_t a /*0-16*/) {
+        _frame->marked(y, 1);
         x = (int16_t)(x + _vx);
         y = (int16_t)(y + _vy);
         if (a == 0 || x < _v0x || y < _v0y || x >= _v1x || y >= _v1y) return;
@@ -2486,23 +2635,38 @@ class HubUi {
     // ── Text ─────────────────────────────────────────────────────────────────
     int16_t _textL(const AaFont& f, int16_t x, int16_t y, const char* s, uint16_t c,
                    int8_t tr = 0) {
-        _reached((int16_t)(y + kDescent));
+        _frame->marked((int16_t)(y - f.ascent), (int16_t)(f.ascent + f.descent));
         return _text.draw(f, x, y, s, c, tr);
     }
     void _textR(const AaFont& f, int16_t xr, int16_t y, const char* s, uint16_t c, int8_t tr = 0) {
-        _reached((int16_t)(y + kDescent));
+        _frame->marked((int16_t)(y - f.ascent), (int16_t)(f.ascent + f.descent));
         _text.draw(f, xr - AaText::width(f, s, tr), y, s, c, tr);
     }
     void _textC(const AaFont& f, int16_t xc, int16_t y, const char* s, uint16_t c, int8_t tr = 0) {
-        _reached((int16_t)(y + kDescent));
+        _frame->marked((int16_t)(y - f.ascent), (int16_t)(f.ascent + f.descent));
         _text.draw(f, xc - AaText::width(f, s, tr) / 2, y, s, c, tr);
     }
     static int16_t _w(const AaFont& f, const char* s, int8_t tr = 0) {
         return AaText::width(f, s, tr);
     }
-    // Section label: caps, tracked, muted (as on the console).
+    // Section label: caps, tracked, muted (as on the console). A sheet's
+    // column breaks after the row under it (_sheetBreak), not between.
     int16_t _label(int16_t x, int16_t y, const char* s, uint16_t c = _c.muted) {
+        _frame->marked(y, kLabelGap);
         return _textL(kFontLabel, x, y, s, c, 1);
+    }
+    static constexpr int16_t kLabelGap = 10;
+    // A label with its note at the right. Where both do not fit (a column in
+    // Querformat) the note stands at under, below the row; returns how much
+    // lower the next row then starts.
+    int16_t _labelNote(int16_t y, const char* s, const char* note, int16_t under) {
+        const int16_t lw = _label(kPad, y, s);
+        if (lw + 12 + _w(kFontSmall, note) <= W - 2 * kPad) {
+            _textR(kFontSmall, W - kPad, y, note, _c.muted);
+            return 0;
+        }
+        _textL(kFontSmall, kPad, under, note, _c.muted);
+        return 18;
     }
 
     // Greedy word wrap; returns the baseline after the last line.
@@ -2651,7 +2815,6 @@ class HubUi {
     // A tap area in the view, kept on the screen as far as the view shows
     // it; one the view hides lands in _hitAside (callers fill it all the same).
     Hit* _hit(int16_t x, int16_t y, int16_t w, int16_t h, Act act, uint8_t a = 0) {
-        _reached((int16_t)(y + h));
         int32_t x0 = x + _vx, y0 = y + _vy, x1 = x0 + w, y1 = y0 + h;
         if (x0 < _v0x) x0 = _v0x;
         if (y0 < _v0y) y0 = _v0y;
@@ -3000,13 +3163,13 @@ class HubUi {
             const int32_t t = ZoneLayout::ease(_now - _slideAt, kZoneMs);
             off = (int16_t)(-(int32_t)(H - kHeadH) * (256 - t) / 256);
         }
-        _drawSheetScrolled(v, sets, off);
+        _drawSheetPage(v, sets, off);
     }
 
     // A sheet over the zones in today's frame: the Geräteleiste under the
     // header, the sheet down to the bottom.
     void _drawSheet(const HubView& v, bool sets) {
-        if (!_drawBanner(v, sets)) _drawStrip(v, kStripY, kStripH, false);
+        if (!_drawBanner(v, sets) && !_sheetShift) _drawStrip(v, kStripY, kStripH, false);
         _tabY = H;
         if (v.laptopGoneS) return _drawLaptopGone(v);
         if (v.keyInLen || v.keyInDone) return _drawKeyIn(v);
@@ -3147,7 +3310,9 @@ class HubUi {
 
     // Einstellungen hang from the gear: an amber band under the header in
     // place of the strip, the tabs give way (owner, 2026-12-15).
-    void _drawSettingsTop() { _fill(0, kHeadH - kLine, W, 4 + kLine, _c.accent); }
+    void _drawSettingsTop() {
+        if (!_sheetShift) _fill(0, kHeadH - kLine, W, 4 + kLine, _c.accent);
+    }
 
     // ── Zonen (owner, 2026-12-19, docs/hub.md "Zonen") ───────────────────────
     // Under the header Geräte, Jetzt and Ablauf, all three always in sight:
@@ -3485,7 +3650,7 @@ class HubUi {
     // Geräte groß and the Zeitstrahl page sideways. A touch that starts on
     // one waits for its release: sideways far enough it pages
     // (swipeStep), else it is the tap at its start.
-    enum class Swipe : uint8_t { None, Devices, Flow, AllList, Strip, Sheet };
+    enum class Swipe : uint8_t { None, Devices, Flow, AllList, Strip };
     struct SwipeArea {
         int16_t x, y, w, h;
         Swipe kind;
@@ -3516,16 +3681,6 @@ class HubUi {
         }
         return Swipe::None;
     }
-    // A sheet that scrolls (Swipe::Sheet) under the point, below any
-    // sideways swipe there.
-    bool _scrollAt(int16_t x, int16_t y) const {
-        for (uint8_t i = 0; i < _swipeCount; i++) {
-            const SwipeArea& s = _swipes[i];
-            if (s.kind == Swipe::Sheet && x >= s.x && y >= s.y && x < s.x + s.w && y < s.y + s.h)
-                return true;
-        }
-        return false;
-    }
     void _swipe(Swipe kind, int8_t step) {
         if (kind == Swipe::Devices) {
             const int32_t p = (int32_t)_devPage + step;
@@ -3539,8 +3694,6 @@ class HubUi {
         } else if (kind == Swipe::Strip) {
             const int32_t p = (int32_t)_stripPage + step;
             if (p >= 0 && p < _stripPages) _stripPage = (uint16_t)p;
-        } else if (kind == Swipe::Sheet) {
-            _scrollSheet(step);
         }
     }
 
@@ -4610,7 +4763,9 @@ class HubUi {
             {"am Kabel", HubDev::State::Charging, 0},
             {"gerade geöffnet", HubDev::State::Playing, 6},
         };
-        const int16_t colW = 128, t = 26, step = 50;
+        // In Querformat half the width each.
+        const int16_t colW = W > HubBoard::kWidth ? (int16_t)((W - 2 * kPad) / 2) : 128, t = 26,
+                      step = 50;
         for (uint8_t i = 0; i < sizeof(kSamples) / sizeof(kSamples[0]); i++) {
             const Sample& s = kSamples[i];
             HubDev d{};
@@ -4638,7 +4793,7 @@ class HubUi {
     void _title(const char* s, bool close) {
         _textL(kFontTitle, kPad, kBodyY + 36, s, _c.text);
         if (close) {
-            int16_t x = W - kPad - 36, y = kBodyY + 10;
+            int16_t x = _sw - kPad - 36, y = kBodyY + 10;
             bool down = _pressed(x - 8, y - 6, 52, 44);
             _frame->fillRoundRect(x, y, 36, 32, kRadius, down ? _c.line2 : _c.line);
             _stroke(x + 11, y + 9, x + 25, y + 23, 2.6f, _c.text);
@@ -5391,16 +5546,24 @@ class HubUi {
     void _randomRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
                     bool add = false) {
         static const char* kLevel[3] = {"Kinder", "Normal", "Hardcore"};
-        const int16_t lw = 146;
+        // Two parts side by side; in a narrow column one above the other
+        // (Querformat), the Katalog below.
+        const bool stack = w < 240;
+        const int16_t lw = stack ? w : 146, lh = stack ? (int16_t)(h / 2) : h;
+        const int16_t cx = stack ? x : (int16_t)(x + lw), cy = stack ? (int16_t)(y + lh) : y,
+                      cw = (int16_t)(x + w - cx), ch = (int16_t)(y + h - cy);
         const bool ok = v.quizState == 2 && !v.console;
-        const bool down = ok && _pressed(x, y, lw, h);
+        const bool down = ok && _pressed(x, y, lw, lh);
         _frame->fillRoundRect(x, y, w, h, kRadius, _c.panel);
-        _frame->fillRoundRect(x, y, lw, h, kRadius, down ? _c.line2 : _c.line);
-        _fill(x + lw - kRadius, y, kRadius, h, down ? _c.line2 : _c.line);
+        _frame->fillRoundRect(x, y, lw, lh, kRadius, down ? _c.line2 : _c.line);
+        if (stack)
+            _fill(x, y + lh - kRadius, lw, kRadius, down ? _c.line2 : _c.line);
+        else
+            _fill(x + lw - kRadius, y, kRadius, h, down ? _c.line2 : _c.line);
         const uint16_t ink = ok ? _c.text : _c.grey;
-        _kindGlyph(kHubPlanRandom, x + 20, y + h / 2, ink, down ? _c.line2 : _c.line);
-        _textL(kFontLabel, x + 38, y + h / 2 - 1, "Zufallsfrage", ink);
-        _textL(kFontSmall, x + 38, y + h / 2 + 15, "aus dem Katalog", ok ? _c.text2 : _c.grey);
+        _kindGlyph(kHubPlanRandom, x + 20, y + lh / 2, ink, down ? _c.line2 : _c.line);
+        _textL(kFontLabel, x + 38, y + lh / 2 - 1, "Zufallsfrage", ink);
+        _textL(kFontSmall, x + 38, y + lh / 2 + 15, "aus dem Katalog", ok ? _c.text2 : _c.grey);
         char cat[40];
         const char* name = v.quizAll.name;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
@@ -5410,17 +5573,17 @@ class HubUi {
                 : v.quizState == 1 ? "Katalog lädt"
                                    : "Kein Katalog",
                 sizeof(cat));
-        _fitText(kFontLabel, cat, w - lw - 10 - 40);
-        _textL(kFontLabel, x + lw + 10, y + h / 2 - 2, cat, _c.text);
+        _fitText(kFontLabel, cat, cw - 10 - 40);
+        _textL(kFontLabel, cx + 10, cy + ch / 2 - 2, cat, _c.text);
         if (v.quizState == 2)
-            _textL(kFontSmall, x + lw + 10, y + h / 2 + 14, kLevel[v.quizLevel % 3], _c.accent);
-        _rowButton(x + w - 5, y + h / 2, RowIcon::Pencil, false);
+            _textL(kFontSmall, cx + 10, cy + ch / 2 + 14, kLevel[v.quizLevel % 3], _c.accent);
+        _rowButton(x + w - 5, cy + ch / 2, RowIcon::Pencil, false);
         if (ok) {
-            Hit* hh = _hit(x, y, lw, h, Act::Cmd);
+            Hit* hh = _hit(x, y, lw, lh, Act::Cmd);
             if (hh)
                 hh->cmd = add ? _planCmd(kHubPlanRandom) : _cmd(HubCmd::Kind::QuizStart, v.quizCat);
         }
-        _hit(x + lw, y, w - lw, h, Act::Sheet, (uint8_t)Sheet::Quiz);
+        _hit(cx, cy, cw, ch, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
 
     // The Kategorien over the page, below the settings line; a start closes
@@ -5465,19 +5628,34 @@ class HubUi {
         if (add) _cardSets(kPad, py + 44, W - 2 * kPad, 38);
         const int16_t gap = 6, tw = (W - 2 * kPad - gap) / 2;
         const int16_t rowH = 42, y = py + (add ? 88 : 44);
-        const int16_t bottom = _tabY - 8 - rowH - gap;
-        // Owner, 2026-12-19: the Kachel Frage gets the room, Skala and Hot
-        // Button stay flat below it.
-        int16_t th = 48, fh = (int16_t)(bottom - y - gap - th);
-        if (fh > kQuestionTileH) {
-            th += fh - kQuestionTileH;
-            fh = kQuestionTileH;
+        if (W > HubBoard::kWidth) {
+            // Querformat (owner, 2026-12-20: all on one page): the Kachel
+            // Frage at the left, Skala, Hot Button and the Zufallsfrage one
+            // above the other at the right.
+            const int16_t fw = 276, rx = kPad + fw + gap, rw = (int16_t)(W - kPad - rx);
+            const int16_t h = (int16_t)(_tabY - 8 - y), rh = 70;
+            const int16_t th = (int16_t)((h - rh - 2 * gap) / 2);
+            _questionTile(v, kPad, y, fw, h, add);
+            for (uint8_t i = 2; i < 4; i++)
+                _catTile(v, i, rx, (int16_t)(y + (i - 2) * (th + gap)), rw, th, add);
+            _randomRow(v, rx, (int16_t)(_tabY - 8 - rh), rw, rh, add);
+        } else {
+            // Owner, 2026-12-19: the Kachel Frage gets the room, Skala and
+            // Hot Button stay flat below it.
+            const int16_t bottom = _tabY - 8 - rowH - gap;
+            int16_t th = 48, fh = (int16_t)(bottom - y - gap - th);
+            if (fh > kQuestionTileH) {
+                th += fh - kQuestionTileH;
+                fh = kQuestionTileH;
+            }
+            _questionTile(v, kPad, y, W - 2 * kPad, fh, add);
+            for (uint8_t i = 2; i < 4; i++)
+                _catTile(v, i, kPad + (i % 2) * (tw + gap), y + fh + gap, tw, th, add);
+            _randomRow(v, kPad, _tabY - 8 - rowH, W - 2 * kPad, rowH, add);
         }
-        _questionTile(v, kPad, y, W - 2 * kPad, fh, add);
-        for (uint8_t i = 2; i < 4; i++)
-            _catTile(v, i, kPad + (i % 2) * (tw + gap), y + fh + gap, tw, th, add);
-        _randomRow(v, kPad, _tabY - 8 - rowH, W - 2 * kPad, rowH, add);
-        if (add) _cardList(py + 44 + 38 - 2);
+        // In Querformat the list opens from the top, as in Jetzt.
+        if (add)
+            _cardList(W > HubBoard::kWidth ? (int16_t)(kBodyY + 2) : (int16_t)(py + 44 + 38 - 2));
         _c = live;
         if (!add) _dropList(v);
     }
@@ -6611,17 +6789,19 @@ class HubUi {
 
     // The group level the next session plays at (owner, 2026-12-07); picked
     // before a session.
-    void _groupLine(const HubView& v, int16_t y, bool change) {
+    // w: its width from kPad (0 = the screen's).
+    void _groupLine(const HubView& v, int16_t y, bool change, int16_t w = 0) {
         char buf[64];
-        bool down = change && _pressed(kPad, y, W - 2 * kPad, 40);
-        _panel(kPad, y, W - 2 * kPad, 40, down);
+        if (!w) w = (int16_t)(W - 2 * kPad);
+        bool down = change && _pressed(kPad, y, w, 40);
+        _panel(kPad, y, w, 40, down);
         _folder(kPad + 10, y + 12, v.group[0] ? _c.text2 : _c.grey);
         _label(kPad + 42, y + 17, "GRUPPE");
-        _groupFit(kFontBodyBold, v.group, buf, sizeof(buf) - 3, W - 2 * kPad - 42 - 48);
+        _groupFit(kFontBodyBold, v.group, buf, sizeof(buf) - 3, (int16_t)(w - 42 - 48));
         _textL(kFontBodyBold, kPad + 42, y + 34, buf, v.group[0] ? _c.text : _c.muted);
         if (!change) return;
-        _rowButton(W - kPad - 5, y + 20, RowIcon::Pencil, down);
-        _hit(kPad, y, W - 2 * kPad, 40, Act::Sheet, (uint8_t)Sheet::Group);
+        _rowButton(kPad + w - 5, y + 20, RowIcon::Pencil, down);
+        _hit(kPad, y, w, 40, Act::Sheet, (uint8_t)Sheet::Group);
     }
 
     // The group levels on the card, the top level first; tapping one picks
@@ -6900,30 +7080,38 @@ class HubUi {
         char buf[96], when[40], what[96], path[HubGroups::kPathLen];
         _title("Protokoll", true);
         const bool fromGroup = _depth && _stack[_depth - 1] == Sheet::GroupEdit;
+        // In Querformat the way to the file beside the group, and the
+        // sessions in two columns.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t helpW = side ? 250 : (int16_t)(W - 2 * kPad),
+                      gw = side ? (int16_t)(W - 2 * kPad - 8 - helpW) : (int16_t)(W - 2 * kPad);
         // The group, changeable unless a group's sheet opened the list.
         int16_t y = kBodyY + 54;
         {
             const bool change = !fromGroup && v.groupCard;
-            const bool down = change && _pressed(kPad, y, W - 2 * kPad, kRowH);
+            const bool down = change && _pressed(kPad, y, gw, kRowH);
             _levelPath(v, v.sessListed ? v.sessLevel : v.groupAt, path, sizeof(path));
-            _panel(kPad, y, W - 2 * kPad, kRowH, down);
+            _panel(kPad, y, gw, kRowH, down);
             _folder(kPad + 10, y + 12, path[0] ? _c.text2 : _c.grey);
             _label(kPad + 42, y + 17, "GRUPPE");
-            _groupFit(kFontBodyBold, path, buf, sizeof(buf) - 3, W - 2 * kPad - 42 - 48);
+            _groupFit(kFontBodyBold, path, buf, sizeof(buf) - 3, (int16_t)(gw - 42 - 48));
             _textL(kFontBodyBold, kPad + 42, y + 34, buf, _c.text);
             if (change) {
-                _rowButton(W - kPad - 5, y + kRowH / 2, RowIcon::Pencil, down);
-                _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Group);
+                _rowButton(kPad + gw - 5, y + kRowH / 2, RowIcon::Pencil, down);
+                _hit(kPad, y, gw, kRowH, Act::Sheet, (uint8_t)Sheet::Group);
             }
         }
         // How to get to the file, at the foot of every state.
-        const int16_t helpY = _tabY - kRowH - 6;
+        const int16_t helpX = side ? (int16_t)(kPad + gw + 8) : kPad,
+                      helpY = side ? y : (int16_t)(_tabY - kRowH - 6);
         {
-            const bool down = _pressed(kPad, helpY, W - 2 * kPad, kRowH);
-            _panel(kPad, helpY, W - 2 * kPad, kRowH, down);
-            _textL(kFontBodyBold, kPad + 12, helpY + 26, "So kommst du an die Auswertung", _c.text);
-            _tri(W - kPad - 11, helpY + kRowH / 2, 1, 7, _c.muted);
-            _hit(kPad, helpY, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::LogHelp);
+            static const char* const kHelp = "So kommst du an die Auswertung";
+            const bool down = _pressed(helpX, helpY, helpW, kRowH);
+            _panel(helpX, helpY, helpW, kRowH, down);
+            const AaFont& hf = _w(kFontBodyBold, kHelp) <= helpW - 24 ? kFontBodyBold : kFontSmall;
+            _textL(hf, helpX + 12, helpY + 26, kHelp, _c.text);
+            _tri(helpX + helpW - 11, helpY + kRowH / 2, 1, 7, _c.muted);
+            _hit(helpX, helpY, helpW, kRowH, Act::Sheet, (uint8_t)Sheet::LogHelp);
         }
         const int16_t textY = y + kRowH + 30;
         if (!v.groupCard) {
@@ -6941,7 +7129,8 @@ class HubUi {
             return;
         }
         const int16_t top = y + kRowH + 26, rowH = 46, step = 50;
-        const uint8_t perPage = 3;
+        const uint8_t down = 2, perPage = side ? 4 : 3;
+        const int16_t rw = side ? (int16_t)((W - 2 * kPad - 8) / 2) : (int16_t)(W - 2 * kPad);
         uint8_t pages = (uint8_t)((v.sessCount + perPage - 1) / perPage);
         if (_sessPage >= pages) _sessPage = pages - 1;
         // The hint; on the last page the older ones the hub does not list.
@@ -6954,30 +7143,34 @@ class HubUi {
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t i = (uint8_t)(_sessPage * perPage + k);
             if (i >= v.sessCount) break;
-            int16_t ry = top + k * step;
-            const int16_t bx = W - kPad - 48;
-            bool down = _pressed(bx, ry, 48, rowH);
-            _panel(kPad, ry, W - 2 * kPad, rowH, false);
+            const int16_t rx = side ? (int16_t)(kPad + k / down * (rw + 8)) : kPad,
+                          ry = (int16_t)(top + (side ? k % down : k) * step);
+            const int16_t bx = rx + rw - 48;
+            bool pressed = _pressed(bx, ry, 48, rowH);
+            _panel(rx, ry, rw, rowH, false);
             _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
-            // The catalog questions it played: free again once deleted.
+            // The catalog questions it played: free again once deleted. In a
+            // column on the second line, so the date stays whole.
             int16_t qw = 0;
             if (v.sessPlayed[i]) {
                 snprintf(buf, sizeof(buf), v.sessPlayed[i] == 1 ? "1 Quizfrage" : "%u Quizfragen",
                          v.sessPlayed[i]);
                 qw = _w(kFontSmall, buf) + 8;
-                _textR(kFontSmall, bx, ry + 20, buf, _c.text2);
+                _textR(kFontSmall, bx, ry + (side ? 38 : 20), buf, _c.text2);
             }
             strlcpy(buf, when, sizeof(buf) - 3);
-            _fitText(kFontBodyBold, buf, bx - kPad - 12 - qw);
-            _textL(kFontBodyBold, kPad + 12, ry + 20, buf, _c.text);
-            _fitText(kFontSmall, what, bx - kPad - 12);
-            _textL(kFontSmall, kPad + 12, ry + 38, what, _c.muted);
+            _fitText(kFontBodyBold, buf, bx - rx - 12 - (side ? 0 : qw));
+            _textL(kFontBodyBold, rx + 12, ry + 20, buf, _c.text);
+            _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : 0));
+            _textL(kFontSmall, rx + 12, ry + 38, what, _c.muted);
             // Only the bin deletes (#622): the row itself does nothing.
-            _rowButton(W - kPad - 5, ry + rowH / 2, RowIcon::Trash, down);
+            _rowButton(rx + rw - 5, ry + rowH / 2, RowIcon::Trash, pressed);
             Hit* h = _hit(bx, ry, 48, rowH, Act::Confirm);
             if (h) h->cmd = _cmd(HubCmd::Kind::SessionDelete, v.sessSerial, i);
         }
-        if (pages > 1) _pager(top + perPage * step, 36, _sessPage, pages, Act::SessPage);
+        if (pages > 1)
+            _pager((int16_t)(top + (side ? down : perPage) * step), 36, _sessPage, pages,
+                   Act::SessPage);
     }
 
     // Protokoll > Auswertung (owner, 2026-12-16, #622): how the hub writes
@@ -7124,7 +7317,11 @@ class HubUi {
                                           : name[0] == '.' ? "Punkt vorn geht nicht"
                                                            : "Name belegt")
                                        : "";
-        const int16_t fy = kBodyY + 44, fh = 40, fw = W - 2 * kPad;
+        // In Querformat Anlegen stands right of the field, so the keys keep
+        // their room.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t fy = kBodyY + 44, fh = 40, gw = side ? 140 : 0,
+                      fw = (int16_t)(W - 2 * kPad - (side ? gw + 8 : 0));
         _frame->fillRoundRect(kPad, fy, fw, fh, kRadius, why[0] ? _c.accent : _c.line2);
         _frame->fillRoundRect(kPad + kLine, fy + kLine, fw - 2 * kLine, fh - 2 * kLine,
                               kRadius - kLine, _c.panel);
@@ -7160,7 +7357,7 @@ class HubUi {
                       Act::KbWhere);
         }
         // The keys: four rows of ten.
-        const int16_t ky = sy + sh + 6, kh = 41, pitch = 45;
+        const int16_t ky = sy + sh + 6, kh = side ? 36 : 41, pitch = side ? 40 : 45;
         const float cw = (W - 2 * kPad) / 10.0f;
         auto key = [&](uint8_t col, uint8_t span, uint8_t row, const char* label, uint8_t code,
                        bool on) {
@@ -7199,9 +7396,14 @@ class HubUi {
             _tri(cx - 6, cy, 3, 14, _c.text);
             _stroke(cx - 2, cy, cx + 10, cy, 3.0f, _c.text);
         }
-        int16_t by = ky + 4 * pitch - 2, bh = _tabY - 2 - by;
         bool ok = check == 0 && !same;
         const char* go = rename ? "Umbenennen" : "Anlegen";
+        if (side) {
+            _button((int16_t)(kPad + fw + 8), fy, gw, fh, go, ok ? Btn::Primary : Btn::Off,
+                    Act::KbDone);
+            return;
+        }
+        int16_t by = ky + 4 * pitch - 2, bh = _tabY - 2 - by;
         _button(kPad, by, W - 2 * kPad, bh, go, ok ? Btn::Primary : Btn::Off, Act::KbDone);
     }
 
@@ -7284,16 +7486,24 @@ class HubUi {
         snprintf(buf, sizeof(buf), "Sitzung %c", game::room::letter(v.roomColor));
         _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
         const bool can = v.role != game::kHubRoleTutor && v.leads;
+        // In Querformat what each does at the right of its button.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t bw = side ? 190 : (int16_t)(W - 2 * kPad);
         int16_t y = kBodyY + 82;
         for (uint8_t i = 0; i < 3; i++) {
             const Btn style = i == v.operate ? Btn::Primary : can ? Btn::Secondary : Btn::Off;
             if (can)
-                _cmdButton(kPad, y, W - 2 * kPad, 38, _operateName(i), style,
-                           _cmd(HubCmd::Kind::Operate, i));
+                _cmdButton(kPad, y, bw, 38, _operateName(i), style, _cmd(HubCmd::Kind::Operate, i));
             else
-                _button(kPad, y, W - 2 * kPad, 38, _operateName(i), style, Act::Cmd);
-            _textL(kFontSmall, kPad, y + 56, kWhat[i], _c.muted);
-            y += 70;
+                _button(kPad, y, bw, 38, _operateName(i), style, Act::Cmd);
+            if (side) {
+                const int16_t tx = (int16_t)(kPad + bw + 12);
+                _wrap(kFontSmall, tx, y + 15, (int16_t)(W - kPad - tx), 17, kWhat[i], _c.muted);
+                y += 46;
+            } else {
+                _textL(kFontSmall, kPad, y + 56, kWhat[i], _c.muted);
+                y += 70;
+            }
         }
         _wrap(kFontSmall, kPad, y + 6, W - 2 * kPad, 18,
               v.role == game::kHubRoleTutor ? "Bedienen stellt der Haupt-Hub ein."
@@ -7777,6 +7987,11 @@ class HubUi {
         _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
         const int16_t top = kBodyY + 70, bottom = _tabY - 8;
         const uint8_t rows = (uint8_t)((bottom - top) / kRowStep);
+        // In Querformat two columns, Blinken narrower.
+        const bool side = W > HubBoard::kWidth;
+        const uint8_t cols = side ? 2 : 1, cap = (uint8_t)(rows * cols);
+        const int16_t colW = (int16_t)((W - 2 * kPad - (cols - 1) * 8) / cols),
+                      bw = side ? 88 : 112;
         uint8_t idx[HubView::kMaxDevs];
         uint8_t n = _missing(v, idx, HubView::kMaxDevs);
         if (!n) {
@@ -7784,35 +7999,44 @@ class HubUi {
                    open && !v.anonymous ? "Alle haben abgegeben." : "Alle sind da.", _c.text2);
             return;
         }
-        const uint8_t shown = n > rows ? rows - 1 : n;
-        int16_t y = top;
+        const uint8_t shown = n > cap ? cap - 1 : n;
+        // Down the first column, then the second.
+        auto at = [&](uint8_t k, int16_t& x, int16_t& y) {
+            x = (int16_t)(kPad + k / rows * (colW + 8));
+            y = (int16_t)(top + k % rows * kRowStep);
+        };
+        int16_t x, y;
         for (uint8_t k = 0; k < shown; k++) {
+            at(k, x, y);
             const HubDev& d = v.dev[idx[k]];
             const bool reach = _reach(d);
-            _badge(kPad + 17, y + kRowStep / 2, 13, d);
+            const int16_t bx = (int16_t)(x + colW - bw);
+            _badge(x + 17, y + kRowStep / 2, 13, d);
             _shortName(d, buf, sizeof(buf));
-            _fitText(kFontBodyBold, buf, W - 2 * kPad - 44 - 124);
-            _textL(kFontBodyBold, kPad + 44, y + 20, buf, _c.text);
-            _textL(kFontSmall, kPad + 44, y + 37, reach ? "noch keine Antwort" : _stateText(d),
+            _fitText(kFontBodyBold, buf, (int16_t)(colW - 44 - bw - 12));
+            _textL(kFontBodyBold, x + 44, y + 20, buf, _c.text);
+            _textL(kFontSmall, x + 44, y + 37, reach ? "noch keine Antwort" : _stateText(d),
                    reach ? _c.muted : _c.accent);
-            _hit(0, y, W - kPad - 124, kRowStep, Act::Dev, idx[k]);
+            _hit((int16_t)(x - kPad), y, (int16_t)(bx - 12 - (x - kPad)), kRowStep, Act::Dev,
+                 idx[k]);
             if (reach) {
                 if (uint32_t left = _blinkLeft(d)) {
                     snprintf(buf, sizeof(buf), "Stopp (%lu s)", (unsigned long)left);
-                    _cmdButton(W - kPad - 112, y + 6, 112, 34, buf, Btn::Primary,
+                    _cmdButton(bx, y + 6, bw, 34, buf, Btn::Primary,
                                _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, 0, d.mac));
                 } else {
                     _cmdButton(
-                        W - kPad - 112, y + 6, 112, 34, "Blinken", Btn::Secondary,
+                        bx, y + 6, bw, 34, "Blinken", Btn::Secondary,
                         _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Identify, kIdentifyS, d.mac));
                 }
             }
-            y += kRowStep;
         }
         if (n > shown) {
+            at(shown, x, y);
             snprintf(buf, sizeof(buf), "+%u weitere unter Geräte", n - shown);
-            _textL(kFontSmall, kPad, y + 24, buf, _c.muted);
-            _hit(0, y, W, kRowStep, Act::Zone, (uint8_t)Zone::Devices);
+            _textL(kFontSmall, x, y + 24, buf, _c.muted);
+            _hit((int16_t)(x - kPad), y, (int16_t)(colW + 2 * kPad), kRowStep, Act::Zone,
+                 (uint8_t)Zone::Devices);
         }
     }
 
@@ -7832,7 +8056,8 @@ class HubUi {
         _title(buf, true);
         _wrap(kFontBody, kPad, kBodyY + 64, W - 2 * kPad, 20,
               "Steht am Haupt-Hub oben, bis dort jemand tippt.", _c.muted);
-        const int16_t half = (W - 2 * kPad - 8) / 2, top = kBodyY + 112, bh = 88;
+        const int16_t half = (W - 2 * kPad - 8) / 2, top = kBodyY + 112;
+        const int16_t bh = W > HubBoard::kWidth ? 64 : 88;  // lower in Querformat
         for (uint8_t i = 0; i < HubSync::kCalls; i++)
             _cmdButton(kPad + (i % 2) * (half + 8), top + (i / 2) * (bh + 8), half, bh,
                        kCallText[i], Btn::Secondary, _cmd(HubCmd::Kind::Call, i + 1));
@@ -7882,7 +8107,9 @@ class HubUi {
         _title("Presenter", true);
         _textL(kFontSmall, kPad, kBodyY + 60, "Presenter treten jeder Sitzung von selbst bei.",
                _c.muted);
-        const int16_t top = kBodyY + 70, bottom = _tabY - 112;
+        // In Querformat the two buttons side by side at the bottom.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t top = kBodyY + 70, bottom = _tabY - (side ? 60 : 112);
         int16_t y = top;
         uint8_t more = 0;
         char buf[40];
@@ -7911,10 +8138,11 @@ class HubUi {
             _textL(kFontSmall, kPad, bottom - 4, buf, _c.muted);
         }
         // What the keys of a Presenter-Buzzer do (#620).
-        _button(kPad, _tabY - 104, W - 2 * kPad, 44, "Tasten am Presenter-Buzzer", Btn::Secondary,
-                Act::Sheet, (uint8_t)Sheet::TeacherKeys);
-        _button(kPad, _tabY - 52, W - 2 * kPad, 44, "Presenter hinzufügen", Btn::Secondary,
-                Act::Sheet, (uint8_t)Sheet::TeacherAdd);
+        const int16_t bw = side ? (int16_t)((W - 2 * kPad - 8) / 2) : (int16_t)(W - 2 * kPad);
+        _button(kPad, _tabY - (side ? 52 : 104), bw, 44, "Tasten am Presenter-Buzzer",
+                Btn::Secondary, Act::Sheet, (uint8_t)Sheet::TeacherKeys);
+        _button(side ? (int16_t)(kPad + bw + 8) : kPad, _tabY - 52, bw, 44, "Presenter hinzufügen",
+                Btn::Secondary, Act::Sheet, (uint8_t)Sheet::TeacherAdd);
     }
 
     // Pick round (owner, 2026-12-08): the card's figures on the grid the
@@ -8994,9 +9222,16 @@ class HubUi {
         _title(v.quizOn || _big == Zone::Flow ? "Erlaubte Kategorien" : "Zufallsquiz", true);
         // The group also in the hub's own session: its folder moves along
         // (owner, 2026-12-15).
-        _groupLine(v, kBodyY + 52, !v.session || v.leads);
-        const int16_t dy = kRowStep;
-        _levelSwitch(v, kPad, kBodyY + 52 + dy, W - 2 * kPad, 34, kFontLabel);
+        // In Querformat the level beside the group, and three columns of
+        // cells.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t half = (int16_t)((W - 2 * kPad - 8) / 2);
+        _groupLine(v, kBodyY + 52, !v.session || v.leads, side ? half : 0);
+        const int16_t dy = side ? 0 : kRowStep;
+        if (side)
+            _levelSwitch(v, (int16_t)(kPad + half + 8), kBodyY + 55, half, 34, kFontLabel);
+        else
+            _levelSwitch(v, kPad, kBodyY + 52 + dy, W - 2 * kPad, 34, kFontLabel);
         const int16_t listY = kBodyY + 116 + dy;
         switch (v.quizState) {
             case 0:
@@ -9039,25 +9274,26 @@ class HubUi {
                : v.quizOn  ? "Antippen wählt, woher die Fragen kommen."
                            : "Antippen startet das Quiz. Zahl = neue Fragen",
                _c.muted);
-        // Two columns of cells; "Alle Kategorien" first, then the regular
+        // Columns of cells; "Alle Kategorien" first, then the regular
         // categories, then a row "Bonus" and the Bonus categories (#592).
-        const int16_t cellH = 32, colW = (W - 2 * kPad - 8) / 2;
-        const uint8_t perPage = 8;
+        const uint8_t cols = side ? 3 : 2;
+        const int16_t cellH = 32, colW = (int16_t)((W - 2 * kPad - 8 * (cols - 1)) / cols);
+        const uint8_t perPage = side ? 9 : 8;
         uint8_t regular = 0;
         while (regular < v.quizCatCount && !v.quizCats[regular].bonus) regular++;
         const uint8_t bonusCount = (uint8_t)(v.quizCatCount - regular);
         // Slots: 0 "Alle", 1..regular the regular ones; the Bonus row starts
-        // a row of its own and takes both cells.
-        uint8_t headAt = bonusCount ? (uint8_t)((regular + 2) & ~1) : 0xFF;
+        // a row of its own and takes all its cells.
+        uint8_t headAt = bonusCount ? (uint8_t)((regular + cols) / cols * cols) : 0xFF;
         // Not alone in the last row of a page: with its categories on the next.
-        if (bonusCount && headAt % perPage == perPage - 2) headAt = (uint8_t)(headAt + 2);
-        const uint16_t slots = bonusCount ? headAt + 2 + bonusCount : regular + 1;
+        if (bonusCount && headAt % perPage == perPage - cols) headAt = (uint8_t)(headAt + cols);
+        const uint16_t slots = bonusCount ? headAt + cols + bonusCount : regular + 1;
         uint8_t pages = (uint8_t)((slots + perPage - 1) / perPage);
         if (_quizPage >= pages) _quizPage = 0;
         for (uint8_t k = 0; k < perPage; k++) {
             uint16_t at = (uint16_t)(_quizPage * perPage + k);
             if (at >= slots) break;
-            int16_t x = kPad + (k % 2) * (colW + 8), y = listY + (k / 2) * (cellH + 4);
+            int16_t x = kPad + (k % cols) * (colW + 8), y = listY + (k / cols) * (cellH + 4);
             if (at == headAt) {
                 int16_t hw = _textL(kFontLabel, x + 2, y + 21, "Bonus", _c.accent);
                 _textL(kFontSmall, x + hw + 10, y + 21,
@@ -9066,7 +9302,7 @@ class HubUi {
                        _c.muted);
                 continue;
             }
-            if (at == headAt + 1) continue;
+            if (at > headAt && at < headAt + cols) continue;
             const HubView::QuizCat* cp;
             if (at == 0)
                 cp = &v.quizAll;
@@ -9785,13 +10021,20 @@ class HubUi {
         const int16_t nx = px + 50 + _textL(kFontTitle, px + 50, py + 36, who, _c.text) + 8;
         _revTag(*d, nx + tagW, py + 18, _c.text2, _c.bg, true);
         _cardClose(px + pw - 44, py + 8);
-        // Facts: label above value, two columns.
-        const int16_t gx = px + 10, gw = (pw - 20 - 8) / 2;
-        int16_t y = py + 48;
-        auto fact = [&](uint8_t col, const char* label, const char* value, uint16_t ink,
-                        Sheet open) {
-            _cardFact(gx + col * (gw + 8), y, gw, label, value, ink,
-                      _reach(*d) ? open : Sheet::None);
+        // Facts: label above value, two columns; three in Querformat
+        // (owner, 2026-12-20: all on one page), the buttons too.
+        const uint8_t cols = W > HubBoard::kWidth ? 3 : 2;
+        const int16_t gx = px + 10, gw = (int16_t)((pw - 20 - 8 * (cols - 1)) / cols);
+        const int16_t y0 = py + 48;
+        int16_t y = y0;
+        uint8_t slot = 0;  // the next place in the grid, row by row
+        auto at = [&](uint8_t step) {
+            y = (int16_t)(y0 + (slot / cols) * step);
+            return (int16_t)(gx + (slot++ % cols) * (gw + 8));
+        };
+        auto fact = [&](uint8_t, const char* label, const char* value, uint16_t ink, Sheet open) {
+            const int16_t fx = at(40);
+            _cardFact(fx, y, gw, label, value, ink, _reach(*d) ? open : Sheet::None);
         };
         char where[40];
         uint16_t ink = _c.text;
@@ -9800,7 +10043,6 @@ class HubUi {
         if (ink == _c.muted) ink = _c.text;
         fact(0, "ZUSTAND", state, ink, Sheet::None);
         fact(1, "ROLLE", _roleName(*d), _c.text, Sheet::Role);
-        y += 40;
         if (d->battery == game::kNoBattery) {
             strlcpy(buf, "–", sizeof(buf));
         } else {
@@ -9817,14 +10059,13 @@ class HubUi {
         fact(0, akku, buf, _low(*d) || d->warn ? _c.accent : _c.text, Sheet::None);
         char path[24] = "";
         _meshPath(v, *d, path, sizeof(path));
-        _cardSignal(gx + gw + 8, y, gw, d->rssi, _reach(*d), path);
-        y += 40;
+        const int16_t sx = at(40);
+        _cardSignal(sx, y, gw, d->rssi, _reach(*d), path);
         char ver[24];
         if (!_version(*d, ver, sizeof(ver))) strlcpy(ver, "–", sizeof(ver));
         fact(0, d->outdated ? "FIRMWARE ALT" : "FIRMWARE", ver, d->outdated ? _c.accent : _c.text,
              Sheet::None);
         fact(1, "LAGE", d->lageSet ? _lageText(d->lageSet) : "wie Runde", _c.text, Sheet::Lage);
-        y += 46;
 
         // Actions, two columns. With power saving on offer or on, a row for
         // it comes first and the rows get lower.
@@ -9835,8 +10076,11 @@ class HubUi {
         auto devCmd = [&](HubDevOp op, uint16_t b) {
             return _cmd(HubCmd::Kind::Device, (uint8_t)op, b, d->mac);
         };
-        auto put = [&](uint8_t col, const char* label, Btn style, const HubCmd& c, bool confirm) {
-            const int16_t bx = gx + col * (gw + 8);
+        const int16_t by0 = (int16_t)(y + (cols > 2 ? 42 : 46));
+        slot = 0;
+        auto put = [&](uint8_t, const char* label, Btn style, const HubCmd& c, bool confirm) {
+            const int16_t bx = (int16_t)(gx + (slot % cols) * (gw + 8));
+            y = (int16_t)(by0 + (slot++ / cols) * step);
             if (style == Btn::Off)
                 _button(bx, y, gw, bh, label, Btn::Off, Act::Cmd);
             else if (confirm)
@@ -9855,8 +10099,9 @@ class HubUi {
                 d->saveOffer == 2 ? (d->save ? "Stärker sparen" : "Stark sparen") : "Strom sparen";
             if (d->saveOffer && !d->save) {
                 snprintf(buf, sizeof(buf), t[0] ? "%s, hält dann %s" : "%s", what, t);
-                _cmdButton(gx, y, pw - 20, bh, buf, Btn::Primary,
+                _cmdButton(gx, by0, pw - 20, bh, buf, Btn::Primary,
                            devCmd(HubDevOp::Save, d->saveOffer));
+                slot = cols;
             } else {
                 if (d->saveOffer) {
                     snprintf(buf, sizeof(buf), t[0] ? "%s, %s" : "%s", what, t);
@@ -9866,7 +10111,7 @@ class HubUi {
                 }
                 put(1, "Sparen aus", Btn::Secondary, devCmd(HubDevOp::Save, 0), false);
             }
-            y += step;
+            slot = (uint8_t)((slot + cols - 1) / cols * cols);
         }
         if (uint32_t left = _blinkLeft(*d)) {
             snprintf(buf, sizeof(buf), "Stopp %lu s", (unsigned long)left);
@@ -9876,7 +10121,6 @@ class HubUi {
         }
         put(1, d->dark ? "Licht an" : "Licht aus", on, devCmd(HubDevOp::Light, d->dark ? 1 : 0),
             false);
-        y += step;
         put(0, d->anonymous ? "Ist anonym" : "Anonym schalten", d->anonymous ? Btn::Off : on,
             devCmd(HubDevOp::Anonymous, 1), true);
         if (!v.session)
@@ -9888,18 +10132,17 @@ class HubUi {
             put(1, "Herholen", Btn::Secondary, _cmd(HubCmd::Kind::Add, 0, 1, d->mac), true);
         else
             put(1, "Reinholen", on, _cmd(HubCmd::Kind::Add, 0, 0, d->mac), false);
-        y += step;
         if (parked)
             put(0, "Zurückholen", Btn::Primary, devCmd(HubDevOp::Park, 0), false);
         else
             put(0, "Parken", on, devCmd(HubDevOp::Park, 1), true);
         put(1, "Neu starten", reach || parked ? Btn::Secondary : Btn::Off,
             devCmd(HubDevOp::Reboot, 0), true);
-        y += step;
         put(0, "Ausschalten", reach || parked ? Btn::Secondary : Btn::Off, devCmd(HubDevOp::Off, 0),
             true);
-        _button(gx + gw + 8, y, gw, bh, "Mehr", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::DevMore);
+        const int16_t mx = (int16_t)(gx + (slot % cols) * (gw + 8));
+        y = (int16_t)(by0 + (slot / cols) * step);
+        _button(mx, y, gw, bh, "Mehr", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::DevMore);
     }
 
     // The card's cross at x/y.
@@ -10030,11 +10273,15 @@ class HubUi {
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Lage festlegen", _c.text);
         _textL(kFontSmall, kPad, kSubY, who, _c.muted);
+        // In Querformat in two columns.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t bw = side ? (int16_t)((W - 2 * kPad - 8) / 2) : (int16_t)(W - 2 * kPad);
         for (uint8_t i = 0; i < 5; i++) {
-            int16_t y = kBodyY + 74 + i * 46;
+            const int16_t x = side ? (int16_t)(kPad + i / 3 * (bw + 8)) : kPad,
+                          y = (int16_t)(kBodyY + 74 + (side ? i % 3 : i) * 46);
             bool sel = d->lageSet == i;
-            _button(kPad, y, W - 2 * kPad, 40, kNames[i], Btn::Secondary, Act::LagePick, i);
-            if (sel) _picked(kPad, y, W - 2 * kPad, 40);
+            _button(x, y, bw, 40, kNames[i], Btn::Secondary, Act::LagePick, i);
+            if (sel) _picked(x, y, bw, 40);
         }
         _textL(kFontSmall, kPad, _tabY - 14, "Gilt bis zum Ende der Sitzung.", _c.muted);
     }
@@ -10506,19 +10753,24 @@ class HubUi {
         _textL(kFontTitle, kPad, kBodyY + 36, "Laptop getrennt", _c.text);
         snprintf(buf, sizeof(buf), "Kommt der Laptop nicht zurück, endet Sitzung %c von selbst.",
                  game::room::letter(v.roomColor));
-        _wrap(kFontBody, kPad, kSubY + 4, W - 2 * kPad, 22, buf, _c.text2);
-        const int16_t cx = W / 2, cy = kBodyY + 166, out = 58, in = 48;
+        // In Querformat the count at the right of the text.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t tw = (int16_t)(W - 2 * kPad - (side ? 150 : 0));
+        const int16_t ty = _wrap(kFontBody, kPad, kSubY + 4, tw, 22, buf, _c.text2);
+        const int16_t cx = side ? W - kPad - 66 : W / 2, cy = kBodyY + (side ? 140 : 166), out = 58,
+                      in = 48;
         _arc(cx, cy, out, in, (float)v.laptopGoneS / HubView::kLaptopGoneS, _c.accent, _c.line);
         snprintf(buf, sizeof(buf), "%u", v.laptopGoneS);
         _textC(kFontNum, cx, cy + 10, buf, _c.text);
         _textC(kFontSmall, cx, cy + 32, "Sekunden", _c.muted);
-        _wrap(kFontSmall, kPad, cy + 86, W - 2 * kPad, 18,
+        _wrap(kFontSmall, kPad, side ? ty + 30 : cy + 86, tw, 18,
               "Offen halten: Der Hub führt die Sitzung weiter, bis der Laptop zurück ist.",
               _c.muted);
-        const int16_t half = (W - 2 * kPad - 8) / 2;
-        _cmdButton(kPad, _tabY - 72, half, 56, "Sofort beenden", Btn::Secondary,
+        const int16_t half = (W - 2 * kPad - 8) / 2, by = _tabY - (side ? 60 : 72),
+                      bh = side ? 50 : 56;
+        _cmdButton(kPad, by, half, bh, "Sofort beenden", Btn::Secondary,
                    _cmd(HubCmd::Kind::SessionEnd));
-        _cmdButton(kPad + half + 8, _tabY - 72, half, 56, "Offen halten", Btn::Primary,
+        _cmdButton(kPad + half + 8, by, half, bh, "Offen halten", Btn::Primary,
                    _cmd(HubCmd::Kind::KeepOpen));
     }
 
@@ -10830,18 +11082,35 @@ class HubUi {
             {KeyMark::Cross, "Kreuz",
              "Die richtige Antwort, in der Schnellrunde oben Ja und unten Nein"},
         };
-        int16_t y = py;
-        for (const Row& r : kRows) {
-            int16_t nx = lx + 22;
+        // In Querformat two keys side by side.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t cw = side ? (int16_t)((tw - 12) / 2) : tw;
+        int16_t y = py, end = py;
+        for (uint8_t i = 0; i < 4; i++) {
+            const Row& r = kRows[i];
+            const int16_t rx = side ? (int16_t)(lx + i % 2 * (cw + 12)) : lx;
+            if (side && i % 2 == 0) y = end;
+            int16_t nx = rx + 22;
             if (r.mark == KeyMark::Right) {
-                _keyMark(lx + 7, y + 7, 14, KeyMark::Left);
-                _keyMark(lx + 25, y + 7, 14, KeyMark::Right);
-                nx = lx + 40;
+                _keyMark(rx + 7, y + 7, 14, KeyMark::Left);
+                _keyMark(rx + 25, y + 7, 14, KeyMark::Right);
+                nx = rx + 40;
             } else {
-                _keyMark(lx + 7, y + 7, 14, r.mark);
+                _keyMark(rx + 7, y + 7, 14, r.mark);
             }
             _textL(kFontBodyBold, nx, y + 13, r.name, _c.text);
-            y = _wrap(kFontSmall, lx, y + 31, tw, 16, r.what, _c.text2) + 4;
+            const int16_t e = _wrap(kFontSmall, rx, y + 31, cw, 16, r.what, _c.text2) + 4;
+            if (!side)
+                y = e;
+            else if (e > end)
+                end = e;
+        }
+        if (side) y = end;
+        // In Querformat the note and Fertig stay right of the picture.
+        if (W > HubBoard::kWidth) {
+            _textL(kFontSmall, lx, y + 8, "Am Buzzer leuchten nur Tasten, die wirken.", _c.muted);
+            if (_keysNew) _button(lx, _tabY - 48, tw, 40, "Fertig", Btn::Primary, Act::Close);
+            return;
         }
         const int16_t picEnd = py + (int16_t)(118.2f * k);
         _textL(kFontSmall, kPad, (y > picEnd ? y : picEnd) + 10,
@@ -10869,17 +11138,19 @@ class HubUi {
                                         "Der Hub wählt eins, wenn es egal ist",
                                         "Mitte und eine kurze Folge drücken"};
         static const Sheet kSheets[3] = {Sheet::TeacherList, Sheet::TeacherRandom, Sheet::Pair};
+        // Lower rows in Querformat.
+        const int16_t ph = W > HubBoard::kWidth ? 60 : 76, cy = ph / 2;
         for (uint8_t i = 0; i < 3; i++) {
-            int16_t y = kBodyY + 76 + i * 86;
-            _panel(kPad, y, W - 2 * kPad, 76, _pressed(kPad, y, W - 2 * kPad, 76));
+            int16_t y = (int16_t)(kBodyY + 76 + i * (ph + 10));
+            _panel(kPad, y, W - 2 * kPad, ph, _pressed(kPad, y, W - 2 * kPad, ph));
             char pos[4];
             snprintf(pos, sizeof(pos), "%u", i + 1);
-            _ring(kPad + 24, y + 38, 13, 11, _c.text2);
-            _textC(kFontLabel, kPad + 24, y + 44, pos, _c.text);
-            _textL(kFontHead, kPad + 48, y + 34, kTitles[i], _c.text);
-            _textL(kFontSmall, kPad + 48, y + 56, kTexts[i], _c.muted);
-            _tri(W - kPad - 16, y + 38, 1, 10, _c.accent);
-            _hit(kPad, y, W - 2 * kPad, 76, Act::Sheet, (uint8_t)kSheets[i]);
+            _ring(kPad + 24, y + cy, 13, 11, _c.text2);
+            _textC(kFontLabel, kPad + 24, y + cy + 6, pos, _c.text);
+            _textL(kFontHead, kPad + 48, y + cy - 4, kTitles[i], _c.text);
+            _textL(kFontSmall, kPad + 48, y + cy + 18, kTexts[i], _c.muted);
+            _tri(W - kPad - 16, y + cy, 1, 10, _c.accent);
+            _hit(kPad, y, W - 2 * kPad, ph, Act::Sheet, (uint8_t)kSheets[i]);
         }
     }
 
@@ -10971,7 +11242,9 @@ class HubUi {
         }
         const HubDev* d =
             v.pairBestDev >= 0 && v.pairBestDev < v.devCount ? &v.dev[v.pairBestDev] : nullptr;
-        int16_t sy = y + s + 46;
+        // In Querformat closer, so the notes keep clear of the buttons.
+        const bool side = W > HubBoard::kWidth;
+        int16_t sy = y + s + (side ? 40 : 46);
         if (v.pairDone && d) {
             _who(*d, who, sizeof(who));
             _disc(kPad + 14, sy - 6, 14, _c.right);
@@ -10991,12 +11264,14 @@ class HubUi {
             wx += _mitteText(kFontHead, wx, sy, _c.muted);
             _textL(kFontHead, wx, sy, " …", _c.muted);
         }
-        _textL(kFontSmall, kPad, sy + 26, "Die Säule am Buzzer zeigt jeden Schritt.", _c.muted);
-        _textL(kFontSmall, kPad, sy + 44, "Eine falsche Taste fängt von vorn an.", _c.muted);
+        _textL(kFontSmall, kPad, sy + (side ? 24 : 26), "Die Säule am Buzzer zeigt jeden Schritt.",
+               _c.muted);
+        _textL(kFontSmall, kPad, sy + (side ? 42 : 44), "Eine falsche Taste fängt von vorn an.",
+               _c.muted);
         int16_t half = (W - 2 * kPad - 8) / 2;
-        _cmdButton(kPad, _tabY - 56, half, 48, "Abbrechen", Btn::Secondary,
-                   _cmd(HubCmd::Kind::PairStop));
-        _cmdButton(kPad + half + 8, _tabY - 56, half, 48, "Neue Folge", Btn::Secondary,
+        const int16_t by = _tabY - (side ? 52 : 56), bh = side ? 44 : 48;
+        _cmdButton(kPad, by, half, bh, "Abbrechen", Btn::Secondary, _cmd(HubCmd::Kind::PairStop));
+        _cmdButton(kPad + half + 8, by, half, bh, "Neue Folge", Btn::Secondary,
                    _cmd(HubCmd::Kind::PairStart));
     }
 
@@ -11100,19 +11375,22 @@ class HubUi {
     void _drawDevAll(const HubView& v) {
         char buf[48];
         _title("Alle Geräte", true);
+        // In Querformat Alle wählen and the sort share a row, how many are
+        // picked stands beside the title and the list takes two columns.
+        const bool side = W > HubBoard::kWidth;
         // Sorted by: five segments.
         static const char* const kSorts[5] = {"Nr.", "Name", "Farbe", "Punkte", "Akku"};
-        const int16_t sy = kBodyY + 52, sh = 30, sg = 4;
-        const int16_t sw = (int16_t)((W - 2 * kPad - 4 * sg) / 5);
+        const int16_t sy = kBodyY + 52, sh = 30, sg = 4, sx = side ? kPad + 150 : kPad;
+        const int16_t sw = (int16_t)((W - kPad - sx - 4 * sg) / 5);
         for (uint8_t i = 0; i < 5; i++)
-            _button((int16_t)(kPad + i * (sw + sg)), sy, sw, sh, kSorts[i],
+            _button((int16_t)(sx + i * (sw + sg)), sy, sw, sh, kSorts[i],
                     (uint8_t)_allSort == i ? Btn::Primary : Btn::Secondary, Act::AllSort, i);
         uint8_t idx[HubView::kMaxDevs];
         const uint8_t count = _allIdx(v, idx);
         uint8_t pidx[HubView::kMaxDevs];
         const uint8_t picked = _pickedIdx(v, pidx);
         // Alle wählen, and how many are picked.
-        const int16_t py = (int16_t)(sy + sh + 8);
+        const int16_t py = side ? sy : (int16_t)(sy + sh + 8);
         {
             const bool all = count && picked == count;
             const int16_t rx = kPad + 15, ry = (int16_t)(py + 15);
@@ -11124,27 +11402,34 @@ class HubUi {
             }
             _textL(kFontBodyBold, kPad + 32, (int16_t)(py + 21),
                    all ? "Keins wählen" : "Alle wählen", _c.text);
-            _hit(kPad - 4, py, 150, 30, Act::AllPickAll, all ? 0 : 1);
+            _hit(kPad - 4, py, side ? 146 : 150, 30, Act::AllPickAll, all ? 0 : 1);
             snprintf(buf, sizeof(buf), picked ? "%u von %u gewählt" : "%u Geräte",
                      picked ? picked : count, count);
-            _textR(kFontSmall, W - kPad, (int16_t)(py + 20), buf, _c.muted);
+            if (side)
+                _textR(kFontSmall, _sw - kPad - 50, kBodyY + 32, buf, _c.muted);
+            else
+                _textR(kFontSmall, W - kPad, (int16_t)(py + 20), buf, _c.muted);
         }
-        // The list: a row per device, paged by a swipe or the dots.
+        // The list: a row per device, paged by a swipe or the dots; in
+        // Querformat down the left column, then down the right one.
         const int16_t ly = (int16_t)(py + 36), rowH = 40, by = (int16_t)(_tabY - 52);
-        const int16_t dotsH = 20;
+        const int16_t dotsH = 20, cols = side ? 2 : 1;
+        const int16_t rowW = (int16_t)((W - 2 * kPad - (cols - 1) * 8) / cols);
         int16_t rows = (int16_t)((by - 6 - dotsH - ly) / rowH);
         if (rows < 1) rows = 1;
-        _allPages = (uint16_t)((count + rows - 1) / rows);
+        const int16_t per = (int16_t)(rows * cols);
+        _allPages = (uint16_t)((count + per - 1) / per);
         if (!_allPages) _allPages = 1;
         if (_allPage >= _allPages) _allPage = 0;
         if (_allPages > 1) _swipeArea(0, ly, W, (int16_t)(rows * rowH), Swipe::AllList);
-        for (int16_t r = 0; r < rows; r++) {
-            const uint16_t at = (uint16_t)(_allPage * rows + r);
+        for (int16_t r = 0; r < per; r++) {
+            const uint16_t at = (uint16_t)(_allPage * per + r);
             if (at >= count) break;
             const HubDev& d = v.dev[idx[at]];
-            const int16_t y = (int16_t)(ly + r * rowH);
+            const int16_t x = (int16_t)(kPad + r / rows * (rowW + 8));
+            const int16_t y = (int16_t)(ly + r % rows * rowH);
             const bool on = _isPicked(d.mac);
-            const bool down = _pressed(kPad + 40, y, W - 2 * kPad - 40, rowH - 4);
+            const bool down = _pressed(x + 40, y, rowW - 40, rowH - 4);
             // The whole row in the device's state (owner, 2026-12-19): right,
             // wrong, pressed in the open round, out of reach; the strip and
             // the zones show it by place only.
@@ -11156,22 +11441,19 @@ class HubUi {
                                   : open && d.answered ? _c.line
                                   : gone               ? _c.bg
                                                        : _c.panel;
-            _frame->fillRoundRect(kPad, y, W - 2 * kPad, rowH - 4, kRadius, fill);
-            if (gone && !d.outcome) _frameRect(kPad, y, W - 2 * kPad, rowH - 4, _c.line);
-            if (on) _picked(kPad, y, W - 2 * kPad, rowH - 4);
+            _frame->fillRoundRect(x, y, rowW, rowH - 4, kRadius, fill);
+            if (gone && !d.outcome) _frameRect(x, y, rowW, rowH - 4, _c.line);
+            if (on) _picked(x, y, rowW, rowH - 4);
             const int16_t cy = (int16_t)(y + (rowH - 4) / 2);
             if (on) {
-                _disc(kPad + 18, cy, 9, _c.accent);
-                _check(kPad + 18, cy, 11, _c.ink);
+                _disc(x + 18, cy, 9, _c.accent);
+                _check(x + 18, cy, 11, _c.ink);
             } else {
-                _ring(kPad + 18, cy, 9, 7, _c.text2);
+                _ring(x + 18, cy, 9, 7, _c.text2);
             }
-            _hit(kPad - 4, y, 44, rowH - 4, Act::AllPick, idx[at]);
-            _figureDisc(kPad + 52, cy, 13, _figureNo(d), d.n, false, kFontLabel);
-            if (d.teacher) _ring(kPad + 52, cy, 16, 14, _c.text2);
-            _shortName(d, buf, sizeof(buf));
-            _fitText(kFontBodyBold, buf, 120);
-            _textL(kFontBodyBold, kPad + 74, (int16_t)(cy + 6), buf, _c.text);
+            _hit(x - 4, y, 44, rowH - 4, Act::AllPick, idx[at]);
+            _figureDisc(x + 52, cy, 13, _figureNo(d), d.n, false, kFontLabel);
+            if (d.teacher) _ring(x + 52, cy, 16, 14, _c.text2);
             // At the right what it was sorted by; else its battery.
             char val[16] = "";
             if (_allSort == AllSort::Score && v.session && d.inSession && !d.teacher)
@@ -11187,18 +11469,26 @@ class HubUi {
                                 : d.state == HubDev::State::Away     ? "weg"
                                 : v.session && !d.inSession          ? "nicht dabei"
                                                                      : "";
-            const int16_t vr = W - kPad - 10;
+            const int16_t vr = (int16_t)(x + rowW - 10);
             const bool marked = d.outcome == 1 || d.outcome == 2;
+            // A narrow row puts the state under the name.
+            const bool under = side && state[0];
+            _shortName(d, buf, sizeof(buf));
+            _fitText(kFontBodyBold, buf,
+                     side ? (int16_t)(vr - x - 82 - (val[0] ? _w(kFontBody, val) : 0)) : 120);
+            _textL(kFontBodyBold, x + 74, (int16_t)(cy + (under ? 0 : 6)), buf, _c.text);
             if (val[0])
                 _textR(kFontBody, vr, (int16_t)(cy + 6), val,
                        marked    ? _c.text
                        : _low(d) ? _c.accent
                                  : _c.text2);
-            if (state[0]) {
-                const int16_t sx = (int16_t)(vr - (val[0] ? _w(kFontBody, val) + 10 : 0));
-                _textR(kFontSmall, sx, (int16_t)(cy + 5), state, marked ? _c.text : _c.text2);
+            if (under) {
+                _textL(kFontSmall, x + 74, (int16_t)(cy + 15), state, marked ? _c.text : _c.text2);
+            } else if (state[0]) {
+                const int16_t tx = (int16_t)(vr - (val[0] ? _w(kFontBody, val) + 10 : 0));
+                _textR(kFontSmall, tx, (int16_t)(cy + 5), state, marked ? _c.text : _c.text2);
             }
-            _hit(kPad + 40, y, W - 2 * kPad - 40, rowH - 4, Act::Dev, idx[at]);
+            _hit(x + 40, y, rowW - 40, rowH - 4, Act::Dev, idx[at]);
         }
         if (!count) _textC(kFontBody, W / 2, (int16_t)(ly + 30), "Kein Gerät bekannt", _c.muted);
         _dots((int16_t)(by - 6 - dotsH / 2), _allPage, _allPages, Act::AllPage);
@@ -11244,18 +11534,21 @@ class HubUi {
         }
         int16_t y = _wrap(kFontSmall, kPad, kBodyY + 64, W - 2 * kPad, 17, buf, _c.muted) + 10;
         const int16_t half = (W - 2 * kPad - 8) / 2;
+        // Querformat closer and the buttons lower, so all fits under the
+        // title.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t step = side ? 64 : 72, by = side ? 16 : 18, bh = side ? 36 : kRowH;
         _label(kPad, y + 10, "FINDEN");
-        _button(kPad, y + 18, W - 2 * kPad, kRowH, "Blinken", Btn::Secondary, Act::PickedDo, 0);
-        y += 72;
+        _button(kPad, y + by, W - 2 * kPad, bh, "Blinken", Btn::Secondary, Act::PickedDo, 0);
+        y += step;
         _label(kPad, y + 10, "LICHT");
-        _button(kPad, y + 18, half, kRowH, "Licht aus", Btn::Secondary, Act::PickedDo, 1);
-        _button(kPad + half + 8, y + 18, half, kRowH, "Licht an", Btn::Secondary, Act::PickedDo, 2);
-        y += 72;
+        _button(kPad, y + by, half, bh, "Licht aus", Btn::Secondary, Act::PickedDo, 1);
+        _button(kPad + half + 8, y + by, half, bh, "Licht an", Btn::Secondary, Act::PickedDo, 2);
+        y += step;
         _label(kPad, y + 10, "PARKEN");
         _textR(kFontSmall, W - kPad, y + 10, "geparkt spielt ein Gerät nicht mit", _c.muted);
-        _button(kPad, y + 18, half, kRowH, "Parken", Btn::Secondary, Act::PickedDo, 3);
-        _button(kPad + half + 8, y + 18, half, kRowH, "Zurückholen", Btn::Secondary, Act::PickedDo,
-                4);
+        _button(kPad, y + by, half, bh, "Parken", Btn::Secondary, Act::PickedDo, 3);
+        _button(kPad + half + 8, y + by, half, bh, "Zurückholen", Btn::Secondary, Act::PickedDo, 4);
     }
 
     // What Bedienen does to each device picked (_drawDevPicked).
@@ -11279,6 +11572,8 @@ class HubUi {
         char buf[48];
         _title("Alle bedienen", true);
         const int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
+        // In Querformat closer, and Funknetz prüfen in the row at the bottom.
+        const bool side = W > HubBoard::kWidth;
         // The standards: Lautstärke, Helligkeit, Ladeziel, each with its list.
         char vol[16], bri[8];
         snprintf(vol, sizeof(vol), "%u von %u", v.allVolume, sound::kVolumeMax);
@@ -11288,7 +11583,7 @@ class HubUi {
             {"HELLIGKEIT", bri, "100 %", _c.text, 6, true, false},
             {"LADEZIEL", _chargeWord(v.allCharge), "Einsatzzeit", _c.text, 7, true, false}};
         _fieldLine(kPad, kAllLineY, W - 2 * kPad, kAllLineH, f, 3);
-        int16_t y = kAllLineY + kAllLineH + 8;
+        int16_t y = kAllLineY + kAllLineH + (side ? 6 : 8);
         _teacherTile(v, kPad, y, half);
         _powerTile(v, kPad + half + 8, y, half);
         y += kRowStep;
@@ -11348,44 +11643,57 @@ class HubUi {
                         Act::Cmd);
             y += 48;
         }
-        y += 16;
+        y += side ? 12 : 16;
         _label(kPad, y, "LICHT UND STROM");
-        _cmdButton(kPad, y + 6, third, 40, "Licht aus", Btn::Secondary,
+        const int16_t ly = (int16_t)(y + (side ? 4 : 6)), lh = side ? 36 : 40;
+        _cmdButton(kPad, ly, third, lh, "Licht aus", Btn::Secondary,
                    _cmd(HubCmd::Kind::AllLight, 0));
-        _cmdButton(kPad + third + 8, y + 6, third, 40, "Licht an", Btn::Secondary,
+        _cmdButton(kPad + third + 8, ly, third, lh, "Licht an", Btn::Secondary,
                    _cmd(HubCmd::Kind::AllLight, 1));
         if (v.session) {
-            _button(kPad + 2 * (third + 8), y + 6, third, 40, "Ausschalten", Btn::Off, Act::Cmd);
+            _button(kPad + 2 * (third + 8), ly, third, lh, "Ausschalten", Btn::Off, Act::Cmd);
             _textR(kFontSmall, W - kPad, y, "nach der Sitzung", _c.muted);
         } else {
-            _confirmButton(kPad + 2 * (third + 8), y + 6, third, 40, "Ausschalten", Btn::Secondary,
+            _confirmButton(kPad + 2 * (third + 8), ly, third, lh, "Ausschalten", Btn::Secondary,
                            _cmd(HubCmd::Kind::AllOff));
         }
         y += 54;
-        // Funknetz prüfen opens its own sheet.
+        // Funknetz prüfen opens its own sheet. The bottom row: in Hochformat
+        // Gerät aufnehmen and Zeichen erklärt, in Querformat Funknetz prüfen
+        // first.
+        const int16_t by = side ? (int16_t)(_tabY - 44) : (int16_t)(_tabY - 50),
+                      bh = side ? 40 : 44, fw = side ? 166 : (int16_t)(W - 2 * kPad),
+                      bw = side ? (int16_t)((W - 2 * kPad - fw - 16) / 2) : half,
+                      bx = side ? (int16_t)(kPad + fw + 8) : kPad;
         {
-            const bool down = _pressed(kPad, y, W - 2 * kPad, kRowH);
-            _panel(kPad, y, W - 2 * kPad, kRowH, down);
-            _textL(kFontBodyBold, kPad + 12, y + 26, "Funknetz prüfen", _c.text);
-            if (_mesh && _mesh->testActive()) {
+            const int16_t fy = side ? by : y;
+            const bool down = _pressed(kPad, fy, fw, kRowH);
+            const bool test = _mesh && _mesh->testActive();
+            _panel(kPad, fy, fw, kRowH, down);
+            _textL(kFontBodyBold, kPad + 12, fy + (side && test ? 19 : 26), "Funknetz prüfen",
+                   _c.text);
+            if (test) {
                 char left[12];
                 _mmss(left, sizeof(left), _mesh->testLeftMs(_now));
                 snprintf(buf, sizeof(buf), "läuft, noch %s", left);
-                _textR(kFontSmall, W - kPad - 28, y + 26, buf, _c.accent);
+                if (side)
+                    _textL(kFontSmall, kPad + 12, fy + 35, buf, _c.accent);
+                else
+                    _textR(kFontSmall, W - kPad - 28, fy + 26, buf, _c.accent);
             }
-            _tri(W - kPad - 14, y + kRowH / 2, 1, 8, _c.muted);
-            _hit(kPad, y, W - 2 * kPad, kRowH, Act::Sheet, (uint8_t)Sheet::Mesh);
+            _tri(kPad + fw - 14, fy + kRowH / 2, 1, 8, _c.muted);
+            _hit(kPad, fy, fw, kRowH, Act::Sheet, (uint8_t)Sheet::Mesh);
         }
         if (v.joinAvailable) {
             if (v.joinKeyed)
-                _button(kPad, _tabY - 50, half, 44, "Gerät aufnehmen", Btn::Secondary, Act::Sheet,
+                _button(bx, by, bw, bh, "Gerät aufnehmen", Btn::Secondary, Act::Sheet,
                         (uint8_t)Sheet::Join);
             else
-                _button(kPad, _tabY - 50, half, 44, "Erst Netz einrichten", Btn::Primary,
-                        Act::Sheet, (uint8_t)Sheet::Net);
+                _button(bx, by, bw, bh, "Erst Netz einrichten", Btn::Primary, Act::Sheet,
+                        (uint8_t)Sheet::Net);
         }
-        _button(kPad + half + 8, _tabY - 50, half, 44, "Zeichen erklärt", Btn::Secondary,
-                Act::Sheet, (uint8_t)Sheet::Legend);
+        _button((int16_t)(bx + bw + 8), by, bw, bh, "Zeichen erklärt", Btn::Secondary, Act::Sheet,
+                (uint8_t)Sheet::Legend);
         _allList(v);
     }
 
@@ -11574,10 +11882,14 @@ class HubUi {
                 _textL(kFontBody, kPad, kBodyY + 120, "dann diese Richtungen:", _c.text2);
                 static const game::Key kDir[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
                                                   game::Key::Left};
-                const int16_t s = 52, gap = 12, x0 = (W - 4 * s - 3 * gap) / 2, y = kBodyY + 140;
+                // In Querformat the keys at the left, the note beside them.
+                const bool side = W > HubBoard::kWidth;
+                const int16_t s = 52, gap = 12, keys = 4 * s + 3 * gap,
+                              x0 = side ? kPad : (W - keys) / 2, y = kBodyY + 140,
+                              nx = side ? (int16_t)(kPad + keys + 16) : kPad;
                 for (uint8_t i = 0; i < 4; i++)
                     _seqKey(x0 + i * (s + gap), y, s, (uint8_t)kDir[v.joinDirs[i] & 3], 0);
-                _wrap(kFontSmall, kPad, y + s + 32, W - 2 * kPad, 17,
+                _wrap(kFontSmall, nx, side ? y + 14 : y + s + 32, (int16_t)(W - kPad - nx), 17,
                       "Danach bekommt es den Netzschlüssel und meldet sich. Zeit dafür: 90 s.",
                       _c.muted);
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
@@ -11637,10 +11949,12 @@ class HubUi {
         int16_t tx = kPad + _mitteText(kFontBody, kPad, kBodyY + 66, _c.text2);
         _textL(kFontBody, tx, kBodyY + 66, " tippen, dann die", _c.text2);
         _textL(kFontBody, kPad, kBodyY + 86, "Richtungen vom anderen Hub.", _c.text2);
-        // One mark for Mitte, one per direction; filled as they come.
+        // One mark for Mitte, one per direction; filled as they come. In
+        // Querformat the marks under the text, the keys at the right.
+        const bool side = W > HubBoard::kWidth;
         const uint8_t marks = (uint8_t)(v.keyInLen + 1);
         const int16_t ms = 12, mg = 8, my = kBodyY + 100;
-        const int16_t mx = (W - marks * ms - (marks - 1) * mg) / 2;
+        const int16_t mx = side ? kPad : (W - marks * ms - (marks - 1) * mg) / 2;
         for (uint8_t i = 0; i < marks; i++) {
             int16_t x = mx + i * (ms + mg);
             if (i < v.keyInStep)
@@ -11652,7 +11966,8 @@ class HubUi {
         static const int8_t kAt[5][2] = {{0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};
         static const game::Key kKey[5] = {game::Key::Buzz, game::Key::Up, game::Key::Right,
                                           game::Key::Down, game::Key::Left};
-        const int16_t s = 64, gap = 8, cx = (W - s) / 2, cy = kBodyY + 124 + s + gap;
+        const int16_t s = 64, gap = 8, cx = side ? W - kPad - 2 * s - gap : (W - s) / 2,
+                      cy = side ? kBodyY + 74 + s + gap : kBodyY + 124 + s + gap;
         for (uint8_t i = 0; i < 5; i++) {
             int16_t x = cx + kAt[i][0] * (s + gap), y = cy + kAt[i][1] * (s + gap);
             _seqKey(x, y, s, (uint8_t)kKey[i], _pressed(x, y, s, s) ? 1 : 0);
@@ -11668,15 +11983,24 @@ class HubUi {
     void _drawSettings(const HubView& v) {
         char buf[48];
         _title("Einstellungen", true);
+        // Querformat (owner, 2026-12-20: all on one page): Hub and Anzeige
+        // beside the title, the rows in two columns under it.
+        const bool side = W > HubBoard::kWidth;
         {
             static const char* const kSeg[2] = {"Hub", "Anzeige"};
-            const int16_t half = (W - 2 * kPad - 8) / 2;
+            const int16_t half = side ? 104 : (W - 2 * kPad - 8) / 2;
+            const int16_t sx = side ? 200 : kPad, sy = side ? kBodyY + 10 : kBodyY + 50;
             for (uint8_t i = 0; i < 2; i++)
-                _button(kPad + i * (half + 8), kBodyY + 50, half, 32, kSeg[i],
+                _button(sx + i * (half + 8), sy, half, 32, kSeg[i],
                         _setsPage == i ? Btn::Primary : Btn::Secondary, Act::SetsPage, i);
         }
-        int16_t y = kBodyY + 92;
-        if (_setsPage == 1) return _drawSettingsLook(v, y);
+        const int16_t y0 = side ? kBodyY + 52 : kBodyY + 92;
+        int16_t y = y0;
+        if (side) _colsBegin(y0);
+        if (_setsPage == 1) {
+            _drawSettingsLook(v, y);
+            return _colsEnd();
+        }
         const bool tutor = v.role == game::kHubRoleTutor;
         {
             // The hub's name; the pencil renames it (owner, 2026-12-08).
@@ -11696,7 +12020,12 @@ class HubUi {
                 strlcpy(buf, "Haupt-Hub, eigener Raum", sizeof(buf));
             else
                 strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
-            const int16_t rh = kRowH + 38, bw = 108, bx = W - kPad - 4 - bw;
+            const char* other =
+                tutor ? "Ein Haupt-Hub startet die Sitzungen. Je Raum gibt es nur einen."
+                      : "Ein Tutor-Hub zeigt und steuert die Sitzung des Haupt-Hubs.";
+            const int16_t rh =
+                (int16_t)(kRowH + 4 + 17 * _wrapN(kFontSmall, W - 2 * kPad - 24, other));
+            const int16_t bw = 108, bx = W - kPad - 4 - bw;
             _panel(kPad, y, W - 2 * kPad, rh);
             _label(kPad + 12, y + 17, "ROLLE");
             const int16_t avail = bx - 5 - (kPad + 12);
@@ -11706,10 +12035,7 @@ class HubUi {
             _confirmButton(
                 bx, y + 5, bw, 30, tutor ? "Zum Haupt-Hub" : "Zum Tutor-Hub", Btn::Secondary,
                 _cmd(HubCmd::Kind::Role, tutor ? game::kHubRoleMain : game::kHubRoleTutor));
-            _wrap(kFontSmall, kPad + 12, y + 56, W - 2 * kPad - 24, 17,
-                  tutor ? "Ein Haupt-Hub startet die Sitzungen. Je Raum gibt es nur einen."
-                        : "Ein Tutor-Hub zeigt und steuert die Sitzung des Haupt-Hubs.",
-                  _c.muted);
+            _wrap(kFontSmall, kPad + 12, y + 56, W - 2 * kPad - 24, 17, other, _c.muted);
             y += rh + 6;
         } else {
             // A hub that runs its own session stays main hub until it ends.
@@ -11730,10 +12056,11 @@ class HubUi {
             y += kRowStep;
         }
         y += 2;
+        if (side) _colRight(), y = (int16_t)(y0 + 4);
         // The hub's own battery (#597): the header's battery opens this sheet.
         const HubBattery::State bat = _ownBattery();
         _ownPower(bat, buf, sizeof(buf));
-        const int16_t col = 86;  // the value column of this sheet's rows
+        const int16_t col = side ? 68 : 86;  // the value column of this sheet's rows
         _infoRow(y, "Strom", buf, _ownLow(bat) ? _c.accent : _c.text, 0, col);
         // The SD card: "An Laptop" gives it to the computer as a read-only
         // drive (S3 hub, owner 2026-12-12); "Neu einlesen" after a failed
@@ -11771,11 +12098,13 @@ class HubUi {
             strlcpy(buf, "keiner", sizeof(buf));
         _infoRow(y, "Laptop", buf, _c.text, laptop ? bw + 8 : 0, col);
         _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text, 0, col);
+        _colsEnd();
     }
 
     // Einstellungen, page Anzeige.
     void _drawSettingsLook(const HubView& v, int16_t y) {
         char buf[48];
+        const int16_t y0 = y;
         _label(kPad, y + 10, "DISPLAY-HELLIGKEIT");
         int16_t third = (W - 2 * kPad - 16) / 3;
         static const char* kB[3] = {"Hell", "Mittel", "Dunkel"};
@@ -11795,8 +12124,8 @@ class HubUi {
         y += 66;
         // The hub's battery in the header (owner, 2026-12-19): the percent or
         // the runtime left; while it charges the percent.
-        _label(kPad, y, "AKKU OBEN");
-        _textR(kFontSmall, W - kPad, y, "beim Laden Prozent", _c.muted);
+        const int16_t akku =
+            _labelNote(y, "AKKU OBEN", "beim Laden Prozent", (int16_t)(y + 8 + kRowH + 16));
         {
             const int16_t half = (W - 2 * kPad - 8) / 2;
             _button(kPad, y + 8, half, kRowH, "Prozent", _batTime ? Btn::Secondary : Btn::Primary,
@@ -11804,15 +12133,16 @@ class HubUi {
             _button(kPad + half + 8, y + 8, half, kRowH, "Restzeit",
                     _batTime ? Btn::Primary : Btn::Secondary, Act::BatShow, 1);
         }
-        y += 66;
+        y = (int16_t)(y + 66 + akku);
+        // Querformat: the rest in the right column (_drawSettings).
+        if (_cols) _colRight(), y = (int16_t)(y0 + 10);
         // Avatars: players pick a figure at the start of each session, or
         // each device shows its own.
-        _label(kPad, y, "FIGUREN");
-        _textR(kFontSmall, W - kPad, y,
-               !v.pickReady    ? "keine auf der SD-Karte"
-               : v.avatarsPick ? "Wahl zu Beginn jeder Sitzung"
-                               : "jedes Gerät zeigt seine eigene",
-               _c.muted);
+        const int16_t figures = _labelNote(y, "FIGUREN",
+                                           !v.pickReady    ? "keine auf der SD-Karte"
+                                           : v.avatarsPick ? "Wahl zu Beginn jeder Sitzung"
+                                                           : "jedes Gerät zeigt seine eigene",
+                                           (int16_t)(y + 8 + kRowH + 16));
         // The main hub's setting: a tutor hub shows it without buttons.
         if (v.role != game::kHubRoleTutor) {
             int16_t half = (W - 2 * kPad - 8) / 2;
@@ -11823,9 +12153,8 @@ class HubUi {
                        v.avatarsPick ? Btn::Primary : Btn::Secondary,
                        _cmd(HubCmd::Kind::Avatars, 1));
         }
-        y += 66;
-        _roomColorRow(v, y);
-        y += 56;
+        y = (int16_t)(y + 66 + figures);
+        y = (int16_t)(y + 56 + _roomColorRow(v, y));
         // The radio's numbers, for a look when something hakt; the channel
         // stands at FUNKNETZ on the page Hub when that row is there (#626).
         size_t l = v.joinAvailable ? 0 : snprintf(buf, sizeof(buf), "Kanal %u", v.channel);
@@ -11836,21 +12165,23 @@ class HubUi {
                      (unsigned long)v.txFrames);
             _infoRow(y, "Rahmen rx/tx", buf, _c.text);
         }
-        if (!v.session)
-            _textL(kFontSmall, kPad, y + 17 > _tabY - 10 ? y + 17 : _tabY - 10,
-                   "BOOT kurz: nächste Zone groß. Lang: Jetzt.", _c.muted);
+        static const char* const kBoot = "BOOT kurz: nächste Zone groß. Lang: Jetzt.";
+        if (v.session) return;
+        if (_cols)
+            _wrap(kFontSmall, kPad, y + 17, W - 2 * kPad, 17, kBoot, _c.muted);
+        else
+            _textL(kFontSmall, kPad, y + 17 > _tabY - 10 ? y + 17 : _tabY - 10, kBoot, _c.muted);
     }
 
     // The room colour (owner, 2026-12-10): the devices that join here pulse
     // and light up in it. Picked outside a session; a tutor hub has its main
-    // hub's.
-    void _roomColorRow(const HubView& v, int16_t y) {
+    // hub's. Returns how much lower the next row starts (_labelNote).
+    int16_t _roomColorRow(const HubView& v, int16_t y) {
         const bool tutor = v.role == game::kHubRoleTutor;
-        _label(kPad, y, "RAUMFARBE");
         const char* note = tutor       ? "die des Haupt-Hubs"
                            : v.session ? "nach der Sitzung änderbar"
                                        : game::room::name(v.roomColor);
-        _textR(kFontSmall, W - kPad, y, note, _c.muted);
+        const int16_t more = _labelNote(y, "RAUMFARBE", note, (int16_t)(y + 12 + kRowH + 18));
         const int16_t gap = 6, n = game::room::kCount, sw = (W - 2 * kPad - gap * (n - 1)) / n,
                       sy = y + 12;
         for (uint8_t i = 0; i < n; i++) {
@@ -11863,6 +12194,7 @@ class HubUi {
             if (Hit* t = _hit(x, sy, sw, kRowH, Act::Cmd))
                 t->cmd = _cmd(HubCmd::Kind::RoomColor, c);
         }
+        return more;
     }
 
     // ── Settings of the console (owner, 2026-12-10) ──────────────────────────
@@ -11871,6 +12203,7 @@ class HubUi {
     // the console, which takes it; until it answers, the value shows grey.
     static constexpr uint8_t kSetRows = 6;       // on one page
     static constexpr uint8_t kSetRowsPaged = 5;  // per page, with the pager
+    static constexpr uint8_t kSetRowsSide = 4;   // per page in Querformat
 
     bool _consoleSettings(const HubView& v) const {
         return v.console && v.settings && v.settings->count;
@@ -12009,16 +12342,20 @@ class HubUi {
                help ? "Tippe auf einen Namen für die Erklärung."
                     : "Die Konsole übernimmt jede Änderung.",
                _c.muted);
-        const bool paged = st.count > kSetRows;
-        const uint8_t per = paged ? kSetRowsPaged : kSetRows;
+        // In Querformat four rows a page, closer, the names whole.
+        const bool side = W > HubBoard::kWidth;
+        const uint8_t rows = side ? kSetRowsSide : kSetRows;
+        const bool paged = st.count > rows;
+        const uint8_t per = side || !paged ? rows : kSetRowsPaged;
+        const int16_t step = side ? kRowH + 4 : kRowStep;
         const uint8_t pages = (uint8_t)((st.count + per - 1) / per);
         if (_setPage >= pages) _setPage = 0;
         for (uint8_t k = 0; k < per; k++) {
             uint8_t i = (uint8_t)(_setPage * per + k);
             if (i >= st.count) break;
-            _settingRow(st, i, kTopY + k * kRowStep);
+            _settingRow(st, i, (int16_t)(kTopY + k * step));
         }
-        if (paged) _pager(_tabY - 44, 36, _setPage, pages, Act::SetPage);
+        if (paged) _pager((int16_t)(_tabY - (side ? 40 : 44)), 36, _setPage, pages, Act::SetPage);
     }
 
     // One console setting with its explanation above the same row (owner,
@@ -12124,6 +12461,10 @@ class HubUi {
     void _drawPower(const HubView& v) {
         char buf[96], t[16];
         _title("Akku", true);
+        // In Querformat two columns: the event's length left, Nachladen and
+        // the Ladeziel right.
+        const bool side = W > HubBoard::kWidth;
+        if (side) _colsBegin(kBodyY + 40);
         const HubDev* d = v.weakest >= 0 && v.weakest < v.devCount ? &v.dev[v.weakest] : nullptr;
         int16_t y = kBodyY + 60;
         if (d && v.weakestMin) {
@@ -12145,12 +12486,12 @@ class HubUi {
             cmds[i] = _cmd(HubCmd::Kind::Need, 0, kNeedMin[i]);
             if (v.needMin == kNeedMin[i]) at = (int8_t)i;
         }
-        const int16_t sw = W - 2 * kPad;
+        int16_t sw = W - 2 * kPad;
         _segments(kPad, y + 32, sw, 34, kNames, 3, at < 3 ? at : -1, cmds);
         _segments(kPad, y + 72, sw, 34, kNames + 3, 3, at >= 3 ? at - 3 : -1, cmds + 3);
         y += 126;
         if (!v.needMin) {
-            _textL(kFontSmall, kPad, y, "Dann zeigt der Hub, wer nicht reicht.", _c.muted);
+            _wrap(kFontSmall, kPad, y, sw, 17, "Dann zeigt der Hub, wer nicht reicht.", _c.muted);
         } else if (!v.shortCount) {
             _textL(kFontBodyBold, kPad, y, "Reicht für alle", _c.text);
         } else {
@@ -12170,6 +12511,11 @@ class HubUi {
 
         // The weakest devices blink to bring them for charging (ShowWeakest).
         y += 24;
+        if (side) {
+            _colRight();
+            sw = W - 2 * kPad;
+            y = kBodyY + 54;
+        }
         _label(kPad, y, "NACHLADEN");
         int16_t cy = y + 8;
         bool blinking = _weakUntil && (int32_t)(_weakUntil - _now) > 0;
@@ -12185,15 +12531,18 @@ class HubUi {
         }
         snprintf(buf, sizeof(buf), "%u", _weakN);
         _textC(kFontHead, kPad + 64, cy + 26, buf, _c.text);
-        int16_t bx = kPad + 136, bw = W - kPad - bx;
+        // In a column Leuchten lassen goes under the count.
+        const int16_t bx = side ? kPad : kPad + 136, bw = (int16_t)(W - kPad - bx),
+                      lby = side ? (int16_t)(cy + 42) : cy, bh = side ? 36 : 34;
         if (blinking) {
             snprintf(buf, sizeof(buf), "Leuchten (%lu s)",
                      (unsigned long)((_weakUntil - _now + 999) / 1000));
-            _button(bx, cy, bw, 34, buf, Btn::Off, Act::Cmd);
+            _button(bx, lby, bw, bh, buf, Btn::Off, Act::Cmd);
         } else {
-            _cmdButton(bx, cy, bw, 34, "Leuchten lassen", Btn::Primary,
+            _cmdButton(bx, lby, bw, bh, "Leuchten lassen", Btn::Primary,
                        _cmd(HubCmd::Kind::ShowWeakest, _weakN, kWeakS));
         }
+        if (side) cy = (int16_t)(cy + 42);
         uint8_t pick[kWeakMax];
         uint8_t n = weakestDevs(v, _weakN, pick);
         if (n) {
@@ -12210,7 +12559,7 @@ class HubUi {
         }
 
         // Charge target of every device outside a session (ChargeAll).
-        y = cy + 74;
+        y = (int16_t)(cy + (side ? 76 : 74));
         _label(kPad, y, "LADEZIEL FÜR ALLE");
         uint16_t full = 0;
         for (uint8_t i = 0; i < v.devCount; i++) {
@@ -12238,9 +12587,13 @@ class HubUi {
         } else {
             snprintf(b, sizeof(b), "Alle voll");
         }
-        _cmdButton(kPad, y + 8, half, 40, a, Btn::Secondary, _cmd(HubCmd::Kind::ChargeAll, 0));
-        _cmdButton(kPad + half + 8, y + 8, half, 40, b, needFull ? Btn::Primary : Btn::Secondary,
+        // In a column one under the other.
+        const int16_t cw = side ? sw : half, cx = side ? kPad : (int16_t)(kPad + half + 8),
+                      cy2 = side ? (int16_t)(y + 50) : (int16_t)(y + 8), ch = side ? 36 : 40;
+        _cmdButton(kPad, y + 8, cw, ch, a, Btn::Secondary, _cmd(HubCmd::Kind::ChargeAll, 0));
+        _cmdButton(cx, cy2, cw, ch, b, needFull ? Btn::Primary : Btn::Secondary,
                    _cmd(HubCmd::Kind::ChargeAll, 1));
+        _colsEnd();
     }
 
     // The program at the other end of the cable, as its link hello names it.
