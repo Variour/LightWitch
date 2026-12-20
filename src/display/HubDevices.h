@@ -290,6 +290,9 @@ class HubDevices {
                 h.battery = s.battery;
                 h.usb = s.flags & fleet::kFlagUsb;
                 h.usbData = s.flags & fleet::kFlagUsbData;
+                // Its charger's own state, until a report covers cable time
+                // (HubEnergy::cableCharging below).
+                h.charging = s.charge == (uint8_t)fleet::Charge::Charging;
                 h.rssi = e->rssi;
                 h.fw = s.fw;
                 h.errors = s.errors;
@@ -371,13 +374,14 @@ class HubDevices {
             if (h.isHub()) continue;
             // On the cable and charging (owner, 2026-12-15: one rule): its
             // last report says USB power and how much current flows into
-            // the battery (fleet::charging); in a session its status says
-            // whether it charges.
+            // the battery (HubEnergy::cableCharging); in a session its
+            // status says whether it charges.
             const HubEnergy::Entry* en = _energy.find(h.mac);
-            if (en && en->last.seq) {
-                if (en->last.mode & energy::kModeUsb) h.usb = true;
-                if (!h.inSession) h.charging = h.onUsb() && fleet::charging(en->last.ibatMa);
-            }
+            bool reported = en && en->last.seq;
+            if (reported && (en->last.mode & energy::kModeUsb)) h.usb = true;
+            if (!h.inSession)
+                h.charging = h.onUsb() &&
+                             (reported ? HubEnergy::cableCharging(*en, h.charging) : h.charging);
             if (HubView::batteryLow(h)) v.lowBattery++;
             if (!h.onUsb() && h.battery != fleet::kNoBattery)
                 h.runtimeMin = _energy.runtimeMin(h.mac, h.battery);
