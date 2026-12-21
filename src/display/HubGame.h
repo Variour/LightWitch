@@ -278,6 +278,13 @@ class HubGame : public game::Bridge::Listener {
                 if (_quiz) _quiz->reloadPlayed();
                 return;
             }
+            case HubCmd::Kind::SessionRelease: {
+                fs::FS* fs = _groups ? _groups->fs() : nullptr;
+                if (!fs || _session() || !_sessListed ||
+                    !_sessions.release(*fs, c.a, (uint8_t)c.b, !(c.b & kHubTakeBack)))
+                    _groupFail++;
+                return;
+            }
             case HubCmd::Kind::QuizReset:
                 if (_quiz) _quiz->resetPlayed(c.a, _quizLevel);
                 _quizEmpty = false;
@@ -2147,6 +2154,7 @@ class HubGame : public game::Bridge::Listener {
         for (uint8_t i = 0; v.sessListed && i < _sessions.count() && i < HubView::kSessions; i++) {
             v.sessName[i] = _sessions.name(i);
             v.sessPlayed[i] = _sessions.played(i);
+            v.sessReleased[i] = (uint8_t)_sessions.released(i);
             v.sessCount++;
         }
         v.quizOn = _quizOn;

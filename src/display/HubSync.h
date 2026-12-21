@@ -249,6 +249,7 @@ class HubSync {
             case HubCmd::Kind::PlanMove:
             case HubCmd::Kind::PlanGo:
             case HubCmd::Kind::PlanEdit:
+            case HubCmd::Kind::SessionRelease:
                 return true;
             default:
                 return false;

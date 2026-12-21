@@ -7,6 +7,7 @@
 #include "../logging/Logger.h"
 #include "../timesync/TimeSync.h"
 #include "HubGroups.h"
+#include "HubStore.h"
 #include "HubView.h"
 
 namespace display {
@@ -104,7 +105,7 @@ class HubLog {
             _newName(*fs, millis());
             _save(millis());
         }
-        snprintf(out, len, "%s/%s/gespielt.txt", _dir, _name);
+        store::sessionFile(_dir, _name, store::kPlayed, out, len);
         HubGroups::makeDirs(*fs, out);
         return true;
     }
@@ -617,7 +618,7 @@ class HubLog {
         if (!fs) return false;
         if (!_name[0]) _newName(*fs, now);
         char path[sizeof(_name) + sizeof(_dir) + 16];
-        snprintf(path, sizeof(path), "%s/%s/protokoll.csv", _dir, _name);
+        store::sessionFile(_dir, _name, store::kLog, path, sizeof(path));
         HubGroups::makeDirs(*fs, path);
         bool fresh = !fs->exists(path);
         File f = fs->open(path, FILE_APPEND);

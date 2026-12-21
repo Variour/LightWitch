@@ -5,6 +5,7 @@
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
 #include "HubSettings.h"
+#include "HubStore.h"
 #include "PresenterKeys.h"
 
 namespace display {
@@ -415,6 +416,9 @@ struct HubView {
     bool groupCard = false;
     bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
     bool cardOffer = false;     // S3 hub: a computer is connected and can get the card
+    // The computer sees session logs on the drive too: the card has one part
+    // (SdCardManager::logsVisible).
+    bool cardLogs = false;
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -429,6 +433,9 @@ struct HubView {
     uint16_t sessTotal = 0;  // folders on the card (more than sessCount when cut)
     const char* sessName[kSessions] = {};
     uint16_t sessPlayed[kSessions] = {};
+    // The released copy of its result (HubSessions::Released): 0 none, 1 as
+    // the log, 2 from before a row came to the log.
+    uint8_t sessReleased[kSessions] = {};
     uint8_t groupSubs = 0;  // levels inside sessLevel
     uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
     uint8_t groupFail = 0;  // counts up when a group change at the hub fails
@@ -800,6 +807,9 @@ struct HubCmd {
         // Ändern (owner, 2026-12-19): a: the card's new step as in PlanAdd;
         // b: bits 0-7 its index in HubView::plan, bits 8-15 its settings.
         PlanEdit,
+        // Protokoll: a: HubView::sessSerial, b: index, | kHubTakeBack takes
+        // the released copy back
+        SessionRelease,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -807,6 +817,9 @@ struct HubCmd {
     uint16_t b = 0;
     bool tutor = false;  // sent by a Tutor-Hub (HubSync::popRequest)
 };
+
+// HubCmd SessionRelease, b.
+static constexpr uint16_t kHubTakeBack = 0x100;
 
 // Raise: Melden (owner, 2026-12-15), a race round where Buzz raises the hand.
 enum class HubPreset : uint8_t {

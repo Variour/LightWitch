@@ -868,6 +868,8 @@ class HubUi {
     uint8_t _keysMac[6] = {};
     bool _keysNew = false;
     uint32_t _rnd = 0x9e3779b9u;
+    // "An Laptop" said that the logs are on the drive too.
+    bool _driveTold = false;
     char _confirmTitle[48] = {};
     char _confirmText[256] = {};
     char _confirmKey[24] = {};
@@ -1277,6 +1279,9 @@ class HubUi {
             case HubCmd::Kind::ShowWeakest:
                 _say("GESENDET");
                 return;
+            case HubCmd::Kind::SessionRelease:
+                _say(c.b & kHubTakeBack ? "ZURÜCKGENOMMEN" : "FREIGEGEBEN");
+                return;
             case HubCmd::Kind::SessionDelete:
             case HubCmd::Kind::GroupDelete:
                 _say("GELÖSCHT");
@@ -1495,6 +1500,7 @@ class HubUi {
                 if (h.cmd.kind == HubCmd::Kind::GroupDelete && _sheet == Sheet::GroupEdit)
                     _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
+                if (h.cmd.kind == HubCmd::Kind::CardToLaptop) _driveTold = true;
                 if (h.cmd.kind == HubCmd::Kind::ShowWeakest)
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
                 return;
@@ -1911,6 +1917,37 @@ class HubUi {
                 snprintf(_confirmKey, sizeof(_confirmKey), "Löschen");
                 return;
             }
+            case HubCmd::Kind::SessionRelease: {
+                // Owner, 2026-12-12: what a computer gets of the logs.
+                char when[40], what[96];
+                const uint8_t i = (uint8_t)c.b;
+                _sessLabel(i < v.sessCount ? v.sessName[i] : "", when, sizeof(when), what,
+                           sizeof(what));
+                const uint8_t is = i < v.sessCount ? v.sessReleased[i] : 0;
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s",
+                         c.b & kHubTakeBack ? "Freigabe zurücknehmen?"
+                         : is               ? "Ergebnis neu freigeben?"
+                                            : "Ergebnis freigeben?");
+                snprintf(_confirmText, sizeof(_confirmText), "%s. %s", when,
+                         c.b & kHubTakeBack
+                             ? "Die Tabelle verschwindet aus dem Ordner ergebnisse. Das Protokoll "
+                               "bleibt auf dem Hub."
+                         : is ? "Im Protokoll stehen neue Zeilen. Die Tabelle im Ordner ergebnisse "
+                                "wird ersetzt."
+                              : "Die Tabelle mit den Runden kommt in den Ordner ergebnisse für den "
+                                "Laptop. Anonyme Runden stehen nur als Summen darin.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "%s",
+                         c.b & kHubTakeBack ? "Zurücknehmen" : "Freigeben");
+                return;
+            }
+            case HubCmd::Kind::CardToLaptop:
+                // A card with one part (CardLayout.h), said once.
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "SD-Karte an den Laptop?");
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Auf dieser Karte sieht der Laptop auch alte Protokolle. Er kann nur "
+                         "lesen. Nach dem Auswerfen hat der Hub sie wieder.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "An Laptop");
+                return;
             case HubCmd::Kind::GroupDelete: {
                 int16_t at = c.a < v.groupCount ? c.a : -1;
                 int16_t up = at >= 0 ? _parentOf(v, at) : -1;
@@ -2206,6 +2243,7 @@ class HubUi {
             case Sheet::Pair:
             case Sheet::Missing:
             case Sheet::Sessions:
+            case Sheet::LogHelp:
             case Sheet::Teachers:
                 return true;
             default:
@@ -7138,7 +7176,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Rechner.",
                      v.sessTotal - v.sessCount);
         else
-            strlcpy(buf, "Der Papierkorb löscht nach Rückfrage.", sizeof(buf));
+            strlcpy(buf, "Antippen gibt das Ergebnis frei.", sizeof(buf));
         _textL(kFontSmall, kPad, top - 8, buf, _c.muted);
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t i = (uint8_t)(_sessPage * perPage + k);
@@ -7147,7 +7185,7 @@ class HubUi {
                           ry = (int16_t)(top + (side ? k % down : k) * step);
             const int16_t bx = rx + rw - 48;
             bool pressed = _pressed(bx, ry, 48, rowH);
-            _panel(rx, ry, rw, rowH, false);
+            _panel(rx, ry, rw, rowH, _pressed(rx, ry, rw - 48, rowH));
             _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
             // The catalog questions it played: free again once deleted. In a
             // column on the second line, so the date stays whole.
@@ -7159,11 +7197,19 @@ class HubUi {
                 _textR(kFontSmall, bx, ry + (side ? 38 : 20), buf, _c.text2);
             }
             strlcpy(buf, when, sizeof(buf) - 3);
-            _fitText(kFontBodyBold, buf, bx - rx - 12 - (side ? 0 : qw));
+            // Released (owner, 2026-12-12): a check beside the free line's
+            // text, amber when the log has rows the released table lacks.
+            const uint8_t rel = v.sessReleased[i];
+            _fitText(kFontBodyBold, buf, bx - rx - 12 - (side ? (rel ? 22 : 0) : qw));
             _textL(kFontBodyBold, rx + 12, ry + 20, buf, _c.text);
-            _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : 0));
+            if (rel) _check(bx - 9, ry + (side ? 14 : 32), 14, rel == 1 ? _c.rightHi : _c.accent);
+            _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : rel ? 22 : 0));
             _textL(kFontSmall, rx + 12, ry + 38, what, _c.muted);
-            // Only the bin deletes (#622): the row itself does nothing.
+            // Only the bin deletes (#622): the row releases its result, or
+            // takes that back.
+            if (Hit* h = _hit(rx, ry, rw - 48, rowH, Act::Confirm))
+                h->cmd = _cmd(HubCmd::Kind::SessionRelease, v.sessSerial,
+                              (uint16_t)(i | (rel == 1 ? kHubTakeBack : 0)));
             _rowButton(rx + rw - 5, ry + rowH / 2, RowIcon::Trash, pressed);
             Hit* h = _hit(bx, ry, 48, rowH, Act::Confirm);
             if (h) h->cmd = _cmd(HubCmd::Kind::SessionDelete, v.sessSerial, i);
@@ -7178,7 +7224,12 @@ class HubUi {
     void _drawLogHelp(const HubView& v) {
         char path[HubGroups::kPathLen], buf[HubGroups::kPathLen + 24];
         _title("Auswertung", true);
-        int16_t y = kBodyY + 72;
+        // In Querformat the key beside the title, so all of it fits.
+        if (W <= HubBoard::kWidth)
+            _laptopCard(v, _tabY - kRowH - 6);
+        else if (v.cardOffer && !v.session)
+            _laptopButton(v, W - kPad - 48 - 160, kBodyY + 6, 150, 40);
+        int16_t y = kBodyY + (W > HubBoard::kWidth ? 66 : 72);
         _label(kPad, y, "SO ENTSTEHT DAS PROTOKOLL");
         y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
                   "Der Hub schreibt jede Sitzung von selbst mit, auch ohne Laptop: je Runde eine "
@@ -7187,6 +7238,16 @@ class HubUi {
                   _c.text2);
         y += 14;
         _label(kPad, y, "SO KOMMST DU AN DIE AUSWERTUNG");
+        if (!v.cardLogs) {
+            // A card with two parts (CardLayout.h): the logs stay on the hub.
+            y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
+                      "Tippe die Sitzung im Protokoll an und gib ihr Ergebnis frei. Die Tabelle "
+                      "protokoll.csv, die Excel und Numbers öffnen, liegt dann im Laufwerk hier. "
+                      "Alles andere bleibt auf dem Hub.",
+                      _c.text2);
+            _textL(kFontBodyBold, kPad, y + 8, "ergebnisse", _c.text);
+            return;
+        }
 #if defined(FEATURE_USB_DRIVE) && FEATURE_USB_DRIVE
         const char* how =
             "Jede Sitzung ist ein Ordner mit der Datei protokoll.csv, die Excel und Numbers "
@@ -7208,7 +7269,6 @@ class HubUi {
         const AaFont& f = _w(kFontBodyBold, buf) <= W - 2 * kPad ? kFontBodyBold : kFontSmall;
         _fitText(f, buf, W - 2 * kPad);
         _textL(f, kPad, y + 8, buf, _c.text);
-        _laptopCard(v, _tabY - kRowH - 6);
     }
 
     // ── Keyboard: names for groups ───────────────────────────────────────────
@@ -7820,9 +7880,15 @@ class HubUi {
     // it drew.
     bool _laptopCard(const HubView& v, int16_t y) {
         if (!v.cardOffer || v.session) return false;
-        _cmdButton(kPad, y, W - 2 * kPad, kRowH, "An Laptop", Btn::Secondary,
-                   _cmd(HubCmd::Kind::CardToLaptop, 0));
+        _laptopButton(v, kPad, y, W - 2 * kPad, kRowH);
         return true;
+    }
+
+    // Asks first, once, when old logs are on the drive as well.
+    void _laptopButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        Hit* t = _button(x, y, w, h, "An Laptop", Btn::Secondary,
+                         v.cardLogs && !_driveTold ? Act::Confirm : Act::Cmd);
+        if (t) t->cmd = _cmd(HubCmd::Kind::CardToLaptop);
     }
 
     // "Protokoll" (owner, 2026-12-16, #622; "Ergebnisse löschen" until
@@ -12073,8 +12139,7 @@ class HubUi {
         const bool sdAgain = !atLaptop && (!v.sdState || v.logFail);
         const int16_t bw = 96, bh = kInfoStep - 2;
         if (v.cardOffer)
-            _cmdButton(W - kPad - bw, y - 1, bw, bh, "An Laptop", Btn::Secondary,
-                       _cmd(HubCmd::Kind::CardToLaptop, 0));
+            _laptopButton(v, W - kPad - bw, y - 1, bw, bh);
         else if (sdAgain)
             _cmdButton(W - kPad - bw, y - 1, bw, bh, "Neu einlesen", Btn::Secondary,
                        _cmd(HubCmd::Kind::SdRemount));

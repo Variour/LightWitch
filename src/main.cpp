@@ -2112,6 +2112,7 @@ void loop() {
         hubView.cardAtLaptop = usbDrive.hostHasCard();
         hubView.cardOffer = usbDrive.canOffer();
 #endif
+        hubView.cardLogs = _sdCard.logsVisible();
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
             hubView.joinKeyed = coreManager->keyed();
