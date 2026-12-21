@@ -1896,13 +1896,16 @@ on `brightness`, `volume` and `op`.
   `equip` (`arg` the entry, 1 side keys; `value` 1 fitted, 0 not), `save`
   (`arg` power saving 0 off, 1 gentle, 2 strong), `join` (the device joins
   this bridge's session without a key press), `move` (as `join`, also from
-  another session, which it leaves first) or `forget` (the device deletes
-  its network key and restarts). `arg` 0-255 and `value` 0-65535, both
+  another session, which it leaves first), `forget` (the device deletes
+  its network key and restarts) or `vibration` (`arg` the vibration level
+  0 Aus, 1 Leicht, 2 Mittel, 3 Stark, stored on each device with the
+  motor's driver, [vibration.md](vibration.md); devices without one
+  ignore it). `arg` 0-255 and `value` 0-65535, both
   default 0. `targets`: up to 32 MACs, without it every device; `join`,
   `move` and `forget` only with `targets`, `join` and `move` only in a
   session (`no_session`). Also during a session. The bridge does not
   apply an op to itself. The devices answer every op but `reboot`, `join`,
-  `move` and `forget` with an `info` line.
+  `move`, `forget` and `vibration` with an `info` line.
 
 ### `info` event
 

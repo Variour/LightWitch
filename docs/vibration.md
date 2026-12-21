@@ -66,9 +66,13 @@ tune them on the first boards with `test vibration`.
 | 2 | Mittel (default) | 3.0 V, the rated voltage |
 | 3 | Stark | 3.3 V, the top of the motor's range |
 
-The level is stored per device in NVS (namespace `vibe`, key `lvl`) and set
-over USB with `config vibration` ([usb-link.md](usb-link.md)). The hub has
-no field for it yet.
+The level is stored per device in NVS (namespace `vibe`, key `lvl`). The
+hub sets it like the volume: under Alle bedienen for every device with the
+motor, under Gerät > Mehr for one ([hub.md](hub.md#settings-for-all-devices)),
+with the fleet op `vibration`. Over USB `config vibration` sets it as well
+([usb-link.md](usb-link.md)). The device reports its level in its settings
+(`SettingsReport.flags`: bit 2 `kSetVibe`, bits 3-4 the level), outside a
+session and in it.
 
 ## Rules
 
@@ -185,7 +189,5 @@ answers with what the chip reported. On the first boards:
 
 ## Not built
 
-- A field for the level on the hub (Einstellungen, Alle bedienen): needs
-  the level in `SettingsReport` and a fleet operation.
 - Patterns from the console or a game (Buzzer API): no command yet.
 - Telling a fitted motor from an empty J8.
