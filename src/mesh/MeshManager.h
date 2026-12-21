@@ -607,7 +607,8 @@ class MeshManager {
     // applies.
     void broadcastFleetFrame(const uint8_t* data, size_t len) {
         if (!_ready || !fleet::fleetFrameLenOk(data, len)) return;
-        _sendGame(nullptr, data, len);
+        // The event memory goes on to the hub over relays (flag up).
+        _sendGame(nullptr, data, len, data[0] == fleet::kMsgFleetTrace ? core::kUp : 0);
     }
 
     // A core message, sealed when this device has the network key (mac null:
@@ -756,20 +757,21 @@ class MeshManager {
 
 #if FEATURE_GAME
     // A frame of the buzzer family as a core frame (mac null: broadcast).
-    bool _sendGame(const uint8_t* mac, const uint8_t* data, size_t len) {
+    bool _sendGame(const uint8_t* mac, const uint8_t* data, size_t len, uint8_t flags = 0) {
         uint8_t type = data[0];
         if (_quiet && !_quietType(type)) return false;
         if (!_quiet && _fleetOnly && !fleet::isFleetFrameType(type)) return false;
         if (!_core) return false;
         uint8_t out[core::kFrameMax];
-        size_t n = _core->wrap(data, len, out);
+        size_t n = _core->wrap(data, len, out, flags);
         return n && esp_now_send(mac ? mac : _bcast, out, n) == ESP_OK;
     }
 
     // What a device in a game session sends and handles.
     static bool _quietType(uint8_t type) {
         return game::isQuizType(type) || type == fleet::kMsgFleetCommand ||
-               type == fleet::kMsgFleetInfo || meshnet::isMeshType(type);
+               type == fleet::kMsgFleetInfo || type == fleet::kMsgFleetTrace ||
+               meshnet::isMeshType(type);
     }
 
     // A type of the buzzer family: these travel only inside core frames.
@@ -1458,6 +1460,7 @@ class MeshManager {
         bool toMe = _toMe(info);
         switch (r.what) {
             case core::Received::What::Message:
+                _passOn(info->src_addr, toMe, r, rssi);
                 if (!_instance->_receives(r.body[0])) {
                     _heardFleetOnly(info->src_addr, r.body[0]);
                     return;
@@ -1467,13 +1470,17 @@ class MeshManager {
             case core::Received::What::Core:
             case core::Received::What::Pass:
                 if (_instance->_onCore) _instance->_onCore(info->src_addr, toMe, r, rssi);
-                // Sealed frames with up or down go on, whatever their kind.
-                if (r.sealed && (r.h.flags & (core::kUp | core::kDown)) && _instance->_onPass)
-                    _instance->_onPass(info->src_addr, toMe, r, rssi);
+                _passOn(info->src_addr, toMe, r, rssi);
                 return;
             default:
                 return;
         }
+    }
+
+    // Sealed frames with up or down go on, whatever their kind.
+    static void _passOn(const uint8_t* mac, bool toMe, const core::Received& r, int8_t rssi) {
+        if (r.sealed && (r.h.flags & (core::kUp | core::kDown)) && _instance->_onPass)
+            _instance->_onPass(mac, toMe, r, rssi);
     }
 
     // A module message: its body starts with the type byte.
@@ -1526,7 +1533,8 @@ class MeshManager {
             }
             case MsgType::FleetStatus:
             case MsgType::FleetCommand:
-            case MsgType::FleetInfo: {
+            case MsgType::FleetInfo:
+            case MsgType::FleetTrace: {
                 if (!fleet::fleetFrameLenOk(data, (size_t)len)) return;
                 // A FleetStatus counts as "peer heard" for the channel lock,
                 // like Presence and Hello: devices in charging mode send

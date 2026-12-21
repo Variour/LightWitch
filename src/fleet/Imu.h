@@ -8,6 +8,9 @@
 //
 // - read(): one accelerometer reading for `test info`; the accelerometer's
 //   data rate is back to what it was afterwards.
+// - tapOn(), readNew(), tapSeen(): the motion recording over USB
+//   (MotionRecord.h). The built-in tap detection needs 416 Hz (ST AN5130,
+//   "Single-tap"); UNVERIFIED on a board.
 // - orientationOn()/Off(): the accelerometer at 26 Hz for a game session
 //   (firmware spec "Lage v0"); readAccel() reads it, game::lageFromAccel()
 //   turns it into the orientation (owner, 2026-11-28: a clear tilt counts,
@@ -73,7 +76,26 @@ class Imu {
         _write(w, REG_TAP_CFG, 0);
         _write(w, REG_CTRL8_XL, 0);
         _write(w, REG_TAP_THS_6D, 0);
+        _write(w, REG_INT_DUR2, 0);
         _write(w, REG_CTRL1_XL, 0);
+    }
+
+    // As orientationOn() at 416 Hz with the tap detection on all three axes,
+    // latched until tapSeen() reads it.
+    static bool tapOn(TwoWire& w = Wire) {
+        return orientationOn(w) && _write(w, REG_CTRL1_XL, CTRL1_XL_416HZ_2G) &&
+               _write(w, REG_TAP_THS_6D, TAP_THS_562MG) && _write(w, REG_INT_DUR2, INT_DUR2_TAP) &&
+               _write(w, REG_WAKE_UP_THS, 0) && _write(w, REG_TAP_CFG, TAP_CFG_XYZ_LATCHED);
+    }
+    // A knock since the last call, while tapOn() runs.
+    static bool tapSeen(TwoWire& w = Wire) {
+        uint8_t src = 0;
+        return _read(w, REG_TAP_SRC, &src, 1) && (src & TAP_SRC_TAP_IA);
+    }
+    // As readAccel(), only when the sensor has a reading not read yet.
+    static bool readNew(float g[3], TwoWire& w = Wire) {
+        uint8_t status = 0;
+        return _read(w, REG_STATUS, &status, 1) && (status & STATUS_XLDA) && readAccel(g, w);
     }
 
     // The latest acceleration in g (x, y, z), while orientationOn() runs.
@@ -90,14 +112,25 @@ class Imu {
     static constexpr uint8_t WHO_AM_I_VALUE = 0x6A;
     static constexpr uint8_t REG_CTRL1_XL = 0x10;  // §9.13
     static constexpr uint8_t REG_CTRL8_XL = 0x17;  // §9.20
+    static constexpr uint8_t REG_TAP_SRC = 0x1C;   // §9.25, TAP_IA = bit 6
     static constexpr uint8_t REG_STATUS = 0x1E;    // §9.27, XLDA = bit 0
     // OUTX_L_XL..OUTZ_H_XL (§9.35-9.40), little endian; CTRL3_C IF_INC is 1
     // by default (reset value 04h), so one burst reads all six.
     static constexpr uint8_t REG_OUTX_L_XL = 0x28;
     static constexpr uint8_t REG_TAP_CFG = 0x58;     // §9.75
     static constexpr uint8_t REG_TAP_THS_6D = 0x59;  // §9.76
+    static constexpr uint8_t REG_INT_DUR2 = 0x5A;    // §9.77
+    static constexpr uint8_t REG_WAKE_UP_THS = 0x5B;  // §9.78
     static constexpr uint8_t REG_MD1_CFG = 0x5E;     // §9.81
     static constexpr uint8_t STATUS_XLDA = 1 << 0;
+    static constexpr uint8_t TAP_SRC_TAP_IA = 1 << 6;
+    // Interrupts on, tap on X, Y and Z, latched; threshold 9 of 32 steps of
+    // the range; shock and quiet time as in AN5130.
+    static constexpr uint8_t TAP_CFG_XYZ_LATCHED = 0x8F;
+    static constexpr uint8_t TAP_THS_562MG = 0x09;
+    static constexpr uint8_t INT_DUR2_TAP = 0x06;
+    // ODR_XL = 0110 (416 Hz), FS_XL = 00.
+    static constexpr uint8_t CTRL1_XL_416HZ_2G = 0x60;
     // ODR_XL = 0100 (104 Hz), FS_XL = 00 (+-2 g), Tables 51 and 52.
     static constexpr uint8_t CTRL1_XL_104HZ_2G = 0x40;
     // ODR_XL = 0010 (26 Hz, high-performance mode by default), FS_XL = 00.

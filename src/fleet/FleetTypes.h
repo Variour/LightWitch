@@ -38,7 +38,7 @@ static constexpr const char* kTargetNames[] = {"store", "event"};
 static constexpr const char* kOpNames[] = {
     "",       "update",     "charge", "off",  "ap",     "brightness", "identify", "light",
     "role",   "anonymous",  "lage",   "park", "reboot", "info",       "join",     "pair",
-    "volume", "autoupdate", "equip",  "save", "move",   "forget"};
+    "volume", "autoupdate", "equip",  "save", "move",   "forget",     "trace"};
 
 // Progress of a fleet update. Installing: the image is written, the device
 // restarts.

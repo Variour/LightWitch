@@ -143,7 +143,10 @@ struct __attribute__((packed)) FleetUpMsg {
     int8_t rssi;                   // the status as the origin's parent received it
     fleet::FleetStatusMsg status;  // the status as the device sent it
 };
-static_assert(sizeof(FleetUpMsg) == 46, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 50, "FleetUpMsg layout");
+// The length in 1.0, taken from here on.
+static constexpr size_t kFleetUpMin = offsetof(FleetUpMsg, status) + fleet::kFleetStatusMin;
+static_assert(kFleetUpMin == 46, "FleetUpMsg of 1.0");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
@@ -157,8 +160,7 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len >= sizeof(FleetUpMsg) &&
-                   d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
+            return len >= kFleetUpMin && d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len >= sizeof(TraceMsg);
         default:
@@ -789,7 +791,11 @@ class Router {
         if ((h.flags & core::kUp) && !isRoot() && _forwardsUp(r)) {
             _relayed++;
             _act(Act::FwdUp, now);
-            if (!_io.pass(h, r.data, r.len, _nb[_parent].mac)) _io.pass(h, r.data, r.len, nullptr);
+            const uint8_t* mac = _nb[_parent].mac;
+            if (_pendCount < kPendingSlots && _io.pass(h, r.data, r.len, mac))
+                _pend(mac, nullptr, 0);  // its send result belongs to no other frame
+            else
+                _io.pass(h, r.data, r.len, nullptr);
         }
     }
 
@@ -1030,11 +1036,17 @@ class Router {
             _bcast(d, len);
             return;
         }
+        _pend(mac, d, len);
+    }
+
+    // A unicast waiting for its send result; len 0: a passed core frame,
+    // without a broadcast in its place.
+    void _pend(const uint8_t* mac, const uint8_t* d, size_t len) {
         Pending& p = _pending[(_pendHead + _pendCount) % kPendingSlots];
         p.used = true;
         memcpy(p.mac, mac, 6);
         p.len = (uint8_t)len;
-        memcpy(p.data, d, len);
+        if (len) memcpy(p.data, d, len);
         _pendCount++;
     }
 
@@ -1066,7 +1078,7 @@ class Router {
                 n->penaltyUntil = _now + kAckPenaltyMs;
             }
             // Fallback: as a broadcast, for the root or the parent to hear.
-            _bcast(p.data, p.len);
+            if (p.len) _bcast(p.data, p.len);
         }
     }
 
@@ -1466,9 +1478,10 @@ class Router {
         return h ? h : 1;
     }
 
-    // A FleetStatus with the device it is from, received directly or passed on.
+    // A FleetStatus with the device it is from, received directly or passed
+    // on. Over the part of 1.0 only: a relay on 1.0 cuts the rest off.
     static uint32_t _hashFleet(const uint8_t* origin, const uint8_t* status) {
-        uint32_t h = _fnv(_fnv(2166136261u, origin, 6), status, sizeof(fleet::FleetStatusMsg));
+        uint32_t h = _fnv(_fnv(2166136261u, origin, 6), status, fleet::kFleetStatusMin);
         return h ? h : 1;
     }
 

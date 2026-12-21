@@ -17,6 +17,7 @@
 #include "FleetRadio.h"
 #include "FleetTypes.h"
 #include "HallSoundTest.h"
+#include "MotionRecord.h"
 
 // The fleet package's namespaces on the USB link (docs/usb-link.md):
 //   config  any device on USB: WiFi list, charge target, maintenance AP
@@ -127,6 +128,8 @@ class FleetLink : public game::Link::Extension {
         // `test hall`, `hall-cal`, `sound` (HallSoundTest.h); unset parts
         // answer no_hall or no_sound.
         HallSoundTest::Io hallSound;
+        // `test motion` (MotionRecord.h); unset without a motion sensor.
+        MotionRecord::Io motion;
     };
 
     void begin(Link* link, const Io& io, FleetTable* table, CommandSender* sender,
@@ -137,6 +140,7 @@ class FleetLink : public game::Link::Extension {
         _sender = sender;
         _test = test;
         _hallSound.begin(io.hallSound);
+        _motion.begin(io.motion);
     }
 
     // Every loop() pass: test results, the restart after `test reboot`.
@@ -147,10 +151,13 @@ class FleetLink : public game::Link::Extension {
             FactoryTest::Result r;
             if (_test->tick(now, r)) _emitTestResult(r);
         }
-        if (_link && _link->active())
+        if (_link && _link->active()) {
             _hallSound.tick(*_link, now);
-        else
+            _motion.tick(*_link, now);
+        } else {
             _hallSound.abort();
+            _motion.abort();
+        }
         if (_rebootPending && _link && _link->queueEmpty() && (int32_t)(now - _rebootAt) >= 0) {
             _rebootPending = false;
             if (_io.reboot) _io.reboot();
@@ -220,13 +227,20 @@ class FleetLink : public game::Link::Extension {
     // One `fleet status` line with its newline; returns its length.
     static int formatStatus(const FleetTable::Entry& e, uint32_t now, char* out, size_t size) {
         const FleetStatusMsg& s = e.st;
-        char mac[18], n[8], bat[8], vbat[8], ibat[8], used[8];
+        char mac[18], n[8], bat[8], vbat[8], ibat[8], used[8], diag[64] = "";
         game::formatMac(e.mac, mac);
         _numOrNull(n, s.number != 0, s.number);
         _numOrNull(bat, s.battery != kNoBattery, s.battery);
         _numOrNull(vbat, s.vbatMv != 0, s.vbatMv);
         _numOrNull(ibat, s.power.seq != 0 && s.power.ibatMa != energy::kNoCurrent, s.power.ibatMa);
         _numOrNull(used, s.power.seq != 0 && s.power.usedMah != energy::kNoUsed, s.power.usedMah);
+        // Rest state (provisional) and radio counters, from devices that report them.
+        if (diagKnown(s.diag)) {
+            const char* rest = restName(diagRest(s.diag));
+            snprintf(diag, sizeof(diag), ",\"rest\":%s%s%s,\"failed\":%u,\"switches\":%u",
+                     rest ? "\"" : "", rest ? rest : "null", rest ? "\"" : "", s.diag.failed,
+                     s.diag.switches);
+        }
         uint32_t age = (now - e.heardMs) / 1000;
         return snprintf(
             out, size,
@@ -234,7 +248,7 @@ class FleetLink : public game::Link::Extension {
             "\"bat\":%s,\"vbat\":%s,\"chg\":\"%s\",\"target\":\"%s\",\"usb\":%s,"
             "\"usbData\":%s,\"ibat\":%s,\"used\":%s,"
             "\"wifi\":%s,\"fw\":\"%08lx\",\"upd\":\"%s\",\"pct\":%u,\"updErr\":\"%s\",\"err\":%u,"
-            "\"help\":%u,\"rssi\":%d,\"age\":%lu}\n",
+            "\"help\":%u%s,\"rssi\":%d,\"age\":%lu}\n",
             mac, n, _name(kStateNames, 3, s.state), bat, vbat, _name(kChargeNames, 5, s.charge),
             _name(kTargetNames, 2, s.target), _b(s.flags & kFlagUsb), _b(s.flags & kFlagUsbData),
             ibat, used, _b(s.flags & kFlagWifi), (unsigned long)s.fw,
@@ -242,7 +256,7 @@ class FleetLink : public game::Link::Extension {
             s.updateError == (uint8_t)UpdateError::None
                 ? ""
                 : _name(kUpdateErrorNames, kUpdateErrorCount, s.updateError),
-            s.errors, s.help, e.rssi, (unsigned long)age);
+            s.errors, s.help, diag, e.rssi, (unsigned long)age);
     }
 
     // A FleetInfo a device sent (the answer to most device ops, or op info):
@@ -305,6 +319,53 @@ class FleetLink : public game::Link::Extension {
         _link->emit(d);
     }
 
+    // A part of a device's event memory (FleetFrames.h FleetTraceMsg), as it
+    // comes in: `trace` lines of up to kTraceLine entries, for the last panic
+    // one with `crash`. Every part comes twice; the program takes the first.
+    static constexpr uint8_t kTraceLine = 13;
+    void onTrace(const FleetTraceMsg& m) {
+        if (!_link || !_link->active()) return;
+        const bool crash = m.flags & kTraceCrash;
+        uint8_t i = 0;
+        do {
+            JsonDocument d;
+            Link::head(d, "fleet", "trace", ReqId{});
+            char a[18];
+            game::formatMac(m.mac, a);
+            d["mac"] = a;
+            if (m.number)
+                d["n"] = m.number;
+            else
+                d["n"] = nullptr;
+            d["id"] = m.id;
+            d["mark"] = m.mark;
+            d["part"] = m.part;
+            d["parts"] = m.parts;
+            d["now"] = (uint32_t)m.now;
+            if (crash) {
+                JsonObject c = d["crash"].to<JsonObject>();
+                c["at"] = (uint32_t)m.crash.at;
+                c["pc"] = (uint32_t)m.crash.pc;
+                char reason[sizeof(m.crash.reason) + 1] = "";
+                memcpy(reason, m.crash.reason, sizeof(m.crash.reason));
+                c["reason"] = reason;
+                JsonArray bt = c["bt"].to<JsonArray>();
+                for (uint8_t k = 0; k < m.count; k++) bt.add((uint32_t)m.crash.bt[k]);
+                i = m.count;
+            } else {
+                d["from"] = i;
+                JsonArray e = d["e"].to<JsonArray>();
+                for (uint8_t k = 0; k < kTraceLine && i < m.count; k++, i++) {
+                    JsonArray t = e.add<JsonArray>();
+                    t.add(m.e[i].at());
+                    t.add((uint8_t)m.e[i].kind());
+                    t.add((uint32_t)m.e[i].v);
+                }
+            }
+            _link->emit(d);
+        } while (i < m.count);
+    }
+
    private:
     Link* _link = nullptr;
     Io _io;
@@ -312,6 +373,7 @@ class FleetLink : public game::Link::Extension {
     CommandSender* _sender = nullptr;
     FactoryTest* _test = nullptr;
     HallSoundTest _hallSound;
+    MotionRecord _motion;
     uint32_t _now = 0;
     bool _rebootPending = false;
     uint32_t _rebootAt = 0;
@@ -646,7 +708,7 @@ class FleetLink : public game::Link::Extension {
         link.emit(d);
     }
 
-    // `fleet op`: a device op of the hub's menus (op 6-21 but pair and
+    // `fleet op`: a device op of the hub's menus (op 6-22 but pair and
     // volume; `brightness` and `volume` have their own commands), to every
     // device or to up to kMaxTargets listed ones. `arg` 0-255; `value`
     // (equip) 0-65535. `role` carries this gateway's room tag, `join` and
@@ -657,7 +719,7 @@ class FleetLink : public game::Link::Extension {
         if (op < (int)Op::Identify || op == (int)Op::Pair || op == (int)Op::Volume) {
             _badField(link, id, "fleet", "op", "op",
                       "op must be identify, light, role, anonymous, lage, park, reboot, info, "
-                      "join, autoupdate, equip, save, move or forget");
+                      "join, autoupdate, equip, save, move, forget or trace");
             return false;
         }
         long long arg = 0, value = 0;
@@ -685,10 +747,11 @@ class FleetLink : public game::Link::Extension {
                 m.targetCount++;
             }
         }
-        bool listed = (Op)op == Op::Forget || (Op)op == Op::Join || (Op)op == Op::Move;
+        bool listed =
+            (Op)op == Op::Forget || (Op)op == Op::Join || (Op)op == Op::Move || (Op)op == Op::Trace;
         if (listed && m.targetCount == 0) {
             _badField(link, id, "fleet", "op", "targets",
-                      "forget, join and move need listed targets");
+                      "forget, join, move and trace need listed targets");
             return false;
         }
         m.op = (uint8_t)op;
@@ -769,6 +832,14 @@ class FleetLink : public game::Link::Extension {
             _hallSound.command(link, cmd, o, id, now);
             return;
         }
+        bool motionEnds = strcmp(cmd, "motion-end") == 0;
+        if (motionEnds || strcmp(cmd, "motion") == 0) {
+            if (!motionEnds && _io.participantBusy && _io.participantBusy())
+                return link.error(id, "session_active", "test", cmd, nullptr,
+                                  "this device is a participant in a session");
+            _motion.command(link, cmd, o, id, now);
+            return;
+        }
         bool leds = strcmp(cmd, "leds") == 0;
         bool keys = strcmp(cmd, "keys") == 0;
         bool charge = strcmp(cmd, "charge") == 0;
@@ -777,7 +848,7 @@ class FleetLink : public game::Link::Extension {
             return link.error(id, "unknown_cmd", "test", cmd, nullptr,
                               "test commands: info, leds, keys, keys-end, charge, light, "
                               "light-end, reboot, display, screen, hall, hall-end, hall-cal, "
-                              "sound, sound-end");
+                              "sound, sound-end, motion, motion-end");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");

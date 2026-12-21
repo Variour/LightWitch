@@ -5,6 +5,7 @@
 #include <esp_heap_caps.h>
 #include <esp_now.h>
 #include <esp_random.h>
+#include <esp_rtc_time.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
 
@@ -19,6 +20,7 @@
 #include "../game/GameManager.h"
 #include "../game/RxRing.h"
 #include "../led/LedDriver.h"
+#include "../logging/Crash.h"
 #include "../logging/Logger.h"
 #include "../mesh/MeshManager.h"
 #include "../mesh/SoftAp.h"
@@ -37,6 +39,7 @@
 #include "HelpKey.h"
 #include "Imu.h"
 #include "PowerState.h"
+#include "TraceSend.h"
 #include "UsbSettle.h"
 
 static_assert(fleet::kWifiNetworksMax == MAX_WIFI_NETWORKS,
@@ -50,10 +53,20 @@ static_assert(fleet::kEventVregMv <= PowerManager::CHARGE_VOLTAGE_MV,
 static_assert(fleet::kUsbSleepHoldMs == PowerManager::LOW_BATTERY_HOLD_MS,
               "the sleep on USB waits as long as the low-battery cut-off");
 static_assert(MAX_BUTTONS <= 16, "the muted-key mask holds one bit per button");
+static_assert(sizeof(fleet::FleetTraceMsg) <= game::kMaxFrameLen, "RxRing slots hold a FleetTrace");
 
 // The battery count since the last full charge over a deep sleep and a
 // restart (energy::Meter); checked by its magic and checksum.
 RTC_NOINIT_ATTR static energy::Meter::Saved fleetPowerSaved;
+
+// The event memory (Trace.h) runs on the buzzers; a hub writes its events to
+// the technical log.
+#if defined(BOARD_BUZZERBOARD) && !defined(BOARD_HUB_C5_LCD35)
+#define FLEET_TRACE 1
+RTC_NOINIT_ATTR static fleet::TraceMem fleetTraceMem;
+#else
+#define FLEET_TRACE 0
+#endif
 
 // Arduino side of the fleet package (src/fleet/): device states with their
 // effects on radio, keys and LEDs, the charge target in NVS, FleetStatus and
@@ -89,6 +102,15 @@ class FleetManager {
         std::function<void(uint32_t ms)> locate;
         // Mesh hops to the root for FleetInfo, 0xFF = no route.
         std::function<uint8_t()> meshHops;
+        // The mesh parent (null: none) with its RSSI, and the counters since
+        // the start: unicasts without an ACK, parent changes.
+        struct RadioFacts {
+            const uint8_t* parent = nullptr;
+            int8_t rssi = 0;
+            uint16_t failed = 0;
+            uint16_t switches = 0;
+        };
+        std::function<RadioFacts()> radioFacts;
         // Light 0's brightness 0-255 for the power report.
         std::function<uint8_t()> brightness;
         // What the device keeps for the hub's settings (SettingsReport.h):
@@ -210,6 +232,12 @@ class FleetManager {
             [this](const uint8_t* d, size_t n) { _mesh->broadcastFleetFrame(d, n); },
             [](uint8_t ch) { return esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE) == ESP_OK; });
 
+#if FLEET_TRACE
+        _trace.begin(&fleetTraceMem, _traceClock(), now);
+        const crash::Record* panic = crash::restarted() ? crash::held() : nullptr;
+        _trace.start((uint8_t)esp_reset_reason(), panic != nullptr, panic ? panic->pc : 0);
+#endif
+
         fleet::FactoryTest::Io tio;
         tio.chargeMode = [this](bool on) {
             if (on) {
@@ -232,7 +260,10 @@ class FleetManager {
 
     // ESP-NOW receive callback (WiFi task): copy only, processed in tick().
     void onFrame(const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
-        if (len > 0) _rx.push(data, (size_t)len, rssi, mac);
+        if (len <= 0) return;
+        // Only a hub and a gateway read the event memory of other devices.
+        if (data[0] == fleet::kMsgFleetTrace && !_traceWanted) return;
+        _rx.push(data, (size_t)len, rssi, mac);
     }
 
     // Raw key edge of button slot `index`. True: the fleet takes it
@@ -244,6 +275,9 @@ class FleetManager {
         uint16_t bit = (uint16_t)(1u << index);
         game::Key k = game::keyFromName(role);
         bool keyTest = _test.takesKeys();
+#if FLEET_TRACE
+        if (pressed && !_game->participant().secret()) _trace.key(millis());
+#endif
         // Parked: the keys do nothing until the hub takes the device back.
         if (_parked && !keyTest) {
             if (pressed) _quietMask |= bit;
@@ -437,6 +471,7 @@ class FleetManager {
         _tickHubOps(now);
         _tickCombo(now);
         _tickHelp(now);
+        _tickTrace(now);
         _tickBright(now);
         _tickR2(now);
         _tickIdle(now);
@@ -476,6 +511,18 @@ class FleetManager {
             r.volume = _io.volume();
         }
         r.bright = _io.brightSet ? _io.brightSet() : 0;
+        return r;
+    }
+
+    // Rest state and radio counters, for FleetStatus and the session's
+    // QuizStatus. An anonymous round gets no rest state.
+    fleet::DiagReport diagReport() const {
+        fleet::DiagReport r{};
+        r.state = fleet::kDiagKnown;
+        if (!_game->participant().secret()) r.state |= (uint8_t)_game->restDetect().rest();
+        Io::RadioFacts f = _io.radioFacts ? _io.radioFacts() : Io::RadioFacts{};
+        r.switches = (uint8_t)f.switches;
+        r.failed = f.failed;
         return r;
     }
 
@@ -575,6 +622,11 @@ class FleetManager {
                                       uint32_t now)>;
     // FleetInfo frames of the other devices.
     void setInfoListener(InfoFn f) { _infoFn = f; }
+    using TraceFn =
+        std::function<void(const uint8_t* mac, const fleet::FleetTraceMsg& m, uint32_t now)>;
+    // FleetTrace frames: the event memory of the device `mac`, in parts, each
+    // twice. Call before begin().
+    void setTraceListener(TraceFn f) { _traceFn = f; }
     // The latest FleetStatus per device (outside a session).
     bool allocateTable() { return _table.allocate(); }
     const fleet::FleetTable& table() const { return _table; }
@@ -817,6 +869,15 @@ class FleetManager {
     bool _l1Down = false;
     bool _r2Down = false;
     fleet::HelpKey _help;  // the help key (#603)
+    TraceFn _traceFn;
+    volatile bool _traceWanted = false;  // a hub, or a gateway with its link open
+#if FLEET_TRACE
+    fleet::TraceRecorder _trace;
+    fleet::TraceSender _traceSend;
+    uint32_t _traceAt = 0;  // last look at the radio and the battery
+    game::Lage _traceLage = game::Lage::Unknown;
+    fleet::Rest _traceRest = fleet::Rest::Unknown;
+#endif
     bool _comboHeld = false;
     uint32_t _comboSince = 0;
     bool _comboFired = false;
@@ -1320,6 +1381,79 @@ class FleetManager {
         if (!_help.takeNew()) return;
         Logger::i("[fleet] help key: mark %u", _help.seq());
         _game->noteHelp(_help.seq(), now);
+#if FLEET_TRACE
+        _trace.mark(_help.seq());
+        _sendTrace(fleet::kTraceHelpDs, _help.seq(), now);
+#endif
+    }
+
+    // ── Event memory (Trace.h, LightWitch #602) ──────────────────────────────
+#if FLEET_TRACE
+    static constexpr uint32_t kTraceTickMs = 200;
+
+    // 0.1 s since the last power-up, on over a restart.
+    static uint32_t _traceClock() { return (uint32_t)(esp_rtc_get_time_us() / 100000); }
+
+    // The entries at most ageDs old go out in FleetTrace frames.
+    void _sendTrace(uint32_t ageDs, uint8_t mark, uint32_t now) {
+        _trace.settle(now);
+        fleet::TraceCrash c;
+        if (const crash::Record* r = crash::held()) {
+            c.there = true;
+            c.at = _trace.ring().crashAt();
+            c.pc = r->pc;
+            c.reason = r->reason;
+            c.bt = r->bt;
+            c.depth = r->depth;
+        }
+        _traceSend.start(_trace.ring(), ageDs, mark, &c, now);
+    }
+#endif
+
+    void _tickTrace(uint32_t now) {
+        _traceWanted = _traceFn || _game->link()->active();
+#if FLEET_TRACE
+        const bool secret = _game->participant().secret();
+        _trace.secret(secret, now);
+        const game::Lage l = _game->lage();
+        if (l != _traceLage) {
+            _traceLage = l;
+            if (l != game::Lage::Unknown) _trace.lage((uint8_t)l);
+        }
+        const fleet::Rest r = _game->restDetect().rest();
+        if (r != _traceRest) {
+            _traceRest = r;
+            if (r != fleet::Rest::Unknown) _trace.rest(r);
+        }
+        if (now - _traceAt >= kTraceTickMs) {
+            _traceAt = now;
+            fleet::TraceRecorder::Now n;
+            if (_io.radioFacts) {
+                Io::RadioFacts f = _io.radioFacts();
+                n.parent = f.parent;
+                n.rssi = f.rssi;
+                n.failed = f.failed;
+            }
+            uint8_t ch = 0;
+            wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+            if (esp_wifi_get_channel(&ch, &second) == ESP_OK) n.channel = ch;
+            n.again = _game->participant().againCount();
+            n.vbatMv = _managed() ? _vbatMv() : 0;
+            n.battery = _batteryPercent();
+            n.usb = _usb();
+            _trace.tick(n, _traceClock(), now);
+        }
+        uint8_t mark = 0;
+        if (_traceSend.takeQueued(mark))
+            _sendTrace(mark ? fleet::kTraceHelpDs : fleet::kTraceAll, mark, now);
+        fleet::FleetTraceMsg m;
+        if (size_t len = _traceSend.tick(_trace.ring(), secret, now, m)) {
+            memcpy(m.mac, _mac, 6);
+            m.number = _game->number();
+            _mesh->broadcastFleetFrame((const uint8_t*)&m, len);
+            _link.onTrace(m);  // this device on the cable
+        }
+#endif
     }
 
     // Helligkeit stellen: only in a session, closed by the hub's Licht aus
@@ -1395,6 +1529,13 @@ class FleetManager {
             if (!fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetInfo, m)) return;
             if (_infoFn) _infoFn(f.mac, m, f.rssi, now);
             _link.onInfo(f.mac, m, f.rssi);
+            return;
+        }
+        if (f.data[0] == fleet::kMsgFleetTrace) {
+            fleet::FleetTraceMsg m;
+            if (!fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetTrace, m)) return;
+            if (_traceFn) _traceFn(m.mac, m, now);
+            _link.onTrace(m);
             return;
         }
         fleet::FleetCommandMsg m;
@@ -1511,6 +1652,12 @@ class FleetManager {
                 _rebootAt = now + fleet::kRebootDelayMs;
                 answer = false;
                 break;
+            case fleet::Op::Trace:
+#if FLEET_TRACE
+                // Never from every device at once.
+                if (m.targetCount) _sendTrace(fleet::kTraceAll, 0, now);
+#endif
+                return;
             case fleet::Op::Pair:
                 _pairStart(m.arg, m.pr, now);
                 _keyPair = false;
@@ -1743,6 +1890,7 @@ class FleetManager {
         m.power = powerReport(now);
         m.help = s.help;
         m.settings = s.settings;
+        m.diag = diagReport();
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
         if (_table.allocated()) _table.onStatus(_mac, m, 0, now);
     }
@@ -2091,6 +2239,12 @@ class FleetManager {
                 return;
             }
             if (!_fleetDevice) return;
+#if FLEET_TRACE
+            if ((fleet::Op)m.op == fleet::Op::Trace)
+                for (uint8_t i = 0; i < m.targetCount; i++)
+                    if (memcmp(m.targets[i], _mac, 6) == 0)
+                        _sendTrace(fleet::kTraceAll, 0, millis());
+#endif
             if ((fleet::Op)m.op == fleet::Op::Charge && m.arg <= (uint8_t)fleet::Target::Event)
                 _setTarget((fleet::Target)m.arg);
             if ((fleet::Op)m.op == fleet::Op::Brightness) _setBrightness(m.arg);
@@ -2103,6 +2257,11 @@ class FleetManager {
         io.displayBench = _io.displayBench;
         io.displayScreen = _io.displayScreen;
         io.hallSound = _io.hallSound;
+        io.motion.start = [this](bool tap) { return _game->startMotionRecord(tap); };
+        io.motion.read = [](float g[3]) { return fleet::Imu::readNew(g); };
+        io.motion.knock = []() { return fleet::Imu::tapSeen(); };
+        io.motion.stop = [this]() { _game->endMotionRecord(); };
+        io.motion.busy = [this]() { return _game->ownsLeds(); };
         io.reboot = []() {
             Logger::i("[fleet] test reboot");
             ESP.restart();

@@ -104,6 +104,9 @@ class Participant {
         // Volume and brightness as the device keeps them (FleetManager::
         // settingsReport), in each status; a change goes out at once.
         std::function<fleet::SettingsReport()> settings;
+        // Rest state and radio counters (FleetManager::diagReport), in each
+        // status; a change waits for the next one.
+        std::function<fleet::DiagReport()> diag;
     };
 
     struct Round {
@@ -452,6 +455,14 @@ class Participant {
     // ── View for rendering and the bridge glue ──────────────────────────────
     State state() const { return _state; }
     bool inSession() const { return _state != State::Normal; }
+    // In a session while the round is anonymous (from its first state until
+    // the next round) or the player plays anonymously: the event memory
+    // takes no keys and no orientation (fleet::TraceRecorder::secret).
+    bool secret() const {
+        return inSession() && (_naming == Naming::Anonymous || (_round.known && _round.anonymous));
+    }
+    // Values and key presses sent again because no echo came. Wraps.
+    uint16_t againCount() const { return _again; }
     bool inviteVisible(uint32_t now) const { return _canJoin && bestInvite(now) != nullptr; }
 
     // Invites heard in normal operation, one entry per session (owner,
@@ -1075,6 +1086,7 @@ class Participant {
     uint32_t _pressShownMs = 0;
     uint32_t _nextKeysAt = 0;
     uint32_t _keysRetryMs = 0;
+    uint16_t _again = 0;  // values and key presses sent again, since the start
 
     // Orientation.
     LageFilter _lage;
@@ -2043,6 +2055,7 @@ class Participant {
         for (uint8_t i = 0; i < _logCount; i++)
             m.keys[i] = QuizKey{_log[i].kseq, (uint8_t)_log[i].key, (uint8_t)_log[i].lage};
         _send(&m, keysFrameLen(m));
+        if (_keysRetryMs) _again++;
         _keysRetryMs = _keysRetryMs == 0
                            ? _rand(kRetryMinMs, kRetryMaxMs)
                            : (_keysRetryMs * 2 > kRetryCapMs ? kRetryCapMs : _keysRetryMs * 2);
@@ -2187,6 +2200,7 @@ class Participant {
         _send(&m, sizeof(m));
         _reported = true;
         _lastSendMs = now;
+        if (_retryMs) _again++;
         _retryMs = _retryMs == 0 ? _rand(kRetryMinMs, kRetryMaxMs)
                                  : (_retryMs * 2 > kRetryCapMs ? kRetryCapMs : _retryMs * 2);
         _nextSendAt = now + _retryMs;
@@ -2387,6 +2401,7 @@ class Participant {
             _settingsSent = m.settings;
             _settingsSentAt = _tickNow;
         }
+        if (_io.diag) m.diag = _io.diag();
         _send(&m, sizeof(m));
     }
 

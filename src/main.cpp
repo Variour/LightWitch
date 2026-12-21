@@ -1193,7 +1193,9 @@ void setup() {
     // router passes fleet frames on (src/mesh/MeshRoute.h).
     mesh.setOnFleetFrame([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
         fleetManager.onFrame(mac, data, len, rssi);
-        meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
+        // A FleetTrace goes on as a core frame with up (setOnPass).
+        if (data[0] != fleet::kMsgFleetTrace)
+            meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
     });
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.begin();
@@ -1269,6 +1271,16 @@ void setup() {
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
     fio.meshHops = []() { return meshRouter->hops(); };
+    fio.radioFacts = []() {
+        FleetManager::Io::RadioFacts f;
+        if (const meshnet::Router::Neighbor* p = meshRouter->parent()) {
+            f.parent = p->mac;
+            f.rssi = p->rssi;
+        }
+        f.failed = meshRouter->failedCount();
+        f.switches = meshRouter->switchCount();
+        return f;
+    };
     fio.ledOutput = []() -> const char* {
         const LightHardwareConfig& l = Config::get().lights[0];
         if (!_leds[0] || l.ledType == LedType::WS2801) return nullptr;
@@ -1417,6 +1429,7 @@ void setup() {
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
     gameSession.setSettingsFn([]() { return fleetManager.settingsReport(); });
+    gameSession.setDiagFn([]() { return fleetManager.diagReport(); });
     gameSession.setCalmFn(
         [](uint32_t now, fleet::RgbFine* px) { fleetManager.calmFrame(now, px); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
@@ -1454,9 +1467,10 @@ void setup() {
                 hubDevices.energy().feed(m, r, pct, millis());
             },
             [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
-        gameSession.bridgeMut().setSettingsFn([](const uint8_t* m, const fleet::SettingsReport& r) {
-            hubDevices.noteSettings(m, r);
-        });
+        gameSession.bridgeMut().setSettingsFn(
+            [](const uint8_t* m, const fleet::SettingsReport& r, const fleet::DiagReport&) {
+                hubDevices.noteSettings(m, r);
+            });
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
