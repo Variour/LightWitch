@@ -1160,6 +1160,7 @@ class Participant {
     Seat _seats[share::kMaxPeople];
     uint8_t _people = 1;
     uint32_t _peopleMs = 0;
+    uint32_t _shareOffAt = 0;
     uint8_t _seat = 0;
     uint8_t _lastSeat = kNoSeat;
     uint32_t _passAt = 0;
@@ -1364,6 +1365,7 @@ class Participant {
             _state = State::Member;
             _admittedAt = now;
             _round = Round{};
+            _shareOffAt = now;
             _resetValue();
             _markKnown = false;
             _avatarLookKnown = false;
@@ -1390,7 +1392,9 @@ class Participant {
         bool restarted = differs && !newRound && !seq16Newer(m.stateSeq, _round.seq);
         if (differs) {
             if (newRound) {
+                const bool share = _round.share;
                 _round = Round{};
+                _round.share = share;  // a change shows below (_onShare)
                 _resetValue();
                 if (_markRound != m.roundId) _markKnown = false;
             }
@@ -1457,9 +1461,7 @@ class Participant {
             if (paused != _round.paused) _round.startKnown = _round.deadlineKnown = false;
             _round.paused = paused;
             _round.shareAsk = (m.flags2 & kState2ShareAsk) != 0;
-            _round.share = (m.flags2 & kState2Share) != 0;
-            // The option is off: the buzzer plays alone again.
-            if (!_round.share) _setPeople(1, now);
+            _onShare((m.flags2 & kState2Share) != 0, now);
             _applyRule();
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -2157,6 +2159,22 @@ class Participant {
         _nextStatusAt = now + kSharePassMs;  // once more soon, should the first get lost
     }
 
+    // The option goes on or off with the state (Round::share). Off, the
+    // buzzer plays alone at once and forgets its people after
+    // kShareForgetMs: a gateway that restarts has the option back by then.
+    void _onShare(bool on, uint32_t now) {
+        if (on == _round.share) return;
+        if (!on) {
+            _takeSeat(0);
+            _lastSeat = kNoSeat;
+            _passAt = 0;
+            _shareOffAt = now;
+        } else if (_people > 1) {
+            _nextStatusAt = now + _rand(kRetryMinMs, kRetryMaxMs);
+        }
+        _round.share = on;
+    }
+
     // Person i (0-3) comes to the front: its answer moves into _val and its
     // companions, the one there before goes back to its place.
     void _takeSeat(uint8_t i) {
@@ -2256,6 +2274,8 @@ class Participant {
     }
 
     void _serviceShare(uint32_t now) {
+        if (_people > 1 && !_round.share && _round.known && now - _shareOffAt >= kShareForgetMs)
+            _setPeople(1, now);
         if (!sharing() || _round.phase != Phase::Open || _round.paused) return;
         // A scale without a confirm key: the steps came to rest.
         if (_rule.mode == InputMode::Counter && !_rule.confirmed() && _passAt == 0 &&

@@ -93,6 +93,25 @@ void rows() {
     assert(pauseRows(v, r) == 2);
     v.pick = true;
     assert(pauseRows(v, r) == 2 && strcmp(r[1].does, "Nimmt die Figur") == 0);
+    // Buzzer teilen: pass on; how many they are while the hub asks. A race
+    // takes the buzzer as one.
+    v.pick = v.raise = false;
+    v.sharing = game::share::Mode::On;
+    assert(pausePeople(v) == 0 && pauseRows(v, r) == 1);
+    v.type = RoundType::Choice;
+    assert(pauseRows(v, r) == 3 && r[0].key == PauseKey::Cross && r[1].key == PauseKey::Buzz);
+    assert(r[2].key == PauseKey::Mitte && pausePeople(v) == 2);
+    v.type = RoundType::Scale;
+    assert(pauseRows(v, r) == 3 && r[0].key == PauseKey::UpDown);
+    v.tilt = true;
+    assert(pausePeople(v) == 0 && pauseRows(v, r) == 2);
+    v.type = RoundType::Idle;
+    v.sharing = game::share::Mode::Ask;
+    assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::UpDown);
+    v.devCount = 1;
+    v.dev[0] = dev(1, Lage::Hochkant);
+    v.dev[0].people = 4;
+    assert(pausePeople(v) == 4);
     puts("rows ok");
 }
 

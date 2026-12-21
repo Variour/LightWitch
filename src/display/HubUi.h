@@ -664,6 +664,7 @@ class HubUi {
         TeacherKeys,  // Presenter-Buzzer: what its keys do, after the setup and from Presenter
                       // (#620)
         Guide,        // the Pausenblatt without a pause: keys and how to hold a buzzer
+        Share,        // Buzzer teilen: more people than buzzers (owner, 2026-12-21)
     };
 
     enum class Act : uint8_t {
@@ -2757,8 +2758,18 @@ class HubUi {
         return true;
     }
 
-    // Without the number: "Wal", "Anonym 4821", "Gerät 7".
+    // Without the number: "Wal", "Anonym 4821", "Gerät 7"; the second person
+    // at a shared buzzer "Wal 2".
     void _shortName(const HubDev& d, char* out, size_t len) const {
+        if (d.person > 1) {
+            HubDev at = d;
+            at.person = 0;
+            at.n = game::share::deviceOf(d.n);
+            _shortName(at, out, len);
+            const size_t l = strlen(out);
+            if (l < len) snprintf(out + l, len - l, " %u", d.person);
+            return;
+        }
         const char* name = _nameOf(d);
         if (d.anonymous)
             snprintf(out, len, "Anonym %u", d.pseudo);
@@ -2948,7 +2959,27 @@ class HubUi {
     // else its number; 0 for an anonymous device (its colour would name it).
     static uint16_t _figureNo(const HubDev& d) {
         if (d.anonymous) return 0;
-        return d.avatar ? d.avatar : d.nameNo ? d.nameNo : d.n;
+        return d.avatar                                 ? d.avatar
+               : d.nameNo                               ? d.nameNo
+               : game::share::isPerson(d.n) && d.person ? game::share::deviceOf(d.n)
+                                                        : d.n;
+    }
+
+    // Buzzer teilen: person 1-4 in its colour, a dot of r px.
+    void _personDot(int16_t cx, int16_t cy, int16_t r, uint8_t person) {
+        _disc(cx, cy, r + 1, _c.bg);
+        _disc(cx, cy, r, hex565(game::share::personScreen(person)));
+    }
+    // A player's figure at an answer: its buzzer's, at a shared one with the
+    // person's dot at the lower right.
+    void _playerDisc(int16_t cx, int16_t cy, int16_t r, const HubDev& d, bool faded,
+                     const AaFont& f, uint16_t ring) {
+        _figureDisc(cx, cy, r, _figureNo(d), d.person > 1 ? game::share::deviceOf(d.n) : d.n, faded,
+                    f);
+        if (ring) _ring(cx, cy, r + 1, r - 1, ring);
+        if (d.people > 1)
+            _personDot((int16_t)(cx + r * 7 / 10), (int16_t)(cy + r * 7 / 10), r >= 10 ? 4 : 3,
+                       d.person > 1 ? d.person : 1);
     }
 
     // Figure nr as a disc: its colour from the card with its pictogram in
@@ -3303,6 +3334,9 @@ class HubUi {
                 break;
             case Sheet::SetInfo:
                 _drawSetInfo(v);
+                break;
+            case Sheet::Share:
+                _drawShare(v);
                 break;
             default:
                 break;
@@ -4328,7 +4362,7 @@ class HubUi {
             if (d.teacher) return 0;
             if (!v.session) return 1;
             if (!d.inSession) return 0x2000000u;
-            return 0x1000000u | ((uint32_t)(255 - d.score) << 16) | (d.n ? d.n : 0xFFFF);
+            return 0x1000000u | ((uint32_t)(255 - v.bestAt(d)) << 16) | (d.n ? d.n : 0xFFFF);
         };
         const uint8_t first = count;
         for (uint8_t i = 0; i < v.devCount; i++) {
@@ -4570,16 +4604,20 @@ class HubUi {
     uint32_t _flashAt[HubView::kMaxDevs] = {};
     uint64_t _flashSeen = 0;  // answered in _flashRound, by index of v.dev
     uint16_t _flashRound = 0;
+    uint16_t _flashSize = 0;  // the devices and the players behind them, when they share
     uint32_t _flashUntil = 0;
     void _keepFlash(const HubView& v) {
-        if (v.round != _flashRound) {
+        const uint16_t size =
+            v.players() > v.devCount ? (uint16_t)(v.devCount << 8 | v.players()) : 0;
+        if (v.round != _flashRound || size != _flashSize) {
             _flashRound = v.round;
+            _flashSize = size;
             _flashSeen = 0;
-            for (uint8_t i = 0; i < v.devCount && i < 64; i++)
+            for (uint8_t i = 0; i < v.players() && i < 64; i++)
                 if (v.dev[i].answered) _flashSeen |= 1ull << i;
             return;
         }
-        for (uint8_t i = 0; i < v.devCount && i < 64; i++) {
+        for (uint8_t i = 0; i < v.players() && i < 64; i++) {
             const uint64_t bit = 1ull << i;
             if (!v.dev[i].answered) {
                 _flashSeen &= ~bit;
@@ -4587,21 +4625,26 @@ class HubUi {
             }
             if (_flashSeen & bit) continue;
             _flashSeen |= bit;
-            _flashAt[i] = _now ? _now : 1;
+            // The persons at a shared buzzer light and leave at its place.
+            const uint8_t at = (uint8_t)(&v.deviceOf(v.dev[i]) - v.dev);
+            _flashAt[at] = _now ? _now : 1;
             _flashUntil = _now + kFlashMs;
-            if (_zonesOn && _atAnswer(v, v.dev[i])) _startFlight(i);
+            if (_zonesOn && _hasAnswer(v, v.dev[i])) _startFlight(i, at);
         }
     }
 
     // A player's place in a round (owner, 2026-12-19): once it answered it
     // leaves the Geräteleiste and Geräte groß and stands at its answer in
     // Jetzt, so who is missing is who is still in the strip. The Presenter
-    // stays.
-    static bool _atAnswer(const HubView& v, const HubDev& d) {
+    // stays, a shared buzzer until everyone at it answered.
+    static bool _hasAnswer(const HubView& v, const HubDev& d) {
         if (v.type == game::RoundType::Idle || v.type == game::RoundType::Move || d.teacher)
             return false;
         if (v.phase != game::Phase::Open && !v.opened) return false;
         return d.answered || d.outcome == 1 || d.outcome == 2;
+    }
+    static bool _atAnswer(const HubView& v, const HubDev& d) {
+        return _hasAnswer(v, d) && (d.people < 2 || v.allInAt(d));
     }
 
     // Where each device stood last in the strip or Geräte groß (its centre
@@ -4633,22 +4676,22 @@ class HubUi {
             if (f.at && _now - f.at < kFlightMs) return true;
         return false;
     }
-    void _startFlight(uint8_t i) {
-        if (i >= HubView::kMaxDevs || _devAtX[i] < 0) return;
+    void _startFlight(uint8_t i, uint8_t from) {
+        if (from >= HubView::kMaxDevs || _devAtX[from] < 0) return;
         Flight* slot = &_flights[0];
         for (Flight& f : _flights)
             if (!f.at || _now - f.at >= kFlightMs) {
                 slot = &f;
                 break;
             }
-        *slot = Flight{i, _now ? _now : 1, _devAtX[i], _devAtY[i]};
+        *slot = Flight{i, _now ? _now : 1, _devAtX[from], _devAtY[from]};
     }
     // The flights over the zones: the figure from its place in the strip to
     // its answer, to the ring where it plays anonymously.
     void _drawFlights(const HubView& v) {
         for (Flight& f : _flights) {
             if (!f.at) continue;
-            if (_now - f.at >= kFlightMs || f.dev >= v.devCount) {
+            if (_now - f.at >= kFlightMs || f.dev >= v.players()) {
                 f.at = 0;
                 continue;
             }
@@ -4659,9 +4702,24 @@ class HubUi {
             const int32_t t = ZoneLayout::ease(_now - f.at, kFlightMs);
             const int16_t x = (int16_t)(f.x + ((int32_t)(_ansX[to] - f.x) * t) / 256);
             const int16_t y = (int16_t)(f.y + ((int32_t)(_ansY[to] - f.y) * t) / 256);
-            _figureDisc(x, y, 10, _figureNo(d), d.n, false, kFontLabel);
-            _ring(x, y, 11, 9, to ? _keyCol[to - 1] : _c.text);
+            _playerDisc(x, y, 10, d, false, kFontLabel, to ? _keyCol[to - 1] : _c.text);
         }
+    }
+
+    // Buzzer teilen: a dot per person at the buzzer d, centred on cx; in a
+    // round the ones that answered grey, unless it is anonymous.
+    void _peopleDots(const HubView& v, const HubDev& d, int16_t cx, int16_t cy, bool asked) {
+        const bool show = asked && !v.anonymous && !d.anonymous;
+        const int16_t step = 7;
+        int16_t x = (int16_t)(cx - (HubView::peopleAt(d) - 1) * step / 2);
+        v.eachAt(d, [&](const HubDev& p) {
+            _disc(x, cy, 4, _c.bg);
+            _disc(x, cy, 3,
+                  show && p.answered
+                      ? _c.grey
+                      : hex565(game::share::personScreen(p.person > 1 ? p.person : 1)));
+            x = (int16_t)(x + step);
+        });
     }
 
     void _drawStrip(const HubView& v, int16_t top, int16_t h, bool zone) {
@@ -4675,7 +4733,7 @@ class HubUi {
             // session), then by number, devices without one last.
             auto key = [&](const HubDev& e) -> uint32_t {
                 uint32_t nn = e.n ? e.n : 0xFFFF;
-                return ((uint32_t)(255 - e.score) << 16) | nn;
+                return ((uint32_t)(255 - v.bestAt(e)) << 16) | nn;
             };
             uint32_t n = key(d);
             uint8_t k = count++;
@@ -4732,7 +4790,8 @@ class HubUi {
                 _disc((int16_t)(x + t / 2), (int16_t)(y + t / 2), (int16_t)(t / 2 + 1), _c.text);
             _tile(d, x, y, t, roundOpen, &d == sel);
             if (zone) _devAt(i, (int16_t)(x + t / 2), (int16_t)(y + t / 2));
-            if (asked && d.answered && !flash && v.phase == game::Phase::Open)
+            if (d.people > 1) _peopleDots(v, d, (int16_t)(x + t / 2), (int16_t)(y + t - 2), asked);
+            if (asked && _atAnswer(v, d) && !flash && v.phase == game::Phase::Open)
                 for (int16_t py = y - 1; py < y + t + 1; py++)
                     for (int16_t px = x - 1; px < x + t + 1; px++) _blend(px, py, _c.bg, 9);
             if (!v.session) _hit((int16_t)(x - 1), top, (int16_t)(t + gap), h, Act::Card, i);
@@ -6362,7 +6421,7 @@ class HubUi {
         // it lined up beside it.
         uint16_t cnt[5] = {}, need[4] = {};
         if (!anon)
-            for (uint8_t i = 0; i < v.devCount; i++)
+            for (uint8_t i = 0; i < v.players(); i++)
                 for (uint8_t d = 0; d < 4; d++)
                     need[d] += _figuresAt(v, v.dev[i], (uint8_t)(d + 1));
         Field fd[4] = {};
@@ -6433,7 +6492,7 @@ class HubUi {
             // after the resolution the right ones green, the others faded.
             // In Stimmen verteilen a figure per vote.
             bool full = false;
-            for (uint16_t i = 0, k = 0; i < v.devCount && k < f.room && !full; i++) {
+            for (uint16_t i = 0, k = 0; i < v.players() && k < f.room && !full; i++) {
                 const HubDev& dv = v.dev[i];
                 for (uint8_t t = need[d] ? _figuresAt(v, dv, value) : 0; t && k < f.room; t--) {
                     const int16_t col = (int16_t)(k % f.cols), line = (int16_t)(k / f.cols);
@@ -6453,12 +6512,10 @@ class HubUi {
                         full = true;
                         break;
                     }
-                    _figureDisc(sx, sy, fr, _figureNo(dv), dv.n, other,
-                                fr > 8 ? kFontLabel : kFontSmall);
-                    _ring(sx, sy, fr + 1, fr - 1,
-                          right   ? _c.rightHi
-                          : other ? _c.grey
-                                  : _keyCol[d]);
+                    _playerDisc(sx, sy, fr, dv, other, fr > 8 ? kFontLabel : kFontSmall,
+                                right   ? _c.rightHi
+                                : other ? _c.grey
+                                        : _keyCol[d]);
                     k++;
                 }
             }
@@ -6580,10 +6637,10 @@ class HubUi {
             // In Stimmen verteilen a figure per vote.
             uint16_t need = 0;
             if (!v.anonymous)
-                for (uint8_t k = 0; k < v.devCount; k++) need += _figuresAt(v, v.dev[k], value);
+                for (uint8_t k = 0; k < v.players(); k++) need += _figuresAt(v, v.dev[k], value);
             const uint16_t slots = len > 4 + p ? (uint16_t)((len - 4) / p) : 0;
             bool full = false;
-            for (uint16_t k = 0, j = 0; j < v.devCount && k < slots && need && !full; j++) {
+            for (uint16_t k = 0, j = 0; j < v.players() && k < slots && need && !full; j++) {
                 const HubDev& d = v.dev[j];
                 for (uint8_t t = _figuresAt(v, d, value); t && k < slots; t--) {
                     const int16_t sx = bx + 2 + p / 2 + k * p;
@@ -6594,8 +6651,7 @@ class HubUi {
                         full = true;
                         break;
                     }
-                    _figureDisc(sx, mid, fr, _figureNo(d), d.n, false,
-                                fr > 8 ? kFontLabel : kFontSmall);
+                    _playerDisc(sx, mid, fr, d, false, fr > 8 ? kFontLabel : kFontSmall, 0);
                     k++;
                 }
             }
@@ -7533,6 +7589,96 @@ class HubUi {
               _c.muted);
     }
 
+    // Buzzer teilen (owner, 2026-12-21, docs/shared-buzzers.md): the option
+    // for more people than buzzers. Beside asking the anonymous ones; its
+    // sheet says what the people do.
+    void _shareTile(const HubView& v, int16_t x, int16_t y, int16_t w) {
+        const bool on = v.sharing != game::share::Mode::Off;
+        _tileGround(x, y, w);
+        _tileText(x, y, w, x + 12, "BUZZER TEILEN",
+                  v.sharing == game::share::Mode::Ask ? "Zahl einstellen"
+                  : on                                ? "An"
+                                                      : "Aus",
+                  on ? _c.accent : _c.muted, _c.text, Act::Sheet, (uint8_t)Sheet::Share);
+    }
+
+    // The ring of a buzzer that n people share, each part in its person's
+    // colour with the number.
+    void _shareRing(int16_t cx, int16_t cy, int16_t r, uint8_t n) {
+        char num[4];
+        for (uint8_t p = 1; p <= n; p++) {
+            const uint8_t part = game::share::ringPart(n, p);
+            const uint16_t c = hex565(game::share::personScreen(p));
+            float mid = 0;
+            uint8_t places = 0;
+            for (uint8_t i = 0; i < 8; i++) {
+                if (!((part >> i) & 1)) continue;
+                _segment(cx, cy, r, r - 6, i * 45.0f - 20, i * 45.0f + 20, c);
+                mid += i * 45.0f;
+                places++;
+            }
+            const float a = mid / places * 3.14159265f / 180.0f;
+            snprintf(num, sizeof(num), "%u", p);
+            _textC(kFontLabel, (int16_t)lroundf(cx + sinf(a) * (r - 14)),
+                   (int16_t)lroundf(cy - cosf(a) * (r - 14) + AaText::capHeight(kFontLabel) / 2),
+                   num, c);
+        }
+    }
+
+    void _drawShare(const HubView& v) {
+        using game::share::Mode;
+        if (!v.session) {
+            _sheet = Sheet::None;
+            _depth = 0;
+            return _drawPage(v);
+        }
+        static const struct {
+            Mode mode;
+            const char *name, *what;
+        } kModes[3] = {
+            {Mode::Off, "Aus", "Jede Person hat ihren Buzzer."},
+            {Mode::Ask, "Zahl am Buzzer einstellen", "Hoch und Runter: 1 bis 4 Personen."},
+            {Mode::On, "An", "Antworten und weiterreichen."},
+        };
+        char buf[48];
+        int16_t x = _back();
+        _textL(kFontHead, x, kBodyY + 34, "Buzzer teilen", _c.text);
+        uint16_t shared = 0, people = 0;
+        for (uint8_t i = 0; i < v.devCount; i++) {
+            const HubDev& d = v.dev[i];
+            if (!d.inSession || d.teacher || d.people < 2) continue;
+            shared++;
+            people += d.people;
+        }
+        if (v.sharing != Mode::Off && shared)
+            snprintf(buf, sizeof(buf), "%u Buzzer geteilt, %u Personen daran", shared, people);
+        else
+            strlcpy(buf, "Nur bei mehr Personen als Buzzern", sizeof(buf));
+        _textL(kFontSmall, kPad, kSubY, buf, _c.muted);
+        // In Querformat the pictures at the right of the buttons.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t bw = side ? 214 : (int16_t)(W - 2 * kPad);
+        int16_t y = kBodyY + 78;
+        for (uint8_t i = 0; i < 3; i++) {
+            _cmdButton(kPad, y, bw, 36, kModes[i].name,
+                       kModes[i].mode == v.sharing ? Btn::Primary : Btn::Secondary,
+                       _cmd(HubCmd::Kind::Share, (uint8_t)kModes[i].mode));
+            _textL(kFontSmall, kPad, y + 52, kModes[i].what, _c.muted);
+            y = (int16_t)(y + 62);
+        }
+        // What the people see and do.
+        const int16_t px = side ? (int16_t)(kPad + bw + 22) : kPad, pw = (int16_t)(W - kPad - px);
+        int16_t py = side ? (int16_t)(kBodyY + 78) : (int16_t)(y + 4);
+        const int16_t r = 24, step = (int16_t)(pw / 3);
+        for (uint8_t n = 2; n <= game::share::kMaxPeople; n++)
+            _shareRing((int16_t)(px + step * (n - 2) + step / 2), (int16_t)(py + r), r, n);
+        py = (int16_t)(py + 2 * r + 18);
+        _wrap(kFontSmall, px, py, pw, 17,
+              "Der Ring zeigt, wer dran ist: Farbe und Platz. Großer Knopf: nächste Person. "
+              "Mitte 1 s halten: Antwort zurück. In anonymen Runden ist der Ring weiß.",
+              _c.text2);
+    }
+
     // The battery on Geräte (owner, 2026-12-11): the device that runs out
     // first. Opens the Akku sheet.
     void _powerTile(const HubView& v, int16_t x, int16_t y, int16_t w) {
@@ -7931,12 +8077,13 @@ class HubUi {
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
         if (v.ask) {
-            snprintf(buf, sizeof(buf), "Frage läuft, noch %u anonym", anon);
-            _button(kPad, y, W - 2 * kPad, 44, buf, Btn::Off, Act::Cmd);
+            snprintf(buf, sizeof(buf), "Noch %u anonym", anon);
+            _button(kPad, y, half, 44, buf, Btn::Off, Act::Cmd);
         } else {
-            _cmdButton(kPad, y, W - 2 * kPad, 44, "Anonyme fragen, ob sichtbar", Btn::Secondary,
+            _cmdButton(kPad, y, half, 44, "Anonyme fragen", Btn::Secondary,
                        _cmd(HubCmd::Kind::Ask));
         }
+        _shareTile(v, kPad + half + 8, y, half);
         y += 52;
         if (v.quizOn) {
             _cmdButton(kPad, y, W - 2 * kPad, 44, "Zufallsquiz beenden", Btn::Secondary,
@@ -7971,7 +8118,7 @@ class HubUi {
                 const HubDev& d = v.dev[i];
                 if (!d.inSession || d.teacher) continue;
                 bool reach = _reach(d);
-                if (pass == 0 ? !(reach && open && !d.anonymous && !d.answered) : reach) continue;
+                if (pass == 0 ? !(reach && open && !d.anonymous && !v.allInAt(d)) : reach) continue;
                 if (idx && n < max) idx[n] = i;
                 n++;
             }
@@ -8034,8 +8181,11 @@ class HubUi {
             _shortName(d, buf, sizeof(buf));
             _fitText(kFontBodyBold, buf, (int16_t)(colW - 44 - bw - 12));
             _textL(kFontBodyBold, x + 44, y + 20, buf, _c.text);
-            _textL(kFontSmall, x + 44, y + 37, reach ? "noch keine Antwort" : _stateText(d),
-                   reach ? _c.muted : _c.accent);
+            if (reach && d.people > 1)
+                snprintf(buf, sizeof(buf), "%u von %u Antworten", v.answeredAt(d), d.people);
+            else
+                strlcpy(buf, reach ? "noch keine Antwort" : _stateText(d), sizeof(buf));
+            _textL(kFontSmall, x + 44, y + 37, buf, reach ? _c.muted : _c.accent);
             _hit((int16_t)(x - kPad), y, (int16_t)(bx - 12 - (x - kPad)), kRowStep, Act::Dev,
                  idx[k]);
             if (reach) {
@@ -8951,7 +9101,7 @@ class HubUi {
             for (uint8_t d = 0; d < 4; d++)
                 if (slotOf[d + 1]) cnt[d] = _count(v, (uint8_t)(d + 1));
         if (asked && !v.anonymous)
-            for (uint8_t i = 0; i < v.devCount; i++) {
+            for (uint8_t i = 0; i < v.players(); i++) {
                 const HubDev& d = v.dev[i];
                 if (d.inSession && d.answered && d.value >= 1 && d.value <= 4) need[d.value - 1]++;
             }
@@ -9082,7 +9232,7 @@ class HubUi {
             }
             // The figures in their answer's colour; after the resolution the
             // right ones green, the others faded.
-            for (uint16_t i = 0, n = 0; i < v.devCount && n < b.room; i++) {
+            for (uint16_t i = 0, n = 0; i < v.players() && n < b.room; i++) {
                 const HubDev& dv = v.dev[i];
                 if (!dv.inSession || !dv.answered || dv.value != value || v.anonymous) continue;
                 int16_t sx, sy;
@@ -9100,9 +9250,10 @@ class HubUi {
                            right ? _c.text : _c.muted);
                     break;
                 }
-                _figureDisc(sx, sy, fr, _figureNo(dv), dv.n, other,
-                            fr > 8 ? kFontLabel : kFontSmall);
-                _ring(sx, sy, fr + 1, fr - 1, right ? _c.rightHi : other ? _c.grey : _keyCol[d]);
+                _playerDisc(sx, sy, fr, dv, other, fr > 8 ? kFontLabel : kFontSmall,
+                            right   ? _c.rightHi
+                            : other ? _c.grey
+                                    : _keyCol[d]);
                 n++;
             }
         }
@@ -9460,7 +9611,7 @@ class HubUi {
             if (places) bh = (int16_t)((n[s] < places ? n[s] : places) * p);
             int16_t bx = x + (s - lo) * bw;
             _fill(bx + 2, gy + gh - bh, bw - 4, bh, col);
-            for (uint16_t i = 0, k = 0; places && i < v.devCount && k < places; i++) {
+            for (uint16_t i = 0, k = 0; places && i < v.players() && k < places; i++) {
                 const HubDev& d = v.dev[i];
                 if (!d.inSession || !d.answered || d.value != s) continue;
                 const int16_t sx = bx + bw / 2, sy = gy + gh - p / 2 - k * p;
@@ -9469,8 +9620,7 @@ class HubUi {
                     _textC(kFontLabel, sx, sy + AaText::capHeight(kFontLabel) / 2, buf, _c.ink);
                     break;
                 }
-                _figureDisc(sx, sy, (p - 4) / 2, _figureNo(d), d.n, false,
-                            p >= 20 ? kFontLabel : kFontSmall);
+                _playerDisc(sx, sy, (p - 4) / 2, d, false, p >= 20 ? kFontLabel : kFontSmall, 0);
                 k++;
             }
             if (steps <= 12 && n[s]) {
@@ -9746,8 +9896,21 @@ class HubUi {
     }
 
     // A player's state in the round for its tile, nullptr outside one.
-    const char* _roundWord(const HubView& v, const HubDev& d, uint16_t& ink) const {
+    const char* _roundWord(const HubView& v, const HubDev& d, char* buf, size_t len,
+                           uint16_t& ink) const {
         if (v.type == game::RoundType::Idle || v.type == game::RoundType::Move) return nullptr;
+        if (d.people > 1) {
+            // Buzzer teilen: how many of them.
+            const uint8_t right = v.rightAt(d);
+            const bool open = v.phase == game::Phase::Open;
+            if (!right && !open && d.outcome != 1 && d.outcome != 2) return nullptr;
+            ink = open ? (v.allInAt(d) ? _c.text2 : _c.accent) : right ? _c.rightHi : _c.text2;
+            if (open)
+                snprintf(buf, len, "%u von %u", v.answeredAt(d), d.people);
+            else
+                snprintf(buf, len, "%u richtig", right);
+            return buf;
+        }
         if (d.outcome == 1 || d.outcome == 2) {
             ink = d.outcome == 1 ? _c.rightHi : _c.text2;
             return d.outcome == 1 ? "richtig" : "daneben";
@@ -9887,8 +10050,10 @@ class HubUi {
         const bool player = v.session && d.inSession && !d.teacher;
         int16_t tag = 0;
         if (player) {
+            // At a shared buzzer how many share it, each one's below.
             char sc[8];
-            snprintf(sc, sizeof(sc), "%u", d.score);
+            snprintf(sc, sizeof(sc), d.people > 1 ? "x%u" : "%u",
+                     d.people > 1 ? d.people : d.score);
             tag = (int16_t)(_w(kFontLabel, sc) + 8);
             _textR(kFontLabel, x + w - 6, y + 15, sc, ink);
         } else {
@@ -9904,7 +10069,8 @@ class HubUi {
         const char* n = _devNote(v, d, note, sizeof(note), noteInk);
         // In a round, unless anonymous: gedrückt or fehlt noch, after the
         // resolution richtig or daneben.
-        if (!n && player && !v.anonymous && !d.anonymous) n = _roundWord(v, d, noteInk);
+        if (!n && player && !v.anonymous && !d.anonymous)
+            n = _roundWord(v, d, note, sizeof(note), noteInk);
         bool warn = false;
         if (n) {
             strlcpy(buf, n, sizeof(buf));
@@ -9913,6 +10079,10 @@ class HubUi {
             warn = _batWord(d, buf, sizeof(buf));
         } else {
             buf[0] = 0;
+        }
+        if (!n && !warn && player && d.people > 1) {
+            _peopleScores(v, d, tx, (int16_t)(y + 18), tw);
+            return (void)_hit(x, y, w, h, Act::Dev, i);
         }
         if (!buf[0]) return (void)_hit(x, y, w, h, Act::Dev, i);
         if (warn) {
@@ -9925,6 +10095,21 @@ class HubUi {
             _textL(kFontSmall, tx, y + 30, buf, ink);
         }
         _hit(x, y, w, h, Act::Dev, i);
+    }
+
+    // Buzzer teilen: the right answers of each person at the buzzer d, on
+    // its colour, side by side in w px.
+    void _peopleScores(const HubView& v, const HubDev& d, int16_t x, int16_t y, int16_t w) {
+        const uint8_t n = HubView::peopleAt(d);
+        const int16_t bw = (int16_t)((w - (n - 1) * 2) / n < 20 ? (w - (n - 1) * 2) / n : 20);
+        v.eachAt(d, [&](const HubDev& p) {
+            char num[6];
+            snprintf(num, sizeof(num), "%u", p.score);
+            _frame->fillRoundRect(x, y, bw, 15, 3,
+                                  hex565(game::share::personScreen(p.person > 1 ? p.person : 1)));
+            _textC(kFontLabel, (int16_t)(x + bw / 2), (int16_t)(y + 12), num, _c.ink);
+            x = (int16_t)(x + bw + 2);
+        });
     }
 
     // A hub's mark: a portrait screen in a frame, square like its tile.
@@ -10882,7 +11067,8 @@ class HubUi {
     template <typename Test>
     void _pauseNames(const HubView& v, char* out, size_t len, uint8_t most, Test test);
     void _buzzerPose(int16_t x, int16_t y, float k, bool across, uint8_t on, bool buzz,
-                     uint8_t side);
+                     uint8_t side, uint8_t people = 0, bool white = false);
+    int16_t _pausePersons(const HubView& v, int16_t x, int16_t y, int16_t w, uint8_t people);
     int16_t _poseSign(int16_t x, int16_t cy, int16_t h, PausePose p, uint16_t c, bool draw);
     void _helpKey(int16_t cx, int16_t cy, int16_t s);
     void _brightKey(int16_t cx, int16_t cy, int16_t s);
@@ -11368,7 +11554,7 @@ class HubUi {
                     break;
                 }
                 case AllSort::Score:
-                    if (x.score != y.score) return x.score > y.score;
+                    if (v.bestAt(x) != v.bestAt(y)) return v.bestAt(x) > v.bestAt(y);
                     break;
                 case AllSort::Battery: {
                     const uint16_t bx = x.battery == game::kNoBattery ? 999 : x.battery;
@@ -11453,14 +11639,17 @@ class HubUi {
             // the zones show it by place only.
             const bool open = v.phase == game::Phase::Open && _roundRuns(v);
             const bool gone = !_reach(d) || (v.session && !d.inSession);
-            const uint16_t fill = d.outcome == 1       ? _c.right
-                                  : d.outcome == 2     ? _c.wrong
-                                  : down               ? _c.line2
-                                  : open && d.answered ? _c.line
-                                  : gone               ? _c.bg
-                                                       : _c.panel;
+            // A shared buzzer says how many of its people in words.
+            const bool shared = d.people > 1;
+            const uint8_t outcome = shared ? 0 : d.outcome;
+            const uint16_t fill = outcome == 1                                   ? _c.right
+                                  : outcome == 2                                 ? _c.wrong
+                                  : down                                         ? _c.line2
+                                  : open && (shared ? v.allInAt(d) : d.answered) ? _c.line
+                                  : gone                                         ? _c.bg
+                                                                                 : _c.panel;
             _frame->fillRoundRect(x, y, rowW, rowH - 4, kRadius, fill);
-            if (gone && !d.outcome) _frameRect(x, y, rowW, rowH - 4, _c.line);
+            if (gone && !outcome) _frameRect(x, y, rowW, rowH - 4, _c.line);
             if (on) _picked(x, y, rowW, rowH - 4);
             const int16_t cy = (int16_t)(y + (rowH - 4) / 2);
             if (on) {
@@ -11473,14 +11662,24 @@ class HubUi {
             _figureDisc(x + 52, cy, 13, _figureNo(d), d.n, false, kFontLabel);
             if (d.teacher) _ring(x + 52, cy, 16, 14, _c.text2);
             // At the right what it was sorted by; else its battery.
-            char val[16] = "";
-            if (_allSort == AllSort::Score && v.session && d.inSession && !d.teacher)
-                snprintf(val, sizeof(val), "%u richtig", d.score);
-            else if (d.battery != game::kNoBattery)
+            char val[24] = "";
+            if (_allSort == AllSort::Score && v.session && d.inSession && !d.teacher) {
+                size_t l = 0;
+                v.eachAt(d, [&](const HubDev& p) {
+                    if (l < sizeof(val))
+                        l += snprintf(val + l, sizeof(val) - l, l ? "/%u" : "%u", p.score);
+                });
+                if (l < sizeof(val)) snprintf(val + l, sizeof(val) - l, " richtig");
+            } else if (d.battery != game::kNoBattery)
                 snprintf(val, sizeof(val), "%u %%", d.battery);
+            char some[24] = "";
+            if (shared && d.inSession && (d.outcome || open) && !v.anonymous && !d.anonymous)
+                snprintf(some, sizeof(some), open ? "%u von %u Antworten" : "%u von %u richtig",
+                         open ? v.answeredAt(d) : v.rightAt(d), d.people);
             const char* state = d.teacher                            ? "Presenter"
-                                : d.outcome == 1                     ? "richtig"
-                                : d.outcome == 2                     ? "falsch"
+                                : some[0]                            ? some
+                                : outcome == 1                       ? "richtig"
+                                : outcome == 2                       ? "falsch"
                                 : open && d.answered                 ? "hat gedrückt"
                                 : d.state == HubDev::State::Parked   ? "geparkt"
                                 : d.state == HubDev::State::Charging ? "am Kabel"
@@ -11488,9 +11687,10 @@ class HubUi {
                                 : v.session && !d.inSession          ? "nicht dabei"
                                                                      : "";
             const int16_t vr = (int16_t)(x + rowW - 10);
-            const bool marked = d.outcome == 1 || d.outcome == 2;
-            // A narrow row puts the state under the name.
-            const bool under = side && state[0];
+            const bool marked = outcome == 1 || outcome == 2;
+            // A narrow row and the words of a shared buzzer put the state
+            // under the name.
+            const bool under = (side || some[0]) && state[0];
             _shortName(d, buf, sizeof(buf));
             _fitText(kFontBodyBold, buf,
                      side ? (int16_t)(vr - x - 82 - (val[0] ? _w(kFontBody, val) : 0)) : 120);

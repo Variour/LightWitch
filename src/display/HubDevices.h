@@ -216,7 +216,7 @@ class HubDevices {
     // ── View ─────────────────────────────────────────────────────────────────
     // Fills the device list of v; call after HubView::fillSession().
     void fill(HubView& v, const game::Bridge& b, uint32_t now) {
-        v.devCount = 0;
+        v.devCount = v.playCount = 0;
         v.members = v.present = v.lowBattery = v.nearby = 0;
         v.weakestMin = 0;
         v.weakest = -1;
@@ -258,6 +258,7 @@ class HubDevices {
                 h.lage = d->lage;
                 h.fw = d->fw;
                 h.help = d->help;
+                h.people = d->people;
                 if (const SetSeen* r = _setSeen(d->mac)) _settings(h, r->r);
                 if (d->hasStatus) {
                     h.ident = d->ident;
@@ -423,6 +424,7 @@ class HubDevices {
                 v.weakestMin = h.runtimeMin;
             }
         }
+        _addPersons(v, b);
         markWarnings(v, _std.needMin());
         _helpCalls(v, now);
 
@@ -625,6 +627,39 @@ class HubDevices {
         if (!count) return;
         _lastAsk = now;
         _fleet->command(fleet::Op::Info, 0, 0, targets, count, now);
+    }
+
+    // Buzzer teilen: the persons 2-4 behind the devices (HubView::playCount),
+    // each a copy of its buzzer with its own answer.
+    static void _addPersons(HubView& v, const game::Bridge& b) {
+        v.playCount = v.devCount;
+        if (!v.session) return;
+        const game::Bridge::RoundModel& r = b.roundModel();
+        const bool resolved =
+            r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && r.correct != 0;
+        for (uint16_t n = b.nextNumber(b.maxNumber()); n; n = b.nextNumber(n)) {
+            const game::Bridge::Device* d = b.device(n);
+            const HubDev* at = v.byNumber(game::share::deviceOf(n));
+            if (!at || at->teacher) continue;
+            const bool here = at->state == HubDev::State::Playing;
+            v.members++;
+            if (here) v.present++;
+            if (v.playCount >= HubView::kMaxDevs) continue;
+            HubDev& h = v.dev[v.playCount];
+            h = *at;
+            h.n = n;
+            h.person = d->person;
+            h.score = 0;
+            const bool value = d->hasValue && d->value != game::kNoValue;
+            const bool open = !h.anonymous && !r.anonymous;
+            h.answered = open && value;
+            h.value = open && value ? d->value : 0;
+            h.outcome = !(open && resolved && here)                       ? 0
+                        : !value                                          ? 3
+                        : game::rightAnswer(r.correct, r.multi, d->value) ? 1
+                                                                          : 2;
+            v.playCount++;
+        }
     }
 
     // A new help mark (its running number not seen before) opens a call; a

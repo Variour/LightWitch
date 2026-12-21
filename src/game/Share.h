@@ -65,12 +65,13 @@ inline uint8_t peopleOf(uint8_t headerFlags) {
 }
 
 // The ring places (kRingPlaces, clockwise from the top) of person 1-4 with
-// people sharing: two people take a half each, person 1 the right one; three
-// and four a quarter each, person 1 the upper right one. Bit i = place i.
+// people sharing: two people take a side each, person 1 the right one, with
+// the top and the bottom place dark between them; three and four take a
+// quarter each, person 1 from the top to the upper right. Bit i = place i.
 inline uint8_t ringPart(uint8_t people, uint8_t person) {
     if (person < 1 || person > people) return 0;
     if (people <= 1) return 0xFF;
-    if (people == 2) return person == 1 ? 0x0F : 0xF0;
+    if (people == 2) return person == 1 ? 0x0E : 0xE0;
     return (uint8_t)(0x03 << (2 * (person - 1)));
 }
 
@@ -88,6 +89,13 @@ inline Rgb personRgb(uint8_t person) {
         default:
             return colorRgb(Color::Orange);
     }
+}
+
+// The same colours on a screen, 0xRRGGBB: the hub's and the console's marks
+// of a person.
+inline uint32_t personScreen(uint8_t person) {
+    static constexpr uint32_t kCol[kMaxPeople] = {0x2fc6e0, 0xf062b8, 0xf4f6fb, 0xff9a3c};
+    return kCol[person >= 1 && person <= kMaxPeople ? person - 1 : 0];
 }
 
 }  // namespace share

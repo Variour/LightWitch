@@ -216,7 +216,7 @@ void numbers() {
         }
     static_assert(share::kMaxDevice == 166, "docs/shared-buzzers.md");
     assert(!share::canShare(0) && !share::canShare(share::kMaxDevice + 1));
-    assert(share::ringPart(2, 1) == 0x0F && share::ringPart(2, 2) == 0xF0);
+    assert(share::ringPart(2, 1) == 0x0E && share::ringPart(2, 2) == 0xE0);
     assert(share::ringPart(3, 3) == 0x30 && share::ringPart(3, 4) == 0);
     printf("  numbers and ring parts of the persons\n");
 }
@@ -514,10 +514,15 @@ void off() {
     r.share("off");
     r.run(300);
     assert(r.bridge.shareMode() == share::Mode::Off && r.bridge.nextNumber(2) == 0);
-    assert(r.p[0].people() == 1 && !r.p[0].sharing() && r.stored[0] == 1);
+    assert(r.p[0].people() == 1 && !r.p[0].sharing());
     assert(r.p[0].value() == 1 && r.held(1) == 1);
-    r.run(kStatusPeriodMs + kStatusJitterMs);
-    assert(r.bridge.device(1)->people == 0);
+    // On again at once, as after a restart of the gateway: the people are kept.
+    r.share("on");
+    r.run(1000);
+    assert(r.p[0].people() == 3 && r.bridge.device(1)->people == 3);
+    r.share("off");
+    r.run(kShareForgetMs + kStatusPeriodMs + kStatusJitterMs);
+    assert(r.stored[0] == 1 && r.bridge.device(1)->people == 0);
     // The console that connects again hears of the option while it is on.
     r.share("on");
     r.port.out.clear();

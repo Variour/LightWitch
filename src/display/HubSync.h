@@ -213,6 +213,7 @@ class HubSync {
             case HubCmd::Kind::RoundSet:
             case HubCmd::Kind::Ready:
             case HubCmd::Kind::Pause:
+            case HubCmd::Kind::Share:
                 return true;
             default:
                 return false;
@@ -844,7 +845,8 @@ class HubSync {
                       ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
         m.hold = game::holdByte(v.hold, v.allow);
         m.pause = (uint8_t)((v.pauseBy & game::kHubPauseBy) | (v.paused ? game::kHubPause : 0) |
-                            (v.direct ? game::kHubPauseGame : 0));
+                            (v.direct ? game::kHubPauseGame : 0) |
+                            (((uint8_t)v.sharing << game::kHubShareShift) & game::kHubShare));
         // What changes by itself (time) stays out of the comparison.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
@@ -891,7 +893,8 @@ class HubSync {
         if (now - _mbLastAt < kMembersGapMs) return;
         game::HubMember* all = _mbOut;
         uint8_t total = 0;
-        for (uint8_t i = 0; i < v.devCount && total < HubView::kMaxDevs; i++)
+        // The persons at shared buzzers last, by their numbers (game/Share.h).
+        for (uint8_t i = 0; i < v.players() && total < HubView::kMaxDevs; i++)
             if (v.dev[i].inSession) _member(v.dev[i], all[total++]);
         uint8_t pages =
             (uint8_t)((total + game::kHubMembersPerFrame - 1) / game::kHubMembersPerFrame);
@@ -1110,6 +1113,9 @@ class HubSync {
         v.paused = (m.pause & game::kHubPause) != 0;
         v.pauseBy = v.paused ? (uint8_t)(m.pause & game::kHubPauseBy) : 0;
         v.direct = (m.pause & game::kHubPauseGame) != 0;
+        const uint8_t sharing = (uint8_t)((m.pause & game::kHubShare) >> game::kHubShareShift);
+        v.sharing =
+            sharing < game::share::kModeCount ? (game::share::Mode)sharing : game::share::Mode::Off;
         if (v.paused) v.remainingMs = m.remainingMs;
         _fillPresenter(v, m);
     }
@@ -1160,8 +1166,13 @@ class HubSync {
         memcpy(own, v.dev, sizeof(HubDev) * ownCount);
         v.devCount = 0;
         v.lowBattery = 0;
+        const bool shared = v.sharing != game::share::Mode::Off;
+        auto person = [&](const game::HubMember& e) {
+            return shared && game::share::isPerson(e.n) ? game::share::personOf(e.n) : 0;
+        };
         for (uint8_t k = 0; k < _mbTotal && v.devCount < HubView::kMaxDevs; k++) {
             const game::HubMember& e = _mb[k];
+            if (person(e)) continue;
             HubDev& d = v.dev[v.devCount++];
             const HubDev* heard = nullptr;
             for (uint8_t i = 0; i < ownCount && !heard; i++)
@@ -1196,6 +1207,7 @@ class HubSync {
             d.rssi = e.rssi;
             d.value = e.value;
             d.score = e.score;
+            d.people = d.person = 0;
             memset(d.name, 0, sizeof(d.name));
             memcpy(d.name, e.name, sizeof(e.name));
             if (HubView::batteryLow(d)) v.lowBattery++;
@@ -1212,6 +1224,25 @@ class HubSync {
         v.nearby = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (!v.dev[i].inSession && v.dev[i].state == HubDev::State::Nearby) v.nearby++;
+        // Buzzer teilen: the persons behind the devices, as on the main hub.
+        v.playCount = v.devCount;
+        for (uint8_t k = 0; k < _mbTotal && v.playCount < HubView::kMaxDevs; k++) {
+            const game::HubMember& e = _mb[k];
+            if (!person(e)) continue;
+            HubDev* at = nullptr;
+            for (uint8_t i = 0; i < v.devCount && !at; i++)
+                if (v.dev[i].inSession && v.dev[i].n == game::share::deviceOf(e.n)) at = &v.dev[i];
+            if (!at) continue;
+            HubDev& d = v.dev[v.playCount++];
+            if (at->people < person(e)) at->people = person(e);
+            d = *at;
+            d.n = e.n;
+            d.person = person(e);
+            d.answered = (e.flags & game::kHubMbAnswered) != 0;
+            d.outcome = e.outcome & game::kHubMbOutcome;
+            d.value = e.value;
+            d.score = e.score;
+        }
     }
 };
 

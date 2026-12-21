@@ -579,6 +579,7 @@ static constexpr uint32_t kBreathMs = 3000;
 static constexpr uint32_t kSharePassMs = 1200;
 static constexpr uint32_t kShareBlinkMs = 200;
 static constexpr uint32_t kShareScaleMs = 5000;
+static constexpr uint32_t kShareForgetMs = 10000;
 // Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16, stages
 // 2026-12-19): the column of a scale glows at Grund in the colour of each
 // value (kLevelScale; above the factory brightness Grund grows with the
