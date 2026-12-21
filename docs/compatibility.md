@@ -82,7 +82,7 @@ device's own equipment (stored on the device, see [Protocol](protocol.md),
 | 9 | `touch` | touch screen input | no | no | when the touch chip is detected |
 | 10 | `sound` | piezo buzzer | never | yes | no |
 | 11 | `battery` | battery with level | yes | yes | S3 only |
-| 12 | `vibration` | vibration motor | when equipped | when equipped | no |
+| 12 | `vibration` | vibration motor ([Vibration](vibration.md)) | no | when the motor's driver chip answers at start | no |
 | 13 | `motor` | stepper motor | when equipped | when equipped | no |
 | 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
 | 15 | `multi` | shows several right answers of a `choice` ([QuizState flags2](#quizstate-flags2) bit 3) | yes | yes | no |
