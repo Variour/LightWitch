@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buzzerSvg, crossSvg, markSvg, keySvg, keyColor, KEY_COLORS, NAMES } from '../buzzer-picture.js';
+import { buzzerSvg, crossSvg, markSvg, keySvg, keyColor, GEOMETRY, KEY_COLORS, NAMES } from '../buzzer-picture.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -21,6 +21,21 @@ test('every part named in the glossary carries its id', () => {
     assert.match(svg, new RegExp(` id="${id}"`), id);
   }
   assert.doesNotMatch(svg, / id="l2"/);
+});
+
+test('side keys sit where Rev 2 has them, the Hilfe-Taste red in a yellow ring', () => {
+  const look = { sideKeys: ['l1', 'l2', 'r1', 'r2'] };
+  const at = (svg, id) => /x="([\d.-]+)" y="([\d.-]+)"/.exec(new RegExp(`<rect id="${id}"[^>]*>`).exec(svg)[0]).slice(1).map(Number);
+  const svg = buzzerSvg({ keys: { r1: 'on', r2: 'on' }, labels: [{ part: 'r1' }, { part: 'r2', name: 'Helligkeit' }] }, look);
+  assert.equal(at(svg, 'r1')[1], GEOMETRY.height); // bottom edge, right of the middle
+  assert.ok(at(svg, 'r1')[0] > GEOMETRY.width / 2);
+  assert.equal(at(svg, 'r2')[0], GEOMETRY.width); // right edge, near the bottom
+  assert.ok(at(svg, 'r2')[1] > GEOMETRY.height * 0.7);
+  assert.match(svg, /id="r1"[^>]*fill="#ffcf1a"\/><rect [^>]*fill="#e2362c"/);
+  assert.match(svg, />Hilfe-Taste<\/text>/);
+  assert.doesNotMatch(buzzerSvg({}, look), /#e2362c/); // off: grey like the other keys
+  assert.match(keySvg('r1'), /<circle [^>]*fill="#e2362c" stroke="#ffcf1a"/);
+  assert.match(keySvg('r2'), /aria-label="R2"/);
 });
 
 test('ids: false leaves only data-part, idPrefix keeps ids apart', () => {

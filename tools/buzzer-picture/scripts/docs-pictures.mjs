@@ -17,6 +17,11 @@ const pictures = {
   'buzzer-quer.svg': buzzerSvg({ pose: 'quer', keys: all }),
   'buzzer-parts.svg': buzzerSvg({ keys: all, paper: true, labels: parts.map((part) => ({ part })) }),
   'buzzer-quer-parts.svg': buzzerSvg({ pose: 'quer', keys: all, paper: true, labels: ['column', 'ring', 'buzz', 'up', 'enter'].map((part) => ({ part })) }),
+  'buzzer-side-keys.svg': buzzerSvg({
+    keys: { ...all, r1: 'on', r2: 'on' },
+    paper: true,
+    labels: [{ part: 'r2', name: 'Helligkeit' }, { part: 'r1' }],
+  }, { sideKeys: ['r1', 'r2'] }),
   'cross.svg': crossSvg(),
 };
 for (const [file, svg] of Object.entries(pictures)) fs.writeFileSync(path.join(OUT, file), `${note(svg)}\n`);
