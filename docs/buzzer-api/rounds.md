@@ -28,7 +28,9 @@ the bridge reports it.
   is an answer).
 - The keys light in the direction colours; the given one bright, the others
   off. Right and wrong show on the ring and column after
-  [`round.set`](commands.md#roundset) with `reveal`.
+  [`round.set`](commands.md#roundset) with `reveal`. Send `reveal` again to
+  correct the running round, [`round.correct`](commands.md#roundcorrect) an
+  earlier one.
 - Events: [`input`](events.md#input) of type `choice` and `release`,
   `round.tally`.
 
@@ -105,6 +107,9 @@ puts them on the answers, several on the same answer too.
 - Pick who answers with `round.set` `answering` (optionally with
   `seconds`), then rate with `winner` and `verdict`. With `answers`, the
   answering player answers on the cross: type `answer`.
+- Rate any player again with `winner` and `verdict`, null takes the rating
+  back; in an earlier round with
+  [`round.correct`](commands.md#roundcorrect).
 
 ## `raise`: raising hands (Melden)
 

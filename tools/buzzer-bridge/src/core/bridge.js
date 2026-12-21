@@ -24,6 +24,7 @@ import { Direct } from './direct.js';
 import { HubSettings } from './hub-settings.js';
 import { capsFromMask } from './caps.js';
 import { Breakout } from './breakout.js';
+import { Corrections, verdictsOf } from './corrections.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', votes: 'votes', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
@@ -99,6 +100,7 @@ export class BridgeCore extends Emitter {
     this.helpSeen = new Map(); // mac -> the running number of its last help mark passed on
     this.onlineTimer = null;
     this.round = null;
+    this.corrections = new Corrections(this); // the session's earlier rounds
     this.avatars = new Map(); // number -> avatar, as the gateway has them
     // mac -> { operator, kid }: the roles of player.set for the session.
     // They stay with the buzzer when it gets another number.
@@ -540,7 +542,10 @@ export class BridgeCore extends Emitter {
       this.round = prev;
       throw err;
     }
-    if (prev && prev.id !== id) this._event('round.state', { ...this._roundDataOf(prev), phase: 'ended' });
+    if (prev && prev.id !== id) {
+      this.corrections.keep(prev);
+      this._event('round.state', { ...this._roundDataOf(prev), phase: 'ended' });
+    }
     if (fields.type !== 'idle') this.scenes.ended();
     this._event('round.state', this._roundData());
     this._refreshMeets();
@@ -640,37 +645,35 @@ export class BridgeCore extends Emitter {
 
   async _reveal(correct) {
     const r = this._needRound(['choice', 'scale']);
-    if (Array.isArray(correct)) return this._revealList(r, correct);
-    let slot = correct;
-    if (r.scene) {
-      slot = sceneCorrect(r.scene, correct);
-    } else if (r.type === 'choice') {
-      if (typeof correct === 'string') slot = ANSWER_KEYS.indexOf(correct) + 1;
-      const keys = r.answers ?? [];
-      if (!isInt(slot) || slot < 1 || slot > 5 || (r.preset === 'choice' && !keys.includes(ANSWER_KEYS[slot - 1])))
-        throw bad('correct must be one of the round\'s answers (1-5 or its key)');
-    } else if (!r.scale?.rainbow || !isInt(slot) || slot < 1 || slot > 21) {
-      throw bad('correct goes with choice rounds and rainbow scales (1-21)');
-    }
-    return this._update({ phase: 'closed', correct: slot });
+    return this._update({ phase: 'closed', correct: this._rightAnswer(r, correct) });
+  }
+
+  // The right answer of round r as the gateway takes it: the slot of a
+  // choice, the step of a rainbow scale, or the list for a choice with
+  // several right answers.
+  _rightAnswer(r, correct) {
+    if (Array.isArray(correct)) return this._rightList(r, correct);
+    if (r.scene) return sceneCorrect(r.scene, correct);
+    if (r.type === 'choice') return this._rightSlot(r, correct, 'correct must be one of the round\'s answers (1-5 or its key)');
+    if (!r.scale?.rainbow || !isInt(correct) || correct < 1 || correct > 21) throw bad('correct goes with choice rounds and rainbow scales (1-21)');
+    return correct;
+  }
+
+  _rightSlot(r, answer, otherwise) {
+    const slot = typeof answer === 'string' ? ANSWER_KEYS.indexOf(answer) + 1 : answer;
+    if (!isInt(slot) || slot < 1 || slot > 5 || (r.preset === 'choice' && !(r.answers ?? ANSWER_KEYS).includes(ANSWER_KEYS[slot - 1]))) throw bad(otherwise);
+    return slot;
   }
 
   // Several right answers of a choice (owner, 2026-12-19, mehrere richtige):
   // every player still gave one answer, each right one counts. One answer
   // in the list is a plain reveal.
-  async _revealList(r, list) {
+  _rightList(r, list) {
     if (r.type !== 'choice' || r.scene) throw bad('a list of right answers goes with choice rounds');
-    const keys = r.answers ?? [];
-    const slots = [];
-    for (const a of list) {
-      const slot = typeof a === 'string' ? ANSWER_KEYS.indexOf(a) + 1 : a;
-      if (!isInt(slot) || slot < 1 || slot > 5 || (r.preset === 'choice' && !keys.includes(ANSWER_KEYS[slot - 1])))
-        throw bad('each right answer must be one of the round\'s answers (1-5 or its key)');
-      if (!slots.includes(slot)) slots.push(slot);
-    }
+    const slots = [...new Set(list.map((a) => this._rightSlot(r, a, 'each right answer must be one of the round\'s answers (1-5 or its key)')))];
     if (!slots.length) throw bad('reveal needs at least one answer');
-    slots.sort((a, b) => a - b);
-    return this._update({ phase: 'closed', correct: slots.length === 1 ? slots[0] : slots });
+    slots.sort((x, y) => x - y);
+    return slots.length === 1 ? slots[0] : slots;
   }
 
   // The Auflösung taken back (#589): the round stays closed, the buzzers
@@ -682,10 +685,12 @@ export class BridgeCore extends Emitter {
   }
 
   async _winner(player, verdict = 'right') {
-    this._needRound(['buzz']);
+    const r = this._needRound(['buzz']);
     if (player !== null && (!isInt(player) || player < 1 || player > 9999)) throw bad('player must be a number or null');
     if (verdict !== 'right' && verdict !== 'wrong') throw bad('verdict must be right or wrong');
-    return this._update({ winner: player ?? 0, verdict });
+    const data = await this._update({ winner: player ?? 0, verdict });
+    verdictsOf(r).rated(player, verdict);
+    return data;
   }
 
   async _answering(player, seconds = 0) {
@@ -901,6 +906,7 @@ export class BridgeCore extends Emitter {
     this.roles.clear();
     if (this.round) this._event('round.state', { ...this._roundData(), phase: 'ended' });
     this.round = null;
+    this.corrections.clear();
     this.breakout.clear();
   }
 
@@ -1192,6 +1198,7 @@ export class BridgeCore extends Emitter {
     if (ev.type === 'idle') return;
     if (!r || r.id !== ev.round) {
       // A round the bridge did not start (gateway replay after a restart).
+      if (r) this.corrections.keep(r);
       this.round = {
         id: ev.round, preset: PRESET_OF_TYPE[ev.type] ?? 'custom', type: ev.type, phase: ev.phase, fields: {}, answers: null,
         scale: null, correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
@@ -1434,18 +1441,24 @@ export class BridgeCore extends Emitter {
         out.round = r.id;
         break;
       case 'correct':
-        if (!r || !(isInt(ev.correct) || (Array.isArray(ev.correct) && ev.correct.length && ev.correct.every(isInt)))) return;
-        r.correct = ev.correct;
+        // null: the hub took the Auflösung back.
+        if (!r || !(ev.correct === null || isInt(ev.correct) || (Array.isArray(ev.correct) && ev.correct.length && ev.correct.every(isInt)))) return;
+        r.correct = ev.correct ?? 0;
         then = this._hubPhase(r, 'closed', true);
         Object.assign(out, { round: r.id, correct: ev.correct });
         break;
       case 'verdict':
-        if (!r || r.type !== 'race' || !isInt(ev.n) || (ev.verdict !== 'right' && ev.verdict !== 'wrong')) return;
-        r.winner = ev.n;
-        r.verdict = ev.verdict;
+        // null: the hub took the verdict on this player back (n 0: all).
+        if (!r || r.type !== 'race' || !isInt(ev.n) || (ev.verdict !== 'right' && ev.verdict !== 'wrong' && ev.verdict !== null)) return;
+        if (ev.n) verdictsOf(r).set(ev.n, ev.verdict);
+        else verdictsOf(r).rated(null);
+        Object.assign(r, r.verdicts.result());
         then = this._hubPhase(r, r.phase, true);
-        Object.assign(out, { round: r.id, player: ev.n, verdict: ev.verdict });
+        Object.assign(out, { round: r.id, player: ev.n || null, verdict: ev.verdict });
         break;
+      case 'corrected':
+        this.corrections.onHub(ev);
+        return;
       case 'release': {
         const n = this.macs.get(ev.mac) ?? (isInt(ev.n) ? ev.n : undefined);
         const p = n === undefined ? null : this.players.get(n);
@@ -1507,11 +1520,15 @@ export class BridgeCore extends Emitter {
         } catch {
           return;
         }
-        if (this.round && this.round.id !== ev.round) this.prevRound = this.round;
-        // The hub's templates: choice 2 (up, down), 3, 4; votes; buzz; scale 1-10.
+        if (this.round && this.round.id !== ev.round) {
+          this.prevRound = this.round;
+          this.corrections.keep(this.round);
+        }
+        // The hub's templates: choice 2 (up, down), 3, 4; votes; buzz; scale
+        // (1-10 from a hub that names no range).
         this.round = {
           id: ev.round, preset: ev.preset, type, phase: 'open', fields: ev.anonymous === true ? { anonymous: true } : {}, answers, votes,
-          scale: ev.preset === 'scale' ? { min: 1, max: 10, colors: null, show: 'mark', gaps: false, rainbow: false, start: null } : null,
+          scale: ev.preset === 'scale' ? { min: ev.min ?? 1, max: ev.max ?? 10, colors: null, show: 'mark', gaps: false, rainbow: false, start: null } : null,
           correct: 0, winner: 0, verdict: 'right', answering: 0, values: new Map(), buzzed: new Set(),
           summed: { scope: null, answered: 0, counts: {} }, adopted: true, hub: true,
         };
@@ -1524,6 +1541,7 @@ export class BridgeCore extends Emitter {
           preset: ev.preset,
           ...(answers ? { answers } : {}),
           ...(votes ? { votes } : {}),
+          ...(type === 'scale' && isInt(ev.min) && isInt(ev.max) ? { min: ev.min, max: ev.max } : {}),
           ...(ev.anonymous === true ? { anonymous: true } : {}),
           ...(ev.multi === true && answers ? { multi: true } : {}),
           ...(isInt(ev.seconds) && ev.seconds > 0 ? { seconds: ev.seconds } : {}),

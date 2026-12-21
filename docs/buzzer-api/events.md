@@ -20,13 +20,13 @@ number and `"hidden": true` (mode `hidden`, level 2), or `"anonymous": true`
 and a pseudonym as `player` (mode `secret`, level 3), see
 [Anonymity](anonymity.md).
 
-The API has 14 events:
+The API has 15 events:
 
 | Subject | Events |
 |---|---|
 | bridge and session | [`bridge.status`](#bridgestatus), [`gateway.error`](#gatewayerror), [`session.state`](#sessionstate) |
 | players and devices | [`player.joined`](#playerjoined), [`player.changed`](#playerchanged), [`player.left`](#playerleft), [`device.changed`](#devicechanged) |
-| rounds and inputs | [`round.state`](#roundstate), [`round.tally`](#roundtally), [`input`](#input) |
+| rounds and inputs | [`round.state`](#roundstate), [`round.tally`](#roundtally), [`round.corrected`](#roundcorrected), [`input`](#input) |
 | light, breakouts, hub, network | [`show.state`](#showstate), [`breakout.changed`](#breakoutchanged), [`hub.action`](#hubaction), [`network.pair`](#networkpair) |
 
 ## Bridge and session
@@ -255,6 +255,24 @@ anonymous answers count in `answered` only. Late answers do not count.
 Hidden answers (mode `hidden`) are not in `anonymous.counts`: they came as
 input events.
 
+### `round.corrected`
+
+An earlier round of the session was corrected or struck, by
+[`round.correct`](commands.md#roundcorrect),
+[`round.strike`](commands.md#roundstrike) or somebody at the hub. The data
+say how the round stands now:
+
+| Field | Meaning |
+|---|---|
+| `round` | round id |
+| `correct` | a `choice` round or a rainbow scale: the right answer, a list (`[1, 3]`), or null for none |
+| `verdicts` | a `buzz` round: `[{player, verdict}, …]`, `verdict` `right` or `wrong`; a player without a verdict is not in it |
+| `struck` | true: the round counts nowhere |
+| `source` | who corrected it: `hub` (at its screen), `teacher` (the lead device, the hub's Presenter-Buzzer), `tutor` (a Tutor-Hub), `console` (a client named `game-console`) or `api` (any other client) |
+
+Changes of the running round come as `round.state`, those made at the hub
+with [`hub.action`](#hubaction) before it.
+
 ## Inputs
 
 ### `input`
@@ -332,14 +350,14 @@ as usual. `done: false`: a wish for the client's next step.
 | `action` | `done` | Fields |
 |---|---|---|
 | `close` | true | `round`: the hub closed the open round |
-| `correct` | true | `round`, `correct` (answer number, or a list of them for several right answers): the hub marked it and resolved |
-| `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round |
+| `correct` | true | `round`, `correct` (answer number, or a list of them for several right answers): the hub marked it and resolved; null: it took the Auflösung back, the round stays closed |
+| `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round; `verdict` null: it took the verdict on that player back, with `player` null every one |
 | `release` | true | `player`, `buzzer`: the hub released the player |
 | `login` | true | `on`: the hub opened or closed login |
 | `ask` | true | `on`: the hub asks the anonymous buzzers for name or anonymous (a player leaves anonymous only by its own press; asking opens login), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
 | `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
-| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `votes` with 2-4 answers, `buzz`, `raise`, `scale` 1-10), `answers` (choice, votes), `votes` (votes), `anonymous`, `multi` (a Quizfrage with several right answers: `correct` comes as a list), `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
+| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `votes` with 2-4 answers, `buzz`, `raise`, `scale`), `answers` (choice, votes), `votes` (votes), `min` and `max` (scale: 1-10, 1-5 or 0-10), `anonymous`, `multi` (a Quizfrage with several right answers: `correct` comes as a list), `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
 | `call` | true | `round`, `player` (null for nobody): the hub called a player on in a `raise` round (`answering`) |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 | `setting` | false | `key`, `value`: someone picked this value at the hub for a setting of [`hub.settings`](commands.md#hubsettings), in the form the client gave it (`switch` true or false, `number` an integer, `choice` the option's `value`). The client decides: it sends `hub.settings` again with the value it keeps. Until then the hub shows the picked value as waiting, and after 3 s it shows the client's value again |

@@ -10,7 +10,7 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
-The API has 30 commands: one per subject, and one `*.set` per subject
+The API has 32 commands: one per subject, and one `*.set` per subject
 that takes every field it changes in one go.
 
 | Subject | Commands |
@@ -18,7 +18,7 @@ that takes every field it changes in one go.
 | connection | [`hello`](#hello), [`state.get`](#stateget) |
 | session | [`session.open`](#sessionopen), [`session.set`](#sessionset), [`session.end`](#sessionend) |
 | players | [`player.admit`](#playeradmit), [`player.set`](#playerset), [`player.release`](#playerrelease) |
-| rounds | [`round.start`](#roundstart), [`round.set`](#roundset) |
+| rounds | [`round.start`](#roundstart), [`round.set`](#roundset), [`round.correct`](#roundcorrect), [`round.strike`](#roundstrike) |
 | light and sound | [`show`](#show), [`sound.play`](#soundplay) |
 | direct mode | [`direct.set`](#directset) |
 | devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest) |
@@ -230,6 +230,40 @@ them in the order of the table. Reply: round data.
 ```json
 {"cmd": "round.set", "args": {"open": false, "reveal": 2}}
 ```
+
+### `round.correct`
+
+Corrects an earlier round of the session; the running one changes with
+`round.set`. The bridge keeps the newest 64 rounds.
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `round` | round id | the earlier round |
+| `correct` | as `reveal` of `round.set`, or null | the right answers of a `choice` round, or the right step of a rainbow scale; null for none |
+| `player` | number or pseudonym | instead of `correct`, in a `buzz` round: a player who pressed |
+| `verdict` | `right`, `wrong` or null | with `player`: the verdict on this player, null takes it back. One player wins a round: with a new `right` the winner before has no verdict |
+
+Reply: how the round stands now, as in
+[`round.corrected`](events.md#roundcorrected) without `source`. Every client
+gets that event; count your points and results again with it. The buzzers
+show nothing: they show the running round. A hub with the feature
+`corrections` counts its own points again and adds a row to its session
+log; the log misses the correction when the hub restarted since the round.
+
+```json
+{"cmd": "round.correct", "args": {"round": 51230, "correct": ["up", "down"]}}
+{"cmd": "round.correct", "args": {"round": 51231, "player": 7, "verdict": "right"}}
+```
+
+Errors: `no_round` for a round the bridge does not know, `bad_round` for
+the running round, a round of another kind, or a struck one (take the strike
+back first).
+
+### `round.strike`
+
+`{round, on}`: with `on` true an earlier round of the session counts
+nowhere and stays in the hub's session log as struck; false lets it count
+again. Reply, event and errors as for `round.correct`.
 
 ## Devices
 
