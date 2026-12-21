@@ -24,6 +24,21 @@ class WifiConnectAttempt {
     using DoneCb = std::function<void(bool success)>;
 
     static constexpr uint8_t kNotFoundMax = 2;
+#if FEATURE_GAME
+    // A network that refuses the device (wrong password) gets this many
+    // attempts, each over as soon as the access point said so.
+    static constexpr uint8_t kRefusedMax = 2;
+
+    // How a round over the networks ended (LightWitch #585): of several
+    // networks without a connection the one that came closest counts.
+    enum class End : uint8_t {
+        None,
+        Connected,
+        NotFound,
+        NoAnswer,  // found, but no connection within 10 s
+        Refused,
+    };
+#endif
 
     bool active() const { return _active; }
 
@@ -57,10 +72,43 @@ class WifiConnectAttempt {
         _pinNet = -1;
         _attemptNum = 0;
         _notFound = 0;
+#if FEATURE_GAME
+        _trialSsid = _trialPass = nullptr;
+        _refused = 0;
+        _end = End::None;
+#endif
         _active = true;
         WiFi.disconnect(false);
         _beginPreDelay(100);
     }
+
+#if FEATURE_GAME
+    // Tries this one network, which need not be stored; ssid and pass stay
+    // valid until onDone or abort().
+    void startWith(const char* ssid, const char* pass, DoneCb onDone) {
+        if (_active) return;
+        _listen();
+        _onDone = onDone;
+        _holdApForConfirm = false;
+        _count = 1;
+        _netIdx = 0;
+        _pinned = false;
+        _pinNet = -1;
+        _attemptNum = 0;
+        _notFound = 0;
+        _trialSsid = ssid;
+        _trialPass = pass;
+        _refused = 0;
+        _end = End::None;
+        _active = true;
+        WiFi.disconnect(false);
+        _beginPreDelay(100);
+    }
+
+    End end() const { return _end; }
+    // Called when a round over the stored networks ends.
+    void setOnEnd(void (*cb)(End)) { _onEnd = cb; }
+#endif
 
     // A start() within kPinMs first tries network `ssid` at this access
     // point and channel, once, and then runs the usual round.
@@ -93,6 +141,9 @@ class WifiConnectAttempt {
         if (!_active) return;
         _active = false;
         _onDone = nullptr;
+#if FEATURE_GAME
+        _trialSsid = _trialPass = nullptr;
+#endif
         WiFi.disconnect(false);
         SoftAp::startFallback();
     }
@@ -121,6 +172,9 @@ class WifiConnectAttempt {
             }
             WiFi.setTxPower(WIFI_TX_POWER);
             _notFoundSeen = _notFoundEvents;
+#if FEATURE_GAME
+            _refusedSeen = _refusedEvents;
+#endif
             _phase = Phase::Connecting;
             _phaseStart = millis();
             return;
@@ -128,7 +182,14 @@ class WifiConnectAttempt {
 
         // Phase::Connecting
         if (WiFi.status() == WL_CONNECTED) {
-            if (_netIdx != Config::wifiLast()) {
+#if FEATURE_GAME
+            _end = End::Connected;
+            const bool stored = !_trialSsid;
+            if (stored && _onEnd) _onEnd(_end);
+#else
+            const bool stored = true;
+#endif
+            if (stored && _netIdx != Config::wifiLast()) {
                 Config::setWifiLast(_netIdx);
                 Config::saveWifi();
             }
@@ -148,7 +209,12 @@ class WifiConnectAttempt {
         }
         // The scan did not find the network: this attempt is over.
         const bool notFound = _notFoundEvents != _notFoundSeen;
-        if (!notFound && millis() - _phaseStart < 10000) return;
+#if FEATURE_GAME
+        const bool refused = !notFound && _refusedEvents != _refusedSeen;
+#else
+        const bool refused = false;
+#endif
+        if (!notFound && !refused && millis() - _phaseStart < 10000) return;
 
         if (_pinned) {
             _pinned = false;
@@ -164,7 +230,18 @@ class WifiConnectAttempt {
             _notFound++;
             Logger::i("[wifi] %s not found", _ssid());
         }
-        if (_attemptNum < 3 && _notFound < kNotFoundMax) {
+#if FEATURE_GAME
+        if (refused) {
+            _refused++;
+            Logger::i("[wifi] %s refused this device", _ssid());
+        }
+        const End how = refused ? End::Refused : notFound ? End::NotFound : End::NoAnswer;
+        if (how > _end) _end = how;
+        const bool more = _notFound < kNotFoundMax && _refused < kRefusedMax;
+#else
+        const bool more = _notFound < kNotFoundMax;
+#endif
+        if (_attemptNum < 3 && more) {
             WiFi.disconnect(false);
             _beginPreDelay(2000);
             return;
@@ -172,6 +249,9 @@ class WifiConnectAttempt {
 
         _attemptNum = 0;
         _notFound = 0;
+#if FEATURE_GAME
+        _refused = 0;
+#endif
         _netIdx++;
         if (_netIdx >= _count) {
             _finish(false);
@@ -203,6 +283,18 @@ class WifiConnectAttempt {
     // Station disconnects for "no access point found", counted by the WiFi
     // event task.
     static inline volatile uint32_t _notFoundEvents = 0;
+#if FEATURE_GAME
+    uint8_t _refused = 0;  // attempts at this network it refused
+    uint32_t _refusedSeen = 0;
+    // The same for "wrong password": the access point broke off the
+    // handshake.
+    static inline volatile uint32_t _refusedEvents = 0;
+    End _end = End::None;
+    void (*_onEnd)(End) = nullptr;
+    // startWith(): the network tried in place of the stored ones
+    const char* _trialSsid = nullptr;
+    const char* _trialPass = nullptr;
+#endif
     DoneCb _onDone;
     // pinNext(): network index (-1 none), access point, channel, time set
     int8_t _pinNet = -1;
@@ -211,8 +303,17 @@ class WifiConnectAttempt {
     uint32_t _pinAt = 0;
     bool _pinned = false;  // this attempt starts at the pinned access point
 
+#if FEATURE_GAME
+    const char* _ssid() const {
+        return _trialSsid ? _trialSsid : Config::wifiNetworks()[_netIdx].ssid;
+    }
+    const char* _pass() const {
+        return _trialPass ? _trialPass : Config::wifiNetworks()[_netIdx].password;
+    }
+#else
     const char* _ssid() const { return Config::wifiNetworks()[_netIdx].ssid; }
     const char* _pass() const { return Config::wifiNetworks()[_netIdx].password; }
+#endif
 
     static void _listen() {
         static bool on = false;
@@ -220,8 +321,27 @@ class WifiConnectAttempt {
         on = true;
         WiFi.onEvent(
             [](arduino_event_id_t, arduino_event_info_t info) {
+#if FEATURE_GAME
+                switch (info.wifi_sta_disconnected.reason) {
+                    // 210: only access points with an older security than
+                    // WPA2 have the name.
+                    case WIFI_REASON_NO_AP_FOUND:
+                    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+                    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+                        _notFoundEvents = _notFoundEvents + 1;
+                        return;
+                    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+                    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+                    case WIFI_REASON_AUTH_FAIL:
+                        _refusedEvents = _refusedEvents + 1;
+                        return;
+                    default:
+                        return;
+                }
+#else
                 if (info.wifi_sta_disconnected.reason == WIFI_REASON_NO_AP_FOUND)
                     _notFoundEvents = _notFoundEvents + 1;
+#endif
             },
             ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     }
@@ -234,6 +354,10 @@ class WifiConnectAttempt {
 
     void _finish(bool ok) {
         _active = false;
+#if FEATURE_GAME
+        if (!ok && !_trialSsid && _onEnd) _onEnd(_end);
+        _trialSsid = _trialPass = nullptr;
+#endif
         if (!ok) SoftAp::startFallback();
         DoneCb cb = _onDone;
         _onDone = nullptr;
@@ -299,6 +423,35 @@ class WifiElection {
         _attempt.start([](bool) {});
         return true;
     }
+
+#if FEATURE_GAME
+    // The hub's sheet WLAN (LightWitch #585): tries this one network, which
+    // need not be stored, in place of a round that runs. ssid and pass stay
+    // valid until onDone; a session's suspend() ends the trial without it.
+    // False while an update holds the connection.
+    bool tryNetwork(const char* ssid, const char* pass, WifiConnectAttempt::DoneCb onDone) {
+        if (!stopTrying()) return false;
+        _trial = true;
+        _attempt.startWith(ssid, pass, [this, onDone](bool ok) {
+            _trial = false;
+            onDone(ok);
+        });
+        return true;
+    }
+    bool trialRunning() const { return _trial && _attempt.active(); }
+
+    // Ends a running round, so the radio is free for a scan. False while an
+    // update holds the connection.
+    bool stopTrying() {
+        if (_otaHold) return false;
+        if (_attempt.active()) _attempt.abort();
+        _trial = false;
+        return true;
+    }
+
+    WifiConnectAttempt::End lastEnd() const { return _attempt.end(); }
+    void setOnEnd(void (*cb)(WifiConnectAttempt::End)) { _attempt.setOnEnd(cb); }
+#endif
 
     // Fires whenever isAttempting() flips, so the caller can push an
     // immediate update (e.g. over the websocket) instead of waiting for the
@@ -508,8 +661,13 @@ class WifiElection {
 
     bool isConnected() const { return WiFi.status() == WL_CONNECTED; }
 
-    // A temporary connection (requestTemporary()) is pending or in use.
+    // A temporary connection (requestTemporary()) is pending or in use, or a
+    // trial from the sheet WLAN runs.
+#if FEATURE_GAME
+    bool holding() const { return _otaHold || trialRunning(); }
+#else
     bool holding() const { return _otaHold; }
+#endif
 
     // True while a WifiConnectAttempt is actually in flight (WiFi.begin()
     // issued, waiting on the result) — either this device's own election
@@ -580,6 +738,9 @@ class WifiElection {
         if (_otaHold) return;
         _hadWifi = WiFi.status() == WL_CONNECTED || _attempt.active();
         if (_attempt.active()) _attempt.abort();
+#if FEATURE_GAME
+        _trial = false;
+#endif
         if (Config::get().wifiSingleClientMode) _enterWaiting();
         WiFi.disconnect(false);
     }
@@ -638,6 +799,9 @@ class WifiElection {
     bool _temporaryOnly = false;
     bool _hadWifi = false;  // the last suspend() ended a connection or an attempt
     bool _otaHold = false;
+#if FEATURE_GAME
+    bool _trial = false;
+#endif
     bool _otaConnectedFired = false;
     State _stateBeforeOta = State::Waiting;
     std::function<void()> _otaCallback;
