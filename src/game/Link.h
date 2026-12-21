@@ -2671,11 +2671,18 @@ class Link : public Bridge::Listener {
         _enqueue(d);
     }
 
-    // The pause of the session (owner, 2026-12-21).
+    // The pause of the session (owner, 2026-12-21); hold (absent = frei):
+    // how the program's game is held, shown at the hub.
     void _cmdPause(JsonObjectConst o, const ReqId& id, uint32_t now) {
-        JsonVariantConst on = o["on"];
+        JsonVariantConst on = o["on"], hold = o["hold"];
         if (!on.is<bool>()) return _badField(id, "pause", "on", "on must be a boolean");
-        if (_bridge->pause(on.as<bool>(), Bridge::PauseBy::Program, now) != Bridge::Err::None)
+        const int h =
+            hold.isUnbound() ? 0 : indexOfName(hold.as<const char*>(), kHoldNames, kHoldCount);
+        if (h < 0 || (Hold)h == Hold::Fest)
+            return _badField(id, "pause", "hold",
+                             "hold must be frei, waehlen, auto, hochkant, quer or liegend");
+        if (_bridge->pause(on.as<bool>(), Bridge::PauseBy::Program, now, (Hold)h) !=
+            Bridge::Err::None)
             return _error(id, "no_session", "game", "pause", nullptr, "no active session");
         _sendPause(id);
     }

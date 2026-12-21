@@ -38,6 +38,11 @@ enum class PresenterDo : uint8_t {
     // "Presenter-Buzzer"); the hub leaves the presses alone.
     Next,  // the console's next step
     Back,  // the console's step back
+    // Pause (owner, 2026-12-21): Mitte held for 1 s starts and ends it, with
+    // and without a console, Buzz ends it; the bridge acts on both
+    // (Bridge::_pauseKey).
+    Pause,
+    Resume,  // Weiter after the pause
 };
 
 enum class PresenterStage : uint8_t { Ready, Open, Closed, Resolved };
@@ -66,6 +71,7 @@ struct PresenterCtx {
     bool pending = false;  // the round waits to start
     bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
     uint16_t keyMask = 0;  // the round's answer keys (game::Key bits)
+    bool paused = false;   // the session pauses: only Buzz acts, it ends the pause
 };
 
 inline uint16_t presenterKeyBit(game::Key k) { return (uint16_t)(1u << (uint8_t)k); }
@@ -78,6 +84,7 @@ inline bool presenterDirection(game::Key k) {
 // A short press of key k without a console.
 inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
     using game::Key;
+    if (c.paused) return k == Key::Buzz ? PresenterDo::Resume : PresenterDo::None;
     const bool dir = presenterDirection(k);
     // A right answer exists: a choice that is no Abstimmung (owner,
     // 2026-12-17), on one of the round's answer keys.
@@ -122,9 +129,10 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
 // A key held for 1 s with the console connected (usb-link.md,
 // "Presenter-Buzzer"; the console's _teacherKey): an answer key of a closed
 // choice marks it right and resolves, Buzz calls on the next hand in Melden
-// and closes an open round, Right and Left step the console.
+// and closes an open round, Right and Left step the console, Mitte pauses.
 inline PresenterDo presenterHoldDo(const PresenterCtx& c, game::Key k) {
     using game::Key;
+    if (c.paused) return PresenterDo::None;
     if (presenterDirection(k) && c.stage == PresenterStage::Closed && c.choice && !c.vote &&
         (c.keyMask & presenterKeyBit(k)))
         return c.multi ? PresenterDo::Mark : PresenterDo::SetRight;
@@ -134,7 +142,7 @@ inline PresenterDo presenterHoldDo(const PresenterCtx& c, game::Key k) {
     }
     if (k == Key::Right) return PresenterDo::Next;
     if (k == Key::Left) return PresenterDo::Back;
-    return PresenterDo::None;
+    return k == Key::Enter ? PresenterDo::Pause : PresenterDo::None;
 }
 
 // One entry of the Presenter-Zeile: the keys (game::Key bits) that do the

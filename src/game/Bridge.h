@@ -609,10 +609,12 @@ class Bridge {
     // Pause of the session (owner, 2026-12-21, docs/glossary.md "Pause"):
     // the round's clocks stand still until it ends, and answers pressed
     // meanwhile do not count. It lasts until switched off, until a new round
-    // or until the session ends.
+    // or until the session ends. hold: how a program's game is held, for the
+    // hub's Pausenblatt; a running pause takes a new one.
     enum class PauseBy : uint8_t { None, Program, Hub, Presenter };
-    Err pause(bool on, PauseBy by, uint32_t now) {
+    Err pause(bool on, PauseBy by, uint32_t now, Hold hold = Hold::Frei) {
         if (!_active || _ending) return Err::NoSession;
+        if (by == PauseBy::Program || on != _paused) _pauseHold = hold;
         if (on == _paused) return Err::None;
         if (on) {
             _pausedAt = now;
@@ -628,6 +630,10 @@ class Bridge {
         return Err::None;
     }
     bool paused() const { return _active && !_ending && _paused; }
+    // A device plays in direct mode: a program's game runs, its keys are the
+    // program's.
+    bool directRuns() const { return _directCount != 0; }
+    Hold pauseHold() const { return _pauseHold; }
     // Who started or ended the last pause.
     PauseBy pauseBy() const { return _pauseBy; }
     uint32_t pausedMs(uint32_t now) const { return paused() ? now - _pausedAt : 0; }
@@ -1301,6 +1307,7 @@ class Bridge {
     bool _review = false;  // the answer review is released (kStateReview)
     bool _paused = false;  // the session pauses (kState2Pause)
     PauseBy _pauseBy = PauseBy::None;
+    Hold _pauseHold = Hold::Frei;
     uint32_t _pausedAt = 0;    // bridge time the pause began
     bool _resumeHeld = false;  // the Presenter-Buzzer's press that ended it may become a hold
     bool _ask = false;         // the console asks for the choice (kInviteAskChoice)

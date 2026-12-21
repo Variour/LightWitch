@@ -292,6 +292,23 @@ void ends() {
     printf("  a new round and the end of the session end the pause\n");
 }
 
+void gameHold() {
+    // A program names how its game is held; the hub that started the pause
+    // learns it from the same command.
+    Rig r;
+    assert(r.bridge.pause(true, Bridge::PauseBy::Hub, r.now) == Bridge::Err::None);
+    assert(r.bridge.pauseHold() == Hold::Frei);
+    r.cmd("{\"ns\":\"game\",\"cmd\":\"pause\",\"id\":\"p\",\"on\":true,\"hold\":\"quer\"}");
+    assert(r.bridge.paused() && r.bridge.pauseBy() == Bridge::PauseBy::Hub);
+    assert(r.bridge.pauseHold() == Hold::Quer);
+    r.pause(false);
+    assert(r.bridge.pauseHold() == Hold::Frei);
+    r.cmd("{\"ns\":\"game\",\"cmd\":\"pause\",\"id\":\"p\",\"on\":true,\"hold\":\"fest\"}");
+    r.cmd("{\"ns\":\"game\",\"cmd\":\"pause\",\"id\":\"p\",\"on\":true,\"hold\":3}");
+    assert(r.lines("\"field\":\"hold\"") == 2 && !r.bridge.paused());
+    printf("  a program names how its game is held\n");
+}
+
 }  // namespace
 
 int main() {
@@ -300,6 +317,7 @@ int main() {
     keysShown();
     presenter();
     ends();
+    gameHold();
     printf("pause_test: ok\n");
     return 0;
 }

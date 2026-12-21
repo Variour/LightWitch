@@ -771,6 +771,12 @@ static constexpr uint8_t kHubSet2FlowMore = 1 << 4;
 static constexpr uint8_t kHubSet2OfferShift = 5;
 static constexpr uint8_t kHubSet2Offer = 7 << kHubSet2OfferShift;
 
+// HubStateMsg pause: the session pauses, who started it (Bridge::PauseBy) in
+// bits 0-1; a program's game runs (display::HubView::direct).
+static constexpr uint8_t kHubPauseBy = 0x03;
+static constexpr uint8_t kHubPauseGame = 1 << 6;
+static constexpr uint8_t kHubPause = 1 << 7;
+
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
 
@@ -810,8 +816,13 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t set;
     uint8_t preset;
     uint8_t set2;  // kHubSet2*
+    // Since 2026-12-21, for the Pausenblatt of a Tutor-Hub: how the round is
+    // held (holdByte), kHubPause*.
+    uint8_t hold;
+    uint8_t pause;
 };
-static_assert(sizeof(HubStateMsg) == 142, "HubStateMsg layout");
+static_assert(sizeof(HubStateMsg) == 144, "HubStateMsg layout");
+static constexpr size_t kHubStateMinLen = offsetof(HubStateMsg, hold);
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;
@@ -822,8 +833,11 @@ static constexpr uint8_t kHubMbUsb = 1 << 4;
 static constexpr uint8_t kHubMbOutdated = 1 << 5;
 static constexpr uint8_t kHubMbCharging = 1 << 6;  // since 2026-12-15
 static constexpr uint8_t kHubMbOperator = 1 << 7;  // since #573
-// HubMember outcome: the outcome in the low bits, kHubMbKid on top (#573).
+// HubMember outcome: the outcome in the low bits, the Lage the device is
+// held in (0 = unknown) in bits 2-4 (since 2026-12-21), kHubMbKid on top (#573).
 static constexpr uint8_t kHubMbOutcome = 0x03;
+static constexpr uint8_t kHubMbLageShift = 2;
+static constexpr uint8_t kHubMbLage = 7 << kHubMbLageShift;
 static constexpr uint8_t kHubMbKid = 1 << 7;
 
 struct __attribute__((packed)) HubMember {
@@ -893,7 +907,7 @@ inline size_t hubSyncMinLen(uint8_t kind) {
         case HubSyncKind::Announce:
             return sizeof(HubAnnounceMsg);
         case HubSyncKind::State:
-            return sizeof(HubStateMsg);
+            return kHubStateMinLen;
         case HubSyncKind::Members:
             return kHubMembersHeadLen;
         case HubSyncKind::Text:

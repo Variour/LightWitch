@@ -52,6 +52,12 @@ class HubGame : public game::Bridge::Listener {
         }
         _tickResumed(now);
         _tickLaptopGone(now);
+        // Pause: the round's time limit stands still.
+        if (_closeAt && _game->bridge().paused()) {
+            _closeAt += now - _tickAt;
+            if (_closeAt == 0) _closeAt = 1;
+        }
+        _tickAt = now;
         _tickPendingStart(now);
         _tickTimeLimit(now);
         _tickScore();
@@ -311,6 +317,9 @@ class HubGame : public game::Bridge::Listener {
                 return _planGo(now);
             case HubCmd::Kind::PlanEdit:
                 return _planEdit((uint8_t)(c.b & 0xFF), c.a, (uint8_t)(c.b >> 8));
+            case HubCmd::Kind::Pause:
+                b.pause(c.a != 0, game::Bridge::PauseBy::Hub, now);
+                return;
         }
     }
 
@@ -377,6 +386,8 @@ class HubGame : public game::Bridge::Listener {
             case PresenterDo::None:
             case PresenterDo::Next:
             case PresenterDo::Back:
+            case PresenterDo::Pause:  // the bridge takes both (Bridge::_pauseKey)
+            case PresenterDo::Resume:
                 return;
             case PresenterDo::PlanGo:
                 return _planGo(now);
@@ -535,6 +546,7 @@ class HubGame : public game::Bridge::Listener {
                   : _quizOn ? PresenterReady::Quiz
                             : PresenterReady::Offer;
         c.offer = (uint8_t)_offerPreset;
+        c.paused = _game->bridge().paused();
         c.flowMore = _flow.count > 1;
         c.pending = _pending;
         if (_pending || r.type == game::RoundType::Idle) return c;
@@ -614,6 +626,7 @@ class HubGame : public game::Bridge::Listener {
 
     // The hub's time limit of its round.
     uint32_t _closeAt = 0;  // 0 = none
+    uint32_t _tickAt = 0;   // the last tick()
     // The right answers marked while the round _preRound is open (_mark), a
     // mask (game::rightMask); with mehrere richtige also once it is closed
     // without a result.
@@ -1125,7 +1138,8 @@ class HubGame : public game::Bridge::Listener {
 
     // Operators act while ready, when the hub leads its own session.
     bool _operating() const {
-        return _operate && leads() && _session() && !_pending && _stage() == Stage::Ready &&
+        return _operate && leads() && _session() && !_pending && !_game->bridge().paused() &&
+               _stage() == Stage::Ready &&
                _game->bridge().roundModel().type == game::RoundType::Idle;
     }
 
