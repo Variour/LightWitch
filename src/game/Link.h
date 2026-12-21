@@ -1167,8 +1167,8 @@ class Link : public Bridge::Listener {
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
             if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
-            _pauseSent = _bridge->active() && !_bridge->paused();  // the pause follows (tick)
-            _shareSent = share::Mode::Off;                         // so does Buzzer teilen
+            _pauseSent = _bridge->active() && !_bridge->paused();  // both follow (tick)
+            _shareSent = _bridge->active() ? (share::Mode)share::kModeCount : share::Mode::Off;
             _bridge->markAllDirty();
             _tallyPending = true;
             if (_ext) _ext->onHello();

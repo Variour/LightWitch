@@ -523,12 +523,16 @@ void off() {
     r.share("off");
     r.run(kShareForgetMs + kStatusPeriodMs + kStatusJitterMs);
     assert(r.stored[0] == 1 && r.bridge.device(1)->people == 0);
-    // The console that connects again hears of the option while it is on.
-    r.share("on");
-    r.port.out.clear();
-    r.cmd("{\"ns\":\"link\",\"cmd\":\"hello\",\"link\":0,\"id\":\"h2\"}");
-    r.run(100);
-    assert(r.lines("\"ev\":\"share\",\"mode\":\"on\"") == 1);
+    // The console that connects again hears of the option, on or off.
+    for (const char* mode : {"off", "on"}) {
+        r.share(mode);
+        r.port.out.clear();
+        r.cmd("{\"ns\":\"link\",\"cmd\":\"hello\",\"link\":0,\"id\":\"h2\"}");
+        r.run(100);
+        char line[40];
+        snprintf(line, sizeof(line), "\"ev\":\"share\",\"mode\":\"%s\"", mode);
+        assert(r.lines(line) == 1);
+    }
     r.cmd("{\"ns\":\"game\",\"cmd\":\"admit\",\"mac\":\"10:20:30:40:50:62\",\"n\":501}");
     assert(r.lines("\"field\":\"n\"") == 1);
     printf("  off: one player again\n");

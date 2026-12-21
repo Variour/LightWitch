@@ -78,7 +78,8 @@ export class Direct {
       return { players: this.list(), layout: this._layout() };
     }
     if (on === undefined && !local) throw bad('direct.set needs on, beat, hold, tilt or count');
-    const list = playerList(args.players, MAX_DIRECT);
+    const list = this.core.buzzersOf(playerList(args.players, 999));
+    if (list.length > MAX_DIRECT) throw bad(`players must list 1-${MAX_DIRECT} player numbers`);
     if (count !== undefined) {
       if (typeof count !== 'boolean') throw bad('count must be true or false');
     }
@@ -317,7 +318,7 @@ export class Direct {
   async end({ players } = {}) {
     const core = this.core;
     core._needSession();
-    const list = players === undefined ? this.list() : playerList(players, 999);
+    const list = players === undefined ? this.list() : core.buzzersOf(playerList(players, 999));
     const leaving = list.filter((n) => this.players.has(n));
     try {
       if (leaving.length) await this._switch(leaving, false, (n) => this._drop(n));

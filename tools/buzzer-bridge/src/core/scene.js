@@ -257,9 +257,9 @@ export function targets(core, target) {
   if (target === undefined || target === 'all') return null;
   if (!isObj(target) || !Array.isArray(target.players) || !target.players.length || Object.keys(target).length !== 1)
     throw bad('target must be "all" or {"players": [numbers]}');
-  const list = target.players;
+  const list = core.buzzersOf(target.players);
   if (list.length > MAX_TARGETS) throw bad(`target.players lists at most ${MAX_TARGETS} players; use "all" or several commands`);
-  if (new Set(list).size !== list.length) throw bad('target.players lists a player twice');
+  if (new Set(target.players).size !== target.players.length) throw bad('target.players lists a player twice');
   for (const n of list) {
     if (!isInt(n)) throw bad('target.players must be numbers');
     if (!core.players.has(n)) throw new ApiError('unknown_player', `no player ${n}`);
