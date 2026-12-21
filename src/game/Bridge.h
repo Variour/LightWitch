@@ -323,6 +323,8 @@ class Bridge {
             _releaseCount = 0;
             _offChannel = false;
             _review = false;
+            _paused = false;
+            _pauseBy = PauseBy::None;
             _ask = false;
             _askAnon = false;
             _tones = Tones::All;
@@ -426,6 +428,11 @@ class Bridge {
         if (!_active || _ending) return Err::NoSession;
         RoundModel& r = _round;
         if (c.round != r.id) {
+            // A new round ends the pause, whoever starts it.
+            if (c.type != RoundType::Idle && _paused) {
+                _paused = false;
+                _pauseBy = PauseBy::None;
+            }
             r = RoundModel{};
             r.id = c.round;
             r.seq = 1;
@@ -517,7 +524,7 @@ class Bridge {
         }
         r.answering = n;
         r.answerMs = ms;
-        r.answerAt = now;
+        r.answerAt = roundClock(now);
         r.seq++;
         _markStateChanged(now);
         return Err::None;
@@ -557,7 +564,7 @@ class Bridge {
         if (r.answering == 0 && ms == r.answerMs) return Err::None;
         r.answering = 0;
         r.answerMs = ms;
-        r.answerAt = now;
+        r.answerAt = roundClock(now);
         r.seq++;
         _markStateChanged(now);
         return Err::None;
@@ -598,6 +605,34 @@ class Bridge {
         _markStateChanged(now);
         return Err::None;
     }
+
+    // Pause of the session (owner, 2026-12-21, docs/glossary.md "Pause"):
+    // the round's clocks stand still until it ends, and answers pressed
+    // meanwhile do not count. It lasts until switched off, until a new round
+    // or until the session ends.
+    enum class PauseBy : uint8_t { None, Program, Hub, Presenter };
+    Err pause(bool on, PauseBy by, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if (on == _paused) return Err::None;
+        if (on) {
+            _pausedAt = now;
+        } else {
+            uint32_t stood = now - _pausedAt;
+            if (_round.opened && !_round.closedValid) _round.openAt += stood;
+            _round.answerAt += stood;
+        }
+        _paused = on;
+        _pauseBy = by;
+        _round.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+    bool paused() const { return _active && !_ending && _paused; }
+    // Who started or ended the last pause.
+    PauseBy pauseBy() const { return _pauseBy; }
+    uint32_t pausedMs(uint32_t now) const { return paused() ? now - _pausedAt : 0; }
+    // The round's clock: it stands still while the session pauses.
+    uint32_t roundClock(uint32_t now) const { return _paused ? _pausedAt : now; }
 
     // The avatar of device n (owner, 2026-12-08), kNoAvatar to take it away.
     // Each avatar belongs to at most one device; n need not have joined yet
@@ -1166,7 +1201,7 @@ class Bridge {
         s.type = _round.type;
         s.phase = _round.phase;
         s.sinceOpenValid = _round.opened;
-        s.sinceOpenMs = _round.opened ? (int32_t)(now - _round.openAt) : 0;
+        s.sinceOpenMs = _round.opened ? (int32_t)(roundClock(now) - _round.openAt) : 0;
         s.closedValid = _round.closedValid;
         s.closedAtMs = _round.closedAtMs;
         return s;
@@ -1263,9 +1298,13 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
-    bool _review = false;   // the answer review is released (kStateReview)
-    bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
-    bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
+    bool _review = false;  // the answer review is released (kStateReview)
+    bool _paused = false;  // the session pauses (kState2Pause)
+    PauseBy _pauseBy = PauseBy::None;
+    uint32_t _pausedAt = 0;    // bridge time the pause began
+    bool _resumeHeld = false;  // the Presenter-Buzzer's press that ended it may become a hold
+    bool _ask = false;         // the console asks for the choice (kInviteAskChoice)
+    bool _askAnon = false;     // the hub asks the anonymous devices (kInviteAskAnon)
     Tones _tones = Tones::All;
     uint16_t _msgId = 0;
     uint8_t _roomColor = 0;
@@ -1384,11 +1423,11 @@ class Bridge {
         if (phase == Phase::Open && !r.opened) {
             // The clock "since round start" starts at open + openInMs, once.
             r.opened = true;
-            r.openAt = now + (c.hasOpenIn ? c.openInMs : 0);
+            r.openAt = roundClock(now) + (c.hasOpenIn ? c.openInMs : 0);
         }
         if (phase == Phase::Closed && r.opened && !r.closedValid) {
             r.closedValid = true;
-            r.closedAtMs = (int32_t)(now - r.openAt);
+            r.closedAtMs = (int32_t)(roundClock(now) - r.openAt);
         }
     }
 
@@ -1727,7 +1766,8 @@ class Bridge {
         m.scaleMax = _round.max;
         m.scaleLook = _round.look;
         m.flags2 = (uint8_t)((_round.raise ? kState2Raise : 0) | tonesBits(_tones) |
-                             (_round.multi && !_round.hasStart ? kState2Multi : 0));
+                             (_round.multi && !_round.hasStart ? kState2Multi : 0) |
+                             (_paused ? kState2Pause : 0));
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);
@@ -1760,8 +1800,9 @@ class Bridge {
                                                  : dv.value;
             }
             // Written as late as possible before sending (gateway protocol v0).
-            m.openOffsetMs = _round.opened ? (int32_t)(now - _round.openAt) : 0;
-            uint32_t used = now - _round.answerAt;
+            const uint32_t clock = roundClock(now);
+            m.openOffsetMs = _round.opened ? (int32_t)(clock - _round.openAt) : 0;
+            uint32_t used = clock - _round.answerAt;
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
             if (move && companions) _sendMarks(first, count);
@@ -1864,6 +1905,8 @@ class Bridge {
         if (m.roundId != _round.id || _round.type == RoundType::Idle ||
             _round.type == RoundType::Move || _findDirect(n))
             return;
+        // Pause: only what was pressed before it still counts.
+        if (_paused && m.pressOffsetMs > (int32_t)(_pausedAt - _round.openAt)) return;
         _noteNumber(n);
         Device& dv = _devs[n];
         // The answering race device's answer key (1-5): its first answer,
@@ -1952,10 +1995,13 @@ class Bridge {
     }
 
     // Only an admitted device, only while no round runs (owner, 2026-11-28:
-    // nothing of a round's presses goes out this way); the newest when full.
+    // nothing of a round's presses goes out this way) or while the session
+    // pauses, when no key answers; the newest when full.
     void _onLive(const QuizLiveMsg& m) {
         uint16_t n = m.h.origin;
-        if (n < 1 || n > _maxNumber || !_devs[n].macKnown || _round.type != RoundType::Idle) return;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown ||
+            (_round.type != RoundType::Idle && !_paused))
+            return;
         if (m.lage >= kLageCount || m.pose >= kLageCount) return;
         if (_liveCount >= kLiveQueueBridge) popLive();
         _live[(_liveHead + _liveCount) % kLiveQueueBridge] = LiveEvent{n, m.keys, m.lage, m.pose};
@@ -1999,6 +2045,27 @@ class Bridge {
         }
     }
 
+    // Pause from the Presenter-Buzzer (owner, 2026-12-21): the centre key held
+    // starts and ends it, a press of the buzz key ends it, every other key
+    // rests meanwhile. True when the key is used up here; the hold of the
+    // press that ended the pause belongs to it.
+    bool _pauseKey(Key k, bool hold) {
+        if (hold && k == Key::Enter) {
+            pause(!_paused, PauseBy::Presenter, _rxNow);
+            return true;
+        }
+        if (_paused) {
+            if (k == Key::Buzz) {
+                pause(false, PauseBy::Presenter, _rxNow);
+                _resumeHeld = true;
+            }
+            return true;
+        }
+        const bool rest = _resumeHeld && hold && k == Key::Buzz;
+        _resumeHeld = false;
+        return rest;
+    }
+
     // Only an admitted teacher device, only held keys (since 2026-12-07 a
     // short press is an answer); each seq once.
     void _onTeacher(const QuizTeacherMsg& m) {
@@ -2007,6 +2074,7 @@ class Bridge {
         Device& dv = _devs[n];
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
+        if (_pauseKey((Key)m.key, m.hold != 0)) return;
         if (_listener) _listener->onTeacher(n, dv.mac, m.key, m.hold != 0);
     }
 

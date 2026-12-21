@@ -105,6 +105,10 @@ static constexpr uint8_t kState2Tones = 3 << kState2TonesShift;
 // kState2Multi: a choice with several right answers (owner, 2026-12-19):
 // `correct` is a mask, bit v - 1 for the answer value v (game::rightMask).
 static constexpr uint8_t kState2Multi = 1 << 3;
+// kState2Pause: the session pauses (owner, 2026-12-21, docs/glossary.md
+// "Pause"): the clocks stand still, no key answers, the members show their
+// keys for trying out and report held keys and orientation (QuizLive).
+static constexpr uint8_t kState2Pause = 1 << 4;
 enum class Tones : uint8_t {
     All = 0,      // every game sound
     Winners = 1,  // Nur Sieger: right and winner only
@@ -163,7 +167,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t scaleMin;
     uint8_t scaleMax;
     uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
-    uint8_t flags2;        // kState2Raise, kState2Tones
+    uint8_t flags2;        // kState2Raise, kState2Tones, kState2Multi, kState2Pause
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;

@@ -134,6 +134,7 @@ class Participant {
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
         bool raise = false;        // Melden (kState2Raise): a race round of raised hands
+        bool paused = false;       // the session pauses (kState2Pause)
         Tones tones = Tones::All;  // Töne of the session (kState2Tones), with every state
         bool deadlineKnown = false;
         uint32_t deadline = 0;    // local end of the answer time
@@ -195,8 +196,9 @@ class Participant {
     // joins a session it is invited to without a press. A remote, not a
     // player (owner, 2026-12-08, variant A): it answers in no round; every
     // press goes to the bridge at once as a QuizTeacher frame (hold 0, for
-    // the hub), and a key other than the centre key held kTeacherHoldMs once
-    // more (hold 1, for the console). Owner (2026-12-10): room, the room tag
+    // the hub; the centre key's on its release), and a key held
+    // kTeacherHoldMs once more (hold 1, for the console; the centre key is
+    // the bridge's pause). Owner (2026-12-10): room, the room tag
     // of the hub that made it the teacher (0 = none): without a press it
     // joins only that hub's session; without a room it joins the nearest
     // room kInviteCollectMs after the first invite.
@@ -776,8 +778,9 @@ class Participant {
 
     // The round requires another orientation: keys do nothing, nothing is
     // reported (announced and open; a closed round shows its result). An
-    // unknown orientation and direct mode never lock.
+    // unknown orientation and direct mode never lock. A pause locks as well.
     bool locked() const {
+        if (!_direct && _round.paused) return true;
         if (_direct || !_round.known || _round.type == RoundType::Idle ||
             _round.phase == Phase::Closed)
             return false;
@@ -1352,6 +1355,10 @@ class Participant {
             _round.hasStart = (m.h.flags & kStateStart) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
             _round.raise = (m.flags2 & kState2Raise) != 0 && _round.type == RoundType::Race;
+            // The bridge's round clock stood still: taken anew.
+            const bool paused = (m.flags2 & kState2Pause) != 0;
+            if (paused != _round.paused) _round.startKnown = _round.deadlineKnown = false;
+            _round.paused = paused;
             _applyRule();
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -1839,7 +1846,8 @@ class Participant {
                m.turnMs == r.answerMs &&
                ((m.flags2 & kState2Raise) != 0 && m.roundType == (uint8_t)RoundType::Race) ==
                    r.raise &&
-               ((m.flags2 & kState2Multi) != 0) == r.multi;
+               ((m.flags2 & kState2Multi) != 0) == r.multi &&
+               ((m.flags2 & kState2Pause) != 0) == r.paused;
     }
 
     void _resetValue() {
@@ -2255,12 +2263,14 @@ class Participant {
 
     Health _health() { return _io.health ? _io.health() : Health{}; }
 
-    // While login is open and no round runs: the held keys and the
-    // orientation go out on every change (owner, 2026-11-28). Never in a
-    // round, so no press of an answer leaves the device this way.
+    // While login is open and no round runs, and in a pause: the held keys
+    // and the orientation go out on every change (owner, 2026-11-28). Never
+    // while a round takes answers, so no press of an answer leaves the
+    // device this way.
     void _serviceLive(uint32_t now) {
-        if (_state != State::Member || _teacher || _direct || !loginOpen(now) ||
-            (_round.known && _round.type != RoundType::Idle)) {
+        if (_state != State::Member || _teacher || _direct ||
+            (!_round.paused &&
+             (!loginOpen(now) || (_round.known && _round.type != RoundType::Idle)))) {
             _liveSent = false;
             return;
         }
@@ -2302,19 +2312,19 @@ class Participant {
         h.flags = 0;
     }
 
-    // Teacher: a press goes out at once; a key other than the centre key
-    // may become a hold.
+    // Teacher: a press goes out at once and may become a hold; the centre
+    // key's goes out on its release, held it is the pause (owner, 2026-12-21).
     void _teacherEdge(Key k, bool pressed, uint32_t ms, uint32_t now) {
         if (!pressed) {
             if (k == _teacherDown) {
+                if (k == Key::Enter && !_teacherHeld) _teacherCommand(k, false, now);
                 _teacherDown = Key::None;
                 _teacherHeld = false;
             }
             return;
         }
         _teacherPressMs = now;
-        _teacherCommand(k, false, now);
-        if (k == Key::Enter) return;
+        if (k != Key::Enter) _teacherCommand(k, false, now);
         _teacherDown = k;
         _teacherDownAt = ms;
         _teacherHeld = false;
@@ -2324,7 +2334,8 @@ class Participant {
     // command goes out kTeacherRepeats times.
     void _serviceTeacher(uint32_t now) {
         if (!_teacher) return;
-        if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs) {
+        if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs &&
+            !(_teacherDown == Key::Enter && _down[(uint8_t)Key::Buzz])) {
             _teacherHeld = true;
             _holdDoneMs = now;
             _teacherCommand(_teacherDown, true, now);

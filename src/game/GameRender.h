@@ -985,6 +985,20 @@ inline void renderTeacherMark(const Participant& p, uint32_t now, Rgb* px) {
         px[kZones.keyLed(held)] = colorRgb(Color::White);
 }
 
+// Pause of the session (owner, 2026-12-21): the keys are free to try out. The
+// round's keys glow faintly in their colours, all five between rounds; a held
+// key lights bright, the held buzz key the ring.
+inline void renderPause(const Participant& p, Rgb* px) {
+    const Participant::Round& r = p.round();
+    for (Key phys : kLitKeys) {
+        Key k = roundKey(logicalInput(p.inputLage(), phys));
+        bool counts = r.type == RoundType::Idle || (r.keyMask & (1u << (uint8_t)k));
+        uint8_t lvl = p.keyDown(phys) ? kLevelBright : counts ? kLevelFaint : 0;
+        px[kZones.keyLed(phys)] = scaleRgb(directionRgb(k), lvl);
+    }
+    if (p.keyDown(Key::Buzz)) fillRing(kZones, px, colorRgb(Color::White));
+}
+
 // Teacher device as the hub's remote (owner, 2026-12-08, variant A): it shows
 // no round. The keys that act at the hub light white: Buzz, and Left and
 // Right between rounds (another question), the centre key in a round (one
@@ -997,6 +1011,7 @@ inline void renderTeacherKeys(const Participant& p, uint32_t now, Rgb* px) {
     auto lit = [&](Key k, Rgb c) {
         if (kZones.keyLed(k) != kNoLed) px[kZones.keyLed(k)] = c;
     };
+    if (r.paused) return lit(Key::Buzz, freeKeyRgb());  // it ends the pause
     bool ready = !r.known || r.type == RoundType::Idle;
     bool judge = !ready && r.type == RoundType::Race && !r.raise && r.phase == Phase::Closed &&
                  r.answering && !(r.winner && !r.winnerWrong);
@@ -1287,6 +1302,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
         renderLageAnim(anim, now, px);
     } else if (locked) {
         // Keys and column stay dark; the ring shows the turn (renderTurn).
+        if (r.paused) renderPause(p, px);
     } else if (p.namingOpen(now)) {
         renderNaming(p, now, px);
     } else if (p.lookShown()) {
