@@ -355,6 +355,41 @@ export class Hub {
     return this.startRound({ ...options, preset: 'pick', count, cols });
   }
 
+  /**
+   * Corrects the right answers of an earlier round of the session
+   * (`round.correct`); `round.reveal()` does it for the running one.
+   * @param {number} round its id
+   * @param {number|string|Array<number|string>|null} correct as for `round.reveal()`; null for none
+   * @returns {Promise<{round: number, correct: number|number[]|null, struck: boolean}>}
+   */
+  correctRound(round, correct) {
+    return this.cmd('round.correct', { round, correct });
+  }
+
+  /**
+   * Corrects the verdict on one player of an earlier buzz round
+   * (`round.correct`). One player wins a round: a new `right` leaves the
+   * winner before without a verdict.
+   * @param {number} round its id
+   * @param {number} player number or pseudonym of a player who pressed
+   * @param {'right'|'wrong'|null} verdict null takes the verdict back
+   * @returns {Promise<{round: number, verdicts: Array<{player: number, verdict: string}>, struck: boolean}>}
+   */
+  correctVerdict(round, player, verdict) {
+    return this.cmd('round.correct', { round, player, verdict });
+  }
+
+  /**
+   * Strikes an earlier round of the session, so it counts nowhere, or lets
+   * it count again (`round.strike`).
+   * @param {number} round its id
+   * @param {boolean} [on] default true; false lets it count again
+   * @returns {Promise<{round: number, struck: boolean}>} with `correct` or `verdicts` as they stand
+   */
+  strikeRound(round, on = true) {
+    return this.cmd('round.strike', { round, on });
+  }
+
   // ── Light and sound ────────────────────────────────────────────────────
 
   /**

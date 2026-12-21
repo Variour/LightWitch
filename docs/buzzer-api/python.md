@@ -148,6 +148,9 @@ as described in [Commands](commands.md).
 | `hub.start_scale(**opts)` | preset `scale` | a `Round`, e.g. `start_scale(min=1, max=10)` |
 | `hub.start_scene(scene, **opts)` | preset `scene` | a `Round`, see [Scenes](scenes.md) |
 | `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
+| `hub.correct_round(round, correct)` | [`round.correct`](commands.md#roundcorrect) | how the earlier round with this id stands; `correct` as for `rnd.reveal`, None for none |
+| `hub.correct_verdict(round, player, verdict)` | `round.correct` | the same for the verdict on one player of a `buzz` round, None takes it back |
+| `hub.strike_round(round, on=True)` | [`round.strike`](commands.md#roundstrike) | the same; `on=False` lets the round count again |
 | `hub.show(**args)` | `show` | one form: `layers=[…]` (None takes them away) or `flash={"color", "ms"}`, each with `target="all"` or `{"players": [n, …]}`; `player=n, pixels={…}` for a player in direct mode; `looks={avatar: {"a", "b", "pattern", "tempo"} or None}`. See [`show`](commands.md#show) |
 | `hub.play_sound(sound=None, notes=None, target=None)` | `sound.play` ([Sound](sound.md)) | `{players}` |
 | `hub.set_direct(**args)` | `direct.set` | `{players, layout}`, plus `failed`; `players=[…], on=True` takes them in, `on=False` lets them go (without `players` everybody), `beat={…}`, `hold={…}`, `tilt={…}`, `count=True` set what the buzzers do, None ends beat, hold and tilt, `count=False` counting. See [Direct mode](direct.md) |
@@ -172,7 +175,7 @@ has ended raises `ApiError` with the code `no_round`.
 | `rnd.set(**fields)` | `round.set` | round data; any of its fields, e.g. `set(open=False, reveal=2)` |
 | `rnd.open(start_in_ms=None)` | `round.set` with `open=True` | round data |
 | `rnd.close()` | `round.set` with `open=False` | round data |
-| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5, a key name or a list of them |
+| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5, a key name or a list of them, None takes it back |
 | `rnd.winner(player, verdict=None)` | `round.set` with `winner` | round data; `player` None for none, `verdict` `right` or `wrong` |
 | `rnd.answering(player, seconds=None)` | `round.set` with `answering` | round data; `player` None ends the answering; in a `raise` round it calls the player on |
 | `rnd.countdown(seconds)` | `round.set` with `countdown` | round data |

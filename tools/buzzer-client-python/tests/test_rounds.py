@@ -61,6 +61,32 @@ class ChoiceTest(BridgeTest):
         self.assertEqual(rnd.reveal("up")["correct"], 1)
         self.assertEqual(rnd.data["correct"], 1)
 
+    def test_correct_and_strike_an_earlier_round(self) -> None:
+        self.join(2)
+        rnd = self.hub.start_choice(4)
+        rnd.reveal("up")
+        self.assertNotIn("correct", rnd.reveal(None))
+        rnd.end()
+        corrected = Recorder(self.hub, "round.corrected")
+        self.assertEqual(
+            self.hub.correct_round(rnd.id, ["down", "up"]),
+            {"round": rnd.id, "correct": [1, 3], "struck": False},
+        )
+        self.assertIs(self.hub.strike_round(rnd.id)["struck"], True)
+        self.assertIs(self.hub.strike_round(rnd.id, on=False)["struck"], False)
+        self.assertEqual(
+            corrected.wait("round.corrected", lambda d: d["struck"])["source"], "api"
+        )
+
+        buzz = self.hub.start_buzz()
+        self.hub.sim.press(1, "buzz")
+        self.hub.wait_for("input", lambda d: d["type"] == "buzz", timeout=TIMEOUT)
+        buzz.end()
+        self.assertEqual(
+            self.hub.correct_verdict(buzz.id, 1, "wrong")["verdicts"],
+            [{"player": 1, "verdict": "wrong"}],
+        )
+
     def test_announce_open_and_end(self) -> None:
         self.join(3)
         rnd = self.hub.start_choice(2, announce=True)
