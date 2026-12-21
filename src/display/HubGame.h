@@ -1397,9 +1397,20 @@ class HubGame : public game::Bridge::Listener {
         c.multi = false;
         c.winner = 0;
         c.winnerWrong = false;
+        const bool marked = r.correct != 0, rated = r.winner != 0;
         if (r.id == _preRound) _preMarks = 0;
         if (r.id == _hubRound) _hubRound = 0;
-        _apply(c, now);
+        if (!_apply(c, now)) return;
+        if (marked)
+            _emit(
+                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
+                "\"correct\":null}\n",
+                c.round);
+        if (rated)
+            _emit(
+                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"verdict\",\"round\":%u,\"n\":0,"
+                "\"verdict\":null}\n",
+                c.round);
     }
 
     void _tickPendingStart(uint32_t now) {
