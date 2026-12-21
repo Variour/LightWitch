@@ -77,7 +77,7 @@ inline bool moduleOfType(uint8_t type, Module& out) {
 }
 
 // Core messages of 1.0 other than the mesh tree's.
-inline bool coreMessage(uint8_t kind) { return kind <= (uint8_t)Kind::Rekey; }
+inline bool coreMessage(uint8_t kind) { return kind <= (uint8_t)Kind::Wifi; }
 
 struct Received {
     enum class What : uint8_t {

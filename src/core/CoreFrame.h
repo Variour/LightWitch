@@ -45,6 +45,7 @@ enum class Kind : uint8_t {
     PairKey = 8,
     Hub = 9,
     Rekey = 10,  // a new network key for every device, sealed under the current one
+    Wifi = 11,   // the WiFi list for every device (WifiShare.h), only sealed
     Beacon = 50,
     Topo = 51,
     FleetUp = 52,
