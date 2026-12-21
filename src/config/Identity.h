@@ -19,4 +19,8 @@ bool storeEquipment(uint8_t entry, uint16_t value);
 // Hub builds: whether the touch chip answered.
 void setTouch(bool ok);
 
+// Buzzerboard rev 2: whether the vibration motor's driver chip answered
+// (docs/vibration.md); it adds `vibration`.
+void setVibration(bool ok);
+
 }  // namespace caps

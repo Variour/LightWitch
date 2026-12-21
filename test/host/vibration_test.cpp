@@ -1,0 +1,628 @@
+// Host test: the vibration motor (docs/vibration.md). The patterns and how
+// cues become patterns, the sequencer with its kick and minimum, the rules,
+// the TMC2300's datagrams against a fake chip (with and without the echo of
+// the single wire), the voltage scaling, and `test vibration` through a
+// real game::Link.
+// Build and run from the repository root (ArduinoJson 7 on the include path):
+//   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src test/host/vibration_test.cpp
+//   -lmbedcrypto -o /tmp/vt && /tmp/vt
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../../src/fleet/VibrationTest.h"
+#include "../../src/game/Bridge.h"
+#include "../../src/game/Link.h"
+#include "../../src/vibration/Patterns.h"
+#include "../../src/vibration/Rules.h"
+#include "../../src/vibration/Sequencer.h"
+#include "../../src/vibration/Tmc2300.h"
+
+using namespace vibration;
+
+namespace {
+
+void patterns() {
+    for (uint8_t p = 1; p < kPatternCount; p++) {
+        const PatternDef& d = patternDef((Pattern)p);
+        assert(d.count > 0 && d.count <= kMaxPulses);
+        assert(patternByName(d.name) == p);
+        // Starts with a pulse, every pulse within the motor's range.
+        assert(d.pulses[0].strength > 0);
+        for (uint8_t i = 0; i < d.count; i++) {
+            assert(d.pulses[i].ms > 0 && d.pulses[i].strength <= 100);
+            uint16_t mv = Sequencer::runMv(levelMv(1), d.pulses[i].strength);
+            if (d.pulses[i].strength) assert(mv >= kMinRunMv && mv <= kMaxMv);
+        }
+        // Short, except locate (one round).
+        if (!d.loops) assert(pulsesMs(d.pulses, d.count) <= 500);
+        for (uint8_t q = 1; q < p; q++) assert(strcmp(patternDef((Pattern)q).name, d.name) != 0);
+    }
+    assert(patternByName("all") == 0 && patternByName("none") == 0 && patternByName(nullptr) == 0);
+    assert(!validPattern(0) && validPattern(1) && !validPattern(kPatternCount));
+    assert(patternDef((Pattern)99).count == 0);
+
+    // Cues: the own input, turn and result; nothing the room shares.
+    assert(fromCue(sound::Cue::Lock) == Pattern::Tap);
+    assert(fromCue(sound::Cue::Unlock) == Pattern::Tap);
+    assert(fromCue(sound::Cue::Join) == Pattern::Tap);
+    assert(fromCue(sound::Cue::Done) == Pattern::Tap);
+    assert(fromCue(sound::Cue::Buzz) == Pattern::Double);
+    assert(fromCue(sound::Cue::Tick) == Pattern::Tick);
+    assert(fromCue(sound::Cue::Right) == Pattern::Right);
+    assert(fromCue(sound::Cue::Winner) == Pattern::Winner);
+    assert(fromCue(sound::Cue::Wrong) == Pattern::Wrong);
+    for (sound::Cue c : {sound::Cue::Start, sound::Cue::End, sound::Cue::Leave, sound::Cue::Hold,
+                         sound::Cue::Beat, sound::Cue::Perfect, sound::Cue::Good, sound::Cue::Miss,
+                         sound::Cue::Locate, sound::Cue::None})
+        assert(fromCue(c) == Pattern::None);
+
+    // Levels: off, then rising, all within the motor's limit.
+    assert(levelMv(kLevelOff) == 0 && levelMv(kLevelMax + 1) == 0);
+    for (uint8_t l = 1; l <= kLevelMax; l++) {
+        assert(levelMv(l) >= kStartMv && levelMv(l) <= kMaxMv);
+        if (l > 1) assert(levelMv(l) > levelMv(l - 1));
+    }
+    assert(kLevelDefault >= 1 && kLevelDefault <= kLevelMax);
+}
+
+Sequencer::Play play(Pattern p, uint8_t level) {
+    Sequencer::Play x;
+    assert(Sequencer::fromPattern(p, levelMv(level), x));
+    return x;
+}
+
+void sequencer() {
+    // Voltages: soft pulses keep the minimum, kicks reach the start voltage
+    // and stay within the limit.
+    assert(Sequencer::runMv(3000, 100) == 3000);
+    assert(Sequencer::runMv(2400, 70) == kMinRunMv);
+    assert(Sequencer::runMv(5000, 100) == kMaxMv);
+    assert(Sequencer::kickMv(kMinRunMv) == kStartMv + 40);  // 1800 * 130 % = 2340
+    assert(Sequencer::kickMv(3000) == kMaxMv);
+    for (uint16_t mv = kMinRunMv; mv <= kMaxMv; mv += 50) {
+        assert(Sequencer::kickMv(mv) >= kStartMv && Sequencer::kickMv(mv) <= kMaxMv);
+        assert(Sequencer::kickMv(mv) >= mv);
+    }
+
+    // Tap at Mittel: kick, then the level, then off.
+    Sequencer s;
+    uint32_t t = 1000;
+    assert(s.start(play(Pattern::Tap, 2), t));
+    assert(s.at(t) == kMaxMv);
+    assert(s.nextChangeMs(t) == kKickMs);
+    assert(s.at(t + kKickMs) == 3000);
+    assert(s.nextChangeMs(t + kKickMs) == 40 - kKickMs);
+    assert(s.at(t + 39) == 3000);
+    assert(s.at(t + 40) == 0 && !s.active(t + 40));
+    assert(s.nextChangeMs(t + 40) == 0);
+
+    // Double: the second pulse starts from rest and kicks again.
+    t = 2000;
+    assert(s.start(play(Pattern::Double, 1), t));
+    assert(s.at(t) == Sequencer::kickMv(2400));
+    assert(s.at(t + 30) == 2400);
+    assert(s.at(t + 60) == 0);
+    assert(s.nextChangeMs(t + 60) == 70);
+    assert(s.at(t + 130) == Sequencer::kickMv(2400));
+    assert(s.at(t + 150) == 2400);
+    assert(s.at(t + 170) == 0 && !s.active(t + 170));
+
+    // Tick at Leicht: soft, the kick still starts the motor.
+    t = 3000;
+    assert(s.start(play(Pattern::Tick, 1), t));
+    assert(s.at(t) >= kStartMv);
+    assert(s.at(t + kKickMs) == kMinRunMv);
+
+    // Rank: a tick does not cut a result, a result cuts an input.
+    t = 4000;
+    assert(s.start(play(Pattern::Right, 2), t));
+    assert(!s.start(play(Pattern::Tick, 2), t + 10));
+    assert(!s.start(play(Pattern::Tap, 2), t + 10));
+    assert(s.tag() == (uint8_t)Pattern::Right);
+    assert(s.start(play(Pattern::Wrong, 2), t + 20));
+    assert(s.tag() == (uint8_t)Pattern::Wrong);
+    // Once it ended, anything starts.
+    assert(s.start(play(Pattern::Tick, 2), t + 1000));
+
+    // Locate loops until its end, stop(tag) ends it, another tag does not.
+    t = 5000;
+    Sequencer::Play loc = play(Pattern::Locate, 3);
+    loc.loopUntil = t + 5000;
+    assert(s.start(loc, t));
+    assert(s.at(t + 100) == 3300);
+    assert(s.at(t + 2000) == kMaxMv);  // the second round kicks after the long pause
+    assert(s.at(t + 2000 + kKickMs) == 3300);
+    assert(s.nextChangeMs(t + 4900) <= 100);
+    assert(s.active(t + 4999) && !s.active(t + 5000));
+    assert(!s.start(loc, t + 6000));  // its end has passed
+    loc.loopUntil = t + 20000;
+    assert(s.start(loc, t + 6000));
+    s.stop((uint8_t)Pattern::Tap);
+    assert(s.active(t + 6100));
+    s.stop((uint8_t)Pattern::Locate);
+    assert(!s.active(t + 6100) && s.at(t + 6100) == 0);
+
+    // Raw: the voltage as it is, no kick, no minimum.
+    Sequencer::Play raw;
+    raw.pulses[0] = Pulse{100, 500};
+    raw.count = 1;
+    raw.mv = 1500;
+    raw.raw = true;
+    t = 30000;
+    assert(s.start(raw, t));
+    assert(s.at(t) == 1500 && s.at(t + 499) == 1500 && s.at(t + 500) == 0);
+    assert(s.start(raw, t + 1000));
+    assert(s.nextChangeMs(t + 1000) == 500);
+
+    // Nothing to play.
+    Sequencer::Play empty;
+    assert(!s.start(empty, t + 2000));
+    Sequencer::Play x;
+    assert(!Sequencer::fromPattern(Pattern::Tap, 0, x));
+    assert(!Sequencer::fromPattern(Pattern::None, 3000, x));
+}
+
+void rules() {
+    Context c;
+    assert(!mayVibrate(Source::Game, c) && !mayVibrate(Source::Locate, c));
+    c.motor = true;
+    c.level = kLevelOff;
+    assert(!mayVibrate(Source::Game, c) && !mayVibrate(Source::Locate, c));
+    c.level = 2;
+    assert(mayVibrate(Source::Game, c) && mayVibrate(Source::Locate, c));
+    c.charging = true;
+    assert(!mayVibrate(Source::Game, c) && mayVibrate(Source::Locate, c));
+    c.charging = false;
+    c.bridge = true;
+    assert(!mayVibrate(Source::Game, c) && mayVibrate(Source::Locate, c));
+    c.bridge = false;
+    c.dimmed = true;
+    assert(!mayVibrate(Source::Game, c) && mayVibrate(Source::Locate, c));
+    c.dimmed = false;
+    c.level = kLevelMax + 1;
+    assert(!mayVibrate(Source::Game, c));
+}
+
+// The CRC as a second formulation: each byte bit-reversed, then the plain
+// MSB-first CRC-8 with polynomial 0x07.
+uint8_t crcReference(const uint8_t* d, size_t n) {
+    uint8_t crc = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t b = 0;
+        for (uint8_t j = 0; j < 8; j++)
+            if (d[i] & (1u << j)) b |= (uint8_t)(0x80u >> j);
+        crc ^= b;
+        for (uint8_t j = 0; j < 8; j++)
+            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+    }
+    return crc;
+}
+
+void crc() {
+    // Read requests as they appear in Trinamic examples: GCONF and IOIN.
+    uint8_t q[4];
+    tmc::readRequest(0, tmc::kGconf, q);
+    assert(q[0] == 0x05 && q[1] == 0x00 && q[2] == 0x00 && q[3] == 0x48);
+    tmc::readRequest(0, tmc::kIoin, q);
+    assert(q[3] == 0x6F);
+    uint32_t seed = 12345;
+    for (int n = 0; n < 2000; n++) {
+        uint8_t d[8];
+        size_t len = 1 + (size_t)(n % 8);
+        for (size_t i = 0; i < len; i++) {
+            seed = seed * 1103515245u + 12345u;
+            d[i] = (uint8_t)(seed >> 16);
+        }
+        assert(tmc::crc8(d, len) == crcReference(d, len));
+    }
+    // A write: register with the write bit, value highest byte first.
+    uint8_t f[8];
+    tmc::writeFrame(0, tmc::kPwmconf, tmc::pwmconf(0x80), f);
+    const uint8_t want[7] = {0x05, 0x00, 0xF0, 0xC4, 0x01, 0x00, 0x80};
+    assert(memcmp(f, want, 7) == 0 && f[7] == tmc::crc8(f, 7));
+}
+
+// A TMC2300 on the single wire: takes write datagrams, answers reads, and
+// the line carries every byte back to the sender when echo is on.
+struct FakeChip : tmc::Bus {
+    bool echo = true;
+    bool present = true;
+    std::vector<uint8_t> rx;  // what the master receives
+    std::map<uint8_t, uint32_t> regs;
+    std::vector<std::pair<uint8_t, uint32_t>> writes;
+    uint8_t ifcnt = 0;
+    size_t drains = 0;
+
+    FakeChip() {
+        regs[tmc::kIoin] = 0x40000043u;
+        regs[tmc::kMscnt] = 0;
+    }
+    void send(const uint8_t* d, size_t n) override {
+        if (echo) rx.insert(rx.end(), d, d + n);
+        if (!present) return;
+        if (n == 8 && d[0] == tmc::kSync && (d[2] & tmc::kWriteBit) && tmc::crc8(d, 7) == d[7]) {
+            uint8_t reg = d[2] & 0x7F;
+            uint32_t v =
+                ((uint32_t)d[3] << 24) | ((uint32_t)d[4] << 16) | ((uint32_t)d[5] << 8) | d[6];
+            regs[reg] = v;
+            writes.push_back({reg, v});
+            ifcnt++;
+        } else if (n == 4 && d[0] == tmc::kSync && tmc::crc8(d, 3) == d[3]) {
+            uint8_t reg = d[2];
+            uint32_t v = reg == tmc::kIfcnt ? ifcnt : regs[reg];
+            uint8_t r[8] = {tmc::kSync,         tmc::kReplyAddr,   reg,        (uint8_t)(v >> 24),
+                            (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v, 0};
+            r[7] = tmc::crc8(r, 7);
+            rx.insert(rx.end(), r, r + 8);
+        }
+    }
+    void drain() override {
+        rx.clear();
+        drains++;
+    }
+    size_t receive(uint8_t* d, size_t n, uint32_t) override {
+        size_t k = rx.size() < n ? rx.size() : n;
+        memcpy(d, rx.data(), k);
+        rx.erase(rx.begin(), rx.begin() + (long)k);
+        return k;
+    }
+};
+
+void chip() {
+    for (bool echo : {true, false}) {
+        FakeChip fake;
+        fake.echo = echo;
+        tmc::Chip c(fake);
+        uint32_t v = 0;
+        assert(c.read(tmc::kIoin, v) && (v >> 24) == tmc::kVersion);
+        c.write(tmc::kIholdIrun, tmc::kIholdIrunValue);
+        c.write(tmc::kChopconf, tmc::kChopconfValue);
+        c.write(tmc::kPwmconf, tmc::pwmconf(0));
+        assert(fake.writes.size() == 3 && fake.writes[1].second == 0x10008001u);
+        // The echo of the writes is still on the line: the read skips it.
+        fake.regs[tmc::kMscnt] = 263;
+        assert(c.read(tmc::kMscnt, v) && v == 263);
+        assert(c.read(tmc::kIfcnt, v) && v == 3);
+    }
+    // No chip: the echo alone is no reply.
+    FakeChip none;
+    none.present = false;
+    tmc::Chip c(none);
+    uint32_t v = 7;
+    assert(!c.read(tmc::kIoin, v) && v == 7);
+    // A reply with a broken CRC or for another register does not count.
+    uint8_t bad[12] = {0x05, 0x00, 0x6A, 0x00, 0x05, 0xFF, 0x6A, 0, 0, 1, 0, 0};
+    bad[11] = (uint8_t)(tmc::crc8(bad + 4, 7) ^ 1);
+    assert(!tmc::findReply(bad, sizeof(bad), tmc::kMscnt, v));
+    bad[11] ^= 1;
+    assert(tmc::findReply(bad, sizeof(bad), tmc::kMscnt, v) && v == 256);
+    assert(!tmc::findReply(bad, sizeof(bad), tmc::kIfcnt, v));
+    assert(!tmc::findReply(bad, 11, tmc::kMscnt, v));
+}
+
+void voltage() {
+    // Coil A's share along the sine table.
+    assert(tmc::ampPermille(0) == 0 && tmc::ampPermille(512) == 0);
+    assert(tmc::ampPermille(256) == 1000 && tmc::ampPermille(768) == 1000);
+    assert(tmc::ampPermille(1024 + 256) == 1000);
+    assert(tmc::ampPermille(192) >= 920 && tmc::ampPermille(320) >= 920);
+    // PWM_OFS and back: never above mv, and within one step below it wherever
+    // it is below the limit.
+    for (uint16_t vs = 3000; vs <= 4600; vs += 100)
+        for (uint16_t mv = kMinRunMv; mv <= kMaxMv; mv += 10)
+            for (uint16_t amp : {1000, 950, 924}) {
+                uint8_t ofs = tmc::pwmOfs(mv, vs, amp);
+                uint16_t got = tmc::coilMv(ofs, vs, amp);
+                assert(got <= mv);
+                if (ofs < 255) assert(got + tmc::coilMv(1, vs, amp) + 2 >= mv);
+            }
+    assert(tmc::pwmOfs(0, 3700, 1000) == 0 && tmc::pwmOfs(3000, 0, 1000) == 0);
+    assert(tmc::pwmOfs(3000, 3700, 0) == 0);
+    // The turn: no correction at a peak or without a move; otherwise toward
+    // the nearest peak, whichever way the table counts.
+    tmc::TurnFix f;
+    assert(!tmc::turnFix(0, 256, 20000, f) && !tmc::turnFix(0, 300, 20000, f));
+    assert(!tmc::turnFix(0, 768, 20000, f) && !tmc::turnFix(0, 0, 20000, f));
+    assert(tmc::turnFix(0, 192, 20000, f));  // slow clock, counting up: 64 more
+    assert(f.vactual == tmc::kTurnVactual && f.ms == 6);
+    assert(tmc::turnFix(0, 832, 20000, f));  // slow clock, counting down: 64 more
+    assert(f.vactual == tmc::kTurnVactual && f.ms == 6);
+    assert(tmc::turnFix(0, 340, 20000, f));  // fast clock, counting up: 84 back
+    assert(f.vactual == -tmc::kTurnVactual && f.ms == 4);
+    assert(tmc::turnFix(0, 684, 20000, f));  // fast clock, counting down: 84 back
+    assert(f.vactual == -tmc::kTurnVactual && f.ms == 4);
+    for (uint16_t m = 150; m <= 360; m++) {
+        if (!tmc::turnFix(0, m, 20000, f)) continue;
+        // The fix runs the distance at the measured rate, within 1 ms.
+        uint32_t dist = m < 256 ? 256u - m : m - 256u;
+        uint32_t exact = 20000u * dist / m;  // us
+        assert(f.ms * 1000 <= exact && exact < f.ms * 1000 + 1000 + (f.ms == 1 ? 1000 : 0));
+        assert((m < 256) == (f.vactual > 0));
+        // The mirrored reading counts down and needs the same VACTUAL.
+        tmc::TurnFix g;
+        assert(tmc::turnFix(0, (uint16_t)(1024 - m), 20000, g));
+        assert(g.vactual == f.vactual && g.ms == f.ms);
+    }
+
+    // Low battery: Stark reaches what VSYS allows.
+    assert(tmc::pwmOfs(3300, 3000, 1000) == 255);
+
+    // The table in docs/vibration.md ("Ansteuerung"): PWM_OFS per level and
+    // VSYS, and the voltage that comes out.
+    printf("VSYS  ");
+    for (uint8_t l = 1; l <= kLevelMax; l++) printf("  L%u %4u mV  ", l, levelMv(l));
+    printf("  kick %u mV\n", kMaxMv);
+    for (uint16_t vs : {3000, 3400, 3700, 4000, 4200, 4600}) {
+        printf("%4u ", vs);
+        for (uint8_t l = 1; l <= kLevelMax; l++) {
+            uint8_t ofs = tmc::pwmOfs(levelMv(l), vs, 1000);
+            printf("  ofs %3u = %4u", ofs, tmc::coilMv(ofs, vs, 1000));
+        }
+        uint8_t k = tmc::pwmOfs(kMaxMv, vs, 1000);
+        printf("  ofs %3u = %4u\n", k, tmc::coilMv(k, vs, 1000));
+    }
+}
+
+// `test vibration` through a real link.
+struct Port : game::Link::Writer {
+    std::string out;
+    int availableForWrite() override { return 4096; }
+    void write(const char* data, size_t len) override { out.append(data, len); }
+};
+
+struct TestExt : game::Link::Extension {
+    fleet::VibrationTest* t = nullptr;
+    Scope scope(const char* ns) const override {
+        return strcmp(ns, "test") == 0 ? Scope::Device : Scope::None;
+    }
+    const char* names() const override { return "test"; }
+    void addSpaces(JsonObject spaces) override { spaces["test"] = 0; }
+    void command(game::Link& link, const char*, const char* cmd, JsonObjectConst o,
+                 const game::ReqId& id, uint32_t now) override {
+        if (!t->command(link, cmd, o, id, now))
+            link.error(id, "unknown_cmd", "test", cmd, nullptr, "unknown");
+    }
+    void onHello() override {}
+    void flushTable(game::Link&, uint32_t) override {}
+};
+
+struct Harness {
+    game::Bridge bridge;
+    game::Link link;
+    Port port;
+    TestExt ext;
+    fleet::VibrationTest test;
+    caps::Ident ident{};
+    uint32_t now = 1000;
+    size_t read = 0;
+    struct Played {
+        uint8_t pattern;
+        uint8_t level;
+        uint16_t mv;
+        uint16_t ms;
+        uint32_t at;
+    };
+    std::vector<Played> played;
+    int ends = 0;
+    uint8_t stored = 2;
+
+    explicit Harness(bool driver = true) {
+        static const uint8_t kMac[6] = {0x10, 0xbd, 0xa3, 0x00, 0x00, 0x02};
+        game::Bridge::Io bio;
+        bio.send = [](const uint8_t*, size_t) {};
+        bio.setChannel = [](uint8_t) {};
+        bio.enterQuiet = [] {};
+        bio.leaveQuiet = [] {};
+        bio.randomRange = [](uint32_t lo, uint32_t) { return lo; };
+        game::Link::Io lio;
+        lio.fwBuild = [] { return 1u; };
+        lio.ident = [this]() -> const caps::Ident& { return ident; };
+        bridge.begin(bio, &link);
+        link.begin(&bridge, &port, lio, kMac);
+        ext.t = &test;
+        link.setExtension(&ext);
+        fleet::VibrationTest::Io io;
+        if (driver) {
+            io.play = [this](uint8_t p, uint8_t l) {
+                played.push_back({p, l, 0, 0, now});
+                return true;
+            };
+            io.pulse = [this](uint16_t mv, uint16_t ms) {
+                played.push_back({0, 0, mv, ms, now});
+                return true;
+            };
+            io.end = [this]() { ends++; };
+            io.status = [](fleet::VibrationTest::Status& s) {
+                s.found = true;
+                s.version = 0x40;
+                s.readsOk = true;
+                s.ifcnt = 5;
+                s.mscnt = 258;
+                s.amp = 1000;
+                s.wakes = 1;
+                s.vsysMv = 3712;
+            };
+            io.level = [this]() { return stored; };
+            io.setLevel = [this](uint8_t l) {
+                stored = l;
+                return true;
+            };
+        }
+        test.begin(io);
+    }
+
+    void send(const char* line) {
+        for (const char* c = line; *c; c++) link.feedByte((uint8_t)*c, now);
+        link.feedByte('\n', now);
+        link.tick(now);
+    }
+    void step(uint32_t ms) {
+        now += ms;
+        test.tick(link, now);
+        link.tick(now);
+    }
+    std::vector<std::string> lines() {
+        std::vector<std::string> r;
+        while (read < port.out.size()) {
+            size_t end = port.out.find('\n', read);
+            if (end == std::string::npos) break;
+            r.push_back(port.out.substr(read, end - read));
+            read = end + 1;
+        }
+        return r;
+    }
+    std::string last(const char* ev) {
+        std::string found;
+        std::string want = std::string("\"ev\":\"") + ev + "\"";
+        for (const std::string& l : lines())
+            if (l.find(want) != std::string::npos) found = l;
+        return found;
+    }
+};
+
+JsonDocument parse(const std::string& line) {
+    JsonDocument d;
+    assert(!deserializeJson(d, line));
+    return d;
+}
+
+// Runs a test to its end: its pattern lines and the final line.
+std::vector<JsonDocument> runTest(Harness& h, const char* line, JsonDocument& done) {
+    h.lines();
+    h.send(line);
+    std::vector<JsonDocument> items;
+    uint32_t lastPing = h.now;
+    for (uint32_t t = 0; t < 60000 && h.test.running(); t += 10) {
+        if (h.now - lastPing >= 5000) {
+            h.send("{\"ns\":\"link\",\"cmd\":\"ping\"}");
+            lastPing = h.now;
+        }
+        h.step(10);
+        for (const std::string& l : h.lines()) {
+            if (l.find("\"ev\":\"pattern\"") != std::string::npos) items.push_back(parse(l));
+            if (l.find("\"ev\":\"vibration\"") != std::string::npos) done = parse(l);
+        }
+    }
+    assert(!h.test.running());
+    return items;
+}
+
+void testCommand() {
+    {
+        Harness h;
+        h.send("{\"ns\":\"link\",\"cmd\":\"hello\",\"v\":0}");
+        // All patterns at the stored level, one after the other.
+        JsonDocument done;
+        std::vector<JsonDocument> items =
+            runTest(h, "{\"ns\":\"test\",\"cmd\":\"vibration\",\"id\":4}", done);
+        assert(items.size() == kPatternCount - 1 && h.played.size() == kPatternCount - 1);
+        for (uint8_t i = 0; i < items.size(); i++) {
+            assert(items[i]["i"] == i && items[i]["n"] == kPatternCount - 1);
+            assert(items[i]["pattern"] == patternDef((Pattern)(i + 1)).name);
+            assert(items[i]["level"] == 2 && items[i]["ok"] == true);
+            assert(h.played[i].pattern == i + 1 && h.played[i].level == 2);
+            if (i > 0) {
+                // The previous pattern, then the gap.
+                const PatternDef& d = patternDef((Pattern)i);
+                assert(h.played[i].at - h.played[i - 1].at >=
+                       pulsesMs(d.pulses, d.count) + fleet::VibrationTest::kGapMs);
+            }
+        }
+        assert(done["ok"] == true && done["id"] == 4 && done["n"] == kPatternCount - 1);
+        assert(done["found"] == true && done["version"] == 64 && done["ifcnt"] == 5);
+        assert(done["mscnt"] == 258 && done["amp"] == 1000 && done["vsys"] == 3712);
+        assert(h.ends == 1);
+
+        // One pattern at a level.
+        h.played.clear();
+        items = runTest(h,
+                        "{\"ns\":\"test\",\"cmd\":\"vibration\",\"pattern\":\"winner\","
+                        "\"level\":3}",
+                        done);
+        assert(items.size() == 1 && h.played.size() == 1);
+        assert(h.played[0].pattern == (uint8_t)Pattern::Winner && h.played[0].level == 3);
+
+        // Stored level off: the test still runs, at the default level.
+        h.stored = kLevelOff;
+        h.played.clear();
+        runTest(h, "{\"ns\":\"test\",\"cmd\":\"vibration\",\"pattern\":\"tap\"}", done);
+        assert(h.played.size() == 1 && h.played[0].level == kLevelDefault);
+
+        // A raw pulse.
+        h.played.clear();
+        items = runTest(h, "{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":2300,\"ms\":400}", done);
+        assert(items.size() == 1 && items[0]["mv"] == 2300 && items[0]["ms"] == 400);
+        assert(h.played.size() == 1 && h.played[0].pattern == 0 && h.played[0].mv == 2300);
+
+        // Wrong fields.
+        const char* bad[][2] = {
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"pattern\":\"boom\"}", "pattern"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"pattern\":3}", "pattern"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"level\":0}", "level"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"level\":4}", "level"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":3400,\"ms\":100}", "mv"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":400,\"ms\":100}", "mv"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":2000}", "ms"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":2000,\"ms\":5}", "ms"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":2000,\"ms\":100,\"pattern\":\"tap\"}",
+             "pattern"},
+            {"{\"ns\":\"test\",\"cmd\":\"vibration\",\"mv\":2000,\"ms\":100,\"level\":2}", "level"},
+        };
+        for (auto& b : bad) {
+            h.lines();
+            h.send(b[0]);
+            JsonDocument e = parse(h.last("error"));
+            assert(e["code"] == "bad_field" && e["field"] == b[1]);
+            assert(!h.test.running());
+        }
+
+        // Busy, then stopped early.
+        h.played.clear();
+        h.send("{\"ns\":\"test\",\"cmd\":\"vibration\"}");
+        h.step(10);
+        assert(h.test.running());
+        h.lines();
+        h.send("{\"ns\":\"test\",\"cmd\":\"vibration\"}");
+        assert(parse(h.last("error"))["code"] == "busy");
+        int ends = h.ends;
+        h.send("{\"ns\":\"test\",\"cmd\":\"vibration-end\"}");
+        JsonDocument e = parse(h.last("vibration-end"));
+        assert(e["ok"] == true && e["stopped"] == true);
+        assert(!h.test.running() && h.ends == ends + 1);
+        h.send("{\"ns\":\"test\",\"cmd\":\"vibration-end\"}");
+        assert(parse(h.last("vibration-end"))["stopped"] == false);
+        // The link closing stops a run without a result.
+        h.send("{\"ns\":\"test\",\"cmd\":\"vibration\"}");
+        h.step(10);
+        h.test.abort();
+        assert(!h.test.running() && h.ends == ends + 2);
+    }
+    {
+        // No driver.
+        Harness none(false);
+        none.send("{\"ns\":\"link\",\"cmd\":\"hello\",\"v\":0}");
+        none.lines();
+        none.send("{\"ns\":\"test\",\"cmd\":\"vibration\"}");
+        assert(parse(none.last("error"))["code"] == "no_vibration");
+        assert(!none.test.running());
+    }
+}
+
+}  // namespace
+
+int main() {
+    patterns();
+    sequencer();
+    rules();
+    crc();
+    chip();
+    voltage();
+    testCommand();
+    printf("vibration_test: ok\n");
+    return 0;
+}

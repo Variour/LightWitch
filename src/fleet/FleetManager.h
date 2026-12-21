@@ -106,6 +106,10 @@ class FleetManager {
         std::function<bool(uint32_t now)> forgetNetwork;
         // `test hall`, `hall-cal`, `sound` (FleetLink::Io::hallSound).
         fleet::HallSoundTest::Io hallSound;
+        // `test vibration`, `config vibration` (FleetLink::Io::vibration).
+        fleet::VibrationTest::Io vibration;
+        // The help key set a new mark (the device's own confirmation).
+        std::function<void()> helpMarked;
         // Right before the ESP deep sleep: sensors that keep drawing current
         // go to sleep (the Hall keys).
         std::function<void()> beforeDeepSleep;
@@ -1320,6 +1324,7 @@ class FleetManager {
         if (!_help.takeNew()) return;
         Logger::i("[fleet] help key: mark %u", _help.seq());
         _game->noteHelp(_help.seq(), now);
+        if (_io.helpMarked) _io.helpMarked();
     }
 
     // Helligkeit stellen: only in a session, closed by the hub's Licht aus
@@ -2103,6 +2108,7 @@ class FleetManager {
         io.displayBench = _io.displayBench;
         io.displayScreen = _io.displayScreen;
         io.hallSound = _io.hallSound;
+        io.vibration = _io.vibration;
         io.reboot = []() {
             Logger::i("[fleet] test reboot");
             ESP.restart();
