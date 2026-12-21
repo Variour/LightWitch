@@ -113,7 +113,7 @@ Rules for screens, manuals, slides and pictures:
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
-| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
+| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
 
 ## Pictures
@@ -242,9 +242,12 @@ examples fill gaps and serve demos.
 | Leinwand | screen | | the browser page on the projector |
 | Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
 | Spielwiese | playground | | the bridge's test page in the browser |
-| Funknetz | radio network | `net` | the encrypted network of hub and buzzers |
+| Funknetz | radio network | `net` | the encrypted network of hub and buzzers, for playing; works without a router and without internet. People mix it up with the WLAN, so both sheets say in one line what theirs is for |
 | Netzschlüssel | network key | | the key of that network |
-| WLAN | WiFi | | the router's network, for updates only |
+| WLAN | WiFi | `display::HubWlanView` | the router's network, for updates only; Einstellungen > Hub > WLAN (#585). Always "das WLAN", never "Wi-Fi" or "Internet"; one in the list is "ein Netz" |
+| Gemerkte Netze | stored networks | `Config::wifiNetworks` | the WLANs a hub or device stores, five at most; "Vergessen" deletes one |
+| Anderes Netz | other network | | types the name of a WLAN that hides it |
+| An alle Geräte geben | give to all devices | core `wifi` | the hub's WLANs to every device and hub of its Funknetz, in place of their own; "haben es" are those that stored them |
 
 ## Corrections
 

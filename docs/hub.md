@@ -69,14 +69,15 @@ A tap on the island in the middle of the header (owner, 2026-12-19)
 drops Einstellungen in from the top over the zones, everything of the hub
 itself. Page "Hub": Name, Rolle ([Several hubs](#several-hubs)), Funknetz
 with the network and the radio channel ("Netz 57e5, Kanal 6"; [Set up the
-network](#set-up-the-network)), Strom ([Battery](#battery)), SD-Karte with "An
+network](#set-up-the-network)), WLAN with the network's name and state
+("Zuhause, verbunden"; [WLAN for updates](#wlan-for-updates)), Strom ([Battery](#battery)), SD-Karte with "An
 Laptop", Laptop (the console's mode or the program's name, with "Trennen")
 and Firmware. Page "Anzeige": the display brightness (kept after a
 restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzeit, the hub's battery in the header;
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
 ([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
 open the gear is amber, also for the sheets opened from there (Funknetz,
-Name, Rolle), and they start right under the amber band, without the
+WLAN, Name, Rolle), and they start right under the amber band, without the
 Geräteleiste. The cross or the island again closes them.
 
 ### Querformat
@@ -869,7 +870,9 @@ the hub knows (its own or one a device reports) or reports none ("vor
 fetches the newest version over WLAN (from its PR for a PR build, else the
 latest release) and restarts, and then the hub updates itself when it is
 older. The confirmation names a single device and mentions the hub only
-when it is older (#623). Use it outside a session.
+when it is older (#623). It also names the outdated devices without a WLAN
+and those with another WLAN than the hub, and then offers "WLAN einrichten"
+([WLAN for updates](#wlan-for-updates)). Use it outside a session.
 
 The row for the update stays in Alle bedienen (#623): a single outdated
 device by name ("Hummer veraltet"), more as a number, each with the new
@@ -1243,19 +1246,68 @@ insert it before switching the hub on: the hub looks for the card at start.
 The hub installs the firmware only; its web interface files come with the
 internet update.
 
+## WLAN for updates
+
+Hub and devices load their updates over the WLAN; games run over the
+Funknetz, without it. Einstellungen > Hub > WLAN sets it up at the hub and
+gives it to every device (#585), outside a session. At another place do the
+same again with the network there.
+
+1. "Netz suchen" lists the networks on 2.4 GHz, the strongest first, each
+   name once, with its signal and a lock or "offen". "zu alt" (WEP, WPA) and
+   "Firmennetz" (a login with a user name) are grey: the devices cannot use
+   them. The search takes about 2 s, then the hub is back on its channel.
+2. Tap a network and type its password (8 to 63 characters). The keyboard
+   has three pages, "123", "#+*" and "ABC", with every character such a
+   password can hold. The field shows dots, and the character just typed for
+   a second. "Anderes Netz" takes the name of a network that hides it.
+3. "Verbinden": the hub tries the network at once and stores it when it
+   gets in. The sheet says what came of it:
+
+| Sheet | Meaning |
+|---|---|
+| Verbunden mit Zuhause | with the channel, and whether the internet answers. The hub's radio channel is the router's now; the devices follow within about a minute |
+| Anmeldung im Browser | the network opens a login page first, as in hotels and guest networks. The devices cannot fill one in: take another network or a phone's hotspot |
+| Das Internet fehlt | the router has no way to the update server |
+| Passwort passt nicht | "Passwort neu" types it again. The networks stored before stay |
+| WLAN nicht gefunden | out of reach or on 5 GHz only. "Trotzdem merken" stores it for the place where the kit goes |
+
+4. "An alle Geräte geben": the hub sends its networks to every device and
+   every other hub of its Funknetz, encrypted with the network key
+   ([protocol.md](protocol.md), "WiFi list for every device"). Each one
+   replaces its own networks with them and stores them. The sheet counts who
+   has them ("9 von 11 haben es") and names the others. A device that was
+   off gets them when the hub hears it again.
+
+"Gemerkte Netze" shows the networks of this hub, five at most: a tap
+connects the hub with one, "Vergessen" deletes it. A new network comes
+first, and the oldest place makes room. After a change here the devices keep
+what they have until the next "An alle Geräte geben".
+
+A device tries its networks for an update and when it is alone without a
+hub, and reports how the last try ended: "Kamen zuletzt nicht ins WLAN"
+names those that did not get in. Devices with a firmware from before the
+list came over the radio are named as well; they take it after their next
+update. Passwords show nowhere, go into no log and never leave the devices
+in the clear.
+
 ## Update over the internet
 
 The update in the hub's web interface downloads `firmware-esp32c5-hub.bin`
 or `firmware-esp32s3-hub.bin` from the release. It needs a WiFi network with
-internet access on 2.4 GHz.
+internet access on 2.4 GHz ([WLAN for updates](#wlan-for-updates)).
+
+What an update says in a WiFi that does not let it through: no stored
+network in reach, a wrong password or only 5 GHz `wifi_failed`, a login page
+or no internet `lookup_failed` ([usb-link.md](usb-link.md), `updErr`). The
+sheet WLAN names the reason in words.
 
 The console's update for all devices updates the hub too when the hub is
 the bridge: the hub sends the update to the buzzers, restarts, installs its
 own file and restarts again. Until then Jetzt shows "Update läuft" with the
 download's progress, and the hub starts no session. The start for the
 update runs without the web interface; an update that ends without a new
-firmware restarts the hub into normal operation. Enter the hub's WiFi over USB with `config wifi`
-([usb-link.md](usb-link.md)), the same as on a buzzer.
+firmware restarts the hub into normal operation.
 
 ## USB drive (ESP32-S3 hub)
 

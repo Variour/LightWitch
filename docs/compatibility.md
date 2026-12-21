@@ -194,7 +194,16 @@ knows.
 A frame grows only at its end, from release 1.0 on. Receivers read a
 shorter frame of an earlier release with the added fields zero; the minimum
 length stays the length before the addition. List every addition here,
-with frame, field, bytes, minimum length and PR. None so far.
+with frame, field, bytes, minimum length and PR.
+
+| Frame | Field | Bytes | Minimum | PR |
+|---|---|---|---|---|
+| 44 `FleetStatus` | `wifiTag`: the WiFi list the device stores. 0 none, 1-127 one typed in (a checksum of the names, never of a password), 128-255 the `tag` of a list from a hub ([protocol.md](protocol.md), "WiFi list for every device") | 1 | 36 | #585 |
+| 44 `FleetStatus` | `wifiState`: how its last try to join ended. 0 not tried with this list, 1 connected, 2 no stored network found, 3 refused, 4 found on 5 GHz only (kept free, no firmware reports it yet) | 1 | 36 | #585 |
+| 52 `MeshFleetUp` | the same two, as part of the `FleetStatus` | 2 | 46 | #585 |
+
+A parent with an older firmware passes a `FleetStatus` on without the added
+fields. The hub then keeps the last values it heard from the device.
 
 ### QuizRaw event kinds
 
@@ -337,7 +346,9 @@ below.
 | 7 | `pairConfirm` |
 | 8 | `pairKey` |
 | 9 | `hub` |
-| 10-49 | free |
+| 10 | `rekey` (#586) |
+| 11 | `wifi` (#585) |
+| 12-49 | free |
 | 50-53 | mesh tree, types 50-53 above |
 | 54-255 | free |
 

@@ -177,6 +177,7 @@ Module 0, major 1.
 | 8 | `pairKey` | hub, unsealed | `session`, `target`, network key encrypted (16 bytes), tag (8 bytes) |
 | 9 | `hub` | hub, `down`, and unsealed | `channel` (the hub's own channel), `flags` (bit 0: `channel` is the hub's WiFi channel, bit 1: the hub has a network key) |
 | 10 | `rekey` | hub, `down`, sealed | the new network key (16 bytes), `inMs` (2 bytes): ms from this frame to the switch |
+| 11 | `wifi` | hub, `down`, and device, `up`; sealed only | the WiFi list for every device: `rev`, `tag`, `part`, `parts`, `flags`, then a piece of the list, below |
 | 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)) |
 | 51 | `topo` | device | mesh topology report |
 | 52 | `fleetUp` | device | fleet status on its way to the root |
@@ -196,6 +197,46 @@ first frame. A device with a key takes the first sealed `rekey` while no
 change runs and `inMs` is at most 11000, stops key offers and pairing, and
 `inMs` after that frame stores the new key, uses it and sends its `info`.
 A device that restarts before the switch keeps the old key.
+
+### WiFi list for every device
+
+`src/core/WifiShare.h`, `src/fleet/WifiStore.h`. The hub's "An alle Geräte
+geben" sends its WiFi networks to every device and hub with its network key
+([hub.md](hub.md#wlan-for-updates)). `wifi` travels sealed only; a frame
+without the seal is dropped.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `rev`: counts up with every list handed out |
+| 4 | 1 | `tag`: 128-255, random for every list handed out; names it in `FleetStatus` |
+| 5 | 1 | `part`: 0 to `parts` - 1 |
+| 6 | 1 | `parts`: 1-3; 0 in an answer |
+| 7 | 1 | `flags`: bit 0 someone tapped (`asked`) |
+| 8 | rest | piece `part` of the list, 218 bytes in every piece but the last |
+
+The list: the number of networks (1 byte, 1-5), then per network the length
+of its name (1 byte, 1-32), the name, the length of its password (1 byte,
+0-63, 0 for an open network) and the password.
+
+- After the tap the hub sends all parts every 500 ms for 10 s with `asked`
+  and `down`, so the mesh tree carries them on. It waits while it tries a
+  WiFi network itself. In a session no `wifi` goes out, and devices leave
+  what they hear.
+- A device takes a list with a higher `rev` than its own, at the same `rev`
+  one with a higher `tag`, puts the parts of one sender together, replaces
+  its whole list within 0.8 s and stores it. Its next `FleetStatus` carries
+  the `tag`.
+- A device whose list was changed over USB or the web interface takes the
+  hub's list back when it hears it. A hub with such a list keeps it until
+  someone taps.
+- To a frame with `asked` and an older list a device answers with its own
+  `rev` and `tag`, `parts` 0 and `up`. The hub then goes on above that `rev`.
+- A device that reports another `tag` later gets the list four times without
+  `asked`: at once when the hub hears it, then 15 s, 30 s, 60 s, 5 min and
+  every 10 min after the last time, while it is still heard.
+
+Firmware without `wifi` leaves it alone and sends it on like any sealed frame
+with `down`.
 
 ### Hub beacon
 
