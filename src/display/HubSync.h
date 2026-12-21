@@ -844,6 +844,7 @@ class HubSync {
                       ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
         m.hold = game::holdByte(v.hold, v.allow);
         m.pause = (uint8_t)((v.pauseBy & game::kHubPauseBy) | (v.paused ? game::kHubPause : 0) |
+                            (v.firstOnly ? game::kHubPauseFirstOnly : 0) |
                             (v.direct ? game::kHubPauseGame : 0));
         // What changes by itself (time) stays out of the comparison.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
@@ -1109,6 +1110,7 @@ class HubSync {
         v.allow = (uint8_t)(m.hold >> 4);
         v.paused = (m.pause & game::kHubPause) != 0;
         v.pauseBy = v.paused ? (uint8_t)(m.pause & game::kHubPauseBy) : 0;
+        v.firstOnly = (m.pause & game::kHubPauseFirstOnly) != 0;
         v.direct = (m.pause & game::kHubPauseGame) != 0;
         if (v.paused) v.remainingMs = m.remainingMs;
         _fillPresenter(v, m);

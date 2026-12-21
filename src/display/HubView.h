@@ -247,6 +247,7 @@ struct HubView {
     uint32_t countdownMs = 0;  // round or answer time, 0 = no limit
     uint32_t remainingMs = 0;
     uint16_t keyMask = 0;
+    bool firstOnly = false;  // the first press counts, no taking back
     bool anonymous = false;
     // Every given answer counts (owner, 2026-12-15): members with a value,
     // also those out of reach since; answeredAway of them out of reach.
@@ -591,6 +592,7 @@ struct HubView {
         answering = r.answering;
         raise = r.raise;
         keyMask = r.keyMask;
+        firstOnly = r.firstOnly;
         anonymous = r.anonymous;
         if (r.phase == game::Phase::Open && r.answerMs) {
             countdownMs = r.answerMs;

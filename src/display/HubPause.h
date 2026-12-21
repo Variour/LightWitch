@@ -107,20 +107,28 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
     static const PauseRow kBack = {PauseKey::Mitte, 0, "Mitte 1 s halten",
                                    "Nimmt die Antwort zurück"};
     if (v.pick) {
-        out[0] = {PauseKey::Cross, 0, "Pfeiltasten", "Zu deiner Figur"};
+        out[0] = {PauseKey::Cross, 0, "Richtungen", "Zu deiner Figur"};
         out[1] = {PauseKey::Mitte, 0, "Mitte", "Nimmt die Figur"};
         return 2;
     }
     switch (v.type) {
         case RoundType::Choice:
-            out[0] = {PauseKey::Cross, v.keyMask, "Pfeiltasten", "Antwort geben und ändern"};
+            if (v.firstOnly) {
+                out[0] = {PauseKey::Cross, v.keyMask, "Richtungen", "Der erste Druck zählt"};
+                return 1;
+            }
+            out[0] = {PauseKey::Cross, v.keyMask, "Richtungen", "Antwort geben und ändern"};
             out[1] = kBack;
             return 2;
         case RoundType::Votes:
-            out[0] = {PauseKey::Cross, v.keyMask, "Pfeiltasten", "Jeder Druck eine Stimme"};
+            out[0] = {PauseKey::Cross, v.keyMask, "Richtungen", "Jeder Druck eine Stimme"};
             out[1] = {PauseKey::Mitte, 0, "Mitte 1 s halten", "Nimmt alle Stimmen zurück"};
             return 2;
         case RoundType::Scale:
+            if (v.firstOnly) {
+                out[0] = {PauseKey::UpDown, 0, "Hoch und Runter", "Der erste Wert zählt"};
+                return 1;
+            }
             out[0] = {PauseKey::UpDown, 0, "Hoch und Runter", "Ändern deinen Wert"};
             out[1] = kBack;
             return 2;
@@ -134,7 +142,7 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
             return 1;
         default:
             out[0] = {PauseKey::Buzz, 0, "Großer Knopf", "Dabei sein, Schnellrunde"};
-            out[1] = {PauseKey::Cross, 0, "Pfeiltasten", "Antwort geben und ändern"};
+            out[1] = {PauseKey::Cross, 0, "Richtungen", "Antwort geben und ändern"};
             out[2] = kBack;
             return 3;
     }

@@ -294,8 +294,8 @@ inline int16_t HubUi::_pausePoses(const HubView& v, int16_t x, int16_t y, int16_
         const int16_t bottom = (int16_t)(py + (kH + 4) * k);
         _buzzerPose(ax, py, k, false, on, buzz, side);
         _buzzerPose(bx, (int16_t)(bottom - (kW + 4) * k), k, true, on, buzz, side);
-        char flat[16] = "";
-        if (hold.held[2]) snprintf(flat, sizeof(flat), " flach %u", hold.held[2]);
+        char flat[20] = "";
+        if (hold.held[2]) snprintf(flat, sizeof(flat), " liegend %u", hold.held[2]);
         for (uint8_t i = 0; i < 2; i++) {
             const int16_t cx = (int16_t)(i ? bx + bw / 2 : ax + aw / 2);
             snprintf(buf, sizeof(buf), "%s %u", i ? "quer" : "hochkant", hold.held[i]);
@@ -343,10 +343,10 @@ inline int16_t HubUi::_pausePoses(const HubView& v, int16_t x, int16_t y, int16_
     _textL(big ? kFontTitle : kFontHead, tx, (int16_t)(ty + (big ? 25 : 19)), say, _c.text);
     ty = (int16_t)(ty + (big ? 44 : 38));
     const char* note = pose == PausePose::Across           ? "Großer Knopf rechts"
-                       : pose == PausePose::Flat           ? "Knöpfe nach oben"
-                       : hold.ok[(uint8_t)PausePose::Flat] ? "oder flach auf dem Tisch"
+                       : pose == PausePose::Flat           ? "Tasten nach oben"
+                       : hold.ok[(uint8_t)PausePose::Flat] ? "oder liegend auf dem Tisch"
                                                            : "Großer Knopf oben";
-    if (_w(kFontSmall, note) > tw && hold.ok[(uint8_t)PausePose::Flat]) note = "oder flach legen";
+    if (_w(kFontSmall, note) > tw && hold.ok[(uint8_t)PausePose::Flat]) note = "oder liegend";
     _textL(kFontSmall, tx, ty, note, _c.text2);
     ty = (int16_t)(ty + 14);
     int16_t end = (int16_t)(y + ph);
