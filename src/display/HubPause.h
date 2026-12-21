@@ -131,8 +131,7 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
         if (v.type == RoundType::Scale)
             out[0] = {PauseKey::UpDown, 0, "Hoch, Runter", "Ändern deinen Wert"};
         else
-            out[0] = {PauseKey::Cross, v.type == RoundType::Idle ? (uint16_t)0 : v.keyMask,
-                      "Pfeiltasten",
+            out[0] = {PauseKey::Cross, v.type == RoundType::Idle ? (uint16_t)0 : v.keyMask, "Kreuz",
                       v.type == RoundType::Votes ? "Stimmen geben, weiterreichen"
                                                  : "Antwort geben, weiterreichen"};
         out[1] = kPass;
