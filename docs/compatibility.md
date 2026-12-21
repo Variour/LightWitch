@@ -96,8 +96,8 @@ also send presses, so a game that does not read travel uses them like
 
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
-words without a mark; only hubs name `hub`, `settings` and `poll`, so
-clients check those three. A feature added after 1.0 gets a new word here.
+words without a mark; only hubs name `hub`, `settings`, `poll` and
+`corrections`, so clients check those. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -115,6 +115,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `raise` | Melden rounds and `game help` lines | #615 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
+| `corrections` | hubs only: `hub correct` and `hub strike` for an earlier round of the session (after 1.0) | #589 |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
@@ -194,7 +195,32 @@ knows.
 A frame grows only at its end, from release 1.0 on. Receivers read a
 shorter frame of an earlier release with the added fields zero; the minimum
 length stays the length before the addition. List every addition here,
-with frame, field, bytes, minimum length and PR. None so far.
+with frame, field, bytes, minimum length and PR.
+
+| Frame | Fields added | Bytes | Minimum length | PR |
+|---|---|---|---|---|
+| 66 `HubSync` state | `verdicts` (the Urteile of the running Schnellrunde, 2 bits per place of its order), `fixRound` (the earlier round corrected last, 0 = none), `fixRights` (its right answers, bit 7: struck), `fixVerdicts` (its Urteile) | 142-148, now 149 | 142 | #589 |
+
+### Actions of a Tutor-Hub
+
+`cmd` of a `HubSync` action is a value of `HubCmd::Kind`
+(`src/display/HubView.h`), numbered in the order of that list. A main hub
+drops a value it does not know. New values go to the end and into this
+table; 78 is the next free one.
+
+| Value | Name | Travels to the main hub | PR |
+|---|---|---|---|
+| 0-70 | up to `PlanEdit`, as in 1.0 | see `HubSync::forwards` | |
+| 71 | `VerdictBack` | yes | #589 |
+| 72 | `PastCorrect` | yes | #589 |
+| 73 | `PastVerdict` | yes | #589 |
+| 74 | `PastStrike` | yes | #589 |
+| 75 | `LogOpen` | no, a hub opens its own card | #589 |
+| 76 | `LogCorrect` | no | #589 |
+| 77 | `LogStrike` | no | #589 |
+
+`HubPreset` 7 is the Skala 0 bis 10 (#587). A main hub of 1.0 does not
+start it for a Tutor-Hub.
 
 ### QuizRaw event kinds
 

@@ -209,7 +209,7 @@ examples fill gaps and serve demos.
 | Bediener:in | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
-| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
+| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, each opening its Gespielte Runden, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
@@ -221,7 +221,10 @@ examples fill gaps and serve demos.
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer („An alle“) or only at the hub („Nur am Hub“: the buzzers keep showing their own choice) |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
-| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
+| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)); „Streichen zurücknehmen“ lets it count again |
+| Gestrichen | struck | `struck` | a round after Streichen: its card in Ablauf crossed out by a line, in the log a row „Gestrichen“ |
+| Urteil zurück | take the verdict back | `VerdictBack` | the last Urteil of the running Schnellrunde goes, its player is asked again; on the Presenter-Buzzer Mitte |
+| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result with „Korrigieren“ and „Streichen“: of the running session on a Tutor-Hub and with a laptop (the leading hub has them left of the Jetzt-Marke), of a saved session in Protokoll |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers
