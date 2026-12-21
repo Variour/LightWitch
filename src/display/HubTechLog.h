@@ -8,11 +8,11 @@
 #include "../config/CapWords.h"
 #include "../config/Identity.h"
 #include "../fleet/FleetTypes.h"
+#include "../logging/Crash.h"
 #include "../logging/Logger.h"
 #include "../mesh/MeshRoute.h"
 #include "../timesync/TimeSync.h"
 #include "../update/Version.h"
-#include "HubCrash.h"
 #include "HubEnergy.h"
 #include "HubGroups.h"
 #include "HubView.h"
@@ -55,7 +55,7 @@ class HubTechLog {
             _event(now, "hub", nullptr, "Hub gestartet, Grund %s, Firmware %s",
                    _reason((uint8_t)esp_reset_reason()),
                    fwver::format(caps::own().fw, fw, sizeof(fw)));
-            if (const HubCrash* c = hubCrashTake()) {
+            if (const crash::Record* c = crash::take()) {
                 _crashEvents(now, *c);
                 _crashPending = true;
                 _flush(now);
@@ -256,9 +256,9 @@ class HubTechLog {
         _field(text, true);
     }
 
-    // The panic before this start (HubCrash): reason, core and PC, then the
+    // The panic before this start (crash::Record): reason, core and PC, then the
     // backtrace, 8 addresses a row (decode with addr2line and the build's ELF).
-    void _crashEvents(uint32_t now, const HubCrash& c) {
+    void _crashEvents(uint32_t now, const crash::Record& c) {
         _event(now, "absturz", nullptr, "%s, Kern %ld, PC 0x%08lx%s", c.reason, (long)c.core,
                (unsigned long)c.pc, c.corrupt ? ", Stapel unvollständig" : "");
         for (uint8_t i = 0; i < c.depth; i += 8) {
@@ -388,7 +388,7 @@ class HubTechLog {
         f.write((const uint8_t*)_buf, _len);
         f.close();
         _len = 0;
-        if (_crashPending) hubCrashDone();
+        if (_crashPending) crash::done();
         _crashPending = false;
     }
 
