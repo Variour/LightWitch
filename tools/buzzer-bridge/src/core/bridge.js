@@ -15,7 +15,7 @@ import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad, gatewayError } from './errors.js';
 import { answerKeys, buildRound, voteKeys, VOTES_MAX, VOTES_MIN } from './presets.js';
-import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, markOf, orientationFromGateway } from './names.js';
+import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, markOf, orientationFromGateway, restFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { Devices } from './devices.js';
 import { networkPairOf } from './network.js';
@@ -24,6 +24,7 @@ import { Direct } from './direct.js';
 import { HubSettings } from './hub-settings.js';
 import { capsFromMask } from './caps.js';
 import { Breakout } from './breakout.js';
+import { Diagnose } from './diagnose.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', votes: 'votes', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
@@ -35,7 +36,7 @@ const REPLAY_WAIT_MS = 500; // a hello without a session replay: the gateway's s
 const ADMISSION = ['auto', 'manual'];
 const RELEASE_GRACE_MS = 5000; // the gateway repeats a release for 2 s; the buzzer may report once more
 const ONLINE_MS = 40000; // a player heard from within this time is online
-const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'mapping', 'firmware', 'version', 'board', 'caps', 'avatar'];
+const STATUS_FIELDS = ['named', 'chosen', 'lead', 'battery', 'charging', 'rssi', 'orientation', 'rest', 'mapping', 'firmware', 'version', 'board', 'caps', 'avatar'];
 const MAX_AVATAR = 250;
 const LOOKS_PER_LINE = 6; // gateway `game looks`
 export const LOOK_PATTERNS = ['none', 'breathe', 'wave', 'sparkle', 'flicker', 'hop', 'beat', 'shimmer', 'dash'];
@@ -80,7 +81,7 @@ const STATUS_EVERY_MS = 10000; // bridge.status with the gateway's counters at m
 const summedCounts = (r) => Object.fromEntries(Object.entries(r.summed.counts).filter(([, c]) => c > 0));
 
 export class BridgeCore extends Emitter {
-  constructor(link, { clock = systemClock, random = Math.random, channel = 6, version = '0.0.0' } = {}) {
+  constructor(link, { clock = systemClock, random = Math.random, channel = 6, version = '0.0.0', diagnose = null } = {}) {
     super();
     this.link = link;
     this.clock = clock;
@@ -131,6 +132,8 @@ export class BridgeCore extends Emitter {
       this._event('bridge.status', this.status());
     });
     link.on('status', () => this._event('bridge.status', this.status()));
+    // Last: it reads what the lines above made of the gateway's.
+    this.diagnose = new Diagnose(this, diagnose);
   }
 
   // ── State ────────────────────────────────────────────────────────────────
@@ -155,7 +158,7 @@ export class BridgeCore extends Emitter {
 
   // gateway.features: what the gateway announces in its link hello
   // (namespaces and `caps`, see gateway-info.js); the bridge checks the
-  // hub's (hub, settings, poll) before a command (unsupported).
+  // hub's (hub, settings, poll, mark) before a command (unsupported).
   features() {
     return this.link.connected && this.link.hello ? gatewayFeatures(this.link.hello) : [];
   }
@@ -194,6 +197,7 @@ export class BridgeCore extends Emitter {
       charging: p.charging,
       rssi: p.rssi,
       orientation: p.orientation,
+      rest: p.rest,
       mapping: p.mapping,
       meets: p.meets,
       firmware: p.firmware,
@@ -1057,6 +1061,8 @@ export class BridgeCore extends Emitter {
       charging: !!ev.chg,
       rssi: isInt(ev.rssi) ? ev.rssi : null,
       orientation: ev.lage !== undefined ? orientationFromGateway(ev.lage) : (prev?.orientation ?? null),
+      // A device line without `rest`: the device does not report it.
+      rest: ev.ev === 'device' ? restFromGateway(ev.rest) : (prev?.rest ?? null),
       mapping: ev.belegung !== undefined ? orientationFromGateway(ev.belegung) : (prev?.mapping ?? null),
       firmware: ev.fw ?? null,
       // Version, board and capabilities (`hw` bits).
@@ -1149,7 +1155,7 @@ export class BridgeCore extends Emitter {
     if (typeof ev.mac !== 'string' || !isInt(ev.seq) || ev.seq < 1 || ev.seq > 255) return;
     if (this.helpSeen.get(ev.mac) === ev.seq) return;
     this.helpSeen.set(ev.mac, ev.seq);
-    this._event('input.help', { buzzer: ev.mac, player: this.macs.get(ev.mac) ?? null });
+    this._event('input.help', { buzzer: ev.mac, player: this.macs.get(ev.mac) ?? null, seq: ev.seq });
   }
 
   // A player said goodbye at its buzzer (firmware from 2026-12-10). Switched

@@ -56,7 +56,7 @@ test('help key: an input once per mark, in the session and outside it', async ()
   const mac = t.players().find((p) => p.number === a).mac;
   await t.run('sim.key', { player: a, key: 'r1' });
   await t.tick(50);
-  assert.deepEqual(t.inputs('help'), [{ buzzer: mac, player: a }]);
+  assert.deepEqual(t.inputs('help').map(({ seq, ...d }) => [d, Number.isInteger(seq)]), [[{ buzzer: mac, player: a }, true]]);
   // Again within 10 s: the buzzer makes no new mark.
   await t.run('sim.key', { player: a, key: 'r1' });
   await t.tick(50);
@@ -75,5 +75,5 @@ test('help key: an input once per mark, in the session and outside it', async ()
   await s.tick(50);
   s.bridge.sim._fleetStatus([s.bridge.sim.devices[0]]);
   await s.tick(50);
-  assert.deepEqual(s.inputs('help'), [{ buzzer: free, player: null }]);
+  assert.deepEqual(s.inputs('help').map(({ buzzer, player }) => ({ buzzer, player })), [{ buzzer: free, player: null }]);
 });

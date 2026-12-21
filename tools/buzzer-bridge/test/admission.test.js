@@ -109,7 +109,7 @@ test('the gateway\'s admitted counts as joined; buzzer.pressed', async () => {
   await t.tick(50);
   assert.deepEqual(t.sent('game', 'admit').map((c) => [c.mac, c.n]), [['02:00:00:00:00:11', 4]], 'its stored number');
   assert.deepEqual(t.events('player.joined'), [
-    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', mapping: null, meets: null, firmware: 'f00d0001', version: '1.0.0', board: 'buzzerboard-rev1', caps: ['keys', 'buzz'], avatar: null, operator: false, kid: false },
+    { number: 4, buzzer: '02:00:00:00:00:11', online: true, named: false, chosen: true, lead: false, battery: 77, charging: false, rssi: -40, orientation: 'sideways', rest: null, mapping: null, meets: null, firmware: 'f00d0001', version: '1.0.0', board: 'buzzerboard-rev1', caps: ['keys', 'buzz'], avatar: null, operator: false, kid: false },
   ]);
   assert.deepEqual(t.inputs('press'), [{ buzzer: '02:00:00:00:00:11', player: null }]);
   t.push({ ns: 'game', ev: 'device', n: 4, mac: '02:00:00:00:00:11', fw: 'f00d0001', proto: 2, bat: 76, chg: false, rssi: -40, round: 0, seq: 1, named: false, chosen: true, lage: 'quer', ver: '1.0.0', board: 'buzzerboard-rev1', hw: 3 });

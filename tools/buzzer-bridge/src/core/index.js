@@ -16,11 +16,12 @@ import { SimGateway } from '../sim/sim-gateway.js';
 
 // A bridge on a transport; with simulate a simulated gateway and buzzers.
 // client: the name the gateway's hello gets (a hub shows it); mode: the
-// mode it names (`presentation`, `showtime`, `api`; GatewayLink).
-export function createBridge({ transport = null, simulate = 0, named = 0.5, clock = systemClock, random = Math.random, version, client = 'buzzer-bridge', mode = null } = {}) {
+// mode it names (`presentation`, `showtime`, `api`; GatewayLink); diagnose:
+// where the diagnostic log goes (Diagnose; in Node a DiagnoseFile), null: none.
+export function createBridge({ transport = null, simulate = 0, named = 0.5, clock = systemClock, random = Math.random, version, client = 'buzzer-bridge', mode = null, diagnose = null } = {}) {
   const sim = transport ? null : new SimGateway({ clock, random });
   const link = new GatewayLink(transport ?? sim, { clock, client, mode });
-  const core = new BridgeCore(link, { clock, random, version });
+  const core = new BridgeCore(link, { clock, random, version, diagnose });
   const host = new ApiHost(core, { sim });
   if (sim && simulate > 0) sim.add({ count: simulate, named });
   return {
@@ -28,7 +29,13 @@ export function createBridge({ transport = null, simulate = 0, named = 0.5, cloc
     core,
     host,
     sim,
-    start: () => link.start(),
-    stop: () => link.stop(),
+    start: () => {
+      core.diagnose.start();
+      link.start();
+    },
+    stop: async () => {
+      core.diagnose.stop(); // first: the gateway is not lost, the run ends
+      await link.stop();
+    },
   };
 }

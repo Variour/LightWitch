@@ -336,6 +336,8 @@ export class ApiHost {
       'network.offer': c(() => networkOffer(core)),
       'network.pair': c((a) => networkPair(core, a)),
       'mesh.test': c((a) => meshTest(core, a)),
+      // Changes nothing in the session: a test tool beside the console may too.
+      'marker.set': { role: 'view', fn: (a) => core.diagnose.mark(a) },
       'hub.question': c((a) => hubQuestion(core, a)),
       'hub.round': c((a) => hubRound(core, a)),
       'hub.settings': c((a) => core.hubSettings.set(a)),

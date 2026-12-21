@@ -45,7 +45,7 @@ export function needGateway(core) {
 }
 
 // The gateway must name the feature in its hello: the hub's (hub, settings,
-// poll).
+// poll, mark).
 export function need(core, feature) {
   needGateway(core);
   if (!core.features().includes(feature)) throw new ApiError('unsupported', `the gateway does not support ${feature} (firmware ${core.status().firmware})`);

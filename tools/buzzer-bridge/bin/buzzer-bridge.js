@@ -4,6 +4,7 @@
 import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { createBridge } from '../src/core/index.js';
+import { DiagnoseFile } from '../src/node/diagnose-file.js';
 import { createServer } from '../src/node/server.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -16,6 +17,7 @@ const { values: opt } = parseArgs({
     token: { type: 'string' },
     'allow-origin': { type: 'string', multiple: true, default: [] },
     channel: { type: 'string' },
+    diagnose: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -29,7 +31,8 @@ if (opt.help) {
   --listen HOST:PORT  where the API listens (default 127.0.0.1:8737)
   --token TOKEN       require this token (needed for a HOST other than 127.0.0.1)
   --allow-origin URL  a web page origin that may use the API (repeatable, * for any)
-  --channel N         radio channel for new sessions (1-13, default 6)`);
+  --channel N         radio channel for new sessions (1-13, default 6)
+  --diagnose DIR      write a diagnostic file of this run into DIR (devices by number, no names, no answers)`);
   process.exit(0);
 }
 
@@ -39,11 +42,22 @@ if (opt.simulate === undefined) {
   const { SerialTransport } = await import('../src/node/serial.js');
   transport = new SerialTransport({ path: opt.port ?? null });
 }
+let diagnose = null;
+if (opt.diagnose !== undefined) {
+  try {
+    diagnose = new DiagnoseFile(opt.diagnose, { onError: (err) => console.error(`diagnostic file: stopped writing, ${err.message}`) });
+  } catch (err) {
+    console.error(`diagnostic file: ${err.message}`);
+    process.exit(1);
+  }
+  console.log(`diagnostic file: ${diagnose.path}`);
+}
 const bridge = createBridge({
   transport,
   simulate: opt.simulate === undefined ? 0 : Number(opt.simulate),
   named: Number(opt.named),
   version: pkg.version,
+  diagnose,
 });
 if (opt.channel) bridge.core.defaultChannel = Number(opt.channel);
 bridge.link.on('status', (text) => console.log(`gateway: ${text}`));

@@ -5,7 +5,7 @@
 // during a mesh test. Each change goes out as device.changed with the whole
 // record.
 import { capsFromMask } from './caps.js';
-import { orientationFromGateway } from './names.js';
+import { orientationFromGateway, restFromGateway } from './names.js';
 
 const isInt = (v) => Number.isInteger(v);
 const num = (v) => (isInt(v) ? v : null);
@@ -49,6 +49,10 @@ export class Devices {
       progress: num(ev.pct),
       updateError: text(ev.updErr),
       error: num(ev.err),
+      // Reported by firmware with an event memory (docs/buzzer-api/events.md).
+      rest: restFromGateway(ev.rest),
+      failed: num(ev.failed),
+      switches: num(ev.switches),
       rssi: num(ev.rssi),
       age: num(ev.age),
     };

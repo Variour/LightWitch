@@ -69,6 +69,11 @@ components:
       type: [string, 'null']
       enum: [upright, sideways, sideways-left, flat, null]
 
+    Rest:
+      description: provisional - the rest state of a buzzer; its thresholds are estimates and may change
+      type: [string, 'null']
+      enum: [still, restless, held, carried, face-down, null]
+
     Command:
       type: object
       required: [cmd]
@@ -78,7 +83,7 @@ components:
           type: string
           enum: [hello, state.get, session.open, session.set, session.end, player.admit, player.set, player.release,
             round.start, round.set, show, sound.play, direct.set, device.set, device.do, network.offer, network.pair,
-            mesh.test, hub.question, hub.round, hub.settings, breakout.set, breakout.end, breakout.report,
+            mesh.test, marker.set, hub.question, hub.round, hub.settings, breakout.set, breakout.end, breakout.report,
             sim.add, sim.key, sim.pose, sim.power, sim.crowd, sim.list]
         args: { type: object }
       allOf:
@@ -114,6 +119,8 @@ components:
           then: { properties: { args: { type: object, required: [on], properties: { on: { type: boolean } } } } }
         - if: { properties: { cmd: { const: mesh.test } } }
           then: { properties: { args: { $ref: '#/components/schemas/MeshTestArgs' } } }
+        - if: { properties: { cmd: { const: marker.set } } }
+          then: { properties: { args: { type: object, properties: { label: { type: string, pattern: '^[A-Za-z0-9._-]{1,23}$' } } } } }
         - if: { properties: { cmd: { const: hub.question } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubQuestionArgs' } } }
         - if: { properties: { cmd: { const: hub.round } } }
@@ -688,6 +695,7 @@ components:
         charging: { type: boolean }
         rssi: { type: [integer, 'null'] }
         orientation: { $ref: '#/components/schemas/Orientation' }
+        rest: { $ref: '#/components/schemas/Rest' }
         mapping: { $ref: '#/components/schemas/Orientation' }
         meets: { type: [boolean, 'null'], description: 'meets the orientation the round asks for; null when it asks for none' }
         firmware: { type: [string, 'null'] }
@@ -757,6 +765,9 @@ components:
                 progress: { type: [integer, 'null'] }
                 updateError: { type: [string, 'null'] }
                 error: { type: [integer, 'null'], description: error bits, see docs/usb-link.md }
+                rest: { $ref: '#/components/schemas/Rest' }
+                failed: { type: [integer, 'null'], description: sends without an ACK since it started }
+                switches: { type: [integer, 'null'], description: changes of its way to the hub since it started }
                 rssi: { type: [integer, 'null'] }
                 age: { type: [integer, 'null'], description: seconds since the report }
         info:
@@ -910,6 +921,7 @@ components:
         x: { type: integer, minimum: -100, maximum: 100, description: 'tilt: to the right, 100 = 45 degrees' }
         y: { type: integer, minimum: -100, maximum: 100, description: 'tilt: forward, 100 = 45 degrees' }
         buzzer: { $ref: '#/components/schemas/Buzzer', description: 'press, help' }
+        seq: { type: integer, minimum: 1, maximum: 255, description: 'help: the running number of the press at the buzzer' }
         ms: { type: integer }
         late: { type: boolean }
         orientation: { $ref: '#/components/schemas/Orientation', description: 'not with anonymous' }

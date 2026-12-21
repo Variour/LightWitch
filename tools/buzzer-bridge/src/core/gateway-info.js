@@ -2,7 +2,7 @@
 // names and the counters of its pong (docs/usb-link.md).
 
 // The capability words every gateway of release 1.0 names in its hello.
-// `hub`, `settings` and `poll` come from hubs only.
+// `hub`, `settings`, `poll` and `mark` come from hubs only.
 export const BASELINE_CAPS = ['avatar', 'beat', 'count', 'direct', 'lage2', 'latejoin', 'multi', 'raise', 'role', 'room', 'scene', 'sound', 'tilt', 'votes'];
 
 // Why the bridge does not use this gateway, or null: release 1.0 is the
