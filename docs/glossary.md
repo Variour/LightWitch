@@ -13,6 +13,8 @@ parts with the same words as the tables next to them.
 - Add a new term here before it appears on a screen or in a manual.
 - Rename a term here first, then everywhere it appears, in the same pull
   request or in one that this file's change links.
+- Each name has a list of [words not to use](#words-not-to-use) in its
+  place. A new term brings its own row there.
 - German is the language of the screens and manuals, English the language
   of the docs. The code name is the name in frames, the Buzzer API and the
   source.
@@ -35,6 +37,97 @@ Rules for screens, manuals, slides and pictures:
   (owner, 2026-12-20).
 - Running text names people without a gendered noun: alle, niemand,
   Teilnehmende, Mitspielende, Personen (owner, 2026-12-20).
+- A name of two words keeps its capital letters in every case: „den Großen
+  Knopf drücken“, „auf dem Kartenblatt“.
+- Keys are pressed and held (drücken, halten, loslassen), the hub's screen
+  is tapped (tippen, antippen), only the Laptop is clicked (klicken).
+
+## Words not to use
+
+The owner asked for this list on 2026-12-21, so that everything reads the
+same. The left column is the name to use, the middle one holds the words
+that stay off every screen, slide, manual and picture. Names in code,
+frames, files, command lines and the types of the notes block keep their
+spelling (`hidden`, `teacher`, `bestenliste`).
+
+### Buzzer
+
+| Use | Not | Remark |
+|---|---|---|
+| Buzzer | Taster, Controller, Fernbedienung | „Gerät“ means hubs and buzzers together |
+| Großer Knopf | große Taste, Buzz-Taste, „Buzzer“ for the key | in games too: „Großer Knopf: springen“ |
+| Ring | LED-Ring, Lichtkreis | |
+| Kreuz | Steuerkreuz, Tastenfeld, Pfeiltasten, D-Pad | |
+| Hoch, Rechts, Runter, Links | Pfeil, Pfeiltaste, oben, unten, numbers | for any of the four „Richtung“ or „die Taste deiner Antwort“; „Pfeil rechts“ is a key of the Laptop |
+| Mitte | X, Enter, OK-Taste, Mitteltaste | |
+| Säule | Leiste, LED-Leiste, Balken | the coloured scale on the Leinwand is the Skala |
+| Seitentasten | Schultertasten | |
+| Hochkant, Quer, Liegend | aufrecht, senkrecht, waagerecht, flach | Hochformat and Querformat belong to the hub's screen |
+| Presenter-Buzzer, short Presenter | Lehrer-Buzzer, Lehrer, Master | the person is the Spielleitung |
+| Figur | Avatar, Charakter, Icon | |
+| Akku | Batterie | |
+
+### Hub and network
+
+| Use | Not | Remark |
+|---|---|---|
+| Hub | Gateway, Basis, Station, Zentrale | |
+| Haupt-Hub, Tutor-Hub | Master, Zweit-Hub, Neben-Hub | |
+| Zone | Reiter, Tab, Bereich | |
+| Ablauf | Regie, Programm, Playlist | Regie is the second Pult |
+| Einstellungszeile | Einstellzeile, Leiste | |
+| Geräteleiste | Teilnehmende, Kreise | |
+| Blatt | Seite, Fenster, Menü, Dialog | a Seite is a page of a manual |
+| Karte | Kachel, Eintrag | the memory card is always the SD-Karte |
+| Alle bedienen | Alle Geräte for this sheet | Alle Geräte is the list |
+| Funknetz, short Netz | Mesh, Netzwerk | |
+| Netzschlüssel, short Schlüssel | Passwort, Code | |
+| WLAN | WiFi, Wi-Fi, Internet | |
+| in Reichweite, nicht erreichbar | online, offline, verbunden | verbunden is said of the Laptop on its cable |
+| dabei | angemeldet, eingeloggt, drin | the state after the Anmeldung |
+| Update, aktualisieren | Aktualisierung, flashen | |
+
+### Modes and session
+
+| Use | Not | Remark |
+|---|---|---|
+| Direkt | Hub-Modus, Standalone | |
+| Präsentation | PowerPoint, Folien | PowerPoint is the program only |
+| Showtime | Leinwand-Modus, Quizmodus, Gameshow | |
+| Sitzung | Session, Partie | |
+| Quizrunde | Block, Fragenblock | Runde alone is one question or task |
+| Schnellrunde | Buzzer-Runde, Wer zuerst | „buzzern“ is to press the Großer Knopf in it |
+| Abstimmung | Voting, Umfrage | |
+| Stimmen verteilen | Punkte-Voting, Mehrfachwahl | |
+| Skala | Slider, Regler, Meinung | |
+| Zufallsfrage | Katalogfrage | |
+| Katalog | Bibliothek, Fragenpool, Datenbank | |
+| Kategorie | Thema, Rubrik | a Thema is a part of a Videoskript |
+| Fragenstufe | Level, Niveau | |
+| Gruppe | Kreis, Teilnehmerkreis, Klasse | who gets each question once |
+| Team | Mannschaft, Gruppe | who scores together in one Sitzung |
+| Raum | Breakout | |
+| Spielleitung | Quizleitung, Moderation, Quizmaster, Lehrer | |
+| Teilnehmende, in games Mitspielende | Spieler, User, Gäste | one of them: Teilnehmer:in |
+| Sichtbar, Anonym, Hardware-anonym | verborgen, geheim, ganz anonym, verdeckt | |
+| abgegeben | eingeloggt, bestätigt | an answer that is in; in a Schnellrunde gedrückt |
+| Auflösung, auflösen | Reveal | |
+| Zwischenstand, Endstand | Rangliste, Bestenliste, Punktestand | points only; the counts of a running round are the Stand |
+| Protokoll | Log, Mitschrift | |
+| Bericht | Report | |
+
+### Programs, games and the case
+
+| Use | Not | Remark |
+|---|---|---|
+| Laptop | Rechner, Computer, PC, Notebook | also for a computer that stands on a desk |
+| Konsole | App, Software, Game-Console | |
+| Leinwand | Bildschirm, Screen, Monitor | the Beamer is the projector, a Bildschirm the display of a device |
+| Pult | Moderationsansicht, Moderatorenansicht, Moderationsfenster | |
+| Brücke | Bridge, Proxy | |
+| Minispiel | Minigame, Game, Quizpause | |
+| Crew | Team | who shares one Figur in a Minispiel |
+| Koffer | Kit, Set, Box | |
 
 ## Buzzer
 
@@ -60,16 +153,20 @@ Rules for screens, manuals, slides and pictures:
 | Bauart V1, V2 | build V1, V2 | `ident.board` (`kBoardBuzzerRev1`, `kBoardBuzzerRev2`) | which board a buzzer has: V1 is Rev 1, V2 is Rev 2. The tag V1 or V2 on its tile, „Bauart V2“ on its card, „V2 (Buzzerboard Rev 2)“ under Ausstattung (#625) |
 | Hochkant, Quer, Liegend | upright, sideways, flat | `hochkant`, `quer`, `liegend` | how a buzzer is held: hochkant is the default for every question; quer (big button right) only when the screen or a game asks, as in all minigames ([USB link](usb-link.md)) |
 | Presenter-Buzzer | presenter buzzer | role `teacher` | a buzzer that runs the session instead of playing; until 2026-12-17 Lehrer-Buzzer, renamed beside the Tutor-Hub (owner) |
+| Figur | figure | `avatar` | the character of a buzzer, the same at the hub, on the Leinwand and in the Minispiele |
 
 ## Hub
 
 | German | English | Code | What it is |
 |---|---|---|---|
 | Hub | hub | | the device with the touch screen that runs sessions and the radio network |
+| Haupt-Hub | main hub | | the hub that leads the session and writes its Protokoll; each hub is one until it is switched ([Hub](hub.md)) |
+| Tutor-Hub | tutor hub | `tutor` | a second hub that shows the Haupt-Hub's session and sends its taps there |
+| SD-Karte | SD card | | the memory card in the hub: Katalog, Gruppen, Protokolle, look |
+| in Reichweite | in reach | | said of a device the hub hears now; one it does not hear is nicht erreichbar |
 | Kopfzeile | header | `HubUi::_drawHeader` | the narrow band at the top in the blue of Geräte (owner, 2026-12-19): the Insel in the middle; left the session (Sitzung A) or TUTOR in its colour and hints such as KEIN NETZ, a tap opens the sheet Sitzung; right the hub's battery (Prozent or Restzeit) and the card's logo in the corner |
 | Insel | island | | the dark island in the middle of the Kopfzeile with the hub's name and the gear; a tap drops Einstellungen in from the top, the gear amber while they are open (owner, 2026-12-19) |
 | Geräteleiste | device strip | | Geräte schmal: the circles under the header, one per device in the session, by place, paged sideways; in a round only those still to answer, the others stand at their answer in Jetzt, so the Geräteleiste shows who is missing; no rings for pressed, right or wrong; a tap makes Geräte groß (owner, 2026-12-15, 2026-12-19) |
-| Teilnehmende | participants list | | gone (owner, 2026-12-19): Geräte groß and Alle Geräte show place, name, points and who answered |
 | Einstellungszeile | settings line | | the line under the Geräteleiste while the hub leads a session: Anonym, Zeit, Auflösung, Töne, each an Einstellungsfeld; it changes during the round too (owner, 2026-12-15) |
 | Einstellungsfeld | settings field | `HubUi::SetField` | one setting in a line of them: its name above, its value below, a triangle when a tap opens its Einstellungsliste; the value in amber away from the standard, a lock while it waits for the session's end. The same in Jetzt, Alle bedienen and Gerät > Mehr (owner, 2026-12-16); a field a Karte changed at its start carries a frame in the accent while its round shows (owner, 2026-12-19) |
 | Einstellungsliste | settings list | `HubUi::SetList` | what an Einstellungsfeld opens under its line: name, a tag for what it holds for („FÜR SITZUNG A“, „FÜR ALLE GERÄTE“, „FÜR WAL“), one sentence on what it says, its choices with what each means or its steps with − and +, when it takes effect |
@@ -169,14 +266,15 @@ that file and draw no buzzer of their own.
 
 ## Modes
 
-How the buzzers are used. The hub shows the mode in its header, and the
-session log and the session report name it. Every mode works with the
+How the buzzers are used. The hub names the mode in Ablauf and in
+Einstellungen beside Laptop, and the session log and the session report
+name it. Every mode works with the
 presenter's own questions, slides, quizzes and games; the kit's catalog and
 examples fill gaps and serve demos.
 
 | German | English | Code | What it is |
 |---|---|---|---|
-| Direkt | direct | `direct` | the hub alone, no computer: free questions, scales with a chosen range, questions from the catalog, a quiz block in between |
+| Direkt | direct | `direct` | the hub alone, no computer: free questions, scales with a chosen range, questions from the catalog |
 | Präsentation | presentation | `presentation` | question slides in the presenter's own presentation, designed in the presentation program (PowerPoint today; Keynote and LibreOffice Impress planned); the console runs alongside |
 | Showtime | showtime | `showtime` | quizzes, rounds and games in real time on a browser screen at the projector |
 | API | API | `api` | the presenter's own program over the Buzzer API |
@@ -188,7 +286,9 @@ examples fill gaps and serve demos.
 | Sitzung | session | `session` | everything from the start to the end, with its login and its rounds |
 | Sitzung A | session letter | | the session's name on the hub: A in the room colour of a new hub (yellow), B, C … for breakouts in their colour; the session number stays in the radio frames and logs (owner, 2026-12-15) |
 | Anmeldung | login | `login` | players join with a key press |
+| dabei | in | | said of a buzzer that has joined the session at the Anmeldung |
 | Runde | round | `round` | one question or task with its answers |
+| Quizrunde | quiz block | | several questions in a row with their rules before and a Zwischenstand after, in Präsentation and Showtime |
 | Rundenart | round kind | `kind` | Ja / Nein, Auswahl, Skala, Schnellrunde, Schätzen, Position, Melden, Video begleiten |
 | Melden | raise | preset `raise` | hands up in a normal lesson: the big button raises a hand, Mitte takes it down; the hub lists the hands in their order with the time each waits, the first marked; no points, no verdict, no end time |
 | Drannehmen | call on | `answering` | the presenter picks a raised hand: that buzzer shows it is its turn, its hand goes down |
@@ -197,21 +297,25 @@ examples fill gaps and serve demos.
 | Quizfrage | quiz question | | a round with one or more right answers: 4 Antworten, 3 Antworten or Wahr/Falsch; the hub asks for them during the question, each tap marks one or takes it out, Auflösen from the first; the Frage with Richtige Antworten ab 1 (owner, 2026-12-19) |
 | Mehrere richtig | several right | `multi` | a Quizfrage with more than one Richtige Antwort, from 3 Antworten: every player gives one answer, each right one counts; the hub ticks each right answer; while a device of an older firmware plays it resolves at the hub only and names those devices (owner, 2026-12-19) |
 | Abstimmung | poll | | a round without a right answer: Ja / Nein, 3 or 4 Antworten; the Frage with 0 Richtige Antworten |
-| Stimmen verteilen | votes | preset `votes` | an Abstimmung in which every Spieler has 2-6 Stimmen (3 at the hub, row Stimmen of the Frage) and puts them on the Antworten with the cross, several on the same one too; Mitte held 1 s takes them all back; what lights at the close counts, Stimmen not given lapse (owner, 2026-12-19) |
-| Stimme | vote | | one of the Stimmen a Spieler puts on the Antworten in Stimmen verteilen |
+| Stimmen verteilen | votes | preset `votes` | an Abstimmung in which every person has 2-6 Stimmen (3 at the hub, row Stimmen of the Frage) and puts them on the Antworten with the cross, several on the same one too; Mitte held 1 s takes them all back; what lights at the close counts, Stimmen not given lapse (owner, 2026-12-19) |
+| Stimme | vote | | one of the Stimmen a person puts on the Antworten in Stimmen verteilen |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
 | Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen or as a step of the Ablauf |
 | Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
+| Kategorie | category | `category` | a part of the Katalog, also where the Teilnehmende choose what comes next |
+| Fragenstufe | question level | `HubQuiz::Level` | which questions of the Katalog come: Kinder, Normal, Hardcore |
 | Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
 | Eigene Fragen | own questions | | questions the presenter writes |
-| Gruppe | group | | a class or team that gets each catalog question once |
+| Gruppe | group | | the people who get each question of the Katalog once, such as a class; it has its own folder on the SD-Karte |
+| Team | team | | several buzzers that score together in a Sitzung |
+| Raum | room | | the people around one Haupt-Hub; each Raum has its own Sitzung and its Raumfarbe |
 | Spielleitung | presenter | | the person who runs the session |
-| Spieler | player | `player` | a person with a buzzer in the session |
+| Teilnehmende | participants | `player` | the people with a buzzer in the session; in a Minispiel Mitspielende |
 | Rolle | role | | what a device does in the session: Teilnehmer:in, Bediener:in or Presenter-Buzzer; set on its card at the hub (#573) |
-| Teilnehmer:in | participant | | the role of a Spieler who plays and answers; the default |
-| Bediener:in | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
-| Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
+| Teilnehmer:in | participant | | the role of a person who plays and answers; the default |
+| Bediener:in | operator | `operator` | a person who also moves the session on between rounds; holds for one session (#573) |
+| Kind | kid | `kid` | a person marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
 | Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
@@ -224,6 +328,8 @@ examples fill gaps and serve demos.
 | Richtige Antwort | right answer | `correct` | an answer of an Auswahl or Ja / Nein that counts as right, one or more; the target of a Skala or Schätzen |
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer („An alle“) or only at the hub („Nur am Hub“: the buzzers keep showing their own choice) |
+| Lösung | solution | `solution` | what was right in words, as the Auflösung shows it on the Leinwand and the Pult |
+| Zwischenstand, Endstand | standings, final standings | | the points of the Teilnehmende or Teams after a Quizrunde and at the end of a Quiz |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
 | Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
@@ -237,13 +343,19 @@ examples fill gaps and serve demos.
 | Verleihbogen | lending form | | a sheet of its own, kept by the lender: devices, to whom, when, where, out and return |
 | Ladekabel | charging cable | | grey, charges only |
 | Datenkabel | data cable | | blue, connects the hub to a computer |
+| Koffer | case | | what is lent: buzzers, hub, cables and Anleitung together |
 
 ## Programs and networks
 
 | German | English | Code | What it is |
 |---|---|---|---|
 | Konsole | console | | the program on the computer for the browser screen and the presentation program |
+| Laptop | computer | | the computer the Konsole runs on, on the hub's Datenkabel |
 | Leinwand | screen | | the browser page on the projector |
+| Pult | desk | `/moderator` | the Spielleitung's own page on the Laptop: Lösung, next step, notes |
+| Regie | second desk | `regie` | the Pult on a second Laptop in the same WLAN |
+| Minispiel | minigame | `minigames` | a short game on the Leinwand that every buzzer steers a Figur in |
+| Crew | crew | | the people who steer one Figur together in a Minispiel |
 | Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
 | Spielwiese | playground | | the bridge's test page in the browser |
 | Funknetz | radio network | `net` | the encrypted network of hub and buzzers |
