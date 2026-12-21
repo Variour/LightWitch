@@ -5,6 +5,7 @@
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
 #include "HubSettings.h"
+#include "HubWlan.h"
 #include "PresenterKeys.h"
 
 namespace display {
@@ -114,6 +115,14 @@ struct HubDev {
     uint8_t setFlags;
     uint8_t volume;
     uint8_t bright;
+    // Its WiFi list (#585, HubWlanDevs.h) from its FleetStatus: one came in;
+    // it has a network stored; its firmware reports which list; the list's
+    // tag and fleet::WifiState of its last try.
+    bool wlanHeard;
+    bool wlanStored;
+    bool wlanReported;
+    uint8_t wlanTag;
+    uint8_t wlanState;
 
     // A hub in HubView::hubs (owner, 2026-12-15): what HubSync heard of it,
     // valid with hubHeard: its role (game::kHubRole*), the session it runs
@@ -407,6 +416,8 @@ struct HubView {
     // The settings the console on the cable shows here (`hub settings`,
     // owner 2026-12-10), nullptr = none.
     const HubSettings* settings = nullptr;
+    // The WiFi for updates (#585, HubWlanJob.h), nullptr = this hub has none.
+    const HubWlanView* wlan = nullptr;
 
     // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
     // "" = the top level; every level with its last part and depth.
@@ -800,6 +811,9 @@ struct HubCmd {
         // Ändern (owner, 2026-12-19): a: the card's new step as in PlanAdd;
         // b: bits 0-7 its index in HubView::plan, bits 8-15 its settings.
         PlanEdit,
+        // From 128: each hub's own, never on the radio.
+        // The WiFi for updates (#585): a: WlanAct, b: its argument.
+        Wlan = 128,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

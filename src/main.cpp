@@ -84,6 +84,7 @@
 #include "display/HubTechLog.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
+#include "display/HubWlanJob.h"
 #include "update/SdUpdate.h"
 static display::HubUi hubUi;
 static display::HubView hubView;
@@ -95,6 +96,7 @@ static display::HubLog* hubLog = nullptr;        // makeLarge()
 static display::HubGroups* hubGroups = nullptr;  // makeLarge()
 static display::HubLink* hubLink = nullptr;      // makeLarge()
 static display::HubLook* hubLook = nullptr;      // makeLarge()
+static display::HubWlanJob* hubWlan = nullptr;   // makeLarge(); the sheet WLAN
 static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
@@ -704,6 +706,9 @@ static hubseek::Env hubSeekEnv() {
     const bool apClient = (WiFi.getMode() & WIFI_MODE_AP) && WiFi.softAPgetStationNum() > 0;
     e.free = !wifiElection.isAttempting() && !wifiElection.awaitingApConfirm() &&
              !wifiElection.holding() && !_otaActive &&
+#if FEATURE_DISPLAY
+             !(hubWlan && hubWlan->scanning()) &&
+#endif
              (upd == Updater::State::Idle || upd == Updater::State::Error) &&
              !gameSession.updating() && !fleetManager.updateRunning() &&
              !(meshRouter && meshRouter->testActive()) && !SoftAp::maintenanceOpen() && !apClient;
@@ -742,12 +747,18 @@ static void setupWifiStore() {
         return gameSession.radioQuiet();
     };
     io.busy = []() {
+#if FEATURE_DISPLAY
+        if (hubWlan && hubWlan->scanning()) return true;
+#endif
         const Updater::State upd = Updater::status().state;
         return wifiElection.isAttempting() || wifiElection.holding() ||
                fleetManager.updateRunning() ||
                (upd != Updater::State::Idle && upd != Updater::State::Error);
     };
     io.hub = FEATURE_DISPLAY != 0;
+#if FEATURE_DISPLAY
+    io.tagUsed = [](uint8_t tag) { return hubWlan->tagUsed(tag); };
+#endif
     wifiStore.begin(io);
     wifiElection.setOnEnd([](WifiConnectAttempt::End end) {
         using End = WifiConnectAttempt::End;
@@ -1477,6 +1488,8 @@ void setup() {
         uint8_t mac[6];
         WiFi.macAddress(mac);
         hubDevices.begin(&fleetManager, &gameSession, mac);
+        hubWlan = makeLarge<display::HubWlanJob>();
+        hubWlan->begin(&wifiElection, &channelMgr, &fleetManager, &wifiStore, mac);
         hubGroups = makeLarge<display::HubGroups>();
         hubGroups->begin([]() { return _sdCard.fs(); });
         hubLog = makeLarge<display::HubLog>();
@@ -2170,6 +2183,8 @@ void loop() {
                      join.phase() == core::pair::Hub::Phase::Searching)
                 hubView.joinName[0] = '\0';
         }
+        hubWlan->tick(hubView.session || gameQuiet, now);
+        hubView.wlan = &hubWlan->view();
         hubDevices.tick(hubView, now);
         hubGame.tick(now);
         // The hub's own cell in its FleetStatus: the other hubs list it.
@@ -2203,6 +2218,11 @@ void loop() {
             } else if (c.kind == display::HubCmd::Kind::NetRekey) {
                 // Outside a session: devices in a session would lose it.
                 if (!hubView.session) coreManager->rekey(now);
+            } else if (c.kind == display::HubCmd::Kind::Wlan) {
+                char ssid[33] = "", pass[64] = "";
+                if (c.a == (uint8_t)display::WlanAct::Try && !hubUi.takeWlan(ssid, pass)) return;
+                hubWlan->command((display::WlanAct)c.a, c.b, ssid, pass, now);
+                memset(pass, 0, sizeof(pass));
             } else if (c.kind == display::HubCmd::Kind::Setting) {
                 hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
                                      now);

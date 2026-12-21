@@ -297,6 +297,11 @@ class HubDevices {
                 h.fw = s.fw;
                 h.errors = s.errors;
                 h.updErr = s.updateError;
+                h.wlanHeard = true;
+                h.wlanStored = s.flags & fleet::kFlagWifi;
+                h.wlanReported = e->wifiReported();
+                h.wlanTag = s.wifiTag;
+                h.wlanState = s.wifiState;
                 h.help = s.help;
                 _settings(h, s.settings);
                 h.chargeTarget = s.target <= (uint8_t)fleet::Target::Event ? s.target : 0xFF;
