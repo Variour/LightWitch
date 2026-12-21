@@ -96,8 +96,8 @@ also send presses, so a game that does not read travel uses them like
 
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
-words without a mark; only hubs name `hub`, `settings` and `poll`, so
-clients check those three. A feature added after 1.0 gets a new word here.
+words without a mark; only hubs name `hub`, `settings`, `poll` and `mark`,
+so clients check those four. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -115,6 +115,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `raise` | Melden rounds and `game help` lines | #615 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
+| `mark` | hubs only, after 1.0: `hub mark`, a program's marker in the technical log (#604) | |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
@@ -166,6 +167,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 66 | `HubSync` | hub | #541 | quiz |
 | 67 | `QuizPalette` | quiz | #609 | quiz |
 | 68 | `QuizKeyColors` | quiz | #645 | quiz |
+| 69 | `FleetTrace`, after 1.0 (#602) | fleet | | |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
@@ -194,7 +196,18 @@ knows.
 A frame grows only at its end, from release 1.0 on. Receivers read a
 shorter frame of an earlier release with the added fields zero; the minimum
 length stays the length before the addition. List every addition here,
-with frame, field, bytes, minimum length and PR. None so far.
+with frame, field, bytes, minimum length and PR.
+
+| Frame | Field | Bytes | Minimum length | PR |
+|---|---|---|---|---|
+| 40 `QuizStatus` | `diag` ([radio counters and rest state](techlog.md#radio-counters)) | 4 | 63 | |
+| 44 `FleetStatus` | `diag` | 4 | 36 | |
+| 52 `MeshFleetUp` | the longer `FleetStatus` | 4 | 46 | |
+
+`diag` is `state` (bits 0-3 the rest state, 0 unknown, 1 still, 2 restless,
+3 held, 4 carried, 5 face down; bit 7: the fields are reported), `switches`
+(parent changes, 8 bits) and `failed` (sends without an ACK, 16 bits); both
+counters run on past their end.
 
 ### QuizRaw event kinds
 
@@ -303,6 +316,7 @@ it; the bridge in `tools/buzzer-bridge` does the same.
 | 19 | `save` | #544 |
 | 20 | `move` (join from another session of the network) | #565 |
 | 21 | `forget` (give up the network key, listed devices only) | #565 |
+| 22 | `trace` (send the [event memory](protocol.md#event-memory), listed devices only), after 1.0 | |
 
 ## Core 1 modules
 

@@ -416,7 +416,8 @@ Every hub in reach shows "Wal braucht Hilfe" in red over the device strip,
 on every page, until someone taps it; more calls wait behind it ("+1"),
 the oldest first. The call names the device even when it plays
 anonymously: it is no answer. The [technical log](#technical-log) writes
-a row `problem` for each call, and a console gets it as an
+a row `problem` for each call and the device's events of the last 60 s
+([Event memory](techlog.md#event-memory)), and a console gets it as an
 [`input`](buzzer-api/events.md#input) of type `help`. R1 is never a game
 key.
 
@@ -635,8 +636,8 @@ device changed the brightness. Until a device reported, its fields show
 Every hub also writes a technical log to the SD card, one file per day in
 `/technik/`: per device and minute the battery, current, consumption,
 reception and mesh way, the latency of the presses per mesh depth, and
-events such as restarts, update errors and devices that went missing. It
-holds no answers. [Technical log](techlog.md) lists the columns and how the
+events such as restarts, crashes, update errors and devices that went
+missing. It holds no answers. [Technical log](techlog.md) lists the columns and how the
 hub estimates the runtime left; `tools/techlog/techlog.py` turns the files
 into a forecast per use case.
 
@@ -856,7 +857,8 @@ a tap beside the card closes it.
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
 | Mehr: Lautstärke, Helligkeit, Ladeziel | the fields of Alle bedienen for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
-| Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
+| Mehr > Details | runtime, last start and why, free memory, channel, transmit power, mesh hops, firmware; "Ereignisse holen" on a Buzzerboard |
+| Mehr > Details > Ereignisse holen | what the device noted about itself, newest first: starts, crashes, battery, its way to the hub, reception, keys pressed (how many, not which), how it was held. The hub also writes it into the [technical log](techlog.md#event-memory). "keine Antwort": out of reach, or firmware from before |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
 | Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |

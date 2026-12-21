@@ -113,6 +113,11 @@ Rules for screens, manuals, slides and pictures:
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
+| Ereignisse, „Ereignisse holen“ | events | `fleet::TraceKind`, `HubUi::Sheet::Events` | what a buzzer noted about itself (starts, battery, way to the hub, reception, keys pressed, how it was held); fetched with the button under Mehr > Details, also in the technical log as `verlauf` (#602) |
+| Weg zum Hub, Wegwechsel | way to the hub, parent change | `failed`, `switches` | the device a buzzer sends through, or the hub itself; a Wegwechsel is a new one |
+| verloren | lost | `failed` | a send of the buzzer that got no ACK; the column Verloren of the technical log counts them |
+| Marke | marker | `marker.set`, `hub mark` | a moment a program notes with a running number, in the technical log and in the bridge's diagnostic file (#604) |
+| liegt still, liegt unruhig, in der Hand, wird getragen, liegt auf der Vorderseite | still, restless, held, carried, face down | `fleet::Rest`; `still`, `restless`, `held`, `carried`, `face-down` | the rest state of a buzzer, provisional until its thresholds are measured (#601); its orientation is the Lage |
 | Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
 

@@ -128,8 +128,8 @@ without a card the hub keeps the newest minutes until one is there.
 
 | Column | Meaning |
 |---|---|
-| Uhrzeit | local time, empty without a clock |
-| Laufzeit s | seconds since the hub started |
+| Uhrzeit | local time, empty without a clock; with the date before it for an event of another day |
+| Laufzeit s | seconds since the hub started; negative for an event of a buzzer from before that |
 | Art | `messung`, `latenz` or an event (below) |
 | Gerät, Nr, MAC | the device's name and number; `anonym` for a device that plays anonymously |
 | Zustand | `dabei`, `bereit`, `lädt`, `Ruhe`, `geparkt`, `Update läuft`, `nicht erreichbar`, `weg` |
@@ -148,6 +148,12 @@ without a card the hub keeps the newest minutes until one is there.
 | Latenz mittel ms, Latenz max ms, Drucke | `latenz` rows only |
 | Firmware | build, 8 hex digits |
 | Text | the event in words |
+| Verloren | `messung` rows: sends without an ACK since the device's row before, from its [radio counters](#radio-counters); empty when the device does not report them |
+| Wegwechsel | `messung` rows: how often it took another parent since its row before |
+
+The last two columns are new with the event memory. A file that an older
+firmware began that day keeps its header without them; `techlog.py` reads
+both.
 
 ### Rows
 
@@ -156,18 +162,84 @@ without a card the hub keeps the newest minutes until one is there.
   `Weg unbekannt`): mean and highest time from a press to its arrival at the
   bridge, and the number of presses. The rows name no device.
 - Events, at once: `hub` (hub started, reset reason, firmware), `absturz`
-  (S3 hub after a panic: reason, core and PC, then the backtrace, 8
-  addresses a row; decode them with `xtensa-esp32s3-elf-addr2line -pfiaC -e
-  firmware.elf` of the same build), `sitzung`
+  (a hub or a buzzer after a panic: reason and PC, on a hub also the core,
+  then the backtrace, 8 addresses a row, see [Crashes](#crashes)), `sitzung`
   (started, ended), `konsole` (connected, disconnected), `funk` (session
   channel), `neu`, `weg`, `zurück`, `zustand`, `neustart` (uptime went back,
   with the reset reason), `update` (firmware changed, update error such as
   `rolled_back`), `fehler` (charger error bits changed), `problem` (the
   device's [help key](hub.md#help-key) was pressed, with its running
-  number).
+  number), `marke` (a program on the cable set a marker, with its running
+  number and its label, [`marker.set`](buzzer-api/commands.md#markerset)).
+- `verlauf`: the [event memory](#event-memory) of a buzzer, one row that says
+  where it comes from ("Letzte 60 s vor Hilfe-Taste Nr. 3, 14 Ereignisse",
+  "Ereignisse geholt, 96"), then one row per event. `Uhrzeit` and
+  `Laufzeit s` are those of the event, so these rows stand after later ones;
+  `techlog.py --ereignisse` puts everything in order.
 
 The log holds no answers. The latency rows are sums over all devices of a
 depth.
+
+## Event memory
+
+A buzzer keeps its last 120 events in RTC memory (984 bytes,
+`src/fleet/Trace.h`). They survive a software restart and a panic, not a
+power cut. It never sends them on its own, only
+
+- when someone fetches them at a hub: tap the device, Mehr > Details >
+  "Ereignisse holen" ([hub.md](hub.md#devices)), or a program with fleet
+  op `trace` ([USB link](usb-link.md#fleet-bridge));
+- once with a press of the help key: the last 60 s.
+
+| Event | What it holds |
+|---|---|
+| Start | the reset reason; after a panic the reason, PC and backtrace |
+| Akku | the lowest voltage of the minute, percent, whether on USB power |
+| Weg zum Hub | the new parent and how well it is heard |
+| Funk | per minute: sends without an ACK, frames sent again, reception of the parent, channel |
+| Tasten | presses per second, without which key |
+| Lage, Gerät | the orientation, and the rest state (provisional, see below) |
+| Hilfe-Taste | the running number of the press |
+
+Battery and radio events go in when they say something new, at least every
+10 minutes. In an anonymous round, and on a device that plays anonymously,
+only starts, battery, way and radio go in; a device in such a round sends
+only those, also the ones from before the round.
+
+A buzzer with firmware before the event memory does not answer; the hub says
+"keine Antwort". A Tutor-Hub gets answers only from devices near it.
+
+### Crashes
+
+After a panic the row `absturz` holds the reason and the program counter,
+the next rows the backtrace. Decode the addresses with the `firmware.elf` of
+the same build (column Firmware):
+
+| Device | Command |
+|---|---|
+| S3 hub | `xtensa-esp32s3-elf-addr2line -pfiaC -e firmware.elf 0x…` |
+| Buzzer, C5 hub | `riscv32-esp-elf-addr2line -pfiaC -e firmware.elf 0x…` |
+
+On a buzzer and the C5 hub the first address of the backtrace is the stack
+pointer; the others are the code addresses found on the stack, old ones
+among them.
+
+### Radio counters
+
+`FleetStatus` and `QuizStatus` carry four more bytes at the end
+(`src/fleet/DiagReport.h`): the rest state, the number of parent changes and
+the number of sends without an ACK since the device started. A status that a
+relay with release 1.0 passes on arrives without them; the columns stay
+empty then.
+
+### Rest state
+
+What the buzzer does while nobody presses a key: `liegt still`, `liegt
+unruhig`, `in der Hand`, `wird getragen`, `liegt auf der Vorderseite`. It is
+provisional: every threshold in `src/fleet/Rest.h` is an estimate until
+recordings of real situations exist. Record them with
+[`test motion`](usb-link.md#motion-recording). It reads no sensor more often
+than before and sends no frame of its own.
 
 ## Forecast per use case
 
@@ -180,4 +252,13 @@ session, outside a session, dimmed, standby), the learned capacity, and the
 hours a full charge lasts for each charge target in three cases: a quiz
 evening (1 h idle, 4 h session), a workshop day (3 h rounds, 6 h session
 between them, dimmed half of it) and two workshop days without charging.
-Devices without enough data use the fleet's means.
+Devices without enough data use the fleet's means. Below that it says how
+many sends were lost, how often the way to the hub changed, and how often
+the device restarted, crashed and called for help.
+
+```
+python3 tools/techlog/techlog.py --ereignisse /Volumes/HUB/technik/*.csv
+```
+
+prints every event of the files in the order it happened, the event memories
+of the buzzers sorted in between.
