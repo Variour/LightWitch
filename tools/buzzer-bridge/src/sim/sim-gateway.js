@@ -183,7 +183,7 @@ export class SimGateway extends Emitter {
     const stood = this._now() - this.pausedAt;
     this.pausedAt = null;
     const r = this.round;
-    if (r?.openAt != null && r.closedAtMs === null) r.openAt += stood;
+    if (typeof r?.openAt === 'number' && r.closedAtMs === null) r.openAt += stood;
     if (r) r.answerAt += stood;
     for (const fn of this.held.splice(0)) this._later(fn, this._delay() / 2);
   }
