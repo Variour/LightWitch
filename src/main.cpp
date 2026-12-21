@@ -56,6 +56,7 @@
 #include "core/CoreManager.h"
 #include "fleet/DeepSleep.h"
 #include "fleet/FleetManager.h"
+#include "fleet/WifiStore.h"
 #include "game/GameManager.h"
 #include "mesh/MeshLink.h"
 #include "mesh/MeshRoute.h"
@@ -169,6 +170,7 @@ static meshnet::MeshLink meshLink;
 static meshnet::LinkChain linkChain;
 // Core frames, the network key and pairing (src/core/, docs/protocol.md).
 static core::Manager* coreManager = nullptr;  // makeLarge()
+static fleet::WifiStore wifiStore;            // the WiFi list from the hub
 static meshnet::LinkChain coreLinkChain;      // core, then mesh
 static LedDriver* meshTestLed = nullptr;      // the Buzzerboard's game::kLedCount LEDs
 static bool meshTestShown = false;
@@ -725,6 +727,36 @@ static void setupHubSeek() {
     io.wifiAlone = []() { return !fleetManager.radioInactive() && wifiElection.tryConnect(); };
     channelMgr.setGame(FEATURE_DISPLAY != 0, io);
 }
+
+// The WiFi list every device has from the hub (src/fleet/WifiStore.h), and
+// how a round over the stored networks ended, for the FleetStatus.
+static void setupWifiStore() {
+    fleet::WifiStore::Io io;
+    io.send = [](uint8_t flags, const uint8_t* body, size_t len) {
+        return coreManager->sendWifi(flags, body, len);
+    };
+    io.session = []() {
+#if FEATURE_DISPLAY
+        if (hubView.session) return true;  // also the main hub's, on a tutor hub
+#endif
+        return gameSession.radioQuiet();
+    };
+    io.busy = []() {
+        const Updater::State upd = Updater::status().state;
+        return wifiElection.isAttempting() || wifiElection.holding() ||
+               fleetManager.updateRunning() ||
+               (upd != Updater::State::Idle && upd != Updater::State::Error);
+    };
+    io.hub = FEATURE_DISPLAY != 0;
+    wifiStore.begin(io);
+    wifiElection.setOnEnd([](WifiConnectAttempt::End end) {
+        using End = WifiConnectAttempt::End;
+        if (end == End::None) return;
+        wifiStore.noteTry(end == End::Connected  ? fleet::WifiState::Connected
+                          : end == End::NotFound ? fleet::WifiState::NotFound
+                                                 : fleet::WifiState::Refused);
+    });
+}
 #endif
 
 // mDNS under the host name from the device name (src/config/HostName.h).
@@ -1175,9 +1207,13 @@ void setup() {
         cio.hub = [](uint32_t origin, const core::HubBody& b, bool sealed) {
             channelMgr.onHub(origin, b.channel, b.flags, sealed);
         };
+        cio.wifi = [](uint32_t origin, bool up, const uint8_t* body, size_t len) {
+            wifiStore.onFrame(origin, up, body, len, millis());
+        };
         uint8_t mac[6];
         WiFi.macAddress(mac);
         coreManager->begin(&mesh, cio, mac, millis());
+        setupWifiStore();
     }
     mesh.setOnCore([](const uint8_t* mac, bool toMe, const core::Received& r, int8_t rssi) {
         coreManager->push(mac, toMe, r, rssi);
@@ -1348,6 +1384,8 @@ void setup() {
         });
     };
 #endif
+    fio.wifiTag = []() { return wifiStore.tag(); };
+    fio.wifiState = []() { return wifiStore.state(); };
     fleetManager.begin(fio, &power, &battery, &gameSession, &mesh, &wifiElection, fleetChargingBoot,
                        millis());
     fleetManager.updateAfterRestart(_updateOnTrial, _updateRolledBack, millis());
@@ -2232,6 +2270,7 @@ void loop() {
     fleetManager.tick(now);
     // Core messages, the key offer and pairing (src/core/).
     coreManager->tick(now);
+    wifiStore.tick(now);
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
                          fleetManager.chargingMode());
