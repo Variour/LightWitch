@@ -53,8 +53,8 @@ class HubDevices {
         _serveStandards(v, now);
     }
 
-    // A member's volume and brightness from its session status
-    // (game::Bridge::setSettingsFn).
+    // A member's volume, brightness and vibration level from its session
+    // status (game::Bridge::setSettingsFn).
     void noteSettings(const uint8_t* mac, const fleet::SettingsReport& r) {
         if (!_seen) return;
         SetSeen* e = nullptr;
@@ -227,6 +227,7 @@ class HubDevices {
         v.allVolume = _std.value(HubStandards::kVolume);
         v.allBright = _std.value(HubStandards::kBright);
         v.allCharge = _std.value(HubStandards::kCharge);
+        v.allVibe = _std.value(HubStandards::kVibe);
         v.shortCount = 0;
         uint16_t fleetMa = _energy.fleetSessionMa();
         const game::Bridge::RoundModel& r = b.roundModel();
@@ -484,7 +485,8 @@ class HubDevices {
     HubStandards _std;
     HubStandards::Dev* _stdScratch = nullptr;  // HubView::kMaxDevs, PSRAM
     HubStandards::Send* _stdSend = nullptr;    // kSends, PSRAM
-    // The members' volume and brightness (noteSettings), PSRAM.
+    // The members' volume, brightness and vibration level (noteSettings),
+    // PSRAM.
     struct SetSeen {
         uint8_t mac[6];
         fleet::SettingsReport r;
@@ -685,6 +687,8 @@ class HubDevices {
 
     // ── Standards ────────────────────────────────────────────────────────────
     using Dev = HubStandards::Dev;
+    // Keys "std2" and "devs2" since Vibration; "std" and "devs" (three
+    // kinds) are read once and left for an older firmware.
     static constexpr const char* kStdNs = "hubstd";
     static constexpr uint32_t kStdCheckMs = 1000;    // latecomers looked for
     static constexpr uint32_t kRecsStoreMs = 10000;  // records stored after a change
@@ -699,6 +703,7 @@ class HubDevices {
     static fleet::Op _stdOp(uint8_t kind) {
         return kind == HubStandards::kVolume   ? fleet::Op::Volume
                : kind == HubStandards::kBright ? fleet::Op::Brightness
+               : kind == HubStandards::kVibe   ? fleet::Op::Vibration
                                                : fleet::Op::Charge;
     }
 
@@ -737,24 +742,42 @@ class HubDevices {
         _std.begin((HubStandards::Rec*)r, (uint32_t*)t);
         Preferences p;
         if (!p.begin(kStdNs, true)) return;
+        // Since Vibration std2/devs2; a hub with only std/devs takes those
+        // over (HubStandards::loadV1) and stores them anew.
+        const bool v2 = p.isKey("std2") || p.isKey("devs2");
+        const char* stdKey = v2 ? "std2" : "std";
+        const char* devsKey = v2 ? "devs2" : "devs";
+        const size_t recSize = v2 ? sizeof(HubStandards::Rec) : sizeof(HubStandards::RecV1);
         HubStandards::Saved saved{};
-        const bool hasStd = p.getBytesLength("std") == sizeof(saved) &&
-                            p.getBytes("std", &saved, sizeof(saved)) == sizeof(saved);
-        size_t len = p.getBytesLength("devs");
+        const size_t stdLen = p.getBytesLength(stdKey);
+        const bool hasStd =
+            stdLen && stdLen <= sizeof(saved) && p.getBytes(stdKey, &saved, stdLen) == stdLen;
+        size_t len = p.getBytesLength(devsKey);
         uint8_t n = 0;
-        HubStandards::Rec* buf = nullptr;
-        if (r && len && len % sizeof(HubStandards::Rec) == 0 && len <= recs) {
-            buf = (HubStandards::Rec*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if (!buf) buf = (HubStandards::Rec*)malloc(len);
-            if (buf && p.getBytes("devs", buf, len) == len)
-                n = (uint8_t)(len / sizeof(HubStandards::Rec));
+        uint8_t* buf = nullptr;
+        if (r && len && len % recSize == 0 && len <= recSize * HubStandards::kMaxDevs) {
+            buf = (uint8_t*)heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!buf) buf = (uint8_t*)malloc(len);
+            if (buf && p.getBytes(devsKey, buf, len) == len) n = (uint8_t)(len / recSize);
         }
         p.end();
-        _std.load(hasStd ? &saved : nullptr, buf, n);
+        const bool takeOver = !v2 && (hasStd || n);
+        if (v2)
+            _std.load(hasStd && stdLen == sizeof(saved) ? &saved : nullptr,
+                      (const HubStandards::Rec*)buf, n);
+        else
+            _std.loadV1(hasStd ? &saved : nullptr, hasStd ? stdLen : 0, n ? buf : nullptr,
+                        n ? len : 0);
         free(buf);
-        Logger::i("[hub] standards: volume %u, brightness step %u, charge %u, %u devices",
-                  _std.value(HubStandards::kVolume), _std.value(HubStandards::kBright),
-                  _std.value(HubStandards::kCharge), n);
+        // Taken over: both in the new layout at once, so a restart finds
+        // them together.
+        if (takeOver) _storeStandards(0, true);
+        Logger::i(
+            "[hub] standards%s: volume %u, brightness step %u, charge %u, vibration %u, "
+            "%u devices",
+            takeOver ? " (taken over)" : "", _std.value(HubStandards::kVolume),
+            _std.value(HubStandards::kBright), _std.value(HubStandards::kCharge),
+            _std.value(HubStandards::kVibe), n);
     }
 
     // The standards at once; the records kRecsStoreMs after their last
@@ -772,11 +795,13 @@ class HubDevices {
         bool ok = true;
         if (std) {
             const HubStandards::Saved& s = _std.saved();
-            ok = p.putBytes("std", &s, sizeof(s)) == sizeof(s);
+            ok = p.putBytes("std2", &s, sizeof(s)) == sizeof(s);
         }
         if (recs && _std.recs()) {
             const size_t len = sizeof(HubStandards::Rec) * _std.recCount();
-            ok = (len ? p.putBytes("devs", _std.recs(), len) == len : p.remove("devs")) && ok;
+            ok = (len ? p.putBytes("devs2", _std.recs(), len) == len
+                      : !p.isKey("devs2") || p.remove("devs2")) &&
+                 ok;
             _recsDirtyAt = 0;
         }
         p.end();
@@ -798,8 +823,10 @@ class HubDevices {
             d.parked = h.state == HubDev::State::Parked;
             d.reported = h.setFlags & fleet::kSetKnown;
             d.piezo = h.setFlags & fleet::kSetPiezo;
+            d.vibe = h.setFlags & fleet::kSetVibe;
             d.volume = h.volume;
             d.bright = h.bright;
+            d.vibeLevel = fleet::vibeLevel(h.setFlags);
             d.battery = h.battery != fleet::kNoBattery;
             d.chargeTarget = h.chargeTarget;
             d.fullStoreMin = h.fullStoreMin;

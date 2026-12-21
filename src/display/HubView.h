@@ -110,7 +110,7 @@ struct HubDev {
     uint8_t help;
     // Volume 0-10 and light 0's brightness 0-255 as the device reports them
     // (owner, 2026-12-17, fleet::SettingsReport); setFlags fleet::kSet*, 0 =
-    // not reported yet.
+    // not reported yet, with the vibration level (fleet::vibeLevel).
     uint8_t setFlags;
     uint8_t volume;
     uint8_t bright;
@@ -295,10 +295,12 @@ struct HubView {
     // HubStandards): sent to every device in reach and kept there; devices
     // that come later get them too. volume 0-10 (sound::kVolumeMax), bright a
     // step of fleet::kBrightnessSteps, charge 0 80 %, 1 voll, 2 nach
-    // Einsatzzeit (needMin).
+    // Einsatzzeit (needMin), vibe 0 Aus, 1 Leicht, 2 Mittel, 3 Stark
+    // (owner, 2026-12-21).
     uint8_t allVolume = 2;
     uint8_t allBright = 2;
     uint8_t allCharge = 0;
+    uint8_t allVibe = 2;
     // The hub's running round: its HubPreset (0xFF = not the hub's) and
     // whether it asks for the right answer (Quizfrage; else an Abstimmung).
     // hubOnly: correct is set at the hub only, the buzzers did not get it.
@@ -792,7 +794,8 @@ struct HubCmd {
         // Weiter or Stellen: the flow's first step starts and leaves it.
         PlanGo,
         // A standard of Alle Geräte (HubView all*): a: 0 Lautstärke, 1
-        // Helligkeit, 2 Ladeziel; b: its value.
+        // Helligkeit, 2 Ladeziel, 3 Vibration (HubStandards kinds); b: its
+        // value.
         AllSet,
         // The same for one device (Gerät > Mehr): mac; a, b as AllSet
         // (Ladeziel 0 or 1).

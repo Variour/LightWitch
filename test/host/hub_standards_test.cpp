@@ -1,9 +1,12 @@
 // Host test of the standards of Alle Geräte (src/display/HubStandards.h):
 // a standard counts as got by the devices in reach, latecomers get it once,
 // a value for one device holds until the next standard, Ladeziel nach
-// Einsatzzeit picks 80 % or voll per device, and a restart keeps all.
+// Einsatzzeit picks 80 % or voll per device, Vibration goes only to devices
+// with the motor's driver, a restart keeps all, and what a hub stored
+// before Vibration is taken over.
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "display/HubStandards.h"
 
@@ -196,12 +199,57 @@ void chargeByEventTime() {
     assert(due(s, d, 3, 300000, out) == 0);
 }
 
+void vibrationToDevicesWithDriver() {
+    HubStandards s;
+    s.begin(gRecs, gRun);
+    // From the factory: Mittel, not set.
+    assert(s.value(HubStandards::kVibe) == 2 && !s.isSet(HubStandards::kVibe));
+    assert(!HubStandards::valid(HubStandards::kVibe, 4));
+    Mac a = mac(20), b = mac(21), c = mac(22), e = mac(23);
+    HubStandards::Dev d[4] = {dev(a), dev(b), dev(c), dev(e)};
+    d[0].vibe = true;  // a: with the driver, Mittel
+    d[0].vibeLevel = 2;
+    d[1].vibe = true;  // b: with the driver, out of reach
+    d[1].vibeLevel = 2;
+    d[1].reach = false;
+    d[2].reported = false;  // c: older firmware, knows no vibration
+    d[2].piezo = false;
+    // e: reports, without the driver (rev 1)
+    assert(!s.setAll(HubStandards::kVibe, 4, d, 4));
+    assert(s.setAll(HubStandards::kVibe, 3, d, 4));
+    assert(s.value(HubStandards::kVibe) == 3 && s.isSet(HubStandards::kVibe));
+    d[0].vibeLevel = 3;  // a took the broadcast
+    HubStandards::Send out[4];
+    assert(due(s, d, 4, 1000, out) == 0);
+    // b comes: it gets Stark, aimed at it, with the level as argument.
+    d[1].reach = true;
+    assert(due(s, d, 4, 2000, out) == 1);
+    assert(out[0].kind == HubStandards::kVibe && out[0].arg == 3 && out[0].count == 1);
+    assert(memcmp(out[0].macs[0], b.b, 6) == 0);
+    d[1].vibeLevel = 3;
+    assert(due(s, d, 4, 30000, out) == 0);
+    // In a session and parked it still reaches the devices (like volume).
+    assert(HubStandards::reaches(HubStandards::kVibe, d[0]));
+    d[0].session = true;
+    d[0].parked = true;
+    assert(HubStandards::reaches(HubStandards::kVibe, d[0]));
+    assert(!HubStandards::reaches(HubStandards::kVibe, d[2]));
+    assert(!HubStandards::reaches(HubStandards::kVibe, d[3]));
+    // One device Aus: kept until the next standard.
+    assert(s.setOne(a.b, HubStandards::kVibe, 0) && s.own(a.b, HubStandards::kVibe));
+    d[0].vibeLevel = 0;
+    assert(due(s, d, 4, 60000, out) == 0);
+    assert(s.setAll(HubStandards::kVibe, 1, d, 4));
+    assert(!s.own(a.b, HubStandards::kVibe));
+}
+
 void restartKeepsAll() {
     HubStandards s;
     s.begin(gRecs, gRun);
     Mac a = mac(12);
     HubStandards::Dev d = dev(a);
     s.setAll(HubStandards::kVolume, 5, &d, 1);
+    s.setAll(HubStandards::kVibe, 1, &d, 1);
     s.setNeed(240);
     assert(s.takeStdDirty() && s.takeRecsDirty());
     HubStandards::Saved saved = s.saved();
@@ -215,10 +263,70 @@ void restartKeepsAll() {
     t.begin(recs2, run2);
     t.load(&saved, recs, n);
     assert(t.value(HubStandards::kVolume) == 5 && t.isSet(HubStandards::kVolume));
+    assert(t.value(HubStandards::kVibe) == 1 && t.isSet(HubStandards::kVibe));
     assert(!t.isSet(HubStandards::kBright) && t.needMin() == 240);
     d.volume = 9;  // changed at the device: the hub served it before
     HubStandards::Send out[4];
     assert(t.due(&d, 1, 1000, out, 4) == 0);
+}
+
+// What a hub stored before Vibration (three kinds): values, generations,
+// Einsatzzeit and the records come over, Vibration starts unset with
+// Mittel, and both are marked to be stored in the new layout.
+void takeOverBeforeVibration() {
+    HubStandards::SavedV1 o{};
+    o.magic = HubStandards::kMagicV1;
+    o.value[HubStandards::kVolume] = 4;
+    o.value[HubStandards::kBright] = 3;
+    o.value[HubStandards::kCharge] = HubStandards::kChargeFull;
+    o.gen[HubStandards::kVolume] = 5;
+    o.gen[HubStandards::kCharge] = 2;
+    o.needMin = 120;
+    Mac a = mac(40), b = mac(41);
+    HubStandards::RecV1 r[2] = {};
+    memcpy(r[0].mac, a.b, 6);
+    r[0].got[HubStandards::kVolume] = 5;
+    r[0].got[HubStandards::kCharge] = 2;
+    memcpy(r[1].mac, b.b, 6);
+    r[1].got[HubStandards::kVolume] = 5;
+    r[1].own = 1u << HubStandards::kVolume;
+
+    HubStandards s;
+    s.begin(gRecs, gRun);
+    s.loadV1(&o, sizeof(o), r, sizeof(r));
+    assert(s.value(HubStandards::kVolume) == 4 && s.isSet(HubStandards::kVolume));
+    assert(s.value(HubStandards::kBright) == 3 && !s.isSet(HubStandards::kBright));
+    assert(s.value(HubStandards::kCharge) == HubStandards::kChargeFull);
+    assert(s.isSet(HubStandards::kCharge) && s.needMin() == 120);
+    assert(s.value(HubStandards::kVibe) == 2 && !s.isSet(HubStandards::kVibe));
+    assert(s.recCount() == 2);
+    assert(!s.own(a.b, HubStandards::kVolume) && s.own(b.b, HubStandards::kVolume));
+    assert(s.takeStdDirty() && s.takeRecsDirty());
+    // The records hold: a got the volume before, so changed at the device
+    // it stays as it is.
+    HubStandards::Dev d = dev(a);
+    d.volume = 9;
+    HubStandards::Send out[4];
+    assert(due(s, &d, 1, 1000, out) == 0);
+    // A new standard serves both again.
+    HubStandards::Dev two[2] = {dev(a), dev(b)};
+    two[0].reach = two[1].reach = false;
+    assert(s.setAll(HubStandards::kVolume, 7, two, 2));
+    two[0].reach = two[1].reach = true;
+    assert(due(s, two, 2, 2000, out) == 1 && out[0].count == 2 && out[0].arg == 7);
+
+    // Another magic or length: nothing taken, nothing to store.
+    HubStandards t;
+    t.begin(gRecs, gRun);
+    o.magic = 0x50;
+    t.loadV1(&o, sizeof(o), nullptr, 0);
+    assert(!t.isSet(HubStandards::kVolume) &&
+           t.value(HubStandards::kVolume) == sound::kVolumeDefault);
+    assert(!t.takeStdDirty() && !t.takeRecsDirty());
+    o.magic = HubStandards::kMagicV1;
+    t.loadV1(&o, sizeof(o) - 1, r, sizeof(r) - 1);
+    assert(!t.isSet(HubStandards::kVolume) && t.recCount() == 0);
+    assert(!t.takeStdDirty() && !t.takeRecsDirty());
 }
 
 void manyDevices() {
@@ -252,7 +360,9 @@ int main() {
     ownValueUntilNextStandard();
     reachRules();
     chargeByEventTime();
+    vibrationToDevicesWithDriver();
     restartKeepsAll();
+    takeOverBeforeVibration();
     manyDevices();
     printf("hub_standards_test: ok\n");
     return 0;
