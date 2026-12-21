@@ -283,11 +283,69 @@ int main() {
         vt = own;
         t.sync.fillView(vt, now);
         assert(vt.presenter.stage == display::PresenterStage::Resolved && !vt.presenter.judge);
+        // Who got which Urteil, and the earlier round corrected last (#589).
+        va.order[0] = 1;
+        va.order[1] = 3;
+        va.order[2] = 2;
+        va.orderCount = 3;
+        va.verdicts[0] = (uint8_t)display::Verdict::Wrong;
+        va.verdicts[2] = (uint8_t)display::Verdict::Right;
+        va.judged = true;
+        va.fix.round = 4;
+        va.fix.rights = 1u << 1;
+        va.fix.struck = true;
+        va.fix.verdicts = 0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.judged && vt.verdicts[0] == (uint8_t)display::Verdict::Wrong);
+        assert(vt.verdicts[1] == (uint8_t)display::Verdict::Open);
+        assert(vt.verdicts[2] == (uint8_t)display::Verdict::Right);
+        assert(vt.fix.round == 4 && vt.fix.rights == 1u << 1 && vt.fix.struck);
+        assert(display::presenterDo(vt.presenter, game::Key::Enter) ==
+               display::PresenterDo::RateBack);
+        // A main hub of release 1.0 sends the frame without these fields: the
+        // winner alone has an Urteil, no earlier round is corrected.
+        {
+            std::vector<uint8_t> f;
+            for (uint32_t i = 0; i < 60 && f.empty(); i++) {
+                now += 50;
+                a.sync.tick(va, false, now);
+                for (const Frame& fr : a.out)
+                    if (((const game::HubSyncHead*)fr.d.data())->kind ==
+                        (uint8_t)game::HubSyncKind::State)
+                        f = fr.d;
+                a.out.clear();
+            }
+            assert(f.size() == sizeof(game::HubStateMsg));
+            f.resize(game::kHubStateBaseLen);
+            assert(game::quizFrameLenOk(f.data(), f.size()));
+            assert(!game::quizFrameLenOk(f.data(), f.size() - 1));
+            t.sync.onFrame(f.data(), f.size(), now);
+            vt = own;
+            t.sync.fillView(vt, now);
+            assert(vt.type == game::RoundType::Race && vt.winner == 2);
+            assert(vt.verdicts[0] == (uint8_t)display::Verdict::Open && !vt.judged);
+            assert(vt.verdicts[2] == (uint8_t)display::Verdict::Right);
+            assert(vt.fix.round == 0 && !vt.fix.struck);
+        }
         va = keep;
         run({&a, &t}, {&va, &vt}, 1500);
         vt = own;
         t.sync.fillView(vt, now);
         assert(vt.type == game::RoundType::Choice && vt.phase == game::Phase::Open);
+        assert(!vt.judged && vt.fix.round == 0);
+    }
+    // The last preset the frame has room for: the Skala 0 bis 10 (#587).
+    {
+        const HubView keep = va;
+        va.presenter.offer = (uint8_t)display::HubPreset::Scale0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.presenter.offer == (uint8_t)display::HubPreset::Scale0);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
     }
     // Mehrere richtige: the marks, then the right answers, as masks.
     {

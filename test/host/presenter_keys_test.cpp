@@ -141,7 +141,8 @@ void closedAndResolved() {
 }
 
 // Schnellrunde, "Ist Wal richtig?" (owner, 2026-12-18): Oben Ja, Unten Nein;
-// Buzz waits for the verdict, Mitte opens again.
+// Buzz waits for the verdict, Mitte opens again, after an Urteil it takes that
+// one back first (#589).
 void judge() {
     PresenterCtx r;
     r.stage = PresenterStage::Closed;
@@ -161,6 +162,18 @@ void judge() {
     r.judge = false;
     assert(presenterDo(r, Key::Up) == D::None);
     assert(presenterDo(r, Key::Buzz) == D::Weiter);
+
+    r.judged = true;
+    assert(presenterDo(r, Key::Enter) == D::RateBack);
+    r.judge = true;
+    assert(presenterDo(r, Key::Enter) == D::RateBack);
+    assert(presenterDo(r, Key::Down) == D::RateWrong);
+    r.stage = PresenterStage::Resolved;
+    r.judge = false;
+    assert(presenterDo(r, Key::Enter) == D::RateBack);
+    assert(presenterDo(r, Key::Buzz) == D::Weiter);
+    assert(presenterHints(r, false, h) == 2);
+    assert(h[0].does == D::Weiter && h[1].does == D::RateBack);
     puts("judge ok");
 }
 
