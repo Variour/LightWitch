@@ -66,6 +66,21 @@ static constexpr const char* kUpdateErrorNames[] = {
 static constexpr uint8_t kUpdateErrorCount =
     sizeof(kUpdateErrorNames) / sizeof(kUpdateErrorNames[0]);
 
+// How the device's last try to join a stored WiFi network ended (LightWitch
+// #585). A new list starts at Unknown.
+enum class WifiState : uint8_t {
+    Unknown = 0,  // not tried yet
+    Connected = 1,
+    NotFound = 2,  // no stored network heard
+    Refused = 3,   // heard, but it did not let the device in: wrong password
+    // Heard on 5 GHz only. For devices whose radio can look there; the
+    // firmware does not report it yet.
+    Only5Ghz = 4,
+};
+static constexpr const char* kWifiStateNames[] = {"unknown", "connected", "not_found", "refused",
+                                                  "only_5ghz"};
+static constexpr uint8_t kWifiStateCount = sizeof(kWifiStateNames) / sizeof(kWifiStateNames[0]);
+
 // What the update result display shows (FleetRender.h): a new firmware runs
 // (after its restart), the requested build ran already, or the update failed.
 enum class UpdateResult : uint8_t { None = 0, Installed = 1, Current = 2, Failed = 3 };

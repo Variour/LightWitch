@@ -143,7 +143,10 @@ struct __attribute__((packed)) FleetUpMsg {
     int8_t rssi;                   // the status as the origin's parent received it
     fleet::FleetStatusMsg status;  // the status as the device sent it
 };
-static_assert(sizeof(FleetUpMsg) == 46, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 48, "FleetUpMsg layout");
+// What comes before the status; the status is as long as the device sent it.
+static constexpr size_t kFleetUpHeadLen = offsetof(FleetUpMsg, status);
+static_assert(kFleetUpHeadLen + fleet::kStatusLen10 == 46, "FleetUpMsg of protocol 1.0");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
@@ -157,7 +160,7 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len >= sizeof(FleetUpMsg) &&
+            return len >= kFleetUpHeadLen + fleet::kStatusLen10 &&
                    d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len >= sizeof(TraceMsg);
@@ -929,40 +932,39 @@ class Router {
     // parent passes it on toward the root, with the MAC.
     void _onFleetStatus(const Rx& r, uint32_t now) {
         FleetUpMsg m{};
-        memcpy(&m.status, r.data, r.len < sizeof(m.status) ? r.len : sizeof(m.status));
-        uint32_t key = _hashFleet(r.mac, (const uint8_t*)&m.status);
+        size_t len = r.len < sizeof(m.status) ? r.len : sizeof(m.status);
+        memcpy(&m.status, r.data, len);
         if (isRoot()) {
-            _remember(key, now);
+            _firstStatus(r.mac, m.status, len, now);
             return;
         }
-        if (!_forwardsUp(r) || _seenRecently(key, now)) return;
-        _remember(key, now);
+        if (!_forwardsUp(r) || !_firstStatus(r.mac, m.status, len, now)) return;
         m.type = kMsgFleetUp;
         m.ver = kVersion;
         memcpy(m.origin, r.mac, 6);
         m.rssi = r.rssi;
         _relayed++;
         _act(Act::FwdUp, now);
-        _sendUp((const uint8_t*)&m, sizeof(m), now);
+        _sendUp((const uint8_t*)&m, kFleetUpHeadLen + len, now);
     }
 
     void _onFleetUp(const Rx& r, uint32_t now) {
         FleetUpMsg m{};
-        memcpy(&m, r.data, r.len < sizeof(m) ? r.len : sizeof(m));
+        size_t len = r.len < sizeof(m) ? r.len : sizeof(m);
+        memcpy(&m, r.data, len);
         if (memcmp(m.origin, _mac, 6) == 0) return;
-        uint32_t key = _hashFleet(m.origin, (const uint8_t*)&m.status);
-        if (_seenRecently(key, now)) return;
-        _remember(key, now);
+        if (!_firstStatus(m.origin, m.status, len - kFleetUpHeadLen, now)) return;
         if (isRoot()) {
             if (_io.deliverFleet)
-                _io.deliverFleet(m.origin, (const uint8_t*)&m.status, sizeof(m.status), m.rssi);
+                _io.deliverFleet(m.origin, (const uint8_t*)&m.status, len - kFleetUpHeadLen,
+                                 m.rssi);
             return;
         }
         if (!_forwardsUp(r) || m.fwd >= kMaxHops) return;
         m.fwd++;
         _relayed++;
         _act(Act::FwdUp, now);
-        _sendUp((const uint8_t*)&m, sizeof(m), now);
+        _sendUp((const uint8_t*)&m, len, now);
     }
 
     // A FleetCommand; the bridge sends it kCommandRepeats times with one
@@ -1466,10 +1468,19 @@ class Router {
         return h ? h : 1;
     }
 
-    // A FleetStatus with the device it is from, received directly or passed on.
-    static uint32_t _hashFleet(const uint8_t* origin, const uint8_t* status) {
-        uint32_t h = _fnv(_fnv(2166136261u, origin, 6), status, sizeof(fleet::FleetStatusMsg));
-        return h ? h : 1;
+    // True for a FleetStatus not seen yet, with the device it is from,
+    // received directly or passed on. A relay with firmware 1.0 passes only
+    // the fields of 1.0 on: that shorter copy counts as seen as well.
+    bool _firstStatus(const uint8_t* origin, const fleet::FleetStatusMsg& st, size_t len,
+                      uint32_t now) {
+        const uint8_t* d = (const uint8_t*)&st;
+        const uint32_t from = _fnv(2166136261u, origin, 6);
+        const uint32_t base = _fnv(from, d, fleet::kStatusLen10) | 1;
+        const uint32_t all = _fnv(from, d, len) | 1;
+        if (_seenRecently(all, now)) return false;
+        _remember(all, now);
+        if (base != all && !_seenRecently(base, now)) _remember(base, now);
+        return true;
     }
 
     bool _seenRecently(uint32_t key, uint32_t now) const {

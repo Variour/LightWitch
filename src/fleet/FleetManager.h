@@ -102,6 +102,10 @@ class FleetManager {
         std::function<bool(JsonObject reply)> displayBench;
         // `test screen` (FleetLink::Io::displayScreen); unset without a display.
         std::function<bool(game::Link& link, bool info)> displayScreen;
+        // The WiFi list's tag and how its last try ended (WifiStore.h), for
+        // the FleetStatus.
+        uint8_t (*wifiTag)() = nullptr;
+        uint8_t (*wifiState)() = nullptr;
         // Deletes the network key (core::Manager::forget, fleet op Forget).
         std::function<bool(uint32_t now)> forgetNetwork;
         // `test hall`, `hall-cal`, `sound` (FleetLink::Io::hallSound).
@@ -1387,7 +1391,7 @@ class FleetManager {
             fleet::FleetStatusMsg m;
             if (_table.allocated() &&
                 fleet::decodeFleetFrame(f.data, f.len, fleet::kMsgFleetStatus, m))
-                _table.onStatus(f.mac, m, f.rssi, now);
+                _table.onStatus(f.mac, m, f.rssi, now, f.len);
             return;
         }
         if (f.data[0] == fleet::kMsgFleetInfo) {
@@ -1717,6 +1721,8 @@ class FleetManager {
         s.number = _game->number();
         s.help = _help.report(millis());
         s.settings = settingsReport();
+        s.wifiTag = _io.wifiTag ? _io.wifiTag() : 0;
+        s.wifiState = _io.wifiState ? _io.wifiState() : 0;
         return s;
     }
 
@@ -1743,6 +1749,8 @@ class FleetManager {
         m.power = powerReport(now);
         m.help = s.help;
         m.settings = s.settings;
+        m.wifiTag = s.wifiTag;
+        m.wifiState = s.wifiState;
         _mesh->broadcastFleetFrame((const uint8_t*)&m, sizeof(m));
         if (_table.allocated()) _table.onStatus(_mac, m, 0, now);
     }

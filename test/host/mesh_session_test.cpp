@@ -29,7 +29,8 @@ struct Node {
     int x;
     uint16_t session;
     bool root;
-    std::vector<std::vector<uint8_t>> got;  // quiz frames delivered to the game
+    std::vector<std::vector<uint8_t>> got;    // quiz frames delivered to the game
+    std::vector<std::vector<uint8_t>> fleet;  // statuses passed on to this root
 };
 
 struct World {
@@ -66,6 +67,9 @@ struct World {
         };
         io.deliverQuiz = [n](const uint8_t* d, size_t len, int8_t) {
             n->got.push_back(std::vector<uint8_t>(d, d + len));
+        };
+        io.deliverFleet = [n](const uint8_t*, const uint8_t* d, size_t len, int8_t) {
+            n->fleet.push_back(std::vector<uint8_t>(d, d + len));
         };
         io.randomRange = [this](uint32_t lo, uint32_t hi) { return rnd(lo, hi); };
         n->r.begin(io, n->mac, 20, now);
@@ -234,6 +238,45 @@ void beaconNeedsSession() {
     printf("  a beacon needs its session\n");
 }
 
+// A status of firmware 1.0 (36 bytes) and a longer one both reach the root
+// over a relay, each as long as the device sent it. The copy a relay with
+// 1.0 cut to its own length counts as the same status.
+void statusOfEitherLength() {
+    World w;
+    int root = w.add(0, 100, true);
+    int mid = w.add(25, 100, false);
+    int far = w.add(50, 100, false);
+    w.run(20000);
+    assert(w.parentOf(far) == mid);
+    fleet::FleetStatusMsg st{};
+    st.type = fleet::kMsgFleetStatus;
+    st.proto = fleet::kProto;
+    st.battery = 50;
+    st.wifiTag = 0x91;
+    auto send = [&](size_t len) {
+        const uint8_t* b = (const uint8_t*)&st;
+        w.air.push_back({far, -1, std::vector<uint8_t>(b, b + len)});
+        w.run(500);
+    };
+    send(sizeof(st));
+    assert(w.nodes[root]->fleet.size() == 1 && w.nodes[root]->fleet[0].size() == sizeof(st));
+    assert(w.nodes[root]->fleet[0].back() == st.wifiState &&
+           w.nodes[root]->fleet[0][fleet::kStatusLen10] == 0x91);
+    send(fleet::kStatusLen10);
+    assert(w.nodes[root]->fleet.size() == 1);
+    // Only an added field changed: news, also right after the last status.
+    st.wifiTag = 0x92;
+    send(sizeof(st));
+    send(sizeof(st));
+    assert(w.nodes[root]->fleet.size() == 2 &&
+           w.nodes[root]->fleet[1][fleet::kStatusLen10] == 0x92);
+    st.battery = 49;
+    send(fleet::kStatusLen10);
+    assert(w.nodes[root]->fleet.size() == 3 &&
+           w.nodes[root]->fleet[2].size() == fleet::kStatusLen10);
+    printf("  a status of either length goes up as it is\n");
+}
+
 }  // namespace
 
 int main() {
@@ -243,6 +286,7 @@ int main() {
     freeDeviceTakesCheapest();
     framesOfTwoBridges();
     relayOnlyOwnSession();
+    statusOfEitherLength();
     printf("ok\n");
     return 0;
 }

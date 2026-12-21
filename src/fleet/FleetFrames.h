@@ -43,8 +43,18 @@ struct __attribute__((packed)) FleetStatusMsg {
     uint8_t help;
     // Volume and brightness as the device keeps them (SettingsReport.h).
     SettingsReport settings;
+    // The stored WiFi list (LightWitch #585, core/WifiShare.h): the tag of
+    // the list a hub handed out (128-255) or a checksum of the names in a
+    // list from USB or the web UI (1-127); 0: no list or not reported, see
+    // kFlagWifi.
+    uint8_t wifiTag;
+    uint8_t wifiState;  // WifiState of the device's last try
 };
-static_assert(sizeof(FleetStatusMsg) == 36, "FleetStatusMsg layout");
+static_assert(sizeof(FleetStatusMsg) == 38, "FleetStatusMsg layout");
+// The FleetStatus of 1.0 ends before wifiTag; a shorter one is not taken, and
+// what is missing after it counts as not reported.
+static constexpr size_t kStatusLen10 = offsetof(FleetStatusMsg, wifiTag);
+static_assert(kStatusLen10 == 36, "FleetStatusMsg of protocol 1.0");
 
 enum class Op : uint8_t {
     Update = 1,  // arg: Source; pr: PR number for Source::Pr
@@ -178,7 +188,7 @@ inline size_t fleetFrameNeed(const uint8_t* d, size_t len) {
     if (len < 1) return 0;
     switch (d[0]) {
         case kMsgFleetStatus:
-            return sizeof(FleetStatusMsg);
+            return kStatusLen10;
         case kMsgFleetInfo:
             return sizeof(FleetInfoMsg);
         case kMsgFleetCommand: {
