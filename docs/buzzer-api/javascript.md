@@ -203,7 +203,7 @@ Closes the connection; resolves once it is closed.
 | Method | Command |
 |---|---|
 | `hub.openSession({channel, anonymity, ask, admission})` | [`session.open`](commands.md#sessionopen) |
-| `hub.setSession({login, admission, anonymity, ask, review})` | [`session.set`](commands.md#sessionset), e.g. `{login: false}` closes login |
+| `hub.setSession({login, admission, anonymity, ask, review, paused, hold})` | [`session.set`](commands.md#sessionset), e.g. `{login: false}` closes login, `{paused: true}` [pauses](commands.md#pause) |
 | `hub.endSession()` | [`session.end`](commands.md#sessionend); the session is over with `session.state` `active: false` |
 | `hub.setPlayer(n, {number, avatar, operator, kid})` | [`player.set`](commands.md#playerset); `avatar` null takes it away; a role left out stays; rejects with code `taken` if another player has the avatar, `anonymous` for an operator who plays anonymously |
 | `hub.releasePlayer(n)` | [`player.release`](commands.md#playerrelease) |

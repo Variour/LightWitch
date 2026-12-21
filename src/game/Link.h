@@ -1144,7 +1144,7 @@ class Link : public Bridge::Listener {
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
             if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
-            _pauseSent = false;  // a running pause follows (tick)
+            _pauseSent = _bridge->active() && !_bridge->paused();  // the pause follows (tick)
             _bridge->markAllDirty();
             _tallyPending = true;
             if (_ext) _ext->onHello();

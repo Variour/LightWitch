@@ -88,6 +88,8 @@ class SessionTest(BridgeTest):
                 "ask": False,
                 "admission": "auto",
                 "review": False,
+                "paused": False,
+                "pausedBy": None,
                 "fleet": 0,
                 "color": "green",
             },

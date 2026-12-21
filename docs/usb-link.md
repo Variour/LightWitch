@@ -51,7 +51,7 @@ do not.
   for the room colour in the `session` line (see "Room colour"), `"raise"`
   for `raise` in `game round` and the `help` line (see
   "Melden" and "Help key"), `"multi"` for a list in `correct` (see
-  "Several right answers"), and on a hub `"hub"` for the
+  "Several right answers"), `"pause"` for `game pause` (see "Pause"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"` and `"poll"` in `caps` (see "`hub` (hub as bridge)"). Every
   gateway of release 1.0 lists all words but the hub's three; a client
@@ -461,7 +461,7 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the Presenter-Buzzer. Sin
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
-- A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
+- A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key held is the pause (see "Pause") and sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
 - The device shows no round; its keys light for the hub's stages (hub.md, "Presenter-Buzzer"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
@@ -920,6 +920,42 @@ without a choice.
   (Down); the ring glows green (named) or white at Aktiv (anonymous). The
   green ring after the admission shows first, for 2 s.
 
+### Pause (`game pause`)
+
+Owner, 2026-12-21: one pause for the whole session, from the program, the
+hub or the Presenter-Buzzer ([hub.md](hub.md#pause)).
+
+`{"ns":"game","cmd":"pause","id":23,"on":true,"hold":"quer"}` →
+`{"ns":"game","ev":"pause","id":23,"on":true,"by":"program"}`
+
+`{"ns":"game","cmd":"pause","id":24,"on":false}` →
+`{"ns":"game","ev":"pause","id":24,"on":false,"by":"program"}`
+
+- `on` is required (`bad_field`, "on must be a boolean"; `no_session`). The
+  same value again changes nothing; the reply then names who started the
+  running pause.
+- `hold` (optional, `frei`, `waehlen`, `auto`, `hochkant`, `quer` or
+  `liegend`): how a program's game in direct mode is held; the hub shows it
+  on its Pausenblatt. Send it again with `"on":true` when a pause starts at
+  the hub.
+- Every other change comes as a line of its own:
+  `{"ns":"game","ev":"pause","on":true,"by":"hub"}`. `by` is `program`, `hub`
+  or `presenter`, left out when a new round ended the pause. After
+  `link hello` the line follows the session line.
+- The Presenter-Buzzer starts and ends it with the centre key held for 1 s;
+  while it runs, its big button ends it and every other key rests. The
+  console gets no `teacher` line for these presses.
+- The round stands still: `sinceOpenMs`, the answer time and the times in
+  `value` lines leave the pause out. A press from before the pause that
+  arrives later counts, a press in the pause does not.
+- The devices show the keys of the round at Grund and a held key at
+  Highlight, and send `live` lines for held keys and orientation as in an
+  open login. A device in direct mode goes on sending its lines; the
+  program holds its game.
+- A new round (any type but `idle`) and the end of the session end the
+  pause.
+- On the radio: `QuizState` `flags2` bit 4.
+
 ### Answer review (`game review`)
 
 `{"ns":"game","cmd":"review","id":21,"on":true}` →
@@ -1266,7 +1302,7 @@ Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
 in its reply to `link hello` as `caps`; the bridge reports them as
 `gateway.features` (docs/buzzer-api/).
 
-`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
+`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise","pause"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
 
 Every gateway of release 1.0 lists all these words; a hub adds `hub`,
 `settings` and `poll`. The bridge uses a gateway only when its hello names
