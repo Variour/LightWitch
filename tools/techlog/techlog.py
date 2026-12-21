@@ -3,11 +3,16 @@
 
 Reads the hub's /technik/*.csv files and prints per device the mean
 battery current per mode, the learned capacity, and for each use case how
-much of a full charge it takes with the store and the event charge target.
+much of a full charge it takes with the store and the event charge target,
+and how often it lost its way to the hub, restarted and called for help.
+With --ereignisse it prints every event in the order it happened, the
+buzzers' own event memories among them.
 
     python3 tools/techlog/techlog.py /Volumes/HUB/technik/*.csv
+    python3 tools/techlog/techlog.py --ereignisse /Volumes/HUB/technik/*.csv
 """
 import csv
+import os
 import sys
 from collections import defaultdict
 
@@ -47,6 +52,12 @@ CASES = [
 ]
 
 
+# The columns at the end of the minute rows (firmware with an event memory).
+RADIO = ("Verloren", "Wegwechsel")
+# The events counted per device, and how the overview names them.
+COUNTED = {"neustart": "Neustarts", "absturz": "Abstürze", "problem": "Hilfe-Taste"}
+
+
 def mode_of(words):
     w = set(words.split())
     if "USB" in w or "USB-Daten" in w:
@@ -68,32 +79,47 @@ def num(s):
         return None
 
 
+def rows(path):
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f, delimiter=";"):
+            # A file begun by an older firmware lacks these two in its header.
+            extra = row.pop(None, None) or []
+            for name, value in zip(RADIO, extra):
+                row[name] = value
+            yield row
+
+
 def read(paths):
-    # per device: mode -> [mA * s, s]; capacity; name
+    # per device: mode -> [mA * s, s]; capacity; name; radio: lost sends,
+    # parent changes and the minutes with both
     dev = defaultdict(lambda: {"sum": defaultdict(lambda: [0.0, 0.0]), "cap": None,
-                               "name": "", "levels": set()})
+                               "name": "", "levels": set(), "radio": [0, 0, 0]})
     for path in paths:
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            for row in csv.DictReader(f, delimiter=";"):
-                if row.get("Art") != "messung":
-                    continue
-                mac = row.get("MAC") or ""
-                if not mac:
-                    continue
-                d = dev[mac]
-                d["name"] = row.get("Gerät") or d["name"]
-                cap = num(row.get("Kapazität mAh"))
-                if cap:
-                    d["cap"] = cap
-                ma, span = num(row.get("Strom mA")), num(row.get("Spanne s"))
-                mode = mode_of(row.get("Modus") or "")
-                if mode is None or ma is None or not span or ma > 0:
-                    continue
-                d["sum"][mode][0] += -ma * span
-                d["sum"][mode][1] += span
-                lvl = num(row.get("Helligkeit"))
-                if lvl is not None:
-                    d["levels"].add(int(lvl))
+        for row in rows(path):
+            if row.get("Art") != "messung":
+                continue
+            mac = row.get("MAC") or ""
+            if not mac:
+                continue
+            d = dev[mac]
+            d["name"] = row.get("Gerät") or d["name"]
+            lost, moved = (num(row.get(name)) for name in RADIO)
+            if lost is not None and moved is not None:
+                d["radio"][0] += int(lost)
+                d["radio"][1] += int(moved)
+                d["radio"][2] += 1
+            cap = num(row.get("Kapazität mAh"))
+            if cap:
+                d["cap"] = cap
+            ma, span = num(row.get("Strom mA")), num(row.get("Spanne s"))
+            mode = mode_of(row.get("Modus") or "")
+            if mode is None or ma is None or not span or ma > 0:
+                continue
+            d["sum"][mode][0] += -ma * span
+            d["sum"][mode][1] += span
+            lvl = num(row.get("Helligkeit"))
+            if lvl is not None:
+                d["levels"].add(int(lvl))
     return dev
 
 
@@ -122,11 +148,53 @@ def verdict(mah, cap):
     return f"reicht nicht ({100 * mah / event:.0f} % einer vollen Ladung)"
 
 
-def main(paths):
+def events(paths):
+    """The event rows of all files in the order they happened: the hub writes
+    the entries of a buzzer's event memory once it has them, with the time of
+    each. An entry that came twice (with a help mark and fetched later) counts
+    once. Each is (when, kind, MAC, device, text)."""
+    out = []
+    run = 0  # a hub start begins a new count of Laufzeit s
+    seen = {}
+    for path in paths:
+        day = os.path.splitext(os.path.basename(path))[0]
+        for i, row in enumerate(rows(path)):
+            art = row.get("Art") or ""
+            if art == "hub":
+                run += 1
+            if art in ("", "messung", "latenz"):
+                continue
+            at = num(row.get("Laufzeit s")) or 0
+            text = row.get("Text") or ""
+            if art in ("verlauf", "absturz"):
+                key = (run, row.get("MAC"), art, text)
+                if any(abs(at - t) <= 2 for t in seen.get(key, ())):
+                    continue
+                seen.setdefault(key, []).append(at)
+            time = row.get("Uhrzeit") or f"{at:.0f} s"
+            when = time if len(time) > 8 else f"{day} {time}"
+            who = row.get("Gerät") or row.get("MAC") or "Hub"
+            if row.get("Nr"):
+                who += f" (Nr. {row['Nr']})"
+            out.append(((run, at, len(out)), when, art, row.get("MAC") or "", who, text))
+    return [e[1:] for e in sorted(out)]
+
+
+def main(args):
+    timeline = "--ereignisse" in args
+    paths = [a for a in args if a != "--ereignisse"]
     if not paths:
         print(__doc__.strip())
         return 1
+    if timeline:
+        for when, art, _, who, text in events(paths):
+            print(f"{when}  {art:9s} {who}: {text}")
+        return 0
     dev = read(paths)
+    counts = defaultdict(int)
+    for _, art, mac, _, text in events(paths):
+        if art in COUNTED and not text.startswith("Backtrace"):
+            counts[mac, art] += 1
     fleet = means(dev)
     print("Flotte, mittlerer Strom je Modus (mA):")
     for m, label in MODES.items():
@@ -147,6 +215,12 @@ def main(paths):
         for name, parts in CASES:
             mah = need_mah(parts, ma)
             print(f"  {name}: {mah:.0f} mAh, {verdict(mah, cap)}")
+        lost, moved, minutes = d["radio"]
+        if minutes:
+            print(f"  Funk in {minutes / 60:.1f} h: {lost} Sendungen verloren, {moved} Wegwechsel")
+        counted = [f"{label}: {counts[mac, a]}" for a, label in COUNTED.items() if counts[mac, a]]
+        if counted:
+            print("  " + ", ".join(counted))
     return 0
 
 
