@@ -181,6 +181,8 @@ class Link : public Bridge::Listener {
         if (_active && !_closing && now - _lastRx >= kLinkTimeoutMs) _close();
         // A pause started or ended at the hub, at the Presenter-Buzzer or by a round.
         if (_gameOpen() && _bridge->paused() != _pauseSent) _sendPause(ReqId{});
+        // Buzzer teilen changed at the hub or by a round.
+        if (_gameOpen() && _bridge->shareMode() != _shareSent) _sendShare(ReqId{});
         _flush();
         if (_closing && _qCount == 0) _close();
         if (_deferred && (_bridge->dirtyValueCount() == 0 || !_active ||
@@ -391,8 +393,9 @@ class Link : public Bridge::Listener {
     Mode _mode = Mode::None;     // mode()
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
-    uint32_t _tiltLineAt = 0;  // the last `tilt` line
-    bool _pauseSent = false;   // the pause as the console knows it
+    uint32_t _tiltLineAt = 0;                   // the last `tilt` line
+    bool _pauseSent = false;                    // the pause as the console knows it
+    share::Mode _shareSent = share::Mode::Off;  // the same for Buzzer teilen
     uint32_t _dropped = 0;
 
     Slot* _queue = nullptr;  // kEventQueueLines, allocated on the first hello
@@ -505,6 +508,16 @@ class Link : public Bridge::Listener {
         _head(d, "game", "pause", id);
         d["on"] = _pauseSent;
         if (const char* by = kBy[(uint8_t)_bridge->pauseBy()]) d["by"] = by;
+        _enqueue(d);
+    }
+
+    static constexpr const char* kShareNames[share::kModeCount] = {"off", "on", "ask"};
+    // Buzzer teilen (Share.h).
+    void _sendShare(const ReqId& id) {
+        _shareSent = _bridge->shareMode();
+        JsonDocument d;
+        _head(d, "game", "share", id);
+        d["mode"] = kShareNames[(uint8_t)_shareSent];
         _enqueue(d);
     }
 
@@ -732,7 +745,6 @@ class Link : public Bridge::Listener {
             _answeredSent = kTallyUnsent;
             _tallyPending = false;
         }
-        uint16_t maxN = _bridge->maxNumber();
         if (r.anonymous || (!_hiddenMode() && _bridge->selfAnonymousCount() >= kSelfAnonMin)) {
             const char* scope = r.anonymous ? "round" : "self";
             // A votes round sums the votes per answer 1-4; answered counts
@@ -743,7 +755,7 @@ class Link : public Bridge::Listener {
             if (hi >= kTallyValues) hi = kTallyValues - 1;
             uint16_t counts[kTallyValues] = {};
             uint16_t answered = 0;
-            for (uint16_t n = 1; n <= maxN; n++) {
+            for (uint16_t n = _bridge->nextNumber(0); n; n = _bridge->nextNumber(n)) {
                 const Bridge::Device* dv = _bridge->device(n);
                 if (!_summed(n) || !dv->hasValue || dv->late || dv->teacher ||
                     dv->value == kNoValue)
@@ -783,27 +795,31 @@ class Link : public Bridge::Listener {
             }
         }
         _tallyPhase = r.phase;
-        for (uint16_t n = 1; n <= maxN && _bridge->dirtyValueCount() > 0; n++)
+        for (uint16_t n = _bridge->nextNumber(0); n && _bridge->dirtyValueCount() > 0;
+             n = _bridge->nextNumber(n))
             if (_summed(n)) _bridge->clearDirtyValue(n);
         return true;
     }
 
     // The bridge's per-device lines; false while the writer is full.
     bool _flushBridgeTable() {
-        uint16_t maxN = _bridge->maxNumber();
         const Bridge::RoundModel& r = _bridge->roundModel();
         if (_summedType(r.type) && (_tallyPending || r.id != _tallyRound ||
                                     r.phase != _tallyPhase || _bridge->dirtyCount() > 0)) {
             if (!_flushTally()) return false;
         }
-        if (_bridge->dirtyCount() == 0 || maxN == 0) return true;
+        // Round the table once, on from where the last call stopped.
+        if (_cursor == 0 || _bridge->nextNumber((uint16_t)(_cursor - 1)) != _cursor)
+            _cursor = _bridge->nextNumber(0);
+        if (_bridge->dirtyCount() == 0 || _cursor == 0) return true;
+        const uint16_t from = _cursor;
         char line[kEventLineMax];
-        for (uint16_t scanned = 0; scanned < maxN && _bridge->dirtyCount() > 0; scanned++) {
-            if (_cursor < 1 || _cursor > maxN) _cursor = 1;
-            uint16_t n = _cursor;
+        do {
+            const uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24], keymap[32], avatar[16], ident[kIdentPartMax];
+                char mac[18], bat[8], lage[24], keymap[32], avatar[16], people[14];
+                char ident[kIdentPartMax];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
@@ -812,18 +828,22 @@ class Link : public Bridge::Listener {
                     snprintf(avatar, sizeof(avatar), ",\"avatar\":%u", dv->avatar);
                 else
                     avatar[0] = 0;
+                if (dv->people)
+                    snprintf(people, sizeof(people), ",\"people\":%u", dv->people);
+                else
+                    people[0] = 0;
                 _identPart(ident, dv->ident);
                 int len =
                     snprintf(line, sizeof(line),
                              "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                              "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
                              "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                             "\"chosen\":%s%s%s%s%s%s%s%s}\n",
+                             "\"chosen\":%s%s%s%s%s%s%s%s%s}\n",
                              n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
                              dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
                              lage, keymap, dv->teacher ? ",\"teacher\":true" : "",
                              dv->operates ? ",\"operator\":true" : "",
-                             dv->kid ? ",\"kid\":true" : "", avatar, ident);
+                             dv->kid ? ",\"kid\":true" : "", avatar, people, ident);
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyDevice(n);
             }
@@ -875,8 +895,9 @@ class Link : public Bridge::Listener {
                 if (!_write(line, len)) return false;
                 _bridge->clearDirtyValue(n);
             }
-            _cursor = (uint16_t)(n % maxN + 1);
-        }
+            _cursor = _bridge->nextNumber(n);
+            if (_cursor == 0) _cursor = _bridge->nextNumber(0);
+        } while (_cursor != from && _bridge->dirtyCount() > 0);
         return true;
     }
 
@@ -1120,6 +1141,8 @@ class Link : public Bridge::Listener {
             caps.add("multi");
             // "pause": `game pause` and its line (2026-12-21).
             caps.add("pause");
+            // "share": `game share`, several people at one buzzer (2026-12-21).
+            caps.add("share");
             if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
@@ -1145,6 +1168,7 @@ class Link : public Bridge::Listener {
             _sendSession(ReqId{}, false);
             if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
             _pauseSent = _bridge->active() && !_bridge->paused();  // the pause follows (tick)
+            _shareSent = share::Mode::Off;                         // so does Buzzer teilen
             _bridge->markAllDirty();
             _tallyPending = true;
             if (_ext) _ext->onHello();
@@ -1189,6 +1213,7 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "countdown") == 0) return _cmdCountdown(o, id, now);
         if (strcmp(cmd, "review") == 0) return _cmdReview(o, id, now);
         if (strcmp(cmd, "pause") == 0) return _cmdPause(o, id, now);
+        if (strcmp(cmd, "share") == 0) return _cmdShare(o, id, now);
         if (strcmp(cmd, "scene") == 0) return _cmdScene(o, id, now);
         if (strcmp(cmd, "effect") == 0) return _cmdEffect(o, id, now);
         if (strcmp(cmd, "direct") == 0) return _cmdDirect(o, id, now);
@@ -1203,8 +1228,8 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
         _error(id, "unknown_cmd", "game", cmd, nullptr,
                "game commands: session, end, admit, release, round, number, answering, countdown, "
-               "review, pause, scene, effect, direct, leds, beat, hold, tilt, count, sound, "
-               "avatar, looks");
+               "review, pause, share, scene, effect, direct, leds, beat, hold, tilt, count, "
+               "sound, avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -1279,6 +1304,8 @@ class Link : public Bridge::Listener {
         long long n;
         if (_int(o, "n", 1, kMaxNumber, n) != Field::Ok)
             return _badField(id, "admit", "n", "n must be 1-999");
+        if (_bridge->shareMode() != share::Mode::Off && n > share::kPersonBase)
+            return _badField(id, "admit", "n", "n must be 1-500 while buzzers are shared");
         if (_bridge->admit(mac, (uint16_t)n, id, now) == Bridge::Err::Full)
             _error(id, "admit_timeout", "game", "admit", nullptr, "too many pending admits");
     }
@@ -2685,6 +2712,25 @@ class Link : public Bridge::Listener {
             Bridge::Err::None)
             return _error(id, "no_session", "game", "pause", nullptr, "no active session");
         _sendPause(id);
+    }
+
+    // Buzzer teilen (owner, 2026-12-21, Share.h): off, on, or ask: the
+    // players set the number of people at their buzzer until the next round.
+    void _cmdShare(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        JsonVariantConst mode = o["mode"];
+        const int m = mode.is<const char*>()
+                          ? indexOfName(mode.as<const char*>(), kShareNames, share::kModeCount)
+                          : -1;
+        if (m < 0) return _badField(id, "share", "mode", "mode must be off, on or ask");
+        switch (_bridge->setShare((share::Mode)m, now)) {
+            case Bridge::Err::None:
+                return _sendShare(id);
+            case Bridge::Err::Full:
+                return _badField(id, "share", "mode",
+                                 "a buzzer has a number above 500, those are the persons'");
+            default:
+                return _error(id, "no_session", "game", "share", nullptr, "no active session");
+        }
     }
 
     // A sound on the devices with a piezo (docs/sound.md): targets (null =

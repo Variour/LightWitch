@@ -569,6 +569,16 @@ static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
 static constexpr uint32_t kAnonValueMs = 2000;
 static constexpr uint32_t kBreathMs = 3000;
+// Buzzer teilen (owner, 2026-12-21, Share.h). Ring: a part whose answer is in
+// at kLevelGiven, the part whose turn it is pulsing between kLevelFree and
+// kLevelBright, the waiting ones at kLevelFaint. An answer that is in shows
+// for kSharePassMs, its part blinking off once at the start of it, then the
+// next person is on; the keys rest meanwhile, so a second press counts for
+// nobody. A scale without a confirm key passes on with the big button, or by
+// itself kShareScaleMs after the last step.
+static constexpr uint32_t kSharePassMs = 1200;
+static constexpr uint32_t kShareBlinkMs = 200;
+static constexpr uint32_t kShareScaleMs = 5000;
 // Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16, stages
 // 2026-12-19): the column of a scale glows at Grund in the colour of each
 // value (kLevelScale; above the factory brightness Grund grows with the
