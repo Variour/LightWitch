@@ -126,6 +126,12 @@ struct HubDev {
 
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
+    // Netz abgeben for every device reaches it: heard, not in an update and
+    // not in another main hub's session.
+    bool canGiveNet() const {
+        return !isHub() && state != State::Gone && state != State::Away &&
+               state != State::Updating && state != State::Elsewhere;
+    }
     // A hub by its board (FleetInfo).
     bool isHub() const {
         return ident.board == caps::kBoardHubC5 || ident.board == caps::kBoardHubS3;
@@ -439,6 +445,20 @@ struct HubView {
     uint8_t groupSubs = 0;  // levels inside sessLevel
     uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
     uint8_t groupFail = 0;  // counts up when a group change at the hub fails
+
+    // Zurücksetzen (owner, 2026-12-12, HubWipe.h): what the running or the
+    // last job does (reset None = it only counted, stock is what it found).
+    enum class ResetState : uint8_t { Idle, Counting, Deleting, Done, Failed, Restart };
+    HubReset reset = HubReset::None;
+    ResetState resetState = ResetState::Idle;
+    uint16_t resetDone = 0, resetTotal = 0;
+    HubStock stock;
+    // A job deletes, or the restart after it is near.
+    bool resetting() const {
+        return resetState == ResetState::Restart ||
+               (reset != HubReset::None &&
+                (resetState == ResetState::Counting || resetState == ResetState::Deleting));
+    }
 
     // Pairing a Presenter-Buzzer (Am Buzzer selbst)
     bool pairing = false;
@@ -807,9 +827,13 @@ struct HubCmd {
         // Ändern (owner, 2026-12-19): a: the card's new step as in PlanAdd;
         // b: bits 0-7 its index in HubView::plan, bits 8-15 its settings.
         PlanEdit,
+        // Einstellungen > Zurücksetzen, outside a session: a: HubReset,
+        // None = only count what there is (HubView::stock)
+        Reset,
         // Protokoll: a: HubView::sessSerial, b: index, | kHubTakeBack takes
         // the released copy back
         SessionRelease,
+        NetGiveAll,  // Netz abgeben for every device in reach, outside a session
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

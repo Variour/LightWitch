@@ -308,6 +308,8 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::Role:  // main.cpp: it goes to HubSync
             case HubCmd::Kind::RoomColor:
             case HubCmd::Kind::OwnRoom:
+            case HubCmd::Kind::Reset:
+            case HubCmd::Kind::NetGiveAll:
             case HubCmd::Kind::None:
                 return;
             case HubCmd::Kind::PlanAdd:
