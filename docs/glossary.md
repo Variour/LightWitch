@@ -113,8 +113,13 @@ Rules for screens, manuals, slides and pictures:
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
-| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
-| USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
+| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN, and Zurücksetzen; replaces the tab Hub (#590) |
+| Zurücksetzen | reset sheet | `HubReset`, `HubWipe` | in Einstellungen, page Hub, on the main hub outside a session: the three delete levels Ergebnisse löschen, Gruppen löschen and Werkseinstellung, each with the ones before it (owner, 2026-12-12, #584; [Hub](hub.md#hand-the-kit-on)) |
+| Ergebnisse löschen | delete results | `HubReset::Results` | the first level: the sessions of every group, the technical log and the released results; what each group has played stays |
+| Gruppen löschen | delete groups | `HubReset::Groups` | the second level: also every group with its own questions and all played lists |
+| Werkseinstellung | factory reset | `HubReset::Factory` | the third level: also WLAN, network key, name and settings of the hub; held for 3 s, after the offer to send the devices out of the network („Netz abgeben“) |
+| USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“; with a card with two parts only the first one |
+| Karte mit zwei Teilen | card with two parts | `cardlayout::Layout` | an SD card whose first part the laptop sees and whose second part keeps Protokolle, technical log and played lists on the hub ([Hub](hub.md#sd-card-with-two-parts), #584) |
 
 ## Pictures
 
@@ -209,11 +214,12 @@ examples fill gaps and serve demos.
 | Bediener:in | operator | `operator` | a Spieler who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a Spieler marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
-| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
+| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation, a tap on one is Ergebnis freigeben (owner, 2026-12-16, #622) |
+| Ergebnis freigeben | release a result | `HubCmd::SessionRelease` | a tap on a session in Protokoll: copies its protokoll.csv into the Ergebnisordner; a green check marks it, an amber one says the Protokoll got new rows since; „Zurücknehmen“ deletes the copy (owner, 2026-12-12, #584) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
-| Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |
+| Ergebnisordner | result folder | `/ergebnisse/<Sitzung>/` | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12). Today it holds the table, protokoll.csv |
 | Video begleiten | follow a video | `video` | a round as long as a video: every press of the Großer Knopf marks the moment of the video (owner, 2026-12-15) |
 | Zeitkurve | time curve | | the result of Video begleiten: how many players pressed in each stretch of the video, and per topic of the Videoskript |
 | Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
