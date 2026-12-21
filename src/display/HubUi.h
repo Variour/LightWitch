@@ -4919,7 +4919,11 @@ class HubUi {
              {"Ja / Nein", "3 Antworten", "4 Antworten"},
              {HubPreset::YesNo, HubPreset::Choice3, HubPreset::Choice4},
              false},
-            {"Skala", 2, {"1 bis 10", "1 bis 5", ""}, {HubPreset::Scale, HubPreset::Scale5}, false},
+            {"Skala",
+             3,
+             {"1 bis 10", "1 bis 5", "0 bis 10"},
+             {HubPreset::Scale, HubPreset::Scale5, HubPreset::Scale0},
+             false},
             {"Hot Button",
              2,
              {"Schnellrunde", "Melden", ""},
@@ -5023,7 +5027,7 @@ class HubUi {
             const int16_t x0 = (int16_t)(cx - (n - 1) * 5 / 2);
             for (uint8_t i = 0; i < n; i++)
                 _disc((int16_t)(x0 + i * 5), (int16_t)(cy - 2), 2, _keyCol[kDir[n - 2][i]]);
-        } else if (p == HubPreset::Scale || p == HubPreset::Scale5) {
+        } else if (hubIsScale(p)) {
             for (uint8_t i = 0; i < 5; i++) {
                 const int16_t bh = (int16_t)(5 + i * 4);
                 _frame->fillRoundRect((int16_t)(cx - 12 + i * 5), (int16_t)(cy + 10 - bh), 4, bh, 1,
@@ -7492,7 +7496,10 @@ class HubUi {
             const int16_t x0 = (int16_t)(x + (int32_t)w * i / n),
                           x1 = (int16_t)(x + (int32_t)w * (i + 1) / n), cx = (x0 + x1) / 2;
             const int16_t len = (int16_t)((int32_t)bh * c / most);
-            if (len) _fill(x0 + 2, base - len, x1 - x0 - 4, len, p.struck ? _c.grey : _c.text2);
+            const game::Rgb rgb = game::scaleDefaultRgb(!p.min, n, i);
+            if (len)
+                _fill(x0 + 2, base - len, x1 - x0 - 4, len,
+                      p.struck ? _c.grey : rgb565(rgb.r, rgb.g, rgb.b));
             snprintf(buf, sizeof(buf), "%u", c);
             if (c) _textC(kFontSmall, cx, base - len - 5, buf, _c.text);
             // More than eleven values: only the ends are named.
@@ -9847,8 +9854,10 @@ class HubUi {
         int16_t p = bw - 4 > 24 ? 24 : bw - 4;
         if (most && (gh - 16) / most < p) p = (int16_t)((gh - 16) / most);
         if (p < 16) p = bw - 4 >= 16 ? 16 : bw - 4;
-        const bool figures = !v.anonymous && steps <= 10 && p >= 16;
-        const uint16_t places = figures ? (uint16_t)((gh - 16) / p) : 0;
+        const bool figures = !v.anonymous && steps <= 11 && p >= 16;
+        uint16_t places = figures ? (uint16_t)((gh - 16) / p) : 0;
+        // One place alone would only say "+3" again: a bar by its count.
+        if (places < 2 && most > places) places = 0;
         _hline(x, gy + gh, w, _c.line2);
         for (uint8_t s = lo; s <= hi; s++) {
             game::Rgb c = game::scaleDefaultRgb(lo == 0, steps, (uint8_t)(s - lo));
@@ -9874,7 +9883,8 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "%u", n[s]);
                 _textC(kFontLabel, bx + bw / 2, gy + gh - bh - 4, buf, _c.text);
             }
-            if (steps <= 12 || s == lo || s == hi) {
+            // 0 to 10 in Querformat: every second value has the room.
+            if ((steps <= 12 && (bw > 10 || !((s - lo) & 1))) || s == lo || s == hi) {
                 snprintf(buf, sizeof(buf), "%u", s);
                 _textC(kFontSmall, bx + bw / 2, gy + gh + 15, buf, _c.muted);
             }
@@ -11320,7 +11330,7 @@ class HubUi {
                 if (c.ready == PresenterReady::Quiz) return "Nächste Frage";
                 static const char* kOffer[kHubPresetCount] = {
                     "Ja / Nein",  "3 Antworten", "4 Antworten", "Schnellrunde",
-                    "Skala 1–10", "Melden",      "Skala 1–5"};
+                    "Skala 1–10", "Melden",      "Skala 1–5",   "Skala 0–10"};
                 snprintf(buf, sizeof(buf), "%s starten",
                          c.offer < kHubPresetCount ? kOffer[c.offer] : "Runde");
                 return buf;

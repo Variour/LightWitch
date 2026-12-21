@@ -860,9 +860,12 @@ enum class HubPreset : uint8_t {
     Race = 3,
     Scale = 4,
     Raise = 5,
-    Scale5 = 6  // Skala 1 bis 5 (owner, 2026-12-15)
+    Scale5 = 6,  // Skala 1 bis 5 (owner, 2026-12-15)
+    // Skala 0 bis 10 (#587). The last one kHubSet2Offer has room for; a hub
+    // before it takes no round with it.
+    Scale0 = 7
 };
-static constexpr uint8_t kHubPresetCount = 7;
+static constexpr uint8_t kHubPresetCount = 8;
 static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymous round
 // HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
 // an Abstimmung).
@@ -880,6 +883,13 @@ static constexpr uint8_t kHubPresetMask = 0x0F;
 static constexpr uint8_t kHubPlanRandom = 0xFF;
 // The round times of the settings line (HubView::timeIdx), in seconds.
 static constexpr uint8_t kHubTimes[4] = {0, 15, 30, 60};
+
+inline bool hubIsScale(HubPreset p) {
+    return p == HubPreset::Scale || p == HubPreset::Scale5 || p == HubPreset::Scale0;
+}
+// The ends of a Skala of the hub.
+inline uint8_t hubScaleMin(HubPreset p) { return p == HubPreset::Scale0 ? 0 : 1; }
+inline uint8_t hubScaleMax(HubPreset p) { return p == HubPreset::Scale5 ? 5 : 10; }
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).
 enum class HubDevOp : uint8_t {

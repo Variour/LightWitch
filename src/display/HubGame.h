@@ -1010,6 +1010,7 @@ class HubGame : public game::Bridge::Listener {
                 return "raise";
             case HubPreset::Scale:
             case HubPreset::Scale5:
+            case HubPreset::Scale0:
                 return "scale";
             default:
                 return "choice";
@@ -1053,13 +1054,14 @@ class HubGame : public game::Bridge::Listener {
                 break;
             case HubPreset::Scale:
             case HubPreset::Scale5:
+            case HubPreset::Scale0:
                 c.type = game::RoundType::Scale;
                 _key(c, game::Key::Up, game::Color::White);
                 _key(c, game::Key::Down, game::Color::White);
-                c.min = 1;
-                c.max = p == HubPreset::Scale5 ? 5 : 10;
+                c.min = hubScaleMin(p);
+                c.max = hubScaleMax(p);
                 // Owner (2026-11-14): the default colours, the own value
-                // marked (a scale from 1).
+                // marked.
                 c.look = game::kScaleMark;
                 break;
             default:
@@ -1435,6 +1437,9 @@ class HubGame : public game::Bridge::Listener {
         size_t len = 0;
         if (uint8_t a = _answers(_pendingPreset))
             len += snprintf(extra + len, sizeof(extra) - len, ",\"answers\":%u", a);
+        if (hubIsScale(_pendingPreset))
+            len +=
+                snprintf(extra + len, sizeof(extra) - len, ",\"min\":%u,\"max\":%u", c.min, c.max);
         if (_pendingMulti) len += snprintf(extra + len, sizeof(extra) - len, ",\"multi\":true");
         if (_pendingVotes)
             len += snprintf(extra + len, sizeof(extra) - len, ",\"votes\":%u", kHubVotesEach);
