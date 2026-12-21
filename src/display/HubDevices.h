@@ -11,6 +11,7 @@
 #include "HubEnergy.h"
 #include "HubPlan.h"
 #include "HubStandards.h"
+#include "HubTrace.h"
 #include "HubView.h"
 
 namespace display {
@@ -46,6 +47,9 @@ class HubDevices {
                                       uint32_t now) { _onInfo(mac, m, rssi, now); });
     }
 
+    // Where the answers to HubDevOp::Trace arrive; null: none.
+    void setTrace(HubTrace* t) { _trace = t; }
+
     // v: the view fill() filled last.
     void tick(const HubView& v, uint32_t now) {
         _askInfos(now);
@@ -53,9 +57,10 @@ class HubDevices {
         _serveStandards(v, now);
     }
 
-    // A member's volume and brightness from its session status
-    // (game::Bridge::setSettingsFn).
-    void noteSettings(const uint8_t* mac, const fleet::SettingsReport& r) {
+    // A member's volume, brightness and radio counters from its session
+    // status (game::Bridge::setSettingsFn).
+    void noteSettings(const uint8_t* mac, const fleet::SettingsReport& r,
+                      const fleet::DiagReport& diag) {
         if (!_seen) return;
         SetSeen* e = nullptr;
         for (uint8_t i = 0; i < _seenCount && !e; i++)
@@ -70,6 +75,7 @@ class HubDevices {
             memcpy(e->mac, mac, 6);
         }
         e->r = r;
+        e->diag = diag;
     }
 
     // ── Standards (Alle Geräte, HubStandards) ────────────────────────────────
@@ -133,6 +139,7 @@ class HubDevices {
         if (o == HubDevOp::Info) {
             if (Known* k = _find(mac)) k->askedAt = now;
         }
+        if (o == HubDevOp::Trace && _trace) _trace->ask(mac, now);
         // A charge target for this device alone (HubStandards::setOne).
         if (o == HubDevOp::Charge && _std.setOne(mac, HubStandards::kCharge, a))
             _storeStandards(now, false);
@@ -258,7 +265,10 @@ class HubDevices {
                 h.lage = d->lage;
                 h.fw = d->fw;
                 h.help = d->help;
-                if (const SetSeen* r = _setSeen(d->mac)) _settings(h, r->r);
+                if (const SetSeen* r = _setSeen(d->mac)) {
+                    _settings(h, r->r);
+                    h.diag = r->diag;
+                }
                 if (d->hasStatus) {
                     h.ident = d->ident;
                     h.reported = true;
@@ -298,6 +308,7 @@ class HubDevices {
                 h.errors = s.errors;
                 h.updErr = s.updateError;
                 h.help = s.help;
+                h.diag = s.diag;
                 _settings(h, s.settings);
                 h.chargeTarget = s.target <= (uint8_t)fleet::Target::Event ? s.target : 0xFF;
                 _energy.feed(e->mac, s.power, s.battery, e->heardMs);
@@ -479,6 +490,7 @@ class HubDevices {
     GameManager* _game = nullptr;
     uint8_t _own[6] = {};
     Known* _known = nullptr;
+    HubTrace* _trace = nullptr;
     uint32_t _lastAsk = 0;
     HubEnergy _energy;
     HubStandards _std;
@@ -488,6 +500,7 @@ class HubDevices {
     struct SetSeen {
         uint8_t mac[6];
         fleet::SettingsReport r;
+        fleet::DiagReport diag;
     };
     SetSeen* _seen = nullptr;
     uint8_t _seenCount = 0;

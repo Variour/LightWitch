@@ -114,6 +114,9 @@ struct HubDev {
     uint8_t setFlags;
     uint8_t volume;
     uint8_t bright;
+    // Rest state and radio counters from its last status, for the technical
+    // log (fleet::DiagReport).
+    fleet::DiagReport diag;
 
     // A hub in HubView::hubs (owner, 2026-12-15): what HubSync heard of it,
     // valid with hubHeard: its role (game::kHubRole*), the session it runs
@@ -857,6 +860,7 @@ enum class HubDevOp : uint8_t {
     // The device gives up the network key and restarts without one, for
     // another kit to take it in (owner, 2026-12-10).
     Forget = 21,
+    Trace = 22,  // the device sends its event memory (HubTrace)
 };
 
 }  // namespace display

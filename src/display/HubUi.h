@@ -28,8 +28,10 @@
 #include "HubPlan.h"
 #include "HubSettings.h"
 #include "HubSync.h"
+#include "HubTrace.h"
 #include "HubView.h"
 #include "HubZones.h"
+#include "TraceText.h"
 #include "fonts/HubFonts.h"
 
 // The display code at -O2 (the rest of the firmware at -Os): drawing and
@@ -222,6 +224,8 @@ class HubUi {
 
     // The mesh router (src/mesh/MeshRoute.h) for the device list and mesh test.
     void setMesh(meshnet::Router* r) { _mesh = r; }
+    // The events the devices sent (Details > Ereignisse holen); null: none.
+    void setTrace(const HubTrace* t) { _trace = t; }
     // Colours, symbols and figures from the SD card; the UI task loads them.
     void setLook(HubLook* l) { _look = l; }
 
@@ -662,6 +666,7 @@ class HubUi {
         LogHelp,      // Protokoll > Auswertung: how the log comes about and how to open it (#622)
         TeacherKeys,  // Presenter-Buzzer: what its keys do, after the setup and from Presenter
                       // (#620)
+        Events,       // Details > Ereignisse holen: a device's event memory (#602)
     };
 
     enum class Act : uint8_t {
@@ -694,9 +699,10 @@ class HubUi {
         WeakCount,
         GroupEdit,  // a: index in HubView::groups, 0xFF = the top level
         SessPage,
-        KbOpen,   // a: Kb
-        Key,      // a: Kb key code (_kbKey)
-        KbWhere,  // a: 0 the top level, 1 inside _kbOffer
+        EventPage,  // Ereignisse: a: the page
+        KbOpen,     // a: Kb
+        Key,        // a: Kb key code (_kbKey)
+        KbWhere,    // a: 0 the top level, 1 inside _kbOffer
         KbDone,
         SetPage,   // a: page of the console's settings
         CallOk,    // main hub: the tutor hub's call was seen
@@ -739,6 +745,7 @@ class HubUi {
     HubBoard _board;
     meshnet::Router* _mesh = nullptr;
     HubLook* _look = nullptr;
+    const HubTrace* _trace = nullptr;
     uint16_t _lookGen = 0xFFFF;
     RowCanvas* _frame = nullptr;
     RowCanvas* _canvas[2] = {};  // on _px: Hochformat, Querformat
@@ -783,6 +790,7 @@ class HubUi {
     char _setInfoKey[HubSetting::kKey] = "";  // Sheet::SetInfo: the setting shown
     uint8_t _groupPage = 0;
     uint8_t _sessPage = 0;
+    uint8_t _eventPage = 0;
     // The group edit sheet waits for the sessions of _editAt (0xFF = top
     // level) until _editUntil, then shows the level listed (HubView
     // sessLevel).
@@ -1514,6 +1522,10 @@ class HubUi {
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherKeys) _keysNew = false;
+                if (_sheet == Sheet::Events) {
+                    _eventPage = 0;
+                    _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Trace, 0, _selMac));
+                }
                 if (_sheet == Sheet::TeacherList) {
                     _selValid = false;
                     _devPage = 0;
@@ -1703,6 +1715,9 @@ class HubUi {
                 return;
             case Act::SessPage:
                 _sessPage = h.a;
+                return;
+            case Act::EventPage:
+                _eventPage = h.a;
                 return;
             case Act::KbOpen: {
                 // From the edit sheet about that level, from the list about
@@ -2207,6 +2222,7 @@ class HubUi {
             case Sheet::Missing:
             case Sheet::Sessions:
             case Sheet::Teachers:
+            case Sheet::Events:
                 return true;
             default:
                 return false;
@@ -3194,6 +3210,9 @@ class HubUi {
                 break;
             case Sheet::Details:
                 _drawDetails(v);
+                break;
+            case Sheet::Events:
+                _drawEvents(v);
                 break;
             case Sheet::Confirm:
                 _drawConfirm();
@@ -4542,7 +4561,8 @@ class HubUi {
     bool _devSheet() const {
         Sheet s = _sheet == Sheet::Confirm ? _confirmBack : _sheet;
         return s == Sheet::Device || s == Sheet::Lage || s == Sheet::Role || s == Sheet::Details ||
-               s == Sheet::DevMore || s == Sheet::DevUpdates || s == Sheet::DevEquip;
+               s == Sheet::DevMore || s == Sheet::DevUpdates || s == Sheet::DevEquip ||
+               s == Sheet::Events;
     }
 
     // Every device as a tile, by number: the Geräteleiste, under the header
@@ -10367,9 +10387,12 @@ class HubUi {
             _textR(kFontSmall, W - kPad, kSubY, buf, _c.muted);
         }
         int16_t y = kBodyY + 76;
+        // In Querformat the rows stand in two columns.
+        const int16_t col = W < HubBoard::kWidth ? 98 : 118;
         auto row = [&](const char* k, const char* val) {
+            const AaFont& f = _w(kFontBody, val) > W - 2 * kPad - col ? kFontSmall : kFontBody;
             _textL(kFontSmall, kPad, y + 17, k, _c.muted);
-            _textL(kFontBody, kPad + 118, y + 17, val, _c.text);
+            _textL(f, kPad + col, y + 17, val, _c.text);
             y += 24;
         };
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", d->mac[0], d->mac[1], d->mac[2],
@@ -10387,7 +10410,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%lu h %02lu min", (unsigned long)(s / 3600),
                      (unsigned long)(s / 60 % 60));
             row("Laufzeit", buf);
-            row("Letzter Neustart", _resetText(d->resetReason));
+            row("Letzter Start", _resetText(d->resetReason));
             snprintf(buf, sizeof(buf), "%u KB", d->heapKb);
             row("Speicher frei", buf);
             snprintf(buf, sizeof(buf), "%u", d->channel);
@@ -10437,6 +10460,83 @@ class HubUi {
         }
         _cmdButton(W - kPad - 110, kBodyY + 12, 110, 32, "ABFRAGEN", Btn::Secondary,
                    _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Info, 0, d->mac));
+        if (_trace && !d->isHub())
+            _button(kPad, y + 6, W - 2 * kPad, 40, "Ereignisse holen",
+                    _reach(*d) ? Btn::Secondary : Btn::Off, Act::Sheet, (uint8_t)Sheet::Events);
+    }
+
+    // Details > Ereignisse holen (LightWitch #602): the device's event
+    // memory, newest first, a line per entry (TraceText.h). Opening asks for
+    // it; the technical log on the card gets every entry too.
+    void _drawEvents(const HubView& v) {
+        const HubDev* d = _sel(v);
+        if (!d || !_trace) return;
+        static constexpr uint8_t kMaxLines = 16;
+        HubTrace::Line line[kMaxLines];
+        const int16_t step = 26, x = _back();
+        const int16_t top = kBodyY + 72, bottom = (int16_t)(_tabY - 44);
+        char buf[96], who[28];
+        _who(*d, who, sizeof(who));
+        _textL(kFontHead, x, kBodyY + 34, "Ereignisse", _c.text);
+        _textL(kFontSmall, kPad, kSubY, who, _c.muted);
+        int16_t rows = (int16_t)((bottom - top) / step);
+        if (rows > kMaxLines) rows = kMaxLines;
+        const uint8_t per = (uint8_t)rows;
+        const uint32_t now = millis();
+        HubTrace::Page p = _trace->page(d->mac, (uint16_t)(_eventPage * per), line, per, now);
+        const bool waits = p.state == HubTrace::State::Asked || p.state == HubTrace::State::Coming;
+        _textR(kFontSmall, W - kPad, kSubY, traceState(p.state, p.ageDs, buf, sizeof(buf)),
+               p.state == HubTrace::State::Silent || p.state == HubTrace::State::Partly ? _c.accent
+                                                                                        : _c.muted);
+        if (waits || !_reach(*d))
+            _button(W - kPad - 110, kBodyY + 5, 110, 40, "Neu holen", Btn::Off, Act::Cmd);
+        else
+            _cmdButton(W - kPad - 110, kBodyY + 5, 110, 40, "Neu holen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Trace, 0, d->mac));
+        const uint16_t pages = p.total ? (uint16_t)((p.total + per - 1) / per) : 1;
+        if (_eventPage >= pages) _eventPage = 0;
+        if (!p.total) {
+            const char* hint =
+                waits ? "Das Gerät schickt seine letzten Ereignisse. Das dauert ein paar Sekunden."
+                : p.state == HubTrace::State::Silent
+                    ? "Das Gerät ist außer Reichweite oder hat eine ältere Firmware."
+                    : "Das Gerät hat noch nichts gemerkt.";
+            _wrap(kFontBody, kPad, top + 30, W - 2 * kPad, 22, hint, _c.text2);
+            return;
+        }
+        const int16_t col = 82;
+        for (uint8_t i = 0; i < p.count; i++) {
+            const fleet::TraceEntry& e = line[i].e;
+            const int16_t y = (int16_t)(top + i * step + 17);
+            agoText(line[i].ageDs, buf, sizeof(buf));
+            _textL(kFontSmall, kPad, y, buf, _c.muted);
+            char via[24];
+            const bool named =
+                e.kind() == fleet::TraceKind::Parent && _traceVia(v, e.v, via, sizeof(via));
+            if (e.kind() == fleet::TraceKind::Crash && p.reason[0] && e.at() == p.crashAt)
+                snprintf(buf, sizeof(buf), "Absturz: %s", p.reason);
+            else
+                traceText(e, named ? via : nullptr, false, buf, sizeof(buf));
+            _fitText(kFontSmall, buf, W - 2 * kPad - col);
+            const bool strong = e.kind() == fleet::TraceKind::Crash ||
+                                e.kind() == fleet::TraceKind::Start ||
+                                e.kind() == fleet::TraceKind::Mark;
+            _textL(kFontSmall, kPad + col, y, buf, strong ? _c.text : _c.text2);
+        }
+        if (pages > 1) _pager(bottom + 4, 36, _eventPage, pages, Act::EventPage);
+    }
+
+    // The device a Parent entry names by the end of its MAC ("" this hub);
+    // false when the hub does not know it.
+    bool _traceVia(const HubView& v, uint32_t tail, char* out, size_t len) const {
+        out[0] = 0;
+        if (_mesh && fleet::traceTail(_mesh->mac()) == (tail & 0xFFFFFF)) return true;
+        for (uint8_t i = 0; i < v.allCount(); i++)
+            if (fleet::traceTail(v.all(i).mac) == (tail & 0xFFFFFF)) {
+                _shortName(v.all(i), out, len);
+                return true;
+            }
+        return false;
     }
 
     // Device > Mehr: its settings (owner, 2026-12-16: the fields of Alle

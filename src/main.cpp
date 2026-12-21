@@ -82,6 +82,7 @@
 #include "display/HubQuiz.h"
 #include "display/HubSync.h"
 #include "display/HubTechLog.h"
+#include "display/HubTrace.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "update/SdUpdate.h"
@@ -102,6 +103,8 @@ static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
 
 // The technical log on the SD card (docs/techlog.md), makeLarge().
 static display::HubTechLog* hubTechLog = nullptr;
+// The buzzers' event memory as they send it (docs/techlog.md), makeLarge().
+static display::HubTrace* hubTrace = nullptr;
 #endif
 #if FEATURE_GAME
 // The last panic over the restart (src/logging/Crash.h).
@@ -1460,7 +1463,12 @@ void setup() {
         hubLog = makeLarge<display::HubLog>();
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups);
         hubTechLog = makeLarge<display::HubTechLog>();
-        hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
+        hubTrace = makeLarge<display::HubTrace>();
+        if (hubTrace)
+            fleetManager.setTraceListener([](const uint8_t* m, const fleet::FleetTraceMsg& t,
+                                             uint32_t now) { hubTrace->onPart(m, t, now); });
+        hubDevices.setTrace(hubTrace);
+        hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter, hubTrace);
         // Members' battery reports and press latency for the technical log.
         gameSession.bridgeMut().setTechFns(
             [](const uint8_t* m, const energy::Report& r, uint8_t pct) {
@@ -1468,8 +1476,8 @@ void setup() {
             },
             [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
         gameSession.bridgeMut().setSettingsFn(
-            [](const uint8_t* m, const fleet::SettingsReport& r, const fleet::DiagReport&) {
-                hubDevices.noteSettings(m, r);
+            [](const uint8_t* m, const fleet::SettingsReport& r, const fleet::DiagReport& diag) {
+                hubDevices.noteSettings(m, r, diag);
             });
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
@@ -1477,7 +1485,9 @@ void setup() {
         hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz, hubGroups);
         hubGame.setTextFn([](char* out, size_t len) { return hubUi.takeText(out, len); });
         hubLink = makeLarge<display::HubLink>();
-        hubLink->begin(hubQuiz, hubGroups);
+        hubLink->begin(hubQuiz, hubGroups, [](uint8_t seq, const char* label) {
+            hubTechLog->mark(seq, label, millis());
+        });
         hubLinkChain.begin(hubLink, &linkChain);
         gameSession.setLinkExtension(&hubLinkChain);
         hubLook = makeLarge<display::HubLook>();
@@ -1527,6 +1537,7 @@ void setup() {
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
+    hubUi.setTrace(hubTrace);
     hubUi.setLook(hubLook);
     // The SD card after the display: on the C5 hub both share the SPI bus,
     // and the display's chip select is high from here on. Then a firmware

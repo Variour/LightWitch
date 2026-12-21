@@ -16,16 +16,22 @@ namespace display {
 // list the hub's quiz mode draws from). `group` tells the console that group.
 // `settings` and `setting` (owner, 2026-12-10) put the client's settings on
 // the hub's screen (HubSettings); a change there goes back as `setting`.
+// `mark` (LightWitch #604) puts the client's problem marker into the
+// technical log.
 // See docs/usb-link.md, "`hub` (hub as bridge)".
 class HubLink : public game::Link::Extension {
    public:
     using Link = game::Link;
     using ReqId = game::ReqId;
     static constexpr uint8_t kVersion = 0;
+    static constexpr uint8_t kMarkLabel = 24;
+    // A marker for the technical log: its number and its label ("" = none).
+    using MarkFn = void (*)(uint8_t seq, const char* label);
 
-    void begin(HubQuiz* quiz, const HubGroups* groups) {
+    void begin(HubQuiz* quiz, const HubGroups* groups, MarkFn mark) {
         _quiz = quiz;
         _groups = groups;
+        _mark = mark;
     }
 
     Scope scope(const char* ns) const override {
@@ -34,10 +40,11 @@ class HubLink : public game::Link::Extension {
     const char* names() const override { return "hub"; }
     void addSpaces(JsonObject spaces) override { spaces["hub"] = kVersion; }
     // "settings": `hub settings` and `hub setting` (2026-12-10); "poll":
-    // `hub round` (2026-12-17).
+    // `hub round` (2026-12-17); "mark": `hub mark` (2026-12-21).
     void addCaps(JsonArray caps) override {
         caps.add("settings");
         caps.add("poll");
+        caps.add("mark");
     }
     // A new client publishes its own settings.
     void onHello() override {
@@ -95,6 +102,7 @@ class HubLink : public game::Link::Extension {
         if (strcmp(cmd, "round") == 0) return _roundCmd(link, o, id);
         if (strcmp(cmd, "settings") == 0) return _settings(link, o, id);
         if (strcmp(cmd, "setting") == 0) return _setting(link, o, id);
+        if (strcmp(cmd, "mark") == 0) return _markCmd(link, o, id);
         if (strcmp(cmd, "group") == 0) {
             char line[112];
             int len = _groupLine(line, sizeof(line), id);
@@ -102,7 +110,7 @@ class HubLink : public game::Link::Extension {
             return;
         }
         link.error(id, "unknown_cmd", "hub", cmd, nullptr,
-                   "question, round, group, settings or setting");
+                   "question, round, group, settings, setting or mark");
     }
 
     // The question the console sent for round `round`, nullptr = none.
@@ -116,6 +124,7 @@ class HubLink : public game::Link::Extension {
    private:
     HubQuiz* _quiz = nullptr;
     const HubGroups* _groups = nullptr;
+    MarkFn _mark = nullptr;
     bool _groupSent = false;
     uint16_t _sentGen = 0;
     uint16_t _round = 0;
@@ -242,6 +251,24 @@ class HubLink : public game::Link::Extension {
         Link::head(d, "hub", "round", id);
         d["round"] = (uint16_t)round;
         d["poll"] = p.as<bool>();
+        link.emit(d);
+    }
+
+    // `mark`: the client's marker, by the number that its own file carries.
+    void _markCmd(Link& link, JsonObjectConst o, const ReqId& id) {
+        long long seq;
+        if (Link::intField(o, "seq", 1, 255, seq) != Link::Field::Ok)
+            return link.error(id, "bad_field", "hub", "mark", "seq",
+                              "seq must be an integer 1-255");
+        JsonVariantConst l = o["label"];
+        char label[kMarkLabel] = "";
+        if (!l.isUnbound() && (!_plain(l, label, sizeof(label)) || !_keyOk(label)))
+            return link.error(id, "bad_field", "hub", "mark", "label",
+                              "label must be 1-23 letters, digits, '.', '_' or '-'");
+        if (_mark) _mark((uint8_t)seq, label);
+        JsonDocument d;
+        Link::head(d, "hub", "mark", id);
+        d["seq"] = (uint8_t)seq;
         link.emit(d);
     }
 
