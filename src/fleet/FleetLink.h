@@ -677,7 +677,7 @@ class FleetLink : public game::Link::Extension {
         link.emit(d);
     }
 
-    // `fleet op`: a device op of the hub's menus (op 6-21 but pair and
+    // `fleet op`: a device op of the hub's menus (op 6-22 but pair and
     // volume; `brightness` and `volume` have their own commands), to every
     // device or to up to kMaxTargets listed ones. `arg` 0-255; `value`
     // (equip) 0-65535. `role` carries this gateway's room tag, `join` and
@@ -688,7 +688,7 @@ class FleetLink : public game::Link::Extension {
         if (op < (int)Op::Identify || op == (int)Op::Pair || op == (int)Op::Volume) {
             _badField(link, id, "fleet", "op", "op",
                       "op must be identify, light, role, anonymous, lage, park, reboot, info, "
-                      "join, autoupdate, equip, save, move or forget");
+                      "join, autoupdate, equip, save, move, forget or vibration");
             return false;
         }
         long long arg = 0, value = 0;

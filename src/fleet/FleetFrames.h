@@ -41,7 +41,8 @@ struct __attribute__((packed)) FleetStatusMsg {
     // The running number 1-255 of the device's last help mark while it is
     // younger than kHelpReportMs (LightWitch #603), else 0.
     uint8_t help;
-    // Volume and brightness as the device keeps them (SettingsReport.h).
+    // Volume, brightness and vibration level as the device keeps them
+    // (SettingsReport.h).
     SettingsReport settings;
 };
 static_assert(sizeof(FleetStatusMsg) == 36, "FleetStatusMsg layout");
@@ -91,8 +92,13 @@ enum class Op : uint8_t {
     // network key and restarts without one, for another kit to take it in
     // (owner, 2026-12-10). Also reaches devices in a game session.
     Forget = 21,
+    // arg: vibration level 0-3 (stored, docs/vibration.md): 0 Aus, 1
+    // Leicht, 2 Mittel, 3 Stark; devices without the motor's driver ignore
+    // it. Also reaches devices in a game session; answered with no
+    // FleetInfo (owner, 2026-12-21: set at the hub like the volume).
+    Vibration = 22,
 };
-static constexpr uint8_t kOpLast = 21;
+static constexpr uint8_t kOpLast = 22;
 
 // Whether a device acts on a fleet command with op: in a game session
 // (inSession) only on brightness, the hub's ops from Identify on except Join,

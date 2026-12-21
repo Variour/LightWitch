@@ -106,7 +106,9 @@ class FleetManager {
         std::function<bool(uint32_t now)> forgetNetwork;
         // `test hall`, `hall-cal`, `sound` (FleetLink::Io::hallSound).
         fleet::HallSoundTest::Io hallSound;
-        // `test vibration`, `config vibration` (FleetLink::Io::vibration).
+        // `test vibration`, `config vibration` (FleetLink::Io::vibration);
+        // level and setLevel also serve the settings report and fleet op
+        // vibration. Unset without the motor's driver.
         fleet::VibrationTest::Io vibration;
         // The help key set a new mark (the device's own confirmation).
         std::function<void()> helpMarked;
@@ -470,8 +472,9 @@ class FleetManager {
         }
     }
 
-    // Volume and brightness as the device keeps them, for FleetStatus and
-    // the session's QuizStatus (owner, 2026-12-17: the hub shows them).
+    // Volume, brightness and vibration level as the device keeps them, for
+    // FleetStatus and the session's QuizStatus (owner, 2026-12-17: the hub
+    // shows them).
     fleet::SettingsReport settingsReport() const {
         fleet::SettingsReport r{};
         r.flags = fleet::kSetKnown;
@@ -479,6 +482,7 @@ class FleetManager {
             r.flags |= fleet::kSetPiezo;
             r.volume = _io.volume();
         }
+        if (_io.vibration.level) fleet::setVibe(r, _io.vibration.level());
         r.bright = _io.brightSet ? _io.brightSet() : 0;
         return r;
     }
@@ -1465,6 +1469,11 @@ class FleetManager {
                 break;
             case fleet::Op::Volume:
                 if (_io.setVolume && m.arg <= 10) _io.setVolume(m.arg);
+                answer = false;
+                break;
+            case fleet::Op::Vibration:
+                if (_io.vibration.setLevel && !_io.vibration.setLevel(m.arg))
+                    Logger::e("[fleet] vibration level %u not taken", m.arg);
                 answer = false;
                 break;
             case fleet::Op::Save:
