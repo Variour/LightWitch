@@ -168,6 +168,8 @@ enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
 // program on the cable, the hub's screen, its Presenter-Buzzer or a Tutor-Hub.
 enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
 
+struct PastRound;  // HubRounds.h
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -260,6 +262,10 @@ struct HubView {
     uint16_t winner = 0;
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
+    // Schnellrunde: the Urteil on each arrival in order, a Verdict
+    // (HubRounds.h); judged: one can be taken back.
+    uint8_t verdicts[kOrder] = {};
+    bool judged = false;
     // As the round has it: a choice's right key value 1-5 (a mask with the
     // bridge's multi), a rainbow scale's step 1-21, 0 = none.
     uint8_t correct = 0;
@@ -468,6 +474,29 @@ struct HubView {
     // The hub
     uint32_t fw = 0;
 
+    // The rounds of the session that are over, the oldest first, with the
+    // one in Jetzt once it closed (HubRounds); pastGen changes with the list.
+    const PastRound* past = nullptr;
+    uint8_t pastCount = 0;
+    uint16_t pastGen = 0;
+    // The rounds of the saved session opened in Protokoll (HubLogBook,
+    // HubCmd LogOpen): savedAt its index in sessName, -1 = none open;
+    // savedMore: it has more rounds than the hub lists.
+    const PastRound* saved = nullptr;
+    uint8_t savedCount = 0;
+    uint16_t savedGen = 0;
+    int16_t savedAt = -1;
+    bool savedMore = false;
+    // Several hubs: one corrected round with how it stands now, each in turn
+    // (HubRounds::fillFix); fixGen changes with every correction.
+    struct RoundFix {
+        uint16_t round = 0;  // 0 = none
+        uint8_t rights = 0;
+        bool struck = false;
+        uint16_t verdicts = 0;  // packVerdicts
+    } fix;
+    uint8_t fixGen = 0;
+
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
     char selfName[16] = {};    // this hub's name (display/HubName.h)
     uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
@@ -543,6 +572,8 @@ struct HubView {
         countdownMs = remainingMs = 0;
         answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
+        memset(verdicts, 0, sizeof(verdicts));
+        judged = false;
         correct = 0;
         rights = marks = 0;
         multi = false;
@@ -800,6 +831,19 @@ struct HubCmd {
         // Ändern (owner, 2026-12-19): a: the card's new step as in PlanAdd;
         // b: bits 0-7 its index in HubView::plan, bits 8-15 its settings.
         PlanEdit,
+        // Corrections (#589). Schnellrunde: the last Urteil goes.
+        VerdictBack,
+        // An earlier round of the session, b: its id. Its right answers: a:
+        // the mask as HubView::rights, 0 = none.
+        PastCorrect,
+        // a: a Verdict; mac[0], mac[1]: the number rated (low, high byte)
+        PastVerdict,
+        PastStrike,  // a: 1 Streichen, 0 takes it back
+        // Protokoll: the rounds of a saved session. a: HubView::sessSerial,
+        // b: its index.
+        LogOpen,
+        LogCorrect,  // a: the right answers as a mask; b: index in HubView::saved
+        LogStrike,   // a: 1 Streichen, 0 takes it back; b: index in HubView::saved
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

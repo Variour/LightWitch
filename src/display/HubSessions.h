@@ -16,6 +16,7 @@ class HubSessions {
    public:
     static constexpr uint8_t kMax = 64;
     static constexpr uint8_t kNameLen = 112;
+    static constexpr size_t kPathLen = HubGroups::kPathLen + kNameLen + 64;
 
     void begin() {
         size_t n = (size_t)kMax * kNameLen;
@@ -62,6 +63,13 @@ class HubSessions {
     // i: newest first.
     const char* name(uint8_t i) const { return i < _count ? _names[_order[i]] : ""; }
     uint16_t played(uint8_t i) const { return i < _count ? _played[_order[i]] : 0; }
+
+    // The path of a file in the folder of session i.
+    bool file(uint8_t i, const char* leaf, char* out, size_t len) const {
+        if (i >= _count) return false;
+        const int n = snprintf(out, len, "%s/%s/%s", _dir, _names[_order[i]], leaf);
+        return n > 0 && (size_t)n < len;
+    }
 
     // Deletes session i of listing `serial`, then lists again.
     bool remove(fs::FS& fs, uint8_t serial, uint8_t i) {

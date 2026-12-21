@@ -806,8 +806,19 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t set;
     uint8_t preset;
     uint8_t set2;  // kHubSet2*
+    // Appended 2026-12-21 (#589), absent from an older hub.
+    // Schnellrunde: the verdict on each arrival of order, two bits each
+    // (display::packVerdicts).
+    uint16_t verdicts;
+    // One corrected earlier round as it stands now, each in turn: its id, 0 =
+    // none; its right answers (the low bits) with kHubFixStruck; its verdicts.
+    uint16_t fixRound;
+    uint8_t fixRights;
+    uint16_t fixVerdicts;
 };
-static_assert(sizeof(HubStateMsg) == 142, "HubStateMsg layout");
+static constexpr uint8_t kHubFixStruck = 1 << 7;
+static constexpr size_t kHubStateBaseLen = offsetof(HubStateMsg, verdicts);
+static_assert(kHubStateBaseLen == 142 && sizeof(HubStateMsg) == 149, "HubStateMsg layout");
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;
@@ -889,7 +900,7 @@ inline size_t hubSyncMinLen(uint8_t kind) {
         case HubSyncKind::Announce:
             return sizeof(HubAnnounceMsg);
         case HubSyncKind::State:
-            return sizeof(HubStateMsg);
+            return kHubStateBaseLen;
         case HubSyncKind::Members:
             return kHubMembersHeadLen;
         case HubSyncKind::Text:

@@ -9,7 +9,9 @@
 #include "HubDevices.h"
 #include "HubFlow.h"
 #include "HubGroups.h"
+#include "HubLogBook.h"
 #include "HubQuiz.h"
+#include "HubRounds.h"
 #include "HubSessions.h"
 #include "HubView.h"
 #include "PresenterKeys.h"
@@ -43,6 +45,43 @@ class HubGame : public game::Bridge::Listener {
     using TextFn = bool (*)(char* out, size_t len);
     void setTextFn(TextFn fn) { _text = fn; }
 
+    // The session's rounds that are over and the log's corrections (#589).
+    // logged: an earlier round was corrected; the session log writes it.
+    using FixFn = void (*)(const PastRound& r, LogFix::What what, HubSrc src);
+    void setRounds(HubRounds* rounds, HubLogBook* book, FixFn logged) {
+        _rounds = rounds;
+        _book = book;
+        _logged = logged;
+    }
+    HubRounds* rounds() const { return _rounds; }
+
+    // An earlier round of the session as the program on the cable corrects
+    // it (`hub correct`, `hub strike`). False: the hub has no such round, or
+    // it is one of another kind.
+    bool programCorrect(uint16_t round, uint8_t rights, uint32_t now) {
+        _src = HubSrc::Program;
+        const PastRound* p = _pastRound(round);
+        if (!p || p->struck || p->type != game::RoundType::Choice || (rights & ~p->keys))
+            return false;
+        _pastCorrect(round, rights, now);
+        return true;
+    }
+    bool programVerdict(uint16_t round, uint16_t n, Verdict verdict, uint32_t now) {
+        _src = HubSrc::Program;
+        const PastRound* p = _pastRound(round);
+        if (!p || p->struck || !p->race()) return false;
+        bool there = false;
+        for (uint8_t i = 0; i < p->orderCount; i++) there |= p->order[i] == n;
+        if (there) _pastVerdict(round, n, verdict, now);
+        return there;
+    }
+    bool programStrike(uint16_t round, bool on, uint32_t now) {
+        _src = HubSrc::Program;
+        if (!_pastRound(round)) return false;
+        _pastStrike(round, on, now);
+        return true;
+    }
+
     void tick(uint32_t now) {
         _src = HubSrc::Hub;  // a time limit, a pending start
         // During the hub's own update the session waits for its end.
@@ -54,6 +93,7 @@ class HubGame : public game::Bridge::Listener {
         _tickLaptopGone(now);
         _tickPendingStart(now);
         _tickTimeLimit(now);
+        _tickVerdicts();
         _tickScore();
         _tickQuiz(now);
         _tickOperate(now);
@@ -96,6 +136,11 @@ class HubGame : public game::Bridge::Listener {
         v.operating = _opCount != 0;
         v.operatedBy = _opLast && millis() - _opLastAt < kOpShowMs ? _opLast : 0;
         if (v.round && v.round == _roundId) v.roundNo = _roundNo;
+        if (r.type == game::RoundType::Race && !r.raise && r.id == _judgedRound) {
+            for (uint8_t i = 0; i < v.orderCount; i++)
+                v.verdicts[i] = (uint8_t)_judged.of(v.order[i]);
+            v.judged = _judged.count() != 0;
+        }
         _fillSettings(v, r);
         v.presenter = _presenterCtx();
         const bool pressed = _pressAt && millis() - _pressAt < kPressShowMs;
@@ -111,7 +156,17 @@ class HubGame : public game::Bridge::Listener {
             v.console = false;
             v.leads = true;
         }
+        if (_rounds) _rounds->fillFix(v, millis());
+        v.savedAt = -1;
+        if (_book) {
+            v.saved = _book->rounds();
+            v.savedCount = _book->count();
+            v.savedGen = _book->gen();
+            v.savedMore = _book->more();
+            if (_book->serial() == _sessions.serial()) v.savedAt = _book->at();
+        }
         _fillQuiz(v);
+        if (!v.sessListed) v.savedAt = -1;
     }
 
     void handle(const HubCmd& c, uint32_t now) {
@@ -158,6 +213,21 @@ class HubGame : public game::Bridge::Listener {
             }
             case HubCmd::Kind::Verdict:
                 return _verdict(c.a != 0, c.b, now);
+            case HubCmd::Kind::VerdictBack:
+                return _verdictBack(now);
+            case HubCmd::Kind::PastCorrect:
+                return _pastCorrect(c.b, c.a, now);
+            case HubCmd::Kind::PastVerdict:
+                if (c.a <= (uint8_t)Verdict::Wrong)
+                    _pastVerdict(c.b, (uint16_t)(c.mac[0] | c.mac[1] << 8), (Verdict)c.a, now);
+                return;
+            case HubCmd::Kind::PastStrike:
+                return _pastStrike(c.b, c.a != 0, now);
+            case HubCmd::Kind::LogOpen:
+                return _logOpen(c.a, (uint8_t)c.b);
+            case HubCmd::Kind::LogCorrect:
+            case HubCmd::Kind::LogStrike:
+                return _logFix(c);
             case HubCmd::Kind::Next:
                 if (_quizOn) return _quizNext(now);
                 if (!leads()) {
@@ -410,6 +480,8 @@ class HubGame : public game::Bridge::Listener {
             case PresenterDo::RateRight:
             case PresenterDo::RateWrong:
                 return _verdict(d == PresenterDo::RateRight, r.answering, now);
+            case PresenterDo::RateBack:
+                return _verdictBack(now);
             case PresenterDo::Unresolve:
                 return _unresolve(now);
             case PresenterDo::Change:
@@ -547,8 +619,10 @@ class HubGame : public game::Bridge::Listener {
         c.catalog = _quizAsking();
         c.keyMask = r.keyMask;
         // Schnellrunde: the one answering waits for Ja or Nein (_verdict).
-        c.judge = r.type == game::RoundType::Race && !r.raise &&
-                  c.stage == PresenterStage::Closed && r.answering;
+        const bool race = r.type == game::RoundType::Race && !r.raise;
+        c.judge = race && c.stage == PresenterStage::Closed && r.answering;
+        c.judged =
+            race && r.phase == game::Phase::Closed && r.id == _judgedRound && _judged.count();
         return c;
     }
 
@@ -592,6 +666,16 @@ class HubGame : public game::Bridge::Listener {
     uint8_t _score[game::kMaxNumber + 1] = {};
     uint8_t _scoreGot[(game::kMaxNumber + 8) / 8] = {};
     uint16_t _scoreRound = 0;
+
+    // The verdicts of the Schnellrunde _judgedRound, and the round's winner
+    // as seen last (_tickVerdicts).
+    RaceVerdicts _judged;
+    uint16_t _judgedRound = 0;
+    uint16_t _seenWinner = 0;
+    bool _seenWrong = false;
+    HubRounds* _rounds = nullptr;
+    HubLogBook* _book = nullptr;
+    FixFn _logged = nullptr;
 
     // A round waiting for the old round's values (kFlushWaitMs).
     bool _pending = false;
@@ -1557,23 +1641,25 @@ class HubGame : public game::Bridge::Listener {
         _emitCorrect(c.round, mask);
     }
 
+    // The answer values of mask as "1,3"; returns how many.
+    static uint8_t _valueList(uint8_t mask, char* out, size_t len) {
+        size_t at = 0;
+        out[0] = 0;
+        for (uint8_t v = 1; v <= 5; v++)
+            if (mask & (1u << (v - 1)))
+                at += snprintf(out + at, len - at, "%s%u", at ? "," : "", v);
+        return game::maskCount((uint8_t)(mask & 0x1F));
+    }
+
     // `game hub` correct: one right answer as its value, several as a list.
     void _emitCorrect(uint16_t round, uint8_t mask) {
         char list[16];
-        size_t len = 0;
-        for (uint8_t v = 1; v <= 5; v++)
-            if (mask & (1u << (v - 1)))
-                len += snprintf(list + len, sizeof(list) - len, "%s%u", len ? "," : "", v);
-        if (game::maskCount(mask) > 1)
-            _emit(
-                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
-                "\"correct\":[%s]}\n",
-                round, list);
-        else
-            _emit(
-                "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
-                "\"correct\":%s}\n",
-                round, list);
+        const bool several = _valueList(mask, list, sizeof(list)) > 1;
+        _emit(several ? "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
+                        "\"correct\":[%s]}\n"
+                      : "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"correct\",\"round\":%u,"
+                        "\"correct\":%s}\n",
+              round, list);
     }
 
     static bool _answerOf(const game::Bridge::RoundModel& r, uint8_t value) {
@@ -1629,13 +1715,11 @@ class HubGame : public game::Bridge::Listener {
             }
             case 2:  // Auflösung: An alle, Nur am Hub
                 _share = value != 0;
-                // A round resolved at the hub only goes to the buzzers now.
-                if (_share && leads() && r.id && r.id == _hubRound && !r.correct &&
-                    r.phase == game::Phase::Closed) {
-                    const uint8_t right = _hubRights;
-                    _hubRound = 0;
-                    _resolveMask(right, now);
-                }
+                // The result of the round in Jetzt follows: to the buzzers,
+                // or away from them (they keep their own choice).
+                if (leads() && !_pending && r.id && r.type == game::RoundType::Choice &&
+                    r.phase == game::Phase::Closed && (_share ? !r.correct : r.correct != 0))
+                    _resolveMask(_resolved(r), now);
                 return;
             case 3:  // Töne: a game::Tones
                 if (value >= game::kTonesCount) return;
@@ -1674,6 +1758,13 @@ class HubGame : public game::Bridge::Listener {
             const game::Bridge::Device* d = b.device(n);
             const bool got = counts && d && d->macKnown && !d->teacher && d->hasValue &&
                              isRight(d->value) && !b.selfAnonymous(n);
+            // For a correction of the round once it is an earlier one.
+            if (_rounds)
+                _rounds->keepValue(r.id, n,
+                                   d && d->macKnown && !d->teacher && d->hasValue && !r.anonymous &&
+                                           r.id != _anonRound && !b.selfAnonymous(n)
+                                       ? d->value
+                                       : game::kNoValue);
             const uint8_t bit = (uint8_t)(1u << (n & 7));
             const bool had = (_scoreGot[n >> 3] & bit) != 0;
             if (got == had) continue;
@@ -1779,24 +1870,172 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // Race (owner, 2026-12-07: "ist X richtig? ja/nein"): Nein hands the
-    // turn to the next fastest.
+    // turn to the fastest not rated yet. Any player of the round can be
+    // rated again (#589); one of them wins.
     void _verdict(bool right, uint16_t n, uint32_t now) {
         if (!_session() || !n) return;
         const game::Bridge::RoundModel& r = _game->bridge().roundModel();
-        if (r.type != game::RoundType::Race) return;
-        game::Bridge::RoundCmd c = _fromModel(r);
-        c.phase = game::Phase::Closed;
-        c.winner = n;
-        c.winnerWrong = !right;
-        if (!_apply(c, now)) return;
-        _closeAt = 0;
+        if (r.type != game::RoundType::Race || r.raise) return;
+        _tickVerdicts();
+        const RaceVerdicts was = _judged;
+        _judged.set(n, right ? Verdict::Right : Verdict::Wrong);
+        if (!_applyVerdicts(now)) {
+            _judged = was;
+            return;
+        }
         _emit(
             "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"verdict\",\"round\":%u,\"n\":%u,"
             "\"verdict\":\"%s\"}\n",
-            c.round, n, right ? "right" : "wrong");
-        if (!leads()) return;
-        uint16_t next = right ? 0 : _nextInRace(n);
-        _game->bridgeMut().answering(next, 0, now);
+            r.id, n, right ? "right" : "wrong");
+    }
+
+    // The last Urteil goes, its player is asked again.
+    void _verdictBack(uint32_t now) {
+        if (!_session()) return;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.type != game::RoundType::Race || r.raise || r.phase != game::Phase::Closed) return;
+        _tickVerdicts();
+        const RaceVerdicts was = _judged;
+        const uint16_t n = _judged.takeBack();
+        if (!n) return;
+        if (!_applyVerdicts(now)) {
+            _judged = was;
+            return;
+        }
+        _emit(
+            "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"verdict\",\"round\":%u,\"n\":%u,"
+            "\"verdict\":null}\n",
+            r.id, n);
+    }
+
+    // The round after a change of its verdicts: the winner, else the last
+    // one rated wrong, and whose turn it is.
+    bool _applyVerdicts(uint32_t now) {
+        game::Bridge::RoundCmd c = _fromModel(_game->bridge().roundModel());
+        c.phase = game::Phase::Closed;
+        const uint16_t won = _judged.winner();
+        c.winner = won ? won : _judged.lastWrong();
+        c.winnerWrong = !won && c.winner;
+        if (!_apply(c, now)) return false;
+        _seenWinner = c.winner;
+        _seenWrong = c.winnerWrong;
+        _closeAt = 0;
+        if (leads()) _game->bridgeMut().answering(won ? 0 : _nextInRace(0, true), 0, now);
+        return true;
+    }
+
+    // The verdicts follow the round: a new one has none, and a program on
+    // the cable rates it with its winner.
+    void _tickVerdicts() {
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        if (r.id != _judgedRound) {
+            _judgedRound = r.id;
+            _judged.clear();
+            _seenWinner = 0;
+            _seenWrong = false;
+        }
+        if (r.winner == _seenWinner && r.winnerWrong == _seenWrong) return;
+        _seenWinner = r.winner;
+        _seenWrong = r.winnerWrong;
+        _judged.seen(r.winner, r.winnerWrong);
+    }
+
+    // ── Corrections of earlier rounds (#589) ─────────────────────────────────
+    // The round in Jetzt has its own ways; the buzzers of an earlier one
+    // show nothing.
+    const PastRound* _pastRound(uint16_t round) const {
+        if (!_session() || !_rounds || !round) return nullptr;
+        const game::Bridge::RoundModel& r = _game->bridge().roundModel();
+        return round == r.id ? nullptr : _rounds->find(round);
+    }
+
+    void _pastCorrect(uint16_t round, uint8_t rights, uint32_t now) {
+        _pastChange(round, LogFix::What::Right,
+                    [&]() { return _rounds->correct(round, rights, now); });
+    }
+
+    void _pastVerdict(uint16_t round, uint16_t n, Verdict verdict, uint32_t now) {
+        _pastChange(round, LogFix::What::Result,
+                    [&]() { return _rounds->verdict(round, n, verdict, now); });
+    }
+
+    void _pastStrike(uint16_t round, bool on, uint32_t now) {
+        _pastChange(round, on ? LogFix::What::Strike : LogFix::What::Unstrike,
+                    [&]() { return _rounds->strike(round, on, now); });
+    }
+
+    // Changes an earlier round: the points count it again, the log gets its
+    // row, a program on the cable hears how the round stands now.
+    template <typename Change>
+    void _pastChange(uint16_t round, LogFix::What what, Change change) {
+        if (!_pastRound(round)) return;
+        uint8_t had[sizeof(_scoreGot)] = {};
+        const uint16_t top = _game->bridge().maxNumber() < game::kMaxNumber
+                                 ? _game->bridge().maxNumber()
+                                 : game::kMaxNumber;
+        for (uint16_t n = 1; n <= top; n++)
+            if (_rounds->point(round, n)) had[n >> 3] |= (uint8_t)(1u << (n & 7));
+        if (!change()) return;
+        for (uint16_t n = 1; n <= top; n++) {
+            const bool was = had[n >> 3] & (1u << (n & 7));
+            const bool is = _rounds->point(round, n);
+            if (is && !was && _score[n] < 255) _score[n]++;
+            if (was && !is && _score[n]) _score[n]--;
+        }
+        const PastRound& p = *_rounds->find(round);
+        Logger::i("[hub] round %u corrected: right 0x%02x%s", round, p.rights,
+                  p.struck ? ", struck" : "");
+        if (_logged) _logged(p, what, _src);
+        if (_src != HubSrc::Program) _emitCorrected(p);
+    }
+
+    // `game hub` corrected: how an earlier round stands now.
+    void _emitCorrected(const PastRound& p) {
+        char body[160] = "";
+        size_t len = 0;
+        if (p.type == game::RoundType::Choice) {
+            char list[16];
+            const uint8_t n = _valueList(p.rights, list, sizeof(list));
+            len = snprintf(body, sizeof(body), n > 1 ? ",\"correct\":[%s]" : ",\"correct\":%s",
+                           n ? list : "null");
+        } else if (p.race()) {
+            len = snprintf(body, sizeof(body), ",\"verdicts\":[");
+            bool any = false;
+            for (uint8_t i = 0; i < p.orderCount && len < sizeof(body) - 1; i++) {
+                if (p.verdict[i] == (uint8_t)Verdict::Open) continue;
+                len += snprintf(body + len, sizeof(body) - len, "%s[%u,%u]", any ? "," : "",
+                                p.order[i], p.verdict[i] == (uint8_t)Verdict::Right ? 1 : 0);
+                any = true;
+            }
+            if (len < sizeof(body) - 1) snprintf(body + len, sizeof(body) - len, "]");
+        }
+        const char* src = _src == HubSrc::Teacher ? "teacher"
+                          : _src == HubSrc::Tutor ? "tutor"
+                                                  : "hub";
+        _emit(
+            "{\"ns\":\"game\",\"ev\":\"hub\",\"did\":\"corrected\",\"round\":%u%s,"
+            "\"struck\":%s,\"src\":\"%s\"}\n",
+            p.round, body, p.struck ? "true" : "false", src);
+    }
+
+    // ── Corrections after the session: its protokoll.csv gets the row ────────
+    void _logOpen(uint8_t serial, uint8_t i) {
+        fs::FS* fs = _groups ? _groups->fs() : nullptr;
+        char path[HubSessions::kPathLen];
+        if (!_book) return;
+        if (!fs || !_sessListed || serial != _sessions.serial() ||
+            !_sessions.file(i, "protokoll.csv", path, sizeof(path)))
+            return _book->close();
+        _book->open(*fs, path, serial, i);
+    }
+
+    void _logFix(const HubCmd& c) {
+        fs::FS* fs = _groups ? _groups->fs() : nullptr;
+        // The running session writes its own file (HubLog).
+        if (!fs || !_book || _session() || _book->serial() != _sessions.serial() ||
+            !(c.kind == HubCmd::Kind::LogCorrect ? _book->correct(*fs, c.b, c.a)
+                                                 : _book->strike(*fs, c.b, c.a != 0)))
+            _groupFail++;
     }
 
     // Melden: device n has the turn and puts its hand down (green on the
@@ -1812,8 +2051,8 @@ class HubGame : public game::Bridge::Listener {
     }
 
     // The race arrival after number after (0: the fastest), teachers left
-    // out; 0 = none.
-    uint16_t _nextInRace(uint16_t after) const {
+    // out; 0 = none. open: only players without an Urteil.
+    uint16_t _nextInRace(uint16_t after, bool open = false) const {
         const game::Bridge& b = _game->bridge();
         uint16_t afterArr = 0;
         if (after) {
@@ -1826,6 +2065,7 @@ class HubGame : public game::Bridge::Listener {
             const game::Bridge::Device* d = b.device(n);
             if (!d || !d->macKnown || d->teacher || !d->hasValue || !d->arr) continue;
             if (d->arr <= afterArr) continue;
+            if (open && _judged.of(n) != Verdict::Open) continue;
             if (!best || d->arr < bestArr) {
                 best = n;
                 bestArr = d->arr;

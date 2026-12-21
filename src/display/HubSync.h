@@ -7,6 +7,7 @@
 
 #include "../game/GameFrames.h"
 #include "../game/RoomColor.h"
+#include "HubRounds.h"
 #include "HubView.h"
 
 namespace display {
@@ -212,6 +213,11 @@ class HubSync {
             case HubCmd::Kind::CallOn:
             case HubCmd::Kind::RoundSet:
             case HubCmd::Kind::Ready:
+            // Corrections (#589); an earlier round's names it itself.
+            case HubCmd::Kind::VerdictBack:
+            case HubCmd::Kind::PastCorrect:
+            case HubCmd::Kind::PastVerdict:
+            case HubCmd::Kind::PastStrike:
                 return true;
             default:
                 return false;
@@ -241,6 +247,9 @@ class HubSync {
             case HubCmd::Kind::GroupDelete:
             case HubCmd::Kind::Sessions:
             case HubCmd::Kind::SessionDelete:
+            case HubCmd::Kind::LogOpen:
+            case HubCmd::Kind::LogCorrect:
+            case HubCmd::Kind::LogStrike:
             case HubCmd::Kind::Avatars:
             case HubCmd::Kind::UpdateAll:
             case HubCmd::Kind::RoomColor:
@@ -652,6 +661,7 @@ class HubSync {
             case HubCmd::Kind::RoundClose:
             case HubCmd::Kind::Correct:
             case HubCmd::Kind::Verdict:
+            case HubCmd::Kind::VerdictBack:
             case HubCmd::Kind::Next:
             case HubCmd::Kind::Back:
             case HubCmd::Kind::QuizNext:
@@ -841,13 +851,19 @@ class HubSync {
                        game::kHubSet2Ready) |
                       (v.presenter.flowMore ? game::kHubSet2FlowMore : 0) |
                       ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
-        // What changes by itself (time) stays out of the comparison.
+        m.verdicts = packVerdicts(v.verdicts, m.orderCount);
+        // What changes by itself (time, the corrected rounds in turn) stays
+        // out of the comparison; a new correction goes at once.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
+        hash = _fnv(&v.fixGen, 1, hash);
         bool changed = hash != _stHash || !_stSent;
         if (changed ? now - _stLastAt < kStateGapMs : now - _stLastAt < kStateEveryMs) return;
         m.sessionMs = v.sessionMs;
         m.remainingMs = v.remainingMs;
+        m.fixRound = v.fix.round;
+        m.fixRights = (uint8_t)(v.fix.rights | (v.fix.struck ? game::kHubFixStruck : 0));
+        m.fixVerdicts = v.fix.verdicts;
         if (!_io.sendDown || !_io.sendDown((uint8_t*)&m, sizeof(m))) return;
         _stHash = hash;
         _stLastAt = now;
@@ -1073,6 +1089,17 @@ class HubSync {
         v.valueCount = m.valueCount;
         v.orderCount = m.orderCount > HubView::kOrder ? HubView::kOrder : m.orderCount;
         for (uint8_t i = 0; i < v.orderCount; i++) v.order[i] = m.order[i];
+        unpackVerdicts(m.verdicts, v.verdicts);
+        // An older main hub reports only the winner.
+        if (!m.verdicts && v.verdictKnown)
+            for (uint8_t i = 0; i < v.orderCount; i++)
+                if (v.order[i] == v.winner) v.verdicts[i] = (uint8_t)Verdict::Right;
+        v.judged = m.verdicts != 0;
+        v.fix = HubView::RoundFix{};
+        v.fix.round = m.fixRound;
+        v.fix.rights = m.fixRights & 0x1F;
+        v.fix.struck = (m.fixRights & game::kHubFixStruck) != 0;
+        v.fix.verdicts = m.fixVerdicts;
         v.roundSeconds = m.roundSeconds;
         v.pick = (m.flags2 & game::kHubSt2Pick) != 0;
         v.pickCount = m.pickCount;
@@ -1137,6 +1164,7 @@ class HubSync {
                   : resolved                       ? PresenterStage::Resolved
                                                    : PresenterStage::Closed;
         c.judge = race && c.stage == PresenterStage::Closed && v.winner;
+        c.judged = race && v.phase == game::Phase::Closed && v.judged;
     }
 
     void _fillDevices(HubView& v) {

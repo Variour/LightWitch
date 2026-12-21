@@ -91,6 +91,8 @@ static display::HubGame hubGame;
 static display::HubSync* hubSync = nullptr;      // makeLarge(); several hubs
 static display::HubQuiz* hubQuiz = nullptr;      // makeLarge()
 static display::HubLog* hubLog = nullptr;        // makeLarge()
+static display::HubLogBook* hubLogBook = nullptr;  // makeLarge()
+static display::HubRounds* hubRounds = nullptr;    // makeLarge()
 static display::HubGroups* hubGroups = nullptr;  // makeLarge()
 static display::HubLink* hubLink = nullptr;      // makeLarge()
 static display::HubLook* hubLook = nullptr;      // makeLarge()
@@ -1441,8 +1443,10 @@ void setup() {
         hubDevices.begin(&fleetManager, &gameSession, mac);
         hubGroups = makeLarge<display::HubGroups>();
         hubGroups->begin([]() { return _sdCard.fs(); });
+        hubLogBook = makeLarge<display::HubLogBook>();
+        hubRounds = makeLarge<display::HubRounds>();
         hubLog = makeLarge<display::HubLog>();
-        hubLog->begin([]() { return _sdCard.fs(); }, hubGroups);
+        hubLog->begin([]() { return _sdCard.fs(); }, hubGroups, hubLogBook);
         hubTechLog = makeLarge<display::HubTechLog>();
         hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
         // Members' battery reports and press latency for the technical log.
@@ -1459,8 +1463,21 @@ void setup() {
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
         hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz, hubGroups);
         hubGame.setTextFn([](char* out, size_t len) { return hubUi.takeText(out, len); });
+        hubGame.setRounds(hubRounds, hubLogBook,
+                          [](const display::PastRound& r, display::LogFix::What what,
+                             display::HubSrc src) { hubLog->correct(r, what, src, hubView); });
         hubLink = makeLarge<display::HubLink>();
         hubLink->begin(hubQuiz, hubGroups);
+        hubLink->setCorrections(
+            {[](uint16_t round, uint8_t mask, uint32_t now) {
+                 return hubGame.programCorrect(round, mask, now);
+             },
+             [](uint16_t round, uint16_t n, display::Verdict verdict, uint32_t now) {
+                 return hubGame.programVerdict(round, n, verdict, now);
+             },
+             [](uint16_t round, bool on, uint32_t now) {
+                 return hubGame.programStrike(round, on, now);
+             }});
         hubLinkChain.begin(hubLink, &linkChain);
         gameSession.setLinkExtension(&hubLinkChain);
         hubLook = makeLarge<display::HubLook>();
@@ -2100,6 +2117,11 @@ void loop() {
         hubSync->setColor(gameSession.roomColor());
         hubSync->tick(hubView, gameSession.gatewayActive(), now);
         hubSync->fillView(hubView, now);
+        // The rounds that are over, on a Tutor-Hub the main hub's.
+        hubRounds->track(hubView);
+        hubView.past = hubRounds->rounds();
+        hubView.pastCount = hubRounds->count();
+        hubView.pastGen = hubRounds->gen();
         // A session on this hub, its own or the console's, keeps it main hub.
         hubView.roleLock = on && !hubSync->tutor() ? 1 : 0;
         hubView.updating = gameSession.updating();
