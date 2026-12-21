@@ -75,7 +75,10 @@ always says which mode applies.
 - **Anonymous round**: `round.start` with `"anonymous": true` (`choice`,
   `votes`, `scale`, `move`, and [scenes](scenes.md) with choose, adjust or action).
   It holds for every player of that round, always at level 3; in `move` and
-  action scenes the lead device keeps its number.
+  action scenes the lead device keeps its number. In `choice`, `votes` and
+  `scale` the buzzer shows in white that an answer is in, not which one; a
+  scale shows its value for 2 s after each press, with `confirm` until the
+  center key gives it.
 - **Anonymous player**: a player who chose Down while the presenter asked.
   It holds for the session until the player chooses again.
 

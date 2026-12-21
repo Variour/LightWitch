@@ -162,7 +162,8 @@ number that is new in every round, as in the bridge's lines.
      sums, the count every 5 s; stored per person for corrections and
      evaluation) or Hardware-anonym (nobody stores who pressed what, no
      program either; no evaluation per person, no correction of single
-     answers).
+     answers). In both anonymous kinds the buzzers show white that an
+     answer is in, not which one (owner, 2026-12-21).
    - Zeit: ohne, 15, 30 or 60 s; not for Melden. The buzzers without an
      answer show the time left on the ring, in a Schnellrunde until they
      press (owner, 2026-12-17).

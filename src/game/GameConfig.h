@@ -506,9 +506,15 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // at kLevelLowWaveBase with one head at kLevelLowWavePeak counterclockwise
 // per kWrongWaveMs; no answer kNotGivenRgb at the same stages, slowly
 // counterclockwise per kNoneWaveMs.
-// Anonymous round after the resolution: no result colours, the given key at
-// kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
-// shows the result for kPeekMs when pressed.
+// Anonymous round (owner, 2026-12-21): the device shows that an answer is in,
+// not which one, so nobody beside the player reads it. The answer keys go
+// dark once one is given; the ring and the centre key are white. A scale
+// needs its value to be set: it stands on the column in white for
+// kAnonValueMs after each press, with a confirm key until it is logged in.
+// Move rounds keep their own marks.
+// After the resolution: no result colours, the ring warm white at
+// kLevelFaint, Enter breathes white and shows the result for kPeekMs when
+// pressed.
 // Teacher device (owner, 2026-11-18; 2026-12-08: the hub's remote, it plays
 // in no round): each press goes out at once, a key held kTeacherHoldMs sends
 // a hold, each kTeacherRepeats times kTeacherRepeatMs apart; a press flashes
@@ -561,6 +567,7 @@ static constexpr uint8_t kLevelLowWaveBase = brightness::kBase;
 static constexpr uint8_t kLevelLowWavePeak = brightness::kActive;
 static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
+static constexpr uint32_t kAnonValueMs = 2000;
 static constexpr uint32_t kBreathMs = 3000;
 // Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16, stages
 // 2026-12-19): the column of a scale glows at Grund in the colour of each
