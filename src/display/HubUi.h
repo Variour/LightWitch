@@ -3973,6 +3973,11 @@ class HubUi {
         _sheet = Sheet::None;
         _depth = 0;
         _drop = 0;
+        // In Querformat a sheet has a layout of its own (_drawSheetPage).
+        _sheetShift = 0;
+        _colWidth(_sw);
+        _layoutH((int16_t)_board.height());
+        _fullView();
         _draw(v);
     }
 
