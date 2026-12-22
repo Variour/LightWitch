@@ -23,6 +23,7 @@
 #include "HubBoard.h"
 #include "HubFlow.h"
 #include "HubGroups.h"
+#include "HubKeys.h"
 #include "HubLook.h"
 #include "HubName.h"
 #include "HubPause.h"
@@ -30,6 +31,7 @@
 #include "HubSettings.h"
 #include "HubSync.h"
 #include "HubView.h"
+#include "HubWlanDevs.h"
 #include "HubZones.h"
 #include "fonts/HubFonts.h"
 
@@ -449,6 +451,19 @@ class HubUi {
         return any;
     }
 
+    // The network and password typed for HubCmd Wlan (WlanAct::Try), once;
+    // false when there is none. The password stays nowhere here.
+    bool takeWlan(char (&ssid)[33], char (&pass)[64]) {
+        portENTER_CRITICAL(&_mux);
+        const bool any = _wlanOut;
+        memcpy(ssid, _wlanOutSsid, sizeof(ssid));
+        memcpy(pass, _wlanOutPass, sizeof(pass));
+        memset(_wlanOutPass, 0, sizeof(_wlanOutPass));
+        _wlanOut = false;
+        portEXIT_CRITICAL(&_mux);
+        return any;
+    }
+
     bool popCmd(HubCmd& c) {
         portENTER_CRITICAL(&_mux);
         bool any = _cmdCount > 0;
@@ -664,6 +679,9 @@ class HubUi {
         TeacherKeys,  // Presenter-Buzzer: what its keys do, after the setup and from Presenter
                       // (#620)
         Guide,        // the Pausenblatt without a pause: keys and how to hold a buzzer
+        Wlan,         // Einstellungen > WLAN: the WiFi for updates (#585)
+        WlanList,     // its networks in reach
+        WlanNets,     // the networks this hub stores
     };
 
     enum class Act : uint8_t {
@@ -714,9 +732,16 @@ class HubUi {
         PlanSetPick,  // the card sheet's list: a: field (0 Anonym, 1 Zeit, 2 Auflösung) << 4 |
                       // value
         Pause,        // the header's pill: starts the pause, back to its sheet, or Sheet::Guide
+        WlanOpen,     // the sheet WLAN, also from the question before an update (#585)
+        WlanScan,     // looks for networks and shows them
+        WlanPage,     // a: page of the networks in reach
+        WlanPick,     // a: index in HubWlanView::seen
+        WlanOther,    // a network that hides its name: types it
+        WlanPass,     // the password of the last network once more
+        WlanUse,      // a: index of a stored network, connects to it
     };
     // What the keyboard sheet names.
-    enum class Kb : uint8_t { New, Rename, HubName };
+    enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
 
     struct Hit {
         int16_t x, y, w, h;
@@ -730,6 +755,7 @@ class HubUi {
         HubView v;
         QuizQuestion q[3];  // quizQ, roundQ, nextQ
         HubSettings s;
+        HubWlanView w;
     };
     // Up: the touch ended, x and y how far it moved since its Tap.
     enum class InKind : uint8_t { Tap, Up, BootShort, BootLong };
@@ -798,8 +824,20 @@ class HubUi {
     // and _kbOffer (-1 = only the top); a rename names _kbLevel.
     Kb _kbFor = Kb::New;
     int16_t _kbParent = -1, _kbOffer = -1, _kbLevel = -1;
-    char _kb[HubGroups::kNameMax + 1] = {};
-    bool _kbShift = false, _kbNum = false;
+    char _kb[64] = {};  // the longest: a WiFi password (_kbMax)
+    static_assert(sizeof(_kb) > HubGroups::kNameMax, "a group name fits");
+    bool _kbShift = false;
+    KeyLayer _kbLayer = KeyLayer::Letters;
+    // The WiFi sheets (#585): the network the password is typed for, hidden:
+    // it may be an open one. The last character typed shows until _kbShowTo.
+    char _wlanSsid[33] = {};
+    bool _wlanHidden = false;
+    uint32_t _kbShowTo = 0;
+    uint8_t _wlanPage = 0;
+    // For the loop (takeWlan), under _mux.
+    bool _wlanOut = false;
+    char _wlanOutSsid[33] = {};
+    char _wlanOutPass[64] = {};
     // The name for the loop (takeText), under _mux.
     char _textOut[HubGroups::kNameMax + 1] = {};
     uint8_t _groupFailSeen = 0;
@@ -872,8 +910,9 @@ class HubUi {
     bool _keysNew = false;
     uint32_t _rnd = 0x9e3779b9u;
     char _confirmTitle[48] = {};
-    char _confirmText[256] = {};
+    char _confirmText[384] = {};
     char _confirmKey[24] = {};
+    bool _confirmWlan = false;  // the WiFi first: a key to its sheet (#585)
     HubCmd _confirmCmd;
 
     Hit _hits[64];
@@ -906,6 +945,10 @@ class HubUi {
         if (v.settings) {
             snap.s = *v.settings;
             v.settings = &snap.s;
+        }
+        if (v.wlan) {
+            snap.w = *v.wlan;
+            v.wlan = &snap.w;
         }
         const QuizQuestion* quiz = v.quizQ;
         const QuizQuestion* round = v.roundQ;
@@ -1127,7 +1170,8 @@ class HubUi {
         };
         return (_note[0] && now - _noteAt < kNoteMs + kFrameMs) || running(_identUntil) ||
                running(_weakUntil) || running(_editUntil) || running(_groupFollowUntil) ||
-               (_mesh && _mesh->testActive()) || _pwrDownAt || running(_flashUntil);
+               running(_kbShowTo) || (_mesh && _mesh->testActive()) || _pwrDownAt ||
+               running(_flashUntil);
     }
 
     // UI task: input, then a frame: at once after input or a changed view,
@@ -1169,7 +1213,10 @@ class HubUi {
             }
             if (e.kind == InKind::Tap) {
                 _ackTapAt = e.at;
+                // Where someone taps a password goes to no log.
+                const bool secret = _sheet == Sheet::Keyboard && _kbFor == Kb::WlanPass;
                 _tap(v, e.x, e.y, now);
+                if (secret) continue;
                 _tapX = (uint16_t)e.x;
                 _tapY = (uint16_t)e.y;
                 _tapSeq = _tapSeq + 1;
@@ -1182,6 +1229,9 @@ class HubUi {
             _makeBig(e.kind == InKind::BootLong ? Zone::Now : (Zone)(((uint8_t)_big + 1) % kZones));
             _dirty = true;
         }
+        // A password left on the keyboard, whatever closed it.
+        if (_kbFor == Kb::WlanPass && _kb[0] && _sheet != Sheet::Keyboard)
+            memset(_kb, 0, sizeof(_kb));
         // The pressed look ends after kPressShowMs.
         if (_pressX >= 0 && now - _pressAt > kPressShowMs) {
             _pressX = _pressY = -1;
@@ -1536,6 +1586,7 @@ class HubUi {
                 _drop = 0;
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
+                if (_sheet == Sheet::Wlan) _push(_wlanCmd(WlanAct::Discard));
                 if (_sheet == Sheet::Confirm)
                     _sheet = _confirmBack;
                 else
@@ -1723,7 +1774,7 @@ class HubUi {
                 int16_t at = _sheet == Sheet::GroupEdit ? _editLevel(v) : v.groupAt;
                 if (at >= v.groupCount) at = -1;
                 _kbFor = (Kb)h.a;
-                _kbNum = false;
+                _kbLayer = KeyLayer::Letters;
                 _kb[0] = 0;
                 if (_kbFor == Kb::HubName) {
                     strlcpy(_kb, v.selfName, sizeof(_kb));
@@ -1745,7 +1796,16 @@ class HubUi {
             case Act::KbWhere:
                 _kbParent = h.a ? _kbOffer : -1;
                 return;
+            case Act::WlanOpen:
+            case Act::WlanScan:
+            case Act::WlanPage:
+            case Act::WlanPick:
+            case Act::WlanOther:
+            case Act::WlanPass:
+            case Act::WlanUse:
+                return _wlanAct(v, h.act, h.a);
             case Act::KbDone: {
+                if (_kbFor == Kb::WlanName || _kbFor == Kb::WlanPass) return _wlanTyped();
                 char name[sizeof(_kb)];
                 _trimmed(_kb, name, sizeof(name));
                 if (_kbFor == Kb::HubName) {
@@ -1836,6 +1896,7 @@ class HubUi {
     }
 
     void _confirmTexts(const HubView& v, const HubCmd& c) {
+        _confirmWlan = false;
         char who[28] = "";
         if (const HubDev* d = v.anyByMac(c.mac)) _who(*d, who, sizeof(who));
         switch (c.kind) {
@@ -1970,6 +2031,17 @@ class HubUi {
                              "%u Geräte holen %s über das WLAN und starten neu.%s", v.outdated, nv,
                              self);
                 snprintf(_confirmKey, sizeof(_confirmKey), "Aktualisieren");
+                _wlanBeforeUpdate(v);
+                return;
+            }
+            case HubCmd::Kind::Wlan: {  // Vergessen
+                const bool known = v.wlan && c.b < v.wlan->stored;
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "WLAN vergessen?");
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Der Hub löscht %s und das Passwort. Die Geräte behalten es, bis du ihnen "
+                         "wieder etwas gibst.",
+                         known ? v.wlan->names[c.b] : "das WLAN");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Vergessen");
                 return;
             }
             case HubCmd::Kind::NetRekey:
@@ -2220,7 +2292,12 @@ class HubUi {
             case Sheet::Missing:
             case Sheet::Sessions:
             case Sheet::Teachers:
+            case Sheet::Wlan:
+            case Sheet::WlanList:
+            case Sheet::WlanNets:
                 return true;
+            case Sheet::Confirm:
+                return _confirmWlan;
             default:
                 return false;
         }
@@ -3303,6 +3380,15 @@ class HubUi {
                 break;
             case Sheet::SetInfo:
                 _drawSetInfo(v);
+                break;
+            case Sheet::Wlan:
+                _drawWlan(v);
+                break;
+            case Sheet::WlanList:
+                _drawWlanList(v);
+                break;
+            case Sheet::WlanNets:
+                _drawWlanNets(v);
                 break;
             default:
                 break;
@@ -7228,23 +7314,18 @@ class HubUi {
     }
 
     // ── Keyboard: names for groups ───────────────────────────────────────────
-    // Ten keys a row; letters QWERTZ with Ü Ö Ä, a second layer with digits
-    // and signs. Codes: row * 10 + column for a key that types; the rest
-    // below.
+    // Ten keys a row (HubKeys.h). Codes: row * 10 + column for a key that
+    // types; the rest below.
     static constexpr uint8_t kKeyShift = 100, kKeyLayer = 101, kKeySpace = 102, kKeyDash = 103,
                              kKeyBack = 104;
-    static const char* _keyText(bool num, bool shift, uint8_t code) {
-        static const char* const kLow[30] = {"q", "w", "e", "r", "t", "z", "u", "i", "o", "p",
-                                             "a", "s", "d", "f", "g", "h", "j", "k", "l", "ü",
-                                             "",  "y", "x", "c", "v", "b", "n", "m", "ö", "ä"};
-        static const char* const kUp[30] = {"Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P",
-                                            "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ü",
-                                            "",  "Y", "X", "C", "V", "B", "N", "M", "Ö", "Ä"};
-        static const char* const kNum[30] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
-                                             "ß", ".", "_", "(", ")", "&", "+", "!", ",", "#",
-                                             "'", "=", "%", "$", "~", ";", "@", "[", "]", "^"};
-        if (code >= 30) return "";
-        return num ? kNum[code] : shift ? kUp[code] : kLow[code];
+
+    // A WiFi name and password take every sign and stand as typed; the most
+    // bytes the text may have.
+    bool _kbWlan() const { return _kbFor == Kb::WlanName || _kbFor == Kb::WlanPass; }
+    size_t _kbMax() const {
+        return _kbFor == Kb::WlanPass   ? sizeof(_wlanOutPass) - 1
+               : _kbFor == Kb::WlanName ? sizeof(_wlanSsid) - 1
+                                        : HubGroups::kNameMax;
     }
 
     void _kbKey(uint8_t code) {
@@ -7254,26 +7335,33 @@ class HubUi {
                 _kbShift = !_kbShift;
                 return;
             case kKeyLayer:
-                _kbNum = !_kbNum;
+                _kbLayer = _kbLayer == KeyLayer::Letters               ? KeyLayer::Digits
+                           : _kbLayer == KeyLayer::Digits && _kbWlan() ? KeyLayer::Signs
+                                                                       : KeyLayer::Letters;
                 return;
             case kKeyBack:
                 if (!len) return;
                 do len--;
                 while (len > 0 && ((uint8_t)_kb[len] & 0xC0) == 0x80);
-                _kb[len] = 0;
-                _kbShift = len == 0;
+                memset(_kb + len, 0, sizeof(_kb) - len);
+                _kbShift = len == 0 && _kbFor != Kb::WlanPass;
+                _kbShowTo = 0;
                 return;
             default: {
                 const char* t = code == kKeySpace  ? " "
                                 : code == kKeyDash ? "-"
-                                                   : _keyText(_kbNum, _kbShift, code);
-                if (!t[0] || len + strlen(t) >= sizeof(_kb)) return;
+                                                   : hubKeyText(_kbLayer, _kbShift, code);
+                if (!t[0] || len + strlen(t) > _kbMax()) return;
                 strlcat(_kb, t, sizeof(_kb));
                 _kbShift = false;
+                _kbShowTo = _now + kKbShowMs;
                 return;
             }
         }
     }
+
+    static constexpr uint32_t kKbShowMs = 1000;  // the character just typed of a password
+    static constexpr int16_t kKbDot = 11;        // from dot to dot
 
     static void _trimmed(const char* s, char* out, size_t len) {
         while (*s == ' ') s++;
@@ -7285,7 +7373,10 @@ class HubUi {
     // 0 fine, 1 empty, 2 not allowed, 3 a level beside it has the name,
     // 4 too long for the folder path.
     uint8_t _kbCheck(const HubView& v, const char* name) const {
+        // An empty password: only a network typed by its name can be open.
+        if (_kbFor == Kb::WlanPass) return wlanPassOk(name) && (name[0] || _wlanHidden) ? 0 : 1;
         if (!name[0]) return 1;
+        if (_kbFor == Kb::WlanName) return 0;
         if (_kbFor == Kb::HubName) {
             if (strlen(name) > hubname::kMax) return 4;
             return hubname::valid(name) ? 0 : 2;
@@ -7315,17 +7406,25 @@ class HubUi {
     }
 
     void _drawKeyboard(const HubView& v) {
-        const bool hub = _kbFor == Kb::HubName;
-        if (!hub && _groupSheetsGone(v)) return _drawPage(v);
-        char buf[64], name[sizeof(_kb)];
+        const bool hub = _kbFor == Kb::HubName, wlan = _kbWlan(), pass = _kbFor == Kb::WlanPass;
+        if (!hub && !wlan && _groupSheetsGone(v)) return _drawPage(v);
+        char buf[96], name[sizeof(_kb)];
         const bool rename = _kbFor == Kb::Rename || hub;
-        _title(hub ? "Name des Hubs" : rename ? "Umbenennen" : "Neue Gruppe", true);
+        _title(pass     ? "Passwort"
+               : wlan   ? "Name des WLANs"
+               : hub    ? "Name des Hubs"
+               : rename ? "Umbenennen"
+                        : "Neue Gruppe",
+               true);
         // The field with the text and the cursor; a long name shows its end.
         // Why the name cannot be taken stands at its right.
-        _trimmed(_kb, name, sizeof(name));
+        if (wlan)
+            strlcpy(name, _kb, sizeof(name));
+        else
+            _trimmed(_kb, name, sizeof(name));
         uint8_t check = _kbCheck(v, name);
         bool same = hub ? strcmp(name, v.selfName) == 0
-                        : rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
+                        : !wlan && rename && _kbLevel >= 0 && _kbLevel < v.groupCount &&
                               strcmp(name, v.groups[_kbLevel]) == 0;
         const char* why = check == 3   ? "gibt es hier schon"
                           : check == 4 ? "zu lang"
@@ -7344,16 +7443,43 @@ class HubUi {
         int16_t ww = why[0] ? _w(kFontSmall, why) + 12 : 0;
         if (why[0]) _textR(kFontSmall, kPad + fw - 10, fy + 25, why, _c.accent);
         const char* show = _kb;
+        int16_t dots = 0;
+        if (pass) {
+            // Dots; the character just typed stands for a second.
+            const char* last = _kb + strlen(_kb);
+            for (const char* c = _kb; *c; c++)
+                if (((uint8_t)*c & 0xC0) != 0x80) dots++, last = c;
+            const bool open = dots && (int32_t)(_kbShowTo - _now) > 0;
+            show = open ? last : "";
+            if (open) dots--;
+            const int16_t most = (int16_t)((fw - 48) / kKbDot);
+            if (dots > most) dots = most;
+            for (int16_t i = 0; i < dots; i++)
+                _disc(kPad + 16 + i * kKbDot, fy + fh / 2, 3, _c.text);
+            memset(name, 0, sizeof(name));
+        }
         while (*show && _w(kFontHead, show) > fw - 28 - ww) {
             show++;
             while (((uint8_t)*show & 0xC0) == 0x80) show++;
         }
-        if (!_kb[0]) _textL(kFontBody, kPad + 16, fy + 26, "Name", _c.grey);
-        int16_t tx = kPad + 12 + _textL(kFontHead, kPad + 12, fy + 29, show, _c.text);
+        if (!_kb[0]) _textL(kFontBody, kPad + 16, fy + 26, pass ? "Passwort" : "Name", _c.grey);
+        int16_t tx = (int16_t)(kPad + 12 + dots * kKbDot);
+        tx = (int16_t)(tx + _textL(kFontHead, tx, fy + 29, show, _c.text));
         _fill(tx + 2, fy + 9, 2, fh - 18, _c.accent);
         // Under the field: where a new group goes.
         const int16_t sy = fy + fh + 6, sh = 30;
-        if (hub) {
+        if (pass) {
+            snprintf(buf, sizeof(buf),
+                     _wlanHidden && !_kb[0] ? "Ist %s offen, lass das Feld leer."
+                     : check                ? "Für %s, mindestens 8 Zeichen."
+                                            : "Für %s",
+                     _wlanSsid);
+            _fitText(kFontSmall, buf, W - 2 * kPad);
+            _textL(kFontSmall, kPad, sy + 20, buf, _c.muted);
+        } else if (wlan) {
+            _textL(kFontSmall, kPad, sy + 20, "Genau wie am Router, auch Groß und Klein.",
+                   _c.muted);
+        } else if (hub) {
             // The host name follows the name from the next start.
             char host[2 * sizeof(_kb)];
             hostname::fromName(name[0] ? name : v.selfName, host, sizeof(host));
@@ -7395,14 +7521,18 @@ class HubUi {
         for (uint8_t row = 0; row < 3; row++)
             for (uint8_t col = 0; col < 10; col++) {
                 uint8_t code = (uint8_t)(row * 10 + col);
-                if (!_kbNum && code == 20) {
+                if (_kbLayer == KeyLayer::Letters && code == 20) {
                     Hit k = key(col, 1, row, nullptr, kKeyShift, _kbShift);
                     _tri(k.x + k.w / 2.0f, k.y + kh / 2.0f, 0, 14, _kbShift ? _c.ink : _c.text);
                     continue;
                 }
-                key(col, 1, row, _keyText(_kbNum, _kbShift, code), code, false);
+                key(col, 1, row, hubKeyText(_kbLayer, _kbShift, code), code, false);
             }
-        key(0, 2, 3, _kbNum ? "ABC" : "123", kKeyLayer, false);
+        key(0, 2, 3,
+            _kbLayer == KeyLayer::Letters               ? "123"
+            : _kbLayer == KeyLayer::Digits && _kbWlan() ? "#+*"
+                                                        : "ABC",
+            kKeyLayer, false);
         key(2, 5, 3, "Leerzeichen", kKeySpace, false);
         key(7, 1, 3, "-", kKeyDash, false);
         Hit b = key(8, 2, 3, nullptr, kKeyBack, false);
@@ -7413,7 +7543,7 @@ class HubUi {
             _stroke(cx - 2, cy, cx + 10, cy, 3.0f, _c.text);
         }
         bool ok = check == 0 && !same;
-        const char* go = rename ? "Umbenennen" : "Anlegen";
+        const char* go = pass ? "Verbinden" : wlan ? "Weiter" : rename ? "Umbenennen" : "Anlegen";
         if (side) {
             _button((int16_t)(kPad + fw + 8), fy, gw, fh, go, ok ? Btn::Primary : Btn::Off,
                     Act::KbDone);
@@ -10750,9 +10880,24 @@ class HubUi {
     }
 
     void _drawConfirm() {
-        int16_t y = _wrap(kFontTitle, kPad, kBodyY + 60, W - 2 * kPad, 34, _confirmTitle, _c.text);
+        const bool wide = W > HubBoard::kWidth;  // only a sheet of its own fit (_ownFit)
+        int16_t y = _wrap(kFontTitle, kPad, kBodyY + (wide ? 36 : 60), W - 2 * kPad, 34,
+                          _confirmTitle, _c.text);
         _wrap(kFontBody, kPad, y + 4, W - 2 * kPad, 22, _confirmText, _c.text2);
         int16_t half = (W - 2 * kPad - 8) / 2;
+        if (_confirmWlan) {
+            // The WiFi first leads on; the update as it is stays possible.
+            const int16_t h3 = 44, third = (W - 2 * kPad - 16) / 3, by = _tabY - h3 - 10;
+            const int16_t uw = wide ? third : (int16_t)(W - 2 * kPad);
+            _button(kPad, by, wide ? third : half, h3, "Abbrechen", Btn::Secondary, Act::Close);
+            Hit* u = _button((int16_t)(wide ? kPad + third + 8 : kPad + half + 8), by,
+                             wide ? third : half, h3, _confirmKey, Btn::Secondary, Act::Cmd);
+            if (u) u->cmd = _confirmCmd;
+            _button((int16_t)(wide ? kPad + 2 * (third + 8) : kPad),
+                    (int16_t)(wide ? by : by - h3 - 8), uw, h3, "WLAN einrichten", Btn::Primary,
+                    Act::WlanOpen);
+            return;
+        }
         _button(kPad, _tabY - 72, half, 56, "Abbrechen", Btn::Secondary, Act::Close);
         // Deleting from the card: the key in red.
         bool gone = _confirmCmd.kind == HubCmd::Kind::SessionDelete ||
@@ -12070,8 +12215,16 @@ class HubUi {
                        (uint8_t)Sheet::Net);
             y += kRowStep;
         }
-        y += 2;
-        if (side) _colRight(), y = (int16_t)(y0 + 4);
+        if (side) _colRight(), y = y0;
+        if (v.wlan) {
+            // The WiFi for updates (#585), beside the radio network.
+            char wl[72];
+            wlanRow(*v.wlan, wl, sizeof(wl));
+            _choiceRow(y, "WLAN", wl, _c.text, v.wlan->stored ? RowIcon::Pencil : RowIcon::Plus,
+                       true, Act::WlanOpen);
+            y += kRowStep;
+        }
+        y += side ? 4 : 2;
         // The hub's own battery (#597): the header's battery opens this sheet.
         const HubBattery::State bat = _ownBattery();
         _ownPower(bat, buf, sizeof(buf));
@@ -12402,6 +12555,11 @@ class HubUi {
         _title("Funknetz", true);
         const int16_t by = _tabY - 60;
         int16_t y = kBodyY + 64;
+        // People mix it up with the WLAN (#585): what each is for, on both.
+        y = _wrap(kFontSmall, kPad, y - 2, W - 2 * kPad, 17,
+                  "Darüber spielen Hub und Buzzer zusammen. Das WLAN ist nur für Updates da.",
+                  _c.muted);
+        y += 14;
         if (!v.joinAvailable) {
             _wrap(kFontBody, kPad, y + 10, W - 2 * kPad, 22,
                   "Diese Firmware hat kein verschlüsseltes Funknetz.", _c.text2);
@@ -12439,10 +12597,12 @@ class HubUi {
         }
         // A device of another kit keeps its key until that kit gives it up
         // (owner, 2026-12-10, fleet op Forget).
-        _wrap(kFontSmall, kPad, by - 64, W - 2 * kPad, 17,
-              "Ein Gerät aus einem anderen Netz verlässt dort zuerst sein Netz: am Hub das "
-              "Gerät antippen, Netz verlassen. Dann nimmst du es unter Geräte, Alle Geräte auf.",
-              _c.muted);
+        const char* other =
+            "Ein Gerät aus einem anderen Netz verlässt dort zuerst sein Netz: am Hub das "
+            "Gerät antippen, Netz verlassen. Dann nimmst du es unter Geräte, Alle Geräte auf.";
+        _wrap(kFontSmall, kPad,
+              (int16_t)(by - 13 - 17 * (_wrapN(kFontSmall, W - 2 * kPad, other) - 1)), W - 2 * kPad,
+              17, other, _c.muted);
         const int16_t half = (W - 2 * kPad - 8) / 2;
         if (v.netRekeyS) {
             snprintf(buf, sizeof(buf), "Neues Netz in %u s", v.netRekeyS);
@@ -12464,6 +12624,402 @@ class HubUi {
         else if (!v.netOther)
             _cmdButton(kPad, by, W - 2 * kPad, 52, "Netz einrichten", Btn::Primary,
                        _cmd(HubCmd::Kind::NetSetup));
+    }
+
+    // ── WLAN: the WiFi for updates (#585) ────────────────────────────────────
+    static HubCmd _wlanCmd(WlanAct act, uint16_t b = 0) {
+        return _cmd(HubCmd::Kind::Wlan, (uint8_t)act, b);
+    }
+
+    void _wlanAct(const HubView& v, Act act, uint8_t a) {
+        if (!v.wlan) return;
+        const HubWlanView& w = *v.wlan;
+        switch (act) {
+            case Act::WlanOpen:
+                if (_sheet == Sheet::Confirm) _sheet = _confirmBack;
+                _open(Sheet::Wlan);
+                _push(_wlanCmd(WlanAct::Look));
+                return;
+            case Act::WlanScan:
+                _wlanPage = 0;
+                _open(Sheet::WlanList);
+                _push(_wlanCmd(WlanAct::Scan));
+                return;
+            case Act::WlanPage:
+                _wlanPage = a;
+                return;
+            case Act::WlanPick: {
+                if (a >= w.seenCount || !w.seen[a].usable()) return;
+                const WlanSeen& s = w.seen[a];
+                const int8_t at = w.indexOf(s.ssid);
+                if (at >= 0) return _wlanAct(v, Act::WlanUse, (uint8_t)at);
+                strlcpy(_wlanSsid, s.ssid, sizeof(_wlanSsid));
+                _wlanHidden = false;
+                if (s.lock == WlanSeen::Lock::Open) return _wlanSend("");
+                return _wlanKeys(Kb::WlanPass);
+            }
+            case Act::WlanOther:
+                _wlanHidden = true;
+                return _wlanKeys(Kb::WlanName);
+            case Act::WlanPass:
+                strlcpy(_wlanSsid, w.trialName[0] ? w.trialName : w.names[0], sizeof(_wlanSsid));
+                _wlanHidden = false;
+                return _wlanKeys(Kb::WlanPass);
+            case Act::WlanUse:
+                _push(_wlanCmd(WlanAct::Use, a));
+                return _toWlan();
+            default:
+                return;
+        }
+    }
+
+    void _wlanKeys(Kb what) {
+        _kbFor = what;
+        _kbLayer = KeyLayer::Letters;
+        memset(_kb, 0, sizeof(_kb));
+        _kbShift = what == Kb::WlanName;
+        _kbShowTo = 0;
+        _open(Sheet::Keyboard);
+    }
+
+    // Back to the sheet WLAN, where the hub says how it went.
+    void _toWlan() {
+        while (_sheet != Sheet::Wlan && _sheet != Sheet::None) _closeSheet();
+        if (_sheet == Sheet::None) _open(Sheet::Wlan);
+    }
+
+    // Weiter after the name, Verbinden after the password.
+    void _wlanTyped() {
+        if (_kbFor == Kb::WlanName) {
+            if (!_kb[0]) return;
+            strlcpy(_wlanSsid, _kb, sizeof(_wlanSsid));
+            return _wlanKeys(Kb::WlanPass);
+        }
+        if (!wlanPassOk(_kb) || (!_kb[0] && !_wlanHidden)) return;
+        _wlanSend(_kb);
+        memset(_kb, 0, sizeof(_kb));
+    }
+
+    // The network and password for the loop, which tries them (takeWlan).
+    void _wlanSend(const char* pass) {
+        portENTER_CRITICAL(&_mux);
+        strlcpy(_wlanOutSsid, _wlanSsid, sizeof(_wlanOutSsid));
+        strlcpy(_wlanOutPass, pass, sizeof(_wlanOutPass));
+        _wlanOut = true;
+        portEXIT_CRITICAL(&_mux);
+        _push(_wlanCmd(WlanAct::Try));
+        _toWlan();
+    }
+
+    // "Wal, Koi und 3 weitere" of the devices pick(d) names.
+    template <typename Pick>
+    void _wlanNames(const HubView& v, Pick pick, uint8_t most, char* out, size_t len) const {
+        uint8_t n = 0;
+        size_t l = 0;
+        out[0] = '\0';
+        for (uint8_t i = 0; i < v.allCount(); i++) {
+            const HubDev& d = v.all(i);
+            if (!pick(d) || n++ >= most) continue;
+            char who[24];
+            _shortName(d, who, sizeof(who));
+            if (l < len)
+                l += snprintf(out + l, len - l, "%s%s%s", n > 1 ? ", " : "", who,
+                              d.state == HubDev::State::Gone ? " (aus)" : "");
+        }
+        if (n > most && l < len)
+            snprintf(out + l, len - l, n - most == 1 ? " und 1 weiteres" : " und %u weitere",
+                     n - most);
+    }
+
+    // "Alle aktualisieren?": says which devices cannot load the update, and
+    // offers the sheet WLAN (_drawConfirm).
+    void _wlanBeforeUpdate(const HubView& v) {
+        if (!v.wlan) return;
+        const HubWlanView& w = *v.wlan;
+        const WlanWarn c = wlanWarn(v, w);
+        const bool dead = w.link == HubWlanView::Link::On &&
+                          (w.net == HubWlanView::Net::None || w.net == HubWlanView::Net::Portal);
+        if (!c.any() && !dead) return;
+        _confirmWlan = true;
+        char who[96];
+        size_t l = strlen(_confirmText);
+        auto add = [&](const char* fmt, auto... args) {
+            if (l < sizeof(_confirmText))
+                l += snprintf(_confirmText + l, sizeof(_confirmText) - l, fmt, args...);
+        };
+        if (c.none) {
+            _wlanNames(
+                v,
+                [&w](const HubDev& d) {
+                    const DevWlan k = devWlan(d, w);
+                    return wlanUpdates(d) && d.wlanHeard &&
+                           (k == DevWlan::None || k == DevWlan::OldNone);
+                },
+                3, who, sizeof(who));
+            add(" Ohne WLAN geht das nicht bei: %s.", who);
+        }
+        if (c.other) {
+            _wlanNames(
+                v,
+                [&w](const HubDev& d) {
+                    return wlanUpdates(d) && d.wlanHeard && devWlan(d, w) == DevWlan::Other;
+                },
+                3, who, sizeof(who));
+            add(" Ein anderes WLAN als der Hub %s: %s.", c.other == 1 ? "hat" : "haben", who);
+        }
+        if (dead) add(" Im WLAN %s fehlt gerade das Internet.", w.now);
+    }
+
+    // Four bars, the first n lit.
+    void _wlanBars(int16_t x, int16_t base, uint8_t n, uint16_t on) {
+        for (uint8_t i = 0; i < 4; i++) {
+            const int16_t h = (int16_t)(5 + 4 * i);
+            _fill((int16_t)(x + i * 6), (int16_t)(base - h), 4, h, i < n ? on : _c.line2);
+        }
+    }
+    void _wlanLock(int16_t x, int16_t base, uint16_t c) {
+        _ring((int16_t)(x + 6), (int16_t)(base - 9), 5, 3, c);
+        _frame->fillRoundRect(x, (int16_t)(base - 9), 12, 9, 2, c);
+    }
+
+    void _drawWlan(const HubView& v) {
+        _title("WLAN", true);
+        if (!v.wlan) return;
+        const HubWlanView& w = *v.wlan;
+        using T = HubWlanView::Trial;
+        // In Querformat the network left, the devices right.
+        const bool side = W > HubBoard::kWidth;
+        if (side) _colsBegin(kBodyY + 46);
+        int16_t y = _wrap(kFontSmall, kPad, kBodyY + 62, W - 2 * kPad, 17,
+                          "Darüber laden Hub und Buzzer ihre Updates. Gespielt wird im Funknetz, "
+                          "ohne WLAN.",
+                          _c.muted);
+        y -= 6;
+        WlanWords s;
+        wlanWords(w, s);
+        const int16_t tw = (int16_t)(W - 2 * kPad - 24);
+        const int16_t ph = (int16_t)(s.text[0] ? 40 + 17 * _wrapN(kFontSmall, tw, s.text) : 38);
+        _panel(kPad, y, W - 2 * kPad, ph);
+        const AaFont& f = _w(kFontBodyBold, s.head) <= tw ? kFontBodyBold
+                          : _w(kFontLabel, s.head) <= tw  ? kFontLabel
+                                                          : kFontSmall;
+        _fitText(f, s.head, tw);
+        _textL(f, kPad + 12, y + 24, s.head, s.warn ? _c.accent : _c.text);
+        _wrap(kFontSmall, kPad + 12, y + 45, tw, 17, s.text, _c.text2);
+        y = (int16_t)(y + ph + 8);
+        // What leads on: a network, the right password, else the devices.
+        const int16_t half = (W - 2 * kPad - 8) / 2, bh = 44, x2 = kPad + half + 8;
+        const bool again = !w.trialName[0] && w.stored && w.link != HubWlanView::Link::On &&
+                           w.last == (uint8_t)fleet::WifiState::Refused;
+        const bool miss = w.trial == T::NotFound || w.trial == T::NoAnswer;
+        const bool blind = w.link == HubWlanView::Link::On && w.trial != T::Running &&
+                           (w.net == HubWlanView::Net::Portal || w.net == HubWlanView::Net::None);
+        const bool search = !w.stored || miss || blind || w.trial == T::Stopped;
+        if (v.session) {
+            _button(kPad, y, W - 2 * kPad, bh, "Erst nach der Sitzung", Btn::Off, Act::Cmd);
+        } else if (w.trial == T::Running) {
+            _button(kPad, y, W - 2 * kPad, bh, "Netz suchen", Btn::Off, Act::Cmd);
+        } else if (w.trial == T::Refused || again) {
+            _button(kPad, y, half, bh, "Passwort neu", Btn::Primary, Act::WlanPass);
+            _button(x2, y, half, bh, "Netz suchen", Btn::Secondary, Act::WlanScan);
+        } else {
+            const bool one = !w.stored && !miss;
+            _button(kPad, y, one ? W - 2 * kPad : half, bh, "Netz suchen",
+                    search ? Btn::Primary : Btn::Secondary, Act::WlanScan);
+            if (miss && w.indexOf(w.trialName) < 0)
+                // For a kit that goes to the place of that network.
+                _cmdButton(x2, y, half, bh, "Trotzdem merken", Btn::Secondary,
+                           _wlanCmd(WlanAct::Keep));
+            else if (w.stored)
+                _button(x2, y, half, bh, "Gemerkte Netze", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::WlanNets);
+        }
+        y = (int16_t)(y + bh + 24);
+        if (side) _colRight(), y = kBodyY + 62;
+        _drawWlanDevices(v, w, y, !search && w.trial != T::Refused && !again);
+        _colsEnd();
+    }
+
+    // The lower half of the sheet WLAN: who has the hub's list, and the key
+    // that gives it to all. lead: that key is the next step.
+    void _drawWlanDevices(const HubView& v, const HubWlanView& w, int16_t y, bool lead) {
+        char buf[160], who[112];
+        const int16_t tw = W - 2 * kPad, bh = 48, by = (int16_t)(_tabY - bh - 10);
+        const WlanCount c = wlanCount(v, w);
+        const bool giving = w.giving && c.has < c.all;  // done when the last one has it
+        _label(kPad, y, "FÜR ALLE GERÄTE");
+        y += 24;
+        const char* note = nullptr;
+        const char* wait = v.session      ? "Erst nach der Sitzung"
+                           : !v.joinKeyed ? "Zuerst das Funknetz einrichten"
+                           : !w.stored    ? "Zuerst ein WLAN für den Hub"
+                                          : nullptr;
+        if (wait) {
+            _textL(_w(kFontBody, wait) <= tw ? kFontBody : kFontSmall, kPad, y, wait, _c.muted);
+        } else if (giving) {
+            snprintf(buf, sizeof(buf), "Wird verteilt … %u von %u", c.has, c.all);
+            _textL(kFontBodyBold, kPad, y, buf, _c.text);
+        } else if (!w.shared) {
+            _textL(kFontBodyBold, kPad, y, "Noch nicht verteilt", _c.accent);
+            note =
+                "Alle Buzzer und Hubs merken sich dann die Netze dieses Hubs statt ihrer "
+                "eigenen.";
+        } else if (!c.all) {
+            _textL(kFontBody, kPad, y, "Kein Gerät in der Nähe", _c.muted);
+        } else if (c.has == c.all) {
+            snprintf(buf, sizeof(buf), c.all == 1 ? "Das Gerät hat es" : "Alle %u haben es", c.all);
+            _textL(kFontBodyBold, kPad, y, buf, _c.text);
+        } else {
+            snprintf(buf, sizeof(buf), c.has == 1 ? "%u von %u hat es" : "%u von %u haben es",
+                     c.has, c.all);
+            _textL(kFontBodyBold, kPad, y, buf, _c.accent);
+        }
+        y += 22;
+        if (note) y = _wrap(kFontSmall, kPad, y, tw, 17, note, _c.muted);
+        // Two lines each; the last ones only where they still fit.
+        auto line = [&](const char* fmt, auto pick, uint16_t ink) {
+            _wlanNames(v, pick, 5, who, sizeof(who));
+            if (!who[0]) return;
+            snprintf(buf, sizeof(buf), fmt, who);
+            if (y + 17 * (_wrapN(kFontSmall, tw, buf) - 1) > by - 10) return;
+            y = (int16_t)(_wrap(kFontSmall, kPad, y, tw, 17, buf, ink) + 4);
+        };
+        if (!v.session && w.shared && v.joinKeyed) {
+            line(
+                "Es fehlen: %s",
+                [&w](const HubDev& d) {
+                    const DevWlan k = devWlan(d, w);
+                    return d.wlanHeard && (k == DevWlan::Other || k == DevWlan::None);
+                },
+                _c.text2);
+            line(
+                "Können es erst nach dem nächsten Update: %s",
+                [&w](const HubDev& d) {
+                    const DevWlan k = devWlan(d, w);
+                    return d.wlanHeard && (k == DevWlan::Old || k == DevWlan::OldNone);
+                },
+                _c.text2);
+            line(
+                "Kamen zuletzt nicht ins WLAN: %s",
+                [&w](const HubDev& d) {
+                    return d.wlanHeard && devWlan(d, w) == DevWlan::Has && wlanFailed(d);
+                },
+                _c.accent);
+            if (c.has < c.all && !giving)
+                line(
+                    "Wer aus ist, bekommt es beim nächsten Einschalten.%s",
+                    [](const HubDev& d) { return false; }, _c.muted);
+        }
+        const bool can = !v.session && v.joinKeyed && w.stored && !giving &&
+                         w.trial != HubWlanView::Trial::Running;
+        const bool open = !w.shared || c.has + c.old < c.all;
+        if (Hit* t = _button(kPad, by, tw, bh, giving ? "Wird verteilt …" : "An alle Geräte geben",
+                             !can           ? Btn::Off
+                             : lead && open ? Btn::Primary
+                                            : Btn::Secondary,
+                             Act::Cmd))
+            t->cmd = _wlanCmd(WlanAct::Give);
+    }
+
+    // The networks in reach, the strongest first.
+    void _drawWlanList(const HubView& v) {
+        _title("WLAN wählen", true);
+        if (!v.wlan) return;
+        const HubWlanView& w = *v.wlan;
+        const bool side = W > HubBoard::kWidth, run = w.scan == HubWlanView::Scan::Running;
+        const int16_t top = kBodyY + 52, bh = 44, by = (int16_t)(_tabY - bh - 8);
+        const int16_t half = (W - 2 * kPad - 8) / 2, step = side ? 43 : 46;
+        const uint8_t cols = side ? 2 : 1;
+        const int16_t cw = side ? half : (int16_t)(W - 2 * kPad);
+        // The pager takes its place only when one page is not enough.
+        uint8_t rows = (uint8_t)((by - 8 - top) / step);
+        const bool more = w.seenCount > rows * cols;
+        if (more) rows = (uint8_t)((by - 52 - top + step - kRowH) / step);
+        const uint8_t per = (uint8_t)(rows * cols);
+        const uint8_t pages = more ? (uint8_t)((w.seenCount + per - 1) / per) : 1;
+        if (_wlanPage >= pages) _wlanPage = 0;
+        if (run) {
+            _textL(kFontBody, kPad, top + 24, "Suche läuft …", _c.text2);
+        } else if (w.scan == HubWlanView::Scan::Failed) {
+            _wrap(kFontBody, kPad, top + 24, W - 2 * kPad, 22,
+                  "Die Suche ging nicht. Versuch es noch einmal.", _c.accent);
+        } else if (!w.seenCount) {
+            _wrap(kFontBody, kPad, top + 24, W - 2 * kPad, 22,
+                  "Kein WLAN gefunden. Es muss auf 2,4 GHz senden, 5 GHz allein reicht nicht.",
+                  _c.text2);
+        }
+        for (uint8_t k = 0; k < per && !run; k++) {
+            const uint8_t at = (uint8_t)(_wlanPage * per + k);
+            if (at >= w.seenCount) break;
+            const WlanSeen& s = w.seen[at];
+            const int16_t x = (int16_t)(kPad + (k / rows) * (cw + 8)),
+                          y = (int16_t)(top + (k % rows) * step);
+            const bool can = s.usable(), known = w.indexOf(s.ssid) >= 0;
+            _panel(x, y, cw, kRowH, can && _pressed(x, y, cw, kRowH));
+            const int16_t bx = (int16_t)(x + cw - 34);
+            _wlanBars(bx, y + 28, s.bars(), can ? _c.text : _c.grey);
+            int16_t right = (int16_t)(bx - 10);
+            const char* tag = known                             ? "gemerkt"
+                              : s.lock == WlanSeen::Lock::Old   ? "zu alt"
+                              : s.lock == WlanSeen::Lock::Login ? "Firmennetz"
+                              : s.lock == WlanSeen::Lock::Open  ? "offen"
+                                                                : nullptr;
+            if (tag) {
+                _textR(kFontSmall, right, y + 25, tag, _c.muted);
+                right = (int16_t)(right - _w(kFontSmall, tag) - 8);
+            } else {
+                _wlanLock((int16_t)(right - 12), y + 27, _c.muted);
+                right = (int16_t)(right - 20);
+            }
+            char name[40];
+            strlcpy(name, s.ssid, sizeof(name) - 4);
+            const int16_t nw = (int16_t)(right - x - 12);
+            const AaFont& f = _w(kFontBodyBold, name) <= nw ? kFontBodyBold : kFontSmall;
+            _fitText(f, name, nw);
+            _textL(f, x + 12, y + 26, name, can ? _c.text : _c.grey);
+            if (can) _hit(x, y - 3, cw, step, Act::WlanPick, at);
+        }
+        if (pages > 1 && !run) _pager((int16_t)(by - 48), 40, _wlanPage, pages, Act::WlanPage);
+        _button(kPad, by, half, bh, "Nochmal suchen", run ? Btn::Off : Btn::Secondary,
+                Act::WlanScan);
+        _button(kPad + half + 8, by, half, bh, "Anderes Netz", run ? Btn::Off : Btn::Secondary,
+                Act::WlanOther);
+    }
+
+    // The networks this hub stores: a tap connects, Vergessen deletes.
+    void _drawWlanNets(const HubView& v) {
+        _title("Gemerkte Netze", true);
+        if (!v.wlan) return;
+        const HubWlanView& w = *v.wlan;
+        const bool side = W > HubBoard::kWidth;
+        const int16_t top = kBodyY + 52, step = side ? 43 : 46, bw = 92, x = kPad,
+                      nw = (int16_t)(W - 2 * kPad - bw - 6);
+        for (uint8_t i = 0; i < w.stored; i++) {
+            const int16_t y = (int16_t)(top + i * step);
+            const bool on = w.link == HubWlanView::Link::On && strcmp(w.now, w.names[i]) == 0;
+            _panel(x, y, nw, kRowH, !on && !v.session && _pressed(x, y, nw, kRowH));
+            char name[40];
+            strlcpy(name, w.names[i], sizeof(name) - 4);
+            const int16_t tw = (int16_t)(nw - 24 - (on ? 22 : 0));
+            const AaFont& f = _w(kFontBodyBold, name) <= tw ? kFontBodyBold : kFontSmall;
+            _fitText(f, name, tw);
+            _textL(f, x + 12, y + 26, name, _c.text);
+            if (on) _check((int16_t)(x + nw - 18), (int16_t)(y + kRowH / 2), 14, _c.text);
+            if (v.session) continue;
+            if (!on) _hit(x, y - 3, nw, step, Act::WlanUse, i);
+            _confirmButton((int16_t)(x + nw + 6), y, bw, kRowH, "Vergessen", Btn::Secondary,
+                           _wlanCmd(WlanAct::Forget, i));
+        }
+        // In Querformat beside the title, so five rows have their place.
+        const char* note = !w.stored ? "Der Hub hat sich noch kein WLAN gemerkt."
+                           : side    ? "Antippen verbindet den Hub mit dem Netz. Platz ist für 5."
+                                     : "Antippen verbindet den Hub mit dem Netz. Ist es nicht da, "
+                                       "nimmt er das nächste. Platz ist für 5.";
+        if (side)
+            _wrap(kFontSmall, kPad + 188, kBodyY + 18, W - 2 * kPad - 188 - 52, 17, note, _c.muted);
+        else
+            _wrap(kFontSmall, kPad, (int16_t)(top + HubWlanView::kNets * step + 14), W - 2 * kPad,
+                  17, note, _c.muted);
     }
 
     // The Akku sheet (owner, 2026-12-08, Akku concept): how long the event

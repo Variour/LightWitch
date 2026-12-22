@@ -94,6 +94,9 @@ class Manager : public game::Link::Extension {
         bool (*pairEntered)() = nullptr;
         // A hub's beacon: its origin, the body and whether it came sealed.
         void (*hub)(uint32_t origin, const HubBody& body, bool sealed) = nullptr;
+        // A sealed frame of kind 11 `wifi` (WifiShare.h), up: a device's
+        // answer to the hub.
+        void (*wifi)(uint32_t origin, bool up, const uint8_t* body, size_t len) = nullptr;
     };
 
     // A device without a key, from its unsealed info.
@@ -139,6 +142,7 @@ class Manager : public game::Link::Extension {
         bool pass = r.what == Received::What::Pass;
         if (pass && !(toMe && (r.h.flags & kReply))) return;
         if (!pass && r.what != Received::What::Core) return;
+        if (!pass && r.h.kind == (uint8_t)Kind::Wifi) return _pushWifi(r);
         if (r.len > kRxBody) return;
         _lock();
         if (_rxCount < kRxSlots) {
@@ -159,6 +163,7 @@ class Manager : public game::Link::Extension {
     void tick(uint32_t now) {
         Rx x;
         while (_pop(x)) _onRx(x, now);
+        _tickWifi();
         if (_infoAt && (int32_t)(now - _infoAt) >= 0) {
             _sendInfo();
             _infoAt = _keyed ? 0 : now + kInfoKeylessMs;
@@ -255,6 +260,11 @@ class Manager : public game::Link::Extension {
         if (!_switchAt) return 0;
         int32_t left = (int32_t)(_switchAt - now);
         return left > 0 ? (uint32_t)left : 1;
+    }
+
+    // A frame of kind 11 `wifi`: only ever sealed, it carries passwords.
+    bool sendWifi(uint8_t flags, const uint8_t* body, size_t len) {
+        return _keyed && _mesh->sendCore(Kind::Wifi, flags, body, len);
     }
 
     // Pairing from this device (hub, or a gateway whose console shows the
@@ -394,6 +404,12 @@ class Manager : public game::Link::Extension {
 
     Rx _rx[kRxSlots];
     uint8_t _rxHead = 0, _rxCount = 0;
+    // One place for a `wifi` frame, too long for the ring: the hub repeats
+    // its list, so a frame that finds it taken comes again.
+    uint8_t _wifiRx[kBodyMaxSealed];
+    uint8_t _wifiRxLen = 0;
+    bool _wifiRxUp = false;
+    uint32_t _wifiRxOrigin = 0;
 #if defined(ESP_PLATFORM)
     portMUX_TYPE _mux = portMUX_INITIALIZER_UNLOCKED;
     void _lock() { portENTER_CRITICAL(&_mux); }
@@ -419,6 +435,27 @@ class Manager : public game::Link::Extension {
         _rxCount--;
         _unlock();
         return true;
+    }
+
+    void _pushWifi(const Received& r) {
+        if (!r.sealed || r.len == 0 || r.len > sizeof(_wifiRx)) return;
+        _lock();
+        if (_wifiRxLen == 0) {
+            memcpy(_wifiRx, r.body, r.len);
+            _wifiRxLen = (uint8_t)r.len;
+            _wifiRxUp = (r.h.flags & kUp) != 0;
+            _wifiRxOrigin = r.h.origin;
+        }
+        _unlock();
+    }
+    void _tickWifi() {
+        if (_wifiRxLen == 0) return;
+        // push() leaves a taken place alone, so the frame is read in place.
+        if (_io.wifi) _io.wifi(_wifiRxOrigin, _wifiRxUp, _wifiRx, _wifiRxLen);
+        _lock();
+        memset(_wifiRx, 0, sizeof(_wifiRx));
+        _wifiRxLen = 0;
+        _unlock();
     }
 
     bool _storeKey(const uint8_t k[kKeyLen]) {

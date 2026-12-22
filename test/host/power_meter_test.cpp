@@ -125,7 +125,7 @@ void framesWithAndWithout() {
     memcpy(raw, &st, sizeof(st));
 
     fleet::FleetStatusMsg back{};
-    assert(!fleet::fleetFrameLenOk(raw, sizeof(st) - 1));
+    assert(!fleet::fleetFrameLenOk(raw, fleet::kStatusLen10 - 1));
     assert(!fleet::decodeFleetFrame(raw, offsetof(fleet::FleetStatusMsg, power),
                                     fleet::kMsgFleetStatus, back));
     assert(fleet::decodeFleetFrame(raw, sizeof(st), fleet::kMsgFleetStatus, back));

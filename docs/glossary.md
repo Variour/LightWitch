@@ -213,7 +213,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Pausenblatt | pause sheet | `HubUi::_drawPausePage`, `HubPause.h` | the page a screen shows in the Pause: the picture of the buzzer as it is held now, who holds it how in numbers, what each key does, the Hilfe-Taste and Helligkeit, and whether everyone is there (dabei, Empfang, Akkus); never the standings (owner, 2026-12-21) |
 | Bedienhilfe | key help | | the small picture of the buzzer with what its keys do now, on every screen a room looks at; it moves to a corner and hides (owner, 2026-12-21). At the hub „Tasten“ in the header opens it large, as „Tasten und Haltung“ |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
-| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
+| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
 
 ## Pictures
@@ -358,9 +358,12 @@ examples fill gaps and serve demos.
 | Crew | crew | | the people who steer one Figur together in a Minispiel |
 | Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
 | Spielwiese | playground | | the bridge's test page in the browser |
-| Funknetz | radio network | `net` | the encrypted network of hub and buzzers |
+| Funknetz | radio network | `net` | the encrypted network of hub and buzzers, for playing; works without a router and without internet. People mix it up with the WLAN, so both sheets say in one line what theirs is for |
 | Netzschlüssel | network key | | the key of that network |
-| WLAN | WiFi | | the router's network, for updates only |
+| WLAN | WiFi | `display::HubWlanView` | the router's network, for updates only; Einstellungen > Hub > WLAN (#585). Always "das WLAN", never "Wi-Fi" or "Internet"; one in the list is "ein Netz" |
+| Gemerkte Netze | stored networks | `Config::wifiNetworks` | the WLANs a hub or device stores, five at most; "Vergessen" deletes one |
+| Anderes Netz | other network | | types the name of a WLAN that hides it |
+| An alle Geräte geben | give to all devices | core `wifi` | the hub's WLANs to every device and hub of its Funknetz, in place of their own; "haben es" are those that stored them |
 
 ## Corrections
 

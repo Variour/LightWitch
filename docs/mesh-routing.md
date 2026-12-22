@@ -63,8 +63,8 @@ It is plain C++ (no Arduino); `main.cpp` wires it to ESP-NOW through
   most. A device without children sends the first copy only, and none while
   a round is open.
 - Fleet status (`FleetStatus`, device to bridge): the device broadcasts it
-  as before. Its parent adds the device's MAC (`MeshFleetUp`, type 52,
-  30 bytes) and sends it toward the root like a topology report. The root
+  as before. Its parent adds the device's MAC (`MeshFleetUp`, type 52)
+  and sends it toward the root like a topology report. The root
   hands it to the fleet package with that MAC and the level the parent
   received it with, and drops a copy it already heard directly. The status
   of a device in charging mode or standby reaches the bridge directly only.
