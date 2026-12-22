@@ -34,6 +34,7 @@ static constexpr const char* kGroups = "/gruppen";
 static constexpr const char* kSessions = "sitzungen";  // in the level's folder
 static constexpr const char* kTech = "/technik";
 static constexpr const char* kReleased = "/ergebnisse";
+static constexpr const char* kDiagnosis = "/diagnose.txt";  // Diagnose speichern (HubDiag.h)
 static constexpr const char* kLog = "protokoll.csv";    // in the session's folder
 static constexpr const char* kPlayed = "gespielt.txt";  // in the session's and the level's folder
 static constexpr const char* kFreed = "vonvorn.txt";    // in the level's folder

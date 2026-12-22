@@ -87,6 +87,12 @@ class HubTechLog {
         _traceOf = nullptr;
     }
 
+    // The rows waiting go to the card now: before the hub switches off and
+    // for Diagnose speichern.
+    void flush(uint32_t now) {
+        if (_len) _flush(now);
+    }
+
     // A marker of the program on the cable (`hub mark`): the same number
     // stands in the program's diagnostic file.
     void mark(uint8_t seq, const char* label, uint32_t now) {

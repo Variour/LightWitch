@@ -92,8 +92,10 @@ class HubWipe {
                 _state = State::Deleting;
                 return true;
             case Phase::Sessions:
-                if (_at >= _count) return _next(Phase::Tech);
-                return _sessionStep();
+                if (_at < _count) return _sessionStep();
+                // Diagnose speichern copied days of the technical log.
+                _removeFile(*_part[0], store::kDiagnosis);
+                return _next(Phase::Tech);
             case Phase::Tech:
                 return _treePhase(store::kTech, Phase::Released);
             case Phase::Released:

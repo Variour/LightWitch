@@ -642,6 +642,17 @@ struct HubView {
     static constexpr uint8_t kRooms = 4;
     uint8_t roomColor = 0;
     bool ownRoom = false;
+    // The buzzers this hub had in reach before and their boards
+    // (HubKnown.h); searching: the hub started just now, those that are on
+    // may still report.
+    uint8_t known = 0;
+    uint8_t knownBoards = 0;
+    bool searching = false;
+    bool laptop = false;  // a laptop on the USB cable, with or without a program
+    uint8_t clock = 0;    // timesync::Source of the date, 0 = none
+    // Diagnose speichern: HubDiag::State and its progress in %.
+    uint8_t diag = 0;
+    uint8_t diagPct = 0;
     uint8_t roomCount = 0;
     Room rooms[kRooms] = {};
     uint8_t roleLock = 0;  // 0: the role may change, 1: a session runs on this hub
@@ -1003,6 +1014,10 @@ struct HubCmd {
         UpdLook = 144,  // Nach Updates suchen
         UpdAgain,       // Noch einmal: the failed devices; or a run that was broken off
         UpdStop,        // Anhalten: nothing more goes out
+        // Datum und Uhrzeit by hand: mac[0] to mac[3]: the UTC time in
+        // seconds, low byte first
+        ClockSet = 152,
+        DiagSave,  // Diagnose speichern (HubDiag), outside a session
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

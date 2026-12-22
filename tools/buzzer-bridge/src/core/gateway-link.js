@@ -134,6 +134,8 @@ export class GatewayLink extends Emitter {
       link: 0,
       ...(this.client ? { client: this.client } : {}),
       ...(this.mode ? { mode: this.mode } : {}),
+      // The laptop's time in UTC seconds: a hub without WiFi dates its log by it.
+      time: Math.floor(Date.now() / 1000),
       id: this.helloId,
     });
     this.emit('change');

@@ -807,6 +807,9 @@ class FleetManager {
         _show(px);
     }
 
+    // A computer is on the USB cable now; false on a board that cannot tell.
+    static bool usbHost() { return _usbHost(); }
+
     // True once after the fleet stopped drawing: the caller repaints the pattern.
     bool takeLedsReleased() {
         if (!_ledsOwned) return false;

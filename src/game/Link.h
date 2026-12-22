@@ -90,6 +90,8 @@ class Link : public Bridge::Listener {
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
         // Hub: why it takes no console session now, nullptr = it takes one.
         std::function<const char*()> sessionRefusal;
+        // Hub: the laptop's clock, seconds since 1970 (UTC), with each hello.
+        std::function<void(uint32_t epoch)> wallTime;
 #endif
     };
 
@@ -1098,6 +1100,10 @@ class Link : public Bridge::Listener {
                     : strcmp(m, "showtime") == 0   ? Mode::Showtime
                     : strcmp(m, "api") == 0        ? Mode::Api
                                                    : Mode::None;
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+            JsonVariantConst time = o["time"];
+            if (_io.wallTime && time.is<uint32_t>()) _io.wallTime(time.as<uint32_t>());
+#endif
             // A participant in a session keeps its role: the link answers,
             // but the device does not become the bridge (a laptop it charges
             // on, say). Leaving the session restarts it.

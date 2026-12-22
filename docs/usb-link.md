@@ -41,7 +41,10 @@ do not.
   `api`, or as `showtime` from the
   client `game-console`. It shows the mode in its header
   and writes it into the session log's folder name ([hub.md](hub.md),
-  "Session log"). Its reply
+  "Session log"). `"time"` (since 2026-12-22, optional) is the computer's time
+  in UTC, whole seconds since 1970; a hub without a better source takes it for
+  its clock ([hub.md](hub.md#date-and-time)). Send it with every hello; other
+  devices and older firmware ignore it. Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps` ([compatibility.md](compatibility.md),
   "USB link feature words"): `"lage2"` for

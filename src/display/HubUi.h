@@ -21,10 +21,13 @@
 #include "AaFont.h"
 #include "HubBattery.h"
 #include "HubBoard.h"
+#include "HubDate.h"
+#include "HubDiag.h"
 #include "HubEnd.h"
 #include "HubFlow.h"
 #include "HubGroups.h"
 #include "HubKeys.h"
+#include "HubKnown.h"
 #include "HubLogBook.h"
 #include "HubLogRows.h"
 #include "HubLook.h"
@@ -36,6 +39,7 @@
 #include "HubSessionText.h"
 #include "HubSettings.h"
 #include "HubShares.h"
+#include "HubSleep.h"
 #include "HubSync.h"
 #include "HubTake.h"
 #include "HubTrace.h"
@@ -264,6 +268,7 @@ class HubUi {
     void publish(const HubView& v, uint32_t now) {
         if (!_started || now - _publishedAt < kPublishMs) return;
         _publishedAt = now;
+        _sleepFeed(v);
         xSemaphoreTake(_viewLock, portMAX_DELAY);
         _shared->v = v;
         _own(*_shared);
@@ -447,10 +452,18 @@ class HubUi {
     // The hub's own cell as the input task read it last (main loop).
     HubBattery::State ownBattery() { return _ownBattery(); }
 
+    // The board's clock chip (HubBoard), and how the display stands, for
+    // Diagnose speichern (main loop).
+    bool clockTime(uint32_t& epoch) const { return _board.clockTime(epoch); }
+    bool setClock(uint32_t epoch) { return _board.setClock(epoch); }
+    uint8_t brightness() const { return kBrightness[_brightness]; }
+    bool landscape() const { return _land; }
+
     // After HubCmd PowerOff: switches the board off. Returns only when the
     // board stayed on; the countdown's screen then goes and the hub runs on.
     void powerOff() {
         if (_board.powerOff()) delay(kPowerOffWaitMs);
+        _sleepAgain = true;
         _pwrDownAt = 0;
         _pwrOffSent = false;
         _pwrSeq = _pwrSeq + 1;
@@ -611,6 +624,10 @@ class HubUi {
     static constexpr uint8_t kBenchFrames = 12;
     static constexpr uint16_t kTestS = 300;  // mesh test from the hub: 5 min
     static constexpr uint8_t kBrightness[3] = {100, 60, 30};
+    static constexpr uint8_t kDimLight = 8;  // dimmed (HubSleep), in %
+    // Datum und Uhrzeit: + and - held go on after kClockHoldMs.
+    static constexpr uint32_t kClockHoldMs = 500, kClockRepeatMs = 120;
+    static constexpr uint32_t kDiagWaitMs = 400;  // _drawDiag
     static constexpr uint32_t kSdFailMs = 5000;
     static constexpr uint8_t kIdentifyS = 20;
     static constexpr uint32_t kNoteMs = 1500;      // "GESENDET" in the header
@@ -710,7 +727,10 @@ class HubUi {
         Standing,  // its Endstand, everyone
         Result,    // a round from Gespielte Runden as its result
         Take,      // Mitnehmen: a session's result to the laptop
-        Firmware,     // Einstellungen > Firmware: the look for updates and the queue
+        Firmware,  // Einstellungen > Firmware: the look for updates and the queue
+        Off,       // Alle bedienen > Ausschalten: the devices, the hub (HubKitSheets.h)
+        Clock,     // Einstellungen > Mehr > Datum und Uhrzeit, asked at a session's start
+        Diag,      // Einstellungen > Mehr > Diagnose speichern
     };
 
     enum class Act : uint8_t {
@@ -751,7 +771,7 @@ class HubUi {
         SetPage,   // a: page of the console's settings
         CallOk,    // main hub: the tutor hub's call was seen
         SetInfo,   // a: index in HubView::settings; opens its explanation
-        SetsPage,  // a: page of Einstellungen (0 Hub, 1 Anzeige)
+        SetsPage,  // a: page of Einstellungen (0 Hub, 1 Anzeige, 2 Mehr)
         Log,       // Protokoll: the sessions of the picked group (Sitzung, #622)
         HubDev,    // a: index in HubView::hubs; opens its card
         PlanSel,   // a: index in HubView::plan, its row shows Früher, Später, Entfernen
@@ -786,7 +806,9 @@ class HubUi {
         TakeTold,   // the laptop may see the old logs too
         TakeBack,   // the SD card is back in the hub (C5)
         Keep,       // Behalten: closes what the session opened
-        UpdPage,     // Firmware: a: page of the devices
+        UpdPage,    // Firmware: a: page of the devices
+        ClockStep,  // Datum und Uhrzeit: a: hubdate::Field << 1 | up
+        ClockSet,   // Übernehmen
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -869,7 +891,7 @@ class HubUi {
     uint16_t _devPage = 0;
     uint8_t _quizPage = 0;
     uint8_t _setPage = 0;
-    uint8_t _setsPage = 0;                    // Einstellungen: 0 Hub, 1 Anzeige
+    uint8_t _setsPage = 0;                    // Einstellungen: 0 Hub, 1 Anzeige, 2 Mehr
     char _setInfoKey[HubSetting::kKey] = "";  // Sheet::SetInfo: the setting shown
     uint8_t _groupPage = 0;
     uint8_t _sessPage = 0;
@@ -949,7 +971,7 @@ class HubUi {
     // The touch from its start on the panel to where it is now (a swipe).
     bool _downIn = false;
     uint16_t _downX = 0, _downY = 0, _lastX = 0, _lastY = 0;
-    bool _bootDown = false;
+    bool _bootDown = false, _bootWoke = false;
     uint32_t _bootAt = 0;
     uint32_t _keyAt = 0, _batteryAt = 0, _usbAt = 0;
     bool _usbSeen = false;  // the last reading said no USB power
@@ -1109,12 +1131,14 @@ class HubUi {
             _upPolls = 0;
             if (!_touchDown) {
                 _touchDown = true;
-                _downIn = x < W && y < H;
+                // On a dimmed display the first touch only wakes it.
+                const bool woke = _sleepTouch(now);
+                _downIn = !woke && x < W && y < H;
                 _downX = x;
                 _downY = y;
                 if (_downIn) {
                     _queueInput({InKind::Tap, (int16_t)x, (int16_t)y, now});
-                } else {
+                } else if (!woke) {
                     _outsideX = x;
                     _outsideY = y;
                     _outsideSeq = _outsideSeq + 1;
@@ -1129,12 +1153,16 @@ class HubUi {
                     {InKind::Up, (int16_t)(_lastX - _downX), (int16_t)(_lastY - _downY), now});
         }
         bool boot = _board.bootKeyDown();
-        if (boot && !_bootDown) _bootAt = now;
-        if (!boot && _bootDown)
+        if (boot && !_bootDown) {
+            _bootAt = now;
+            _bootWoke = _sleepTouch(now);
+        }
+        if (!boot && _bootDown && !_bootWoke)
             _queueInput(
                 {now - _bootAt >= kBootLongMs ? InKind::BootLong : InKind::BootShort, 0, 0, now});
         _bootDown = boot;
         _samplePower(now);
+        _sampleSleep(now);
     }
 
     // Input task: the PWR key, USB power and the hub's battery on the
@@ -1146,6 +1174,7 @@ class HubUi {
             if (_board.powerKey(down, up) && (down || up)) {
                 // Down and up in one poll: a short press, or let go and
                 // pressed again; either way PWR counts as up.
+                _sleepTouch(now);
                 _pwrDownAt = up ? 0 : (now ? now : 1);
                 _pwrSeq = _pwrSeq + 1;
             }
@@ -1286,7 +1315,8 @@ class HubUi {
         return (_note[0] && now - _noteAt < kNoteMs + kFrameMs) || running(_identUntil) ||
                running(_weakUntil) || running(_editUntil) || running(_groupFollowUntil) ||
                running(_kbShowTo) || running(_fixUntil) || (_mesh && _mesh->testActive()) ||
-               _pwrDownAt || running(_flashUntil) || _resetHoldAt;
+               _pwrDownAt || running(_flashUntil) || _resetHoldAt ||
+               (_sheet == Sheet::Diag && now - _diagAt < 2 * kDiagWaitMs);
     }
 
     // UI task: input, then a frame: at once after input or a changed view,
@@ -1350,6 +1380,7 @@ class HubUi {
         if (_kbFor == Kb::WlanPass && _kb[0] && _sheet != Sheet::Keyboard)
             memset(_kb, 0, sizeof(_kb));
         _resetHold();
+        _clockHold();
         // The pressed look ends after kPressShowMs.
         if (_pressX >= 0 && now - _pressAt > kPressShowMs) {
             _pressX = _pressY = -1;
@@ -1697,10 +1728,18 @@ class HubUi {
                 // Deleted from "Sitzung beendet" or Mitnehmen: nothing of it
                 // stays open.
                 if (h.cmd.kind == HubCmd::Kind::SessionDelete) _leaveOne();
+                if (h.cmd.kind == HubCmd::Kind::PowerOff) _pwrOffSent = true;
                 if (h.cmd.kind == HubCmd::Kind::SessionStart && _sheet == Sheet::End) {
                     _sheet = Sheet::None;
                     _depth = 0;
                     _makeBig(Zone::Now);
+                }
+                // No date: asked once, over the session that starts.
+                if (h.cmd.kind == HubCmd::Kind::SessionStart && !v.clock && !_clkAsked &&
+                    v.groupCard) {
+                    _clkAsked = true;
+                    _open(Sheet::Clock);
+                    _clockOpens(v, true);
                 }
                 if (h.cmd.kind == HubCmd::Kind::ShowWeakest)
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
@@ -1716,6 +1755,8 @@ class HubUi {
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Console) _setPage = 0;
                 if (_sheet == Sheet::Settings) _setsPage = 0;
+                if (_sheet == Sheet::Clock) _clockOpens(v, false);
+                if (_sheet == Sheet::Diag) _diagGoes(v);
                 if (_sheet == Sheet::Group) _groupPage = _groupPageOf(v);
                 if (_sheet == Sheet::Reset) {
                     _resetBad = false;
@@ -1943,6 +1984,15 @@ class HubUi {
                 _confirmCmd = h.cmd;
                 _sheet = Sheet::Confirm;
                 _confirmTexts(v, h.cmd);
+                return;
+            case Act::ClockStep:
+                _clockStep(h.a);
+                _clkHeld = h.a;
+                _clkHoldAt = _now + kClockHoldMs;
+                _actAt = 0;  // nothing under the finger changes: tap on at once
+                return;
+            case Act::ClockSet:
+                _clockSend();
                 return;
             case Act::Hold:
                 _resetHoldAt = _now ? _now : 1;
@@ -2338,12 +2388,6 @@ class HubUi {
                     snprintf(_confirmKey, sizeof(_confirmKey), "Haupt-Hub");
                 }
                 return;
-            case HubCmd::Kind::AllOff:
-                snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle ausschalten?");
-                snprintf(_confirmText, sizeof(_confirmText),
-                         "Geräte auf Akku gehen aus. Einschalten am Gerät.");
-                snprintf(_confirmKey, sizeof(_confirmKey), "Ausschalten");
-                return;
             default:
                 break;
         }
@@ -2570,6 +2614,9 @@ class HubUi {
             case Sheet::Result:
             case Sheet::Take:
             case Sheet::Firmware:
+            case Sheet::Off:
+            case Sheet::Clock:
+            case Sheet::Diag:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3453,15 +3500,8 @@ class HubUi {
             _textC(kFontTitle, W / 2, H / 2, "Der Hub geht aus.", _c.text);
             return;
         }
-        const uint8_t left = (uint8_t)((kPowerOffMs - held + 999) / 1000);
-        _textC(kFontTitle, W / 2, 120, "Ausschalten", _c.text);
-        // One closed ring, as on the buzzer (owner, 2026-12-15).
-        const int16_t cx = W / 2, cy = 250, out = 84, in = 74;
-        _arc(cx, cy, out, in, (float)(kPowerOffMs - held) / kPowerOffMs, _c.accent, _c.line);
-        char buf[4];
-        snprintf(buf, sizeof(buf), "%u", left);
-        _textC(kFontHuge, cx, cy + 30, buf, _c.text);
-        _textC(kFontBody, W / 2, 390, "Loslassen bricht ab.", _c.muted);
+        _drawOffRing("Ausschalten", (uint32_t)(kPowerOffMs - held), kPowerOffMs,
+                     "Loslassen bricht ab.", _c.muted);
     }
 
     // Signal: four bars by RSSI.
@@ -3524,6 +3564,11 @@ class HubUi {
         _hitCount = 0;
         _swipeCount = 0;
         if (_pwrDownAt || _pwrOffSent) return _drawPowerOff();
+        if (_sleepShown == HubSleep::State::Last) {
+            _fill(0, 0, W, H, _c.bg);
+            return _drawOffRing("Der Hub geht gleich aus", _sleepLeft * 1000u, HubSleep::kLastMs,
+                                "Antippen: an lassen", _c.text);
+        }
         _fullView();
         _keepLast(v);
         _followRound(v);
@@ -3730,6 +3775,15 @@ class HubUi {
                 break;
             case Sheet::Factory:
                 _drawFactory(v);
+                break;
+            case Sheet::Off:
+                _drawSwitchOff(v);
+                break;
+            case Sheet::Clock:
+                _drawClock(v);
+                break;
+            case Sheet::Diag:
+                _drawDiag(v);
                 break;
             default:
                 break;
@@ -4036,7 +4090,10 @@ class HubUi {
             uint16_t near = 0;
             for (uint8_t i = 0; i < v.devCount; i++)
                 if (_reach(v.dev[i])) near++;
-            snprintf(sub, len, near == 1 ? "1 Gerät" : "%u Geräte", near);
+            if (!near && !_noKey(v))
+                strlcpy(sub, hubknown::title(v.searching), len);
+            else
+                snprintf(sub, len, near == 1 ? "1 Gerät" : "%u Geräte", near);
             return;
         }
         const bool round = v.type != game::RoundType::Idle && v.type != game::RoundType::Move &&
@@ -4737,16 +4794,21 @@ class HubUi {
         }
         if (v.session) hubs();
         const int16_t top = (int16_t)(_devHead(v) + 2);
-        const uint8_t devices = count;
+        bool devices = false;
+        for (uint8_t i = 0; i < count; i++) devices |= !(idx[i] & 0x80);
         if (v.joinAvailable) idx[count++] = kJoinTile;
-        if (!devices) {
-            const int16_t ty = (int16_t)(top + (count ? kDevTileH + 30 : 30));
+        uint16_t buzzers = 0;
+        if (!devices && !_nearCount(v, buzzers)) {
+            // Under the hubs' tiles and Gerät aufnehmen.
+            const uint8_t per = _land ? 4 : kDevCols;
+            const int16_t ty =
+                (int16_t)(top + (count + per - 1) / per * (kDevTileH + kDevGap) + 26);
             if (_noKey(v))
                 _wrap(kFontBody, kPad, ty, W - 2 * kPad, 22,
                       "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es in Jetzt ein.",
                       _c.muted);
             else
-                _textC(kFontBody, W / 2, (int16_t)(ty + 16), "Kein Gerät in Reichweite", _c.muted);
+                _wakeHelp(v, kPad, (int16_t)(ty - 16), W - 2 * kPad, (int16_t)(_tabY - ty + 12));
             if (!count) return;
         }
         // Querformat: four columns, and the dots' line for the tiles where
@@ -5128,7 +5190,7 @@ class HubUi {
                    _noKey(v)   ? "Ohne Funknetz hört kein Gerät"
                    : allIn     ? "Alle haben abgegeben."
                    : v.session ? "Noch kein Gerät in der Sitzung"
-                               : "Kein Gerät in Reichweite",
+                               : hubknown::title(v.searching),
                    allIn ? _c.text2 : _c.muted);
             return;
         }
@@ -8689,6 +8751,9 @@ class HubUi {
             _powerWarn(v, kBodyY + 192);
             return;
         }
+        uint16_t buzzers = 0;
+        const uint16_t near = _nearCount(v, buzzers);
+        if (!near) return _drawNoBuzzer(v);
         if (v.console) {
             // Owner, 2026-12-08: with the laptop the console starts the
             // session; here it starts anyway, and the console waits.
@@ -8719,12 +8784,7 @@ class HubUi {
         }
         // Querformat's left column: higher, for the label above the button.
         _textC(kFontTitle, W / 2, (int16_t)(kBodyY + (_cols ? 36 : 44)), "Bereit", _c.text);
-        uint16_t near = 0;
-        for (uint8_t i = 0; i < v.devCount; i++)
-            if (v.dev[i].state != HubDev::State::Gone && v.dev[i].state != HubDev::State::Elsewhere)
-                near++;
-        snprintf(buf, sizeof(buf), near == 1 ? "1 Gerät in Reichweite" : "%u Geräte in Reichweite",
-                 near);
+        hubknown::awake(near, buzzers, v.known, buf, sizeof(buf));
         // Other rooms in reach (owner, 2026-12-10): their hub and colour.
         if (const HubView::Room* r = _neighbour(v)) {
             size_t l = strlen(buf);
@@ -12058,6 +12118,43 @@ class HubUi {
                      int16_t h);
     void _drawTake(const HubView& v);
     void _keepOrDelete(const HubView& v, int16_t at, int16_t x, int16_t y, int16_t w, int16_t h);
+    // ── The hub in a lent kit (HubKitSheets.h) ───────────────────────────────
+    // Dim and off by itself: the loop feeds _sleepIn (under _mux), the input
+    // task decides, the UI task draws the last minute.
+    HubSleep _sleep;
+    HubSleep::In _sleepIn;
+    volatile HubSleep::State _sleepShown = HubSleep::State::Awake;
+    volatile uint8_t _sleepLeft = 0;
+    volatile bool _sleepAgain = false;  // the board stayed on: from the start
+    // Datum und Uhrzeit: the date picked; + or - held (Act::ClockStep's a)
+    // and when it goes on, 0 = none.
+    timesync::Civil _clk = {};
+    bool _clkAsk = false, _clkAsked = false;
+    uint8_t _clkHeld = 0;
+    uint32_t _clkHoldAt = 0;
+    // Diagnose speichern: when it was tapped, whether it was sent.
+    uint32_t _diagAt = 0;
+    bool _diagRun = false;
+    static uint16_t _nearCount(const HubView& v, uint16_t& buzzers);
+    void _wakePic(int16_t x, int16_t y, float k, bool rev2, int16_t shaft);
+    void _wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _drawNoBuzzer(const HubView& v);
+    void _sleepFeed(const HubView& v);
+    bool _sleepTouch(uint32_t now);
+    void _sampleSleep(uint32_t now);
+    void _sleepShow(uint32_t now);
+    void _drawOffRing(const char* title, uint32_t left, uint32_t of, const char* hint,
+                      uint16_t ink);
+    void _drawSwitchOff(const HubView& v);
+    void _drawSettingsMore(const HubView& v, int16_t y);
+    void _clockOpens(const HubView& v, bool ask);
+    void _clockStep(uint8_t a);
+    void _clockHold();
+    void _clockSend();
+    void _drawClock(const HubView& v);
+    void _clockRow(int16_t y, hubdate::Field f);
+    void _diagGoes(const HubView& v);
+    void _drawDiag(const HubView& v);
 
     // Presenter-Zeile (owner, 2026-12-17): while a Presenter-Buzzer is in
     // the session, one line above the tabs says what its keys do now
@@ -12863,8 +12960,8 @@ class HubUi {
             _button(kPad + 2 * (third + 8), ly, third, lh, "Ausschalten", Btn::Off, Act::Cmd);
             _textR(kFontSmall, W - kPad, y, "nach der Sitzung", _c.muted);
         } else {
-            _confirmButton(kPad + 2 * (third + 8), ly, third, lh, "Ausschalten", Btn::Secondary,
-                           _cmd(HubCmd::Kind::AllOff));
+            _button(kPad + 2 * (third + 8), ly, third, lh, "Ausschalten", Btn::Secondary,
+                    Act::Sheet, (uint8_t)Sheet::Off);
         }
         y += 54;
         // Funknetz prüfen opens its own sheet. The bottom row: in Hochformat
@@ -13188,7 +13285,8 @@ class HubUi {
     // Behind the gear: everything of the hub itself, rarely needed. Page Hub:
     // name, role, radio network, power, the SD card with "An Laptop", the
     // program on the cable, firmware. Page Anzeige: display brightness,
-    // figures, room colour, the radio's numbers.
+    // figures, room colour, the radio's numbers. Page Mehr: date and time,
+    // Diagnose speichern (HubKitSheets.h).
     void _drawSettings(const HubView& v) {
         char buf[48];
         _title("Einstellungen", true);
@@ -13196,11 +13294,11 @@ class HubUi {
         // beside the title, the rows in two columns under it.
         const bool side = W > HubBoard::kWidth;
         {
-            static const char* const kSeg[2] = {"Hub", "Anzeige"};
-            const int16_t half = side ? 104 : (W - 2 * kPad - 8) / 2;
-            const int16_t sx = side ? 200 : kPad, sy = side ? kBodyY + 10 : kBodyY + 50;
-            for (uint8_t i = 0; i < 2; i++)
-                _button(sx + i * (half + 8), sy, half, 32, kSeg[i],
+            static const char* const kSeg[3] = {"Hub", "Anzeige", "Mehr"};
+            const int16_t third = side ? 72 : (W - 2 * kPad - 16) / 3;
+            const int16_t sx = side ? 188 : kPad, sy = side ? kBodyY + 10 : kBodyY + 50;
+            for (uint8_t i = 0; i < 3; i++)
+                _button(sx + i * (third + 8), sy, third, 32, kSeg[i],
                         _setsPage == i ? Btn::Primary : Btn::Secondary, Act::SetsPage, i);
         }
         const int16_t y0 = side ? kBodyY + 52 : kBodyY + 92;
@@ -13208,6 +13306,10 @@ class HubUi {
         if (side) _colsBegin(y0);
         if (_setsPage == 1) {
             _drawSettingsLook(v, y);
+            return _colsEnd();
+        }
+        if (_setsPage == 2) {
+            _drawSettingsMore(v, y);
             return _colsEnd();
         }
         const bool tutor = v.role == game::kHubRoleTutor;
@@ -14781,6 +14883,7 @@ class HubUi {
 }  // namespace display
 
 #include "HubEndSheet.h"
+#include "HubKitSheets.h"
 #include "HubPauseSheet.h"
 
 #pragma GCC pop_options

@@ -217,6 +217,9 @@ class GameManager {
         lio.sessionRefusal = [this]() -> const char* {
             return _sessionRefusal ? _sessionRefusal() : nullptr;
         };
+        lio.wallTime = [this](uint32_t epoch) {
+            if (_wallTime) _wallTime(epoch);
+        };
 #endif
         _link.begin(&_bridge, &_writer, lio, _mac);
         _link.announceBoot();
@@ -405,6 +408,8 @@ class GameManager {
     // Hub: why it takes no console session now (`game session` answers
     // hub_role), nullptr = it takes one.
     void setSessionRefusalFn(std::function<const char*()> f) { _sessionRefusal = f; }
+    // Hub: the time the program on the cable tells with its `link hello`.
+    void setWallTimeFn(std::function<void(uint32_t)> f) { _wallTime = f; }
 #endif
     // An invite ring shows (normal operation, device with a buzz key).
     bool inviteVisible(uint32_t now) const {
@@ -617,6 +622,7 @@ class GameManager {
     CalmFn _calmFn;
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
     std::function<const char*()> _sessionRefusal;
+    std::function<void(uint32_t)> _wallTime;
 #endif
     game::RxRing _rx;        // all quiz frames, once in a session or bridging one
     game::RxRing _inviteRx;  // invites in normal operation

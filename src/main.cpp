@@ -74,10 +74,13 @@
 #if !FEATURE_GAME
 #error "FEATURE_DISPLAY needs FEATURE_GAME=1"
 #endif
+#include "display/HubDate.h"
 #include "display/HubDevices.h"
+#include "display/HubDiag.h"
 #include "display/HubFactory.h"
 #include "display/HubGame.h"
 #include "display/HubGroups.h"
+#include "display/HubKnown.h"
 #include "display/HubLink.h"
 #include "display/HubLog.h"
 #include "display/HubLook.h"
@@ -96,18 +99,18 @@ static display::HubUi hubUi;
 static display::HubView hubView;
 static display::HubDevices hubDevices;
 static display::HubGame hubGame;
-static display::HubSync* hubSync = nullptr;        // makeLarge(); several hubs
-static display::HubQuiz* hubQuiz = nullptr;        // makeLarge()
-static display::HubLog* hubLog = nullptr;          // makeLarge()
-static display::HubLogBook* hubLogBook = nullptr;  // makeLarge()
-static display::HubRounds* hubRounds = nullptr;    // makeLarge()
-static display::HubEnd* hubEnd = nullptr;          // makeLarge()
-static display::HubGroups* hubGroups = nullptr;    // makeLarge()
-static display::HubLink* hubLink = nullptr;        // makeLarge()
-static display::HubLook* hubLook = nullptr;        // makeLarge()
-static display::HubWlanJob* hubWlan = nullptr;     // makeLarge(); the sheet WLAN
+static display::HubSync* hubSync = nullptr;         // makeLarge(); several hubs
+static display::HubQuiz* hubQuiz = nullptr;         // makeLarge()
+static display::HubLog* hubLog = nullptr;           // makeLarge()
+static display::HubLogBook* hubLogBook = nullptr;   // makeLarge()
+static display::HubRounds* hubRounds = nullptr;     // makeLarge()
+static display::HubEnd* hubEnd = nullptr;           // makeLarge()
+static display::HubGroups* hubGroups = nullptr;     // makeLarge()
+static display::HubLink* hubLink = nullptr;         // makeLarge()
+static display::HubLook* hubLook = nullptr;         // makeLarge()
+static display::HubWlanJob* hubWlan = nullptr;      // makeLarge(); the sheet WLAN
 static display::HubUpdateJob* hubUpdate = nullptr;  // makeLarge(); updates for the kit
-static meshnet::LinkChain hubLinkChain;            // hub, then fleet and mesh
+static meshnet::LinkChain hubLinkChain;             // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
@@ -122,6 +125,17 @@ static constexpr uint32_t kHubFactoryMs = 2500;  // the screen says so for this 
 static constexpr uint32_t kHubWipeSliceMs = 15;  // of a loop for the job's steps
 // The buzzers' event memory as they send it (docs/techlog.md), makeLarge().
 static display::HubTrace* hubTrace = nullptr;
+// The buzzers this hub had in reach (NVS "hub"/"known"), makeLarge().
+static display::HubKnown* hubKnown = nullptr;
+static uint32_t hubKnownAt = 0;                    // the list changed, 0 = stored
+static constexpr uint32_t kHubKnownMs = 10000;     // stored this long after a change
+static timesync::Source hubClockFrom{};            // the source the clock chip was set from
+static uint32_t hubClockAt = 0;                    // and when
+static constexpr uint32_t kHubClockMs = 86400000;  // set again once a day
+// Diagnose speichern, makeLarge().
+using HubDiag = display::HubDiag<fs::FS>;
+static HubDiag* hubDiag = nullptr;
+static display::diag::Crash* hubCrash = nullptr;  // the last panic of the hub, null = none
 #endif
 #if FEATURE_GAME
 // The last panic over the restart (src/logging/Crash.h).
@@ -270,6 +284,7 @@ static void installFromSdCard() {
 // comes off first, then the AXP2101 switches the board off.
 static void hubPowerOff() {
     Logger::i("[hub] switching off");
+    hubTechLog->flush(millis());
     hubUi.lockLook();  // the UI task leaves the card alone
     _sdCard.end();
     hubUi.powerOff();
@@ -296,7 +311,10 @@ static void hubResetStart(display::HubReset level, uint32_t now) {
     }
     if (_sdCard.privateLost()) return hubWipe->refuse(level);
     if (!hubWipe->start(_sdCard.publicFs(), _sdCard.privateFs(), level)) return hubWipe->clear();
-    if (level != display::HubReset::None) Logger::i("[reset] level %u starts", (unsigned)level);
+    if (level != display::HubReset::None) {
+        Logger::i("[reset] level %u starts", (unsigned)level);
+        hubDiag->stop();  // its file goes too
+    }
 }
 
 // Every loop: the job's next steps, then what the hub knows of the card anew.
@@ -331,6 +349,143 @@ static void hubResetView(display::HubView& v) {
     v.resetDone = hubWipe->done();
     v.resetTotal = hubWipe->total();
     v.stock = hubWipe->stock();
+}
+
+// ── The hub in a lent kit (docs/hub.md) ──────────────────────────────────────
+
+// The buzzers in reach, remembered over a restart.
+static void hubKnownTick(display::HubView& v, uint32_t now) {
+    using S = display::HubDev::State;
+    bool any = false;
+    for (uint8_t i = 0; i < v.devCount; i++) {
+        const display::HubDev& d = v.dev[i];
+        const uint8_t board = d.ident.board == caps::kBoardBuzzerRev1   ? display::HubKnown::kRev1
+                              : d.ident.board == caps::kBoardBuzzerRev2 ? display::HubKnown::kRev2
+                                                                        : 0;
+        if (d.state == S::Gone || d.state == S::Away || d.state == S::Elsewhere) continue;
+        any = true;
+        if (d.reported && !board) continue;  // another kind of device
+        if (hubKnown->here(d.mac, board)) hubKnownAt = now | 1;
+    }
+    v.known = hubKnown->count();
+    v.knownBoards = hubKnown->boards();
+    v.searching = !any && now < display::hubknown::kSearchMs;
+    if (!hubKnownAt || (int32_t)(now - hubKnownAt) < (int32_t)kHubKnownMs) return;
+    hubKnownAt = 0;
+    Preferences p;
+    if (!p.begin("hub", false)) return;
+    p.putBytes("known", hubKnown->data(), hubKnown->bytes());
+    p.end();
+}
+
+// Netz verlassen: it follows another hub from now on.
+static void hubKnownLeaves(const uint8_t* mac, uint32_t now) {
+    if (hubKnown->leave(mac)) hubKnownAt = now | 1;
+}
+
+// A date from the laptop or by hand: the clock chip takes it at the next
+// tick.
+static void hubClockSet(uint32_t epoch, timesync::Source from) {
+    const time_t before = time(nullptr);
+    const bool same = TimeSync::source() == from && llabs((long long)before - epoch) < 5;
+    if (!TimeSync::setClock(epoch, from) || same) return;
+    hubClockFrom = timesync::Source::None;
+    Logger::i("[clock] set %s", from == timesync::Source::Hand ? "by hand" : "from the laptop");
+}
+
+// The clock chip follows every better source, and once a day.
+static void hubClockTick(uint32_t now) {
+    const timesync::Source s = TimeSync::source();
+    if (s <= timesync::Source::Chip || (s == hubClockFrom && now - hubClockAt < kHubClockMs))
+        return;
+    hubClockFrom = s;
+    hubClockAt = now;
+    if (hubUi.setClock((uint32_t)time(nullptr))) Logger::i("[clock] chip set");
+}
+
+// The last panic stays in NVS for Diagnose speichern: the technical log's
+// row of it can be older than the days the file takes.
+static void hubKeepCrash() {
+    static constexpr const char* kKey = "crash";
+    using Crash = display::diag::Crash;
+    static_assert(Crash::kDepth == crash::Record::kDepth);
+    Preferences p;
+    if (!p.begin("hubdiag", false)) return;
+    const crash::Record* r = crash::take();
+    if (r || p.getBytesLength(kKey) == sizeof(Crash)) hubCrash = makeLarge<Crash>();
+    if (r) {
+        struct tm tm;
+        if (TimeSync::getLocalTime(tm))
+            strftime(hubCrash->when, sizeof(hubCrash->when), "%Y-%m-%d %H:%M", &tm);
+        fwver::format(caps::own().fw, hubCrash->fw, sizeof(hubCrash->fw));
+        strlcpy(hubCrash->reason, r->reason, sizeof(hubCrash->reason));
+        hubCrash->core = r->core;
+        hubCrash->pc = r->pc;
+        hubCrash->depth = r->depth;
+        memcpy(hubCrash->bt, r->bt, sizeof(hubCrash->bt));
+        p.putBytes(kKey, hubCrash, sizeof(Crash));
+    } else if (hubCrash) {
+        p.getBytes(kKey, hubCrash, sizeof(Crash));
+    }
+    p.end();
+}
+
+// HubDiag::PartFn: the hub, its devices, then an event memory per part.
+static bool hubDiagPart(uint8_t part, display::diag::Sink& out) {
+    const uint32_t now = millis();
+    if (part == 0) {
+        display::diag::Facts f;
+        struct tm tm;
+        if (TimeSync::getLocalTime(tm)) strftime(f.when, sizeof(f.when), "%Y-%m-%d %H:%M:%S", &tm);
+        static const char* const kClock[] = {"ohne Zeit", "Uhr-Chip",        "vom Laptop",
+                                             "von Hand",  "von einem Gerät", "aus dem WLAN"};
+        f.clock = kClock[(uint8_t)TimeSync::source()];
+        f.zone = Config::get().timezone;
+        fwver::format(caps::own().fw, f.fw, sizeof(f.fw));
+        f.board = caps::boardName(caps::own().board);
+        esp_read_mac(f.mac, ESP_MAC_WIFI_STA);
+        f.uptimeS = now / 1000;
+        f.resetReason = (uint8_t)esp_reset_reason();
+        f.heapKb = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
+        f.heapLowKb = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024;
+        f.psramKb = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
+        f.battery = hubUi.ownBattery();
+        f.cardMb = (uint32_t)(_sdCard.totalBytes() >> 20);
+        f.cardFreeMb = (uint32_t)((_sdCard.totalBytes() - _sdCard.usedBytes()) >> 20);
+        f.cardSplit = _sdCard.privateFs() != nullptr;
+        f.brightness = hubUi.brightness();
+        f.landscape = hubUi.landscape();
+        f.wlanCount = Config::wifiCount();
+        f.autoUpdate = fleetManager.autoUpdateOn();
+        f.crash = hubCrash;
+        display::diag::hubPart(hubView, f, out);
+        return true;
+    }
+    if (part == 1) {
+        display::diag::devicesPart(hubView, out);
+        return true;
+    }
+    if (!hubTrace || part - 2 >= display::HubTrace::kAnswers) return false;
+    if (const display::HubTrace::Answer* a = hubTrace->answer(part - 2))
+        display::diag::tracePart(*a, now, out);
+    return true;
+}
+
+// HubCmd DiagSave: outside a session, the firmware has the card.
+static void hubDiagStart(uint32_t now) {
+    if (hubView.session || hubDiag->busy() || !_sdCard.present()) return;
+    hubTechLog->flush(now);
+    fs::FS* priv = _sdCard.privateFs();
+    if (hubDiag->start(_sdCard.publicFs(), priv ? priv : _sdCard.publicFs(), hubDiagPart))
+        Logger::i("[diag] writing %s", display::store::kDiagnosis);
+}
+static void hubDiagTick() {
+    if (!hubDiag->busy()) return;
+    if (!_sdCard.present()) return hubDiag->stop();
+    const uint32_t t0 = millis();
+    while (hubDiag->step())
+        if (millis() - t0 >= kHubWipeSliceMs) return;
+    Logger::i("[diag] %s", hubDiag->state() == HubDiag::State::Done ? "written" : "NOT written");
 }
 #endif
 
@@ -1744,6 +1899,20 @@ void setup() {
         }
         hubSync = makeLarge<display::HubSync>();
         hubSync->begin(sio, mac, role, Config::get().deviceName, millis(), ownRoom, follow);
+        gameSession.setWallTimeFn(
+            [](uint32_t epoch) { hubClockSet(epoch, timesync::Source::Laptop); });
+        hubDiag = makeLarge<HubDiag>();
+        hubKnown = makeLarge<display::HubKnown>();
+        {
+            Preferences p;
+            if (p.begin("hub", true)) {
+                uint8_t list[display::HubKnown::kBytes];
+                const size_t n = p.getBytesLength("known");
+                if (n && n <= sizeof(list) && p.getBytes("known", list, n) == n)
+                    hubKnown->load(list, n);
+                p.end();
+            }
+        }
         gameSession.setSessionRefusalFn([]() {
             return hubResetting() ? "the hub deletes its session logs; try again when it is done"
                                   : hubSync->refusal(millis());
@@ -1751,6 +1920,12 @@ void setup() {
         meshLink.setTestRefusal([](bool start) { return hubSync->meshRefusal(start, millis()); });
     }
     hubUi.begin();
+    {
+        // The date without WiFi: the clock chip's, before any log starts.
+        uint32_t epoch = 0;
+        if (hubUi.clockTime(epoch)) TimeSync::setClock(epoch, timesync::Source::Chip);
+    }
+    hubKeepCrash();
     hubUi.setMesh(meshRouter);
     hubUi.setTrace(hubTrace);
     hubUi.setLook(hubLook);
@@ -2338,6 +2513,12 @@ void loop() {
         // A row failed on the card the hub had: it may be pulled, look again.
         if (hubLog->takeRemount() && _sdCard.remount()) hubLog->retryNow();
         hubResetView(hubView);
+        hubKnownTick(hubView, now);
+        hubClockTick(now);
+        hubView.clock = (uint8_t)TimeSync::source();
+        hubView.diag = (uint8_t)hubDiag->state();
+        hubView.diagPct = hubDiag->percent();
+        hubView.laptop = gameSession.linkActive() || FleetManager::usbHost();
         if (!hubResetting()) hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
@@ -2368,7 +2549,8 @@ void loop() {
         hubView.joinAvailable = coreManager != nullptr;
 #if FEATURE_USB_DRIVE
         hubView.cardAtLaptop = usbDrive.hostHasCard();
-        hubView.cardOffer = usbDrive.canOffer();
+        hubView.cardOffer = usbDrive.canOffer() && !hubDiag->busy();
+        hubView.laptop |= usbDrive.connected();
 #endif
         hubView.cardLogs = _sdCard.logsVisible();
         if (coreManager) {
@@ -2407,10 +2589,16 @@ void loop() {
         hubUi.logStats(now);
         auto run = [now](const display::HubCmd& c) {
             if (hubResetting() && c.kind != display::HubCmd::Kind::PowerOff) return;
+            if (c.kind == display::HubCmd::Kind::Device &&
+                c.a == (uint8_t)display::HubDevOp::Forget)
+                hubKnownLeaves(c.mac, now);
             if (c.kind == display::HubCmd::Kind::Reset)
                 hubResetStart((display::HubReset)c.a, now);
             else if (c.kind == display::HubCmd::Kind::NetGiveAll) {
-                if (!hubView.session) hubDevices.giveAll(hubView, now);
+                if (hubView.session) return;
+                for (uint8_t i = 0; i < hubView.devCount; i++)
+                    if (hubView.dev[i].canGiveNet()) hubKnownLeaves(hubView.dev[i].mac, now);
+                hubDevices.giveAll(hubView, now);
             } else if (c.kind == display::HubCmd::Kind::UpdateAll ||
                        c.kind == display::HubCmd::Kind::UpdLook ||
                        c.kind == display::HubCmd::Kind::UpdAgain ||
@@ -2447,7 +2635,7 @@ void loop() {
                                      now);
 #if FEATURE_USB_DRIVE
             } else if (c.kind == display::HubCmd::Kind::CardToLaptop) {
-                usbDrive.offer();
+                if (!hubDiag->busy()) usbDrive.offer();
 #endif
             } else if (c.kind == display::HubCmd::Kind::HubName) {
                 // Shown at once here and on the other hubs; the host name
@@ -2482,6 +2670,12 @@ void loop() {
                 if (_sdCard.remount()) hubLog->retryNow();
             } else if (c.kind == display::HubCmd::Kind::PowerOff) {
                 hubPowerOff();
+            } else if (c.kind == display::HubCmd::Kind::ClockSet) {
+                hubClockSet((uint32_t)c.mac[0] | (uint32_t)c.mac[1] << 8 |
+                                (uint32_t)c.mac[2] << 16 | (uint32_t)c.mac[3] << 24,
+                            timesync::Source::Hand);
+            } else if (c.kind == display::HubCmd::Kind::DiagSave) {
+                hubDiagStart(now);
             } else
                 hubGame.handle(c, now);
         };
@@ -2501,6 +2695,7 @@ void loop() {
         while (hubSync->popRequest(cmd, hubView))
             if (hubSync->allowed(cmd, now)) run(cmd);
         hubResetTick(now);
+        hubDiagTick();
 #if FEATURE_USB_DRIVE
         usbDrive.tick();
 #endif
