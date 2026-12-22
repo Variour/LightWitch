@@ -126,6 +126,12 @@ the session log. Every hub writes it, main or tutor, with or without a
 console on the cable. Lines collect in memory and go to the card every 10 s;
 without a card the hub keeps the newest minutes until one is there.
 
+On a [card with two parts](hub.md#sd-card-with-two-parts) `/technik` lies on the
+second part, so a laptop at the hub's USB drive does not see it. Read it with
+the card in a card reader on a computer that mounts the second part (Linux).
+"Ergebnisse löschen" ([Hand the kit on](hub.md#hand-the-kit-on)) deletes the
+files of every day.
+
 | Column | Meaning |
 |---|---|
 | Uhrzeit | local time, empty without a clock |

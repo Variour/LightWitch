@@ -611,6 +611,7 @@ class Config {
     static bool load();
     static bool save();
     static void reset();
+    static void resetWifi();  // the stored WiFi networks; after reset(), which clears NVS
 
     static bool loadWifi();
     static bool saveWifi();

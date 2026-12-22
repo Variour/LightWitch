@@ -5,6 +5,7 @@
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
 #include "HubSettings.h"
+#include "HubStore.h"
 #include "HubWlan.h"
 #include "PresenterKeys.h"
 
@@ -134,6 +135,12 @@ struct HubDev {
 
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
+    // Netz abgeben for every device reaches it: heard, not in an update and
+    // not in another main hub's session.
+    bool canGiveNet() const {
+        return !isHub() && state != State::Gone && state != State::Away &&
+               state != State::Updating && state != State::Elsewhere;
+    }
     // A hub by its board (FleetInfo).
     bool isHub() const {
         return ident.board == caps::kBoardHubC5 || ident.board == caps::kBoardHubS3;
@@ -436,6 +443,9 @@ struct HubView {
     bool groupCard = false;
     bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
     bool cardOffer = false;     // S3 hub: a computer is connected and can get the card
+    // The computer sees session logs on the drive too: the card has one part
+    // (SdCardManager::logsVisible).
+    bool cardLogs = false;
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -450,9 +460,26 @@ struct HubView {
     uint16_t sessTotal = 0;  // folders on the card (more than sessCount when cut)
     const char* sessName[kSessions] = {};
     uint16_t sessPlayed[kSessions] = {};
+    // The released copy of its result (HubSessions::Released): 0 none, 1 as
+    // the log, 2 from before a row came to the log.
+    uint8_t sessReleased[kSessions] = {};
     uint8_t groupSubs = 0;  // levels inside sessLevel
     uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
     uint8_t groupFail = 0;  // counts up when a group change at the hub fails
+
+    // Zurücksetzen (owner, 2026-12-12, HubWipe.h): what the running or the
+    // last job does (reset None = it only counted, stock is what it found).
+    enum class ResetState : uint8_t { Idle, Counting, Deleting, Done, Failed, Restart };
+    HubReset reset = HubReset::None;
+    ResetState resetState = ResetState::Idle;
+    uint16_t resetDone = 0, resetTotal = 0;
+    HubStock stock;
+    // A job deletes, or the restart after it is near.
+    bool resetting() const {
+        return resetState == ResetState::Restart ||
+               (reset != HubReset::None &&
+                (resetState == ResetState::Counting || resetState == ResetState::Deleting));
+    }
 
     // Pairing a Presenter-Buzzer (Am Buzzer selbst)
     bool pairing = false;
@@ -841,6 +868,13 @@ struct HubCmd {
         // From 128: each hub's own, never on the radio.
         // The WiFi for updates (#585): a: WlanAct, b: its argument.
         Wlan = 128,
+        // Einstellungen > Zurücksetzen, outside a session: a: HubReset,
+        // None = only count what there is (HubView::stock)
+        Reset,
+        // Protokoll: a: HubView::sessSerial, b: index, | kHubTakeBack takes
+        // the released copy back
+        SessionRelease,
+        NetGiveAll,  // Netz verlassen for every device in reach, outside a session
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -848,6 +882,9 @@ struct HubCmd {
     uint16_t b = 0;
     bool tutor = false;  // sent by a Tutor-Hub (HubSync::popRequest)
 };
+
+// HubCmd SessionRelease, b.
+static constexpr uint16_t kHubTakeBack = 0x100;
 
 // Raise: Melden (owner, 2026-12-15), a race round where Buzz raises the hand.
 enum class HubPreset : uint8_t {

@@ -121,6 +121,23 @@ class HubDevices {
         return sent;
     }
 
+    // Netz abgeben for every device in reach (owner, 2026-12-12: the kit goes
+    // to another hub): the devices by name, never "all" (fleet op Forget).
+    // The hubs keep theirs.
+    bool giveAll(const HubView& v, uint32_t now) {
+        uint8_t macs[fleet::kMaxTargets][6];
+        uint8_t count = 0;
+        bool sent = false;
+        for (uint8_t i = 0; i <= v.devCount; i++) {
+            if (count && (i == v.devCount || count == fleet::kMaxTargets)) {
+                sent |= _fleet->command(fleet::Op::Forget, 0, 0, macs, count, now);
+                count = 0;
+            }
+            if (i < v.devCount && v.dev[i].canGiveNet()) memcpy(macs[count++], v.dev[i].mac, 6);
+        }
+        return sent;
+    }
+
     // Equipment of one device (caps::kEquip*), stored on the device.
     bool equip(const uint8_t* mac, uint8_t entry, uint16_t value, uint32_t now) {
         const uint8_t targets[1][6] = {{mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]}};

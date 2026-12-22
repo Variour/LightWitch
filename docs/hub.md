@@ -71,8 +71,8 @@ itself. Page "Hub": Name, Rolle ([Several hubs](#several-hubs)), Funknetz
 with the network and the radio channel ("Netz 57e5, Kanal 6"; [Set up the
 network](#set-up-the-network)), WLAN with the network's name and state
 ("Zuhause, verbunden"; [WLAN for updates](#wlan-for-updates)), Strom ([Battery](#battery)), SD-Karte with "An
-Laptop", Laptop (the console's mode or the program's name, with "Trennen")
-and Firmware. Page "Anzeige": the display brightness (kept after a
+Laptop", Laptop (the console's mode or the program's name, with "Trennen"),
+Firmware and "Zurücksetzen" ([Hand the kit on](#hand-the-kit-on)). Page "Anzeige": the display brightness (kept after a
 restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzeit, the hub's battery in the header;
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
 ([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
@@ -478,6 +478,11 @@ card and can sit inside each other, up to four levels deep:
   counts every session on the card.
 - Delete a session (at the hub or its folder on a computer) to bring its
   questions back, for example after a test session.
+- "Ergebnisse löschen" ([Hand the kit on](#hand-the-kit-on)) keeps what each
+  group has played: `gespielt.txt` in the level's folder (at the top level in
+  the card's top folder) takes over the lists of the deleted sessions, one
+  line per question asked, as in a session's own list, without persons or
+  answers. "Gruppen löschen" and "Fragen freigeben" bring the questions back.
 - "Fragen freigeben" on a played-out category brings its questions back at the
   picked level only, also after a restart: `vonvorn.txt` in the level's
   folder (at the top level in the card's top folder) holds one line
@@ -537,14 +542,23 @@ in a group's sheet for that group. The list shows the group (from the
 zone Jetzt with a pencil to pick another one, and the list follows),
 then the sessions newest first, three a page, with date, mode, people,
 minutes, rounds and the catalog questions each played. Only the bin
-deletes a session, after a confirmation, with its folder; its questions
-count as not played again. The hub lists the newest 64; the last page names
+deletes a session, after a confirmation, with its folder and its released
+result; its questions count as not played again. The hub lists the newest 64; the last page names
 the older ones ("Dazu 12 ältere, nur am Laptop."). "So kommst du an die
 Auswertung" at the foot opens the sheet "Auswertung": how the hub writes the
 log, where the group's folder lies on the card, and how a computer gets it
 (the card in a card reader; on the S3 hub "An Laptop", with the button when
 a computer is on the cable). If the ESP32-S3 hub's card is on the laptop as a drive, eject
 it there before the session, so the hub can write to the card.
+
+"Ergebnis freigeben" (owner, 2026-12-12): a tap on a session in the list
+copies its `protokoll.csv` after a confirmation to
+`/ergebnisse/<Sitzung>/protokoll.csv`, for a laptop that sees only the first
+part of the card ([SD card with two parts](#sd-card-with-two-parts)). It is
+the same table, so anonymous rounds hold sums only. A green check marks a
+released session. An amber check says that the log got new rows since, for
+example corrections: a tap releases it again and replaces the copy. A tap on
+a session with a green check takes the copy back.
 
 When a row cannot be written, the header shows SD! and the hub tries again
 every 5 seconds; after the first failure it mounts the card again. A card
@@ -639,7 +653,7 @@ reception and mesh way, the latency of the presses per mesh depth, and
 events such as restarts, update errors and devices that went missing. It
 holds no answers. [Technical log](techlog.md) lists the columns and how the
 hub estimates the runtime left; `tools/techlog/techlog.py` turns the files
-into a forecast per use case.
+into a forecast per use case. "Ergebnisse löschen" deletes these files too.
 
 ## Quiz at the hub
 
@@ -724,7 +738,7 @@ catalog keeps each category either regular or Bonus.
 
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
-restart and for a new copy of the catalog. When a category is played out,
+restart, for a new copy of the catalog and after "Ergebnisse löschen". When a category is played out,
 tap it (or "Fragen freigeben" on the question page): after a confirmation that names
 the group and the count, its questions come again in the picked group, also
 after a restart. Tapped in the category list, the quiz then starts. To bring back the questions of one session, delete the
@@ -1263,8 +1277,82 @@ and pick rounds start only from the sheet "Sitzung".
 
 ## SD card
 
-Both boards have a microSD slot. Use a card formatted as FAT32 or exFAT and
-insert it before switching the hub on: the hub looks for the card at start.
+Both boards have a microSD slot. Use a card formatted as FAT32 with an MBR
+partition table, the way cards up to 32 GB are sold; format a larger one as
+FAT32 first (the hub reads no exFAT). Insert it before switching the hub on:
+the hub looks for the card at start.
+
+### SD card with two parts
+
+A kit that goes to several people in turn needs a card with two parts
+(owner, 2026-12-12). The hub uses both; a laptop at the
+[USB drive](#usb-drive-esp32-s3-hub) sees the first one only:
+
+| Part | Holds |
+|---|---|
+| first, for the laptop | catalog (`fragen`), look (`stil`), programs, manuals, the groups with their own questions, released results (`ergebnisse`) |
+| second, for the hub | `sitzungen` of every level, `technik`, `gespielt.txt` and `vonvorn.txt` of every level |
+
+The paths are the same on both parts: `/gruppen/Schule/fragen` lies on the
+first one, `/gruppen/Schule/sitzungen` on the second. A card with one part
+works as before and the drive shows all of it. The hub then asks once after
+each start, at the first "An Laptop": "Auf dieser SD-Karte sieht der Laptop auch
+alte Protokolle."
+
+Make such a card on a computer; the hub never changes a card's parts:
+
+1. Copy the card's folders to the computer.
+2. `python3 tools/sd-card/sd_card.py hub-card.img` makes an image with both
+   parts, 3 GB and 512 MB; `--public` and `--private` take other sizes in MB.
+3. Write the image to the card with an imager such as Raspberry Pi Imager
+   ("Use custom") or balenaEtcher. This erases the card.
+4. Copy the folders back onto the drive `HUB`, without `sitzungen`,
+   `technik` and the `sitzungen` folders inside `gruppen`.
+
+A new card starts without played lists, so every question counts as new. To
+keep them, copy the second part's files as well, on a computer that mounts
+it (Linux).
+
+The layout, for other tools: an MBR with exactly two entries, first the public
+part, FAT32 (type 0x0B or 0x0C), then the private one, FAT32 with the type of
+a hidden partition (0x1B or 0x1C). The parts do not overlap and lie inside the
+card. The hub treats every other table as a card with one part
+(`src/storage/CardLayout.h`).
+
+## Hand the kit on
+
+Einstellungen, page Hub, "Zurücksetzen" clears the hub for the next person
+(owner, 2026-12-12). It is there on the main hub, outside a session. The
+sheet says how many sessions, released results and groups are on the card
+and the date of the oldest session. Each level includes the ones before:
+
+| Level | Deletes | Keeps |
+|---|---|---|
+| Ergebnisse löschen | the sessions of every group with their logs, the technical log, the released results | groups, what each group has played, settings |
+| Gruppen löschen | also every group with its own questions and every played list | catalog, look, programs, settings |
+| Werkseinstellung | also WLAN, network key, name and all settings | catalog, look, programs, firmware |
+
+The confirmation names the numbers. While the hub deletes, a bar shows the
+progress over every page, and the hub starts no session. If files are left,
+the sheet says so: check the card on a computer, then delete again.
+
+Werkseinstellung has a sheet of its own:
+
+1. "Netz verlassen" sends every device in reach out of the hub's network: they
+   delete the key and restart. Do this first for buzzers that go with the
+   hub: a device with an old key follows no new network by itself. A device
+   that is off keeps its key; switch it on first, or use Mehr, "Netz verlassen"
+   at a hub of that network. Other hubs keep the key as well.
+2. Hold "3 Sekunden halten: alles löschen". Letting go earlier stops it. The
+   hub deletes, then restarts with an empty configuration.
+3. The next person starts with "Netz einrichten" ([Set up the
+   network](#set-up-the-network)).
+
+Without a card Werkseinstellung clears the hub's own memory only. If the card
+cannot be cleared completely, the hub keeps its settings and says so.
+
+Deleting frees the files' room on the card. To make the old data
+unrecoverable too, write a new image to it as above.
 
 ## Update the firmware from the SD card
 
@@ -1358,7 +1446,8 @@ plugged in. To get the drive on the laptop, tap "An Laptop" beside
 button shows while a computer is awake on the cable and the port has USB
 power (AXP2101, three readings in a row 0.5 s apart). The
 drive then belongs to the laptop, and the hub
-shows "am Laptop". Copy the programs to the laptop, start them there and
+shows "am Laptop". With a [card with two parts](#sd-card-with-two-parts) the
+drive holds the first part: released results, no other logs. Copy the programs to the laptop, start them there and
 eject the drive. The hub takes the card back when you eject the drive or
 unplug the cable, and keeps it until the next "An Laptop".
 

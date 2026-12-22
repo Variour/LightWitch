@@ -24,6 +24,9 @@ namespace display {
 // stays open); the played
 // lists of the level, the levels below and the levels above count, so a new
 // copy of the catalog keeps them and deleting a session frees its questions.
+// "Ergebnisse löschen" (HubWipe) puts the sessions' lists behind the level's
+// own gespielt.txt, which counts the same way (owner, 2026-12-12: what a
+// group has played outlives its results).
 // "Fragen freigeben" frees the played questions of a category at the current level
 // only: vonvorn.txt in the level's folder holds, per question, how many
 // plays it forgives; a question asked again after that counts as played.
@@ -502,27 +505,26 @@ class HubQuiz {
     void _loadPlayed(fs::FS& fs) {
         _plays.size = 0;
         if (!_plays.h) return;
-        char dir[96];
         if (!_groups) {
-            _readSessions(fs, "/sitzungen");
+            _readLevel(fs, "");
             return;
         }
-        const char* cur = _groups->current();
-        _groups->eachAncestorOrSelf([&](const char* level) {
-            if (strcmp(level, cur) == 0) return;
-            HubGroups::dirOf(level, dir, sizeof(dir));
-            strlcat(dir, "/sitzungen", sizeof(dir));
-            _readSessions(fs, dir);
-        });
-        HubGroups::dirOf(cur, dir, sizeof(dir));
-        strlcat(dir, "/sitzungen", sizeof(dir));
-        _readSessions(fs, dir);
-        _groups->eachDescendant([&](const char* level) {
-            HubGroups::dirOf(level, dir, sizeof(dir));
-            strlcat(dir, "/sitzungen", sizeof(dir));
-            _readSessions(fs, dir);
-        });
+        // The current level is the last of these.
+        _groups->eachAncestorOrSelf([&](const char* level) { _readLevel(fs, level); });
+        _groups->eachDescendant([&](const char* level) { _readLevel(fs, level); });
         _loadFreed(fs);
+    }
+
+    // What a level played: its sessions, and its own list of the sessions
+    // deleted since.
+    void _readLevel(fs::FS& fs, const char* level) {
+        char path[112];
+        HubGroups::dirOf(level, path, sizeof(path));
+        const size_t n = strlen(path);
+        snprintf(path + n, sizeof(path) - n, "/%s", store::kPlayed);
+        _readPlayed(fs, path);
+        snprintf(path + n, sizeof(path) - n, "/%s", store::kSessions);
+        _readSessions(fs, path);
     }
 
     // The level's vonvorn.txt: one line "<hash> <plays forgiven>" per
@@ -564,22 +566,28 @@ class HubQuiz {
     void _readSessions(fs::FS& fs, const char* dir) {
         File d = fs.open(dir);
         if (!d || !d.isDirectory()) return;
-        char path[288], line[12];
+        char path[288];
         for (File s = d.openNextFile(); s; s = d.openNextFile()) {
             if (!s.isDirectory()) continue;
             const char* base = strrchr(s.name(), '/');
             base = base ? base + 1 : s.name();
             if (base[0] == '.') continue;
-            snprintf(path, sizeof(path), "%s/%s/gespielt.txt", dir, base);
-            File f = fs.open(path, FILE_READ);
-            if (!f) continue;
-            while (f.available()) {
-                size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
-                line[n] = 0;
-                if (n >= 8) _plays.set((uint32_t)strtoul(line, nullptr, 16));
-            }
-            f.close();
+            store::sessionFile(dir, base, store::kPlayed, path, sizeof(path));
+            _readPlayed(fs, path);
         }
+    }
+
+    // One gespielt.txt: a line per play.
+    void _readPlayed(fs::FS& fs, const char* path) {
+        File f = fs.open(path, FILE_READ);
+        if (!f) return;
+        char line[12];
+        while (f.available()) {
+            size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
+            line[n] = 0;
+            if (n >= 8) _plays.set((uint32_t)strtoul(line, nullptr, 16));
+        }
+        f.close();
     }
 
     // The questions of the current level and of every level above it; the

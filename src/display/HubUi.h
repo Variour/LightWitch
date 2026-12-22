@@ -28,6 +28,7 @@
 #include "HubName.h"
 #include "HubPause.h"
 #include "HubPlan.h"
+#include "HubResetText.h"
 #include "HubSettings.h"
 #include "HubSync.h"
 #include "HubView.h"
@@ -682,6 +683,8 @@ class HubUi {
         Wlan,         // Einstellungen > WLAN: the WiFi for updates (#585)
         WlanList,     // its networks in reach
         WlanNets,     // the networks this hub stores
+        Reset,        // Einstellungen > Zurücksetzen: the three levels of deleting
+        Factory,      // Werkseinstellung: the warning, Netz abgeben, hold to delete
     };
 
     enum class Act : uint8_t {
@@ -739,6 +742,7 @@ class HubUi {
         WlanOther,    // a network that hides its name: types it
         WlanPass,     // the password of the last network once more
         WlanUse,      // a: index of a stored network, connects to it
+        Hold,         // Werkseinstellung: held for kResetHoldMs
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -865,7 +869,7 @@ class HubUi {
     Input _in[8];
     uint8_t _inHead = 0, _inCount = 0;
     // Input task.
-    bool _touchDown = false;
+    volatile bool _touchDown = false;
     uint8_t _upPolls = 0;
     // The touch from its start on the panel to where it is now (a swipe).
     bool _downIn = false;
@@ -909,6 +913,13 @@ class HubUi {
     uint8_t _keysMac[6] = {};
     bool _keysNew = false;
     uint32_t _rnd = 0x9e3779b9u;
+    // Zurücksetzen: the count asked for last, the job sent, whether the last
+    // one left something, the finger on Halten since. _driveTold: "An
+    // Laptop" said that the logs are on the drive too.
+    static constexpr uint32_t kResetHoldMs = 3000;
+    uint32_t _resetAskAt = 0, _resetHoldAt = 0;
+    HubReset _resetSent = HubReset::None;
+    bool _resetBad = false, _driveTold = false;
     char _confirmTitle[48] = {};
     char _confirmText[384] = {};
     char _confirmKey[24] = {};
@@ -1171,7 +1182,7 @@ class HubUi {
         return (_note[0] && now - _noteAt < kNoteMs + kFrameMs) || running(_identUntil) ||
                running(_weakUntil) || running(_editUntil) || running(_groupFollowUntil) ||
                running(_kbShowTo) || (_mesh && _mesh->testActive()) || _pwrDownAt ||
-               running(_flashUntil);
+               running(_flashUntil) || _resetHoldAt;
     }
 
     // UI task: input, then a frame: at once after input or a changed view,
@@ -1200,6 +1211,8 @@ class HubUi {
                 continue;
             }
             if (e.kind == InKind::Up) {
+                if (_resetHoldAt) _dirty = true;
+                _resetHoldAt = 0;
                 const Swipe held = _heldKind;
                 _heldKind = Swipe::None;
                 if (held == Swipe::None) continue;
@@ -1232,6 +1245,7 @@ class HubUi {
         // A password left on the keyboard, whatever closed it.
         if (_kbFor == Kb::WlanPass && _kb[0] && _sheet != Sheet::Keyboard)
             memset(_kb, 0, sizeof(_kb));
+        _resetHold();
         // The pressed look ends after kPressShowMs.
         if (_pressX >= 0 && now - _pressAt > kPressShowMs) {
             _pressX = _pressY = -1;
@@ -1328,7 +1342,11 @@ class HubUi {
             case HubCmd::Kind::UpdateAll:
             case HubCmd::Kind::ChargeAll:
             case HubCmd::Kind::ShowWeakest:
+            case HubCmd::Kind::NetGiveAll:
                 _say("GESENDET");
+                return;
+            case HubCmd::Kind::SessionRelease:
+                _say(c.b & kHubTakeBack ? "ZURÜCKGENOMMEN" : "FREIGEGEBEN");
                 return;
             case HubCmd::Kind::SessionDelete:
             case HubCmd::Kind::GroupDelete:
@@ -1548,6 +1566,8 @@ class HubUi {
                 if (h.cmd.kind == HubCmd::Kind::GroupDelete && _sheet == Sheet::GroupEdit)
                     _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
+                if (h.cmd.kind == HubCmd::Kind::Reset) _resetGoes((HubReset)h.cmd.a);
+                if (h.cmd.kind == HubCmd::Kind::CardToLaptop) _driveTold = true;
                 if (h.cmd.kind == HubCmd::Kind::ShowWeakest)
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
                 return;
@@ -1563,6 +1583,10 @@ class HubUi {
                 if (_sheet == Sheet::Console) _setPage = 0;
                 if (_sheet == Sheet::Settings) _setsPage = 0;
                 if (_sheet == Sheet::Group) _groupPage = _groupPageOf(v);
+                if (_sheet == Sheet::Reset) {
+                    _resetBad = false;
+                    _resetCount();
+                }
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
@@ -1709,6 +1733,9 @@ class HubUi {
                 _confirmCmd = h.cmd;
                 _sheet = Sheet::Confirm;
                 _confirmTexts(v, h.cmd);
+                return;
+            case Act::Hold:
+                _resetHoldAt = _now ? _now : 1;
                 return;
             case Act::Bright: {
                 _brightness = h.a;
@@ -1985,6 +2012,49 @@ class HubUi {
                 snprintf(_confirmKey, sizeof(_confirmKey), "Löschen");
                 return;
             }
+            case HubCmd::Kind::SessionRelease: {
+                // Owner, 2026-12-12: what a computer gets of the logs.
+                char when[40], what[96];
+                const uint8_t i = (uint8_t)c.b;
+                _sessLabel(i < v.sessCount ? v.sessName[i] : "", when, sizeof(when), what,
+                           sizeof(what));
+                const uint8_t is = i < v.sessCount ? v.sessReleased[i] : 0;
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s",
+                         c.b & kHubTakeBack ? "Freigabe zurücknehmen?"
+                         : is               ? "Ergebnis neu freigeben?"
+                                            : "Ergebnis freigeben?");
+                snprintf(_confirmText, sizeof(_confirmText), "%s. %s", when,
+                         c.b & kHubTakeBack
+                             ? "Die Tabelle verschwindet aus dem Ordner ergebnisse. Das Protokoll "
+                               "bleibt auf dem Hub."
+                         : is ? "Im Protokoll stehen neue Zeilen. Die Tabelle im Ordner ergebnisse "
+                                "wird ersetzt."
+                              : "Die Tabelle mit den Runden kommt in den Ordner ergebnisse für den "
+                                "Laptop. Anonyme Runden stehen nur als Summen darin.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "%s",
+                         c.b & kHubTakeBack ? "Zurücknehmen" : "Freigeben");
+                return;
+            }
+            case HubCmd::Kind::Reset:
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s?", _resetName((HubReset)c.a));
+                HubResetText::ask((HubReset)c.a, v.stock, _confirmText, sizeof(_confirmText));
+                snprintf(_confirmKey, sizeof(_confirmKey), "Löschen");
+                return;
+            case HubCmd::Kind::NetGiveAll:
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle Netz verlassen?");
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Die Geräte in Reichweite verlassen dieses Funknetz und starten neu. Der "
+                         "nächste Hub nimmt sie auf: Einstellungen, Funknetz.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Netz verlassen");
+                return;
+            case HubCmd::Kind::CardToLaptop:
+                // A card with one part (CardLayout.h), said once.
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "SD-Karte an den Laptop?");
+                snprintf(_confirmText, sizeof(_confirmText),
+                         "Auf dieser SD-Karte sieht der Laptop auch alte Protokolle. Er kann nur "
+                         "lesen. Nach dem Auswerfen hat der Hub sie wieder.");
+                snprintf(_confirmKey, sizeof(_confirmKey), "An Laptop");
+                return;
             case HubCmd::Kind::GroupDelete: {
                 int16_t at = c.a < v.groupCount ? c.a : -1;
                 int16_t up = at >= 0 ? _parentOf(v, at) : -1;
@@ -2291,10 +2361,13 @@ class HubUi {
             case Sheet::Pair:
             case Sheet::Missing:
             case Sheet::Sessions:
+            case Sheet::LogHelp:
             case Sheet::Teachers:
             case Sheet::Wlan:
             case Sheet::WlanList:
             case Sheet::WlanNets:
+            case Sheet::Reset:
+            case Sheet::Factory:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -2305,7 +2378,8 @@ class HubUi {
     SheetFit _sheetFit(const HubView& v, bool sets) {
         const int16_t screenH = (int16_t)(_board.height() + _sheetShift),
                       bottom = (int16_t)(screenH - 4);
-        if (_ownFit() || _pausePage(v) || v.laptopGoneS || v.keyInLen || v.keyInDone)
+        if (_ownFit() || _pausePage(v) || v.laptopGoneS || v.keyInLen || v.keyInDone ||
+            v.resetting())
             return {_sw, screenH, 0, 0, 0, 0};
         const int16_t band = kBodyY + 40;
         int16_t first, end;
@@ -3214,6 +3288,7 @@ class HubUi {
             _groupFailSeen = v.groupFail;
         }
         _groupFailKnown = true;
+        _resetEnds(v);
         _hitCount = 0;
         _swipeCount = 0;
         if (_pwrDownAt || _pwrOffSent) return _drawPowerOff();
@@ -3225,8 +3300,8 @@ class HubUi {
         const bool sets = _inSettings();
         // The zones; a sheet lies over them and keeps today's frame: the
         // Geräteleiste under the header and the sheet down to the bottom.
-        const bool sheet =
-            sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen || v.keyInDone || v.paused;
+        const bool sheet = sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen ||
+                           v.keyInDone || v.paused || v.resetting();
         _zonesOn = !sheet;
         _playOn = _zonesOn && v.session && v.leads && !v.console && v.role != game::kHubRoleTutor;
         _keepFlash(v);
@@ -3262,6 +3337,7 @@ class HubUi {
     void _drawSheet(const HubView& v, bool sets) {
         if (!_drawBanner(v, sets) && !_sheetShift) _drawStrip(v, kStripY, kStripH, false);
         _tabY = H;
+        if (v.resetting()) return _drawResetting(v);
         if (v.laptopGoneS) return _drawLaptopGone(v);
         if (v.keyInLen || v.keyInDone) return _drawKeyIn(v);
         if (_pausePage(v)) return _drawPausePage(v);
@@ -3389,6 +3465,12 @@ class HubUi {
                 break;
             case Sheet::WlanNets:
                 _drawWlanNets(v);
+                break;
+            case Sheet::Reset:
+                _drawReset(v);
+                break;
+            case Sheet::Factory:
+                _drawFactory(v);
                 break;
             default:
                 break;
@@ -7240,7 +7322,7 @@ class HubUi {
         if (v.sessTotal > v.sessCount && _sessPage + 1 == pages)
             snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Laptop.", v.sessTotal - v.sessCount);
         else
-            strlcpy(buf, "Der Papierkorb löscht nach Rückfrage.", sizeof(buf));
+            strlcpy(buf, "Antippen gibt das Ergebnis frei.", sizeof(buf));
         _textL(kFontSmall, kPad, top - 8, buf, _c.muted);
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t i = (uint8_t)(_sessPage * perPage + k);
@@ -7249,7 +7331,7 @@ class HubUi {
                           ry = (int16_t)(top + (side ? k % down : k) * step);
             const int16_t bx = rx + rw - 48;
             bool pressed = _pressed(bx, ry, 48, rowH);
-            _panel(rx, ry, rw, rowH, false);
+            _panel(rx, ry, rw, rowH, _pressed(rx, ry, rw - 48, rowH));
             _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
             // The catalog questions it played: free again once deleted. In a
             // column on the second line, so the date stays whole.
@@ -7261,11 +7343,19 @@ class HubUi {
                 _textR(kFontSmall, bx, ry + (side ? 38 : 20), buf, _c.text2);
             }
             strlcpy(buf, when, sizeof(buf) - 3);
-            _fitText(kFontBodyBold, buf, bx - rx - 12 - (side ? 0 : qw));
+            // Released (owner, 2026-12-12): a check beside the free line's
+            // text, amber when the log has rows the released table lacks.
+            const uint8_t rel = v.sessReleased[i];
+            _fitText(kFontBodyBold, buf, bx - rx - 12 - (side ? (rel ? 22 : 0) : qw));
             _textL(kFontBodyBold, rx + 12, ry + 20, buf, _c.text);
-            _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : 0));
+            if (rel) _check(bx - 9, ry + (side ? 14 : 32), 14, rel == 1 ? _c.rightHi : _c.accent);
+            _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : rel ? 22 : 0));
             _textL(kFontSmall, rx + 12, ry + 38, what, _c.muted);
-            // Only the bin deletes (#622): the row itself does nothing.
+            // Only the bin deletes (#622): the row releases its result, or
+            // takes that back.
+            if (Hit* h = _hit(rx, ry, rw - 48, rowH, Act::Confirm))
+                h->cmd = _cmd(HubCmd::Kind::SessionRelease, v.sessSerial,
+                              (uint16_t)(i | (rel == 1 ? kHubTakeBack : 0)));
             _rowButton(rx + rw - 5, ry + rowH / 2, RowIcon::Trash, pressed);
             Hit* h = _hit(bx, ry, 48, rowH, Act::Confirm);
             if (h) h->cmd = _cmd(HubCmd::Kind::SessionDelete, v.sessSerial, i);
@@ -7280,7 +7370,12 @@ class HubUi {
     void _drawLogHelp(const HubView& v) {
         char path[HubGroups::kPathLen], buf[HubGroups::kPathLen + 24];
         _title("Auswertung", true);
-        int16_t y = kBodyY + 72;
+        // In Querformat the key beside the title, so all of it fits.
+        if (W <= HubBoard::kWidth)
+            _laptopCard(v, _tabY - kRowH - 6);
+        else if (v.cardOffer && !v.session)
+            _laptopButton(v, W - kPad - 48 - 160, kBodyY + 6, 150, 40);
+        int16_t y = kBodyY + (W > HubBoard::kWidth ? 66 : 72);
         _label(kPad, y, "SO ENTSTEHT DAS PROTOKOLL");
         y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
                   "Der Hub schreibt jede Sitzung von selbst mit, auch ohne Laptop: je Runde eine "
@@ -7289,6 +7384,16 @@ class HubUi {
                   _c.text2);
         y += 14;
         _label(kPad, y, "SO KOMMST DU AN DIE AUSWERTUNG");
+        if (!v.cardLogs) {
+            // A card with two parts (CardLayout.h): the logs stay on the hub.
+            y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
+                      "Tippe die Sitzung im Protokoll an und gib ihr Ergebnis frei. Die Tabelle "
+                      "protokoll.csv, die Excel und Numbers öffnen, liegt dann im Laufwerk hier. "
+                      "Alles andere bleibt auf dem Hub.",
+                      _c.text2);
+            _textL(kFontBodyBold, kPad, y + 8, "ergebnisse", _c.text);
+            return;
+        }
 #if defined(FEATURE_USB_DRIVE) && FEATURE_USB_DRIVE
         const char* how =
             "Jede Sitzung ist ein Ordner mit der Datei protokoll.csv, die Excel und Numbers "
@@ -7310,7 +7415,6 @@ class HubUi {
         const AaFont& f = _w(kFontBodyBold, buf) <= W - 2 * kPad ? kFontBodyBold : kFontSmall;
         _fitText(f, buf, W - 2 * kPad);
         _textL(f, kPad, y + 8, buf, _c.text);
-        _laptopCard(v, _tabY - kRowH - 6);
     }
 
     // ── Keyboard: names for groups ───────────────────────────────────────────
@@ -7966,9 +8070,15 @@ class HubUi {
     // it drew.
     bool _laptopCard(const HubView& v, int16_t y) {
         if (!v.cardOffer || v.session) return false;
-        _cmdButton(kPad, y, W - 2 * kPad, kRowH, "An Laptop", Btn::Secondary,
-                   _cmd(HubCmd::Kind::CardToLaptop, 0));
+        _laptopButton(v, kPad, y, W - 2 * kPad, kRowH);
         return true;
+    }
+
+    // Asks first, once, when old logs are on the drive as well.
+    void _laptopButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        Hit* t = _button(x, y, w, h, "An Laptop", Btn::Secondary,
+                         v.cardLogs && !_driveTold ? Act::Confirm : Act::Cmd);
+        if (t) t->cmd = _cmd(HubCmd::Kind::CardToLaptop);
     }
 
     // "Protokoll" (owner, 2026-12-16, #622; "Ergebnisse löschen" until
@@ -10901,7 +11011,8 @@ class HubUi {
         _button(kPad, _tabY - 72, half, 56, "Abbrechen", Btn::Secondary, Act::Close);
         // Deleting from the card: the key in red.
         bool gone = _confirmCmd.kind == HubCmd::Kind::SessionDelete ||
-                    _confirmCmd.kind == HubCmd::Kind::GroupDelete;
+                    _confirmCmd.kind == HubCmd::Kind::GroupDelete ||
+                    _confirmCmd.kind == HubCmd::Kind::Reset;
         Hit* h = _button(kPad + half + 8, _tabY - 72, half, 56, _confirmKey,
                          gone ? Btn::Wrong : Btn::Primary, Act::Cmd);
         if (h) h->cmd = _confirmCmd;
@@ -12237,8 +12348,7 @@ class HubUi {
         const bool sdAgain = !atLaptop && (!v.sdState || v.logFail);
         const int16_t bw = 96, bh = kInfoStep - 2;
         if (v.cardOffer)
-            _cmdButton(W - kPad - bw, y - 1, bw, bh, "An Laptop", Btn::Secondary,
-                       _cmd(HubCmd::Kind::CardToLaptop, 0));
+            _laptopButton(v, W - kPad - bw, y - 1, bw, bh);
         else if (sdAgain)
             _cmdButton(W - kPad - bw, y - 1, bw, bh, "Neu einlesen", Btn::Secondary,
                        _cmd(HubCmd::Kind::SdRemount));
@@ -12266,7 +12376,217 @@ class HubUi {
             strlcpy(buf, "keiner", sizeof(buf));
         _infoRow(y, "Laptop", buf, _c.text, laptop ? bw + 8 : 0, col);
         _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text, 0, col);
+        // The three levels of deleting (owner, 2026-12-12), on the main hub.
+        if (!tutor) {
+            const int16_t by = (int16_t)(_tabY - kRowH - 8);
+            _button(kPad, by, W - 2 * kPad, kRowH,
+                    v.session ? "Zurücksetzen nach der Sitzung" : "Zurücksetzen",
+                    v.session ? Btn::Off : Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Reset);
+            if (!v.session) _tri(W - kPad - 18, by + kRowH / 2, 1, 10, _c.text2);
+        }
         _colsEnd();
+    }
+
+    // ── Zurücksetzen (owner, 2026-12-12) ─────────────────────────────────────
+    // Three levels, each with the ones before it: what goes and what stays in
+    // a sentence, with what the hub counted on the card. The job itself:
+    // HubWipe, main.cpp.
+    static const char* _resetName(HubReset l) {
+        return l == HubReset::Results  ? "Ergebnisse löschen"
+               : l == HubReset::Groups ? "Gruppen löschen"
+                                       : "Werkseinstellung";
+    }
+    static bool _resetCounted(const HubView& v) {
+        return v.sdState == 1 && v.reset == HubReset::None &&
+               v.resetState == HubView::ResetState::Done;
+    }
+    void _resetCount() {
+        _resetAskAt = _now;
+        _push(_cmd(HubCmd::Kind::Reset, (uint8_t)HubReset::None));
+    }
+    // A job was sent: its progress covers the screen until it ends.
+    void _resetGoes(HubReset l) {
+        _resetSent = l;
+        _resetBad = false;
+    }
+    void _resetEnds(const HubView& v) {
+        if (_resetSent == HubReset::None || v.reset != _resetSent || v.resetting()) return;
+        if (v.resetState == HubView::ResetState::Idle) return;
+        _resetBad = v.resetState == HubView::ResetState::Failed;
+        _say(_resetBad ? "NICHT GEKLAPPT" : "GELÖSCHT");
+        _resetSent = HubReset::None;
+        _resetCount();
+    }
+    // UI task, every pass: Halten on Werkseinstellung is over.
+    void _resetHold() {
+        if (!_resetHoldAt) return;
+        if (_sheet != Sheet::Factory || !_touchDown) _resetHoldAt = 0;
+        if (!_resetHoldAt || _now - _resetHoldAt < kResetHoldMs) return;
+        _resetHoldAt = 0;
+        _push(_cmd(HubCmd::Kind::Reset, (uint8_t)HubReset::Factory));
+        _resetGoes(HubReset::Factory);
+        _closeSheet();
+        _dirty = true;
+    }
+
+    // One level: its name, its sentence, the bin; returns the next one's y.
+    int16_t _resetRow(int16_t y, HubReset l, const char* what, bool on) {
+        const int16_t w = (int16_t)(W - 2 * kPad), tw = (int16_t)(w - 24 - 40),
+                      h = (int16_t)(34 + 17 * _wrapN(kFontSmall, tw, what));
+        const bool down = on && _pressed(kPad, y, w, h);
+        _panel(kPad, y, w, h, down);
+        _textL(kFontBodyBold, kPad + 12, y + 21, _resetName(l), on ? _c.text : _c.grey);
+        _wrap(kFontSmall, kPad + 12, y + 40, tw, 17, what, on ? _c.text2 : _c.grey);
+        if (!on) return (int16_t)(y + h + 8);
+        _rowButton(kPad + w - 5, y + h / 2, RowIcon::Trash, down);
+        if (l == HubReset::Factory)
+            _hit(kPad, y, w, h, Act::Sheet, (uint8_t)Sheet::Factory);
+        else if (Hit* t = _hit(kPad, y, w, h, Act::Confirm))
+            t->cmd = _cmd(HubCmd::Kind::Reset, (uint8_t)l);
+        return (int16_t)(y + h + 8);
+    }
+
+    void _drawReset(const HubView& v) {
+        char buf[96];
+        _title("Zurücksetzen", true);
+        const bool counted = _resetCounted(v), free = !v.session;
+        // Counted when the sheet opens, and anew after a job or a new card.
+        if (free && v.sdState == 1 && !counted && v.resetState != HubView::ResetState::Counting &&
+            _now - _resetAskAt >= 1000)
+            _resetCount();
+        if (!free)
+            strlcpy(buf, "Erst nach der Sitzung.", sizeof(buf));
+        else if (v.sdState != 1)
+            strlcpy(buf, _noCard(v), sizeof(buf));
+        else if (!counted)
+            strlcpy(buf,
+                    v.reset == HubReset::None && v.resetState == HubView::ResetState::Failed
+                        ? "Die SD-Karte ist nicht ganz lesbar."
+                        : "Wird gezählt …",
+                    sizeof(buf));
+        else if (_resetBad)
+            strlcpy(buf, "Nicht alles gelöscht, prüf die SD-Karte.", sizeof(buf));
+        else
+            HubResetText::stock(v.stock, buf, sizeof(buf));
+        // In Querformat the numbers beside the title, so the three levels fit.
+        const bool side = W > HubBoard::kWidth;
+        const int16_t bx = side ? 166 : kPad, room = (int16_t)(W - kPad - bx - (side ? 52 : 0));
+        if (side && _w(kFontSmall, buf) > room)
+            if (char* cut = strrchr(buf, ',')) *cut = 0;
+        int16_t y = side ? kBodyY + 32 : kBodyY + 64;
+        _textL(_w(kFontBody, buf) <= room ? kFontBody : kFontSmall, bx, y, buf,
+               _resetBad ? _c.accent : _c.text);
+        y += side ? 22 : 12;
+        y = _resetRow(y, HubReset::Results,
+                      "Löscht alle Protokolle und die freigegebenen Ergebnisse. Gruppen und "
+                      "gespielte Fragen bleiben.",
+                      free && counted);
+        y = _resetRow(y, HubReset::Groups,
+                      "Löscht dazu alle Gruppen mit ihren eigenen Fragen. Die Fragen der SD-Karte "
+                      "bleiben und gelten wieder als neu.",
+                      free && counted);
+        // Without a card the hub's own part goes, a card at the laptop first
+        // comes back.
+        _resetRow(y, HubReset::Factory,
+                  "Löscht dazu WLAN, Funknetz, Name und Einstellungen. Fragen, Bilder und "
+                  "Programme der SD-Karte bleiben.",
+                  free && (counted || !v.sdState));
+    }
+
+    // Werkseinstellung: what goes, then the devices, which keep the old
+    // network and would follow no other hub, last the key held for 3 s.
+    void _drawFactory(const HubView& v) {
+        char buf[256];
+        _title("Werkseinstellung", true);
+        const bool side = W > HubBoard::kWidth;
+        const bool counted = _resetCounted(v), ready = !v.session && (counted || !v.sdState);
+        int16_t y = _wrap(
+            kFontBody, kPad, kBodyY + 64, W - 2 * kPad, 21,
+            "Der Hub vergisst WLAN, Funknetz, Name und Einstellungen und startet neu.", _c.text);
+        if (counted)
+            HubResetText::ask(HubReset::Factory, v.stock, buf, sizeof(buf));
+        else
+            strlcpy(buf,
+                    v.sdState ? "Wird gezählt …" : "Die SD-Karte fehlt: Was auf ihr liegt, bleibt.",
+                    sizeof(buf));
+        y = _wrap(kFontSmall, kPad, y + 2, W - 2 * kPad, 17, buf, _c.text2);
+        const int16_t bh = side ? 46 : 52, by = (int16_t)(_tabY - 8 - bh);
+        if (v.joinKeyed) {
+            uint8_t n = 0;
+            for (uint8_t i = 0; i < v.devCount; i++) n += v.dev[i].canGiveNet();
+            const int16_t bw = 124, tw = (int16_t)(W - 2 * kPad - 24 - (side && n ? bw + 12 : 0));
+            if (n)
+                snprintf(buf, sizeof(buf),
+                         n == 1
+                             ? "1 Gerät ist noch in diesem Funknetz. Gib es zuerst ab, sonst "
+                               "nimmt es kein anderer Hub auf."
+                             : "%u Geräte sind noch in diesem Funknetz. Gib sie zuerst ab, sonst "
+                               "nimmt sie kein anderer Hub auf.",
+                         n);
+            else
+                strlcpy(buf,
+                        "In Reichweite ist kein Gerät mehr in diesem Funknetz. Geräte, die aus "
+                        "sind, behalten es.",
+                        sizeof(buf));
+            const int16_t th = (int16_t)(17 * _wrapN(kFontSmall, tw, buf)),
+                          ph = (int16_t)(16 + (side && th < 34 ? 34 : th) + (n && !side ? 50 : 0));
+            _panel(kPad, y, W - 2 * kPad, ph);
+            _wrap(kFontSmall, kPad + 12, y + 20, tw, 17, buf, _c.text2);
+            if (n)
+                _confirmButton(side ? W - kPad - 8 - bw : kPad + 12,
+                               side ? y + (ph - 42) / 2 : y + 14 + th,
+                               side ? bw : W - 2 * kPad - 24, 42, "Netz verlassen", Btn::Primary,
+                               _cmd(HubCmd::Kind::NetGiveAll));
+        }
+        if (!ready) {
+            _button(kPad, by, W - 2 * kPad, bh,
+                    v.session ? "Erst nach der Sitzung" : "Wird gezählt", Btn::Off, Act::Hold);
+            return;
+        }
+        // Red, filled from the left while it is held.
+        const int16_t w = (int16_t)(W - 2 * kPad);
+        uint32_t held = _resetHoldAt ? _now - _resetHoldAt : 0;
+        if (held > kResetHoldMs) held = kResetHoldMs;
+        _frame->fillRoundRect(kPad, by, w, bh, kRadius, _c.wrong);
+        if (held) {
+            const int32_t part = (int32_t)w * (int32_t)held / (int32_t)kResetHoldMs;
+            _frame->fillRoundRect(kPad, by, part > 8 ? (int16_t)part : 8, bh, kRadius, _c.text2);
+            snprintf(buf, sizeof(buf), "Noch %lu s",
+                     (unsigned long)((kResetHoldMs - held + 999) / 1000));
+        } else {
+            strlcpy(buf, "3 Sekunden halten: alles löschen", sizeof(buf));
+        }
+        const AaFont& f = _w(kFontHead, buf) <= w - 16 ? kFontHead : kFontBodyBold;
+        _textC(f, W / 2, by + bh / 2 + AaText::capHeight(f) / 2, buf, held ? _c.ink : _c.text);
+        _hit(kPad, by, w, bh, Act::Hold);
+    }
+
+    // While the job deletes: over every page and sheet, nothing to tap.
+    void _drawResetting(const HubView& v) {
+        char buf[48];
+        const bool restart = v.resetState == HubView::ResetState::Restart;
+        int16_t y = _wrap(kFontTitle, kPad, kBodyY + 60, W - 2 * kPad, 34,
+                          restart ? "Der Hub startet neu" : _resetName(v.reset), _c.text);
+        const int16_t w = (int16_t)(W - 2 * kPad);
+        const bool counting = v.resetState == HubView::ResetState::Counting;
+        if (restart)
+            strlcpy(buf, "Alles gelöscht.", sizeof(buf));
+        else if (counting || !v.resetTotal)
+            strlcpy(buf, "Wird gezählt …", sizeof(buf));
+        else
+            snprintf(buf, sizeof(buf), "%u von %u", v.resetDone, v.resetTotal);
+        const int32_t done = restart                     ? w
+                             : v.resetTotal && !counting ? (int32_t)w * v.resetDone / v.resetTotal
+                                                         : 0;
+        y += 8;
+        _frame->fillRoundRect(kPad, y, w, 20, 6, _c.line);
+        if (done > 12) _frame->fillRoundRect(kPad, y, (int16_t)done, 20, 6, _c.accent);
+        _textL(kFontBodyBold, kPad, y + 46, buf, _c.text);
+        _wrap(kFontSmall, kPad, y + 72, w, 18,
+              restart ? "Danach ist er wie neu: Name, Funknetz und WLAN richtest du unter "
+                        "Einstellungen ein."
+                      : "Lass den Hub so lange an und die SD-Karte stecken.",
+              _c.muted);
     }
 
     // Einstellungen, page Anzeige.

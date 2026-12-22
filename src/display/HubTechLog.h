@@ -73,6 +73,10 @@ class HubTechLog {
         if (_len && (now - _flushAt >= kFlushMs || _len > kBuf / 2)) _flush(now);
     }
 
+    // The logs on the card were deleted (HubWipe): the rows still waiting go
+    // too.
+    void clear() { _len = 0; }
+
    private:
     struct Seen {
         bool used;

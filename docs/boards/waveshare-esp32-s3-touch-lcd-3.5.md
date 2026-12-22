@@ -67,12 +67,13 @@ VID 303a / PID 1001, with:
   (`src/game/UsbCdcTx.h`) because TinyUSB's CDC send FIFO is 64 bytes on the
   ESP32-S3, and it does not need DTR.
 - a read-only mass storage drive with the raw sectors of the SD card
-  (`src/storage/UsbDrive.h`, `FEATURE_USB_DRIVE`).
+  (`src/storage/UsbDrive.h`, `FEATURE_USB_DRIVE`), of a [card with two
+  parts](../hub.md#sd-card-with-two-parts) the first part only.
 
 Who has the card:
 
 1. The firmware from start. It checks the card for an update first.
-2. The computer after "An Laptop" on the Hub tab (`UsbDrive::offer()`,
+2. The computer after "An Laptop" in Einstellungen (`UsbDrive::offer()`,
    shown while a computer has set up the USB device), while the drive is
    mounted. The firmware leaves the card alone (`SdCardManager::present()`
    is false).

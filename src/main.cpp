@@ -73,6 +73,7 @@
 #error "FEATURE_DISPLAY needs FEATURE_GAME=1"
 #endif
 #include "display/HubDevices.h"
+#include "display/HubFactory.h"
 #include "display/HubGame.h"
 #include "display/HubGroups.h"
 #include "display/HubLink.h"
@@ -84,6 +85,7 @@
 #include "display/HubTechLog.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
+#include "display/HubWipe.h"
 #include "display/HubWlanJob.h"
 #include "update/SdUpdate.h"
 static display::HubUi hubUi;
@@ -104,6 +106,12 @@ static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
 
 // The technical log on the SD card (docs/techlog.md), makeLarge().
 static display::HubTechLog* hubTechLog = nullptr;
+// Zurücksetzen, makeLarge().
+using HubWipe = display::HubWipe<fs::FS>;
+static HubWipe* hubWipe = nullptr;
+static uint32_t hubFactoryAt = 0;                // Werkseinstellung: the restart, 0 = none
+static constexpr uint32_t kHubFactoryMs = 2500;  // the screen says so for this long
+static constexpr uint32_t kHubWipeSliceMs = 15;  // of a loop for the job's steps
 // The last panic over the restart, for the technical log (HubCrash.h).
 RTC_NOINIT_ATTR display::HubCrash display::hubCrash;
 #endif
@@ -256,6 +264,61 @@ static void hubPowerOff() {
     Logger::e("[hub] did not switch off");
     _sdCard.remount();
     hubUi.unlockLook();
+}
+
+// Zurücksetzen (owner, 2026-12-12) deletes: no session starts, no other
+// command runs and the technical log waits until it is done.
+static bool hubResetting() {
+    return hubFactoryAt || (hubWipe->busy() && hubWipe->level() != display::HubReset::None);
+}
+
+// HubCmd Reset: outside a session, on the main hub (HubSync::allowed).
+static void hubResetStart(display::HubReset level, uint32_t now) {
+    if (hubView.session || hubResetting() || level > display::HubReset::Factory) return;
+    // The settings go without a card as well; a card in the laptop comes back
+    // first, its logs would stay.
+    if (level == display::HubReset::Factory && !_sdCard.mounted()) {
+        hubWipe->clear();
+        hubFactoryAt = (now + kHubFactoryMs) | 1;
+        return;
+    }
+    if (_sdCard.privateLost()) return hubWipe->refuse(level);
+    if (!hubWipe->start(_sdCard.publicFs(), _sdCard.privateFs(), level)) return hubWipe->clear();
+    if (level != display::HubReset::None) Logger::i("[reset] level %u starts", (unsigned)level);
+}
+
+// Every loop: the job's next steps, then what the hub knows of the card anew.
+static void hubResetTick(uint32_t now) {
+    if (hubFactoryAt && (int32_t)(now - hubFactoryAt) >= 0) {
+        hubUi.lockLook();
+        _sdCard.end();
+        display::hubFactoryReset();
+    }
+    if (!hubWipe->busy()) return;
+    // A count alone gives way to a session; a deletion keeps it from starting.
+    if (!_sdCard.present() || (hubView.session && !hubResetting())) return hubWipe->stop();
+    const uint32_t t0 = millis();
+    while (hubWipe->step())
+        if (millis() - t0 >= kHubWipeSliceMs) return;
+    const display::HubReset level = hubWipe->level();
+    if (level == display::HubReset::None) return;
+    const bool ok = hubWipe->state() == HubWipe::State::Done;
+    Logger::i("[reset] level %u %s, %u of %u", (unsigned)level, ok ? "done" : "NOT complete",
+              hubWipe->done(), hubWipe->total());
+    hubTechLog->clear();
+    _sdCard.lookForLogs();
+    // The groups, the played lists and the quiz read the card again.
+    hubGroups->reload();
+    if (ok && level == display::HubReset::Factory) hubFactoryAt = (now + kHubFactoryMs) | 1;
+}
+
+static void hubResetView(display::HubView& v) {
+    using S = display::HubView::ResetState;
+    v.reset = hubFactoryAt ? display::HubReset::Factory : hubWipe->level();
+    v.resetState = hubFactoryAt ? S::Restart : (S)hubWipe->state();
+    v.resetDone = hubWipe->done();
+    v.resetTotal = hubWipe->total();
+    v.stock = hubWipe->stock();
 }
 #endif
 
@@ -1496,6 +1559,8 @@ void setup() {
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups);
         hubTechLog = makeLarge<display::HubTechLog>();
         hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
+        hubWipe = makeLarge<HubWipe>();
+        hubWipe->begin(heap_caps_malloc(HubWipe::kBytes, MALLOC_CAP_SPIRAM));
         // Members' battery reports and press latency for the technical log.
         gameSession.bridgeMut().setTechFns(
             [](const uint8_t* m, const energy::Report& r, uint8_t pct) {
@@ -1556,7 +1621,10 @@ void setup() {
         }
         hubSync = makeLarge<display::HubSync>();
         hubSync->begin(sio, mac, role, Config::get().deviceName, millis(), ownRoom, follow);
-        gameSession.setSessionRefusalFn([]() { return hubSync->refusal(millis()); });
+        gameSession.setSessionRefusalFn([]() {
+            return hubResetting() ? "the hub deletes its session logs; try again when it is done"
+                                  : hubSync->refusal(millis());
+        });
         meshLink.setTestRefusal([](bool start) { return hubSync->meshRefusal(start, millis()); });
     }
     hubUi.begin();
@@ -2145,7 +2213,8 @@ void loop() {
         hubLog->tick(hubView, now);
         // A row failed on the card the hub had: it may be pulled, look again.
         if (hubLog->takeRemount() && _sdCard.remount()) hubLog->retryNow();
-        hubTechLog->tick(hubView, hubDevices.energy(), now);
+        hubResetView(hubView);
+        if (!hubResetting()) hubTechLog->tick(hubView, hubDevices.energy(), now);
         // Several hubs: what this hub shows goes to the tutor hubs; a tutor
         // hub shows the main hub's session instead.
         hubSync->setColor(gameSession.roomColor());
@@ -2163,6 +2232,7 @@ void loop() {
         hubView.cardAtLaptop = usbDrive.hostHasCard();
         hubView.cardOffer = usbDrive.canOffer();
 #endif
+        hubView.cardLogs = _sdCard.logsVisible();
         if (coreManager) {
             const core::pair::Hub& join = coreManager->pairing();
             hubView.joinKeyed = coreManager->keyed();
@@ -2195,7 +2265,12 @@ void loop() {
         hubUi.publish(hubView, now);
         hubUi.logStats(now);
         auto run = [now](const display::HubCmd& c) {
-            if (c.kind == display::HubCmd::Kind::UpdateAll)
+            if (hubResetting() && c.kind != display::HubCmd::Kind::PowerOff) return;
+            if (c.kind == display::HubCmd::Kind::Reset)
+                hubResetStart((display::HubReset)c.a, now);
+            else if (c.kind == display::HubCmd::Kind::NetGiveAll) {
+                if (!hubView.session) hubDevices.giveAll(hubView, now);
+            } else if (c.kind == display::HubCmd::Kind::UpdateAll)
                 hubDevices.updateOutdated(hubView, now);
             else if (c.kind == display::HubCmd::Kind::ShowWeakest)
                 hubDevices.showWeakest(hubView, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
@@ -2281,6 +2356,7 @@ void loop() {
         // Actions of tutor hubs, as if tapped here.
         while (hubSync->popRequest(cmd, hubView))
             if (hubSync->allowed(cmd, now)) run(cmd);
+        hubResetTick(now);
 #if FEATURE_USB_DRIVE
         usbDrive.tick();
 #endif
