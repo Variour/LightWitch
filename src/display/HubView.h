@@ -192,7 +192,9 @@ enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
 // program on the cable, the hub's screen, its Presenter-Buzzer or a Tutor-Hub.
 enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
 
-struct PastRound;  // HubRounds.h
+struct PastRound;    // HubRounds.h
+struct RoundDetail;  // HubLogRows.h
+struct SessionEnd;   // HubEnd.h
 
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
@@ -587,6 +589,17 @@ struct HubView {
     uint16_t savedGen = 0;
     int16_t savedAt = -1;
     bool savedMore = false;
+    // The texts of one past or saved round in full (HubCmd LogRound),
+    // nullptr = none read.
+    const RoundDetail* detail = nullptr;
+    uint16_t detailGen = 0;
+    // "Sitzung beendet" (owner, 2026-12-21, HubEnd): the session this hub led
+    // last, until the next one starts, nullptr = none; endLevel: the index of
+    // its group in groups, -1 = top; pastKept: its rounds still in past.
+    const SessionEnd* end = nullptr;
+    uint16_t endGen = 0;
+    int16_t endLevel = -1;
+    uint8_t pastKept = 0;
     // Several hubs: one corrected round with how it stands now, each in turn
     // (HubRounds::fillFix); fixGen changes with every correction.
     struct RoundFix {
@@ -603,6 +616,7 @@ struct HubView {
     bool mainHeard = false;    // tutor: a main hub is in reach
     char mainName[16] = {};    // tutor: its name
     bool mainConsole = false;  // tutor: a console leads at the main hub
+    bool mainEnded = false;    // tutor: the session it showed ended there
     bool otherMain = false;    // main: another main hub is in reach
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
@@ -976,6 +990,9 @@ struct HubCmd {
         LogOpen,
         LogCorrect,  // a: the right answers as a mask; b: index in HubView::saved
         LogStrike,   // a: 1 Streichen, 0 takes it back; b: index in HubView::saved
+        // Reads one round's texts from the log (HubView::detail): a: 1 b is
+        // an index in HubView::saved, 0 the id of a round in HubView::past.
+        LogRound = 136,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

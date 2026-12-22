@@ -148,11 +148,24 @@ void keeps() {
     r->track(v);
     assert(!r->find(200) && r->point(203, 9) && points(*r, 9) == 1);
 
+    // The session ends: its rounds stay to look at ("Sitzung beendet"), with
+    // how many it had in all; they take no correction any more.
+    const uint16_t all = r->total(), last = r->gen();
+    assert(all > HubRounds::kMax && !r->kept());
+    HubView out;
+    r->track(out);
+    assert(r->count() == 0 && r->kept() == HubRounds::kMax && r->total() == all);
+    assert(r->gen() != last && r->rounds()[HubRounds::kMax - 1].round == 300);
+    assert(!r->find(300) && !r->strike(300, true, 1000));
+    const uint16_t ended = r->gen();
+    r->track(out);
+    assert(r->kept() == HubRounds::kMax && r->gen() == ended);
+
     // Another session starts empty.
     v.sessionId = 78;
     idle(v, 9);
     r->track(v);
-    assert(r->count() == 0);
+    assert(r->count() == 0 && r->kept() == 0 && r->total() == 0);
     puts("keeps ok");
 }
 
@@ -258,6 +271,7 @@ void tutor() {
     assert(HubSync::forwards(HubCmd::Kind::VerdictBack));
     assert(!HubSync::forwards(HubCmd::Kind::LogCorrect));
     assert(HubSync::mainOnly(HubCmd::Kind::LogCorrect) && HubSync::mainOnly(HubCmd::Kind::LogOpen));
+    assert(HubSync::mainOnly(HubCmd::Kind::LogRound) && !HubSync::forwards(HubCmd::Kind::LogRound));
     puts("tutor ok");
 }
 

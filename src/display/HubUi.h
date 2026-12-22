@@ -21,18 +21,23 @@
 #include "AaFont.h"
 #include "HubBattery.h"
 #include "HubBoard.h"
+#include "HubEnd.h"
 #include "HubFlow.h"
 #include "HubGroups.h"
 #include "HubKeys.h"
 #include "HubLogBook.h"
+#include "HubLogRows.h"
 #include "HubLook.h"
 #include "HubName.h"
 #include "HubPause.h"
 #include "HubPlan.h"
 #include "HubResetText.h"
 #include "HubRoundWords.h"
+#include "HubSessionText.h"
 #include "HubSettings.h"
+#include "HubShares.h"
 #include "HubSync.h"
+#include "HubTake.h"
 #include "HubTrace.h"
 #include "HubView.h"
 #include "HubWlanDevs.h"
@@ -695,6 +700,11 @@ class HubUi {
         Round,        // one of them: Korrigieren and Streichen
         Events,       // Details > Ereignisse holen: a device's event memory (#602)
         Share,        // Buzzer teilen: more people than buzzers (owner, 2026-12-21)
+        // Results at the hub (owner, 2026-12-21, HubEndSheet.h)
+        End,       // Sitzung beendet
+        Standing,  // its Endstand, everyone
+        Result,    // a round from Gespielte Runden as its result
+        Take,      // Mitnehmen: a session's result to the laptop
     };
 
     enum class Act : uint8_t {
@@ -757,10 +767,19 @@ class HubUi {
         // Corrections (#589)
         RoundsPage,  // Gespielte Runden: a: the page
         SessOpen,    // Protokoll: a: index in sessName; opens its rounds
-        PastOpen,    // a: index of the past or saved round; opens it
+        PastOpen,    // a: index of the past or saved round; opens its result
+        PastFix,     // a: the same; opens Korrigieren
         FixMark,     // Round: a: the answer value, right or not
         FixWho,      // Round: a: the arrival asked about
         RaceAsk,     // Jetzt: a: the arrival asked about again
+        // Results at the hub (HubEndSheet.h)
+        EndRounds,  // Sitzung beendet: a: index in sessName, 0xFF = the hub's own list
+        EndPage,    // Endstand: a: the page
+        TakeOpen,   // Mitnehmen: a: index in sessName
+        TakeAgain,  // releasing once more
+        TakeTold,   // the laptop may see the old logs too
+        TakeBack,   // the SD card is back in the hub (C5)
+        Keep,       // Behalten: closes what the session opened
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -776,9 +795,11 @@ class HubUi {
     // snapshot, whose bytes _contentHash reads (the counts of changes are
     // in the view).
     struct RoundsCopy {
-        uint16_t pastGen = 0, savedGen = 0;
+        uint16_t pastGen = 0, savedGen = 0, endGen = 0, detailGen = 0;
         PastRound past[HubRounds::kMax] = {};
         PastRound saved[HubLogBook::kMax] = {};
+        SessionEnd end = {};
+        RoundDetail detail = {};
     };
     // The view with the questions and settings it points to, as one copy.
     struct Snapshot {
@@ -822,7 +843,7 @@ class HubUi {
     Sheet _sheet = Sheet::None;
     Sheet _confirmBack = Sheet::None;
     // The sheets under the open one; Close goes back to the last.
-    Sheet _stack[4] = {};
+    Sheet _stack[8] = {};
     uint8_t _depth = 0;
     // A short note in the header in place of the round's state.
     char _note[24] = {};
@@ -849,7 +870,9 @@ class HubUi {
     // read until _fixUntil at the latest. _fixRound: the round's id, of a
     // saved session its index. _fixMask: the answers marked right, _fixWas:
     // the round's own as seen last. _fixWho: the player asked about.
-    bool _fixSaved = false;
+    // _fixKept: the hub's own list after the session's end, without a
+    // correction.
+    bool _fixSaved = false, _fixKept = false;
     uint8_t _fixSess = 0;
     uint32_t _fixUntil = 0;
     uint8_t _roundsPage = 0;
@@ -1003,14 +1026,22 @@ class HubUi {
         RoundsCopy& r = *snap.rounds;
         if (v.pastCount > HubRounds::kMax) v.pastCount = HubRounds::kMax;
         if (v.savedCount > HubLogBook::kMax) v.savedCount = HubLogBook::kMax;
+        if (v.pastKept > HubRounds::kMax) v.pastKept = HubRounds::kMax;
         if (v.past && v.pastGen != r.pastGen)
-            memcpy(r.past, v.past, sizeof(PastRound) * v.pastCount);
+            memcpy(r.past, v.past,
+                   sizeof(PastRound) * (v.pastKept > v.pastCount ? v.pastKept : v.pastCount));
         if (v.saved && v.savedGen != r.savedGen)
             memcpy(r.saved, v.saved, sizeof(PastRound) * v.savedCount);
+        if (v.end && v.endGen != r.endGen) r.end = *v.end;
+        if (v.detail && v.detailGen != r.detailGen) r.detail = *v.detail;
         r.pastGen = v.pastGen;
         r.savedGen = v.savedGen;
+        r.endGen = v.endGen;
+        r.detailGen = v.detailGen;
         v.past = r.past;
         v.saved = r.saved;
+        if (v.end) v.end = &r.end;
+        if (v.detail) v.detail = &r.detail;
         QuizQuestion* q = snap.q;
         if (v.settings) {
             snap.s = *v.settings;
@@ -1639,6 +1670,14 @@ class HubUi {
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
                 if (h.cmd.kind == HubCmd::Kind::Reset) _resetGoes((HubReset)h.cmd.a);
                 if (h.cmd.kind == HubCmd::Kind::CardToLaptop) _driveTold = true;
+                // Deleted from "Sitzung beendet" or Mitnehmen: nothing of it
+                // stays open.
+                if (h.cmd.kind == HubCmd::Kind::SessionDelete) _leaveOne();
+                if (h.cmd.kind == HubCmd::Kind::SessionStart && _sheet == Sheet::End) {
+                    _sheet = Sheet::None;
+                    _depth = 0;
+                    _makeBig(Zone::Now);
+                }
                 if (h.cmd.kind == HubCmd::Kind::ShowWeakest)
                     _weakUntil = _now + (uint32_t)h.cmd.b * 1000;
                 return;
@@ -1663,9 +1702,11 @@ class HubUi {
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherKeys) _keysNew = false;
                 if (_sheet == Sheet::Rounds) {
-                    _fixSaved = false;
+                    _fixSaved = _fixKept = false;
                     _roundsPage = 0;
                 }
+                if (_sheet == Sheet::Standing) _endPage = 0;
+                if (_sheet == Sheet::End && v.end) _setEnd(*v.end, v.endLevel);
                 if (_sheet == Sheet::Events) {
                     _eventPage = 0;
                     _push(_cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Trace, 0, _selMac));
@@ -1690,6 +1731,7 @@ class HubUi {
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
                 if (_sheet == Sheet::Wlan) _push(_wlanCmd(WlanAct::Discard));
+                if (_sheet == Sheet::Take) return _closeTake();
                 if (_sheet == Sheet::Confirm)
                     _sheet = _confirmBack;
                 else
@@ -1782,24 +1824,53 @@ class HubUi {
                 _roundsPage = h.a;
                 return;
             case Act::SessOpen:
-                _push(_cmd(HubCmd::Kind::LogOpen, v.sessSerial, h.a));
-                _fixSaved = true;
-                _fixSess = h.a;
-                _fixUntil = _now + kEditWaitMs;
-                _roundsPage = 0;
-                _open(Sheet::Rounds);
+                _openSaved(v, h.a);
                 return;
-            case Act::PastOpen: {
-                if (_sheet != Sheet::Rounds) _fixSaved = false;
+            case Act::PastOpen:
+            case Act::PastFix: {
+                // From Ablauf: a round of the running session.
+                if (_sheet != Sheet::Rounds && _sheet != Sheet::Result)
+                    _fixSaved = _fixKept = false;
                 uint8_t n;
                 const PastRound* r = _fixList(v, n);
                 if (h.a >= n) return;
                 _fixRound = _fixSaved ? h.a : r[h.a].round;
                 _fixMask = _fixWas = r[h.a].rights;
                 _fixWho = 0;
-                _open(Sheet::Round);
+                if (h.act == Act::PastOpen)
+                    _push(_cmd(HubCmd::Kind::LogRound, _fixSaved, _fixRound));
+                _open(h.act == Act::PastOpen ? Sheet::Result : Sheet::Round);
                 return;
             }
+            case Act::EndRounds:
+                if (h.a != 0xFF) return _openSaved(v, h.a);
+                _fixSaved = false;
+                _fixKept = true;
+                _roundsPage = 0;
+                _open(Sheet::Rounds);
+                return;
+            case Act::EndPage:
+                _endPage = h.a;
+                return;
+            case Act::TakeOpen:
+                _openTake(v, h.a);
+                return;
+            case Act::TakeAgain:
+                _takeAt = 0;
+                return;
+            case Act::TakeTold:
+                _driveTold = true;
+                return;
+            case Act::TakeBack:
+                _push(_cmd(HubCmd::Kind::SdRemount));
+                _takeAway = true;
+                _one.askedAt = 0;
+                _one.asks = 0;
+                return;
+            case Act::Keep:
+                _say("BEHALTEN");
+                _leaveOne();
+                return;
             case Act::FixMark:
                 _fixMask ^= (uint8_t)(1u << (h.a - 1));
                 return;
@@ -2106,24 +2177,13 @@ class HubUi {
             }
             case HubCmd::Kind::SessionDelete: {
                 char when[40], what[96];
-                uint8_t i = (uint8_t)c.b;
-                _sessLabel(i < v.sessCount ? v.sessName[i] : "", when, sizeof(when), what,
-                           sizeof(what));
-                uint16_t played = i < v.sessCount ? v.sessPlayed[i] : 0;
+                const uint8_t i = (uint8_t)c.b;
+                const bool on = i < v.sessCount;
+                HubSessionText::label(on ? v.sessName[i] : "", when, sizeof(when), what,
+                                      sizeof(what));
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Sitzung löschen?");
-                if (played == 1)
-                    snprintf(_confirmText, sizeof(_confirmText),
-                             "%s. Sitzung und Protokoll werden gelöscht. Ihre Quizfrage gilt "
-                             "danach als nicht gespielt.",
-                             when);
-                else if (played)
-                    snprintf(_confirmText, sizeof(_confirmText),
-                             "%s. Sitzung und Protokoll werden gelöscht. Ihre %u Quizfragen "
-                             "gelten danach als nicht gespielt.",
-                             when, played);
-                else
-                    snprintf(_confirmText, sizeof(_confirmText),
-                             "%s. Sitzung und Protokoll werden gelöscht.", when);
+                HubSessionText::remove(when, on ? v.sessPlayed[i] : 0, on && v.sessReleased[i],
+                                       _confirmText, sizeof(_confirmText));
                 snprintf(_confirmKey, sizeof(_confirmKey), "Löschen");
                 return;
             }
@@ -2131,8 +2191,8 @@ class HubUi {
                 // Owner, 2026-12-12: what a computer gets of the logs.
                 char when[40], what[96];
                 const uint8_t i = (uint8_t)c.b;
-                _sessLabel(i < v.sessCount ? v.sessName[i] : "", when, sizeof(when), what,
-                           sizeof(what));
+                HubSessionText::label(i < v.sessCount ? v.sessName[i] : "", when, sizeof(when),
+                                      what, sizeof(what));
                 const uint8_t is = i < v.sessCount ? v.sessReleased[i] : 0;
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "%s",
                          c.b & kHubTakeBack ? "Freigabe zurücknehmen?"
@@ -2477,6 +2537,7 @@ class HubUi {
             case Sheet::Missing:
             case Sheet::Sessions:
             case Sheet::LogHelp:
+            case Sheet::Legend:
             case Sheet::Teachers:
             case Sheet::Wlan:
             case Sheet::WlanList:
@@ -2486,6 +2547,10 @@ class HubUi {
             case Sheet::Rounds:
             case Sheet::Round:
             case Sheet::Events:
+            case Sheet::End:
+            case Sheet::Standing:
+            case Sheet::Result:
+            case Sheet::Take:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3444,6 +3509,7 @@ class HubUi {
         _keepLast(v);
         _followRound(v);
         _followPause(v);
+        _followEnd(v);
         const bool sets = _inSettings();
         // The zones; a sheet lies over them and keeps today's frame: the
         // Geräteleiste under the header and the sheet down to the bottom.
@@ -3594,6 +3660,18 @@ class HubUi {
                 break;
             case Sheet::Round:
                 _drawPastRound(v);
+                break;
+            case Sheet::End:
+                _drawEnd(v);
+                break;
+            case Sheet::Standing:
+                _drawStanding(v);
+                break;
+            case Sheet::Result:
+                _drawResult(v);
+                break;
+            case Sheet::Take:
+                _drawTake(v);
                 break;
             case Sheet::LogHelp:
                 _drawLogHelp(v);
@@ -4259,9 +4337,9 @@ class HubUi {
         } else if (_pastSel < pastN) {
             const PastRound& p = v.past[_pastSel];
             const int16_t kw = 132;
-            _pastWords(v, p, kPad, (int16_t)(by + 27), (int16_t)(W - 2 * kPad - kw - gap));
+            _pastWords(v, p, kPad, by, (int16_t)(W - 2 * kPad - kw - gap), bh);
             _button((int16_t)(W - kPad - kw), by, kw, bh, "Korrigieren", Btn::Secondary,
-                    Act::PastOpen, _pastSel);
+                    Act::PastFix, _pastSel);
             _pastAgain(v, p, cx, ry, rw, 44);
             if (_playOn) _drawPlay();
             return;
@@ -4312,8 +4390,8 @@ class HubUi {
                        _cmd(HubCmd::Kind::PlanMove, _planSel, 3));
         } else if (_pastSel < pastN) {
             const PastRound& p = v.past[_pastSel];
-            _pastWords(v, p, cx, (int16_t)(r1 + 26), cw);
-            _button(cx, r2, cw, bh, "Korrigieren", Btn::Secondary, Act::PastOpen, _pastSel);
+            _pastWords(v, p, cx, r1, cw, bh);
+            _button(cx, r2, cw, bh, "Korrigieren", Btn::Secondary, Act::PastFix, _pastSel);
             _pastAgain(v, p, cx, r3, cw, bh);
         } else {
             const bool catalog = v.quizState == 2;
@@ -4450,15 +4528,20 @@ class HubUi {
     }
 
     // Below the Zeitstrahl: how the past round picked went.
-    void _pastWords(const HubView& v, const PastRound& p, int16_t x, int16_t y, int16_t w) {
+    void _pastWords(const HubView& v, const PastRound& p, int16_t x, int16_t y, int16_t w,
+                    int16_t h) {
         char res[64];
+        _panel(x, y, w, h, _pressed(x, y, w, h));
+        _tri(x + w - 11, y + h / 2, 1, 7, _c.muted);
+        _hit(x, y, w, h, Act::PastOpen, _pastSel);
+        w = (int16_t)(w - 32);
         if (p.struck)
             strlcpy(res, "Gestrichen", sizeof(res));
         else
             _pastOutcome(v, p, p.rights, res, sizeof(res) - 3);
         const AaFont& f = _w(kFontBody, res) <= w ? kFontBody : kFontSmall;
         _fitText(f, res, w);
-        _textL(f, x, y, res, p.struck ? _c.text2 : _c.text);
+        _textL(f, x + 12, y + (h + AaText::capHeight(f)) / 2, res, p.struck ? _c.text2 : _c.text);
     }
 
     void _pastAgain(const HubView& v, const PastRound& p, int16_t x, int16_t y, int16_t w,
@@ -4677,6 +4760,14 @@ class HubUi {
         _dots((int16_t)(_tabY - dotsH / 2 - 2), _devPage, pages, Act::DevPage);
     }
 
+    // Why there is no Zufallsfrage, in the place of its categories.
+    static const char* _noQuiz(const HubView& v) {
+        return v.quizState == 1   ? "Katalog lädt"
+               : v.quizState == 3 ? "Keine Fragen"
+               : v.cardAtLaptop   ? "SD-Karte am Laptop"
+                                  : "Keine SD-Karte";
+    }
+
     // Where the SD card is, for the lines that need it.
     static const char* _noCard(const HubView& v) {
         return v.cardAtLaptop ? "Die SD-Karte ist am Laptop." : "Keine SD-Karte.";
@@ -4785,11 +4876,12 @@ class HubUi {
             game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
         // Pause or Tasten first, at the same place on every page (owner,
         // 2026-12-21).
-        int16_t x = _pausePill(v, (int16_t)(ix - 6), base, _zoneCol[0]);
+        // Its word gives way to a note that needs the room.
+        const int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 8 : 0;
+        int16_t x = _pausePill(v, (int16_t)(ix - 6 - noteW), base, _zoneCol[0]);
         const int16_t tagX = x;
         const int16_t room = (int16_t)(ix - 6 - x);
         auto tagW = [&]() -> int16_t { return tag[0] ? _w(kFontLabel, tag, 1) + 14 : 0; };
-        const int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 8 : 0;
         if (tag[0] && !tutor && tagW() + noteW > room)
             snprintf(tag, sizeof(tag), "%c", game::room::letter(v.roomColor));
         // Too little room for the note beside the tag: it takes the tag's place.
@@ -5082,24 +5174,33 @@ class HubUi {
         struct Sample {
             const char* text;
             HubDev::State state;
-            uint8_t look;  // 1 answered, 2 right, 3 wrong, 4 teacher, 5 low, 6 open
+            uint8_t look;  // 1 answered, 2 right, 3 wrong, 4 teacher, 5 low, 6 open, 7 help key
         };
         // The short words at the left, the long ones at the right, where
         // they have the room (#629).
         static const Sample kSamples[] = {
-            {"in Reichweite", HubDev::State::Nearby, 0},
             {"Presenter", HubDev::State::Playing, 4},
-            {"nicht erreichbar", HubDev::State::Away, 0},
+            {"in Reichweite", HubDev::State::Nearby, 0},
             {"geparkt", HubDev::State::Parked, 0},
             {"Akku schwach", HubDev::State::Playing, 5},
             {"am Kabel", HubDev::State::Charging, 0},
+            {"nicht erreichbar", HubDev::State::Away, 0},
+            {"Hilfe-Taste", HubDev::State::Playing, 7},
             {"gerade geöffnet", HubDev::State::Playing, 6},
         };
         // In Querformat half the width each.
-        const int16_t colW = W > HubBoard::kWidth ? (int16_t)((W - 2 * kPad) / 2) : 128, t = 26,
-                      step = 50;
-        for (uint8_t i = 0; i < sizeof(kSamples) / sizeof(kSamples[0]); i++) {
+        const bool wide = W > HubBoard::kWidth;
+        const int16_t colW = wide ? (int16_t)((W - 2 * kPad) / 2) : 128, t = 26,
+                      step = wide ? 40 : 50;
+        const uint8_t count = sizeof(kSamples) / sizeof(kSamples[0]);
+        for (uint8_t i = 0; i < count; i++) {
             const Sample& s = kSamples[i];
+            const int16_t x = kPad + (i % 2) * colW + 2, y = top + (i / 2) * step;
+            _textL(kFontBody, x + t + 10, y + 19, s.text, _c.text);
+            if (s.look == 7) {
+                _helpKey(x + t / 2, y + t / 2, t);
+                continue;
+            }
             HubDev d{};
             d.n = (uint16_t)(i + 1);
             d.nameNo = d.n;
@@ -5108,10 +5209,13 @@ class HubUi {
             d.answered = s.look == 1;
             d.outcome = s.look == 2 ? 1 : s.look == 3 ? 2 : 0;
             d.teacher = s.look == 4;
-            int16_t x = kPad + (i % 2) * colW + 2, y = top + (i / 2) * step;
             _tile(d, x, y, t, s.look == 1, s.look == 6);
-            _textL(kFontBody, x + t + 10, y + 19, s.text, _c.text);
         }
+        _wrap(kFontSmall, kPad, (int16_t)(top + count / 2 * step + (wide ? 4 : -4)), W - 2 * kPad,
+              17,
+              "Hilfe holen: V2 hat dafür die rote Taste R1 an der Unterkante. Bei V1 hältst du "
+              "Hoch und Runter 2 s zusammen.",
+              _c.muted);
     }
 
     // A round is open in the session: its answers or its result wait on
@@ -5616,10 +5720,7 @@ class HubUi {
     // Anonym, Zeit and Auflösung: the choices, for Jetzt and the card sheet.
     static constexpr SetOpt kOptAnon[3] = {
         {"Sichtbar", "Hub und Leinwand zeigen, wer was drückt.", false},
-        {"Anonym",
-         "Nur Summen, der Stand alle 5 s. Gespeichert wird je Person, für Korrekturen und "
-         "Auswertung.",
-         false},
+        {"Anonym", "Nur Summen, der Stand alle 5 s. Auch im Protokoll stehen nur Summen.", false},
         {"Hardware-anonym",
          "Vorsicht: Niemand speichert, wer was drückt, auch kein Programm. Keine Auswertung "
          "je Person, keine Korrektur einzelner Antworten.",
@@ -5908,10 +6009,7 @@ class HubUi {
         const char* name = v.quizAll.name;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
-        strlcpy(cat,
-                v.quizState == 2   ? (name && name[0] ? name : "Alle Kategorien")
-                : v.quizState == 1 ? "Katalog lädt"
-                                   : "Kein Katalog",
+        strlcpy(cat, v.quizState == 2 ? (name && name[0] ? name : "Alle Kategorien") : _noQuiz(v),
                 sizeof(cat));
         _fitText(kFontLabel, cat, cw - 10 - 40);
         _textL(kFontLabel, cx + 10, cy + ch / 2 - 2, cat, _c.text);
@@ -6142,7 +6240,7 @@ class HubUi {
     // What the last round of the hub gave, in one line.
     void _lastResult(const HubView& v, char* out, size_t len) {
         out[0] = 0;
-        if (v.lastPreset >= kHubPresetCount) return;
+        if (v.lastPreset >= kHubPresetCount && !_last.random) return;
         const HubPreset p = (HubPreset)v.lastPreset;
         if (_last.round == 0) return;
         if (_last.quiz && _last.correct)
@@ -6165,15 +6263,20 @@ class HubUi {
         uint8_t correct;  // the right answers as a mask, 0 = not resolved
         uint16_t right, of, answered;
         uint16_t counts[5];
+        bool random;  // a Zufallsfrage, of this category
+        char category[32];
     };
     Last _last = {};
     void _keepLast(const HubView& v) {
         if (v.type == game::RoundType::Idle || v.type == game::RoundType::Move || !v.round ||
-            v.phase != game::Phase::Closed || v.roundPreset >= kHubPresetCount)
+            v.phase != game::Phase::Closed || (v.roundPreset >= kHubPresetCount && !v.quizAsking))
             return;
         _last.round = v.round;
         _last.no = v.roundNo;
-        _last.quiz = v.roundQuiz;
+        _last.random = v.quizAsking;
+        strlcpy(_last.category, v.quizAsking && v.roundQ ? v.roundQ->category : "",
+                sizeof(_last.category));
+        _last.quiz = v.roundQuiz || v.quizAsking;
         _last.votes = v.type == game::RoundType::Votes;
         _last.correct = v.rights;
         _last.right = v.rightCount();
@@ -6292,7 +6395,8 @@ class HubUi {
         if ((!_cols || y + kRowH <= end) && _powerWarn(v, y)) y += kRowStep;
         uint8_t lc = 0, lv = 0;
         const int16_t lastH = tight ? 40 : 44;
-        if (_last.round && _catOf(v.lastPreset, v.lastQuiz, lc, lv) && y + 22 + lastH <= end) {
+        if (_last.round && (_last.random || _catOf(v.lastPreset, v.lastQuiz, lc, lv)) &&
+            y + 22 + lastH <= end) {
             y += 16;
             _label(kPad, y, "ZULETZT");
             _lastResult(v, buf, sizeof(buf));
@@ -6300,15 +6404,21 @@ class HubUi {
             const int16_t ry = y + 6, rh = lastH, x = kPad, w = W - 2 * kPad;
             _panel(x, ry, w, rh);
             const Cat& c = _cats()[lc];
-            _kindGlyph((uint8_t)((uint8_t)c.preset[lv] | (v.lastQuiz ? kHubQuiz : 0) |
-                                 (v.lastVotes ? kHubVotes : 0)),
+            const bool random = _last.random;
+            _kindGlyph(random ? kHubPlanRandom
+                              : (uint8_t)((uint8_t)c.preset[lv] | (v.lastQuiz ? kHubQuiz : 0) |
+                                          (v.lastVotes ? kHubVotes : 0)),
                        x + 22, ry + rh / 2, _c.text2, _c.panel);
-            _textL(kFontSmall, x + 46, ry + rh / 2 - 4, c.name, _c.text);
+            _textL(kFontSmall, x + 46, ry + rh / 2 - 4, random ? "Zufallsfrage" : c.name, _c.text);
             char var[40];
-            _varText(lc, lv, v.lastMulti, var, sizeof(var), v.lastVotes ? kHubVotesEach : 0);
-            _fitText(kFontSmall, var, w - 46 - 100);
+            if (random)
+                strlcpy(var, _last.category, sizeof(var) - 3);
+            else
+                _varText(lc, lv, v.lastMulti, var, sizeof(var), v.lastVotes ? kHubVotesEach : 0);
+            _fitText(kFontSmall, var, w - 46 - (random ? 12 : 100));
             _textL(kFontSmall, x + 46, ry + rh / 2 + 14, var, _c.text2);
-            _againButton(v, x + w - 92, ry + 6, 86, rh - 12);
+            // Nochmal starts the hub's last own round, no Zufallsfrage.
+            if (!random) _againButton(v, x + w - 92, ry + 6, 86, rh - 12);
         } else if (v.consoleWaits && y + 24 <= end) {
             _textC(kFontSmall, W / 2, end - 14, "Der Laptop wartet, bis du hier beendest.",
                    _c.muted);
@@ -6845,30 +6955,12 @@ class HubUi {
         if (v.keyMask & (1u << (uint8_t)game::Key::Enter)) val[n++] = 5;
         if (!n) return;
         uint16_t cnt[5] = {}, most = 0;
-        uint32_t all = 0;
         for (uint8_t i = 0; i < n; i++) {
             cnt[i] = _count(v, val[i]);
-            all += cnt[i];
             if (cnt[i] > most) most = cnt[i];
         }
-        // Shares in whole percent that add up to 100 (largest remainder).
-        uint8_t pct[5] = {};
-        if (all) {
-            uint32_t rest[5];
-            int16_t left = 100;
-            for (uint8_t i = 0; i < n; i++) {
-                pct[i] = (uint8_t)(cnt[i] * 100u / all);
-                rest[i] = cnt[i] * 100u % all;
-                left -= pct[i];
-            }
-            for (; left > 0; left--) {
-                uint8_t b = 0;
-                for (uint8_t i = 1; i < n; i++)
-                    if (rest[i] > rest[b]) b = i;
-                pct[b]++;
-                rest[b] = 0;
-            }
-        }
+        uint8_t pct[5];
+        shares(cnt, n, pct);
         // The ring and the bars as one block, centred in the room; in
         // Querformat's right column the ring left of the bars.
         const bool side = _cols;
@@ -6885,19 +6977,10 @@ class HubUi {
         int16_t y = top + ringH;
         for (uint8_t i = 0; i < n; i++, y += rh + gap) {
             const uint8_t value = val[i];
-            const uint16_t key = value <= 4 ? _keyCol[value - 1] : _c.text;
             const bool lead = cnt[i] && cnt[i] == most;
             const int16_t mid = y + rh / 2;
-            if (value <= 4)
-                _tri(lx + 9, mid, value - 1, 12, key);
-            else
-                _mitte(lx + 9, mid, 14, key);
-            _frame->fillRoundRect(bx, y, bw, rh, kRadius, _c.panel);
-            int16_t len = most ? (int16_t)((int32_t)bw * cnt[i] / most) : 0;
-            if (cnt[i] && len < rh) len = rh;
-            if (len)
-                _frame->fillRoundRect(bx, y, len, rh, kRadius,
-                                      lead ? key : AaText::blend(_c.panel, key, 7));
+            const int16_t len =
+                _answerBar(value, cnt[i], pct[i], most, lead, lx, y, W - kPad - lx, rh, tail);
             // In Stimmen verteilen a figure per vote.
             uint16_t need = 0;
             if (!v.anonymous)
@@ -6919,11 +7002,32 @@ class HubUi {
                     k++;
                 }
             }
-            snprintf(buf, sizeof(buf), "%u", cnt[i]);
-            _textL(kFontHead, bx + bw + 8, mid + 8, buf, lead ? _c.text : _c.text2);
-            snprintf(buf, sizeof(buf), "%u %%", pct[i]);
-            _textR(kFontSmall, W - kPad, mid + 6, buf, _c.muted);
         }
+    }
+    // One answer as a bar from x, w wide: its key, the bar against the most
+    // chosen one's (lead: in the key's full colour), the count and the share
+    // in the last `tail` px. Also a past round's (HubEndSheet.h). Returns the
+    // bar's length.
+    int16_t _answerBar(uint8_t value, uint16_t count, uint8_t pct, uint16_t most, bool lead,
+                       int16_t x, int16_t y, int16_t w, int16_t h, int16_t tail) {
+        const uint16_t key = value <= 4 ? _keyCol[value - 1] : _c.text;
+        const int16_t bx = (int16_t)(x + 24), bw = (int16_t)(w - 24 - tail), mid = y + h / 2;
+        if (value <= 4)
+            _tri(x + 9, mid, value - 1, 12, key);
+        else
+            _mitte(x + 9, mid, 14, key);
+        _frame->fillRoundRect(bx, y, bw, h, kRadius, _c.panel);
+        int16_t len = most ? (int16_t)((int32_t)bw * count / most) : 0;
+        if (count && len < h) len = h;
+        if (len)
+            _frame->fillRoundRect(bx, y, len, h, kRadius,
+                                  lead ? key : AaText::blend(_c.panel, key, 7));
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%u", count);
+        _textL(kFontHead, bx + bw + 8, mid + 8, buf, lead ? _c.text : _c.text2);
+        snprintf(buf, sizeof(buf), "%u %%", pct);
+        _textR(kFontSmall, x + w, mid + 6, buf, _c.muted);
+        return len;
     }
 
     // ── Live ─────────────────────────────────────────────────────────────────
@@ -6973,13 +7077,7 @@ class HubUi {
         const char* name = "Alle Kategorien";
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
-        strlcpy(buf,
-                ok                 ? name
-                : v.quizState == 1 ? "Katalog lädt"
-                : v.quizState == 3 ? "Keine Fragen"
-                : v.cardAtLaptop   ? "SD-Karte am Laptop"
-                                   : "Keine SD-Karte",
-                sizeof(buf));
+        strlcpy(buf, ok ? name : _noQuiz(v), sizeof(buf));
         _fitText(kFontLabel, buf, w - 10 - 36);
         _textL(kFontLabel, x + 8, y + h / 2 - 3, buf, ok ? _c.text : _c.muted);
         if (!ok) return;
@@ -7323,7 +7421,7 @@ class HubUi {
             strlcpy(val, "keine Sitzung", sizeof(val));
         } else {
             char when[40], what[8];
-            _sessLabel(v.sessName[0], when, sizeof(when), what, sizeof(what));
+            HubSessionText::label(v.sessName[0], when, sizeof(when), what, sizeof(what));
             // The day without the year and time: "15.12."
             if (char* comma = strchr(when, ',')) *comma = 0;
             if (strlen(when) == 10 && when[2] == '.' && when[5] == '.') when[6] = 0;
@@ -7377,41 +7475,6 @@ class HubUi {
             _confirmButton(kPad, by, W - 2 * kPad, 44, "Gruppe löschen", Btn::Secondary,
                            _cmd(HubCmd::Kind::GroupDelete, (uint8_t)at));
         }
-    }
-
-    // "2026-12-06 1432 Direkt, 8 Teilnehmende, 29 min, 12 Runden" (HubLog)
-    // as "06.12.2026, 14:32" and "Direkt, 8 Teilnehmende, 29 min, 12 Runden";
-    // names from before the mode (Standalone-Sitzung, Konsolen-Sitzung) with
-    // the mode HubLog gives them; other names as they are.
-    static void _sessLabel(const char* name, char* when, size_t wl, char* what, size_t ml) {
-        const char* rest = "";
-        bool dated = strlen(name) >= 15 && name[4] == '-' && name[7] == '-' && name[10] == ' ';
-        for (uint8_t i : {0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 13, 14})
-            dated = dated && name[i] >= '0' && name[i] <= '9';
-        if (dated) {
-            snprintf(when, wl, "%.2s.%.2s.%.4s, %.2s:%.2s", name + 8, name + 5, name, name + 11,
-                     name + 13);
-            rest = name + 15;
-        } else if (strncmp(name, "Ohne Datum ", 11) == 0) {
-            int n = atoi(name + 11);
-            snprintf(when, wl, "Ohne Datum, Nr. %d", n);
-            rest = name + 11;
-            while (*rest >= '0' && *rest <= '9') rest++;
-        } else {
-            strlcpy(when, name, wl);
-        }
-        while (*rest == ' ') rest++;
-        // Folders from before the mode (HubLog) name it as the log reads them.
-        size_t at = 0;
-        if (strncmp(rest, "Standalone-Sitzung, ", 20) == 0) {
-            at = strlcpy(what, "Direkt, ", ml);
-            rest += 20;
-        } else if (strncmp(rest, "Konsolen-Sitzung, ", 18) == 0) {
-            at = strlcpy(what, "Showtime, ", ml);
-            rest += 18;
-        }
-        if (at >= ml) at = ml - 1;
-        strlcpy(what + at, rest, ml - at);
     }
 
     // Protokoll (#622): a group's sessions, newest first; the bin deletes one
@@ -7480,7 +7543,7 @@ class HubUi {
         if (v.sessTotal > v.sessCount && _sessPage + 1 == pages)
             snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Laptop.", v.sessTotal - v.sessCount);
         else
-            strlcpy(buf, "Antippen zum Nachsehen und Korrigieren.", sizeof(buf));
+            strlcpy(buf, "Antippen zeigt Runden und Ergebnisse.", sizeof(buf));
         _textL(kFontSmall, kPad, top - 8, buf, _c.muted);
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t i = (uint8_t)(_sessPage * perPage + k);
@@ -7490,15 +7553,16 @@ class HubUi {
             const int16_t bx = rx + rw - 48;
             bool pressed = _pressed(bx, ry, 48, rowH);
             _panel(rx, ry, rw, rowH, _pressed(rx, ry, bx - rx, rowH));
-            _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
-            // The catalog questions it played: free again once deleted. In a
-            // column on the second line, so the date stays whole.
+            HubSessionText::label(v.sessName[i], when, sizeof(when), what, sizeof(what));
+            // The catalog questions it played: free again once deleted. A
+            // column has no room beside what the session holds; the question
+            // before deleting says it too.
             int16_t qw = 0;
-            if (v.sessPlayed[i]) {
+            if (v.sessPlayed[i] && !side) {
                 snprintf(buf, sizeof(buf), v.sessPlayed[i] == 1 ? "1 Quizfrage" : "%u Quizfragen",
                          v.sessPlayed[i]);
                 qw = _w(kFontSmall, buf) + 8;
-                _textR(kFontSmall, bx, ry + (side ? 38 : 20), buf, _c.text2);
+                _textR(kFontSmall, bx, ry + 20, buf, _c.text2);
             }
             strlcpy(buf, when, sizeof(buf) - 3);
             // Released (owner, 2026-12-12): a check beside the free line's
@@ -7507,7 +7571,7 @@ class HubUi {
             _fitText(kFontBodyBold, buf, bx - rx - 12 - (side ? (rel ? 22 : 0) : qw));
             _textL(kFontBodyBold, rx + 12, ry + 20, buf, _c.text);
             if (rel) _check(bx - 9, ry + (side ? 14 : 32), 14, rel == 1 ? _c.rightHi : _c.accent);
-            _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : rel ? 22 : 0));
+            _fitText(kFontSmall, what, bx - rx - 12 - (!side && rel ? 22 : 0));
             _textL(kFontSmall, rx + 12, ry + 38, what, _c.muted);
             // Only the bin deletes (#622): the row opens its rounds (#589).
             _hit(rx, ry, bx - rx, rowH, Act::SessOpen, i);
@@ -7534,15 +7598,15 @@ class HubUi {
         _label(kPad, y, "SO ENTSTEHT DAS PROTOKOLL");
         y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
                   "Der Hub schreibt jede Sitzung von selbst mit, auch ohne Laptop: je Runde eine "
-                  "Zeile mit Antworten und Ergebnis, bei anonymen Runden nur Summen. Die Sitzung "
-                  "kommt zur Gruppe, die beim Start gewählt ist.",
+                  "Zeile mit Summen und Ergebnis. Wer was gewählt hat, steht nicht darin. Die "
+                  "Sitzung kommt zur Gruppe, die beim Start gewählt ist.",
                   _c.text2);
         y += 14;
         _label(kPad, y, "SO KOMMST DU AN DIE AUSWERTUNG");
         if (!v.cardLogs) {
             // A card with two parts (CardLayout.h): the logs stay on the hub.
             y = _wrap(kFontSmall, kPad, y + 22, W - 2 * kPad, 18,
-                      "Tippe die Sitzung im Protokoll an und gib ihr Ergebnis frei. Die Tabelle "
+                      "Tippe die Sitzung im Protokoll an, dann „Mitnehmen“. Die Tabelle "
                       "protokoll.csv, die Excel und Numbers öffnen, liegt dann im Laufwerk hier. "
                       "Alles andere bleibt auf dem Hub.",
                       _c.text2);
@@ -7578,7 +7642,7 @@ class HubUi {
     // Schnellrunde, Streichen. From Ablauf and from Protokoll.
     const PastRound* _fixList(const HubView& v, uint8_t& n) const {
         if (!_fixSaved) {
-            n = _pastN(v);
+            n = !_fixKept ? _pastN(v) : v.end ? v.pastKept : 0;
             return v.past;
         }
         n = v.savedAt == _fixSess ? v.savedCount : 0;
@@ -7602,8 +7666,12 @@ class HubUi {
 
     // Player n of a past round: the name, in an anonymous one the number.
     void _pastWho(const HubView& v, const PastRound& p, uint16_t n, char* out, size_t len) const {
-        const HubDev* d = p.anonymous ? nullptr : v.byNumber(n);
-        if (d)
+        // After the end the numbers are free again: the names as they were.
+        const EndPlayer* e = _fixKept && !p.anonymous ? _endPlayer(v, n) : nullptr;
+        const HubDev* d = _fixKept || p.anonymous ? nullptr : v.byNumber(n);
+        if (e)
+            _endName(*e, out, len);
+        else if (d)
             _shortName(*d, out, len);
         else
             snprintf(out, len, "Nr. %u", n);
@@ -7660,11 +7728,11 @@ class HubUi {
         const uint8_t pages = (uint8_t)((n + perPage - 1) / perPage);
         if (_roundsPage >= pages) _roundsPage = pages - 1;
         if (!_fixSaved) {
-            strlcpy(buf, "Antippen zum Korrigieren oder Streichen.", sizeof(buf));
+            strlcpy(buf, "Antippen zeigt das Ergebnis.", sizeof(buf));
         } else if (v.savedMore && _roundsPage + 1 == pages) {
             strlcpy(buf, "Die ersten Runden stehen nur am Laptop.", sizeof(buf));
         } else {
-            _sessLabel(v.sessName[_fixSess], when, sizeof(when), what, sizeof(what));
+            HubSessionText::label(v.sessName[_fixSess], when, sizeof(when), what, sizeof(what));
             snprintf(buf, sizeof(buf), what[0] ? "%s, %s" : "%s", when, what);
             if (_w(kFontSmall, buf) > W - 2 * kPad) strlcpy(buf, when, sizeof(buf));
         }
@@ -7702,19 +7770,21 @@ class HubUi {
             _textL(kFontSmall, tx, y + rowH - 8, buf, _c.muted);
             _hit(x, y, rw, rowH, Act::PastOpen, i);
         }
-        if (_fixSaved) _releaseButton(v, kPad, (int16_t)(top + rows * step), W - 2 * kPad, rowH);
+        if (_fixSaved) _takeRow(v, kPad, (int16_t)(top + rows * step), W - 2 * kPad, rowH);
         if (pages > 1) _pager(_tabY - 40, 36, _roundsPage, pages, Act::RoundsPage);
     }
 
-    // Ergebnis freigeben of the saved session on show (owner, 2026-12-12).
-    void _releaseButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
-        const uint8_t rel = v.sessReleased[_fixSess];
-        const char* label = rel == 0   ? "Ergebnis freigeben"
-                            : rel == 1 ? "Freigabe zurücknehmen"
-                                       : "Ergebnis neu freigeben";
-        if (Hit* hit = _button(x, y, w, h, label, Btn::Secondary, Act::Confirm))
-            hit->cmd = _cmd(HubCmd::Kind::SessionRelease, v.sessSerial,
-                            (uint16_t)(_fixSess | (rel == 1 ? kHubTakeBack : 0)));
+    // Mitnehmen for the saved session on show (owner, 2026-12-21), which
+    // releases its result; Freigabe zurücknehmen beside it once released.
+    void _takeRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const bool rel = v.sessReleased[_fixSess] != 0;
+        const int16_t half = (int16_t)((w - 8) / 2);
+        if (rel)
+            _confirmButton(x, y, half, h, "Freigabe zurücknehmen", Btn::Secondary,
+                           _cmd(HubCmd::Kind::SessionRelease, v.sessSerial,
+                                (uint16_t)(_fixSess | kHubTakeBack)));
+        _button(rel ? (int16_t)(x + half + 8) : x, y, rel ? half : w, h, "Mitnehmen",
+                Btn::Secondary, Act::TakeOpen, _fixSess);
     }
 
     // A cell of the round's sheet: an answer with its Auswahlkreis, key and
@@ -7748,8 +7818,11 @@ class HubUi {
         char who[36];
         _panel(x, y, w, h, on && _pressed(x, y, w, h));
         if (on && _fixWho == p.order[i]) _frameRect(x, y, w, h, _c.text);
-        const HubDev* d = p.anonymous ? nullptr : v.byNumber(p.order[i]);
-        if (d)
+        const EndPlayer* e = _fixKept && !p.anonymous ? _endPlayer(v, p.order[i]) : nullptr;
+        const HubDev* d = _fixKept || p.anonymous ? nullptr : v.byNumber(p.order[i]);
+        if (e)
+            _endFigure(*e, x + 20, cy, 15);
+        else if (d)
             _figureDisc(x + 20, cy, 15, _figureNo(*d), d->n, false, kFontLabel);
         else
             _figureDisc(x + 20, cy, 15, 0, p.order[i], false, kFontLabel);
@@ -7815,10 +7888,7 @@ class HubUi {
         const PastRound& p = *at;
         // Changed meanwhile, here or elsewhere: the marks start from there.
         if (p.rights != _fixWas) _fixMask = _fixWas = p.rights;
-        snprintf(buf, sizeof(buf), "Runde %u", p.no);
-        _title(buf, true);
-        if (_pastTag(p)[0])
-            _textL(kFontBody, kPad + _w(kFontTitle, buf) + 12, kBodyY + 36, _pastTag(p), _c.text2);
+        _title("Korrigieren", true);
         // Querformat: what was asked and how it went at the left, what can
         // change at the right, the buttons below both.
         const bool side = W > HubBoard::kWidth;
@@ -7830,7 +7900,12 @@ class HubUi {
                                                                     : 208;
         const bool change = !p.struck;
         int16_t y = kBodyY + 58;
-        pastKind(p, buf, sizeof(buf));
+        const int ks = snprintf(buf, sizeof(buf), "Runde %u, ", p.no);
+        pastKind(p, buf + ks, sizeof(buf) - (size_t)ks);
+        if (_pastTag(p)[0]) {
+            strlcat(buf, ", ", sizeof(buf));
+            strlcat(buf, _pastTag(p), sizeof(buf));
+        }
         _textL(kFontSmall, kPad, y, buf, _c.muted);
         y += 10;
         static const AaFont* const kQ[1] = {&kFontBody};
@@ -8543,7 +8618,17 @@ class HubUi {
         }
         if (tutor) {
             // The main hub's session shows here once it runs.
-            if (v.mainHeard) {
+            if (v.mainEnded) {
+                // Its result lies there; this hub holds none of its data.
+                snprintf(
+                    buf, sizeof(buf),
+                    "Das Ergebnis liegt auf %s. Startet dort die nächste Sitzung, zeigt dieser "
+                    "Hub sie von selbst.",
+                    v.mainName);
+                say("Sitzung beendet", buf);
+                _confirmButton(kPad, by, W - 2 * kPad, 56, "Zum Haupt-Hub machen", Btn::Secondary,
+                               _cmd(HubCmd::Kind::Role, game::kHubRoleMain));
+            } else if (v.mainHeard) {
                 snprintf(buf, sizeof(buf), "Haupt-Hub ist %s. %s", v.mainName,
                          v.mainConsole ? "Der Laptop dort startet die Sitzung."
                                        : "Er startet die Sitzung, dieser Hub zeigt sie dann.");
@@ -8685,9 +8770,29 @@ class HubUi {
     // "Protokoll" (owner, 2026-12-16, #622; "Ergebnisse löschen" until
     // then): the picked group's saved sessions, to look at and delete one by
     // one, and how to get to the file; outside a session, with an SD card.
+    // Beside it the session that just ended, whose Endstand is only here.
     bool _logTile(const HubView& v, int16_t y) {
-        if (v.session || !v.groupCard) return false;
+        if (v.session || (!v.groupCard && !v.end)) return false;
         char g[64], val[80];
+        if (v.end) {
+            const int16_t half = (int16_t)((W - 2 * kPad - 8) / 2);
+            const int16_t x = v.groupCard ? (int16_t)(kPad + half + 8) : kPad,
+                          w = v.groupCard ? half : (int16_t)(W - 2 * kPad);
+            // Half of Querformat's column: the name on two lines, no folder.
+            const bool tight = _cols && v.groupCard;
+            _tileGround(x, y, w);
+            _tileText(x, y, w, x + (tight ? 8 : 12), tight ? "LETZTE" : "LETZTE SITZUNG",
+                      tight           ? "Sitzung"
+                      : v.end->points ? "Endstand"
+                                      : "Übersicht",
+                      _c.muted, _c.text, Act::Sheet, (uint8_t)Sheet::End);
+            if (!v.groupCard) return true;
+            _tileGround(kPad, y, half);
+            if (!tight) _folder(kPad + 10, y + 12, _c.text2);
+            _tileText(kPad, y, half, kPad + (tight ? 8 : 42), "PROTOKOLL", "Sitzungen", _c.muted,
+                      _c.text, Act::Log);
+            return true;
+        }
         if (v.group[0]) {
             _groupFit(kFontBodyBold, v.group, g, sizeof(g) - 3,
                       W - 2 * kPad - 42 - 16 - _w(kFontBodyBold, "Sitzungen von "));
@@ -10000,7 +10105,11 @@ class HubUi {
         // Ablauf's box, the category beside the number, the question in two
         // lines at most.
         const bool tight = _tight();
-        const int16_t lw = _label(kPad, kBodyY + (tight ? 20 : 24), "ZUFALLSFRAGE");
+        // The settings line stands on another page: say here that the round
+        // will be anonymous, before what is still open.
+        const char* anon = !v.anonLevel ? nullptr : v.anonLevel == 2 ? "Hardware-anonym" : "Anonym";
+        const int16_t lw = _label(kPad, kBodyY + (tight ? 20 : 24),
+                                  tight && _cols && v.anonLevel == 2 ? "FRAGE" : "ZUFALLSFRAGE");
         if (!tight) _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
         const HubView::QuizCat* cat = &v.quizAll;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
@@ -10008,11 +10117,20 @@ class HubUi {
         char open[24];
         snprintf(open, sizeof(open), "noch %u offen", cat->open);
         const int16_t ly = kBodyY + (tight ? 20 : 48);
-        _textR(kFontSmall, W - kPad, ly, open, _c.muted);
+        const int16_t aw = anon ? _w(kFontSmall, anon) + 10 : 0;
+        int16_t rx = W - kPad;
+        if (!anon || rx - _w(kFontSmall, open) - 10 - aw >= (tight ? kPad + lw : kPad - 10)) {
+            _textR(kFontSmall, rx, ly, open, _c.muted);
+            rx = (int16_t)(rx - _w(kFontSmall, open) - 10);
+        }
+        if (anon) _textR(kFontSmall, rx, ly, anon, _c.accent);
+        rx = (int16_t)(rx - aw);
         strlcpy(buf, q.category, sizeof(buf));
         const int16_t cx = tight ? kPad + lw + 10 : kPad;
-        _fitText(kFontSmall, buf, W - kPad - _w(kFontSmall, open) - 10 - cx);
-        _textL(kFontSmall, cx, ly, buf, _c.muted);
+        if (rx - cx > 30) {
+            _fitText(kFontSmall, buf, rx - cx);
+            _textL(kFontSmall, cx, ly, buf, _c.muted);
+        }
         if (v.operating) {
             // Bediener look on (#573): category and number only.
             snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
@@ -10071,6 +10189,11 @@ class HubUi {
         }
     }
 
+    // Without a catalog, also for who borrowed the hub.
+    static constexpr const char* kOwnAsk =
+        "Eigene Fragen gehen trotzdem: In der Sitzung „Aktion wählen“ tippen, dann bei Frage auf "
+        "„Starten“. Du fragst laut, der Hub zählt die Antworten.";
+
     // Quizmodus: level, then a category; it starts at once.
     void _drawQuizPick(const HubView& v) {
         char buf[64];
@@ -10101,9 +10224,7 @@ class HubUi {
                     return;
                 }
                 _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine SD-Karte im Hub.", _c.text2);
-                _textL(kFontSmall, kPad, kBodyY + 138 + dy,
-                       "Eine mit dem Ordner fragen einstecken,", _c.muted);
-                _textL(kFontSmall, kPad, kBodyY + 156 + dy, "dann den Hub neu starten.", _c.muted);
+                _wrap(kFontSmall, kPad, kBodyY + 138 + dy, W - 2 * kPad, 18, kOwnAsk, _c.muted);
                 return;
             case 1:
                 snprintf(buf, sizeof(buf), "Fragen werden gelesen (%u von %u)", v.quizFilesDone,
@@ -10111,12 +10232,9 @@ class HubUi {
                 _textL(kFontBody, kPad, kBodyY + 116 + dy, buf, _c.text2);
                 return;
             case 3:
-                _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine Fragen auf der SD-Karte.",
+                _textL(kFontBody, kPad, kBodyY + 116 + dy, "Auf der SD-Karte sind keine Fragen.",
                        _c.text2);
-                _textL(kFontSmall, kPad, kBodyY + 138 + dy, "Den Ordner fragen der Konsole auf die",
-                       _c.muted);
-                _textL(kFontSmall, kPad, kBodyY + 156 + dy,
-                       "SD-Karte kopieren, dann Hub neu starten.", _c.muted);
+                _wrap(kFontSmall, kPad, kBodyY + 138 + dy, W - 2 * kPad, 18, kOwnAsk, _c.muted);
                 return;
             default:
                 break;
@@ -11858,6 +11976,56 @@ class HubUi {
     int16_t _poseSign(int16_t x, int16_t cy, int16_t h, PausePose p, uint16_t c, bool draw);
     void _helpKey(int16_t cx, int16_t cy, int16_t s);
     void _brightKey(int16_t cx, int16_t cy, int16_t s);
+
+    // ── Results at the hub (owner, 2026-12-21, HubEndSheet.h) ────────────────
+    // The session "Sitzung beendet" and Mitnehmen are about, found again in
+    // the listing by its folder's name; level: index in groups, -1 = top.
+    struct One {
+        char name[sizeof(SessionEnd::name)];
+        int16_t level;
+        uint32_t askedAt;  // for its level's listing, 0 = not yet
+        uint8_t asks;
+    };
+    One _one = {};
+    static constexpr uint32_t kOneAskMs = 3000;   // until the listing is asked for again
+    static constexpr uint32_t kReleaseMs = 4000;  // releasing took too long
+    static constexpr uint32_t kGiveMs = 5000;     // until the card is offered again
+#if defined(FEATURE_USB_DRIVE) && FEATURE_USB_DRIVE
+    bool _usbDrive = true;  // this hub gives a laptop its SD card (S3)
+#else
+    bool _usbDrive = false;
+#endif
+    uint16_t _endSeen = 0;  // HubView::endGen
+    bool _endDue = false;   // its page waits for a sheet to close
+    bool _mainEnded = false;
+    uint8_t _endPage = 0;
+    uint32_t _takeAt = 0, _giveAt = 0;  // the release and the card asked for
+    bool _takeAway = false;             // the SD card was at the laptop
+    void _followEnd(const HubView& v);
+    void _endName(const EndPlayer& p, char* out, size_t len) const;
+    const EndPlayer* _endPlayer(const HubView& v, uint16_t n) const;
+    void _endFigure(const EndPlayer& p, int16_t cx, int16_t cy, int16_t r);
+    void _setOne(const char* name, int16_t level);
+    void _setEnd(const SessionEnd& e, int16_t level) {
+        // A group's folder that is gone has index -1 as the top level has.
+        _setOne(!e.level[0] || level >= 0 ? e.name : "", level);
+    }
+    int16_t _oneAt(const HubView& v);
+    void _leaveOne();
+    void _openSaved(const HubView& v, uint8_t i);
+    void _openTake(const HubView& v, uint8_t i);
+    void _closeTake();
+    TakeStep _takeStep(const HubView& v, int16_t at);
+    void _drawEnd(const HubView& v);
+    void _endPlaces(const HubView& v, const SessionEnd& e, int16_t x, int16_t y, int16_t w,
+                    int16_t h);
+    void _endStats(const SessionEnd& e, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _drawStanding(const HubView& v);
+    void _drawResult(const HubView& v);
+    void _resultBars(const PastRound& p, const RoundDetail* d, int16_t x, int16_t y, int16_t w,
+                     int16_t h);
+    void _drawTake(const HubView& v);
+    void _keepOrDelete(const HubView& v, int16_t at, int16_t x, int16_t y, int16_t w, int16_t h);
 
     // Presenter-Zeile (owner, 2026-12-17): while a Presenter-Buzzer is in
     // the session, one line above the tabs says what its keys do now
@@ -14348,6 +14516,7 @@ class HubUi {
 
 }  // namespace display
 
+#include "HubEndSheet.h"
 #include "HubPauseSheet.h"
 
 #pragma GCC pop_options

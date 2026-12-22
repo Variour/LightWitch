@@ -99,6 +99,7 @@ static display::HubQuiz* hubQuiz = nullptr;        // makeLarge()
 static display::HubLog* hubLog = nullptr;          // makeLarge()
 static display::HubLogBook* hubLogBook = nullptr;  // makeLarge()
 static display::HubRounds* hubRounds = nullptr;    // makeLarge()
+static display::HubEnd* hubEnd = nullptr;          // makeLarge()
 static display::HubGroups* hubGroups = nullptr;    // makeLarge()
 static display::HubLink* hubLink = nullptr;        // makeLarge()
 static display::HubLook* hubLook = nullptr;        // makeLarge()
@@ -1582,6 +1583,7 @@ void setup() {
         hubGroups->begin([]() { return _sdCard.fs(); });
         hubLogBook = makeLarge<display::HubLogBook>();
         hubRounds = makeLarge<display::HubRounds>();
+        hubEnd = makeLarge<display::HubEnd>();
         hubLog = makeLarge<display::HubLog>();
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups, hubLogBook);
         hubTechLog = makeLarge<display::HubTechLog>();
@@ -1611,6 +1613,7 @@ void setup() {
         hubGame.setRounds(hubRounds, hubLogBook,
                           [](const display::PastRound& r, display::LogFix::What what,
                              display::HubSrc src) { hubLog->correct(r, what, src, hubView); });
+        hubGame.setLogPath([](char* out, size_t len) { return hubLog->logPath(out, len); });
         hubLink = makeLarge<display::HubLink>();
         hubLink->begin(hubQuiz, hubGroups, [](uint8_t seq, const char* label) {
             hubTechLog->mark(seq, label, millis());
@@ -2274,6 +2277,15 @@ void loop() {
         hubView.past = hubRounds->rounds();
         hubView.pastCount = hubRounds->count();
         hubView.pastGen = hubRounds->gen();
+        // The page after the end of the session this hub led.
+        if (hubSync->tutor())
+            hubEnd->clear();
+        else
+            hubEnd->track(hubView, *hubRounds, hubLog->ended());
+        hubView.end = hubEnd->get();
+        hubView.endGen = hubEnd->gen();
+        hubView.endLevel = hubView.end ? hubGroups->indexOf(hubView.end->level) : -1;
+        hubView.pastKept = hubView.end ? hubRounds->kept() : 0;
         // A session on this hub, its own or the console's, keeps it main hub.
         hubView.roleLock = on && !hubSync->tutor() ? 1 : 0;
         hubView.updating = gameSession.updating();

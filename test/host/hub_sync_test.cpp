@@ -593,6 +593,25 @@ int main() {
     assert(!a.sync.setRole(game::kHubRoleTutor, true));
     assert(a.sync.role() == game::kHubRoleMain);
 
+    // The session ends at the main hub: the tutor hub says so, until the next
+    // one shows.
+    {
+        assert(!vt.mainEnded);
+        const HubView keep = va;
+        va = idle();
+        a.session = false;
+        run({&a, &t}, {&va, &vt}, 10000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.session && vt.mainHeard && vt.mainEnded);
+        va = keep;
+        a.session = true;
+        run({&a, &t}, {&va, &vt}, 8000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.session && vt.round == 5 && !vt.mainEnded);
+    }
+
     // A second main hub with a session of its own: the tutor hub stays with
     // the one it follows; the main hubs see each other.
     Hub b;
@@ -617,7 +636,7 @@ int main() {
     }
     vt = own;
     t.sync.fillView(vt, now);
-    assert(!vt.session && !vt.mainHeard);
+    assert(!vt.session && !vt.mainHeard && !vt.mainEnded);
     assert(!t.sync.forward(cmd(HubCmd::Kind::RoundClose), 5, now));
 
     printf("hub_sync_test: ok\n");
