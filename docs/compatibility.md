@@ -30,7 +30,7 @@ Rules:
 | Quiz frames | module `quiz` 1.0, `proto` 2 inside | `proto` exact match. |
 | Fleet frames | module `fleet` 1.0, `proto` 1 inside | `proto` exact match. |
 | Mesh routing frames | part of core 1, `ver` 1 | `ver` exact match. |
-| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw` | Fields are only added. Receivers ignore unknown fields. |
+| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw`; the program's own with `client`, `mode`, `time`, `caps`, `needs` | Fields are only added. Receivers ignore unknown fields. |
 | Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
 
 ## Release files
@@ -105,7 +105,7 @@ also send presses, so a game that does not read travel uses them like
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
 words without a mark; only hubs name `hub`, `settings`, `poll`,
-`corrections` and `mark`, so clients check those. A feature added after 1.0 gets a new word here.
+`corrections`, `mark` and `fit`, so clients check those. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -125,6 +125,7 @@ words without a mark; only hubs name `hub`, `settings`, `poll`,
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 | `corrections` | hubs only: `hub correct` and `hub strike` for an earlier round of the session (after 1.0) | #589 |
 | `mark` | hubs only: `hub mark`, a program's marker in the technical log (after 1.0) | #604 |
+| `fit` | hubs only: the hub reads `caps` and `needs` of the program's `link hello` and says on its screen which part is older ([usb-link.md](usb-link.md#which-part-is-older), after 1.0) | |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
@@ -228,16 +229,45 @@ fields. The hub then keeps the last values it heard from the device.
 (parent changes, 8 bits) and `failed` (sends without an ACK, 16 bits); both
 counters run on past their end.
 
+### HubSync kinds
+
+`kind` of a `HubSync` frame (type 66), `HubSyncKind` in
+`src/game/GameFrames.h`. A hub leaves a kind it does not know. From kind 6 on
+a device passes later kinds on in the mesh; a device of 1.0 passes on 1-5.
+
+| Kind | Name | Direction | PR |
+|---|---|---|---|
+| 1 | announce | every hub | #541 |
+| 2 | state | main hub | #541 |
+| 3 | members | main hub | #541 |
+| 4 | text: the question of the running round | main hub | #541 |
+| 5 | action | Tutor-Hub to main hub | #541 |
+| 6 | Ablauf of the main hub's own session | main hub | #593 |
+
+Kind 6 has a `part` behind the head:
+
+| Part | Content | Bytes | Sent |
+|---|---|---|---|
+| 0 | the whole list: 5 bytes per card (id, step, settings, the hub that changed it last), up to 24 cards, the last action taken from up to four Tutor-Hubs, the Kategorie and level, `offer` as the name of the question offered next | 48-168 | three times after a change, then every 6 s |
+| 1 | one word: the name of the Kategorie or the category of the question offered next | up to 74 | once after a change, then every 12 s |
+| 2 | a part of the text of the question offered next | up to 205 | after `FlowAsk` only |
+
+A main hub sends kind 6 in its own session and while it hears a Tutor-Hub. A
+Tutor-Hub that has not received it leaves the Ablauf to the main hub, as
+with a main hub of 1.0.
+
 ### Actions of a Tutor-Hub
 
 `cmd` of a `HubSync` action is a value of `HubCmd::Kind`
 (`src/display/HubView.h`), numbered in the order of that list. A main hub
 drops a value it does not know. New values go behind the last one below 128
-and into this table; 78 is the next free one.
+and into this table; 79 is the next free one.
 
 | Value | Name | Travels to the main hub | PR |
 |---|---|---|---|
 | 0-70 | up to `PlanEdit`, as in 1.0 | see `HubSync::forwards` | |
+| 55 | `QuizSkip` (`b`: the `offer` it means) | yes, once the main hub sent its Ablauf | #593 |
+| 65-67, 70 | `PlanAdd`, `PlanMove`, `PlanGo`, `PlanEdit` (`mac[0]`: the id of the card, for `PlanAdd` the card it goes before; 0 = none) | yes, once the main hub sent its Ablauf | #593 |
 | 71 | `Pause` | yes | |
 | 72 | `Share` | yes | #664 |
 | 73 | `VerdictBack` | yes | #589 |
@@ -245,6 +275,7 @@ and into this table; 78 is the next free one.
 | 75 | `PastVerdict` | yes | #589 |
 | 76 | `PastStrike` | yes | #589 |
 | 77 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
+| 78 | `FlowAsk` (`b`: the `offer` it means): send the text of the Zufallsfrage offered next | yes, once the main hub sent its Ablauf | #593 |
 | 128-255 | a hub's own, such as its WLAN, its SD card and from 160 the Proberunde and the Kennenlernfragen | no | |
 
 `RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or

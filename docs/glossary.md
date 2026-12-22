@@ -214,6 +214,9 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Zeit starten | start the time | `HubCmd::RoundClock` | the amber button of an open round whose time starts nach dem Vorlesen: the time runs from the tap (owner, 2026-12-21) |
 | Offen lassen | keep open | `HubCmd::RoundClock` | while a round closes by itself because everybody has answered: it stays open until it is closed by hand (owner, 2026-12-21) |
 | Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |
+| Ansehen | view | `HubCmd::FlowAsk` | on a Tutor-Hub: fetches the text of the next Zufallsfrage from the Haupt-Hub (#593) |
+| wartet auf …, … antwortet nicht | waiting, no answer | `HubView::planGrey`, `planLost` | at the top right of the Ablauf of a Tutor-Hub, with the Haupt-Hub's name: a change is under way, its Karte is grey; it did not get through and went back (#593) |
+| zuletzt … | last changed by | `HubView::planBy` | the hub that changed the picked Karte last (#593) |
 | Presenter-Zeile | presenter line | `HubUi::_drawKeys`, `display::PresenterCtx` | the line at the bottom of Jetzt groß while a Presenter-Buzzer is in the session: its figure and name, then each key that acts now with what it does; the big key does what Play or the amber button does and carries its word („Weiter“, „Stellen“, „Schließen“), the others for example „Überspringen“, „Zurück“, „Richtige“; with the laptop „1 S HALTEN“ and the held keys; a press lights the figure's ring and its entry for 1.5 s; a tap opens the sheet Presenter-Buzzer. Play, or a hub button that does what the big key does, carries the big key's mark (owner, 2026-12-17, 2026-12-19) |
 | Schritt, der weiterführt | step that leads on | `Btn::Primary` | the one button filled in amber: what moves the session on, in the hub's own session Play; every other button is an option and outlined, the Einstellungsfelder have a thin line (owner, 2026-12-17) |
 | Blatt | sheet | | a page that opens over the zones, with its own title and a cross |
@@ -383,7 +386,7 @@ examples fill gaps and serve demos.
 | Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)); „Streichen zurücknehmen“ lets it count again |
 | Gestrichen | struck | `struck` | a round after Streichen: its card in Ablauf crossed out by a line, in the log a row „Gestrichen“ |
 | Urteil zurück | take the verdict back | `VerdictBack` | the last Urteil of the running Schnellrunde goes, its player is asked again; on the Presenter-Buzzer Mitte |
-| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result, from there „Korrigieren“ and „Streichen“: of the running session on a Tutor-Hub and with a laptop (the leading hub has them left of the Jetzt-Marke), of a saved session in Protokoll |
+| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result, from there „Korrigieren“ and „Streichen“: of the running session with a laptop and on a Tutor-Hub without the list (else they stand left of the Jetzt-Marke), of a saved session in Protokoll |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers
@@ -403,6 +406,7 @@ examples fill gaps and serve demos.
 |---|---|---|---|
 | Konsole | console | | the program on the computer for the browser screen and the presentation program |
 | Laptop | computer | | the computer the Konsole runs on, on the hub's Datenkabel |
+| Hub ist älter als …, … ist älter als der Hub | which part is older | `game::LinkFit` | the line on the page with the Laptop and in Einstellungen when the hub and the Programm on the Laptop do not fit, with where to update ([USB link](usb-link.md#which-part-is-older)) |
 | Leinwand | screen | | the browser page on the projector |
 | Pult | desk | `/moderator` | the Spielleitung's own page on the Laptop: Lösung, next step, notes |
 | Regie | second desk | `regie` | the Pult on a second Laptop in the same WLAN |

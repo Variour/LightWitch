@@ -9,6 +9,7 @@
 #include "HubClock.h"
 #include "HubDevices.h"
 #include "HubFlow.h"
+#include "HubFlowSync.h"
 #include "HubGroups.h"
 #include "HubLogBook.h"
 #include "HubMeet.h"
@@ -337,7 +338,9 @@ class HubGame : public game::Bridge::Listener {
                 return _setQuizSeconds(c.a);
             case HubCmd::Kind::QuizSkip:
                 // Regie (owner, 2026-12-12): Überspringen offers the next one.
-                if (_offerNow() && !_pending) _quizOffer(1);
+                if (_offerNow() && !_pending &&
+                    PlanDo::skips(c, _offered ? &_quiz->offer() : nullptr))
+                    _quizOffer(1);
                 return;
             case HubCmd::Kind::QuizCat:
                 // Regie: the categories change for the questions to come.
@@ -431,13 +434,14 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::None:
                 return;
             case HubCmd::Kind::PlanAdd:
-                return _planAdd(c.a, c.b);
+                return _planAdd(c);
             case HubCmd::Kind::PlanMove:
-                return _planMove(c.a, (uint8_t)c.b);
+                return _planMove(c);
             case HubCmd::Kind::PlanGo:
-                return _planGo(now);
+                if (PlanDo::goes(_flow, c)) _planGo(now);
+                return;
             case HubCmd::Kind::PlanEdit:
-                return _planEdit((uint8_t)(c.b & 0xFF), c.a, (uint8_t)(c.b >> 8));
+                return _planEdit(c);
             case HubCmd::Kind::Pause:
                 b.pause(c.a != 0, game::Bridge::PauseBy::Hub, now);
                 return;
@@ -607,6 +611,7 @@ class HubGame : public game::Bridge::Listener {
     uint16_t _offerScans = 0;
     // Regie's flow (HubView::plan).
     Flow<HubView::kPlanMax> _flow;
+    using PlanDo = FlowDo<HubView::kPlanMax>;
     // The settings line fields the card of the running round set
     // (PlanSet::kAnon ...), for the highlight; with the round they belong to.
     uint8_t _setHi = 0;
@@ -2606,27 +2611,26 @@ class HubGame : public game::Bridge::Listener {
     // Into the flow with the card's settings (HubFlow.h PlanSet, b as
     // PlanAddArg): at the end, as the next step (the + at the Jetzt-Marke)
     // or back at its place (Rückgängig).
-    void _planAdd(uint8_t step, uint16_t b) {
+    void _planAdd(const HubCmd& c) {
+        const uint8_t step = c.a;
         if (!_session() || !leads()) return;
         if (step != kHubPlanRandom && (step & kHubPresetMask) >= kHubPresetCount) return;
         if (step == kHubPlanRandom && (!_quiz || _quiz->state() != HubQuiz::State::Ready)) return;
-        const uint8_t set = PlanAddArg::set(b);
+        const uint8_t set = PlanAddArg::set(c.b);
         if (!PlanSet::valid(set, sizeof(kHubTimes))) return;
-        if (!_flow.add(step, b)) return;
-        Logger::i("[hub] flow: +%u (%02x) at %u, %u steps", step, set,
-                  PlanAddArg::at(b) != 0xFF ? PlanAddArg::at(b)
-                  : PlanAddArg::front(b)    ? 0
-                                            : _flow.count - 1,
-                  _flow.count);
+        const uint8_t at = PlanDo::add(_flow, c);
+        if (at >= _flow.count) return;
+        Logger::i("[hub] flow: +%u (%02x) at %u, %u steps", step, set, at, _flow.count);
     }
 
-    void _planMove(uint8_t i, uint8_t how) {
-        if (!leads()) return;
-        _flow.move(i, how);
+    void _planMove(const HubCmd& c) {
+        if (leads()) PlanDo::move(_flow, c);
     }
 
     // Ändern (owner, 2026-12-19): the card takes another step in its place.
-    void _planEdit(uint8_t i, uint8_t step, uint8_t set) {
+    void _planEdit(const HubCmd& c) {
+        const uint8_t i = PlanDo::place(_flow, c, (uint8_t)(c.b & 0xFF)), step = c.a;
+        const uint8_t set = (uint8_t)(c.b >> 8);
         if (!leads() || i >= _flow.count) return;
         if (step != kHubPlanRandom && (step & kHubPresetMask) >= kHubPresetCount) return;
         if (step == kHubPlanRandom && step != _flow.step[i] &&
@@ -2636,6 +2640,7 @@ class HubGame : public game::Bridge::Listener {
         // A Zufallsfrage made another step lets go of its question.
         if (i == 0 && _flow.step[0] == kHubPlanRandom && step != kHubPlanRandom) _offerDirty = true;
         _flow.edit(i, step, set);
+        _flow.by[i] = PlanDo::by(c);
         Logger::i("[hub] flow: %u is %u (%02x)", i, step, set);
     }
 
@@ -2719,6 +2724,8 @@ class HubGame : public game::Bridge::Listener {
         v.planCount = _flow.count;
         memcpy(v.plan, _flow.step, _flow.count);
         memcpy(v.planSet, _flow.set, _flow.count);
+        memcpy(v.planId, _flow.id, _flow.count);
+        memcpy(v.planBy, _flow.by, _flow.count * sizeof(v.planBy[0]));
         v.setHi = _setHiRound ? _setHi : 0;
         v.quizLevel = (uint8_t)_quizLevel;
         v.quizCat = _quizCat;

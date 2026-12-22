@@ -122,8 +122,9 @@ int main() {
         assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
         // An announce needs the room colour.
         assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m) - 1));
+        // A later kind: the mesh passes it on.
         m.s.kind = 9;
-        assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
+        assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
     }
 
     Hub a, t;

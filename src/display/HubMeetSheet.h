@@ -10,7 +10,9 @@ namespace display {
 // ── Aktion wählen ────────────────────────────────────────────────────────────
 // The row under the Zufallsfrage: opens the sheet, starts nothing.
 inline void HubUi::_meetRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
-    const bool ok = v.meetState == 2 && !v.console, down = ok && _pressed(x, y, w, h);
+    // The main hub asks them: a Tutor-Hub knows neither its card nor its deck.
+    const bool tutor = v.role == game::kHubRoleTutor;
+    const bool ok = v.meetState == 2 && !v.console && !tutor, down = ok && _pressed(x, y, w, h);
     const uint16_t fill = down ? _c.line2 : ok ? _c.line : _c.panel, ink = ok ? _c.text : _c.grey;
     _frame->fillRoundRect(x, y, w, h, kRadius, fill);
     // Two heads: people, not knowledge.
@@ -21,7 +23,9 @@ inline void HubUi::_meetRow(const HubView& v, int16_t x, int16_t y, int16_t w, i
         _frame->fillRoundRect(cx - 5, cy + 1, 10, 7, 3, ink);
     }
     char what[64];
-    if (v.meetState == 2)
+    if (tutor)
+        strlcpy(what, "nur am Haupt-Hub", sizeof(what));
+    else if (v.meetState == 2)
         snprintf(what, sizeof(what), "%s, %u Fragen", kMeetWhenName[v.meetWhen % kMeetWhens],
                  v.meetAll.total);
     else
@@ -368,7 +372,9 @@ inline void HubUi::_meetRows(const HubView& v, const QuizQuestion& q, int16_t y0
 // After it: the question that follows an estimate, else Weiter as after every
 // round, with the next Kennenlernfrage in place of Nochmal.
 inline void HubUi::_meetAfter(const HubView& v, int16_t by) {
-    if (v.role == game::kHubRoleTutor || !v.leads) return _afterRound(v, by);
+    if (v.console) return _afterRound(v, by);
+    // A Tutor-Hub cannot ask one: Weiter alone.
+    if (v.role == game::kHubRoleTutor) return _weiter(v, kPad, by, W - 2 * kPad, 48, Btn::Primary);
     const int16_t lw = v.meetNext ? 68 : 108, x = kPad + lw + 8, w = W - kPad - x;
     if (v.meetNext) {
         _cmdButton(kPad, by, lw, 48, "Fertig", Btn::Secondary, _cmd(HubCmd::Kind::Ready));

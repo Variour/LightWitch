@@ -12,6 +12,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "LinkFit.h"
 #include "RoomColor.h"
 #include "Votes.h"
 
@@ -242,6 +243,14 @@ class Link : public Bridge::Listener {
     // in its header and the session log writes it.
     enum class Mode : uint8_t { None, Presentation, Showtime, Api };
     Mode mode() const { return _mode; }
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    // The hub and the program do not fit: which one is older. A program that
+    // stops on it says bye, the hub names it for kFitKeepMs more.
+    LinkFit fit(uint32_t now) const {
+        return _active || now - _lastRx < kFitKeepMs || now - _fitAt < kFitKeepMs ? _fit
+                                                                                  : LinkFit::Ok;
+    }
+#endif
     // "Laptop trennen" at the hub (owner, 2026-12-08): the link closes now
     // and `link hello` gets `link_closed` for ms.
     void closeFor(uint32_t ms, uint32_t now) {
@@ -393,6 +402,11 @@ class Link : public Bridge::Listener {
     uint32_t _closedUntil = 0;   // closeFor(), 0 = open
     char _client[24] = "";       // client()
     Mode _mode = Mode::None;     // mode()
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    static constexpr uint32_t kFitKeepMs = 120000;
+    LinkFit _fit = LinkFit::Ok;  // fit(), from the last hello
+    uint32_t _fitAt = 0;
+#endif
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _tiltLineAt = 0;                   // the last `tilt` line
@@ -1076,6 +1090,10 @@ class Link : public Bridge::Listener {
                 return;
             }
             if (v != kLinkVersion) {
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+                _fit = v > kLinkVersion ? LinkFit::HubOld : LinkFit::ProgramOld;
+                _fitAt = now;
+#endif
                 _error(id, "version", "link", "hello", nullptr, "supported link version: 0");
                 return;
             }
@@ -1161,6 +1179,10 @@ class Link : public Bridge::Listener {
             // "share": `game share`, several people at one buzzer (2026-12-21).
             caps.add("share");
             if (_ext) _ext->addCaps(caps);
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+            _fit = linkFit(o["needs"], o["caps"], caps);
+            _fitAt = now;
+#endif
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
             formatMac(_mac, mac);

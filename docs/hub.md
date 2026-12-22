@@ -57,7 +57,7 @@ them always on screen, from top to bottom:
 |---|---|
 | Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
 | Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session and how many buzzers are awake; while none is, how to wake one ([No buzzer awake](#no-buzzer-awake)); "Protokoll" with the picked group's saved sessions ([Session log](#session-log)), "Letzte Sitzung" with the session that just ended ([After the session](#after-the-session)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
-| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
+| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub shows and changes the main hub's list, without one it names the main hub that leads |
 
 A tap on a schmal zone makes it groß and the other two schmal, in a glide
 of 300 ms. Each zone has its own blue: Geräte the darkest, Jetzt the
@@ -444,7 +444,10 @@ rounds mixed.
   on with its next question. A Zufallsfrage of the list outside the quiz
   asks that one question; "Weiter" after it goes back to the session.
 - The list lives on the main hub and empties when the session ends or a
-  laptop takes over.
+  laptop takes over. Its Tutor-Hubs show and change the same list ([At the
+  tutor hub](#at-the-tutor-hub)).
+- A card changed at a Tutor-Hub says so once it is picked: "zuletzt" and that
+  hub's name at the top right of Ablauf.
 
 ### Play
 
@@ -458,7 +461,7 @@ answer, nothing planned, "Zeit starten" due in Jetzt). The card it acts on carri
 the round on the Marke until it is done, then the next card. Jetzt keeps
 the same buttons as options in their frame. A Presenter-Buzzer's big key
 does what Play does, and Play carries the key's mark. Play shows in the
-hub's own session; with a laptop or on a tutor hub Jetzt keeps the amber
+hub's own session, on its Tutor-Hubs too; with a laptop Jetzt keeps the amber
 button.
 
 The buzzers never show counts while a round runs: each shows its own
@@ -496,8 +499,9 @@ The points count the round again at once, and the [session
 log](#session-log) gets a row. The buzzers show nothing of it: they show
 the round running now. An anonymous round counts in its sums only.
 
-With a laptop and on a Tutor-Hub, Ablauf groß has the button "Gespielte
-Runden", which lists the same rounds; each opens its result first.
+With a laptop and on a Tutor-Hub without the list, Ablauf groß has the
+button "Gespielte Runden", which lists the same rounds; each opens its
+result first.
 
 ### After the session
 
@@ -995,6 +999,14 @@ Einstellungen names the program on the cable and offers "Trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
+When the hub and the program on the laptop do not fit, the hub says which one
+is older: "Hub ist älter als das Programm auf dem Laptop. Update:
+Einstellungen, Firmware." or "Das Programm auf dem Laptop ist älter als der
+Hub. Aktualisiere es am Laptop." The line stands on the page with the laptop
+and in Einstellungen under the program's name, for two minutes more when the
+program closes the link because of it. Nothing waits for it
+([USB link](usb-link.md#which-part-is-older)).
+
 When the laptop leaves a session of the console's (owner, 2026-12-11: cable
 out, console or bridge closed, 10 s without a line), every page shows
 "Laptop getrennt" with the seconds left on a ring. The hub ends the session
@@ -1333,11 +1345,29 @@ block the change.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
   corrections of earlier rounds ("Gespielte Runden" in Ablauf),
+  the changes of the Ablauf, Play,
   Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
   the device menu (light, park, teacher, …), take a device out or in, the
   mesh analysis, Ausschalten for all and asking anonymous players. An action
   for a round that has moved on by then is dropped, so two people tapping at
   once start one round, not two.
+- Ablauf is the main hub's own list ([the Zeitstrahl](#ablauf-the-zeitstrahl)):
+  "+ Zufallsfrage", "+ Eigene Frage", Früher, Später, Entfernen, Als Nächstes,
+  Ändern, Überspringen and Play work as there (#593).
+  - A change shows at once: its card turns grey and the top right says
+    "wartet auf" and the main hub's name. The main hub's answer gives the
+    card its colour. After 3 s without one the change goes back and
+    "… antwortet nicht" stands there for 4 s.
+  - The next Zufallsfrage shows its category. "Ansehen" fetches its text from
+    the main hub, for this one question; after "Überspringen" the next text
+    comes by itself. It travels over the encrypted Funknetz, and only hubs
+    show it.
+  - "Zufallsfrage" in "Aktion wählen" plans it as the next card. The
+    Kategorien, the Fragenstufe, the start of the Zufallsquiz and the
+    Kennenlernfragen stay at the main hub, the tiles say "nur am Haupt-Hub".
+  - With a laptop at the main hub, or a main hub of 1.0, Ablauf says who
+    leads it. So it does until the list has arrived: devices of 1.0 between
+    the two hubs do not pass it on, in direct reach it arrives anyway.
 - Only the main hub ends the session, switches Anonym and Hardware-anonym and
   Figuren, starts the quiz mode, picks a group and updates all devices. The
   tutor hub leaves out these buttons; the session sheet and Einstellungen
