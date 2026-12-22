@@ -111,6 +111,7 @@ class GameManager {
             _storedSession = p.getUShort(KEY_SESSION, 0);
             _storedChannel = p.getUChar(KEY_CHANNEL, 0);
             _storedNaming = (game::Participant::Naming)p.getUChar(KEY_NAMING, 0);
+            _storedPeople = p.getUChar(KEY_PEOPLE, 1);
             _teacher = p.getBool(KEY_TEACHER, false);
             _teacherRoom = p.getUShort(KEY_TEACHER_ROOM, 0);
             _roomColor = p.getUChar(KEY_ROOM_COLOR, game::room::kNone);
@@ -141,6 +142,7 @@ class GameManager {
         pio.storeNumber = [this](uint16_t n) { _storeNumber(n); };
         pio.storeSession = [this](uint16_t s, uint8_t ch) { _storeSession(s, ch); };
         pio.storeNaming = [this](game::Participant::Naming n) { _storeNaming(n); };
+        pio.storePeople = [this](uint8_t n) { _storePeople(n); };
         pio.enterQuiet = [this]() {
             _allocRx(game::kRxQueueParticipant);
             if (_enterQuiet) _enterQuiet(true);
@@ -169,7 +171,8 @@ class GameManager {
         }
         pio.ident = []() -> const caps::Ident& { return caps::own(); };
 #endif
-        _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now);
+        _participant.begin(pio, _mac, _number, _storedSession, _storedChannel, _storedNaming, now,
+                           _storedPeople);
         _syncCanJoin();
         _participant.setTeacher(_teacher, _teacherRoom);
 
@@ -493,6 +496,7 @@ class GameManager {
     static constexpr const char* KEY_SESSION = "sess";
     static constexpr const char* KEY_CHANNEL = "sch";
     static constexpr const char* KEY_NAMING = "named";
+    static constexpr const char* KEY_PEOPLE = "people";
     static constexpr const char* KEY_TEACHER = "teacher";
     static constexpr const char* KEY_TEACHER_ROOM = "troom";
     static constexpr const char* KEY_ROOM_COLOR = "rcolor";
@@ -630,6 +634,7 @@ class GameManager {
     uint16_t _storedSession = 0;
     uint8_t _storedChannel = 0;
     game::Participant::Naming _storedNaming = game::Participant::Naming::None;
+    uint8_t _storedPeople = 1;
     bool _fwKnown = false;
     uint32_t _fw = 0;
     uint8_t _wantChannel = 0;  // the channel the session tuned last, 0 = none
@@ -778,6 +783,20 @@ class GameManager {
             p.remove(KEY_NUMBER);
         else
             p.putUShort(KEY_NUMBER, n);
+        p.end();
+    }
+
+    // Buzzer teilen: the people at this buzzer in the session, only on
+    // change; 1 removes it.
+    void _storePeople(uint8_t n) {
+        if (n == _storedPeople) return;
+        _storedPeople = n;
+        Preferences p;
+        if (!p.begin(NVS_NS, false)) return;
+        if (n <= 1)
+            p.remove(KEY_PEOPLE);
+        else
+            p.putUChar(KEY_PEOPLE, n);
         p.end();
     }
 

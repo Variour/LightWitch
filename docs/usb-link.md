@@ -51,7 +51,8 @@ do not.
   for the room colour in the `session` line (see "Room colour"), `"raise"`
   for `raise` in `game round` and the `help` line (see
   "Melden" and "Help key"), `"multi"` for a list in `correct` (see
-  "Several right answers"), `"pause"` for `game pause` (see "Pause"), and on a hub `"hub"` for the
+  "Several right answers"), `"pause"` for `game pause` (see "Pause"), `"share"` for `game share`
+  (see "Shared buzzers"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"` and `"poll"` in `caps` (see "`hub` (hub as bridge)"). Every
   gateway of release 1.0 lists all words but the hub's three; a client
@@ -299,7 +300,12 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
 - For `choice`, `scale`, `votes` and `move` (`bad_field`, "only for scale, choice, votes and move"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
-- Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
+- Devices show that an answer is in, not which one (owner, 2026-12-21), so nobody beside the player reads it:
+  - `choice`: with an answer the answer keys go dark, the ring and Enter light white; Enter pulses until the echo confirms it. After the close Enter stays white, dimmed.
+  - `votes`: the own votes are white, one group per vote; the keys glow while votes are free, whatever got a vote.
+  - `scale`: the value stands on the column in white for 2 s after each press, with `"confirm":"enter"` until Enter logs it in; then the ring alone shows white. The next press shows the value again. A `via` `"tilt"` scale shows it all the time, in white.
+  - `show` layers: `$choice` is white, a `bar` with `$value` follows the rule for `scale`.
+- After the resolution they show no result colours: the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s. A rainbow scale shows the right step as well.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
@@ -677,7 +683,7 @@ While it runs:
   presses): the ring is the clock, white at Aktiv, ceil(8 · left / ms) of its
   8 places clockwise from the top (rev 1: ceil(4 · left / ms) corners from
   the upper right). In a `choice` the clock stays in the answer's colour
-  once the device answered; in a `votes` round it shows on every device,
+  once the device answered (anonymous: white); in a `votes` round it shows on every device,
   brighter once its votes are all given; in a `scale` a device with a value shows its
   value as before; in a `race` a device that pressed shows its press.
 
@@ -955,6 +961,30 @@ hub or the Presenter-Buzzer ([hub.md](hub.md#pause)).
 - A new round (any type but `idle`) and the end of the session end the
   pause.
 - On the radio: `QuizState` `flags2` bit 4.
+
+### Shared buzzers (`game share`)
+
+Owner, 2026-12-21: several people take turns at one buzzer
+([shared-buzzers.md](shared-buzzers.md)).
+
+`{"ns":"game","cmd":"share","id":25,"mode":"ask"}` →
+`{"ns":"game","ev":"share","id":25,"mode":"ask"}`
+
+- `mode` is required: `off`, `ask` (the people set their number at the
+  buzzer) or `on` (`bad_field`; `no_session`). `bad_field` also while a
+  buzzer has a number above 500.
+- Every other change comes as a line of its own, without `id`: at the hub,
+  or `on` once the first round after `ask` starts. After `link hello` the
+  line follows the session line.
+- While the option is on, `device` lines carry `"people":2`, the number of
+  people at that buzzer. The field is left out until the buzzer reported it.
+- `value` lines of a `choice`, `votes` or `scale` round (without `via`
+  "tilt") carry the number of the person in `n`: person 1 the buzzer's own,
+  persons 2-4 the numbers 500 + (n - 1) · 3 + (person - 1). `admit` takes
+  numbers up to 500 meanwhile.
+- `off` drops the answers of the persons 2-4 in the running round.
+- On the radio: `QuizState` `flags2` bits 5 and 6, `QuizStatus` header
+  `flags` bits 2-4.
 
 ### Answer review (`game review`)
 

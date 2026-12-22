@@ -9,7 +9,7 @@ test('login admits every buzzer with its own number', async () => {
   assert.equal(t.events('player.joined').length, 5);
   const state = t.events('session.state').at(-1);
   assert.ok(Number.isInteger(state.id) && state.id > 0, 'the session names its number');
-  assert.deepEqual(state, { active: true, id: state.id, login: true, channel: 6, anonymity: 'secret', ask: false, admission: 'auto', fleet: 0, color: 'green', review: false, paused: false, pausedBy: null });
+  assert.deepEqual(state, { active: true, id: state.id, login: true, channel: 6, anonymity: 'secret', ask: false, admission: 'auto', fleet: 0, color: 'green', review: false, paused: false, pausedBy: null, shared: 'off' });
 });
 
 test('choice: named players by number, anonymous players only as sums after closing', async () => {
@@ -228,7 +228,7 @@ test('session.end releases everybody', async () => {
   await t.tick(5200);
   assert.equal(t.players().length, 0);
   assert.equal(t.events('player.left').length, 2);
-  assert.deepEqual(t.events('session.state').at(-1), { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null, review: false, paused: false, pausedBy: null });
+  assert.deepEqual(t.events('session.state').at(-1), { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, fleet: null, color: null, review: false, paused: false, pausedBy: null, shared: 'off' });
 });
 
 test('api: hello, roles and the one controlling client', async () => {
@@ -323,7 +323,7 @@ test('hidden anonymity: anonymous players by number with hidden, from the next r
 test('visible by default; players choose only while the session asks', async () => {
   const t = await ready({ named: 3, anonymous: 0, anonymity: null });
   const id = t.events('session.state').at(-1).id;
-  assert.deepEqual(t.events('session.state').at(-1), { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green', review: false, paused: false, pausedBy: null });
+  assert.deepEqual(t.events('session.state').at(-1), { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: false, admission: 'auto', fleet: 0, color: 'green', review: false, paused: false, pausedBy: null, shared: 'off' });
   assert.ok(t.players().every((p) => p.named && !p.chosen), 'everybody plays visibly without a choice');
   const [a, b] = t.players().map((p) => p.number);
   t.bridge.sim.press(a, 'down');
@@ -332,7 +332,7 @@ test('visible by default; players choose only while the session asks', async () 
 
   await t.run('session.set', { login: false });
   const ask = await t.run('session.set', { ask: true });
-  assert.deepEqual(ask.data, { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: true, admission: 'auto', fleet: 0, color: 'green', review: false, paused: false, pausedBy: null }, 'asking opens login');
+  assert.deepEqual(ask.data, { active: true, id, login: true, channel: 6, anonymity: 'hidden', ask: true, admission: 'auto', fleet: 0, color: 'green', review: false, paused: false, pausedBy: null, shared: 'off' }, 'asking opens login');
   t.bridge.sim.press(a, 'down');
   t.bridge.sim.press(b, 'up');
   await t.tick(50);

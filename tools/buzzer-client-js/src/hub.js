@@ -16,7 +16,7 @@ const OPEN = 1;
  * @property {number} api
  * @property {string} bridge
  * @property {object} gateway as in `bridge.status`: `{connected, simulated, port, firmware, version, board, mac, stats, control, detail}`
- * @property {object} session as in `session.state`: `{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, fleet, color}`
+ * @property {object} session as in `session.state`: `{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, shared, fleet, color}`
  * @property {Array<object>} players sorted by number
  * @property {object|null} round round data of the running round
  * @property {object|null} tally the running round's last `round.tally`
@@ -183,6 +183,8 @@ export class Hub {
    * pauses the session (gateway feature `pause`): the round stands still and
    * no key answers until `{paused: false}`, a new round, or an end at the
    * hub or the lead device; `session.state` says so (`paused`, `pausedBy`).
+   * `{shared: 'ask'}` lets the people at a buzzer set how many share it
+   * (gateway feature `share`); each of them is a player.
    * @param {object} fields
    * @param {boolean} [fields.login]
    * @param {'auto'|'manual'} [fields.admission]
@@ -190,6 +192,7 @@ export class Hub {
    * @param {boolean} [fields.ask]
    * @param {boolean} [fields.review] the answer review on the buzzers between rounds
    * @param {boolean} [fields.paused]
+   * @param {'off'|'ask'|'on'} [fields.shared]
    * @param {string} [fields.hold] with `paused: true`: how the application's game is held, for the hub's screen
    * @returns {Promise<object>} the session as in `session.state`
    */

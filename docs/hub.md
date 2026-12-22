@@ -162,7 +162,8 @@ number that is new in every round, as in the bridge's lines.
      sums, the count every 5 s; stored per person for corrections and
      evaluation) or Hardware-anonym (nobody stores who pressed what, no
      program either; no evaluation per person, no correction of single
-     answers).
+     answers). In both anonymous kinds the buzzers show white that an
+     answer is in, not which one (owner, 2026-12-21).
    - Zeit: ohne, 15, 30 or 60 s; not for Melden. The buzzers without an
      answer show the time left on the ring, in a Schnellrunde until they
      press (owner, 2026-12-17).
@@ -477,7 +478,7 @@ card and can sit inside each other, up to four levels deep:
   counts every session on the card.
 - Delete a session (at the hub or its folder on a computer) to bring its
   questions back, for example after a test session.
-- "Von vorn" on a played-out category brings its questions back at the
+- "Fragen freigeben" on a played-out category brings its questions back at the
   picked level only, also after a restart: `vonvorn.txt` in the level's
   folder (at the top level in the card's top folder) holds one line
   `<hash> <plays>` per question, the plays it forgives. A question asked
@@ -538,7 +539,7 @@ then the sessions newest first, three a page, with date, mode, people,
 minutes, rounds and the catalog questions each played. Only the bin
 deletes a session, after a confirmation, with its folder; its questions
 count as not played again. The hub lists the newest 64; the last page names
-the older ones ("Dazu 12 ältere, nur am Rechner."). "So kommst du an die
+the older ones ("Dazu 12 ältere, nur am Laptop."). "So kommst du an die
 Auswertung" at the foot opens the sheet "Auswertung": how the hub writes the
 log, where the group's folder lies on the card, and how a computer gets it
 (the card in a card reader; on the S3 hub "An Laptop", with the button when
@@ -679,7 +680,7 @@ runs its quizzes, and the hub hides the quiz mode.
    the solution. Below it the hub shows the question it offers next, its
    category and text, only on the hub (owner, 2026-12-15); "Überspringen"
    offers another one, "Weiter" asks it, or starts the next step of the
-   flow in Ablauf. "Übersicht" opens the sheet "Sitzung", where
+   flow in Ablauf. "Sitzung" opens the sheet of that name, where
    "Zufallsquiz beenden" ends the quiz mode and keeps the session. A round
    of the hub's own in between ("Aktion wählen" or the flow) keeps the
    quiz; "Weiter" after it goes on with the next question. The teacher
@@ -724,7 +725,7 @@ catalog keeps each category either regular or Bonus.
 Every question comes once per group (see "Groups on the SD card"). The hub
 notes each question in the session's `gespielt.txt`, so this holds after a
 restart and for a new copy of the catalog. When a category is played out,
-tap it (or "Von vorn" on the question page): after a confirmation that names
+tap it (or "Fragen freigeben" on the question page): after a confirmation that names
 the group and the count, its questions come again in the picked group, also
 after a restart. Tapped in the category list, the quiz then starts. To bring back the questions of one session, delete the
 session in the group's sheet (see "Groups on the SD card").
@@ -800,7 +801,7 @@ Jetzt says "Noch kein Funknetz":
    at the foot of Alle Geräte). A hub taken in this way shows Mitte and the four
    directions as buttons; tap them in the order the other hub shows.
 4. A device that has the key of another network: at a hub of that network
-   tap the device, Mehr, "Netz abgeben". It leaves its session, deletes the
+   tap the device, Mehr, "Netz verlassen". It leaves its session, deletes the
    key and restarts without one; then take it in as in 3.
 5. A new key for the whole kit, for example after lending it out (#586):
    Hub, Funknetz, "Neues Netz für alle", outside a session and after a
@@ -859,7 +860,7 @@ a tap beside the card closes it.
 | Mehr > Details | runtime, last restart, free memory, channel, transmit power, mesh hops, firmware |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
-| Mehr > Netz abgeben | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
+| Mehr > Netz verlassen | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 A device is "veraltet" when its firmware is older than the newest version
@@ -981,7 +982,29 @@ Every hub shows the Pausenblatt, a tutor hub too:
 The standings stay off it. Without a session the header says "Tasten" and
 opens the same page as "Tasten und Haltung".
 
+With [shared buzzers](#shared-buzzers) the ring of the picture splits into
+its parts, "Der Ring zeigt, wer dran ist" names the persons' colours, and
+the keys say how to answer and pass on, or how to set the number of people.
+
 ![The side keys of Rev 2](pictures/buzzer-side-keys.svg)
+
+## Shared buzzers
+
+The tile "Buzzer teilen" on the session sheet lets several people take
+turns at one buzzer ([Shared buzzers](shared-buzzers.md)): "Aus" (every new
+session), "Zahl am Buzzer einstellen" and "An". The sheet shows the ring's
+parts and the keys, and counts the shared buzzers and the people at them. A
+tutor hub shows the setting and leaves out the tile.
+
+While it is on
+
+- a shared buzzer has a dot per person in the Geräte strip, dark until that
+  person is due and filled once the answer is in,
+- Jetzt shows each person at the answer: the buzzer's Zeichen with the
+  person's dot, and counts persons,
+- Geräte and Alle Geräte give each person points of their own,
+- names read "Wal" and "Wal 2",
+- a hub that restarts goes on with the setting it had.
 
 ## Operators
 
@@ -1140,7 +1163,7 @@ wall.
 |---|---|
 | A player walks into the other room | stays in its session while it hears its hub; after 10 s without its hub and with the other room's invite it leaves; a buzz press then joins the nearest room |
 | A device joined the wrong room | the right hub shows "spielt bei …"; Herholen brings it over, or Buzz and Mitte held 3 s on the device and a buzz press near the right hub |
-| A device of another kit | at a hub of that kit: Mehr, Netz abgeben; then Gerät aufnehmen here |
+| A device of another kit | at a hub of that kit: Mehr, Netz verlassen; then Gerät aufnehmen here |
 
 ## Look and figures from the SD card
 

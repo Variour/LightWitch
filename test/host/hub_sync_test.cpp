@@ -368,6 +368,49 @@ int main() {
         assert(game::quizFrameLenOk((const uint8_t*)&m, 142));
         assert(!game::quizFrameLenOk((const uint8_t*)&m, 141));
     }
+    // Buzzer teilen: the persons at a shared buzzer follow the devices on the
+    // tutor hub as on the main hub, with their own answers and points; the
+    // devices only it hears come before them.
+    {
+        const HubView keep = va;
+        va.sharing = game::share::Mode::On;
+        va.dev[0].people = 3;
+        va.dev[2].people = 2;
+        va.playCount = va.devCount;
+        auto person = [&](uint8_t i, uint8_t k, uint8_t value, uint8_t score) {
+            HubDev& d = va.dev[va.playCount++];
+            d = va.dev[i];
+            d.person = k;
+            d.n = game::share::personNumber(va.dev[i].n, k);
+            d.answered = value != 0;
+            d.value = value;
+            d.score = score;
+        };
+        va.dev[0].answered = true;
+        person(0, 2, 4, 5);
+        person(0, 3, 0, 1);
+        person(2, 2, 1, 0);
+        va.members = va.present = 6;
+        run({&a, &t}, {&va, &vt}, 8000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.sharing == game::share::Mode::On && vt.members == 6);
+        assert(vt.devCount == 4 && vt.playCount == 7);
+        assert(vt.dev[0].n == 1 && vt.dev[0].people == 3 && vt.dev[0].person == 0);
+        assert(vt.dev[2].people == 2 && vt.dev[1].people == 0 && vt.dev[3].n == 9);
+        assert(vt.dev[4].n == game::share::personNumber(1, 2) && vt.dev[4].person == 2);
+        assert(vt.dev[4].value == 4 && vt.dev[4].score == 5 && strcmp(vt.dev[4].name, "Wal") == 0);
+        assert(&vt.deviceOf(vt.dev[4]) == &vt.dev[0] && &vt.deviceOf(vt.dev[6]) == &vt.dev[2]);
+        assert(vt.answeredAt(vt.dev[0]) == 2 && !vt.allInAt(vt.dev[0]));
+        assert(vt.bestAt(vt.dev[0]) == 5);
+        assert(HubSync::forwards(HubCmd::Kind::Share));
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 8000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.sharing == game::share::Mode::Off && vt.playCount == vt.devCount);
+        assert(vt.devCount == 4 && vt.dev[0].people == 0);
+    }
     // Stimmen verteilen: the votes per answer past 255, the votes each,
     // Nochmal starts it again; the spread byte of a visible member.
     {

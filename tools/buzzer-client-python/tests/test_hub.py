@@ -90,6 +90,7 @@ class SessionTest(BridgeTest):
                 "review": False,
                 "paused": False,
                 "pausedBy": None,
+                "shared": "off",
                 "fleet": 0,
                 "color": "green",
             },

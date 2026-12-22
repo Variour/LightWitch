@@ -320,6 +320,13 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::Pause:
                 b.pause(c.a != 0, game::Bridge::PauseBy::Hub, now);
                 return;
+            case HubCmd::Kind::Share:
+                if (!_session() || c.a >= game::share::kModeCount) return;
+                if (b.setShare((game::share::Mode)c.a, now) == game::Bridge::Err::None) {
+                    Logger::i("[hub] Buzzer teilen %u", c.a);
+                    _saveSession();
+                }
+                return;
         }
     }
 
@@ -508,6 +515,7 @@ class HubGame : public game::Bridge::Listener {
     uint16_t _storedSession = 0;
     uint8_t _storedChannel = 0;
     bool _storedLogin = false;
+    game::share::Mode _storedShare = game::share::Mode::Off;
     bool _secret = false;  // anonymity mode secret, else hidden
     uint32_t _savedCheckAt = 0;
 
@@ -829,6 +837,7 @@ class HubGame : public game::Bridge::Listener {
             Logger::e("[hub] session %u could not resume", _storedSession);
             return;
         }
+        if (_storedShare != game::share::Mode::Off) b.setShare(_storedShare, now);
         _game->link()->setSecret(_secret);
         _game->link()->setHubLocal(_local);
         Logger::i("[hub] session %u resumed on ch %u%s", _storedSession, _storedChannel,
@@ -906,7 +915,10 @@ class HubGame : public game::Bridge::Listener {
     }
 
     uint16_t _freeNumber(const uint8_t* mac) const {
-        for (uint16_t n = 1; n <= game::kMaxNumber; n++)
+        // The numbers above belong to the persons at shared buzzers.
+        const bool shared = _game->bridge().shareMode() != game::share::Mode::Off;
+        const uint16_t top = shared ? game::share::kPersonBase : game::kMaxNumber;
+        for (uint16_t n = 1; n <= top; n++)
             if (!_taken(n, mac)) return n;
         return 0;
     }
@@ -1683,8 +1695,7 @@ class HubGame : public game::Bridge::Listener {
         auto isRight = [right](uint8_t value) {
             return value >= 1 && value <= 5 && ((right >> (value - 1)) & 1);
         };
-        const uint16_t top = b.maxNumber() < game::kMaxNumber ? b.maxNumber() : game::kMaxNumber;
-        for (uint16_t n = 1; n <= top; n++) {
+        for (uint16_t n = b.nextNumber(0); n; n = b.nextNumber(n)) {
             const game::Bridge::Device* d = b.device(n);
             const bool got = counts && d && d->macKnown && !d->teacher && d->hasValue &&
                              isRight(d->value) && !b.selfAnonymous(n);
@@ -1722,14 +1733,14 @@ class HubGame : public game::Bridge::Listener {
             if (_votesSeen) memset(_votesSeen, game::kNoValue, game::kMaxNumber + 1);
         }
         uint16_t changed = 0;
-        for (uint16_t n = 1; _votesSeen && n <= b.maxNumber() && n <= game::kMaxNumber; n++) {
+        for (uint16_t n = _votesSeen ? b.nextNumber(0) : 0; n; n = b.nextNumber(n)) {
             const game::Bridge::Device* d = b.device(n);
             if (!d || !d->macKnown || d->teacher) continue;
             if ((d->hasValue ? d->value : game::kNoValue) != _votesSeen[n]) changed++;
         }
         if (changed >= kVotesShowPersons && now - _votesAt >= kVotesShowMs) {
             for (uint8_t k = 0; k < game::votes::kAnswers; k++) _votesCounts[k] = v.counts[k + 1];
-            for (uint16_t n = 1; n <= b.maxNumber() && n <= game::kMaxNumber; n++) {
+            for (uint16_t n = b.nextNumber(0); n; n = b.nextNumber(n)) {
                 const game::Bridge::Device* d = b.device(n);
                 _votesSeen[n] = d && d->hasValue ? d->value : game::kNoValue;
             }
@@ -1756,7 +1767,7 @@ class HubGame : public game::Bridge::Listener {
         if (!v.session) return;
         if (r.id && r.id == _anonRound) {
             v.anonymous = true;
-            for (uint8_t i = 0; i < v.devCount; i++) {
+            for (uint8_t i = 0; i < v.players(); i++) {
                 v.dev[i].answered = false;
                 v.dev[i].value = 0;
                 v.dev[i].outcome = 0;
@@ -1769,7 +1780,7 @@ class HubGame : public game::Bridge::Listener {
             v.rights = here;
             v.hubOnly = true;
             if (game::maskCount(here) > 1) v.multi = true;
-            for (uint8_t i = 0; i < v.devCount && !v.anonymous; i++) {
+            for (uint8_t i = 0; i < v.players() && !v.anonymous; i++) {
                 HubDev& d = v.dev[i];
                 if (!d.inSession || d.teacher || d.anonymous || d.state != HubDev::State::Playing)
                     continue;
@@ -1778,7 +1789,7 @@ class HubGame : public game::Bridge::Listener {
                                                                                           : 2;
             }
         }
-        for (uint8_t i = 0; i < v.devCount; i++) {
+        for (uint8_t i = 0; i < v.players(); i++) {
             HubDev& d = v.dev[i];
             if (d.inSession && d.n && d.n <= game::kMaxNumber) d.score = _score[d.n];
         }
@@ -2215,6 +2226,8 @@ class HubGame : public game::Bridge::Listener {
         _storedSession = p.getUShort("sess", 0);
         _storedChannel = p.getUChar("ch", 0);
         _storedLogin = p.getBool("login", false);
+        const uint8_t share = p.getUChar("teilen", 0);
+        if (share < game::share::kModeCount) _storedShare = (game::share::Mode)share;
         _roundNo = p.getUShort("rno", 0);
         _roundId = p.getUShort("rid", 0);
         _secret = p.getBool("secret", false);
@@ -2232,17 +2245,19 @@ class HubGame : public game::Bridge::Listener {
         if (!_session()) return;
         const game::Bridge& b = _game->bridge();
         if (b.sessionId() == _storedSession && b.channel() == _storedChannel &&
-            b.login() == _storedLogin)
+            b.login() == _storedLogin && b.shareMode() == _storedShare)
             return;
         Preferences p;
         if (!p.begin(NVS_NS, false)) return;
         p.putUShort("sess", b.sessionId());
         p.putUChar("ch", b.channel());
         p.putBool("login", b.login());
+        p.putUChar("teilen", (uint8_t)b.shareMode());
         p.end();
         _storedSession = b.sessionId();
         _storedChannel = b.channel();
         _storedLogin = b.login();
+        _storedShare = b.shareMode();
     }
 
     // The session's avatars, so a restart of the hub keeps every player's
@@ -2297,6 +2312,7 @@ class HubGame : public game::Bridge::Listener {
             p.remove("sess");
             p.remove("ch");
             p.remove("login");
+            p.remove("teilen");
             p.remove("rno");
             p.remove("rid");
             p.remove("avat");
@@ -2307,6 +2323,7 @@ class HubGame : public game::Bridge::Listener {
         _storedSession = 0;
         _storedChannel = 0;
         _storedLogin = false;
+        _storedShare = game::share::Mode::Off;
     }
 };
 

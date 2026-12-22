@@ -11,10 +11,11 @@ namespace display {
 // units times k, the picture's top left at x/y; across: held quer, the big
 // button right, the directions as the player then sees them. on: the keys in
 // their colour, bit 0 Hoch, 1 Rechts, 2 Runter, 3 Links, 4 Mitte; the others
-// grey in their place. side: the side keys shown (kSide*). The hub draws the
-// file's shapes, it reads no SVG.
+// grey in their place. side: the side keys shown (kSide*). people: the ring
+// split into the parts of a shared buzzer, white in an anonymous round. The
+// hub draws the file's shapes, it reads no SVG.
 inline void HubUi::_buzzerPose(int16_t x, int16_t y, float k, bool across, uint8_t on, bool buzz,
-                               uint8_t side) {
+                               uint8_t side, uint8_t people, bool white) {
     static constexpr uint16_t kBody = hex565(0x2b2c36), kEdge = hex565(0x45465a),
                               kOff = hex565(0x3d3e4c), kBuzz = hex565(0xe8edf8),
                               kGlyph = hex565(0x1d1e26), kHelpRed = hex565(0xd8362e),
@@ -48,8 +49,13 @@ inline void HubUi::_buzzerPose(int16_t x, int16_t y, float k, bool across, uint8
     // Ring: 8 places around the Großer Knopf; the Punkt.
     const int16_t cx = (int16_t)lroundf(PX(39.36f, 28.35f)),
                   cy = (int16_t)lroundf(PY(39.36f, 28.35f));
-    for (uint8_t i = 0; i < 8; i++)
-        _segment(cx, cy, L(16.4f), L(14.0f), i * 45.0f - 20, i * 45.0f + 20, kOff);
+    for (uint8_t i = 0; i < 8; i++) {
+        uint16_t c = kOff;
+        for (uint8_t p = 1; p <= people; p++)
+            if ((game::share::ringPart(people, p) >> i) & 1)
+                c = white ? kBuzz : hex565(game::share::personScreen(p));
+        _segment(cx, cy, L(16.4f), L(14.0f), i * 45.0f - 20, i * 45.0f + 20, c);
+    }
     _disc(cx, cy, L(11.6f), buzz ? kBuzz : kOff);
     _disc((int16_t)lroundf(PX(58.6f, 7.4f)), (int16_t)lroundf(PY(58.6f, 7.4f)),
           L(1.3f) > 1 ? L(1.3f) : 1, kOff);
@@ -264,6 +270,27 @@ inline void HubUi::_pauseNames(const HubView& v, char* out, size_t len, uint8_t 
     if (more) snprintf(out + at, len - at, " +%u", more);
 }
 
+// Buzzer teilen: what the split ring says, with the persons' colours.
+// Returns the y below.
+inline int16_t HubUi::_pausePersons(const HubView& v, int16_t x, int16_t y, int16_t w,
+                                    uint8_t people) {
+    char buf[48];
+    const char* const say =
+        v.anonymous ? "Der Ring ist weiß: anonym" : "Der Ring zeigt, wer dran ist";
+    const bool whole = _w(kFontSmall, say) <= w;
+    strlcpy(buf, whole ? say : v.anonymous ? "Weiß: anonym" : "Ring: wer dran ist", sizeof(buf));
+    _fitText(kFontSmall, buf, w);
+    _textL(kFontSmall, x, (int16_t)(y + 12), buf, _c.text);
+    if (v.anonymous) return (int16_t)(y + 18);
+    for (uint8_t p = 1; p <= people; p++) {
+        _personDot((int16_t)(x + 6), (int16_t)(y + 27), 6, p);
+        snprintf(buf, sizeof(buf), "%u", p);
+        x = (int16_t)(x + 16 +
+                      _textL(kFontLabel, (int16_t)(x + 16), (int16_t)(y + 32), buf, _c.text) + 14);
+    }
+    return (int16_t)(y + 38);
+}
+
 // How to hold them: the picture large in the way the round asks for; where
 // upright and across are both fine the two side by side. under: the words
 // under a picture held quer. Returns the y below.
@@ -285,6 +312,7 @@ inline int16_t HubUi::_pausePoses(const HubView& v, int16_t x, int16_t y, int16_
             if (!rows[i].keys || (rows[i].keys & presenterKeyBit(kDirs[d]))) on |= 1u << d;
     }
     const uint8_t side = pauseBuilds(v).v2 ? (uint8_t)(kSideHelp | kSideBright) : 0;
+    const uint8_t people = pausePeople(v);
     constexpr float kW = 65.2f, kH = 118.2f;
     char buf[96];
     if (hold.choice()) {
@@ -298,8 +326,9 @@ inline int16_t HubUi::_pausePoses(const HubView& v, int16_t x, int16_t y, int16_
         const int16_t aw = (int16_t)(kW * k), bw = (int16_t)(kH * k);
         const int16_t ax = (int16_t)(x + (w - aw - bw - gap) / 2), bx = (int16_t)(ax + aw + gap);
         const int16_t bottom = (int16_t)(py + (kH + 4) * k);
-        _buzzerPose(ax, py, k, false, on, buzz, side);
-        _buzzerPose(bx, (int16_t)(bottom - (kW + 4) * k), k, true, on, buzz, side);
+        _buzzerPose(ax, py, k, false, on, buzz, side, people, v.anonymous);
+        _buzzerPose(bx, (int16_t)(bottom - (kW + 4) * k), k, true, on, buzz, side, people,
+                    v.anonymous);
         char flat[20] = "";
         if (hold.held[2]) snprintf(flat, sizeof(flat), " liegend %u", hold.held[2]);
         for (uint8_t i = 0; i < 2; i++) {
@@ -328,7 +357,8 @@ inline int16_t HubUi::_pausePoses(const HubView& v, int16_t x, int16_t y, int16_
     const int16_t pw = (int16_t)(uw * k), ph = (int16_t)(uh * k);
     // Room at the left for the Hilfe-Taste, which quer turns there.
     const int16_t left = across ? (int16_t)(4 * k) : 0;
-    _buzzerPose((int16_t)(x + left), (int16_t)(y + 2), k, across, on, buzz, side);
+    _buzzerPose((int16_t)(x + left), (int16_t)(y + 2), k, across, on, buzz, side, people,
+                v.anonymous);
     const int16_t tx = under ? x : (int16_t)(x + pw + 14), tw = (int16_t)(x + w - tx);
     int16_t ty = under ? (int16_t)(y + ph + 8) : y;
     // What everyone does now, in large; the sign to turn while one is held
@@ -356,6 +386,8 @@ inline int16_t HubUi::_pausePoses(const HubView& v, int16_t x, int16_t y, int16_
     _textL(kFontSmall, tx, ty, note, _c.text2);
     ty = (int16_t)(ty + 14);
     int16_t end = (int16_t)(y + ph);
+    // At the foot of the picture, beside it: who is on at a shared buzzer.
+    if (people && !under) _pausePersons(v, tx, (int16_t)(end - 38), tw, people);
     if (!hold.known) return (int16_t)((ty > end ? ty : end) + 6);
     if (under) {
         _pauseHeld(hold, (int16_t)(x + pw + 14), (int16_t)(y + 14), true);

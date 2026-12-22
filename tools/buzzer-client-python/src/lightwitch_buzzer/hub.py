@@ -328,7 +328,9 @@ class Hub:
         pauses the session (gateway feature ``pause``) until
         ``paused=False``, a new round, or an end at the hub or the lead
         device; ``hold`` with it names how the application's game is held.
-        Returns the session as in ``session.state``.
+        ``shared="ask"`` lets the people at a buzzer set how many share it
+        (gateway feature ``share``), ``"on"`` keeps the numbers, ``"off"``
+        ends it. Returns the session as in ``session.state``.
         """
         return self.cmd("session.set", fields)
 

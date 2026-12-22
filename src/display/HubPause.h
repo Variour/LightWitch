@@ -99,6 +99,19 @@ struct PauseRow {
 };
 static constexpr uint8_t kPauseRows = 3;
 
+// Buzzer teilen: how many parts the picture's ring shows, the most people at
+// one buzzer, 0 where the round takes the buzzer as one.
+inline uint8_t pausePeople(const HubView& v) {
+    if (v.sharing == game::share::Mode::Off || v.pick || v.direct) return 0;
+    if (v.type != game::RoundType::Idle && !game::share::perPerson(v.type, v.tilt)) return 0;
+    uint8_t most = 2;
+    for (uint8_t i = 0; i < v.devCount; i++) {
+        const HubDev& d = v.dev[i];
+        if (d.inSession && !d.teacher && d.people > most) most = d.people;
+    }
+    return most;
+}
+
 // What the keys do in the round that stands; without one what they do in
 // every round. Returns the number of rows.
 inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
@@ -106,6 +119,27 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
     static const PauseRow kBuzzFirst = {PauseKey::Buzz, 0, "Großer Knopf", "Der erste Druck zählt"};
     static const PauseRow kBack = {PauseKey::Mitte, 0, "Mitte 1 s halten",
                                    "Nimmt die Antwort zurück"};
+    // Buzzer teilen: answer, pass on (game/Share.h).
+    static const PauseRow kPass = {PauseKey::Buzz, 0, "Großer Knopf", "Zur nächsten Person"};
+    static const PauseRow kBackLast = {PauseKey::Mitte, 0, "Mitte 1 s halten",
+                                       "Letzte Antwort zurück"};
+    if (v.sharing == game::share::Mode::Ask && v.type == RoundType::Idle && !v.pick) {
+        out[0] = {PauseKey::UpDown, 0, "Hoch und Runter", "Wie viele ihr seid"};
+        return 1;
+    }
+    if (pausePeople(v)) {
+        if (v.type == RoundType::Scale)
+            out[0] = {PauseKey::UpDown, 0, "Hoch und Runter", "Ändern deinen Wert"};
+        else
+            out[0] = {PauseKey::Cross, v.type == RoundType::Idle ? (uint16_t)0 : v.keyMask,
+                      "Richtungen",
+                      v.type == RoundType::Votes ? "Abstimmen, weiterreichen"
+                                                 : "Antworten, weiterreichen"};
+        out[1] = kPass;
+        if (v.firstOnly) return 2;
+        out[2] = kBackLast;
+        return 3;
+    }
     if (v.pick) {
         out[0] = {PauseKey::Cross, 0, "Richtungen", "Zu deiner Figur"};
         out[1] = {PauseKey::Mitte, 0, "Mitte", "Nimmt die Figur"};

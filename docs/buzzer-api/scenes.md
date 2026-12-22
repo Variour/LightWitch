@@ -114,7 +114,8 @@ shows the buzzer's own display for the kind of round (the house style).
 
 The first state in this order applies: `announced`, `right` or `wrong`,
 `turn`, `closed`, `chosen`, `open`. An anonymous round shows the house style
-after `reveal`. The firmware's own signals stay on top of every
+after `reveal`; before it, `$choice` is white and a `bar` with `$value`
+shows only while the player sets the value. The firmware's own signals stay on top of every
 layer: the orientation offer, the warning and lock on the status dot, and
 the choice between name and anonymous.
 
@@ -146,7 +147,7 @@ bottom to top over a dark buzzer (`[]` keeps it dark in that state).
 
 | Token | Meaning |
 |---|---|
-| `$choice` | choose scenes, in `chosen`, `closed`, `right` and `wrong`: the direction colour of the key the player chose (dark without a choice) |
+| `$choice` | choose scenes, in `chosen`, `closed`, `right` and `wrong`: the direction colour of the key the player chose (dark without a choice, white in an anonymous round) |
 | `$key` | zone `keys`: each lit key in its direction colour |
 
 - The round goes to the gateway in one line of at most 2048 bytes: four

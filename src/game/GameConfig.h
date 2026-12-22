@@ -506,9 +506,15 @@ static constexpr uint32_t kBlinkPeriodMs = 1000;  // fixed v0: status dot blinks
 // at kLevelLowWaveBase with one head at kLevelLowWavePeak counterclockwise
 // per kWrongWaveMs; no answer kNotGivenRgb at the same stages, slowly
 // counterclockwise per kNoneWaveMs.
-// Anonymous round after the resolution: no result colours, the given key at
-// kLevelDimmed, the ring warm white at kLevelFaint, Enter breathes white and
-// shows the result for kPeekMs when pressed.
+// Anonymous round (owner, 2026-12-21): the device shows that an answer is in,
+// not which one, so nobody beside the player reads it. The answer keys go
+// dark once one is given; the ring and the centre key are white. A scale
+// needs its value to be set: it stands on the column in white for
+// kAnonValueMs after each press, with a confirm key until it is logged in.
+// Move rounds keep their own marks.
+// After the resolution: no result colours, the ring warm white at
+// kLevelFaint, Enter breathes white and shows the result for kPeekMs when
+// pressed.
 // Teacher device (owner, 2026-11-18; 2026-12-08: the hub's remote, it plays
 // in no round): each press goes out at once, a key held kTeacherHoldMs sends
 // a hold, each kTeacherRepeats times kTeacherRepeatMs apart; a press flashes
@@ -561,7 +567,19 @@ static constexpr uint8_t kLevelLowWaveBase = brightness::kBase;
 static constexpr uint8_t kLevelLowWavePeak = brightness::kActive;
 static constexpr uint32_t kNoneWaveMs = 4000;
 static constexpr uint32_t kPeekMs = 3000;
+static constexpr uint32_t kAnonValueMs = 2000;
 static constexpr uint32_t kBreathMs = 3000;
+// Buzzer teilen (owner, 2026-12-21, Share.h). Ring: a part whose answer is in
+// at kLevelGiven, the part whose turn it is pulsing between kLevelFree and
+// kLevelBright, the waiting ones at kLevelFaint. An answer that is in shows
+// for kSharePassMs, its part blinking off once at the start of it, then the
+// next person is on; the keys rest meanwhile, so a second press counts for
+// nobody. A scale without a confirm key passes on with the big button, or by
+// itself kShareScaleMs after the last step.
+static constexpr uint32_t kSharePassMs = 1200;
+static constexpr uint32_t kShareBlinkMs = 200;
+static constexpr uint32_t kShareScaleMs = 5000;
+static constexpr uint32_t kShareForgetMs = 10000;
 // Owner (2026-11-14, "LED-Leiste: Darstellung"; levels 2026-12-16, stages
 // 2026-12-19): the column of a scale glows at Grund in the colour of each
 // value (kLevelScale; above the factory brightness Grund grows with the

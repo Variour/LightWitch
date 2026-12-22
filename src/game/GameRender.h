@@ -298,8 +298,9 @@ inline uint8_t scaleValueAt(uint8_t steps, bool fromZero, uint8_t n) {
 // the 0 of a scale from 0 lights only while it is the value. With more
 // values than LEDs (scaleSpot()) the neighbour on the value's side lights at
 // kLevelBetween of kLevelSelect; filling lights every LED up to the value.
+// plain: the values below light in top as well (anonymous rounds).
 inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint8_t level, bool rev,
-                              Rgb* px) {
+                              Rgb* px, bool plain = false) {
     const Participant::Round& r = p.round();
     if (r.max < r.min) return;
     uint8_t steps = (uint8_t)(r.max - r.min + 1);
@@ -317,6 +318,7 @@ inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint
         px[led] = dark ? Rgb{} : scaleRgb(p.scaleColor(v), kLevelScale);
     }
     if (shown == kNoValue || shown >= steps) return;
+    auto below = [&](uint8_t v) { return scaleRgb(plain ? top : p.scaleColor(v), level); };
     auto light = [&](ColumnSpan g, Rgb c) {
         for (uint8_t n = g.first; n < g.end && n < count; n++)
             if (!gap(g, n)) px[kZones.columnLed(n, rev)] = c;
@@ -329,8 +331,7 @@ inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint
         return;
     }
     if (grouped) {
-        for (uint8_t v = zero ? 1 : 0; v < shown; v++)
-            light(scaleGroup(steps, zero, v), scaleRgb(p.scaleColor(v), level));
+        for (uint8_t v = zero ? 1 : 0; v < shown; v++) light(scaleGroup(steps, zero, v), below(v));
         light(s.at, scaleRgb(top, level));
         return;
     }
@@ -338,9 +339,17 @@ inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint
     // the upper one of two around it at kLevelBetween.
     uint8_t lo = s.near != kNoLed && s.near < s.at.first ? s.near : s.at.first;
     for (uint8_t n = 0; n < lo; n++)
-        px[kZones.columnLed(n, rev)] = scaleRgb(p.scaleColor(scaleValueAt(steps, zero, n)), level);
+        px[kZones.columnLed(n, rev)] = below(scaleValueAt(steps, zero, n));
     px[kZones.columnLed(lo, rev)] = scaleRgb(top, level);
     if (s.near != kNoLed) px[kZones.columnLed((uint8_t)(lo + 1), rev)] = between;
+}
+
+// An anonymous round after the resolution, until Enter shows the result
+// (GameConfig.h): the ring warm white, Enter breathes white.
+inline void renderAnonymousResolved(const Participant& p, uint32_t now, Rgb* px) {
+    fillRing(kZones, px, scaleRgb(kWarmWhiteRgb, kLevelFaint));
+    px[logicalLed(p.inputLage(), Key::Enter)] =
+        scaleRgb(colorRgb(Color::White), softPulse(now, kBreathMs, kLevelFaint, kLevelRelease));
 }
 
 // The level of a scale's own value: kLevelSelect, pulsing down to
@@ -359,7 +368,8 @@ inline uint8_t scaleSelectLevel(const Participant& p, uint32_t now) {
 // ring in its colour. Result (`correct`): the right step pulses between
 // white and its colour. On the right step the device celebrates and the
 // ring shows the right result; one step off the own step shows in its colour
-// and the ring pulses once; further off the own step shows in kWrongRgb.
+// and the ring pulses once; further off the own step shows in kWrongRgb. An
+// anonymous round shows only the right step until Enter shows the result.
 inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
@@ -370,8 +380,10 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
     renderScaleColumn(p, kNoValue, {}, 0, rev, px);
     if (r.phase == Phase::Closed && r.correct >= 1 && r.correct <= kRainbowSteps) {
         int right = r.correct - 1;
+        bool hide = r.anonymous && !p.peeking(now);
+        if (hide) own = -1;
         int off = own < 0 ? 0xFF : (own > right ? own - right : right - own);
-        uint32_t t = now - r.resultMs;
+        uint32_t t = now - (p.peeking(now) ? p.peekMs() : r.resultMs);
         if (off == 0 && t < kCelebrateMs) return renderCelebration(t, rev, px);
         if (own >= 0 && off > 0)
             fillGroup(kZones, px, group(own), off == 1 ? p.scaleColor((uint8_t)own) : kWrongRgb,
@@ -386,6 +398,7 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
             fillRing(kZones, px,
                      blendRgb(colorRgb(Color::Green), colorRgb(Color::White),
                               softPulse(t, kCelebrateRunMs, 0, 255)));
+        if (hide) renderAnonymousResolved(p, now, px);
         return;
     }
     if (r.phase == Phase::Open && !p.answerLocked()) {
@@ -394,8 +407,10 @@ inline void renderRainbow(const Participant& p, uint32_t now, Rgb* px) {
         if (p.confirmEnter() && own >= 0) px[logicalLed(l, Key::Enter)] = freeKeyRgb();
     }
     if (own < 0) return;
-    Rgb c = p.scaleColor((uint8_t)own);
-    renderScaleColumn(p, (uint8_t)own, chosenKeyRgb(p, c, now), kLevelSelect, rev, px);
+    Rgb c = r.anonymous ? colorRgb(Color::White) : p.scaleColor((uint8_t)own);
+    if (p.valueShown(now))
+        renderScaleColumn(p, (uint8_t)own, chosenKeyRgb(p, c, now), kLevelSelect, rev, px,
+                          r.anonymous);
     if (p.confirmed()) fillRing(kZones, px, c);
 }
 
@@ -414,14 +429,14 @@ inline void renderEnded(const Participant& p, uint32_t now, Rgb* px) {
 // column glows dimmed in the colour of the own value
 // (Participant::scaleColor()), the value's LEDs in white mark its place
 // (scaleSpot()), and the ring takes the colour once the bridge confirmed the
-// value. Dark until the first reading.
+// value. Dark until the first reading. White alone in an anonymous round.
 inline void renderTilt(const Participant& p, Rgb* px) {
     const Participant::Round& r = p.round();
     uint8_t val = p.value();
     if (val == kNoValue || r.max < r.min || val < r.min || val > r.max) return;
     bool rev = columnReversed(p.inputLage());
     uint8_t idx = (uint8_t)(val - r.min);
-    Rgb c = p.scaleColor(idx);
+    Rgb c = r.anonymous ? colorRgb(Color::White) : p.scaleColor(idx);
     ScaleSpot at = scaleSpot((uint8_t)(r.max - r.min + 1), r.min == 0, idx);
     fillColumn(kZones, px, kZones.columnCount, scaleRgb(c, kLevelDimmed), rev);
     fillGroup(kZones, px, at.at, colorRgb(Color::White), rev);
@@ -709,15 +724,19 @@ inline void carouselCentre(const Carousel& c, Rgb* out) {
 // The centre key's light in an open choice round, one colour per centre
 // LED: the Farbkarussell while the device has no answer, the answer's colour
 // at kLevelCarouselPeak once it has one, turning white and brightening while
-// the centre key is held toward a release. False when it shows neither.
+// the centre key is held toward a release; in an anonymous round white for
+// every answer, pulsing until the bridge confirms it. False when it shows
+// neither.
 // mute: the centre key takes no input then, so a press of it glows
 // (renderGlow).
 inline bool choiceCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute) {
     const Participant::Round& r = p.round();
     if (!r.known || r.type != RoundType::Choice || r.phase != Phase::Open) return false;
     uint8_t val = p.value();
-    if (val >= 1 && val <= 4) {
-        Rgb c = scaleRgb(directionRgb(kAnswerKeys[val - 1]), kLevelCarouselPeak);
+    if (r.anonymous ? val != kNoValue : val >= 1 && val <= 4) {
+        Rgb c = r.anonymous ? scaleRgb(colorRgb(Color::White),
+                                       p.confirmed() ? kLevelCarouselPeak : pulseLevel(now))
+                            : scaleRgb(directionRgb(kAnswerKeys[val - 1]), kLevelCarouselPeak);
         mute = !p.rule().release;
         if (!mute) {
             uint32_t held = p.enterHeldMs(now);
@@ -729,8 +748,16 @@ inline bool choiceCentre(const Participant& p, uint32_t now, Rgb* out, bool& mut
     }
     Carousel k = choiceCarousel(p, now);
     if (k.count == 0) return false;
-    mute = true;
     carouselCentre(k, out);
+    // Buzzer teilen: held, it takes back the answer given before.
+    mute = p.backPerson() == 0;
+    if (!mute) {
+        uint32_t held = p.enterHeldMs(now);
+        if (held > kReleaseHoldMs) held = kReleaseHoldMs;
+        for (uint8_t i = 0; i < kZones.centreCount; i++)
+            out[i] =
+                blendRgb(out[i], colorRgb(Color::White), (uint8_t)(255u * held / kReleaseHoldMs));
+    }
     return true;
 }
 
@@ -738,7 +765,8 @@ inline bool choiceCentre(const Participant& p, uint32_t now, Rgb* out, bool& mut
 // owner 2026-11-28; levels in GameConfig.h): one press gives the answer,
 // Enter releases it. Every answer key in its direction colour; right and
 // wrong on the ring and the column. The centre key's light while the round
-// is open comes from choiceCentre().
+// is open comes from choiceCentre(). An anonymous round shows only that an
+// answer is in (GameConfig.h).
 inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
@@ -751,13 +779,7 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     const uint8_t rights = rightMask(r.correct, r.multi) & 0x0F;
     if (r.phase == Phase::Closed && rights) {
         bool peek = p.peeking(now);
-        if (r.anonymous && !peek) {
-            if (given) px[logicalLed(l, answers[val - 1])] = scaleRgb(own, kLevelDimmed);
-            fillRing(kZones, px, scaleRgb(kWarmWhiteRgb, kLevelFaint));
-            px[logicalLed(l, Key::Enter)] = scaleRgb(
-                colorRgb(Color::White), softPulse(now, kBreathMs, kLevelFaint, kLevelRelease));
-            return;
-        }
+        if (r.anonymous && !peek) return renderAnonymousResolved(p, now, px);
         uint32_t t = now - (peek ? p.peekMs() : r.resultMs);
         bool right = given && rightAnswer(r.correct, r.multi, val);
         if (right && t < kCelebrateMs)
@@ -775,8 +797,12 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
                 scaleRgb(own, softPulse(t, kPulsePeriodMs, kLevelDimmed, kLevelBright));
         return;
     }
+    const Rgb white = colorRgb(Color::White);
     if (r.phase == Phase::Closed) {
-        if (given) px[logicalLed(l, answers[val - 1])] = scaleRgb(own, kLevelDimmed);
+        if (r.anonymous && val != kNoValue)
+            px[logicalLed(l, Key::Enter)] = scaleRgb(white, kLevelDimmed);
+        else if (given)
+            px[logicalLed(l, answers[val - 1])] = scaleRgb(own, kLevelDimmed);
         uint32_t t = now - r.closedMs;
         if (t < kClosedShowMs)
             fillRing(kZones, px,
@@ -784,6 +810,8 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
                               softPulse(t, kClosedShowMs / 2, kLevelDimmed, kLevelBright)));
         return;
     }
+    if (r.anonymous && val != kNoValue)
+        return renderRingClock(p, now, scaleRgb(white, kLevelGiven), px);
     if (!given) {
         for (Key k : answers)
             if (inMask(k)) px[logicalLed(l, k)] = freeAnswerRgb(k);
@@ -813,7 +841,8 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
 // clock in white, brighter with every vote given. A direction pressed with
 // every vote given flashes the column (kVotesFullMs). Closed: the own votes
 // dimmed until the next round, the ring warm white as in a choice. The
-// centre key's light comes from votesCentre().
+// centre key's light comes from votesCentre(). In an anonymous round the own
+// votes are white in the order given and the keys do not show them.
 inline void renderVotes(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     if (r.max < 1 || r.max > votes::kMax) return;
@@ -836,15 +865,17 @@ inline void renderVotes(const Participant& p, uint32_t now, Rgb* px) {
             uint8_t lvl = open ? kLevelGiven : kLevelDimmed;
             bool pulse =
                 open && !p.confirmed() && (!newest || (a == p.lastVote() && i + 1 == c[a]));
+            if (r.anonymous) pulse = open && !p.confirmed() && (!newest || g + 1 == p.votesGiven());
             if (pulse) lvl = pulseLevel(now);
-            group(g, scaleRgb(directionRgb(kAnswerKeys[a]), lvl));
+            group(g, scaleRgb(r.anonymous ? colorRgb(Color::White) : directionRgb(kAnswerKeys[a]),
+                              lvl));
         }
     if (open)
         for (; g < r.max; g++) group(g, freeKeyRgb());
     for (uint8_t a = 0; a < votes::kAnswers; a++) {
         Key k = kAnswerKeys[a];
         if (!(r.keyMask & (1u << (uint8_t)k))) continue;
-        if (c[a] != 0)
+        if (c[a] != 0 && !r.anonymous)
             px[logicalLed(l, k)] = scaleRgb(directionRgb(k), open ? kLevelGiven : kLevelDimmed);
         else if (open && !full)
             px[logicalLed(l, k)] = freeAnswerRgb(k);
@@ -879,7 +910,7 @@ inline bool votesCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute
         if (k.count == 0) return false;
         carouselCentre(k, out);
     }
-    mute = p.value() == kNoValue;
+    mute = p.value() == kNoValue && p.backPerson() == 0;
     if (!mute) {
         uint32_t held = p.enterHeldMs(now);
         if (held > kReleaseHoldMs) held = kReleaseHoldMs;
@@ -888,6 +919,116 @@ inline bool votesCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute
                 blendRgb(out[i], colorRgb(Color::White), (uint8_t)(255u * held / kReleaseHoldMs));
     }
     return true;
+}
+
+// ── Buzzer teilen (Share.h; levels in GameConfig.h) ─────────────────────────
+
+// The part of person 1-4 on the ring in c, as the players read it: the places
+// turn with the orientation like the keys.
+inline void sharePart(const Participant& p, uint8_t person, Rgb c, Rgb* px) {
+    const uint8_t mask = share::ringPart(p.people(), person);
+    const uint8_t turn = (uint8_t)(2 * lageRotation(p.inputLage()) % kRingPlaces);
+    ringPlaces(kZones, px, (uint8_t)((mask << turn) | (mask >> (kRingPlaces - turn))), c);
+}
+
+// The colour of a person's part: white in an anonymous round.
+inline Rgb shareRgb(const Participant& p, uint8_t person) {
+    const Participant::Round& r = p.round();
+    return r.type != RoundType::Idle && r.anonymous ? colorRgb(Color::White)
+                                                    : share::personRgb(person);
+}
+
+// Between rounds: the parts of a shared buzzer faintly in the persons'
+// colours. While the players set how many they are (Participant::peopleOpen),
+// Up and Down light white and the ring and the column show the persons
+// brightly, one of four blocks of the column each; one person alone is white.
+inline void renderSharePeople(const Participant& p, uint32_t now, Rgb* px) {
+    const bool open = p.peopleOpen(now);
+    const uint8_t n = p.people();
+    if (!open && n < 2) return;
+    fillRing(kZones, px, Rgb{});
+    const uint8_t lvl = open ? kLevelBright : kLevelFaint;
+    const bool rev = columnReversed(p.inputLage());
+    for (uint8_t i = 1; i <= n; i++) {
+        const Rgb c = scaleRgb(n > 1 ? shareRgb(p, i) : colorRgb(Color::White), lvl);
+        sharePart(p, i, c, px);
+        if (open)
+            fillGroup(kZones, px,
+                      columnGroup(kZones.columnCount, share::kMaxPeople, false, (uint8_t)(i - 1)),
+                      c, rev);
+    }
+    if (!open) return;
+    if (n < share::kMaxPeople) px[logicalLed(p.inputLage(), Key::Up)] = freeKeyRgb();
+    if (n > 1) px[logicalLed(p.inputLage(), Key::Down)] = freeKeyRgb();
+}
+
+// The open round of a shared buzzer: the part whose turn it is pulses, the
+// ones that answered glow, the waiting ones glow faintly. An answer going in
+// blinks its part off once. While the centre key is held toward taking an
+// answer back, the part it belongs to pulses.
+inline void renderShareRing(const Participant& p, uint32_t now, Rgb* px) {
+    fillRing(kZones, px, Rgb{});
+    const uint8_t back = p.enterHeldMs(now) ? p.backPerson() : 0;
+    const uint8_t turn = back ? back : p.person();
+    const bool done = !back && p.everyoneIn();
+    for (uint8_t i = 1; i <= p.people(); i++) {
+        const bool in = p.personValue(i) != kNoValue;
+        uint8_t lvl = in ? kLevelGiven : kLevelFaint;
+        if (i == turn && p.passing() && !back)
+            lvl = p.passingMs(now) < kShareBlinkMs ? 0 : kLevelGiven;
+        else if (i == turn && !done)
+            lvl = softPulse(now, kPulsePeriodMs, kLevelFree, kLevelBright);
+        else if (done && i != turn && !p.round().anonymous)
+            lvl = kLevelDimmed;  // the one in front shows its answer
+        sharePart(p, i, scaleRgb(shareRgb(p, i), lvl), px);
+    }
+}
+
+// The closed round of a shared buzzer. Without a result the parts of the
+// persons with an answer glow dimmed. With one the keys (a choice) or the
+// column (a rainbow scale) show what was right, and each part its person's
+// result: green, kWrongRgb, or kNotGivenRgb without an answer. An anonymous
+// round shows the warm white ring alone.
+inline void renderShareClosed(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    const Lage l = p.inputLage();
+    const uint8_t rights =
+        r.type == RoundType::Choice ? (uint8_t)(rightMask(r.correct, r.multi) & 0x0F) : 0;
+    const bool rainbow =
+        r.type == RoundType::Scale && r.rainbow && r.correct >= 1 && r.correct <= kRainbowSteps;
+    if (!rights && !rainbow) {
+        const uint32_t t = now - r.closedMs;
+        if (t < kClosedShowMs)
+            return fillRing(kZones, px,
+                            scaleRgb(kWarmWhiteRgb,
+                                     softPulse(t, kClosedShowMs / 2, kLevelDimmed, kLevelBright)));
+        for (uint8_t i = 1; i <= p.people(); i++)
+            if (p.personValue(i) != kNoValue)
+                sharePart(p, i, scaleRgb(shareRgb(p, i), kLevelDimmed), px);
+        return;
+    }
+    if (r.anonymous) return fillRing(kZones, px, scaleRgb(kWarmWhiteRgb, kLevelFaint));
+    for (uint8_t a = 0; a < 4; a++)
+        if (rights & (1u << a))
+            px[logicalLed(l, kAnswerKeys[a])] = scaleRgb(directionRgb(kAnswerKeys[a]), kLevelRight);
+    if (rainbow) {
+        const uint8_t right = (uint8_t)(r.correct - 1);
+        fillGroup(kZones, px, scaleGroup(kRainbowSteps, false, right),
+                  blendRgb(colorRgb(Color::White), p.scaleColor(right),
+                           softPulse(now - r.resultMs, kPulsePeriodMs, 0, 255)),
+                  columnReversed(l));
+    }
+    for (uint8_t i = 1; i <= p.people(); i++) {
+        const uint8_t v = p.personValue(i);
+        Rgb c = scaleRgb(kNotGivenRgb, kLevelDimmed);
+        if (v != kNoValue) {
+            const int off = (int)v - (int)r.correct;
+            const bool right = rainbow ? off <= kReviewScaleSteps && -off <= kReviewScaleSteps
+                                       : rightAnswer(r.correct, r.multi, v);
+            c = right ? colorRgb(Color::Green) : kWrongRgb;
+        }
+        sharePart(p, i, c, px);
+    }
 }
 
 // An orientation that waits for Enter (owner, 2026-11-28; hold waehlen): one
@@ -1053,7 +1194,8 @@ inline float clockLeft(const Participant& p, uint32_t now) {
 // column fills in reading direction. Zone keys lights the round's keys of
 // kLitKeys in a round, all five in a look. A layer in $choice without an own
 // choice, a bar of $value without a value and blink in its dark half draw
-// nothing.
+// nothing. In an anonymous round $choice is white and a bar of $value shows
+// only while the player sets it (Participant::valueShown()).
 inline void renderLayer(const Participant& p, const ShowLayer& y, bool inRound, uint32_t now,
                         Rgb* px) {
     const Participant::Round& r = p.round();
@@ -1064,7 +1206,7 @@ inline void renderLayer(const Participant& p, const ShowLayer& y, bool inRound, 
     Rgb c = {y.rgb[0], y.rgb[1], y.rgb[2]};
     if ((ShowInk)y.ink == ShowInk::Choice) {
         if (p.ownKey() == Key::None) return;
-        c = directionRgb(p.ownKey());
+        c = inRound && r.anonymous ? colorRgb(Color::White) : directionRgb(p.ownKey());
     }
     switch (pat) {
         case ShowPattern::Bar: {
@@ -1072,6 +1214,7 @@ inline void renderLayer(const Participant& p, const ShowLayer& y, bool inRound, 
             if (y.level == kShowOwnValue) {
                 uint8_t v = p.value() != kNoValue ? p.value() : p.scaleStart();
                 if (v == kNoValue || r.max < r.min || v < r.min || v > r.max) return;
+                if (p.value() != kNoValue && !p.valueShown(now)) return;
                 // The scale's own fill (scaleSpot()).
                 ScaleSpot g =
                     scaleSpot((uint8_t)(r.max - r.min + 1), r.min == 0, (uint8_t)(v - r.min));
@@ -1308,6 +1451,8 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     } else if (p.lookShown()) {
         renderLayers(p, p.look(), p.lookCount(), false, now, px);
         painted = true;
+    } else if (p.sharing() && r.phase == Phase::Closed) {
+        renderShareClosed(p, now, px);
     } else if (show && !p.anonymousResolved()) {
         renderLayers(p, show, showCount, true, now, px);
         painted = true;
@@ -1320,7 +1465,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     } else if (r.known && r.type == RoundType::Idle) {
         // Owner, 2026-12-15: without an avatar the column breathes in the
         // device's own colours, as in standby (the caller draws it).
-        if (calm) *calm = true;
+        if (calm) *calm = !p.peopleOpen(now);
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
@@ -1344,9 +1489,13 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
                 // Before the first tap a start value shows steadily (link `start`).
                 uint8_t shown = val != kNoValue ? val : p.scaleStart();
                 if (shown != kNoValue && r.max >= r.min && shown >= r.min && shown <= r.max) {
+                    // An own value of an anonymous round: white, on the
+                    // column only while the player sets it.
+                    bool plain = r.anonymous && val != kNoValue;
                     uint8_t idx = (uint8_t)(shown - r.min);
-                    Rgb c = p.scaleColor(idx);
-                    renderScaleColumn(p, idx, c, scaleSelectLevel(p, now), rev, px);
+                    Rgb c = plain ? colorRgb(Color::White) : p.scaleColor(idx);
+                    renderScaleColumn(p, plain && !p.valueShown(now) ? kNoValue : idx, c,
+                                      scaleSelectLevel(p, now), rev, px, plain);
                     if (p.confirmed()) fillRing(kZones, px, c);
                 } else {
                     renderScaleColumn(p, kNoValue, {}, 0, rev, px);
@@ -1400,6 +1549,14 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
             default:
                 break;
         }
+    }
+
+    // Buzzer teilen: the ring belongs to the persons.
+    if (!anim.on && !locked && !p.lookShown() && !p.namingOpen(now) && r.known) {
+        if (p.sharing() && r.phase == Phase::Open)
+            renderShareRing(p, now, px);
+        else if (r.type == RoundType::Idle && !r.ended)
+            renderSharePeople(p, now, px);
     }
 
     // A flash over the whole device, not during the change animation.

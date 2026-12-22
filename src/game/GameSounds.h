@@ -111,6 +111,7 @@ class GameSounds {
     bool _confirmed = false;
     uint8_t _val = kNoValue;
     bool _locked = false;
+    uint8_t _person = 1;
     bool _answering = false;
     Participant::Outcome _outcome = Participant::Outcome::Unanswered;
     uint32_t _tickAt = 0;  // the next warning tick, 0 = none
@@ -156,7 +157,11 @@ class GameSounds {
         // Melden: called on sounds like the race turn.
         bool answering = p.answeringMe() || p.calledMe();
         bool hands = r.type == RoundType::Choice || r.raise;  // a raised hand locks like an answer
-        if (!anon && r.phase == Phase::Open) {
+        // Buzzer teilen: a turn passing on is no answer of the next person.
+        const uint8_t person = p.sharing() ? p.person() : 1;
+        const bool passed = person != _person;
+        _person = person;
+        if (!anon && !passed && r.phase == Phase::Open) {
             if (hands && confirmed && !_confirmed && val != kNoValue)
                 _play(sound::Cue::Lock);
             else if (r.type == RoundType::Scale && p.confirmEnter() && locked && !_locked)
