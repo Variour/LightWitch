@@ -130,7 +130,8 @@ On a [card with two parts](hub.md#sd-card-with-two-parts) `/technik` lies on the
 second part, so a laptop at the hub's USB drive does not see it. Read it with
 the card in a card reader on a computer that mounts the second part (Linux).
 "Ergebnisse löschen" ([Hand the kit on](hub.md#hand-the-kit-on)) deletes the
-files of every day.
+files of every day. To hand the last days on without the card reader, use
+"Diagnose speichern" ([Diagnosis](#diagnosis)).
 
 | Column | Meaning |
 |---|---|
@@ -246,6 +247,26 @@ provisional: every threshold in `src/fleet/Rest.h` is an estimate until
 recordings of real situations exist. Record them with
 [`test motion`](usb-link.md#motion-recording). It reads no sensor more often
 than before and sends no frame of its own.
+
+## Diagnosis
+
+"Diagnose speichern" ([hub.md](hub.md#save-a-diagnosis)) writes
+`/diagnose.txt` for whoever looks after the kit (`src/display/HubDiag.h`):
+UTF-8 with BOM, CRLF, on a card with two parts on the first one, which the
+laptop sees.
+
+| Part | What it holds |
+|---|---|
+| Hub | firmware, board, MAC, uptime, reset reason, free memory, battery, size and free space of the SD card, source of the clock, time zone, network id and channel |
+| Einstellungen | role, brightness, Ausrichtung, the standards for every device, Figuren, the settings line, how many WLANs are stored, automatic update |
+| Letzter Absturz des Hubs | reason, PC and backtrace with the time of the start after it, kept in NVS `hubdiag`/`crash` until the next one |
+| Geräte | per device number, name, MAC, board, firmware, state, battery, reception, error bits; other hubs without their name |
+| Ereignisse | the [event memories](#event-memory) the hub holds: fetched with "Ereignisse holen" or sent with the help key since its start |
+| Technisches Protokoll | the last three days and `ohne-datum.csv`, of each the header and the last 256 KB |
+
+The file takes no line from a session log. Of a marker (`marke`) only its
+number goes in, because the text beside it comes from the program on the
+cable. A device that plays anonymously is `anonym`, as in the log.
 
 ## Forecast per use case
 

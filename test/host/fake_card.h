@@ -49,7 +49,14 @@ class FakeFile {
         _at += n;
         return n;
     }
+    bool seek(uint32_t at) {
+        if (at > size()) return false;
+        _at = at;
+        return true;
+    }
     size_t write(const uint8_t* buf, size_t len) {
+        if (full && *full < len) return 0;
+        if (full) *full -= len;
         _nodes->at(_key).data.append((const char*)buf, len);
         return len;
     }
@@ -59,6 +66,8 @@ class FakeFile {
         return _path + "/" + _children[_child++].first;
     }
     void close() { _nodes = nullptr; }
+
+    size_t* full = nullptr;  // the bytes left on the card, nullptr: enough
 
    private:
     FakeNodes* _nodes = nullptr;
@@ -72,6 +81,8 @@ class FakeFs {
    public:
     FakeNodes nodes;
     bool readOnly = false;
+    bool small = false;  // room bytes are left
+    size_t room = 0;
 
     FakeFile open(const char* path, const char* mode, bool = false) {
         const std::string key = fakeKey(path);
@@ -84,7 +95,9 @@ class FakeFs {
         } else if (!key.empty() && !nodes.count(key)) {
             return FakeFile();
         }
-        return FakeFile(&nodes, path);
+        FakeFile f(&nodes, path);
+        if (small) f.full = &room;
+        return f;
     }
     bool exists(const char* path) { return fakeKey(path).empty() || nodes.count(fakeKey(path)); }
     bool mkdir(const char* path) {

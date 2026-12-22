@@ -126,6 +126,10 @@ class HubTrace {
         _a[a - _a].logged = true;
     }
 
+    // Answer i, i < kAnswers, for Diagnose speichern (loop task); nullptr
+    // when there is none.
+    const Answer* answer(uint8_t i) const { return i < kAnswers && _a[i].used ? &_a[i] : nullptr; }
+
     // ── For the sheet Ereignisse (UI task) ──────────────────────────────────
     enum class State : uint8_t {
         None,    // not asked yet

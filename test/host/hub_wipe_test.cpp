@@ -83,9 +83,13 @@ void results(bool two) {
     FakeFs& priv = two ? privPart : pub;
     catalog(pub);
     logs(pub, priv);
+    pub.put(display::store::kDiagnosis, "days of the technical log");
     Wipe w;
+    run(w, pub, nullptr, HubReset::None);
+    assert(pub.exists(display::store::kDiagnosis));
     run(w, pub, two ? &priv : nullptr, HubReset::Results);
     assert(w.state() == Wipe::State::Done && w.done() == w.total() && w.total() == 7);
+    assert(!pub.exists(display::store::kDiagnosis));
     for (FakeFs* f : {&pub, &priv}) {
         assert(!has(*f, "sitzungen") && !has(*f, "technik") && !has(*f, "ergebnisse"));
         assert(!has(*f, "protokoll.csv"));
