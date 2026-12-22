@@ -294,9 +294,47 @@ module a device has.
   and tells games through the Buzzer API what each player has.
 
 Messages of each module are listed in the registry. Every module message
-starts with its type byte, and `kind` is that type (37-67). A message fits
+starts with its type byte, and `kind` is that type (37-69). A message fits
 a sealed body (registry, "Sizes in 1.0"). A receiver takes a frame that is
 longer than the layout it knows and reads the fields it knows.
+
+### Event memory
+
+`FleetTrace` (type 69, `src/fleet/FleetFrames.h`) carries the
+[event memory](techlog.md#event-memory) of a buzzer to the hub, in parts of
+up to 220 bytes: on fleet op `trace` all of it, with a help mark the last
+60 s. A device sends it only then. Each part goes out twice, the parts
+150 ms apart, as a sealed frame with the flag `up`: relays pass it on without
+knowing it, so also relays with release 1.0.
+
+| Field | Bytes | |
+|---|---|---|
+| `type`, `proto` | 2 | 69, 1 |
+| `mac`, `number` | 8 | the device |
+| `id` | 1 | the same in every part of one answer |
+| `mark` | 1 | running number of the help mark, 0 = fetched |
+| `part`, `parts` | 2 | from 0 |
+| `now` | 4 | the device's clock when it sent this part |
+| `flags` | 1 | bit 0: this part holds the last panic |
+| `count` | 1 | entries (up to 25), or addresses of the backtrace (up to 24) |
+| entries | 8 each | `time << 5 \| kind`, `value`; a panic: time, PC, reason (48), backtrace (4 each) |
+
+Times count 0.1 s in 27 bits. `value` by kind:
+
+| Kind | Value |
+|---|---|
+| 1 start | the reset reason (`esp_reset_reason_t`) |
+| 2 crash | PC of the panic before this start |
+| 3 battery | lowest mV of the minute, percent << 16, bit 24 on USB power |
+| 4 parent | the last three bytes of its MAC, its RSSI << 24; 0 for none |
+| 5 radio | sends without an ACK, frames sent again << 8, RSSI of the parent << 16, channel << 24 |
+| 6 keys | presses per second, 4 bits each for up to 7 s, the seconds << 28 |
+| 7 orientation | 0 unknown, 1 upright, 2 sideways, 3 sideways left, 4 flat |
+| 8 rest state | as in `diag` ([registry](compatibility.md#fields-added-at-the-end-of-frames)) |
+| 9 help mark | its running number |
+
+While a device is in an anonymous round, or plays anonymously, it records
+and sends the kinds 1-5 only.
 
 ## Capabilities and equipment
 

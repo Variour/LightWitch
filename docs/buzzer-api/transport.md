@@ -51,7 +51,7 @@ connects late starts from the same picture as everybody else.
 
 | Role | May |
 |---|---|
-| `view` (default) | read the state and get every event: screens, monitors, logs |
+| `view` (default) | read the state, get every event and set a marker ([`marker.set`](commands.md#markerset)): screens, monitors, logs |
 | `control` | run the game: sessions, rounds, the simulator |
 
 One client controls the bridge at a time. A `hello` with role `control`

@@ -101,7 +101,7 @@ function plainAnswer(c, g) {
 // (`writes`: one list of commands per write) and answered by `answer(cmd)`:
 // a list of lines, null for no answer, undefined for the plain answer.
 // `push(...lines)` sends lines of the gateway's own.
-export function scripted({ hello = {}, replay = [NO_SESSION], answer = () => undefined } = {}) {
+export function scripted({ hello = {}, replay = [NO_SESSION], answer = () => undefined, diagnose = null } = {}) {
   const clock = new ManualClock();
   const g = { hello, replay };
   const transport = new Emitter();
@@ -119,7 +119,7 @@ export function scripted({ hello = {}, replay = [NO_SESSION], answer = () => und
       if (out?.length) push(...out);
     }
   };
-  const bridge = createBridge({ transport, clock });
+  const bridge = createBridge({ transport, clock, diagnose });
   const t = harness(bridge, clock);
   // Commands of the bridge after the hello, without pings.
   const sent = (ns, cmd) => writes.flat().filter((c) => c.ns === ns && (cmd === undefined || c.cmd === cmd));

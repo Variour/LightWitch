@@ -48,6 +48,7 @@ inline bool moduleOfType(uint8_t type, Module& out) {
         case 44:  // FleetStatus
         case 45:  // FleetCommand
         case 60:  // FleetInfo
+        case 69:  // FleetTrace
             out = Module::Fleet;
             return true;
         case 50:  // MeshBeacon
@@ -147,12 +148,14 @@ class Link {
     uint32_t otherNetAt() const { return _otherNetAt; }
 
     // A module message (type byte first) as a core frame into out
-    // (kFrameMax bytes). 0 when nothing may
+    // (kFrameMax bytes). flags: kUp or kDown for a message the relays send
+    // on whatever its kind. 0 when nothing may
     // go out: no key, epochs used up, not a buzzer-family type, too long.
-    size_t wrap(const uint8_t* msg, size_t len, uint8_t* out) {
+    size_t wrap(const uint8_t* msg, size_t len, uint8_t* out, uint8_t flags = 0) {
         Module m;
         if (len < 1 || !moduleOfType(msg[0], m)) return _refuse();
         Header h{};
+        h.flags = (uint8_t)(flags & (kUp | kDown));
         h.module = (uint8_t)m;
         h.major = kModuleMajor;
         h.kind = msg[0];

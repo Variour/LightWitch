@@ -96,6 +96,7 @@ class Bridge {
         uint8_t proto;
         uint8_t battery;
         int8_t rssi;
+        uint8_t rest;  // from the last status: fleet::Rest (provisional), 0 = unknown
         uint32_t fw;
         uint16_t lastRound;
         uint16_t lastSeq;
@@ -281,7 +282,8 @@ class Bridge {
     }
     // The hub's device list: each member's volume and brightness as its
     // status reports them (owner, 2026-12-17).
-    using SettingsFn = std::function<void(const uint8_t* mac, const fleet::SettingsReport& r)>;
+    using SettingsFn = std::function<void(const uint8_t* mac, const fleet::SettingsReport& r,
+                                          const fleet::DiagReport& diag)>;
     void setSettingsFn(SettingsFn f) { _settingsFn = f; }
 
     // ── Commands (fields already validated by the link) ──────────────────────
@@ -2087,7 +2089,7 @@ class Bridge {
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
         if (m.power.seq && _powerFn) _powerFn(m.mac, m.power, m.battery);
-        if (m.settings.flags && _settingsFn) _settingsFn(m.mac, m.settings);
+        if (m.settings.flags && _settingsFn) _settingsFn(m.mac, m.settings, m.diag);
         if (m.h.flags & (kByeOff | kByeLeave)) {
             _onBye(m);
             return;
@@ -2164,6 +2166,7 @@ class Bridge {
         dv.lastSeq = m.lastStateSeq;
         dv.lage = lage;
         dv.keymap = keymap;
+        dv.rest = fleet::diagRest(m.diag);
         dv.named = playsVisibly(m.flags);
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;

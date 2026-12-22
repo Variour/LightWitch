@@ -53,9 +53,8 @@ do not.
   "Melden" and "Help key"), `"multi"` for a list in `correct` (see
   "Several right answers"), `"pause"` for `game pause` (see "Pause"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
-  `"settings"`, `"poll"` and `"corrections"` in `caps` (see "`hub` (hub as
-  bridge)"). Every
-  gateway of release 1.0 lists all words but the hub's; a client
+  `"settings"`, `"poll"`, `"corrections"` and `"mark"` in `caps` (see "`hub` (hub as
+  bridge)"). Every gateway of release 1.0 lists all words but the hub's; a client
   checks only those. The reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
@@ -98,7 +97,8 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `no_sound` | `test sound` on a device without a piezo |
 | `no_readings` | `test hall-cal`: the sensor stopped delivering readings for 15 s |
 | `cal_incomplete` | `test hall-cal` `save` before `rest` and `pressed` were measured on this link |
-| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound` on a participant in a session |
+| `no_sensor` | `test motion` on a device without a motion sensor |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound/motion` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
@@ -188,6 +188,11 @@ orientation, and leave it out otherwise:
   status at once when it takes a new orientation and when its key mapping
   changes, so a `device` line follows right away.
 - `value`: `lage` is the key mapping the input was read in.
+
+A `device` line also carries `"rest"` after `lage` when the device reports
+its rest state (provisional, [Technical log](techlog.md#rest-state)):
+`still`, `restless`, `held`, `carried` or `face-down`. It is left out in an
+anonymous round.
 
 `{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer","belegung":"quer"}`
 
@@ -1929,13 +1934,14 @@ on `brightness`, `volume` and `op`.
   `equip` (`arg` the entry, 1 side keys; `value` 1 fitted, 0 not), `save`
   (`arg` power saving 0 off, 1 gentle, 2 strong), `join` (the device joins
   this bridge's session without a key press), `move` (as `join`, also from
-  another session, which it leaves first) or `forget` (the device deletes
-  its network key and restarts). `arg` 0-255 and `value` 0-65535, both
+  another session, which it leaves first), `forget` (the device deletes
+  its network key and restarts) or `trace` (the device sends its event
+  memory, see "`trace` event"). `arg` 0-255 and `value` 0-65535, both
   default 0. `targets`: up to 32 MACs, without it every device; `join`,
-  `move` and `forget` only with `targets`, `join` and `move` only in a
+  `move`, `forget` and `trace` only with `targets`, `join` and `move` only in a
   session (`no_session`). Also during a session. The bridge does not
   apply an op to itself. The devices answer every op but `reboot`, `join`,
-  `move` and `forget` with an `info` line.
+  `move`, `forget` and `trace` with an `info` line.
 
 ### `info` event
 
@@ -1986,6 +1992,28 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none. Take each number of a device once |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
+
+A device that reports them also has `rest` (its rest state, provisional, as
+in the `device` line, `null` when unknown), `failed` (sends without an ACK,
+0-65535, runs on past the end) and `switches` (parent changes, 0-255, runs
+on) between `help` and `rssi`.
+
+### `trace` event
+
+The [event memory](techlog.md#event-memory) of a device, after op `trace` or
+with a help mark, as the parts come in. Each part comes twice; take the first
+by `mac`, `id`, `part` and `from`. In a game session too.
+
+`{"ns":"fleet","ev":"trace","mac":"02:00:00:00:00:11","n":12,"id":5,"mark":3,"part":0,"parts":2,"now":61234,"from":0,"e":[[60630,4,3355460626],[60891,6,268435457]]}`
+
+| Field | Meaning |
+|---|---|
+| `id` | the same in every line of one answer |
+| `mark` | running number of the help mark, 0 when fetched |
+| `part`, `parts` | the radio frame, from 0 |
+| `now` | the device's clock in 0.1 s when it sent the part |
+| `from`, `e` | the entries of the part from this one on, up to 13 a line: time on the same clock, kind, value ([protocol.md](protocol.md#event-memory)) |
+| `crash` | in place of `from` and `e`, the last panic: `{"at":…,"pc":…,"reason":"…","bt":[…]}` |
 
 ### Error bits (`err`)
 
@@ -2110,7 +2138,30 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   with the gains reached; the device takes its own gains again
   (`kZoneGain` in `src/game/GameConfig.h`, where the values go for good).
   Refused on a participant in a session (`session_active`).
+- `motion`: see "Motion recording" below.
 - The link closing ends a running test.
+
+### Motion recording
+
+`test motion` records the raw readings of the motion sensor, to set the
+thresholds of the [rest state](techlog.md#rest-state) from real situations
+(LightWitch #601). Outside a session, on any device with the sensor:
+
+`{"ns":"test","cmd":"motion","id":16,"s":60,"tap":false}`
+
+`s`: how long, 1-300 s (default 60). `tap` true also counts knocks with the
+sensor's own detection, which runs it at 416 Hz for the recording. The device
+answers `{"ns":"test","ev":"motion","id":16,"ok":true,"s":60,"tap":false}`,
+then about twice a second a line with up to 13 readings at 26 Hz:
+
+`{"ns":"test","ev":"motion","mg":[[512,-3,12,998],[550,-2,12,1001]],"spread":4.1,"rest":"still","knocks":0}`
+
+`mg`: each reading as milliseconds since the start and X, Y, Z in mg on the
+board's axes. `spread` (mg) and `rest` are what the detector makes of them,
+`knocks` counts since the start. At the end, or on
+`{"ns":"test","cmd":"motion-end","id":17}`, comes
+`{"ns":"test","ev":"motion-end","ok":true,"samples":1560,"knocks":0}`. Keep
+sending `link ping` during the recording, as on any open link.
 
 ## `hub` (hub as bridge)
 
@@ -2127,6 +2178,7 @@ group picked at the hub.
 | `{"ns":"hub","cmd":"correct","id":9,"round":51230,"correct":[1,3]}` | `{"ns":"hub","ev":"correct","id":9,"round":51230,"correct":[1,3]}` |
 | `{"ns":"hub","cmd":"correct","id":10,"round":51231,"n":7,"verdict":"right"}` | `{"ns":"hub","ev":"correct","id":10,"round":51231,"n":7,"verdict":"right"}` |
 | `{"ns":"hub","cmd":"strike","id":11,"round":51230,"on":true}` | `{"ns":"hub","ev":"strike","id":11,"round":51230,"on":true}` |
+| `{"ns":"hub","cmd":"mark","id":12,"seq":3,"label":"test-3"}` | `{"ns":"hub","ev":"mark","id":12,"seq":3}` |
 | `{"ns":"hub","cmd":"group","id":2}` | `{"ns":"hub","ev":"group","id":2,"name":"Schule/5A"}` |
 
 - `question`: send it right before or after the `game round` of that round,
@@ -2158,6 +2210,10 @@ group picked at the hub.
   keeps the newest 24 and forgets them on a restart), it is one of another
   kind, or it is struck. A hub lists `"corrections"` in `caps` of its reply
   to `link hello`.
+- `mark`: a marker of the client for the hub's [technical log](techlog.md)
+  (row `marke`, "Marke Nr. 3 vom Programm: test-3"). `seq` 1-255 is the
+  client's running number, `label` optional, 1-23 letters, digits, `.`, `_`
+  or `-`. A hub lists `"mark"` in `caps`.
 - `group`: the level picked at the hub as a path below `/gruppen` on the
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level

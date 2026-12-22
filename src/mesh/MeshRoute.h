@@ -143,10 +143,12 @@ struct __attribute__((packed)) FleetUpMsg {
     int8_t rssi;                   // the status as the origin's parent received it
     fleet::FleetStatusMsg status;  // the status as the device sent it
 };
-static_assert(sizeof(FleetUpMsg) == 48, "FleetUpMsg layout");
+static_assert(sizeof(FleetUpMsg) == 52, "FleetUpMsg layout");
 // What comes before the status; the status is as long as the device sent it.
 static constexpr size_t kFleetUpHeadLen = offsetof(FleetUpMsg, status);
-static_assert(kFleetUpHeadLen + fleet::kStatusLen10 == 46, "FleetUpMsg of protocol 1.0");
+// The length in 1.0, taken from here on.
+static constexpr size_t kFleetUpMin = kFleetUpHeadLen + fleet::kStatusLen10;
+static_assert(kFleetUpMin == 46, "FleetUpMsg of protocol 1.0");
 static_assert(sizeof(fleet::FleetCommandMsg) <= game::kMaxFrameLen,
               "the receive ring holds every fleet command");
 
@@ -160,8 +162,7 @@ inline bool meshFrameLenOk(const uint8_t* d, size_t len) {
         case kMsgTopo:
             return len >= sizeof(TopoMsg);
         case kMsgFleetUp:
-            return len >= kFleetUpHeadLen + fleet::kStatusLen10 &&
-                   d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
+            return len >= kFleetUpMin && d[offsetof(FleetUpMsg, status)] == fleet::kMsgFleetStatus;
         case kMsgTrace:
             return len >= sizeof(TraceMsg);
         default:
@@ -792,7 +793,11 @@ class Router {
         if ((h.flags & core::kUp) && !isRoot() && _forwardsUp(r)) {
             _relayed++;
             _act(Act::FwdUp, now);
-            if (!_io.pass(h, r.data, r.len, _nb[_parent].mac)) _io.pass(h, r.data, r.len, nullptr);
+            const uint8_t* mac = _nb[_parent].mac;
+            if (_pendCount < kPendingSlots && _io.pass(h, r.data, r.len, mac))
+                _pend(mac, nullptr, 0);  // its send result belongs to no other frame
+            else
+                _io.pass(h, r.data, r.len, nullptr);
         }
     }
 
@@ -1032,11 +1037,17 @@ class Router {
             _bcast(d, len);
             return;
         }
+        _pend(mac, d, len);
+    }
+
+    // A unicast waiting for its send result; len 0: a passed core frame,
+    // without a broadcast in its place.
+    void _pend(const uint8_t* mac, const uint8_t* d, size_t len) {
         Pending& p = _pending[(_pendHead + _pendCount) % kPendingSlots];
         p.used = true;
         memcpy(p.mac, mac, 6);
         p.len = (uint8_t)len;
-        memcpy(p.data, d, len);
+        if (len) memcpy(p.data, d, len);
         _pendCount++;
     }
 
@@ -1068,7 +1079,7 @@ class Router {
                 n->penaltyUntil = _now + kAckPenaltyMs;
             }
             // Fallback: as a broadcast, for the root or the parent to hear.
-            _bcast(p.data, p.len);
+            if (p.len) _bcast(p.data, p.len);
         }
     }
 

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../config/CapWords.h"
+#include "../fleet/DiagReport.h"
 #include "../fleet/SettingsReport.h"
 #include "../power/PowerReport.h"
 #include "../sound/Cues.h"
@@ -232,8 +233,11 @@ struct __attribute__((packed)) QuizStatusMsg {
     // Volume and brightness as the device keeps them
     // (fleet/SettingsReport.h); R2 changes the brightness in a session.
     fleet::SettingsReport settings;
+    // After 1.0, always the last field: rest state and radio counters.
+    fleet::DiagReport diag;
 };
-static_assert(sizeof(QuizStatusMsg) == 63, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 67, "QuizStatusMsg layout");
+static constexpr size_t kQuizStatusMin = 63;  // the length in 1.0, taken from here on
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -983,7 +987,7 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         case kMsgQuizReport:
             return sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return sizeof(QuizStatusMsg);
+            return kQuizStatusMin;
         case kMsgQuizAdmit:
             return sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:
@@ -1086,13 +1090,14 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
 
 // Copies the known part of a validated frame into its struct; the tail of
 // QuizStateMsg.echo past echoCount, of QuizMarksMsg.mark and of
-// QuizKeysMsg.keys past count stays zero. Returns false if the frame is not
-// of type T's kind.
+// QuizKeysMsg.keys past count stays zero, and what a QuizStatus of 1.0 does
+// not have yet. Returns false if the frame is not of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len)) return false;
     size_t need = quizFrameNeed(d, len);
     if (need > sizeof(T)) return false;
+    if (type == kMsgQuizStatus) need = len < sizeof(T) ? len : sizeof(T);
     memset(&out, 0, sizeof(T));
     memcpy(&out, d, need);
     return true;

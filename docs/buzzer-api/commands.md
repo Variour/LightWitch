@@ -10,7 +10,7 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
-The API has 32 commands: one per subject, and one `*.set` per subject
+The API has 33 commands: one per subject, and one `*.set` per subject
 that takes every field it changes in one go.
 
 | Subject | Commands |
@@ -21,7 +21,7 @@ that takes every field it changes in one go.
 | rounds | [`round.start`](#roundstart), [`round.set`](#roundset), [`round.correct`](#roundcorrect), [`round.strike`](#roundstrike) |
 | light and sound | [`show`](#show), [`sound.play`](#soundplay) |
 | direct mode | [`direct.set`](#directset) |
-| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest) |
+| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest), [`marker.set`](#markerset) |
 | network | [`network.offer`](#network), [`network.pair`](#network) |
 | hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings) |
 | breakouts | [`breakout.set`](#breakoutset), [`breakout.end`](#breakoutend), [`breakout.report`](#breakoutreport) |
@@ -366,6 +366,19 @@ LEDs ([mesh-routing.md](../mesh-routing.md)). `mode` `tree` (default),
 the gateway's table of the devices comes as
 [`device.changed`](events.md#devicechanged) with `mesh`. The gateway
 refuses it while another main hub is in reach (`hub_role`).
+
+### `marker.set`
+
+`{label}`: notes this moment, for a test run or when something went wrong.
+Every client may send it, also with the role `view` and over HTTP while
+another client controls the bridge.
+The marker gets the next running number (1-255, then 1 again) and goes into
+the [diagnostic file](diagnose.md) of the bridge and, with the gateway
+feature `mark`, into the hub's [technical log](../techlog.md). `label` is
+optional: 1-23 letters, digits, `.`, `_` or `-`, such as `test-3`; put no
+names of people in it. Reply `{seq, file, hub}`: the number, and whether
+the file and the hub took it. `unsupported` when the bridge writes no file
+and no such hub is on the cable.
 
 ## Network
 

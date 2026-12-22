@@ -31,6 +31,7 @@
 #include "led/LampDriver.h"
 #include "led/Ws2801Driver.h"
 #include "led/Ws2812bDriver.h"
+#include "logging/Crash.h"
 #include "logging/Logger.h"
 #include "mesh/ChannelManager.h"
 #include "mesh/HubWifi.h"
@@ -83,6 +84,7 @@
 #include "display/HubQuiz.h"
 #include "display/HubSync.h"
 #include "display/HubTechLog.h"
+#include "display/HubTrace.h"
 #include "display/HubUi.h"
 #include "display/HubView.h"
 #include "display/HubWipe.h"
@@ -92,16 +94,16 @@ static display::HubUi hubUi;
 static display::HubView hubView;
 static display::HubDevices hubDevices;
 static display::HubGame hubGame;
-static display::HubSync* hubSync = nullptr;      // makeLarge(); several hubs
-static display::HubQuiz* hubQuiz = nullptr;      // makeLarge()
-static display::HubLog* hubLog = nullptr;        // makeLarge()
+static display::HubSync* hubSync = nullptr;        // makeLarge(); several hubs
+static display::HubQuiz* hubQuiz = nullptr;        // makeLarge()
+static display::HubLog* hubLog = nullptr;          // makeLarge()
 static display::HubLogBook* hubLogBook = nullptr;  // makeLarge()
 static display::HubRounds* hubRounds = nullptr;    // makeLarge()
-static display::HubGroups* hubGroups = nullptr;  // makeLarge()
-static display::HubLink* hubLink = nullptr;      // makeLarge()
-static display::HubLook* hubLook = nullptr;      // makeLarge()
-static display::HubWlanJob* hubWlan = nullptr;   // makeLarge(); the sheet WLAN
-static meshnet::LinkChain hubLinkChain;          // hub, then fleet and mesh
+static display::HubGroups* hubGroups = nullptr;    // makeLarge()
+static display::HubLink* hubLink = nullptr;        // makeLarge()
+static display::HubLook* hubLook = nullptr;        // makeLarge()
+static display::HubWlanJob* hubWlan = nullptr;     // makeLarge(); the sheet WLAN
+static meshnet::LinkChain hubLinkChain;            // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
 static uint16_t hubLookGen = 0xFFFF;  // look whose figures the game has
@@ -114,8 +116,12 @@ static HubWipe* hubWipe = nullptr;
 static uint32_t hubFactoryAt = 0;                // Werkseinstellung: the restart, 0 = none
 static constexpr uint32_t kHubFactoryMs = 2500;  // the screen says so for this long
 static constexpr uint32_t kHubWipeSliceMs = 15;  // of a loop for the job's steps
-// The last panic over the restart, for the technical log (HubCrash.h).
-RTC_NOINIT_ATTR display::HubCrash display::hubCrash;
+// The buzzers' event memory as they send it (docs/techlog.md), makeLarge().
+static display::HubTrace* hubTrace = nullptr;
+#endif
+#if FEATURE_GAME
+// The last panic over the restart (src/logging/Crash.h).
+RTC_NOINIT_ATTR crash::Record crash::last;
 #endif
 #include "storage/UsbDrive.h"
 #if FEATURE_USB_DRIVE
@@ -968,8 +974,8 @@ void setup() {
 #endif
     Serial.begin(115200);
     Logger::addSink(serialSink);
-#if FEATURE_DISPLAY
-    display::hubCrashBegin();
+#if FEATURE_GAME
+    crash::begin();
 #endif
 
     if (!LittleFS.begin(true, "/littlefs", 10, "littlefs")) {
@@ -1302,7 +1308,9 @@ void setup() {
     // router passes fleet frames on (src/mesh/MeshRoute.h).
     mesh.setOnFleetFrame([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
         fleetManager.onFrame(mac, data, len, rssi);
-        meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
+        // A FleetTrace goes on as a core frame with up (setOnPass).
+        if (data[0] != fleet::kMsgFleetTrace)
+            meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
     });
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.begin();
@@ -1378,6 +1386,16 @@ void setup() {
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
     fio.meshHops = []() { return meshRouter->hops(); };
+    fio.radioFacts = []() {
+        FleetManager::Io::RadioFacts f;
+        if (const meshnet::Router::Neighbor* p = meshRouter->parent()) {
+            f.parent = p->mac;
+            f.rssi = p->rssi;
+        }
+        f.failed = meshRouter->failedCount();
+        f.switches = meshRouter->switchCount();
+        return f;
+    };
     fio.ledOutput = []() -> const char* {
         const LightHardwareConfig& l = Config::get().lights[0];
         if (!_leds[0] || l.ledType == LedType::WS2801) return nullptr;
@@ -1528,6 +1546,7 @@ void setup() {
     });
     gameSession.setPowerFn([]() { return fleetManager.powerReport(millis()); });
     gameSession.setSettingsFn([]() { return fleetManager.settingsReport(); });
+    gameSession.setDiagFn([]() { return fleetManager.diagReport(); });
     gameSession.setCalmFn(
         [](uint32_t now, fleet::RgbFine* px) { fleetManager.calmFrame(now, px); });
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
@@ -1562,7 +1581,12 @@ void setup() {
         hubLog = makeLarge<display::HubLog>();
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups, hubLogBook);
         hubTechLog = makeLarge<display::HubTechLog>();
-        hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter);
+        hubTrace = makeLarge<display::HubTrace>();
+        if (hubTrace)
+            fleetManager.setTraceListener([](const uint8_t* m, const fleet::FleetTraceMsg& t,
+                                             uint32_t now) { hubTrace->onPart(m, t, now); });
+        hubDevices.setTrace(hubTrace);
+        hubTechLog->begin([]() { return _sdCard.fs(); }, meshRouter, hubTrace);
         hubWipe = makeLarge<HubWipe>();
         hubWipe->begin(heap_caps_malloc(HubWipe::kBytes, MALLOC_CAP_SPIRAM));
         // Members' battery reports and press latency for the technical log.
@@ -1571,9 +1595,10 @@ void setup() {
                 hubDevices.energy().feed(m, r, pct, millis());
             },
             [](const uint8_t* m, uint32_t ms) { hubDevices.energy().latency(m, ms); });
-        gameSession.bridgeMut().setSettingsFn([](const uint8_t* m, const fleet::SettingsReport& r) {
-            hubDevices.noteSettings(m, r);
-        });
+        gameSession.bridgeMut().setSettingsFn(
+            [](const uint8_t* m, const fleet::SettingsReport& r, const fleet::DiagReport& diag) {
+                hubDevices.noteSettings(m, r, diag);
+            });
         hubQuiz = makeLarge<display::HubQuiz>();
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
@@ -1583,7 +1608,9 @@ void setup() {
                           [](const display::PastRound& r, display::LogFix::What what,
                              display::HubSrc src) { hubLog->correct(r, what, src, hubView); });
         hubLink = makeLarge<display::HubLink>();
-        hubLink->begin(hubQuiz, hubGroups);
+        hubLink->begin(hubQuiz, hubGroups, [](uint8_t seq, const char* label) {
+            hubTechLog->mark(seq, label, millis());
+        });
         hubLink->setCorrections(
             {[](uint16_t round, uint8_t mask, uint32_t now) {
                  return hubGame.programCorrect(round, mask, now);
@@ -1646,6 +1673,7 @@ void setup() {
     }
     hubUi.begin();
     hubUi.setMesh(meshRouter);
+    hubUi.setTrace(hubTrace);
     hubUi.setLook(hubLook);
     // The SD card after the display: on the C5 hub both share the SPI bus,
     // and the display's chip select is high from here on. Then a firmware

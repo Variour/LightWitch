@@ -14,6 +14,10 @@ node bin/buzzer-bridge.js                 # the gateway on USB
 Open `http://127.0.0.1:8737/` for the playground. Options:
 `node bin/buzzer-bridge.js --help`.
 
+`--diagnose DIR` writes a file per run with what the gateway and the
+buzzers did, without names and answers, see
+[Diagnostic file](../../docs/buzzer-api/diagnose.md).
+
 | Command | What it does |
 |---|---|
 | `npm test` | bridge, simulator and server tests |
@@ -22,6 +26,6 @@ The website ([`tools/website`](../website/)) publishes the API docs, this
 playground and the bridge as a download.
 
 `src/core` and `src/sim` run in Node and in the browser; `src/node` holds the
-serial port and the HTTP/WebSocket server.
+serial port, the HTTP/WebSocket server and the diagnostic file.
 
 The quiz (rounds, slides, scoring) lives in the BuzzerQuiz repository.

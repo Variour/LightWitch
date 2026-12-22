@@ -471,6 +471,16 @@ class Link : public Bridge::Listener {
             out[0] = 0;
     }
 
+    // `,"rest":"held"` when the device reports a rest state (provisional),
+    // else empty. out: 24 bytes.
+    static void _restPart(char* out, uint8_t rest) {
+        const char* name = fleet::restName(rest);
+        if (name)
+            snprintf(out, 24, ",\"rest\":\"%s\"", name);
+        else
+            out[0] = 0;
+    }
+
     // `,"mark":["red"]` or, for two colours, `,"mark":["red","blue"]`; empty
     // for kNoMark.
     static void _markPart(char* out, uint8_t m) {
@@ -803,10 +813,12 @@ class Link : public Bridge::Listener {
             uint16_t n = _cursor;
             const Bridge::Device* dv = _bridge->device(n);
             if (dv->dirtyDevice) {
-                char mac[18], bat[8], lage[24], keymap[32], avatar[16], ident[kIdentPartMax];
+                char mac[18], bat[8], lage[24], rest[24], keymap[32], avatar[16],
+                    ident[kIdentPartMax];
                 formatMac(dv->mac, mac);
                 _numOrNull(bat, dv->battery != kNoBattery, dv->battery);
                 _lagePart(lage, dv->lage);
+                _restPart(rest, dv->rest);
                 _keymapPart(keymap, dv->keymap);
                 if (dv->avatar)
                     snprintf(avatar, sizeof(avatar), ",\"avatar\":%u", dv->avatar);
@@ -818,10 +830,10 @@ class Link : public Bridge::Listener {
                              "{\"ns\":\"game\",\"ev\":\"device\",\"n\":%u,\"mac\":\"%s\","
                              "\"fw\":\"%08lx\",\"proto\":%u,\"bat\":%s,\"chg\":%s,"
                              "\"rssi\":%d,\"round\":%u,\"seq\":%u,\"named\":%s,"
-                             "\"chosen\":%s%s%s%s%s%s%s%s}\n",
+                             "\"chosen\":%s%s%s%s%s%s%s%s%s}\n",
                              n, mac, (unsigned long)dv->fw, dv->proto, bat, _b(dv->charging),
                              dv->rssi, dv->lastRound, dv->lastSeq, _b(dv->named), _b(dv->chosen),
-                             lage, keymap, dv->teacher ? ",\"teacher\":true" : "",
+                             lage, rest, keymap, dv->teacher ? ",\"teacher\":true" : "",
                              dv->operates ? ",\"operator\":true" : "",
                              dv->kid ? ",\"kid\":true" : "", avatar, ident);
                 if (!_write(line, len)) return false;

@@ -96,8 +96,8 @@ also send presses, so a game that does not read travel uses them like
 
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
-words without a mark; only hubs name `hub`, `settings`, `poll` and
-`corrections`, so clients check those. A feature added after 1.0 gets a new word here.
+words without a mark; only hubs name `hub`, `settings`, `poll`,
+`corrections` and `mark`, so clients check those. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -116,6 +116,7 @@ words without a mark; only hubs name `hub`, `settings`, `poll` and
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 | `corrections` | hubs only: `hub correct` and `hub strike` for an earlier round of the session (after 1.0) | #589 |
+| `mark` | hubs only: `hub mark`, a program's marker in the technical log (after 1.0) | #604 |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
@@ -168,6 +169,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 66 | `HubSync` | hub | #541 | quiz |
 | 67 | `QuizPalette` | quiz | #609 | quiz |
 | 68 | `QuizKeyColors` | quiz | #645 | quiz |
+| 69 | `FleetTrace`, after 1.0 (#602) | fleet | | |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
@@ -202,12 +204,19 @@ with frame, field, bytes, minimum length and PR.
 |---|---|---|---|---|
 | 44 `FleetStatus` | `wifiTag`: the WiFi list the device stores. 0 none, 1-127 one typed in (a checksum of the names, never of a password), 128-255 the `tag` of a list from a hub ([protocol.md](protocol.md), "WiFi list for every device") | 1 | 36 | #585 |
 | 44 `FleetStatus` | `wifiState`: how its last try to join ended. 0 not tried with this list, 1 connected, 2 no stored network found, 3 refused, 4 found on 5 GHz only (kept free, no firmware reports it yet) | 1 | 36 | #585 |
-| 52 `MeshFleetUp` | the same two, as part of the `FleetStatus` | 2 | 46 | #585 |
+| 44 `FleetStatus` | `diag` ([radio counters and rest state](techlog.md#radio-counters)), behind `wifiState` | 4 | 36 | #601, #602 |
+| 52 `MeshFleetUp` | the same three, as part of the `FleetStatus` | 6 | 46 | #585, #601, #602 |
+| 40 `QuizStatus` | `diag` | 4 | 63 | #601, #602 |
 | 66 `HubSync` state | `hold` and `pause`, for the Pausenblatt of a Tutor-Hub | 142-143 | 142 | |
 | 66 `HubSync` state | `verdicts` (the Urteile of the running Schnellrunde, 2 bits per place of its order), `fixRound` (the earlier round corrected last, 0 = none), `fixRights` (its right answers, bit 7: struck), `fixVerdicts` (its Urteile) | 144-150, now 151 | 142 | #589 |
 
 A parent with an older firmware passes a `FleetStatus` on without the added
 fields. The hub then keeps the last values it heard from the device.
+
+`diag` is `state` (bits 0-3 the rest state, 0 unknown, 1 still, 2 restless,
+3 held, 4 carried, 5 face down; bit 7: the fields are reported), `switches`
+(parent changes, 8 bits) and `failed` (sends without an ACK, 16 bits); both
+counters run on past their end.
 
 ### Actions of a Tutor-Hub
 
@@ -337,6 +346,7 @@ it; the bridge in `tools/buzzer-bridge` does the same.
 | 19 | `save` | #544 |
 | 20 | `move` (join from another session of the network) | #565 |
 | 21 | `forget` (give up the network key, listed devices only) | #565 |
+| 23 | `trace` (send the [event memory](protocol.md#event-memory), listed devices only), after 1.0 | #602 |
 
 ## Core 1 modules
 

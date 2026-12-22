@@ -148,7 +148,7 @@ void framesWithAndWithout() {
     memcpy(q, &qs, sizeof(qs));
     game::QuizStatusMsg qb{};
     assert(game::quizFrameLenOk(q, sizeof(qs)));
-    assert(!game::quizFrameLenOk(q, sizeof(qs) - 1));
+    assert(!game::quizFrameLenOk(q, game::kQuizStatusMin - 1));
     assert(!game::decodeFrame(q, offsetof(game::QuizStatusMsg, power), game::kMsgQuizStatus, qb));
     assert(game::decodeFrame(q, sizeof(qs), game::kMsgQuizStatus, qb));
     assert(qb.battery == 55);
