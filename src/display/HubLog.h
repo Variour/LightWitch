@@ -6,6 +6,7 @@
 
 #include "../logging/Logger.h"
 #include "../timesync/TimeSync.h"
+#include "HubEnd.h"
 #include "HubGroups.h"
 #include "HubLogBook.h"
 #include "HubStore.h"
@@ -136,6 +137,16 @@ class HubLog {
         return true;
     }
 
+    // The running session's protokoll.csv, false while it has none.
+    bool logPath(char* out, size_t len) const {
+        if (!_on || !_name[0]) return false;
+        store::sessionFile(_dir, _name, store::kLog, out, len);
+        return true;
+    }
+
+    // The session that ended last, for "Sitzung beendet" (HubEnd).
+    const LogEnd& ended() const { return _ended; }
+
    private:
     static constexpr const char* kNvs = "hublog";
     static constexpr uint32_t kSettleMs = 60000;  // closed without a result: write
@@ -226,6 +237,8 @@ class HubLog {
     bool _failed = false;   // failed()
     bool _remount = false;  // takeRemount()
     uint32_t _failedAt = 0;
+    bool _resumed = false;  // the hub restarted in the session
+    LogEnd _ended;
     Rec _rec = {};
     char _line[2400];
     // Ergebnis and Richtig of the row being written, and of the round's
@@ -250,7 +263,8 @@ class HubLog {
         _fixCount = 0;
         _failed = false;
         _groupGen = _groups ? _groups->generation() : 0;
-        if (v.sessionId == _storedSession) {
+        _resumed = v.sessionId == _storedSession;
+        if (_resumed) {
             // The same session after a restart: same file, counts go on.
             Logger::i("[log] session %u continues in %s", v.sessionId, _name);
             return;
@@ -275,6 +289,14 @@ class HubLog {
         _finishRound(now);
         _writeFixes(now, true);
         _rename();
+        _ended = LogEnd{};
+        _ended.seconds = _elapsedS(now);
+        _ended.members = _members;
+        _ended.rounds = _rounds;
+        _ended.failed = _failed;
+        _ended.resumed = _resumed;
+        HubGroups::levelOf(_dir, _ended.level, sizeof(_ended.level));
+        strlcpy(_ended.name, _name, sizeof(_ended.name));
         _on = false;
         _storedSession = 0;
         Preferences p;

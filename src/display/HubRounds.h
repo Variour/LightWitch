@@ -153,6 +153,13 @@ class HubRounds {
     void track(const HubView& v) {
         if (!v.session || v.sessionId != _session) {
             if (_count) _gen++;
+            // The rounds of the session that ended stay to look at.
+            if (v.session) {
+                _kept = 0;
+                _dropped = 0;
+            } else if (_count) {
+                _kept = _count;
+            }
             _count = 0;
             _fixes = 0;
             _live = 0;
@@ -187,7 +194,10 @@ class HubRounds {
             if (memcmp(&p, &_r[at], sizeof(p)) == 0) return;
             _r[at] = p;
         } else {
-            if (_count == kMax) _remove(0);
+            if (_count == kMax) {
+                _remove(0);
+                _dropped++;
+            }
             memset(_value[_count], game::kNoValue, kValues);
             _r[_count++] = p;
         }
@@ -196,6 +206,10 @@ class HubRounds {
 
     const PastRound* rounds() const { return _r; }
     uint8_t count() const { return _count; }
+    // After the session, until the next one: its rounds still in rounds(),
+    // and how many it had ("Sitzung beendet", HubEnd).
+    uint8_t kept() const { return _kept; }
+    uint16_t total() const { return (uint16_t)(_dropped + (_count ? _count : _kept)); }
     // Changes with every change of the list.
     uint16_t gen() const { return _gen; }
     const PastRound* find(uint16_t round) const {
@@ -275,6 +289,8 @@ class HubRounds {
 
     PastRound _r[kMax] = {};
     uint8_t _count = 0;
+    uint8_t _kept = 0;
+    uint16_t _dropped = 0;  // the session's first ones, the list was full
     uint16_t _gen = 0;
     uint16_t _session = 0;
     uint16_t _live = 0;  // the round tracked now

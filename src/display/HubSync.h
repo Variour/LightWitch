@@ -251,6 +251,7 @@ class HubSync {
             case HubCmd::Kind::LogOpen:
             case HubCmd::Kind::LogCorrect:
             case HubCmd::Kind::LogStrike:
+            case HubCmd::Kind::LogRound:
             case HubCmd::Kind::Avatars:
             case HubCmd::Kind::UpdateAll:
             case HubCmd::Kind::RoomColor:
@@ -417,6 +418,7 @@ class HubSync {
         v.mainHeard = false;
         v.mainName[0] = 0;
         v.mainConsole = false;
+        v.mainEnded = false;
         v.otherMain = false;
         v.otherName[0] = 0;
         v.tutors = 0;
@@ -454,8 +456,11 @@ class HubSync {
         for (uint8_t i = 0; i < v.roomCount; i++)
             v.rooms[i].followed = memcmp(v.rooms[i].mac, m->mac, 6) == 0;
         if (!_mirror(now)) {
-            // Its own session never runs on a tutor hub: show none.
+            // Its own session never runs on a tutor hub: show none. The main
+            // hub still heard without a session: the one shown here ended.
             v.session = false;
+            v.mainEnded =
+                _stAt && _st.s.session && !m->session && memcmp(_st.s.hub, m->mac, 6) == 0;
             _markElsewhere(v, now);
             return;
         }

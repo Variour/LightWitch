@@ -166,19 +166,12 @@ inline uint8_t rights(const char* s) {
     return mask;
 }
 
-// The column Richtig for a mask; one answer of a question from the catalog
-// with its text from the column Antworten ("Hoch: Text | Rechts: Text").
-inline void rightText(uint8_t mask, const char* answers, char* out, size_t cap) {
-    size_t at = 0;
-    out[0] = 0;
-    for (uint8_t v = 1; v <= 5; v++) {
-        if (!(mask & (1u << (v - 1)))) continue;
-        const int n = snprintf(out + at, cap - at, "%s%s", at ? "+" : "", logAnswer(v));
-        if (n > 0 && at + (size_t)n < cap) at += (size_t)n;
-    }
-    if (game::maskCount(mask) != 1) return;
-    const size_t n = strlen(out);
-    for (const char* s = answers; s && *s;) {
+// The part "Hoch: Text" of one answer in a column Antworten ("Hoch: Text |
+// Rechts: Text"); returns its length, 0 = there is none.
+inline size_t answerPart(const char* answers, uint8_t value, const char*& part) {
+    const char* name = logAnswer(value);
+    const size_t n = strlen(name);
+    for (const char* s = answers; n && s && *s;) {
         const char* end = strstr(s, " | ");
         // A text may hold the separator itself: the next answer starts
         // with a direction.
@@ -191,16 +184,35 @@ inline void rightText(uint8_t mask, const char* answers, char* out, size_t cap) 
             if (next) break;
             end = strstr(end + 3, " | ");
         }
-        if (strncmp(s, out, n) == 0 && s[n] == ':') {
-            size_t l = end ? (size_t)(end - s) : strlen(s);
-            if (l >= cap) l = cap - 1;
-            memmove(out, s, l);
-            out[l] = 0;
-            return;
+        if (strncmp(s, name, n) == 0 && s[n] == ':') {
+            part = s;
+            return end ? (size_t)(end - s) : strlen(s);
         }
-        if (!end) return;
+        if (!end) return 0;
         s = end + 3;
     }
+    return 0;
+}
+
+// The column Richtig for a mask; one answer of a question from the catalog
+// with its text from the column Antworten.
+inline void rightText(uint8_t mask, const char* answers, char* out, size_t cap) {
+    size_t at = 0;
+    uint8_t one = 0;
+    out[0] = 0;
+    for (uint8_t v = 1; v <= 5; v++) {
+        if (!(mask & (1u << (v - 1)))) continue;
+        one = v;
+        const int n = snprintf(out + at, cap - at, "%s%s", at ? "+" : "", logAnswer(v));
+        if (n > 0 && at + (size_t)n < cap) at += (size_t)n;
+    }
+    if (game::maskCount(mask) != 1) return;
+    const char* part = nullptr;
+    size_t l = answerPart(answers, one, part);
+    if (!l) return;
+    if (l >= cap) l = cap - 1;
+    memmove(out, part, l);
+    out[l] = 0;
 }
 
 }  // namespace logrows
@@ -251,6 +263,36 @@ inline void roundFromRow(const LogRow& row, PastRound& p) {
                         : p.type == game::RoundType::Race || p.type == game::RoundType::Idle
                             ? result
                             : "");
+}
+
+// A round's texts in full, read from the log for its result on the screen
+// (HubLogBook::readDetail): what PastRound has no room for.
+struct RoundDetail {
+    bool saved;    // of the saved session opened, else of the running one
+    uint16_t key;  // its index there, else the round's id
+    char question[204];
+    char answer[5][84];  // by answer value 1-5
+    char result[400];    // the column Ergebnis
+};
+
+inline void detailFromRow(const LogRow& row, RoundDetail& d) {
+    HubRounds::copyText(d.question, sizeof(d.question), row.get(LogCol::Question));
+    HubRounds::copyText(d.result, sizeof(d.result), row.get(LogCol::Result));
+    for (uint8_t v = 1; v <= 5; v++) {
+        char* out = d.answer[v - 1];
+        const char* part = nullptr;
+        const size_t name = strlen(logAnswer(v)) + 1;  // "Hoch:"
+        size_t l = logrows::answerPart(row.get(LogCol::Answers), v, part);
+        out[0] = 0;
+        if (l <= name) continue;
+        part += name, l -= name;
+        while (l && *part == ' ') part++, l--;
+        if (l >= sizeof(d.answer[0])) l = sizeof(d.answer[0]) - 1;
+        // Never inside an UTF-8 character.
+        while (l && ((uint8_t)part[l] & 0xC0) == 0x80) l--;
+        memcpy(out, part, l);
+        out[l] = 0;
+    }
 }
 
 // The row a correction appends, from the last row of its round. row is

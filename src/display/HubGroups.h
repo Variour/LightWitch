@@ -254,6 +254,16 @@ class HubGroups {
             out[0] = 0;
     }
 
+    // The level whose session folders lie in `dir`: "/gruppen/Schule/5A/sitzungen"
+    // is "Schule/5A", "/sitzungen" the top level.
+    static void levelOf(const char* dir, char* out, size_t len) {
+        const size_t root = strlen(kRoot);
+        const char* end = strrchr(dir, '/');
+        out[0] = 0;
+        if (strncmp(dir, kRoot, root) != 0 || dir[root] != '/' || !end || end <= dir + root) return;
+        snprintf(out, len, "%.*s", (int)(end - (dir + root + 1)), dir + root + 1);
+    }
+
     // Calls fn(level) for the current level and every level above it, top
     // level first.
     template <typename Fn>

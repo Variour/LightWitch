@@ -54,6 +54,8 @@ class HubGame : public game::Bridge::Listener {
         _logged = logged;
     }
     HubRounds* rounds() const { return _rounds; }
+    // The running session's protokoll.csv (HubLog::logPath).
+    void setLogPath(TextFn fn) { _logPath = fn; }
 
     // An earlier round of the session as the program on the cable corrects
     // it (`hub correct`, `hub strike`). False: the hub has no such round, or
@@ -169,6 +171,8 @@ class HubGame : public game::Bridge::Listener {
             v.savedCount = _book->count();
             v.savedGen = _book->gen();
             v.savedMore = _book->more();
+            v.detail = _book->detail();
+            v.detailGen = _book->detailGen();
             if (_book->serial() == _sessions.serial()) v.savedAt = _book->at();
         }
         _fillQuiz(v);
@@ -234,6 +238,8 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::LogCorrect:
             case HubCmd::Kind::LogStrike:
                 return _logFix(c);
+            case HubCmd::Kind::LogRound:
+                return _logRound(c.a != 0, c.b);
             case HubCmd::Kind::Next:
                 if (_quizOn) return _quizNext(now);
                 if (!leads()) {
@@ -528,6 +534,7 @@ class HubGame : public game::Bridge::Listener {
     HubQuiz* _quiz = nullptr;
     HubGroups* _groups = nullptr;
     TextFn _text = nullptr;
+    TextFn _logPath = nullptr;
     // A level's sessions, listed on request (HubCmd Sessions).
     HubSessions _sessions;
     bool _sessListed = false;
@@ -2074,8 +2081,25 @@ class HubGame : public game::Bridge::Listener {
         // The running session writes its own file (HubLog).
         if (!fs || !_book || _session() || _book->serial() != _sessions.serial() ||
             !(c.kind == HubCmd::Kind::LogCorrect ? _book->correct(*fs, c.b, c.a)
-                                                 : _book->strike(*fs, c.b, c.a != 0)))
+                                                 : _book->strike(*fs, c.b, c.a != 0))) {
             _groupFail++;
+            return;
+        }
+        // A released copy lacks the new row: its check turns amber at once.
+        _sessions.refreshReleased(*fs);
+    }
+
+    // The texts of a round in full, for its result on the screen.
+    void _logRound(bool saved, uint16_t at) {
+        fs::FS* fs = _groups ? _groups->fs() : nullptr;
+        if (!fs || !_book) return;
+        if (saved) {
+            if (_book->serial() == _sessions.serial()) _book->readDetail(*fs, at);
+            return;
+        }
+        char path[HubSessions::kPathLen];
+        const PastRound* p = _rounds ? _rounds->find(at) : nullptr;
+        if (p && _logPath && _logPath(path, sizeof(path))) _book->readDetail(*fs, path, at, p->no);
     }
 
     // Melden: device n has the turn and puts its hand down (green on the

@@ -171,10 +171,38 @@ void fields() {
     puts("fields ok");
 }
 
+// A round's texts in full, for its result at the hub.
+void details() {
+    std::vector<char> line(kCatalog, kCatalog + strlen(kCatalog) + 1);
+    LogRow row;
+    assert(row.parse(line.data()));
+    display::RoundDetail d = {};
+    display::detailFromRow(row, d);
+    assert(strcmp(d.question, "Frage; mit \"Zeichen\"") == 0);
+    assert(strcmp(d.result, "Hoch 5 | Rechts 3 | Runter 1") == 0);
+    // The separator inside a text stays in it.
+    assert(strcmp(d.answer[0], "Eins | noch eins") == 0 && strcmp(d.answer[1], "Zwei") == 0);
+    assert(strcmp(d.answer[2], "Drei") == 0 && !d.answer[3][0] && !d.answer[4][0]);
+
+    // A round of the hub's own has none; a long text ends on a whole letter.
+    line.assign(kChoice, kChoice + strlen(kChoice) + 1);
+    assert(row.parse(line.data()));
+    display::detailFromRow(row, d);
+    assert(!d.question[0] && !d.answer[0][0]);
+    std::string text = "Hoch: ";
+    for (int i = 0; i < 60; i++) text += "\xC3\xA4";
+    row.set(LogCol::Answers, text.c_str());
+    display::detailFromRow(row, d);
+    const size_t n = strlen(d.answer[0]);
+    assert(n == 82 && (uint8_t)d.answer[0][n - 1] == 0xA4);
+    puts("details ok");
+}
+
 }  // namespace
 
 int main() {
     parses();
+    details();
     corrects();
     fields();
     puts("ok");

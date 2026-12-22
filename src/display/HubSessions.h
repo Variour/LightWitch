@@ -103,6 +103,9 @@ class HubSessions {
         return ok;
     }
 
+    // A row came to a listed log (a correction): its released copy is older.
+    void refreshReleased(fs::FS& fs) { _markReleased(fs); }
+
     // Deletes session i of listing `serial` with its released copy, then
     // lists again.
     bool remove(fs::FS& fs, uint8_t serial, uint8_t i) {
@@ -117,7 +120,7 @@ class HubSessions {
         ok = HubGroups::removeTree(fs, path) && ok;
         Logger::i("[sessions] %s deleted%s", path, ok ? "" : " (not all)");
         char level[sizeof(_dir)];
-        _levelOf(level, sizeof(level));
+        HubGroups::levelOf(_dir, level, sizeof(level));
         list(fs, level);
         return ok;
     }
@@ -197,19 +200,6 @@ class HubSessions {
             }
             _order[j + 1] = o;
         }
-    }
-
-    // The level of _dir: "/gruppen/Schule/5A/sitzungen" is "Schule/5A",
-    // "/sitzungen" the top level.
-    void _levelOf(char* out, size_t len) const {
-        size_t root = strlen(HubGroups::kRoot);
-        const char* end = strrchr(_dir, '/');
-        if (strncmp(_dir, HubGroups::kRoot, root) != 0 || _dir[root] != '/' || !end ||
-            end <= _dir + root) {
-            out[0] = 0;
-            return;
-        }
-        snprintf(out, len, "%.*s", (int)(end - (_dir + root + 1)), _dir + root + 1);
     }
 };
 

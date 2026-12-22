@@ -30,10 +30,12 @@ class HubLogBook {
         strlcpy(_path, path, sizeof(_path));
         _serial = serial;
         _at = i;
+        _dropDetail();
         _read(fs);
     }
     void close() {
         _at = -1;
+        _dropDetail();
         _count = 0;
         _gen++;
     }
@@ -53,21 +55,24 @@ class HubLogBook {
         return _saved(fs, i, f);
     }
 
+    // ── One round's texts in full, for its result on the screen ─────────────
+    // Of the saved session opened: its index i.
+    void readDetail(fs::FS& fs, uint16_t i) {
+        if (_at >= 0 && i < _count) _readDetail(fs, _path, _r[i].no, true, i);
+    }
+    // Of the running session, whose log is at path: its round's id and number.
+    void readDetail(fs::FS& fs, const char* path, uint16_t round, uint16_t no) {
+        _readDetail(fs, path, no, false, round);
+    }
+    // nullptr = none read. detailGen() changes with it.
+    const RoundDetail* detail() const { return _hasDetail ? &_detail : nullptr; }
+    uint16_t detailGen() const { return _detailGen; }
+
     // Appends the correction of round no to the file at path.
     Done fix(fs::FS& fs, const char* path, uint16_t no, const LogFix& f) {
-        File in = fs.open(path, FILE_READ);
-        if (!in) return Done::Failed;
         bool found = false;
-        _start();
-        while (_line(in)) {
-            // The number alone tells the row: keep the line as it is.
-            strlcpy(_out, _in, sizeof(_out));
-            if (!_row.parse(_out) || _row.no() != no) continue;
-            strlcpy(_last, _in, sizeof(_last));
-            found = true;
-        }
-        in.close();
-        if (!found || !_row.parse(_last)) return Done::No;
+        if (!_findLast(fs, path, no, found)) return Done::Failed;
+        if (!found) return Done::No;
         const size_t len = logFixRow(_row, f, _tmp, sizeof(_tmp), _out, sizeof(_out));
         if (!len) return Done::No;
         File out = fs.open(path, FILE_APPEND);
@@ -94,6 +99,44 @@ class HubLogBook {
     char _tmp[400] = {};
     uint8_t _buf[512] = {};
     size_t _bufLen = 0, _bufAt = 0;
+    RoundDetail _detail = {};
+    bool _hasDetail = false;
+    uint16_t _detailGen = 0;
+
+    void _dropDetail() {
+        if (_hasDetail) _detailGen++;
+        _hasDetail = false;
+    }
+
+    void _readDetail(fs::FS& fs, const char* path, uint16_t no, bool saved, uint16_t key) {
+        bool found = false;
+        _dropDetail();
+        if (!_findLast(fs, path, no, found) || !found) return;
+        detailFromRow(_row, _detail);
+        _detail.saved = saved;
+        _detail.key = key;
+        _hasDetail = true;
+        _detailGen++;
+    }
+
+    // The last row of round no, in _row (its text in _last); false: the file
+    // cannot be read.
+    bool _findLast(fs::FS& fs, const char* path, uint16_t no, bool& found) {
+        found = false;
+        File in = fs.open(path, FILE_READ);
+        if (!in) return false;
+        _start();
+        while (_line(in)) {
+            // The number alone tells the row: keep the line as it is.
+            strlcpy(_out, _in, sizeof(_out));
+            if (!_row.parse(_out) || _row.no() != no) continue;
+            strlcpy(_last, _in, sizeof(_last));
+            found = true;
+        }
+        in.close();
+        found = found && _row.parse(_last);
+        return true;
+    }
 
     void _start() { _bufLen = _bufAt = 0; }
 
