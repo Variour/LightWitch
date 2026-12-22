@@ -412,7 +412,8 @@ applies:
    it.
 5. The round's display rules: the layers of the device's state, if that
    state has any. An anonymous round with its resolution keeps the house
-   style.
+   style; before it, `$choice` is white and a bar of `$value` shows only
+   while the player sets the value.
 6. The house style of the round type.
 
 Then the flash over the whole device (not during the change animation), the

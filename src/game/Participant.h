@@ -564,6 +564,13 @@ class Participant {
         return _round.known && _round.anonymous && _round.phase == Phase::Closed &&
                _round.correct != 0;
     }
+    // An own value of a scale may show on the column: always, in an anonymous
+    // round only while the player sets it (kAnonValueMs).
+    bool valueShown(uint32_t now) const {
+        if (!_round.anonymous) return true;
+        if (_round.phase != Phase::Open) return false;
+        return confirmEnter() ? !_reported : now - _inputMs < kAnonValueMs;
+    }
     // The anonymous result shown on Enter: since when, or false.
     bool peeking(uint32_t now) const { return _peeked && now - _peekMs < kPeekMs; }
     uint32_t peekMs() const { return _peekMs; }
