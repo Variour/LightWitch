@@ -16,7 +16,7 @@ Two boards run the hub firmware:
 | Board | Firmware file | USB drive | Status |
 |---|---|---|---|
 | Waveshare ESP32-C5-Touch-LCD-3.5 | `firmware-esp32c5-hub.bin` | no | in use |
-| Waveshare ESP32-S3-Touch-LCD-3.5 (not the 3.5B) | `firmware-esp32s3-hub.bin` | yes | built, not yet tested on the board |
+| Waveshare ESP32-S3-Touch-LCD-3.5 (not the 3.5B) | `firmware-esp32s3-hub.bin` | yes | in use |
 
 Board details for developers: [ESP32-C5 hub](boards/waveshare-esp32-c5-touch-lcd-3.5.md),
 [ESP32-S3 hub](boards/waveshare-esp32-s3-touch-lcd-3.5.md).
@@ -56,7 +56,7 @@ them always on screen, from top to bottom:
 | Zone | What it shows |
 |---|---|
 | Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
-| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
+| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)), "Letzte Sitzung" with the session that just ended ([After the session](#after-the-session)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
 | Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 
 A tap on a schmal zone makes it groß and the other two schmal, in a glide
@@ -150,8 +150,9 @@ reach, a second ring the Presenter-Buzzer. Anonymous devices stay neutral
 with their number. In the lists an anonymous device goes by "Anonym" and a
 number that is new in every round, as in the bridge's lines.
 
-1. "Sitzung starten", then on the sheet "Sitzung" "Anmeldung öffnen". Each player
-   presses a direction key on their buzzer and is in. How many are in stands
+1. "Sitzung starten". Anmeldung is open from the start: each player presses
+   a key on their buzzer and is in. "Anmeldung schließen" and "Anmeldung
+   öffnen" are on the sheet "Sitzung". How many are in stands
    large as x/y inside the ring in the middle of the page (owner,
    2026-12-15); a tap on it makes Geräte groß. While login is open, y
    counts the devices in reach, and below the ring the hub says what to
@@ -160,11 +161,11 @@ number that is new in every round, as in the bridge's lines.
    (owner, 2026-12-15). Each field opens a list that says what its choices
    mean:
    - Anonym: Sichtbar (hub and screen show who pressed what), Anonym (only
-     sums, the count every 5 s; stored per person for corrections and
-     evaluation) or Hardware-anonym (nobody stores who pressed what, no
+     sums, the count every 5 s) or Hardware-anonym (nobody stores who pressed what, no
      program either; no evaluation per person, no correction of single
      answers). In both anonymous kinds the buzzers show white that an
-     answer is in, not which one (owner, 2026-12-21).
+     answer is in, not which one (owner, 2026-12-21). The [session
+     log](#session-log) holds sums in every kind.
    - Zeit: ohne, 15, 30 or 60 s; not for Melden. The buzzers without an
      answer show the time left on the ring, in a Schnellrunde until they
      press (owner, 2026-12-17).
@@ -268,7 +269,8 @@ number that is new in every round, as in the bridge's lines.
    result that was only at the hub on the buzzers, Nur am Hub takes it off
    them.
 6. "Nochmal" starts the same round again; "Weiter" goes back to the
-   pause, where "Zuletzt" keeps the last round's result with "Nochmal".
+   pause, where "Zuletzt" keeps the last round's result with "Nochmal"; a
+   Zufallsfrage stands there with its category.
    With a flow in Ablauf, "Weiter" starts its next step instead and names
    it; Jetzt then has "Aktion" and "Weiter" in place of "Aktion wählen". In
    the hub's own session the one step that leads on (Stellen, Schließen,
@@ -392,9 +394,14 @@ the hub ends the session and closes its folder in the session log (owner,
 
 ### Correct a past round
 
-"Korrigieren" on a past round in Ablauf opens its sheet (#589,
-[glossary](glossary.md#corrections)): what was played, how it went and who
-was right or answered. The hub keeps the newest 24 rounds of the session.
+Pick a past round in Ablauf: how it went stands below, and a tap on it
+opens the round as its result (owner, 2026-12-21): the question where the
+hub or the log has one, the answers as bars with count and share like the
+live result, the right ones framed in green, a Skala with its distribution
+and average, a Schnellrunde with who pressed in their order. "Anonym, nur
+Summen" marks an anonymous round. "Korrigieren", there and in Ablauf, opens
+the sheet that changes it (#589, [glossary](glossary.md#corrections)). The
+hub keeps the newest 24 rounds of the session.
 
 - A round with a right answer: tap the answers that were right, one or
   more; the result counts along. "Korrigieren" takes them over, with none
@@ -410,7 +417,38 @@ log](#session-log) gets a row. The buzzers show nothing of it: they show
 the round running now. An anonymous round counts in its sums only.
 
 With a laptop and on a Tutor-Hub, Ablauf groß has the button "Gespielte
-Runden", which lists the same rounds.
+Runden", which lists the same rounds; each opens its result first.
+
+### After the session
+
+When a session of this hub ends, at the hub, at the Presenter-Buzzer or on
+the laptop, the hub shows the page "Sitzung beendet" (owner, 2026-12-21):
+
+- how long it was, how many Teilnehmende and how many rounds
+- the Endstand once a Quizfrage was resolved: places 1 to 3 with everybody
+  who shares them, a tap shows all of them page by page. An anonymous device
+  stands there as "Anonym". After a session the laptop led it is titled
+  "Richtige Antworten", since the console may count its own points; after a
+  restart of the hub in the session "Seit dem Neustart".
+- what the SD card has of it: all rounds, not all of them, or nothing. Without
+  an SD card the rounds and the Endstand stay to look at.
+- "Runden ansehen" opens its Gespielte Runden, "Mitnehmen" brings the result
+  to a laptop ([Take a result along](#take-a-result-along))
+- "Behalten oder löschen?": "Behalten" and the cross keep the session and
+  close the page. "Löschen" asks once and says what goes: the session, its
+  log and its released result; its questions from the catalog count as not
+  played again.
+- "Neue Sitzung" starts the next one with the same group; with a console on
+  the cable the console starts it.
+
+A session without a round shows no page. In Einstellungen, at the keyboard
+and while a device is taken in the page waits until that is closed. The next
+session closes it. Until then "Letzte Sitzung" in Jetzt
+opens it again. The Endstand is in the hub's memory only: the log names
+nobody, so a saved session in Protokoll has its rounds and no Endstand.
+
+A Tutor-Hub says "Sitzung beendet" and names the main hub that has the
+result.
 
 ### Melden
 
@@ -442,7 +480,8 @@ The help key (owner, 2026-12-15, #603) reports a problem or an emergency
 from any device, in a session or outside one: on the Buzzerboard Rev 2
 the small round side key at the bottom edge (R1, red with a yellow
 collar), on Rev 1 Up and Down held together for 2 s. The device's ring
-blinks amber twice; a second press within 10 s makes no new call.
+blinks amber twice; a second press within 10 s makes no new call. "Zeichen
+erklärt" in Alle Geräte shows the key and both ways.
 
 Every hub in reach shows "Wal braucht Hilfe" in red over the device strip,
 on every page, until someone taps it; more calls wait behind it ("+1"),
@@ -574,12 +613,13 @@ id per line.
 saved sessions: in Jetzt outside a session for the picked group,
 in a group's sheet for that group. The list shows the group (from the
 zone Jetzt with a pencil to pick another one, and the list follows),
-then the sessions newest first, three a page, with date, mode, people,
-minutes, rounds and the catalog questions each played. A tap on a session
-opens its "Gespielte Runden" (#589): the newest 64 rounds as the log's last
-rows have them. A round opens as in the session ([Correct a past
-round](#correct-a-past-round)): other right answers count again from the
-sums in the log, "Streichen" and "Streichen zurücknehmen" work for every
+then the sessions newest first, three a page, with date, rounds, people,
+minutes and mode, in Hochformat also the catalog questions each played. A
+tap on a session opens its "Gespielte Runden" (#589): the newest 64 rounds
+as the log's last rows have them. A round opens as its result, with the
+question and the answers' texts from the log; "Korrigieren" changes it as in
+the session ([Correct a past round](#correct-a-past-round)): other right
+answers count again from the sums in the log, "Streichen" and "Streichen zurücknehmen" work for every
 round, each adds its row to this protokoll.csv. The log holds no answers of
 single persons, so a saved Schnellrunde shows its result as text and can
 only be struck. A session that starts closes the sheet. Only the bin
@@ -592,14 +632,27 @@ log, where the group's folder lies on the card, and how a computer gets it
 a computer is on the cable). If the ESP32-S3 hub's card is on the laptop as a drive, eject
 it there before the session, so the hub can write to the card.
 
-"Ergebnis freigeben" (owner, 2026-12-12): a tap on a session in the list
-copies its `protokoll.csv` after a confirmation to
-`/ergebnisse/<Sitzung>/protokoll.csv`, for a laptop that sees only the first
-part of the card ([SD card with two parts](#sd-card-with-two-parts)). It is
-the same table, so anonymous rounds hold sums only. A green check marks a
-released session. An amber check says that the log got new rows since, for
-example corrections: a tap releases it again and replaces the copy. A tap on
-a session with a green check takes the copy back.
+### Take a result along
+
+"Mitnehmen" (owner, 2026-12-21), below the Gespielte Runden of a saved
+session and on "Sitzung beendet", goes one step after the other by itself:
+
+1. It releases the result (owner, 2026-12-12): `protokoll.csv` is copied to
+   `/ergebnisse/<Sitzung>/protokoll.csv`, the folder a laptop finds also on a
+   [card with two parts](#sd-card-with-two-parts). It is the same table, so it
+   holds sums, not who chose what.
+2. On the ESP32-S3 hub it says "Laptop per USB anstecken" until a laptop is on
+   the cable, then gives it the SD card as with "An Laptop" ([USB
+   drive](#usb-drive-esp32-s3-hub)) and shows folder and file. With a card with
+   one part it asks once before, as "An Laptop" does. The ESP32-C5 hub has no
+   USB drive: it says to put the card into a card reader and shows the same
+   folder; tap "SD-Karte steckt wieder" afterwards.
+3. Once the hub has the card again it asks "Behalten oder löschen?".
+
+A green check marks a released session in the list. A correction after that
+turns it amber at once, since the copy is older than the log: "Mitnehmen"
+releases the session again and replaces the copy. "Freigabe zurücknehmen"
+beside "Mitnehmen" deletes the copy.
 
 When a row cannot be written, the header shows SD! and the hub tries again
 every 5 seconds; after the first failure it mounts the card again. A card
@@ -708,14 +761,16 @@ runs its quizzes, and the hub hides the quiz mode.
 2. In a session tap "Aktion wählen", then the pencil of "Zufallsfrage":
    the sheet "Zufallsquiz" picks the level and a category and starts the
    quiz. "Zufallsfrage" itself asks one question from the categories picked
-   last. "Alle Kategorien" mixes every
+   last. Without questions on the SD card the sheet says so and names the
+   way to own questions. "Alle Kategorien" mixes every
    category except the IT specialist ones and skips the last three
    categories asked.
 3. Between two questions the hub shows the question it offers next with
    its answers around the ring as the question will show them, the ring
    counting who is there, how many questions are still open, and the time per
    question (ohne, 15 s, 30 s or 60 s; it applies to every question until
-   changed and runs out by closing the question). "Überspringen" offers
+   changed and runs out by closing the question). With Anonym on, "Anonym"
+   or "Hardware-anonym" stands above the question. "Überspringen" offers
    another one, "Frage stellen" asks it. A new session first opens the
    login: players press a key.
 4. The hub shows the question and its answers as a choice round does
@@ -1117,7 +1172,8 @@ block the change.
   members come the devices only the tutor hub hears. Anonymous devices come
   without name and figure, as on the main hub.
 - The header is the light band of the tutor hub. Before the
-  main hub's session starts, Jetzt shows the main hub's name.
+  main hub's session starts, Jetzt shows the main hub's name; after it
+  "Sitzung beendet" and the main hub that has the result.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
   corrections of earlier rounds ("Gespielte Runden" in Ablauf),
@@ -1486,7 +1542,8 @@ two things on that cable:
 
 The hub keeps the card, so its quiz, groups and logs work with the laptop
 plugged in. To get the drive on the laptop, tap "An Laptop" beside
-"SD-Karte" in Einstellungen, or in Jetzt outside a session. The
+"SD-Karte" in Einstellungen, or in Jetzt outside a session;
+"Mitnehmen" does it by itself ([Take a result along](#take-a-result-along)). The
 button shows while a computer is awake on the cable and the port has USB
 power (AXP2101, three readings in a row 0.5 s apart). The
 drive then belongs to the laptop, and the hub

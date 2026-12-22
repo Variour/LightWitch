@@ -327,12 +327,14 @@ examples fill gaps and serve demos.
 | Bediener:in | operator | `operator` | a person who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a person marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
-| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, each opening its Gespielte Runden, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622) |
-| Ergebnis freigeben | release a result | `HubCmd::SessionRelease` | below the Gespielte Runden of a saved session: copies its protokoll.csv into the Ergebnisordner; a green check marks it in Protokoll, an amber one says the Protokoll got new rows since; „Freigabe zurücknehmen“ deletes the copy (owner, 2026-12-12, #584) |
+| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, each with what it holds (mode, Teilnehmende, minutes, rounds) and opening its Gespielte Runden, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622) |
+| Sitzung beendet | session ended | `Sheet::End`, `HubEnd` | the page the hub shows by itself after a session with at least one round: minutes, Teilnehmende, rounds, the Endstand, „Runden ansehen“, „Mitnehmen“, „Behalten oder löschen?“ and „Neue Sitzung“; closing it keeps the session. Outside a session „Letzte Sitzung“ in Jetzt opens it again until the next one starts (owner, 2026-12-21) |
+| Mitnehmen | take along | `Sheet::Take`, `HubTake` | the one step that brings a session's result to a Laptop: it does Ergebnis freigeben, gives the Laptop the SD-Karte or says how to read it, names the file and then asks „Behalten oder löschen?“ (owner, 2026-12-21) |
+| Ergebnis freigeben | release a result | `HubCmd::SessionRelease` | what „Mitnehmen“ does first: it copies the session's protokoll.csv into the Ergebnisordner; a green check marks the session in Protokoll, an amber one says the Protokoll got new rows since; „Freigabe zurücknehmen“ below its Gespielte Runden deletes the copy (owner, 2026-12-12, #584) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
-| Ergebnisordner | result folder | `/ergebnisse/<Sitzung>/` | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12). Today it holds the table, protokoll.csv |
+| Ergebnisordner | result folder | `/ergebnisse/<Sitzung>/` | „Mitnehmen“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12). Today it holds the table, protokoll.csv |
 | Video begleiten | follow a video | `video` | a round as long as a video: every press of the Großer Knopf marks the moment of the video (owner, 2026-12-15) |
 | Zeitkurve | time curve | | the result of Video begleiten: how many players pressed in each stretch of the video, and per topic of the Videoskript |
 | Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
@@ -340,12 +342,12 @@ examples fill gaps and serve demos.
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer („An alle“) or only at the hub („Nur am Hub“: the buzzers keep showing their own choice) |
 | Lösung | solution | `solution` | what was right in words, as the Auflösung shows it on the Leinwand and the Pult |
-| Zwischenstand, Endstand | standings, final standings | | the points of the Teilnehmende or Teams after a Quizrunde and at the end of a Quiz |
+| Zwischenstand, Endstand | standings, final standings | | the points of the Teilnehmende or Teams after a Quizrunde and at the end of a Quiz; at the hub the Endstand is on Sitzung beendet, the same score shares a place, and it is kept until the next session only, the Protokoll holds sums |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
 | Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)); „Streichen zurücknehmen“ lets it count again |
 | Gestrichen | struck | `struck` | a round after Streichen: its card in Ablauf crossed out by a line, in the log a row „Gestrichen“ |
 | Urteil zurück | take the verdict back | `VerdictBack` | the last Urteil of the running Schnellrunde goes, its player is asked again; on the Presenter-Buzzer Mitte |
-| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result with „Korrigieren“ and „Streichen“: of the running session on a Tutor-Hub and with a laptop (the leading hub has them left of the Jetzt-Marke), of a saved session in Protokoll |
+| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result, from there „Korrigieren“ and „Streichen“: of the running session on a Tutor-Hub and with a laptop (the leading hub has them left of the Jetzt-Marke), of a saved session in Protokoll |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers
@@ -402,8 +404,8 @@ When:
   after it closes and after the Auflösung
 - for every earlier round of the session, also after later rounds
 - after the session ended, in the hub's or the console's list of sessions;
-  a correction after „Ergebnis freigeben“ needs a new release, which
-  replaces the released files
+  a correction after a release turns its check amber at once; „Mitnehmen“
+  releases the session again and replaces the released files
 
 Who:
 
