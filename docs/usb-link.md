@@ -51,7 +51,8 @@ do not.
   for the room colour in the `session` line (see "Room colour"), `"raise"`
   for `raise` in `game round` and the `help` line (see
   "Melden" and "Help key"), `"multi"` for a list in `correct` (see
-  "Several right answers"), `"pause"` for `game pause` (see "Pause"), and on a hub `"hub"` for the
+  "Several right answers"), `"pause"` for `game pause` (see "Pause"), `"share"` for `game share`
+  (see "Shared buzzers"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
   `"settings"`, `"poll"`, `"corrections"` and `"mark"` in `caps` (see "`hub` (hub as
   bridge)"). Every gateway of release 1.0 lists all words but the hub's; a client
@@ -968,6 +969,30 @@ hub or the Presenter-Buzzer ([hub.md](hub.md#pause)).
 - A new round (any type but `idle`) and the end of the session end the
   pause.
 - On the radio: `QuizState` `flags2` bit 4.
+
+### Shared buzzers (`game share`)
+
+Owner, 2026-12-21: several people take turns at one buzzer
+([shared-buzzers.md](shared-buzzers.md)).
+
+`{"ns":"game","cmd":"share","id":25,"mode":"ask"}` →
+`{"ns":"game","ev":"share","id":25,"mode":"ask"}`
+
+- `mode` is required: `off`, `ask` (the people set their number at the
+  buzzer) or `on` (`bad_field`; `no_session`). `bad_field` also while a
+  buzzer has a number above 500.
+- Every other change comes as a line of its own, without `id`: at the hub,
+  or `on` once the first round after `ask` starts. After `link hello` the
+  line follows the session line.
+- While the option is on, `device` lines carry `"people":2`, the number of
+  people at that buzzer. The field is left out until the buzzer reported it.
+- `value` lines of a `choice`, `votes` or `scale` round (without `via`
+  "tilt") carry the number of the person in `n`: person 1 the buzzer's own,
+  persons 2-4 the numbers 500 + (n - 1) · 3 + (person - 1). `admit` takes
+  numbers up to 500 meanwhile.
+- `off` drops the answers of the persons 2-4 in the running round.
+- On the radio: `QuizState` `flags2` bits 5 and 6, `QuizStatus` header
+  `flags` bits 2-4.
 
 ### Answer review (`game review`)
 

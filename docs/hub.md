@@ -1041,7 +1041,29 @@ Every hub shows the Pausenblatt, a tutor hub too:
 The standings stay off it. Without a session the header says "Tasten" and
 opens the same page as "Tasten und Haltung".
 
+With [shared buzzers](#shared-buzzers) the ring of the picture splits into
+its parts, "Der Ring zeigt, wer dran ist" names the persons' colours, and
+the keys say how to answer and pass on, or how to set the number of people.
+
 ![The side keys of Rev 2](pictures/buzzer-side-keys.svg)
+
+## Shared buzzers
+
+The tile "Buzzer teilen" on the session sheet lets several people take
+turns at one buzzer ([Shared buzzers](shared-buzzers.md)): "Aus" (every new
+session), "Zahl am Buzzer einstellen" and "An". The sheet shows the ring's
+parts and the keys, and counts the shared buzzers and the people at them. A
+tutor hub shows the setting and leaves out the tile.
+
+While it is on
+
+- a shared buzzer has a dot per person in the Geräte strip, dark until that
+  person is due and filled once the answer is in,
+- Jetzt shows each person at the answer: the buzzer's Zeichen with the
+  person's dot, and counts persons,
+- Geräte and Alle Geräte give each person points of their own,
+- names read "Wal" and "Wal 2",
+- a hub that restarts goes on with the setting it had.
 
 ## Operators
 

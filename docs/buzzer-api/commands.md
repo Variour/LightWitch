@@ -113,6 +113,7 @@ Changes the running session; give the fields to change. Reply: session data.
 | `review` | boolean | while true, a player holding the center key between rounds sees the last questions on the buzzer's column, one light per question; until false or the end of the session. Anonymous rounds do not show there |
 | `paused` | boolean | true pauses the session, false goes on, see [Pause](#pause) |
 | `hold` | a [`hold`](rounds.md#orientation-hold-allow) except `fixed` | with `paused` true: how the application's game is held, e.g. `sideways`; the hub shows it large |
+| `shared` | `off`, `ask` or `on` | several people share a buzzer, see [Shared buzzers](#shared-buzzers) |
 
 `login` false with `ask` true is `bad_args`.
 
@@ -148,6 +149,35 @@ shows how the game is held.
 
 The gateway names the feature `pause` in [`bridge.status`](events.md#bridgestatus);
 without it `paused` answers `unsupported`.
+
+#### Shared buzzers
+
+For a group with more people than buzzers ([how it works at the
+buzzer](../shared-buzzers.md)). `{"shared": "ask"}` lets the people set at
+their buzzer how many they are (1-4: Up adds one, Down takes one away)
+while no round runs; the next round turns it to `on`. `{"shared": "on"}`
+keeps the numbers, `{"shared": "off"}` makes every buzzer one player again.
+Every client sees the setting in [`session.state`](events.md#sessionstate)
+as `shared`; the hub changes it too.
+
+Each person is a player: person 1 has the buzzer's number, persons 2-4 join
+([`player.joined`](events.md#playerjoined)) with numbers from 501 on.
+`device` names the number of the buzzer, `person` which one it is, `people`
+how many share it. In `choice`, `votes` and `scale` rounds (not `via`
+`tilt`) they answer in turn, each with inputs under their own number, and
+the tally counts every one. In every other round, in direct mode and in a
+look, effect or sound the buzzer is one player, person 1; a `target` or a
+list of `players` may name any of them.
+
+Number, avatar, roles and release belong to the buzzer: `player.set` and
+`player.release` take person 1 and answer `bad_args` for the others. In a
+breakout the people at a buzzer are in the same room.
+
+The times in inputs count from the opening of the round, so a later person
+always has a later time: leave speed out of the scoring for them.
+
+The gateway names the feature `share` in [`bridge.status`](events.md#bridgestatus);
+without it `shared` answers `unsupported`.
 
 ### `session.end`
 

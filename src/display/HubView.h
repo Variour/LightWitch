@@ -136,6 +136,11 @@ struct HubDev {
     uint16_t hubSession;
     uint8_t hubColor;
 
+    // Buzzer teilen (game/Share.h): the people at this buzzer, 0 or 1 = one;
+    // person 2-4: this entry is one of them (HubView::playCount).
+    uint8_t people;
+    uint8_t person;
+
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
     // Netz abgeben for every device reaches it: heard, not in an update and
@@ -229,6 +234,49 @@ struct HubView {
     // Devices, sorted: session numbers first, then the rest by number.
     uint8_t devCount = 0;
     HubDev dev[kMaxDevs];
+    // Buzzer teilen (owner, 2026-12-21, game/Share.h): behind the devices, up
+    // to dev[playCount - 1], the persons 2-4 at shared buzzers as far as they
+    // fit, each with its own answer, result and score and the figure and name
+    // of its buzzer. What concerns devices loops to devCount, what concerns
+    // players to players(); the counts of the round hold every person.
+    uint8_t playCount = 0;
+    game::share::Mode sharing = game::share::Mode::Off;
+    uint8_t players() const { return playCount > devCount ? playCount : devCount; }
+    // Calls fn(person's entry) for everyone at the buzzer d, person 1 first.
+    template <typename Fn>
+    void eachAt(const HubDev& d, Fn fn) const {
+        fn(d);
+        for (uint8_t i = devCount; d.people > 1 && i < players(); i++)
+            if (game::share::deviceOf(dev[i].n) == d.n) fn(dev[i]);
+    }
+    // The people at the buzzer d, those with an answer, and those right.
+    static uint8_t peopleAt(const HubDev& d) { return d.people > 1 ? d.people : 1; }
+    uint8_t answeredAt(const HubDev& d) const {
+        uint8_t n = 0;
+        eachAt(d, [&](const HubDev& p) { n += p.answered || p.outcome == 1 || p.outcome == 2; });
+        return n;
+    }
+    uint8_t rightAt(const HubDev& d) const {
+        uint8_t n = 0;
+        eachAt(d, [&](const HubDev& p) { n += p.outcome == 1; });
+        return n;
+    }
+    // Every one of them has an answer.
+    bool allInAt(const HubDev& d) const {
+        uint8_t n = 0;
+        eachAt(d, [&](const HubDev&) { n++; });
+        return answeredAt(d) >= n;
+    }
+    uint8_t bestAt(const HubDev& d) const {
+        uint8_t best = 0;
+        eachAt(d, [&](const HubDev& p) { best = p.score > best ? p.score : best; });
+        return best;
+    }
+    // The device a person sits at, the entry itself for a device.
+    const HubDev& deviceOf(const HubDev& d) const {
+        const HubDev* at = d.person > 1 ? byNumber(game::share::deviceOf(d.n)) : nullptr;
+        return at ? *at : d;
+    }
     // The other hubs in reach, apart from the devices (owner, 2026-12-15:
     // the Geräte page lists them first, in a look of their own).
     static constexpr uint8_t kHubs = 4;
@@ -377,6 +425,7 @@ struct HubView {
     // the hand; order holds the hands up in line, orderWaitS how long each
     // waits in seconds.
     bool raise = false;
+    bool tilt = false;  // a scale set by tilting (the main hub knows it)
     uint16_t orderWaitS[kOrder] = {};
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
     uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
@@ -634,9 +683,10 @@ struct HubView {
         operating = false;
         operatedBy = 0;
         orderCount = 0;
-        raise = false;
+        raise = tilt = false;
         paused = direct = false;
         pauseBy = 0;
+        sharing = game::share::Mode::Off;
         hold = game::Hold::Frei;
         allow = 0;
         valueSum = 0;
@@ -663,6 +713,7 @@ struct HubView {
         opened = s.sinceOpenValid;
         answering = r.answering;
         raise = r.raise;
+        tilt = r.tilt;
         keyMask = r.keyMask;
         firstOnly = r.firstOnly;
         anonymous = r.anonymous;
@@ -684,6 +735,7 @@ struct HubView {
         pauseBy = paused ? (uint8_t)b.pauseBy() : 0;
         hold = r.hold;
         allow = r.allow;
+        sharing = b.shareMode();
         direct = consoleUp && b.directRuns();
         // A game in direct mode has no round to ask for the way it is held.
         if (paused && b.pauseHold() != game::Hold::Frei) {
@@ -700,14 +752,14 @@ struct HubView {
             int32_t t;
         } arrivals[kOrder];
         uint8_t arrCount = 0;
-        for (uint16_t n = 1; n <= b.maxNumber(); n++) {
+        for (uint16_t n = b.nextNumber(0); n; n = b.nextNumber(n)) {
             const game::Bridge::Device* d = b.device(n);
             if (!d || !d->macKnown || !d->hasStatus || d->teacher) continue;
             bool here = !d->off && now - d->seenAt < kPresentMs;
             bool value = d->hasValue && d->value != game::kNoValue;
             if (value) answered++;
             if (value && !here) answeredAway++;
-            if (d->avatar) picked++;
+            if (d->avatar && !d->person) picked++;
             if (value && r.type == game::RoundType::Votes) {
                 // Stimmen verteilen: the votes on each answer.
                 uint8_t c[game::votes::kAnswers];
@@ -761,7 +813,7 @@ struct HubView {
 
     const HubDev* byNumber(uint16_t n) const {
         if (!n) return nullptr;
-        for (uint8_t i = 0; i < devCount; i++)
+        for (uint8_t i = 0; i < players(); i++)
             if (dev[i].inSession && dev[i].n == n) return &dev[i];
         return nullptr;
     }
@@ -899,6 +951,8 @@ struct HubCmd {
         PlanEdit,
         // Pause of the session (owner, 2026-12-21): a: 1 starts it, 0 Weiter.
         Pause,
+        // Buzzer teilen (owner, 2026-12-21): a: a game::share::Mode.
+        Share,
         // Corrections (#589). Schnellrunde: the last Urteil goes.
         VerdictBack,
         // An earlier round of the session, b: its id. Its right answers: a:

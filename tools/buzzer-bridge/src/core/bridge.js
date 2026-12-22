@@ -26,6 +26,7 @@ import { capsFromMask } from './caps.js';
 import { Breakout } from './breakout.js';
 import { Corrections, verdictsOf } from './corrections.js';
 import { Diagnose } from './diagnose.js';
+import { canShare, isPersonNumber, MAX_PEOPLE, perPerson, personNumber, SHARED } from './share.js';
 
 export const API_VERSION = 1;
 const PRESET_OF_TYPE = { race: 'buzz', choice: 'choice', votes: 'votes', scale: 'scale', move: 'move', letgo: 'letgo', idle: 'pause', pick: 'pick' };
@@ -76,7 +77,7 @@ const INPUT_TYPES = {
   'input.count': 'count',
 };
 const ROUND_SET = ['open', 'startInMs', 'reveal', 'winner', 'verdict', 'answering', 'seconds', 'countdown'];
-const SESSION_SET = ['login', 'admission', 'anonymity', 'ask', 'review', 'paused', 'hold'];
+const SESSION_SET = ['login', 'admission', 'anonymity', 'ask', 'review', 'paused', 'hold', 'shared'];
 // Who started the pause (gateway: by).
 const PAUSED_BY = { program: 'client', hub: 'hub', presenter: 'lead' };
 const STATUS_EVERY_MS = 10000; // bridge.status with the gateway's counters at most this often
@@ -113,6 +114,8 @@ export class BridgeCore extends Emitter {
     this.pausedBy = null; // 'client', 'hub' or 'lead' while it does
     this.pauseHold = null; // how the client's game is held, sent along
     this.pauseAgain = false; // sent again after a gateway restart: its reply counts, not the lines before it
+    this.shared = 'off'; // several people may share a buzzer (`game share`, share.js)
+    this.shareAgain = false; // as pauseAgain
     this.nextRoundId = 1 + Math.floor(random() * 60000);
     this.tallyQueued = false;
     // The gateway counts as connected once the bridge knows its session
@@ -189,14 +192,17 @@ export class BridgeCore extends Emitter {
   _sessionData() {
     const s = this.session;
     return s
-      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, review: this.review, paused: this.paused, pausedBy: this.pausedBy, fleet: s.fleet, color: s.color }
-      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, paused: false, pausedBy: null, fleet: null, color: null };
+      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, review: this.review, paused: this.paused, pausedBy: this.pausedBy, shared: this.shared, fleet: s.fleet, color: s.color }
+      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, paused: false, pausedBy: null, shared: 'off', fleet: null, color: null };
   }
 
   _playerData(p) {
     return {
       number: p.number,
       buzzer: p.mac,
+      device: p.device,
+      person: p.person,
+      people: p.people,
       online: p.online,
       named: p.named,
       chosen: p.chosen,
@@ -253,7 +259,7 @@ export class BridgeCore extends Emitter {
       phase: r.phase,
       anonymous: !!r.fields.anonymous,
       answers: r.answers,
-      players: this._playerCount(),
+      players: this._playerCount(r),
     };
     if (r.scale) d.scale = r.scale;
     if (r.votes) d.votes = r.votes;
@@ -275,9 +281,12 @@ export class BridgeCore extends Emitter {
     return d;
   }
 
-  _playerCount() {
+  // The players round r asks, of one room or all: outside perPerson a shared
+  // buzzer is one.
+  _playerCount(r, room) {
+    const each = perPerson(r.type, r.scale?.via === 'tilt');
     let n = 0;
-    for (const p of this.players.values()) if (!p.lead) n++;
+    for (const p of this.players.values()) if (!p.lead && (each || p.person === 1) && (room === undefined || this.breakout.roomOf(p.number) === room)) n++;
     return n;
   }
 
@@ -328,10 +337,12 @@ export class BridgeCore extends Emitter {
   // anonymous and opens the login for it; anonymity applies from the next
   // round on. Login, ask and anonymity go to the gateway in one line.
   // paused true pauses the session, hold names how the client's game is held.
+  // shared lets several people share a buzzer: ask, and they set at the buzzer
+  // how many they are until the next round starts, then on.
   async sessionSet(args = {}) {
     this._needSession();
     for (const k of Object.keys(args)) if (!SESSION_SET.includes(k)) throw bad(`session.set takes ${SESSION_SET.join(', ')}`);
-    const { login, admission, anonymity, ask, review, paused, hold } = args;
+    const { login, admission, anonymity, ask, review, paused, hold, shared } = args;
     for (const [k, v] of Object.entries({ login, ask, review, paused })) if (v !== undefined && typeof v !== 'boolean') throw bad(`${k} must be a boolean`);
     if (admission !== undefined && !ADMISSION.includes(admission)) throw bad('admission must be auto or manual');
     if (anonymity !== undefined && !ANONYMITY.includes(anonymity)) throw bad('anonymity must be hidden or secret');
@@ -339,6 +350,8 @@ export class BridgeCore extends Emitter {
     if (hold !== undefined && (!HOLDS.includes(hold) || hold === 'fixed')) throw bad(`hold must be one of ${HOLDS.filter((h) => h !== 'fixed').join(', ')}`);
     if (hold !== undefined && paused !== true) throw bad('hold goes with paused true');
     if (paused !== undefined && !this.features().includes('pause')) throw new ApiError('unsupported', `the gateway does not support pause (firmware ${this.status().firmware})`);
+    if (shared !== undefined && !SHARED.includes(shared)) throw bad(`shared must be ${SHARED.slice(0, -1).join(', ')} or ${SHARED.at(-1)}`);
+    if (shared !== undefined && !this.features().includes('share')) throw new ApiError('unsupported', `the gateway does not support shared buzzers (firmware ${this.status().firmware})`);
     const change = {};
     if (anonymity !== undefined) change.anonymity = anonymity;
     if (ask !== undefined) Object.assign(change, { ask }, ask ? { login: true } : {});
@@ -350,6 +363,7 @@ export class BridgeCore extends Emitter {
     }
     this._admitWaiting();
     if (review !== undefined) await this._review(review);
+    if (shared !== undefined) await this._gw(shareCmd(shared));
     if (paused !== undefined) await this._pause(paused, hold ?? null);
     return this._sessionData();
   }
@@ -369,6 +383,7 @@ export class BridgeCore extends Emitter {
     this._needSession();
     const p = this.players.get(player);
     if (!p) throw new ApiError('unknown_player', `no player ${player}`);
+    needBuzzer(p);
     await this._gw({ ns: 'game', cmd: 'release', mac: p.mac });
     this.released.set(p.mac, this.clock.now());
     this._removePlayer(p.number);
@@ -396,6 +411,7 @@ export class BridgeCore extends Emitter {
     this._needSession();
     for (const k of Object.keys(args)) if (!['player', 'number', 'avatar', 'operator', 'kid'].includes(k)) throw bad('player.set takes player, number, avatar, operator and kid');
     if (['number', 'avatar', 'operator', 'kid'].every((k) => args[k] === undefined)) throw bad('player.set needs number, avatar, operator or kid');
+    needBuzzer(this.players.get(args.player));
     const roles = args.operator !== undefined || args.kid !== undefined;
     if (roles) this._checkRole(this.players.get(args.player), args);
     let n = args.player;
@@ -510,6 +526,7 @@ export class BridgeCore extends Emitter {
 
   _checkFree(number, mac) {
     if (!isInt(number) || number < 1 || number > 999) throw bad('number must be 1-999');
+    if (this.shared !== 'off' && isPersonNumber(number)) throw bad('the numbers above 500 belong to the people at shared buzzers');
     const holder = this.players.get(number);
     if (holder && holder.mac !== mac) throw bad(`number ${number} is taken by another player`);
     for (const [m, n] of this.admitting) if (n === number && m !== mac) throw bad(`number ${number} is taken by a buzzer being admitted`);
@@ -754,6 +771,61 @@ export class BridgeCore extends Emitter {
     this._event('session.state', this._sessionData());
   }
 
+  // Buzzer teilen went on, off or back to asking: by a client, at the hub, or
+  // by the first round after asking. Off: every buzzer is one player again.
+  _onShare(ev) {
+    if (!SHARED.includes(ev.mode)) return;
+    if (ev.id !== undefined) this.shareAgain = false;
+    else if (this.shareAgain) return;
+    if (ev.mode === this.shared) return;
+    this.shared = ev.mode;
+    this._event('session.state', this._sessionData());
+    if (ev.mode === 'off') for (const p of [...this.players.values()]) if (p.person === 1) this._setPeople(p, 1);
+  }
+
+  // The players at the buzzer of player p, person 1 first.
+  _atBuzzer(p) {
+    const out = [];
+    for (let k = 1; k <= p.people; k++) {
+      const q = this.players.get(personNumber(p.device, k));
+      if (q) out.push(q);
+    }
+    return out;
+  }
+
+  // The buzzers of the players of list, each once: what acts on a buzzer
+  // (looks, sounds, direct mode) takes the people at it as one.
+  buzzersOf(list) {
+    return [...new Set(list.map((n) => this.players.get(n)?.device ?? n))];
+  }
+
+  // people (1-4) share the buzzer of player p (person 1): the persons 2-4
+  // join and leave as players, with the buzzer's status and no role or
+  // avatar of their own.
+  _setPeople(p, people) {
+    const had = p.people;
+    if (people === had) return;
+    for (let k = had; k > people; k--) {
+      const number = personNumber(p.number, k);
+      this._removePlayer(number);
+      // The gateway drops their answers in the running round as well.
+      if (this.round && this.round.phase !== 'closed') this.round.values.delete(number);
+    }
+    for (const q of [p, ...this._atBuzzer(p).filter((x) => x !== p)]) {
+      if (q.people === people) continue;
+      q.people = people;
+      this._event('player.changed', { number: q.number, people });
+    }
+    for (let k = had + 1; k <= people; k++) {
+      const number = personNumber(p.number, k);
+      const q = { ...p, number, person: k, avatar: null, operator: false, kid: false };
+      this.players.set(number, q);
+      this._event('player.joined', this._playerData(q));
+    }
+    this._queueTally();
+    if (this.breakout.roomOf(p.number) !== null) this.breakout._changed();
+  }
+
   // ── Gateway events ───────────────────────────────────────────────────────
   // Every input goes out as one event `input`: its kind in `type`, who gave
   // it in `source` (a player's buzzer, the lead device, the device on the
@@ -885,6 +957,8 @@ export class BridgeCore extends Emitter {
         return this._onHub(ev);
       case 'pause':
         return this._onPause(ev);
+      case 'share':
+        return this._onShare(ev);
       case 'live':
         return this._onLive(ev);
       case 'remote':
@@ -942,6 +1016,7 @@ export class BridgeCore extends Emitter {
     this.paused = false;
     this.pausedBy = null;
     this.pauseHold = null;
+    this.shared = 'off';
     this._dropBuzzers();
     this.avatars.clear();
     this.roles.clear();
@@ -994,11 +1069,24 @@ export class BridgeCore extends Emitter {
   _resendAll(restarted = true, { round = true } = {}) {
     const r = this.round && !this.round.adopted ? this.round : null;
     const commands = [this._sessionCmd()];
+    // Shared buzzers before the round: the first one ends the asking.
+    const share = this.shared !== 'off' && this.link.hello && gatewayFeatures(this.link.hello).includes('share');
+    if (share) {
+      this.shareAgain = true;
+      commands.push(shareCmd(this.shared));
+    }
     // The avatars before the round: a pick round sets each frame on its own.
     for (const [n, a] of this.avatars) commands.push({ ns: 'game', cmd: 'avatar', n, avatar: a });
     for (const p of this.players.values()) if (p.operator || p.kid) commands.push({ ns: 'game', cmd: 'role', n: p.number, operator: p.operator === true, kid: p.kid === true });
     if (r && round) commands.push(this._roundCmd(r));
-    for (const p of this.link.requestAll(commands)) p.catch(() => {});
+    const sent = this.link.requestAll(commands);
+    for (const p of sent) p.catch(() => {});
+    if (share) {
+      sent[1].catch(() => {
+        this.shareAgain = false;
+        this._onShare({ mode: 'off' });
+      });
+    } else this._onShare({ mode: 'off' });
     if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
     if (this.paused) {
       this.pauseAgain = true;
@@ -1065,8 +1153,9 @@ export class BridgeCore extends Emitter {
     const used = new Set();
     for (const [m, n] of this.macs) if (m !== mac) used.add(n);
     for (const [m, n] of this.admitting) if (m !== mac) used.add(n);
-    for (const want of [this.macs.get(mac), this.buzzers.get(mac)?.stored]) if (want && !used.has(want)) return want;
-    for (let n = 1; n <= 999; n++) if (!used.has(n)) return n;
+    const free = (n) => !used.has(n) && !(this.shared !== 'off' && isPersonNumber(n));
+    for (const want of [this.macs.get(mac), this.buzzers.get(mac)?.stored]) if (want && free(want)) return want;
+    for (let n = 1; n <= 999; n++) if (free(n)) return n;
     return null;
   }
 
@@ -1091,6 +1180,9 @@ export class BridgeCore extends Emitter {
     // The device line names the roles (#573): the hub may have set them.
     Object.assign(data, { operator: ev.operator === true, kid: ev.kid === true });
     this._seat(ev.mac, ev.n, data);
+    // people: said while buzzers are shared, 1 = nobody else at this one.
+    if (this.shared !== 'off' && isInt(ev.people) && ev.people >= 1 && ev.people <= MAX_PEOPLE && !data.lead && canShare(ev.n)) this._setPeople(this.players.get(ev.n), ev.people);
+    else if (data.lead) this._setPeople(this.players.get(ev.n), 1);
   }
 
   // The status the bridge has of a buzzer: as a player, else from its join line.
@@ -1143,7 +1235,7 @@ export class BridgeCore extends Emitter {
     if (!p) {
       this._noteAvatar(n, data.avatar);
       const role = data.operator !== undefined ? data : this.roles.get(mac);
-      const player = { number: n, mac, ...data, online: true, lastSeen: this.clock.now(), operator: !!role?.operator && data.named && !data.lead, kid: !!role?.kid };
+      const player = { number: n, mac, device: n, person: 1, people: 1, ...data, online: true, lastSeen: this.clock.now(), operator: !!role?.operator && data.named && !data.lead, kid: !!role?.kid };
       this._noteRole(player);
       player.meets = this._meets(player);
       this.players.set(n, player);
@@ -1164,17 +1256,28 @@ export class BridgeCore extends Emitter {
     const meets = this._meets(p);
     if (meets !== p.meets) changed.meets = p.meets = meets;
     if (Object.keys(changed).length) this._event('player.changed', { number: n, ...changed });
+    for (const q of this._atBuzzer(p)) if (q !== p) this._personStatus(q, p, changed);
     this._heard(p);
     this.direct.check(n);
   }
 
+  // What changed at buzzer p, for person q (2-4) at it.
+  _personStatus(q, p, changed) {
+    const out = {};
+    for (const k of Object.keys(changed)) if (!['avatar', 'operator', 'kid'].includes(k)) out[k] = q[k] = p[k];
+    if (Object.keys(out).length) this._event('player.changed', { number: q.number, ...out });
+  }
+
   // A line of player p came in: online, and the check for going offline.
+  // People who share a buzzer are heard together.
   _heard(p) {
     if (!p) return;
-    p.lastSeen = this.clock.now();
-    if (!p.online) {
-      p.online = true;
-      this._event('player.changed', { number: p.number, online: true });
+    for (const q of this._atBuzzer(p)) {
+      q.lastSeen = this.clock.now();
+      if (!q.online) {
+        q.online = true;
+        this._event('player.changed', { number: q.number, online: true });
+      }
     }
     this._armOnline();
   }
@@ -1217,8 +1320,10 @@ export class BridgeCore extends Emitter {
     if (!p || (typeof ev.mac === 'string' && ev.mac !== p.mac)) return;
     if (ev.off !== true) return this._removePlayer(p.number);
     if (!p.online) return;
-    p.online = false;
-    this._event('player.changed', { number: p.number, online: false });
+    for (const q of this._atBuzzer(p)) {
+      q.online = false;
+      this._event('player.changed', { number: q.number, online: false });
+    }
   }
 
   // keepRoom: the plan keeps the number (renumber takes it along, the
@@ -1227,9 +1332,12 @@ export class BridgeCore extends Emitter {
     const p = this.players.get(n);
     if (!p) return;
     this.players.delete(n);
-    this.macs.delete(p.mac);
-    this.avatars.delete(n);
-    if (!keepRoom) this.roles.delete(p.mac);
+    if (p.person === 1) {
+      for (let k = p.people; k > 1; k--) this._removePlayer(personNumber(n, k), { keepRoom });
+      this.macs.delete(p.mac);
+      this.avatars.delete(n);
+      if (!keepRoom) this.roles.delete(p.mac);
+    }
     this._event('player.left', { number: n });
     if (!keepRoom) this.breakout.leave(n);
     this.direct.check(n);
@@ -1438,7 +1546,7 @@ export class BridgeCore extends Emitter {
     return {
       round: r.id,
       answered,
-      players: this._playerCount(),
+      players: this._playerCount(r),
       counts,
       ...(spread ? { cast: Object.values(counts).reduce((a, b) => a + b, 0) } : {}),
       complete: closed,
@@ -1643,6 +1751,14 @@ export class BridgeCore extends Emitter {
       },
     });
   }
+}
+
+const shareCmd = (mode) => ({ ns: 'game', cmd: 'share', mode });
+
+// Number, roles, avatar and the way out belong to the buzzer, which goes by
+// its person 1.
+function needBuzzer(p) {
+  if (p && p.person > 1) throw bad(`player ${p.number} is person ${p.person} at buzzer ${p.device}: name player ${p.device}`);
 }
 
 // A look of show with looks in the gateway's form.

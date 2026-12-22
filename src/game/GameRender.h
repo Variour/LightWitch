@@ -748,8 +748,16 @@ inline bool choiceCentre(const Participant& p, uint32_t now, Rgb* out, bool& mut
     }
     Carousel k = choiceCarousel(p, now);
     if (k.count == 0) return false;
-    mute = true;
     carouselCentre(k, out);
+    // Buzzer teilen: held, it takes back the answer given before.
+    mute = p.backPerson() == 0;
+    if (!mute) {
+        uint32_t held = p.enterHeldMs(now);
+        if (held > kReleaseHoldMs) held = kReleaseHoldMs;
+        for (uint8_t i = 0; i < kZones.centreCount; i++)
+            out[i] =
+                blendRgb(out[i], colorRgb(Color::White), (uint8_t)(255u * held / kReleaseHoldMs));
+    }
     return true;
 }
 
@@ -902,7 +910,7 @@ inline bool votesCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute
         if (k.count == 0) return false;
         carouselCentre(k, out);
     }
-    mute = p.value() == kNoValue;
+    mute = p.value() == kNoValue && p.backPerson() == 0;
     if (!mute) {
         uint32_t held = p.enterHeldMs(now);
         if (held > kReleaseHoldMs) held = kReleaseHoldMs;
@@ -911,6 +919,116 @@ inline bool votesCentre(const Participant& p, uint32_t now, Rgb* out, bool& mute
                 blendRgb(out[i], colorRgb(Color::White), (uint8_t)(255u * held / kReleaseHoldMs));
     }
     return true;
+}
+
+// ── Buzzer teilen (Share.h; levels in GameConfig.h) ─────────────────────────
+
+// The part of person 1-4 on the ring in c, as the players read it: the places
+// turn with the orientation like the keys.
+inline void sharePart(const Participant& p, uint8_t person, Rgb c, Rgb* px) {
+    const uint8_t mask = share::ringPart(p.people(), person);
+    const uint8_t turn = (uint8_t)(2 * lageRotation(p.inputLage()) % kRingPlaces);
+    ringPlaces(kZones, px, (uint8_t)((mask << turn) | (mask >> (kRingPlaces - turn))), c);
+}
+
+// The colour of a person's part: white in an anonymous round.
+inline Rgb shareRgb(const Participant& p, uint8_t person) {
+    const Participant::Round& r = p.round();
+    return r.type != RoundType::Idle && r.anonymous ? colorRgb(Color::White)
+                                                    : share::personRgb(person);
+}
+
+// Between rounds: the parts of a shared buzzer faintly in the persons'
+// colours. While the players set how many they are (Participant::peopleOpen),
+// Up and Down light white and the ring and the column show the persons
+// brightly, one of four blocks of the column each; one person alone is white.
+inline void renderSharePeople(const Participant& p, uint32_t now, Rgb* px) {
+    const bool open = p.peopleOpen(now);
+    const uint8_t n = p.people();
+    if (!open && n < 2) return;
+    fillRing(kZones, px, Rgb{});
+    const uint8_t lvl = open ? kLevelBright : kLevelFaint;
+    const bool rev = columnReversed(p.inputLage());
+    for (uint8_t i = 1; i <= n; i++) {
+        const Rgb c = scaleRgb(n > 1 ? shareRgb(p, i) : colorRgb(Color::White), lvl);
+        sharePart(p, i, c, px);
+        if (open)
+            fillGroup(kZones, px,
+                      columnGroup(kZones.columnCount, share::kMaxPeople, false, (uint8_t)(i - 1)),
+                      c, rev);
+    }
+    if (!open) return;
+    if (n < share::kMaxPeople) px[logicalLed(p.inputLage(), Key::Up)] = freeKeyRgb();
+    if (n > 1) px[logicalLed(p.inputLage(), Key::Down)] = freeKeyRgb();
+}
+
+// The open round of a shared buzzer: the part whose turn it is pulses, the
+// ones that answered glow, the waiting ones glow faintly. An answer going in
+// blinks its part off once. While the centre key is held toward taking an
+// answer back, the part it belongs to pulses.
+inline void renderShareRing(const Participant& p, uint32_t now, Rgb* px) {
+    fillRing(kZones, px, Rgb{});
+    const uint8_t back = p.enterHeldMs(now) ? p.backPerson() : 0;
+    const uint8_t turn = back ? back : p.person();
+    const bool done = !back && p.everyoneIn();
+    for (uint8_t i = 1; i <= p.people(); i++) {
+        const bool in = p.personValue(i) != kNoValue;
+        uint8_t lvl = in ? kLevelGiven : kLevelFaint;
+        if (i == turn && p.passing() && !back)
+            lvl = p.passingMs(now) < kShareBlinkMs ? 0 : kLevelGiven;
+        else if (i == turn && !done)
+            lvl = softPulse(now, kPulsePeriodMs, kLevelFree, kLevelBright);
+        else if (done && i != turn && !p.round().anonymous)
+            lvl = kLevelDimmed;  // the one in front shows its answer
+        sharePart(p, i, scaleRgb(shareRgb(p, i), lvl), px);
+    }
+}
+
+// The closed round of a shared buzzer. Without a result the parts of the
+// persons with an answer glow dimmed. With one the keys (a choice) or the
+// column (a rainbow scale) show what was right, and each part its person's
+// result: green, kWrongRgb, or kNotGivenRgb without an answer. An anonymous
+// round shows the warm white ring alone.
+inline void renderShareClosed(const Participant& p, uint32_t now, Rgb* px) {
+    const Participant::Round& r = p.round();
+    const Lage l = p.inputLage();
+    const uint8_t rights =
+        r.type == RoundType::Choice ? (uint8_t)(rightMask(r.correct, r.multi) & 0x0F) : 0;
+    const bool rainbow =
+        r.type == RoundType::Scale && r.rainbow && r.correct >= 1 && r.correct <= kRainbowSteps;
+    if (!rights && !rainbow) {
+        const uint32_t t = now - r.closedMs;
+        if (t < kClosedShowMs)
+            return fillRing(kZones, px,
+                            scaleRgb(kWarmWhiteRgb,
+                                     softPulse(t, kClosedShowMs / 2, kLevelDimmed, kLevelBright)));
+        for (uint8_t i = 1; i <= p.people(); i++)
+            if (p.personValue(i) != kNoValue)
+                sharePart(p, i, scaleRgb(shareRgb(p, i), kLevelDimmed), px);
+        return;
+    }
+    if (r.anonymous) return fillRing(kZones, px, scaleRgb(kWarmWhiteRgb, kLevelFaint));
+    for (uint8_t a = 0; a < 4; a++)
+        if (rights & (1u << a))
+            px[logicalLed(l, kAnswerKeys[a])] = scaleRgb(directionRgb(kAnswerKeys[a]), kLevelRight);
+    if (rainbow) {
+        const uint8_t right = (uint8_t)(r.correct - 1);
+        fillGroup(kZones, px, scaleGroup(kRainbowSteps, false, right),
+                  blendRgb(colorRgb(Color::White), p.scaleColor(right),
+                           softPulse(now - r.resultMs, kPulsePeriodMs, 0, 255)),
+                  columnReversed(l));
+    }
+    for (uint8_t i = 1; i <= p.people(); i++) {
+        const uint8_t v = p.personValue(i);
+        Rgb c = scaleRgb(kNotGivenRgb, kLevelDimmed);
+        if (v != kNoValue) {
+            const int off = (int)v - (int)r.correct;
+            const bool right = rainbow ? off <= kReviewScaleSteps && -off <= kReviewScaleSteps
+                                       : rightAnswer(r.correct, r.multi, v);
+            c = right ? colorRgb(Color::Green) : kWrongRgb;
+        }
+        sharePart(p, i, c, px);
+    }
 }
 
 // An orientation that waits for Enter (owner, 2026-11-28; hold waehlen): one
@@ -1333,6 +1451,8 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     } else if (p.lookShown()) {
         renderLayers(p, p.look(), p.lookCount(), false, now, px);
         painted = true;
+    } else if (p.sharing() && r.phase == Phase::Closed) {
+        renderShareClosed(p, now, px);
     } else if (show && !p.anonymousResolved()) {
         renderLayers(p, show, showCount, true, now, px);
         painted = true;
@@ -1345,7 +1465,7 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
     } else if (r.known && r.type == RoundType::Idle) {
         // Owner, 2026-12-15: without an avatar the column breathes in the
         // device's own colours, as in standby (the caller draws it).
-        if (calm) *calm = true;
+        if (calm) *calm = !p.peopleOpen(now);
     } else if (r.known && r.type == RoundType::Letgo) {
         renderLetgo(p, now, px);
     } else if (r.known && r.type != RoundType::Idle && r.phase != Phase::Announced) {
@@ -1429,6 +1549,14 @@ inline void renderParticipantState(const Participant& p, uint32_t now, Rgb* px,
             default:
                 break;
         }
+    }
+
+    // Buzzer teilen: the ring belongs to the persons.
+    if (!anim.on && !locked && !p.lookShown() && !p.namingOpen(now) && r.known) {
+        if (p.sharing() && r.phase == Phase::Open)
+            renderShareRing(p, now, px);
+        else if (r.type == RoundType::Idle && !r.ended)
+            renderSharePeople(p, now, px);
     }
 
     // A flash over the whole device, not during the change animation.

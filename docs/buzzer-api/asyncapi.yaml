@@ -186,6 +186,7 @@ components:
         review: { type: boolean, description: 'the players see the last questions on the center key between rounds' }
         paused: { type: boolean, description: 'true pauses the session, false goes on; gateway feature pause' }
         hold: { type: string, enum: [free, choose, auto, upright, sideways, flat], description: "with paused true: how the application's game is held" }
+        shared: { type: string, enum: ['off', ask, 'on'], description: 'several people share a buzzer; gateway feature share' }
 
     PlayerAdmitArgs:
       type: object
@@ -697,7 +698,7 @@ components:
 
     SessionData:
       type: object
-      required: [active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, fleet]
+      required: [active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, shared, fleet]
       properties:
         active: { type: boolean }
         id: { type: [integer, 'null'], description: "the session's number on the gateway (1-65535); null without a session" }
@@ -710,16 +711,20 @@ components:
         review: { type: boolean, description: 'the players see the last questions on the center key (session.set)' }
         paused: { type: boolean, description: 'the session pauses: no key answers, the round stands still' }
         pausedBy: { type: [string, 'null'], enum: [client, hub, lead, null], description: 'who started the pause' }
+        shared: { type: string, enum: ['off', ask, 'on'], description: 'several people share a buzzer (session.set)' }
         admission: { oneOf: [{ $ref: '#/components/schemas/Admission' }, { type: 'null' }] }
         fleet: { type: [integer, 'null'], description: 'the fleet the session invites; 0 - every buzzer' }
         color: { type: [string, 'null'], enum: [turquoise, green, yellow, orange, red, pink, blue, null], description: 'the room colour of the hub that runs the session' }
 
     PlayerData:
       type: object
-      required: [number, buzzer, online, named, lead]
+      required: [number, buzzer, device, person, people, online, named, lead]
       properties:
         number: { type: integer, minimum: 1, maximum: 999 }
         buzzer: { $ref: '#/components/schemas/Buzzer' }
+        device: { type: integer, minimum: 1, maximum: 999, description: 'the number of the buzzer; person 1 has it as number' }
+        person: { type: integer, minimum: 1, maximum: 4, description: 'which person at a shared buzzer; else 1' }
+        people: { type: integer, minimum: 1, maximum: 4, description: 'how many share the buzzer' }
         online: { type: boolean, description: 'heard from within the last 40 s' }
         named: { type: boolean, description: 'true - plays visibly; false - anonymously' }
         chosen: { type: boolean, description: 'the player chose name or anonymous; false - no choice, plays visibly' }
@@ -746,7 +751,7 @@ components:
           description: 'capability words (LightWitch docs/compatibility.md); null before firmware 1.0.0 - treat as buzzerboard-rev1 without side'
           oneOf:
             - type: array
-              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor, help] }
+              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor, help, multi, votes] }
             - { type: 'null' }
 
     PlayerChanged:
