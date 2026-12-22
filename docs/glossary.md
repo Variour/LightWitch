@@ -101,7 +101,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Abstimmung | Voting, Umfrage | |
 | Stimmen verteilen | Punkte-Voting, Mehrfachwahl | |
 | Skala | Slider, Regler, Meinung | |
-| Zufallsfrage | Katalogfrage | |
+| Zufallsfrage | Katalogfrage | one picked by hand from the Katalog is a „Bestimmte Frage“ |
 | Katalog | Bibliothek, Fragenpool, Datenbank | |
 | Kategorie | Thema, Rubrik | a Thema is a part of a Videoskript |
 | Fragenstufe | Level, Niveau | |
