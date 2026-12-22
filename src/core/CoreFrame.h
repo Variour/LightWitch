@@ -46,6 +46,7 @@ enum class Kind : uint8_t {
     Hub = 9,
     Rekey = 10,  // a new network key for every device, sealed under the current one
     Wifi = 11,   // the WiFi list for every device (WifiShare.h), only sealed
+    Move = 12,   // a buzzer whose hub is gone comes to another hub (CoreMove.h)
     Beacon = 50,
     Topo = 51,
     FleetUp = 52,
@@ -197,9 +198,9 @@ inline Verdict open(uint8_t* frame, size_t len, const Net& net, Frame& out) {
 }
 
 // Unsealed frames a device takes (docs/protocol.md, "Security"): the core
-// info, the key offer, pairing and the hub's beacon. A device without a key
-// takes only these; a device with a key also takes them, from devices
-// without one.
+// info, the key offer, pairing, the hub's beacon and a buzzer that looks for
+// a new hub. A device without a key takes only these; a device with a key
+// also takes them, from devices without one.
 inline bool unsealedAllowed(const Header& h) {
     if (h.module != (uint8_t)Module::Core) return false;
     switch ((Kind)h.kind) {
@@ -211,6 +212,7 @@ inline bool unsealedAllowed(const Header& h) {
         case Kind::PairConfirm:
         case Kind::PairKey:
         case Kind::Hub:
+        case Kind::Move:
             return true;
         default:
             return false;
