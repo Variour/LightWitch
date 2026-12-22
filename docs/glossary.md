@@ -85,6 +85,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Funknetz, short Netz | Mesh, Netzwerk | |
 | Netzschlüssel, short Schlüssel | Passwort, Code | |
 | Netz verlassen | Netz abgeben, abmelden | |
+| Buzzer eines anderen Hubs, sucht einen neuen Hub | fremder Buzzer, verwaister Buzzer, umziehen, koppeln | a buzzer whose hub is gone; the hub that takes it in does „aufnehmen“ |
 | WLAN | WiFi, Wi-Fi, Internet | |
 | in Reichweite, nicht erreichbar | online, offline, verbunden | verbunden is said of the Laptop on its cable |
 | dabei | angemeldet, eingeloggt, drin | the state after the Anmeldung |
@@ -224,6 +225,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Alle bedienen | operate all | | the sheet for every device: the Standards Lautstärke, Helligkeit and Ladeziel, Presenter, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen and Zeichen erklärt (owner, 2026-12-15, 2026-12-16; the sheet Alle Geräte until 2026-12-19) |
 | Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte groß, the foot of Alle Geräte and Alle bedienen; without a key of the hub's own the tile opens the network first |
 | Netz verlassen | leave the network | `_confirmKey` | on a buzzer's Mehr: it drops the network key and restarts, so another hub can take it in (Netz abgeben until 2026-12-21) |
+| Buzzer eines anderen Hubs | buzzers of another hub | `HubUi::Sheet::Move`, `core::move`, `fleet::MoveKey` | the sheet that takes in buzzers whose hub is gone: Großer Knopf and Mitte held for 5 s at the buzzer, then a tap at the new hub (owner, 2026-12-22, #586; [Hub](hub.md#buzzers-of-another-hub)); opens from Kein Buzzer wach, Noch kein Funknetz, Funknetz and Gerät aufnehmen |
+| sucht einen neuen Hub | looks for a new hub | `core::move::Msg::Seek` | the state of such a buzzer after it found no hub of its own: its ring breathes white, the Säule shows the time left; it keeps its key until a hub takes it in |
 | LÄDT, VOLL, USB-MODE | charging, full, USB mode | `d.charging`, `d.usbData` | on a device's tile and card while it is on the cable: current flows into the battery; the battery takes none; a computer is on the data lines (owner, 2026-12-15) |
 | Werkseinstellung | factory reset | | planned (#584): the third step of Löschen in Einstellungen, after Ergebnisse and Gruppen; takes the WLAN, the Funknetz and the hub's name too, keeps what the SD-Karte came with |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |

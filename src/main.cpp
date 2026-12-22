@@ -128,6 +128,8 @@ static constexpr uint32_t kHubWipeSliceMs = 15;  // of a loop for the job's step
 static display::HubTrace* hubTrace = nullptr;
 // The buzzers this hub had in reach (NVS "hub"/"known"), makeLarge().
 static display::HubKnown* hubKnown = nullptr;
+// The buzzers of other hubs that look for a new one, for the screen, makeLarge().
+static display::HubMoveView* hubMoves = nullptr;
 static uint32_t hubKnownAt = 0;                    // the list changed, 0 = stored
 static constexpr uint32_t kHubKnownMs = 10000;     // stored this long after a change
 static timesync::Source hubClockFrom{};            // the source the clock chip was set from
@@ -377,6 +379,29 @@ static void hubKnownTick(display::HubView& v, uint32_t now) {
     if (!p.begin("hub", false)) return;
     p.putBytes("known", hubKnown->data(), hubKnown->bytes());
     p.end();
+}
+
+// Buzzer eines anderen Hubs: the beacon calls them while the presenter has the
+// sheet open, and those that ask go to the screen.
+static void hubMovesTick(display::HubView& v) {
+    using From = core::move::Hub::State;
+    using To = display::HubMoveDev::State;
+    coreManager->moveListen(hubUi.takesBuzzers() && !v.session);
+    hubMoves->clear();
+    const core::move::Hub& hub = coreManager->moves();
+    for (uint8_t i = 0; i < core::move::kMax; i++) {
+        const core::move::Hub::Entry& e = hub.at(i);
+        if (e.state == From::Free) continue;
+        display::HubMoveDev d = {};
+        memcpy(d.mac, e.mac, sizeof(d.mac));
+        d.state = e.state == From::Taking   ? To::Taking
+                  : e.state == From::Done   ? To::Done
+                  : e.state == From::Failed ? To::Failed
+                                            : To::Asks;
+        d.nr = display::HubDevices::readName(e.name, d.name, sizeof(d.name));
+        hubMoves->add(d);
+    }
+    v.move = hubMoves;
 }
 
 // Netz verlassen: it follows another hub from now on.
@@ -946,18 +971,29 @@ static hubseek::Env hubSeekEnv() {
     return e;
 }
 
+// The hub's beacon, naming its channel home.
+static void hubBeacon(uint8_t home, uint8_t flags) {
+    // The update's TLS download gets the AES unit to itself.
+    const Updater::State upd = Updater::status().state;
+    if (upd == Updater::State::Checking || upd == Updater::State::Downloading) return;
+#if FEATURE_DISPLAY
+    if (Updater::lookBusy()) return;
+    if (coreManager->moveListening()) flags |= hubseek::kFlagTakes;
+#endif
+    coreManager->sendHub(home, flags);
+}
+
+// What goes when the device leaves its network, for good or to another hub.
+static void leaveOldNetwork() {
+    wifiStore.leave();
+    gameSession.leaveNetwork();
+    fleetManager.leaveNetwork();
+}
+
 static void setupHubSeek() {
     ChannelManager::GameIo io;
     io.env = hubSeekEnv;
-    io.beacon = [](uint8_t home, uint8_t flags) {
-        // The update's TLS download gets the AES unit to itself.
-        const Updater::State upd = Updater::status().state;
-        if (upd == Updater::State::Checking || upd == Updater::State::Downloading) return;
-#if FEATURE_DISPLAY
-        if (Updater::lookBusy()) return;
-#endif
-        coreManager->sendHub(home, flags);
-    };
+    io.beacon = hubBeacon;
     io.wifiOff = []() { wifiElection.suspend(); };
     io.wifiOn = [](const char* ssid, const uint8_t* bssid, uint8_t ch) {
         wifiElection.resumeAt(ssid, bssid, ch);
@@ -1519,6 +1555,31 @@ void setup() {
         cio.wifi = [](uint32_t origin, bool up, const uint8_t* body, size_t len) {
             wifiStore.onFrame(origin, up, body, len, millis());
         };
+#if FEATURE_DISPLAY
+        // A buzzer asks for a hub of its network, also in a session.
+        cio.asked = []() {
+            const hubseek::Env e = hubSeekEnv();
+            hubBeacon(gameSession.radioQuiet() ? e.radio : channelMgr.lockedChannel(),
+                      channelMgr.beaconFlags(e));
+        };
+#else
+        // To another hub (src/core/CoreMove.h).
+        cio.moveEnv = []() {
+            const hubseek::Env e = hubSeekEnv();
+            core::move::Device::Env m;
+            m.ready = fleetManager.mayMove() && !_otaActive;
+            m.free = e.free;
+            m.home = channelMgr.lockedChannel();
+            m.keyed = e.keyed;
+            return m;
+        };
+        cio.tune = [](uint8_t channel) { channelMgr.tune(channel); };
+        cio.moved = [](uint8_t channel) {
+            leaveOldNetwork();
+            channelMgr.storeChannel(channel);
+        };
+        cio.restart = []() { fleetManager.restartIn(fleet::kMoveDoneMs, millis()); };
+#endif
         uint8_t mac[6];
         WiFi.macAddress(mac);
         coreManager->begin(&mesh, cio, mac, millis());
@@ -1613,9 +1674,26 @@ void setup() {
     fio.displayBusy = []() { return meshRouter->testActive(); };
     fio.forgetNetwork = [](uint32_t now) {
         if (!coreManager || !coreManager->forget(now)) return false;
-        wifiStore.leave();
+        leaveOldNetwork();
         return true;
     };
+#if !FEATURE_DISPLAY
+    fio.moveStart = [](uint32_t now) { coreManager->moveStart(now); };
+    fio.moveView = [](uint32_t now) {
+        using Phase = core::move::Device::Phase;
+        const core::move::Device& m = coreManager->moving();
+        fleet::MoveView v;
+        v.light = m.phase() == Phase::Check  ? fleet::MoveLight::Check
+                  : m.phase() == Phase::Open ? fleet::MoveLight::Open
+                  : m.phase() == Phase::No   ? fleet::MoveLight::No
+                  : m.phase() == Phase::Done ? fleet::MoveLight::Done
+                                             : fleet::MoveLight::None;
+        v.leftMs = m.leftMs(now);
+        v.ofMs = core::move::kOpenMs;
+        v.forMs = m.noMs(now);
+        return v;
+    };
+#endif
     fio.meshHops = []() { return meshRouter->hops(); };
     fio.radioFacts = []() {
         FleetManager::Io::RadioFacts f;
@@ -1729,6 +1807,12 @@ void setup() {
                 if (hubSync) hubSync->onFrame(d, n, millis());
                 return;
             }
+#else
+            // A hub sends no beacon in a session: its frames, and those of a
+            // laptop's gateway, say as well that this network has one here.
+            if (d[0] == game::kMsgHubSync || d[0] == game::kMsgQuizState ||
+                d[0] == game::kMsgQuizInvite)
+                coreManager->ownHubHeard();
 #endif
             gameSession.onRadioFrame(d, (int)n, rssi);
         };
@@ -1907,6 +1991,7 @@ void setup() {
             [](uint32_t epoch) { hubClockSet(epoch, timesync::Source::Laptop); });
         hubDiag = makeLarge<HubDiag>();
         hubKnown = makeLarge<display::HubKnown>();
+        hubMoves = makeLarge<display::HubMoveView>();
         {
             Preferences p;
             if (p.begin("hub", true)) {
@@ -2578,6 +2663,7 @@ void loop() {
                      join.phase() == core::pair::Hub::Phase::Searching)
                 hubView.joinName[0] = '\0';
         }
+        hubMovesTick(hubView);
         hubWlan->tick(hubView.session || gameQuiet, now);
         hubView.wlan = &hubWlan->view();
         hubUpdate->tick(hubView, hubView.session || gameQuiet, hubResetting() || hubWlan->busy(),
@@ -2622,7 +2708,10 @@ void loop() {
                 coreManager->pairStart(now);
             else if (c.kind == display::HubCmd::Kind::JoinStop)
                 coreManager->pairStop();
-            else if (c.kind == display::HubCmd::Kind::KeyIn)
+            else if (c.kind == display::HubCmd::Kind::MoveTake) {
+                if (!hubView.session && !coreManager->moveTake(c.a ? c.mac : nullptr, now))
+                    Logger::w("[hub] no buzzer taken in: the network key is missing or changes");
+            } else if (c.kind == display::HubCmd::Kind::KeyIn)
                 fleetManager.keyPairTap(c.a, now);
             else if (c.kind == display::HubCmd::Kind::NetSetup) {
                 bool created = false;
@@ -2730,7 +2819,14 @@ void loop() {
     // The channel follows the hubs (src/mesh/HubSeek.h), every 10 ms: a hub's
     // call lasts 60 ms. The bridge's channel sweep (fleet `update`) sets the
     // channel itself.
-    if (!gameQuiet && !fleetSweep && !_otaActive && now - _lastHubSeekMs >= HUB_SEEK_TICK_MS) {
+#if FEATURE_DISPLAY
+    const bool moving = false;
+#else
+    // Nor while a buzzer looks for another hub (src/core/CoreMove.h).
+    const bool moving = coreManager->moving().holdsRadio();
+#endif
+    if (!gameQuiet && !fleetSweep && !moving && !_otaActive &&
+        now - _lastHubSeekMs >= HUB_SEEK_TICK_MS) {
         _lastHubSeekMs = now;
         channelMgr.tick();
     }

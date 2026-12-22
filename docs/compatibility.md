@@ -276,7 +276,7 @@ and into this table; 79 is the next free one.
 | 76 | `PastStrike` | yes | #589 |
 | 77 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
 | 78 | `FlowAsk` (`b`: the `offer` it means): send the text of the Zufallsfrage offered next | yes, once the main hub sent its Ablauf | #593 |
-| 128-255 | a hub's own, such as its WLAN, its SD card and from 160 the Proberunde and the Kennenlernfragen | no | |
+| 128-255 | a hub's own, such as its WLAN, its SD card, from 160 the Proberunde and the Kennenlernfragen and 176 `MoveTake` (Buzzer eines anderen Hubs) | no | |
 
 `RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or
 sofort (0). A main hub without it leaves its setting as it is.
@@ -431,9 +431,19 @@ below.
 | 9 | `hub` |
 | 10 | `rekey` (#586) |
 | 11 | `wifi` (#585) |
-| 12-49 | free |
+| 12 | `move` (a buzzer comes to another hub, its first byte `ask`, `seek` or `take`; #586), after 1.0 |
+| 13-49 | free |
 | 50-53 | mesh tree, types 50-53 above |
 | 54-255 | free |
+
+`flags` of `hub` (kind 9):
+
+| Bit | Meaning |
+|---|---|
+| 0 | `channel` is the hub's WiFi channel |
+| 1 | the hub has a network key |
+| 2 | the hub takes in buzzers of other hubs by a tap (#586), after 1.0 |
+| 3-7 | free |
 
 ### Sizes in 1.0
 

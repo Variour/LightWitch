@@ -101,6 +101,8 @@ builds until it knows one:
 Geräte groß shows the same, under the tiles of other hubs. "Sitzung starten"
 appears with the first device. In the first 45 s after its start the hub says
 "Suche Buzzer …" with the same help: buzzers that are on report in that time.
+"Buzzer eines anderen Hubs" under the help takes in a kit that came without
+its hub ([Buzzers of another hub](#buzzers-of-another-hub)).
 
 The hub remembers the buzzers it had in reach (NVS `hub`/`known`, up to 64).
 While some of them are missing, Jetzt counts them: "4 von 12 Buzzern wach".
@@ -1053,19 +1055,70 @@ Jetzt says "Noch kein Funknetz":
    directions as buttons; tap them in the order the other hub shows.
 4. A device that has the key of another network: at a hub of that network
    tap the device, Mehr, "Netz verlassen". It leaves its session, deletes the
-   key and the WLAN list this kit's hub gave it and restarts without them;
-   then take it in as in 3.
+   key, the WLAN list this kit's hub gave it, its number and its Presenter role
+   and restarts without them; then take it in as in 3. Without that hub, see
+   [Buzzers of another hub](#buzzers-of-another-hub).
 5. A new key for the whole kit, for example after lending it out (#586):
    Hub, Funknetz, "Neues Netz für alle", outside a session and after a
    confirmation. The hub sends the new key to every device of its network
    in reach, sealed under the current one, for 10 seconds; 11 seconds after
    the start all of them and the hub use it. Devices that were off or out of
-   reach keep the old key and show up as another network; they come back in
-   over the cable.
+   reach keep the old key and show up as another network; take these in as
+   [Buzzers of another hub](#buzzers-of-another-hub), hubs over the cable.
 
 When the hub heard another network in the last minute it creates no key of
 its own: take it into that network at the other hub with Gerät aufnehmen.
 The console does the same with `core offer` over the cable.
+
+### Buzzers of another hub
+
+Buzzers belong to their hub: they carry the key of its network. When that hub
+is gone (lost, broken, at another place), another hub takes them in with a hold
+of two keys and a tap (owner, 2026-12-22, #586):
+
+1. Switch the old hub off, or go out of its reach.
+2. Open "Buzzer eines anderen Hubs" at the new hub. The button is on "Kein
+   Buzzer wach", on "Noch kein Funknetz", in Einstellungen > Funknetz and in
+   "Gerät aufnehmen".
+3. Hold Großer Knopf and Mitte on each buzzer until the Säule is full, 5 s.
+4. After half a minute the buzzers appear with their figure and name as
+   "sucht einen neuen Hub". "Alle 8 aufnehmen" takes in all of them, a tap on
+   one takes in that one. The sheet says how far each one is.
+
+Each buzzer turns green, restarts and is in the list. A hub without a key makes
+one with the tap. The WLAN for updates comes from the new hub
+([WLAN for updates](#wlan-for-updates)).
+
+What the buzzer shows:
+
+| Light | Meaning |
+|---|---|
+| Säule fills up white | the keys are held; let go early and nothing happens |
+| a white light runs round the ring | it looks for its old hub, about 25 s |
+| the ring blinks red twice | the old hub is near: the buzzer stays with it |
+| the ring breathes white, the Säule gets shorter | it looks for a new hub, for 5 minutes; hold the keys again for 5 more |
+| all green | taken in, it restarts |
+
+- The hold works outside a session, also on the charging cable and on a parked
+  buzzer. In a session the same keys leave the session after 3 s.
+- Until a hub has taken the buzzer in, everything stays as it was. Time over,
+  switched off, the old hub back: it belongs to the old hub.
+- Once it is taken in, its number, its Presenter role, how many people share
+  it, parking and the WLAN list of the old hub go, as with "Netz verlassen".
+- Buzzers that ask stay with this hub while the sheet or "Gerät aufnehmen" is
+  open. With both closed the hub still hears them pass by, and the button says
+  "3 Buzzer suchen einen neuen Hub". In a session the hub takes in no buzzers.
+- "antwortet nicht": bring the buzzer closer and tap "Noch einmal". When it is
+  no longer in the list, hold its keys again.
+- A buzzer whose Säule stays dark during the hold has firmware from before. It
+  needs its old hub ("Netz verlassen" there) or an update over the cable first.
+- A hub with firmware from before takes such a buzzer in with "Gerät aufnehmen"
+  and the four directions, one after the other.
+
+The keys at the buzzer are the only lock: whoever has a buzzer in the hand and
+a hub of their own can use it, away from its hub. It does not protect against
+theft ([Protocol](protocol.md#moving-to-another-hub)). Keep the case in sight
+and the buzzers counted.
 
 ## Devices
 
@@ -1113,7 +1166,7 @@ a tap beside the card closes it.
 | Mehr > Details > Ereignisse holen | what the device noted about itself, newest first: starts, crashes, battery, its way to the hub, reception, keys pressed (how many, not which), how it was held. The hub also writes it into the [technical log](techlog.md#event-memory). "keine Antwort": out of reach, or firmware from before |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only). "Weboberfläche: wird nachgeladen": the firmware is in, the device loads its web interface at the next chance |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
-| Mehr > Netz verlassen | after a confirmation leaves its session, deletes the network key and the WLAN list from the hub and restarts without them, for another kit to take it in |
+| Mehr > Netz verlassen | after a confirmation leaves its session, deletes the network key, the WLAN list from the hub, its number and its Presenter role and restarts without them, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 A device is "veraltet" when its firmware is older than the newest version
@@ -1443,7 +1496,7 @@ wall.
 |---|---|
 | A player walks into the other room | stays in its session while it hears its hub; after 10 s without its hub and with the other room's invite it leaves; a buzz press then joins the nearest room |
 | A device joined the wrong room | the right hub shows "spielt bei …"; Herholen brings it over, or Buzz and Mitte held 3 s on the device and a buzz press near the right hub |
-| A device of another kit | at a hub of that kit: Mehr, Netz verlassen; then Gerät aufnehmen here |
+| A device of another kit | at a hub of that kit: Mehr, Netz verlassen; then Gerät aufnehmen here. Without that hub: [Buzzers of another hub](#buzzers-of-another-hub) |
 
 ## Look and figures from the SD card
 
@@ -1625,10 +1678,12 @@ the sheet says so: check the card on a computer, then delete again.
 Werkseinstellung has a sheet of its own:
 
 1. "Netz verlassen" sends every device in reach out of the hub's network: they
-   delete the key and the WLAN list from the hub and restart. Do this first for buzzers that go with the
-   hub: a device with an old key follows no new network by itself. A device
-   that is off keeps its key; switch it on first, or use Mehr, "Netz verlassen"
-   at a hub of that network. Other hubs keep the key as well.
+   delete the key, the WLAN list from the hub, their number and the Presenter
+   role and restart. Do this first for buzzers that go with the hub: a device
+   with an old key follows no new network by itself. A device that is off keeps
+   its key; switch it on first, use Mehr, "Netz verlassen" at a hub of that
+   network, or take it in with [Buzzers of another
+   hub](#buzzers-of-another-hub). Other hubs keep the key as well.
 2. Hold "3 Sekunden halten: alles löschen". Letting go earlier stops it. The
    hub deletes, then restarts with an empty configuration.
 3. The next person starts with "Netz einrichten" ([Set up the

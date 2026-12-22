@@ -908,6 +908,14 @@ class HubDevices {
         return h;
     }
 
+   public:
+    // The name shown for the device name raw (16 bytes) into out; its number.
+    static uint16_t readName(const char* raw, char* out, size_t size) {
+        _displayName(raw, out, size);
+        return _nameNumber(raw);
+    }
+
+   private:
     // "buzzer-12-koi" -> "Koi"; another name as it is.
     static void _displayName(const char* raw, char* out, size_t size) {
         char name[17];

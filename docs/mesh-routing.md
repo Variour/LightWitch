@@ -122,6 +122,9 @@ buzzers and hubs. The lamps keep the channel search of `ChannelManager`.
   channel; a hub follows a better hub also then.
 - In a mesh tree the sealed beacon goes on with `down`, so devices out of
   the hub's reach have a hub too.
+- A buzzer on its way to another hub ([Protocol](protocol.md), "Moving to
+  another hub") has the radio to itself: this search rests until it stays with
+  its old hub or has the new key. It stores the new hub's channel.
 - A hub's fallback AP opens on the current channel.
 
 ## Transmit power

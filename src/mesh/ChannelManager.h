@@ -67,6 +67,21 @@ class ChannelManager {
         _seek.heard(b, _io.env(), millis());
     }
 
+    // A buzzer on its way to another hub (src/core/CoreMove.h) tunes the
+    // radio itself, without tick(); after it the next tick() goes back to
+    // the home channel, WiFi comes again with the next search.
+    void tune(uint8_t channel) {
+        if (WiFi.status() == WL_CONNECTED) _parkWifi();
+        _applyChannel(channel);
+    }
+    static uint8_t beaconFlags(const hubseek::Env& e) {
+        return (uint8_t)((e.wifi ? hubseek::kFlagWifi : 0) | (e.keyed ? hubseek::kFlagKeyed : 0));
+    }
+    // The channel this device starts on from now on.
+    void storeChannel(uint8_t channel) {
+        if (hubseek::validChannel(channel) && channel != _storedChannel) _saveChannel(channel);
+    }
+
 #endif
 
     // Called by MeshManager when a heartbeat is received, with the sender's
@@ -341,9 +356,7 @@ class ChannelManager {
     }
 
     void _beacon(const hubseek::Env& e) {
-        if (!_io.beacon) return;
-        _io.beacon(_seek.home(), (uint8_t)((e.wifi ? hubseek::kFlagWifi : 0) |
-                                           (e.keyed ? hubseek::kFlagKeyed : 0)));
+        if (_io.beacon) _io.beacon(_seek.home(), beaconFlags(e));
     }
 
     // WiFi off, its access point kept for later.

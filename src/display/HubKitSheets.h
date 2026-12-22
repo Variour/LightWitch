@@ -52,15 +52,17 @@ inline void HubUi::_wakePic(int16_t x, int16_t y, float k, bool rev2, int16_t sh
 
 // How a buzzer wakes, in x/y/w/h: the sentence and the picture of the build
 // this hub knows, of both without one; beside each other where it is wide.
-// A low box gets the small type and the upper half of the buzzer.
-inline void HubUi::_wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+// A low box gets the small type and the upper half of the buzzer. foot: px
+// under the sentence beside the picture that stay free for a button.
+inline void HubUi::_wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
+                             int16_t foot) {
     constexpr float kW = 65.2f, kH = 118.2f, kHalf = 62;
-    const bool wide = w > h * 2, small = h < (wide ? 110 : 200);
+    const bool wide = w > h * 2, small = h < (wide ? 110 + foot : 200);
     const AaFont& f = small ? kFontSmall : kFontBody;
     const int16_t tw = wide ? (int16_t)(w * 9 / 20) : w, line = small ? 18 : 22;
     int16_t ty = y;
     if (wide)  // in the middle beside the picture
-        ty = (int16_t)(y + (h - line * _wrapN(f, tw, hubknown::kWake)) / 2);
+        ty = (int16_t)(y + (h - foot - line * _wrapN(f, tw, hubknown::kWake)) / 2);
     const int16_t end =
         (int16_t)(_wrap(f, x, (int16_t)(ty + 16), tw, line, hubknown::kWake, _c.text2) - 10);
     if (wide)
@@ -113,8 +115,13 @@ inline void HubUi::_drawNoBuzzer(const HubView& v) {
         if (drive)
             _laptopButton(v, log ? (int16_t)(kPad + half + 8) : kPad, by, log ? half : full, kRowH);
     }
-    const int16_t top = (int16_t)(kBodyY + (wide ? 56 : 50));
-    _wakeHelp(v, kPad, top, (int16_t)(W - 2 * kPad), (int16_t)(end - top));
+    // A kit that comes without its hub (#586): under the sentence, in
+    // Hochformat under the pictures.
+    const int16_t top = (int16_t)(kBodyY + (wide ? 56 : 50)), full = (int16_t)(W - 2 * kPad);
+    if (!wide) end = (int16_t)(end - kRowH - 8);
+    _wakeHelp(v, kPad, top, full, (int16_t)(end - top), wide ? kRowH + 6 : 0);
+    _moveButton(v, kPad, wide ? (int16_t)(end - kRowH) : (int16_t)(end + 8),
+                wide ? (int16_t)(full * 9 / 20) : full, kRowH);
 }
 
 // ── Dimmen und von selbst aus (HubSleep.h) ───────────────────────────────────
