@@ -183,6 +183,12 @@ inline int16_t HubUi::_pauseSides(const HubView& v, int16_t x, int16_t y, int16_
     const bool across = !hold.choice() && hold.first() == PausePose::Across;
     const char* const where[2] = {across ? "rot, links" : "rot, unten",
                                   across ? "unten" : "rechts"};
+    // The buzzer reads these keys as it is built, upright (fleet::HelpKey,
+    // fleet::BrightKey): held across they lie a quarter turn further.
+    const KeyMark up = across ? KeyMark::Right : KeyMark::Up;
+    const KeyMark down = across ? KeyMark::Left : KeyMark::Down;
+    const KeyMark left = across ? KeyMark::Up : KeyMark::Left;
+    const KeyMark right = across ? KeyMark::Down : KeyMark::Right;
     for (uint8_t i = 0; i < 2; i++) {
         const int16_t nw = _textL(kFontLabel, x, y, i ? "Helligkeit" : "Hilfe holen", _c.text);
         int16_t tx = two ? x : (int16_t)(x + (nw > 70 ? nw : 70) + 7);
@@ -197,8 +203,8 @@ inline int16_t HubUi::_pauseSides(const HubView& v, int16_t x, int16_t y, int16_
         }
         if (b.v1) {
             if (b.v2) tx = (int16_t)(tx + _textL(kFontSmall, tx, by, "oder", _c.muted) + 5);
-            _keyMark(tx + 7, cy, 14, i ? KeyMark::Left : KeyMark::Up);
-            _keyMark(tx + 22, cy, 14, i ? KeyMark::Right : KeyMark::Down);
+            _keyMark(tx + 7, cy, 14, i ? left : up);
+            _keyMark(tx + 22, cy, 14, i ? right : down);
             tx = (int16_t)(tx + 33);
             const char* held = tx + _w(kFontSmall, "2 s halten") <= x + w ? "2 s halten" : "2 s";
             _textL(kFontSmall, tx, by, held, _c.text2);
@@ -209,9 +215,9 @@ inline int16_t HubUi::_pauseSides(const HubView& v, int16_t x, int16_t y, int16_
     int16_t tx = two ? x : (int16_t)(x + 77);
     if (two) y = (int16_t)(y - 3);
     tx = (int16_t)(tx + _textL(kFontSmall, tx, y, "dann", _c.muted) + 7);
-    _keyMark(tx + 7, (int16_t)(y - 5), 14, KeyMark::Up);
+    _keyMark(tx + 7, (int16_t)(y - 5), 14, up);
     tx = (int16_t)(tx + 19 + _textL(kFontSmall, tx + 19, y, "heller", _c.text2) + 9);
-    _keyMark(tx + 7, (int16_t)(y - 5), 14, KeyMark::Down);
+    _keyMark(tx + 7, (int16_t)(y - 5), 14, down);
     _textL(kFontSmall, tx + 19, y, "dunkler", _c.text2);
     return (int16_t)(y + 22);
 }
