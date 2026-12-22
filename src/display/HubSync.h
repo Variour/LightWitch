@@ -212,6 +212,7 @@ class HubSync {
             case HubCmd::Kind::CallOn:
             case HubCmd::Kind::RoundSet:
             case HubCmd::Kind::Ready:
+            case HubCmd::Kind::Pause:
                 return true;
             default:
                 return false;
@@ -841,6 +842,10 @@ class HubSync {
                        game::kHubSet2Ready) |
                       (v.presenter.flowMore ? game::kHubSet2FlowMore : 0) |
                       ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
+        m.hold = game::holdByte(v.hold, v.allow);
+        m.pause = (uint8_t)((v.pauseBy & game::kHubPauseBy) | (v.paused ? game::kHubPause : 0) |
+                            (v.firstOnly ? game::kHubPauseFirstOnly : 0) |
+                            (v.direct ? game::kHubPauseGame : 0));
         // What changes by itself (time) stays out of the comparison.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
@@ -868,7 +873,9 @@ class HubSync {
                       (d.outdated ? game::kHubMbOutdated : 0) |
                       (d.charging ? game::kHubMbCharging : 0) |
                       (d.operates ? game::kHubMbOperator : 0));
-        e.outcome = (uint8_t)((d.outcome & game::kHubMbOutcome) | (d.kid ? game::kHubMbKid : 0));
+        e.outcome = (uint8_t)((d.outcome & game::kHubMbOutcome) |
+                              ((d.lage << game::kHubMbLageShift) & game::kHubMbLage) |
+                              (d.kid ? game::kHubMbKid : 0));
         // Anonymous devices go without name and figure, as on the main hub.
         e.avatar = d.anonymous ? 0 : d.avatar;
         e.battery = d.battery;
@@ -1099,6 +1106,13 @@ class HubSync {
         v.lastQuiz = v.roundQuiz;
         v.lastMulti = v.multi;
         v.lastVotes = v.type == game::RoundType::Votes;
+        v.hold = (game::Hold)(m.hold & game::kHoldModeMask);
+        v.allow = (uint8_t)(m.hold >> 4);
+        v.paused = (m.pause & game::kHubPause) != 0;
+        v.pauseBy = v.paused ? (uint8_t)(m.pause & game::kHubPauseBy) : 0;
+        v.firstOnly = (m.pause & game::kHubPauseFirstOnly) != 0;
+        v.direct = (m.pause & game::kHubPauseGame) != 0;
+        if (v.paused) v.remainingMs = m.remainingMs;
         _fillPresenter(v, m);
     }
 
@@ -1118,6 +1132,7 @@ class HubSync {
         PresenterCtx& c = v.presenter;
         c = PresenterCtx{};
         const bool raise = v.roundPreset == (uint8_t)HubPreset::Raise;
+        c.paused = v.paused;
         c.raise = raise;
         c.choice = v.type == game::RoundType::Choice && !raise;
         c.vote = c.choice && ((v.roundPreset < kHubPresetCount && !v.roundQuiz) || v.roundPoll);
@@ -1177,6 +1192,7 @@ class HubSync {
             d.operates = (e.flags & game::kHubMbOperator) != 0;
             d.kid = (e.outcome & game::kHubMbKid) != 0;
             d.outcome = e.outcome & game::kHubMbOutcome;
+            d.lage = (uint8_t)((e.outcome & game::kHubMbLage) >> game::kHubMbLageShift);
             d.avatar = e.avatar;
             d.battery = e.battery;
             d.rssi = e.rssi;

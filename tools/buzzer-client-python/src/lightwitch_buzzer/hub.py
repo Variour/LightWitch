@@ -324,8 +324,11 @@ class Hub:
 
         ``login=False`` closes login, ``ask=True`` asks every player to
         choose name (Up) or anonymous (Down), ``anonymity`` applies from the
-        next round on; also ``admission`` and ``review``. Returns the session
-        as in ``session.state``.
+        next round on; also ``admission`` and ``review``. ``paused=True``
+        pauses the session (gateway feature ``pause``) until
+        ``paused=False``, a new round, or an end at the hub or the lead
+        device; ``hold`` with it names how the application's game is held.
+        Returns the session as in ``session.state``.
         """
         return self.cmd("session.set", fields)
 

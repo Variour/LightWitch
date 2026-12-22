@@ -247,6 +247,7 @@ struct HubView {
     uint32_t countdownMs = 0;  // round or answer time, 0 = no limit
     uint32_t remainingMs = 0;
     uint16_t keyMask = 0;
+    bool firstOnly = false;  // the first press counts, no taking back
     bool anonymous = false;
     // Every given answer counts (owner, 2026-12-15): members with a value,
     // also those out of reach since; answeredAway of them out of reach.
@@ -332,6 +333,15 @@ struct HubView {
     uint16_t operatedBy = 0;
     uint8_t min = 0, max = 0;
     bool rainbow = false;
+    // Pause (owner, 2026-12-21, docs/glossary.md): it runs, and who started
+    // it (Bridge::PauseBy). hold and allow: how the round is held, for the
+    // Pausenblatt (HubPause.h); direct: a program's game runs, its screen
+    // says what the keys do.
+    bool paused = false;
+    uint8_t pauseBy = 0;
+    game::Hold hold = game::Hold::Frei;
+    uint8_t allow = 0;
+    bool direct = false;
     // index = value; Stimmen verteilen: the votes on answer 1-4
     uint16_t counts[kMaxValue + 1] = {};
     uint32_t valueSum = 0;
@@ -553,6 +563,10 @@ struct HubView {
         operatedBy = 0;
         orderCount = 0;
         raise = false;
+        paused = direct = false;
+        pauseBy = 0;
+        hold = game::Hold::Frei;
+        allow = 0;
         valueSum = 0;
         valueCount = 0;
         memset(counts, 0, sizeof(counts));
@@ -578,10 +592,11 @@ struct HubView {
         answering = r.answering;
         raise = r.raise;
         keyMask = r.keyMask;
+        firstOnly = r.firstOnly;
         anonymous = r.anonymous;
         if (r.phase == game::Phase::Open && r.answerMs) {
             countdownMs = r.answerMs;
-            uint32_t gone = now - r.answerAt;
+            uint32_t gone = b.roundClock(now) - r.answerAt;
             remainingMs = gone < r.answerMs ? r.answerMs - gone : 0;
         }
         winner = r.winner;
@@ -593,6 +608,16 @@ struct HubView {
         min = r.min;
         max = r.max;
         rainbow = r.rainbow;
+        paused = b.paused();
+        pauseBy = paused ? (uint8_t)b.pauseBy() : 0;
+        hold = r.hold;
+        allow = r.allow;
+        direct = consoleUp && b.directRuns();
+        // A game in direct mode has no round to ask for the way it is held.
+        if (paused && b.pauseHold() != game::Hold::Frei) {
+            hold = b.pauseHold();
+            allow = 0;
+        }
         pick = r.pick;
         pickCount = r.pickCount;
         pickCols = r.pickCols;
@@ -800,6 +825,8 @@ struct HubCmd {
         // Ändern (owner, 2026-12-19): a: the card's new step as in PlanAdd;
         // b: bits 0-7 its index in HubView::plan, bits 8-15 its settings.
         PlanEdit,
+        // Pause of the session (owner, 2026-12-21): a: 1 starts it, 0 Weiter.
+        Pause,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

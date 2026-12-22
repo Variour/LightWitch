@@ -53,7 +53,8 @@ const line = `Drück ${keySvg('up')} für Ja.`;
 `LOOK` holds the defaults; a design overrides any of them: `form` (`rev2`,
 or `rev1` for the square big button with four corner lights), `body`,
 `edge`, `button`, `caps` (keys that do nothing), `ledOff`, `ink` (labels on
-a light ground), `paper`, `sideKeys` (`l1`, `l2`, `r1`, `r2` where fitted),
+a light ground), `paper`, `sideKeys` (`l1`, `l2`, `r1`, `r2` where fitted;
+on Rev 2 `r1` is the Hilfe-Taste at the bottom edge, red in a yellow ring),
 `font`, `textFont` and `charWidth` (average glyph width in em, for placing
 labels). `keys` holds the key colours of a design: `{ dark: { up, right,
 down, left, enter }, light: { … } }`, `#rrggbb` each; what it leaves out
@@ -64,8 +65,9 @@ sends them, `docs/hub.md`, `tasten`).
 
 - `crossSvg(state, look)`: the Kreuz alone, all keys on unless `state.keys`
   says otherwise.
-- `keySvg(part, { state, ground, size, title }, look)`: one key or the big
-  button as a sign in running text.
+- `keySvg(part, { state, ground, size, title }, look)`: one key, the big
+  button, the Hilfe-Taste (`r1`) or another side key as a sign in running
+  text.
 - `markSvg(part, { ground, size, title }, look)`: the mark of a label alone
   (triangle, Mitte, big button, Ring, Säule, Kreuz, Punkt), for legends in
   running text next to a picture.

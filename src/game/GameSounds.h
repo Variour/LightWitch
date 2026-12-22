@@ -60,8 +60,8 @@ class GameSounds {
 
         // A round starts and ends.
         bool running = r.known && r.type != RoundType::Idle;
-        bool open =
-            running && r.phase == Phase::Open && r.startKnown && (int32_t)(now - r.startMs) >= 0;
+        bool open = running && !r.paused && r.phase == Phase::Open && r.startKnown &&
+                    (int32_t)(now - r.startMs) >= 0;
         if (running && (r.id != _roundId || !_roundKnown)) {
             _roundKnown = true;
             _roundId = r.id;
@@ -218,7 +218,7 @@ class GameSounds {
     // The last seconds of an answer time tick on the devices that still owe
     // an answer.
     void _countdown(const Participant& p, const Participant::Round& r, uint32_t now) {
-        bool counting = (p.countdownMe() || p.answerOpen(now)) && r.deadlineKnown;
+        bool counting = (p.countdownMe() || p.answerOpen(now)) && r.deadlineKnown && !r.paused;
         if (!counting) {
             _tickAt = 0;
             return;

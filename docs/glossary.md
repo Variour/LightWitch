@@ -180,12 +180,12 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Aktion wählen | action picker | | the button in Jetzt and the sheet it opens: the tiles Frage, Skala, Hot Button and the row Zufallsfrage (owner, 2026-12-15; Frage 2026-12-19); in Ablauf the same tiles plan a Karte on the grey Kartenblatt |
 | Frage | question tile | `HubUi::_questionTile` | the first tile of Aktion wählen and of the Kartenblatt: the rows Antworten (2, 3, 4), Richtige Antworten (0, ab 1) and Stimmen (1, 3), every value open, a tap picks it; under each choice of Richtige Antworten what it makes (0 Abstimmung, ab 1 Quizfrage, its right answers tapped during the question), Stimmen 3 makes the Abstimmung Stimmen verteilen and is greyed out with a Quizfrage; Starten, the amber button in the upper part, names the round with its answers („Quizfrage starten“, „Abstimmung starten“; white on the Kartenblatt: „… anhängen“, „… als Nächstes“, „… übernehmen“) and starts it; first 4 Antworten, Quizfrage, 1 Stimme (owner, 2026-12-19) |
 | Nochmal | again | | starts the round that ran last once more |
-| Weiter | next | | after a round: the console's next step, the Ablauf's next Karte (named on the button), the Zufallsquiz's next question, else back to the pause; in the hub's own session on Play |
+| Weiter | next | | after a round: the console's next step, the Ablauf's next Karte (named on the button), the Zufallsquiz's next question, else back to Bereit; in the hub's own session on Play; after a Pause it goes on |
 | Auflösen | resolve | | closes a Quizfrage with every right answer marked, from the first one on (owner, 2026-12-19); „Auflösen, nur am Hub“ where Auflösung is Nur am Hub |
 | Bediener-Haken | operator hook | | the small check mark at the upper right of a Bediener:in's circle; a „K“ at the lower right marks a Kind in the device list (#573) |
 | Zone | zone | `display::Zone`, `display::ZoneLayout` | one of the three parts of the screen under the Kopfzeile, always on screen: Geräte, Jetzt, Ablauf from top to bottom (owner, 2026-12-19, in place of the tabs Sitzung, Ablauf, Geräte); a tap makes a zone groß and the other two schmal; each in its own blue |
 | Geräte | devices zone | `Zone::Devices` | the top zone: schmal the Geräteleiste, groß every device as a tile with „Alle Geräte“ |
-| Jetzt | now zone | `Zone::Now` | the middle zone: the settings line, the round running or the pause, Aktion wählen, the Presenter-Zeile; only a round's start makes it groß by itself (owner, 2026-12-19) |
+| Jetzt | now zone | `Zone::Now` | the middle zone: the settings line, the round running or Bereit, Aktion wählen, the Presenter-Zeile; only a round's start makes it groß by itself (owner, 2026-12-19) |
 | groß, schmal | large, narrow | | the tapped zone and the two others |
 | Ausrichtung | orientation | `HubBoard::setLandscape`, NVS `land` | Einstellungen > Anzeige: Hochformat or Querformat, kept after a restart (owner, 2026-12-19); a device's key mapping is its Lage |
 | Hochformat, Querformat | portrait, landscape | | the hub's screen 320 × 480 (the standard) or 480 × 320, turned to the right; in Querformat the zones keep their order, Jetzt groß in two columns, Geräte groß in four columns, Ablauf groß with a column at the right; every Blatt on one page, laid out for the width, with two columns where it needs them (owner, 2026-12-20) |
@@ -213,6 +213,9 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Werkseinstellung | factory reset | | planned (#584): the third step of Löschen in Einstellungen, after Ergebnisse and Gruppen; takes the WLAN, the Funknetz and the hub's name too, keeps what the SD-Karte came with |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
+| Pause | pause | `Bridge::pause`, `game pause`, `session.set` `paused` | the session stands still, started at the hub, on the Presenter-Buzzer (Mitte held 1 s), in the console or by a game: the round's time stops, no key answers, the buzzers show their keys for trying out; every screen shows its Pausenblatt until Weiter (owner, 2026-12-21). Between two rounds the session is Bereit |
+| Pausenblatt | pause sheet | `HubUi::_drawPausePage`, `HubPause.h` | the page a screen shows in the Pause: the picture of the buzzer as it is held now, who holds it how in numbers, what each key does, the Hilfe-Taste and Helligkeit, and whether everyone is there (dabei, Empfang, Akkus); never the standings (owner, 2026-12-21) |
+| Bedienhilfe | key help | | the small picture of the buzzer with what its keys do now, on every screen a room looks at; it moves to a corner and hides (owner, 2026-12-21). At the hub „Tasten“ in the header opens it large, as „Tasten und Haltung“ |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
 | Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
@@ -231,6 +234,7 @@ that file and draw no buzzer of their own.
 | [pictures/buzzer-quer.svg](pictures/buzzer-quer.svg) | the same held quer |
 | [pictures/buzzer-parts.svg](pictures/buzzer-parts.svg) | hochkant with every part named |
 | [pictures/buzzer-quer-parts.svg](pictures/buzzer-quer-parts.svg) | quer with the parts a game names |
+| [pictures/buzzer-side-keys.svg](pictures/buzzer-side-keys.svg) | hochkant with the Hilfe-Taste and R2 (Helligkeit) as placed on Rev 2 |
 | [pictures/cross.svg](pictures/cross.svg) | the Kreuz alone, for key mappings next to a screen or a slide |
 
 - Keys are square caps in their colour with an equilateral triangle at the

@@ -79,6 +79,7 @@ with the reason in `detail` and says hello again when the gateway restarts
 | `count` | takes counting in [direct mode](direct.md#counting): the buzzer counts quick presses of its buzz key itself |
 | `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
 | `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
+| `pause` | pauses the session ([Pause](commands.md#pause)) |
 | `raise` | takes [`raise`](rounds.md#raise-raising-hands-melden) rounds and reports the help key in a session ([`input`](#input) type `help`) |
 
 Later firmware may name more features; a client ignores names it does not
@@ -91,7 +92,7 @@ know.
 
 ### `session.state`
 
-`{active, id, login, channel, anonymity, ask, admission, review, fleet, color}`
+`{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, fleet, color}`
 whenever one of them changes. `id`: the session's number on the gateway (1-65535),
 the same after a restart of the bridge or the client while the gateway keeps
 the session; a client compares it to continue its own state. Null without a
@@ -100,7 +101,9 @@ session. `anonymity`: `hidden` or `secret`, null without a session.
 ([`session.set`](commands.md#sessionset)). `admission`: `auto` or `manual`
 ([Admission](commands.md#admission)), null without a session. `review`:
 true while the players see the last questions on the center key
-([`session.set`](commands.md#sessionset)). `fleet`: the
+([`session.set`](commands.md#sessionset)). `paused`: true while the session
+pauses ([Pause](commands.md#pause)), then `pausedBy` says who started it:
+`client`, `hub` or `lead`, else null. `fleet`: the
 fleet the session invites (0: every buzzer), null without a session.
 `color`: the room colour of the hub that runs the session (`turquoise`,
 `green`, `yellow`, `orange`, `red`, `pink` or `blue`), as the buzzers of
@@ -152,7 +155,7 @@ Besides the fields of `player.joined`:
 |---|---|
 | `direct` | true: the player went into [direct mode](direct.md); false: back to the session |
 | `orientation` | in direct mode too: the buzzer is held in a new orientation |
-| `live` | during login with no round running: what the player does with the buzzer right now, for a "try your buzzer" screen. `{keys, orientation, held}`: `keys` lists the keys held down, `orientation` the key mapping in use, `held` the orientation the buzzer is held in (null for none). The state keeps no `live` |
+| `live` | during login with no round running, and in a [pause](commands.md#pause): what the player does with the buzzer right now, for a "try your buzzer" screen. `{keys, orientation, held}`: `keys` lists the keys held down, `orientation` the key mapping in use, `held` the orientation the buzzer is held in (null for none). The state keeps no `live` |
 
 ### `player.left`
 

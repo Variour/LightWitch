@@ -179,6 +179,8 @@ class Link : public Bridge::Listener {
     void tick(uint32_t now) {
         _now = now;
         if (_active && !_closing && now - _lastRx >= kLinkTimeoutMs) _close();
+        // A pause started or ended at the hub, at the Presenter-Buzzer or by a round.
+        if (_gameOpen() && _bridge->paused() != _pauseSent) _sendPause(ReqId{});
         _flush();
         if (_closing && _qCount == 0) _close();
         if (_deferred && (_bridge->dirtyValueCount() == 0 || !_active ||
@@ -390,6 +392,7 @@ class Link : public Bridge::Listener {
     uint32_t _lastRx = 0;
     uint32_t _now = 0;
     uint32_t _tiltLineAt = 0;  // the last `tilt` line
+    bool _pauseSent = false;   // the pause as the console knows it
     uint32_t _dropped = 0;
 
     Slot* _queue = nullptr;  // kEventQueueLines, allocated on the first hello
@@ -490,6 +493,18 @@ class Link : public Bridge::Listener {
         JsonDocument d;
         _head(d, "game", "hub", ReqId{});
         d["local"] = _hubLocal;
+        _enqueue(d);
+    }
+
+    // The session's pause (owner, 2026-12-21): `by` names who started or
+    // ended it, left out when a new round did.
+    void _sendPause(const ReqId& id) {
+        static constexpr const char* kBy[] = {nullptr, "program", "hub", "presenter"};
+        _pauseSent = _bridge->paused();
+        JsonDocument d;
+        _head(d, "game", "pause", id);
+        d["on"] = _pauseSent;
+        if (const char* by = kBy[(uint8_t)_bridge->pauseBy()]) d["by"] = by;
         _enqueue(d);
     }
 
@@ -1103,6 +1118,8 @@ class Link : public Bridge::Listener {
             // "multi": `correct` of a choice as a list of answers, several
             // right ones (2026-12-19).
             caps.add("multi");
+            // "pause": `game pause` and its line (2026-12-21).
+            caps.add("pause");
             if (_ext) _ext->addCaps(caps);
             char fw[9], mac[18];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)(_io.fwBuild ? _io.fwBuild() : 0));
@@ -1127,6 +1144,7 @@ class Link : public Bridge::Listener {
             // Replay: session, round state, participants, values.
             _sendSession(ReqId{}, false);
             if (_bridge->active() && !_hubLocal) _sendState(ReqId{}, false, now);
+            _pauseSent = _bridge->active() && !_bridge->paused();  // the pause follows (tick)
             _bridge->markAllDirty();
             _tallyPending = true;
             if (_ext) _ext->onHello();
@@ -1170,6 +1188,7 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "answering") == 0) return _cmdAnswering(o, id, now);
         if (strcmp(cmd, "countdown") == 0) return _cmdCountdown(o, id, now);
         if (strcmp(cmd, "review") == 0) return _cmdReview(o, id, now);
+        if (strcmp(cmd, "pause") == 0) return _cmdPause(o, id, now);
         if (strcmp(cmd, "scene") == 0) return _cmdScene(o, id, now);
         if (strcmp(cmd, "effect") == 0) return _cmdEffect(o, id, now);
         if (strcmp(cmd, "direct") == 0) return _cmdDirect(o, id, now);
@@ -1182,10 +1201,10 @@ class Link : public Bridge::Listener {
         if (strcmp(cmd, "avatar") == 0) return _cmdAvatar(o, id, now);
         if (strcmp(cmd, "role") == 0) return _cmdRole(o, id);
         if (strcmp(cmd, "looks") == 0) return _cmdLooks(o, id);
-        _error(
-            id, "unknown_cmd", "game", cmd, nullptr,
-            "game commands: session, end, admit, release, round, number, answering, countdown, "
-            "review, scene, effect, direct, leds, beat, hold, tilt, count, sound, avatar, looks");
+        _error(id, "unknown_cmd", "game", cmd, nullptr,
+               "game commands: session, end, admit, release, round, number, answering, countdown, "
+               "review, pause, scene, effect, direct, leds, beat, hold, tilt, count, sound, "
+               "avatar, looks");
     }
 
     void _cmdSession(JsonObjectConst o, const ReqId& id, uint32_t now) {
@@ -2650,6 +2669,22 @@ class Link : public Bridge::Listener {
         _head(d, "game", "review", id);
         d["on"] = on.as<bool>();
         _enqueue(d);
+    }
+
+    // The pause of the session (owner, 2026-12-21); hold (absent = frei):
+    // how the program's game is held, shown at the hub.
+    void _cmdPause(JsonObjectConst o, const ReqId& id, uint32_t now) {
+        JsonVariantConst on = o["on"], hold = o["hold"];
+        if (!on.is<bool>()) return _badField(id, "pause", "on", "on must be a boolean");
+        const int h =
+            hold.isUnbound() ? 0 : indexOfName(hold.as<const char*>(), kHoldNames, kHoldCount);
+        if (h < 0 || (Hold)h == Hold::Fest)
+            return _badField(id, "pause", "hold",
+                             "hold must be frei, waehlen, auto, hochkant, quer or liegend");
+        if (_bridge->pause(on.as<bool>(), Bridge::PauseBy::Program, now, (Hold)h) !=
+            Bridge::Err::None)
+            return _error(id, "no_session", "game", "pause", nullptr, "no active session");
+        _sendPause(id);
     }
 
     // A sound on the devices with a piezo (docs/sound.md): targets (null =

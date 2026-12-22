@@ -170,7 +170,7 @@ void holds() {
     assert(presenterHoldDo(c, Key::Right) == D::Next);
     assert(presenterHoldDo(c, Key::Left) == D::Back);
     assert(presenterHoldDo(c, Key::Up) == D::None);
-    assert(presenterHoldDo(c, Key::Enter) == D::None);
+    assert(presenterHoldDo(c, Key::Enter) == D::Pause);
     c.stage = PresenterStage::Closed;
     assert(presenterHoldDo(c, Key::Right) == D::SetRight);
     assert(presenterHoldDo(c, Key::Buzz) == D::None);
@@ -181,6 +181,20 @@ void holds() {
     m.raise = true;
     assert(presenterHoldDo(m, Key::Buzz) == D::CallOn);
     puts("holds ok");
+}
+
+// The pause: Buzz ends it, with and without a console; every other key rests.
+void pause() {
+    PresenterCtx c = choice(PresenterStage::Closed);
+    c.paused = true;
+    for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left, Key::Enter}) {
+        assert(presenterDo(c, k) == D::None);
+        assert(presenterHoldDo(c, k) == D::None);
+    }
+    assert(presenterDo(c, Key::Buzz) == D::Resume);
+    PresenterHint h[4];
+    assert(presenterHints(c, false, h) == 1 && h[0].does == D::Resume);
+    puts("pause ok");
 }
 
 void hints() {
@@ -206,7 +220,7 @@ void hints() {
 
     c.stage = PresenterStage::Closed;
     n = presenterHints(c, true, h);
-    assert(n == 1 && h[0].does == D::SetRight);
+    assert(n == 2 && h[0].does == D::Pause && h[1].does == D::SetRight);
     puts("hints ok");
 }
 
@@ -218,6 +232,7 @@ int main() {
     closedAndResolved();
     judge();
     holds();
+    pause();
     hints();
     puts("presenter_keys_test: all ok");
     return 0;

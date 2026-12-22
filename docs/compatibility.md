@@ -118,6 +118,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
+| `pause` | `game pause` and its line: one pause for the session (since 2026-12-21, after 1.0; a client asks for it before the command) | |
 
 ## Radio frame types
 
@@ -236,7 +237,8 @@ The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
 | 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
 | 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger:innen, 2 Aus (3 reads as Alle) | |
 | 3 | `multi`: a closed `choice` with several right answers; `correct` is a mask, bit v − 1 for the answer value v | |
-| 4-7 | free | |
+| 4 | `pause`: the session [pauses](hub.md#pause); the round's clock stands still, the device locks its keys and reports them with `QuizLive` | |
+| 5-7 | free | |
 
 ### QuizState round types
 

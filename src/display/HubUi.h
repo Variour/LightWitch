@@ -25,6 +25,7 @@
 #include "HubGroups.h"
 #include "HubLook.h"
 #include "HubName.h"
+#include "HubPause.h"
 #include "HubPlan.h"
 #include "HubSettings.h"
 #include "HubSync.h"
@@ -662,6 +663,7 @@ class HubUi {
         LogHelp,      // Protokoll > Auswertung: how the log comes about and how to open it (#622)
         TeacherKeys,  // Presenter-Buzzer: what its keys do, after the setup and from Presenter
                       // (#620)
+        Guide,        // the Pausenblatt without a pause: keys and how to hold a buzzer
     };
 
     enum class Act : uint8_t {
@@ -711,6 +713,7 @@ class HubUi {
         PlanOpen,
         PlanSetPick,  // the card sheet's list: a: field (0 Anonym, 1 Zeit, 2 Auflösung) << 4 |
                       // value
+        Pause,        // the header's pill: starts the pause, back to its sheet, or Sheet::Guide
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName };
@@ -1519,6 +1522,16 @@ class HubUi {
                     _devPage = 0;
                 }
                 return;
+            case Act::Pause:
+                if (v.paused)
+                    _closeAll();
+                else if (v.session)
+                    _push(_cmd(HubCmd::Kind::Pause, 1));
+                else if (_sheet == Sheet::Guide)
+                    _closeSheet();
+                else
+                    _open(Sheet::Guide);
+                return;
             case Act::Close:
                 _drop = 0;
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
@@ -2215,7 +2228,7 @@ class HubUi {
     SheetFit _sheetFit(const HubView& v, bool sets) {
         const int16_t screenH = (int16_t)(_board.height() + _sheetShift),
                       bottom = (int16_t)(screenH - 4);
-        if (_ownFit() || v.laptopGoneS || v.keyInLen || v.keyInDone)
+        if (_ownFit() || _pausePage(v) || v.laptopGoneS || v.keyInLen || v.keyInDone)
             return {_sw, screenH, 0, 0, 0, 0};
         const int16_t band = kBodyY + 40;
         int16_t first, end;
@@ -2253,7 +2266,7 @@ class HubUi {
     void _drawSheetPage(const HubView& v, bool sets, int16_t slide) {
         const int16_t screenW = _sw, screenH = (int16_t)_board.height();
         const bool banner = v.helpCount || (v.call && v.callNo != _callSeen);
-        _sheetShift = !banner && (_land || sets) ? kStripH : 0;
+        _sheetShift = !banner && (_land || sets || _pausePage(v)) ? kStripH : 0;
         const int16_t oy = (int16_t)(slide - _sheetShift);
         // While it drops in, its ground moves with it over the zones.
         if (slide) {
@@ -3131,11 +3144,12 @@ class HubUi {
         _keepLast(v);
         _keepPast(v);
         _followRound(v);
+        _followPause(v);
         const bool sets = _inSettings();
         // The zones; a sheet lies over them and keeps today's frame: the
         // Geräteleiste under the header and the sheet down to the bottom.
         const bool sheet =
-            sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen || v.keyInDone;
+            sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen || v.keyInDone || v.paused;
         _zonesOn = !sheet;
         _playOn = _zonesOn && v.session && v.leads && !v.console && v.role != game::kHubRoleTutor;
         _keepFlash(v);
@@ -3173,6 +3187,7 @@ class HubUi {
         _tabY = H;
         if (v.laptopGoneS) return _drawLaptopGone(v);
         if (v.keyInLen || v.keyInDone) return _drawKeyIn(v);
+        if (_pausePage(v)) return _drawPausePage(v);
         switch (_sheet) {
             case Sheet::RoundPick:
                 _drawRoundPick(v);
@@ -3634,8 +3649,6 @@ class HubUi {
             ink = _c.accent;
         } else if (v.console) {
             strlcpy(title, "Laptop führt", len);
-        } else if (_last.round) {
-            strlcpy(title, "Pause", len);
         } else {
             strlcpy(title, "Bereit", len);
         }
@@ -4481,7 +4494,10 @@ class HubUi {
             snprintf(tag, sizeof(tag), "SITZUNG %c", game::room::letter(v.roomColor));
         const uint16_t tagCol = hex565(game::room::screenRgb(
             game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
-        int16_t x = 6;
+        // Pause or Tasten first, at the same place on every page (owner,
+        // 2026-12-21).
+        int16_t x = _pausePill(v, (int16_t)(ix - 6), base, _zoneCol[0]);
+        const int16_t tagX = x;
         const int16_t room = (int16_t)(ix - 6 - x);
         auto tagW = [&]() -> int16_t { return tag[0] ? _w(kFontLabel, tag, 1) + 14 : 0; };
         const int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 8 : 0;
@@ -4497,7 +4513,8 @@ class HubUi {
         }
         // The session sheet opens from the tag, on every page.
         if ((v.session || v.quizOn) && !sets && !tutor)
-            _hit(0, 0, (int16_t)(ix - 4), kHeadH, Act::Sheet, (uint8_t)Sheet::Session);
+            _hit((int16_t)(tagX - 2), 0, (int16_t)(ix - 2 - tagX), kHeadH, Act::Sheet,
+                 (uint8_t)Sheet::Session);
         if (note[0]) {
             _fitText(kFontLabel, note, ix - 6 - x, 1);
             _textL(kFontLabel, x, base, note, _c.accent, 1);
@@ -5902,7 +5919,7 @@ class HubUi {
             _label(kPad + 14, hy, "ANMELDUNG OFFEN", _c.accent);
         } else {
             if (_last.round)
-                snprintf(buf, sizeof(buf), "PAUSE NACH RUNDE %u", _last.no);
+                snprintf(buf, sizeof(buf), "NACH RUNDE %u", _last.no);
             else
                 strlcpy(buf, "BEREIT FÜR RUNDE 1", sizeof(buf));
             _label(kPad, hy, buf);
@@ -10775,62 +10792,9 @@ class HubUi {
     }
 
     // ── Teacher ──────────────────────────────────────────────────────────────
-    // The buzzer hochkant from above, drawn from docs/pictures/buzzer.svg
-    // (#591): its units times k, the body's top left at x/y. on: the keys in
-    // their colour, bit 0 Hoch, 1 Rechts, 2 Runter, 3 Links, 4 Mitte; the
-    // others grey in their place. The hub draws the file's shapes, it reads
-    // no SVG.
+    // The buzzer hochkant, on: the keys in their colour (HubPauseSheet.h).
     void _buzzerPic(int16_t x, int16_t y, float k, uint8_t on, bool buzz) {
-        static constexpr uint16_t kBody = hex565(0x2b2c36), kEdge = hex565(0x45465a),
-                                  kOff = hex565(0x3d3e4c), kBuzz = hex565(0xe8edf8),
-                                  kGlyph = hex565(0x1d1e26);
-        auto X = [&](float u) { return (int16_t)lroundf(x + u * k); };
-        auto Y = [&](float u) { return (int16_t)lroundf(y + u * k); };
-        auto L = [&](float u) { return (int16_t)lroundf(u * k); };
-        // Body with its edge and the port at the top.
-        _frame->fillRoundRect(X(28.1f), Y(-1.6f), L(9), L(3), L(1.2f), kEdge);
-        _frame->fillRoundRect(X(0), Y(0), L(65.2f), L(118.2f), L(7.7f), kEdge);
-        _frame->fillRoundRect(X(0.8f), Y(0.8f), L(63.6f), L(116.6f), L(6.9f), kBody);
-        // Säule: 21 places from the bottom.
-        for (uint8_t i = 0; i < 21; i++)
-            _frame->fillRoundRect(X(2.45f), Y(11.3f + i * 4.595f), L(3), L(3.6f), L(0.6f), kOff);
-        // Ring: 8 places around the Großer Knopf; the Punkt.
-        const int16_t cx = X(39.36f), cy = Y(28.35f);
-        for (uint8_t i = 0; i < 8; i++)
-            _segment(cx, cy, L(16.4f), L(14.0f), i * 45.0f - 20, i * 45.0f + 20, kOff);
-        _disc(cx, cy, L(11.6f), buzz ? kBuzz : kOff);
-        _disc(X(58.6f), Y(7.4f), L(1.3f) > 1 ? L(1.3f) : 1, kOff);
-        // Kreuz: caps with the triangle at the outer edge, Mitte with its X.
-        static const float kKey[5][2] = {{32.76f, 61.45f},
-                                         {49.26f, 77.95f},
-                                         {32.76f, 94.45f},
-                                         {16.26f, 77.95f},
-                                         {32.76f, 77.95f}};
-        for (uint8_t i = 0; i < 5; i++) {
-            const bool lit = on & (1 << i);
-            const uint16_t cap = !lit ? kOff : _keyCol[i];
-            const uint16_t ink = lit ? kGlyph : kEdge;
-            _frame->fillRoundRect(X(kKey[i][0]), Y(kKey[i][1]), L(13.2f), L(13.2f), L(2.64f), cap);
-            const float mx = x + (kKey[i][0] + 6.6f) * k, my = y + (kKey[i][1] + 6.6f) * k;
-            const float in = (6.6f - 3.43f) * k, side = 4.62f * k;
-            switch (i) {
-                case 0:
-                    _tri(mx, my - in, 0, side, ink);
-                    break;
-                case 1:
-                    _tri(mx + in, my, 1, side, ink);
-                    break;
-                case 2:
-                    _tri(mx, my + in, 2, side, ink);
-                    break;
-                case 3:
-                    _tri(mx - in, my, 3, side, ink);
-                    break;
-                default:
-                    _mitte(mx, my, 10.3f * k, ink);
-                    break;
-            }
-        }
+        _buzzerPose(x, y, k, false, on, buzz, 0);
     }
 
     // A key's mark before its label (docs/glossary.md, Pictures): the
@@ -10874,6 +10838,51 @@ class HubUi {
                 break;
         }
     }
+
+    // ── Pause (owner, 2026-12-21, HubPauseSheet.h) ───────────────────────────
+    // The side keys of the buzzer picture.
+    static constexpr uint8_t kSideShoulders = 1u << 0, kSideHelp = 1u << 1, kSideBright = 1u << 2;
+    uint32_t _pauseAt = 0;  // the pause shows since then
+    bool _pauseSeen = false;
+    // The Pausenblatt shows: the pause runs and no sheet lies over it, or
+    // the guide is open.
+    bool _pausePage(const HubView& v) const {
+        return _sheet == Sheet::Guide || (v.paused && _sheet == Sheet::None);
+    }
+    // Every open sheet closes, their input ends.
+    void _closeAll() {
+        while (_sheet != Sheet::None) {
+            if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
+            if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
+            if (_sheet == Sheet::Confirm)
+                _sheet = _confirmBack;
+            else
+                _closeSheet();
+        }
+        _drop = 0;
+    }
+    // A pause that starts shows its sheet, wherever the hub is.
+    void _followPause(const HubView& v) {
+        if (v.paused == _pauseSeen) return;
+        _pauseSeen = v.paused;
+        _pauseAt = _now;
+        if (v.paused) _closeAll();
+    }
+    void _drawPausePage(const HubView& v);
+    int16_t _pausePill(const HubView& v, int16_t room, int16_t base, uint16_t ground);
+    int16_t _pausePoses(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, bool under);
+    int16_t _pauseSides(const HubView& v, int16_t x, int16_t y, int16_t w, bool two);
+    int16_t _pauseCells(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _pauseRow(int16_t x, int16_t y, int16_t w, const PauseRow& r, bool two);
+    void _pauseHeld(const PauseHold& h, int16_t x, int16_t cy, bool down);
+    void _turnSign(int16_t cx, int16_t cy, int16_t r, uint16_t c);
+    template <typename Test>
+    void _pauseNames(const HubView& v, char* out, size_t len, uint8_t most, Test test);
+    void _buzzerPose(int16_t x, int16_t y, float k, bool across, uint8_t on, bool buzz,
+                     uint8_t side);
+    int16_t _poseSign(int16_t x, int16_t cy, int16_t h, PausePose p, uint16_t c, bool draw);
+    void _helpKey(int16_t cx, int16_t cy, int16_t s);
+    void _brightKey(int16_t cx, int16_t cy, int16_t s);
 
     // Presenter-Zeile (owner, 2026-12-17): while a Presenter-Buzzer is in
     // the session, one line above the tabs says what its keys do now
@@ -10938,6 +10947,10 @@ class HubUi {
                 return "Ja";
             case PresenterDo::RateWrong:
                 return "Nein";
+            case PresenterDo::Pause:
+                return "Pause";
+            case PresenterDo::Resume:
+                return "Weiter";
             default:
                 return "";
         }
@@ -11030,7 +11043,8 @@ class HubUi {
     }
     // A hub button does d: the same as Buzz of the Presenter-Buzzer now.
     bool _buzzSame(const HubView& v, PresenterDo d) const {
-        return _presenter(v) && !_presenterHolds(v) &&
+        // Buzz ends a pause with a console as well.
+        return _presenter(v) && (v.paused || !_presenterHolds(v)) &&
                presenterDo(v.presenter, game::Key::Buzz) == d;
     }
     // Room at the right of the next button for the big key's mark.
@@ -11038,11 +11052,11 @@ class HubUi {
     // With Play in Ablauf the big key's mark is on Play (_drawPlay).
     bool _playTakes() const { return _playOn && !_stepCatch; }
     void _tagRoom(const HubView& v, PresenterDo d) {
-        _tagR = !_playTakes() && _buzzSame(v, d) ? 26 : 0;
+        _tagR = (v.paused || !_playTakes()) && _buzzSame(v, d) ? 26 : 0;
     }
     // The big key's mark on such a button.
     void _buzzTag(const HubView& v, PresenterDo d, int16_t x, int16_t y, int16_t w, int16_t h) {
-        if (!_playTakes() && _buzzSame(v, d)) _bigKey(x + w - 18, y + h / 2, 18);
+        if ((v.paused || !_playTakes()) && _buzzSame(v, d)) _bigKey(x + w - 18, y + h / 2, 18);
     }
 
     // Presenter-Buzzer (owner, 2026-12-16, #620): what its keys do, with the
@@ -11077,7 +11091,7 @@ class HubUi {
         static const Row kRows[4] = {
             {KeyMark::Buzz, "Großer Knopf",
              "Wie der gelbe Knopf am Hub: stellen, schließen, weiter"},
-            {KeyMark::Mitte, "Mitte", "Einen Schritt zurück"},
+            {KeyMark::Mitte, "Mitte", "Einen Schritt zurück. 1 s halten: Pause"},
             {KeyMark::Right, "Links, Rechts", "Zurück, überspringen oder eine andere Frage"},
             {KeyMark::Cross, "Kreuz",
              "Die richtige Antwort, in der Schnellrunde oben Ja und unten Nein"},
@@ -12722,5 +12736,7 @@ class HubUi {
 };
 
 }  // namespace display
+
+#include "HubPauseSheet.h"
 
 #pragma GCC pop_options

@@ -15,7 +15,7 @@ import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
 import { ApiError, bad, gatewayError } from './errors.js';
 import { answerKeys, buildRound, voteKeys, VOTES_MAX, VOTES_MIN } from './presets.js';
-import { ANSWER_KEYS, HOLD_MEETS, keyFromGateway, markOf, orientationFromGateway } from './names.js';
+import { ANSWER_KEYS, HOLDS, HOLD_MEETS, holdToGateway, keyFromGateway, markOf, orientationFromGateway } from './names.js';
 import { gatewayFeatures, statsOf } from './gateway-info.js';
 import { Devices } from './devices.js';
 import { networkPairOf } from './network.js';
@@ -74,7 +74,9 @@ const INPUT_TYPES = {
   'input.count': 'count',
 };
 const ROUND_SET = ['open', 'startInMs', 'reveal', 'winner', 'verdict', 'answering', 'seconds', 'countdown'];
-const SESSION_SET = ['login', 'admission', 'anonymity', 'ask', 'review'];
+const SESSION_SET = ['login', 'admission', 'anonymity', 'ask', 'review', 'paused', 'hold'];
+// Who started the pause (gateway: by).
+const PAUSED_BY = { program: 'client', hub: 'hub', presenter: 'lead' };
 const STATUS_EVERY_MS = 10000; // bridge.status with the gateway's counters at most this often
 
 const summedCounts = (r) => Object.fromEntries(Object.entries(r.summed.counts).filter(([, c]) => c > 0));
@@ -104,6 +106,10 @@ export class BridgeCore extends Emitter {
     // They stay with the buzzer when it gets another number.
     this.roles = new Map();
     this.looks = new Map(); // avatar -> look, sent again after every gateway hello
+    this.paused = false; // the session pauses (`game pause`)
+    this.pausedBy = null; // 'client', 'hub' or 'lead' while it does
+    this.pauseHold = null; // how the client's game is held, sent along
+    this.pauseAgain = false; // sent again after a gateway restart: its reply counts, not the lines before it
     this.nextRoundId = 1 + Math.floor(random() * 60000);
     this.tallyQueued = false;
     // The gateway counts as connected once the bridge knows its session
@@ -178,8 +184,8 @@ export class BridgeCore extends Emitter {
   _sessionData() {
     const s = this.session;
     return s
-      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, review: this.review, fleet: s.fleet, color: s.color }
-      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, fleet: null, color: null };
+      ? { active: true, id: s.id, login: s.login, channel: s.channel, anonymity: s.anonymity, ask: s.ask, admission: s.admission, review: this.review, paused: this.paused, pausedBy: this.pausedBy, fleet: s.fleet, color: s.color }
+      : { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, paused: false, pausedBy: null, fleet: null, color: null };
   }
 
   _playerData(p) {
@@ -315,14 +321,18 @@ export class BridgeCore extends Emitter {
   // login (and stops asking), ask true asks every player to choose name or
   // anonymous and opens the login for it; anonymity applies from the next
   // round on. Login, ask and anonymity go to the gateway in one line.
+  // paused true pauses the session, hold names how the client's game is held.
   async sessionSet(args = {}) {
     this._needSession();
     for (const k of Object.keys(args)) if (!SESSION_SET.includes(k)) throw bad(`session.set takes ${SESSION_SET.join(', ')}`);
-    const { login, admission, anonymity, ask, review } = args;
-    for (const [k, v] of Object.entries({ login, ask, review })) if (v !== undefined && typeof v !== 'boolean') throw bad(`${k} must be a boolean`);
+    const { login, admission, anonymity, ask, review, paused, hold } = args;
+    for (const [k, v] of Object.entries({ login, ask, review, paused })) if (v !== undefined && typeof v !== 'boolean') throw bad(`${k} must be a boolean`);
     if (admission !== undefined && !ADMISSION.includes(admission)) throw bad('admission must be auto or manual');
     if (anonymity !== undefined && !ANONYMITY.includes(anonymity)) throw bad('anonymity must be hidden or secret');
     if (login === false && ask === true) throw bad('asking needs the login open');
+    if (hold !== undefined && (!HOLDS.includes(hold) || hold === 'fixed')) throw bad(`hold must be one of ${HOLDS.filter((h) => h !== 'fixed').join(', ')}`);
+    if (hold !== undefined && paused !== true) throw bad('hold goes with paused true');
+    if (paused !== undefined && !this.features().includes('pause')) throw new ApiError('unsupported', `the gateway does not support pause (firmware ${this.status().firmware})`);
     const change = {};
     if (anonymity !== undefined) change.anonymity = anonymity;
     if (ask !== undefined) Object.assign(change, { ask }, ask ? { login: true } : {});
@@ -334,6 +344,7 @@ export class BridgeCore extends Emitter {
     }
     this._admitWaiting();
     if (review !== undefined) await this._review(review);
+    if (paused !== undefined) await this._pause(paused, hold ?? null);
     return this._sessionData();
   }
 
@@ -713,6 +724,27 @@ export class BridgeCore extends Emitter {
     this._event('session.state', this._sessionData());
   }
 
+  // The pause of the session: the round's clock stands still, no key
+  // answers. Its `pause` line, the reply as well, sets the state (_onPause).
+  async _pause(on, hold = null) {
+    this.pauseHold = on ? hold : null;
+    await this._gw({ ns: 'game', cmd: 'pause', on, ...(on && hold ? { hold: holdToGateway(hold) } : {}) });
+  }
+
+  // The pause started or ended: by a client, at the hub, by the lead device,
+  // or by a new round.
+  _onPause(ev) {
+    if (ev.id !== undefined) this.pauseAgain = false;
+    else if (this.pauseAgain) return;
+    const on = ev.on === true;
+    const by = on ? PAUSED_BY[ev.by] ?? null : null;
+    if (!on) this.pauseHold = null;
+    if (on === this.paused && by === this.pausedBy) return;
+    this.paused = on;
+    this.pausedBy = by;
+    this._event('session.state', this._sessionData());
+  }
+
   // ── Gateway events ───────────────────────────────────────────────────────
   // Every input goes out as one event `input`: its kind in `type`, who gave
   // it in `source` (a player's buzzer, the lead device, the device on the
@@ -842,6 +874,8 @@ export class BridgeCore extends Emitter {
         return this._onHelp(ev);
       case 'hub':
         return this._onHub(ev);
+      case 'pause':
+        return this._onPause(ev);
       case 'live':
         return this._onLive(ev);
       case 'remote':
@@ -892,10 +926,13 @@ export class BridgeCore extends Emitter {
   }
 
   // What belonged to the session before: its players, waiting buzzers,
-  // round and review.
+  // round, review and pause.
   _leaveSession() {
     this.ending = false;
     this.review = false;
+    this.paused = false;
+    this.pausedBy = null;
+    this.pauseHold = null;
     this._dropBuzzers();
     this.avatars.clear();
     this.roles.clear();
@@ -942,7 +979,7 @@ export class BridgeCore extends Emitter {
 
   // After a gateway restart: session and running round in one write, so the
   // gateway goes straight from no session to the running round; then the
-  // review if it was on. round false: the round goes out with the gateway's
+  // review if it was on and the pause if it ran. round false: the round goes out with the gateway's
   // state line (_onState).
   _resendAll(restarted = true, { round = true } = {}) {
     const r = this.round && !this.round.adopted ? this.round : null;
@@ -953,6 +990,13 @@ export class BridgeCore extends Emitter {
     if (r && round) commands.push(this._roundCmd(r));
     for (const p of this.link.requestAll(commands)) p.catch(() => {});
     if (this.review) this.link.request({ ns: 'game', cmd: 'review', on: true }).catch(() => {});
+    if (this.paused) {
+      this.pauseAgain = true;
+      this._pause(true, this.pauseHold).catch(() => {
+        this.pauseAgain = false;
+        this._onPause({ on: false });
+      });
+    }
     if (restarted) this._event('bridge.status', { ...this.status(), restarted: { round: r ? r.id : null } });
   }
 

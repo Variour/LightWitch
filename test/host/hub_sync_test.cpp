@@ -329,6 +329,45 @@ int main() {
         t.sync.fillView(vt, now);
         assert(!vt.multi && !vt.lastMulti && vt.marks == 1u << 2 && vt.phase == game::Phase::Open);
     }
+    // Pause: a tutor hub shows it with who started it, how the round is held
+    // and how each device is held; the time left stands still, and Weiter
+    // goes to the main hub.
+    {
+        const HubView keep = va;
+        va.paused = true;
+        va.pauseBy = 3;
+        va.direct = true;
+        va.firstOnly = true;
+        va.hold = game::Hold::Waehlen;
+        va.allow = 0x03;
+        va.remainingMs = 12000;
+        va.dev[0].lage = (uint8_t)game::Lage::Quer;
+        va.dev[2].lage = (uint8_t)game::Lage::Liegend;
+        va.dev[2].outcome = 2;
+        va.dev[2].kid = true;
+        run({&a, &t}, {&va, &vt}, 4000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.paused && vt.pauseBy == 3 && vt.direct && vt.firstOnly && vt.presenter.paused);
+        assert(vt.hold == game::Hold::Waehlen && vt.allow == 0x03);
+        assert(vt.remainingMs == 12000);
+        assert(vt.dev[0].lage == va.dev[0].lage && vt.dev[1].lage == 0);
+        assert(vt.dev[2].lage == va.dev[2].lage && vt.dev[2].outcome == 2 && vt.dev[2].kid);
+        assert(HubSync::forwards(HubCmd::Kind::Pause));
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.paused && !vt.pauseBy && !vt.presenter.paused);
+        // A main hub from before the pause sends 142 bytes.
+        game::HubStateMsg m{};
+        m.s.h.type = game::kMsgHubSync;
+        m.s.h.proto = game::kProto;
+        m.s.kind = (uint8_t)game::HubSyncKind::State;
+        assert(game::kHubStateMinLen == 142);
+        assert(game::quizFrameLenOk((const uint8_t*)&m, 142));
+        assert(!game::quizFrameLenOk((const uint8_t*)&m, 141));
+    }
     // Stimmen verteilen: the votes per answer past 255, the votes each,
     // Nochmal starts it again; the spread byte of a visible member.
     {

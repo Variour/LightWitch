@@ -908,8 +908,10 @@ colours. A Schnellrunde waiting for Ja or Nein lights Up green and Down red
 and leaves Buzz dark. Each press flashes the column. A key held for
 1 s goes to the console (see usb-link.md, "Presenter-Buzzer"); the column
 fills while it is held. With the console connected the console decides what
-the held keys do and the hub leaves the presses alone. Add one
-with "Presenter hinzufügen":
+the held keys do and the hub leaves the presses alone. Mitte held for 1 s
+is the [Pause](#pause), with and without a console; a short press of Mitte
+acts when it is let go. While the session pauses only Buzz lights: it goes
+on. Add one with "Presenter hinzufügen":
 
 - from the list,
 - at random, when it does not matter which: the hub picks a device and it
@@ -939,7 +941,7 @@ button is an option and outlined.
 Right after a device became the Presenter-Buzzer the hub opens the sheet
 "Presenter-Buzzer" (#620): the buzzer picture of #591 with every key lit and
 what each does (Großer Knopf: wie der gelbe Knopf am Hub, stellen, schließen, weiter;
-Mitte: one step back; Links, Rechts: zurück, überspringen oder eine andere
+Mitte: one step back, held for 1 s the Pause; Links, Rechts: zurück, überspringen oder eine andere
 Frage; Kreuz: die richtige Antwort, in der Schnellrunde oben Ja und unten
 Nein), and that the device lights only
 the keys that act. "Fertig" closes it. The sheet "Presenter" opens it again
@@ -948,6 +950,38 @@ with "Tasten am Presenter-Buzzer".
 A Presenter-Buzzer belongs to the hub that made it one (owner, 2026-12-10):
 without a press it joins only that hub's sessions. A Presenter-Buzzer made
 by a console joins the nearest room once it heard the invites for 2.5 s.
+
+## Pause
+
+The Pause (owner, 2026-12-21) stops the whole session, so the person who
+leads it can explain how to hold the buzzer and what its keys do. It
+starts with
+
+- "Pause" at the left of the header, in a session,
+- Mitte held for 1 s on the Presenter-Buzzer, with and without a laptop,
+- the console or a game on the laptop ([USB link](usb-link.md#pause-game-pause)).
+
+It ends with "Weiter", with the big button or Mitte held for 1 s on the
+Presenter-Buzzer, from the laptop, or when a new round starts. Meanwhile
+the round's time stands still, given answers stay, and keys answer
+nothing: each buzzer shows its keys faintly and lights the one pressed, so
+everyone can try them out.
+
+Every hub shows the Pausenblatt, a tutor hub too:
+
+| Part | What it shows |
+|---|---|
+| Picture | the buzzer held as the round asks, its keys that act now in colour, the side keys at their edges |
+| How to hold it | "Quer halten" with BITTE DREHEN and the turning arrow while someone still has to turn; hochkant and quer side by side where both are fine ("Halten, wie du magst"); "Hochkant halten, oder liegend auf dem Tisch" where nothing is asked for |
+| Who holds it how | how many hold it hochkant, quer or liegend, in amber those who have to turn, with their names |
+| Keys | what each key does in this round, taking an answer back only where the round allows it; in a game of the laptop its screen says so |
+| Side keys | "Hilfe holen" and "Helligkeit" with the keys of the builds in the session: V2 has a key for each, on V1 two keys are held together for 2 s |
+| dabei, Empfang, Akkus | how many of the session are in reach, with weak reception and with a low battery, and the names to look after; a tap opens Alle Geräte |
+
+The standings stay off it. Without a session the header says "Tasten" and
+opens the same page as "Tasten und Haltung".
+
+![The side keys of Rev 2](pictures/buzzer-side-keys.svg)
 
 ## Operators
 

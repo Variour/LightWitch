@@ -111,6 +111,8 @@ Changes the running session; give the fields to change. Reply: session data.
 | `anonymity` | `hidden` or `secret` | the anonymity mode from the next round on; the running round keeps its mode |
 | `ask` | boolean | true asks every player to choose name (Up) or anonymous (Down) now and opens login; false ends the asking and leaves login as it is. Players choose while no round runs. See [Anonymity](anonymity.md#choosing) |
 | `review` | boolean | while true, a player holding the center key between rounds sees the last questions on the buzzer's column, one light per question; until false or the end of the session. Anonymous rounds do not show there |
+| `paused` | boolean | true pauses the session, false goes on, see [Pause](#pause) |
+| `hold` | a [`hold`](rounds.md#orientation-hold-allow) except `fixed` | with `paused` true: how the application's game is held, e.g. `sideways`; the hub shows it large |
 
 `login` false with `ask` true is `bad_args`.
 
@@ -123,6 +125,29 @@ open or a buzzer is in direct mode, a gateway with firmware from 2026-12-10
 leaves its channel for invites only every 3 s, so an open login costs
 rounds and games next to no airtime. Keep login open past the start only
 with such a gateway.
+
+#### Pause
+
+One pause for the whole session. It starts and ends with `session.set`
+`{"paused": true}` and `{"paused": false}`, at the hub, or with the center
+key of the lead device held for 1 s; a new round ends it as well. Every
+client sees each change in [`session.state`](events.md#sessionstate):
+`paused`, and `pausedBy` (`client`, `hub` or `lead`).
+
+While it runs, the round stands still: no key gives an answer, answers
+already given stay, and the times in inputs leave the pause out. The
+buzzers show their keys for trying out; held keys and orientation come as
+[`player.changed`](events.md#playerchanged) with `live`, so a screen can
+show who holds the buzzer how. Players in direct mode go on sending their
+inputs: the application holds its own clocks and its game until `paused`
+is false.
+
+When the pause starts at the hub or the lead device while a game in direct
+mode runs, send `{"paused": true, "hold": "sideways"}` so that the hub
+shows how the game is held.
+
+The gateway names the feature `pause` in [`bridge.status`](events.md#bridgestatus);
+without it `paused` answers `unsupported`.
 
 ### `session.end`
 
