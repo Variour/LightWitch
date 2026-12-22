@@ -283,6 +283,10 @@ class HubUi {
         xSemaphoreGive(_viewLock);
     }
 
+    // Gerät aufnehmen or Buzzer eines anderen Hubs is open: buzzers that look
+    // for a new hub stay with this one (core::Manager::moveListen).
+    bool takesBuzzers() const { return _sheet == Sheet::Join || _sheet == Sheet::Move; }
+
     // While held, the UI task does not draw or load the card's look: hold it
     // to read HubLook from another task.
     void lockLook() {
@@ -733,6 +737,7 @@ class HubUi {
         Clock,     // Einstellungen > Mehr > Datum und Uhrzeit, asked at a session's start
         Diag,      // Einstellungen > Mehr > Diagnose speichern
         Meet,      // Aktion wählen > Kennenlernfrage: Anlass, Kategorie, preview
+        Move,      // Buzzer eines anderen Hubs (HubMoveSheet.h, #586)
     };
 
     enum class Act : uint8_t {
@@ -752,6 +757,7 @@ class HubUi {
         AllPickAll,  // Alle Geräte: a: 1 every device, 0 none
         AllPage,     // Alle Geräte: a: the page
         PickedDo,    // n bedienen: a: what (_pickedDo)
+        MovePage,    // Buzzer eines anderen Hubs: a: the page
         LagePick,
         TeacherPick,
         TeacherSet,
@@ -842,6 +848,7 @@ class HubUi {
         HubSettings s;
         HubWlanView w;
         HubUpdView u;
+        HubMoveView mv;
         RoundsCopy* rounds = nullptr;
     };
     // Up: the touch ended, x and y how far it moved since its Tap.
@@ -1091,6 +1098,10 @@ class HubUi {
         if (v.upd) {
             snap.u = *v.upd;
             v.upd = &snap.u;
+        }
+        if (v.move) {
+            snap.mv = *v.move;
+            v.move = &snap.mv;
         }
         const QuizQuestion* quiz = v.quizQ;
         const QuizQuestion* round = v.roundQ;
@@ -1764,6 +1775,9 @@ class HubUi {
                 }
                 if (_zonesOn && ((Sheet)h.a == Sheet::Settings || (Sheet)h.a == Sheet::Session))
                     _slideAt = _now ? _now : 1;
+                // The pairing under it stops; going back starts it again.
+                if ((Sheet)h.a == Sheet::Move && _sheet == Sheet::Join)
+                    _push(_cmd(HubCmd::Kind::JoinStop));
                 _open((Sheet)h.a);
                 if (_sheet == Sheet::Quiz) _quizPage = 0;
                 if (_sheet == Sheet::Meet) {
@@ -1781,6 +1795,7 @@ class HubUi {
                 }
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStart));
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
+                if (_sheet == Sheet::Move) _movePage = 0;
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherKeys) _keysNew = false;
                 if (_sheet == Sheet::Rounds) {
@@ -1818,10 +1833,15 @@ class HubUi {
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
                 if (_sheet == Sheet::Wlan) _push(_wlanCmd(WlanAct::Discard));
                 if (_sheet == Sheet::Take) return _closeTake();
-                if (_sheet == Sheet::Confirm)
+                if (_sheet == Sheet::Confirm) {
                     _sheet = _confirmBack;
-                else
+                    return;
+                }
+                {
+                    const bool move = _sheet == Sheet::Move;
                     _closeSheet();
+                    if (move && _sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
+                }
                 return;
             case Act::Dev:
             case Act::Card:
@@ -2059,6 +2079,9 @@ class HubUi {
                 return;
             case Act::AllPage:
                 _allPage = h.a;
+                return;
+            case Act::MovePage:
+                _movePage = h.a;
                 return;
             case Act::PickedDo:
                 _pickedDo(v, h.a);
@@ -2391,8 +2414,8 @@ class HubUi {
                 snprintf(_confirmText, sizeof(_confirmText),
                          "Alle eingeschalteten Geräte in Reichweite bekommen einen neuen "
                          "Schlüssel und wechseln in 11 Sekunden mit dem Hub. Geräte, die aus "
-                         "oder außer Reichweite sind, bleiben im alten Netz und kommen danach "
-                         "nur über das Kabel wieder herein.");
+                         "oder außer Reichweite sind, bleiben im alten Netz. Buzzer nimmst du "
+                         "danach mit „Buzzer eines anderen Hubs“ wieder auf.");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Neues Netz");
                 return;
             case HubCmd::Kind::Role:
@@ -2646,6 +2669,7 @@ class HubUi {
             case Sheet::Clock:
             case Sheet::Diag:
             case Sheet::Meet:
+            case Sheet::Move:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3738,6 +3762,9 @@ class HubUi {
             case Sheet::Net:
                 _drawNet(v);
                 break;
+            case Sheet::Move:
+                _drawMove(v);
+                break;
             case Sheet::Power:
                 _drawPower(v);
                 break;
@@ -4190,7 +4217,7 @@ class HubUi {
     // Geräte groß and the Zeitstrahl page sideways. A touch that starts on
     // one waits for its release: sideways far enough it pages
     // (swipeStep), else it is the tap at its start.
-    enum class Swipe : uint8_t { None, Devices, Flow, AllList, Strip };
+    enum class Swipe : uint8_t { None, Devices, Flow, AllList, Moves, Strip };
     struct SwipeArea {
         int16_t x, y, w, h;
         Swipe kind;
@@ -4231,6 +4258,8 @@ class HubUi {
         } else if (kind == Swipe::AllList) {
             const int32_t p = (int32_t)_allPage + step;
             if (p >= 0 && p < _allPages) _allPage = (uint16_t)p;
+        } else if (kind == Swipe::Moves) {
+            _movePage = (uint8_t)(_movePage + step < 0 ? 0 : _movePage + step);
         } else if (kind == Swipe::Strip) {
             const int32_t p = (int32_t)_stripPage + step;
             if (p >= 0 && p < _stripPages) _stripPage = (uint16_t)p;
@@ -8810,13 +8839,15 @@ class HubUi {
                 say("Noch kein Funknetz",
                     "In der Nähe funkt schon ein Netz. Nimm diesen Hub dort auf: am anderen "
                     "Hub unter Geräte, Gerät aufnehmen.");
+                _moveButton(v, kPad, by - 56, W - 2 * kPad, 48);
                 _button(kPad, by, W - 2 * kPad, 56, "Mehr zum Netz", Btn::Secondary, Act::Sheet,
                         (uint8_t)Sheet::Net);
             } else {
                 say("Noch kein Funknetz",
                     "Die Geräte hören erst auf diesen Hub, wenn er ein Netz hat. Richte es hier "
                     "ein: Geräte ohne Netz in der Nähe kommen dann hinein.");
-                _cmdButton(kPad, by, W - 2 * kPad, 56, "Netz einrichten", Btn::Primary,
+                _moveButton(v, kPad, by - 56, W - 2 * kPad, 48);
+                _cmdButton(kPad, by, W - 2 * kPad, 56, "Netz einrichten", _moveNext(v),
                            _cmd(HubCmd::Kind::NetSetup));
             }
             return;
@@ -12398,8 +12429,20 @@ class HubUi {
     bool _diagRun = false;
     static uint16_t _nearCount(const HubView& v, uint16_t& buzzers);
     void _wakePic(int16_t x, int16_t y, float k, bool rev2, int16_t shaft);
-    void _wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, int16_t foot = 0);
     void _drawNoBuzzer(const HubView& v);
+
+    // ── Buzzer eines anderen Hubs (HubMoveSheet.h, #586) ─────────────────────
+    uint8_t _movePage = 0;
+    void _moveButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    // The amber step beside _moveButton: not while buzzers ask.
+    static Btn _moveNext(const HubView& v) {
+        return !v.session && v.move && v.move->open() ? Btn::Secondary : Btn::Primary;
+    }
+    int16_t _moveStep(int16_t x, int16_t y, int16_t w, uint8_t n, const char* text);
+    void _drawMoveHelp(const HubView& v);
+    void _drawMove(const HubView& v);
+    void _moveRow(const HubMoveDev& d, int16_t x, int16_t y, int16_t w, int16_t h, bool roomy);
     void _sleepFeed(const HubView& v);
     bool _sleepTouch(uint32_t now);
     void _sampleSleep(uint32_t now);
@@ -13482,9 +13525,10 @@ class HubUi {
                       "Kein Gerät ohne Netzschlüssel hat sich gemeldet, oder die Richtungen "
                       "kamen nicht rechtzeitig.",
                       _c.text2);
+                if (!v.session) _moveButton(v, kPad, by - 56, W - 2 * kPad, 48);
                 _cmdButton(kPad, by, half, 48, "Schließen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
-                _cmdButton(kPad + half + 8, by, half, 48, "Noch einmal", Btn::Primary,
+                _cmdButton(kPad + half + 8, by, half, 48, "Noch einmal", _moveNext(v),
                            _cmd(HubCmd::Kind::JoinStart));
                 return;
             default:
@@ -13495,6 +13539,7 @@ class HubUi {
                       "Das Gerät einschalten und in die Nähe des Hubs legen. Der Hub nimmt das "
                       "erste ohne Netzschlüssel, das sich meldet. Die Suche läuft 60 s.",
                       _c.text2);
+                if (!v.session) _moveButton(v, kPad, by - 56, W - 2 * kPad, 48);
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
                 return;
@@ -14192,6 +14237,7 @@ class HubUi {
                   "Darüber spielen Hub und Buzzer zusammen. Das WLAN ist nur für Updates da.",
                   _c.muted);
         y += 14;
+        const int16_t head = (int16_t)(y + 12);
         if (!v.joinAvailable) {
             _wrap(kFontBody, kPad, y + 10, W - 2 * kPad, 22,
                   "Diese Firmware hat kein verschlüsseltes Funknetz.", _c.text2);
@@ -14224,17 +14270,17 @@ class HubUi {
                      v.netKeyless == 1 ? "1 Gerät ohne Netz in der Nähe"
                                        : "%u Geräte ohne Netz in der Nähe",
                      v.netKeyless);
-            _textL(kFontBodyBold, kPad, y + 14, buf, _c.accent);
-            y += 24;
+            // In Querformat beside the network's name, the button is under it.
+            if (W > HubBoard::kWidth)
+                _textR(kFontBodyBold, W - kPad, head, buf, _c.accent);
+            else
+                _textL(kFontBodyBold, kPad, y + 14, buf, _c.accent);
         }
         // A device of another kit keeps its key until that kit gives it up
-        // (owner, 2026-12-10, fleet op Forget).
-        const char* other =
-            "Ein Gerät aus einem anderen Netz verlässt dort zuerst sein Netz: am Hub das "
-            "Gerät antippen, Netz verlassen. Dann nimmst du es unter Geräte, Alle Geräte auf.";
-        _wrap(kFontSmall, kPad,
-              (int16_t)(by - 13 - 17 * (_wrapN(kFontSmall, W - 2 * kPad, other) - 1)), W - 2 * kPad,
-              17, other, _c.muted);
+        // (owner, 2026-12-10, fleet op Forget) or its hub is gone (owner,
+        // 2026-12-22).
+        const int16_t mh = W > HubBoard::kWidth ? 40 : 44;
+        if (!v.session) _moveButton(v, kPad, (int16_t)(by - 8 - mh), W - 2 * kPad, mh);
         const int16_t half = (W - 2 * kPad - 8) / 2;
         if (v.netRekeyS) {
             snprintf(buf, sizeof(buf), "Neues Netz in %u s", v.netRekeyS);
@@ -14243,7 +14289,7 @@ class HubUi {
             if (v.netOffering)
                 _button(kPad, by, half, 52, "Wird verteilt …", Btn::Off, Act::Cmd);
             else
-                _cmdButton(kPad, by, half, 52, "Schlüssel verteilen", Btn::Primary,
+                _cmdButton(kPad, by, half, 52, "Schlüssel verteilen", _moveNext(v),
                            _cmd(HubCmd::Kind::NetSetup));
             // A new key for every device (#586), outside a session.
             if (v.session)
@@ -14254,7 +14300,7 @@ class HubUi {
         } else if (v.netOffering)
             _button(kPad, by, W - 2 * kPad, 52, "Wird verteilt …", Btn::Off, Act::Cmd);
         else if (!v.netOther)
-            _cmdButton(kPad, by, W - 2 * kPad, 52, "Netz einrichten", Btn::Primary,
+            _cmdButton(kPad, by, W - 2 * kPad, 52, "Netz einrichten", _moveNext(v),
                        _cmd(HubCmd::Kind::NetSetup));
     }
 
@@ -15148,6 +15194,7 @@ class HubUi {
 #include "HubEndSheet.h"
 #include "HubKitSheets.h"
 #include "HubMeetSheet.h"
+#include "HubMoveSheet.h"
 #include "HubPauseSheet.h"
 
 #pragma GCC pop_options

@@ -4,6 +4,7 @@
 
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
+#include "HubMove.h"
 #include "HubSettings.h"
 #include "HubStore.h"
 #include "HubUpdate.h"
@@ -586,6 +587,8 @@ struct HubView {
     uint8_t keyInLen = 0;    // directions asked for, 0 = no input
     uint8_t keyInStep = 0;   // 0 none yet, 1 Mitte, then one per direction
     bool keyInDone = false;  // the whole sequence came just now
+    // The buzzers whose hub is gone and that look for a new one (HubMove.h).
+    const HubMoveView* move = nullptr;
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
@@ -1044,6 +1047,9 @@ struct HubCmd {
         MeetPick = 161,
         MeetOther = 162,  // another question in place of the one previewed
         MeetAsk = 163,    // a: 0 asks the one previewed, 1 the one that follows
+        // Buzzer eines anderen Hubs (HubMoveSheet.h), outside a session.
+        // a: 1 takes the one with this mac, 0 every one that asks.
+        MoveTake = 176,
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
