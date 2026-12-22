@@ -5,6 +5,10 @@
 // `hub`, `settings`, `poll` and `mark` come from hubs only.
 export const BASELINE_CAPS = ['avatar', 'beat', 'count', 'direct', 'lage2', 'latejoin', 'multi', 'raise', 'role', 'room', 'scene', 'sound', 'tilt', 'votes'];
 
+// Every capability word this bridge knows. Its hello names them, so a hub can
+// say which part is older (docs/usb-link.md, "Which part is older").
+export const KNOWN_CAPS = [...BASELINE_CAPS, 'corrections', 'hub', 'mark', 'pause', 'poll', 'settings', 'share'];
+
 // Why the bridge does not use this gateway, or null: release 1.0 is the
 // baseline, a gateway names its version 1 or later and every word of
 // BASELINE_CAPS.
