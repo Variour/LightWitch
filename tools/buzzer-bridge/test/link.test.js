@@ -43,10 +43,13 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("says hello on open, ignores boot noise and connects on the reply", async () => {
   const { t, link, stop } = memLink();
+  const { time, ...hello } = t.lines[0];
   assert.deepEqual(
-    { ...t.lines[0], id: 0 },
+    { ...hello, id: 0 },
     { ns: "link", cmd: "hello", link: 0, id: 0 },
   );
+  // the laptop's time, for the clock of a hub without WiFi
+  assert.ok(Number.isInteger(time) && Math.abs(time - Date.now() / 1000) < 5);
   t.feed("ESP-ROM:esp32c5\r\nrst:0x1 (POWERON)\r\n[ 123][I] boot\r\n");
   assert.equal(link.state, "handshake");
   const events = [];
