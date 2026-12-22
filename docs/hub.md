@@ -77,7 +77,8 @@ internet](#update-over-the-internet)) and "Zurücksetzen" ([Hand the kit
 on](#hand-the-kit-on)). Page "Anzeige": the display brightness (kept after a
 restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzeit, the hub's battery in the header;
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
-([Rooms](#rooms)) and the radio's transmit power. Page "Mehr": Datum und
+([Rooms](#rooms)) and the radio's transmit power. Page "Mehr": the
+[Schnellstart](#schnellstart), Datum und
 Uhrzeit ([Date and time](#date-and-time)), what the hub does without a touch
 ([Dim and switch off by itself](#dim-and-switch-off-by-itself)) and "Diagnose
 speichern" ([Save a diagnosis](#save-a-diagnosis)). While Einstellungen are
@@ -108,6 +109,79 @@ The hub remembers the buzzers it had in reach (NVS `hub`/`known`, up to 64).
 While some of them are missing, Jetzt counts them: "4 von 12 Buzzern wach".
 A buzzer comes off the list with "Netz verlassen" or after five starts of the
 hub in which others came and it did not.
+
+### Schnellstart
+
+Whoever holds the hub for the first time taps "Schnellstart" (#582): in Jetzt
+while no laptop is on the cable, also on "Kein Buzzer wach", or in
+Einstellungen, page "Mehr". Four ways lead to the first question:
+
+| Way | Steps |
+|---|---|
+| Quiz hier am Hub | wake the buzzers and start the session, everybody presses the Großer Knopf, the first question |
+| Mit PowerPoint | the hub on the laptop, the files, the program, start the presentation, everybody presses the Großer Knopf |
+| Eigenes Quiz am Laptop | the same with a quiz in the program |
+| Selbst programmieren (DevKit) | the hub on the laptop, the files, the program or the bridge, open the playground |
+
+Every page is one step: what to do, what happens then, a picture and the
+button that does it ("Sitzung starten", "An Laptop", "Frage stellen"). The
+hub goes on by itself once it sees the step done:
+
+| Step | Done when |
+|---|---|
+| wake and start | the session runs |
+| Großer Knopf | every buzzer in reach is in for 3 s; with the laptop the first round ends the Schnellstart |
+| first question | the round is on; Jetzt takes over |
+| the hub on the laptop | a laptop is on the cable. With power and no laptop for 5 s the page asks for the Datenkabel |
+| files | the laptop has the SD card, or a program is connected |
+| program | a program is connected on the cable |
+| start in the program | the laptop's session runs |
+
+- Steps that are done already are left out: with the program connected, the
+  laptop's way starts at the presentation.
+- "Weiter" goes on by hand, the arrow a step back. A step gone back to
+  stays until "Weiter".
+- "Schon kopiert" skips the files when the program is on the laptop from the
+  last time.
+- When the cable or the program is gone for 6 s before the session, the
+  Schnellstart goes back to that step. The end of the hub's session leads
+  back to the first one.
+- The cross closes the sheet and keeps the place. The row then says "Mit
+  PowerPoint, Schritt 3 von 5", and a tap goes on there. The place ends with
+  a restart of the hub.
+
+The C5 hub has no USB drive: its files step asks for the SD card in the
+laptop's card reader ("Sie steckt"), and the page after the program offers
+"SD-Karte ist zurück", which reads the card again. On a tutor hub the
+Schnellstart waits: the main hub starts the sessions.
+
+#### What the SD card says for the laptop
+
+The steps at the laptop name the files to start when the SD card brings
+`/schnellstart/schnellstart.json` (up to 4 KB, read together with the
+[look](#look-and-figures-from-the-sd-card)). Without the file they say it in
+general words. Example ([examples/schnellstart.json](examples/schnellstart.json)):
+
+```json
+{"format":"hub-schnellstart/1","ordner":"",
+ "start":{"mac":"Start Mac.command","windows":"Start Windows.cmd",
+  "linux":"Start Linux.sh"},
+ "wieder":"Quizprogramm starten",
+ "danach":{"powerpoint":"Klick auf der Startseite auf „Präsentation“ und wähle deine Datei.",
+  "quiz":"Klick auf der Startseite auf „Quiz“ und schreib deine Fragen.",
+  "devkit":"Klick auf der Startseite auf „Spielwiese“."}}
+```
+
+Every key but `format` is optional:
+
+| Key | What the hub shows |
+|---|---|
+| `ordner` | the folder of the files, empty for the top level; up to 31 bytes |
+| `start` | the file to double-click for `mac`, `windows` and `linux`; up to 39 bytes each |
+| `wieder` | the name of what starts the program once it is on the laptop; up to 47 bytes |
+| `danach` | the step in the program, one or two short sentences for `powerpoint`, `quiz` and `devkit`; up to 127 bytes each |
+
+An umlaut counts two bytes, „ and “ three each. A longer text is cut.
 
 ### Querformat
 
@@ -1514,6 +1588,9 @@ missing stays neutral.
 /figuren/icons-20.bin
 /figuren/icons-30.bin
 ```
+
+`/schnellstart/schnellstart.json` is read with them ([What the SD card says
+for the laptop](#what-the-sd-card-says-for-the-laptop)).
 
 A device shows the figure it picked in a [pick round](#pick-a-figure),
 else the figure with the number in its name ("buzzer-12-koi": 12), else the

@@ -14,6 +14,7 @@
   "scripts": {
     "start": "node bin/buzzer-bridge.js",
     "sim": "node bin/buzzer-bridge.js --simulate 12",
+    "picture": "node scripts/sync-picture.mjs",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

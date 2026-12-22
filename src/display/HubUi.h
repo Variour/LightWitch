@@ -40,6 +40,8 @@
 #include "HubSettings.h"
 #include "HubShares.h"
 #include "HubSleep.h"
+#include "HubStart.h"
+#include "HubStartCard.h"
 #include "HubSync.h"
 #include "HubTake.h"
 #include "HubTrace.h"
@@ -738,6 +740,7 @@ class HubUi {
         Diag,      // Einstellungen > Mehr > Diagnose speichern
         Meet,      // Aktion wählen > Kennenlernfrage: Anlass, Kategorie, preview
         Move,      // Buzzer eines anderen Hubs (HubMoveSheet.h, #586)
+        Start,     // Schnellstart: its paths, a path step by step (HubStartSheet.h)
     };
 
     enum class Act : uint8_t {
@@ -819,6 +822,7 @@ class HubUi {
         ClockSet,   // Übernehmen
         MeetCats,   // Kennenlernfrage: a: 1 the list of the Kategorien, 0 back
         MeetPage,   // its page a
+        Start,      // Schnellstart: a: StartDo << 4 | StartPath
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -1894,6 +1898,8 @@ class HubUi {
             case Act::MeetPage:
                 _meetPage = h.a;
                 return;
+            case Act::Start:
+                return _startAct(v, (StartDo)(h.a >> 4), h.a & 0xF);
             case Act::SetPage:
                 _setPage = h.a;
                 return;
@@ -2683,6 +2689,7 @@ class HubUi {
             case Sheet::Diag:
             case Sheet::Meet:
             case Sheet::Move:
+            case Sheet::Start:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3641,6 +3648,7 @@ class HubUi {
         _followPlan(v);
         _followPause(v);
         _followEnd(v);
+        _followStart(v);
         const bool sets = _inSettings();
         // The zones; a sheet lies over them and keeps today's frame: the
         // Geräteleiste under the header and the sheet down to the bottom.
@@ -3738,6 +3746,9 @@ class HubUi {
                 break;
             case Sheet::Meet:
                 _drawMeet(v);
+                break;
+            case Sheet::Start:
+                _drawStart(v);
                 break;
             case Sheet::Group:
                 _drawGroupPick(v);
@@ -4045,6 +4056,11 @@ class HubUi {
         _sheet = Sheet::None;
         _depth = 0;
         _drop = 0;
+        // In Querformat a sheet has a layout of its own (_drawSheetPage).
+        _sheetShift = 0;
+        _colWidth(_sw);
+        _layoutH((int16_t)_board.height());
+        _fullView();
         _draw(v);
     }
 
@@ -9109,6 +9125,11 @@ class HubUi {
             y += kRowStep;
         }
         if (_logTile(v, y)) y += kRowStep;
+        // Without a laptop, or to take the path up again (#582).
+        if (!v.laptop || _start.running()) {
+            _startTile(v, y);
+            y += kRowStep;
+        }
         // Owner, 2026-12-11: both ways to a session, the laptop's and the
         // hub's own; clear at a glance that no laptop is needed.
         // Owner, 2026-12-15: "Sitzung starten" first, the Zufallsquiz in it.
@@ -9153,8 +9174,9 @@ class HubUi {
     }
 
     // Asks first, once, when old logs are on the drive as well.
-    void _laptopButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
-        Hit* t = _button(x, y, w, h, "An Laptop", Btn::Secondary,
+    void _laptopButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
+                       Btn style = Btn::Secondary) {
+        Hit* t = _button(x, y, w, h, "An Laptop", style,
                          v.cardLogs && !_driveTold ? Act::Confirm : Act::Cmd);
         if (t) t->cmd = _cmd(HubCmd::Kind::CardToLaptop);
     }
@@ -12507,6 +12529,28 @@ class HubUi {
         _pauseAt = _now;
         if (v.paused) _closeAll();
     }
+    // ── Schnellstart (#582, HubStartSheet.h) ─────────────────────────────────
+    // Which step of which path; lives until the hub restarts, so the sheet
+    // can be closed and taken up again.
+    HubStart _start;
+    bool _startHas = false;    // the files are at the laptop from the last time
+    bool _startOut = false;    // C5: the SD card is in the laptop's reader
+    uint32_t _startUsbAt = 0;  // power on the cable without a laptop since
+    enum class StartDo : uint8_t { Pick, Next, Back, Has, Out, In };
+    static const char* _startName(StartPath p, bool full);
+    StartIn _startIn(const HubView& v) const;
+    void _followStart(const HubView& v);
+    void _startEnds();
+    void _startAct(const HubView& v, StartDo d, uint8_t a);
+    void _startTile(const HubView& v, int16_t y);
+    void _drawStart(const HubView& v);
+    void _drawStartStep(const HubView& v);
+    void _startGlyph(int16_t cx, int16_t cy, StartPath p);
+    void _startHub(int16_t cx, int16_t cy, int16_t h);
+    void _startLaptop(int16_t cx, int16_t cy, int16_t w);
+    void _startCardPic(int16_t cx, int16_t cy, uint16_t c);
+    void _startScene(StartStep s, bool done, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _startFiles(const StartCard& c, int16_t x, int16_t y, int16_t w);
     // ── Kennenlernfragen and the Proberunde (owner, 2026-12-21,
     // HubMeetSheet.h) ────────────────────────────────────────────────────────
     bool _meetList = false;  // the sheet shows the Kategorien
@@ -12609,6 +12653,7 @@ class HubUi {
     bool _diagRun = false;
     static uint16_t _nearCount(const HubView& v, uint16_t& buzzers);
     void _wakePic(int16_t x, int16_t y, float k, bool rev2, int16_t shaft);
+    void _wakePics(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
     void _wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, int16_t foot = 0);
     void _drawNoBuzzer(const HubView& v);
 
@@ -13008,9 +13053,16 @@ class HubUi {
             _textC(kFontBody, W / 2, kBodyY + 160, "Folge wird erstellt …", _c.muted);
             return;
         }
+        // The buzzer with the first key lit (#591): beside the steps in
+        // Querformat, else in the room under the notes.
+        const bool wide = W > HubBoard::kWidth;
         const int16_t s = 40, gap = 8;
         int16_t total = v.pairLen * s + (v.pairLen - 1) * gap;
-        int16_t x0 = (W - total) / 2, y = kBodyY + 104;
+        int16_t x0 = wide ? kPad : (W - total) / 2, y = kBodyY + 104;
+        if (!v.pairDone && wide)
+            _buzzerPic(W - kPad - 96, kBodyY + 52, 1.2f, 1u << 4, false);
+        else if (!v.pairDone)
+            _buzzerPic((int16_t)(W / 2 - 29), kBodyY + 244, 0.9f, 1u << 4, false);
         for (uint8_t i = 0; i < v.pairLen; i++) {
             uint8_t look = v.pairDone || i < v.pairBest ? 2 : i == v.pairBest ? 1 : 0;
             _seqKey(x0 + i * (s + gap), y, s, v.pairSeq[i], look);
@@ -13665,25 +13717,34 @@ class HubUi {
         const char* name = v.joinName[0] ? v.joinName : "Das Gerät";
         switch (v.joinPhase) {
             case 2: {
-                // Showing: Mitte (X), then the four directions.
+                // Showing: Mitte (X), then the four directions. The buzzer
+                // beside the words with the first key lit (#591); in
+                // Querformat the directions beside it too.
+                const bool side = W > HubBoard::kWidth;
+                const float k = side ? 1.15f : 1.05f;
+                const int16_t px = kPad + 4, py = kBodyY + 50, wx = (int16_t)(px + 66 * k + 18),
+                              ty = side ? kBodyY + 64 : kBodyY + 84;
+                _buzzerPic(px, py, k, 1u << 4, false);
                 snprintf(buf, sizeof(buf), "%s gefunden", name);
-                _textL(kFontHead, kPad, kBodyY + 72, buf, _c.text);
-                int16_t tx = kPad + _textL(kFontBody, kPad, kBodyY + 100, "Am Gerät ", _c.text2);
-                tx += _mitteText(kFontBody, tx, kBodyY + 100, _c.text2);
-                _textL(kFontBody, tx, kBodyY + 100, " drücken,", _c.text2);
-                _textL(kFontBody, kPad, kBodyY + 120, "dann diese Richtungen:", _c.text2);
+                _fitText(kFontHead, buf, W - kPad - wx);
+                _textL(kFontHead, wx, ty, buf, _c.text);
+                int16_t tx = wx + _textL(kFontBody, wx, ty + 26, "Am Gerät ", _c.text2);
+                tx += _mitteText(kFontBody, tx, ty + 26, _c.text2);
+                if (side) {
+                    _textL(kFontBody, tx, ty + 26, " drücken, dann:", _c.text2);
+                } else {
+                    _textL(kFontBody, wx, ty + 47, "drücken, dann diese", _c.text2);
+                    _textL(kFontBody, wx, ty + 68, "Richtungen:", _c.text2);
+                }
                 static const game::Key kDir[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
                                                   game::Key::Left};
-                // In Querformat the keys at the left, the note beside them.
-                const bool side = W > HubBoard::kWidth;
                 const int16_t s = 52, gap = 12, keys = 4 * s + 3 * gap,
-                              x0 = side ? kPad : (W - keys) / 2, y = kBodyY + 140,
-                              nx = side ? (int16_t)(kPad + keys + 16) : kPad;
+                              x0 = side ? wx : (W - keys) / 2, y = kBodyY + (side ? 104 : 192),
+                              nx = side ? wx : kPad;
                 for (uint8_t i = 0; i < 4; i++)
                     _seqKey(x0 + i * (s + gap), y, s, (uint8_t)kDir[v.joinDirs[i] & 3], 0);
-                _wrap(kFontSmall, nx, side ? y + 14 : y + s + 32, (int16_t)(W - kPad - nx), 17,
-                      "Danach bekommt es den Netzschlüssel und meldet sich. Zeit dafür: 90 s.",
-                      _c.muted);
+                _wrap(kFontSmall, nx, y + s + 26, (int16_t)(W - kPad - nx), 17,
+                      "Danach meldet es sich. Zeit dafür: 90 s.", _c.muted);
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
                 return;
@@ -13715,11 +13776,29 @@ class HubUi {
                 // Searching (or the start is on its way).
                 _disc(kPad + 6, kBodyY + 66, 5, _c.accent);
                 _textL(kFontHead, kPad + 18, kBodyY + 72, "Sucht ein neues Gerät", _c.text);
-                _wrap(kFontBody, kPad, kBodyY + 104, W - 2 * kPad, 22,
-                      "Das Gerät einschalten und in die Nähe des Hubs legen. Der Hub nimmt das "
-                      "erste ohne Netzschlüssel, das sich meldet. Die Suche läuft 60 s.",
-                      _c.text2);
-                if (!v.session) _moveButton(v, kPad, by - 56, W - 2 * kPad, 48);
+                {
+                    // Which key switches it on (#591), beside the words in
+                    // Querformat; then the way for a buzzer that still has
+                    // another hub's key (#586).
+                    const bool side = W > HubBoard::kWidth, move = !v.session;
+                    const int16_t tw = side ? 236 : (int16_t)(W - 2 * kPad);
+                    const int16_t y =
+                        _wrap(kFontBody, kPad, kBodyY + (side ? 98 : 100), tw, side ? 21 : 22,
+                              "Schalt das Gerät ein und leg es zum Hub. Der Hub nimmt das erste "
+                              "ohne Netzschlüssel, das sich meldet. Die Suche läuft 60 s.",
+                              _c.text2);
+                    const int16_t x = side ? (int16_t)(kPad + tw + 12) : kPad,
+                                  top = side ? kBodyY + 46 : (int16_t)(y - 8),
+                                  end = move && !side ? by - 64 : by - 8;
+                    _wakePics(v, x, top, (int16_t)(W - kPad - x), (int16_t)(end - top));
+                    if (move && side) {
+                        _cmdButton(kPad, by, half, 48, "Abbrechen", Btn::Secondary,
+                                   _cmd(HubCmd::Kind::JoinStop));
+                        _moveButton(v, kPad + half + 8, by, half, 48);
+                        return;
+                    }
+                    if (move) _moveButton(v, kPad, by - 56, W - 2 * kPad, 48);
+                }
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
                 return;
@@ -15378,5 +15457,6 @@ class HubUi {
 #include "HubMeetSheet.h"
 #include "HubMoveSheet.h"
 #include "HubPauseSheet.h"
+#include "HubStartSheet.h"
 
 #pragma GCC pop_options

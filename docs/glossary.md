@@ -93,6 +93,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Weboberfläche | Webseite, Web-UI, Oberfläche | the pages a device shows in a browser |
 | Diagnose | Log, Fehlerbericht, Debug-Datei | the file `diagnose.txt` |
 | Datum und Uhrzeit | Systemzeit, Zeiteinstellung | |
+| Schnellstart | Assistent, Einrichtung, Tutorial, Anleitung, Hilfe | one of its pages is a Schritt |
 
 ### Modes and session
 
@@ -223,6 +224,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Blatt | sheet | | a page that opens over the zones, with its own title and a cross |
 | Alle Geräte | all devices list | | the button at the top of Geräte groß and the list it opens: every device, sorted by Nr., Name, Farbe, Punkte or Akku, each row in the device's state in a round; the circle picks a device, „Alle wählen“ every one; one pick opens its card, several „3 Geräte“ (Blinken, Licht, Parken), none or all „Alle bedienen“ (owner, 2026-12-19) |
 | Alle bedienen | operate all | | the sheet for every device: the Standards Lautstärke, Helligkeit and Ladeziel, Presenter, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen and Zeichen erklärt (owner, 2026-12-15, 2026-12-16; the sheet Alle Geräte until 2026-12-19) |
+| Schnellstart | quick start | `Sheet::Start`, `HubStart` | the way from an empty table to the first question, one Schritt a page, that goes on by itself: „Quiz hier am Hub“, „Mit PowerPoint“, „Eigenes Quiz am Laptop“ or „Selbst programmieren“ ([Hub](hub.md#schnellstart), #582) |
 | Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte groß, the foot of Alle Geräte and Alle bedienen; without a key of the hub's own the tile opens the network first |
 | Netz verlassen | leave the network | `_confirmKey` | on a buzzer's Mehr: it drops the network key and restarts, so another hub can take it in (Netz abgeben until 2026-12-21) |
 | Buzzer eines anderen Hubs | buzzers of another hub | `HubUi::Sheet::Move`, `core::move`, `fleet::MoveKey` | the sheet that takes in buzzers whose hub is gone: Großer Knopf and Mitte held for 5 s at the buzzer, then a tap at the new hub (owner, 2026-12-22, #586; [Hub](hub.md#buzzers-of-another-hub)); opens from Kein Buzzer wach, Noch kein Funknetz, Funknetz and Gerät aufnehmen |
@@ -264,7 +266,7 @@ One picture of the buzzer serves Rev 1 and Rev 2, on every screen, in every
 manual, on slides and in games. `tools/buzzer-picture`
 draws it from a state (pose, keys, ring, column, labels) and a look (the
 design's colours, Rev 1 or Rev 2, side keys). Applications keep a copy of
-that file and draw no buzzer of their own.
+that file and draw no buzzer of their own; the Spielwiese has its copy too.
 
 | File | What it shows |
 |---|---|
@@ -305,6 +307,9 @@ that file and draw no buzzer of their own.
   `pictures/buzzer.svg` with its own primitives (`HubUi::_buzzerPic`, #620)
   and labels keys with the marks above, without lines at its size. A change
   to the picture changes that function too.
+- A page of the hub that asks for a certain key shows the buzzer with that
+  key lit: the Schnellstart, „Gerät aufnehmen“, „Am Buzzer selbst“, and the
+  Ein-Taste with an arrow where a buzzer has to wake.
 
 ## Modes
 

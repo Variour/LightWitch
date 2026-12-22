@@ -56,7 +56,6 @@ inline void HubUi::_wakePic(int16_t x, int16_t y, float k, bool rev2, int16_t sh
 // under the sentence beside the picture that stay free for a button.
 inline void HubUi::_wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
                              int16_t foot) {
-    constexpr float kW = 65.2f, kH = 118.2f, kHalf = 62;
     const bool wide = w > h * 2, small = h < (wide ? 110 + foot : 200);
     const AaFont& f = small ? kFontSmall : kFontBody;
     const int16_t tw = wide ? (int16_t)(w * 9 / 20) : w, line = small ? 18 : 22;
@@ -69,6 +68,12 @@ inline void HubUi::_wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, 
         x = (int16_t)(x + tw + 12), w = (int16_t)(w - tw - 12);
     else
         h = (int16_t)(h - (end - y)), y = end;
+    _wakePics(v, x, y, w, h);
+}
+
+// The pictures alone.
+inline void HubUi::_wakePics(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+    constexpr float kW = 65.2f, kH = 118.2f, kHalf = 62;
     const uint8_t boards = v.knownBoards ? v.knownBoards : HubKnown::kRev1 | HubKnown::kRev2;
     const uint8_t n = boards == (HubKnown::kRev1 | HubKnown::kRev2) ? 2 : 1;
     const int16_t caption = 20, cw = (int16_t)(w / n), shaft = h < 120 ? 0 : 9,
@@ -99,21 +104,25 @@ inline void HubUi::_drawNoBuzzer(const HubView& v) {
     const bool wide = W > HubBoard::kWidth;
     _textL(kFontTitle, kPad, (int16_t)(kBodyY + (wide ? 34 : 40)), hubknown::title(v.searching),
            _c.text);
-    // The SD card's ways stay: Protokoll, and "An Laptop" on the cable.
+    // The SD card's ways stay: Protokoll, and "An Laptop" on the cable;
+    // without a laptop the Schnellstart (#582).
     int16_t end = (int16_t)(_tabY - 8);
-    const bool drive = v.cardOffer, log = v.groupCard;
+    const bool drive = v.cardOffer || !v.laptop, log = v.groupCard;
+    auto second = [&](int16_t x, int16_t y, int16_t w, int16_t h) {
+        if (v.cardOffer) return _laptopButton(v, x, y, w, h);
+        _button(x, y, w, h, "Schnellstart", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Start);
+    };
     if (wide && (drive || log)) {
         const int16_t bw = 112, bx = (int16_t)(W - kPad - bw), by = (int16_t)(kBodyY + 8);
         if (log) _button(bx, by, bw, 40, "Protokoll", Btn::Secondary, Act::Log);
-        if (drive) _laptopButton(v, log ? (int16_t)(bx - bw - 8) : bx, by, bw, 40);
+        if (drive) second(log ? (int16_t)(bx - bw - 8) : bx, by, bw, 40);
     } else if (drive || log) {
         const int16_t by = (int16_t)(_tabY - kRowH - 8), full = (int16_t)(W - 2 * kPad),
                       half = (int16_t)((full - 8) / 2);
         end = (int16_t)(by - 8);
         if (log)
             _button(kPad, by, drive ? half : full, kRowH, "Protokoll", Btn::Secondary, Act::Log);
-        if (drive)
-            _laptopButton(v, log ? (int16_t)(kPad + half + 8) : kPad, by, log ? half : full, kRowH);
+        if (drive) second(log ? (int16_t)(kPad + half + 8) : kPad, by, log ? half : full, kRowH);
     }
     // A kit that comes without its hub (#586): under the sentence, in
     // Hochformat under the pictures.
@@ -231,6 +240,8 @@ inline void HubUi::_drawSwitchOff(const HubView& v) {
 
 inline void HubUi::_drawSettingsMore(const HubView& v, int16_t y) {
     const int16_t y0 = y;
+    _startTile(v, y);
+    y = (int16_t)(y + kRowStep);
     char buf[40];
     const bool dated = v.clock != (uint8_t)timesync::Source::None;
     if (dated)
@@ -239,7 +250,7 @@ inline void HubUi::_drawSettingsMore(const HubView& v, int16_t y) {
         strlcpy(buf, "fehlt", sizeof(buf));
     _choiceRow(y, "DATUM UND UHRZEIT", buf, dated ? _c.text : _c.accent, RowIcon::Pencil, true,
                Act::Sheet, (uint8_t)Sheet::Clock);
-    y = (int16_t)(y + kRowStep + (_cols ? 16 : 24));
+    y = (int16_t)(y + kRowStep + 16);
     _label(kPad, y, "OHNE BERÜHRUNG");
     const HubBattery::State bat = _ownBattery();
     y = _wrap(
@@ -252,7 +263,7 @@ inline void HubUi::_drawSettingsMore(const HubView& v, int16_t y) {
     if (_cols)
         _colRight(), y = (int16_t)(y0 + 14);
     else
-        y = (int16_t)(y + 20);
+        y = (int16_t)(y + 14);
     _label(kPad, y, "ETWAS GEHT NICHT?");
     y = _wrap(kFontSmall, kPad, (int16_t)(y + 20), (int16_t)(W - 2 * kPad), 18,
               "Die Diagnose ist eine Datei für die Fehlersuche, zum Mailen vom Laptop aus. "
