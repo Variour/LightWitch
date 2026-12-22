@@ -15285,11 +15285,12 @@ class HubUi {
         }
         // In Querformat beside the title, so five rows have their place.
         const char* note = !w.stored ? "Der Hub hat sich noch kein WLAN gemerkt."
-                           : side    ? "Antippen verbindet den Hub mit dem Netz. Platz ist für 5."
-                                     : "Antippen verbindet den Hub mit dem Netz. Ist es nicht da, "
-                                       "nimmt er das nächste. Platz ist für 5.";
+                           : side
+                               ? "Antippen verbindet den Hub mit dem Netz. Platz ist für 5 Netze."
+                               : "Antippen verbindet den Hub mit dem Netz. Ist es nicht da, "
+                                 "nimmt er das nächste. Platz ist für 5 Netze.";
         if (side)
-            _wrap(kFontSmall, kPad + 188, kBodyY + 18, W - 2 * kPad - 188 - 52, 17, note, _c.muted);
+            _wrap(kFontSmall, kPad + 188, kBodyY + 21, W - 2 * kPad - 188 - 52, 17, note, _c.muted);
         else
             _wrap(kFontSmall, kPad, (int16_t)(top + HubWlanView::kNets * step + 14), W - 2 * kPad,
                   17, note, _c.muted);
