@@ -125,6 +125,10 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Auflösung, auflösen | Reveal | |
 | Zwischenstand, Endstand | Rangliste, Bestenliste, Punktestand | points only; the counts of a running round are the Stand |
 | Protokoll | Log, Mitschrift | |
+| Ohne Sitzung | Raumspiele, Extras, Werkzeuge | the key in Jetzt and the sheet it opens |
+| Feedback | Stimmungsbarometer, Umfrage, Bewertung | the presses in all are Rückmeldungen |
+| Feedback-Buzzer | Feedback-Station, Station | |
+| Treffer | Punkt, Crash | what a bump counts in Farben-Crash |
 | Bericht | Report | |
 
 ### Programs, games and the case
@@ -395,6 +399,13 @@ examples fill gaps and serve demos.
 | Gestrichen | struck | `struck` | a round after Streichen: its card in Ablauf crossed out by a line, in the log a row „Gestrichen“ |
 | Urteil zurück | take the verdict back | `VerdictBack` | the last Urteil of the running Schnellrunde goes, its player is asked again; on the Presenter-Buzzer Mitte |
 | Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result, from there „Korrigieren“ and „Streichen“: of the running session with a laptop and on a Tutor-Hub without the list (else they stand left of the Jetzt-Marke), of a saved session in Protokoll |
+| Ohne Sitzung | without a session | `HubAside`, `Sheet::Aside` | what the buzzers do outside a Sitzung, from the small key beside „Sitzung starten“: Feedback, Finde deine Gruppe, Farben-Crash ([room-games.md](room-games.md)) |
+| Feedback | feedback | `AsideMode::Feedback` | up to three buzzers hang on the wall and count presses in red, yellow and green, also with the hub switched off; „Beenden und speichern“ puts the counts in the Protokoll |
+| Feedback-Buzzer | feedback buzzer | `HubDev::feedback()` | a buzzer that counts for Feedback; it takes no part in a Sitzung until Feedback ends |
+| Rückmeldung | response | | one press at a Feedback-Buzzer |
+| Finde deine Gruppe | find your group | `AsideMode::Groups` | every buzzer shows one of 2 to 6 groups by colour and by the number of strokes in the Säule; „Neu mischen“ deals again |
+| Farben-Crash | colour crash | `AsideMode::Crash` | two people with the same colour bump their buzzers; one total for everybody |
+| Treffer | hit | | a bump of two buzzers with the same colour in Farben-Crash |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers

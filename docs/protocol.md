@@ -361,7 +361,7 @@ module a device has.
   and tells games through the Buzzer API what each player has.
 
 Messages of each module are listed in the registry. Every module message
-starts with its type byte, and `kind` is that type (37-69). A message fits
+starts with its type byte, and `kind` is that type (37-70). A message fits
 a sealed body (registry, "Sizes in 1.0"). A receiver takes a frame that is
 longer than the layout it knows and reads the fields it knows.
 

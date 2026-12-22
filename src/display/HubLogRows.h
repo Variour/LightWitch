@@ -36,6 +36,15 @@ enum class LogCol : uint8_t {
     Count
 };
 
+// The first line of the file.
+static constexpr const char* kLogHead =
+    "Uhrzeit;Minute;Runde;Art;Anonym;Anwesend;Abgegeben;Ergebnis;Richtig;"
+    "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung;Eintrag;"
+    "Geändert;Vorher;Quelle\r\n";
+
+// The column Art of the counts of the Feedback-Buzzers (docs/room-games.md).
+static constexpr const char* kLogFeedback = "Feedback";
+
 // The column Eintrag.
 static constexpr const char* kLogRound = "Runde";
 static constexpr const char* kLogFixed = "Korrektur";
@@ -102,6 +111,23 @@ class LogRow {
     const char* _col[kCols];
 };
 
+// "Rot 2 | Gelb 1 | Grün 11": the presses of the Feedback-Buzzers, of the
+// colours that were there (bit 0 red, 1 yellow, 2 green). Returns their sum.
+inline uint32_t feedbackResult(const uint16_t counts[3], uint8_t colors, char* out, size_t len) {
+    static const char* const kNames[3] = {"Rot", "Gelb", "Grün"};
+    uint32_t sum = 0;
+    size_t at = 0;
+    if (len) out[0] = 0;
+    for (uint8_t i = 0; i < 3; i++) {
+        if (!(colors & (1u << i))) continue;
+        sum += counts[i];
+        if (at < len)
+            at += (size_t)snprintf(out + at, len - at, "%s%s %u", at ? " | " : "", kNames[i],
+                                   counts[i]);
+    }
+    return sum;
+}
+
 // Appends a field to a line, quoted where it holds the separator, a quote or
 // a line break; at: its length so far. Returns the new length.
 inline size_t logField(char* line, size_t cap, size_t at, const char* s, bool last) {
@@ -123,6 +149,28 @@ inline size_t logField(char* line, size_t cap, size_t at, const char* s, bool la
         put(';');
     }
     line[at] = 0;
+    return at;
+}
+
+// The row of the Feedback-Buzzers' counts: clock when they were read, "" =
+// unknown, seconds since they hang. Returns its length.
+inline size_t feedbackRow(char* line, size_t cap, const char* clock, uint32_t seconds,
+                          const uint16_t counts[3], uint8_t colors) {
+    char col[LogRow::kCols][64] = {};
+    auto set = [&](LogCol c) { return col[(uint8_t)c]; };
+    const uint32_t sum = feedbackResult(counts, colors, set(LogCol::Result), sizeof(col[0]));
+    snprintf(set(LogCol::Time), sizeof(col[0]), "%s", clock);
+    snprintf(set(LogCol::Minute), sizeof(col[0]), "%lu:%02lu", (unsigned long)(seconds / 60),
+             (unsigned long)(seconds % 60));
+    snprintf(set(LogCol::Round), sizeof(col[0]), "1");
+    snprintf(set(LogCol::Kind), sizeof(col[0]), "%s", kLogFeedback);
+    snprintf(set(LogCol::Anonymous), sizeof(col[0]), "ja");
+    snprintf(set(LogCol::Answered), sizeof(col[0]), "%lu", (unsigned long)sum);
+    snprintf(set(LogCol::Entry), sizeof(col[0]), "%s", kLogRound);
+    snprintf(set(LogCol::Source), sizeof(col[0]), "hub");
+    size_t at = 0;
+    for (uint8_t c = 0; c < LogRow::kCols; c++)
+        at = logField(line, cap, at, col[c], c + 1 == LogRow::kCols);
     return at;
 }
 
@@ -257,6 +305,7 @@ inline void roundFromRow(const LogRow& row, PastRound& p) {
         p.rights = logrows::rights(row.get(LogCol::Right)) & p.keys;
     } else {
         p.type = game::RoundType::Idle;
+        p.feedback = strcmp(kind, kLogFeedback) == 0;
     }
     HubRounds::copyText(p.text, sizeof(p.text),
                         p.catalog ? row.get(LogCol::Question)

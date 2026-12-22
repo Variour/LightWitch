@@ -201,7 +201,8 @@ void passed() {
 void module() {
     core::Module m;
     assert(core::moduleOfType(fleet::kMsgFleetTrace, m) && m == core::Module::Fleet);
-    assert(!core::moduleOfType(70, m));
+    assert(core::moduleOfType(fleet::kMsgFleetAside, m) && m == core::Module::Fleet);
+    assert(!core::moduleOfType(71, m));
     assert(fleet::isFleetFrameType(fleet::kMsgFleetTrace) &&
            !fleet::isFleetType(fleet::kMsgFleetTrace));
     // Fetching reaches a device in a session and a parked one.

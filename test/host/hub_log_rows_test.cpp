@@ -200,8 +200,29 @@ void details() {
 
 }  // namespace
 
+// The Feedback-Buzzers' counts as a row of their own.
+void feedback() {
+    char line[600];
+    const uint16_t counts[3] = {2, 1, 11};
+    size_t n = display::feedbackRow(line, sizeof(line), "16:20:00", 7500, counts, 7);
+    assert(n == strlen(line));
+    assert(strcmp(line,
+                  "16:20:00;125:00;1;Feedback;ja;;14;Rot 2 | Gelb 1 | Grün 11;;;;;;;;Runde;;;"
+                  "hub\r\n") == 0);
+    PastRound p = read({std::string(line, n - 2)});
+    assert(p.feedback && p.type == RoundType::Idle && p.answered == 14 && p.anonymous);
+    assert(strcmp(p.text, "Rot 2 | Gelb 1 | Grün 11") == 0);
+    // Two buzzers: the colour that was not there is not in it.
+    display::feedbackRow(line, sizeof(line), "", 0, counts, 5);
+    assert(strcmp(line, ";0:00;1;Feedback;ja;;13;Rot 2 | Grün 11;;;;;;;;Runde;;;hub\r\n") == 0);
+    // It can be struck, its counts stay as they are.
+    assert(!fix(std::string(line, strlen(line) - 2), LogFix::What::Strike).empty());
+    puts("feedback ok");
+}
+
 int main() {
     parses();
+    feedback();
     details();
     corrects();
     fields();

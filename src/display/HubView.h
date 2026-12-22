@@ -147,6 +147,14 @@ struct HubDev {
     uint8_t people;
     uint8_t person;
 
+    // Without a session (docs/room-games.md, HubAside): 0 = nothing, else
+    // what it does with its colour in the low bits: a Feedback-Buzzer's
+    // fleet::AsideFb, its group from 1, its colour in Farben-Crash.
+    static constexpr uint8_t kAsideFb = 0x10, kAsideGroup = 0x20, kAsideCrash = 0x30;
+    uint8_t aside;
+    uint8_t asideNo() const { return aside & 0x0F; }
+    bool feedback() const { return (aside & 0xF0) == kAsideFb; }
+
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
     // Netz abgeben for every device reaches it: heard, not in an update and
@@ -188,6 +196,51 @@ enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
 struct PastRound;    // HubRounds.h
 struct RoundDetail;  // HubLogRows.h
 struct SessionEnd;   // HubEnd.h
+
+// Buzzers without a session (docs/room-games.md, HubAside), for the hub's
+// screen; which buzzer does what: HubDev::aside.
+struct HubAsideView {
+    static constexpr uint8_t kBuzzers = 3;
+    static constexpr uint16_t kAgoUnknown = 0xFFFF;
+    enum class Fb : uint8_t {
+        None,
+        Pick,    // set up: count of want buzzers pressed
+        Run,     // they count
+        Ending,  // the last counts come in
+        Done,    // saved, or not (Saved)
+    };
+    enum class Saved : uint8_t { No, Yes, Failed };
+    struct One {
+        uint8_t mac[6];
+        uint8_t value;    // fleet::AsideFb
+        bool read;        // its counts came in at least once
+        bool near;        // in reach
+        uint16_t agoMin;  // minutes since its counts came in, kAgoUnknown without a clock
+    };
+    Fb fb = Fb::None;
+    uint8_t want = 0;
+    uint8_t count = 0;
+    One one[kBuzzers] = {};
+    uint16_t counts[3] = {};  // red, yellow, green
+    uint8_t colors = 0;       // the ones in use: bit 0 red, 1 yellow, 2 green
+    uint32_t start = 0;       // UTC, 0 = unknown
+    Saved saved = Saved::No;
+
+    enum class Game : uint8_t {
+        None,
+        Call,  // the buzzers are called, next: for what
+        Few,   // fewer than two answered
+        Groups,
+        Crash,
+        Over,  // Farben-Crash is over
+    };
+    Game game = Game::None, next = Game::None;
+    uint8_t groups = 0;
+    uint8_t minutes = 0;
+    uint8_t players = 0;
+    uint16_t leftS = 0;
+    uint16_t total = 0;  // bumps of all together
+};
 
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
@@ -699,6 +752,7 @@ struct HubView {
     uint8_t helpMac[6] = {};
     uint16_t helpAgeS = 0;
     char helpName[16] = {};
+    HubAsideView aside;
     // The hub's own update runs (GameManager::updating): no session starts.
     bool updating = false;
     int8_t updatePct = -1;  // download progress 0-100, -1 before the download
@@ -1073,6 +1127,15 @@ struct HubCmd {
         // Buzzer eines anderen Hubs (HubMoveSheet.h), outside a session.
         // a: 1 takes the one with this mac, 0 every one that asks.
         MoveTake = 176,
+        // Buzzers without a session (docs/room-games.md, HubAside).
+        AsidePick = 200,    // Feedback is set up: a: 1-3 buzzers, 0 stops
+        AsideStart = 201,   // with the ones that pressed
+        AsideAsk = 202,     // the counts now
+        AsideEnd = 203,     // a: 1 saves them, 0 does not
+        AsideGroups = 204,  // Finde deine Gruppe, also mixed anew: a: 2-6 groups
+        AsideCrash = 205,   // Farben-Crash: a: 1-3 minutes
+        AsideStop = 206,    // the game ends
+        AsideSeen = 207,    // its result, or the one of Feedback, was read
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

@@ -741,6 +741,7 @@ class HubUi {
         Meet,      // Aktion wählen > Kennenlernfrage: Anlass, Kategorie, preview
         Move,      // Buzzer eines anderen Hubs (HubMoveSheet.h, #586)
         Start,     // Schnellstart: its paths, a path step by step (HubStartSheet.h)
+        Aside,     // Bereit > Ohne Sitzung: Feedback and the games (HubAsideSheet.h)
     };
 
     enum class Act : uint8_t {
@@ -823,6 +824,10 @@ class HubUi {
         MeetCats,   // Kennenlernfrage: a: 1 the list of the Kategorien, 0 back
         MeetPage,   // its page a
         Start,      // Schnellstart: a: StartDo << 4 | StartPath
+        AsidePage,  // Ohne Sitzung: a: AsidePage
+        AsidePick,  // Feedback: a: how many buzzers
+        AsideSet,   // the games: a: 2-6 groups, 0x11-0x13 minutes
+        AsideDone,  // Fertig: a: 1 ends the game, 0 its result was read
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -1741,6 +1746,7 @@ class HubUi {
                     _drop = 0;
                 }
                 if (h.cmd.kind == HubCmd::Kind::MeetPick) _meetList = false;
+                if (h.cmd.kind == HubCmd::Kind::AsideEnd && !h.cmd.a) _asidePage = AsidePage::Menu;
                 if (h.cmd.kind == HubCmd::Kind::GroupPick) {
                     _closeSheet();
                     // Picked from Protokoll: its list follows the group (#622).
@@ -1798,6 +1804,7 @@ class HubUi {
                     _meetList = false;
                     _push(_cmd(HubCmd::Kind::MeetPick, v.meetWhen, v.meetCat));
                 }
+                if (_sheet == Sheet::Aside) _asideOpens(v);
                 if (_sheet == Sheet::Console) _setPage = 0;
                 if (_sheet == Sheet::Settings) _setsPage = 0;
                 if (_sheet == Sheet::Clock) _clockOpens(v, false);
@@ -1841,6 +1848,11 @@ class HubUi {
                 _drop = 0;
                 if (_sheet == Sheet::Meet && _meetList) {
                     _meetList = false;
+                    return;
+                }
+                if (_sheet == Sheet::Aside && _asidePage != AsidePage::Menu) {
+                    _asideLeave();
+                    _asidePage = AsidePage::Menu;
                     return;
                 }
                 if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
@@ -1900,6 +1912,20 @@ class HubUi {
                 return;
             case Act::Start:
                 return _startAct(v, (StartDo)(h.a >> 4), h.a & 0xF);
+            case Act::AsidePage:
+                _asideTo(v, (AsidePage)h.a);
+                return;
+            case Act::AsidePick:
+                _push(_cmd(HubCmd::Kind::AsidePick, h.a));
+                return;
+            case Act::AsideSet:
+                (h.a & 0x10 ? _asideMin : _asideGroups) = h.a & 0x0F;
+                return;
+            case Act::AsideDone:
+                _push(_cmd(h.a ? HubCmd::Kind::AsideStop : HubCmd::Kind::AsideSeen));
+                _asidePage = AsidePage::Menu;
+                _closeAll();
+                return;
             case Act::SetPage:
                 _setPage = h.a;
                 return;
@@ -2427,6 +2453,13 @@ class HubUi {
                 snprintf(_confirmKey, sizeof(_confirmKey), "Vergessen");
                 return;
             }
+            case HubCmd::Kind::AsideEnd:
+                strlcpy(_confirmTitle, "Feedback verwerfen?", sizeof(_confirmTitle));
+                strlcpy(_confirmText,
+                        "Die Zahlen werden gelöscht, und die Buzzer sind wieder frei.",
+                        sizeof(_confirmText));
+                strlcpy(_confirmKey, "Verwerfen", sizeof(_confirmKey));
+                return;
             case HubCmd::Kind::NetRekey:
                 // #586: a new key for the kit, for example after lending it out.
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Neues Netz für alle?");
@@ -2690,6 +2723,7 @@ class HubUi {
             case Sheet::Meet:
             case Sheet::Move:
             case Sheet::Start:
+            case Sheet::Aside:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3254,6 +3288,7 @@ class HubUi {
     }
 
     static const char* _stateText(const HubDev& d) {
+        if (d.feedback() && d.state != HubDev::State::Gone) return "Feedback";
         switch (d.state) {
             case HubDev::State::Playing:
                 return "dabei";
@@ -3749,6 +3784,9 @@ class HubUi {
                 break;
             case Sheet::Start:
                 _drawStart(v);
+                break;
+            case Sheet::Aside:
+                _drawAside(v);
                 break;
             case Sheet::Group:
                 _drawGroupPick(v);
@@ -6649,7 +6687,7 @@ class HubUi {
         if (out && len) out[0] = 0;
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& d = v.dev[i];
-            if (d.inSession || d.teacher) continue;
+            if (d.inSession || d.teacher || d.feedback()) continue;
             if (d.state != HubDev::State::Nearby && d.state != HubDev::State::Standby) continue;
             n++;
             if (!out || at >= len) continue;
@@ -9096,7 +9134,7 @@ class HubUi {
             if (y + kRowH < end && _laptopCard(v, y)) y += kRowStep;
             if (y + kRowH < end) _logTile(v, y);
             _colLeft();
-            _cmdButton(kPad, by, W - 2 * kPad, 56, "Hier am Hub starten", Btn::Secondary,
+            _cmdButton(kPad, by, _asideBeside(v, by), 56, "Hier am Hub starten", Btn::Secondary,
                        _cmd(HubCmd::Kind::SessionStart));
             return;
         }
@@ -9160,7 +9198,7 @@ class HubUi {
         } else {
             _label(kPad, by - 14, "HIER AM HUB, AUCH OHNE LAPTOP");
         }
-        _cmdButton(kPad, by, W - 2 * kPad, 56, "Sitzung starten", Btn::Primary,
+        _cmdButton(kPad, by, _asideBeside(v, by), 56, "Sitzung starten", Btn::Primary,
                    _cmd(HubCmd::Kind::SessionStart));
     }
 
@@ -11212,7 +11250,7 @@ class HubUi {
                 away++;
             else if (d.inSession)
                 in++;
-            else if (d.state != HubDev::State::Gone)
+            else if (d.state != HubDev::State::Gone && !(v.session && d.feedback()))
                 near++;
         }
         char buf[32];
@@ -11283,6 +11321,7 @@ class HubUi {
     const char* _devNote(const HubView& v, const HubDev& d, char* buf, size_t len,
                          uint16_t& ink) const {
         ink = _c.muted;
+        if (d.feedback() && d.state != HubDev::State::Gone) return "Feedback";
         if (d.state == HubDev::State::Away) {
             ink = _c.accent;
             return "fehlt";
@@ -12417,7 +12456,8 @@ class HubUi {
         // Deleting from the card: the key in red.
         bool gone = _confirmCmd.kind == HubCmd::Kind::SessionDelete ||
                     _confirmCmd.kind == HubCmd::Kind::GroupDelete ||
-                    _confirmCmd.kind == HubCmd::Kind::Reset;
+                    _confirmCmd.kind == HubCmd::Kind::Reset ||
+                    _confirmCmd.kind == HubCmd::Kind::AsideEnd;
         Hit* h = _button(kPad + half + 8, _tabY - 72, half, 56, _confirmKey,
                          gone ? Btn::Wrong : Btn::Primary, Act::Cmd);
         if (h) h->cmd = _confirmCmd;
@@ -12513,6 +12553,7 @@ class HubUi {
     // Every open sheet closes, their input ends.
     void _closeAll() {
         while (_sheet != Sheet::None) {
+            if (_sheet == Sheet::Aside) _asideLeave();
             if (_sheet == Sheet::Pair) _push(_cmd(HubCmd::Kind::PairStop));
             if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStop));
             if (_sheet == Sheet::Confirm)
@@ -12567,6 +12608,26 @@ class HubUi {
     void _meetAfter(const HubView& v, int16_t by);
     void _practiceRow(const HubView& v, int16_t y, int16_t h);
     void _drawPractice(const HubView& v);
+    // ── Ohne Sitzung (HubAsideSheet.h) ───────────────────────────────────────
+    enum class AsidePage : uint8_t { Menu, Feedback, Groups, Crash };
+    AsidePage _asidePage = AsidePage::Menu;
+    uint8_t _asideGroups = 4, _asideMin = 2;  // as picked for the next game
+    static bool _asideOn(const HubView& v);
+    int16_t _asideBeside(const HubView& v, int16_t y);
+    void _asideTile(const HubView& v, int16_t x, int16_t y, int16_t w);
+    void _asideOpens(const HubView& v);
+    void _asideTo(const HubView& v, AsidePage p);
+    void _asideLeave();
+    void _asideHead(const char* title);
+    void _asideFields(int16_t y, int16_t w, uint8_t n, uint8_t on, const char* const* names,
+                      Act act, uint8_t first);
+    const char* _asideName(const HubView& v, const uint8_t* mac, char* buf, size_t len);
+    bool _asideCalls(const HubView& v, HubAsideView::Game game, const HubCmd& again);
+    void _drawAside(const HubView& v);
+    void _drawFeedbackSetup(const HubView& v);
+    void _drawFeedback(const HubView& v);
+    void _drawGroups(const HubView& v);
+    void _drawCrash(const HubView& v);
 
     void _drawPausePage(const HubView& v);
     int16_t _pausePill(const HubView& v, int16_t room, int16_t base, uint16_t ground);
@@ -15452,6 +15513,7 @@ class HubUi {
 
 }  // namespace display
 
+#include "HubAsideSheet.h"
 #include "HubEndSheet.h"
 #include "HubKitSheets.h"
 #include "HubMeetSheet.h"

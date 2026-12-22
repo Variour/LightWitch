@@ -180,6 +180,7 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 67 | `QuizPalette` | quiz | #609 | quiz |
 | 68 | `QuizKeyColors` | quiz | #645 | quiz |
 | 69 | `FleetTrace`, after 1.0 (#602) | fleet | | |
+| 70 | `FleetAside`, after 1.0 (#594, #595), [layout](#fleetaside) | fleet | | |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
@@ -229,6 +230,41 @@ fields. The hub then keeps the last values it heard from the device.
 (parent changes, 8 bits) and `failed` (sends without an ACK, 16 bits); both
 counters run on past their end.
 
+### FleetAside
+
+Buzzers without a session ([room-games.md](room-games.md)). One type with
+two layouts: `kind` below 16 comes from the hub and goes down, from 16 on
+from a buzzer and goes up. A device with an older firmware passes both on
+and ignores them itself; the hub deals only to buzzers that answered.
+
+From the hub, 16 bytes and 7 per entry (up to 28):
+
+| Field | Bytes | |
+|---|---|---|
+| `type`, `proto` | 2 | 70, 1 |
+| `kind` | 1 | 1 set, 2 pick (Feedback is set up), 3 ask |
+| `mode` | 1 | 0 end, 1 Feedback, 2 call, 3 groups, 4 Farben-Crash, 5 over; pick: the colour of the next press, 255 = all taken |
+| `id` | 2 | the run, not 0 |
+| `rev` | 1 | counts up with each deal |
+| `count` | 1 | entries |
+| `leftS`, `total` | 4 | Farben-Crash: seconds left, Treffer so far |
+| `start` | 4 | Feedback: its start (UTC), 0 = unknown |
+| entries | 7 each | MAC and value: the colour counted (0 red, 1 yellow, 2 green, 3 all on the keys), the group from 1, or the colour in Farben-Crash with bit 7 for a bump that counted |
+
+From a buzzer, 34 bytes:
+
+| Field | Bytes | |
+|---|---|---|
+| `type`, `proto` | 2 | 70, 1 |
+| `kind` | 1 | 16 report, 17 picked, 18 bump |
+| `mode` | 1 | the mode it is in |
+| `mac` | 6 | the buzzer |
+| `id`, `value` | 3 | as above |
+| `flags` | 1 | bit 0: the last counts, the buzzer is normal again |
+| `counts` | 6 | presses red, yellow, green since the start |
+| `start` | 4 | as above |
+| `seq`, `ageMs` | 3 | bump: running number and age of the shock |
+| `peer`, `rssi` | 7 | bump: the strongest buzzer of the same colour heard around the shock |
 ### HubSync kinds
 
 `kind` of a `HubSync` frame (type 66), `HubSyncKind` in
@@ -276,7 +312,7 @@ and into this table; 79 is the next free one.
 | 76 | `PastStrike` | yes | #589 |
 | 77 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
 | 78 | `FlowAsk` (`b`: the `offer` it means): send the text of the Zufallsfrage offered next | yes, once the main hub sent its Ablauf | #593 |
-| 128-255 | a hub's own, such as its WLAN, its SD card, from 160 the Proberunde and the Kennenlernfragen and 176 `MoveTake` (Buzzer eines anderen Hubs) | no | |
+| 128-255 | a hub's own, such as its WLAN, its SD card, from 160 the Proberunde and the Kennenlernfragen, 176 `MoveTake` (Buzzer eines anderen Hubs) and from 200 Feedback and the games [without a session](room-games.md) | no | |
 
 `RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or
 sofort (0). A main hub without it leaves its setting as it is.

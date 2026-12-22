@@ -17,7 +17,8 @@ inline uint16_t HubUi::_nearCount(const HubView& v, uint16_t& buzzers) {
     buzzers = 0;
     for (uint8_t i = 0; i < v.devCount; i++) {
         const HubDev& d = v.dev[i];
-        if (d.state == HubDev::State::Gone || d.state == HubDev::State::Elsewhere) continue;
+        if (d.state == HubDev::State::Gone || d.state == HubDev::State::Elsewhere || d.feedback())
+            continue;
         near++;
         if (!d.reported || d.ident.board == caps::kBoardBuzzerRev1 ||
             d.ident.board == caps::kBoardBuzzerRev2)
@@ -102,8 +103,12 @@ inline void HubUi::_wakePics(const HubView& v, int16_t x, int16_t y, int16_t w, 
 inline void HubUi::_drawNoBuzzer(const HubView& v) {
     _colsEnd();
     const bool wide = W > HubBoard::kWidth;
-    _textL(kFontTitle, kPad, (int16_t)(kBodyY + (wide ? 34 : 40)), hubknown::title(v.searching),
-           _c.text);
+    // Feedback-Buzzers may be awake: they are in the strip, but not free.
+    bool taken = false;
+    for (uint8_t i = 0; i < v.devCount; i++)
+        taken |= v.dev[i].feedback() && v.dev[i].state != HubDev::State::Gone;
+    _textL(kFontTitle, kPad, (int16_t)(kBodyY + (wide ? 34 : 40)),
+           taken && !v.searching ? "Kein freier Buzzer" : hubknown::title(v.searching), _c.text);
     // The SD card's ways stay: Protokoll, and "An Laptop" on the cable;
     // without a laptop the Schnellstart (#582).
     int16_t end = (int16_t)(_tabY - 8);
@@ -124,13 +129,18 @@ inline void HubUi::_drawNoBuzzer(const HubView& v) {
             _button(kPad, by, drive ? half : full, kRowH, "Protokoll", Btn::Secondary, Act::Log);
         if (drive) second(log ? (int16_t)(kPad + half + 8) : kPad, by, log ? half : full, kRowH);
     }
-    // A kit that comes without its hub (#586): under the sentence, in
-    // Hochformat under the pictures.
+    // Feedback counts on: its buzzers may be the only ones awake. Else the
+    // way for a kit that comes without its hub (#586): under the sentence,
+    // in Hochformat under the pictures.
+    const bool aside = _asideOn(v), under = wide && !aside;
     const int16_t top = (int16_t)(kBodyY + (wide ? 56 : 50)), full = (int16_t)(W - 2 * kPad);
-    if (!wide) end = (int16_t)(end - kRowH - 8);
-    _wakeHelp(v, kPad, top, full, (int16_t)(end - top), wide ? kRowH + 6 : 0);
-    _moveButton(v, kPad, wide ? (int16_t)(end - kRowH) : (int16_t)(end + 8),
-                wide ? (int16_t)(full * 9 / 20) : full, kRowH);
+    if (!under) end = (int16_t)(end - kRowH - 8);
+    _wakeHelp(v, kPad, top, full, (int16_t)(end - top), under ? kRowH + 6 : 0);
+    if (aside)
+        _asideTile(v, kPad, (int16_t)(end + 8), full);
+    else
+        _moveButton(v, kPad, wide ? (int16_t)(end - kRowH) : (int16_t)(end + 8),
+                    wide ? (int16_t)(full * 9 / 20) : full, kRowH);
 }
 
 // ── Dimmen und von selbst aus (HubSleep.h) ───────────────────────────────────
@@ -141,7 +151,8 @@ inline void HubUi::_sleepFeed(const HubView& v) {
     in.session = v.session;
     in.round = _roundRuns(v);
     in.busy = v.laptop || v.console || v.consoleWaits || v.cardAtLaptop || v.updating ||
-              v.resetting() || v.diag == (uint8_t)diag::State::Busy || (v.upd && v.upd->active());
+              v.resetting() || v.diag == (uint8_t)diag::State::Busy || (v.upd && v.upd->active()) ||
+              v.aside.game == HubAsideView::Game::Crash;
     for (uint8_t i = 0; i < v.devCount && !in.busy; i++)
         in.busy = v.dev[i].state == HubDev::State::Updating;
     in.calls = (uint8_t)(v.helpCount + v.callNo);

@@ -43,6 +43,13 @@ PastRound choice(uint8_t keys) {
 }  // namespace
 
 int main() {
+    // The Feedback-Buzzers' counts from the log.
+    PastRound f = {};
+    f.step = PastRound::kNoStep;
+    f.feedback = true;
+    snprintf(f.text, sizeof(f.text), "Rot 2 | Gelb 1 | Grün 11");
+    assert(strcmp(kind(f), "Feedback") == 0);
+    assert(strcmp(result(f), "Rot 2 | Gelb 1 | Grün 11") == 0);
     PastRound p = choice(0x07);
     assert(strcmp(kind(p), "Abstimmung") == 0);
     assert(strcmp(result(p), "8 Antworten") == 0);

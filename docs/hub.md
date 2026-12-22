@@ -56,7 +56,7 @@ them always on screen, from top to bottom:
 | Zone | What it shows |
 |---|---|
 | Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
-| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session and how many buzzers are awake; while none is, how to wake one ([No buzzer awake](#no-buzzer-awake)); "Protokoll" with the picked group's saved sessions ([Session log](#session-log)), "Letzte Sitzung" with the session that just ended ([After the session](#after-the-session)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
+| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), beside it the small key "Ohne Sitzung" with Feedback at the exit and two games ([room-games.md](room-games.md); while Feedback runs it reads "Feedback 14"), the group of the next session and how many buzzers are awake; while none is, how to wake one ([No buzzer awake](#no-buzzer-awake)); "Protokoll" with the picked group's saved sessions ([Session log](#session-log)), "Letzte Sitzung" with the session that just ended ([After the session](#after-the-session)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
 | Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub shows and changes the main hub's list, without one it names the main hub that leads |
 
 A tap on a schmal zone makes it groß and the other two schmal, in a glide
@@ -100,7 +100,8 @@ builds until it knows one:
 | V2 (Rev 2) | at the top edge, right of the Ladebuchse |
 
 Geräte groß shows the same, under the tiles of other hubs. "Sitzung starten"
-appears with the first device. In the first 45 s after its start the hub says
+appears with the first free device; with only Feedback-Buzzers awake the
+title is "Kein freier Buzzer". In the first 45 s after its start the hub says
 "Suche Buzzer …" with the same help: buzzers that are on report in that time.
 "Buzzer eines anderen Hubs" under the help takes in a kit that came without
 its hub ([Buzzers of another hub](#buzzers-of-another-hub)).
@@ -766,6 +767,11 @@ the value it replaces (the right answer, or else the result; "keine" when
 there was none), "Quelle" where the result came from: `hub` (the hub's
 screen), `teacher` (its Presenter-Buzzer), `tutor` (a Tutor-Hub), `console` (the
 console in Präsentation and Showtime) or `api` (a program in API).
+
+[Feedback](room-games.md#feedback) that ends with "Beenden und speichern" has
+a folder of its own, "2026-12-22 1418 Feedback, 14 Rückmeldungen", also
+beside a running session. Its protokoll.csv has one row: Art "Feedback",
+Ergebnis "Rot 2 | Gelb 1 | Grün 11".
 
 `gespielt.txt` lists the session's catalog questions and Kennenlernfragen,
 one hash of the round id per line.

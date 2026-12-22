@@ -19,6 +19,7 @@ For people who use the devices:
 |---|---|
 | [Hub](hub.md) | display hub: SD card, firmware update from the card, USB drive, battery |
 | [Shared buzzers](shared-buzzers.md) | several people at one buzzer: switch it on, answer and pass on, the ring, numbers |
+| [Without a session](room-games.md) | Feedback at the exit, Finde deine Gruppe and Farben-Crash, started at the hub |
 | [USB link](usb-link.md) | NDJSON protocol of the USB serial port, device states of the Buzzerboard |
 
 For developers:

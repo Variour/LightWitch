@@ -612,8 +612,11 @@ class MeshManager {
     // applies.
     void broadcastFleetFrame(const uint8_t* data, size_t len) {
         if (!_ready || !fleet::fleetFrameLenOk(data, len)) return;
-        // The event memory goes on to the hub over relays (flag up).
-        _sendGame(nullptr, data, len, data[0] == fleet::kMsgFleetTrace ? core::kUp : 0);
+        // The isFleetPassType ones go on over relays: to the hub (flag up),
+        // the hub's own FleetAside to the buzzers (down).
+        uint8_t flags = fleet::isFleetPassType(data[0]) ? core::kUp : 0;
+        if (data[0] == fleet::kMsgFleetAside && fleet::asideFromHub(data[2])) flags = core::kDown;
+        _sendGame(nullptr, data, len, flags);
     }
 
     // A core message, sealed when this device has the network key (mac null:
@@ -775,7 +778,7 @@ class MeshManager {
     // What a device in a game session sends and handles.
     static bool _quietType(uint8_t type) {
         return game::isQuizType(type) || type == fleet::kMsgFleetCommand ||
-               type == fleet::kMsgFleetInfo || type == fleet::kMsgFleetTrace ||
+               type == fleet::kMsgFleetInfo || fleet::isFleetPassType(type) ||
                meshnet::isMeshType(type);
     }
 
@@ -1539,7 +1542,8 @@ class MeshManager {
             case MsgType::FleetStatus:
             case MsgType::FleetCommand:
             case MsgType::FleetInfo:
-            case MsgType::FleetTrace: {
+            case MsgType::FleetTrace:
+            case MsgType::FleetAside: {
                 if (!fleet::fleetFrameLenOk(data, (size_t)len)) return;
                 // A FleetStatus counts as "peer heard" for the channel lock,
                 // like Presence and Hello: devices in charging mode send
