@@ -84,6 +84,8 @@ class UsbDrive {
     // A computer is connected and the firmware has the card: offer() hands
     // it over.
     bool canOffer() const { return _connected && !_exposed && _sd && _sd->present(); }
+    // A computer that is awake is on the cable (last tick).
+    bool connected() const { return _connected; }
     // The computer gets the card at the next tick().
     void offer() { _wanted = true; }
 

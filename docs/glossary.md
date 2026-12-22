@@ -66,6 +66,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Presenter-Buzzer, short Presenter | Lehrer-Buzzer, Lehrer, Master | the person is the Spielleitung |
 | Figur | Avatar, Charakter, Icon | |
 | Akku | Batterie | |
+| Ein-Taste | Power-Taste, An-Taste | the hub's own key is the PWR-Taste |
+| wach | online, aktiv | a buzzer the hub hears; „ausschalten“ and „geht an“ stay the verbs |
 
 ### Hub and network
 
@@ -86,6 +88,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | in Reichweite, nicht erreichbar | online, offline, verbunden | verbunden is said of the Laptop on its cable |
 | dabei | angemeldet, eingeloggt, drin | the state after the Anmeldung |
 | Update, aktualisieren | Aktualisierung, flashen | |
+| Diagnose | Log, Fehlerbericht, Debug-Datei | the file `diagnose.txt` |
+| Datum und Uhrzeit | Systemzeit, Zeiteinstellung | |
 
 ### Modes and session
 
@@ -147,7 +151,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Stufen Aus, Grund, Aktiv, Highlight | stages off, base, active, highlight | `brightness::kOff`, `kBase`, `kActive`, `kHighlight`; `base`, `active`, `highlight` on the link | the four brightness stages every LED shows, the same in every zone: Grund (about 5 %) there but not meant, Aktiv (about 30 %) can be pressed or counts now, Highlight (full) the own answer and the result; half as bright is one stage lower (owner, 2026-12-19, [USB link](usb-link.md)) |
 | Lichtzone | light zone | `game::LightZone`; `column`, `ring`, `directions`, `enter`, `dot` on the link | a group of LEDs with one gain: Säule, Ring, the four directions, Mitte, Punkt |
 | Helligkeits-Testbild | brightness test picture | USB `test light` | every LED white at one stage; Links and Rechts choose the Lichtzone, Hoch and Runter set its gain, Mitte steps the stage; for setting the gains by eye once per board revision |
-| Ein-Taste | power key | | switches the buzzer on and off |
+| Ein-Taste | power key | `POWER` | switches the buzzer on and off; held for about 1 s it wakes a buzzer that is off. Rev 1: at the right edge below the big button, Rev 2: at the top edge beside the Ladebuchse |
 | RESET | reset | | restarts the buzzer; press with a thin pen |
 | Ladebuchse | USB-C port | | charging and the cable to a computer |
 | Bauart V1, V2 | build V1, V2 | `ident.board` (`kBoardBuzzerRev1`, `kBoardBuzzerRev2`) | which board a buzzer has: V1 is Rev 1, V2 is Rev 2. The tag V1 or V2 on its tile, „Bauart V2“ on its card, „V2 (Buzzerboard Rev 2)“ under Ausstattung (#625) |
@@ -163,6 +167,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Haupt-Hub | main hub | | the hub that leads the session and writes its Protokoll; each hub is one until it is switched ([Hub](hub.md)) |
 | Tutor-Hub | tutor hub | `tutor` | a second hub that shows the Haupt-Hub's session and sends its taps there |
 | SD-Karte | SD card | | the memory card in the hub: Katalog, Gruppen, Protokolle, look |
+| wach | awake | `display::HubKnown` | said of a buzzer the hub hears; „4 von 12 Buzzern wach“ counts them against the ones this hub had in reach before |
+| PWR-Taste | PWR key | `Axp2101` | the key on the hub's edge that switches the hub on, and off when held for 3 s |
 | in Reichweite | in reach | | said of a device the hub hears now; one it does not hear is nicht erreichbar |
 | Kopfzeile | header | `HubUi::_drawHeader` | the narrow band at the top in the blue of Geräte (owner, 2026-12-19): the Insel in the middle; left the session (Sitzung A) or TUTOR in its colour and hints such as KEIN NETZ, a tap opens the sheet Sitzung; right the hub's battery (Prozent or Restzeit) and the card's logo in the corner |
 | Insel | island | | the dark island in the middle of the Kopfzeile with the hub's name and the gear; a tap drops Einstellungen in from the top, the gear amber while they are open (owner, 2026-12-19) |
@@ -219,6 +225,11 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Marke | marker | `marker.set`, `hub mark` | a moment a program notes with a running number, in the technical log and in the bridge's diagnostic file (#604) |
 | liegt still, liegt unruhig, in der Hand, wird getragen, liegt auf der Vorderseite | still, restless, held, carried, face down | `fleet::Rest`; `still`, `restless`, `held`, `carried`, `face-down` | the rest state of a buzzer, provisional until its thresholds are measured (#601); its orientation is the Lage |
 | Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, WLAN and Zurücksetzen; replaces the tab Hub (#590) |
+| Mehr | more | `HubUi::_drawSettingsMore` | the third page of Einstellungen: Datum und Uhrzeit, what the hub does without a touch, Diagnose speichern. On a device's card „Mehr“ opens its values |
+| Datum und Uhrzeit | date and time | `HubUi::Sheet::Clock` | the sheet that sets the hub's clock by hand; it also opens once when a Sitzung starts and the hub has no date |
+| Uhr-Chip | clock chip | `timesync::pcf85063` | the chip on the hub's board that keeps the time over a restart |
+| Diagnose, „Diagnose speichern“ | diagnosis | `display::HubDiag`, `diagnose.txt` | one text file on the SD-Karte for the search of a fault, to mail from the Laptop; without answers, sessions, groups, WLAN names and passwords ([Technical log](techlog.md#diagnosis)) |
+| Ausschalten | switch off | `HubUi::Sheet::Off` | the sheet behind Alle bedienen > Ausschalten: „Alle ausschalten“ for the devices, „Hub ausschalten“ for this hub, each with how it goes on again |
 | Zurücksetzen | reset sheet | `HubReset`, `HubWipe` | in Einstellungen, page Hub, on the main hub outside a session: the three delete levels Ergebnisse löschen, Gruppen löschen and Werkseinstellung, each with the ones before it (owner, 2026-12-12, #584; [Hub](hub.md#hand-the-kit-on)) |
 | Ergebnisse löschen | delete results | `HubReset::Results` | the first level: the sessions of every group, the technical log and the released results; what each group has played stays |
 | Gruppen löschen | delete groups | `HubReset::Groups` | the second level: also every group with its own questions and all played lists |

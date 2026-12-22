@@ -56,7 +56,7 @@ them always on screen, from top to bottom:
 | Zone | What it shows |
 |---|---|
 | Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
-| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session, "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
+| Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), the group of the next session and how many buzzers are awake; while none is, how to wake one ([No buzzer awake](#no-buzzer-awake)); "Protokoll" with the picked group's saved sessions ([Session log](#session-log)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
 | Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub names the main hub that leads |
 
 A tap on a schmal zone makes it groß and the other two schmal, in a glide
@@ -75,10 +75,35 @@ Laptop", Laptop (the console's mode or the program's name, with "Trennen"),
 Firmware and "Zurücksetzen" ([Hand the kit on](#hand-the-kit-on)). Page "Anzeige": the display brightness (kept after a
 restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzeit, the hub's battery in the header;
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
-([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
+([Rooms](#rooms)) and the radio's transmit power. Page "Mehr": Datum und
+Uhrzeit ([Date and time](#date-and-time)), what the hub does without a touch
+([Dim and switch off by itself](#dim-and-switch-off-by-itself)) and "Diagnose
+speichern" ([Save a diagnosis](#save-a-diagnosis)). While Einstellungen are
 open the gear is amber, also for the sheets opened from there (Funknetz,
 WLAN, Name, Rolle), and they start right under the amber band, without the
 Geräteleiste. The cross or the island again closes them.
+
+### No buzzer awake
+
+After weeks in the case the buzzers are switched off. Outside a session,
+while the hub hears no device, Jetzt says "Kein Buzzer wach" and shows how
+to wake one: hold its Ein-Taste for a second, or put it on the charging
+cable. The picture marks the Ein-Taste on the build this hub knows, on both
+builds until it knows one:
+
+| Build | Ein-Taste |
+|---|---|
+| V1 (Rev 1) | at the right edge, below the big button |
+| V2 (Rev 2) | at the top edge, right of the Ladebuchse |
+
+Geräte groß shows the same, under the tiles of other hubs. "Sitzung starten"
+appears with the first device. In the first 45 s after its start the hub says
+"Suche Buzzer …" with the same help: buzzers that are on report in that time.
+
+The hub remembers the buzzers it had in reach (NVS `hub`/`known`, up to 64).
+While some of them are missing, Jetzt counts them: "4 von 12 Buzzern wach".
+A buzzer comes off the list with "Netz verlassen" or after five starts of the
+hub in which others came and it did not.
 
 ### Querformat
 
@@ -540,8 +565,8 @@ that led it (Präsentation, Showtime, API). Folders from before the mode say
 "Standalone-Sitzung" or "Konsolen-Sitzung"; the hub lists them as Direkt and
 Showtime. A second session with the same
 name gets " (2)" at the end. The date comes from the clock the
-hub gets over WLAN or from a buzzer that has the time; without one the name
-starts with "Ohne Datum" and a running number instead of the date.
+hub has ([Date and time](#date-and-time)); without one the name starts with
+"Ohne Datum" and a running number instead of the date.
 
 `protokoll.csv` holds one row per round (semicolon-separated, opens in Excel
 or Numbers): time, minute in the session, round, kind, anonymous, present,
@@ -1372,7 +1397,7 @@ and the date of the oldest session. Each level includes the ones before:
 
 | Level | Deletes | Keeps |
 |---|---|---|
-| Ergebnisse löschen | the sessions of every group with their logs, the technical log, the released results | groups, what each group has played, settings |
+| Ergebnisse löschen | the sessions of every group with their logs, the technical log, the diagnosis (`diagnose.txt`), the released results | groups, what each group has played, settings |
 | Gruppen löschen | also every group with its own questions and every played list | catalog, look, programs, settings |
 | Werkseinstellung | also WLAN, network key, name and all settings | catalog, look, programs, firmware |
 
@@ -1541,3 +1566,68 @@ Hold PWR: the hub counts down 3, 2, 1 over every page, then closes the SD
 card and switches itself off, in a session too. Let go before the end to
 keep it on. PWR switches it on again. Held for 10 s, PWR switches the board
 off in hardware whatever the firmware does.
+
+"Ausschalten" in Alle bedienen opens a sheet with two buttons, outside a
+session: "Alle ausschalten" switches off every device on battery, "Hub
+ausschalten" this hub. Beside each stands how it goes on again.
+
+### Dim and switch off by itself
+
+A hub nobody touches saves its battery (`src/display/HubSleep.h`):
+
+| Without a touch | Outside a session | In a session |
+|---|---|---|
+| 10 min | the display dims to a glimmer | dims, while no round runs |
+| 1:59 h | a countdown over every page, "Antippen: an lassen" | stays dimmed |
+| 2 h | switches itself off | stays dimmed |
+
+- The first touch, BOOT or PWR on a dimmed display or in the countdown only
+  wakes the hub.
+- A laptop on the cable, an update, deleting, "Diagnose speichern" and the
+  USB drive in use keep it awake. The time starts again when one of them
+  ends, when a session or a round starts or ends, when a help call comes and
+  when the cable is plugged or pulled.
+- A hub with a battery stays bright on USB power. A hub without a battery
+  dims and stays on.
+
+## Date and time
+
+The hub dates its session logs and its technical log. It takes the time from
+the best source it has:
+
+| Source | When |
+|---|---|
+| WLAN | with a WLAN that reaches the internet (NTP) |
+| a device in the Funknetz with NTP | when it sends its time |
+| by hand | Einstellungen > Mehr > "Datum und Uhrzeit" |
+| Laptop | the program on the cable tells the time ([USB link](usb-link.md), `link hello`) |
+| Uhr-Chip | at every start |
+
+A better source replaces a lesser one, never the other way round. The clock
+chip keeps the time for the next start; the hub sets it from every better
+source and once a day. A chip that reports a stopped clock counts as having
+no time.
+
+The clock and the chip run in UTC. Screens, logs and the sheet show local
+time in the hub's time zone (`timezone` in the configuration, from the
+factory Central European Time), summer time included.
+
+Without a date, "Sitzung starten" opens the sheet "Datum und Uhrzeit" once
+over the session that starts, when an SD card is in. "Überspringen" closes
+it; the hub asks again after its next start. "+" and "−" held go on by
+themselves. While WLAN or a device in the Funknetz gives the time, the sheet
+only shows it.
+
+## Save a diagnosis
+
+Einstellungen > Mehr > "Diagnose speichern" writes one text file,
+`diagnose.txt`, to the SD card, outside a session. It replaces the one
+before. Then the sheet names the next steps: plug in the laptop, tap
+"An Laptop", take `diagnose.txt` from the drive into a mail. On a hub without
+the USB drive (ESP32-C5) take the SD card out and use a card reader.
+
+The file holds firmware, ids and state of the hub and its devices, the hub's
+settings, its last crash, the event memories it has fetched and the end of
+the last three days of the technical log. Answers, session logs, group names,
+WLAN names, passwords and keys stay out ([Technical log](techlog.md#diagnosis)).
+"Ergebnisse löschen" deletes it.
