@@ -7,6 +7,7 @@
 
 #include "../game/GameFrames.h"
 #include "../game/RoomColor.h"
+#include "HubCardsSync.h"
 #include "HubFlowSync.h"
 #include "HubRounds.h"
 #include "HubView.h"
@@ -24,7 +25,8 @@ namespace display {
 //   in reach.
 // - While a tutor hub is in reach, the main hub sends what its screen shows
 //   of its session: session and round, the members, the round's question,
-//   in its own session the Ablauf (HubFlowSync.h, #593).
+//   the Ablauf (#593): its own session's (HubFlowSync.h) or the console's
+//   (HubCardsSync.h).
 // - A tutor hub shows that in place of a session of its own and sends the
 //   session's actions of its touch screen to the main hub, which carries
 //   them out as if tapped there. An action made for a round that has moved
@@ -88,6 +90,7 @@ class HubSync {
         _io = io;
         memcpy(_mac, mac, 6);
         _flowIn.begin(flowHub(mac));
+        _cardsIn.begin(flowHub(mac));
         _role = role == game::kHubRoleTutor ? game::kHubRoleTutor : game::kHubRoleMain;
         _copyName(_name, name);
         _ownRoom = ownRoom;
@@ -96,6 +99,9 @@ class HubSync {
         _reqSeq = _seq;
         _nextAnnounceAt = now + 300 + (mac[5] & 0x7F) * 4;
     }
+
+    // The Ablauf of the client on this hub's cable (HubLink::cards).
+    void setCards(CardsDesk* desk) { _desk = desk; }
 
     uint8_t role() const { return _role; }
     bool tutor() const { return _role == game::kHubRoleTutor; }
@@ -224,6 +230,7 @@ class HubSync {
             case HubCmd::Kind::PastVerdict:
             case HubCmd::Kind::PastStrike:
             case HubCmd::Kind::RoundClock:
+            case HubCmd::Kind::CardDo:
                 return true;
             default:
                 // The Ablauf, once the main hub sent its list (#593).
@@ -319,6 +326,7 @@ class HubSync {
                     _questionRound = 0;
                     _txtHash = 0;
                     _flowIn.clear();
+                    _cardsIn.reset();
                 }
                 _st = m;
                 _stAt = now;
@@ -350,7 +358,9 @@ class HubSync {
                 return;
             }
             case game::HubSyncKind::Flow:
-                if (tutor() && _mirrorOf(d, now)) _flowIn.onFrame(d, len, now);
+                if (!tutor() || !_mirrorOf(d, now)) return;
+                _flowIn.onFrame(d, len, now);
+                _cardsIn.onFrame(d, len, now);
                 return;
         }
     }
@@ -367,6 +377,7 @@ class HubSync {
         }
         _serviceRequests(now);
         if (tutor()) {
+            _cardsIn.tick(now);
             if (const uint16_t offer = _flowIn.tick(!_reqLeft, now)) {
                 HubCmd ask;
                 ask.kind = HubCmd::Kind::FlowAsk;
@@ -382,6 +393,7 @@ class HubSync {
             _stSent = false;
             _txtSentHash = 0;
             _flowOut.stop();
+            _cardsOut.stop();
         }
         if (!tutors && !rooms) {
             memset(_pageSent, 0, sizeof(_pageSent));
@@ -391,6 +403,7 @@ class HubSync {
         _sendMembers(v, now);
         if (tutors) _sendText(v, now);
         if (tutors) _sendFlow(v, now);
+        if (tutors) _sendCards(v, now);
     }
 
     // ── Main hub: requests ───────────────────────────────────────────────────
@@ -421,6 +434,9 @@ class HubSync {
         HubCmd c = cmd;
         const bool flow = FlowIn::acts(c.kind);
         if (flow && (!_mirror(now) || !_flowIn.act(c, now))) return false;
+        const bool card = c.kind == HubCmd::Kind::CardDo;
+        if (card && (!_mirror(now) || !_cardsIn.act(CardAct::parse(c.a, c.b, c.mac), now)))
+            return false;
         game::HubRequestMsg& m = _req;
         memset(&m, 0, sizeof(m));
         _head(m.s, game::HubSyncKind::Request);
@@ -432,6 +448,7 @@ class HubSync {
         m.b = c.b;
         memcpy(m.mac, c.mac, 6);
         if (flow) _flowIn.sentAs(m.seq);
+        if (card) _cardsIn.sentAs(m.seq);
         _reqLeft = kRequestSends;
         _reqAt = now;
         _serviceRequests(now);
@@ -496,6 +513,8 @@ class HubSync {
         }
         _fillSession(v, now);
         _flowIn.fill(v);
+        v.cards = v.console ? _cardsIn.shown() : nullptr;
+        v.cardsGen = _cardsIn.gen();
         _fillDevices(v);
         _markElsewhere(v, now);
         v.roundQ = _questionRound && _questionRound == v.round ? &_question : nullptr;
@@ -561,6 +580,8 @@ class HubSync {
     uint32_t _txtLastAt = 0;
     uint32_t _txtAllAt = 0;
     FlowOut _flowOut;
+    CardsDesk* _desk = nullptr;
+    CardsOut _cardsOut;
     Queued _q[kQueue] = {};
     uint8_t _qCount = 0;
     Seen _seen[kPeers] = {};
@@ -584,6 +605,7 @@ class HubSync {
     uint8_t _reqLeft = 0;
     uint32_t _reqAt = 0;
     FlowIn _flowIn;
+    CardsIn _cardsIn;
 
     template <typename T>
     static void _copy(T& out, const uint8_t* d, size_t len) {
@@ -668,6 +690,7 @@ class HubSync {
         _reqLeft = 0;
         _qCount = 0;
         _flowIn.clear();
+        _cardsIn.reset();
     }
 
     void _head(game::HubSyncHead& s, game::HubSyncKind kind) {
@@ -747,6 +770,13 @@ class HubSync {
             return;
         }
         if ((HubCmd::Kind)m.cmd == HubCmd::Kind::FlowAsk) return _flowOut.ask(m.b);
+        if ((HubCmd::Kind)m.cmd == HubCmd::Kind::CardDo) {
+            // On to the client, which answers it.
+            if (_desk)
+                _desk->tap(CardAct::parse(m.a, m.b, m.mac), flowHub(m.s.hub), m.seq,
+                           p && p->name[0] ? p->name : "Tutor-Hub", now);
+            return;
+        }
         if (_qCount >= kQueue) return;
         Queued& q = _q[_qCount++];
         q.cmd = HubCmd{};
@@ -770,6 +800,14 @@ class HubSync {
         if (!len) return;
         _head(*(game::HubSyncHead*)frame, game::HubSyncKind::Flow);
         if (_io.sendDown && _io.sendDown(frame, len)) _flowOut.sent(now);
+    }
+    void _sendCards(const HubView& v, uint32_t now) {
+        if (!_desk) return;
+        uint8_t frame[game::kMaxFrameLen] = {};
+        const size_t len = _cardsOut.next(v.cards, *_desk, frame, now);
+        if (!len) return;
+        _head(*(game::HubSyncHead*)frame, game::HubSyncKind::Flow);
+        if (_io.sendDown && _io.sendDown(frame, len)) _cardsOut.sent(now);
     }
 
     // ── Rooms ────────────────────────────────────────────────────────────────

@@ -949,6 +949,13 @@ enum class HubFlowPart : uint8_t {
     Word = 1,      // one word of the list (HubFlowWordMsg)
     Question = 2,  // a part of the question offered next, once a Tutor-Hub
                    // asked for it (HubFlowTextMsg)
+    // The Ablauf a client on the main hub's cable leads (display::HubCards).
+    Cards = 3,       // the order, and a hash of everything else (HubCardsMsg)
+    CardData = 4,    // the content of some cards (HubCardsPackMsg)
+    CardLabels = 5,  // a part of a list to choose from (HubCardsLabelsMsg)
+    CardWords = 6,   // title, undo and why, or a note (HubCardsWordsMsg)
+    CardText = 7,    // a part of the question a Tutor-Hub opened
+                     // (HubFlowTextMsg with offer = the card's key, correct 0)
 };
 struct __attribute__((packed)) HubFlowHead {
     HubSyncHead s;
@@ -1008,8 +1015,70 @@ struct __attribute__((packed)) HubFlowTextMsg {
     char text[kHubTextPart];
 };
 static constexpr size_t kHubFlowTextHeadLen = offsetof(HubFlowTextMsg, text);
+
+// The client's Ablauf (#593). The hashes let a Tutor-Hub know what of it is
+// still to come.
+static constexpr uint8_t kHubCards = 12;
+static constexpr uint8_t kHubCardLists = 4;
+struct __attribute__((packed)) HubCardsEntry {
+    uint8_t key;
+    uint16_t hash;  // of the card's content
+};
+struct __attribute__((packed)) HubCardsMsg {
+    HubFlowHead f;
+    uint8_t flags;  // kHubCards*
+    uint8_t more;
+    uint16_t words;                  // hash of title, undo and why
+    uint16_t labels[kHubCardLists];  // of each list to choose from
+    HubFlowAck ack[kHubFlowAcks];    // the last action the client answered
+    uint8_t count;                   // entries in card
+    uint8_t each;                    // bytes per entry; a later version appends to each
+    HubCardsEntry card[kHubCards];
+};
+static constexpr uint8_t kHubCardsOn = 1 << 0;
+static constexpr uint8_t kHubCardsAdd = 1 << 1;
+static constexpr uint8_t kHubCardsFree = 1 << 2;
+static constexpr size_t kHubCardsHeadLen = offsetof(HubCardsMsg, card);
+static_assert(kHubCardsHeadLen == 52 && sizeof(HubCardsEntry) == 3, "HubCardsMsg layout");
+
+// Cards one after the other: this head, the title, the line.
+struct __attribute__((packed)) HubCardHead {
+    uint8_t key;
+    uint8_t kind;   // display::HubCard::Kind
+    uint8_t flags;  // HubCard::kNow, kLocked, kAfter
+    uint8_t can;    // a bit per display::CardDo
+    uint8_t category, style;
+    uint32_t styles;
+    uint8_t title, line;  // bytes of each
+};
+static_assert(sizeof(HubCardHead) == 12, "HubCardHead layout");
+static constexpr size_t kHubCardsPack = 206 - sizeof(HubFlowHead) - 1;
+struct __attribute__((packed)) HubCardsPackMsg {
+    HubFlowHead f;
+    uint8_t len;  // bytes in data
+    uint8_t data[kHubCardsPack];
+};
+// Labels one after the other, each its length and its text.
+struct __attribute__((packed)) HubCardsLabelsMsg {
+    HubFlowHead f;
+    uint8_t list;   // display::CardList
+    uint16_t hash;  // HubCardsMsg labels: the parts of one list share it
+    uint8_t n;      // labels of the whole list
+    uint8_t from;   // the first one here
+    uint8_t len;    // bytes in data
+    uint8_t data[kHubCardsPack - 5];
+};
+struct __attribute__((packed)) HubCardsWordsMsg {
+    HubFlowHead f;
+    uint16_t hub, seq;  // the note on this action (HubFlowAck); 0 = the words
+    uint8_t len;        // bytes in data: the texts, each ended by kHubTextSep
+    char data[kHubCardsPack - 4];
+};
 // What the mesh carries of a HubSync frame.
 static_assert(sizeof(HubFlowMsg) <= 206 && sizeof(HubFlowTextMsg) <= 206, "HubFlow frames");
+static_assert(sizeof(HubCardsMsg) <= 206 && sizeof(HubCardsPackMsg) <= 206 &&
+                  sizeof(HubCardsLabelsMsg) <= 206 && sizeof(HubCardsWordsMsg) <= 206,
+              "HubCards frames");
 
 // The fixed head each kind needs at least.
 inline size_t hubSyncMinLen(uint8_t kind) {
