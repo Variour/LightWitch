@@ -1180,7 +1180,9 @@ What the buzzer shows:
 | all green | taken in, it restarts |
 
 - The hold works outside a session, also on the charging cable and on a parked
-  buzzer. In a session the same keys leave the session after 3 s.
+  buzzer. In a session the same keys leave the session after 3 s, at a
+  [Feedback-Buzzer](room-games.md#without-its-hub) they first end Feedback
+  after 5 s: let go and hold them again.
 - Until a hub has taken the buzzer in, everything stays as it was. Time over,
   switched off, the old hub back: it belongs to the old hub.
 - Once it is taken in, its number, its Presenter role, how many people share

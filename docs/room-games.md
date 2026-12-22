@@ -87,7 +87,8 @@ it has no Feedback of its own.
 
 With no hub at all: hold the Großer Knopf and Mitte together for 5 seconds.
 The Säule fills, and the buzzer is a normal one again. Its counts are gone
-with that, so read them at a hub first.
+with that, so read them at a hub first. Held a second time the same keys
+bring the buzzer [to another hub](hub.md#buzzers-of-another-hub).
 
 ## Finde deine Gruppe
 
