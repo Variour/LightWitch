@@ -87,6 +87,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | in Reichweite, nicht erreichbar | online, offline, verbunden | verbunden is said of the Laptop on its cable |
 | dabei | angemeldet, eingeloggt, drin | the state after the Anmeldung |
 | Update, aktualisieren | Aktualisierung, flashen | |
+| Weboberfläche | Webseite, Web-UI, Oberfläche | the pages a device shows in a browser |
 
 ### Modes and session
 
@@ -213,7 +214,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | LÄDT, VOLL, USB-MODE | charging, full, USB mode | `d.charging`, `d.usbData` | on a device's tile and card while it is on the cable: current flows into the battery; the battery takes none; a computer is on the data lines (owner, 2026-12-15) |
 | Werkseinstellung | factory reset | | planned (#584): the third step of Löschen in Einstellungen, after Ergebnisse and Gruppen; takes the WLAN, the Funknetz and the hub's name too, keeps what the SD-Karte came with |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
-| Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
+| Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte and Laptop on its page Hub |
 | Pause | pause | `Bridge::pause`, `game pause`, `session.set` `paused` | the session stands still, started at the hub, on the Presenter-Buzzer (Mitte held 1 s), in the console or by a game: the round's time stops, no key answers, the buzzers show their keys for trying out; every screen shows its Pausenblatt until Weiter (owner, 2026-12-21). Between two rounds the session is Bereit |
 | Pausenblatt | pause sheet | `HubUi::_drawPausePage`, `HubPause.h` | the page a screen shows in the Pause: the picture of the buzzer as it is held now, who holds it how in numbers, what each key does, the Hilfe-Taste and Helligkeit, and whether everyone is there (dabei, Empfang, Akkus); never the standings (owner, 2026-12-21) |
 | Bedienhilfe | key help | | the small picture of the buzzer with what its keys do now, on every screen a room looks at; it moves to a corner and hides (owner, 2026-12-21). At the hub „Tasten“ in the header opens it large, as „Tasten und Haltung“ |
@@ -226,6 +227,9 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Marke | marker | `marker.set`, `hub mark` | a moment a program notes with a running number, in the technical log and in the bridge's diagnostic file (#604) |
 | liegt still, liegt unruhig, in der Hand, wird getragen, liegt auf der Vorderseite | still, restless, held, carried, face down | `fleet::Rest`; `still`, `restless`, `held`, `carried`, `face-down` | the rest state of a buzzer, provisional until its thresholds are measured (#601); its orientation is the Lage |
 | Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, WLAN and Zurücksetzen; replaces the tab Hub (#590) |
+| Firmware | firmware sheet | `HubUi::_drawFirmware`, `display::HubUpdView` | opens from the tile Firmware in Einstellungen, page Hub: the version of this hub, „Nach Updates suchen“ with its result, and while an update for several devices runs how far each one is ([Hub](hub.md#update-over-the-internet)) |
+| Nach Updates suchen | look for updates | `HubCmd::Kind::UpdLook`, `HubUpdateJob` | the hub asks its own source (the releases, or the PR of its build) for a newer version; it also does so by itself once a day |
+| Weboberfläche | web interface | `upd::webUiMissing`, `littlefs.bin` | the part of an update after the firmware; „Weboberfläche fehlt noch“ (at the device „wird nachgeladen“): the firmware is in and runs, the device loads the rest at the next chance |
 | Zurücksetzen | reset sheet | `HubReset`, `HubWipe` | in Einstellungen, page Hub, on the main hub outside a session: the three delete levels Ergebnisse löschen, Gruppen löschen and Werkseinstellung, each with the ones before it (owner, 2026-12-12, #584; [Hub](hub.md#hand-the-kit-on)) |
 | Ergebnisse löschen | delete results | `HubReset::Results` | the first level: the sessions of every group, the technical log and the released results; what each group has played stays |
 | Gruppen löschen | delete groups | `HubReset::Groups` | the second level: also every group with its own questions and all played lists |

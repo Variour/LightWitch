@@ -255,6 +255,9 @@ class HubSync {
             case HubCmd::Kind::LogRound:
             case HubCmd::Kind::Avatars:
             case HubCmd::Kind::UpdateAll:
+            case HubCmd::Kind::UpdLook:
+            case HubCmd::Kind::UpdAgain:
+            case HubCmd::Kind::UpdStop:
             case HubCmd::Kind::RoomColor:
             case HubCmd::Kind::OwnRoom:
             case HubCmd::Kind::PlanAdd:  // Regie's flow lives on the main hub

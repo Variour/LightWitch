@@ -240,6 +240,11 @@ class HubUi {
     // Colours, symbols and figures from the SD card; the UI task loads them.
     void setLook(HubLook* l) { _look = l; }
 
+    // For the trial of a new firmware (main.cpp): a frame went out to the
+    // display, and the touch controller answers.
+    bool drew() const { return _drew; }
+    bool touches() const { return _board.touchOk(); }
+
     // Starts the input and UI tasks; after setMesh() and setLook().
     bool start() {
         if (!_ok || _started) return _started;
@@ -705,6 +710,7 @@ class HubUi {
         Standing,  // its Endstand, everyone
         Result,    // a round from Gespielte Runden as its result
         Take,      // Mitnehmen: a session's result to the laptop
+        Firmware,     // Einstellungen > Firmware: the look for updates and the queue
     };
 
     enum class Act : uint8_t {
@@ -780,6 +786,7 @@ class HubUi {
         TakeTold,   // the laptop may see the old logs too
         TakeBack,   // the SD card is back in the hub (C5)
         Keep,       // Behalten: closes what the session opened
+        UpdPage,     // Firmware: a: page of the devices
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -807,6 +814,7 @@ class HubUi {
         QuizQuestion q[3];  // quizQ, roundQ, nextQ
         HubSettings s;
         HubWlanView w;
+        HubUpdView u;
         RoundsCopy* rounds = nullptr;
     };
     // Up: the touch ended, x and y how far it moved since its Tap.
@@ -904,6 +912,7 @@ class HubUi {
     bool _wlanHidden = false;
     uint32_t _kbShowTo = 0;
     uint8_t _wlanPage = 0;
+    uint8_t _updPage = 0;
     // For the loop (takeWlan), under _mux.
     bool _wlanOut = false;
     char _wlanOutSsid[33] = {};
@@ -958,6 +967,7 @@ class HubUi {
     // Written by the tasks, logged by the loop (logStats).
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
+    volatile bool _drew = false;
     volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0, _statResent = 0;
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
     volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0, _statAckMax = 0;
@@ -1050,6 +1060,10 @@ class HubUi {
         if (v.wlan) {
             snap.w = *v.wlan;
             v.wlan = &snap.w;
+        }
+        if (v.upd) {
+            snap.u = *v.upd;
+            v.upd = &snap.u;
         }
         const QuizQuestion* quiz = v.quizQ;
         const QuizQuestion* round = v.roundQ;
@@ -1375,6 +1389,7 @@ class HubUi {
         uint32_t t2 = millis();
         _refreshRows(t2);
         xSemaphoreGive(_frameLock);
+        _drew = true;
         _statFrames = (uint16_t)(_statFrames + 1);
         _statDrawSum = _statDrawSum + (t1 - t0);
         _statPushSum = _statPushSum + (t2 - t1);
@@ -1429,11 +1444,15 @@ class HubUi {
             case HubCmd::Kind::Add:
             case HubCmd::Kind::Ask:
             case HubCmd::Kind::Equip:
-            case HubCmd::Kind::UpdateAll:
             case HubCmd::Kind::ChargeAll:
             case HubCmd::Kind::ShowWeakest:
             case HubCmd::Kind::NetGiveAll:
                 _say("GESENDET");
+                return;
+            case HubCmd::Kind::UpdateAll:
+                return _say("UPDATE LÄUFT");
+            case HubCmd::Kind::UpdStop:
+                if (v.upd && v.upd->active()) _say("ANGEHALTEN");
                 return;
             case HubCmd::Kind::SessionRelease:
                 _say(c.b & kHubTakeBack ? "ZURÜCKGENOMMEN" : "FREIGEGEBEN");
@@ -1668,6 +1687,11 @@ class HubUi {
                 if (h.cmd.kind == HubCmd::Kind::Verdict || h.cmd.kind == HubCmd::Kind::VerdictBack)
                     _askWho = 0;
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
+                // Where the update stands (the question closed above).
+                if (h.cmd.kind == HubCmd::Kind::UpdateAll) {
+                    _updPage = 0;
+                    if (_sheet != Sheet::Firmware) _open(Sheet::Firmware);
+                }
                 if (h.cmd.kind == HubCmd::Kind::Reset) _resetGoes((HubReset)h.cmd.a);
                 if (h.cmd.kind == HubCmd::Kind::CardToLaptop) _driveTold = true;
                 // Deleted from "Sitzung beendet" or Mitnehmen: nothing of it
@@ -1776,6 +1800,9 @@ class HubUi {
                 return;
             case Act::SetsPage:
                 _setsPage = h.a;
+                return;
+            case Act::UpdPage:
+                _updPage = h.a;
                 return;
             case Act::Log:
                 // "Protokoll" on Sitzung (owner, 2026-12-16, #622): the
@@ -2256,25 +2283,16 @@ class HubUi {
                 char nv[24];
                 fwver::format(v.newest, nv, sizeof(nv));
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Alle aktualisieren?");
-                // #623: one device by its name; the sentence about this hub
-                // only when it is older (it installs only a newer firmware).
-                const char* self = fwver::compare(caps::own().fw, v.newest) < 0
-                                       ? " Danach aktualisiert sich der Hub und startet neu."
-                                       : "";
-                char who[32] = "";
-                if (v.outdated == 1)
-                    for (uint8_t i = 0; i < v.devCount + v.hubCount && !who[0]; i++) {
-                        const HubDev& d = i < v.devCount ? v.dev[i] : v.hubs[i - v.devCount];
-                        if (d.outdated && d.state != HubDev::State::Gone)
-                            _shortName(d, who, sizeof(who));
-                    }
-                if (who[0])
+                // #623: one device by its name; this hub counts too.
+                const UpdState u = _updState(v);
+                if (u.outdated == 1)
                     snprintf(_confirmText, sizeof(_confirmText),
-                             "%s holt %s über das WLAN und startet neu.%s", who, nv, self);
+                             "%s holt %s über das WLAN und startet neu.", u.first, nv);
                 else
                     snprintf(_confirmText, sizeof(_confirmText),
-                             "%u Geräte holen %s über das WLAN und starten neu.%s", v.outdated, nv,
-                             self);
+                             "%u Geräte holen %s über das WLAN und starten neu, höchstens drei "
+                             "gleichzeitig.%s",
+                             u.outdated, nv, u.self ? " Dieser Hub kommt zuletzt." : "");
                 snprintf(_confirmKey, sizeof(_confirmKey), "Aktualisieren");
                 _wlanBeforeUpdate(v);
                 return;
@@ -2551,6 +2569,7 @@ class HubUi {
             case Sheet::Standing:
             case Sheet::Result:
             case Sheet::Take:
+            case Sheet::Firmware:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3702,6 +3721,9 @@ class HubUi {
                 break;
             case Sheet::WlanNets:
                 _drawWlanNets(v);
+                break;
+            case Sheet::Firmware:
+                _drawFirmware(v);
                 break;
             case Sheet::Reset:
                 _drawReset(v);
@@ -10587,8 +10609,10 @@ class HubUi {
         char buf[16];
         snprintf(buf, sizeof(buf), "Seite %u/%u", page + 1, pages);
         _textC(kFontBody, W / 2, y + (h + AaText::capHeight(kFontBody)) / 2, buf, _c.text2);
-        _arrowButton(W / 2 - 124, y, 64, h, 3, page > 0, (uint8_t)(page - 1), act);
-        _arrowButton(W / 2 + 60, y, 64, h, 1, page + 1 < pages, (uint8_t)(page + 1), act);
+        // Inside the margins of a column too.
+        const int16_t out = (int16_t)(W / 2 - kPad < 124 ? W / 2 - kPad : 124);
+        _arrowButton(W / 2 - out, y, 64, h, 3, page > 0, (uint8_t)(page - 1), act);
+        _arrowButton(W / 2 + out - 64, y, 64, h, 1, page + 1 < pages, (uint8_t)(page + 1), act);
     }
 
     void _arrowButton(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t dir, bool on,
@@ -10622,6 +10646,7 @@ class HubUi {
     struct UpdState {
         uint16_t outdated = 0, updating = 0, gone = 0;  // gone: outdated, out of reach
         char first[20] = "", firstUpd[20] = "", firstGone[20] = "";
+        bool self = false;  // this hub is one of the outdated
     };
     UpdState _updState(const HubView& v) const {
         UpdState u;
@@ -10635,6 +10660,11 @@ class HubUi {
             if (!u.outdated++) _shortName(d, u.first, sizeof(u.first));
             if (d.state == HubDev::State::Updating && !u.updating++)
                 _shortName(d, u.firstUpd, sizeof(u.firstUpd));
+        }
+        if (v.upd && v.upd->selfOld) {
+            u.self = true;
+            if (!u.outdated++)
+                snprintf(u.first, sizeof(u.first), "%s", v.selfName[0] ? v.selfName : "Hub");
         }
         return u;
     }
@@ -11727,6 +11757,8 @@ class HubUi {
                  : d->outdated ? "veraltet"
                                : "aktuell",
                  d->outdated ? _c.accent : _c.text);
+        // The firmware is in, its filesystem broke off (HubDev::uiMissing).
+        if (d->uiMissing) _infoRow(y, "Weboberfläche", "wird nachgeladen", _c.text);
         y += 22;
         _label(kPad, y, "AUTO-UPDATE");
         // Buzzerboards take it; it runs on release firmware, outside a
@@ -12769,14 +12801,19 @@ class HubUi {
             char nv[24];
             fwver::format(v.newest, nv, sizeof(nv));
             const UpdState u = _updState(v);
-            fwver::Channel ch = fwver::channelOf(v.newest);
-            bool can = !v.session && (ch == fwver::Channel::Release || ch == fwver::Channel::Pr);
-            const bool offer = u.outdated && !u.updating;
-            const int16_t bw = 152, bx = W - kPad - bw;
-            const int16_t tw = (offer ? bx - 8 : W - kPad) - kPad;
+            // The queue runs, waits or lacks devices: the sheet Firmware.
+            const bool queue = v.upd && v.upd->run != HubUpdateQueue::State::Off &&
+                               (v.upd->run != HubUpdateQueue::State::Over || v.upd->sum.failed);
+            const bool offer = u.outdated && !u.updating && !queue;
+            const int16_t bw = queue ? 108 : 152, bx = W - kPad - bw;
+            const int16_t tw = (offer || queue ? bx - 8 : W - kPad) - kPad;
             uint16_t ink = _c.accent;
             const char* sub = "neu";  // before the version; nullptr: out of reach
-            if (u.updating == 1) {
+            if (queue) {
+                snprintf(buf, sizeof(buf), "%u von %u fertig", v.upd->sum.done, v.upd->sum.all);
+                ink = v.upd->active() ? _c.text : _c.accent;
+                sub = "auf";
+            } else if (u.updating == 1) {
                 snprintf(buf, sizeof(buf), "%s wird aktualisiert", u.firstUpd);
                 ink = _c.text;
             } else if (u.updating) {
@@ -12808,13 +12845,11 @@ class HubUi {
                 strlcpy(buf, "nicht erreichbar", sizeof(buf));
             _fitText(kFontSmall, buf, tw);
             _textL(kFontSmall, kPad, y + 35, buf, _c.muted);
-            if (offer && can)
-                _confirmButton(bx, y + 4, bw, 36, "Alle aktualisieren", Btn::Primary,
-                               _cmd(HubCmd::Kind::UpdateAll));
+            if (queue)
+                _button(bx, y + 2, bw, 40, "Zeigen", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::Firmware);
             else if (offer)
-                _button(bx, y + 4, bw, 36,
-                        v.session ? "Erst nach der Sitzung" : "Alle aktualisieren", Btn::Off,
-                        Act::Cmd);
+                _updateAllKey(v, bx, y + 2, bw, 40);
             y += 48;
         }
         y += side ? 12 : 16;
@@ -13278,14 +13313,23 @@ class HubUi {
         else
             strlcpy(buf, "keiner", sizeof(buf));
         _infoRow(y, "Laptop", buf, _c.text, laptop ? bw + 8 : 0, col);
-        _infoRow(y, "Firmware", fwver::format(caps::own().fw, buf, sizeof(buf)), _c.text, 0, col);
-        // The three levels of deleting (owner, 2026-12-12), on the main hub.
+        // The bottom row: Firmware, on the main hub with the three levels of
+        // deleting (owner, 2026-12-12) beside it, in Querformat under it.
+        const int16_t by = (int16_t)(_tabY - kRowH - 8);
+        const bool pair = !tutor && !side;
+        const int16_t fw = pair ? (W - 2 * kPad - 8) / 2 : W - 2 * kPad;
+        _firmwareTile(v, kPad, !tutor && side ? (int16_t)(by - kRowStep) : by, fw);
         if (!tutor) {
-            const int16_t by = (int16_t)(_tabY - kRowH - 8);
-            _button(kPad, by, W - 2 * kPad, kRowH,
-                    v.session ? "Zurücksetzen nach der Sitzung" : "Zurücksetzen",
-                    v.session ? Btn::Off : Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Reset);
-            if (!v.session) _tri(W - kPad - 18, by + kRowH / 2, 1, 10, _c.text2);
+            const int16_t rx = pair ? (int16_t)(kPad + fw + 8) : kPad;
+            if (v.session) {
+                _panel(rx, by, fw, kRowH);
+                _label(rx + 12, by + 17, "ZURÜCKSETZEN");
+                _textL(kFontSmall, rx + 12, by + 34, "nach der Sitzung", _c.muted);
+            } else {
+                _button(rx, by, fw, kRowH, "Zurücksetzen", Btn::Secondary, Act::Sheet,
+                        (uint8_t)Sheet::Reset);
+                _tri((int16_t)(rx + fw - 12), by + kRowH / 2, 1, 8, _c.text2);
+            }
         }
         _colsEnd();
     }
@@ -13962,7 +14006,8 @@ class HubUi {
         const WlanWarn c = wlanWarn(v, w);
         const bool dead = w.link == HubWlanView::Link::On &&
                           (w.net == HubWlanView::Net::None || w.net == HubWlanView::Net::Portal);
-        if (!c.any() && !dead) return;
+        const bool none = !w.stored && v.upd && v.upd->selfOld;  // the hub loads it too
+        if (!c.any() && !dead && !none) return;
         _confirmWlan = true;
         char who[96];
         size_t l = strlen(_confirmText);
@@ -13991,6 +14036,225 @@ class HubUi {
             add(" Ein anderes WLAN als der Hub %s: %s.", c.other == 1 ? "hat" : "haben", who);
         }
         if (dead) add(" Im WLAN %s fehlt gerade das Internet.", w.now);
+        if (none) add(" Dieser Hub hat noch kein WLAN.");
+    }
+
+    // ── Firmware: the look for updates and the queue (HubUpdate.h) ───────────
+    void _updateAllKey(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const fwver::Channel ch = fwver::channelOf(v.newest);
+        if (!v.session && (ch == fwver::Channel::Release || ch == fwver::Channel::Pr))
+            _confirmButton(x, y, w, h, "Alle aktualisieren", Btn::Primary,
+                           _cmd(HubCmd::Kind::UpdateAll));
+        else
+            _button(x, y, w, h, v.session ? "Erst nach der Sitzung" : "Alle aktualisieren",
+                    Btn::Off, Act::Cmd);
+    }
+
+    // Einstellungen: the version, or what is new.
+    void _firmwareTile(const HubView& v, int16_t x, int16_t y, int16_t w) {
+        char buf[40];
+        uint16_t ink = _c.text;
+        if (v.upd && v.upd->active()) {
+            snprintf(buf, sizeof(buf), "%u von %u fertig", v.upd->sum.done, v.upd->sum.all);
+        } else if (v.upd && v.upd->look == UpdLook::New && v.upd->selfOld) {
+            strlcpy(buf, "Neue Version", sizeof(buf));
+            ink = _c.accent;
+        } else {
+            fwver::format(caps::own().fw, buf, sizeof(buf));
+        }
+        _tileGround(x, y, w);
+        _tileText(x, y, w, x + 12, "FIRMWARE", buf, _c.muted, ink, Act::Sheet,
+                  (uint8_t)Sheet::Firmware);
+    }
+
+    void _drawFirmware(const HubView& v) {
+        _title("Firmware", true);
+        if (!v.upd) return;
+        const HubUpdView& u = *v.upd;
+        if (u.run != HubUpdateQueue::State::Off) return _drawUpdRun(v, u);
+        // In Querformat this hub left, all devices right.
+        const bool side = W > HubBoard::kWidth, tutor = v.role == game::kHubRoleTutor;
+        const int16_t y0 = kBodyY + 56, bh = 44;
+        if (side) _colsBegin(kBodyY + 46);
+        char buf[96];
+        int16_t y = y0, tw = (int16_t)(W - 2 * kPad);
+        _panel(kPad, y, tw, kRowH);
+        _label(kPad + 12, y + 17, "DIESER HUB");
+        _textL(kFontBodyBold, kPad + 12, y + 34, fwver::format(caps::own().fw, buf, sizeof(buf)),
+               _c.text);
+        y += kRowStep;
+        if (tutor) {
+            _wrap(kFontBody, kPad, y + 22, tw, 22, "Updates sucht und startet der Haupt-Hub.",
+                  _c.text2);
+            return _colsEnd();
+        }
+        UpdLookWords s;
+        updLookWords(u, s);
+        const int16_t iw = (int16_t)(tw - 24);
+        const int16_t ph = (int16_t)(s.text[0] ? 40 + 17 * _wrapN(kFontSmall, iw, s.text) : 38);
+        _panel(kPad, y, tw, ph);
+        const AaFont& f = _w(kFontBodyBold, s.head) <= iw ? kFontBodyBold : kFontSmall;
+        strlcpy(buf, s.head, sizeof(buf));
+        _fitText(f, buf, iw);
+        _textL(f, kPad + 12, y + 24, buf, s.warn ? _c.accent : _c.text);
+        _wrap(kFontSmall, kPad + 12, y + 45, iw, 17, s.text, _c.text2);
+        y = (int16_t)(y + ph + 8);
+        const UpdState all = _updState(v);
+        const bool wifi = u.look == UpdLook::NoWifi || u.look == UpdLook::NoAnswer;
+        const int16_t half = (int16_t)((tw - 8) / 2);
+        if (v.session)
+            _button(kPad, y, tw, bh, "Suchen nach der Sitzung", Btn::Off, Act::Cmd);
+        else if (wifi) {
+            _cmdButton(kPad, y, half, bh, "Nochmal suchen", Btn::Secondary,
+                       _cmd(HubCmd::Kind::UpdLook));
+            _button((int16_t)(kPad + half + 8), y, half, bh, "WLAN einrichten",
+                    all.outdated ? Btn::Secondary : Btn::Primary, Act::WlanOpen);
+        } else if (updLooks(u.look))
+            _button(kPad, y, tw, bh, "Nach Updates suchen", Btn::Off, Act::Cmd);
+        else
+            _cmdButton(kPad, y, tw, bh, "Nach Updates suchen",
+                       all.outdated || u.look == UpdLook::Dev || u.look == UpdLook::Gone
+                           ? Btn::Secondary
+                           : Btn::Primary,
+                       _cmd(HubCmd::Kind::UpdLook));
+        y = (int16_t)(y + bh + 30);
+        if (side) _colRight(), y = y0 + 12, tw = (int16_t)(W - 2 * kPad);
+        _label(kPad, y, "ALLE GERÄTE");
+        y += 24;
+        if (all.outdated == 1)
+            snprintf(buf, sizeof(buf), "%s ist veraltet", all.first);
+        else if (all.outdated)
+            snprintf(buf, sizeof(buf), "%u Geräte sind veraltet", all.outdated);
+        else if (all.gone)
+            snprintf(buf, sizeof(buf),
+                     all.gone == 1 ? "%u Gerät veraltet, nicht erreichbar"
+                                   : "%u Geräte veraltet, nicht erreichbar",
+                     all.gone);
+        else
+            strlcpy(buf, "Alle aktuell", sizeof(buf));
+        const AaFont& g = _w(kFontBodyBold, buf) <= tw ? kFontBodyBold : kFontSmall;
+        _fitText(g, buf, tw);
+        _textL(g, kPad, y, buf, all.outdated ? _c.accent : _c.text2);
+        if (!all.outdated) return _colsEnd();
+        char nv[24];
+        snprintf(buf, sizeof(buf), "Neu ist %s. Höchstens drei Geräte laden gleichzeitig%s.",
+                 fwver::format(v.newest, nv, sizeof(nv)),
+                 all.self && all.outdated > 1 ? ", der Hub zuletzt" : "");
+        _wrap(kFontSmall, kPad, y + 22, tw, 17, buf, _c.text2);
+        _updateAllKey(v, kPad, (int16_t)(_tabY - bh - 14), tw, bh + 4);
+        _colsEnd();
+    }
+
+    // The queue: how far it is, each device with its state, the next step.
+    void _drawUpdRun(const HubView& v, const HubUpdView& u) {
+        using R = HubUpdateQueue::State;
+        const bool side = W > HubBoard::kWidth;
+        if (side) _colsBegin(kBodyY + 46);
+        char buf[112], nv[24];
+        const int16_t tw = (int16_t)(W - 2 * kPad), half = (int16_t)((tw - 8) / 2), bh = 44,
+                      by = (int16_t)(_tabY - bh - 10), x2 = (int16_t)(kPad + half + 8);
+        const bool fail = u.sum.failed != 0;
+        updProgress(u.sum, buf, sizeof(buf), false);
+        // Lines break after a comma: a number stays with its word.
+        int16_t y = kBodyY + 68;
+        char line[96] = "";
+        for (const char* p = buf; *p;) {
+            const char* e = strstr(p, ", ");
+            const int n = e ? (int)(e - p) + 1 : (int)strlen(p);
+            char more[112];
+            snprintf(more, sizeof(more), "%s%s%.*s", line, line[0] ? " " : "", n, p);
+            if (line[0] && _w(kFontBodyBold, more) > tw) {
+                _textL(kFontBodyBold, kPad, y, line, _c.text);
+                y += 21;
+                snprintf(line, sizeof(line), "%.*s", n, p);
+            } else {
+                strlcpy(line, more, sizeof(line));
+            }
+            for (p += n; *p == ' ';) p++;
+        }
+        _textL(kFontBodyBold, kPad, y, line, _c.text);
+        y += 21;
+        if (fail) {
+            snprintf(buf, sizeof(buf), "%u nicht geklappt", u.sum.failed);
+            _textL(kFontBodyBold, kPad, y, buf, _c.accent);
+            y += 21;
+        }
+        fwver::format(u.target, nv, sizeof(nv));
+        const char* note = u.run == R::Held     ? "Geht nach der Sitzung weiter."
+                           : u.run == R::Broken ? "Unterbrochen, weil der Hub neu gestartet ist."
+                           : u.run == R::Run    ? "Läuft weiter, auch wenn du das Blatt schließt."
+                                                : "";
+        snprintf(buf, sizeof(buf), "Neue Version: %s.%s%s", nv, note[0] ? " " : "", note);
+        y = _wrap(kFontSmall, kPad, y, tw, 17, buf, _c.muted);
+        const HubCmd again = _cmd(HubCmd::Kind::UpdAgain), stop = _cmd(HubCmd::Kind::UpdStop);
+        if (u.run == R::Broken) {
+            _cmdButton(kPad, by, half, bh, "Verwerfen", Btn::Secondary, stop);
+            _cmdButton(x2, by, half, bh, "Fortsetzen", v.session ? Btn::Off : Btn::Primary, again);
+        } else if (u.run == R::Over && !fail) {
+            _cmdButton(kPad, by, tw, bh, "Fertig", Btn::Primary, stop);
+        } else {
+            _cmdButton(kPad, by, fail ? half : tw, bh, u.run == R::Over ? "Fertig" : "Anhalten",
+                       Btn::Secondary, stop);
+            if (fail)
+                _cmdButton(x2, by, half, bh, "Noch einmal",
+                           v.session          ? Btn::Off
+                           : u.run == R::Over ? Btn::Primary
+                                              : Btn::Secondary,
+                           again);
+        }
+        int16_t bottom = (int16_t)(by - 8);
+        y -= 8;
+        if (side) _colRight(), y = kBodyY + 52, bottom = (int16_t)(_tabY - 6);
+        _drawUpdList(v, u, y, bottom);
+        _colsEnd();
+    }
+
+    // What happens now first, then what failed, then who waits.
+    void _drawUpdList(const HubView& v, const HubUpdView& u, int16_t y, int16_t bottom) {
+        static const uint8_t kRank[] = {4, 0, 0, 1, 0, 2, 5, 3};  // by UpdStep
+        uint8_t at[HubUpdateQueue::kMax], n = 0;
+        for (uint8_t r = 0; r <= 5; r++)
+            for (uint8_t i = 0; i < u.count; i++)
+                if (kRank[(uint8_t)u.item[i].step] == r) at[n++] = i;
+        // In Querformat the state under the name.
+        const bool two = W < HubBoard::kWidth;
+        const int16_t step = two ? 38 : 27;
+        uint8_t per = (uint8_t)((bottom - y) / step);
+        const bool more = n > per;
+        if (more) per = (uint8_t)((bottom - 46 - y) / step);
+        const uint8_t pages = more ? (uint8_t)((n + per - 1) / per) : 1;
+        if (_updPage >= pages) _updPage = 0;
+        for (uint8_t k = 0; k < per; k++) {
+            const uint16_t j = (uint16_t)(_updPage * per + k);
+            if (j >= n) break;
+            const UpdItem& e = u.item[at[j]];
+            char who[24], st[48];
+            const HubDev* d = v.byMac(e.mac);
+            for (uint8_t i = 0; !d && i < v.hubCount; i++)
+                if (memcmp(v.hubs[i].mac, e.mac, 6) == 0) d = &v.hubs[i];
+            if (e.self)
+                snprintf(who, sizeof(who), "%s", v.selfName[0] ? v.selfName : "Hub");
+            else if (d)
+                _shortName(*d, who, sizeof(who));
+            else
+                snprintf(who, sizeof(who), "Gerät %02X%02X", e.mac[4], e.mac[5]);
+            updItemText(e, st, sizeof(st));
+            const uint16_t ink = e.step == UpdStep::Failed ? _c.accent
+                                 : e.step == UpdStep::Wait ? _c.muted
+                                                           : _c.text2;
+            const int16_t ry = (int16_t)(y + k * step), tw = (int16_t)(W - 2 * kPad);
+            if (two) {
+                _fitText(kFontSmall, st, tw);
+                _textL(kFontBodyBold, kPad, ry + 17, who, _c.text);
+                _textL(kFontSmall, kPad, ry + 32, st, ink);
+            } else {
+                _textR(kFontSmall, W - kPad, ry + 18, st, ink);
+                _fitText(kFontBodyBold, who, (int16_t)(tw - _w(kFontSmall, st) - 10));
+                _textL(kFontBodyBold, kPad, ry + 18, who, _c.text);
+            }
+            if (k + 1 < per && j + 1 < n) _hline(kPad, (int16_t)(ry + step - 2), tw, _c.line);
+        }
+        if (more) _pager((int16_t)(bottom - 42), 40, _updPage, pages, Act::UpdPage);
     }
 
     // Four bars, the first n lit.

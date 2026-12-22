@@ -6,6 +6,7 @@
 #include "../game/Bridge.h"
 #include "HubSettings.h"
 #include "HubStore.h"
+#include "HubUpdate.h"
 #include "HubWlan.h"
 #include "PresenterKeys.h"
 
@@ -87,6 +88,9 @@ struct HubDev {
     uint16_t drainMa;
     uint16_t capMah;
     uint8_t updErr;  // fleet::UpdateError of its last fleet update
+    // Its firmware is in, its web interface still to come (docs/usb-link.md,
+    // `updErr`); updErr is `download` then.
+    bool uiMissing;
     // Charge target (fleet::Target): 0 store (about 80 %), 1 event (full),
     // 0xFF = unknown.
     uint8_t chargeTarget;
@@ -495,6 +499,8 @@ struct HubView {
     const HubSettings* settings = nullptr;
     // The WiFi for updates (#585, HubWlanJob.h), nullptr = this hub has none.
     const HubWlanView* wlan = nullptr;
+    // The look for updates and the queue (HubUpdateJob.h), nullptr = none.
+    const HubUpdView* upd = nullptr;
 
     // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
     // "" = the top level; every level with its last part and depth.
@@ -993,6 +999,10 @@ struct HubCmd {
         // Reads one round's texts from the log (HubView::detail): a: 1 b is
         // an index in HubView::saved, 0 the id of a round in HubView::past.
         LogRound = 136,
+        // Updates (HubUpdateJob.h), with UpdateAll outside a session.
+        UpdLook = 144,  // Nach Updates suchen
+        UpdAgain,       // Noch einmal: the failed devices; or a run that was broken off
+        UpdStop,        // Anhalten: nothing more goes out
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

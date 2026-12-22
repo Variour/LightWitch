@@ -494,6 +494,7 @@ class FleetManager {
         // here without installing goes back into normal operation.
         if (_updateBoot && !_selfUpdate && !_upd.running) {
             Logger::w("[fleet] update over without a new firmware: restarting normally");
+            if (_upd.error != fleet::UpdateError::None) _setUpdateMark(true, _upd.error);
             delay(200);
             ESP.restart();
         }
@@ -595,7 +596,7 @@ class FleetManager {
     // trial. The update result display shows it, also an update that ended
     // in a restart while it checked or downloaded.
     void updateAfterRestart(bool trial, bool rolledBack, uint32_t now) {
-        bool ran = _takeUpdateMark();
+        const uint8_t mark = _takeUpdateMark();
         if (kHubBuild && _takeHubUpdate(_selfSource, _selfPr)) {
             Logger::i("[fleet] restarted for the update");
             _selfUpdate = true;
@@ -606,11 +607,15 @@ class FleetManager {
         if (trial) {
             Logger::i("[fleet] new firmware installed");
             _showResult(fleet::UpdateResult::Installed, now);
-        } else if (rolledBack || ran) {
+        } else if (rolledBack) {
+            Logger::w("[fleet] the new firmware did not hold, this one runs again");
+            _updateFailed(fleet::UpdateError::RolledBack);
+        } else if (mark >= kMarkError && mark - kMarkError < fleet::kUpdateErrorCount) {
+            _updateFailed((fleet::UpdateError)(mark - kMarkError));
+        } else if (mark) {
             Logger::w("[fleet] update ended in a restart (reset reason %d)",
                       (int)esp_reset_reason());
-            _updateFailed(rolledBack ? fleet::UpdateError::RolledBack
-                                     : fleet::UpdateError::Restarted);
+            _updateFailed(fleet::UpdateError::Restarted);
         }
     }
     bool hasLight() const { return _led != nullptr; }
@@ -654,6 +659,21 @@ class FleetManager {
         _filter.own(m.nonce, now);
         return true;
     }
+    // This device's own update from the hub's queue
+    // (src/display/HubUpdateJob.h): a hub restarts for it. False while one
+    // runs already.
+    bool updateSelf(fleet::Source src, uint16_t pr) {
+        if (_selfUpdate || _upd.running) return false;
+        _selfUpdate = true;
+        _selfSource = src;
+        _selfPr = pr;
+        return true;
+    }
+    // Where this device's own update stands, as its FleetStatus says it.
+    fleet::Update updateState() const { return _selfUpdate ? fleet::Update::Checking : _upd.state; }
+    fleet::UpdateError updateError() const { return _updateError(); }
+    // This start is for the hub's own update.
+    bool updateBoot() const { return _updateBoot; }
     // Parked from the hub (op park): dark, no session, the keys do nothing.
     bool parked() const { return _parked; }
     // On USB power (a Buzzerboard's charger reports it).
@@ -1891,7 +1911,7 @@ class FleetManager {
         m.fw = _game->fwBuild();
         m.update = (uint8_t)s.update;
         m.updatePct = s.updatePct;
-        m.updateError = (uint8_t)_upd.error;
+        m.updateError = (uint8_t)_updateError();
         m.errors = s.errors;
         m.power = powerReport(now);
         m.help = s.help;
@@ -1904,6 +1924,14 @@ class FleetManager {
     }
 
     // ── Update all ───────────────────────────────────────────────────────────
+    // Idle with the error `download`: the firmware is in, its web interface is
+    // still to come (docs/usb-link.md, `updErr`).
+    fleet::UpdateError _updateError() const {
+        if (_upd.state == fleet::Update::Idle && _upd.error == fleet::UpdateError::None &&
+            Updater::webUiMissing())
+            return fleet::UpdateError::Download;
+        return _upd.error;
+    }
     void _startUpdate(fleet::Source src, uint16_t pr, bool automatic = false) {
         if (_upd.running) return;
         bool fresh = _freshUpdate;
@@ -1957,7 +1985,7 @@ class FleetManager {
             return;
         if (fwver::channelOf(caps::own().fw) != fwver::Channel::Release) return;
         if (_autoAt == 0) {
-            _autoAt = now + fleet::kAutoFirstMs;
+            _autoAt = now + fleet::kAutoFirstMs + esp_random() % fleet::kAutoSpreadMs;
             return;
         }
         if ((int32_t)(now - _autoAt) < 0 || now - _inputAt < fleet::kAutoIdleMs) return;
@@ -1969,24 +1997,27 @@ class FleetManager {
     }
 #endif
 
-    // NVS "upd"/"run": set while an update runs, so the restart that ends it
-    // without a new firmware shows as `restarted`.
-    static void _setUpdateMark(bool on) {
+    // NVS "upd"/"run": 1 while an update runs, so the restart that ends it
+    // without a new firmware shows as `restarted`. kMarkError and up: the
+    // error a hub's own update ended with before it restarted.
+    static constexpr uint8_t kMarkError = 16;
+    static void _setUpdateMark(bool on, fleet::UpdateError e = fleet::UpdateError::None) {
         Preferences p;
         if (!p.begin("upd", false)) return;
         if (on)
-            p.putUChar("run", 1);
+            p.putUChar("run",
+                       e == fleet::UpdateError::None ? 1 : (uint8_t)(kMarkError + (uint8_t)e));
         else
             p.remove("run");
         p.end();
     }
-    static bool _takeUpdateMark() {
+    static uint8_t _takeUpdateMark() {
         Preferences p;
-        if (!p.begin("upd", false)) return false;
-        bool on = p.getUChar("run", 0) != 0;
-        if (on) p.remove("run");
+        if (!p.begin("upd", false)) return 0;
+        const uint8_t mark = p.getUChar("run", 0);
+        if (mark) p.remove("run");
         p.end();
-        return on;
+        return mark;
     }
 
     // NVS "upd"/"hsrc", "upd"/"hpr": the update a hub restarts for.

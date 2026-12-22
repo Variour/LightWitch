@@ -201,6 +201,11 @@ class MeshManager {
         _ready = true;
     }
 
+#if FEATURE_GAME
+    // ESP-NOW runs (the trial of a new firmware, main.cpp).
+    bool ready() const { return _ready; }
+#endif
+
     void tick() {
         if (!_ready) return;
 #if FEATURE_GAME

@@ -173,7 +173,7 @@ both.
   (started, ended), `konsole` (connected, disconnected), `funk` (session
   channel), `neu`, `weg`, `zurück`, `zustand`, `neustart` (uptime went back,
   with the reset reason), `update` (firmware changed, update error such as
-  `rolled_back`), `fehler` (charger error bits changed), `problem` (the
+  `rolled_back`, "Weboberfläche fehlt noch"), `fehler` (charger error bits changed), `problem` (the
   device's [help key](hub.md#help-key) was pressed, with its running
   number), `marke` (a program on the cable set a marker, with its running
   number and its label, [`marker.set`](buzzer-api/commands.md#markerset)).
@@ -218,13 +218,17 @@ A buzzer with firmware before the event memory does not answer; the hub says
 ### Crashes
 
 After a panic the row `absturz` holds the reason and the program counter,
-the next rows the backtrace. Decode the addresses with the `firmware.elf` of
-the same build (column Firmware):
+the next rows the backtrace. Decode the addresses with the ELF of the same
+version: download `firmware-<env>.elf.gz` from the release or the PR release
+(`gh release download v1.0.1 -p 'firmware-esp32c5.elf.gz'`) and unpack it
+with `gunzip`. A PR release holds the files of its latest build only.
 
-| Device | Command |
-|---|---|
-| S3 hub | `xtensa-esp32s3-elf-addr2line -pfiaC -e firmware.elf 0x…` |
-| Buzzer, C5 hub | `riscv32-esp-elf-addr2line -pfiaC -e firmware.elf 0x…` |
+| Device | File | Command |
+|---|---|---|
+| Buzzer rev 1 | `firmware-esp32c5.elf` | `riscv32-esp-elf-addr2line -pfiaC -e firmware-esp32c5.elf 0x…` |
+| Buzzer rev 2 | `firmware-esp32c6.elf` | `riscv32-esp-elf-addr2line -pfiaC -e firmware-esp32c6.elf 0x…` |
+| C5 hub | `firmware-esp32c5-hub.elf` | `riscv32-esp-elf-addr2line -pfiaC -e firmware-esp32c5-hub.elf 0x…` |
+| S3 hub | `firmware-esp32s3-hub.elf` | `xtensa-esp32s3-elf-addr2line -pfiaC -e firmware-esp32s3-hub.elf 0x…` |
 
 On a buzzer and the C5 hub the first address of the backtrace is the stack
 pointer; the others are the code addresses found on the stack, old ones

@@ -18,6 +18,7 @@
 #include "../version.h"
 #include "BodyRead.h"
 #include "Version.h"
+#include "WebUi.h"
 
 // GitHub API-based OTA updater.
 //
@@ -28,7 +29,9 @@
 // per-IP rate limit for unauthenticated API calls (60 per hour, shared by
 // every device behind the same router). Without a PAT the files therefore
 // come from the release's public download URLs, which do not count, so an
-// update costs one API call per device. If Config::prOtaEnabled
+// update costs one API call per device. The game builds read the version
+// from the release's version.txt the same way and need the API only for a
+// release without that file. If Config::prOtaEnabled
 // is set and Config::prTrack names a PR
 // (see applyPrAsync), the same check/apply flow instead follows that PR's
 // prerelease (tag "pr-<n>") so a device already running a PR build keeps
@@ -43,6 +46,11 @@
 // before a fleet update's first request, WiFi has to be up for
 // kWifiSettleMs (_waitForWifi()). main.cpp puts mbedTLS's memory in PSRAM
 // where the board has it.
+//
+// Game builds take a new firmware also when the filesystem (littlefs.bin, the
+// web interface) breaks off: they restart into it and load the filesystem at
+// the next chance (webUiMissing(), _loadWebUi()). The lamps keep the previous
+// firmware then.
 
 class Updater {
    public:
@@ -128,6 +136,7 @@ class Updater {
             _status.error = "not connected to WiFi";
             return;
         }
+        if (_lookRuns()) return;
         _status = Status{};
         _status.state = State::Checking;
         if (!_spawn<_checkRun>("fw_check")) _noTask();
@@ -145,6 +154,7 @@ class Updater {
             _status.error = "not connected to WiFi";
             return;
         }
+        if (_lookRuns()) return;
         if (const char* why = _startGuard ? _startGuard() : nullptr) {
             _status.state = State::Error;
             _status.error = why;
@@ -214,6 +224,7 @@ class Updater {
             _status.error = "not connected to WiFi";
             return;
         }
+        if (_lookRuns()) return;
         if (const char* why = _startGuard ? _startGuard() : nullptr) {
             _status.state = State::Error;
             _status.error = why;
@@ -242,6 +253,7 @@ class Updater {
             _status.error = "not connected to WiFi";
             return;
         }
+        if (_lookRuns()) return;
         if (const char* why = _startGuard ? _startGuard() : nullptr) {
             _status.state = State::Error;
             _status.error = why;
@@ -252,6 +264,48 @@ class Updater {
         _status.state = State::Checking;
         if (!_spawn<_installSourceRun>("fw_source")) _noTask();
     }
+
+#if FEATURE_GAME
+    // The web interface of this firmware is still to come (WebUi.h). After
+    // LittleFS is mounted; call readWebUi() once then.
+    static bool webUiMissing() { return _webUiMissing; }
+    static void readWebUi() {
+        char fs[32] = "";
+        if (File f = LittleFS.exists("/version") ? LittleFS.open("/version", "r") : File()) {
+            const size_t n = f.readBytes(fs, sizeof(fs) - 1);
+            fs[n] = '\0';
+            f.close();
+        }
+        _webUiMissing = upd::webUiMissing(FW_VERSION, fs, LittleFS.exists("/index.html.gz"));
+        if (_webUiMissing)
+            Logger::w("[upd] web interface of %s still missing (there: %s)", FW_VERSION,
+                      fs[0] ? fs : "none");
+    }
+#endif
+
+#if FEATURE_DISPLAY
+    // The hub looks which version a source has (src/display/HubUpdateJob.h):
+    // tag "" for the latest release, "pr-<n>" for a PR build. One try, status()
+    // stays untouched, and WiFi is left alone: a session may start meanwhile.
+    // Found: lookVersion(). Gone: there is no such release. When the version
+    // is this firmware's own and its web interface is missing, the same task
+    // loads that too (lookBusy() until it ends).
+    enum class Look : uint8_t { None, Running, Found, Gone, Failed };
+    static bool lookAsync(const char* tag) {
+        if (_background || _status.state == State::Checking || _status.state == State::Downloading)
+            return false;
+        strlcpy(_lookTag, tag, sizeof(_lookTag));
+        _look = Look::Running;
+        _background = true;
+        if (_spawn<_lookRun>("fw_look")) return true;
+        _background = false;
+        _look = Look::Failed;
+        return false;
+    }
+    static Look look() { return _look; }
+    static const char* lookVersion() { return _lookVersion; }
+    static bool lookBusy() { return _background; }
+#endif
 
    private:
     static Status _status;
@@ -300,6 +354,7 @@ class Updater {
     static int _httpGet(WiFiClientSecure& tls, HTTPClient& http, const String& url,
                         const char* accept, const char* label, bool api = true, int from = 0,
                         String* body = nullptr) {
+        const uint8_t attempts = _background ? 1 : kGetAttempts;
         // The built-in bundle is src/update/CaBundle.S (certifi roots, see
         // scripts/gen_ca_bundle.py).
         tls.useBuiltinCACertBundle();
@@ -324,10 +379,10 @@ class Updater {
             int tlsErr = tls.lastError(tlsText, sizeof(tlsText));
             char ram[112];
             _ramText(ram, sizeof(ram));
-            Logger::w("[upd] %s, try %u/%u: %d %s, TLS %s0x%04x %s, %s", label, attempt,
-                      kGetAttempts, code, code < 0 ? HTTPClient::errorToString(code).c_str() : "",
+            Logger::w("[upd] %s, try %u/%u: %d %s, TLS %s0x%04x %s, %s", label, attempt, attempts,
+                      code, code < 0 ? HTTPClient::errorToString(code).c_str() : "",
                       tlsErr < 0 ? "-" : "", (unsigned)abs(tlsErr), tlsText, ram);
-            if (attempt >= kGetAttempts) return code;
+            if (attempt >= attempts) return code;
             http.end();
             delay(kGetRetryMs);
             _waitForWifi();
@@ -368,6 +423,7 @@ class Updater {
     // kWifiWaitMs; while it is down, asks the driver every kWifiKickMs to
     // connect again (the same network). True if connected at the end.
     static bool _waitForWifi() {
+        if (_background) return WiFi.status() == WL_CONNECTED;
         uint32_t start = millis();
         uint32_t lastKick = start;
         uint32_t upSince = start;
@@ -408,6 +464,59 @@ class Updater {
         _status.error = _errorBuf;
         _status.fail = fail;
     }
+
+#if FEATURE_GAME
+    // The version of release `tag` ("" = the latest) out of its version.txt,
+    // from the public download URL, which does not count against the API's
+    // rate limit. Returns the HTTP status; 200 only with a version in it.
+    static int _fetchVersion(const char* tag, char* out, size_t len) {
+        String url = "https://github.com/";
+        url += Config::get().githubRepo;
+        url += tag[0] ? String("/releases/download/") + tag : String("/releases/latest/download");
+        url += "/version.txt";
+        WiFiClientSecure tls;
+        HTTPClient http;
+        String body;
+        int code = _httpGet(tls, http, url, "text/plain", "version", false, 0, &body);
+        if (code < 0) _getFailed("version", code, tls, Fail::Lookup);
+        http.end();
+        if (code != 200) return code;
+        body.trim();
+        fwver::Version v;
+        if (body.length() >= len || !fwver::parse(body.c_str(), v)) return 404;
+        strlcpy(out, body.c_str(), len);
+        return 200;
+    }
+
+    // As _fetchRelease(), but through version.txt when the release has one:
+    // outTagName is then the version, and the files are taken by their names
+    // (kByName in place of the ids). byName says which way it went.
+    static bool _fetchTarget(const String& tag, String& outTagName, bool& byName) {
+        byName = false;
+        if (strlen(Config::get().githubToken) == 0) {
+            char ram[112];
+            _ramText(ram, sizeof(ram));
+            Logger::i("[upd] version lookup: %s (%s)", tag.isEmpty() ? "latest" : tag.c_str(), ram);
+            char version[32];
+            const int code = _fetchVersion(tag.c_str(), version, sizeof(version));
+            if (code < 0) return false;
+            if (code == 200) {
+                outTagName = version;
+                _firmwareAssetId = _fsAssetId = kByName;
+                _assetTag = tag;
+                byName = true;
+                return true;
+            }
+            Logger::w("[upd] no version.txt (HTTP %d), asking the API", code);
+        }
+        return _fetchRelease(tag, outTagName);
+    }
+#else
+    static bool _fetchTarget(const String& tag, String& outTagName, bool& byName) {
+        byName = false;
+        return _fetchRelease(tag, outTagName);
+    }
+#endif
 
     // Fetches release metadata for `tag` ("" = /releases/latest, else
     // /releases/tags/<tag>). On success fills _firmwareAssetId/_fsAssetId
@@ -494,9 +603,10 @@ class Updater {
         bool tracking = c.prOtaEnabled && strlen(c.prTrack) > 0;
         String tag = tracking ? String(c.prTrack) : String();
         String tagName;
-        if (!_fetchRelease(tag, tagName)) return false;
+        bool byName;
+        if (!_fetchTarget(tag, tagName, byName)) return false;
 
-        if (!tracking) {
+        if (!tracking || byName) {
             // Strip leading 'v'
             _status.latestVersion = (tagName[0] == 'v') ? tagName.substring(1) : tagName;
             // Only with this build's firmware in the release: a release
@@ -573,7 +683,8 @@ class Updater {
                     _rangeStart(http.header("Content-Range"), part.total) == from;
         if (!rest && code != 200) {
             Logger::e("[upd] %s GET returned %d", label, code);
-            _getFailed("download", code, tls, Fail::Download);
+            _getFailed("download", code, tls,
+                       FEATURE_GAME && code == 404 ? Fail::NoFile : Fail::Download);
             http.end();
             broke = part.open;  // a download under way tries again
             return false;
@@ -791,6 +902,12 @@ class Updater {
         if (_firmwareAssetId) {
             ok = _download(_firmwareAssetId, tag, firmwareAssetName(), U_FLASH, "firmware");
         }
+#if FEATURE_GAME
+        // The new firmware is in and starts next, with or without its web
+        // interface.
+        if (ok && _fsAssetId) _flashWebUi(tag);
+        return ok;
+#else
         if (ok && _fsAssetId) {
             _status.progress = 0;
             std::vector<String> scenes = _backupScenes();
@@ -809,7 +926,65 @@ class Updater {
             }
         }
         return ok;
+#endif
     }
+
+#if FEATURE_GAME
+    // The filesystem image, with the scenes, playlists and settings of this
+    // device put back. LittleFS is unmounted while it is written. One that
+    // breaks off leaves an empty filesystem.
+    static bool _flashWebUi(const String& tag) {
+        _status.progress = 0;
+        std::vector<String> scenes = _backupScenes();
+        std::vector<String> playlists = _backupPlaylists();
+        LittleFS.end();
+        const bool ok = _download(_fsAssetId, tag, kFsAssetName, U_SPIFFS, "filesystem");
+        if (!ok) Logger::w("[upd] web interface not loaded, it comes at the next chance");
+        if (!_remountLittleFsAfterFlash()) return false;
+        if (!scenes.empty()) _restoreScenes(scenes);
+        if (!playlists.empty()) _restorePlaylists(playlists);
+        Config::save();
+        return ok;
+    }
+
+    // Only the web interface, for a firmware that came without it, from the
+    // release it belongs to. No restart; what fails here is no failed update.
+    static void _loadWebUi(const String& tag) {
+        Logger::i("[upd] loading the web interface of %s", FW_VERSION);
+        _flashWebUi(tag);
+        readWebUi();
+        _status.error = nullptr;
+        _status.fail = Fail::None;
+        _status.progress = 0;
+    }
+#endif
+
+#if FEATURE_DISPLAY
+    static void _lookRun() {
+        char version[sizeof(_lookVersion)] = "";
+        int code = _fetchVersion(_lookTag, version, sizeof(version));
+        const bool file = code == 200;
+        if (code > 0 && code != 200 && !_lookTag[0]) {
+            // A release from before it carried the file.
+            String tagName;
+            if (_fetchRelease(String(), tagName)) {
+                strlcpy(version, tagName.c_str() + (tagName[0] == 'v' ? 1 : 0), sizeof(version));
+                code = 200;
+            }
+        }
+        _status.error = nullptr;
+        _status.fail = Fail::None;
+        strlcpy(_lookVersion, version, sizeof(_lookVersion));
+        _look = code == 200 ? Look::Found : code == 404 && _lookTag[0] ? Look::Gone : Look::Failed;
+        Logger::i("[upd] look at %s: %s (HTTP %d)", _lookTag[0] ? _lookTag : "the latest release",
+                  version[0] ? version : "-", code);
+        if (file && _webUiMissing && strcmp(version, FW_VERSION) == 0) {
+            _fsAssetId = kByName;
+            _loadWebUi(_lookTag);
+        }
+        _background = false;
+    }
+#endif
 
     static void _applyRun() {
         // Re-fetch to get asset IDs if needed
@@ -831,7 +1006,7 @@ class Updater {
             if (!tag.isEmpty()) {
                 auto& c = Config::get();
                 strlcpy(c.prTrack, tag.c_str(), sizeof(c.prTrack));
-                c.prTrackAssetId = _firmwareAssetId;
+                c.prTrackAssetId = _trackId();
                 Config::save();
             }
             Logger::i("[upd] update complete — rebooting");
@@ -846,7 +1021,8 @@ class Updater {
     static void _applyPrRun() {
         String tag = _pendingTag;
         String tagName;
-        if (!_fetchRelease(tag, tagName)) {
+        bool byName;
+        if (!_fetchTarget(tag, tagName, byName)) {
             _status.state = State::Error;
             return;
         }
@@ -862,7 +1038,7 @@ class Updater {
         if (ok) {
             auto& c = Config::get();
             strlcpy(c.prTrack, tag.c_str(), sizeof(c.prTrack));
-            c.prTrackAssetId = tag.isEmpty() ? 0 : _firmwareAssetId;
+            c.prTrackAssetId = tag.isEmpty() ? 0 : _trackId();
             Config::save();
             Logger::i("[upd] PR install complete (tag=%s) — rebooting",
                       tag.isEmpty() ? "latest" : tag.c_str());
@@ -880,15 +1056,17 @@ class Updater {
         _waitForWifi();
         String tag = _pendingTag;
         String tagName;
-        if (!_fetchRelease(tag, tagName)) {
+        bool byName;
+        if (!_fetchTarget(tag, tagName, byName)) {
             _status.state = State::Error;
             return;
         }
         auto& c = Config::get();
         String version = tagName[0] == 'v' ? tagName.substring(1) : tagName;
-        bool installed = tag.isEmpty() ? strlen(c.prTrack) == 0 && version == FW_VERSION
-                                       : tag == c.prTrack && _firmwareAssetId != 0 &&
-                                             _firmwareAssetId == c.prTrackAssetId;
+        bool installed = byName          ? version == FW_VERSION
+                         : tag.isEmpty() ? strlen(c.prTrack) == 0 && version == FW_VERSION
+                                         : tag == c.prTrack && _firmwareAssetId != 0 &&
+                                               _firmwareAssetId == c.prTrackAssetId;
 #ifdef BOARD_BUZZERBOARD
         if (_pendingOnlyNewer && !installed) {
             fwver::Version own, latest;
@@ -904,6 +1082,12 @@ class Updater {
         _status.latestVersion = tag.isEmpty() ? version : tag;
         if (installed) {
             Logger::i("[upd] %s already installed", tag.isEmpty() ? "latest release" : tag.c_str());
+#if FEATURE_GAME
+            if (_webUiMissing && _fsAssetId && version == FW_VERSION) {
+                _status.state = State::Downloading;
+                _loadWebUi(tag);
+            }
+#endif
             _status.state = State::Idle;
             return;
         }
@@ -922,7 +1106,7 @@ class Updater {
 
         if (ok) {
             strlcpy(c.prTrack, tag.c_str(), sizeof(c.prTrack));
-            c.prTrackAssetId = tag.isEmpty() ? 0 : _firmwareAssetId;
+            c.prTrackAssetId = tag.isEmpty() ? 0 : _trackId();
             Config::save();
             Logger::i("[upd] fleet install complete (%s) — rebooting",
                       tag.isEmpty() ? "latest release" : tag.c_str());
@@ -1060,6 +1244,37 @@ class Updater {
 
     static constexpr const char* kFsAssetName = "littlefs.bin";
 
+    // In place of an asset id: the file is taken by its name.
+    static constexpr uint32_t kByName = 0xFFFFFFFF;
+    // Config::prTrackAssetId of the build just installed: 0 when its version
+    // tells it apart.
+    static uint32_t _trackId() {
+        return FEATURE_GAME && _firmwareAssetId == kByName ? 0 : _firmwareAssetId;
+    }
+
+    // The task runs beside the hub's normal work: one try per request, and
+    // WiFi is not connected again.
+#if FEATURE_DISPLAY
+    static std::atomic<bool> _background;
+#else
+    static constexpr bool _background = false;
+#endif
+    // Such a look has the memory and the file names to itself.
+    static bool _lookRuns() {
+        if (!_background) return false;
+        _status.state = State::Error;
+        _status.error = "looking for updates, try again in a moment";
+        return true;
+    }
+#if FEATURE_GAME
+    static std::atomic<bool> _webUiMissing;
+#endif
+#if FEATURE_DISPLAY
+    static std::atomic<Look> _look;
+    static char _lookTag[16];
+    static char _lookVersion[32];
+#endif
+
     static uint32_t _firmwareAssetId;
     static uint32_t _fsAssetId;
     static String _assetTag;  // the release of both ids ("" = the latest release)
@@ -1073,6 +1288,15 @@ inline std::atomic<bool> Updater::_triggerPending{false};
 inline String Updater::_pendingTag;
 inline bool Updater::_pendingOnlyNewer = false;
 inline Updater::StartGuard Updater::_startGuard = nullptr;
+#if FEATURE_GAME
+inline std::atomic<bool> Updater::_webUiMissing{false};
+#endif
+#if FEATURE_DISPLAY
+inline std::atomic<bool> Updater::_background{false};
+inline std::atomic<Updater::Look> Updater::_look{Updater::Look::None};
+inline char Updater::_lookTag[16] = {};
+inline char Updater::_lookVersion[32] = {};
+#endif
 inline uint32_t Updater::_firmwareAssetId = 0;
 inline uint32_t Updater::_fsAssetId = 0;
 inline String Updater::_assetTag;

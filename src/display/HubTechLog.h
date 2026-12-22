@@ -172,7 +172,9 @@ class HubTechLog {
             if (d.fw && s->fw && d.fw != s->fw)
                 _event(now, "update", &d, "Firmware %08lx → %08lx", (unsigned long)s->fw,
                        (unsigned long)d.fw);
-            if (d.updErr != s->updErr && d.updErr != 0)
+            if (d.updErr != s->updErr && d.uiMissing)
+                _event(now, "update", &d, "Weboberfläche fehlt noch");
+            else if (d.updErr != s->updErr && d.updErr != 0)
                 _event(now, "update", &d, "Fehler %s",
                        d.updErr < fleet::kUpdateErrorCount ? fleet::kUpdateErrorNames[d.updErr]
                                                            : "unbekannt");
