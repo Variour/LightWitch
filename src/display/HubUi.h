@@ -11260,7 +11260,7 @@ class HubUi {
             _who(*d, who, sizeof(who));
             snprintf(buf, sizeof(buf), "%s ist jetzt Presenter-Buzzer.", who);
         } else {
-            strlcpy(buf, "Deine Fernbedienung, er spielt nicht mit.", sizeof(buf));
+            strlcpy(buf, "Damit steuerst du, er spielt nicht mit.", sizeof(buf));
         }
         _fitText(kFontSmall, buf, W - 2 * kPad);
         _textL(kFontSmall, kPad, kBodyY + 60, buf, _c.muted);
