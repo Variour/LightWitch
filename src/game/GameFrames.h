@@ -838,11 +838,21 @@ struct __attribute__((packed)) HubStateMsg {
     uint16_t fixRound;
     uint8_t fixRights;
     uint16_t fixVerdicts;
+    // The hub's own round (owner, 2026-12-21): the seconds its time runs once
+    // "Zeit starten" starts it, 0 = it does not wait; kHubRound*.
+    uint8_t clockWait;
+    uint8_t own;
 };
 static constexpr uint8_t kHubFixStruck = 1 << 7;
+// HubStateMsg own: seconds until the round closes by itself (0 = it does
+// not), the Proberunde, the setting "nach dem Vorlesen", a Kennenlernfrage.
+static constexpr uint8_t kHubRoundCloses = 0x07;
+static constexpr uint8_t kHubRoundPractice = 1 << 3;
+static constexpr uint8_t kHubRoundReadFirst = 1 << 4;
+static constexpr uint8_t kHubRoundMeet = 1 << 5;
 static constexpr size_t kHubStateMinLen = offsetof(HubStateMsg, hold);
 static_assert(kHubStateMinLen == 142 && offsetof(HubStateMsg, verdicts) == 144 &&
-                  sizeof(HubStateMsg) == 151,
+                  offsetof(HubStateMsg, clockWait) == 151 && sizeof(HubStateMsg) == 153,
               "HubStateMsg layout");
 
 // HubMember flags.

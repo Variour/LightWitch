@@ -138,7 +138,8 @@ The Geräteleiste, Geräte schmal, shows the devices of the session
 answers of the session first (owner, 2026-12-15). In a round each player
 stands at one place only (owner, 2026-12-19): once it answers it leaves the
 Geräteleiste and Geräte groß and flies to its answer in Jetzt in 400 ms, so
-who is still in the Geräteleiste is who is missing; it says "Alle haben
+who is still in the Geräteleiste is who is missing (in a Skala that is
+Sichtbar Geräte groß keeps everyone, with the number); it says "Alle haben
 abgegeben" once nobody is left. The Presenter-Buzzer stays; an anonymous
 round names nobody. The circles carry no ring for pressed, right or wrong:
 the place says it, and Alle Geräte fills each row in the device's state. A
@@ -167,7 +168,9 @@ number that is new in every round, as in the bridge's lines.
      answer is in, not which one (owner, 2026-12-21).
    - Zeit: ohne, 15, 30 or 60 s; not for Melden. The buzzers without an
      answer show the time left on the ring, in a Schnellrunde until they
-     press (owner, 2026-12-17).
+     press (owner, 2026-12-17). Below the choices "Startet" says when:
+     sofort or nach dem Vorlesen ([Read aloud, then the
+     time](#read-aloud-then-the-time)).
    - Auflösung: An alle (every buzzer shows whether it was right) or Nur am
      Hub (hub and log know the right answer, the buzzers keep showing their
      own choice).
@@ -198,7 +201,9 @@ number that is new in every round, as in the bridge's lines.
    and Hot Button the arrows page through the variants and the name
    starts the variant shown; every start closes the sheet. "Zufallsfrage"
    asks a question from the SD card out of the allowed categories, its
-   pencil picks them ([Quiz at the hub](#quiz-at-the-hub)). The same tiles
+   pencil picks them ([Quiz at the hub](#quiz-at-the-hub)).
+   "Kennenlernfrage" opens the questions for workshops
+   ([Kennenlernfragen](#kennenlernfragen)). The same tiles
    plan a card in Ablauf, on a grey sheet ([Ablauf: the
    Zeitstrahl](#ablauf-the-zeitstrahl)). "Figuren wählen" on the sheet
    "Sitzung" starts a [pick round](#pick-a-figure).
@@ -223,7 +228,12 @@ number that is new in every round, as in the bridge's lines.
    chose a value stand in its bar from the bottom, "+3" in the last place
    when they do not fit; where a bar has room for one figure only, the
    bars show the counts alone. Anonymous rounds and wider scales show bars
-   only (owner, 2026-12-17).
+   only (owner, 2026-12-17). On the Säule of a buzzer the values of a Skala
+   stand apart and the middle one glows brighter (the 5 of 1 bis 10 and 0
+   bis 10, the 3 of 1 bis 5), so everyone counts the own number from it. The
+   0 lights its LEDs at the foot; without an answer no value lights up. In a round that is Sichtbar, Geräte groß shows each number
+   large beside the name as soon as it is in, those without one first
+   (owner, 2026-12-21).
 5. A Quizfrage asks for its right answers: "Richtige Antwort antippen".
    Its Antwortfelder are buttons, each with an Auswahlkreis at the left;
    while no right answer is tapped the fields carry the amber (frame and
@@ -274,6 +284,49 @@ number that is new in every round, as in the bridge's lines.
    the hub's own session the one step that leads on (Stellen, Schließen,
    Auflösen, Weiter) sits on Play ([Play](#play)); Jetzt keeps the same
    buttons as options in their frame.
+
+### Proberunde
+
+One press before the first round shows whether every buzzer works (owner,
+2026-12-21). While no round has run yet, Jetzt offers "Proberunde" with
+"Starten"; in a Zufallsquiz it is on the sheet "Sitzung" until the first
+question. It works without an SD card and without a laptop.
+
+The hub asks "Leuchtet dein Buzzer?" with Ja and Nein. Jetzt is marked
+"PROBE" and shows how many can answer, who has "Noch nichts gedrückt" and
+who is "Nicht erreichbar". Once all are in, "Alle können antworten"
+stands there. The amber button leads straight on: "Erste Runde" starts the
+flow's first card or opens "Aktion wählen", "Erste Frage" the Zufallsquiz.
+"Beenden" goes back. The Proberunde has no points and no round number and
+stands neither in the Protokoll nor in the list of questions played.
+
+### Read aloud, then the time
+
+With a time set, choose once when it starts (owner, 2026-12-21): in the
+list of the field Zeit, or beside the time of the Zufallsquiz. The choice
+holds for both and stays after a restart.
+
+- sofort: the time runs from the start of the round.
+- nach dem Vorlesen: the round opens without a clock. Everyone can answer
+  already; read the question aloud, then tap "Zeit starten", the one amber
+  button in Jetzt, or press the Großer Knopf of the Presenter-Buzzer.
+  "Schließen" ends the round without the time.
+
+A Schnellrunde always has its time from the start, because there the first
+press counts: read the question first, then start the round. Rounds of the
+console keep the time the console gives them.
+
+### When everybody has answered
+
+A round of the hub's own closes by itself once every buzzer in reach has
+answered (owner, 2026-12-21, as at the laptop). Jetzt counts down: "Alle
+haben geantwortet, schließt in 3 s". Until then answers can still change,
+and each change starts the 3 s again. "Offen lassen" keeps the round open
+until you close it; a round opened again stays open as well. A Zufallsfrage
+waits closed for "Auflösen".
+
+It does not count down in Melden, in a Pause, in the Proberunde, and while
+the time waits for "Zeit starten".
 
 ### Stimmen verteilen
 
@@ -372,7 +425,7 @@ on, schmal and groß at the same place: "Stellen"
 for the next card, "Schließen" for an open round, "Auflösen" once a right
 answer is tapped, "Weiter" after a round. It is amber with its word below
 when it has a step, grey without one (a Quizfrage without a tapped right
-answer, nothing planned). The card it acts on carries the accent's frame:
+answer, nothing planned, "Zeit starten" due in Jetzt). The card it acts on carries the accent's frame:
 the round on the Marke until it is done, then the next card. Jetzt keeps
 the same buttons as options in their frame. A Presenter-Buzzer's big key
 does what Play does, and Play carries the key's mark. Play shows in the
@@ -467,6 +520,7 @@ card and can sit inside each other, up to four levels deep:
 
 ```
 /fragen/                                   the catalog (top level)
+/kennenlernen/workshop-fragen.json         the Kennenlernfragen, for every group
 /sitzungen/<Sitzung>/                      sessions without a group
 /gruppen/Schule/fragen/                    the school's own questions
 /gruppen/Schule/sitzungen/<Sitzung>/       sessions of the whole school
@@ -567,8 +621,8 @@ there was none), "Quelle" where the result came from: `hub` (the hub's
 screen), `teacher` (its Presenter-Buzzer), `tutor` (a Tutor-Hub), `console` (the
 console in Präsentation and Showtime) or `api` (a program in API).
 
-`gespielt.txt` lists the session's catalog questions, one hash of the round
-id per line.
+`gespielt.txt` lists the session's catalog questions and Kennenlernfragen,
+one hash of the round id per line.
 
 "Protokoll" (owner, 2026-12-16, #622; before "Ergebnisse löschen") opens the
 saved sessions: in Jetzt outside a session for the picked group,
@@ -715,7 +769,10 @@ runs its quizzes, and the hub hides the quiz mode.
    its answers around the ring as the question will show them, the ring
    counting who is there, how many questions are still open, and the time per
    question (ohne, 15 s, 30 s or 60 s; it applies to every question until
-   changed and runs out by closing the question). "Überspringen" offers
+   changed and runs out by closing the question). With a time, "nach
+   Vorlesen" beside it (in Querformat "Vorlesen") starts it with "Zeit
+   starten" ([Read aloud, then the time](#read-aloud-then-the-time)).
+   "Überspringen" offers
    another one, "Frage stellen" asks it. A new session first opens the
    login: players press a key.
 4. The hub shows the question and its answers as a choice round does
@@ -787,6 +844,48 @@ tap it (or "Fragen freigeben" on the question page): after a confirmation that n
 the group and the count, its questions come again in the picked group, also
 after a restart. Tapped in the category list, the quiz then starts. To bring back the questions of one session, delete the
 session in the group's sheet (see "Groups on the SD card").
+
+### Kennenlernfragen
+
+Questions for workshops and new groups (owner, 2026-12-21): about opinions
+and the people in the room, none with a right answer and none with points.
+They come from a file of their own, so the Zufallsquiz never draws one.
+
+1. Copy the folder `kennenlernen` with `workshop-fragen.json` into the top
+   folder of the SD card, beside `fragen`.
+2. In a session tap "Aktion wählen" and "Kennenlernfrage". The sheet
+   "Kennenlernfragen" picks the Anlass (Arbeit, Jugend, Freizeit; the hub
+   keeps the last one) and a Kategorie or "Alle", each with the number of
+   questions this group has not had yet.
+3. The sheet shows the question before anyone else sees it: its text, its
+   answers with their keys or its Skala with the Pole, and whether it runs
+   anonym. "Andere Frage" draws another one, "Stellen" asks it.
+4. Jetzt shows the question with what comes in: Ja / Nein as fields around
+   the ring, 3 and 4 Antworten as rows with their text, who chose them and
+   their share as a bar, a Skala with its columns between the Pole and the
+   average. The same picture stays as the result.
+5. "Nächste Frage" opens the sheet again, "Weiter" leads on as after every
+   round. After an estimate ("Was schätzt ihr: Wie viele hier …?") the hub
+   shows the Anschlussfrage, which asks everyone themselves:
+   "Anschlussfrage" asks it, on the Presenter-Buzzer the Großer Knopf;
+   "Fertig" goes on without it.
+
+A question the file marks as anonymous runs Anonym; the settings line can
+make every question anonymous. Zeit and Töne hold as for other rounds. The
+round counts in "Runde n" and stands in the Protokoll with its text, on a
+Skala with its Pole; a Tutor-Hub shows it with the counts and without the
+text.
+
+A question counts as played once it was asked and closed, per group like
+the catalog's (see "Groups on the SD card"). Once an Anlass and Kategorie is
+through, its questions come again by themselves.
+
+The file is one `buzzer-library/0` (up to 1 MB and 2048 entries). The hub
+reads the entries with the mechanics `meinung` (a Skala from `round.min` to
+`round.max`, `pole` its two ends), `raum` (Ja / Nein) and `minderheit` (2 to
+4 `round.answers`). `unterkategorie` is the Kategorie, `anlass` lists
+`arbeit`, `jugend` and `freizeit`, `round.anonymous` makes it anonymous and
+`danach` names the `round.id` of the Anschlussfrage.
 
 ### At the laptop
 
@@ -956,9 +1055,11 @@ through four stages and the centre key (Mitte) goes one stage back:
 | Stage | Devices | Buzz | Mitte | Directions |
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
-| Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; with answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | in a Schnellrunde the last Urteil goes first (#589); else open again, answers stay, a time limit starts again | in a choice: that answer is right; with answers ticked tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
+| Offen | the round | while the time waits nach dem Vorlesen "Zeit starten"; else as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; after an estimate of the Kennenlernfragen ask its Anschlussfrage; a Schnellrunde waiting for Ja or Nein: nothing; with answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | in a Schnellrunde the last Urteil goes first (#589); else open again, answers stay, a time limit starts again | in a choice: that answer is right; with answers ticked tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
 | Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen; in a Schnellrunde the last Urteil | in a choice: another answer is right as well, a right one again is right no more; the last one out takes the result back; a Zufallsfrage changes its one |
+
+In the Proberunde Buzz goes on to the first round.
 
 A choice here is one with a right answer: an Abstimmung has none, and its
 directions do nothing (owner, 2026-12-17). The keys act as

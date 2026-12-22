@@ -219,6 +219,7 @@ class HubSync {
             case HubCmd::Kind::PastCorrect:
             case HubCmd::Kind::PastVerdict:
             case HubCmd::Kind::PastStrike:
+            case HubCmd::Kind::RoundClock:
                 return true;
             default:
                 return false;
@@ -262,6 +263,10 @@ class HubSync {
             case HubCmd::Kind::Reset:
             case HubCmd::Kind::SessionRelease:
             case HubCmd::Kind::NetGiveAll:
+            case HubCmd::Kind::Practice:
+            case HubCmd::Kind::MeetPick:
+            case HubCmd::Kind::MeetOther:
+            case HubCmd::Kind::MeetAsk:
                 return true;
             default:
                 return false;
@@ -671,6 +676,7 @@ class HubSync {
             case HubCmd::Kind::QuizNext:
             case HubCmd::Kind::PickStart:
             case HubCmd::Kind::CallOn:
+            case HubCmd::Kind::RoundClock:
                 return true;
             default:
                 return false;
@@ -860,11 +866,18 @@ class HubSync {
                             (v.firstOnly ? game::kHubPauseFirstOnly : 0) |
                             (v.direct ? game::kHubPauseGame : 0));
         m.verdicts = packVerdicts(v.verdicts, m.orderCount);
+        m.clockWait = v.clockWait;
+        m.own = (uint8_t)((v.practice ? game::kHubRoundPractice : 0) |
+                          (v.readFirst ? game::kHubRoundReadFirst : 0) |
+                          (v.meetAsking ? game::kHubRoundMeet : 0));
         // What changes by itself (time, the corrected rounds in turn) stays
         // out of the comparison; a new correction goes at once.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
         hash = _fnv(&v.fixGen, 1, hash);
+        // One frame when the round starts to close, the seconds run here.
+        const uint8_t closes = v.closesIn != 0;
+        hash = _fnv(&closes, 1, hash);
         bool changed = hash != _stHash || !_stSent;
         if (changed ? now - _stLastAt < kStateGapMs : now - _stLastAt < kStateEveryMs) return;
         m.sessionMs = v.sessionMs;
@@ -872,6 +885,7 @@ class HubSync {
         m.fixRound = v.fix.round;
         m.fixRights = (uint8_t)(v.fix.rights | (v.fix.struck ? game::kHubFixStruck : 0));
         m.fixVerdicts = v.fix.verdicts;
+        m.own |= v.closesIn & game::kHubRoundCloses;
         if (!_io.sendDown || !_io.sendDown((uint8_t*)&m, sizeof(m))) return;
         _stHash = hash;
         _stLastAt = now;
@@ -1143,6 +1157,13 @@ class HubSync {
         v.firstOnly = (m.pause & game::kHubPauseFirstOnly) != 0;
         v.direct = (m.pause & game::kHubPauseGame) != 0;
         if (v.paused) v.remainingMs = m.remainingMs;
+        v.clockWait = m.clockWait;
+        v.practice = (m.own & game::kHubRoundPractice) != 0;
+        v.readFirst = (m.own & game::kHubRoundReadFirst) != 0;
+        v.meetAsking = (m.own & game::kHubRoundMeet) != 0;
+        const uint8_t closes = m.own & game::kHubRoundCloses;
+        // Down to 1; the main hub's next state closes the round.
+        v.closesIn = !closes ? 0 : since / 1000 >= closes ? 1 : (uint8_t)(closes - since / 1000);
         _fillPresenter(v, m);
     }
 
@@ -1163,6 +1184,8 @@ class HubSync {
         c = PresenterCtx{};
         const bool raise = v.roundPreset == (uint8_t)HubPreset::Raise;
         c.paused = v.paused;
+        c.waits = v.clockWait != 0;
+        c.practice = v.practice;
         c.raise = raise;
         c.choice = v.type == game::RoundType::Choice && !raise;
         c.vote = c.choice && ((v.roundPreset < kHubPresetCount && !v.roundQuiz) || v.roundPoll);

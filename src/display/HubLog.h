@@ -306,7 +306,8 @@ class HubLog {
 
     // ── Rounds ───────────────────────────────────────────────────────────────
     void _trackRound(const HubView& v, uint32_t now) {
-        bool live = v.type != game::RoundType::Idle && v.round != 0;
+        // The Proberunde counts nowhere.
+        bool live = v.type != game::RoundType::Idle && v.round != 0 && !v.practice;
         if (!live || v.round != _rec.id) {
             // A round taken back while open counts nowhere.
             if (_rec.id && _rec.id == v.withdrawn) _rec = {};
@@ -763,9 +764,14 @@ class HubLog {
             _field(r.q.question);
             size_t at = 0;
             buf[0] = 0;
-            for (uint8_t k = 1; k <= r.q.count && at < sizeof(buf); k++)
-                at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
-                               logAnswer(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
+            // A Kennenlernfrage on a Skala: its poles.
+            if (r.type == game::RoundType::Scale && r.q.count == 2)
+                snprintf(buf, sizeof(buf), "%u: %s | %u: %s", r.min, r.q.answers[0], r.max,
+                         r.q.answers[1]);
+            else
+                for (uint8_t k = 1; k <= r.q.count && at < sizeof(buf); k++)
+                    at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
+                                   logAnswer(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
             _field(buf);
             _field(r.q.solution);
         } else {

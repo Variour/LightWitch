@@ -208,7 +208,8 @@ with frame, field, bytes, minimum length and PR.
 | 52 `MeshFleetUp` | the same three, as part of the `FleetStatus` | 6 | 46 | #585, #601, #602 |
 | 40 `QuizStatus` | `diag` | 4 | 63 | #601, #602 |
 | 66 `HubSync` state | `hold` and `pause`, for the Pausenblatt of a Tutor-Hub | 142-143 | 142 | |
-| 66 `HubSync` state | `verdicts` (the Urteile of the running Schnellrunde, 2 bits per place of its order), `fixRound` (the earlier round corrected last, 0 = none), `fixRights` (its right answers, bit 7: struck), `fixVerdicts` (its Urteile) | 144-150, now 151 | 142 | #589 |
+| 66 `HubSync` state | `clockWait` (the seconds the open round's time runs once "Zeit starten" starts it, 0 = it does not wait) and `own` (bits 0-2 the seconds until the round closes by itself, 0 = it does not; bit 3 the Proberunde, bit 4 the setting "nach dem Vorlesen", bit 5 a Kennenlernfrage) | 151-152, now 153 | 142 | owner, 2026-12-21 |
+| 66 `HubSync` state | `verdicts` (the Urteile of the running Schnellrunde, 2 bits per place of its order), `fixRound` (the earlier round corrected last, 0 = none), `fixRights` (its right answers, bit 7: struck), `fixVerdicts` (its Urteile) | 144-150 | 142 | #589 |
 
 A parent with an older firmware passes a `FleetStatus` on without the added
 fields. The hub then keeps the last values it heard from the device.
@@ -223,7 +224,7 @@ counters run on past their end.
 `cmd` of a `HubSync` action is a value of `HubCmd::Kind`
 (`src/display/HubView.h`), numbered in the order of that list. A main hub
 drops a value it does not know. New values go behind the last one below 128
-and into this table; 76 is the next free one.
+and into this table; 77 is the next free one.
 
 | Value | Name | Travels to the main hub | PR |
 |---|---|---|---|
@@ -233,7 +234,11 @@ and into this table; 76 is the next free one.
 | 73 | `PastCorrect` | yes | #589 |
 | 74 | `PastVerdict` | yes | #589 |
 | 75 | `PastStrike` | yes | #589 |
-| 128-255 | a hub's own, such as its WLAN and its SD card | no | |
+| 76 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
+| 128-255 | a hub's own, such as its WLAN, its SD card and from 160 the Proberunde and the Kennenlernfragen | no | |
+
+`RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or
+sofort (0). A main hub without it leaves its setting as it is.
 
 `HubPreset` 7 is the Skala 0 bis 10 (#587). A main hub of 1.0 does not
 start it for a Tutor-Hub.
@@ -399,4 +404,4 @@ A sealed body holds 226 bytes. The limits that follow from it:
 | `QuizLooks` | 29 looks, 222 bytes |
 | `QuizSound` | 207 bytes of targets and steps, 226 bytes in all |
 | `QuizLeds` | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
-| `QuizState` scale | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |
+| `QuizState` scale | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14); `scaleLook` bit 3 marks the middle value, a device without it shows the scale as before (owner, 2026-12-21) |

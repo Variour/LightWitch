@@ -347,6 +347,73 @@ int main() {
         va = keep;
         run({&a, &t}, {&va, &vt}, 1500);
     }
+    // The time after reading aloud, the round that closes once everybody has
+    // answered, the Proberunde, a Kennenlernfrage (owner, 2026-12-21).
+    {
+        const HubView keep = va;
+        va.readFirst = true;
+        va.clockWait = 45;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.readFirst && vt.clockWait == 45 && !vt.closesIn && !vt.practice);
+        assert(display::presenterDo(vt.presenter, game::Key::Buzz) ==
+               display::PresenterDo::StartTime);
+        assert(HubSync::forwards(HubCmd::Kind::RoundClock));
+        for (HubCmd::Kind k : {HubCmd::Kind::Practice, HubCmd::Kind::MeetPick,
+                               HubCmd::Kind::MeetOther, HubCmd::Kind::MeetAsk}) {
+            assert(!HubSync::forwards(k) && HubSync::mainOnly(k));
+        }
+
+        // The seconds run on the tutor hub, one frame says that it closes.
+        va.clockWait = 0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        va.closesIn = 3;
+        run({&a, &t}, {&va, &vt}, 300);
+        va.closesIn = 2;
+        for (int i = 0; i < 6; i++) {
+            now += 50;
+            a.sync.tick(va, false, now);
+            for (const Frame& f : a.out)
+                assert(((const game::HubSyncHead*)f.d.data())->kind !=
+                       (uint8_t)game::HubSyncKind::State);
+            deliver({&a, &t});
+        }
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.closesIn == 3);
+        now += 1000;
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.closesIn == 2);
+        now += 2500;
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.closesIn == 1);
+        va.closesIn = 0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.closesIn && vt.readFirst);
+
+        va.practice = true;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.practice && !vt.meetAsking);
+        assert(display::presenterDo(vt.presenter, game::Key::Buzz) == display::PresenterDo::Weiter);
+        va.practice = false;
+        va.meetAsking = true;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.practice && vt.meetAsking);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.meetAsking && !vt.readFirst);
+    }
     // Mehrere richtige: the marks, then the right answers, as masks.
     {
         const HubView keep = va;

@@ -255,14 +255,24 @@ class HubQuiz {
             _entries[i].flags &= (uint8_t)~kFlagPlayed;
             uint32_t h = _entries[i].idHash;
             if (!_isPlayed(h)) continue;
-            // Every play so far is forgiven; the next one counts.
-            _freed.set(h, _plays.count(h));
+            forgive(h);
             n++;
         }
-        fs::FS* fs = _fs ? _fs() : nullptr;
-        if (fs && n) _writeFreed(*fs);
+        if (n) storeForgiven();
         Logger::i("[quiz] %u questions again at '%s'", n, _groups ? _groups->current() : "");
     }
+
+    // Every play of a question so far is forgiven, the next one counts;
+    // storeForgiven() writes it for the current group level.
+    void forgive(uint32_t h) {
+        if (_isPlayed(h)) _freed.set(h, _plays.count(h));
+    }
+    void storeForgiven() {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (fs && _freed.h) _writeFreed(*fs);
+    }
+    // Changes when the played lists were read anew (HubMeet follows it).
+    uint16_t playsGen() const { return _playsGen; }
 
     // After a session folder was deleted: the played lists anew.
     void reloadPlayed() {
@@ -363,6 +373,7 @@ class HubQuiz {
     // How often the sessions that count here played each question, and the
     // plays "Fragen freigeben" forgave at this level (vonvorn.txt).
     Counts _plays, _freed;
+    uint16_t _playsGen = 0;
     Question* _q = nullptr;      // offered
     Question* _asked = nullptr;  // asked (ask())
     int32_t _qEntry = -1;        // the entry loaded into _q, -1 = none
@@ -502,6 +513,7 @@ class HubQuiz {
     // every level below it.
     void _loadPlayed(fs::FS& fs) {
         _plays.size = 0;
+        _playsGen++;
         if (!_plays.h) return;
         if (!_groups) {
             _readLevel(fs, "");

@@ -101,6 +101,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Stimmen verteilen | Punkte-Voting, Mehrfachwahl | |
 | Skala | Slider, Regler, Meinung | |
 | Zufallsfrage | Katalogfrage | |
+| Kennenlernfrage | Workshopfrage, Icebreaker, Eisbrecher | |
+| Proberunde | Testrunde, Technikcheck | |
 | Katalog | Bibliothek, Fragenpool, Datenbank | |
 | Kategorie | Thema, Rubrik | a Thema is a part of a Videoskript |
 | Fragenstufe | Level, Niveau | |
@@ -176,7 +178,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Antwortfeld | answer field | `HubUi::Field` | in a round in Jetzt one per answer around the ring, as on the cross: key, count and the figures of those who chose it; all the same size while empty, each grows away from the ring as figures line up in it, „+x“ in its last place when full (owner, 2026-12-16); a Zufallsfrage's field also carries its answer, across the width up and down, beside the ring right and left (owner, 2026-12-17); a closed Abstimmung shows Ergebnisbalken in their place |
 | Ergebnisbalken | result bar | `HubUi::_voteBars` | in Jetzt once an Abstimmung closes (also the console's, `hub round` with `poll`), one per answer below a smaller ring, in the order of the cross with the Mitte last: as long as its count against the answer chosen most, which stands in its key's full colour (each of them in a tie), the others fainter; count and share at the right, the figures of those who chose it inside, „+x“ in its last place; none in an anonymous round (owner, 2026-12-17) |
 | Auswahlkreis | choice circle | | the round mark at the left of an Antwortfeld the hub takes a tap on: empty until the field is marked as a right answer, then filled with a tick; each tap turns it on and off, one or more; amber with an amber frame on every field while no right answer is marked (owner, 2026-12-17, 2026-12-19) |
-| Aktion wählen | action picker | | the button in Jetzt and the sheet it opens: the tiles Frage, Skala, Hot Button and the row Zufallsfrage (owner, 2026-12-15; Frage 2026-12-19); in Ablauf the same tiles plan a Karte on the grey Kartenblatt |
+| Aktion wählen | action picker | | the button in Jetzt and the sheet it opens: the tiles Frage, Skala, Hot Button and the rows Zufallsfrage and Kennenlernfrage (owner, 2026-12-15; Frage 2026-12-19; Kennenlernfrage 2026-12-21); in Ablauf the same tiles plan a Karte on the grey Kartenblatt |
 | Frage | question tile | `HubUi::_questionTile` | the first tile of Aktion wählen and of the Kartenblatt: the rows Antworten (2, 3, 4), Richtige Antworten (0, ab 1) and Stimmen (1, 3), every value open, a tap picks it; under each choice of Richtige Antworten what it makes (0 Abstimmung, ab 1 Quizfrage, its right answers tapped during the question), Stimmen 3 makes the Abstimmung Stimmen verteilen and is greyed out with a Quizfrage; Starten, the amber button in the upper part, names the round with its answers („Quizfrage starten“, „Abstimmung starten“; white on the Kartenblatt: „… anhängen“, „… als Nächstes“, „… übernehmen“) and starts it; first 4 Antworten, Quizfrage, 1 Stimme (owner, 2026-12-19) |
 | Nochmal | again | | starts the round that ran last once more |
 | Weiter | next | | after a round: the console's next step, the Ablauf's next Karte (named on the button), the Zufallsquiz's next question, else back to Bereit; in the hub's own session on Play; after a Pause it goes on |
@@ -200,6 +202,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Play | play | `HubUi::_drawPlay` | the button at the bottom left of Ablauf (in Querformat at the bottom right, groß as wide as the column there), schmal and groß at the same place: the Schritt, der weiterführt in the hub's own session (Stellen, Schließen, Auflösen, Weiter), amber with its word, grey without a step (owner, 2026-12-19) |
 | Als Nächstes | up next | | on a picked Karte: makes it the next one; the sheet of the „+“ at the Jetzt-Marke; „Nochmal als Nächstes“ on a past round plans it again as the next Karte (owner, 2026-12-19). Also the question the Zufallsquiz offers next, below a resolved one |
 | Stellen | ask | | starts the next Karte of the Ablauf, between rounds, on Play; the Karte flies into Jetzt (owner, 2026-12-17, 2026-12-19) |
+| Zeit starten | start the time | `HubCmd::RoundClock` | the amber button of an open round whose time starts nach dem Vorlesen: the time runs from the tap (owner, 2026-12-21) |
+| Offen lassen | keep open | `HubCmd::RoundClock` | while a round closes by itself because everybody has answered: it stays open until it is closed by hand (owner, 2026-12-21) |
 | Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |
 | Presenter-Zeile | presenter line | `HubUi::_drawKeys`, `display::PresenterCtx` | the line at the bottom of Jetzt groß while a Presenter-Buzzer is in the session: its figure and name, then each key that acts now with what it does; the big key does what Play or the amber button does and carries its word („Weiter“, „Stellen“, „Schließen“), the others for example „Überspringen“, „Zurück“, „Richtige“; with the laptop „1 S HALTEN“ and the held keys; a press lights the figure's ring and its entry for 1.5 s; a tap opens the sheet Presenter-Buzzer. Play, or a hub button that does what the big key does, carries the big key's mark (owner, 2026-12-17, 2026-12-19) |
 | Schritt, der weiterführt | step that leads on | `Btn::Primary` | the one button filled in amber: what moves the session on, in the hub's own session Play; every other button is an option and outlined, the Einstellungsfelder have a thin line (owner, 2026-12-17) |
@@ -311,6 +315,12 @@ examples fill gaps and serve demos.
 | Stimme | vote | | one of the Stimmen a person puts on the Antworten in Stimmen verteilen |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
 | Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen or as a step of the Ablauf |
+| Kennenlernfrage | get-to-know question | `display::HubMeet` | a question without a right answer from the file for workshops on the SD-Karte: a Skala with its Pole, Ja / Nein or 3 to 4 Antworten; picked by Anlass and Kategorie in Aktion wählen, seen before it is asked, once per Gruppe (owner, 2026-12-21) |
+| Anlass | occasion | `anlass` | what a Gruppe is here for: Arbeit, Jugend or Freizeit; picks which Kennenlernfragen come (owner, 2026-12-21) |
+| Anschlussfrage | follow-up question | `danach` | the Kennenlernfrage that shows what the Gruppe estimated before: first „Wie viele hier …?“, then Ja / Nein for everyone (owner, 2026-12-21) |
+| Pol | pole | `pole` | the words at the two ends of a Kennenlernfrage's Skala |
+| Proberunde | practice round | `HubCmd::Practice` | one Ja / Nein before the first round that shows who can answer; no points, no number, not in the Protokoll, marked „Probe“ (owner, 2026-12-21) |
+| nach dem Vorlesen | after reading aloud | `HubView::readFirst` | the Zeit of a round starts with „Zeit starten“; the buzzers answer from the start of the round. The other choice is „sofort“ (owner, 2026-12-21) |
 | Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Kategorie | category | `category` | a part of the Katalog, also where the Teilnehmende choose what comes next |
