@@ -1762,7 +1762,9 @@ The beat of a device in direct mode, timed and rated on the device.
   a Presenter-Buzzer's command and R2 bringing the configured brightness back;
   3 s for Buzz + centre key leaving the session and L1 + R2 opening the
   maintenance AP. In a session it fills in reading direction, otherwise from
-  LED1. When a hold goes off the column shows white for 0.3 s.
+  LED1. When a hold goes off the column shows white for 0.3 s. Outside a
+  session Buzz + centre key held 5 s looks for another hub
+  ([Hub](hub.md#buzzers-of-another-hub)).
 - The power key held on battery counts down instead (owner, 2026-12-15): the
   whole column lights white and shrinks from both ends to the middle over
   3 s; then the LEDs stay dark and letting go switches the device off.

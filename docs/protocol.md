@@ -110,7 +110,7 @@ in NVS. It survives updates.
   already taken. Unsealed frames go through a filter that drops the same
   (`origin`, `seq`) within 4 s.
 - A device without a key sends and takes only unsealed core messages with
-  `net` 0: `info`, `keyOffer`, the pairing messages and `hub`. It takes
+  `net` 0: `info`, `keyOffer`, the pairing messages, `hub` and `move`. It takes
   `update` only over USB. A device with a key also takes these unsealed messages,
   from devices without one.
 - `keyOffer` (migration to 1.0, owner decision 2026-12-08): the gateway
@@ -118,7 +118,8 @@ in NVS. It survives updates.
   Buzzer API `network.offer`). A device takes it only while it has no key,
   and only in radio range of the gateway. A gateway without a key creates
   one first, unless it heard another network in the last minute.
-- Pairing a later device, see "Pairing".
+- Pairing a later device, see "Pairing". A buzzer whose hub is gone, see
+  "Moving to another hub".
 - Changing the key: the hub's "Neues Netz für alle" sends `rekey` (see
   "Core messages"); devices it does not reach keep the old key. Without
   it: delete the key on every device (USB `core forget`), then offer the
@@ -160,6 +161,57 @@ The hub searches for 60 s. The device waits 90 s for the directions. The
 commitment keeps an attacker from choosing a key that gives a wanted
 sequence.
 
+### Moving to another hub
+
+`src/core/CoreMove.h`, `src/fleet/MoveKey.h` (owner, 2026-12-22, #586): a
+buzzer whose hub is gone comes into the network of another one, without a
+cable and without its old hub. It takes a person at the buzzer and a tap at
+the new hub ([Hub](hub.md#buzzers-of-another-hub)). The messages are core
+messages of kind 12 `move`.
+
+1. Outside a session someone holds Großer Knopf and Mitte for 5 s. A buzzer
+   without a key goes on at 3.
+2. The buzzer looks for a hub of its own network: 4 s on its channel, 1.5 s
+   on each of the 12 other channels and 2 s on its own again, 24 s in all. It
+   sends `ask` every 500 ms, sealed with `up`, so relays carry it on. A hub
+   of the network answers with its `hub` beacon at once, also in a session.
+   That beacon, a `HubSync`, `QuizState` or `QuizInvite` of the network ends
+   it: the buzzer stays. Other buzzers of the network are no hub. While
+   something else needs the radio (an update, a WiFi connection) the search
+   waits and then starts again, for 90 s at most.
+3. The buzzer is open for 5 min. It makes an X25519 key pair and a random
+   `session`, goes through the channels, 1.5 s each, and sends `seek` every
+   2.0 to 2.4 s, unsealed. It stays on the channel of a hub whose unsealed beacon
+   carries bit 2 in `flags`, until it has not heard it for 8 s.
+4. The hub lists the buzzers that send `seek`. After the presenter's tap it
+   sends each of them `take` every 400 ms for at most 12 s. Both compute
+   SHA-256 as in "Pairing", over "buzzer move 1", the X25519 shared secret,
+   the hub's and the buzzer's public key and `session`; bytes 0-15 encrypt the
+   network key as in `pairKey` (nonce `session`, `target`, "KEYS").
+5. The buzzer takes the first `take` with its `session` and `target` whose tag
+   is right. It stores the new key, then deletes what belonged to the old
+   network: the session, its number, the Presenter role, how many people share
+   it, parking and the hub's WiFi list. It sends its `info` sealed under
+   the new key, which tells the hub that it arrived, and restarts after 2 s.
+
+Until step 5 the buzzer works with its old key and answers its old network.
+The time over, its old hub heard at any moment, a session or a restart end the
+search, and nothing has changed. If the power goes during step 5, the buzzer
+has either the old key and everything with it, or the new key; what is left of
+the old network then goes at the next start (NVS `core`/`moved`).
+
+A hub or gateway that pairs without the flag, such as firmware from before,
+takes an open buzzer in with the four directions ("Pairing").
+
+What this means for the protection against theft: the network key keeps
+strangers out of the radio, it does not lock a buzzer to its owner. Whoever
+holds a buzzer in the hand, out of reach of its hub, and has a hub of their own
+can use it with that hub. They get neither the old network's key nor its WiFi
+list, and nothing opens without the keys held at the buzzer. The way has no
+code to compare: in the minutes in which both sides are open, a transmitter in
+radio range could offer itself as a buzzer or as a hub. Compare the names and
+the number on the hub's sheet with the buzzers on the table before the tap.
+
 ## Core messages
 
 Module 0, major 1.
@@ -175,9 +227,10 @@ Module 0, major 1.
 | 6 | `pairOpen` | hub, unsealed | `session`, `target` (the device's `origin`), hub's X25519 public key |
 | 7 | `pairConfirm` | device, unsealed | `session`, tag (8 bytes) |
 | 8 | `pairKey` | hub, unsealed | `session`, `target`, network key encrypted (16 bytes), tag (8 bytes) |
-| 9 | `hub` | hub, `down`, and unsealed | `channel` (the hub's own channel), `flags` (bit 0: `channel` is the hub's WiFi channel, bit 1: the hub has a network key) |
+| 9 | `hub` | hub, `down`, and unsealed | `channel` (the hub's own channel), `flags` (bit 0: `channel` is the hub's WiFi channel, bit 1: the hub has a network key, bit 2: it takes in buzzers of other hubs by a tap) |
 | 10 | `rekey` | hub, `down`, sealed | the new network key (16 bytes), `inMs` (2 bytes): ms from this frame to the switch |
 | 11 | `wifi` | hub, `down`, and device, `up`; sealed only | the WiFi list for every device: `rev`, `tag`, `part`, `parts`, `flags`, then a piece of the list, below |
+| 12 | `move` | device, `up`, sealed (`ask`); device and hub, unsealed (`seek`, `take`) | a buzzer comes to another hub, below |
 | 50 | `beacon` | neighbours | mesh beacon ([Mesh routing](mesh-routing.md)) |
 | 51 | `topo` | device | mesh topology report |
 | 52 | `fleetUp` | device | fleet status on its way to the root |
@@ -237,6 +290,20 @@ of its name (1 byte, 1-32), the name, the length of its password (1 byte,
 
 Firmware without `wifi` leaves it alone and sends it on like any sealed frame
 with `down`.
+
+### Buzzer to another hub
+
+`move`, see "Moving to another hub". The first byte is `msg`.
+
+| `msg` | Name | Body after `msg` |
+|---|---|---|
+| 0 | `ask` | empty |
+| 1 | `seek` | `board` (1 byte), `session` (4 bytes), the buzzer's X25519 public key (32 bytes), device name (16 bytes, zero-padded) |
+| 2 | `take` | `session` (4 bytes), `target` (the buzzer's `origin`, 4 bytes), the hub's X25519 public key (32 bytes), network key encrypted (16 bytes), tag (8 bytes) |
+
+Firmware without `move` leaves it alone and sends `ask` on like any sealed
+frame with `up`. A hub without it does not answer `ask`; its beacon, sent
+every second outside a session, keeps its buzzers all the same.
 
 ### Hub beacon
 
