@@ -258,7 +258,7 @@ One picture of the buzzer serves Rev 1 and Rev 2, on every screen, in every
 manual, on slides and in games. `tools/buzzer-picture`
 draws it from a state (pose, keys, ring, column, labels) and a look (the
 design's colours, Rev 1 or Rev 2, side keys). Applications keep a copy of
-that file and draw no buzzer of their own.
+that file and draw no buzzer of their own; the Spielwiese has its copy too.
 
 | File | What it shows |
 |---|---|
