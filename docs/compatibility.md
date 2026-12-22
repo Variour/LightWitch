@@ -46,6 +46,14 @@ name never changes.
 | `hub-c5-lcd35` | `firmware-esp32c5-hub.bin` |
 | `hub-s3-lcd35` | `firmware-esp32s3-hub.bin` |
 
+Further files under fixed names, in every release and PR release:
+
+| File | Content |
+|---|---|
+| `littlefs.bin` | web interface for all boards. The file `/version` in it holds the version it belongs to; a device with another version loads the image again |
+| `version.txt` | the release's version in one line, `1.0.1` or `1.0.1-pr.500.812`; devices read it to look for updates |
+| `firmware-<env>.elf.gz` | for the four boards above: turns the addresses of a crash into source lines ([Technical log](techlog.md#crashes)). Devices do not load it |
+
 ## Boards
 
 `board` in the device info, the USB link and the Buzzer API. The id is the

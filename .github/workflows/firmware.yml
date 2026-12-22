@@ -132,6 +132,12 @@ jobs:
       - name: Install PlatformIO
         run: pip install -r requirements.txt
 
+      # The image says which release it belongs to: a device compares it with
+      # its firmware and fetches the image again when they differ
+      # (src/update/WebUi.h).
+      - name: Write the version into the filesystem
+        run: echo "${{ needs.setup.outputs.version }}" > data/version
+
       # scripts/pre_uploadfs.py packs gzipped copies of the web assets.
       - name: Build filesystem image
         run: pio run -e esp32dev -t buildfs
@@ -174,6 +180,13 @@ jobs:
             cp artifacts/firmware-esp32c5/partitions.bin partitions-esp32c5.bin
           fi
           cp artifacts/littlefs/littlefs.bin littlefs.bin
+          # A device reads its newest version here, without the GitHub API.
+          echo "${{ needs.setup.outputs.version }}" > version.txt
+          # The ELF decodes the addresses of a crash (docs/techlog.md, "Crashes").
+          for env in esp32c5 esp32c6 esp32c5-hub esp32s3-hub; do
+            elf="artifacts/firmware-${env}/firmware.elf"
+            if [ -f "$elf" ]; then gzip -9 -c "$elf" > "firmware-${env}.elf.gz"; fi
+          done
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -185,6 +198,8 @@ jobs:
             partitions.bin
             partitions-esp32c5.bin
             littlefs.bin
+            version.txt
+            firmware-*.elf.gz
           generate_release_notes: true
 
   # Publishes every PR's esp32dev, esp32s3, esp32c5, esp32c6 and hub builds as a
@@ -222,10 +237,10 @@ jobs:
           cmp artifacts/firmware-esp32c5-hub/partitions.bin partitions-esp32c5.bin
           cmp artifacts/firmware-esp32s3-hub/partitions.bin partitions-esp32c5.bin
           cp artifacts/littlefs/littlefs.bin littlefs.bin
-          # The hubs write their last panic into the technical log: their ELF
-          # decodes its backtrace.
-          gzip -9 -c artifacts/firmware-esp32c5-hub/firmware.elf > firmware-esp32c5-hub.elf.gz
-          gzip -9 -c artifacts/firmware-esp32s3-hub/firmware.elf > firmware-esp32s3-hub.elf.gz
+          # The ELF decodes the addresses of a crash (docs/techlog.md, "Crashes").
+          for env in esp32c5 esp32c6 esp32c5-hub esp32s3-hub; do
+            gzip -9 -c "artifacts/firmware-${env}/firmware.elf" > "firmware-${env}.elf.gz"
+          done
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -245,5 +260,17 @@ jobs:
             bootloader-esp32s3-hub.bin
             partitions-esp32c5.bin
             littlefs.bin
+            firmware-esp32c5.elf.gz
+            firmware-esp32c6.elf.gz
             firmware-esp32c5-hub.elf.gz
             firmware-esp32s3-hub.elf.gz
+
+      # Last, once every file above is in place: this file tells the devices
+      # that the build is there.
+      - name: Publish the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "${{ needs.setup.outputs.version }}" > version.txt
+          gh release upload "pr-${{ github.event.pull_request.number }}" version.txt \
+            --clobber --repo "${{ github.repository }}"
