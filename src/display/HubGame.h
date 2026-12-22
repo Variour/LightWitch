@@ -293,7 +293,7 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::QuizStop:
                 return _quizStop(now);
             case HubCmd::Kind::QuizLevel:
-                if (c.a <= (uint8_t)HubQuiz::Level::Hardcore) _setQuizLevel(c.a);
+                if (c.a < kQuizLevels) _setQuizLevel(c.a);
                 return;
             case HubCmd::Kind::QuizTime:
                 return _setQuizSeconds(c.a);
@@ -2257,11 +2257,11 @@ class HubGame : public game::Bridge::Listener {
         _sessGen = _groups->generation();
     }
 
-    // Bonus categories (#592): one by one, not at the level Kinder, all off
-    // at the end of a session.
+    // Bonus categories (#592): one by one, not at the levels Kinder and
+    // Jugend, all off at the end of a session.
     void _setBonus(uint8_t cat, bool on) {
         if (!_quiz || !_quiz->bonus(cat) || (_session() && !leads())) return;
-        if (on && _quizLevel == HubQuiz::Level::Kinder) return;
+        if (on && quizLevelYoung((uint8_t)_quizLevel)) return;
         _quiz->setBonus(cat, on);
         if (!on && _quizCat == cat) _quizCat = HubView::kQuizAll;
         _quizEmpty = false;
@@ -2277,7 +2277,7 @@ class HubGame : public game::Bridge::Listener {
 
     void _setQuizLevel(uint8_t l) {
         _quizLevel = (HubQuiz::Level)l;
-        if (_quizLevel == HubQuiz::Level::Kinder) _bonusOff();
+        if (quizLevelYoung(l)) _bonusOff();
         _quizEmpty = false;
         _offerDirty = true;
         Preferences p;
@@ -2476,7 +2476,7 @@ class HubGame : public game::Bridge::Listener {
         Preferences p;
         if (!p.begin(NVS_NS, /*readOnly=*/true)) return;
         uint8_t ql = p.getUChar("qlevel", (uint8_t)HubQuiz::Level::Normal);
-        if (ql <= (uint8_t)HubQuiz::Level::Hardcore) _quizLevel = (HubQuiz::Level)ql;
+        if (ql < kQuizLevels) _quizLevel = (HubQuiz::Level)ql;
         uint8_t qs = p.getUChar("qsec", 0);
         if (qs == 15 || qs == 30 || qs == 60) _quizSeconds = qs;
         _storedSession = p.getUShort("sess", 0);

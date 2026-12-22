@@ -37,6 +37,7 @@
 #include "HubView.h"
 #include "HubWlanDevs.h"
 #include "HubZones.h"
+#include "QuizLevel.h"
 #include "TraceText.h"
 #include "fonts/HubFonts.h"
 
@@ -4505,7 +4506,7 @@ class HubUi {
                 _textBox(v.nextQ->question, (int16_t)(x + 10), qy, (int16_t)(w - 20), qh, _c.text2,
                          false, kQ, kQH, 1);
             else
-                _textBox(v.quizEmpty ? "Alle Fragen dieser Auswahl sind gespielt."
+                _textBox(v.quizEmpty ? _noQuestion(v)
                                      : "Der Hub zieht die Frage, wenn die Runde zu ist.",
                          (int16_t)(x + 10), qy, (int16_t)(w - 20), qh, _c.muted, false, kQ, kQH, 1);
         }
@@ -5826,7 +5827,6 @@ class HubUi {
     // darker part names their categories and level and changes them.
     void _randomRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
                     bool add = false) {
-        static const char* kLevel[3] = {"Kinder", "Normal", "Hardcore"};
         // Two parts side by side; in a narrow column one above the other
         // (Querformat), the Katalog below.
         const bool stack = w < 240;
@@ -5857,7 +5857,7 @@ class HubUi {
         _fitText(kFontLabel, cat, cw - 10 - 40);
         _textL(kFontLabel, cx + 10, cy + ch / 2 - 2, cat, _c.text);
         if (v.quizState == 2)
-            _textL(kFontSmall, cx + 10, cy + ch / 2 + 14, kLevel[v.quizLevel % 3], _c.accent);
+            _textL(kFontSmall, cx + 10, cy + ch / 2 + 14, quizLevelName(v.quizLevel), _c.accent);
         _rowButton(x + w - 5, cy + ch / 2, RowIcon::Pencil, false);
         if (ok) {
             Hit* hh = _hit(x, y, lw, lh, Act::Cmd);
@@ -6909,7 +6909,6 @@ class HubUi {
     // The allowed categories and their level under "+ Zufallsfrage"; the
     // pencil changes them.
     void _catBox(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
-        static const char* kLevel[3] = {"Kinder", "Normal", "Hardcore"};
         const bool ok = v.quizState == 2;
         const bool down = ok && _pressed(x, y, w, h);
         _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line : _c.panel);
@@ -6927,7 +6926,7 @@ class HubUi {
         _fitText(kFontLabel, buf, w - 10 - 36);
         _textL(kFontLabel, x + 8, y + h / 2 - 3, buf, ok ? _c.text : _c.muted);
         if (!ok) return;
-        _textL(kFontSmall, x + 8, y + h - 8, kLevel[v.quizLevel % 3], _c.accent);
+        _textL(kFontSmall, x + 8, y + h - 8, quizLevelName(v.quizLevel), _c.accent);
         _rowButton(x + w - 4, y + h / 2, RowIcon::Pencil, down);
         _hit(x, y, w, h, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
@@ -9389,25 +9388,64 @@ class HubUi {
     }
 
     // ── Quiz mode ────────────────────────────────────────────────────────────
-    static constexpr const char* kLevelNames[3] = {"Kinder", "Normal", "Hardcore"};
-
-    // Kinder / Normal / Hardcore as three segments; the active one amber.
+    // Kinder / Jugend / Normal / Hardcore as segments, each as wide as its
+    // name needs; the active one amber.
     void _levelSwitch(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
-                      const AaFont& f) {
-        int16_t seg = w / 3;
-        for (uint8_t i = 0; i < 3; i++) {
-            int16_t sx = x + i * seg, sw = i == 2 ? w - 2 * seg : seg;
-            bool on = v.quizLevel == i;
+                      const AaFont& f0) {
+        int16_t need[kQuizLevels], sum = 0;
+        auto measure = [&](const AaFont& f) {
+            sum = 0;
+            for (uint8_t i = 0; i < kQuizLevels; i++)
+                sum += need[i] = _w(f, quizLevelName((uint8_t)kQuizLevelOrder[i]));
+        };
+        measure(f0);
+        const AaFont& f = sum + 8 * kQuizLevels <= w ? f0 : kFontSmall;
+        measure(f);
+        const int16_t extra = (int16_t)((w - sum) / kQuizLevels);
+        int16_t sx = x;
+        for (uint8_t i = 0; i < kQuizLevels; i++) {
+            const uint8_t l = (uint8_t)kQuizLevelOrder[i];
+            const int16_t sw =
+                i + 1 == kQuizLevels ? (int16_t)(x + w - sx) : (int16_t)(need[i] + extra);
+            bool on = v.quizLevel == l;
             bool down = _pressed(sx, y, sw, h);
             _fill(sx, y, sw, h, on ? _c.accent : down ? _c.line2 : _c.panel);
             _rect(sx, y, sw, h, on ? _c.accent : _c.line2);
-            _textC(f, sx + sw / 2, y + (h + AaText::capHeight(f)) / 2, kLevelNames[i],
+            _textC(f, sx + sw / 2, y + (h + AaText::capHeight(f)) / 2, quizLevelName(l),
                    on ? _c.ink : _c.text2);
             if (!on) {
                 Hit* t = _hit(sx, y, sw, h, Act::Cmd);
-                if (t) t->cmd = _cmd(HubCmd::Kind::QuizLevel, i);
+                if (t) t->cmd = _cmd(HubCmd::Kind::QuizLevel, l);
             }
+            sx += sw;
         }
+    }
+
+    // The categories the Zufallsfragen come from now.
+    static const HubView::QuizCat& _quizCatOf(const HubView& v) {
+        for (uint8_t i = 0; i < v.quizCatCount; i++)
+            if (v.quizCats[i].id == v.quizCat) return v.quizCats[i];
+        return v.quizAll;
+    }
+    // Why there is no Zufallsfrage: the SD-Karte has none for the level (an
+    // older catalog knows no Jugend), or all are played.
+    static const char* _noQuestion(const HubView& v) {
+        if (!quizLevelYoung(v.quizLevel) || _quizCatOf(v).total)
+            return "Alle Fragen dieser Auswahl sind gespielt.";
+        const bool kids = v.quizLevel == (uint8_t)QuizLevel::Kinder;
+        if (v.quizAll.total)
+            return kids ? "In dieser Kategorie sind keine Kinderfragen."
+                        : "In dieser Kategorie sind keine Jugendfragen.";
+        return kids ? "Auf dieser SD-Karte sind keine Kinderfragen."
+                    : "Auf dieser SD-Karte sind keine Jugendfragen.";
+    }
+    // Then the step: played questions come free, else other categories.
+    void _emptyStep(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        if (_quizCatOf(v).total)
+            _confirmButton(x, y, w, h, "Fragen freigeben", Btn::Primary,
+                           _cmd(HubCmd::Kind::QuizReset, v.quizCat));
+        else
+            _button(x, y, w, h, "Auswahl ändern", Btn::Primary, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
 
     // Word wrap into at most maxLines lines of width w: the start and length
@@ -9507,13 +9545,8 @@ class HubUi {
         if (!asking) {
             _textL(kFontTitle, kPad, kBodyY + 82, catName, _c.text);
             if (v.quizEmpty) {
-                _textL(kFontBody, kPad, kBodyY + 112, "Alle Fragen dieser Auswahl sind gespielt.",
-                       _c.text2);
-                if (v.quizLevel == 0)
-                    _textL(kFontSmall, kPad, kBodyY + 134, "Bei Kinder zählen nur Kinderfragen.",
-                           _c.muted);
-                _confirmButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Fragen freigeben",
-                               Btn::Primary, _cmd(HubCmd::Kind::QuizReset, v.quizCat));
+                _wrap(kFontBody, kPad, kBodyY + 112, W - 2 * kPad, 22, _noQuestion(v), _c.text2);
+                _emptyStep(v, kPad + 116, by, W - 2 * kPad - 116, 48);
             } else {
                 snprintf(buf, sizeof(buf), "%u", v.present);
                 int16_t nx = kPad + _textL(kFontHuge, kPad - 2, kBodyY + 196, buf, _c.text) + 6;
@@ -9596,13 +9629,8 @@ class HubUi {
         _fitText(kFontTitle, buf, W - 2 * kPad);
         _textL(kFontTitle, kPad, kBodyY + 60, buf, _c.text);
         if (v.quizEmpty) {
-            _wrap(kFontSmall, kPad, kBodyY + 82, W - 2 * kPad, 17,
-                  v.quizLevel == 0 ? "Alle Fragen dieser Auswahl sind gespielt. Bei Kinder "
-                                     "zählen nur Kinderfragen."
-                                   : "Alle Fragen dieser Auswahl sind gespielt.",
-                  _c.text2);
-            _confirmButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Fragen freigeben", Btn::Primary,
-                           _cmd(HubCmd::Kind::QuizReset, v.quizCat));
+            _wrap(kFontSmall, kPad, kBodyY + 82, W - 2 * kPad, 17, _noQuestion(v), _c.text2);
+            _emptyStep(v, kPad + 116, by, W - 2 * kPad - 116, 48);
         } else {
             _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48,
                        v.quizNo ? "Nächste Frage" : "Erste Frage", Btn::Primary,
@@ -9970,16 +9998,20 @@ class HubUi {
             default:
                 break;
         }
-        bool kinderEmpty = false, allPlayed = v.quizAll.total && !v.quizAll.open;
+        const bool young = quizLevelYoung(v.quizLevel);
+        bool youngEmpty = false, allPlayed = v.quizAll.total && !v.quizAll.open;
         for (uint8_t i = 0; i < v.quizCatCount; i++) {
-            if (v.quizLevel == 0 && v.quizCats[i].total == 0) kinderEmpty = true;
+            if (young && v.quizCats[i].total == 0) youngEmpty = true;
             if (v.quizCats[i].total && !v.quizCats[i].open) allPlayed = true;
         }
         _textL(kFontSmall, kPad, kBodyY + 106 + dy,
-               kinderEmpty ? "Grau: Kategorie ohne Kinderfragen."
-               : allPlayed ? "Bei 0 ist alles gespielt, Antippen gibt frei."
-               : v.quizOn  ? "Antippen wählt, woher die Fragen kommen."
-                           : "Antippen startet das Quiz. Zahl = neue Fragen",
+               young && !v.quizAll.total ? _noQuestion(v)
+               : youngEmpty              ? v.quizLevel == (uint8_t)QuizLevel::Kinder
+                                               ? "Grau: Kategorie ohne Kinderfragen."
+                                               : "Grau: Kategorie ohne Jugendfragen."
+               : allPlayed               ? "Bei 0 ist alles gespielt, Antippen gibt frei."
+               : v.quizOn                ? "Antippen wählt, woher die Fragen kommen."
+                                         : "Antippen startet das Quiz. Zahl = neue Fragen",
                _c.muted);
         // Columns of cells; "Alle Kategorien" first, then the regular
         // categories, then a row "Bonus" and the Bonus categories (#592).
@@ -10004,8 +10036,9 @@ class HubUi {
             if (at == headAt) {
                 int16_t hw = _textL(kFontLabel, x + 2, y + 21, "Bonus", _c.accent);
                 _textL(kFontSmall, x + hw + 10, y + 21,
-                       v.quizLevel == 0 ? "Bei Kinder gesperrt"
-                                        : "Vorsicht, nicht für jede Zielgruppe",
+                       !young ? "Vorsicht, nicht für jede Zielgruppe"
+                       : v.quizLevel == (uint8_t)QuizLevel::Kinder ? "Bei Kinder gesperrt"
+                                                                   : "Bei Jugend gesperrt",
                        _c.muted);
                 continue;
             }
@@ -10066,12 +10099,12 @@ class HubUi {
     }
 
     // A Bonus category (#592): off, a tap switches it on; on, it works as any
-    // category and the field at the right switches it off. Locked at Kinder.
+    // category and the field at the right switches it off. Locked at Kinder and Jugend.
     void _bonusCell(const HubView& v, const HubView::QuizCat& c, int16_t x, int16_t y, int16_t w,
                     int16_t h) {
         char buf[8];
         const int16_t sw = 34;  // the switch at the right
-        if (v.quizLevel == 0) {
+        if (quizLevelYoung(v.quizLevel)) {
             _rect(x, y, w, h, _c.line);
             _cellName(c.name, x + 8, y + 21, w - 16, _c.grey);
             return;

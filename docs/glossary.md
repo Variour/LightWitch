@@ -314,8 +314,9 @@ examples fill gaps and serve demos.
 | Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Kategorie | category | `category` | a part of the Katalog, also where the Teilnehmende choose what comes next |
-| Fragenstufe | question level | `HubQuiz::Level` | which questions of the Katalog come: Kinder, Normal, Hardcore |
-| Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
+| Fragenstufe | question level | `display::QuizLevel` | which questions of the Katalog come: Kinder, Jugend, Normal, Hardcore |
+| Jugend | youth | `jugend` | the Fragenstufe for 12 to 16 years: only questions marked for it; Bonus stays locked as at Kinder (owner, 2026-12-21). Also one Anlass of the Kennenlernfragen |
+| Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the levels Kinder and Jugend, and all are off after a hub start and at the end of a session (#592) |
 | Eigene Fragen | own questions | | questions the presenter writes |
 | Gruppe | group | | the people who get each question of the Katalog once, such as a class; it has its own folder on the SD-Karte |
 | Team | team | | several buzzers that score together in a Sitzung |

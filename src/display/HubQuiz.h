@@ -9,6 +9,7 @@
 #include "HubGroups.h"
 #include "HubView.h"
 #include "PsramJson.h"
+#include "QuizLevel.h"
 
 namespace display {
 
@@ -32,9 +33,7 @@ namespace display {
 // plays it forgives; a question asked again after that counts as played.
 class HubQuiz {
    public:
-    // Owner, 2026-12-07: Kinder = only entries with "kinder": true,
-    // Normal = everything, Hardcore = schwierigkeit "schwer".
-    enum class Level : uint8_t { Kinder = 0, Normal = 1, Hardcore = 2 };
+    using Level = QuizLevel;
     enum class State : uint8_t { NoCard, Scanning, Ready, Empty };
     static constexpr uint8_t kAll = 0xFF;  // every category
     static constexpr uint16_t kMaxEntries = 8192;
@@ -119,7 +118,7 @@ class HubQuiz {
     // Bonus (owner, 2026-12-12, #592): a category whose questions carry a
     // level other than familie and standard. It never counts in "every
     // category" unless switched on with the level albern, comes only when
-    // switched on, and never at the level Kinder. Every Bonus category is
+    // switched on, and never at the levels Kinder and Jugend. Every Bonus category is
     // off after the hub starts and after each read of the catalog.
     bool bonus(uint8_t id) const { return id < _catCount && _cats[id].bonus; }
     bool bonusOn(uint8_t id) const { return id < _catCount && (_bonusOn >> id) & 1; }
@@ -281,11 +280,12 @@ class HubQuiz {
 
    private:
     static constexpr const char* kDir = "/fragen";
-    static constexpr uint8_t kFlagKinder = 1 << 2;
     static constexpr uint8_t kFlagBad = 1 << 3;
     static constexpr uint8_t kFlagPlayed = 1 << 4;
     static constexpr uint8_t kFlagBonus = 1 << 5;
-    static constexpr uint8_t kLevelMask = 0x03;  // 0 leicht, 1 mittel, 2 schwer
+    static_assert(((kQuizHardMask | kQuizForKinder | kQuizForJugend) &
+                   (kFlagBad | kFlagPlayed | kFlagBonus)) == 0,
+                  "one byte of flags per entry");
 
     struct __attribute__((packed)) Entry {
         uint32_t idHash;
@@ -401,12 +401,10 @@ class HubQuiz {
         if (cat != kAll && e.cat != cat) return false;
         if (cat == kAll && _itFach(e.cat)) return false;
         if (e.flags & kFlagBonus) {
-            if (l == Level::Kinder || !bonusOn(e.cat)) return false;
+            if (quizLevelYoung((uint8_t)l) || !bonusOn(e.cat)) return false;
             if (cat == kAll && !_cats[e.cat].mixes) return false;
         }
-        if (l == Level::Kinder) return e.flags & kFlagKinder;
-        if (l == Level::Hardcore) return (e.flags & kLevelMask) == 2;
-        return true;
+        return quizLevelFits(e.flags, l);
     }
 
     // The console's standard leaves the IT specialist categories out of a
@@ -689,6 +687,7 @@ class HubQuiz {
         f["themen"] = true;
         f["schwierigkeit"] = true;
         f["kinder"] = true;
+        f["jugend"] = true;
         f["gueltig_bis"] = true;
         f["round"]["id"] = true;
         f["round"]["type"] = true;
@@ -729,7 +728,8 @@ class HubQuiz {
             x.index = at;
             x.cat = cat;
             x.flags =
-                (uint8_t)(level | ((e["kinder"] | false) ? kFlagKinder : 0) |
+                (uint8_t)(level | ((e["kinder"] | false) ? kQuizForKinder : 0) |
+                          ((e["jugend"] | false) ? kQuizForJugend : 0) |
                           (isBonus ? kFlagBonus : 0) | (_isPlayed(x.idHash) ? kFlagPlayed : 0));
         }
     }

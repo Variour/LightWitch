@@ -754,13 +754,16 @@ offered and passed over, or taken back while open, stays open.
 | Level | Questions |
 |---|---|
 | Kinder | only questions marked `"kinder": true` |
+| Jugend | for 12 to 16 years (owner, 2026-12-21): only questions marked `"jugend": true`; a question may carry both marks |
 | Normal | all |
 | Hardcore | `"schwierigkeit": "schwer"` |
 
 The level switch stays on the question page and applies from the next
 question. The number in a category counts the questions not yet played at
 this level; a grey category has none at this level ("Grau: Kategorie ohne
-Kinderfragen."). A name too long for its cell takes the small type.
+Kinderfragen."). With a catalog from before the mark, Jugend says "Auf
+dieser SD-Karte sind keine Jugendfragen.": copy the current `fragen`
+folder. A name too long for its cell takes the small type.
 
 The hub plays the mechanics `quiz`, `wahr-falsch` and `schaetzen` of the
 levels (`stufe`) `familie` and `standard`, without the themes religion,
@@ -773,8 +776,8 @@ nicht für jede Zielgruppe". Each one is off until you tap it; then it shows
 "an" and its questions count, themes included. Tap a switched-on category
 to take its questions, tap "an" to switch it off. "Alle Kategorien" never
 takes Bonus questions, except those of the level `albern` once their
-category is on. At the level Kinder the Bonus categories are locked, and
-every one is off again after the hub starts and when a session ends. The
+category is on. At the levels Kinder and Jugend the Bonus categories are
+locked, and every one is off again after the hub starts and when a session ends. The
 catalog keeps each category either regular or Bonus.
 
 Every question comes once per group (see "Groups on the SD card"). The hub

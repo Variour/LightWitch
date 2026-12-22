@@ -397,7 +397,7 @@ struct HubView {
     bool quizOn = false;
     uint8_t quizState = 0;  // HubQuiz::State: 0 no card, 1 reading, 2 ready, 3 no questions
     uint8_t quizFiles = 0, quizFilesDone = 0;
-    uint8_t quizLevel = 1;  // 0 Kinder, 1 Normal, 2 Hardcore
+    uint8_t quizLevel = 1;  // a QuizLevel
     uint8_t quizCat = kQuizAll;
     uint16_t quizNo = 0;      // questions asked in this quiz
     bool quizAsking = false;  // the round shows the quiz question quizQ
@@ -816,7 +816,7 @@ struct HubCmd {
         QuizStart,  // a: category id (HubView::kQuizAll = every one)
         QuizNext,   // the next question (resolves an open one first)
         QuizStop,
-        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
+        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore, 3 Jugend
         QuizReset,  // a: category id; its played questions come again
         GroupPick,  // a: index in HubView::groups, 0xFF = no group
         GroupNew,   // a: the level it goes in (index), 0xFF = the top; the
