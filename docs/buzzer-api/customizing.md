@@ -21,6 +21,7 @@ application leaves out stays neutral.
 | The look of each avatar: two colours, a pattern, a tempo | the buzzer's column while picking and between rounds | `show` with `looks` | [`show`](commands.md#show) |
 | Figures: colour, ink and pictogram per number | the hub's circles in the strip, lists and cards | `/figuren/` on the hub's SD card | [Hub](../hub.md#look-and-figures-from-the-sd-card) |
 | The hub's colours, logo and names | the hub's screen, the other hubs | `/stil/` on the hub's SD card | [Hub](../hub.md#look-and-figures-from-the-sd-card) |
+| The files to start on the laptop, per system | the hub's Schnellstart | `/schnellstart/` on the hub's SD card | [Hub](../hub.md#what-the-sd-card-says-for-the-laptop) |
 | Colours and pictures per buzzer during a game | ring, column and dot | scenes, flashes and direct mode | [Scenes](scenes.md), [Direct mode](direct.md) |
 | Sounds: built-in sounds or notes of its own, volume | buzzers with a sounder | `sound.play`, `device.set` with `volume` | [Sound](sound.md) |
 

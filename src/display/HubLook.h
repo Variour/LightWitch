@@ -7,6 +7,7 @@
 #include "../game/Link.h"
 #include "../logging/Logger.h"
 #include "HubName.h"
+#include "HubStartCard.h"
 #include "PsramJson.h"
 
 namespace display {
@@ -21,6 +22,8 @@ namespace display {
 //   /stil/symbole.bin        the design's Ja, Nein, Richtig, Falsch (owner, 2026-12-19)
 //   /figuren/figuren.json    colour, ink and LED look per figure (buzzer-figuren-sd/1)
 //   /figuren/icons-<d>.bin   the figures' pictograms at diameter d
+//
+// Read with them: /schnellstart/schnellstart.json (HubStartCard.h, #582).
 class HubLook {
    public:
     using FsFn = fs::FS* (*)();
@@ -92,6 +95,7 @@ class HubLook {
         _loadLogo(*fs);
         _loadSymbols(*fs);
         _loadFigures(*fs);
+        _loadStart(*fs);
         Logger::i(
             "[look] %u colours, key colours %s, %u names, %u logos, %u symbol sizes, %u figures, "
             "%u icon sizes",
@@ -121,6 +125,9 @@ class HubLook {
         out = _keyScreen[i];
         return true;
     }
+
+    // What the card says for the Schnellstart, empty without its file.
+    const StartCard& start() const { return _start; }
 
     // The hub names of the card (stil.json "namen"), valid ones only;
     // nameCount() 0 = the card has none.
@@ -182,6 +189,7 @@ class HubLook {
 
     FsFn _fs = nullptr;
     bool _present = false;
+    StartCard _start;
     uint16_t _gen = 0;
     uint16_t _colours[kColourCount] = {};
     uint16_t _colourSet = 0;
@@ -254,6 +262,17 @@ class HubLook {
         _figureCount = 0;
         for (uint8_t s = 0; s < _sizeCount; s++) heap_caps_free(_sizes[s].px);
         _sizeCount = 0;
+        _start = StartCard{};
+    }
+
+    void _loadStart(fs::FS& fs) {
+        size_t size = 0;
+        uint8_t* buf = _readAll(fs, StartCard::kPath, size, StartCard::kMaxBytes);
+        if (!buf) return;
+        PsramAllocator alloc;
+        if (!StartCard::parse((const char*)buf, size, _start, &alloc))
+            Logger::w("[look] %s: no %s", StartCard::kPath, StartCard::kFormat);
+        heap_caps_free(buf);
     }
 
     // A whole small file into a PSRAM buffer; nullptr when missing or too big.

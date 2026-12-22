@@ -40,6 +40,8 @@
 #include "HubSettings.h"
 #include "HubShares.h"
 #include "HubSleep.h"
+#include "HubStart.h"
+#include "HubStartCard.h"
 #include "HubSync.h"
 #include "HubTake.h"
 #include "HubTrace.h"
@@ -733,6 +735,7 @@ class HubUi {
         Clock,     // Einstellungen > Mehr > Datum und Uhrzeit, asked at a session's start
         Diag,      // Einstellungen > Mehr > Diagnose speichern
         Meet,      // Aktion wählen > Kennenlernfrage: Anlass, Kategorie, preview
+        Start,     // Schnellstart: its paths, a path step by step (HubStartSheet.h)
     };
 
     enum class Act : uint8_t {
@@ -813,6 +816,7 @@ class HubUi {
         ClockSet,   // Übernehmen
         MeetCats,   // Kennenlernfrage: a: 1 the list of the Kategorien, 0 back
         MeetPage,   // its page a
+        Start,      // Schnellstart: a: StartDo << 4 | StartPath
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -1864,6 +1868,8 @@ class HubUi {
             case Act::MeetPage:
                 _meetPage = h.a;
                 return;
+            case Act::Start:
+                return _startAct(v, (StartDo)(h.a >> 4), h.a & 0xF);
             case Act::SetPage:
                 _setPage = h.a;
                 return;
@@ -2646,6 +2652,7 @@ class HubUi {
             case Sheet::Clock:
             case Sheet::Diag:
             case Sheet::Meet:
+            case Sheet::Start:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3603,6 +3610,7 @@ class HubUi {
         _followRound(v);
         _followPause(v);
         _followEnd(v);
+        _followStart(v);
         const bool sets = _inSettings();
         // The zones; a sheet lies over them and keeps today's frame: the
         // Geräteleiste under the header and the sheet down to the bottom.
@@ -3698,6 +3706,9 @@ class HubUi {
                 break;
             case Sheet::Meet:
                 _drawMeet(v);
+                break;
+            case Sheet::Start:
+                _drawStart(v);
                 break;
             case Sheet::Group:
                 _drawGroupPick(v);
@@ -8933,6 +8944,11 @@ class HubUi {
             y += kRowStep;
         }
         if (_logTile(v, y)) y += kRowStep;
+        // Without a laptop, or to take the path up again (#582).
+        if (!v.laptop || _start.running()) {
+            _startTile(v, y);
+            y += kRowStep;
+        }
         // Owner, 2026-12-11: both ways to a session, the laptop's and the
         // hub's own; clear at a glance that no laptop is needed.
         // Owner, 2026-12-15: "Sitzung starten" first, the Zufallsquiz in it.
@@ -8969,8 +8985,9 @@ class HubUi {
     }
 
     // Asks first, once, when old logs are on the drive as well.
-    void _laptopButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
-        Hit* t = _button(x, y, w, h, "An Laptop", Btn::Secondary,
+    void _laptopButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
+                       Btn style = Btn::Secondary) {
+        Hit* t = _button(x, y, w, h, "An Laptop", style,
                          v.cardLogs && !_driveTold ? Act::Confirm : Act::Cmd);
         if (t) t->cmd = _cmd(HubCmd::Kind::CardToLaptop);
     }
@@ -12301,6 +12318,28 @@ class HubUi {
         _pauseAt = _now;
         if (v.paused) _closeAll();
     }
+    // ── Schnellstart (#582, HubStartSheet.h) ─────────────────────────────────
+    // Which step of which path; lives until the hub restarts, so the sheet
+    // can be closed and taken up again.
+    HubStart _start;
+    bool _startHas = false;    // the files are at the laptop from the last time
+    bool _startOut = false;    // C5: the SD card is in the laptop's reader
+    uint32_t _startUsbAt = 0;  // power on the cable without a laptop since
+    enum class StartDo : uint8_t { Pick, Next, Back, Has, Out, In };
+    static const char* _startName(StartPath p, bool full);
+    StartIn _startIn(const HubView& v) const;
+    void _followStart(const HubView& v);
+    void _startEnds();
+    void _startAct(const HubView& v, StartDo d, uint8_t a);
+    void _startTile(const HubView& v, int16_t y);
+    void _drawStart(const HubView& v);
+    void _drawStartStep(const HubView& v);
+    void _startGlyph(int16_t cx, int16_t cy, StartPath p);
+    void _startHub(int16_t cx, int16_t cy, int16_t h);
+    void _startLaptop(int16_t cx, int16_t cy, int16_t w);
+    void _startCardPic(int16_t cx, int16_t cy, uint16_t c);
+    void _startScene(StartStep s, bool done, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _startFiles(const StartCard& c, int16_t x, int16_t y, int16_t w);
     // ── Kennenlernfragen and the Proberunde (owner, 2026-12-21,
     // HubMeetSheet.h) ────────────────────────────────────────────────────────
     bool _meetList = false;  // the sheet shows the Kategorien
@@ -15181,5 +15220,6 @@ class HubUi {
 #include "HubKitSheets.h"
 #include "HubMeetSheet.h"
 #include "HubPauseSheet.h"
+#include "HubStartSheet.h"
 
 #pragma GCC pop_options
