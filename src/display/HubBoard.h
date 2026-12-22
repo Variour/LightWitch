@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 
 #include "../power/Axp2101.h"
+#include "../timesync/ClockChip.h"
 #include "HubBattery.h"
 
 namespace display {
@@ -46,6 +47,7 @@ class HubBoard {
         Wire.begin(kSda, kScl);
         Wire.setClock(400000);
         _pmu.begin(Wire);
+        _beginClock();
         _ioOk = _initExpander();
         pinMode(kDc, OUTPUT);
         _spiOk = _initBus();
@@ -88,8 +90,31 @@ class HubBoard {
     // status could not be read.
     bool powerKey(bool& pressed, bool& released) { return _pmu.keyEdges(pressed, released); }
 
+    bool canPowerOff() const { return _pmu.online(); }
     // Switches the board off (AXP2101); false when it could not.
     bool powerOff() { return _pmu.powerOff(); }
+
+    // The clock chip (PCF85063A on both boards, ClockChip.h) as begin() read
+    // it: the UTC time with the milliseconds since then left out; false
+    // without a chip or when it lost its time.
+    bool clockTime(uint32_t& epoch) const {
+        epoch = _clockEpoch;
+        return _clockEpoch != 0;
+    }
+    bool hasClock() const { return _clockOk; }
+    // Sets the chip. It only writes, so any task may call it beside the
+    // input task, which reads the bus.
+    bool setClock(uint32_t epoch) {
+        namespace chip = timesync::pcf85063;
+        if (!_clockOk) return false;
+        uint8_t reg[chip::kTimeRegs];
+        chip::encode(epoch, reg);
+        // The clock stands still while its registers change.
+        const uint8_t stop = (uint8_t)(_clockCtl | chip::kStop);
+        const bool ok = _writeRegs(chip::kAddr, chip::kRegControl, &stop, 1) &&
+                        _writeRegs(chip::kAddr, chip::kRegTime, reg, sizeof(reg));
+        return _writeRegs(chip::kAddr, chip::kRegControl, &_clockCtl, 1) && ok;
+    }
 
     // 0-100 %.
     void setBacklight(uint8_t percent) {
@@ -256,6 +281,9 @@ class HubBoard {
     static constexpr uint32_t kWaitMs = 500;
 
     Axp2101 _pmu;
+    bool _clockOk = false;     // the clock chip answered
+    uint8_t _clockCtl = 0;     // its Control_1, running
+    uint32_t _clockEpoch = 0;  // its time at begin(), 0 = none
     bool _ioOk = false;
     bool _spiOk = false;
     bool _touchOk = false;
@@ -294,11 +322,30 @@ class HubBoard {
         return true;
     }
 
-    bool _writeReg(uint8_t reg, uint8_t v) {
-        Wire.beginTransmission(kIoAddr);
+    bool _writeReg(uint8_t reg, uint8_t v) { return _writeRegs(kIoAddr, reg, &v, 1); }
+
+    static bool _writeRegs(uint8_t addr, uint8_t reg, const uint8_t* d, size_t n) {
+        Wire.beginTransmission(addr);
         Wire.write(reg);
-        Wire.write(v);
+        Wire.write(d, n);
         return Wire.endTransmission() == 0;
+    }
+
+    void _beginClock() {
+        namespace chip = timesync::pcf85063;
+        uint8_t ctl = 0, reg[chip::kTimeRegs] = {};
+        if (!_readRegs(chip::kAddr, chip::kRegControl, &ctl, 1)) {
+            Logger::w("[clock] no PCF85063 at 0x%02X", chip::kAddr);
+            return;
+        }
+        _clockOk = true;
+        // 24 hours, running; the load capacitance stays as it is.
+        _clockCtl = (uint8_t)(ctl & ~(chip::kStop | chip::kExtTest | chip::k12Hour));
+        uint32_t epoch = 0;
+        if (ctl == _clockCtl && _readRegs(chip::kAddr, chip::kRegTime, reg, sizeof(reg)) &&
+            chip::decode(reg, epoch))
+            _clockEpoch = epoch;
+        Logger::i("[clock] PCF85063 %s", _clockEpoch ? "has the time" : "without a time");
     }
 
     static bool _readRegs(uint8_t addr, uint8_t reg, uint8_t* d, size_t n) {

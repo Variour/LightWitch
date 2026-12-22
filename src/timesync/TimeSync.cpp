@@ -70,6 +70,16 @@ void TimeSync::onPeerTime(uint32_t epoch) {
     _source = Source::Peer;
 }
 
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+bool TimeSync::setClock(uint32_t epoch, Source from) {
+    if (!timesync::takes(_source, from) || !timesync::plausible(epoch)) return false;
+    struct timeval tv = {.tv_sec = (time_t)epoch, .tv_usec = 0};
+    settimeofday(&tv, nullptr);
+    _source = from;
+    return true;
+}
+#endif
+
 bool TimeSync::getLocalTime(struct tm& out) {
     out = {};
     if (_source == Source::None) return false;
