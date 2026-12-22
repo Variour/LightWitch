@@ -1870,7 +1870,7 @@ class HubUi {
                 snprintf(_confirmKey, sizeof(_confirmKey), "Rausnehmen");
                 return;
             case HubCmd::Kind::QuizReset: {
-                // Owner, 2026-12-08: say what "Von vorn" does. It frees the
+                // Owner, 2026-12-08: say what "Fragen freigeben" does. It frees the
                 // played questions at this group, also after a restart.
                 const HubView::QuizCat* cat = c.a == HubView::kQuizAll ? &v.quizAll : nullptr;
                 for (uint8_t i = 0; !cat && i < v.quizCatCount; i++)
@@ -1999,7 +1999,7 @@ class HubUi {
                                  v.mainName);
                     else
                         snprintf(_confirmText, sizeof(_confirmText),
-                                 "Er startet Sitzungen und die Mesh-Analyse. Nur einer je Raum.");
+                                 "Er startet Sitzungen und prüft das Funknetz. Nur einer je Raum.");
                     snprintf(_confirmKey, sizeof(_confirmKey), "Haupt-Hub");
                 }
                 return;
@@ -2039,11 +2039,11 @@ class HubUi {
                 return;
             case HubDevOp::Forget:
                 // Owner, 2026-12-10: for another kit to take it in.
-                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s abgeben?", who);
+                snprintf(_confirmTitle, sizeof(_confirmTitle), "%s aus dem Netz?", who);
                 snprintf(_confirmText, sizeof(_confirmText),
                          "Es verlässt dieses Netz und startet neu. Ein anderer Hub nimmt es "
                          "dann unter Geräte, Alle Geräte auf.");
-                snprintf(_confirmKey, sizeof(_confirmKey), "Netz abgeben");
+                snprintf(_confirmKey, sizeof(_confirmKey), "Netz verlassen");
                 return;
             default:
                 snprintf(_confirmTitle, sizeof(_confirmTitle), "Sicher?");
@@ -4349,7 +4349,7 @@ class HubUi {
             const int16_t ty = (int16_t)(top + (count ? kDevTileH + 30 : 30));
             if (_noKey(v))
                 _wrap(kFontBody, kPad, ty, W - 2 * kPad, 22,
-                      "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es unter Sitzung ein.",
+                      "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es in Jetzt ein.",
                       _c.muted);
             else
                 _textC(kFontBody, W / 2, (int16_t)(ty + 16), "Kein Gerät in Reichweite", _c.muted);
@@ -5351,7 +5351,7 @@ class HubUi {
         const bool running = v.type != game::RoundType::Idle && v.phase == game::Phase::Open;
         const uint8_t k = (uint8_t)(_drop - 1);
         const char* foot = k == 3     ? "Gilt sofort. Nur Bauart V2 hat einen Summer; die "
-                                        "Lautstärke steht unter Alle Geräte."
+                                        "Lautstärke steht unter Alle bedienen."
                            : !running ? "Gilt ab der nächsten Runde, bis du es änderst."
                            : k == 1   ? "Die Zeit läuft ab jetzt."
                            : k == 0 && v.anonymous ? "Diese Runde bleibt anonym."
@@ -5883,7 +5883,7 @@ class HubUi {
     // who in reach is not in yet (#621). Returns the y after it.
     int16_t _loginLines(const HubView& v, int16_t y, bool battery) {
         char names[64], buf[80];
-        _textC(kFontSmall, W / 2, y, "Pfeiltaste drücken, dann dabei", _c.text2);
+        _textC(kFontSmall, W / 2, y, "Großen Knopf drücken, dann dabei", _c.text2);
         const bool low = battery && v.lowBattery;
         if (!_notIn(v, names, sizeof(names)) && !low) return y + 18;
         y += 18;
@@ -6657,7 +6657,7 @@ class HubUi {
                 ok                 ? name
                 : v.quizState == 1 ? "Katalog lädt"
                 : v.quizState == 3 ? "Keine Fragen"
-                : v.cardAtLaptop   ? "Karte am Laptop"
+                : v.cardAtLaptop   ? "SD-Karte am Laptop"
                                    : "Keine SD-Karte",
                 sizeof(buf));
         _fitText(kFontLabel, buf, w - 10 - 36);
@@ -6836,7 +6836,7 @@ class HubUi {
                        _c.muted);
                 return;
             }
-            _textL(kFontSmall, kPad, kBodyY + 120, "Gruppen sind Ordner in /gruppen auf der Karte,",
+            _textL(kFontSmall, kPad, kBodyY + 120, "Gruppen sind Ordner auf der SD-Karte,",
                    _c.muted);
             _textL(kFontSmall, kPad, kBodyY + 138, "zum Beispiel /gruppen/Schule/5A.", _c.muted);
             return;
@@ -7043,7 +7043,7 @@ class HubUi {
         if (v.groupSubs)
             why = "Erst die Untergruppen löschen.";
         else if (v.groupOwn)
-            why = "Gruppen mit eigenen Fragen löschst du am Rechner.";
+            why = "Mit eigenen Fragen nur am Laptop löschbar.";
         if (why || !v.sessListed) {
             if (why) _textL(kFontSmall, kPad, by - 8, why, _c.muted);
             _button(kPad, by, W - 2 * kPad, 44, "Gruppe löschen", Btn::Off, Act::Cmd);
@@ -7152,8 +7152,7 @@ class HubUi {
         if (_sessPage >= pages) _sessPage = pages - 1;
         // The hint; on the last page the older ones the hub does not list.
         if (v.sessTotal > v.sessCount && _sessPage + 1 == pages)
-            snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Rechner.",
-                     v.sessTotal - v.sessCount);
+            snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Laptop.", v.sessTotal - v.sessCount);
         else
             strlcpy(buf, "Der Papierkorb löscht nach Rückfrage.", sizeof(buf));
         _textL(kFontSmall, kPad, top - 8, buf, _c.muted);
@@ -7866,7 +7865,7 @@ class HubUi {
     int16_t _presence(const HubView& v, int16_t x, int16_t y, bool count, bool battery = true) {
         char buf[40];
         if (count) {
-            snprintf(buf, sizeof(buf), v.login ? "%u angemeldet" : "%u dabei", v.present);
+            snprintf(buf, sizeof(buf), "%u dabei", v.present);
             x += _textL(kFontSmall, x, y, buf, _c.text2) + 10;
         }
         uint16_t away = v.members > v.present ? v.members - v.present : 0;
@@ -8146,7 +8145,7 @@ class HubUi {
             _textL(kFontSmall, kPad + 44, y + 37, _stateText(d), _c.muted);
             _hit(0, y, W - kPad - 132, kRowStep, Act::Dev, i);
             bool reach = _reach(d);
-            _cmdButton(W - kPad - 124, y + 6, 124, 34, "Wieder Spieler:in",
+            _cmdButton(W - kPad - 124, y + 6, 124, 34, "Wieder mitspielen",
                        reach ? Btn::Secondary : Btn::Off,
                        _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Role, 0, d.mac));
             y += kRowStep;
@@ -8209,7 +8208,7 @@ class HubUi {
                 _pickFrame(cx, cy, rOut, on[j] == holder ? wide : thin, j * arc + gap / 2,
                            arc - gap, on[j]->mark);
         }
-        _textC(kFontSmall, W / 2, _tabY - 64, "Pfeile wählen, Mitte nimmt die Figur.", _c.muted);
+        _textC(kFontSmall, W / 2, _tabY - 64, "Kreuz wählt, Mitte nimmt die Figur.", _c.muted);
         _cmdButton(kPad, _tabY - 52, W - 2 * kPad, 44, "Fertig", Btn::Primary,
                    _cmd(HubCmd::Kind::RoundClose));
     }
@@ -8529,7 +8528,7 @@ class HubUi {
     // else the same again and Weiter.
     void _afterRound(const HubView& v, int16_t y) {
         if (v.console) {
-            _button(kPad, y, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
+            _button(kPad, y, 108, 48, "Sitzung", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::Session);
             _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
             return;
@@ -8821,23 +8820,22 @@ class HubUi {
                 _textL(kFontBody, kPad, kBodyY + 112, "Alle Fragen dieser Auswahl sind gespielt.",
                        _c.text2);
                 if (v.quizLevel == 0)
-                    _textL(kFontSmall, kPad, kBodyY + 134,
-                           "Im Kindermodus zählen nur Kinderfragen.", _c.muted);
-                _confirmButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Von vorn", Btn::Primary,
-                               _cmd(HubCmd::Kind::QuizReset, v.quizCat));
+                    _textL(kFontSmall, kPad, kBodyY + 134, "Bei Kinder zählen nur Kinderfragen.",
+                           _c.muted);
+                _confirmButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Fragen freigeben",
+                               Btn::Primary, _cmd(HubCmd::Kind::QuizReset, v.quizCat));
             } else {
                 snprintf(buf, sizeof(buf), "%u", v.present);
                 int16_t nx = kPad + _textL(kFontHuge, kPad - 2, kBodyY + 196, buf, _c.text) + 6;
-                _textL(kFontHead, nx, kBodyY + 160, v.login ? "angemeldet" : "dabei", _c.text);
+                _textL(kFontHead, nx, kBodyY + 160, "dabei", _c.text);
                 if (v.login)
-                    _textL(kFontSmall, nx, kBodyY + 184, "Pfeiltaste drücken, dann dabei",
-                           _c.muted);
+                    _textL(kFontSmall, nx, kBodyY + 184, "Wer mitspielt: Großer Knopf", _c.muted);
                 _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48,
                            v.quizNo ? "Nächste Frage" : "Erste Frage", Btn::Primary,
                            _cmd(HubCmd::Kind::QuizNext));
             }
             // Quiz beenden sits on the session sheet (owner, 2026-12-19).
-            _button(kPad, by, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
+            _button(kPad, by, 108, 48, "Sitzung", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::Session);
             return;
         }
@@ -8893,8 +8891,7 @@ class HubUi {
         if (next) _nextPreview(v, *v.nextQ, ny, by - 4);
         // The session sheet ends the quiz; Weiter asks the question shown
         // below, starts the flow's next step or goes back.
-        _button(kPad, by, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::Session);
+        _button(kPad, by, 108, 48, "Sitzung", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Session);
         _weiter(v, kPad + 116, by, W - 2 * kPad - 116, 48, Btn::Primary);
     }
 
@@ -8910,26 +8907,25 @@ class HubUi {
         _textL(kFontTitle, kPad, kBodyY + 60, buf, _c.text);
         if (v.quizEmpty) {
             _wrap(kFontSmall, kPad, kBodyY + 82, W - 2 * kPad, 17,
-                  v.quizLevel == 0 ? "Alle Fragen dieser Auswahl sind gespielt. Im Kindermodus "
+                  v.quizLevel == 0 ? "Alle Fragen dieser Auswahl sind gespielt. Bei Kinder "
                                      "zählen nur Kinderfragen."
                                    : "Alle Fragen dieser Auswahl sind gespielt.",
                   _c.text2);
-            _confirmButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Von vorn", Btn::Primary,
+            _confirmButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Fragen freigeben", Btn::Primary,
                            _cmd(HubCmd::Kind::QuizReset, v.quizCat));
         } else {
             _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48,
                        v.quizNo ? "Nächste Frage" : "Erste Frage", Btn::Primary,
                        _cmd(HubCmd::Kind::QuizNext));
         }
-        _button(kPad, by, 108, 48, "Übersicht", Btn::Secondary, Act::Sheet,
-                (uint8_t)Sheet::Session);
+        _button(kPad, by, 108, 48, "Sitzung", Btn::Secondary, Act::Sheet, (uint8_t)Sheet::Session);
         _colRight();
         _levelSwitch(v, kPad, kBodyY + 6, W - 2 * kPad, 26, kFontSmall);
         snprintf(buf, sizeof(buf), "%u", v.present);
         const int16_t base = _tabY - 16;
         const int16_t nx = kPad + _textL(kFontHuge, kPad - 2, base, buf, _c.text) + 6;
-        _textL(kFontHead, nx, base - 36, v.login ? "angemeldet" : "dabei", _c.text);
-        if (v.login) _textL(kFontSmall, nx, base - 12, "Pfeiltaste drücken, dann dabei", _c.muted);
+        _textL(kFontHead, nx, base - 36, "dabei", _c.text);
+        if (v.login) _textL(kFontSmall, nx, base - 12, "Wer mitspielt: Großer Knopf", _c.muted);
         _colLeft();
     }
 
@@ -9265,7 +9261,7 @@ class HubUi {
                 }
                 _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine SD-Karte im Hub.", _c.text2);
                 _textL(kFontSmall, kPad, kBodyY + 138 + dy,
-                       "Karte mit dem Ordner fragen einstecken,", _c.muted);
+                       "Eine mit dem Ordner fragen einstecken,", _c.muted);
                 _textL(kFontSmall, kPad, kBodyY + 156 + dy, "dann den Hub neu starten.", _c.muted);
                 return;
             case 1:
@@ -9274,11 +9270,12 @@ class HubUi {
                 _textL(kFontBody, kPad, kBodyY + 116 + dy, buf, _c.text2);
                 return;
             case 3:
-                _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine Fragen auf der Karte.", _c.text2);
+                _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine Fragen auf der SD-Karte.",
+                       _c.text2);
                 _textL(kFontSmall, kPad, kBodyY + 138 + dy, "Den Ordner fragen der Konsole auf die",
                        _c.muted);
                 _textL(kFontSmall, kPad, kBodyY + 156 + dy,
-                       "Karte kopieren, dann den Hub neu starten.", _c.muted);
+                       "SD-Karte kopieren, dann Hub neu starten.", _c.muted);
                 return;
             default:
                 break;
@@ -9565,7 +9562,7 @@ class HubUi {
     }
 
     // The device's way to the hub while the hub is the mesh's root:
-    // "direkt", "über Wal", "ohne Mesh"; false without a tree or when the
+    // "direkt", "über Wal", "kein Funkweg"; false without a tree or when the
     // tree does not know the device.
     bool _meshPath(const HubView& v, const HubDev& d, char* out, size_t len) const {
         if (!_mesh || !_mesh->isRoot()) return false;
@@ -9573,7 +9570,7 @@ class HubUi {
             const meshnet::Router::Node& n = _mesh->nodes()[i];
             if (!n.used || memcmp(n.mac, d.mac, 6) != 0) continue;
             if (_mesh->nodeLost(n, _now) || n.hops == meshnet::kNoHops) {
-                snprintf(out, len, "ohne Mesh");
+                snprintf(out, len, "kein Funkweg");
             } else if (memcmp(n.parent, _mesh->mac(), 6) == 0) {
                 snprintf(out, len, "direkt");
             } else if (const HubDev* p = v.anyByMac(n.parent)) {
@@ -9605,7 +9602,7 @@ class HubUi {
         if (!count) {
             if (_noKey(v)) {
                 _wrap(kFontBody, kPad, y + 40, W - 2 * kPad, 22,
-                      "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es unter Sitzung ein.",
+                      "Ohne Funknetz hört kein Gerät auf diesen Hub. Richte es in Jetzt ein.",
                       _c.muted);
                 return y;
             }
@@ -10410,10 +10407,10 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%u", d->channel);
             row("Kanal", buf);
             if (d->hops == 0xFF)
-                snprintf(buf, sizeof(buf), "ohne Mesh");
+                snprintf(buf, sizeof(buf), "kein Funkweg");
             else
                 snprintf(buf, sizeof(buf), "Stufe %u, %+d dBm", d->hops, d->txDbm);
-            row("Mesh", buf);
+            row("Funkweg", buf);
             snprintf(buf, sizeof(buf), d->errors ? "0x%04x" : "keine", d->errors);
             row("Fehler", buf);
         } else {
@@ -10458,7 +10455,7 @@ class HubUi {
 
     // Device > Mehr: its settings (owner, 2026-12-16: the fields of Alle
     // Geräte for one device, with what the device reports), details,
-    // updates, equipment and Netz abgeben.
+    // updates, equipment and Netz verlassen.
     static constexpr int16_t kDevLineY = kBodyY + 70, kDevLineH = 36;
     void _drawDevMore(const HubView& v) {
         const HubDev* d = _sel(v);
@@ -10507,15 +10504,15 @@ class HubUi {
             _tri(bx + gw - 18, y + 22, 1, 10, _c.text2);
         }
         if (reach)
-            _confirmButton(kPad + gw + 8, by + 52, gw, 44, "Netz abgeben", Btn::Secondary,
+            _confirmButton(kPad + gw + 8, by + 52, gw, 44, "Netz verlassen", Btn::Secondary,
                            _cmd(HubCmd::Kind::Device, (uint8_t)HubDevOp::Forget, 0, d->mac));
         else
-            _button(kPad + gw + 8, by + 52, gw, 44, "Netz abgeben", Btn::Off, Act::Cmd);
+            _button(kPad + gw + 8, by + 52, gw, 44, "Netz verlassen", Btn::Off, Act::Cmd);
         _wrap(kFontSmall, kPad, by + 124, W - 2 * kPad, 17,
               chgLock ? "Die Felder oben gelten nur für dieses Gerät. Das Ladeziel ändert sich "
                         "nach der Sitzung."
-                      : "Die Felder oben gelten nur für dieses Gerät. Unter Alle Geräte setzt du "
-                        "sie für alle.",
+                      : "Die Felder oben gelten nur für dieses Gerät. Unter Alle bedienen setzt "
+                        "du sie für alle.",
               _c.muted);
         _devList(v, *d);
     }
@@ -11835,7 +11832,7 @@ class HubUi {
             _textR(kFontSmall, W - kPad, y, buf, _c.accent);
         }
         _label(kPad, y, "ANALYSE");
-        static const char* kNames[3] = {"Baum", "Zeitlupe", "Stopp"};
+        static const char* kNames[3] = {"Baum", "Welle", "Stopp"};
         static const meshnet::TestMode kModes[3] = {
             meshnet::TestMode::Tree, meshnet::TestMode::Slow, meshnet::TestMode::Off};
         for (uint8_t i = 0; i < 3; i++) {
@@ -11867,7 +11864,7 @@ class HubUi {
                 }
             }
             int16_t tx = kPad;
-            snprintf(buf, sizeof(buf), "%u im Mesh", inMesh);
+            snprintf(buf, sizeof(buf), "%u im Netz", inMesh);
             tx += _textL(kFontBodyBold, tx, y, buf, _c.text) + 12;
             if (lost) {
                 snprintf(buf, sizeof(buf), "%u ohne", lost);
@@ -11877,8 +11874,8 @@ class HubUi {
             _textR(kFontSmall, W - kPad, y, buf, _c.muted);
         }
         _wrap(kFontSmall, kPad, y + 24, W - 2 * kPad, 18,
-              "Am Gerät zeigt der Ring die Stufe, die Säule den Empfang. Zeitlupe schickt eine "
-              "Welle.",
+              "Am Gerät zeigt der Ring die Stufe, die Säule den Empfang. Welle schickt ein "
+              "Licht durch das Netz.",
               _c.muted);
     }
 
@@ -12443,8 +12440,8 @@ class HubUi {
         // A device of another kit keeps its key until that kit gives it up
         // (owner, 2026-12-10, fleet op Forget).
         _wrap(kFontSmall, kPad, by - 64, W - 2 * kPad, 17,
-              "Ein Gerät aus einem anderen Netz gibt dort zuerst sein Netz ab: am Hub das "
-              "Gerät antippen, Netz abgeben. Dann nimmst du es unter Geräte, Alle Geräte auf.",
+              "Ein Gerät aus einem anderen Netz verlässt dort zuerst sein Netz: am Hub das "
+              "Gerät antippen, Netz verlassen. Dann nimmst du es unter Geräte, Alle Geräte auf.",
               _c.muted);
         const int16_t half = (W - 2 * kPad - 8) / 2;
         if (v.netRekeyS) {

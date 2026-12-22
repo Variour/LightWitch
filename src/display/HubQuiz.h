@@ -24,7 +24,7 @@ namespace display {
 // stays open); the played
 // lists of the level, the levels below and the levels above count, so a new
 // copy of the catalog keeps them and deleting a session frees its questions.
-// "Von vorn" frees the played questions of a category at the current level
+// "Fragen freigeben" frees the played questions of a category at the current level
 // only: vonvorn.txt in the level's folder holds, per question, how many
 // plays it forgives; a question asked again after that counts as played.
 class HubQuiz {
@@ -358,7 +358,7 @@ class HubQuiz {
         }
     };
     // How often the sessions that count here played each question, and the
-    // plays "Von vorn" forgave at this level (vonvorn.txt).
+    // plays "Fragen freigeben" forgave at this level (vonvorn.txt).
     Counts _plays, _freed;
     Question* _q = nullptr;      // offered
     Question* _asked = nullptr;  // asked (ask())
