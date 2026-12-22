@@ -1472,7 +1472,9 @@ class HubUi {
         if (c.kind == HubCmd::Kind::Call) return _say("ZURUF GESENDET");
         if (v.role == game::kHubRoleTutor && HubSync::forwards(c.kind)) {
             // A tutor hub's actions run on the main hub.
-            if (c.kind != HubCmd::Kind::Device || c.a != (uint8_t)HubDevOp::Identify)
+            // The Ablauf shows a change of its own in grey (#593).
+            if ((c.kind != HubCmd::Kind::Device || c.a != (uint8_t)HubDevOp::Identify) &&
+                !FlowIn::acts(c.kind))
                 _say("AN HAUPT-HUB");
             return;
         }
@@ -1668,6 +1670,7 @@ class HubUi {
                     _undoStep = v.plan[h.cmd.a];
                     _undoSet = v.planSet[h.cmd.a];
                     _undoAt = h.cmd.a;
+                    _undoId = h.cmd.mac[0];
                     _undoFrom = _now ? _now : 1;
                     _tlShift = -1;
                 } else if (h.cmd.kind == HubCmd::Kind::PlanMove ||
@@ -1676,21 +1679,25 @@ class HubUi {
                            h.cmd.kind == HubCmd::Kind::PlanGo) {
                     _undoFrom = 0;
                 }
-                // Früher and Später keep the step picked where it went, so
-                // it moves on with the next tap (owner, 2026-12-19).
-                if (h.cmd.kind == HubCmd::Kind::PlanMove && h.cmd.b < 2) {
-                    _planSel = h.cmd.b == 0 ? (uint8_t)(h.cmd.a - 1) : (uint8_t)(h.cmd.a + 1);
-                } else if (h.cmd.kind == HubCmd::Kind::PlanMove && h.cmd.b == 3) {
-                    _planSel = 0;  // Als Nächstes: picked where it went
-                    _tlShift = -1;
+                // Früher, Später and Als Nächstes keep the step picked where it
+                // went, so it moves on with the next tap (owner, 2026-12-19):
+                // _followPlan goes along by its id.
+                if (h.cmd.kind == HubCmd::Kind::PlanMove && h.cmd.b != 2) {
+                    if (h.cmd.b == 3) _tlShift = -1;
                 } else if (h.cmd.kind == HubCmd::Kind::PlanEdit) {
                     if (_sheet == Sheet::PlanPick) _closeSheet();
                     _planAt = kPlanEnd;
+                    _planAtId = 0;
                 } else if (h.cmd.kind == HubCmd::Kind::PlanAdd ||
                            h.cmd.kind == HubCmd::Kind::PlanMove ||
                            h.cmd.kind == HubCmd::Kind::PlanGo) {
                     _planSel = _pastSel = 0xFF;
                     if (_sheet == Sheet::PlanPick) _closeSheet();
+                    if (_sheet == Sheet::RoundPick) {
+                        // Tutor-Hub: a Zufallsfrage from "Aktion wählen".
+                        _closeSheet();
+                        _makeBig(Zone::Flow);
+                    }
                     // A new step goes to the end of the Zeitstrahl, or next
                     // to the Marke: show it.
                     if (h.cmd.kind == HubCmd::Kind::PlanAdd)
@@ -1698,9 +1705,12 @@ class HubUi {
                     // Rückgängig: the card back at its place, picked.
                     if (h.cmd.kind == HubCmd::Kind::PlanAdd && PlanAddArg::at(h.cmd.b) != 0xFF) {
                         _planSel = PlanAddArg::at(h.cmd.b);
+                        _planSelId = 0;
+                        _planNew = (uint8_t)(v.planCount + 1);
                         _tlShift = -1;
                     }
                     _planAt = kPlanEnd;
+                    _planAtId = 0;
                 }
                 // Whatever starts a round here makes Jetzt groß (owner,
                 // 2026-12-19): Stellen and Nochmal on Ablauf too. The
@@ -1910,6 +1920,8 @@ class HubUi {
                 return;
             case Act::PlanSel:
                 _planSel = _planSel == h.a ? 0xFF : h.a;
+                _planSelId = _planSel < v.planCount ? v.planId[_planSel] : 0;
+                _planNew = 0;
                 _pastSel = 0xFF;
                 return;
             case Act::PastSel:
@@ -1980,6 +1992,7 @@ class HubUi {
                 return;
             case Act::PlanOpen:
                 _planAt = h.a;
+                _planAtId = h.a < v.planCount ? v.planId[h.a] : 0;
                 _pSet = 0;
                 if (h.a < v.planCount) {
                     // Ändern: the sheet starts with the card as it is.
@@ -3601,6 +3614,7 @@ class HubUi {
         _fullView();
         _keepLast(v);
         _followRound(v);
+        _followPlan(v);
         _followPause(v);
         _followEnd(v);
         const bool sets = _inSettings();
@@ -3609,7 +3623,9 @@ class HubUi {
         const bool sheet = sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen ||
                            v.keyInDone || v.paused || v.resetting();
         _zonesOn = !sheet;
-        _playOn = _zonesOn && v.session && v.leads && !v.console && v.role != game::kHubRoleTutor;
+        // On a Tutor-Hub with the main hub's list (#593).
+        _playOn = _zonesOn && v.session && v.leads && !v.console &&
+                  (v.role != game::kHubRoleTutor || v.planShared);
         _keepFlash(v);
         for (uint8_t i = 0; i < HubView::kMaxDevs; i++) _devAtX[i] = -1;
         for (uint8_t i = 0; i < 6; i++) _ansX[i] = -1;
@@ -3878,6 +3894,35 @@ class HubUi {
         if (!runs) return;
         _roundSeen = v.round;
         _makeBig(Zone::Now);
+    }
+
+    // The card picked and the one its sheet changes stay the ones meant
+    // while the list changes, here or on a Tutor-Hub (#593): by their ids.
+    void _followPlan(const HubView& v) {
+        auto find = [&](uint8_t id) {
+            for (uint8_t i = 0; i < v.planCount; i++)
+                if (v.planId[i] == id) return i;
+            return (uint8_t)0xFF;
+        };
+        if (_planSel == 0xFF)
+            _planSelId = _planNew = 0;
+        else if (_planSelId)
+            _planSel = find(_planSelId);
+        else if (_planSel < v.planCount && v.planCount >= _planNew)
+            _planSelId = v.planId[_planSel];  // Rückgängig: back in the list
+        if (!_planAtId) return;
+        _planAt = find(_planAtId);
+        if (_planAt != 0xFF) return;
+        // Started or taken out meanwhile.
+        _planAtId = 0;
+        _planAt = kPlanEnd;
+        if (_sheet == Sheet::PlanPick) _closeSheet();
+    }
+    // Früher, Später, Entfernen, Als Nächstes for the card picked.
+    HubCmd _moveCmd(const HubView& v, uint8_t how) const {
+        HubCmd c = _cmd(HubCmd::Kind::PlanMove, _planSel, how);
+        c.mac[0] = v.planId[_planSel];
+        return c;
     }
 
     // The 2 px between the zones: darker than the darkest zone.
@@ -4285,8 +4330,12 @@ class HubUi {
         const int16_t ly = (int16_t)(top + (big ? 22 : low ? 12 : 14));
         _label(kPad, ly, "ABLAUF");
         if (big) _firstX = -1;
-        if (v.role == game::kHubRoleTutor) {
-            if (v.mainHeard)
+        const bool tutor = v.role == game::kHubRoleTutor;
+        if (tutor && !v.planShared) {
+            if (v.mainHeard && v.session && v.console)
+                snprintf(buf, sizeof(buf), "Den Ablauf führt der Laptop am Haupt-Hub %s.",
+                         v.mainName);
+            else if (v.mainHeard)
                 snprintf(buf, sizeof(buf), "Den Ablauf führt der Haupt-Hub %s.", v.mainName);
             else
                 strlcpy(buf, "Den Ablauf führt der Haupt-Hub. Gerade ist keiner in Reichweite.",
@@ -4321,6 +4370,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), quiz ? "noch %u, dann Zufallsquiz" : "noch %u", v.planCount);
         else
             strlcpy(buf, quiz ? "Zufallsquiz" : "", sizeof(buf));
+        const bool lost = _planNote(v, big, buf, sizeof(buf));
         // Schmal the Zeitstrahl starts right of Play, in Querformat it ends
         // left of Play. Querformat groß: the Zeitstrahl at the left, the
         // moves, adding and Play in a column at the right.
@@ -4330,7 +4380,9 @@ class HubUi {
                                      (side    ? kFlowSideW + kPad + 8
                                       : playR ? kPlayW + kPad + 6
                                               : 0));
-        _textR(kFontSmall, side ? (int16_t)(vw - 4) : (int16_t)(W - kPad), ly, buf, _c.muted);
+        const int16_t nx = side ? (int16_t)(vw - 4) : (int16_t)(W - kPad);
+        _fitText(kFontSmall, buf, (int16_t)(nx - kPad - 64));
+        _textR(kFontSmall, nx, ly, buf, lost ? _c.accent : _c.muted);
         const int16_t vx = _vx, vy = _vy, x0 = _v0x, y0 = _v0y, x1 = _v1x, y1 = _v1y;
         if (lx || side || playR)
             _view((int16_t)(vx + lx), vy, x0 > vx + lx ? x0 : (int16_t)(vx + lx), y0,
@@ -4350,7 +4402,7 @@ class HubUi {
         const bool plus = big && v.leads && v.planCount < HubView::kPlanMax;
         tl.plusW = plus ? 32 : 0;
         // Rückgängig where the card left (owner, 2026-12-19).
-        const bool undo = big && v.leads && _undoOn() && v.planCount < HubView::kPlanMax;
+        const bool undo = big && v.leads && _undoOn(v) && v.planCount < HubView::kPlanMax;
         tl.gapAt = undo ? (_undoAt < steps ? _undoAt : steps) : 0xFF;
         tl.gapW = undo ? 96 : 0;
         int16_t sh = big && _tlShift >= 0 ? tl.clamp(_tlShift) : tl.anchor();
@@ -4444,14 +4496,14 @@ class HubUi {
             static const char* const kMoves[3] = {"Früher", "Später", "Entfernen"};
             const int16_t bw = (int16_t)((W - 2 * kPad - 2 * gap) / 3);
             for (uint8_t k = 0; k < 3; k++) {
-                const bool on = k == 2 || (k == 0 ? _planSel > 0 : _planSel + 1 < v.planCount);
+                const bool on = v.planId[_planSel] &&
+                                (k == 2 || (k == 0 ? _planSel > 0 : _planSel + 1 < v.planCount));
                 _cmdButton((int16_t)(kPad + k * (bw + gap)), by, bw, bh, kMoves[k],
-                           on ? Btn::Secondary : Btn::Off,
-                           _cmd(HubCmd::Kind::PlanMove, _planSel, k));
+                           on ? Btn::Secondary : Btn::Off, _moveCmd(v, k));
             }
             // Als Nächstes and Ändern (owner, 2026-12-19).
             _cmdButton(cx, ry, half2, 44, "Als Nächstes", _planSel ? Btn::Secondary : Btn::Off,
-                       _cmd(HubCmd::Kind::PlanMove, _planSel, 3));
+                       _moveCmd(v, 3));
             _button((int16_t)(cx + half2 + gap), ry, (int16_t)(rw - half2 - gap), 44, "Ändern",
                     Btn::Secondary, Act::PlanOpen, _planSel);
             if (_playOn) _drawPlay();
@@ -4501,15 +4553,15 @@ class HubUi {
         if (_planSel < v.planCount) {
             static const char* const kMoves[3] = {"Früher", "Später", "Entfernen"};
             for (uint8_t k = 0; k < 3; k++) {
-                const bool on = k == 2 || (k == 0 ? _planSel > 0 : _planSel + 1 < v.planCount);
+                const bool on = v.planId[_planSel] &&
+                                (k == 2 || (k == 0 ? _planSel > 0 : _planSel + 1 < v.planCount));
                 _cmdButton((int16_t)(cx + (k % 2) * (half + gap)), k < 2 ? r1 : r2, half, bh,
-                           kMoves[k], on ? Btn::Secondary : Btn::Off,
-                           _cmd(HubCmd::Kind::PlanMove, _planSel, k));
+                           kMoves[k], on ? Btn::Secondary : Btn::Off, _moveCmd(v, k));
             }
             _button((int16_t)(cx + half + gap), r2, half, bh, "Ändern", Btn::Secondary,
                     Act::PlanOpen, _planSel);
             _cmdButton(cx, r3, cw, bh, "Als Nächstes", _planSel ? Btn::Secondary : Btn::Off,
-                       _cmd(HubCmd::Kind::PlanMove, _planSel, 3));
+                       _moveCmd(v, 3));
         } else if (_pastSel < pastN) {
             const PastRound& p = v.past[_pastSel];
             _pastWords(v, p, cx, r1, cw, bh);
@@ -4526,6 +4578,24 @@ class HubUi {
         }
         if (_playOn) _drawPlay(kFlowSideW);
     }
+
+    // At the right of "ABLAUF" in place of the count (#593): the main hub does
+    // not answer (true), a change waits for it, or who changed the card
+    // picked last on another hub.
+    bool _planNote(const HubView& v, bool big, char* out, size_t len) const {
+        const char* main = v.mainName[0] ? v.mainName : "Haupt-Hub";
+        if (v.planLost) return snprintf(out, len, "%s antwortet nicht", main), true;
+        if (v.planGrey) return snprintf(out, len, "wartet auf %s", main), false;
+        if (!big || _planSel >= v.planCount) return false;
+        const uint16_t by = v.planBy[_planSel];
+        const char* who = !by && v.role == game::kHubRoleTutor ? main : nullptr;
+        for (uint8_t i = 0; by && !who && i < v.hubCount; i++)
+            if (flowHub(v.hubs[i].mac) == by) who = v.hubs[i].name;
+        if (who) snprintf(out, len, "zuletzt %s", who);
+        return false;
+    }
+    // The main hub has not answered for this card yet.
+    static bool _waits(const HubView& v, uint8_t i) { return i < 16 && ((v.planGrey >> i) & 1); }
 
     // A card's own settings in words: "anonym, 30 s, nur Hub".
     static void _setWords(uint8_t set, char* out, size_t len) {
@@ -4714,15 +4784,17 @@ class HubUi {
             _firstH = h;
             strlcpy(_firstName, l1, sizeof(_firstName));
         }
-        const uint16_t ink = j == 0 ? _c.text : _c.text2;
+        const bool waits = _waits(v, j);
+        const uint16_t ink = waits ? _c.grey : j == 0 ? _c.text : _c.text2;
         const int16_t gx = (int16_t)(x + (big ? 18 : 14)), gy = (int16_t)(y + (big ? 20 : 15));
         _kindGlyph(random ? kHubPlanRandom : v.plan[j], gx, gy, ink, down ? _c.line : _c.panel);
         const int16_t tx = (int16_t)(gx + (big ? 18 : 14)), tw = (int16_t)(x + w - 6 - tx);
         _fitText(big ? kFontBodyBold : kFontLabel, l1, tw);
-        _textL(big ? kFontBodyBold : kFontLabel, tx, (int16_t)(gy + (big ? 6 : 5)), l1, _c.text);
+        _textL(big ? kFontBodyBold : kFontLabel, tx, (int16_t)(gy + (big ? 6 : 5)), l1,
+               waits ? _c.grey : _c.text);
         _fitText(kFontSmall, l2, w - (big ? 20 : 12));
         _textL(kFontSmall, (int16_t)(x + (big ? 10 : 6)), (int16_t)(y + (big ? 48 : 38)), l2,
-               _c.text2);
+               waits ? _c.grey : _c.text2);
         // The card's own settings (owner, 2026-12-19): named in the accent,
         // schmal a dot.
         const uint8_t set = v.planCount ? v.planSet[j] : 0;
@@ -4731,7 +4803,8 @@ class HubUi {
             char sw[40];
             _setWords(set, sw, sizeof(sw));
             _fitText(kFontSmall, sw, w - 20);
-            _textL(kFontSmall, (int16_t)(x + 10), (int16_t)(y + 65), sw, _c.accent);
+            _textL(kFontSmall, (int16_t)(x + 10), (int16_t)(y + 65), sw,
+                   waits ? _c.grey : _c.accent);
             qShift = 16;
         } else if (set) {
             _disc((int16_t)(x + w - 7), (int16_t)(y + 7), 3, _c.accent);
@@ -4740,6 +4813,9 @@ class HubUi {
         if (!big || j != 0) return;
         // The question of a Zufallsfrage, then Überspringen and Stellen.
         const int16_t qy = (int16_t)(y + 56 + qShift), by = (int16_t)(y + h - 38), bh = 32;
+        // A Tutor-Hub gets the text when it is asked for (#593).
+        const bool ask =
+            v.role == game::kHubRoleTutor && v.nextQ && !v.operating && !waits && v.offerText == 0;
         if (random) {
             // All in the room above the buttons (Querformat's cards are lower).
             static const AaFont* const kQ[1] = {&kFontSmall};
@@ -4748,9 +4824,14 @@ class HubUi {
             if (v.nextQ && v.operating)
                 _textBox("Die Frage zeigt der Hub, sobald sie läuft.", (int16_t)(x + 10), qy,
                          (int16_t)(w - 20), qh, _c.text2, false, kQ, kQH, 1);
+            else if (v.role == game::kHubRoleTutor && v.nextQ && v.offerText != 2)
+                _textBox(waits              ? "Der Haupt-Hub zieht die nächste."
+                         : v.offerText == 1 ? "Der Haupt-Hub schickt die Frage."
+                                            : "Die Frage steht am Haupt-Hub.",
+                         (int16_t)(x + 10), qy, (int16_t)(w - 20), qh, _c.muted, false, kQ, kQH, 1);
             else if (v.nextQ)
-                _textBox(v.nextQ->question, (int16_t)(x + 10), qy, (int16_t)(w - 20), qh, _c.text2,
-                         false, kQ, kQH, 1);
+                _textBox(v.nextQ->question, (int16_t)(x + 10), qy, (int16_t)(w - 20), qh,
+                         waits ? _c.grey : _c.text2, false, kQ, kQH, 1);
             else
                 _textBox(v.quizEmpty ? _noQuestion(v)
                                      : "Der Hub zieht die Frage, wenn die Runde zu ist.",
@@ -4761,8 +4842,14 @@ class HubUi {
         const PresenterDo pd = v.planCount ? PresenterDo::PlanGo : PresenterDo::Offer;
         int16_t sx = (int16_t)(x + 6), sw = (int16_t)(w - 12);
         if (_playOn) {
+            if (ask) {
+                _cmdButton(sx, by, 80, bh, "Ansehen", Btn::Secondary, _cmd(HubCmd::Kind::FlowAsk));
+                sx = (int16_t)(sx + 86);
+                sw = (int16_t)(sw - 86);
+            }
             if (random)
-                _cmdButton(sx, by, sw, bh, "Überspringen", v.nextQ ? Btn::Secondary : Btn::Off,
+                _cmdButton(sx, by, sw, bh, "Überspringen",
+                           v.nextQ && !waits ? Btn::Secondary : Btn::Off,
                            _cmd(HubCmd::Kind::QuizSkip));
             return;
         }
@@ -5457,21 +5544,32 @@ class HubUi {
     // 1 Stimme.
     uint8_t _qAnswers = 4, _qRight = 1, _qVotes = 1;
     uint8_t _planSel = 0xFF;  // Regie: the flow's row with Früher, Später, Entfernen
+    // Its id (HubView::planId); after Rückgängig 0 until the list has
+    // _planNew cards again.
+    uint8_t _planSelId = 0, _planNew = 0;
     // Rückgängig after Entfernen (owner, 2026-12-19): the card that left
     // and its place, for kUndoMs.
     static constexpr uint32_t kUndoMs = 5000;
-    uint8_t _undoStep = 0, _undoSet = 0, _undoAt = 0;
+    uint8_t _undoStep = 0, _undoSet = 0, _undoAt = 0, _undoId = 0;
     uint32_t _undoFrom = 0;
-    bool _undoOn() const { return _undoFrom && _now - _undoFrom < kUndoMs; }
+    // Once it is out: a Tutor-Hub keeps it in grey until then.
+    bool _undoOn(const HubView& v) const {
+        for (uint8_t i = 0; i < v.planCount; i++)
+            if (v.planId[i] == _undoId) return false;
+        return _undoFrom && _now - _undoFrom < kUndoMs;
+    }
     uint8_t _pastSel = 0xFF;  // a past round picked in Ablauf groß: Nochmal
     // The card sheet: a new card at the end, as the next one, or Ändern of
     // card _planAt; _pSet its Zeit, Anonym and Auflösung (PlanSet).
     static constexpr uint8_t kPlanEnd = 0xFE, kPlanFront = 0xFD;
-    uint8_t _planAt = kPlanEnd;
+    uint8_t _planAt = kPlanEnd, _planAtId = 0;
     uint8_t _pSet = 0;
     HubCmd _planCmd(uint8_t step) const {
-        if (_planAt < HubView::kPlanMax)
-            return _cmd(HubCmd::Kind::PlanEdit, step, (uint16_t)(_planAt | (_pSet << 8)));
+        if (_planAt < HubView::kPlanMax) {
+            HubCmd c = _cmd(HubCmd::Kind::PlanEdit, step, (uint16_t)(_planAt | (_pSet << 8)));
+            c.mac[0] = _planAtId;
+            return c;
+        }
         return _cmd(HubCmd::Kind::PlanAdd, step,
                     (uint16_t)((_planAt == kPlanFront ? 1 : 0) | (_pSet << 8)));
     }
@@ -6179,7 +6277,12 @@ class HubUi {
         const int16_t lw = stack ? w : 146, lh = stack ? (int16_t)(h / 2) : h;
         const int16_t cx = stack ? x : (int16_t)(x + lw), cy = stack ? (int16_t)(y + lh) : y,
                       cw = (int16_t)(x + w - cx), ch = (int16_t)(y + h - cy);
-        const bool ok = v.quizState == 2 && !v.console;
+        // On a Tutor-Hub it goes into the Ablauf as the next card (#593); the
+        // Kategorien are the main hub's.
+        const bool tutor = v.role == game::kHubRoleTutor;
+        const bool known = !tutor || v.planShared;
+        const bool ok =
+            v.quizState == 2 && !v.console && known && (!tutor || v.planCount < HubView::kPlanMax);
         const bool down = ok && _pressed(x, y, lw, lh);
         _frame->fillRoundRect(x, y, w, h, kRadius, _c.panel);
         _frame->fillRoundRect(x, y, lw, lh, kRadius, down ? _c.line2 : _c.line);
@@ -6190,24 +6293,31 @@ class HubUi {
         const uint16_t ink = ok ? _c.text : _c.grey;
         _kindGlyph(kHubPlanRandom, x + 20, y + lh / 2, ink, down ? _c.line2 : _c.line);
         _textL(kFontLabel, x + 38, y + lh / 2 - 1, "Zufallsfrage", ink);
-        _textL(kFontSmall, x + 38, y + lh / 2 + 15, "aus dem Katalog", ok ? _c.text2 : _c.grey);
+        _textL(kFontSmall, x + 38, y + lh / 2 + 15,
+               tutor && !add ? "als Nächstes" : "aus dem Katalog", ok ? _c.text2 : _c.grey);
         char cat[40];
         const char* name = v.quizAll.name;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
-        strlcpy(cat, v.quizState == 2 ? (name && name[0] ? name : "Alle Kategorien") : _noQuiz(v),
+        strlcpy(cat,
+                !known             ? "nur am Haupt-Hub"
+                : v.quizState == 2 ? (name && name[0] ? name : "Alle Kategorien")
+                                   : _noQuiz(v),
                 sizeof(cat));
-        _fitText(kFontLabel, cat, cw - 10 - 40);
-        _textL(kFontLabel, cx + 10, cy + ch / 2 - 2, cat, _c.text);
-        if (v.quizState == 2)
+        _fitText(kFontLabel, cat, cw - 10 - (tutor ? 8 : 40));
+        _textL(kFontLabel, cx + 10, cy + ch / 2 - (known ? 2 : -5), cat, _c.text);
+        if (known && v.quizState == 2)
             _textL(kFontSmall, cx + 10, cy + ch / 2 + 14, quizLevelName(v.quizLevel), _c.accent);
-        _rowButton(x + w - 5, cy + ch / 2, RowIcon::Pencil, false);
+        if (!tutor) _rowButton(x + w - 5, cy + ch / 2, RowIcon::Pencil, false);
         if (ok) {
             Hit* hh = _hit(x, y, lw, lh, Act::Cmd);
             if (hh)
-                hh->cmd = add ? _planCmd(kHubPlanRandom) : _cmd(HubCmd::Kind::QuizStart, v.quizCat);
+                hh->cmd =
+                    add     ? _planCmd(kHubPlanRandom)
+                    : tutor ? _cmd(HubCmd::Kind::PlanAdd, kHubPlanRandom, PlanAddArg::make(0, true))
+                            : _cmd(HubCmd::Kind::QuizStart, v.quizCat);
         }
-        _hit(cx, cy, cw, ch, Act::Sheet, (uint8_t)Sheet::Quiz);
+        if (!tutor) _hit(cx, cy, cw, ch, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
 
     // The Kategorien over the page, below the settings line; a start closes
@@ -6398,6 +6508,11 @@ class HubUi {
     // "Weiter" with the flow's first step beside it in small type.
     void _nextButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h,
                      const char* label, const HubCmd& c) {
+        if (_waits(v, 0)) {
+            // The main hub has not answered for this card yet (#593).
+            _button(x, y, w, h, label, Btn::Off, Act::Cmd);
+            return;
+        }
         // With Play in Ablauf an option in Jetzt, in its frame.
         const bool quiet = _playHas(c);
         const int16_t tagR = _tagR;
@@ -6633,6 +6748,15 @@ class HubUi {
             _nextButton(v, kPad + 116, by, W - 2 * kPad - 116, 48, "Weiter",
                         _cmd(HubCmd::Kind::PlanGo));
             _buzzTag(v, PresenterDo::PlanGo, kPad + 116, by, W - 2 * kPad - 116, 48);
+        } else if (v.quizOn && !v.quizOnce) {
+            // A Tutor-Hub in the main hub's Zufallsquiz: its next question.
+            _button(kPad, by, 108, 48, "Aktion", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::RoundPick);
+            _tagRoom(v, PresenterDo::Offer);
+            _cmdButton(kPad + 116, by, W - 2 * kPad - 116, 48, "Frage stellen",
+                       v.nextQ && !_waits(v, 0) ? Btn::Primary : Btn::Off,
+                       _cmd(HubCmd::Kind::QuizNext));
+            _buzzTag(v, PresenterDo::Offer, kPad + 116, by, W - 2 * kPad - 116, 48);
         } else {
             _button(kPad, by, W - 2 * kPad, 48, "Aktion wählen", Btn::Primary, Act::Sheet,
                     (uint8_t)Sheet::RoundPick);
@@ -6923,7 +7047,8 @@ class HubUi {
         int16_t ay = top + (tight ? 26 : 30);
         // The fields are buttons where a tap sets the right answer (owner,
         // 2026-12-17); due: the answer is missing, the fields lead on.
-        const bool tappable = !vote && (closed || _marks(v));
+        // The catalog resolves a Zufallsfrage by itself (a Tutor-Hub).
+        const bool tappable = !vote && (closed || _marks(v)) && (resolved || !v.quizAsking);
         // Due until one is marked (game::marksResolve); more can follow.
         const bool due = tappable && v.leads && !resolved && !game::marksResolve(v.marks);
         if (v.closesIn) {
@@ -7120,7 +7245,7 @@ class HubUi {
         }
         // A tap towards an answer marks it (open) or resolves with it
         // (closed); an Abstimmung has no right answer.
-        if (!vote && (closed || _marks(v))) {
+        if (tappable) {
             const bool sides = has[1] || has[3];
             for (uint8_t d = 0; d < 4; d++) {
                 if (!has[d]) continue;
@@ -7245,7 +7370,7 @@ class HubUi {
             // (owner, 2026-12-15: mixed).
             if (v.practice) return _drawPractice(v);
             if (v.meetAsking && v.roundQ) return _drawMeetRound(v);
-            if (v.quizOn && v.quizAsking) return _drawQuiz(v);
+            if (v.quizAsking && v.quizQ) return _drawQuiz(v);
             if ((v.type == game::RoundType::Choice || v.type == game::RoundType::Votes) &&
                 !v.raise && v.phase != game::Phase::Announced)
                 return _choiceRound(v);
@@ -7254,7 +7379,9 @@ class HubUi {
         if (v.console) return _laptopPage(v);
         // Between two questions of the quiz the next one, unless the flow
         // has a round of the hub's own first.
-        if (v.quizOn && !v.quizOnce && (!v.planCount || v.plan[0] == kHubPlanRandom))
+        // On a Tutor-Hub Ablauf shows it.
+        if (v.quizOn && !v.quizOnce && (!v.planCount || v.plan[0] == kHubPlanRandom) &&
+            v.role != game::kHubRoleTutor)
             return _drawQuiz(v);
         _waitPage(v);
     }
@@ -7275,18 +7402,20 @@ class HubUi {
     // The allowed categories and their level under "+ Zufallsfrage"; the
     // pencil changes them.
     void _catBox(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
-        const bool ok = v.quizState == 2;
-        const bool down = ok && _pressed(x, y, w, h);
+        // A Tutor-Hub names them; the main hub changes them.
+        const bool ok = v.quizState == 2, tutor = v.role == game::kHubRoleTutor;
+        const bool down = ok && !tutor && _pressed(x, y, w, h);
         _frame->fillRoundRect(x, y, w, h, kRadius, down ? _c.line : _c.panel);
         char buf[48];
         const char* name = "Alle Kategorien";
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
         strlcpy(buf, ok ? name : _noQuiz(v), sizeof(buf));
-        _fitText(kFontLabel, buf, w - 10 - 36);
+        _fitText(kFontLabel, buf, w - 10 - (tutor ? 8 : 36));
         _textL(kFontLabel, x + 8, y + h / 2 - 3, buf, ok ? _c.text : _c.muted);
         if (!ok) return;
         _textL(kFontSmall, x + 8, y + h - 8, quizLevelName(v.quizLevel), _c.accent);
+        if (tutor) return;
         _rowButton(x + w - 4, y + h / 2, RowIcon::Pencil, down);
         _hit(x, y, w, h, Act::Sheet, (uint8_t)Sheet::Quiz);
     }
@@ -9690,7 +9819,11 @@ class HubUi {
             return;
         }
         const int16_t half = (W - 2 * kPad - 8) / 2;
-        _cmdButton(kPad, by, half, 48, "Runde schließen", Btn::Primary,
+        // What the main hub does with it: a Zufallsfrage and a marked answer
+        // resolve.
+        const bool resolves =
+            v.quizAsking || (_marks(v) && v.roundQuiz && game::marksResolve(v.marks));
+        _cmdButton(kPad, by, half, 48, resolves ? "Auflösen" : "Runde schließen", Btn::Primary,
                    _cmd(HubCmd::Kind::RoundClose));
         _missingButton(v, kPad + half + 8, by, half, 48);
     }
@@ -9736,16 +9869,22 @@ class HubUi {
             _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
             return;
         }
-        _againButton(v, kPad, y, 108, 48);
+        // A Zufallsfrage does not come again (a Tutor-Hub).
+        if (v.quizAsking)
+            _button(kPad, y, 108, 48, "Sitzung", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Session);
+        else
+            _againButton(v, kPad, y, 108, 48);
         // A Quizfrage closed without its right answer: the fields lead on,
         // going on without one is an option.
         const bool need = v.leads && v.roundQuiz && v.type == game::RoundType::Choice && !v.rights;
-        // Closed with answers marked: they resolve.
-        if (need && game::marksResolve(v.marks)) {
+        // Closed with answers marked, or a Zufallsfrage (a Tutor-Hub): they
+        // resolve.
+        if (need && (game::marksResolve(v.marks) || v.quizAsking)) {
             _tagRoom(v, PresenterDo::Close);
             _cmdButton(kPad + 116, y, W - 2 * kPad - 116, 48,
-                       _resolvesHere(v) ? "Auflösen, nur am Hub" : "Auflösen", Btn::Primary,
-                       _cmd(HubCmd::Kind::RoundClose));
+                       _resolvesHere(v) && !v.quizAsking ? "Auflösen, nur am Hub" : "Auflösen",
+                       Btn::Primary, _cmd(HubCmd::Kind::RoundClose));
             _buzzTag(v, PresenterDo::Close, kPad + 116, y, W - 2 * kPad - 116, 48);
             return;
         }

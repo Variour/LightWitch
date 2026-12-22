@@ -228,16 +228,45 @@ fields. The hub then keeps the last values it heard from the device.
 (parent changes, 8 bits) and `failed` (sends without an ACK, 16 bits); both
 counters run on past their end.
 
+### HubSync kinds
+
+`kind` of a `HubSync` frame (type 66), `HubSyncKind` in
+`src/game/GameFrames.h`. A hub leaves a kind it does not know. From kind 6 on
+a device passes later kinds on in the mesh; a device of 1.0 passes on 1-5.
+
+| Kind | Name | Direction | PR |
+|---|---|---|---|
+| 1 | announce | every hub | #541 |
+| 2 | state | main hub | #541 |
+| 3 | members | main hub | #541 |
+| 4 | text: the question of the running round | main hub | #541 |
+| 5 | action | Tutor-Hub to main hub | #541 |
+| 6 | Ablauf of the main hub's own session | main hub | #593 |
+
+Kind 6 has a `part` behind the head:
+
+| Part | Content | Bytes | Sent |
+|---|---|---|---|
+| 0 | the whole list: 5 bytes per card (id, step, settings, the hub that changed it last), up to 24 cards, the last action taken from up to four Tutor-Hubs, the Kategorie and level, `offer` as the name of the question offered next | 48-168 | three times after a change, then every 6 s |
+| 1 | one word: the name of the Kategorie or the category of the question offered next | up to 74 | once after a change, then every 12 s |
+| 2 | a part of the text of the question offered next | up to 205 | after `FlowAsk` only |
+
+A main hub sends kind 6 in its own session and while it hears a Tutor-Hub. A
+Tutor-Hub that has not received it leaves the Ablauf to the main hub, as
+with a main hub of 1.0.
+
 ### Actions of a Tutor-Hub
 
 `cmd` of a `HubSync` action is a value of `HubCmd::Kind`
 (`src/display/HubView.h`), numbered in the order of that list. A main hub
 drops a value it does not know. New values go behind the last one below 128
-and into this table; 78 is the next free one.
+and into this table; 79 is the next free one.
 
 | Value | Name | Travels to the main hub | PR |
 |---|---|---|---|
 | 0-70 | up to `PlanEdit`, as in 1.0 | see `HubSync::forwards` | |
+| 55 | `QuizSkip` (`b`: the `offer` it means) | yes, once the main hub sent its Ablauf | #593 |
+| 65-67, 70 | `PlanAdd`, `PlanMove`, `PlanGo`, `PlanEdit` (`mac[0]`: the id of the card, for `PlanAdd` the card it goes before; 0 = none) | yes, once the main hub sent its Ablauf | #593 |
 | 71 | `Pause` | yes | |
 | 72 | `Share` | yes | #664 |
 | 73 | `VerdictBack` | yes | #589 |
@@ -245,6 +274,7 @@ and into this table; 78 is the next free one.
 | 75 | `PastVerdict` | yes | #589 |
 | 76 | `PastStrike` | yes | #589 |
 | 77 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
+| 78 | `FlowAsk` (`b`: the `offer` it means): send the text of the Zufallsfrage offered next | yes, once the main hub sent its Ablauf | #593 |
 | 128-255 | a hub's own, such as its WLAN, its SD card and from 160 the Proberunde and the Kennenlernfragen | no | |
 
 `RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or

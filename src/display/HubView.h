@@ -499,6 +499,19 @@ struct HubView {
     // wie vorher; owner, 2026-12-19).
     uint8_t planSet[kPlanMax] = {};
     uint8_t planCount = 0;
+    // Each card's id while it is in the flow (HubFlow.h Flow::id) and the
+    // hub that changed it last: 0 the main hub, else flowHub, kFlowBySelf
+    // for the hub that shows it (#593).
+    uint8_t planId[kPlanMax] = {};
+    uint16_t planBy[kPlanMax] = {};
+    // Tutor-Hub (#593, HubFlowSync.h): the main hub sent its flow, it shows
+    // and changes here; a bit per card the main hub has not answered for
+    // yet; it did not answer and the change is taken back. offerText: the
+    // text of nextQ, 0 on request, 1 asked for, 2 there.
+    bool planShared = false;
+    uint16_t planGrey = 0;
+    bool planLost = false;
+    uint8_t offerText = 0;
     // The settings line fields the card of the running round changed
     // (PlanSet::kAnon | kTime | kReveal), marked while the round shows.
     uint8_t setHi = 0;
@@ -955,9 +968,11 @@ struct HubCmd {
         KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
         CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
         PowerOff,      // PWR held through the countdown: this hub switches itself off
-        QuizSkip,      // Regie: another question offered in place of the one offered
-        QuizCat,       // Regie: a: category id the next questions come from
-        QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
+        // Regie: another question offered in place of the one offered. b from
+        // a Tutor-Hub: the one it saw (flowOffer), another one stays.
+        QuizSkip,
+        QuizCat,    // Regie: a: category id the next questions come from
+        QuizBonus,  // a: Bonus category id, b: 1 switch on, 0 off (#592)
         // #573: mac; a: 0 Teilnehmer, 1 Bediener, 2 Presenter (HubDevOp::Role)
         PlayerRole,
         Kid,      // mac; a: 1 a kid plays, 0 not (#573)
@@ -979,7 +994,10 @@ struct HubCmd {
         // kHubQuiz | kHubMulti | kHubVotes; b: bit 0 as the next step (else
         // to the end), bits 1-4 one more than the place to put it back at
         // (Rückgängig), bits 8-15 the card's settings (HubFlow.h PlanSet,
-        // PlanAddArg).
+        // PlanAddArg). mac of the flow's commands (#593): mac[0] the id of
+        // the card meant (HubView::planId; it wins over the place, 0 = by
+        // place), here of the card it goes before; mac[1], mac[2] the
+        // Tutor-Hub that sent it (HubFlow.h flowHub).
         PlanAdd,
         // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it, 3
         // to the front (Als Nächstes)
@@ -1011,6 +1029,9 @@ struct HubCmd {
         // reading aloud), 1 Offen lassen (it does not close by itself though
         // everybody has answered).
         RoundClock = 77,
+        // Tutor-Hub: the text of the Zufallsfrage offered next (#593), b: the
+        // one it means (flowOffer).
+        FlowAsk = 78,
         // From 128: each hub's own, never on the radio.
         // The WiFi for updates (#585): a: WlanAct, b: its argument.
         Wlan = 128,

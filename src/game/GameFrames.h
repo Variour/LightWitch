@@ -711,6 +711,7 @@ enum class HubSyncKind : uint8_t {
     Members = 3,   // main hub in its session: a page of the members
     Text = 4,      // main hub in its session: a part of the round's question
     Request = 5,   // tutor hub -> main hub: an action of its touch screen
+    Flow = 6,      // main hub in its own session: its Ablauf (#593)
 };
 static constexpr uint8_t kHubRoleMain = 0;
 static constexpr uint8_t kHubRoleTutor = 1;
@@ -941,6 +942,75 @@ struct __attribute__((packed)) HubRequestMsg {
 };
 static_assert(sizeof(HubRequestMsg) == 35, "HubRequestMsg layout");
 
+// The Ablauf of the main hub's own session for its Tutor-Hubs (#593), in
+// three parts (HubFlowHead part). Sent when it changes, repeated slowly.
+enum class HubFlowPart : uint8_t {
+    List = 0,      // every step in order (HubFlowMsg)
+    Word = 1,      // one word of the list (HubFlowWordMsg)
+    Question = 2,  // a part of the question offered next, once a Tutor-Hub
+                   // asked for it (HubFlowTextMsg)
+};
+struct __attribute__((packed)) HubFlowHead {
+    HubSyncHead s;
+    uint8_t part;  // HubFlowPart
+};
+// A step: its id, what it is and its settings (display::Flow).
+struct __attribute__((packed)) HubFlowStep {
+    uint8_t id;
+    uint8_t step;
+    uint8_t set;
+    uint16_t by;  // display::flowHub of the Tutor-Hub that changed it last, 0 = the main hub
+};
+// The last action of a Tutor-Hub the main hub took up for the Ablauf.
+struct __attribute__((packed)) HubFlowAck {
+    uint16_t hub;  // display::flowHub, 0 = none
+    uint16_t seq;  // HubRequestMsg seq
+};
+static constexpr uint8_t kHubFlowSteps = 24;
+static constexpr uint8_t kHubFlowAcks = 4;
+struct __attribute__((packed)) HubFlowMsg {
+    HubFlowHead f;
+    uint8_t flags;    // kHubFlow*
+    uint8_t catalog;  // bits 0-1 HubQuiz::State, bits 2-4 the level
+    uint8_t cat;      // the allowed Kategorie, 0xFF = every one
+    uint16_t open;    // questions of it not played yet
+    uint16_t offer;   // names the question offered next, 0 = none
+    uint8_t max;      // steps the list takes
+    uint8_t count;    // steps in step
+    uint8_t each;     // bytes per step; a later version appends to each
+    HubFlowAck ack[kHubFlowAcks];
+    HubFlowStep step[kHubFlowSteps];
+};
+static constexpr uint8_t kHubFlowQuiz = 1 << 0;   // a Zufallsquiz goes on after the steps
+static constexpr uint8_t kHubFlowEmpty = 1 << 1;  // no question left for it
+static constexpr size_t kHubFlowHeadLen = offsetof(HubFlowMsg, step);
+static_assert(kHubFlowHeadLen == 48 && sizeof(HubFlowStep) == 5, "HubFlowMsg layout");
+
+struct __attribute__((packed)) HubFlowWordMsg {
+    HubFlowHead f;
+    uint8_t what;  // 0 the name of the allowed Kategorie, 1 the category of
+                   // the question offered next
+    uint16_t of;   // HubFlowMsg cat or offer: the one it belongs to
+    uint8_t len;   // bytes in text
+    char text[48];
+};
+static constexpr size_t kHubFlowWordHeadLen = offsetof(HubFlowWordMsg, text);
+
+// The question offered next as text, cut as in HubTextMsg.
+struct __attribute__((packed)) HubFlowTextMsg {
+    HubFlowHead f;
+    uint16_t offer;  // HubFlowMsg offer
+    uint8_t part;    // 0 to parts - 1
+    uint8_t parts;
+    uint8_t count;    // answers 0-4
+    uint8_t correct;  // the right answer 1-4, 0 = none
+    uint8_t len;      // bytes in text
+    char text[kHubTextPart];
+};
+static constexpr size_t kHubFlowTextHeadLen = offsetof(HubFlowTextMsg, text);
+// What the mesh carries of a HubSync frame.
+static_assert(sizeof(HubFlowMsg) <= 206 && sizeof(HubFlowTextMsg) <= 206, "HubFlow frames");
+
 // The fixed head each kind needs at least.
 inline size_t hubSyncMinLen(uint8_t kind) {
     switch ((HubSyncKind)kind) {
@@ -954,8 +1024,11 @@ inline size_t hubSyncMinLen(uint8_t kind) {
             return kHubTextHeadLen;
         case HubSyncKind::Request:
             return sizeof(HubRequestMsg);
+        case HubSyncKind::Flow:
+            return sizeof(HubFlowHead);
     }
-    return 0;
+    // A later kind: passed on in the mesh, HubSync leaves it.
+    return sizeof(HubSyncHead);
 }
 
 // The longest module message: the body of a sealed core frame holds at most
