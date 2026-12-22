@@ -63,7 +63,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Säule | Leiste, LED-Leiste, Balken | the coloured scale on the Leinwand is the Skala |
 | Seitentasten | Schultertasten | |
 | Hochkant, Quer, Liegend | aufrecht, senkrecht, waagerecht, flach | Hochformat and Querformat belong to the hub's screen |
-| Presenter-Buzzer, short Presenter | Lehrer-Buzzer, Lehrer, Master | the person is the Spielleitung |
+| Presenter-Buzzer, short Presenter | Lehrer-Buzzer, Lehrer, Master, Fernbedienung | the person is the Spielleitung |
 | Figur | Avatar, Charakter, Icon | |
 | Akku | Batterie | |
 
@@ -74,7 +74,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Hub | Gateway, Basis, Station, Zentrale | |
 | Haupt-Hub, Tutor-Hub | Master, Zweit-Hub, Neben-Hub | |
 | Zone | Reiter, Tab, Bereich | |
-| Ablauf | Regie, Programm, Playlist | Regie is the second Pult |
+| Ablauf | Regie, Programm, Playlist | Regie stays the name of the Pult on a second Laptop |
 | Einstellungszeile | Einstellzeile, Leiste | |
 | Geräteleiste | Teilnehmende, Kreise | |
 | Blatt | Seite, Fenster, Menü, Dialog | a Seite is a page of a manual |
@@ -82,6 +82,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Alle bedienen | Alle Geräte for this sheet | Alle Geräte is the list |
 | Funknetz, short Netz | Mesh, Netzwerk | |
 | Netzschlüssel, short Schlüssel | Passwort, Code | |
+| Netz verlassen | Netz abgeben, abmelden | |
 | WLAN | WiFi, Wi-Fi, Internet | |
 | in Reichweite, nicht erreichbar | online, offline, verbunden | verbunden is said of the Laptop on its cable |
 | dabei | angemeldet, eingeloggt, drin | the state after the Anmeldung |
@@ -96,7 +97,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Showtime | Leinwand-Modus, Quizmodus, Gameshow | |
 | Sitzung | Session, Partie | |
 | Quizrunde | Block, Fragenblock | Runde alone is one question or task |
-| Schnellrunde | Buzzer-Runde, Wer zuerst | „buzzern“ is to press the Großer Knopf in it |
+| Schnellrunde | Buzzer-Runde, Wer zuerst | as the name of the round; a sentence such as „Wer zuerst drückt, ist dran“ is fine; „buzzern“ is to press the Großer Knopf in it |
 | Abstimmung | Voting, Umfrage | |
 | Stimmen verteilen | Punkte-Voting, Mehrfachwahl | |
 | Skala | Slider, Regler, Meinung | |
@@ -207,6 +208,9 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Alle Geräte | all devices list | | the button at the top of Geräte groß and the list it opens: every device, sorted by Nr., Name, Farbe, Punkte or Akku, each row in the device's state in a round; the circle picks a device, „Alle wählen“ every one; one pick opens its card, several „3 Geräte“ (Blinken, Licht, Parken), none or all „Alle bedienen“ (owner, 2026-12-19) |
 | Alle bedienen | operate all | | the sheet for every device: the Standards Lautstärke, Helligkeit and Ladeziel, Presenter, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen and Zeichen erklärt (owner, 2026-12-15, 2026-12-16; the sheet Alle Geräte until 2026-12-19) |
 | Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte groß, the foot of Alle Geräte and Alle bedienen; without a key of the hub's own the tile opens the network first |
+| Netz verlassen | leave the network | `_confirmKey` | on a buzzer's Mehr: it drops the network key and restarts, so another hub can take it in (Netz abgeben until 2026-12-21) |
+| LÄDT, VOLL, USB-MODE | charging, full, USB mode | `d.charging`, `d.usbData` | on a device's tile and card while it is on the cable: current flows into the battery; the battery takes none; a computer is on the data lines (owner, 2026-12-15) |
+| Werkseinstellung | factory reset | | planned (#584): the third step of Löschen in Einstellungen, after Ergebnisse and Gruppen; takes the WLAN, the Funknetz and the hub's name too, keeps what the SD-Karte came with |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
 | Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
@@ -300,8 +304,11 @@ examples fill gaps and serve demos.
 | Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Kategorie | category | `category` | a part of the Katalog, also where the Teilnehmende choose what comes next |
-| Fragenstufe | question level | `HubQuiz::Level` | which questions of the Katalog come: Kinder, Normal, Hardcore |
+| Fragenstufe | question level | `HubQuiz::Level` | which questions of the Katalog come: Kinder, Jugend (12 to 16, owner 2026-12-21), Normal, Hardcore |
 | Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
+| Glücksrad, Slotmaschine | wheel, slot machine | `los` | two ways the Leinwand draws lots: a Kategorie, a Minispiel or a person; not a round by themselves |
+| Spur für Spur | track by track | `spuren` | music quiz: a song starts with one instrument, the next Spur joins until someone knows it |
+| Profil-Quiz | profile quiz | `profil` | questions without right answers whose Auswertung gives each person and the group a type |
 | Eigene Fragen | own questions | | questions the presenter writes |
 | Gruppe | group | | the people who get each question of the Katalog once, such as a class; it has its own folder on the SD-Karte |
 | Team | team | | several buzzers that score together in a Sitzung |
@@ -351,6 +358,8 @@ examples fill gaps and serve demos.
 | Pult | desk | `/moderator` | the Spielleitung's own page on the Laptop: Lösung, next step, notes |
 | Regie | second desk | `regie` | the Pult on a second Laptop in the same WLAN |
 | Minispiel | minigame | `minigames` | a short game on the Leinwand that every buzzer steers a Figur in |
+| Umkleide | changing room | `umkleide` | where every person picks something for their Figur at the buzzer: Figur wählen, Garderobe, Belohnung |
+| Garderobe | wardrobe | `garderobe` | the clothes a Figur owns: Kopf, Oberteil, Schuhe; looks only, never points or speed |
 | Crew | crew | | the people who steer one Figur together in a Minispiel |
 | Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
 | Spielwiese | playground | | the bridge's test page in the browser |
