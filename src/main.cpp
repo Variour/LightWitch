@@ -1008,6 +1008,9 @@ void setup() {
     Logger::setLevel((LogLevel)Config::get().logLevel);
     Logger::i("[sys] firmware %s  device: %s", FW_VERSION, Config::get().deviceName);
     beginUpdateTrial();
+#if FEATURE_GAME
+    Updater::readWebUi();
+#endif
     tlsMemoryInPsram();
     sceneSync = makeLarge<SceneSyncManager>();
     playlistSync = makeLarge<PlaylistSyncManager>();

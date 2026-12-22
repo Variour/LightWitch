@@ -377,6 +377,13 @@ rejects a command that needs a capability a player lacks, with the error
   publishes the release `vMAJOR.MINOR.PATCH`. PR builds are
   `MAJOR.MINOR.PATCH-pr.N.RUN`, other builds `MAJOR.MINOR.PATCH-dev`. Versions compare as semantic
   versions; PR builds of one version compare by run number.
+- A release and a PR release carry their version in the file `version.txt`.
+  Devices read it from the public download address
+  (`releases/latest/download/version.txt`,
+  `releases/download/pr-N/version.txt`), which does not count against
+  GitHub's 60 API calls per hour and address. For a release without the
+  file, and with a GitHub token, they ask the API. The workflow uploads the
+  file of a PR release last, after the binaries.
 - The hub shows each device's version and marks it outdated when it is
   older than the newest version the hub knows: its own or the newest one a
   device reports. "Update all" on the hub sends `update` to
@@ -384,8 +391,9 @@ rejects a command that needs a capability a player lacks, with the error
   PR build), and the hub updates itself after it.
 - Auto-update is a setting per Buzzerboard (on by default, set from the
   hub or with `config autoupdate`). It applies to devices that run a
-  release. When it is on, the device looks for a newer release 10 minutes
-  after the start and then every 24 h, and installs it only when it is not
+  release. When it is on, the device looks for a newer release 10 to 30
+  minutes after the start (each device at its own moment) and then every
+  24 h, and installs it only when it is not
   in a session, standby or a test, is not the bridge, has had no key press
   for 10 minutes, runs on USB or above 3.5 V, has a known 2.4 GHz network in
   range, and the release has the same major version. It never installs PR

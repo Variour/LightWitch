@@ -1881,9 +1881,12 @@ on `brightness`, `volume` and `op`.
   download that breaks off (30 s without data, or the connection ends early)
   goes on from the byte where it broke off, until three tries in a row bring
   no new bytes; before each new try WiFi has to hold for 3 s again. A
-  device whose filesystem image fails after its firmware keeps running
-  the firmware it had, also after its next restart. The fleet command does not need the
-  device's "PR installs" setting. A hub needs its WiFi set with
+  Buzzerboard or hub whose filesystem image fails after its firmware
+  restarts into the new firmware and reports `upd` `idle` with `updErr`
+  `download_failed`; it loads the image at its next look for updates (a hub
+  once a day, a Buzzerboard with auto-update) or with the next `update` of
+  the same version, without a restart. A lamp keeps the firmware it had. The
+  fleet command does not need the device's "PR installs" setting. A hub needs its WiFi set with
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep
   are out and it is back on its WiFi, the hub with its own firmware file.
@@ -1992,7 +1995,7 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write; with `upd` `idle` the firmware is installed and only its web interface is still to come), `rolled_back` (8, the new firmware restarted during its trial or lacked a part of the device, and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none. Take each number of a device once |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |

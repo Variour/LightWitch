@@ -303,9 +303,12 @@ static constexpr uint32_t kUpdateCheckMs = 10UL * 60UL * 1000UL;
 
 // Auto-update (owner, 2026-12-08, docs/protocol.md "Versions and updates"):
 // a Buzzerboard on release firmware with auto-update on looks for a newer
-// release kAutoFirstMs after the start, then every kAutoPeriodMs, and only
-// after kAutoIdleMs without a key press, outside a session and standby.
+// release kAutoFirstMs after the start and up to kAutoSpreadMs later (a kit
+// switched on at once does not download at once), then every kAutoPeriodMs,
+// and only after kAutoIdleMs without a key press, outside a session and
+// standby.
 static constexpr uint32_t kAutoFirstMs = 10UL * 60UL * 1000UL;
+static constexpr uint32_t kAutoSpreadMs = 20UL * 60UL * 1000UL;
 static constexpr uint32_t kAutoPeriodMs = 24UL * 60UL * 60UL * 1000UL;
 static constexpr uint32_t kAutoIdleMs = 10UL * 60UL * 1000UL;
 
