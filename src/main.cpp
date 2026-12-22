@@ -74,6 +74,7 @@
 #if !FEATURE_GAME
 #error "FEATURE_DISPLAY needs FEATURE_GAME=1"
 #endif
+#include "display/HubAside.h"
 #include "display/HubDate.h"
 #include "display/HubDevices.h"
 #include "display/HubDiag.h"
@@ -106,6 +107,7 @@ static display::HubLog* hubLog = nullptr;           // makeLarge()
 static display::HubLogBook* hubLogBook = nullptr;   // makeLarge()
 static display::HubRounds* hubRounds = nullptr;     // makeLarge()
 static display::HubEnd* hubEnd = nullptr;           // makeLarge()
+static display::HubAside* hubAside = nullptr;       // makeLarge(); without a session
 static display::HubGroups* hubGroups = nullptr;     // makeLarge()
 static display::HubLink* hubLink = nullptr;         // makeLarge()
 static display::HubLook* hubLook = nullptr;         // makeLarge()
@@ -470,6 +472,39 @@ static bool hubDiagPart(uint8_t part, display::diag::Sink& out) {
     if (const display::HubTrace::Answer* a = hubTrace->answer(part - 2))
         display::diag::tracePart(*a, now, out);
     return true;
+}
+
+// Buzzers without a session (docs/room-games.md). NVS "hubaside": which are
+// Feedback-Buzzers and their counts as last read.
+static void hubAsideBegin() {
+    static constexpr const char* kNvs = "hubaside";
+    display::HubAside::Io io;
+    io.send = [](const uint8_t* d, size_t n) { fleetManager.sendAside(d, n); };
+    io.save = [](uint32_t start, const uint16_t counts[3], uint8_t colors) {
+        return hubLog->feedback(start, counts, colors);
+    };
+    io.store = [](const display::HubAside::Store& s) {
+        Preferences p;
+        if (!p.begin(kNvs, false)) return;
+        p.putBytes("s", &s, sizeof(s));
+        p.end();
+    };
+    io.clock = []() -> uint32_t {
+        struct tm t;
+        return TimeSync::getLocalTime(t) ? (uint32_t)time(nullptr) : 0;
+    };
+    io.rnd = [](uint32_t lo, uint32_t hi) { return lo + esp_random() % (hi - lo + 1); };
+    display::HubAside::Store s;
+    Preferences p;
+    bool stored = false;
+    if (p.begin(kNvs, true)) {
+        stored = p.getBytesLength("s") == sizeof(s) && p.getBytes("s", &s, sizeof(s)) == sizeof(s);
+        p.end();
+    }
+    hubAside = makeLarge<display::HubAside>();
+    hubAside->begin(io, stored ? &s : nullptr, millis());
+    fleetManager.setAsideListener(
+        [](const fleet::FleetAsideUpMsg& m, uint32_t now) { hubAside->onFrame(m, now); });
 }
 
 // HubCmd DiagSave: outside a session, the firmware has the card.
@@ -1817,6 +1852,7 @@ void setup() {
         hubEnd = makeLarge<display::HubEnd>();
         hubLog = makeLarge<display::HubLog>();
         hubLog->begin([]() { return _sdCard.fs(); }, hubGroups, hubLogBook);
+        hubAsideBegin();
         hubTechLog = makeLarge<display::HubTechLog>();
         hubTrace = makeLarge<display::HubTrace>();
         if (hubTrace)
@@ -2548,6 +2584,8 @@ void loop() {
         hubView.pastKept = hubView.end ? hubRounds->kept() : 0;
         // A session on this hub, its own or the console's, keeps it main hub.
         hubView.roleLock = on && !hubSync->tutor() ? 1 : 0;
+        hubAside->tick(hubView.session, !hubSync->tutor(), now);
+        hubAside->fill(hubView, now);
         hubView.updating = gameSession.updating();
         hubView.updatePct = Updater::status().state == Updater::State::Downloading
                                 ? (int8_t)Updater::status().progress
@@ -2683,6 +2721,8 @@ void loop() {
                             timesync::Source::Hand);
             } else if (c.kind == display::HubCmd::Kind::DiagSave) {
                 hubDiagStart(now);
+            } else if (display::HubAside::takes(c.kind)) {
+                hubAside->handle(c, hubView.session, now);
             } else
                 hubGame.handle(c, now);
         };
