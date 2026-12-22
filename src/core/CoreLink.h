@@ -49,6 +49,7 @@ inline bool moduleOfType(uint8_t type, Module& out) {
         case 45:  // FleetCommand
         case 60:  // FleetInfo
         case 69:  // FleetTrace
+        case 70:  // FleetAside
             out = Module::Fleet;
             return true;
         case 50:  // MeshBeacon

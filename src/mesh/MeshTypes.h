@@ -102,6 +102,8 @@ enum class MsgType : uint8_t {
     QuizKeyColors = 68,
     // Fleet: a device's event memory for the hub (src/fleet/FleetFrames.h).
     FleetTrace = 69,
+    // Fleet: buzzers without a session (docs/room-games.md).
+    FleetAside = 70,
 };
 static_assert((uint8_t)MsgType::QuizInvite == game::kMsgQuizInvite &&
                   (uint8_t)MsgType::QuizState == game::kMsgQuizState &&
@@ -137,7 +139,8 @@ static_assert((uint8_t)MsgType::MeshBeacon == meshnet::kMsgBeacon &&
 static_assert((uint8_t)MsgType::FleetStatus == fleet::kMsgFleetStatus &&
                   (uint8_t)MsgType::FleetCommand == fleet::kMsgFleetCommand &&
                   (uint8_t)MsgType::FleetInfo == fleet::kMsgFleetInfo &&
-                  (uint8_t)MsgType::FleetTrace == fleet::kMsgFleetTrace,
+                  (uint8_t)MsgType::FleetTrace == fleet::kMsgFleetTrace &&
+                  (uint8_t)MsgType::FleetAside == fleet::kMsgFleetAside,
               "fleet MsgTypes must match src/fleet/FleetFrames.h");
 
 enum class FwState : uint8_t { Idle = 0, Checking = 1, Downloading = 2, Error = 3, Done = 4 };

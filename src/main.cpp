@@ -1288,7 +1288,10 @@ void setup() {
     Updater::setStartGuard([]() { return power.updateBlockReason(); });
 #if FEATURE_GAME
     // A member switched off says goodbye, so the console knows at once.
-    power.setBeforeOff([]() { gameSession.sayBye(/*off=*/true); });
+    power.setBeforeOff([]() {
+        gameSession.sayBye(/*off=*/true);
+        fleetManager.beforeOff();
+    });
     // The charger starts with the stored charge target (src/fleet/).
     fleetManager.loadStored();
     power.setChargeVoltageMv(fleetManager.vregMv());
@@ -1535,8 +1538,8 @@ void setup() {
     // router passes fleet frames on (src/mesh/MeshRoute.h).
     mesh.setOnFleetFrame([](const uint8_t* mac, const uint8_t* data, int len, int8_t rssi) {
         fleetManager.onFrame(mac, data, len, rssi);
-        // A FleetTrace goes on as a core frame with up (setOnPass).
-        if (data[0] != fleet::kMsgFleetTrace)
+        // FleetTrace and FleetAside go on as core frames (setOnPass).
+        if (!fleet::isFleetPassType(data[0]))
             meshRouter->push(mac, false, data, (size_t)len, rssi, millis());
     });
 #ifdef BOARD_BUZZERBOARD
