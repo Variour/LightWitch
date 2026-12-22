@@ -9,6 +9,7 @@
 #include "HubGroups.h"
 #include "HubView.h"
 #include "PsramJson.h"
+#include "QuizLevel.h"
 
 namespace display {
 
@@ -24,14 +25,15 @@ namespace display {
 // stays open); the played
 // lists of the level, the levels below and the levels above count, so a new
 // copy of the catalog keeps them and deleting a session frees its questions.
+// "Ergebnisse löschen" (HubWipe) puts the sessions' lists behind the level's
+// own gespielt.txt, which counts the same way (owner, 2026-12-12: what a
+// group has played outlives its results).
 // "Fragen freigeben" frees the played questions of a category at the current level
 // only: vonvorn.txt in the level's folder holds, per question, how many
 // plays it forgives; a question asked again after that counts as played.
 class HubQuiz {
    public:
-    // Owner, 2026-12-07: Kinder = only entries with "kinder": true,
-    // Normal = everything, Hardcore = schwierigkeit "schwer".
-    enum class Level : uint8_t { Kinder = 0, Normal = 1, Hardcore = 2 };
+    using Level = QuizLevel;
     enum class State : uint8_t { NoCard, Scanning, Ready, Empty };
     static constexpr uint8_t kAll = 0xFF;  // every category
     static constexpr uint16_t kMaxEntries = 8192;
@@ -116,7 +118,7 @@ class HubQuiz {
     // Bonus (owner, 2026-12-12, #592): a category whose questions carry a
     // level other than familie and standard. It never counts in "every
     // category" unless switched on with the level albern, comes only when
-    // switched on, and never at the level Kinder. Every Bonus category is
+    // switched on, and never at the levels Kinder and Jugend. Every Bonus category is
     // off after the hub starts and after each read of the catalog.
     bool bonus(uint8_t id) const { return id < _catCount && _cats[id].bonus; }
     bool bonusOn(uint8_t id) const { return id < _catCount && (_bonusOn >> id) & 1; }
@@ -253,14 +255,24 @@ class HubQuiz {
             _entries[i].flags &= (uint8_t)~kFlagPlayed;
             uint32_t h = _entries[i].idHash;
             if (!_isPlayed(h)) continue;
-            // Every play so far is forgiven; the next one counts.
-            _freed.set(h, _plays.count(h));
+            forgive(h);
             n++;
         }
-        fs::FS* fs = _fs ? _fs() : nullptr;
-        if (fs && n) _writeFreed(*fs);
+        if (n) storeForgiven();
         Logger::i("[quiz] %u questions again at '%s'", n, _groups ? _groups->current() : "");
     }
+
+    // Every play of a question so far is forgiven, the next one counts;
+    // storeForgiven() writes it for the current group level.
+    void forgive(uint32_t h) {
+        if (_isPlayed(h)) _freed.set(h, _plays.count(h));
+    }
+    void storeForgiven() {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (fs && _freed.h) _writeFreed(*fs);
+    }
+    // Changes when the played lists were read anew (HubMeet follows it).
+    uint16_t playsGen() const { return _playsGen; }
 
     // After a session folder was deleted: the played lists anew.
     void reloadPlayed() {
@@ -278,11 +290,12 @@ class HubQuiz {
 
    private:
     static constexpr const char* kDir = "/fragen";
-    static constexpr uint8_t kFlagKinder = 1 << 2;
     static constexpr uint8_t kFlagBad = 1 << 3;
     static constexpr uint8_t kFlagPlayed = 1 << 4;
     static constexpr uint8_t kFlagBonus = 1 << 5;
-    static constexpr uint8_t kLevelMask = 0x03;  // 0 leicht, 1 mittel, 2 schwer
+    static_assert(((kQuizHardMask | kQuizForKinder | kQuizForJugend) &
+                   (kFlagBad | kFlagPlayed | kFlagBonus)) == 0,
+                  "one byte of flags per entry");
 
     struct __attribute__((packed)) Entry {
         uint32_t idHash;
@@ -360,6 +373,7 @@ class HubQuiz {
     // How often the sessions that count here played each question, and the
     // plays "Fragen freigeben" forgave at this level (vonvorn.txt).
     Counts _plays, _freed;
+    uint16_t _playsGen = 0;
     Question* _q = nullptr;      // offered
     Question* _asked = nullptr;  // asked (ask())
     int32_t _qEntry = -1;        // the entry loaded into _q, -1 = none
@@ -398,12 +412,10 @@ class HubQuiz {
         if (cat != kAll && e.cat != cat) return false;
         if (cat == kAll && _itFach(e.cat)) return false;
         if (e.flags & kFlagBonus) {
-            if (l == Level::Kinder || !bonusOn(e.cat)) return false;
+            if (quizLevelYoung((uint8_t)l) || !bonusOn(e.cat)) return false;
             if (cat == kAll && !_cats[e.cat].mixes) return false;
         }
-        if (l == Level::Kinder) return e.flags & kFlagKinder;
-        if (l == Level::Hardcore) return (e.flags & kLevelMask) == 2;
-        return true;
+        return quizLevelFits(e.flags, l);
     }
 
     // The console's standard leaves the IT specialist categories out of a
@@ -501,28 +513,28 @@ class HubQuiz {
     // every level below it.
     void _loadPlayed(fs::FS& fs) {
         _plays.size = 0;
+        _playsGen++;
         if (!_plays.h) return;
-        char dir[96];
         if (!_groups) {
-            _readSessions(fs, "/sitzungen");
+            _readLevel(fs, "");
             return;
         }
-        const char* cur = _groups->current();
-        _groups->eachAncestorOrSelf([&](const char* level) {
-            if (strcmp(level, cur) == 0) return;
-            HubGroups::dirOf(level, dir, sizeof(dir));
-            strlcat(dir, "/sitzungen", sizeof(dir));
-            _readSessions(fs, dir);
-        });
-        HubGroups::dirOf(cur, dir, sizeof(dir));
-        strlcat(dir, "/sitzungen", sizeof(dir));
-        _readSessions(fs, dir);
-        _groups->eachDescendant([&](const char* level) {
-            HubGroups::dirOf(level, dir, sizeof(dir));
-            strlcat(dir, "/sitzungen", sizeof(dir));
-            _readSessions(fs, dir);
-        });
+        // The current level is the last of these.
+        _groups->eachAncestorOrSelf([&](const char* level) { _readLevel(fs, level); });
+        _groups->eachDescendant([&](const char* level) { _readLevel(fs, level); });
         _loadFreed(fs);
+    }
+
+    // What a level played: its sessions, and its own list of the sessions
+    // deleted since.
+    void _readLevel(fs::FS& fs, const char* level) {
+        char path[112];
+        HubGroups::dirOf(level, path, sizeof(path));
+        const size_t n = strlen(path);
+        snprintf(path + n, sizeof(path) - n, "/%s", store::kPlayed);
+        _readPlayed(fs, path);
+        snprintf(path + n, sizeof(path) - n, "/%s", store::kSessions);
+        _readSessions(fs, path);
     }
 
     // The level's vonvorn.txt: one line "<hash> <plays forgiven>" per
@@ -564,22 +576,28 @@ class HubQuiz {
     void _readSessions(fs::FS& fs, const char* dir) {
         File d = fs.open(dir);
         if (!d || !d.isDirectory()) return;
-        char path[288], line[12];
+        char path[288];
         for (File s = d.openNextFile(); s; s = d.openNextFile()) {
             if (!s.isDirectory()) continue;
             const char* base = strrchr(s.name(), '/');
             base = base ? base + 1 : s.name();
             if (base[0] == '.') continue;
-            snprintf(path, sizeof(path), "%s/%s/gespielt.txt", dir, base);
-            File f = fs.open(path, FILE_READ);
-            if (!f) continue;
-            while (f.available()) {
-                size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
-                line[n] = 0;
-                if (n >= 8) _plays.set((uint32_t)strtoul(line, nullptr, 16));
-            }
-            f.close();
+            store::sessionFile(dir, base, store::kPlayed, path, sizeof(path));
+            _readPlayed(fs, path);
         }
+    }
+
+    // One gespielt.txt: a line per play.
+    void _readPlayed(fs::FS& fs, const char* path) {
+        File f = fs.open(path, FILE_READ);
+        if (!f) return;
+        char line[12];
+        while (f.available()) {
+            size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
+            line[n] = 0;
+            if (n >= 8) _plays.set((uint32_t)strtoul(line, nullptr, 16));
+        }
+        f.close();
     }
 
     // The questions of the current level and of every level above it; the
@@ -681,6 +699,7 @@ class HubQuiz {
         f["themen"] = true;
         f["schwierigkeit"] = true;
         f["kinder"] = true;
+        f["jugend"] = true;
         f["gueltig_bis"] = true;
         f["round"]["id"] = true;
         f["round"]["type"] = true;
@@ -721,7 +740,8 @@ class HubQuiz {
             x.index = at;
             x.cat = cat;
             x.flags =
-                (uint8_t)(level | ((e["kinder"] | false) ? kFlagKinder : 0) |
+                (uint8_t)(level | ((e["kinder"] | false) ? kQuizForKinder : 0) |
+                          ((e["jugend"] | false) ? kQuizForJugend : 0) |
                           (isBonus ? kFlagBonus : 0) | (_isPlayed(x.idHash) ? kFlagPlayed : 0));
         }
     }

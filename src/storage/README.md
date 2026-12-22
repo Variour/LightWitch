@@ -57,7 +57,21 @@ of `SD_MMC`. `main.cpp` starts the card after the hub display on both hubs.
 On both hubs `src/update/SdUpdate.h` installs a firmware file from the card,
 and on the S3 hub `src/storage/UsbDrive.h` lends the card's raw sectors to a
 computer as a read-only USB drive (`SdCardManager::setHostOwned()`,
-`readSector()`: SDMMC only).
+`readDriveSector()`: SDMMC only).
+
+## Card with two parts (hubs)
+
+`CardLayout.h` reads the partition table (docs/hub.md, "SD card with two
+parts") and decides for every path which part it belongs to; it is pure and
+tested on the host (`test/host/card_layout_test.cpp`). `SplitCard.h` mounts
+the second part beside the first one, which `SD_MMC` or `sdspi` mounted, and
+joins them into one file system: `SdCardManager::fs()` takes the same paths
+with either card. Use `publicFs()` and `privateFs()` only where a job has to
+see both parts, such as `HubWipe`.
+
+The USB drive serves the first part only: `readDriveSector()` answers the
+partition table without the second entry and zeros for every sector outside
+the first part.
 
 ## Scope: storage only, WAV only, flat layout
 

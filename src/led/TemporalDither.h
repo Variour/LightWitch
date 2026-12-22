@@ -4,7 +4,7 @@
 
 #include "Dither.h"
 
-// Temporal dithering for slow, dark animations (Timo, 2026-12-09). A driver
+// Temporal dithering for slow, dark animations (owner, 2026-12-09). A driver
 // that sends its frame at a fixed rate (Ws2812bDriver::startTemporalDither,
 // 200 Hz on the Buzzerboard) shows a fine channel value (8.8, Dither.h) as a
 // pattern of the two neighbouring LED steps whose mean over a few frames is

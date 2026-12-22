@@ -49,6 +49,26 @@ test('choice round end to end: presses, close, result, reveal', async (t) => {
   assert.equal((await round.waitClosed(1000)).phase, 'closed');
 });
 
+test('an earlier round: corrected, struck and back, every client hears it', async (t) => {
+  const { hub, named } = await session(t, { named: 2 });
+  const heard = [];
+  hub.on('round.corrected', (data) => heard.push(data));
+  const round = await hub.startChoice(4);
+  await round.reveal('right');
+  assert.equal((await round.reveal(null)).correct, undefined);
+  const buzz = await hub.startBuzz();
+  await hub.sim.press(named[0], 'buzz');
+  await until(hub, () => buzz._inputs.length === 1);
+  await buzz.end();
+  assert.deepEqual(await hub.correctRound(round.id, ['down', 'up']), { round: round.id, correct: [1, 3], struck: false });
+  assert.deepEqual(await hub.strikeRound(round.id), { round: round.id, correct: [1, 3], struck: true });
+  assert.equal((await hub.strikeRound(round.id, false)).struck, false);
+  assert.deepEqual((await hub.correctVerdict(buzz.id, named[0], 'right')).verdicts, [{ player: named[0], verdict: 'right' }]);
+  assert.deepEqual(heard.map((d) => [d.round, d.struck, d.source]), [
+    [round.id, false, 'api'], [round.id, true, 'api'], [round.id, false, 'api'], [buzz.id, false, 'api'],
+  ]);
+});
+
 test('votes round: every change of the votes, the votes per answer in the result', async (t) => {
   const { hub, named } = await session(t, { named: 2 });
   const [a, b] = named;

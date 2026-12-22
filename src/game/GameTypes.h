@@ -93,6 +93,9 @@ enum class RoundType : uint8_t {
     Votes = 6,
 };
 static constexpr uint8_t kRoundTypeCount = 7;
+// The hub and the program on its cable: which one is older where they do not
+// fit (LinkFit.h).
+enum class LinkFit : uint8_t { Ok, HubOld, ProgramOld };
 enum class Phase : uint8_t { Announced = 0, Open = 1, Closed = 2 };
 static constexpr uint8_t kPhaseCount = 3;
 

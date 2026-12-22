@@ -24,7 +24,7 @@ Sources: [waveshareteam/ESP32-S3-Touch-LCD-3.5](https://github.com/waveshareteam
 
 | Function | GPIO | Notes |
 |---|---|---|
-| I2C SDA / SCL | 8 / 7 | touch, TCA9554, AXP2101, ES8311, RTC, IMU |
+| I2C SDA / SCL | 8 / 7 | touch, TCA9554, AXP2101, ES8311, clock chip, IMU |
 | SPI SCLK / MOSI / MISO | 5 / 1 / 2 | display only; MISO unused |
 | Display DC | 3 | ST7796, 320 × 480, chip select fixed low |
 | Backlight | 6 | PWM, 20 kHz |
@@ -67,12 +67,13 @@ VID 303a / PID 1001, with:
   (`src/game/UsbCdcTx.h`) because TinyUSB's CDC send FIFO is 64 bytes on the
   ESP32-S3, and it does not need DTR.
 - a read-only mass storage drive with the raw sectors of the SD card
-  (`src/storage/UsbDrive.h`, `FEATURE_USB_DRIVE`).
+  (`src/storage/UsbDrive.h`, `FEATURE_USB_DRIVE`), of a [card with two
+  parts](../hub.md#sd-card-with-two-parts) the first part only.
 
 Who has the card:
 
 1. The firmware from start. It checks the card for an update first.
-2. The computer after "An Laptop" on the Hub tab (`UsbDrive::offer()`,
+2. The computer after "An Laptop" in Einstellungen (`UsbDrive::offer()`,
    shown while a computer has set up the USB device), while the drive is
    mounted. The firmware leaves the card alone (`SdCardManager::present()`
    is false).
@@ -82,6 +83,22 @@ Who has the card:
    firmware until the next "An Laptop".
 
 Insert the card before the hub starts. The drive runs at USB full speed.
+
+## Clock chip
+
+PCF85063A at 0x51 on the I2C bus (`src/timesync/ClockChip.h`). The firmware
+reads it once at start, before the touch polling begins, and sets it from
+every better source ([Hub](../hub.md#date-and-time)). It keeps UTC.
+
+| Register | Use |
+|---|---|
+| 0x00 Control_1 | bit 5 STOP while the time is written; bits 7 and 1 cleared (no test mode, 24 hours); the load capacitance stays as it is |
+| 0x04 to 0x0A | seconds, minutes, hours, day, weekday, month, year, BCD |
+| 0x04 bit 7 | OS: the oscillator stopped or the voltage was too low; the hub then has no time |
+
+Address and registers are those of the Linux driver `rtc-pcf85063.c`. Check on
+the board that the chip keeps the time while the hub is switched off, with and
+without a cell.
 
 ## Flash
 

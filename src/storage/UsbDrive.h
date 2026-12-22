@@ -26,7 +26,9 @@ static_assert(SdCardManager::kRawAccess, "FEATURE_USB_DRIVE needs the SD card on
 // computer sees one USB device with a serial port and a drive.
 //
 // The drive is read-only (owner, 2026-12-12): the computer copies from it.
-// Files go onto the card through a card reader or an update.
+// Files go onto the card through a card reader or an update. Of a card with
+// two parts it gets the public one (owner, 2026-12-12: the logs stay with the
+// hub), CardLayout.h.
 //
 // Who has the card (owner, 2026-12-12: the cable carries the serial link,
 // the drive only on request at the hub):
@@ -82,10 +84,13 @@ class UsbDrive {
     // A computer is connected and the firmware has the card: offer() hands
     // it over.
     bool canOffer() const { return _connected && !_exposed && _sd && _sd->present(); }
+    // A computer that is awake is on the cable (last tick).
+    bool connected() const { return _connected; }
     // The computer gets the card at the next tick().
     void offer() { _wanted = true; }
 
    private:
+    static constexpr uint16_t kSectorBytes = cardlayout::kSectorBytes;
     inline static USBMSC _msc;  // registers the drive before USB starts (core main.cpp)
     inline static UsbDrive* _self = nullptr;
 
@@ -98,16 +103,14 @@ class UsbDrive {
     bool _connected = false;  // a computer has set up the USB device and is awake (last tick)
     bool _wanted = false;     // offer() since the last tick
     std::atomic<bool> _ejected{false};
-    uint16_t _sectorSize = 0;
 
     void _expose() {
-        const uint32_t sectors = _sd->sectorCount();
-        _sectorSize = _sd->sectorSize();
-        if (!sectors || !_sectorSize) return;
+        const uint32_t sectors = _sd->driveSectors();
+        if (!sectors) return;
         _sd->setHostOwned(true);
         xSemaphoreTake(_lock, portMAX_DELAY);
         _ejected = false;
-        _exposed = _msc.begin(sectors, _sectorSize);
+        _exposed = _msc.begin(sectors, kSectorBytes);
         _msc.mediaPresent(_exposed);
         xSemaphoreGive(_lock);
         if (!_exposed) {
@@ -115,8 +118,7 @@ class UsbDrive {
             Logger::e("[usb] drive did not start");
             return;
         }
-        Logger::i("[usb] SD card is a USB drive now (%lu sectors of %u bytes)",
-                  (unsigned long)sectors, _sectorSize);
+        Logger::i("[usb] SD card is a USB drive now (%lu sectors)", (unsigned long)sectors);
     }
 
     void _release(bool noPower) {
@@ -146,11 +148,11 @@ class UsbDrive {
     }
 
     int32_t _read(uint32_t lba, uint32_t offset, uint8_t* buf, uint32_t size) {
-        if (offset != 0 || !_sectorSize || size % _sectorSize != 0) return -1;
+        if (offset != 0 || size % kSectorBytes != 0) return -1;
         xSemaphoreTake(_lock, portMAX_DELAY);
         bool ok = _exposed;
-        for (uint32_t i = 0; ok && i < size / _sectorSize; i++)
-            ok = _sd->readSector(lba + i, buf + i * _sectorSize);
+        for (uint32_t i = 0; ok && i < size / kSectorBytes; i++)
+            ok = _sd->readDriveSector(lba + i, buf + i * kSectorBytes);
         xSemaphoreGive(_lock);
         return ok ? (int32_t)size : -1;
     }

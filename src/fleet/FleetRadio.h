@@ -35,12 +35,17 @@ class StatusBeacon {
         uint8_t help = 0;  // HelpKey::report(): a new help mark goes out at once
         // Volume and brightness: a change at the device goes out at once.
         SettingsReport settings{};
+        // The WiFi list and how the last try ended: the hub counts the
+        // devices that stored its list.
+        uint8_t wifiTag = 0;
+        uint8_t wifiState = 0;
 
         bool sameKey(const Snapshot& o) const {
             return state == o.state && charge == o.charge && target == o.target && usb == o.usb &&
                    update == o.update && errors == o.errors && number == o.number &&
                    help == o.help && settings.flags == o.settings.flags &&
-                   settings.volume == o.settings.volume && settings.bright == o.settings.bright;
+                   settings.volume == o.settings.volume && settings.bright == o.settings.bright &&
+                   wifiTag == o.wifiTag && wifiState == o.wifiState;
         }
     };
 
@@ -246,6 +251,9 @@ class FleetTable {
         int8_t rssi;
         uint32_t heardMs;
         FleetStatusMsg st;
+        uint8_t len;  // how much of st the device reports, from kStatusLen10 on
+        // Its firmware knows the WiFi list from the hub.
+        bool wifiReported() const { return len > offsetof(FleetStatusMsg, wifiState); }
     };
 
     ~FleetTable() { delete[] _entries; }
@@ -259,7 +267,11 @@ class FleetTable {
     }
     bool allocated() const { return _entries != nullptr; }
 
-    void onStatus(const uint8_t* mac, const FleetStatusMsg& st, int8_t rssi, uint32_t now) {
+    // len: the frame's length. A status passed on by a device with an older
+    // firmware ends after the fields of 1.0; what it lacks stays as last
+    // reported.
+    void onStatus(const uint8_t* mac, const FleetStatusMsg& st, int8_t rssi, uint32_t now,
+                  size_t len = sizeof(FleetStatusMsg)) {
         if (!_entries) return;
         Entry* e = _find(mac);
         if (!e) e = _free();
@@ -270,7 +282,15 @@ class FleetTable {
             e->used = true;
             if (_count < kMaxFleetDevices) _count++;
         }
+        if (len > sizeof(FleetStatusMsg)) len = sizeof(FleetStatusMsg);
+        const FleetStatusMsg last = e->st;
+        const uint8_t had = e->len;
         e->st = st;
+        e->len = (uint8_t)len;
+        if (len < had && last.fw == st.fw) {
+            memcpy((uint8_t*)&e->st + len, (const uint8_t*)&last + len, had - len);
+            e->len = had;
+        }
         e->rssi = rssi;
         e->heardMs = now;
         if (!e->dirty) _dirty++;

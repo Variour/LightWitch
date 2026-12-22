@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <Wire.h>
 
 #include <atomic>
 #include <functional>
@@ -74,6 +75,20 @@ class ButtonManager {
             _state[i] = ButtonState{};
         }
     }
+
+#if FEATURE_GAME
+    // Every key on a pin or a port expander can be read (the trial of a new
+    // firmware, main.cpp); the Hall keys tell it themselves (HallKeys).
+    bool readable() {
+        bool ok = true;
+        Config::forEachButton([&ok](uint8_t, ButtonHardwareConfig& b) {
+            if (b.viaHall || !b.viaExpander) return;
+            Wire.beginTransmission(Config::get().expanderAddress);
+            if (Wire.endTransmission() != 0) ok = false;
+        });
+        return ok;
+    }
+#endif
 
     void tick() {
         uint32_t now = millis();

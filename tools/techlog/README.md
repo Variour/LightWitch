@@ -10,5 +10,16 @@ enough or the event target is needed.
 python3 tools/techlog/techlog.py /Volumes/HUB/technik/*.csv
 ```
 
+Per device it also says how many sends were lost, how often the way to the
+hub changed, and how often the device restarted, crashed and called for
+help. `--ereignisse` prints every event of the files in the order it
+happened, the events fetched from the buzzers sorted in between:
+
+```
+python3 tools/techlog/techlog.py --ereignisse /Volumes/HUB/technik/*.csv
+```
+
+`python3 -m unittest test_techlog` in this folder runs the tests.
+
 Python 3.8 or later, no packages. Modes without enough data (10 min per
 device) use the fleet's mean, then the estimates from the data sheets.

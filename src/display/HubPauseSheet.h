@@ -125,7 +125,7 @@ inline int16_t HubUi::_pausePill(const HubView& v, int16_t room, int16_t base, u
     const int16_t h = kHeadH - 6, y = 3, icon = 11;
     int16_t w = (int16_t)(8 + icon + 6 + _w(kFontLabel, word, 1) + 8);
     const bool full = w + (v.session ? 26 : 0) <= room;
-    if (!full) w = 32;
+    if (!full) w = kPillMin - 10;
     const bool down = _pressed(0, 0, (int16_t)(w + 6), kHeadH);
     _frame->fillRoundRect(4, y, w, h, h / 2, on || down ? kNeutral.accent : ground);
     if (on) _frame->fillRoundRect(4, y, w, h, h / 2, down ? _c.text2 : _c.accent);

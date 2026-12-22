@@ -88,6 +88,9 @@ array of requests gives a JSON array of SVG strings.
 
 Applications keep a copy of `buzzer-picture.js` with a sync script and a
 `SOURCE` line naming the LightWitch commit ([repositories](../../docs/repositories.md)).
+The playground's copy is `tools/buzzer-bridge/web/buzzer-picture.js`:
+`npm run picture` in `tools/buzzer-bridge` renews it, and the tests there
+compare the two.
 
 ## Change the drawing
 

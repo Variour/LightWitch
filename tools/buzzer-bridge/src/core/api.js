@@ -18,9 +18,13 @@ import { isRoomId, needInRoom } from './breakout.js';
 const ROLES = ['view', 'control'];
 // Events a client bound to a room gets in full. Inputs and the other events
 // about one player reach it for the players of its room only.
-const ROOM_ALWAYS = new Set(['bridge.status', 'session.state', 'round.state', 'breakout.changed', 'player.joined', 'player.changed', 'player.left']);
+const ROOM_ALWAYS = new Set(['bridge.status', 'session.state', 'round.state', 'round.corrected', 'breakout.changed', 'player.joined', 'player.changed', 'player.left']);
 const isInt = (v) => Number.isInteger(v);
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// Who corrects, as round.corrected names it: the game console or any other
+// program (the hub tells them apart by the same name).
+const sourceOf = (client) => (client.name === 'game-console' ? 'console' : 'api');
 
 // A round.tally as a room's client gets it: the counts of its room.
 function roomTally(t, room) {
@@ -328,6 +332,8 @@ export class ApiHost {
       'player.release': c((a) => core.playerRelease(a)),
       'round.start': c((a) => core.roundStart(a)),
       'round.set': c((a) => core.roundSet(a)),
+      'round.correct': c((a, client) => core.corrections.correct(a, sourceOf(client))),
+      'round.strike': c((a, client) => core.corrections.strike(a, sourceOf(client))),
       show: c((a) => show(core, a)),
       'sound.play': c((a) => soundPlay(core, a)),
       'direct.set': c((a) => core.direct.set(a)),
@@ -336,6 +342,8 @@ export class ApiHost {
       'network.offer': c(() => networkOffer(core)),
       'network.pair': c((a) => networkPair(core, a)),
       'mesh.test': c((a) => meshTest(core, a)),
+      // Changes nothing in the session: a test tool beside the console may too.
+      'marker.set': { role: 'view', fn: (a) => core.diagnose.mark(a) },
       'hub.question': c((a) => hubQuestion(core, a)),
       'hub.round': c((a) => hubRound(core, a)),
       'hub.settings': c((a) => core.hubSettings.set(a)),

@@ -86,7 +86,7 @@ int main() {
     memcpy(raw, &st, sizeof(st));
     assert(game::quizFrameLenOk(raw, sizeof(st)));
     assert(game::quizFrameLenOk(raw, sizeof(st) + 4));
-    assert(!game::quizFrameLenOk(raw, sizeof(st) - 1));
+    assert(!game::quizFrameLenOk(raw, game::kQuizStatusMin - 1));
     game::QuizStatusMsg back{};
     assert(game::decodeFrame(raw, sizeof(st) + 4, game::kMsgQuizStatus, back));
     assert(caps::known(back.ident) && fwver::compare(back.ident.fw, id.fw) == 0);

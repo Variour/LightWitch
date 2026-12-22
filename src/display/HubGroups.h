@@ -4,6 +4,7 @@
 #include <Preferences.h>
 
 #include "../logging/Logger.h"
+#include "HubStore.h"
 
 namespace display {
 
@@ -17,6 +18,8 @@ namespace display {
 //   /gruppen/Schule/sitzungen/<Sitzung>/    sessions at the school level
 //   /gruppen/Schule/5A/fragen/              the class's own questions
 //   /gruppen/Schule/5A/sitzungen/<Sitzung>/ the class's sessions
+//   /gruppen/Schule/5A/gespielt.txt         what the class played in
+//                                           sessions deleted since (HubWipe)
 //
 // Each session folder holds protokoll.csv and gespielt.txt (HubLog). A level
 // plays the questions of its own folder and of every level above it. A
@@ -30,7 +33,7 @@ class HubGroups {
     static constexpr uint8_t kMax = 48;
     static constexpr uint8_t kPathLen = 64;  // level path below /gruppen
     static constexpr uint8_t kDepth = 4;
-    static constexpr const char* kRoot = "/gruppen";
+    static constexpr const char* kRoot = store::kGroups;
 
     void begin(FsFn fs) {
         _fs = fs;
@@ -49,6 +52,16 @@ class HubGroups {
         _present = present;
         _count = 0;
         if (present) _scanAll(*fs);
+    }
+
+    // The card's folders changed outside this class (HubWipe): the levels
+    // anew, the pick stays when it is still there.
+    void reload() {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs) return;
+        char cur[kPathLen];
+        strlcpy(cur, _cur, sizeof(cur));
+        _rescanAndPick(*fs, cur);
     }
 
     bool cardPresent() const { return _present; }
@@ -156,8 +169,10 @@ class HubGroups {
         snprintf(dir, sizeof(dir), "%s/%s", kRoot, rel);
         snprintf(path, sizeof(path), "%s/sitzungen", dir);
         removeTree(*fs, path);
-        snprintf(path, sizeof(path), "%s/vonvorn.txt", dir);
-        if (fs->exists(path)) fs->remove(path);
+        for (const char* list : {store::kPlayed, store::kFreed}) {
+            snprintf(path, sizeof(path), "%s/%s", dir, list);
+            if (fs->exists(path)) fs->remove(path);
+        }
         snprintf(path, sizeof(path), "%s/fragen", dir);
         if (fs->exists(path)) fs->rmdir(path);
         if (!fs->rmdir(dir)) {
@@ -237,6 +252,16 @@ class HubGroups {
             snprintf(out, len, "%s/%s", kRoot, level);
         else
             out[0] = 0;
+    }
+
+    // The level whose session folders lie in `dir`: "/gruppen/Schule/5A/sitzungen"
+    // is "Schule/5A", "/sitzungen" the top level.
+    static void levelOf(const char* dir, char* out, size_t len) {
+        const size_t root = strlen(kRoot);
+        const char* end = strrchr(dir, '/');
+        out[0] = 0;
+        if (strncmp(dir, kRoot, root) != 0 || dir[root] != '/' || !end || end <= dir + root) return;
+        snprintf(out, len, "%.*s", (int)(end - (dir + root + 1)), dir + root + 1);
     }
 
     // Calls fn(level) for the current level and every level above it, top

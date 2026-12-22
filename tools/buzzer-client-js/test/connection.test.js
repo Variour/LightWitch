@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ApiError, Hub } from '../src/index.js';
 import { WsWebSocket, joined, open, session, startBridge } from './helpers.js';
 
@@ -95,4 +98,16 @@ test('token, and the WebSocket option for Node 20', async (t) => {
   t.after(() => hub.close());
   assert.equal(hub.state.role, 'control');
   assert.equal((await hub.cmd('state.get')).api, 1);
+});
+
+test('setMarker: goes into the diagnostic file of the bridge', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'marker-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const bridge = await startBridge('--simulate', '0', '--diagnose', dir);
+  t.after(() => bridge.stop());
+  const hub = await open(bridge.url, { client: 'game' });
+  t.after(() => hub.close());
+  assert.deepEqual(await hub.setMarker('test-1'), { seq: 1, file: true, hub: false });
+  assert.equal((await hub.setMarker()).seq, 2);
+  await assert.rejects(hub.setMarker('no spaces'), { code: 'bad_args' });
 });

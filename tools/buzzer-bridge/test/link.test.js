@@ -43,10 +43,15 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("says hello on open, ignores boot noise and connects on the reply", async () => {
   const { t, link, stop } = memLink();
+  const { time, caps, ...hello } = t.lines[0];
   assert.deepEqual(
-    { ...t.lines[0], id: 0 },
+    { ...hello, id: 0 },
     { ns: "link", cmd: "hello", link: 0, id: 0 },
   );
+  // the laptop's time, for the clock of a hub without WiFi
+  assert.ok(Number.isInteger(time) && Math.abs(time - Date.now() / 1000) < 5);
+  // the words the bridge knows, for a hub that says which part is older
+  assert.ok(BASELINE_CAPS.concat("pause", "share").every((c) => caps.includes(c)));
   t.feed("ESP-ROM:esp32c5\r\nrst:0x1 (POWERON)\r\n[ 123][I] boot\r\n");
   assert.equal(link.state, "handshake");
   const events = [];
@@ -66,7 +71,7 @@ test("says hello on open, ignores boot noise and connects on the reply", async (
   await stop();
 });
 
-test("hello names the program and its mode when given", async () => {
+test("hello names the program, its mode and what it needs when given", async () => {
   const clock = new ManualClock();
   const t = new Emitter();
   t.lines = [];
@@ -80,11 +85,13 @@ test("hello names the program and its mode when given", async () => {
     clock,
     client: "game-console",
     mode: "presentation",
+    needs: ["settings"],
   });
   link.start();
   t.emit("open", { path: "/dev/ttyACM0" });
   assert.equal(t.lines[0].client, "game-console");
   assert.equal(t.lines[0].mode, "presentation");
+  assert.deepEqual(t.lines[0].needs, ["settings"]);
   await link.stop();
 });
 

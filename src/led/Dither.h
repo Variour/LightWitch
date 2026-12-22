@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-// Spatial dithering for fades at low brightness (Timo, 2026-11-10). A fine
+// Spatial dithering for fades at low brightness (owner, 2026-11-10). A fine
 // channel value carries 8 fractional bits: 1/256 of an LED step, 0-65280 for
 // 0-255. Each LED of a chain rounds up once the fraction passes its own fixed
 // threshold, and the thresholds are spread along the chain (golden-ratio

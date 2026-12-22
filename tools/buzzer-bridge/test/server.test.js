@@ -32,7 +32,10 @@ test('HTTP commands, state, the playground and the origin check', async () => {
     const page = await fetch(`http://${base}/web/`);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Buzzer API playground/);
-    assert.equal((await fetch(`http://${base}/src/core/bridge.js`)).status, 200);
+    // Everything the page imports is served.
+    for (const file of ['web/playground.js', 'web/look.js', 'web/buzzer-picture.js', 'src/core/index.js', 'src/sim/sim-scenes.js']) {
+      assert.equal((await fetch(`http://${base}/${file}`)).status, 200, file);
+    }
     assert.equal((await fetch(`http://${base}/src/node/server.js`)).status, 404);
   } finally {
     await bridge.stop();

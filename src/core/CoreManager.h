@@ -13,9 +13,11 @@
 #include "../config/Identity.h"
 #include "../game/Link.h"
 #include "../logging/Logger.h"
+#include "../mesh/HubSeek.h"
 #include "../mesh/MeshManager.h"
 #include "../update/Version.h"
 #include "CoreLink.h"
+#include "CoreMove.h"
 #include "CorePair.h"
 
 #if defined(ESP_PLATFORM)
@@ -34,6 +36,8 @@ static constexpr uint8_t kKeylessMax = 16;
 static_assert(kKeylessMax < game::kEventQueueLines,
               "core status: keyless lines and reply fit the queue");
 static constexpr uint32_t kConfirmRepeatMs = 1000;
+static constexpr uint8_t kInfoMore = 3;  // a moved buzzer's info, sent this often more
+static constexpr uint32_t kInfoMoreMs = 350;
 // A new key for the whole network (#586): sent every 500 ms for 10 s, every
 // device switches 11 s after the first frame, the hub with them.
 static constexpr uint32_t kRekeyRepeatMs = 500;
@@ -94,6 +98,22 @@ class Manager : public game::Link::Extension {
         bool (*pairEntered)() = nullptr;
         // A hub's beacon: its origin, the body and whether it came sealed.
         void (*hub)(uint32_t origin, const HubBody& body, bool sealed) = nullptr;
+        // A sealed frame of kind 11 `wifi` (WifiShare.h), up: a device's
+        // answer to the hub.
+        void (*wifi)(uint32_t origin, bool up, const uint8_t* body, size_t len) = nullptr;
+#if FEATURE_DISPLAY
+        // A device of this network asks whether a hub is there (CoreMove.h):
+        // send the beacon now.
+        void (*asked)() = nullptr;
+#else
+        // A buzzer moves to another hub (CoreMove.h): what it may do now, its
+        // radio's channel, what belonged to the old network goes, the restart
+        // at the end. channel: the new hub's, 0 = not known.
+        move::Device::Env (*moveEnv)() = nullptr;
+        void (*tune)(uint8_t channel) = nullptr;
+        void (*moved)(uint8_t channel) = nullptr;
+        void (*restart)() = nullptr;
+#endif
     };
 
     // A device without a key, from its unsealed info.
@@ -123,6 +143,10 @@ class Manager : public game::Link::Extension {
             _keyed = true;
         }
         mesh->setCore(&_link);
+#if !FEATURE_DISPLAY
+        // A move the power cut off (move::resume) ends at the first tick.
+        _moveMark = _prefs.getUShort(kMark, 0);
+#endif
         _infoAt = now + 1000 + esp_random() % 2000;
         uint8_t id[2];
         _link.netId(id);
@@ -139,6 +163,7 @@ class Manager : public game::Link::Extension {
         bool pass = r.what == Received::What::Pass;
         if (pass && !(toMe && (r.h.flags & kReply))) return;
         if (!pass && r.what != Received::What::Core) return;
+        if (!pass && r.h.kind == (uint8_t)Kind::Wifi) return _pushWifi(r);
         if (r.len > kRxBody) return;
         _lock();
         if (_rxCount < kRxSlots) {
@@ -159,9 +184,15 @@ class Manager : public game::Link::Extension {
     void tick(uint32_t now) {
         Rx x;
         while (_pop(x)) _onRx(x, now);
+        _tickWifi();
         if (_infoAt && (int32_t)(now - _infoAt) >= 0) {
             _sendInfo();
             _infoAt = _keyed ? 0 : now + kInfoKeylessMs;
+            if (_infoMore) {
+                // To the new hub before the restart, more than once.
+                _infoMore--;
+                _infoAt = now + kInfoMoreMs;
+            }
         }
         if (_offersLeft && (int32_t)(now - _offerAt) >= 0) {
             _mesh->sendOpen(Kind::KeyOffer, _key, kKeyLen);
@@ -171,7 +202,30 @@ class Manager : public game::Link::Extension {
         _tickRekey(now);
         _tickPairDevice(now);
         _tickPairHub(now);
+        _tickMove(now);
     }
+
+#if FEATURE_DISPLAY
+    // ── Buzzers of another hub (CoreMove.h) ──────────────────────────────────
+    // on: the presenter has the sheet for it open, outside a session.
+    void moveListen(bool on) { _moves.listen(on); }
+    bool moveListening() const { return _moves.listening(); }
+    const move::Hub& moves() const { return _moves; }
+    // Takes the buzzer with this MAC, or every one that asks (null). The
+    // presenter asked for it, so a hub without a key makes one, also with
+    // another network in reach: the one these buzzers come from.
+    bool moveTake(const uint8_t* mac, uint32_t now) {
+        if (_switchAt || (!_keyed && !_newNet())) return false;
+        _moves.take(mac, now);
+        return true;
+    }
+#else
+    // ── To another hub (CoreMove.h) ──────────────────────────────────────────
+    void moveStart(uint32_t now) { _move.start(now); }
+    const move::Device& moving() const { return _move; }
+    // A frame came that only a hub or a gateway of this network sends.
+    void ownHubHeard() { _move.ownHub(); }
+#endif
 
     // ── Gateway and hub ──────────────────────────────────────────────────────
     // The hub's beacon, naming its own channel: sealed for its network when
@@ -193,11 +247,8 @@ class Manager : public game::Link::Extension {
         if (!_keyed) {
             uint32_t other = _link.otherNetAt();
             if (other && now - other < kOtherNetHoldMs) return OfferErr::OtherNet;
-            uint8_t k[kKeyLen];
-            esp_fill_random(k, sizeof(k));
-            if (!_storeKey(k)) return OfferErr::Store;
+            if (!_newNet()) return OfferErr::Store;
             created = true;
-            Logger::i("[core] new network key");
         }
         _offersLeft = kOfferCount;
         _offerAt = now;
@@ -255,6 +306,11 @@ class Manager : public game::Link::Extension {
         if (!_switchAt) return 0;
         int32_t left = (int32_t)(_switchAt - now);
         return left > 0 ? (uint32_t)left : 1;
+    }
+
+    // A frame of kind 11 `wifi`: only ever sealed, it carries passwords.
+    bool sendWifi(uint8_t flags, const uint8_t* body, size_t len) {
+        return _keyed && _mesh->sendCore(Kind::Wifi, flags, body, len);
     }
 
     // Pairing from this device (hub, or a gateway whose console shows the
@@ -358,7 +414,7 @@ class Manager : public game::Link::Extension {
 
    private:
     static constexpr uint8_t kRxSlots = 8;
-    static constexpr size_t kRxBody = 64;
+    static constexpr size_t kRxBody = 72;
     struct Rx {
         uint8_t mac[6];
         bool pass;
@@ -391,9 +447,25 @@ class Manager : public game::Link::Extension {
     uint32_t _switchAt = 0;
     uint8_t _rekeyLeft = 0;
     uint32_t _rekeyAt = 0;
+    uint8_t _infoMore = 0;  // info frames to come, kInfoMoreMs apart
+#if FEATURE_DISPLAY
+    move::Hub _moves;
+    bool _askAnswered = false;
+    uint32_t _askAnsweredAt = 0;
+#else
+    static constexpr const char* kMark = "moved";
+    move::Device _move;
+    uint16_t _moveMark = 0;
+#endif
 
     Rx _rx[kRxSlots];
     uint8_t _rxHead = 0, _rxCount = 0;
+    // One place for a `wifi` frame, too long for the ring: the hub repeats
+    // its list, so a frame that finds it taken comes again.
+    uint8_t _wifiRx[kBodyMaxSealed];
+    uint8_t _wifiRxLen = 0;
+    bool _wifiRxUp = false;
+    uint32_t _wifiRxOrigin = 0;
 #if defined(ESP_PLATFORM)
     portMUX_TYPE _mux = portMUX_INITIALIZER_UNLOCKED;
     void _lock() { portENTER_CRITICAL(&_mux); }
@@ -421,13 +493,46 @@ class Manager : public game::Link::Extension {
         return true;
     }
 
+    void _pushWifi(const Received& r) {
+        if (!r.sealed || r.len == 0 || r.len > sizeof(_wifiRx)) return;
+        _lock();
+        if (_wifiRxLen == 0) {
+            memcpy(_wifiRx, r.body, r.len);
+            _wifiRxLen = (uint8_t)r.len;
+            _wifiRxUp = (r.h.flags & kUp) != 0;
+            _wifiRxOrigin = r.h.origin;
+        }
+        _unlock();
+    }
+    void _tickWifi() {
+        if (_wifiRxLen == 0) return;
+        // push() leaves a taken place alone, so the frame is read in place.
+        if (_io.wifi) _io.wifi(_wifiRxOrigin, _wifiRxUp, _wifiRx, _wifiRxLen);
+        _lock();
+        memset(_wifiRx, 0, sizeof(_wifiRx));
+        _wifiRxLen = 0;
+        _unlock();
+    }
+
     bool _storeKey(const uint8_t k[kKeyLen]) {
         if (_prefs.putBytes("key", k, kKeyLen) != kKeyLen) return false;
         memcpy(_key, k, kKeyLen);
         _link.setKey(_key);
         _keyed = true;
         _infoAt = millis() + 200 + esp_random() % 800;
+#if FEATURE_DISPLAY
+        _moves.rekeyed();
+#endif
         return true;
+    }
+
+    bool _newNet() {
+        uint8_t k[kKeyLen];
+        esp_fill_random(k, sizeof(k));
+        const bool ok = _storeKey(k);
+        memset(k, 0, sizeof(k));
+        if (ok) Logger::i("[core] new network key");
+        return ok;
     }
 
     // While the key changes, no offer or pairing hands out the old one.
@@ -482,8 +587,12 @@ class Manager : public game::Link::Extension {
             case Kind::InfoRequest:
                 return _onInfoRequest(x, now);
             case Kind::KeyOffer:
-                if (!_keyed && !x.sealed && x.len >= kKeyLen && _storeKey(x.body))
+                if (!_keyed && !x.sealed && x.len >= kKeyLen && _storeKey(x.body)) {
                     Logger::i("[core] network key taken from an offer");
+#if !FEATURE_DISPLAY
+                    _move.reset();
+#endif
+                }
                 return;
             case Kind::PairHello:
                 return _onPairHello(x, now);
@@ -502,8 +611,16 @@ class Manager : public game::Link::Extension {
                     HubBody b;
                     memcpy(&b, x.body, sizeof(b));
                     _io.hub(x.h.origin, b, x.sealed);
+#if !FEATURE_DISPLAY
+                    if (x.sealed)
+                        _move.ownHub();
+                    else if (_pairDev.phase() < pair::Device::Phase::Entering)
+                        _move.hub(x.h.origin, b.channel, b.flags & hubseek::kFlagTakes, now);
+#endif
                 }
                 return;
+            case Kind::Move:
+                return _onMove(x, now);
             default:
                 return;
         }
@@ -543,6 +660,9 @@ class Manager : public game::Link::Extension {
         if (x.len < sizeof(InfoHead)) return;
         InfoHead h;
         memcpy(&h, x.body, sizeof(h));
+#if FEATURE_DISPLAY
+        if (x.sealed) _moves.arrived(x.h.origin);
+#endif
         if (h.flags & kInfoKeyed) {
             if (Keyless* k = _findKeyless(x.h.origin)) k->used = false;
             return;
@@ -610,8 +730,15 @@ class Manager : public game::Link::Extension {
     }
 
     // ── Pairing, device side ─────────────────────────────────────────────────
+    // Without a key, or open for a new hub: a hub that takes no buzzer by a
+    // tap, or a gateway, pairs it like a new one.
+    bool _pairs() const { return !_keyed || _openToHubs(); }
+
     void _onPairHello(const Rx& x, uint32_t now) {
-        if (_keyed || x.len < sizeof(pair::Hello)) return;
+        if (!_pairs() || x.len < sizeof(pair::Hello)) return;
+#if !FEATURE_DISPLAY
+        if (_openToHubs() && !_move.hello(x.h.origin, now)) return;
+#endif
         pair::Hello h;
         memcpy(&h, x.body, sizeof(h));
         pair::Reply r;
@@ -620,24 +747,143 @@ class Manager : public game::Link::Extension {
     }
 
     void _onPairOpen(const Rx& x, uint32_t now) {
-        if (_keyed || x.len < sizeof(pair::Open)) return;
+        if (!_pairs() || x.len < sizeof(pair::Open)) return;
         pair::Open o;
         memcpy(&o, x.body, sizeof(o));
+#if !FEATURE_DISPLAY
+        if (o.target == _link.origin()) _move.hello(x.h.origin, now);  // it stays with this hub
+#endif
         if (!_pairDev.onOpen(o, now, _rng, nullptr)) return;
         Logger::i("[core] pairing: enter the directions");
         if (_io.pairInput) _io.pairInput(pair::dirBits(_pairDev.derived()), pair::kDirections);
     }
 
     void _onPairKey(const Rx& x, uint32_t now) {
-        (void)now;
-        if (_keyed || x.len < sizeof(pair::KeyMsg)) return;
+        if (!_pairs() || x.len < sizeof(pair::KeyMsg)) return;
         pair::KeyMsg m;
         memcpy(&m, x.body, sizeof(m));
         uint8_t k[kKeyLen];
         if (!_pairDev.onKey(m, k)) return;
-        if (_storeKey(k)) Logger::i("[core] network key taken from pairing");
+        if (_openToHubs())
+            _moveTo(k, now);
+        else if (_storeKey(k))
+            Logger::i("[core] network key taken from pairing");
         memset(k, 0, sizeof(k));
     }
+
+    // ── Moving to another hub ────────────────────────────────────────────────
+#if FEATURE_DISPLAY
+    bool _openToHubs() const { return false; }
+    void _moveTo(const uint8_t*, uint32_t) {}
+
+    void _onMove(const Rx& x, uint32_t now) {
+        if (x.len < 1) return;
+        if (x.body[0] == (uint8_t)move::Msg::Ask) {
+            if (!x.sealed || !_io.asked) return;
+            if (_askAnswered && now - _askAnsweredAt < move::kAnswerGapMs) return;
+            _askAnswered = true;
+            _askAnsweredAt = now;
+            _io.asked();
+        } else if (x.body[0] == (uint8_t)move::Msg::Seek && !x.sealed &&
+                   x.len >= sizeof(move::SeekBody)) {
+            move::SeekBody s;
+            memcpy(&s, x.body, sizeof(s));
+            _moves.onSeek(x.h.origin, x.mac, s, x.rssi, now);
+        }
+    }
+
+    void _tickMove(uint32_t now) {
+        // No key goes out while the network changes to a new one.
+        if (!_keyed || _switchAt) return;
+        if (const move::TakeBody* t = _moves.tick(_key, now, _rng, nullptr))
+            _mesh->sendOpen(Kind::Move, (const uint8_t*)t, sizeof(*t));
+    }
+#else
+    bool _openToHubs() const { return _move.phase() == move::Device::Phase::Open; }
+
+    void _onMove(const Rx& x, uint32_t now) {
+        if (x.len < sizeof(move::TakeBody) || x.body[0] != (uint8_t)move::Msg::Take || x.sealed)
+            return;
+        move::TakeBody t;
+        memcpy(&t, x.body, sizeof(t));
+        uint8_t k[kKeyLen];
+        if (_move.take(t, _link.origin(), now, _rng, nullptr, k)) _moveTo(k, now);
+        memset(k, 0, sizeof(k));
+    }
+
+    // What move::commit() and move::resume() write.
+    struct MoveStore {
+        Manager& m;
+        uint8_t channel;
+        bool mark(uint16_t v) { return m._prefs.putUShort(kMark, v) == sizeof(v); }
+        bool key(const uint8_t* k) { return m._storeKey(k); }
+        void forget() {
+            if (m._io.moved) m._io.moved(channel);
+        }
+        bool unmark() { return !m._prefs.isKey(kMark) || m._prefs.remove(kMark); }
+    };
+
+    void _moveTo(const uint8_t k[kKeyLen], uint32_t now) {
+        uint8_t ch = 0;
+        wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+        if (esp_wifi_get_channel(&ch, &second) != ESP_OK) ch = 0;
+        MoveStore s{*this, ch};
+        if (!move::commit(s, k)) {
+            Logger::e("[core] the new hub's key could not be stored, nothing changed");
+            return;
+        }
+        _pairDev.reset();
+        _move.done();
+        _infoAt = now;
+        _infoMore = kInfoMore;
+        uint8_t id[2];
+        _link.netId(id);
+        Logger::i("[core] moved to another hub, network %02x%02x", id[0], id[1]);
+        if (_io.restart) _io.restart();
+    }
+
+    void _tickMove(uint32_t now) {
+        if (_moveMark) {
+            Net own;
+            if (_keyed) makeNet(_key, own);
+            MoveStore s{*this, 0};
+            const uint16_t mark = _moveMark;
+            _moveMark = 0;
+            if (move::resume(s, mark, own)) {
+                Logger::i("[core] the move to another hub is complete now");
+                if (_io.restart) _io.restart();
+            }
+        }
+        if (!_move.active() || !_io.moveEnv) return;
+        const move::Device::Phase was = _move.phase();
+        move::Device::Step st = _move.tick(_io.moveEnv(), now, _rng, nullptr);
+        if (_move.phase() != was) _moveNews(was);
+        if (st.tune && _io.tune) _io.tune(st.tune);
+        if (st.ask) {
+            const uint8_t b = (uint8_t)move::Msg::Ask;
+            _mesh->sendCore(Kind::Move, kUp, &b, 1);
+        }
+        if (st.seek) {
+            move::SeekBody b;
+            _move.seek(caps::own().board, _io.name ? _io.name() : "", b);
+            _mesh->sendOpen(Kind::Move, (const uint8_t*)&b, sizeof(b));
+        }
+    }
+
+    void _moveNews(move::Device::Phase was) {
+        using Phase = move::Device::Phase;
+        const Phase ph = _move.phase();
+        if (ph == Phase::Open)
+            Logger::i("[core] no hub of this network answers: open for a new hub for %lu s",
+                      (unsigned long)(move::kOpenMs / 1000));
+        else if (ph == Phase::No)
+            Logger::i("[core] stays in its network");
+        // A pairing begun while open ends with it: the old key stays.
+        if (was != Phase::Open || !_keyed || _pairDev.phase() == pair::Device::Phase::Idle) return;
+        _pairDev.reset();
+        if (_io.pairInput) _io.pairInput(0, 0);
+    }
+#endif
 
     void _tickPairDevice(uint32_t now) {
         if (_pairDev.expired(now)) {

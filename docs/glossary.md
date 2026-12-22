@@ -66,6 +66,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Presenter-Buzzer, short Presenter | Lehrer-Buzzer, Lehrer, Master, Fernbedienung | the person is the Spielleitung |
 | Figur | Avatar, Charakter, Icon | |
 | Akku | Batterie | |
+| Ein-Taste | Power-Taste, An-Taste | the hub's own key is the PWR-Taste |
+| wach | online, aktiv | a buzzer the hub hears; „ausschalten“ and „geht an“ stay the verbs |
 
 ### Hub and network
 
@@ -83,10 +85,15 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Funknetz, short Netz | Mesh, Netzwerk | |
 | Netzschlüssel, short Schlüssel | Passwort, Code | |
 | Netz verlassen | Netz abgeben, abmelden | |
+| Buzzer eines anderen Hubs, sucht einen neuen Hub | fremder Buzzer, verwaister Buzzer, umziehen, koppeln | a buzzer whose hub is gone; the hub that takes it in does „aufnehmen“ |
 | WLAN | WiFi, Wi-Fi, Internet | |
 | in Reichweite, nicht erreichbar | online, offline, verbunden | verbunden is said of the Laptop on its cable |
 | dabei | angemeldet, eingeloggt, drin | the state after the Anmeldung |
 | Update, aktualisieren | Aktualisierung, flashen | |
+| Weboberfläche | Webseite, Web-UI, Oberfläche | the pages a device shows in a browser |
+| Diagnose | Log, Fehlerbericht, Debug-Datei | the file `diagnose.txt` |
+| Datum und Uhrzeit | Systemzeit, Zeiteinstellung | |
+| Schnellstart | Assistent, Einrichtung, Tutorial, Anleitung, Hilfe | one of its pages is a Schritt |
 
 ### Modes and session
 
@@ -103,6 +110,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Stimmen verteilen | Punkte-Voting, Mehrfachwahl | |
 | Skala | Slider, Regler, Meinung | |
 | Zufallsfrage | Katalogfrage | one picked by hand from the Katalog is a „Bestimmte Frage“ |
+| Kennenlernfrage | Workshopfrage, Icebreaker, Eisbrecher | |
+| Proberunde | Testrunde, Technikcheck | |
 | Katalog | Bibliothek, Fragenpool, Datenbank | |
 | Kategorie | Thema, Rubrik | a Thema is a part of a Videoskript |
 | Fragenstufe | Level, Niveau | |
@@ -116,6 +125,10 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Auflösung, auflösen | Reveal | |
 | Zwischenstand, Endstand | Rangliste, Bestenliste, Punktestand | points only; the counts of a running round are the Stand |
 | Protokoll | Log, Mitschrift | |
+| Ohne Sitzung | Raumspiele, Extras, Werkzeuge | the key in Jetzt and the sheet it opens |
+| Feedback | Stimmungsbarometer, Umfrage, Bewertung | the presses in all are Rückmeldungen |
+| Feedback-Buzzer | Feedback-Station, Station | |
+| Treffer | Punkt, Crash | what a bump counts in Farben-Crash |
 | Bericht | Report | |
 
 ### Programs, games and the case
@@ -149,7 +162,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Stufen Aus, Grund, Aktiv, Highlight | stages off, base, active, highlight | `brightness::kOff`, `kBase`, `kActive`, `kHighlight`; `base`, `active`, `highlight` on the link | the four brightness stages every LED shows, the same in every zone: Grund (about 5 %) there but not meant, Aktiv (about 30 %) can be pressed or counts now, Highlight (full) the own answer and the result; half as bright is one stage lower (owner, 2026-12-19, [USB link](usb-link.md)) |
 | Lichtzone | light zone | `game::LightZone`; `column`, `ring`, `directions`, `enter`, `dot` on the link | a group of LEDs with one gain: Säule, Ring, the four directions, Mitte, Punkt |
 | Helligkeits-Testbild | brightness test picture | USB `test light` | every LED white at one stage; Links and Rechts choose the Lichtzone, Hoch and Runter set its gain, Mitte steps the stage; for setting the gains by eye once per board revision |
-| Ein-Taste | power key | | switches the buzzer on and off |
+| Ein-Taste | power key | `POWER` | switches the buzzer on and off; held for about 1 s it wakes a buzzer that is off. Rev 1: at the right edge below the big button, Rev 2: at the top edge beside the Ladebuchse |
 | RESET | reset | | restarts the buzzer; press with a thin pen |
 | Ladebuchse | USB-C port | | charging and the cable to a computer |
 | Bauart V1, V2 | build V1, V2 | `ident.board` (`kBoardBuzzerRev1`, `kBoardBuzzerRev2`) | which board a buzzer has: V1 is Rev 1, V2 is Rev 2. The tag V1 or V2 on its tile, „Bauart V2“ on its card, „V2 (Buzzerboard Rev 2)“ under Ausstattung (#625) |
@@ -165,6 +178,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Haupt-Hub | main hub | | the hub that leads the session and writes its Protokoll; each hub is one until it is switched ([Hub](hub.md)) |
 | Tutor-Hub | tutor hub | `tutor` | a second hub that shows the Haupt-Hub's session and sends its taps there |
 | SD-Karte | SD card | | the memory card in the hub: Katalog, Gruppen, Protokolle, look |
+| wach | awake | `display::HubKnown` | said of a buzzer the hub hears; „4 von 12 Buzzern wach“ counts them against the ones this hub had in reach before |
+| PWR-Taste | PWR key | `Axp2101` | the key on the hub's edge that switches the hub on, and off when held for 3 s |
 | in Reichweite | in reach | | said of a device the hub hears now; one it does not hear is nicht erreichbar |
 | Kopfzeile | header | `HubUi::_drawHeader` | the narrow band at the top in the blue of Geräte (owner, 2026-12-19): the Insel in the middle; left the session (Sitzung A) or TUTOR in its colour and hints such as KEIN NETZ, a tap opens the sheet Sitzung; right the hub's battery (Prozent or Restzeit) and the card's logo in the corner |
 | Insel | island | | the dark island in the middle of the Kopfzeile with the hub's name and the gear; a tap drops Einstellungen in from the top, the gear amber while they are open (owner, 2026-12-19) |
@@ -178,7 +193,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Antwortfeld | answer field | `HubUi::Field` | in a round in Jetzt one per answer around the ring, as on the cross: key, count and the figures of those who chose it; all the same size while empty, each grows away from the ring as figures line up in it, „+x“ in its last place when full (owner, 2026-12-16); a Zufallsfrage's field also carries its answer, across the width up and down, beside the ring right and left (owner, 2026-12-17); a closed Abstimmung shows Ergebnisbalken in their place |
 | Ergebnisbalken | result bar | `HubUi::_voteBars` | in Jetzt once an Abstimmung closes (also the console's, `hub round` with `poll`), one per answer below a smaller ring, in the order of the cross with the Mitte last: as long as its count against the answer chosen most, which stands in its key's full colour (each of them in a tie), the others fainter; count and share at the right, the figures of those who chose it inside, „+x“ in its last place; none in an anonymous round (owner, 2026-12-17) |
 | Auswahlkreis | choice circle | | the round mark at the left of an Antwortfeld the hub takes a tap on: empty until the field is marked as a right answer, then filled with a tick; each tap turns it on and off, one or more; amber with an amber frame on every field while no right answer is marked (owner, 2026-12-17, 2026-12-19) |
-| Aktion wählen | action picker | | the button in Jetzt and the sheet it opens: the tiles Frage, Skala, Hot Button and the row Zufallsfrage (owner, 2026-12-15; Frage 2026-12-19); in Ablauf the same tiles plan a Karte on the grey Kartenblatt |
+| Aktion wählen | action picker | | the button in Jetzt and the sheet it opens: the tiles Frage, Skala, Hot Button and the rows Zufallsfrage and Kennenlernfrage (owner, 2026-12-15; Frage 2026-12-19; Kennenlernfrage 2026-12-21); in Ablauf the same tiles plan a Karte on the grey Kartenblatt |
 | Frage | question tile | `HubUi::_questionTile` | the first tile of Aktion wählen and of the Kartenblatt: the rows Antworten (2, 3, 4), Richtige Antworten (0, ab 1) and Stimmen (1, 3), every value open, a tap picks it; under each choice of Richtige Antworten what it makes (0 Abstimmung, ab 1 Quizfrage, its right answers tapped during the question), Stimmen 3 makes the Abstimmung Stimmen verteilen and is greyed out with a Quizfrage; Starten, the amber button in the upper part, names the round with its answers („Quizfrage starten“, „Abstimmung starten“; white on the Kartenblatt: „… anhängen“, „… als Nächstes“, „… übernehmen“) and starts it; first 4 Antworten, Quizfrage, 1 Stimme (owner, 2026-12-19) |
 | Nochmal | again | | starts the round that ran last once more |
 | Weiter | next | | after a round: the console's next step, the Ablauf's next Karte (named on the button), the Zufallsquiz's next question, else back to Bereit; in the hub's own session on Play; after a Pause it goes on |
@@ -202,26 +217,52 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Play | play | `HubUi::_drawPlay` | the button at the bottom left of Ablauf (in Querformat at the bottom right, groß as wide as the column there), schmal and groß at the same place: the Schritt, der weiterführt in the hub's own session (Stellen, Schließen, Auflösen, Weiter), amber with its word, grey without a step (owner, 2026-12-19) |
 | Als Nächstes | up next | | on a picked Karte: makes it the next one; the sheet of the „+“ at the Jetzt-Marke; „Nochmal als Nächstes“ on a past round plans it again as the next Karte (owner, 2026-12-19). Also the question the Zufallsquiz offers next, below a resolved one |
 | Stellen | ask | | starts the next Karte of the Ablauf, between rounds, on Play; the Karte flies into Jetzt (owner, 2026-12-17, 2026-12-19) |
+| Zeit starten | start the time | `HubCmd::RoundClock` | the amber button of an open round whose time starts nach dem Vorlesen: the time runs from the tap (owner, 2026-12-21) |
+| Offen lassen | keep open | `HubCmd::RoundClock` | while a round closes by itself because everybody has answered: it stays open until it is closed by hand (owner, 2026-12-21) |
 | Überspringen | skip | | the hub draws another Zufallsfrage in place of the one offered |
+| Ansehen | view | `HubCmd::FlowAsk` | on a Tutor-Hub: fetches the text of the next Zufallsfrage from the Haupt-Hub (#593) |
+| wartet auf …, … antwortet nicht | waiting, no answer | `HubView::planGrey`, `planLost` | at the top right of the Ablauf of a Tutor-Hub, with the Haupt-Hub's name: a change is under way, its Karte is grey; it did not get through and went back (#593) |
+| zuletzt … | last changed by | `HubView::planBy` | the hub that changed the picked Karte last (#593) |
 | Presenter-Zeile | presenter line | `HubUi::_drawKeys`, `display::PresenterCtx` | the line at the bottom of Jetzt groß while a Presenter-Buzzer is in the session: its figure and name, then each key that acts now with what it does; the big key does what Play or the amber button does and carries its word („Weiter“, „Stellen“, „Schließen“), the others for example „Überspringen“, „Zurück“, „Richtige“; with the laptop „1 S HALTEN“ and the held keys; a press lights the figure's ring and its entry for 1.5 s; a tap opens the sheet Presenter-Buzzer. Play, or a hub button that does what the big key does, carries the big key's mark (owner, 2026-12-17, 2026-12-19) |
 | Schritt, der weiterführt | step that leads on | `Btn::Primary` | the one button filled in amber: what moves the session on, in the hub's own session Play; every other button is an option and outlined, the Einstellungsfelder have a thin line (owner, 2026-12-17) |
 | Blatt | sheet | | a page that opens over the zones, with its own title and a cross |
 | Alle Geräte | all devices list | | the button at the top of Geräte groß and the list it opens: every device, sorted by Nr., Name, Farbe, Punkte or Akku, each row in the device's state in a round; the circle picks a device, „Alle wählen“ every one; one pick opens its card, several „3 Geräte“ (Blinken, Licht, Parken), none or all „Alle bedienen“ (owner, 2026-12-19) |
 | Alle bedienen | operate all | | the sheet for every device: the Standards Lautstärke, Helligkeit and Ladeziel, Presenter, Akku, the update of outdated devices, light and switch off for all, Funknetz prüfen, Gerät aufnehmen and Zeichen erklärt (owner, 2026-12-15, 2026-12-16; the sheet Alle Geräte until 2026-12-19) |
+| Schnellstart | quick start | `Sheet::Start`, `HubStart` | the way from an empty table to the first question, one Schritt a page, that goes on by itself: „Quiz hier am Hub“, „Mit PowerPoint“, „Eigenes Quiz am Laptop“ or „Selbst programmieren“ ([Hub](hub.md#schnellstart), #582) |
 | Gerät aufnehmen | take in a device | | the sheet that gives a device without the network key the key; opens from the last tile of Geräte groß, the foot of Alle Geräte and Alle bedienen; without a key of the hub's own the tile opens the network first |
 | Netz verlassen | leave the network | `_confirmKey` | on a buzzer's Mehr: it drops the network key and restarts, so another hub can take it in (Netz abgeben until 2026-12-21) |
+| Buzzer eines anderen Hubs | buzzers of another hub | `HubUi::Sheet::Move`, `core::move`, `fleet::MoveKey` | the sheet that takes in buzzers whose hub is gone: Großer Knopf and Mitte held for 5 s at the buzzer, then a tap at the new hub (owner, 2026-12-22, #586; [Hub](hub.md#buzzers-of-another-hub)); opens from Kein Buzzer wach, Noch kein Funknetz, Funknetz and Gerät aufnehmen |
+| sucht einen neuen Hub | looks for a new hub | `core::move::Msg::Seek` | the state of such a buzzer after it found no hub of its own: its ring breathes white, the Säule shows the time left; it keeps its key until a hub takes it in |
 | LÄDT, VOLL, USB-MODE | charging, full, USB mode | `d.charging`, `d.usbData` | on a device's tile and card while it is on the cable: current flows into the battery; the battery takes none; a computer is on the data lines (owner, 2026-12-15) |
 | Werkseinstellung | factory reset | | planned (#584): the third step of Löschen in Einstellungen, after Ergebnisse and Gruppen; takes the WLAN, the Funknetz and the hub's name too, keeps what the SD-Karte came with |
 | Knopf | button | | a tappable field; manuals write its label in quotes: „Aktion wählen“ |
-| Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte, Laptop and Firmware on its page Hub |
+| Info | info sheet | | part of Einstellungen (#590): the rows Strom, SD-Karte and Laptop on its page Hub |
 | Pause | pause | `Bridge::pause`, `game pause`, `session.set` `paused` | the session stands still, started at the hub, on the Presenter-Buzzer (Mitte held 1 s), in the console or by a game: the round's time stops, no key answers, the buzzers show their keys for trying out; every screen shows its Pausenblatt until Weiter (owner, 2026-12-21). Between two rounds the session is Bereit |
 | Pausenblatt | pause sheet | `HubUi::_drawPausePage`, `HubPause.h` | the page a screen shows in the Pause: the picture of the buzzer as it is held now, who holds it how in numbers, what each key does, the Hilfe-Taste and Helligkeit, and whether everyone is there (dabei, Empfang, Akkus); never the standings (owner, 2026-12-21) |
 | Bedienhilfe | key help | | the small picture of the buzzer with what its keys do now, on every screen a room looks at; it moves to a corner and hides (owner, 2026-12-21). At the hub „Tasten“ in the header opens it large, as „Tasten und Haltung“ |
 | Buzzer teilen | shared buzzers | `share::Mode`, `game share`, `session.set` `shared` | the option for more people than buzzers, off in every new session (owner, 2026-12-21): each person at the buzzer answers in turn and passes it on (weiterreichen). Aus, Zahl am Buzzer einstellen, An ([shared-buzzers.md](shared-buzzers.md)) |
 | Person 1 to Person 4 | person | `share::personOf`, `person` | who shares a buzzer: a part of the ring and a colour each, named after the buzzer: „Fuchs“, „Fuchs 2“ |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
-| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
-| USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
+| Ereignisse, „Ereignisse holen“ | events | `fleet::TraceKind`, `HubUi::Sheet::Events` | what a buzzer noted about itself (starts, battery, way to the hub, reception, keys pressed, how it was held); fetched with the button under Mehr > Details, also in the technical log as `verlauf` (#602) |
+| Weg zum Hub, Wegwechsel | way to the hub, parent change | `failed`, `switches` | the device a buzzer sends through, or the hub itself; a Wegwechsel is a new one |
+| verloren | lost | `failed` | a send of the buzzer that got no ACK; the column Verloren of the technical log counts them |
+| Marke | marker | `marker.set`, `hub mark` | a moment a program notes with a running number, in the technical log and in the bridge's diagnostic file (#604) |
+| liegt still, liegt unruhig, in der Hand, wird getragen, liegt auf der Vorderseite | still, restless, held, carried, face down | `fleet::Rest`; `still`, `restless`, `held`, `carried`, `face-down` | the rest state of a buzzer, provisional until its thresholds are measured (#601); its orientation is the Lage |
+| Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, WLAN and Zurücksetzen; replaces the tab Hub (#590) |
+| Firmware | firmware sheet | `HubUi::_drawFirmware`, `display::HubUpdView` | opens from the tile Firmware in Einstellungen, page Hub: the version of this hub, „Nach Updates suchen“ with its result, and while an update for several devices runs how far each one is ([Hub](hub.md#update-over-the-internet)) |
+| Nach Updates suchen | look for updates | `HubCmd::Kind::UpdLook`, `HubUpdateJob` | the hub asks its own source (the releases, or the PR of its build) for a newer version; it also does so by itself once a day |
+| Weboberfläche | web interface | `upd::webUiMissing`, `littlefs.bin` | the part of an update after the firmware; „Weboberfläche fehlt noch“ (at the device „wird nachgeladen“): the firmware is in and runs, the device loads the rest at the next chance |
+| Mehr | more | `HubUi::_drawSettingsMore` | the third page of Einstellungen: Datum und Uhrzeit, what the hub does without a touch, Diagnose speichern. On a device's card „Mehr“ opens its values |
+| Datum und Uhrzeit | date and time | `HubUi::Sheet::Clock` | the sheet that sets the hub's clock by hand; it also opens once when a Sitzung starts and the hub has no date |
+| Uhr-Chip | clock chip | `timesync::pcf85063` | the chip on the hub's board that keeps the time over a restart |
+| Diagnose, „Diagnose speichern“ | diagnosis | `display::HubDiag`, `diagnose.txt` | one text file on the SD-Karte for the search of a fault, to mail from the Laptop; without answers, sessions, groups, WLAN names and passwords ([Technical log](techlog.md#diagnosis)) |
+| Ausschalten | switch off | `HubUi::Sheet::Off` | the sheet behind Alle bedienen > Ausschalten: „Alle ausschalten“ for the devices, „Hub ausschalten“ for this hub, each with how it goes on again |
+| Zurücksetzen | reset sheet | `HubReset`, `HubWipe` | in Einstellungen, page Hub, on the main hub outside a session: the three delete levels Ergebnisse löschen, Gruppen löschen and Werkseinstellung, each with the ones before it (owner, 2026-12-12, #584; [Hub](hub.md#hand-the-kit-on)) |
+| Ergebnisse löschen | delete results | `HubReset::Results` | the first level: the sessions of every group, the technical log and the released results; what each group has played stays |
+| Gruppen löschen | delete groups | `HubReset::Groups` | the second level: also every group with its own questions and all played lists |
+| Werkseinstellung | factory reset | `HubReset::Factory` | the third level: also WLAN, network key, name and settings of the hub; held for 3 s, after the offer to send the devices out of the network („Netz verlassen“) |
+| USB-Laufwerk | USB drive | | the read-only drive the hub shows on a Laptop after „An Laptop“; with an SD-Karte with two parts only the first one |
+| SD-Karte mit zwei Teilen | card with two parts | `cardlayout::Layout` | an SD card whose first part the Laptop sees and whose second part keeps Protokolle, technical log and played lists on the hub ([Hub](hub.md#sd-card-with-two-parts), #584) |
 
 ## Pictures
 
@@ -229,7 +270,7 @@ One picture of the buzzer serves Rev 1 and Rev 2, on every screen, in every
 manual, on slides and in games. `tools/buzzer-picture`
 draws it from a state (pose, keys, ring, column, labels) and a look (the
 design's colours, Rev 1 or Rev 2, side keys). Applications keep a copy of
-that file and draw no buzzer of their own.
+that file and draw no buzzer of their own; the Spielwiese has its copy too.
 
 | File | What it shows |
 |---|---|
@@ -270,6 +311,9 @@ that file and draw no buzzer of their own.
   `pictures/buzzer.svg` with its own primitives (`HubUi::_buzzerPic`, #620)
   and labels keys with the marks above, without lines at its size. A change
   to the picture changes that function too.
+- A page of the hub that asks for a certain key shows the buzzer with that
+  key lit: the Schnellstart, „Gerät aufnehmen“, „Am Buzzer selbst“, and the
+  Ein-Taste with an arrow where a buzzer has to wake.
 
 ## Modes
 
@@ -308,11 +352,18 @@ examples fill gaps and serve demos.
 | Stimme | vote | | one of the Stimmen a person puts on the Antworten in Stimmen verteilen |
 | Hot Button | hot button | | Schnellrunde and Melden as one tile in Aktion wählen |
 | Zufallsfrage | random question | | a question from the Katalog out of the allowed categories, started from Aktion wählen or as a step of the Ablauf |
+| Kennenlernfrage | get-to-know question | `display::HubMeet` | a question without a right answer from the file for workshops on the SD-Karte: a Skala with its Pole, Ja / Nein or 3 to 4 Antworten; picked by Anlass and Kategorie in Aktion wählen, seen before it is asked, once per Gruppe (owner, 2026-12-21) |
+| Anlass | occasion | `anlass` | what a Gruppe is here for: Arbeit, Jugend or Freizeit; picks which Kennenlernfragen come (owner, 2026-12-21) |
+| Anschlussfrage | follow-up question | `danach` | the Kennenlernfrage that shows what the Gruppe estimated before: first „Wie viele hier …?“, then Ja / Nein for everyone (owner, 2026-12-21) |
+| Pol | pole | `pole` | the words at the two ends of a Kennenlernfrage's Skala |
+| Proberunde | practice round | `HubCmd::Practice` | one Ja / Nein before the first round that shows who can answer; no points, no number, not in the Protokoll, marked „Probe“ (owner, 2026-12-21) |
+| nach dem Vorlesen | after reading aloud | `HubView::readFirst` | the Zeit of a round starts with „Zeit starten“; the buzzers answer from the start of the round. The other choice is „sofort“ (owner, 2026-12-21) |
 | Zufallsquiz | random quiz | | catalog questions one after another in a session; its categories are the allowed categories on Ablauf; the hub's own rounds in between keep it |
 | Katalog | catalog | | the questions that come with the kit, to fill gaps and for demos |
 | Kategorie | category | `category` | a part of the Katalog, also where the Teilnehmende choose what comes next |
-| Fragenstufe | question level | `HubQuiz::Level` | which questions of the Katalog come: Kinder, Jugend (12 to 16, owner 2026-12-21), Normal, Hardcore |
-| Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the level Kinder, and all are off after a hub start and at the end of a session (#592) |
+| Fragenstufe | question level | `display::QuizLevel` | which questions of the Katalog come: Kinder, Jugend, Normal, Hardcore |
+| Jugend | youth | `jugend` | the Fragenstufe for 12 to 16 years: only questions marked for it; Bonus stays locked as at Kinder (owner, 2026-12-21). Also one Anlass of the Kennenlernfragen |
+| Bonus | bonus | | catalog categories not for every audience (a level other than `familie` and `standard`), listed below the regular ones; each is switched on by itself, never at the levels Kinder and Jugend, and all are off after a hub start and at the end of a session (#592) |
 | Glücksrad, Slotmaschine | wheel, slot machine | `los` | two ways the Leinwand draws lots: a Kategorie, a Minispiel or a person; not a round by themselves |
 | Spur für Spur | track by track | `spuren` | music quiz: a song starts with one instrument, the next Spur joins until someone knows it |
 | Profil-Quiz | profile quiz | `profil` | questions without right answers whose Auswertung gives each person and the group a type |
@@ -327,11 +378,14 @@ examples fill gaps and serve demos.
 | Bediener:in | operator | `operator` | a person who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a person marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
-| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622; before „Ergebnisse löschen“) |
+| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, each with what it holds (mode, Teilnehmende, minutes, rounds) and opening its Gespielte Runden, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622) |
+| Sitzung beendet | session ended | `Sheet::End`, `HubEnd` | the page the hub shows by itself after a session with at least one round: minutes, Teilnehmende, rounds, the Endstand, „Runden ansehen“, „Mitnehmen“, „Behalten oder löschen?“ and „Neue Sitzung“; closing it keeps the session. Outside a session „Letzte Sitzung“ in Jetzt opens it again until the next one starts (owner, 2026-12-21) |
+| Mitnehmen | take along | `Sheet::Take`, `HubTake` | the one step that brings a session's result to a Laptop: it does Ergebnis freigeben, gives the Laptop the SD-Karte or says how to read it, names the file and then asks „Behalten oder löschen?“ (owner, 2026-12-21) |
+| Ergebnis freigeben | release a result | `HubCmd::SessionRelease` | what „Mitnehmen“ does first: it copies the session's protokoll.csv into the Ergebnisordner; a green check marks the session in Protokoll, an amber one says the Protokoll got new rows since; „Freigabe zurücknehmen“ below its Gespielte Runden deletes the copy (owner, 2026-12-12, #584) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
-| Ergebnisordner | result folder | | „Ergebnis freigeben“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12) |
+| Ergebnisordner | result folder | `/ergebnisse/<Sitzung>/` | „Mitnehmen“ puts it on the hub's USB drive: the Bericht as slides and web page and the table, each with names and anonymous; nobody picks formats (owner, 2026-12-12). Today it holds the table, protokoll.csv |
 | Video begleiten | follow a video | `video` | a round as long as a video: every press of the Großer Knopf marks the moment of the video (owner, 2026-12-15) |
 | Zeitkurve | time curve | | the result of Video begleiten: how many players pressed in each stretch of the video, and per topic of the Videoskript |
 | Videoskript | video script | | the topics of a video, each with the time it starts, such as „1:20 Grundlagen“ |
@@ -339,9 +393,19 @@ examples fill gaps and serve demos.
 | Urteil | verdict | `verdict` | richtig or falsch for one player in a Schnellrunde |
 | Auflösung | reveal | `reveal` | showing what was right, on every buzzer („An alle“) or only at the hub („Nur am Hub“: the buzzers keep showing their own choice) |
 | Lösung | solution | `solution` | what was right in words, as the Auflösung shows it on the Leinwand and the Pult |
-| Zwischenstand, Endstand | standings, final standings | | the points of the Teilnehmende or Teams after a Quizrunde and at the end of a Quiz |
+| Zwischenstand, Endstand | standings, final standings | | the points of the Teilnehmende or Teams after a Quizrunde and at the end of a Quiz; at the hub the Endstand is on Sitzung beendet, the same score shares a place, and it is kept until the next session only, the Protokoll holds sums |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
-| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
+| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)); „Streichen zurücknehmen“ lets it count again |
+| Gestrichen | struck | `struck` | a round after Streichen: its card in Ablauf crossed out by a line, in the log a row „Gestrichen“ |
+| Urteil zurück | take the verdict back | `VerdictBack` | the last Urteil of the running Schnellrunde goes, its player is asked again; on the Presenter-Buzzer Mitte |
+| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result, from there „Korrigieren“ and „Streichen“: of the running session with a laptop and on a Tutor-Hub without the list (else they stand left of the Jetzt-Marke), of a saved session in Protokoll |
+| Ohne Sitzung | without a session | `HubAside`, `Sheet::Aside` | what the buzzers do outside a Sitzung, from the small key beside „Sitzung starten“: Feedback, Finde deine Gruppe, Farben-Crash ([room-games.md](room-games.md)) |
+| Feedback | feedback | `AsideMode::Feedback` | up to three buzzers hang on the wall and count presses in red, yellow and green, also with the hub switched off; „Beenden und speichern“ puts the counts in the Protokoll |
+| Feedback-Buzzer | feedback buzzer | `HubDev::feedback()` | a buzzer that counts for Feedback; it takes no part in a Sitzung until Feedback ends |
+| Rückmeldung | response | | one press at a Feedback-Buzzer |
+| Finde deine Gruppe | find your group | `AsideMode::Groups` | every buzzer shows one of 2 to 6 groups by colour and by the number of strokes in the Säule; „Neu mischen“ deals again |
+| Farben-Crash | colour crash | `AsideMode::Crash` | two people with the same colour bump their buzzers; one total for everybody |
+| Treffer | hit | | a bump of two buzzers with the same colour in Farben-Crash |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers
@@ -361,6 +425,7 @@ examples fill gaps and serve demos.
 |---|---|---|---|
 | Konsole | console | | the program on the computer for the browser screen and the presentation program |
 | Laptop | computer | | the computer the Konsole runs on, on the hub's Datenkabel |
+| Hub ist älter als …, … ist älter als der Hub | which part is older | `game::LinkFit` | the line on the page with the Laptop and in Einstellungen when the hub and the Programm on the Laptop do not fit, with where to update ([USB link](usb-link.md#which-part-is-older)) |
 | Leinwand | screen | | the browser page on the projector |
 | Pult | desk | `/moderator` | the Spielleitung's own page on the Laptop: Lösung, next step, notes |
 | Regie | second desk | `regie` | the Pult on a second Laptop in the same WLAN |
@@ -370,9 +435,12 @@ examples fill gaps and serve demos.
 | Crew | crew | | the people who steer one Figur together in a Minispiel |
 | Brücke | bridge | | the program between other programs and the hub ([Buzzer API](buzzer-api/README.md)) |
 | Spielwiese | playground | | the bridge's test page in the browser |
-| Funknetz | radio network | `net` | the encrypted network of hub and buzzers |
+| Funknetz | radio network | `net` | the encrypted network of hub and buzzers, for playing; works without a router and without internet. People mix it up with the WLAN, so both sheets say in one line what theirs is for |
 | Netzschlüssel | network key | | the key of that network |
-| WLAN | WiFi | | the router's network, for updates only |
+| WLAN | WiFi | `display::HubWlanView` | the router's network, for updates only; Einstellungen > Hub > WLAN (#585). Always "das WLAN", never "Wi-Fi" or "Internet"; one in the list is "ein Netz" |
+| Gemerkte Netze | stored networks | `Config::wifiNetworks` | the WLANs a hub or device stores, five at most; "Vergessen" deletes one |
+| Anderes Netz | other network | | types the name of a WLAN that hides it |
+| An alle Geräte geben | give to all devices | core `wifi` | the hub's WLANs to every device and hub of its Funknetz, in place of their own; "haben es" are those that stored them |
 
 ## Corrections
 
@@ -397,8 +465,8 @@ When:
   after it closes and after the Auflösung
 - for every earlier round of the session, also after later rounds
 - after the session ended, in the hub's or the console's list of sessions;
-  a correction after „Ergebnis freigeben“ needs a new release, which
-  replaces the released files
+  a correction after a release turns its check amber at once; „Mitnehmen“
+  releases the session again and replaces the released files
 
 Who:
 

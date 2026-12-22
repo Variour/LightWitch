@@ -75,6 +75,8 @@ class SpiSdFs : public fs::FS {
         return total - free;
     }
 
+    sdmmc_card_t* card() const { return _card; }
+
    private:
     sdmmc_card_t* _card = nullptr;
 };
@@ -84,6 +86,14 @@ inline SpiSdFs SdSpi;
 #define BL_SD_FS SdSpi
 #else
 #define BL_SD_CARD_HW 0
+#endif
+
+// The hub knows a card with two parts (src/storage/CardLayout.h).
+#if BL_SD_CARD_HW && defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+#define BL_SD_SPLIT 1
+#include "SplitCard.h"
+#else
+#define BL_SD_SPLIT 0
 #endif
 
 // Wraps the onboard microSD reader of the boards that have one. Unlike
@@ -113,6 +123,9 @@ inline SpiSdFs SdSpi;
 // method fails. setHostOwned(false) mounts the card again, so the firmware
 // sees what the computer wrote.
 //
+// On the hub a card can have two parts (CardLayout.h): the computer gets the
+// public one, fs() puts every file on the part it belongs to.
+//
 // The ESP32-S3-AUDIO-Board also exposes a card-detect line (SD_CD_PIN) on
 // TCA9555 EXIO3, but its polarity isn't documented and this class
 // deliberately doesn't use it — begin() failing is just as reliable a
@@ -139,6 +152,10 @@ class SdCardManager {
             Logger::i("[sd] card mounted: %llu MB total, %llu MB used",
                       (unsigned long long)(BL_SD_FS.totalBytes() / (1024 * 1024)),
                       (unsigned long long)(BL_SD_FS.usedBytes() / (1024 * 1024)));
+#if BL_SD_SPLIT
+            _parts.begin(_rawCard(), BL_SD_FS);
+            lookForLogs();
+#endif
         } else {
             Logger::i("[sd] no card detected");
         }
@@ -165,10 +182,7 @@ class SdCardManager {
             Logger::i("[sd] card handed to the USB host");
             return;
         }
-#if BL_SD_CARD_HW
-        BL_SD_FS.end();
-#endif
-        _mounted = false;
+        _unmount();
         begin();
     }
 
@@ -176,10 +190,7 @@ class SdCardManager {
     // put in (the hub's session log). Not while a computer has it.
     bool remount() {
         if (_hostOwned) return false;
-#if BL_SD_CARD_HW
-        if (_mounted) BL_SD_FS.end();
-#endif
-        _mounted = false;
+        if (_mounted) _unmount();
         return begin();
     }
 
@@ -187,20 +198,51 @@ class SdCardManager {
     // A card a computer has stays with it.
     void end() {
         if (_hostOwned || !_mounted) return;
-#if BL_SD_CARD_HW
-        BL_SD_FS.end();
-#endif
-        _mounted = false;
+        _unmount();
         Logger::i("[sd] card unmounted");
     }
 
     // The card's file system while the firmware may use it, else nullptr.
     // For folders on the card (the hub's quiz catalog in /fragen).
     fs::FS* fs() {
+#if BL_SD_SPLIT
+        if (present() && _parts.split()) return _parts.fs();
+#endif
+        return publicFs();
+    }
+
+    // The parts one by one, for deleting what stands on either (HubWipe):
+    // the part a computer gets, and the private one of a card with two.
+    fs::FS* publicFs() {
 #if BL_SD_CARD_HW
         return present() ? &BL_SD_FS : nullptr;
 #else
         return nullptr;
+#endif
+    }
+    fs::FS* privateFs() {
+#if BL_SD_SPLIT
+        return present() ? _parts.priv() : nullptr;
+#else
+        return nullptr;
+#endif
+    }
+
+    // A computer would see session logs on the USB drive: the card has one
+    // part, or logs from before stand on the public one.
+    bool logsVisible() const { return _oldLogs; }
+    void lookForLogs() {
+#if BL_SD_SPLIT
+        if (!present()) return;
+        _oldLogs = !_parts.split() || BL_SD_FS.exists("/sitzungen") || BL_SD_FS.exists("/technik");
+#endif
+    }
+    // The card has a private part that cannot be read.
+    bool privateLost() const {
+#if BL_SD_SPLIT
+        return _parts.split() && !_parts.mounted();
+#else
+        return false;
 #endif
     }
 
@@ -296,26 +338,28 @@ class SdCardManager {
 #endif
     }
 
-    // Raw sectors of the mounted card (kRawAccess only), for the USB drive.
-    uint32_t sectorCount() const {
-#if BL_SD_CARD_HW == 1
-        return _mounted ? (uint32_t)SD_MMC.numSectors() : 0;
+    // The USB drive's view of the mounted card (kRawAccess only), sectors of
+    // 512 bytes: the public part of a card with two, else the whole card.
+    uint32_t driveSectors() const {
+#if BL_SD_CARD_HW == 1 && BL_SD_SPLIT
+        return _mounted ? cardlayout::driveSectors(_parts.layout()) : 0;
 #else
         return 0;
 #endif
     }
 
-    uint16_t sectorSize() const {
-#if BL_SD_CARD_HW == 1
-        return _mounted ? (uint16_t)SD_MMC.sectorSize() : 0;
-#else
-        return 0;
-#endif
-    }
-
-    bool readSector(uint32_t sector, uint8_t* buf) {
-#if BL_SD_CARD_HW == 1
-        return _mounted && SD_MMC.readRAW(buf, sector);
+    bool readDriveSector(uint32_t sector, uint8_t* buf) {
+#if BL_SD_CARD_HW == 1 && BL_SD_SPLIT
+        if (!_mounted) return false;
+        const cardlayout::Layout& l = _parts.layout();
+        const cardlayout::DriveSector kind = cardlayout::driveSector(l, sector);
+        if (kind == cardlayout::DriveSector::Empty) {
+            memset(buf, 0, cardlayout::kSectorBytes);
+            return true;
+        }
+        if (!SD_MMC.readRAW(buf, sector)) return false;
+        if (kind == cardlayout::DriveSector::Table) cardlayout::publicTable(l, buf);
+        return true;
 #else
         (void)sector;
         (void)buf;
@@ -330,7 +374,33 @@ class SdCardManager {
 #endif
     bool _mounted = false;
     bool _hostOwned = false;
+    bool _oldLogs = true;  // logsVisible()
+
+#if BL_SD_SPLIT
+    SplitCard _parts;
+
+#if BL_SD_CARD_HW == 1
+    // The driver's handle of the card, for its real size and the second part.
+    struct MmcCard : fs::SDMMCFS {
+        static sdmmc_card_t* of(fs::SDMMCFS& f) { return f.*(&MmcCard::_card); }
+    };
+    static sdmmc_card_t* _rawCard() { return MmcCard::of(SD_MMC); }
+#else
+    static sdmmc_card_t* _rawCard() { return SdSpi.card(); }
+#endif
+#endif
+
+    void _unmount() {
+#if BL_SD_SPLIT
+        _parts.end();
+#endif
+#if BL_SD_CARD_HW
+        BL_SD_FS.end();
+#endif
+        _mounted = false;
+    }
 };
 
+#undef BL_SD_SPLIT
 #undef BL_SD_CARD_HW
 #undef BL_SD_FS

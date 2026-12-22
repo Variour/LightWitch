@@ -4,7 +4,12 @@
 
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
+#include "HubMove.h"
 #include "HubSettings.h"
+#include "HubStore.h"
+#include "HubUpdate.h"
+#include "HubWlan.h"
+#include "MeetQuestion.h"
 #include "PresenterKeys.h"
 
 namespace display {
@@ -85,6 +90,9 @@ struct HubDev {
     uint16_t drainMa;
     uint16_t capMah;
     uint8_t updErr;  // fleet::UpdateError of its last fleet update
+    // Its firmware is in, its web interface still to come (docs/usb-link.md,
+    // `updErr`); updErr is `download` then.
+    bool uiMissing;
     // Charge target (fleet::Target): 0 store (about 80 %), 1 event (full),
     // 0xFF = unknown.
     uint8_t chargeTarget;
@@ -114,6 +122,17 @@ struct HubDev {
     uint8_t setFlags;
     uint8_t volume;
     uint8_t bright;
+    // Its WiFi list (#585, HubWlanDevs.h) from its FleetStatus: one came in;
+    // it has a network stored; its firmware reports which list; the list's
+    // tag and fleet::WifiState of its last try.
+    bool wlanHeard;
+    bool wlanStored;
+    bool wlanReported;
+    uint8_t wlanTag;
+    uint8_t wlanState;
+    // Rest state and radio counters from its last status, for the technical
+    // log (fleet::DiagReport).
+    fleet::DiagReport diag;
 
     // A hub in HubView::hubs (owner, 2026-12-15): what HubSync heard of it,
     // valid with hubHeard: its role (game::kHubRole*), the session it runs
@@ -128,25 +147,26 @@ struct HubDev {
     uint8_t people;
     uint8_t person;
 
+    // Without a session (docs/room-games.md, HubAside): 0 = nothing, else
+    // what it does with its colour in the low bits: a Feedback-Buzzer's
+    // fleet::AsideFb, its group from 1, its colour in Farben-Crash.
+    static constexpr uint8_t kAsideFb = 0x10, kAsideGroup = 0x20, kAsideCrash = 0x30;
+    uint8_t aside;
+    uint8_t asideNo() const { return aside & 0x0F; }
+    bool feedback() const { return (aside & 0xF0) == kAsideFb; }
+
     // On a cable: USB power, a computer on its data lines or charging mode.
     bool onUsb() const { return usb || usbData || state == State::Charging; }
+    // Netz abgeben for every device reaches it: heard, not in an update and
+    // not in another main hub's session.
+    bool canGiveNet() const {
+        return !isHub() && state != State::Gone && state != State::Away &&
+               state != State::Updating && state != State::Elsewhere;
+    }
     // A hub by its board (FleetInfo).
     bool isHub() const {
         return ident.board == caps::kBoardHubC5 || ident.board == caps::kBoardHubS3;
     }
-};
-
-// One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
-// it: answers numbered 1-count, correct the catalog's answer number.
-struct QuizQuestion {
-    uint8_t cat;
-    char id[48];  // round.id
-    char category[32];
-    char question[204];
-    char answers[4][84];
-    uint8_t count;
-    uint8_t correct;
-    char solution[128];
 };
 
 // The keys of the answers of a quiz question (the console's answerSlots):
@@ -173,6 +193,55 @@ enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
 // program on the cable, the hub's screen, its Presenter-Buzzer or a Tutor-Hub.
 enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
 
+struct PastRound;    // HubRounds.h
+struct RoundDetail;  // HubLogRows.h
+struct SessionEnd;   // HubEnd.h
+
+// Buzzers without a session (docs/room-games.md, HubAside), for the hub's
+// screen; which buzzer does what: HubDev::aside.
+struct HubAsideView {
+    static constexpr uint8_t kBuzzers = 3;
+    static constexpr uint16_t kAgoUnknown = 0xFFFF;
+    enum class Fb : uint8_t {
+        None,
+        Pick,    // set up: count of want buzzers pressed
+        Run,     // they count
+        Ending,  // the last counts come in
+        Done,    // saved, or not (Saved)
+    };
+    enum class Saved : uint8_t { No, Yes, Failed };
+    struct One {
+        uint8_t mac[6];
+        uint8_t value;    // fleet::AsideFb
+        bool read;        // its counts came in at least once
+        bool near;        // in reach
+        uint16_t agoMin;  // minutes since its counts came in, kAgoUnknown without a clock
+    };
+    Fb fb = Fb::None;
+    uint8_t want = 0;
+    uint8_t count = 0;
+    One one[kBuzzers] = {};
+    uint16_t counts[3] = {};  // red, yellow, green
+    uint8_t colors = 0;       // the ones in use: bit 0 red, 1 yellow, 2 green
+    uint32_t start = 0;       // UTC, 0 = unknown
+    Saved saved = Saved::No;
+
+    enum class Game : uint8_t {
+        None,
+        Call,  // the buzzers are called, next: for what
+        Few,   // fewer than two answered
+        Groups,
+        Crash,
+        Over,  // Farben-Crash is over
+    };
+    Game game = Game::None, next = Game::None;
+    uint8_t groups = 0;
+    uint8_t minutes = 0;
+    uint8_t players = 0;
+    uint16_t leftS = 0;
+    uint16_t total = 0;  // bumps of all together
+};
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -197,6 +266,8 @@ struct HubView {
     // "Modes"): Direkt without a program on the cable, else the mode the
     // program names in its link hello (HubMode).
     uint8_t mode = 0;
+    // The hub and that program do not fit (game::LinkFit): which is older.
+    uint8_t linkFit = 0;
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)
@@ -309,6 +380,10 @@ struct HubView {
     uint16_t winner = 0;
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
+    // Schnellrunde: the Urteil on each arrival in order, a Verdict
+    // (HubRounds.h); judged: one can be taken back.
+    uint8_t verdicts[kOrder] = {};
+    bool judged = false;
     // As the round has it: a choice's right key value 1-5 (a mask with the
     // bridge's multi), a rainbow scale's step 1-21, 0 = none.
     uint8_t correct = 0;
@@ -404,6 +479,16 @@ struct HubView {
     uint16_t orderWaitS[kOrder] = {};
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
     uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
+    // "Zeit nach dem Vorlesen" (owner, 2026-12-21, docs/glossary.md):
+    // readFirst the setting; clockWait: the open round's time waits for
+    // "Zeit starten", its seconds, 0 = it does not (HubClock.h).
+    bool readFirst = false;
+    uint8_t clockWait = 0;
+    // Everybody has answered: seconds until the round closes by itself, 0 =
+    // it does not.
+    uint8_t closesIn = 0;
+    // The round is the Proberunde: it counts nowhere.
+    bool practice = false;
 
     // Pick round (owner, 2026-12-08): the figures 1-pickCount on a grid of
     // pickCols columns, a frame per device (HubDev pickAt, mark).
@@ -421,7 +506,7 @@ struct HubView {
     bool quizOn = false;
     uint8_t quizState = 0;  // HubQuiz::State: 0 no card, 1 reading, 2 ready, 3 no questions
     uint8_t quizFiles = 0, quizFilesDone = 0;
-    uint8_t quizLevel = 1;  // 0 Kinder, 1 Normal, 2 Hardcore
+    uint8_t quizLevel = 1;  // a QuizLevel
     uint8_t quizCat = kQuizAll;
     uint16_t quizNo = 0;      // questions asked in this quiz
     bool quizAsking = false;  // the round shows the quiz question quizQ
@@ -448,6 +533,19 @@ struct HubView {
     // The question offered next, also while the asked one shows resolved
     // (owner, 2026-12-15: in sight before Weiter); only on this hub.
     const QuizQuestion* nextQ = nullptr;
+    // Kennenlernfragen (owner, 2026-12-21, HubMeet): its State; the Anlass
+    // and Kategorie picked with the Kategorien of that Anlass; meetQ the
+    // question previewed; meetAsking: the round asks one (roundQ, a Skala
+    // with its poles as answers); meetNext the one that follows it.
+    uint8_t meetState = 0;
+    uint8_t meetWhen = 0;
+    uint8_t meetCat = kQuizAll;
+    QuizCat meetAll = {kQuizAll, 0, 0, "", 0};
+    QuizCat meetCats[kMeetCats] = {};
+    uint8_t meetCatCount = 0;
+    const MeetQuestion* meetQ = nullptr;
+    const MeetQuestion* meetNext = nullptr;
+    bool meetAsking = false;
     // Regie (owner, 2026-12-15): the flow, Zufallsfragen and the hub's own
     // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz | kHubMulti | kHubVotes.
     // Weiter and Stellen start the first one.
@@ -457,6 +555,19 @@ struct HubView {
     // wie vorher; owner, 2026-12-19).
     uint8_t planSet[kPlanMax] = {};
     uint8_t planCount = 0;
+    // Each card's id while it is in the flow (HubFlow.h Flow::id) and the
+    // hub that changed it last: 0 the main hub, else flowHub, kFlowBySelf
+    // for the hub that shows it (#593).
+    uint8_t planId[kPlanMax] = {};
+    uint16_t planBy[kPlanMax] = {};
+    // Tutor-Hub (#593, HubFlowSync.h): the main hub sent its flow, it shows
+    // and changes here; a bit per card the main hub has not answered for
+    // yet; it did not answer and the change is taken back. offerText: the
+    // text of nextQ, 0 on request, 1 asked for, 2 there.
+    bool planShared = false;
+    uint16_t planGrey = 0;
+    bool planLost = false;
+    uint8_t offerText = 0;
     // The settings line fields the card of the running round changed
     // (PlanSet::kAnon | kTime | kReveal), marked while the round shows.
     uint8_t setHi = 0;
@@ -466,6 +577,10 @@ struct HubView {
     // The settings the console on the cable shows here (`hub settings`,
     // owner 2026-12-10), nullptr = none.
     const HubSettings* settings = nullptr;
+    // The WiFi for updates (#585, HubWlanJob.h), nullptr = this hub has none.
+    const HubWlanView* wlan = nullptr;
+    // The look for updates and the queue (HubUpdateJob.h), nullptr = none.
+    const HubUpdView* upd = nullptr;
 
     // Group levels on the card (HubGroups): the path played at ("Schule/5A"),
     // "" = the top level; every level with its last part and depth.
@@ -474,6 +589,9 @@ struct HubView {
     bool groupCard = false;
     bool cardAtLaptop = false;  // S3 hub: a computer has the card as a USB drive
     bool cardOffer = false;     // S3 hub: a computer is connected and can get the card
+    // The computer sees session logs on the drive too: the card has one part
+    // (SdCardManager::logsVisible).
+    bool cardLogs = false;
     uint8_t groupCount = 0;
     const char* groups[kGroups] = {};
     uint8_t groupDepth[kGroups] = {};
@@ -488,9 +606,26 @@ struct HubView {
     uint16_t sessTotal = 0;  // folders on the card (more than sessCount when cut)
     const char* sessName[kSessions] = {};
     uint16_t sessPlayed[kSessions] = {};
+    // The released copy of its result (HubSessions::Released): 0 none, 1 as
+    // the log, 2 from before a row came to the log.
+    uint8_t sessReleased[kSessions] = {};
     uint8_t groupSubs = 0;  // levels inside sessLevel
     uint16_t groupOwn = 0;  // files in sessLevel's own fragen folder
     uint8_t groupFail = 0;  // counts up when a group change at the hub fails
+
+    // Zurücksetzen (owner, 2026-12-12, HubWipe.h): what the running or the
+    // last job does (reset None = it only counted, stock is what it found).
+    enum class ResetState : uint8_t { Idle, Counting, Deleting, Done, Failed, Restart };
+    HubReset reset = HubReset::None;
+    ResetState resetState = ResetState::Idle;
+    uint16_t resetDone = 0, resetTotal = 0;
+    HubStock stock;
+    // A job deletes, or the restart after it is near.
+    bool resetting() const {
+        return resetState == ResetState::Restart ||
+               (reset != HubReset::None &&
+                (resetState == ResetState::Counting || resetState == ResetState::Deleting));
+    }
 
     // Pairing a Presenter-Buzzer (Am Buzzer selbst)
     bool pairing = false;
@@ -520,6 +655,8 @@ struct HubView {
     uint8_t keyInLen = 0;    // directions asked for, 0 = no input
     uint8_t keyInStep = 0;   // 0 none yet, 1 Mitte, then one per direction
     bool keyInDone = false;  // the whole sequence came just now
+    // The buzzers whose hub is gone and that look for a new one (HubMove.h).
+    const HubMoveView* move = nullptr;
 
     // Radio
     uint32_t rxFrames = 0, txFrames = 0;
@@ -527,12 +664,47 @@ struct HubView {
     // The hub
     uint32_t fw = 0;
 
+    // The rounds of the session that are over, the oldest first, with the
+    // one in Jetzt once it closed (HubRounds); pastGen changes with the list.
+    const PastRound* past = nullptr;
+    uint8_t pastCount = 0;
+    uint16_t pastGen = 0;
+    // The rounds of the saved session opened in Protokoll (HubLogBook,
+    // HubCmd LogOpen): savedAt its index in sessName, -1 = none open;
+    // savedMore: it has more rounds than the hub lists.
+    const PastRound* saved = nullptr;
+    uint8_t savedCount = 0;
+    uint16_t savedGen = 0;
+    int16_t savedAt = -1;
+    bool savedMore = false;
+    // The texts of one past or saved round in full (HubCmd LogRound),
+    // nullptr = none read.
+    const RoundDetail* detail = nullptr;
+    uint16_t detailGen = 0;
+    // "Sitzung beendet" (owner, 2026-12-21, HubEnd): the session this hub led
+    // last, until the next one starts, nullptr = none; endLevel: the index of
+    // its group in groups, -1 = top; pastKept: its rounds still in past.
+    const SessionEnd* end = nullptr;
+    uint16_t endGen = 0;
+    int16_t endLevel = -1;
+    uint8_t pastKept = 0;
+    // Several hubs: one corrected round with how it stands now, each in turn
+    // (HubRounds::fillFix); fixGen changes with every correction.
+    struct RoundFix {
+        uint16_t round = 0;  // 0 = none
+        uint8_t rights = 0;
+        bool struck = false;
+        uint16_t verdicts = 0;  // packVerdicts
+    } fix;
+    uint8_t fixGen = 0;
+
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
     char selfName[16] = {};    // this hub's name (display/HubName.h)
     uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
     bool mainHeard = false;    // tutor: a main hub is in reach
     char mainName[16] = {};    // tutor: its name
     bool mainConsole = false;  // tutor: a console leads at the main hub
+    bool mainEnded = false;    // tutor: the session it showed ended there
     bool otherMain = false;    // main: another main hub is in reach
     char otherName[16] = {};   // its name
     uint8_t tutors = 0;        // main: tutor hubs in reach
@@ -552,6 +724,17 @@ struct HubView {
     static constexpr uint8_t kRooms = 4;
     uint8_t roomColor = 0;
     bool ownRoom = false;
+    // The buzzers this hub had in reach before and their boards
+    // (HubKnown.h); searching: the hub started just now, those that are on
+    // may still report.
+    uint8_t known = 0;
+    uint8_t knownBoards = 0;
+    bool searching = false;
+    bool laptop = false;  // a laptop on the USB cable, with or without a program
+    uint8_t clock = 0;    // timesync::Source of the date, 0 = none
+    // Diagnose speichern: HubDiag::State and its progress in %.
+    uint8_t diag = 0;
+    uint8_t diagPct = 0;
     uint8_t roomCount = 0;
     Room rooms[kRooms] = {};
     uint8_t roleLock = 0;  // 0: the role may change, 1: a session runs on this hub
@@ -569,6 +752,7 @@ struct HubView {
     uint8_t helpMac[6] = {};
     uint16_t helpAgeS = 0;
     char helpName[16] = {};
+    HubAsideView aside;
     // The hub's own update runs (GameManager::updating): no session starts.
     bool updating = false;
     int8_t updatePct = -1;  // download progress 0-100, -1 before the download
@@ -602,10 +786,15 @@ struct HubView {
         countdownMs = remainingMs = 0;
         answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
+        memset(verdicts, 0, sizeof(verdicts));
+        judged = false;
         correct = 0;
         rights = marks = 0;
         multi = false;
         hubOnly = false;
+        clockWait = closesIn = 0;
+        practice = meetAsking = false;
+        meetNext = nullptr;
         resultSrc = 0;
         operate = 0;
         operating = false;
@@ -796,7 +985,7 @@ struct HubCmd {
         QuizStart,  // a: category id (HubView::kQuizAll = every one)
         QuizNext,   // the next question (resolves an open one first)
         QuizStop,
-        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
+        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore, 3 Jugend
         QuizReset,  // a: category id; its played questions come again
         GroupPick,  // a: index in HubView::groups, 0xFF = no group
         GroupNew,   // a: the level it goes in (index), 0xFF = the top; the
@@ -838,9 +1027,11 @@ struct HubCmd {
         KeepOpen,      // the laptop left: the session goes on at the hub (laptopGoneS)
         CardToLaptop,  // S3 hub: the connected computer gets the SD card (HubView cardOffer)
         PowerOff,      // PWR held through the countdown: this hub switches itself off
-        QuizSkip,      // Regie: another question offered in place of the one offered
-        QuizCat,       // Regie: a: category id the next questions come from
-        QuizBonus,     // a: Bonus category id, b: 1 switch on, 0 off (#592)
+        // Regie: another question offered in place of the one offered. b from
+        // a Tutor-Hub: the one it saw (flowOffer), another one stays.
+        QuizSkip,
+        QuizCat,    // Regie: a: category id the next questions come from
+        QuizBonus,  // a: Bonus category id, b: 1 switch on, 0 off (#592)
         // #573: mac; a: 0 Teilnehmer, 1 Bediener, 2 Presenter (HubDevOp::Role)
         PlayerRole,
         Kid,      // mac; a: 1 a kid plays, 0 not (#573)
@@ -852,7 +1043,8 @@ struct HubCmd {
         HelpOk,
         // The settings line (owner, 2026-12-15): a: 0 Anonym (b: anonLevel),
         // 1 Zeit (b: timeIdx; in an open round its time runs from now), 2
-        // Auflösung (b: 1 An alle, 0 Nur am Hub), 3 Töne (b: a game::Tones).
+        // Auflösung (b: 1 An alle, 0 Nur am Hub), 3 Töne (b: a game::Tones),
+        // 4 when the time starts (b: 1 nach dem Vorlesen, 0 with the round).
         RoundSet,
         // After a round: the devices go blank, the hub waits for the next
         // one (Weiter without a flow in Regie).
@@ -861,7 +1053,10 @@ struct HubCmd {
         // kHubQuiz | kHubMulti | kHubVotes; b: bit 0 as the next step (else
         // to the end), bits 1-4 one more than the place to put it back at
         // (Rückgängig), bits 8-15 the card's settings (HubFlow.h PlanSet,
-        // PlanAddArg).
+        // PlanAddArg). mac of the flow's commands (#593): mac[0] the id of
+        // the card meant (HubView::planId; it wins over the place, 0 = by
+        // place), here of the card it goes before; mac[1], mac[2] the
+        // Tutor-Hub that sent it (HubFlow.h flowHub).
         PlanAdd,
         // a: index in HubView::plan; b: 0 earlier, 1 later, 2 out of it, 3
         // to the front (Als Nächstes)
@@ -881,6 +1076,66 @@ struct HubCmd {
         Pause,
         // Buzzer teilen (owner, 2026-12-21): a: a game::share::Mode.
         Share,
+        // Corrections (#589). Schnellrunde: the last Urteil goes.
+        VerdictBack,
+        // An earlier round of the session, b: its id. Its right answers: a:
+        // the mask as HubView::rights, 0 = none.
+        PastCorrect,
+        // a: a Verdict; mac[0], mac[1]: the number rated (low, high byte)
+        PastVerdict,
+        PastStrike,  // a: 1 Streichen, 0 takes it back
+        // The open round's time (owner, 2026-12-21): a: 0 Zeit starten (after
+        // reading aloud), 1 Offen lassen (it does not close by itself though
+        // everybody has answered).
+        RoundClock = 77,
+        // Tutor-Hub: the text of the Zufallsfrage offered next (#593), b: the
+        // one it means (flowOffer).
+        FlowAsk = 78,
+        // From 128: each hub's own, never on the radio.
+        // The WiFi for updates (#585): a: WlanAct, b: its argument.
+        Wlan = 128,
+        // Einstellungen > Zurücksetzen, outside a session: a: HubReset,
+        // None = only count what there is (HubView::stock)
+        Reset,
+        // Protokoll: a: HubView::sessSerial, b: index, | kHubTakeBack takes
+        // the released copy back
+        SessionRelease,
+        NetGiveAll,  // Netz verlassen for every device in reach, outside a session
+        // Protokoll: the rounds of a saved session. a: HubView::sessSerial,
+        // b: its index.
+        LogOpen,
+        LogCorrect,  // a: the right answers as a mask; b: index in HubView::saved
+        LogStrike,   // a: 1 Streichen, 0 takes it back; b: index in HubView::saved
+        // Reads one round's texts from the log (HubView::detail): a: 1 b is
+        // an index in HubView::saved, 0 the id of a round in HubView::past.
+        LogRound = 136,
+        // Updates (HubUpdateJob.h), with UpdateAll outside a session.
+        UpdLook = 144,  // Nach Updates suchen
+        UpdAgain,       // Noch einmal: the failed devices; or a run that was broken off
+        UpdStop,        // Anhalten: nothing more goes out
+        // Datum und Uhrzeit by hand: mac[0] to mac[3]: the UTC time in
+        // seconds, low byte first
+        ClockSet = 152,
+        DiagSave,  // Diagnose speichern (HubDiag), outside a session
+        // The Proberunde (owner, 2026-12-21): a: 1 starts it, 0 ends it.
+        Practice = 160,
+        // Kennenlernfragen: a: the Anlass (kMeetWhenName), b: a Kategorie's
+        // id, HubView::kQuizAll = every one.
+        MeetPick = 161,
+        MeetOther = 162,  // another question in place of the one previewed
+        MeetAsk = 163,    // a: 0 asks the one previewed, 1 the one that follows
+        // Buzzer eines anderen Hubs (HubMoveSheet.h), outside a session.
+        // a: 1 takes the one with this mac, 0 every one that asks.
+        MoveTake = 176,
+        // Buzzers without a session (docs/room-games.md, HubAside).
+        AsidePick = 200,    // Feedback is set up: a: 1-3 buzzers, 0 stops
+        AsideStart = 201,   // with the ones that pressed
+        AsideAsk = 202,     // the counts now
+        AsideEnd = 203,     // a: 1 saves them, 0 does not
+        AsideGroups = 204,  // Finde deine Gruppe, also mixed anew: a: 2-6 groups
+        AsideCrash = 205,   // Farben-Crash: a: 1-3 minutes
+        AsideStop = 206,    // the game ends
+        AsideSeen = 207,    // its result, or the one of Feedback, was read
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -888,6 +1143,9 @@ struct HubCmd {
     uint16_t b = 0;
     bool tutor = false;  // sent by a Tutor-Hub (HubSync::popRequest)
 };
+
+// HubCmd SessionRelease, b.
+static constexpr uint16_t kHubTakeBack = 0x100;
 
 // Raise: Melden (owner, 2026-12-15), a race round where Buzz raises the hand.
 enum class HubPreset : uint8_t {
@@ -897,9 +1155,12 @@ enum class HubPreset : uint8_t {
     Race = 3,
     Scale = 4,
     Raise = 5,
-    Scale5 = 6  // Skala 1 bis 5 (owner, 2026-12-15)
+    Scale5 = 6,  // Skala 1 bis 5 (owner, 2026-12-15)
+    // Skala 0 bis 10 (#587). The last one kHubSet2Offer has room for; a hub
+    // before it takes no round with it.
+    Scale0 = 7
 };
-static constexpr uint8_t kHubPresetCount = 7;
+static constexpr uint8_t kHubPresetCount = 8;
 static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymous round
 // HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
 // an Abstimmung).
@@ -917,6 +1178,13 @@ static constexpr uint8_t kHubPresetMask = 0x0F;
 static constexpr uint8_t kHubPlanRandom = 0xFF;
 // The round times of the settings line (HubView::timeIdx), in seconds.
 static constexpr uint8_t kHubTimes[4] = {0, 15, 30, 60};
+
+inline bool hubIsScale(HubPreset p) {
+    return p == HubPreset::Scale || p == HubPreset::Scale5 || p == HubPreset::Scale0;
+}
+// The ends of a Skala of the hub.
+inline uint8_t hubScaleMin(HubPreset p) { return p == HubPreset::Scale0 ? 0 : 1; }
+inline uint8_t hubScaleMax(HubPreset p) { return p == HubPreset::Scale5 ? 5 : 10; }
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).
 enum class HubDevOp : uint8_t {
@@ -938,6 +1206,7 @@ enum class HubDevOp : uint8_t {
     // The device gives up the network key and restarts without one, for
     // another kit to take it in (owner, 2026-12-10).
     Forget = 21,
+    Trace = 22,  // the device sends its event memory (HubTrace)
 };
 
 }  // namespace display

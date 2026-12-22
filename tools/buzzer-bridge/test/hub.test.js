@@ -293,5 +293,5 @@ test('help key: a game help line and a fleet status with help, each number once'
   t.push({ ns: 'fleet', ev: 'status', mac: MAC(7), n: null, state: 'active', bat: 50, help: 3 }, { ns: 'fleet', ev: 'status', mac: MAC(7), n: null, state: 'active', bat: 50, help: 3 });
   t.push({ ns: 'fleet', ev: 'status', mac: MAC(8), n: null, state: 'active', bat: 50, help: 0 });
   await t.tick(50);
-  assert.deepEqual(t.inputs('help'), [{ buzzer: MAC(1), player: 1 }, { buzzer: MAC(7), player: null }]);
+  assert.deepEqual(t.inputs('help'), [{ buzzer: MAC(1), player: 1, seq: 9 }, { buzzer: MAC(7), player: null, seq: 3 }]);
 });

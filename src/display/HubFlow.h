@@ -69,11 +69,15 @@ struct PlanAddArg {
     }
 };
 
-// The steps of the flow and their settings.
+// The steps of the flow and their settings. Each step keeps an id of its own
+// while it is in the flow, so a change made on another hub or on an older
+// view of the list hits the step meant (#593); `by` is who changed it last.
 template <uint8_t N>
 struct Flow {
     uint8_t step[N] = {};
     uint8_t set[N] = {};
+    uint8_t id[N] = {};   // 1-255, 0 = none yet
+    uint16_t by[N] = {};  // flowHub of a Tutor-Hub, 0 = this hub
     uint8_t count = 0;
 
     // Into the flow: at the end, or as the next step (front).
@@ -82,10 +86,9 @@ struct Flow {
     bool insert(uint8_t i, uint8_t s, uint8_t st) {
         if (count >= N) return false;
         if (i > count) i = count;
-        memmove(step + i + 1, step + i, count - i);
-        memmove(set + i + 1, set + i, count - i);
-        step[i] = s;
-        set[i] = st;
+        const uint8_t fresh = _newId();
+        _shift(i, (uint8_t)(i + 1), (uint8_t)(count - i));
+        _put(i, {s, st, fresh, 0});
         count++;
         return true;
     }
@@ -99,24 +102,22 @@ struct Flow {
     // Nächstes). Returns where the step stands now (N when out or refused).
     uint8_t move(uint8_t i, uint8_t how) {
         if (i >= count) return N;
+        const Step s = _get(i);
         if (how == 2) {
-            memmove(step + i, step + i + 1, count - i - 1);
-            memmove(set + i, set + i + 1, count - i - 1);
+            _shift((uint8_t)(i + 1), i, (uint8_t)(count - i - 1));
             count--;
             return N;
         }
         if (how == 3) {
-            const uint8_t s = step[i], st = set[i];
-            memmove(step + 1, step, i);
-            memmove(set + 1, set, i);
-            step[0] = s;
-            set[0] = st;
+            _shift(0, 1, i);
+            _put(0, s);
             return 0;
         }
         if (how > 3) return N;
         const uint8_t j = how == 0 ? (uint8_t)(i - 1) : (uint8_t)(i + 1);
         if ((how == 0 && i == 0) || j >= count) return i;
-        _swap(i, j);
+        _put(i, _get(j));
+        _put(j, s);
         return j;
     }
     // Ändern: the card takes another step and settings in its place.
@@ -137,24 +138,55 @@ struct Flow {
     // Presenter Right: the next step to the end; Left: the last to the front.
     void turn(bool skip) {
         if (count < 2) return;
-        if (skip) {
-            const uint8_t s = step[0], st = set[0];
-            move(0, 2);
-            add(s, st, false);
-        } else {
+        if (!skip) {
             move((uint8_t)(count - 1), 3);
+            return;
         }
+        const Step s = _get(0);
+        move(0, 2);
+        _put(count++, s);
+    }
+    // The place of the step with this id, N = it is not in the flow.
+    uint8_t find(uint8_t want) const {
+        for (uint8_t i = 0; want && i < count; i++)
+            if (id[i] == want) return i;
+        return N;
     }
 
    private:
-    void _swap(uint8_t i, uint8_t j) {
-        uint8_t t = step[i];
-        step[i] = step[j];
-        step[j] = t;
-        t = set[i];
-        set[i] = set[j];
-        set[j] = t;
+    struct Step {
+        uint8_t step, set, id;
+        uint16_t by;
+    };
+    uint8_t _last = 0;  // the id given last
+
+    Step _get(uint8_t i) const { return {step[i], set[i], id[i], by[i]}; }
+    void _put(uint8_t i, const Step& s) {
+        step[i] = s.step;
+        set[i] = s.set;
+        id[i] = s.id;
+        by[i] = s.by;
+    }
+    void _shift(uint8_t from, uint8_t to, uint8_t n) {
+        memmove(step + to, step + from, n);
+        memmove(set + to, set + from, n);
+        memmove(id + to, id + from, n);
+        memmove(by + to, by + from, n * sizeof(by[0]));
+    }
+    uint8_t _newId() {
+        do {
+            if (++_last == 0) _last = 1;
+        } while (find(_last) != N);
+        return _last;
     }
 };
+
+// A hub in Flow::by: the last two bytes of its address. 0 stands for the
+// hub that keeps the flow, kFlowBySelf for the one that shows it.
+static constexpr uint16_t kFlowBySelf = 0xFFFF;
+inline uint16_t flowHub(const uint8_t* mac) {
+    const uint16_t h = (uint16_t)(mac[4] | mac[5] << 8);
+    return h == 0 || h == kFlowBySelf ? 0xFFFE : h;
+}
 
 }  // namespace display

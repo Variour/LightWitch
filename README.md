@@ -45,6 +45,8 @@ Go to the [latest release](https://github.com/Variour/LightWitch/releases/latest
 | `firmware-esp32c6.bin` | Firmware for ESP32-C6 devices (Buzzerboard rev 2) |
 | `littlefs.bin` | Web UI filesystem (same for all board types) |
 
+`version.txt` and `firmware-*.elf.gz` are not for flashing ([release files](docs/compatibility.md#release-files)).
+
 **2. Open the web flasher**
 
 Go to **https://esp.huhn.me** in Chrome or Edge.

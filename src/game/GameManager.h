@@ -17,6 +17,7 @@
 #include "../fleet/FleetRender.h"
 #include "../fleet/Imu.h"
 #include "../fleet/Motion.h"
+#include "../fleet/Rest.h"
 #include "../led/LedDriver.h"
 #include "../logging/Logger.h"
 #include "Bridge.h"
@@ -65,6 +66,9 @@ class GameManager {
     // Volume and brightness in each status (FleetManager::settingsReport);
     // call before begin().
     void setSettingsFn(std::function<fleet::SettingsReport()> f) { _settings = f; }
+    // Rest state and radio counters in each status
+    // (FleetManager::diagReport); call before begin().
+    void setDiagFn(std::function<fleet::DiagReport()> f) { _diag = f; }
 
 #ifdef BOARD_BUZZERBOARD
     // The piezo (docs/sound.md), only on a board with one. Call before
@@ -154,6 +158,7 @@ class GameManager {
         pio.health = [this]() { return _health ? _health() : game::Participant::Health{}; };
         if (_power) pio.power = _power;
         if (_settings) pio.settings = _settings;
+        if (_diag) pio.diag = _diag;
         pio.fwBuild = [this]() { return _fwBuild(); };
 #ifdef BOARD_BUZZERBOARD
         if (_consoleSound) {
@@ -211,6 +216,9 @@ class GameManager {
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
         lio.sessionRefusal = [this]() -> const char* {
             return _sessionRefusal ? _sessionRefusal() : nullptr;
+        };
+        lio.wallTime = [this](uint32_t epoch) {
+            if (_wallTime) _wallTime(epoch);
         };
 #endif
         _link.begin(&_bridge, &_writer, lio, _mac);
@@ -374,6 +382,16 @@ class GameManager {
         _participant.sayBye(false);
         _storeSession(0, 0);
     }
+    // The device leaves its network (fleet op Forget, core::move): what the
+    // hubs there gave it goes, its number and the Presenter role with it.
+    void leaveNetwork() {
+        _storeSession(0, 0);
+        _storeNaming(game::Participant::Naming::None);
+        _storePeople(1);
+        _storeNumber(0);
+        if ((_teacher || _teacherRoom) && !storeTeacher(false))
+            Logger::e("[game] the Presenter role could not be deleted");
+    }
     void setLageOverride(game::Lage l) { _participant.setLageOverride(l); }
     game::Lage lageOverride() const { return _participant.lageOverride(); }
     // The orientation the device stands in, and the key mapping in use.
@@ -400,6 +418,8 @@ class GameManager {
     // Hub: why it takes no console session now (`game session` answers
     // hub_role), nullptr = it takes one.
     void setSessionRefusalFn(std::function<const char*()> f) { _sessionRefusal = f; }
+    // Hub: the time the program on the cable tells with its `link hello`.
+    void setWallTimeFn(std::function<void(uint32_t)> f) { _wallTime = f; }
 #endif
     // An invite ring shows (normal operation, device with a buzz key).
     bool inviteVisible(uint32_t now) const {
@@ -418,6 +438,24 @@ class GameManager {
     void setMotionWatch(bool on) { _motionWatch = on; }
     // Movements seen (MotionDetect), a counter that wraps.
     uint16_t motions() const { return _motions; }
+    // How the device lies or is held (fleet::RestDetect, provisional), from
+    // the same readings; Unknown while the accelerometer rests.
+    const fleet::RestDetect& restDetect() const { return _restDetect; }
+    // The motion recording over USB takes the accelerometer (MotionRecord.h),
+    // outside a session. False without the sensor.
+    bool startMotionRecord(bool tap) {
+        if (!_hasImu) return false;
+        _recording = tap ? fleet::Imu::tapOn() : fleet::Imu::orientationOn();
+        return _recording;
+    }
+    // The next pass starts the sensor again if it is wanted.
+    void endMotionRecord() {
+        if (!_recording) return;
+        _recording = false;
+        fleet::Imu::orientationOff();
+        _imuOn = false;
+        _restDetect.reset();
+    }
     // Changes of what the session shows: joining, admitted, a new round
     // state from the bridge. A counter that wraps.
     uint16_t sessionChanges() const { return _sessionChanges; }
@@ -594,6 +632,7 @@ class GameManager {
     CalmFn _calmFn;
 #if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
     std::function<const char*()> _sessionRefusal;
+    std::function<void(uint32_t)> _wallTime;
 #endif
     game::RxRing _rx;        // all quiz frames, once in a session or bridging one
     game::RxRing _inviteRx;  // invites in normal operation
@@ -605,6 +644,7 @@ class GameManager {
     HealthFn _health;
     PowerFn _power;
     std::function<fleet::SettingsReport()> _settings;
+    std::function<fleet::DiagReport()> _diag;
     LedDriver* _led = nullptr;
     uint8_t _mac[6] = {};
     bool _hasBuzzKey = false;
@@ -618,10 +658,12 @@ class GameManager {
     bool _hasImu = false;  // the board has the orientation sensor
     bool _imuOn = false;
     bool _imuFailed = false;
+    bool _recording = false;  // the motion recording reads the sensor
     uint32_t _lagePollAt = 0;
     bool _motionWatch = false;
     fleet::MotionDetect _motion;
     uint16_t _motions = 0;
+    fleet::RestDetect _restDetect;
     uint16_t _sessionChanges = 0;
     game::Participant::State _seenState = game::Participant::State::Normal;
     bool _seenRound = false;
@@ -647,7 +689,7 @@ class GameManager {
     // the fleet watches for movements, read every kLagePollMs. The
     // orientation counts only in the session.
     void _tickOrientation(uint32_t now) {
-        if (!_hasImu || _imuFailed) return;
+        if (!_hasImu || _imuFailed || _recording) return;
         bool session =
             _participant.inSession() && _participant.state() != game::Participant::State::Leaving;
         bool want = session || _motionWatch;
@@ -661,15 +703,18 @@ class GameManager {
                 return;
             }
             _motion.reset();
+            _restDetect.reset();
         } else if (!want && _imuOn) {
             fleet::Imu::orientationOff();
             _imuOn = false;
+            _restDetect.reset();
         }
         if (!_imuOn || now - _lagePollAt < game::kLagePollMs) return;
         _lagePollAt = now;
         float g[3];
         if (!fleet::Imu::readAccel(g)) return;
         if (_motion.feed(g, now)) _motions++;
+        _restDetect.feed(g, now);
         if (!session) return;
         game::Lage raw = game::lageFromAccel(g[0], g[1], g[2]);
         if (raw != _lageRaw) {

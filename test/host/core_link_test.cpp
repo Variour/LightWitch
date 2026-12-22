@@ -98,6 +98,14 @@ static void testTypes() {
     CHECK(core::relayed(r.h));
     // Never unsealed.
     CHECK(a.link.wrapOpen(core::Kind::Rekey, rekey, sizeof(rekey), frame) == 0);
+    // The WiFi list (#585): the same, and it fills a frame.
+    uint8_t wifi[core::kBodyMaxSealed] = {};
+    len = a.link.wrapCore(core::Kind::Wifi, core::kDown, wifi, sizeof(wifi), frame);
+    CHECK(len == core::kFrameMax);
+    r = b.link.unwrap(frame, len, 1);
+    CHECK(r.what == What::Core && r.sealed && r.h.kind == (uint8_t)core::Kind::Wifi);
+    CHECK(core::relayed(r.h) && r.len == sizeof(wifi));
+    CHECK(a.link.wrapOpen(core::Kind::Wifi, wifi, 16, frame) == 0);
 }
 
 static void testKeyless() {

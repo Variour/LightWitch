@@ -10,7 +10,7 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
-The API has 30 commands: one per subject, and one `*.set` per subject
+The API has 33 commands: one per subject, and one `*.set` per subject
 that takes every field it changes in one go.
 
 | Subject | Commands |
@@ -18,10 +18,10 @@ that takes every field it changes in one go.
 | connection | [`hello`](#hello), [`state.get`](#stateget) |
 | session | [`session.open`](#sessionopen), [`session.set`](#sessionset), [`session.end`](#sessionend) |
 | players | [`player.admit`](#playeradmit), [`player.set`](#playerset), [`player.release`](#playerrelease) |
-| rounds | [`round.start`](#roundstart), [`round.set`](#roundset) |
+| rounds | [`round.start`](#roundstart), [`round.set`](#roundset), [`round.correct`](#roundcorrect), [`round.strike`](#roundstrike) |
 | light and sound | [`show`](#show), [`sound.play`](#soundplay) |
 | direct mode | [`direct.set`](#directset) |
-| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest) |
+| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest), [`marker.set`](#markerset) |
 | network | [`network.offer`](#network), [`network.pair`](#network) |
 | hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings) |
 | breakouts | [`breakout.set`](#breakoutset), [`breakout.end`](#breakoutend), [`breakout.report`](#breakoutreport) |
@@ -286,6 +286,40 @@ them in the order of the table. Reply: round data.
 {"cmd": "round.set", "args": {"open": false, "reveal": 2}}
 ```
 
+### `round.correct`
+
+Corrects an earlier round of the session; the running one changes with
+`round.set`. The bridge keeps the newest 64 rounds.
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `round` | round id | the earlier round |
+| `correct` | as `reveal` of `round.set`, or null | the right answers of a `choice` round, or the right step of a rainbow scale; null for none |
+| `player` | number or pseudonym | instead of `correct`, in a `buzz` round: a player who pressed |
+| `verdict` | `right`, `wrong` or null | with `player`: the verdict on this player, null takes it back. One player wins a round: with a new `right` the winner before has no verdict |
+
+Reply: how the round stands now, as in
+[`round.corrected`](events.md#roundcorrected) without `source`. Every client
+gets that event; count your points and results again with it. The buzzers
+show nothing: they show the running round. A hub with the feature
+`corrections` counts its own points again and adds a row to its session
+log; the log misses the correction when the hub restarted since the round.
+
+```json
+{"cmd": "round.correct", "args": {"round": 51230, "correct": ["up", "down"]}}
+{"cmd": "round.correct", "args": {"round": 51231, "player": 7, "verdict": "right"}}
+```
+
+Errors: `no_round` for a round the bridge does not know, `bad_round` for
+the running round, a round of another kind, or a struck one (take the strike
+back first).
+
+### `round.strike`
+
+`{round, on}`: with `on` true an earlier round of the session counts
+nowhere and stays in the hub's session log as struck; false lets it count
+again. Reply, event and errors as for `round.correct`.
+
 ## Devices
 
 `device.set` and `device.do` reach the device on the USB cable (the hub, or
@@ -362,6 +396,19 @@ LEDs ([mesh-routing.md](../mesh-routing.md)). `mode` `tree` (default),
 the gateway's table of the devices comes as
 [`device.changed`](events.md#devicechanged) with `mesh`. The gateway
 refuses it while another main hub is in reach (`hub_role`).
+
+### `marker.set`
+
+`{label}`: notes this moment, for a test run or when something went wrong.
+Every client may send it, also with the role `view` and over HTTP while
+another client controls the bridge.
+The marker gets the next running number (1-255, then 1 again) and goes into
+the [diagnostic file](diagnose.md) of the bridge and, with the gateway
+feature `mark`, into the hub's [technical log](../techlog.md). `label` is
+optional: 1-23 letters, digits, `.`, `_` or `-`, such as `test-3`; put no
+names of people in it. Reply `{seq, file, hub}`: the number, and whether
+the file and the hub took it. `unsupported` when the bridge writes no file
+and no such hub is on the cable.
 
 ## Network
 

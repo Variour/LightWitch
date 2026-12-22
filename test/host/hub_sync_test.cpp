@@ -122,8 +122,9 @@ int main() {
         assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
         // An announce needs the room colour.
         assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m) - 1));
+        // A later kind: the mesh passes it on.
         m.s.kind = 9;
-        assert(!game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
+        assert(game::quizFrameLenOk((const uint8_t*)&m, sizeof(m)));
     }
 
     Hub a, t;
@@ -283,11 +284,136 @@ int main() {
         vt = own;
         t.sync.fillView(vt, now);
         assert(vt.presenter.stage == display::PresenterStage::Resolved && !vt.presenter.judge);
+        // Who got which Urteil, and the earlier round corrected last (#589).
+        va.order[0] = 1;
+        va.order[1] = 3;
+        va.order[2] = 2;
+        va.orderCount = 3;
+        va.verdicts[0] = (uint8_t)display::Verdict::Wrong;
+        va.verdicts[2] = (uint8_t)display::Verdict::Right;
+        va.judged = true;
+        va.fix.round = 4;
+        va.fix.rights = 1u << 1;
+        va.fix.struck = true;
+        va.fix.verdicts = 0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.judged && vt.verdicts[0] == (uint8_t)display::Verdict::Wrong);
+        assert(vt.verdicts[1] == (uint8_t)display::Verdict::Open);
+        assert(vt.verdicts[2] == (uint8_t)display::Verdict::Right);
+        assert(vt.fix.round == 4 && vt.fix.rights == 1u << 1 && vt.fix.struck);
+        assert(display::presenterDo(vt.presenter, game::Key::Enter) ==
+               display::PresenterDo::RateBack);
+        // A main hub of release 1.0 sends the frame without these fields: the
+        // winner alone has an Urteil, no earlier round is corrected.
+        {
+            std::vector<uint8_t> f;
+            for (uint32_t i = 0; i < 60 && f.empty(); i++) {
+                now += 50;
+                a.sync.tick(va, false, now);
+                for (const Frame& fr : a.out)
+                    if (((const game::HubSyncHead*)fr.d.data())->kind ==
+                        (uint8_t)game::HubSyncKind::State)
+                        f = fr.d;
+                a.out.clear();
+            }
+            assert(f.size() == sizeof(game::HubStateMsg));
+            f.resize(game::kHubStateMinLen);
+            assert(game::quizFrameLenOk(f.data(), f.size()));
+            assert(!game::quizFrameLenOk(f.data(), f.size() - 1));
+            t.sync.onFrame(f.data(), f.size(), now);
+            vt = own;
+            t.sync.fillView(vt, now);
+            assert(vt.type == game::RoundType::Race && vt.winner == 2);
+            assert(vt.verdicts[0] == (uint8_t)display::Verdict::Open && !vt.judged);
+            assert(vt.verdicts[2] == (uint8_t)display::Verdict::Right);
+            assert(vt.fix.round == 0 && !vt.fix.struck);
+        }
         va = keep;
         run({&a, &t}, {&va, &vt}, 1500);
         vt = own;
         t.sync.fillView(vt, now);
         assert(vt.type == game::RoundType::Choice && vt.phase == game::Phase::Open);
+        assert(!vt.judged && vt.fix.round == 0);
+    }
+    // The last preset the frame has room for: the Skala 0 bis 10 (#587).
+    {
+        const HubView keep = va;
+        va.presenter.offer = (uint8_t)display::HubPreset::Scale0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.presenter.offer == (uint8_t)display::HubPreset::Scale0);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+    }
+    // The time after reading aloud, the round that closes once everybody has
+    // answered, the Proberunde, a Kennenlernfrage (owner, 2026-12-21).
+    {
+        const HubView keep = va;
+        va.readFirst = true;
+        va.clockWait = 45;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.readFirst && vt.clockWait == 45 && !vt.closesIn && !vt.practice);
+        assert(display::presenterDo(vt.presenter, game::Key::Buzz) ==
+               display::PresenterDo::StartTime);
+        assert(HubSync::forwards(HubCmd::Kind::RoundClock));
+        for (HubCmd::Kind k : {HubCmd::Kind::Practice, HubCmd::Kind::MeetPick,
+                               HubCmd::Kind::MeetOther, HubCmd::Kind::MeetAsk}) {
+            assert(!HubSync::forwards(k) && HubSync::mainOnly(k));
+        }
+
+        // The seconds run on the tutor hub, one frame says that it closes.
+        va.clockWait = 0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        va.closesIn = 3;
+        run({&a, &t}, {&va, &vt}, 300);
+        va.closesIn = 2;
+        for (int i = 0; i < 6; i++) {
+            now += 50;
+            a.sync.tick(va, false, now);
+            for (const Frame& f : a.out)
+                assert(((const game::HubSyncHead*)f.d.data())->kind !=
+                       (uint8_t)game::HubSyncKind::State);
+            deliver({&a, &t});
+        }
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.closesIn == 3);
+        now += 1000;
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.closesIn == 2);
+        now += 2500;
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.closesIn == 1);
+        va.closesIn = 0;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.closesIn && vt.readFirst);
+
+        va.practice = true;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.practice && !vt.meetAsking);
+        assert(display::presenterDo(vt.presenter, game::Key::Buzz) == display::PresenterDo::Weiter);
+        va.practice = false;
+        va.meetAsking = true;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.practice && vt.meetAsking);
+        va = keep;
+        run({&a, &t}, {&va, &vt}, 1500);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.meetAsking && !vt.readFirst);
     }
     // Mehrere richtige: the marks, then the right answers, as masks.
     {
@@ -535,6 +661,25 @@ int main() {
     assert(!a.sync.setRole(game::kHubRoleTutor, true));
     assert(a.sync.role() == game::kHubRoleMain);
 
+    // The session ends at the main hub: the tutor hub says so, until the next
+    // one shows.
+    {
+        assert(!vt.mainEnded);
+        const HubView keep = va;
+        va = idle();
+        a.session = false;
+        run({&a, &t}, {&va, &vt}, 10000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(!vt.session && vt.mainHeard && vt.mainEnded);
+        va = keep;
+        a.session = true;
+        run({&a, &t}, {&va, &vt}, 8000);
+        vt = own;
+        t.sync.fillView(vt, now);
+        assert(vt.session && vt.round == 5 && !vt.mainEnded);
+    }
+
     // A second main hub with a session of its own: the tutor hub stays with
     // the one it follows; the main hubs see each other.
     Hub b;
@@ -559,7 +704,7 @@ int main() {
     }
     vt = own;
     t.sync.fillView(vt, now);
-    assert(!vt.session && !vt.mainHeard);
+    assert(!vt.session && !vt.mainHeard && !vt.mainEnded);
     assert(!t.sync.forward(cmd(HubCmd::Kind::RoundClose), 5, now));
 
     printf("hub_sync_test: ok\n");

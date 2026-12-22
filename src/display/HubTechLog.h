@@ -8,14 +8,16 @@
 #include "../config/CapWords.h"
 #include "../config/Identity.h"
 #include "../fleet/FleetTypes.h"
+#include "../logging/Crash.h"
 #include "../logging/Logger.h"
 #include "../mesh/MeshRoute.h"
 #include "../timesync/TimeSync.h"
 #include "../update/Version.h"
-#include "HubCrash.h"
 #include "HubEnergy.h"
 #include "HubGroups.h"
+#include "HubTrace.h"
 #include "HubView.h"
+#include "TraceText.h"
 
 namespace display {
 
@@ -26,9 +28,10 @@ namespace display {
 // Each minute a row per heard device (battery, current, consumption,
 // reception, mesh way) and a row per mesh depth with the latency of the
 // presses; at once a row per event (device new, gone, back, state, restart,
-// update, error bits, help key, hub start, session, console). It holds no answers and
-// names no device in the latency rows. docs/techlog.md lists the columns;
-// tools/techlog reads the files.
+// update, error bits, help key, hub start, session, console, a program's
+// marker), and the event memory of a device when it sends it (HubTrace,
+// #602). It holds no answers and names no device in the latency rows.
+// docs/techlog.md lists the columns; tools/techlog reads the files.
 class HubTechLog {
    public:
     using FsFn = fs::FS* (*)();
@@ -40,9 +43,11 @@ class HubTechLog {
     static constexpr uint8_t kMaxSeen = 64;
     static constexpr uint8_t kDepths = 6;  // latency rows: 1-5 hops, the last for "unknown"
 
-    void begin(FsFn fs, const meshnet::Router* mesh) {
+    // trace may be null (no memory).
+    void begin(FsFn fs, const meshnet::Router* mesh, HubTrace* trace) {
         _fs = fs;
         _mesh = mesh;
+        _trace = trace;
     }
 
     // Every loop, after the view is filled.
@@ -53,9 +58,9 @@ class HubTechLog {
             _rowAt = now;
             char fw[24];
             _event(now, "hub", nullptr, "Hub gestartet, Grund %s, Firmware %s",
-                   _reason((uint8_t)esp_reset_reason()),
+                   resetWord((uint8_t)esp_reset_reason()),
                    fwver::format(caps::own().fw, fw, sizeof(fw)));
-            if (const HubCrash* c = hubCrashTake()) {
+            if (const crash::Record* c = crash::take()) {
                 _crashEvents(now, *c);
                 _crashPending = true;
                 _flush(now);
@@ -70,7 +75,29 @@ class HubTechLog {
             _rowAt = now;
             _rows(v, en, now);
         }
+        _traceRows(v, now);
         if (_len && (now - _flushAt >= kFlushMs || _len > kBuf / 2)) _flush(now);
+    }
+
+    // The logs on the card were deleted (HubWipe): the rows still waiting go
+    // too, with the event memory being written.
+    void clear() {
+        _len = 0;
+        if (_traceOf) _trace->logged(_traceOf);
+        _traceOf = nullptr;
+    }
+
+    // The rows waiting go to the card now: before the hub switches off and
+    // for Diagnose speichern.
+    void flush(uint32_t now) {
+        if (_len) _flush(now);
+    }
+
+    // A marker of the program on the cable (`hub mark`): the same number
+    // stands in the program's diagnostic file.
+    void mark(uint8_t seq, const char* label, uint32_t now) {
+        _event(now, "marke", nullptr, "Marke Nr. %u vom Programm%s%s", seq, label[0] ? ": " : "",
+               label);
     }
 
    private:
@@ -84,10 +111,15 @@ class HubTechLog {
         uint32_t uptimeS;
         bool detailsKnown;
         uint8_t help;  // running number of the last help mark logged
+        bool diagKnown;
+        fleet::DiagReport diag;  // as of the last minute row
     };
 
     FsFn _fs = nullptr;
     const meshnet::Router* _mesh = nullptr;
+    HubTrace* _trace = nullptr;
+    const HubTrace::Answer* _traceOf = nullptr;  // the answer being written
+    uint16_t _traceAt = 0;                       // its next entry
     bool _started = false;
     uint32_t _startMs = 0, _checkAt = 0, _rowAt = 0, _flushAt = 0;
     Seen _seen[kMaxSeen] = {};
@@ -146,7 +178,9 @@ class HubTechLog {
             if (d.fw && s->fw && d.fw != s->fw)
                 _event(now, "update", &d, "Firmware %08lx → %08lx", (unsigned long)s->fw,
                        (unsigned long)d.fw);
-            if (d.updErr != s->updErr && d.updErr != 0)
+            if (d.updErr != s->updErr && d.uiMissing)
+                _event(now, "update", &d, "Weboberfläche fehlt noch");
+            else if (d.updErr != s->updErr && d.updErr != 0)
                 _event(now, "update", &d, "Fehler %s",
                        d.updErr < fleet::kUpdateErrorCount ? fleet::kUpdateErrorNames[d.updErr]
                                                            : "unbekannt");
@@ -154,7 +188,7 @@ class HubTechLog {
                 _event(now, "fehler", &d, "Fehlerbits 0x%04x (vorher 0x%04x)", d.errors, s->errors);
             // Uptime from the device's FleetInfo: less than before = restarted.
             if (d.detailsKnown && s->detailsKnown && d.uptimeS + 30 < s->uptimeS)
-                _event(now, "neustart", &d, "Grund %s, lief %lu min", _reason(d.resetReason),
+                _event(now, "neustart", &d, "Grund %s, lief %lu min", resetWord(d.resetReason),
                        (unsigned long)(s->uptimeS / 60));
             _helpEvent(now, *s, d);
             _remember(*s, d);
@@ -204,7 +238,8 @@ class HubTechLog {
             char fw[12];
             snprintf(fw, sizeof(fw), "%08lx", (unsigned long)d.fw);
             _field(d.fw ? fw : "");
-            _field("", true);
+            _field("");
+            _radioFields(d);
         }
         for (uint8_t k = 0; k < kDepths; k++) {
             if (!latCount[k]) continue;
@@ -221,7 +256,8 @@ class HubTechLog {
             _num(true, latMax[k]);
             _num(true, latCount[k]);
             _field("");
-            _field("", true);
+            _field("");
+            _noRadio();
         }
     }
 
@@ -249,37 +285,153 @@ class HubTechLog {
         vsnprintf(text, sizeof(text), fmt, ap);
         va_end(ap);
         if (!_begin(now, kind, d, d ? _stateText(d->state) : "")) return;
+        _eventEnd(d, text);
+    }
+
+    // The fields of an event row after Zustand.
+    void _eventEnd(const HubDev* d, const char* text) {
         for (uint8_t c = 0; c < 15; c++) _field("");  // up to Drucke
         char fw[12];
         snprintf(fw, sizeof(fw), "%08lx", d ? (unsigned long)d->fw : 0ul);
         _field(d && d->fw ? fw : "");
-        _field(text, true);
+        _field(text);
+        _noRadio();
     }
 
-    // The panic before this start (HubCrash): reason, core and PC, then the
-    // backtrace, 8 addresses a row (decode with addr2line and the build's ELF).
-    void _crashEvents(uint32_t now, const HubCrash& c) {
+    // Verloren (sends without an ACK) and Wegwechsel: how far the device's counters moved
+    // since its last row, empty for a device that does not report them and
+    // in its first row.
+    void _radioFields(const HubDev& d) {
+        Seen* s = _find(d.mac);
+        const bool known = s && fleet::diagKnown(d.diag), both = known && s->diagKnown;
+        _num(both, both ? fleet::diagDelta(s->diag.failed, d.diag.failed) : 0);
+        _num(both, both ? (uint8_t)fleet::diagDelta(s->diag.switches, d.diag.switches) : 0, true);
+        if (!known) return;
+        s->diag = d.diag;
+        s->diagKnown = true;
+    }
+    void _noRadio() {
+        _field("");
+        _field("", true);
+    }
+
+    // ── Event memory of a device (HubTrace, LightWitch #602) ─────────────────
+    // A head row with the reason and the panic's addresses, then a row per
+    // entry with the time it happened. In slices: a whole memory does not
+    // fit into the buffer.
+    void _traceRows(const HubView& v, uint32_t now) {
+        if (!_trace) return;
+        if (!_traceOf) {
+            _traceOf = _trace->toLog(now);
+            _traceAt = 0;
+            if (!_traceOf) return;
+            _traceHead(v, *_traceOf, now);
+        }
+        const HubTrace::Answer& a = *_traceOf;
+        const HubDev* d = v.anyByMac(a.mac);
+        while (_len < kBuf / 2) {
+            const fleet::TraceEntry* e = a.entry(_traceAt);
+            if (!e) {
+                _trace->logged(_traceOf);
+                _traceOf = nullptr;
+                return;
+            }
+            _traceAt++;
+            char via[24], text[120];
+            const bool named = e->kind() == fleet::TraceKind::Parent && _via(v, e->v, via);
+            traceText(*e, named ? via : nullptr, true, text, sizeof(text));
+            _traceRow(now, a, d, a.ageDs(e->at(), now), "verlauf", text);
+        }
+    }
+
+    void _traceHead(const HubView& v, const HubTrace::Answer& a, uint32_t now) {
+        const HubDev* d = v.anyByMac(a.mac);
+        char text[120];
+        const uint32_t age = (now - a.firstAt) / 100;
+        size_t n = a.mark ? snprintf(text, sizeof(text),
+                                     "Letzte 60 s vor Hilfe-Taste Nr. %u, "
+                                     "%u Ereignisse",
+                                     a.mark, a.entries())
+                          : snprintf(text, sizeof(text), "Ereignisse geholt, %u", a.entries());
+        if (!a.complete() && n < sizeof(text))
+            snprintf(text + n, sizeof(text) - n, ", unvollständig");
+        _traceRow(now, a, d, age, "verlauf", text);
+        if (!a.crash) return;
+        const uint32_t at = a.ageDs(a.crashAt, now);
+        snprintf(text, sizeof(text), "%s, PC 0x%08lx", a.reason, (unsigned long)a.crashPc);
+        _traceRow(now, a, d, at, "absturz", text);
+        for (uint8_t i = 0; i < a.depth; i += 8) {
+            _backtrace(a.bt, a.depth, i, text, sizeof(text));
+            _traceRow(now, a, d, at, "absturz", text);
+        }
+    }
+
+    // One row of a device's event memory, ageDs * 0.1 s ago.
+    void _traceRow(uint32_t now, const HubTrace::Answer& a, const HubDev* d, uint32_t ageDs,
+                   const char* kind, const char* text) {
+        if (d) {
+            if (_begin(now, kind, d, "", ageDs)) _eventEnd(d, text);
+            return;
+        }
+        // Not in the list any more: number and MAC say which one it was.
+        HubDev gone{};
+        gone.n = a.number;
+        memcpy(gone.mac, a.mac, 6);
+        if (_begin(now, kind, &gone, "", ageDs)) _eventEnd(&gone, text);
+    }
+
+    // The device a Parent entry names by the end of its MAC, "" this hub.
+    bool _via(const HubView& v, uint32_t tail, char (&out)[24]) const {
+        auto is = [&](const uint8_t* m) { return fleet::traceTail(m) == (tail & 0xFFFFFF); };
+        out[0] = 0;
+        if (_mesh && is(_mesh->mac())) return true;
+        for (uint8_t i = 0; i < v.allCount(); i++) {
+            const HubDev& d = v.all(i);
+            if (!is(d.mac)) continue;
+            _name(d, out, sizeof(out));
+            return out[0] != 0;
+        }
+        return false;
+    }
+
+    static void _backtrace(const uint32_t* bt, uint8_t depth, uint8_t from, char* out, size_t len) {
+        size_t l = snprintf(out, len, "Backtrace");
+        for (uint8_t k = from; k < depth && k < from + 8 && l < len; k++)
+            l += snprintf(out + l, len - l, " 0x%08lx", (unsigned long)bt[k]);
+    }
+
+    // The panic before this start (crash::Record): reason, core and PC, then
+    // the backtrace, 8 addresses a row (decode with addr2line and the build's
+    // ELF).
+    void _crashEvents(uint32_t now, const crash::Record& c) {
         _event(now, "absturz", nullptr, "%s, Kern %ld, PC 0x%08lx%s", c.reason, (long)c.core,
                (unsigned long)c.pc, c.corrupt ? ", Stapel unvollständig" : "");
         for (uint8_t i = 0; i < c.depth; i += 8) {
-            char bt[100];
-            size_t l = 0;
-            for (uint8_t k = i; k < c.depth && k < i + 8 && l < sizeof(bt); k++)
-                l += snprintf(bt + l, sizeof(bt) - l, "%s0x%08lx", k > i ? " " : "",
-                              (unsigned long)c.bt[k]);
-            _event(now, "absturz", nullptr, "Backtrace %s", bt);
+            char bt[120];
+            _backtrace(c.bt, c.depth, i, bt, sizeof(bt));
+            _event(now, "absturz", nullptr, "%s", bt);
         }
     }
 
     // Uhrzeit;Laufzeit s;Art;Gerät;Nr;MAC;Zustand; false while the buffer
-    // has no room for a whole line (until the next flush).
-    bool _begin(uint32_t now, const char* kind, const HubDev* d, const char* state) {
+    // has no room for a whole line (until the next flush). ageDs: the row is
+    // about a moment 0.1 s * ageDs ago; before this hub's start its Laufzeit
+    // is negative, on another day the time has the date with it.
+    bool _begin(uint32_t now, const char* kind, const HubDev* d, const char* state,
+                uint32_t ageDs = 0) {
         if (_len > kBuf - 512) return false;
-        char t[12] = "";
+        char t[24] = "";
         struct tm tm;
-        if (TimeSync::getLocalTime(tm)) strftime(t, sizeof(t), "%H:%M:%S", &tm);
+        if (TimeSync::getLocalTime(tm)) {
+            const int day = tm.tm_yday;
+            if (ageDs) {
+                time_t at = mktime(&tm) - (time_t)(ageDs / 10);
+                localtime_r(&at, &tm);
+            }
+            strftime(t, sizeof(t), tm.tm_yday == day ? "%H:%M:%S" : "%Y-%m-%d %H:%M:%S", &tm);
+        }
         _field(t);
-        _num(true, (long)((now - _startMs) / 1000));
+        _num(true, (long)((now - _startMs) / 1000) - (long)(ageDs / 10));
         _field(kind);
         char name[24] = "", nr[8] = "", mac[18] = "";
         if (d) {
@@ -326,10 +478,10 @@ class HubTechLog {
         _field(m);
     }
 
-    void _num(bool present, long v) {
+    void _num(bool present, long v, bool last = false) {
         char b[12] = "";
         if (present) snprintf(b, sizeof(b), "%ld", v);
-        _field(b);
+        _field(b, last);
     }
 
     // One field: quoted when it holds the separator, a quote or a line break.
@@ -382,13 +534,14 @@ class HubTechLog {
                 "\xEF\xBB\xBF"
                 "Uhrzeit;Laufzeit s;Art;Gerät;Nr;MAC;Zustand;Akku %;Spannung mV;Strom mA;"
                 "Spanne s;Verbraucht mAh;Kapazität mAh;Restlaufzeit min;Helligkeit;Modus;"
-                "Empfang dBm;Sprünge;Über;Latenz mittel ms;Latenz max ms;Drucke;Firmware;Text\r\n";
+                "Empfang dBm;Sprünge;Über;Latenz mittel ms;Latenz max ms;Drucke;Firmware;Text;"
+                "Verloren;Wegwechsel\r\n";
             f.write((const uint8_t*)kHead, sizeof(kHead) - 1);
         }
         f.write((const uint8_t*)_buf, _len);
         f.close();
         _len = 0;
-        if (_crashPending) hubCrashDone();
+        if (_crashPending) crash::done();
         _crashPending = false;
     }
 
@@ -461,16 +614,6 @@ class HubTechLog {
             default:
                 return "weg";
         }
-    }
-
-    // esp_reset_reason_t in words.
-    static const char* _reason(uint8_t r) {
-        static const char* const kNames[] = {
-            "unbekannt", "eingeschaltet", "Reset-Pin", "Software",   "Absturz",
-            "Watchdog",  "Task-Watchdog", "Watchdog",  "Tiefschlaf", "Spannungseinbruch",
-            "SDIO",      "USB",           "JTAG",      "eFuse",      "Spannungsspitze",
-            "CPU-Sperre"};
-        return r < sizeof(kNames) / sizeof(kNames[0]) ? kNames[r] : "unbekannt";
     }
 };
 
