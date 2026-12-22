@@ -44,6 +44,9 @@ enum class PresenterDo : uint8_t {
     // (Bridge::_pauseKey).
     Pause,
     Resume,  // Weiter after the pause
+    // "Zeit starten" (owner, 2026-12-21): the open round's time waits until
+    // the question was read aloud.
+    StartTime,
 };
 
 enum class PresenterStage : uint8_t { Ready, Open, Closed, Resolved };
@@ -67,13 +70,15 @@ struct PresenterCtx {
     // A Quizfrage with mehrere richtige (owner, 2026-12-19): each direction
     // turns its answer on and off; closed, Buzz resolves with the marks.
     bool multi = false;
-    bool marked = false;   // answers marked right (game::marksResolve), not resolved yet
-    bool catalog = false;  // the Zufallsfrage asked from the catalog
-    bool pending = false;  // the round waits to start
-    bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
-    bool judged = false;   // Schnellrunde: an Urteil was given
-    uint16_t keyMask = 0;  // the round's answer keys (game::Key bits)
-    bool paused = false;   // the session pauses: only Buzz acts, it ends the pause
+    bool marked = false;    // answers marked right (game::marksResolve), not resolved yet
+    bool catalog = false;   // the Zufallsfrage asked from the catalog
+    bool pending = false;   // the round waits to start
+    bool judge = false;     // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
+    bool judged = false;    // Schnellrunde: an Urteil was given
+    uint16_t keyMask = 0;   // the round's answer keys (game::Key bits)
+    bool paused = false;    // the session pauses: only Buzz acts, it ends the pause
+    bool waits = false;     // open: the time waits for "Zeit starten"
+    bool practice = false;  // the Proberunde: Buzz goes on to the first round
 };
 
 inline uint16_t presenterKeyBit(game::Key k) { return (uint16_t)(1u << (uint8_t)k); }
@@ -91,6 +96,8 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
     // A right answer exists: a choice that is no Abstimmung (owner,
     // 2026-12-17), on one of the round's answer keys.
     const bool answer = dir && c.choice && !c.vote && (c.keyMask & presenterKeyBit(k));
+    if (c.practice && c.stage != PresenterStage::Ready)
+        return k == Key::Buzz ? PresenterDo::Weiter : PresenterDo::None;
     switch (c.stage) {
         case PresenterStage::Ready:
             if (k == Key::Buzz)
@@ -100,6 +107,8 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             if (!c.flowMore) return PresenterDo::None;
             return k == Key::Right ? PresenterDo::PlanSkip : PresenterDo::PlanBack;
         case PresenterStage::Open:
+            // The time first, as the hub's amber button; then Buzz closes.
+            if (k == Key::Buzz && c.waits && !c.pending) return PresenterDo::StartTime;
             // Melden: Buzz calls on the next hand, Mitte ends it as "Beenden".
             if (k == Key::Buzz) return c.raise ? PresenterDo::CallOn : PresenterDo::Close;
             if (k == Key::Enter) return c.raise ? PresenterDo::Close : PresenterDo::Withdraw;

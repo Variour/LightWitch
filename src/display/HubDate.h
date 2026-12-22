@@ -10,7 +10,7 @@ namespace display {
 
 // Einstellungen > Datum und Uhrzeit: the date and time picked by hand, in
 // the hub's local time (TZ, TimeSync::begin), and its words. Plain C++,
-// tested on the host (hub_clock_test.cpp).
+// tested on the host (hub_date_test.cpp).
 namespace hubdate {
 
 using timesync::Civil;

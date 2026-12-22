@@ -3,7 +3,7 @@
 
 // The hub's clock without WiFi (docs/hub.md "Date and time"): which source
 // of the time counts, the calendar, and the registers of the clock chip on
-// both hub boards. Plain C++, tested on the host (hub_clock_test.cpp).
+// both hub boards. Plain C++, tested on the host (hub_date_test.cpp).
 namespace timesync {
 
 // Where the device's time comes from, the more trusted the higher.

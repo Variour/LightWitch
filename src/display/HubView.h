@@ -8,6 +8,7 @@
 #include "HubStore.h"
 #include "HubUpdate.h"
 #include "HubWlan.h"
+#include "MeetQuestion.h"
 #include "PresenterKeys.h"
 
 namespace display {
@@ -157,19 +158,6 @@ struct HubDev {
     bool isHub() const {
         return ident.board == caps::kBoardHubC5 || ident.board == caps::kBoardHubS3;
     }
-};
-
-// One question of the quiz mode (src/display/HubQuiz.h), as the catalog has
-// it: answers numbered 1-count, correct the catalog's answer number.
-struct QuizQuestion {
-    uint8_t cat;
-    char id[48];  // round.id
-    char category[32];
-    char question[204];
-    char answers[4][84];
-    uint8_t count;
-    uint8_t correct;
-    char solution[128];
 };
 
 // The keys of the answers of a quiz question (the console's answerSlots):
@@ -435,6 +423,16 @@ struct HubView {
     uint16_t orderWaitS[kOrder] = {};
     uint8_t roundSeconds = 0;  // hub round: its time limit, 0 = none
     uint16_t withdrawn = 0;    // round taken back while open: it counts nowhere
+    // "Zeit nach dem Vorlesen" (owner, 2026-12-21, docs/glossary.md):
+    // readFirst the setting; clockWait: the open round's time waits for
+    // "Zeit starten", its seconds, 0 = it does not (HubClock.h).
+    bool readFirst = false;
+    uint8_t clockWait = 0;
+    // Everybody has answered: seconds until the round closes by itself, 0 =
+    // it does not.
+    uint8_t closesIn = 0;
+    // The round is the Proberunde: it counts nowhere.
+    bool practice = false;
 
     // Pick round (owner, 2026-12-08): the figures 1-pickCount on a grid of
     // pickCols columns, a frame per device (HubDev pickAt, mark).
@@ -452,7 +450,7 @@ struct HubView {
     bool quizOn = false;
     uint8_t quizState = 0;  // HubQuiz::State: 0 no card, 1 reading, 2 ready, 3 no questions
     uint8_t quizFiles = 0, quizFilesDone = 0;
-    uint8_t quizLevel = 1;  // 0 Kinder, 1 Normal, 2 Hardcore
+    uint8_t quizLevel = 1;  // a QuizLevel
     uint8_t quizCat = kQuizAll;
     uint16_t quizNo = 0;      // questions asked in this quiz
     bool quizAsking = false;  // the round shows the quiz question quizQ
@@ -479,6 +477,19 @@ struct HubView {
     // The question offered next, also while the asked one shows resolved
     // (owner, 2026-12-15: in sight before Weiter); only on this hub.
     const QuizQuestion* nextQ = nullptr;
+    // Kennenlernfragen (owner, 2026-12-21, HubMeet): its State; the Anlass
+    // and Kategorie picked with the Kategorien of that Anlass; meetQ the
+    // question previewed; meetAsking: the round asks one (roundQ, a Skala
+    // with its poles as answers); meetNext the one that follows it.
+    uint8_t meetState = 0;
+    uint8_t meetWhen = 0;
+    uint8_t meetCat = kQuizAll;
+    QuizCat meetAll = {kQuizAll, 0, 0, "", 0};
+    QuizCat meetCats[kMeetCats] = {};
+    uint8_t meetCatCount = 0;
+    const MeetQuestion* meetQ = nullptr;
+    const MeetQuestion* meetNext = nullptr;
+    bool meetAsking = false;
     // Regie (owner, 2026-12-15): the flow, Zufallsfragen and the hub's own
     // rounds mixed; each kHubPlanRandom or a HubPreset | kHubQuiz | kHubMulti | kHubVotes.
     // Weiter and Stellen start the first one.
@@ -709,6 +720,9 @@ struct HubView {
         rights = marks = 0;
         multi = false;
         hubOnly = false;
+        clockWait = closesIn = 0;
+        practice = meetAsking = false;
+        meetNext = nullptr;
         resultSrc = 0;
         operate = 0;
         operating = false;
@@ -899,7 +913,7 @@ struct HubCmd {
         QuizStart,  // a: category id (HubView::kQuizAll = every one)
         QuizNext,   // the next question (resolves an open one first)
         QuizStop,
-        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore
+        QuizLevel,  // a: 0 Kinder, 1 Normal, 2 Hardcore, 3 Jugend
         QuizReset,  // a: category id; its played questions come again
         GroupPick,  // a: index in HubView::groups, 0xFF = no group
         GroupNew,   // a: the level it goes in (index), 0xFF = the top; the
@@ -955,7 +969,8 @@ struct HubCmd {
         HelpOk,
         // The settings line (owner, 2026-12-15): a: 0 Anonym (b: anonLevel),
         // 1 Zeit (b: timeIdx; in an open round its time runs from now), 2
-        // Auflösung (b: 1 An alle, 0 Nur am Hub), 3 Töne (b: a game::Tones).
+        // Auflösung (b: 1 An alle, 0 Nur am Hub), 3 Töne (b: a game::Tones),
+        // 4 when the time starts (b: 1 nach dem Vorlesen, 0 with the round).
         RoundSet,
         // After a round: the devices go blank, the hub waits for the next
         // one (Weiter without a flow in Regie).
@@ -992,6 +1007,10 @@ struct HubCmd {
         // a: a Verdict; mac[0], mac[1]: the number rated (low, high byte)
         PastVerdict,
         PastStrike,  // a: 1 Streichen, 0 takes it back
+        // The open round's time (owner, 2026-12-21): a: 0 Zeit starten (after
+        // reading aloud), 1 Offen lassen (it does not close by itself though
+        // everybody has answered).
+        RoundClock = 77,
         // From 128: each hub's own, never on the radio.
         // The WiFi for updates (#585): a: WlanAct, b: its argument.
         Wlan = 128,
@@ -1018,6 +1037,13 @@ struct HubCmd {
         // seconds, low byte first
         ClockSet = 152,
         DiagSave,  // Diagnose speichern (HubDiag), outside a session
+        // The Proberunde (owner, 2026-12-21): a: 1 starts it, 0 ends it.
+        Practice = 160,
+        // Kennenlernfragen: a: the Anlass (kMeetWhenName), b: a Kategorie's
+        // id, HubView::kQuizAll = every one.
+        MeetPick = 161,
+        MeetOther = 162,  // another question in place of the one previewed
+        MeetAsk = 163,    // a: 0 asks the one previewed, 1 the one that follows
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};

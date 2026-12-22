@@ -782,7 +782,7 @@ the gateway protocol.
   21 LEDs: LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to
   the value at full brightness, the upper one of the two around it at Aktiv.
 - On the radio: `QuizState` `scaleLook` (bit 0 mark, bit 1 gaps, bit 2 own
-  colours) and, with `colors`, a `QuizPalette` frame with one colour per
+  colours, bit 3 the marked middle of the hub's own Skala rounds) and, with `colors`, a `QuizPalette` frame with one colour per
   value after each state (see mesh-compatibility.md).
 
 ### Start value of a scale (`start` in `game round`)

@@ -101,6 +101,7 @@ static display::HubDevices hubDevices;
 static display::HubGame hubGame;
 static display::HubSync* hubSync = nullptr;         // makeLarge(); several hubs
 static display::HubQuiz* hubQuiz = nullptr;         // makeLarge()
+static display::HubMeet* hubMeet = nullptr;         // makeLarge(); Kennenlernfragen
 static display::HubLog* hubLog = nullptr;           // makeLarge()
 static display::HubLogBook* hubLogBook = nullptr;   // makeLarge()
 static display::HubRounds* hubRounds = nullptr;     // makeLarge()
@@ -1836,6 +1837,9 @@ void setup() {
         hubQuiz->begin([]() { return _sdCard.fs(); }, hubGroups,
                        [](char* out, size_t len) { return hubLog->playedPath(out, len); });
         hubGame.begin(&gameSession, &hubDevices, meshRouter, hubQuiz, hubGroups);
+        hubMeet = makeLarge<display::HubMeet>();
+        hubMeet->begin([]() { return _sdCard.fs(); }, hubQuiz);
+        hubGame.setMeet(hubMeet);
         hubGame.setTextFn([](char* out, size_t len) { return hubUi.takeText(out, len); });
         hubGame.setRounds(hubRounds, hubLogBook,
                           [](const display::PastRound& r, display::LogFix::What what,

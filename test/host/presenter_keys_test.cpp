@@ -5,7 +5,8 @@
 // - Bereit with a flow in Ablauf: Buzz Stellen, Right Überspringen, Left
 //   Vorige (only with more than one step); without: Buzz starts the offer,
 //   Left and Right offer another.
-// - Offen: Buzz as "Runde schließen" (Melden: the next hand, Mitte ends it),
+// - Offen: Buzz starts a time that waits for the reading (owner,
+//   2026-12-21), then acts as "Runde schließen" (Melden: the next hand, Mitte ends it),
 //   Mitte takes it back, an answer key marks it right in a choice, never in
 //   an Abstimmung (owner, 2026-12-17) or a Zufallsfrage.
 // - Geschlossen: Mitte opens again, Buzz resolves a Zufallsfrage, else Weiter
@@ -210,6 +211,35 @@ void pause() {
     puts("pause ok");
 }
 
+// "Zeit starten" (owner, 2026-12-21): Buzz starts the time that waits, the
+// next one closes; the Proberunde takes only Buzz.
+void timeWaits() {
+    PresenterCtx c = choice(PresenterStage::Open);
+    c.waits = true;
+    assert(presenterDo(c, Key::Buzz) == D::StartTime);
+    assert(presenterDo(c, Key::Enter) == D::Withdraw);
+    assert(presenterDo(c, Key::Up) == D::Mark);
+    PresenterHint h[4];
+    assert(presenterHints(c, false, h) == 3);
+    assert(h[0].does == D::StartTime && h[0].keys == presenterKeyBit(Key::Buzz));
+    c.waits = false;
+    assert(presenterDo(c, Key::Buzz) == D::Close);
+    c.paused = c.waits = true;
+    assert(presenterDo(c, Key::Buzz) == D::Resume);
+    puts("time waits ok");
+}
+
+void practice() {
+    PresenterCtx c = choice(PresenterStage::Open);
+    c.vote = c.practice = true;
+    PresenterHint h[4];
+    assert(presenterDo(c, Key::Buzz) == D::Weiter);
+    for (Key k : {Key::Up, Key::Right, Key::Down, Key::Left, Key::Enter})
+        assert(presenterDo(c, k) == D::None);
+    assert(presenterHints(c, false, h) == 1 && h[0].does == D::Weiter);
+    puts("practice ok");
+}
+
 void hints() {
     PresenterHint h[4];
     PresenterCtx c = choice(PresenterStage::Open);
@@ -246,6 +276,8 @@ int main() {
     judge();
     holds();
     pause();
+    timeWaits();
+    practice();
     hints();
     puts("presenter_keys_test: all ok");
     return 0;

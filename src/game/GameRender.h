@@ -290,15 +290,24 @@ inline uint8_t scaleValueAt(uint8_t steps, bool fromZero, uint8_t n) {
     return (uint8_t)(((uint32_t)n * (steps - 1u) * 2u + (count - 1u)) / (2u * (count - 1u)));
 }
 
+// The marked middle (0 = min) of a scale (kScaleMiddle): the 5 of 0-9, 0-10
+// and 1-10, the 3 of 1-5; kNoValue: fewer than 5 values, or more than LEDs.
+inline uint8_t scaleMiddle(uint8_t min, uint8_t max) {
+    const uint8_t steps = (uint8_t)(max - min + 1);
+    if (steps < 5 || steps > kZones.columnCount) return kNoValue;
+    return (uint8_t)(min ? (steps - 1) / 2 : steps / 2);
+}
+
 // The column of a scale (owner, 2026-11-14, "LED-Leiste: Darstellung"):
 // every value glows very dark in its colour (kLevelScale, Participant::
-// scaleColor()); with gaps the first LED of each group of two or more LEDs
-// stays dark. Value shown (0 = min, kNoValue = none) lights at level in top:
-// alone with mark, else with every value below it in its own colour, where
-// the 0 of a scale from 0 lights only while it is the value. With more
-// values than LEDs (scaleSpot()) the neighbour on the value's side lights at
-// kLevelBetween of kLevelSelect; filling lights every LED up to the value.
-// plain: the values below light in top as well (anonymous rounds).
+// scaleColor()), the marked middle (scaleMiddle()) at kLevelBetween; with
+// gaps the first LED of each group of two or more LEDs stays dark. Value
+// shown (0 = min, kNoValue = none) lights at level in top: alone with mark,
+// else with every value below it in its own colour, where the 0 of a scale
+// from 0 lights only while it is the value. With more values than LEDs
+// (scaleSpot()) the neighbour on the value's side lights at kLevelBetween of
+// kLevelSelect; filling lights every LED up to the value. plain: the values
+// below light in top as well (anonymous rounds).
 inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint8_t level, bool rev,
                               Rgb* px, bool plain = false) {
     const Participant::Round& r = p.round();
@@ -308,6 +317,7 @@ inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint
     bool zero = r.min == 0;
     bool grouped = steps <= count;
     bool gaps = grouped && (r.look & kScaleGaps) != 0;
+    const uint8_t middle = r.look & kScaleMiddle ? scaleMiddle(r.min, r.max) : kNoValue;
     auto gap = [&](ColumnSpan g, uint8_t n) {
         return gaps && g.end - g.first >= 2 && n == g.first;
     };
@@ -315,7 +325,8 @@ inline void renderScaleColumn(const Participant& p, uint8_t shown, Rgb top, uint
         uint8_t v = scaleValueAt(steps, zero, n);
         bool dark = gaps && gap(scaleGroup(steps, zero, v), n);
         uint8_t led = kZones.columnLed(n, rev);
-        px[led] = dark ? Rgb{} : scaleRgb(p.scaleColor(v), kLevelScale);
+        px[led] =
+            dark ? Rgb{} : scaleRgb(p.scaleColor(v), v == middle ? kLevelBetween : kLevelScale);
     }
     if (shown == kNoValue || shown >= steps) return;
     auto below = [&](uint8_t v) { return scaleRgb(plain ? top : p.scaleColor(v), level); };

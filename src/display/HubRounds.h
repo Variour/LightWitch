@@ -168,7 +168,7 @@ class HubRounds {
         }
         const bool tutor = v.role == game::kHubRoleTutor;
         const bool round = v.round && v.type != game::RoundType::Idle &&
-                           v.type != game::RoundType::Move && v.opened;
+                           v.type != game::RoundType::Move && v.opened && !v.practice;
         // The round taken back while open counts nowhere; a Tutor-Hub sees
         // the devices go blank.
         if (_live && (!round || v.round != _live)) {
