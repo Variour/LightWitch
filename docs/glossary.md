@@ -406,6 +406,7 @@ examples fill gaps and serve demos.
 |---|---|---|---|
 | Konsole | console | | the program on the computer for the browser screen and the presentation program |
 | Laptop | computer | | the computer the Konsole runs on, on the hub's Datenkabel |
+| Hub ist älter als …, … ist älter als der Hub | which part is older | `game::LinkFit` | the line on the page with the Laptop and in Einstellungen when the hub and the Programm on the Laptop do not fit, with where to update ([USB link](usb-link.md#which-part-is-older)) |
 | Leinwand | screen | | the browser page on the projector |
 | Pult | desk | `/moderator` | the Spielleitung's own page on the Laptop: Lösung, next step, notes |
 | Regie | second desk | `regie` | the Pult on a second Laptop in the same WLAN |

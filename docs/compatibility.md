@@ -30,7 +30,7 @@ Rules:
 | Quiz frames | module `quiz` 1.0, `proto` 2 inside | `proto` exact match. |
 | Fleet frames | module `fleet` 1.0, `proto` 1 inside | `proto` exact match. |
 | Mesh routing frames | part of core 1, `ver` 1 | `ver` exact match. |
-| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw` | Fields are only added. Receivers ignore unknown fields. |
+| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw`; the program's own with `client`, `mode`, `time`, `caps`, `needs` | Fields are only added. Receivers ignore unknown fields. |
 | Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
 
 ## Release files
@@ -105,7 +105,7 @@ also send presses, so a game that does not read travel uses them like
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
 words without a mark; only hubs name `hub`, `settings`, `poll`,
-`corrections` and `mark`, so clients check those. A feature added after 1.0 gets a new word here.
+`corrections`, `mark` and `fit`, so clients check those. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -125,6 +125,7 @@ words without a mark; only hubs name `hub`, `settings`, `poll`,
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
 | `corrections` | hubs only: `hub correct` and `hub strike` for an earlier round of the session (after 1.0) | #589 |
 | `mark` | hubs only: `hub mark`, a program's marker in the technical log (after 1.0) | #604 |
+| `fit` | hubs only: the hub reads `caps` and `needs` of the program's `link hello` and says on its screen which part is older ([usb-link.md](usb-link.md#which-part-is-older), after 1.0) | |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |

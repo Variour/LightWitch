@@ -58,6 +58,7 @@ class HubLink : public game::Link::Extension {
         caps.add("poll");
         caps.add("corrections");
         caps.add("mark");
+        caps.add("fit");
     }
     // A new client publishes its own settings.
     void onHello() override {

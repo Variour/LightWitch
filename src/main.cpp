@@ -2506,6 +2506,7 @@ void loop() {
                                          ? display::HubMode::Showtime
                                          : display::HubMode::Api);
         }
+        hubView.linkFit = (uint8_t)gameSession.link()->fit(now);
         uint32_t linkClosed = gameSession.link()->closedMs(now);
         hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
         hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;

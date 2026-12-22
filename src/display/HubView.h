@@ -212,6 +212,8 @@ struct HubView {
     // "Modes"): Direkt without a program on the cable, else the mode the
     // program names in its link hello (HubMode).
     uint8_t mode = 0;
+    // The hub and that program do not fit (game::LinkFit): which is older.
+    uint8_t linkFit = 0;
     uint8_t linkClosedS = 0;  // "Laptop trennen": seconds until a laptop may connect again
     uint8_t sdState = 0;      // the SD card: 0 none, 1 in the hub, 2 a computer has it (S3 drive)
     bool logFail = false;     // a row of the session log could not be written (HubLog::failed)

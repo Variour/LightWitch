@@ -999,6 +999,14 @@ Einstellungen names the program on the cable and offers "Trennen": the cable
 stays closed for 60 seconds, for example when a forgotten program on the
 laptop holds it. Close that program on the laptop within that time.
 
+When the hub and the program on the laptop do not fit, the hub says which one
+is older: "Hub ist älter als das Programm auf dem Laptop. Update:
+Einstellungen, Firmware." or "Das Programm auf dem Laptop ist älter als der
+Hub. Aktualisiere es am Laptop." The line stands on the page with the laptop
+and in Einstellungen under the program's name, for two minutes more when the
+program closes the link because of it. Nothing waits for it
+([USB link](usb-link.md#which-part-is-older)).
+
 When the laptop leaves a session of the console's (owner, 2026-12-11: cable
 out, console or bridge closed, 10 s without a line), every page shows
 "Laptop getrennt" with the seconds left on a ring. The hub ends the session

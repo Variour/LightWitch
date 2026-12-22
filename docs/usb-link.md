@@ -44,7 +44,9 @@ do not.
   "Session log"). `"time"` (since 2026-12-22, optional) is the computer's time
   in UTC, whole seconds since 1970; a hub without a better source takes it for
   its clock ([hub.md](hub.md#date-and-time)). Send it with every hello; other
-  devices and older firmware ignore it. Its reply
+  devices and older firmware ignore it. `"caps"` and `"needs"` (since
+  2026-12-22, optional) let a hub say which part is older (see "Which part is
+  older"). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps` ([compatibility.md](compatibility.md),
   "USB link feature words"): `"lage2"` for
@@ -57,7 +59,7 @@ do not.
   "Several right answers"), `"pause"` for `game pause` (see "Pause"), `"share"` for `game share`
   (see "Shared buzzers"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
-  `"settings"`, `"poll"`, `"corrections"` and `"mark"` in `caps` (see "`hub` (hub as
+  `"settings"`, `"poll"`, `"corrections"`, `"mark"` and `"fit"` in `caps` (see "`hub` (hub as
   bridge)"). Every gateway of release 1.0 lists all words but the hub's; a client
   checks only those. The reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
@@ -80,6 +82,31 @@ do not.
   restart sends `link hello` again.
 - Lines that are not JSON objects with `ns` (boot messages, log lines before
   the link opens) are not part of the protocol.
+
+## Which part is older
+
+The program sees in the reply to `link hello` whether the gateway has what it
+needs. A hub says the same on its screen, on the page with the laptop and in
+Einstellungen, and names what to update. It speaks up where something does not
+fit; the link and the session go on.
+
+`{"ns":"link","cmd":"hello","link":0,"id":1,"client":"game-console","caps":["lage2","avatar","pause","share"],"needs":["settings"]}`
+
+- `caps`: every feature word the program knows, the same words as in the
+  reply. `needs`: the ones it cannot work without. Both are optional arrays of
+  strings; a program without them gets no hint.
+- "Hub ist älter als das Programm auf dem Laptop": `link` is newer than the
+  hub's, or `needs` holds a word the hub does not have.
+- "Das Programm auf dem Laptop ist älter als der Hub": `link` is older than
+  the hub's, or `caps` lacks `pause` or `share`, which a tap at the hub brings
+  into the program's session.
+- After `link bye` or the error `version` the hint stays for two minutes, for
+  a program that stops on it.
+- A hub that does this lists `"fit"` in `caps`; other devices and older
+  firmware ignore both fields.
+
+The bridge sends `caps` with every hello, and `needs` when the program that
+embeds it names them (`createBridge({ needs })`).
 
 ## Errors
 
@@ -1346,7 +1373,7 @@ in its reply to `link hello` as `caps`; the bridge reports them as
 `{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise","pause"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
 
 Every gateway of release 1.0 lists all these words; a hub adds `hub`,
-`settings`, `poll` and `corrections`. The bridge uses a gateway only when its hello names
+`settings`, `poll`, `corrections`, `mark` and `fit`. The bridge uses a gateway only when its hello names
 `ver` 1 or later and every one of these words; it sends `link bye` to any
 other and says hello again after the gateway's next `link boot`.
 

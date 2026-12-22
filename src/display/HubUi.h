@@ -6767,6 +6767,21 @@ class HubUi {
 
     // The laptop leads: its content, Zurück and Weiter; a round of the
     // hub's own in between. Who is in as on the hub's own session.
+    // The hub and the program on the cable do not fit (game::LinkFit): which
+    // one is older and what to do, nullptr while they do.
+    static const char* _fitWords(const HubView& v) {
+        switch ((game::LinkFit)v.linkFit) {
+            case game::LinkFit::HubOld:
+                return "Hub ist älter als das Programm auf dem Laptop. Update: Einstellungen, "
+                       "Firmware.";
+            case game::LinkFit::ProgramOld:
+                return "Das Programm auf dem Laptop ist älter als der Hub. Aktualisiere es am "
+                       "Laptop.";
+            default:
+                return nullptr;
+        }
+    }
+
     void _laptopPage(const HubView& v) {
         char buf[40];
         const int16_t top = kBodyY;
@@ -6830,8 +6845,9 @@ class HubUi {
             // In Jetzt groß Ablauf says who leads.
             if (!tight)
                 _wrap(kFontSmall, kPad, y, W - 2 * kPad, 18,
-                      "Fragen, Folien und Quiz kommen von der Konsole. Weiter und Zurück steuern "
-                      "sie.",
+                      v.linkFit ? _fitWords(v)
+                                : "Fragen, Folien und Quiz kommen von der Konsole. Weiter und "
+                                  "Zurück steuern sie.",
                       _c.text2);
             else
                 y -= 24;
@@ -9010,17 +9026,21 @@ class HubUi {
             // session; here it starts anyway, and the console waits.
             // Owner, 2026-12-11: say which buttons start what.
             int16_t y = kBodyY + 192;
+            const char* fit = _fitWords(v);
             if (_consoleSettings(v)) {
                 // Two lines, so the console's settings fit below.
-                y = say("Laptop verbunden",
-                        "Die Konsole am Laptop startet ihre Sitzung. Am Hub geht es auch.");
+                y = say(
+                    "Laptop verbunden",
+                    fit ? fit : "Die Konsole am Laptop startet ihre Sitzung. Am Hub geht es auch.");
                 _colRight();
                 _consoleLine(v, _cols ? y : kBodyY + 146);
                 y = _cols ? y + kRowStep : kBodyY + 192;
             } else {
-                y = say("Laptop verbunden",
-                        "Die Konsole am Laptop startet ihre Sitzung. Startest du hier am Hub, "
-                        "führt der Hub, und der Laptop wartet, bis du hier beendest.");
+                y = say(
+                    "Laptop verbunden",
+                    fit ? fit
+                        : "Die Konsole am Laptop startet ihre Sitzung. Startest du hier am Hub, "
+                          "führt der Hub, und der Laptop wartet, bis du hier beendest.");
                 _colRight();
                 y = _cols ? y : kBodyY + 192;
             }
@@ -9064,14 +9084,22 @@ class HubUi {
         // Owner, 2026-12-12: with a computer on the cable "An Laptop" gives
         // it the SD card.
         const int16_t lb = _cols ? y + 96 : by;
-        if (v.cardOffer) {
-            if (y <= lb - 92) _label(kPad, lb - 80, "LAPTOP ANGESTECKT");
+        // A program that stopped because the two do not fit: said here, in
+        // place of "An Laptop" where both have no room (Einstellungen has it).
+        const char* fit = _fitWords(v);
+        const int16_t up = fit && y <= lb - 130 ? 38 : 0;
+        if (v.cardOffer && (!fit || up)) {
+            if (y <= lb - 92) _label(kPad, (int16_t)(lb - 80 - up), "LAPTOP ANGESTECKT");
+            if (up) _wrap(kFontSmall, kPad, lb - 98, W - 2 * kPad, 18, fit, _c.text2);
             _laptopCard(v, lb - 70);
         } else if (_cols ? lb - 24 <= _tabY : y <= lb - 92) {
             _label(kPad, lb - 80, "MIT LAPTOP");
             _wrap(kFontSmall, kPad, lb - 60, W - 2 * kPad, 18,
-                  "Per USB anstecken und die Konsole starten. Sie führt dann die Sitzung.",
+                  fit ? fit
+                      : "Per USB anstecken und die Konsole starten. Sie führt dann die Sitzung.",
                   _c.text2);
+        } else if (fit) {
+            _wrap(kFontSmall, kPad, y + 14, W - 2 * kPad, 16, fit, _c.text2);
         }
         _colLeft();
         if (_cols) {
@@ -13830,6 +13858,8 @@ class HubUi {
         else
             strlcpy(buf, "keiner", sizeof(buf));
         _infoRow(y, "Laptop", buf, _c.text, laptop ? bw + 8 : 0, col);
+        if (const char* fit = _fitWords(v))
+            _wrap(kFontSmall, kPad, y + 12, W - 2 * kPad, 16, fit, _c.text2);
         // The bottom row: Firmware, on the main hub with the three levels of
         // deleting (owner, 2026-12-12) beside it, in Querformat under it.
         const int16_t by = (int16_t)(_tabY - kRowH - 8);
