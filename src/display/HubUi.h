@@ -2476,6 +2476,7 @@ class HubUi {
             case Sheet::Missing:
             case Sheet::Sessions:
             case Sheet::LogHelp:
+            case Sheet::Legend:
             case Sheet::Teachers:
             case Sheet::Wlan:
             case Sheet::WlanList:
@@ -4643,6 +4644,14 @@ class HubUi {
         _dots((int16_t)(_tabY - dotsH / 2 - 2), _devPage, pages, Act::DevPage);
     }
 
+    // Why there is no Zufallsfrage, in the place of its categories.
+    static const char* _noQuiz(const HubView& v) {
+        return v.quizState == 1   ? "Katalog lädt"
+               : v.quizState == 3 ? "Keine Fragen"
+               : v.cardAtLaptop   ? "SD-Karte am Laptop"
+                                  : "Keine SD-Karte";
+    }
+
     // Where the SD card is, for the lines that need it.
     static const char* _noCard(const HubView& v) {
         return v.cardAtLaptop ? "Die SD-Karte ist am Laptop." : "Keine SD-Karte.";
@@ -5023,24 +5032,33 @@ class HubUi {
         struct Sample {
             const char* text;
             HubDev::State state;
-            uint8_t look;  // 1 answered, 2 right, 3 wrong, 4 teacher, 5 low, 6 open
+            uint8_t look;  // 1 answered, 2 right, 3 wrong, 4 teacher, 5 low, 6 open, 7 help key
         };
         // The short words at the left, the long ones at the right, where
         // they have the room (#629).
         static const Sample kSamples[] = {
-            {"in Reichweite", HubDev::State::Nearby, 0},
             {"Presenter", HubDev::State::Playing, 4},
-            {"nicht erreichbar", HubDev::State::Away, 0},
+            {"in Reichweite", HubDev::State::Nearby, 0},
             {"geparkt", HubDev::State::Parked, 0},
             {"Akku schwach", HubDev::State::Playing, 5},
             {"am Kabel", HubDev::State::Charging, 0},
+            {"nicht erreichbar", HubDev::State::Away, 0},
+            {"Hilfe-Taste", HubDev::State::Playing, 7},
             {"gerade geöffnet", HubDev::State::Playing, 6},
         };
         // In Querformat half the width each.
-        const int16_t colW = W > HubBoard::kWidth ? (int16_t)((W - 2 * kPad) / 2) : 128, t = 26,
-                      step = 50;
-        for (uint8_t i = 0; i < sizeof(kSamples) / sizeof(kSamples[0]); i++) {
+        const bool wide = W > HubBoard::kWidth;
+        const int16_t colW = wide ? (int16_t)((W - 2 * kPad) / 2) : 128, t = 26,
+                      step = wide ? 40 : 50;
+        const uint8_t count = sizeof(kSamples) / sizeof(kSamples[0]);
+        for (uint8_t i = 0; i < count; i++) {
             const Sample& s = kSamples[i];
+            const int16_t x = kPad + (i % 2) * colW + 2, y = top + (i / 2) * step;
+            _textL(kFontBody, x + t + 10, y + 19, s.text, _c.text);
+            if (s.look == 7) {
+                _helpKey(x + t / 2, y + t / 2, t);
+                continue;
+            }
             HubDev d{};
             d.n = (uint16_t)(i + 1);
             d.nameNo = d.n;
@@ -5049,10 +5067,13 @@ class HubUi {
             d.answered = s.look == 1;
             d.outcome = s.look == 2 ? 1 : s.look == 3 ? 2 : 0;
             d.teacher = s.look == 4;
-            int16_t x = kPad + (i % 2) * colW + 2, y = top + (i / 2) * step;
             _tile(d, x, y, t, s.look == 1, s.look == 6);
-            _textL(kFontBody, x + t + 10, y + 19, s.text, _c.text);
         }
+        _wrap(kFontSmall, kPad, (int16_t)(top + count / 2 * step + (wide ? 4 : -4)), W - 2 * kPad,
+              17,
+              "Hilfe holen: V2 hat dafür die rote Taste R1 an der Unterkante. Bei V1 hältst du "
+              "Hoch und Runter 2 s zusammen.",
+              _c.muted);
     }
 
     // A round is open in the session: its answers or its result wait on
@@ -5557,10 +5578,7 @@ class HubUi {
     // Anonym, Zeit and Auflösung: the choices, for Jetzt and the card sheet.
     static constexpr SetOpt kOptAnon[3] = {
         {"Sichtbar", "Hub und Leinwand zeigen, wer was drückt.", false},
-        {"Anonym",
-         "Nur Summen, der Stand alle 5 s. Gespeichert wird je Person, für Korrekturen und "
-         "Auswertung.",
-         false},
+        {"Anonym", "Nur Summen, der Stand alle 5 s. Auch im Protokoll stehen nur Summen.", false},
         {"Hardware-anonym",
          "Vorsicht: Niemand speichert, wer was drückt, auch kein Programm. Keine Auswertung "
          "je Person, keine Korrektur einzelner Antworten.",
@@ -5849,10 +5867,7 @@ class HubUi {
         const char* name = v.quizAll.name;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
-        strlcpy(cat,
-                v.quizState == 2   ? (name && name[0] ? name : "Alle Kategorien")
-                : v.quizState == 1 ? "Katalog lädt"
-                                   : "Kein Katalog",
+        strlcpy(cat, v.quizState == 2 ? (name && name[0] ? name : "Alle Kategorien") : _noQuiz(v),
                 sizeof(cat));
         _fitText(kFontLabel, cat, cw - 10 - 40);
         _textL(kFontLabel, cx + 10, cy + ch / 2 - 2, cat, _c.text);
@@ -6083,7 +6098,7 @@ class HubUi {
     // What the last round of the hub gave, in one line.
     void _lastResult(const HubView& v, char* out, size_t len) {
         out[0] = 0;
-        if (v.lastPreset >= kHubPresetCount) return;
+        if (v.lastPreset >= kHubPresetCount && !_last.random) return;
         const HubPreset p = (HubPreset)v.lastPreset;
         if (_last.round == 0) return;
         if (_last.quiz && _last.correct)
@@ -6106,15 +6121,20 @@ class HubUi {
         uint8_t correct;  // the right answers as a mask, 0 = not resolved
         uint16_t right, of, answered;
         uint16_t counts[5];
+        bool random;  // a Zufallsfrage, of this category
+        char category[32];
     };
     Last _last = {};
     void _keepLast(const HubView& v) {
         if (v.type == game::RoundType::Idle || v.type == game::RoundType::Move || !v.round ||
-            v.phase != game::Phase::Closed || v.roundPreset >= kHubPresetCount)
+            v.phase != game::Phase::Closed || (v.roundPreset >= kHubPresetCount && !v.quizAsking))
             return;
         _last.round = v.round;
         _last.no = v.roundNo;
-        _last.quiz = v.roundQuiz;
+        _last.random = v.quizAsking;
+        strlcpy(_last.category, v.quizAsking && v.roundQ ? v.roundQ->category : "",
+                sizeof(_last.category));
+        _last.quiz = v.roundQuiz || v.quizAsking;
         _last.votes = v.type == game::RoundType::Votes;
         _last.correct = v.rights;
         _last.right = v.rightCount();
@@ -6233,7 +6253,8 @@ class HubUi {
         if ((!_cols || y + kRowH <= end) && _powerWarn(v, y)) y += kRowStep;
         uint8_t lc = 0, lv = 0;
         const int16_t lastH = tight ? 40 : 44;
-        if (_last.round && _catOf(v.lastPreset, v.lastQuiz, lc, lv) && y + 22 + lastH <= end) {
+        if (_last.round && (_last.random || _catOf(v.lastPreset, v.lastQuiz, lc, lv)) &&
+            y + 22 + lastH <= end) {
             y += 16;
             _label(kPad, y, "ZULETZT");
             _lastResult(v, buf, sizeof(buf));
@@ -6241,15 +6262,21 @@ class HubUi {
             const int16_t ry = y + 6, rh = lastH, x = kPad, w = W - 2 * kPad;
             _panel(x, ry, w, rh);
             const Cat& c = _cats()[lc];
-            _kindGlyph((uint8_t)((uint8_t)c.preset[lv] | (v.lastQuiz ? kHubQuiz : 0) |
-                                 (v.lastVotes ? kHubVotes : 0)),
+            const bool random = _last.random;
+            _kindGlyph(random ? kHubPlanRandom
+                              : (uint8_t)((uint8_t)c.preset[lv] | (v.lastQuiz ? kHubQuiz : 0) |
+                                          (v.lastVotes ? kHubVotes : 0)),
                        x + 22, ry + rh / 2, _c.text2, _c.panel);
-            _textL(kFontSmall, x + 46, ry + rh / 2 - 4, c.name, _c.text);
+            _textL(kFontSmall, x + 46, ry + rh / 2 - 4, random ? "Zufallsfrage" : c.name, _c.text);
             char var[40];
-            _varText(lc, lv, v.lastMulti, var, sizeof(var), v.lastVotes ? kHubVotesEach : 0);
-            _fitText(kFontSmall, var, w - 46 - 100);
+            if (random)
+                strlcpy(var, _last.category, sizeof(var) - 3);
+            else
+                _varText(lc, lv, v.lastMulti, var, sizeof(var), v.lastVotes ? kHubVotesEach : 0);
+            _fitText(kFontSmall, var, w - 46 - (random ? 12 : 100));
             _textL(kFontSmall, x + 46, ry + rh / 2 + 14, var, _c.text2);
-            _againButton(v, x + w - 92, ry + 6, 86, rh - 12);
+            // Nochmal starts the hub's last own round, no Zufallsfrage.
+            if (!random) _againButton(v, x + w - 92, ry + 6, 86, rh - 12);
         } else if (v.consoleWaits && y + 24 <= end) {
             _textC(kFontSmall, W / 2, end - 14, "Der Laptop wartet, bis du hier beendest.",
                    _c.muted);
@@ -6917,13 +6944,7 @@ class HubUi {
         const char* name = "Alle Kategorien";
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) name = v.quizCats[i].name;
-        strlcpy(buf,
-                ok                 ? name
-                : v.quizState == 1 ? "Katalog lädt"
-                : v.quizState == 3 ? "Keine Fragen"
-                : v.cardAtLaptop   ? "SD-Karte am Laptop"
-                                   : "Keine SD-Karte",
-                sizeof(buf));
+        strlcpy(buf, ok ? name : _noQuiz(v), sizeof(buf));
         _fitText(kFontLabel, buf, w - 10 - 36);
         _textL(kFontLabel, x + 8, y + h / 2 - 3, buf, ok ? _c.text : _c.muted);
         if (!ok) return;
@@ -9849,7 +9870,11 @@ class HubUi {
         // Ablauf's box, the category beside the number, the question in two
         // lines at most.
         const bool tight = _tight();
-        const int16_t lw = _label(kPad, kBodyY + (tight ? 20 : 24), "ZUFALLSFRAGE");
+        // The settings line stands on another page: say here that the round
+        // will be anonymous, before what is still open.
+        const char* anon = !v.anonLevel ? nullptr : v.anonLevel == 2 ? "Hardware-anonym" : "Anonym";
+        const int16_t lw = _label(kPad, kBodyY + (tight ? 20 : 24),
+                                  tight && _cols && v.anonLevel == 2 ? "FRAGE" : "ZUFALLSFRAGE");
         if (!tight) _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
         const HubView::QuizCat* cat = &v.quizAll;
         for (uint8_t i = 0; i < v.quizCatCount; i++)
@@ -9857,11 +9882,20 @@ class HubUi {
         char open[24];
         snprintf(open, sizeof(open), "noch %u offen", cat->open);
         const int16_t ly = kBodyY + (tight ? 20 : 48);
-        _textR(kFontSmall, W - kPad, ly, open, _c.muted);
+        const int16_t aw = anon ? _w(kFontSmall, anon) + 10 : 0;
+        int16_t rx = W - kPad;
+        if (!anon || rx - _w(kFontSmall, open) - 10 - aw >= (tight ? kPad + lw : kPad - 10)) {
+            _textR(kFontSmall, rx, ly, open, _c.muted);
+            rx = (int16_t)(rx - _w(kFontSmall, open) - 10);
+        }
+        if (anon) _textR(kFontSmall, rx, ly, anon, _c.accent);
+        rx = (int16_t)(rx - aw);
         strlcpy(buf, q.category, sizeof(buf));
         const int16_t cx = tight ? kPad + lw + 10 : kPad;
-        _fitText(kFontSmall, buf, W - kPad - _w(kFontSmall, open) - 10 - cx);
-        _textL(kFontSmall, cx, ly, buf, _c.muted);
+        if (rx - cx > 30) {
+            _fitText(kFontSmall, buf, rx - cx);
+            _textL(kFontSmall, cx, ly, buf, _c.muted);
+        }
         if (v.operating) {
             // Bediener look on (#573): category and number only.
             snprintf(buf, sizeof(buf), "Runde %u", v.roundNo + 1);
@@ -9920,6 +9954,11 @@ class HubUi {
         }
     }
 
+    // Without a catalog, also for who borrowed the hub.
+    static constexpr const char* kOwnAsk =
+        "Eigene Fragen gehen trotzdem: In der Sitzung „Aktion wählen“ tippen, dann bei Frage auf "
+        "„Starten“. Du fragst laut, der Hub zählt die Antworten.";
+
     // Quizmodus: level, then a category; it starts at once.
     void _drawQuizPick(const HubView& v) {
         char buf[64];
@@ -9950,9 +9989,7 @@ class HubUi {
                     return;
                 }
                 _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine SD-Karte im Hub.", _c.text2);
-                _textL(kFontSmall, kPad, kBodyY + 138 + dy,
-                       "Eine mit dem Ordner fragen einstecken,", _c.muted);
-                _textL(kFontSmall, kPad, kBodyY + 156 + dy, "dann den Hub neu starten.", _c.muted);
+                _wrap(kFontSmall, kPad, kBodyY + 138 + dy, W - 2 * kPad, 18, kOwnAsk, _c.muted);
                 return;
             case 1:
                 snprintf(buf, sizeof(buf), "Fragen werden gelesen (%u von %u)", v.quizFilesDone,
@@ -9960,12 +9997,9 @@ class HubUi {
                 _textL(kFontBody, kPad, kBodyY + 116 + dy, buf, _c.text2);
                 return;
             case 3:
-                _textL(kFontBody, kPad, kBodyY + 116 + dy, "Keine Fragen auf der SD-Karte.",
+                _textL(kFontBody, kPad, kBodyY + 116 + dy, "Auf der SD-Karte sind keine Fragen.",
                        _c.text2);
-                _textL(kFontSmall, kPad, kBodyY + 138 + dy, "Den Ordner fragen der Konsole auf die",
-                       _c.muted);
-                _textL(kFontSmall, kPad, kBodyY + 156 + dy,
-                       "SD-Karte kopieren, dann Hub neu starten.", _c.muted);
+                _wrap(kFontSmall, kPad, kBodyY + 138 + dy, W - 2 * kPad, 18, kOwnAsk, _c.muted);
                 return;
             default:
                 break;
