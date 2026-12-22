@@ -1,6 +1,7 @@
 ---
 title: Shared buzzers
 description: Several people take turns at one buzzer, for a group with more people than buzzers.
+audience: user
 ---
 
 # Shared buzzers
