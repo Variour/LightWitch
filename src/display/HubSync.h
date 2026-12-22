@@ -845,6 +845,7 @@ class HubSync {
                       ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
         m.hold = game::holdByte(v.hold, v.allow);
         m.pause = (uint8_t)((v.pauseBy & game::kHubPauseBy) | (v.paused ? game::kHubPause : 0) |
+                            (v.firstOnly ? game::kHubPauseFirstOnly : 0) |
                             (v.direct ? game::kHubPauseGame : 0) |
                             (((uint8_t)v.sharing << game::kHubShareShift) & game::kHubShare));
         // What changes by itself (time) stays out of the comparison.
@@ -1112,6 +1113,7 @@ class HubSync {
         v.allow = (uint8_t)(m.hold >> 4);
         v.paused = (m.pause & game::kHubPause) != 0;
         v.pauseBy = v.paused ? (uint8_t)(m.pause & game::kHubPauseBy) : 0;
+        v.firstOnly = (m.pause & game::kHubPauseFirstOnly) != 0;
         v.direct = (m.pause & game::kHubPauseGame) != 0;
         const uint8_t sharing = (uint8_t)((m.pause & game::kHubShare) >> game::kHubShareShift);
         v.sharing =

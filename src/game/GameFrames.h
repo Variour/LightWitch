@@ -778,11 +778,13 @@ static constexpr uint8_t kHubSet2OfferShift = 5;
 static constexpr uint8_t kHubSet2Offer = 7 << kHubSet2OfferShift;
 
 // HubStateMsg pause: the session pauses, who started it (Bridge::PauseBy) in
-// bits 0-1; a program's game runs (display::HubView::direct).
+// bits 0-1; the first press counts (display::HubView::firstOnly); a
+// program's game runs (display::HubView::direct).
 static constexpr uint8_t kHubPauseBy = 0x03;
 // Buzzer teilen (Share.h): the share::Mode in bits 2-3.
 static constexpr uint8_t kHubShareShift = 2;
 static constexpr uint8_t kHubShare = 3 << kHubShareShift;
+static constexpr uint8_t kHubPauseFirstOnly = 1 << 5;
 static constexpr uint8_t kHubPauseGame = 1 << 6;
 static constexpr uint8_t kHubPause = 1 << 7;
 

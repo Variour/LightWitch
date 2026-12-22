@@ -973,9 +973,9 @@ Every hub shows the Pausenblatt, a tutor hub too:
 | Part | What it shows |
 |---|---|
 | Picture | the buzzer held as the round asks, its keys that act now in colour, the side keys at their edges |
-| How to hold it | "Quer halten" with BITTE DREHEN and the turning arrow while someone still has to turn; hochkant and quer side by side where both are fine ("Halten, wie du magst"); "Hochkant halten, oder flach auf dem Tisch" where nothing is asked for |
-| Who holds it how | how many hold it hochkant, quer or flach, in amber those who have to turn, with their names |
-| Keys | what each key does in this round; in a game of the laptop its screen says so |
+| How to hold it | "Quer halten" with BITTE DREHEN and the turning arrow while someone still has to turn; hochkant and quer side by side where both are fine ("Halten, wie du magst"); "Hochkant halten, oder liegend auf dem Tisch" where nothing is asked for |
+| Who holds it how | how many hold it hochkant, quer or liegend, in amber those who have to turn, with their names |
+| Keys | what each key does in this round, taking an answer back only where the round allows it; in a game of the laptop its screen says so |
 | Side keys | "Hilfe holen" and "Helligkeit" with the keys of the builds in the session: V2 has a key for each, on V1 two keys are held together for 2 s |
 | dabei, Empfang, Akkus | how many of the session are in reach, with weak reception and with a low battery, and the names to look after; a tap opens Alle Geräte |
 

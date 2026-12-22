@@ -337,6 +337,7 @@ int main() {
         va.paused = true;
         va.pauseBy = 3;
         va.direct = true;
+        va.firstOnly = true;
         va.hold = game::Hold::Waehlen;
         va.allow = 0x03;
         va.remainingMs = 12000;
@@ -347,7 +348,7 @@ int main() {
         run({&a, &t}, {&va, &vt}, 4000);
         vt = own;
         t.sync.fillView(vt, now);
-        assert(vt.paused && vt.pauseBy == 3 && vt.direct && vt.presenter.paused);
+        assert(vt.paused && vt.pauseBy == 3 && vt.direct && vt.firstOnly && vt.presenter.paused);
         assert(vt.hold == game::Hold::Waehlen && vt.allow == 0x03);
         assert(vt.remainingMs == 12000);
         assert(vt.dev[0].lage == va.dev[0].lage && vt.dev[1].lage == 0);

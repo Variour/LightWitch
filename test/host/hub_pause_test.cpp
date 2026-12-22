@@ -87,6 +87,12 @@ void rows() {
     assert(r[1].key == PauseKey::Mitte);
     v.type = RoundType::Scale;
     assert(pauseRows(v, r) == 2 && r[0].key == PauseKey::UpDown);
+    // The first press counts: nothing speaks of taking it back.
+    v.firstOnly = true;
+    assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::UpDown);
+    v.type = game::RoundType::Choice;
+    assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::Cross);
+    v.firstOnly = false;
     v.type = RoundType::Race;
     assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::Buzz);
     v.raise = true;
@@ -101,6 +107,9 @@ void rows() {
     v.type = RoundType::Choice;
     assert(pauseRows(v, r) == 3 && r[0].key == PauseKey::Cross && r[1].key == PauseKey::Buzz);
     assert(r[2].key == PauseKey::Mitte && pausePeople(v) == 2);
+    v.firstOnly = true;
+    assert(pauseRows(v, r) == 2);
+    v.firstOnly = false;
     v.type = RoundType::Scale;
     assert(pauseRows(v, r) == 3 && r[0].key == PauseKey::UpDown);
     v.tilt = true;
