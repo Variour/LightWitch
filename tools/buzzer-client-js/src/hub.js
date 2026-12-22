@@ -477,6 +477,16 @@ export class Hub {
     return this.cmd('mesh.test', { mode, seconds });
   }
 
+  /**
+   * Notes this moment (`marker.set`) in the bridge's diagnostic file and the
+   * hub's technical log.
+   * @param {string} [label] 1-23 letters, digits, `.`, `_` or `-`, no names of people
+   * @returns {Promise<{seq: number, file: boolean, hub: boolean}>}
+   */
+  setMarker(label) {
+    return this.cmd('marker.set', { label });
+  }
+
   // ── Internals ──────────────────────────────────────────────────────────
 
   // Resolves with test(message)'s value once it is not WAIT, checked after

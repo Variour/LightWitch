@@ -678,7 +678,7 @@ void testWords() {
     a.game = Game::Crash;
     a.leftS = 63;
     asideKey(a, b, sizeof(b));
-    assert(!strcmp(b, "Crash noch 1:03"));
+    assert(!strcmp(b, "Spiel noch 1:03"));
     HubAsideView::One o = {};
     auto read = [&](bool near, bool was, uint16_t ago) {
         o.near = near, o.read = was, o.agoMin = ago;

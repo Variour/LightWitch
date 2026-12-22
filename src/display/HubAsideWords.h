@@ -27,12 +27,12 @@ inline uint32_t asideCounts(const HubAsideView& a, char* out, size_t len) {
 }
 
 // The key on Bereit, on two lines: "Ohne Sitzung", "Feedback 14" while the
-// Feedback-Buzzers count, "Crash noch 1:23".
+// Feedback-Buzzers count, "Spiel noch 1:23".
 inline void asideKey(const HubAsideView& a, char* out, size_t len) {
     using Fb = HubAsideView::Fb;
     using Game = HubAsideView::Game;
     if (a.game == Game::Crash)
-        snprintf(out, len, "Crash noch %u:%02u", a.leftS / 60, a.leftS % 60);
+        snprintf(out, len, "Spiel noch %u:%02u", a.leftS / 60, a.leftS % 60);
     else if (a.game == Game::Groups)
         snprintf(out, len, "%u Gruppen", a.groups);
     else if (a.fb == Fb::Run || a.fb == Fb::Ending)

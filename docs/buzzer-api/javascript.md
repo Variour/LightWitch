@@ -312,6 +312,7 @@ with `orientation`; see
 | `hub.setDevices(devices, fields)` | [`device.set`](commands.md#deviceset), e.g. `hub.setDevices('all', {volume: 4})` |
 | `hub.doDevices(devices, action, options)` | [`device.do`](commands.md#devicedo), e.g. `hub.doDevices(['02:00:00:00:00:11'], 'identify', {seconds: 5})` |
 | `hub.meshTest({mode, seconds})` | [`mesh.test`](commands.md#meshtest) |
+| `hub.setMarker(label)` | [`marker.set`](commands.md#markerset), e.g. `hub.setMarker('test-3')` |
 
 `devices` is `'gateway'`, `'all'` or a list of buzzer addresses. The
 answers of the buzzers land in `hub.state.devices`.

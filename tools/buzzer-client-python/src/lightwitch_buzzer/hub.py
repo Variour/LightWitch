@@ -585,6 +585,14 @@ class Hub:
         """
         return self.cmd("mesh.test", _given(mode=mode, seconds=seconds))
 
+    def set_marker(self, label: str | None = None) -> dict[str, Any]:
+        """Note this moment (``marker.set``) in the diagnostic file and the hub's log.
+
+        ``label``: 1-23 letters, digits, ``.``, ``_`` or ``-``, no names of
+        people. Returns ``seq`` and whether the ``file`` and the ``hub`` took it.
+        """
+        return self.cmd("marker.set", _given(label=label))
+
     # ── Reader and event threads ─────────────────────────────────────────────
     def _read(self) -> None:
         try:

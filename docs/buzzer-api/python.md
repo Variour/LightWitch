@@ -157,6 +157,7 @@ as described in [Commands](commands.md).
 | `hub.set_devices(devices, **fields)` | `device.set` | the fields applied; `devices` is `"gateway"`, `"all"` or a list of addresses, e.g. `set_devices("all", volume=4)` |
 | `hub.do_devices(devices, action, **options)` | `device.do` | `{}`; e.g. `do_devices(["02:00:00:00:00:11"], "identify", seconds=5)` |
 | `hub.mesh_test(mode=None, seconds=None)` | `mesh.test` | `{mode, seconds}` |
+| `hub.set_marker(label=None)` | [`marker.set`](commands.md#markerset) | `{seq, file, hub}`, e.g. `set_marker("test-3")` |
 | `hub.set_breakout(**plan)` | `breakout.set` | `{active, rooms}`; give `rooms=[{"id", "name", "players"}]`, `split={"count", "players"}`, or `player=` and `room=` (None is the plenum), see [Breakouts](breakouts.md) |
 | `hub.end_breakout()` | `breakout.end` | `{active, rooms, ended}` |
 | `hub.report_room(data, room=None)` | `breakout.report` | `{room}`; the client of a room leaves `room` out |
