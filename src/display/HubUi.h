@@ -3409,7 +3409,7 @@ class HubUi {
         // Two lines where one is too wide (Querformat's columns), split at
         // the space nearest the middle.
         const char* sp = nullptr;
-        if (!big && h >= 40 && _w(f, label, tr) > tw - 8) {
+        if (!big && h >= 40 && _w(kFontLabel, label) > tw - 8) {
             const int16_t len = (int16_t)strlen(label);
             for (const char* p = label; *p; p++)
                 if (*p == ' ' &&
@@ -4479,7 +4479,7 @@ class HubUi {
         tl.past = pastN;
         tl.next = steps;
         tl.viewW = vw;
-        tl.nowW = now ? (big ? 150 : 96) : 0;
+        tl.nowW = !now ? 0 : big ? 150 : _nowCardW(v);
         // Groß a + at the Marke puts a card in as the next one (owner,
         // 2026-12-19: "an der Jetzt-Position einfügen").
         const bool plus = big && v.leads && v.planCount < HubView::kPlanMax;
@@ -4707,6 +4707,23 @@ class HubUi {
     // als Karte aus dem Zeitstrahl, mit Schritten"): in Jetzt's blue in the
     // accent's frame, its mark and name, its steps Gestellt, Zu and, for a
     // Quizfrage, Aufgelöst. A tap makes Jetzt groß.
+    void _nowTitle(const HubView& v, bool big, char* title, char* sub, size_t len, float& frac,
+                   uint16_t& ink) {
+        _nowWords(v, title, sub, len, frac, ink);
+        // The small card has room for one short word.
+        if (!big && v.practice) strlcpy(title, "Probe", len);
+        if (!big && v.meetAsking)
+            strlcpy(title, v.type == game::RoundType::Scale ? "Skala" : "Frage", len);
+    }
+    // The small card as wide as its word needs, from 96 px on.
+    int16_t _nowCardW(const HubView& v) {
+        char title[40], sub[40];
+        float frac = 0;
+        uint16_t ink = 0;
+        _nowTitle(v, false, title, sub, sizeof(title), frac, ink);
+        const int16_t w = (int16_t)(18 + 15 + _w(kFontSmall, title) + 6);
+        return w < 96 ? 96 : w > 124 ? 124 : w;
+    }
     void _nowCard(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, bool big) {
         _frame->fillRoundRect(x, y, w, h, kRadius, _zoneCol[1 + (uint8_t)Zone::Now]);
         _frameRect(x, y, w, h, _playGoes() ? _c.text2 : _c.accent);
@@ -4723,14 +4740,11 @@ class HubUi {
         char title[40], sub[40];
         float frac = 0;
         uint16_t ink = _c.text;
-        _nowWords(v, title, sub, sizeof(title), frac, ink);
-        // The small card has room for one short word.
-        if (!big && v.practice) strlcpy(title, "Probe", sizeof(title));
-        if (!big && v.meetAsking)
-            strlcpy(title, v.type == game::RoundType::Scale ? "Skala" : "Frage", sizeof(title));
+        _nowTitle(v, big, title, sub, sizeof(title), frac, ink);
         const int16_t tx = (int16_t)(gx + (big ? 18 : 15));
-        const AaFont& tf = big ? kFontBodyBold : kFontSmall;
-        _fitText(tf, title, (int16_t)(x + w - 6 - tx));
+        const int16_t tw = (int16_t)(x + w - 6 - tx);
+        const AaFont& tf = big ? _typeFor(title, tw, kFontBodyBold, kFontSmall) : kFontSmall;
+        _fitText(tf, title, tw);
         _textL(tf, tx, (int16_t)(gy + (big ? 6 : 5)), title, _c.text);
         // The steps: reached ones filled in the accent.
         const bool choiceQuiz =
@@ -4871,10 +4885,11 @@ class HubUi {
         const uint16_t ink = waits ? _c.grey : j == 0 ? _c.text : _c.text2;
         const int16_t gx = (int16_t)(x + (big ? 18 : 14)), gy = (int16_t)(y + (big ? 20 : 15));
         _kindGlyph(random ? kHubPlanRandom : v.plan[j], gx, gy, ink, down ? _c.line : _c.panel);
-        const int16_t tx = (int16_t)(gx + (big ? 18 : 14)), tw = (int16_t)(x + w - 6 - tx);
-        _fitText(big ? kFontBodyBold : kFontLabel, l1, tw);
-        _textL(big ? kFontBodyBold : kFontLabel, tx, (int16_t)(gy + (big ? 6 : 5)), l1,
-               waits ? _c.grey : _c.text);
+        const int16_t tx = (int16_t)(gx + (big ? 18 : 14)),
+                      tw = (int16_t)(x + w - (big ? 6 : 4) - tx);
+        const AaFont& tf = big ? _typeFor(l1, tw, kFontBodyBold, kFontSmall) : kFontLabel;
+        _fitText(tf, l1, tw);
+        _textL(tf, tx, (int16_t)(gy + (big ? 6 : 5)), l1, waits ? _c.grey : _c.text);
         _fitText(kFontSmall, l2, w - (big ? 20 : 12));
         _textL(kFontSmall, (int16_t)(x + (big ? 10 : 6)), (int16_t)(y + (big ? 48 : 38)), l2,
                waits ? _c.grey : _c.text2);
@@ -5088,6 +5103,33 @@ class HubUi {
     // hear it (docs/protocol.md, "Security").
     static bool _noKey(const HubView& v) { return v.joinAvailable && !v.joinKeyed; }
 
+    // The header's note, "" without one.
+    void _headNote(const HubView& v, char* note, size_t len) {
+        note[0] = 0;
+        if (_note[0] && _now - _noteAt < kNoteMs) {
+            strlcpy(note, _note, len);
+        } else if (v.operatedBy) {
+            // An operator went on (#573): "WEITER: FUCHS".
+            char who[20];
+            const HubDev* d = v.byNumber(v.operatedBy);
+            if (d)
+                _shortName(*d, who, sizeof(who));
+            else
+                snprintf(who, sizeof(who), "%u", v.operatedBy);
+            for (unsigned char* p = (unsigned char*)who; *p; p++) {
+                // ä, ö, ü as Ä, Ö, Ü (UTF-8 0xC3 0xA4/0xB6/0xBC)
+                if (p[0] == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) p[1] -= 0x20;
+                *p = (unsigned char)toupper(*p);
+            }
+            snprintf(note, len, "WEITER: %s", who);
+        } else if (_noKey(v)) {
+            strlcpy(note, "KEIN NETZ", len);
+        } else if (v.session && v.logFail) {
+            // A row of the session log failed (owner, 2026-12-08); Info says more.
+            strlcpy(note, "SD!", len);
+        }
+    }
+
     // The header (owner, 2026-12-19: narrower and new): an island in the
     // middle, dark like the device, with the hub's name and the gear; a tap
     // drops Einstellungen in from the top. Left and right of it the band in
@@ -5107,13 +5149,19 @@ class HubUi {
         if (tutor) _c.text = _c.text2 = _c.muted = _c.accent = _c.line2 = _c.ink;
         const int16_t base = (int16_t)((kHeadH + AaText::capHeight(kFontLabel)) / 2);
 
-        // The island: the name, the gear.
+        // The island: the name, the gear. The name gives way to a note that
+        // has no room beside it.
+        char note[28];
+        _headNote(v, note, sizeof(note));
         char name[sizeof(v.selfName) + 4];
         strlcpy(name, v.selfName, sizeof(name));
         _fitText(kFontLabel, name, 112, 1);
-        const int16_t nw = name[0] ? _w(kFontLabel, name, 1) : 0;
         const int16_t ih = kHeadH - 4, iy = 2;
-        const int16_t iw = (int16_t)((nw ? 12 + nw + 8 : 8) + 2 * kGearR + 1 + 8);
+        auto islandW = [&](int16_t n) { return (int16_t)((n ? 12 + n + 8 : 8) + 2 * kGearR + 9); };
+        int16_t nw = name[0] ? _w(kFontLabel, name, 1) : 0;
+        // Left of it the least Pause or Tasten takes, and TUTOR.
+        if (note[0] && kPillMin + _w(kFontLabel, note) + 6 > (W - islandW(nw)) / 2) nw = 0;
+        const int16_t iw = islandW(nw);
         const int16_t ix = (int16_t)((W - iw) / 2), ir = (int16_t)(ix + iw);
         _frame->fillRoundRect(ix, iy, iw, ih, ih / 2, _zoneCol[0]);
         if (nw) _textL(kFontLabel, ix + 12, base, name, keep.text, 1);
@@ -5148,29 +5196,6 @@ class HubUi {
         _hit((int16_t)(ix - 4), 0, (int16_t)(iw + 8), kHeadH, Act::Sheet, (uint8_t)Sheet::Settings);
 
         // Left: the tag and the note.
-        char note[28] = "";
-        if (_note[0] && _now - _noteAt < kNoteMs) {
-            strlcpy(note, _note, sizeof(note));
-        } else if (v.operatedBy) {
-            // An operator went on (#573): "WEITER: FUCHS".
-            char who[20];
-            const HubDev* d = v.byNumber(v.operatedBy);
-            if (d)
-                _shortName(*d, who, sizeof(who));
-            else
-                snprintf(who, sizeof(who), "%u", v.operatedBy);
-            for (unsigned char* p = (unsigned char*)who; *p; p++) {
-                // ä, ö, ü as Ä, Ö, Ü (UTF-8 0xC3 0xA4/0xB6/0xBC)
-                if (p[0] == 0xC3 && (p[1] == 0xA4 || p[1] == 0xB6 || p[1] == 0xBC)) p[1] -= 0x20;
-                *p = (unsigned char)toupper(*p);
-            }
-            snprintf(note, sizeof(note), "WEITER: %s", who);
-        } else if (_noKey(v)) {
-            strlcpy(note, "KEIN NETZ", sizeof(note));
-        } else if (v.session && v.logFail) {
-            // A row of the session log failed (owner, 2026-12-08); Info says more.
-            strlcpy(note, "SD!", sizeof(note));
-        }
         // The tag: SITZUNG A, the letter alone where that does not fit;
         // TUTOR on a tutor hub. In the session's colour: the room's
         // (game::room; yellow for the standard session, a breakout's own).
@@ -5206,8 +5231,11 @@ class HubUi {
             _hit((int16_t)(tagX - 2), 0, (int16_t)(ix - 2 - tagX), kHeadH, Act::Sheet,
                  (uint8_t)Sheet::Session);
         if (note[0]) {
-            _fitText(kFontLabel, note, ix - 6 - x, 1);
-            _textL(kFontLabel, x, base, note, _c.accent, 1);
+            // Untracked before a word is cut.
+            const int16_t nr = (int16_t)(ix - 6 - x);
+            const int8_t tr = _w(kFontLabel, note, 1) <= nr ? 1 : 0;
+            _fitText(kFontLabel, note, nr, tr);
+            _textL(kFontLabel, x, base, note, _c.accent, tr);
         }
         if (!tutor && !_zonesOn) _hline(0, kHeadH - kLine, W, _c.line);
         _c = keep;
@@ -7592,6 +7620,11 @@ class HubUi {
         }
     }
 
+    // The first of two types the words fit in w with, else the smaller one.
+    const AaFont& _typeFor(const char* s, int16_t w, const AaFont& big, const AaFont& small) {
+        return _w(big, s) <= w ? big : small;
+    }
+
     // The group's path for `w` pixels: "Schule / 5A", else only "5A".
     void _groupFit(const AaFont& f, const char* path, char* out, size_t len, int16_t w) {
         _groupText(path, out, len);
@@ -7794,8 +7827,10 @@ class HubUi {
         _panel(kPad, y, W - 2 * kPad, kRowH, down);
         _label(kPad + 12, y + 17, label);
         strlcpy(buf, value, sizeof(buf) - 3);
-        _fitText(kFontBodyBold, buf, W - 2 * kPad - 12 - 48);
-        _textL(kFontBodyBold, kPad + 12, y + 34, buf, c);
+        const int16_t vw = (int16_t)(W - 2 * kPad - 12 - (act ? 48 : 12));
+        const AaFont& f = _typeFor(buf, vw, kFontBodyBold, kFontSmall);
+        _fitText(f, buf, vw);
+        _textL(f, kPad + 12, y + 34, buf, c);
         if (!act) return nullptr;
         _rowButton(W - kPad - 5, y + kRowH / 2, icon, down);
         return _hit(kPad, y, W - 2 * kPad, kRowH, a, arg);
@@ -9315,29 +9350,39 @@ class HubUi {
             _textR(kFontSmall, W - kPad, y, g, _c.muted);
         }
         // Owner, 2026-12-11 (#573): Bedienen beside the teachers.
-        const int16_t half = (W - 2 * kPad - 8) / 2;
-        _teacherTile(v, kPad, kBodyY + 72, half);
-        _operateTile(v, kPad + half + 8, kBodyY + 72, half);
-        y = kBodyY + 124;
-        _cmdButton(kPad, y, half, 44, v.login ? "Anmeldung schließen" : "Anmeldung öffnen",
+        // Two in a row, in Querformat three.
+        const uint8_t cols = W > HubBoard::kWidth ? 3 : 2;
+        const int16_t half = (W - 2 * kPad - 8) / 2,
+                      cell = (int16_t)((W - 2 * kPad - 8 * (cols - 1)) / cols);
+        uint8_t at = 0;
+        y = kBodyY + 72;
+        auto next = [&]() {
+            if (at == cols) at = 0, y += 52;
+            return (int16_t)(kPad + at++ * (cell + 8));
+        };
+        _teacherTile(v, next(), y, cell);
+        _operateTile(v, next(), y, cell);
+        if (cols == 3) _shareTile(v, next(), y, cell);
+        int16_t cx = next();
+        _cmdButton(cx, y, cell, 44, v.login ? "Anmeldung schließen" : "Anmeldung öffnen",
                    Btn::Secondary, _cmd(HubCmd::Kind::Login, v.login ? 0 : 1));
+        cx = next();
         if (v.pickReady)
-            _cmdButton(kPad + half + 8, y, half, 44, "Figuren wählen", Btn::Secondary,
+            _cmdButton(cx, y, cell, 44, "Figuren wählen", Btn::Secondary,
                        _cmd(HubCmd::Kind::PickStart));
         else
-            _button(kPad + half + 8, y, half, 44, "Figuren wählen", Btn::Off, Act::Cmd);
-        y += 52;
+            _button(cx, y, cell, 44, "Figuren wählen", Btn::Off, Act::Cmd);
+        cx = next();
         uint16_t anon = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].inSession && v.dev[i].anonymous) anon++;
         if (v.ask) {
             snprintf(buf, sizeof(buf), "Noch %u anonym", anon);
-            _button(kPad, y, half, 44, buf, Btn::Off, Act::Cmd);
+            _button(cx, y, cell, 44, buf, Btn::Off, Act::Cmd);
         } else {
-            _cmdButton(kPad, y, half, 44, "Anonyme fragen", Btn::Secondary,
-                       _cmd(HubCmd::Kind::Ask));
+            _cmdButton(cx, y, cell, 44, "Anonyme fragen", Btn::Secondary, _cmd(HubCmd::Kind::Ask));
         }
-        _shareTile(v, kPad + half + 8, y, half);
+        if (cols == 2) _shareTile(v, next(), y, cell);
         y += 52;
         if (v.quizOn) {
             // Before the quiz's first question the Proberunde beside it.
@@ -9683,10 +9728,17 @@ class HubUi {
     // The round's line: category and variant of a round the hub started or
     // the console called an Abstimmung, else its type; the round's number at
     // the right.
-    int16_t _roundNoW(const HubView& v) {
-        char buf[16];
-        snprintf(buf, sizeof(buf), "Runde %u", v.roundNo);
-        return _w(kFontSmall, buf);
+    // Its words from lx on; in Querformat's column the number gives way to
+    // them.
+    void _roundWords(const HubView& v, int16_t lx, int16_t y, char* var, uint16_t ink) {
+        char no[16];
+        snprintf(no, sizeof(no), "Runde %u", v.roundNo);
+        const int16_t room = (int16_t)(W - kPad - lx);
+        if (_w(kFontSmall, var) + 8 + _w(kFontSmall, no) <= room)
+            _textR(kFontSmall, W - kPad, y, no, _c.muted);
+        else
+            _fitText(kFontSmall, var, room);
+        _textL(kFontSmall, lx, y, var, ink);
     }
     void _roundHead(const HubView& v, int16_t y) {
         uint8_t ci = 0, vi = 0;
@@ -9697,8 +9749,7 @@ class HubUi {
             const int16_t lx = kPad + _label(kPad, y, up) + 10;
             _varText(ci, vi, v.multi, var, sizeof(var),
                      v.type == game::RoundType::Votes ? v.max : 0);
-            _fitText(kFontSmall, var, W - kPad - _roundNoW(v) - 8 - lx);
-            _textL(kFontSmall, lx, y, var, _c.text2);
+            _roundWords(v, lx, y, var, _c.text2);
         } else if ((v.roundPoll && v.type == game::RoundType::Choice) ||
                    v.type == game::RoundType::Votes) {
             // As the hub's own: Ja / Nein on Up and Down, else the answers;
@@ -9711,14 +9762,13 @@ class HubUi {
             if ((v.keyMask & 0x3E) != ud) snprintf(var, sizeof(var), "%u Antworten", n);
             if (v.type == game::RoundType::Votes) snprintf(var, sizeof(var), "%u Stimmen", v.max);
             const int16_t lx = kPad + _label(kPad, y, "ABSTIMMUNG") + 10;
-            _fitText(kFontSmall, var, W - kPad - _roundNoW(v) - 8 - lx);
-            _textL(kFontSmall, lx, y, var, _c.text2);
+            _roundWords(v, lx, y, var, _c.text2);
         } else {
-            _label(kPad, y, v.raise ? "MELDEN" : _typeName(v.type, v.keyMask));
+            char var[2] = "";
+            _roundWords(v,
+                        kPad + _label(kPad, y, v.raise ? "MELDEN" : _typeName(v.type, v.keyMask)),
+                        y, var, _c.text2);
         }
-        char buf[16];
-        snprintf(buf, sizeof(buf), "Runde %u", v.roundNo);
-        _textR(kFontSmall, W - kPad, y, buf, _c.muted);
     }
 
     // x of y large inside the ring, a word below it.
@@ -9989,23 +10039,26 @@ class HubUi {
             _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
             return;
         }
+        // A Quizfrage closed without its right answer: the fields lead on,
+        // going on without one is an option; its words need the room in
+        // Querformat's column.
+        const bool need = v.leads && v.roundQuiz && v.type == game::RoundType::Choice && !v.rights;
+        const int16_t aw = _cols && need ? 90 : 108, x = (int16_t)(kPad + aw + 8),
+                      w = (int16_t)(W - kPad - x);
         // A Zufallsfrage does not come again (a Tutor-Hub).
         if (v.quizAsking)
-            _button(kPad, y, 108, 48, "Sitzung", Btn::Secondary, Act::Sheet,
+            _button(kPad, y, aw, 48, "Sitzung", Btn::Secondary, Act::Sheet,
                     (uint8_t)Sheet::Session);
         else
-            _againButton(v, kPad, y, 108, 48);
-        // A Quizfrage closed without its right answer: the fields lead on,
-        // going on without one is an option.
-        const bool need = v.leads && v.roundQuiz && v.type == game::RoundType::Choice && !v.rights;
+            _againButton(v, kPad, y, aw, 48);
         // Closed with answers marked, or a Zufallsfrage (a Tutor-Hub): they
         // resolve.
         if (need && (game::marksResolve(v.marks) || v.quizAsking)) {
             _tagRoom(v, PresenterDo::Close);
-            _cmdButton(kPad + 116, y, W - 2 * kPad - 116, 48,
+            _cmdButton(x, y, w, 48,
                        _resolvesHere(v) && !v.quizAsking ? "Auflösen, nur am Hub" : "Auflösen",
                        Btn::Primary, _cmd(HubCmd::Kind::RoundClose));
-            _buzzTag(v, PresenterDo::Close, kPad + 116, y, W - 2 * kPad - 116, 48);
+            _buzzTag(v, PresenterDo::Close, x, y, w, 48);
             return;
         }
         if (need) {
@@ -10013,12 +10066,11 @@ class HubUi {
                              : v.quizOn && !v.quizOnce ? _cmd(HubCmd::Kind::QuizNext)
                                                        : _cmd(HubCmd::Kind::Ready);
             _tagRoom(v, PresenterDo::Weiter);
-            _cmdButton(kPad + 116, y, W - 2 * kPad - 116, 48, "Ohne Auflösung weiter",
-                       Btn::Secondary, c);
-            _buzzTag(v, PresenterDo::Weiter, kPad + 116, y, W - 2 * kPad - 116, 48);
+            _cmdButton(x, y, w, 48, "Ohne Auflösung weiter", Btn::Secondary, c);
+            _buzzTag(v, PresenterDo::Weiter, x, y, w, 48);
             return;
         }
-        _weiter(v, kPad + 116, y, W - 2 * kPad - 116, 48, Btn::Primary);
+        _weiter(v, x, y, w, 48, Btn::Primary);
     }
 
     // Choice, open, the hub leads (Direkt): the right answer can be marked
@@ -10314,11 +10366,6 @@ class HubUi {
         const int16_t lw = closing ? 0 : _label(kPad, kBodyY + (tight ? 20 : 24), buf);
         if (!asking && _cols) return _quizWaitCols(v, by);
         if (!tight && !closing) _levelSwitch(v, W - kPad - 192, kBodyY + 6, 192, 26, kFontSmall);
-        char no[16] = "";
-        if (tight) {
-            snprintf(no, sizeof(no), "Runde %u", v.roundNo);
-            _textR(kFontSmall, W - kPad, kBodyY + 20, no, _c.muted);
-        }
         const char* catName = "Alle Kategorien";
         for (uint8_t i = 0; i < v.quizCatCount; i++)
             if (v.quizCats[i].id == v.quizCat) catName = v.quizCats[i].name;
@@ -10348,10 +10395,12 @@ class HubUi {
         const bool resolved = closed && (v.rights & 0x0F);
         if (tight && !closing) {
             char cat[40];
-            strlcpy(cat, q->category, sizeof(cat));
-            _fitText(kFontSmall, cat, W - kPad - _w(kFontSmall, no) - 10 - (kPad + lw + 10));
-            _textL(kFontSmall, kPad + lw + 10, kBodyY + 20, cat, _c.muted);
-        } else if (!tight) {
+            strlcpy(cat, q->category, sizeof(cat) - 3);
+            _roundWords(v, (int16_t)(kPad + lw + 10), kBodyY + 20, cat, _c.muted);
+        } else if (tight) {
+            char none[2] = "";
+            _roundWords(v, kPad, kBodyY + 20, none, _c.muted);
+        } else {
             _textL(kFontSmall, kPad, kBodyY + 48, q->category, _c.muted);
         }
         // Once resolved, the question offered next below (owner, 2026-12-15:
@@ -12303,8 +12352,7 @@ class HubUi {
         char buf[64];
         strlcpy(buf, val, sizeof(buf) - 3);
         const int16_t w = W - 2 * kPad - col - keep;
-        const AaFont& f =
-            _w(kFontBody, buf) > w && _w(kFontSmall, buf) <= w ? kFontSmall : kFontBody;
+        const AaFont& f = _typeFor(buf, w, kFontBody, kFontSmall);
         _fitText(f, buf, w);
         _textL(kFontSmall, kPad, y + 17, k, _c.muted);
         _textL(f, kPad + col, y + 17, buf, c);
@@ -12631,6 +12679,7 @@ class HubUi {
 
     void _drawPausePage(const HubView& v);
     int16_t _pausePill(const HubView& v, int16_t room, int16_t base, uint16_t ground);
+    static constexpr int16_t kPillMin = 42;  // its room without the word
     int16_t _pausePoses(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h, bool under);
     int16_t _pauseSides(const HubView& v, int16_t x, int16_t y, int16_t w, bool two);
     int16_t _pauseCells(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
@@ -13775,7 +13824,7 @@ class HubUi {
         char buf[48];
         _title("Gerät aufnehmen", true);
         const int16_t by = _tabY - 56, half = (W - 2 * kPad - 8) / 2;
-        const char* name = v.joinName[0] ? v.joinName : "Das Gerät";
+        const char* name = v.joinName[0] ? v.joinName : "Gerät";
         switch (v.joinPhase) {
             case 2: {
                 // Showing: Mitte (X), then the four directions. The buzzer
@@ -13968,7 +14017,10 @@ class HubUi {
             _panel(kPad, y, W - 2 * kPad, rh);
             _label(kPad + 12, y + 17, "ROLLE");
             const int16_t avail = bx - 5 - (kPad + 12);
-            const AaFont& f = _w(kFontBodyBold, buf) <= avail ? kFontBodyBold : kFontSmall;
+            // In Querformat's column the role alone.
+            if (_w(kFontSmall, buf) > avail)
+                strlcpy(buf, tutor ? "Tutor-Hub" : "Haupt-Hub", sizeof(buf));
+            const AaFont& f = _typeFor(buf, avail, kFontBodyBold, kFontSmall);
             _fitText(f, buf, avail);
             _textL(f, kPad + 12, y + 34, buf, _c.text);
             _confirmButton(
@@ -14029,8 +14081,9 @@ class HubUi {
         // The program on the cable: the console by its mode, another program
         // by its name (link hello `mode`, `client`); "Trennen" closes the link.
         const bool laptop = v.console || v.consoleWaits;
+        const int16_t lw = side ? 74 : bw;
         if (laptop)
-            _cmdButton(W - kPad - bw, y - 1, bw, bh, "Trennen", Btn::Secondary,
+            _cmdButton(W - kPad - lw, y - 1, lw, bh, "Trennen", Btn::Secondary,
                        _cmd(HubCmd::Kind::LaptopOff));
         if (v.linkClosedS)
             snprintf(buf, sizeof(buf), "getrennt, noch %u s", v.linkClosedS);
@@ -14042,7 +14095,7 @@ class HubUi {
             snprintf(buf, sizeof(buf), "%s wartet", _clientName(v.linkClient));
         else
             strlcpy(buf, "keiner", sizeof(buf));
-        _infoRow(y, "Laptop", buf, _c.text, laptop ? bw + 8 : 0, col);
+        _infoRow(y, "Laptop", buf, _c.text, laptop ? lw + 6 : 0, col);
         if (const char* fit = _fitWords(v))
             _wrap(kFontSmall, kPad, y + 12, W - 2 * kPad, 16, fit, _c.text2);
         // The bottom row: Firmware, on the main hub with the three levels of
