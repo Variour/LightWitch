@@ -5101,12 +5101,13 @@ class HubUi {
             game::room::valid(v.roomColor) ? v.roomColor : (uint8_t)game::Color::Yellow));
         // Pause or Tasten first, at the same place on every page (owner,
         // 2026-12-21).
-        // Its word gives way to a note that needs the room.
+        // Its word gives way to a note and to TUTOR when they need the room.
         const int16_t noteW = note[0] ? _w(kFontLabel, note, 1) + 8 : 0;
-        int16_t x = _pausePill(v, (int16_t)(ix - 6 - noteW), base, _zoneCol[0]);
+        auto tagW = [&]() -> int16_t { return tag[0] ? _w(kFontLabel, tag, 1) + 14 : 0; };
+        const int16_t keepW = noteW ? noteW : tutor ? tagW() : (int16_t)0;
+        int16_t x = _pausePill(v, (int16_t)(ix - 6 - keepW), base, _zoneCol[0]);
         const int16_t tagX = x;
         const int16_t room = (int16_t)(ix - 6 - x);
-        auto tagW = [&]() -> int16_t { return tag[0] ? _w(kFontLabel, tag, 1) + 14 : 0; };
         if (tag[0] && !tutor && tagW() + noteW > room)
             snprintf(tag, sizeof(tag), "%c", game::room::letter(v.roomColor));
         // Too little room for the note beside the tag: it takes the tag's place.
@@ -10264,6 +10265,7 @@ class HubUi {
         _colLeft();
 
         if (!closed && _clockStep(v, by, "Auflösen")) return;
+        if (!closed && v.role == game::kHubRoleTutor) return _closeRound(v, by);
         // Closed by the time or since everybody has answered: the right
         // answer still comes.
         if (!closed || !resolved) {
@@ -11423,27 +11425,38 @@ class HubUi {
         const bool sel = _sheet == Sheet::Device && _selValid && memcmp(d.mac, _selMac, 6) == 0;
         _fill(x, y, w, h, fill);
         _rect(x, y, w, h, sel ? _c.accent : _pressed(x, y, w, h) ? _c.text : edge);
-        _hubGlyph(x + 18, y + h / 2, ink);
+        // Querformat's four columns: the mark further left, the words closer.
+        const bool slim = w < 130;
+        const int16_t gx = (int16_t)(x + (slim ? 14 : 18));
+        _hubGlyph(gx, y + h / 2, ink);
         char buf[24], power[12];
-        const int16_t tx = x + 38, tw = x + w - 6 - tx;
+        const int16_t tx = x + (slim ? 27 : 38), tw = x + w - (slim ? 4 : 6) - tx;
         // The name with the power at the right; below the room's colour and
         // the role with the word Hub in it (#628), the dot for old firmware
         // where a device tile has it.
         _hubPower(d, power, sizeof(power));
         const int16_t pw = _w(kFontSmall, power);
-        _textR(kFontSmall, x + w - 6, y + 15, power, ink2);
         _shortName(d, buf, sizeof(buf));
-        _fitText(kFontLabel, buf, tw - pw - 6);
+        // Slim the name goes first; the hub's card names the power too.
+        const bool both = !slim || _w(kFontLabel, buf) + 6 + pw <= tw;
+        if (both) _textR(kFontSmall, tx + tw, y + 15, power, ink2);
+        _fitText(kFontLabel, buf, both ? tw - pw - 6 : tw);
         _textL(kFontLabel, tx, y + 15, buf, ink);
         if (d.outdated) _oldDot(x, y + h - 16, w);
         int16_t lx = tx;
-        if (d.hubHeard && game::room::valid(d.hubColor)) {
-            _fill(lx, y + 21, 9, 9, hex565(game::room::screenRgb(d.hubColor)));
-            lx += 13;
-        }
         const char* role = !d.hubHeard                        ? "Hub"
                            : d.hubRole == game::kHubRoleTutor ? "Tutor-Hub"
                                                               : "Haupt-Hub";
+        if (d.hubHeard && game::room::valid(d.hubColor)) {
+            const uint16_t room = hex565(game::room::screenRgb(d.hubColor));
+            if (13 + _w(kFontSmall, role) <= tw) {
+                _fill(lx, y + 21, 9, 9, room);
+                lx += 13;
+            } else {
+                // On the mark's screen.
+                _fill(gx - 5, y + h / 2 - 8, 10, 12, room);
+            }
+        }
         _textL(kFontSmall, lx, y + 30, role, ink2);
         _hit(x, y, w, h, Act::HubDev, i);
     }

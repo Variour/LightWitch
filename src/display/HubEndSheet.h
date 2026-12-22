@@ -56,7 +56,7 @@ inline void HubUi::_openSaved(const HubView& v, uint8_t i) {
 // Opens the page by itself once a session of this hub ended, after what is
 // open to type or to pair; the next session closes it.
 inline void HubUi::_followEnd(const HubView& v) {
-    if (v.mainEnded && !_mainEnded) _say("SITZUNG BEENDET");
+    if (v.mainEnded && !_mainEnded) _say(width() > 320 ? "SITZUNG BEENDET" : "BEENDET");
     _mainEnded = v.mainEnded;
     auto shown = [&](bool take) {
         auto one = [take](Sheet s) {
