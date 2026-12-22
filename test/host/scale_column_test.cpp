@@ -3,7 +3,8 @@
 // gateway sends them in QuizState and QuizPalette; the device draws the dark
 // scale in the colour of each value, the own value marked or filled, gaps,
 // the 0 of a scale from 0, up to 41 values on 21 LEDs, and the console's
-// countdown on the ring, in a scale and in a race.
+// countdown on the ring, in a scale and in a race; on the hub's own scales
+// the own number counts as blocks from a marked middle.
 // Build and run from the repository root (ArduinoJson 7 on the include path):
 //   g++ -std=c++17 -Wall -Wextra -I src -I <ArduinoJson>/src
 //       test/host/scale_column_test.cpp -o /tmp/sct
@@ -14,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -271,6 +273,75 @@ void manyValues() {
     printf("  31 values on 21 LEDs mark the nearest LED and its neighbour\n");
 }
 
+// The hub's own scales (owner, 2026-12-21, HubGame kScaleLook): the values
+// stand apart, the middle one glows brighter, the 0 is its own LED, and the
+// value set is the only one at the select level. 0 set is not "no answer".
+void ownNumber() {
+    const uint8_t look = kScaleMark | kScaleGaps | kScaleMiddle;
+    struct Case {
+        uint8_t min, max, middle;
+    };
+    for (Case c : {Case{0, 9, 5}, Case{0, 10, 5}, Case{1, 10, 5}, Case{1, 5, 3}}) {
+        Rig g;
+        Bridge::RoundCmd r;
+        r.round = (uint16_t)(40 + c.min + c.max);
+        r.type = RoundType::Scale;
+        r.phase = Phase::Open;
+        r.keyMask = (uint16_t)(1u << (uint8_t)Key::Up | 1u << (uint8_t)Key::Down);
+        r.min = c.min;
+        r.max = c.max;
+        r.look = look;
+        bool changed = false;
+        assert(g.bridge.round(r, g.now, changed) == Bridge::Err::None);
+        g.now += 50;
+        g.air2device();
+        const uint8_t steps = (uint8_t)(c.max - c.min + 1);
+        // Counts the lit blocks up from the bottom with their brightness.
+        struct Block {
+            uint8_t level, leds;
+        };
+        auto blocks = [&]() {
+            Rgb px[kLedCount];
+            g.draw(px);
+            std::vector<Block> b;
+            bool on = false;
+            for (uint8_t n = 0; n < kZones.columnCount; n++) {
+                const Rgb p = Rig::col(px, n);
+                const uint8_t level = std::max(p.r, std::max(p.g, p.b));
+                if (level && (!on || !b.back().leds || b.back().level != level))
+                    b.push_back({level, 0});
+                if (level) b.back().leds++;
+                on = level != 0;
+            }
+            return b;
+        };
+        std::vector<Block> b = blocks();
+        // No answer yet: one block per value (a 0 of one LED beside the dark
+        // first LED of the 1), the middle alone brighter, the ring dark.
+        assert(b.size() == steps);
+        for (uint8_t v = 0; v < steps; v++)
+            assert(b[v].level == (v + c.min == c.middle ? kLevelBetween : kLevelScale));
+        // The device steps through every value: exactly its block is bright.
+        g.press(Key::Down, 1);
+        while (g.p.value() > c.min) g.press(Key::Down, 1);
+        for (uint8_t v = c.min; v <= c.max; v++) {
+            assert(g.p.value() == v);
+            b = blocks();
+            assert(b.size() == steps);
+            const uint8_t own = scaleSelectLevel(g.p, g.now);
+            for (uint8_t k = 0; k < steps; k++)
+                assert(b[k].level == (k + c.min == v          ? own
+                                      : k + c.min == c.middle ? kLevelBetween
+                                                              : kLevelScale));
+            g.press(Key::Up, 1);
+        }
+    }
+    // Few values, or more than LEDs: no middle. Without the bit neither.
+    assert(scaleMiddle(1, 4) == kNoValue && scaleMiddle(0, 30) == kNoValue);
+    assert(scaleMiddle(0, 9) == 5 && scaleMiddle(1, 10) == 4 && scaleMiddle(1, 7) == 3);
+    printf("  0-9, 0-10, 1-10 and 1-5 count as blocks from a marked middle\n");
+}
+
 // The link refuses what does not fit.
 void refused() {
     Rig g;
@@ -436,6 +507,7 @@ int main() {
     ownColours();
     defaults();
     manyValues();
+    ownNumber();
     refused();
     stagedValues();
     baseLevel();

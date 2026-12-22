@@ -132,9 +132,13 @@ static constexpr uint8_t kRaisePlaceMax = 126;
 // every value up to it, "fill"). kScaleGaps: the first LED of each group of
 // two or more stays dark. kScaleOwnColors: the round has colours of its own
 // (QuizPalette); until they arrive the device shows the default colours.
+// kScaleMiddle (owner, 2026-12-21): the middle value glows brighter than the
+// others, so the own value is counted from it; a device from before leaves
+// it out.
 static constexpr uint8_t kScaleMark = 1 << 0;
 static constexpr uint8_t kScaleGaps = 1 << 1;
 static constexpr uint8_t kScaleOwnColors = 1 << 2;
+static constexpr uint8_t kScaleMiddle = 1 << 3;
 
 // QuizInvite flag: the console asks every player to choose name or
 // anonymous now (owner, 2026-12-04); a member offers the choice only then.
