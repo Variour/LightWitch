@@ -24,6 +24,7 @@ class HubSessions {
     // The released copy: none, as the session's table, or from before a row
     // came to it (a correction).
     enum class Released : uint8_t { No = 0, Yes = 1, Older = 2 };
+    static constexpr size_t kPathLen = HubGroups::kPathLen + kNameLen + 64;
 
     void begin() {
         size_t n = (size_t)kMax * kNameLen;
@@ -70,6 +71,13 @@ class HubSessions {
     const char* name(uint8_t i) const { return i < _count ? _names[_order[i]] : ""; }
     uint16_t played(uint8_t i) const { return i < _count ? _played[_order[i]] : 0; }
     Released released(uint8_t i) const { return i < _count ? _released[_order[i]] : Released::No; }
+
+    // The path of a file in the folder of session i.
+    bool file(uint8_t i, const char* leaf, char* out, size_t len) const {
+        if (i >= _count) return false;
+        store::sessionFile(_dir, _names[_order[i]], leaf, out, len);
+        return strlen(out) + 1 < len;
+    }
 
     // on: copies the table of session i of listing `serial` to the released
     // ones, in place of an earlier copy. Off: takes the copy back.

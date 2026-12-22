@@ -24,11 +24,13 @@
 #include "HubFlow.h"
 #include "HubGroups.h"
 #include "HubKeys.h"
+#include "HubLogBook.h"
 #include "HubLook.h"
 #include "HubName.h"
 #include "HubPause.h"
 #include "HubPlan.h"
 #include "HubResetText.h"
+#include "HubRoundWords.h"
 #include "HubSettings.h"
 #include "HubSync.h"
 #include "HubView.h"
@@ -684,7 +686,9 @@ class HubUi {
         WlanList,     // its networks in reach
         WlanNets,     // the networks this hub stores
         Reset,        // Einstellungen > Zurücksetzen: the three levels of deleting
-        Factory,      // Werkseinstellung: the warning, Netz abgeben, hold to delete
+        Factory,      // Werkseinstellung: the warning, Netz verlassen, hold to delete
+        Rounds,       // Gespielte Runden: of the session, or a saved one from Protokoll (#589)
+        Round,        // one of them: Korrigieren and Streichen
     };
 
     enum class Act : uint8_t {
@@ -743,6 +747,13 @@ class HubUi {
         WlanPass,     // the password of the last network once more
         WlanUse,      // a: index of a stored network, connects to it
         Hold,         // Werkseinstellung: held for kResetHoldMs
+        // Corrections (#589)
+        RoundsPage,  // Gespielte Runden: a: the page
+        SessOpen,    // Protokoll: a: index in sessName; opens its rounds
+        PastOpen,    // a: index of the past or saved round; opens it
+        FixMark,     // Round: a: the answer value, right or not
+        FixWho,      // Round: a: the arrival asked about
+        RaceAsk,     // Jetzt: a: the arrival asked about again
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -754,12 +765,21 @@ class HubUi {
         HubCmd cmd;
     };
 
+    // The rounds the view points to, copied when they change; beside the
+    // snapshot, whose bytes _contentHash reads (the counts of changes are
+    // in the view).
+    struct RoundsCopy {
+        uint16_t pastGen = 0, savedGen = 0;
+        PastRound past[HubRounds::kMax] = {};
+        PastRound saved[HubLogBook::kMax] = {};
+    };
     // The view with the questions and settings it points to, as one copy.
     struct Snapshot {
         HubView v;
         QuizQuestion q[3];  // quizQ, roundQ, nextQ
         HubSettings s;
         HubWlanView w;
+        RoundsCopy* rounds = nullptr;
     };
     // Up: the touch ended, x and y how far it moved since its Tap.
     enum class InKind : uint8_t { Tap, Up, BootShort, BootLong };
@@ -816,6 +836,20 @@ class HubUi {
     char _setInfoKey[HubSetting::kKey] = "";  // Sheet::SetInfo: the setting shown
     uint8_t _groupPage = 0;
     uint8_t _sessPage = 0;
+    // Gespielte Runden and one of them (#589): of the running session, or of
+    // the saved one opened in Protokoll, its index _fixSess in the listing,
+    // read until _fixUntil at the latest. _fixRound: the round's id, of a
+    // saved session its index. _fixMask: the answers marked right, _fixWas:
+    // the round's own as seen last. _fixWho: the player asked about.
+    bool _fixSaved = false;
+    uint8_t _fixSess = 0;
+    uint32_t _fixUntil = 0;
+    uint8_t _roundsPage = 0;
+    uint16_t _fixRound = 0;
+    uint8_t _fixMask = 0, _fixWas = 0;
+    uint16_t _fixWho = 0;
+    // Jetzt, Schnellrunde _askRound: the player asked about again, 0 = none.
+    uint16_t _askWho = 0, _askRound = 0;
     // The group edit sheet waits for the sessions of _editAt (0xFF = top
     // level) until _editUntil, then shows the level listed (HubView
     // sessLevel).
@@ -946,12 +980,28 @@ class HubUi {
     // ── Tasks and input ──────────────────────────────────────────────────────
     static Snapshot* _newView() {
         void* p = heap_caps_malloc(sizeof(Snapshot), MALLOC_CAP_SPIRAM);
-        return p ? new (p) Snapshot() : nullptr;
+        void* r = heap_caps_malloc(sizeof(RoundsCopy), MALLOC_CAP_SPIRAM);
+        if (!p || !r) return nullptr;
+        Snapshot* s = new (p) Snapshot();
+        s->rounds = new (r) RoundsCopy();
+        return s;
     }
 
-    // Points the view's questions and settings at copies in the snapshot.
+    // Points the view's questions, settings and rounds at copies in the
+    // snapshot.
     static void _own(Snapshot& snap) {
         HubView& v = snap.v;
+        RoundsCopy& r = *snap.rounds;
+        if (v.pastCount > HubRounds::kMax) v.pastCount = HubRounds::kMax;
+        if (v.savedCount > HubLogBook::kMax) v.savedCount = HubLogBook::kMax;
+        if (v.past && v.pastGen != r.pastGen)
+            memcpy(r.past, v.past, sizeof(PastRound) * v.pastCount);
+        if (v.saved && v.savedGen != r.savedGen)
+            memcpy(r.saved, v.saved, sizeof(PastRound) * v.savedCount);
+        r.pastGen = v.pastGen;
+        r.savedGen = v.savedGen;
+        v.past = r.past;
+        v.saved = r.saved;
         QuizQuestion* q = snap.q;
         if (v.settings) {
             snap.s = *v.settings;
@@ -1181,8 +1231,8 @@ class HubUi {
         };
         return (_note[0] && now - _noteAt < kNoteMs + kFrameMs) || running(_identUntil) ||
                running(_weakUntil) || running(_editUntil) || running(_groupFollowUntil) ||
-               running(_kbShowTo) || (_mesh && _mesh->testActive()) || _pwrDownAt ||
-               running(_flashUntil) || _resetHoldAt;
+               running(_kbShowTo) || running(_fixUntil) || (_mesh && _mesh->testActive()) ||
+               _pwrDownAt || running(_flashUntil) || _resetHoldAt;
     }
 
     // UI task: input, then a frame: at once after input or a changed view,
@@ -1355,6 +1405,15 @@ class HubUi {
             case HubCmd::Kind::Next:
             case HubCmd::Kind::Back:
                 if (v.console) _say("AN KONSOLE");
+                return;
+            case HubCmd::Kind::PastCorrect:
+            case HubCmd::Kind::PastVerdict:
+            case HubCmd::Kind::LogCorrect:
+                _say("KORRIGIERT");
+                return;
+            case HubCmd::Kind::PastStrike:
+            case HubCmd::Kind::LogStrike:
+                _say(c.a ? "GESTRICHEN" : "ZÄHLT WIEDER");
                 return;
             default:
                 return;
@@ -1565,6 +1624,9 @@ class HubUi {
                 // A deleted group: back to the list.
                 if (h.cmd.kind == HubCmd::Kind::GroupDelete && _sheet == Sheet::GroupEdit)
                     _closeSheet();
+                if (h.cmd.kind == HubCmd::Kind::PastVerdict) _fixWho = 0;
+                if (h.cmd.kind == HubCmd::Kind::Verdict || h.cmd.kind == HubCmd::Kind::VerdictBack)
+                    _askWho = 0;
                 if (h.cmd.kind == HubCmd::Kind::NetSetup) _open(Sheet::Net);
                 if (h.cmd.kind == HubCmd::Kind::Reset) _resetGoes((HubReset)h.cmd.a);
                 if (h.cmd.kind == HubCmd::Kind::CardToLaptop) _driveTold = true;
@@ -1591,6 +1653,10 @@ class HubUi {
                 if (_sheet == Sheet::Join) _push(_cmd(HubCmd::Kind::JoinStart));
                 if (_sheet == Sheet::TeacherRandom) _randomTeacher(v);
                 if (_sheet == Sheet::TeacherKeys) _keysNew = false;
+                if (_sheet == Sheet::Rounds) {
+                    _fixSaved = false;
+                    _roundsPage = 0;
+                }
                 if (_sheet == Sheet::TeacherList) {
                     _selValid = false;
                     _devPage = 0;
@@ -1698,6 +1764,39 @@ class HubUi {
             case Act::PastSel:
                 _pastSel = _pastSel == h.a ? 0xFF : h.a;
                 _planSel = 0xFF;
+                return;
+            case Act::RoundsPage:
+                _roundsPage = h.a;
+                return;
+            case Act::SessOpen:
+                _push(_cmd(HubCmd::Kind::LogOpen, v.sessSerial, h.a));
+                _fixSaved = true;
+                _fixSess = h.a;
+                _fixUntil = _now + kEditWaitMs;
+                _roundsPage = 0;
+                _open(Sheet::Rounds);
+                return;
+            case Act::PastOpen: {
+                if (_sheet != Sheet::Rounds) _fixSaved = false;
+                uint8_t n;
+                const PastRound* r = _fixList(v, n);
+                if (h.a >= n) return;
+                _fixRound = _fixSaved ? h.a : r[h.a].round;
+                _fixMask = _fixWas = r[h.a].rights;
+                _fixWho = 0;
+                _open(Sheet::Round);
+                return;
+            }
+            case Act::FixMark:
+                _fixMask ^= (uint8_t)(1u << (h.a - 1));
+                return;
+            case Act::FixWho:
+                if (const PastRound* r = _fixPast(v))
+                    if (h.a < r->orderCount) _fixWho = _fixWho == r->order[h.a] ? 0 : r->order[h.a];
+                return;
+            case Act::RaceAsk:
+                _askRound = v.round;
+                if (h.a < v.orderCount) _askWho = v.order[h.a];
                 return;
             case Act::PlanOpen:
                 _planAt = h.a;
@@ -2368,6 +2467,8 @@ class HubUi {
             case Sheet::WlanNets:
             case Sheet::Reset:
             case Sheet::Factory:
+            case Sheet::Rounds:
+            case Sheet::Round:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3294,7 +3395,6 @@ class HubUi {
         if (_pwrDownAt || _pwrOffSent) return _drawPowerOff();
         _fullView();
         _keepLast(v);
-        _keepPast(v);
         _followRound(v);
         _followPause(v);
         const bool sets = _inSettings();
@@ -3438,6 +3538,12 @@ class HubUi {
                 break;
             case Sheet::Sessions:
                 _drawSessions(v);
+                break;
+            case Sheet::Rounds:
+                _drawPastList(v);
+                break;
+            case Sheet::Round:
+                _drawPastRound(v);
                 break;
             case Sheet::LogHelp:
                 _drawLogHelp(v);
@@ -3899,55 +4005,10 @@ class HubUi {
         }
     }
 
-    // ── Rounds of the session for the Zeitstrahl ─────────────────────────────
-    struct Past {
-        uint8_t step;  // as in the flow (kHubPlanRandom, preset | flags), 0xFE: none
-        uint16_t round;
-        uint8_t preset;  // HubPreset of a hub round, else 0xFF
-        uint8_t kind;    // 0 a round, 1 a Quizfrage, 2 a Zufallsfrage
-        uint16_t right, of, answered;
-        bool resolved;
-    };
-    static constexpr uint8_t kPastMax = 24;
-    Past _past[kPastMax] = {};
-    uint8_t _pastCount = 0;
-    uint16_t _pastSession = 0;
-
-    void _keepPast(const HubView& v) {
-        if (!v.session) {
-            _pastCount = 0;
-            return;
-        }
-        if (v.sessionId != _pastSession) {
-            _pastSession = v.sessionId;
-            _pastCount = 0;
-        }
-        if (!v.round || v.type == game::RoundType::Idle || v.type == game::RoundType::Move ||
-            v.phase != game::Phase::Closed || !v.opened)
-            return;
-        Past p{};
-        p.round = v.round;
-        p.preset = v.roundPreset < kHubPresetCount ? v.roundPreset : 0xFF;
-        p.kind = v.quizAsking ? 2 : v.roundQuiz || v.rights ? 1 : 0;
-        p.right = v.rightCount();
-        p.of = v.inRound();
-        p.answered = v.answered;
-        p.resolved = v.rights != 0;
-        p.step = v.quizAsking ? kHubPlanRandom
-                 : v.roundPreset < kHubPresetCount
-                     ? (uint8_t)(v.roundPreset | (v.roundQuiz ? kHubQuiz : 0) |
-                                 (v.multi ? kHubMulti : 0) |
-                                 (v.type == game::RoundType::Votes ? kHubVotes : 0))
-                     : 0xFE;
-        if (_pastCount && _past[_pastCount - 1].round == v.round) {
-            _past[_pastCount - 1] = p;
-            return;
-        }
-        if (_pastCount == kPastMax) {
-            memmove(_past, _past + 1, sizeof(Past) * (kPastMax - 1));
-            _pastCount--;
-        }
-        _past[_pastCount++] = p;
+    // The session's past rounds (HubView::past) without the one in Jetzt.
+    static uint8_t _pastN(const HubView& v) {
+        const bool now = _nowRound(v) && v.pastCount && v.past[v.pastCount - 1].round == v.round;
+        return (uint8_t)(v.pastCount - (now ? 1 : 0));
     }
 
     // ── Ablauf ───────────────────────────────────────────────────────────────
@@ -3977,10 +4038,12 @@ class HubUi {
             else
                 strlcpy(buf, "Den Ablauf führt der Haupt-Hub. Gerade ist keiner in Reichweite.",
                         sizeof(buf));
-            if (big)
+            if (big) {
                 _wrap(kFontBody, kPad, top + 52, W - 2 * kPad, 22, buf, _c.text2);
-            else
+                _roundsButton(v, kPad, _tabY - 56, W - 2 * kPad, 48);
+            } else {
                 _wrap(kFontSmall, kPad, top + 36, W - 2 * kPad, 17, buf, _c.text2);
+            }
             return;
         }
         if (v.console) {
@@ -4022,9 +4085,7 @@ class HubUi {
         // The round in Jetzt is the card on the Marke; closed, it is not
         // yet one of the past ones.
         const bool now = _nowRound(v);
-        const uint8_t pastN = now && _pastCount && _past[_pastCount - 1].round == v.round
-                                  ? _pastCount - 1
-                                  : _pastCount;
+        const uint8_t pastN = _pastN(v);
         Timeline& tl = _tl;
         tl.s = big ? Timeline::Sizes{36, 40, 200, 128, 8} : Timeline::Sizes{32, 36, 116, 100, 6};
         tl.past = pastN;
@@ -4064,7 +4125,7 @@ class HubUi {
         for (uint8_t i = 0; i < pastN; i++) {
             const int16_t x = (int16_t)(tl.pastX(i) - sh), w = tl.s.pastW;
             if (x + w < 0 || x >= vw) continue;
-            _pastCard(_past[i], x, cy0, w, big ? 64 : ch, big);
+            _pastCard(v.past[i], x, cy0, w, big ? 64 : ch, big);
             if (big && _pastSel == i) _frameRect(x, cy0, w, 64, _c.text);
             if (big) _hit(x, cy0, w, 64, Act::PastSel, i);
             _disc((int16_t)(x + w / 2), axis, 2, _c.line2);
@@ -4143,20 +4204,12 @@ class HubUi {
             if (_playOn) _drawPlay();
             return;
         } else if (_pastSel < pastN) {
-            const Past& p = _past[_pastSel];
-            char res[40];
-            if (p.resolved)
-                snprintf(res, sizeof(res), "%u von %u richtig", p.right, p.of);
-            else
-                snprintf(res, sizeof(res), p.answered == 1 ? "1 Antwort" : "%u Antworten",
-                         p.answered);
-            _textL(kFontBody, kPad, (int16_t)(by + 27), res, _c.text);
-            const bool again = p.step != 0xFE && v.leads && v.planCount < HubView::kPlanMax &&
-                               (p.step != kHubPlanRandom || v.quizState == 2);
-            _cmdButton(
-                cx, ry, rw, 44,
-                p.step == kHubPlanRandom ? "Zufallsfrage als Nächstes" : "Nochmal als Nächstes",
-                again ? Btn::Secondary : Btn::Off, _cmd(HubCmd::Kind::PlanAdd, p.step, 1));
+            const PastRound& p = v.past[_pastSel];
+            const int16_t kw = 132;
+            _pastWords(v, p, kPad, (int16_t)(by + 27), (int16_t)(W - 2 * kPad - kw - gap));
+            _button((int16_t)(W - kPad - kw), by, kw, bh, "Korrigieren", Btn::Secondary,
+                    Act::PastOpen, _pastSel);
+            _pastAgain(v, p, cx, ry, rw, 44);
             if (_playOn) _drawPlay();
             return;
         } else {
@@ -4205,21 +4258,10 @@ class HubUi {
             _cmdButton(cx, r3, cw, bh, "Als Nächstes", _planSel ? Btn::Secondary : Btn::Off,
                        _cmd(HubCmd::Kind::PlanMove, _planSel, 3));
         } else if (_pastSel < pastN) {
-            const Past& p = _past[_pastSel];
-            char res[40];
-            if (p.resolved)
-                snprintf(res, sizeof(res), "%u von %u richtig", p.right, p.of);
-            else
-                snprintf(res, sizeof(res), p.answered == 1 ? "1 Antwort" : "%u Antworten",
-                         p.answered);
-            _fitText(kFontBody, res, cw);
-            _textL(kFontBody, cx, (int16_t)(r1 + 26), res, _c.text);
-            const bool again = p.step != 0xFE && v.leads && v.planCount < HubView::kPlanMax &&
-                               (p.step != kHubPlanRandom || v.quizState == 2);
-            _cmdButton(
-                cx, r2, cw, 48,
-                p.step == kHubPlanRandom ? "Zufallsfrage als Nächstes" : "Nochmal als Nächstes",
-                again ? Btn::Secondary : Btn::Off, _cmd(HubCmd::Kind::PlanAdd, p.step, 1));
+            const PastRound& p = v.past[_pastSel];
+            _pastWords(v, p, cx, (int16_t)(r1 + 26), cw);
+            _button(cx, r2, cw, bh, "Korrigieren", Btn::Secondary, Act::PastOpen, _pastSel);
+            _pastAgain(v, p, cx, r3, cw, bh);
         } else {
             const bool catalog = v.quizState == 2;
             const bool can = v.leads && v.planCount < HubView::kPlanMax;
@@ -4333,21 +4375,47 @@ class HubUi {
                 _cmd(HubCmd::Kind::PlanAdd, _undoStep, PlanAddArg::make(_undoSet, false, _undoAt));
     }
 
-    void _pastCard(const Past& p, int16_t x, int16_t y, int16_t w, int16_t h, bool big) {
+    void _pastCard(const PastRound& p, int16_t x, int16_t y, int16_t w, int16_t h, bool big) {
         _frame->fillRoundRect(x, y, w, h, 4, _c.panel);
         const int16_t cx = (int16_t)(x + w / 2), cy = (int16_t)(y + (big ? 22 : 16));
-        if (p.step != 0xFE)
-            _kindGlyph(p.step, cx, cy, _c.text2, _c.panel);
+        const uint16_t ink = p.struck ? _c.grey : _c.text2;
+        const uint8_t step = pastStep(p);
+        if (step != PastRound::kNoStep)
+            _kindGlyph(step, cx, cy, ink, _c.panel);
         else
-            _disc(cx, cy, 4, _c.text2);
+            _disc(cx, cy, 4, ink);
         char buf[12];
-        if (p.resolved)
-            snprintf(buf, sizeof(buf), "%u/%u", p.right, p.of);
+        if (p.rights)
+            snprintf(buf, sizeof(buf), "%u/%u", p.rightCount(), p.of);
         else
             snprintf(buf, sizeof(buf), "%u", p.answered);
         _fitText(kFontSmall, buf, w - 4);
-        _textC(kFontSmall, cx, (int16_t)(y + h - (big ? 10 : 7)), buf,
-               p.resolved ? _c.rightHi : _c.text2);
+        const int16_t ty = (int16_t)(y + h - (big ? 10 : 7));
+        _textC(kFontSmall, cx, ty, buf, p.struck ? ink : p.rights ? _c.rightHi : _c.text2);
+        // Gestrichen: crossed out from corner to corner.
+        if (p.struck) _stroke(x + 5.0f, y + h - 5.0f, x + w - 5.0f, y + 5.0f, 2.2f, _c.wrong);
+    }
+
+    // Below the Zeitstrahl: how the past round picked went.
+    void _pastWords(const HubView& v, const PastRound& p, int16_t x, int16_t y, int16_t w) {
+        char res[64];
+        if (p.struck)
+            strlcpy(res, "Gestrichen", sizeof(res));
+        else
+            _pastOutcome(v, p, p.rights, res, sizeof(res) - 3);
+        const AaFont& f = _w(kFontBody, res) <= w ? kFontBody : kFontSmall;
+        _fitText(f, res, w);
+        _textL(f, x, y, res, p.struck ? _c.text2 : _c.text);
+    }
+
+    void _pastAgain(const HubView& v, const PastRound& p, int16_t x, int16_t y, int16_t w,
+                    int16_t h) {
+        const bool again = p.step != PastRound::kNoStep && v.leads &&
+                           v.planCount < HubView::kPlanMax &&
+                           (p.step != kHubPlanRandom || v.quizState == 2);
+        _cmdButton(x, y, w, h,
+                   p.step == kHubPlanRandom ? "Zufallsfrage als Nächstes" : "Nochmal als Nächstes",
+                   again ? Btn::Secondary : Btn::Off, _cmd(HubCmd::Kind::PlanAdd, p.step, 1));
     }
 
     // A step of the flow; the first in the accent's frame. Groß: a
@@ -5035,7 +5103,11 @@ class HubUi {
              {"Ja / Nein", "3 Antworten", "4 Antworten"},
              {HubPreset::YesNo, HubPreset::Choice3, HubPreset::Choice4},
              false},
-            {"Skala", 2, {"1 bis 10", "1 bis 5", ""}, {HubPreset::Scale, HubPreset::Scale5}, false},
+            {"Skala",
+             3,
+             {"1 bis 10", "1 bis 5", "0 bis 10"},
+             {HubPreset::Scale, HubPreset::Scale5, HubPreset::Scale0},
+             false},
             {"Hot Button",
              2,
              {"Schnellrunde", "Melden", ""},
@@ -5139,7 +5211,7 @@ class HubUi {
             const int16_t x0 = (int16_t)(cx - (n - 1) * 5 / 2);
             for (uint8_t i = 0; i < n; i++)
                 _disc((int16_t)(x0 + i * 5), (int16_t)(cy - 2), 2, _keyCol[kDir[n - 2][i]]);
-        } else if (p == HubPreset::Scale || p == HubPreset::Scale5) {
+        } else if (hubIsScale(p)) {
             for (uint8_t i = 0; i < 5; i++) {
                 const int16_t bh = (int16_t)(5 + i * 4);
                 _frame->fillRoundRect((int16_t)(cx - 12 + i * 5), (int16_t)(cy + 10 - bh), 4, bh, 1,
@@ -5518,8 +5590,12 @@ class HubUi {
         // only for the next round.
         const bool running = v.type != game::RoundType::Idle && v.phase == game::Phase::Open;
         const uint8_t k = (uint8_t)(_drop - 1);
+        // Auflösung also moves the result that shows (#587).
+        const bool shown = k == 2 && v.type == game::RoundType::Choice &&
+                           v.phase == game::Phase::Closed && v.rights;
         const char* foot = k == 3     ? "Gilt sofort. Nur Bauart V2 hat einen Summer; die "
                                         "Lautstärke steht unter Alle bedienen."
+                           : shown    ? "Gilt schon für diese Runde."
                            : !running ? "Gilt ab der nächsten Runde, bis du es änderst."
                            : k == 1   ? "Die Zeit läuft ab jetzt."
                            : k == 0 && v.anonymous ? "Diese Runde bleibt anonym."
@@ -6854,8 +6930,14 @@ class HubUi {
             return;
         }
         const int16_t by = _tabY - 56;
+        // Gespielte Runden above both, in Querformat between them.
+        const int16_t rw = W > HubBoard::kWidth && _pastN(v) ? 158 : 0;
+        if (rw)
+            _roundsButton(v, kPad + 104, by, rw - 8, 48);
+        else
+            _roundsButton(v, kPad, by - 50, W - 2 * kPad, 44);
         _cmdButton(kPad, by, 96, 48, "Zurück", Btn::Secondary, _cmd(HubCmd::Kind::Back));
-        _cmdButton(kPad + 104, by, W - 2 * kPad - 104, 48, "Weiter", Btn::Primary,
+        _cmdButton(kPad + 104 + rw, by, W - 2 * kPad - 104 - rw, 48, "Weiter", Btn::Primary,
                    _cmd(HubCmd::Kind::Next));
     }
 
@@ -7322,7 +7404,7 @@ class HubUi {
         if (v.sessTotal > v.sessCount && _sessPage + 1 == pages)
             snprintf(buf, sizeof(buf), "Dazu %u ältere, nur am Laptop.", v.sessTotal - v.sessCount);
         else
-            strlcpy(buf, "Antippen gibt das Ergebnis frei.", sizeof(buf));
+            strlcpy(buf, "Antippen zum Nachsehen und Korrigieren.", sizeof(buf));
         _textL(kFontSmall, kPad, top - 8, buf, _c.muted);
         for (uint8_t k = 0; k < perPage; k++) {
             uint8_t i = (uint8_t)(_sessPage * perPage + k);
@@ -7331,7 +7413,7 @@ class HubUi {
                           ry = (int16_t)(top + (side ? k % down : k) * step);
             const int16_t bx = rx + rw - 48;
             bool pressed = _pressed(bx, ry, 48, rowH);
-            _panel(rx, ry, rw, rowH, _pressed(rx, ry, rw - 48, rowH));
+            _panel(rx, ry, rw, rowH, _pressed(rx, ry, bx - rx, rowH));
             _sessLabel(v.sessName[i], when, sizeof(when), what, sizeof(what));
             // The catalog questions it played: free again once deleted. In a
             // column on the second line, so the date stays whole.
@@ -7351,11 +7433,8 @@ class HubUi {
             if (rel) _check(bx - 9, ry + (side ? 14 : 32), 14, rel == 1 ? _c.rightHi : _c.accent);
             _fitText(kFontSmall, what, bx - rx - 12 - (side ? qw : rel ? 22 : 0));
             _textL(kFontSmall, rx + 12, ry + 38, what, _c.muted);
-            // Only the bin deletes (#622): the row releases its result, or
-            // takes that back.
-            if (Hit* h = _hit(rx, ry, rw - 48, rowH, Act::Confirm))
-                h->cmd = _cmd(HubCmd::Kind::SessionRelease, v.sessSerial,
-                              (uint16_t)(i | (rel == 1 ? kHubTakeBack : 0)));
+            // Only the bin deletes (#622): the row opens its rounds (#589).
+            _hit(rx, ry, bx - rx, rowH, Act::SessOpen, i);
             _rowButton(rx + rw - 5, ry + rowH / 2, RowIcon::Trash, pressed);
             Hit* h = _hit(bx, ry, 48, rowH, Act::Confirm);
             if (h) h->cmd = _cmd(HubCmd::Kind::SessionDelete, v.sessSerial, i);
@@ -7415,6 +7494,362 @@ class HubUi {
         const AaFont& f = _w(kFontBodyBold, buf) <= W - 2 * kPad ? kFontBodyBold : kFontSmall;
         _fitText(f, buf, W - 2 * kPad);
         _textL(f, kPad, y + 8, buf, _c.text);
+    }
+
+    // ── Gespielte Runden (#589, docs/glossary.md "Corrections") ──────────────
+    // The rounds that are over, of the session or of a saved one, and one of
+    // them: Korrigieren for its right answers, the Urteil on each player of a
+    // Schnellrunde, Streichen. From Ablauf and from Protokoll.
+    const PastRound* _fixList(const HubView& v, uint8_t& n) const {
+        if (!_fixSaved) {
+            n = _pastN(v);
+            return v.past;
+        }
+        n = v.savedAt == _fixSess ? v.savedCount : 0;
+        return v.saved;
+    }
+    // The round Sheet::Round shows, nullptr = gone.
+    const PastRound* _fixPast(const HubView& v) const {
+        uint8_t n;
+        const PastRound* r = _fixList(v, n);
+        for (uint8_t i = 0; i < n; i++)
+            if (_fixSaved ? i == _fixRound : r[i].round == _fixRound) return &r[i];
+        return nullptr;
+    }
+
+    // "Gespielte Runden" where another hub or the laptop leads the Ablauf.
+    void _roundsButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        if (_pastN(v))
+            _button(x, y, w, h, "Gespielte Runden", Btn::Secondary, Act::Sheet,
+                    (uint8_t)Sheet::Rounds);
+    }
+
+    // Player n of a past round: the name, in an anonymous one the number.
+    void _pastWho(const HubView& v, const PastRound& p, uint16_t n, char* out, size_t len) const {
+        const HubDev* d = p.anonymous ? nullptr : v.byNumber(n);
+        if (d)
+            _shortName(*d, out, len);
+        else
+            snprintf(out, len, "Nr. %u", n);
+    }
+
+    // How a past round went, with rights as its right answers.
+    void _pastOutcome(const HubView& v, const PastRound& p, uint8_t rights, char* out,
+                      size_t len) const {
+        if (_fixSaved && p.type == game::RoundType::Race) {
+            strlcpy(out, p.text, len);
+            return;
+        }
+        if (!p.race()) return pastResult(p, rights, out, len);
+        char who[28];
+        if (const uint16_t n = pastWinner(p)) {
+            _pastWho(v, p, n, who, sizeof(who));
+            snprintf(out, len, "%s richtig", who);
+        } else {
+            strlcpy(out,
+                    !p.orderCount   ? "Niemand hat gedrückt"
+                    : pastNobody(p) ? "Niemand richtig"
+                                    : "Ohne Urteil",
+                    len);
+        }
+    }
+
+    static const char* _pastTag(const PastRound& p) {
+        return p.struck ? "gestrichen" : p.fixed ? "korrigiert" : "";
+    }
+
+    void _drawPastList(const HubView& v) {
+        if (_fixSaved && _groupSheetsGone(v)) return _drawPage(v);
+        char buf[140], when[40], what[96];
+        uint8_t n;
+        const PastRound* r = _fixList(v, n);
+        _title("Gespielte Runden", true);
+        const bool side = W > HubBoard::kWidth;
+        // A saved one keeps the last row for its release.
+        const uint8_t rows = (uint8_t)((side ? 4 : 6) - (_fixSaved ? 1 : 0)),
+                      perPage = (uint8_t)(side ? 2 * rows : rows);
+        const int16_t top = kBodyY + 68, rowH = side ? 42 : 46, step = side ? 46 : 50;
+        const int16_t rw = side ? (int16_t)((W - 2 * kPad - 8) / 2) : (int16_t)(W - 2 * kPad);
+        if (!n) {
+            const bool reading = _fixSaved && v.savedAt != _fixSess;
+            _wrap(kFontBody, kPad, top + 14, W - 2 * kPad, 22,
+                  !reading ? (_fixSaved ? "In dieser Sitzung steht keine Runde."
+                                        : "Noch keine Runde gespielt.")
+                  : (int32_t)(_fixUntil - _now) > 0
+                      ? "Wird gelesen …"
+                      : "Das Protokoll dieser Sitzung lässt sich nicht lesen.",
+                  _c.text2);
+            return;
+        }
+        const uint8_t pages = (uint8_t)((n + perPage - 1) / perPage);
+        if (_roundsPage >= pages) _roundsPage = pages - 1;
+        if (!_fixSaved) {
+            strlcpy(buf, "Antippen zum Korrigieren oder Streichen.", sizeof(buf));
+        } else if (v.savedMore && _roundsPage + 1 == pages) {
+            strlcpy(buf, "Die ersten Runden stehen nur am Laptop.", sizeof(buf));
+        } else {
+            _sessLabel(v.sessName[_fixSess], when, sizeof(when), what, sizeof(what));
+            snprintf(buf, sizeof(buf), what[0] ? "%s, %s" : "%s", when, what);
+            if (_w(kFontSmall, buf) > W - 2 * kPad) strlcpy(buf, when, sizeof(buf));
+        }
+        _fitText(kFontSmall, buf, W - 2 * kPad);
+        _textL(kFontSmall, kPad, kBodyY + 56, buf, _c.muted);
+        // The last round first.
+        for (uint8_t k = 0; k < perPage && _roundsPage * perPage + k < n; k++) {
+            const uint8_t i = (uint8_t)(n - 1 - _roundsPage * perPage - k);
+            const PastRound& p = r[i];
+            const int16_t x = (int16_t)(kPad + k / rows * (rw + 8)),
+                          y = (int16_t)(top + k % rows * step);
+            const bool down = _pressed(x, y, rw, rowH);
+            _panel(x, y, rw, rowH, down);
+            const uint16_t ink = p.struck ? _c.muted : _c.text;
+            const uint8_t glyph = pastStep(p);
+            if (glyph != PastRound::kNoStep)
+                _kindGlyph(glyph, x + 24, y + rowH / 2, p.struck ? _c.grey : _c.text2,
+                           down ? _c.line : _c.panel);
+            // Querformat's columns have no room for the arrow.
+            if (!side) _tri(x + rw - 11, y + rowH / 2, 1, 7, _c.muted);
+            const int16_t tx = x + (side ? 44 : 48), xr = x + rw - (side ? 8 : 24);
+            const char* tag = _pastTag(p);
+            _textR(kFontSmall, xr, y + rowH - 8, tag, p.struck ? _c.text : _c.text2);
+            // The question names the round best, else its kind.
+            const bool asked = p.text[0] && p.type == game::RoundType::Choice;
+            if (asked)
+                snprintf(what, sizeof(what), "%s", p.text);
+            else
+                pastKind(p, what, sizeof(what) - 3);
+            snprintf(buf, sizeof(buf) - 3, "%u  %s", p.no, what);
+            _fitText(kFontBodyBold, buf, xr - tx);
+            _textL(kFontBodyBold, tx, y + 19, buf, ink);
+            _pastOutcome(v, p, p.rights, buf, sizeof(buf) - 3);
+            _fitText(kFontSmall, buf, xr - tx - (tag[0] ? _w(kFontSmall, tag) + 6 : 0));
+            _textL(kFontSmall, tx, y + rowH - 8, buf, _c.muted);
+            _hit(x, y, rw, rowH, Act::PastOpen, i);
+        }
+        if (_fixSaved) _releaseButton(v, kPad, (int16_t)(top + rows * step), W - 2 * kPad, rowH);
+        if (pages > 1) _pager(_tabY - 40, 36, _roundsPage, pages, Act::RoundsPage);
+    }
+
+    // Ergebnis freigeben of the saved session on show (owner, 2026-12-12).
+    void _releaseButton(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const uint8_t rel = v.sessReleased[_fixSess];
+        const char* label = rel == 0   ? "Ergebnis freigeben"
+                            : rel == 1 ? "Freigabe zurücknehmen"
+                                       : "Ergebnis neu freigeben";
+        if (Hit* hit = _button(x, y, w, h, label, Btn::Secondary, Act::Confirm))
+            hit->cmd = _cmd(HubCmd::Kind::SessionRelease, v.sessSerial,
+                            (uint16_t)(_fixSess | (rel == 1 ? kHubTakeBack : 0)));
+    }
+
+    // A cell of the round's sheet: an answer with its Auswahlkreis, key and
+    // count.
+    void _fixAnswer(const PastRound& p, uint8_t value, int16_t x, int16_t y, int16_t w, int16_t h,
+                    bool on) {
+        const int16_t cy = y + h / 2;
+        const bool marked = (_fixMask >> (value - 1)) & 1;
+        _panel(x, y, w, h, on && _pressed(x, y, w, h));
+        if (on && marked) {
+            _disc(x + 20, cy, 9, _c.rightHi);
+            _rightMark(x + 20, cy, 11, _c.ink);
+        } else if (on) {
+            _ring(x + 20, cy, 9, 7, _c.text2);
+        }
+        if (marked) _frameRect(x, y, w, h, _c.rightHi);
+        const int16_t kx = on ? x + 52 : x + 24;
+        if (value <= 4)
+            _tri(kx, cy, value - 1, 13, _keyCol[value - 1]);
+        else
+            _disc(kx, cy, 7, _keyCol[4]);
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%u", p.counts[value]);
+        _textR(kFontHead, x + w - 14, cy + 8, buf, _c.text);
+        if (on) _hit(x, y, w, h, Act::FixMark, value);
+    }
+    // One of a Schnellrunde's arrivals with its Urteil.
+    void _fixArrival(const HubView& v, const PastRound& p, uint8_t i, int16_t x, int16_t y,
+                     int16_t w, int16_t h, bool on) {
+        const int16_t cy = y + h / 2;
+        char who[36];
+        _panel(x, y, w, h, on && _pressed(x, y, w, h));
+        if (on && _fixWho == p.order[i]) _frameRect(x, y, w, h, _c.text);
+        const HubDev* d = p.anonymous ? nullptr : v.byNumber(p.order[i]);
+        if (d)
+            _figureDisc(x + 20, cy, 15, _figureNo(*d), d->n, false, kFontLabel);
+        else
+            _figureDisc(x + 20, cy, 15, 0, p.order[i], false, kFontLabel);
+        _pastWho(v, p, p.order[i], who, sizeof(who) - 3);
+        const int16_t tw = (int16_t)(w - 42 - (p.verdict[i] ? 28 : 6));
+        const AaFont& f = _w(kFontBody, who) <= tw ? kFontBody : kFontSmall;
+        _fitText(f, who, tw);
+        _textL(f, x + 42, cy + 6, who, _c.text);
+        _verdictMark(x + w - 16, cy, (Verdict)p.verdict[i]);
+        if (on) _hit(x, y, w, h, Act::FixWho, i);
+    }
+    // An Urteil as a small mark: a green tick, a red cross; open none.
+    void _verdictMark(int16_t cx, int16_t cy, Verdict verdict) {
+        if (verdict == Verdict::Open) return;
+        const bool right = verdict == Verdict::Right;
+        _disc(cx, cy, 8, right ? _c.rightHi : _c.wrong);
+        if (right) return _rightMark(cx, cy, 10, _c.ink);
+        _stroke(cx - 3, cy - 3, cx + 3, cy + 3, 2.2f, _c.text);
+        _stroke(cx - 3, cy + 3, cx + 3, cy - 3, 2.2f, _c.text);
+    }
+
+    // A Skala's answers as bars over their values, the count on each.
+    void _fixBars(const PastRound& p, int16_t x, int16_t y, int16_t w, int16_t h) {
+        const uint8_t top = p.max < HubView::kMaxValue ? p.max : HubView::kMaxValue;
+        if (top < p.min) return;
+        const uint8_t n = (uint8_t)(top - p.min + 1);
+        uint16_t most = 1;
+        for (uint8_t i = 0; i < n; i++)
+            if (p.counts[p.min + i] > most) most = p.counts[p.min + i];
+        const int16_t bh = (int16_t)(h - 40), base = (int16_t)(y + 20 + bh);
+        _hline(x, base, w, _c.line2);
+        char buf[8];
+        for (uint8_t i = 0; i < n; i++) {
+            const uint16_t c = p.counts[p.min + i];
+            const int16_t x0 = (int16_t)(x + (int32_t)w * i / n),
+                          x1 = (int16_t)(x + (int32_t)w * (i + 1) / n), cx = (x0 + x1) / 2;
+            const int16_t len = (int16_t)((int32_t)bh * c / most);
+            const game::Rgb rgb = game::scaleDefaultRgb(!p.min, n, i);
+            if (len)
+                _fill(x0 + 2, base - len, x1 - x0 - 4, len,
+                      p.struck ? _c.grey : rgb565(rgb.r, rgb.g, rgb.b));
+            snprintf(buf, sizeof(buf), "%u", c);
+            if (c) _textC(kFontSmall, cx, base - len - 5, buf, _c.text);
+            // More than eleven values: only the ends are named.
+            snprintf(buf, sizeof(buf), "%u", p.min + i);
+            if (n <= 11 || !i || i + 1 == n) _textC(kFontSmall, cx, base + 17, buf, _c.muted);
+        }
+    }
+
+    void _drawPastRound(const HubView& v) {
+        if (_fixSaved && _groupSheetsGone(v)) return _drawPage(v);
+        char buf[112], who[28];
+        const PastRound* at = _fixPast(v);
+        if (!at) {
+            _title("Runde", true);
+            _wrap(kFontBody, kPad, kBodyY + 72, W - 2 * kPad, 22,
+                  v.session || _fixSaved
+                      ? "Diese Runde ist nicht mehr da."
+                      : "Die Sitzung ist zu Ende. Korrigieren geht jetzt unter Protokoll.",
+                  _c.text2);
+            return;
+        }
+        const PastRound& p = *at;
+        // Changed meanwhile, here or elsewhere: the marks start from there.
+        if (p.rights != _fixWas) _fixMask = _fixWas = p.rights;
+        snprintf(buf, sizeof(buf), "Runde %u", p.no);
+        _title(buf, true);
+        if (_pastTag(p)[0])
+            _textL(kFontBody, kPad + _w(kFontTitle, buf) + 12, kBodyY + 36, _pastTag(p), _c.text2);
+        // Querformat: what was asked and how it went at the left, what can
+        // change at the right, the buttons below both.
+        const bool side = W > HubBoard::kWidth;
+        const bool choice = p.type == game::RoundType::Choice, race = p.race();
+        const bool scale = p.type == game::RoundType::Scale && p.answered;
+        const uint8_t n = race ? p.orderCount : game::maskCount(p.keys);
+        const int16_t by = _tabY - 56, lw = !side || (!n && !scale) ? (int16_t)(W - 2 * kPad)
+                                            : race                  ? 164
+                                                                    : 208;
+        const bool change = !p.struck;
+        int16_t y = kBodyY + 58;
+        pastKind(p, buf, sizeof(buf));
+        _textL(kFontSmall, kPad, y, buf, _c.muted);
+        y += 10;
+        static const AaFont* const kQ[1] = {&kFontBody};
+        static const int16_t kQH[1] = {20};
+        if (p.text[0]) y += _textBox(p.text, kPad, y + 4, lw, 62, _c.text, false, kQ, kQH, 1) + 6;
+        const int16_t gx = side ? (int16_t)(kPad + lw + 12) : kPad, gw = (int16_t)(W - kPad - gx);
+        int16_t gy = side ? (int16_t)(kBodyY + 52) : (int16_t)(y + 8);
+        // What can change, in two columns: the answers or the arrivals.
+        const uint8_t lines = (uint8_t)((n + 1) / 2);
+        const int16_t foot = side ? 6 : 58;
+        int16_t step = lines ? (int16_t)((by - foot - gy) / lines) : 0;
+        step = step > 60 ? 60 : step < 42 ? 42 : step;
+        const int16_t cw = (int16_t)((gw - 8) / 2), ch = (int16_t)(step - 6);
+        uint8_t k = 0;
+        for (uint8_t i = 0; race ? i < n : i < 5; i++) {
+            if (!race && !(p.keys & (1u << i))) continue;
+            const int16_t x = (int16_t)(gx + (k & 1) * (cw + 8)), cy = (int16_t)(gy + k / 2 * step);
+            if (race)
+                _fixArrival(v, p, i, x, cy, cw, ch, change);
+            else
+                _fixAnswer(p, (uint8_t)(i + 1), x, cy, cw, ch, change && choice && p.ask);
+            k++;
+        }
+        if (scale) _fixBars(p, gx, gy, gw, 150);
+        if (!side) y = (int16_t)(gy + (scale ? 158 : lines * step));
+        // How it went; with other answers marked how it will.
+        const bool other = change && choice && p.ask && _fixMask != p.rights;
+        const uint16_t asked = race && change ? _fixWho : 0;
+        if (asked) {
+            _pastWho(v, p, asked, who, sizeof(who));
+            snprintf(buf, sizeof(buf), "Ist %s richtig?", who);
+        } else if (p.type == game::RoundType::Race && _fixSaved) {
+            buf[0] = 0;  // the result stands above as the round's text
+        } else {
+            char res[80];
+            _pastOutcome(v, p, _fixMask, res, sizeof(res));
+            snprintf(buf, sizeof(buf), other ? "Dann %s" : "%s", res);
+        }
+        const AaFont& rf = _w(kFontHead, buf) <= lw ? kFontHead : kFontBodyBold;
+        _fitText(rf, buf, lw);
+        _textL(rf, kPad, y + 22, buf, p.struck ? _c.muted : _c.text);
+        const char* hint = p.struck ? "Zählt nirgends, bleibt aber im Protokoll."
+                           : race && _fixSaved
+                               ? "Urteile ändern geht nur, solange die Sitzung läuft."
+                           : asked             ? ""
+                           : race && n         ? "Tippe an, um ein Urteil zu ändern."
+                           : !choice || !p.ask ? ""
+                           : _fixSaved ? "Im Protokoll stehen Summen, keine Punkte je Person."
+                           : other     ? "Die Punkte rechnet der Hub neu."
+                                       : "Tippe an, was richtig ist.";
+        _wrap(kFontSmall, kPad, y + (buf[0] ? 42 : 22), lw, 17, hint, _c.muted);
+        // Below: Streichen, and the change that waits.
+        const auto pastCmd = [&](HubCmd::Kind live, HubCmd::Kind saved, uint8_t a) {
+            return _cmd(_fixSaved ? saved : live, a, _fixRound);
+        };
+        const int16_t fw = (int16_t)(W - 2 * kPad);
+        if (p.struck) {
+            _cmdButton(kPad, by, fw, 48, "Streichen zurücknehmen", Btn::Secondary,
+                       pastCmd(HubCmd::Kind::PastStrike, HubCmd::Kind::LogStrike, 0));
+            return;
+        }
+        if (asked) {
+            uint8_t has = 0;
+            for (uint8_t i = 0; i < p.orderCount; i++)
+                if (p.order[i] == asked) has = p.verdict[i];
+            static const char* const kSay[3] = {"Urteil zurück", "Ja", "Nein"};
+            static const uint8_t kOrder3[3] = {(uint8_t)Verdict::Wrong, (uint8_t)Verdict::Open,
+                                               (uint8_t)Verdict::Right};
+            const uint8_t m = has ? 3 : 2;
+            const int16_t bw = (int16_t)((fw - (m - 1) * 8) / m);
+            uint8_t c = 0;
+            for (const uint8_t to : kOrder3) {
+                if (!to && !has) continue;
+                HubCmd cmd = _cmd(HubCmd::Kind::PastVerdict, to, p.round);
+                cmd.mac[0] = (uint8_t)asked;
+                cmd.mac[1] = (uint8_t)(asked >> 8);
+                _cmdButton((int16_t)(kPad + c++ * (bw + 8)), by, bw, 48, kSay[to],
+                           to == has                       ? Btn::Off
+                           : to == (uint8_t)Verdict::Wrong ? Btn::Wrong
+                           : to == (uint8_t)Verdict::Right ? Btn::Right
+                                                           : Btn::Secondary,
+                           cmd);
+            }
+            return;
+        }
+        const HubCmd strike = pastCmd(HubCmd::Kind::PastStrike, HubCmd::Kind::LogStrike, 1);
+        if (!choice || !p.ask) {
+            _cmdButton(kPad, by, fw, 48, "Streichen", Btn::Secondary, strike);
+            return;
+        }
+        _cmdButton(kPad, by, 116, 48, "Streichen", Btn::Secondary, strike);
+        _cmdButton(kPad + 124, by, fw - 124, 48,
+                   other && !_fixMask ? "Auflösung zurücknehmen" : "Korrigieren",
+                   other ? Btn::Primary : Btn::Off,
+                   pastCmd(HubCmd::Kind::PastCorrect, HubCmd::Kind::LogCorrect, _fixMask));
     }
 
     // ── Keyboard: names for groups ───────────────────────────────────────────
@@ -8848,88 +9283,83 @@ class HubUi {
                     _blend(cx - s + x, cy - s + y, fig->ink, (uint8_t)(a * 16 / 15));
     }
 
-    // The numbers after the winner by arrival, at most three: "Danach: Wal,
-    // Kiesel, Nova" (#619); numbers in an anonymous round.
-    void _raceAfter(const HubView& v, char* out, size_t len) {
-        size_t at = 0;
-        bool past = false;
-        uint8_t listed = 0;
-        out[0] = 0;
-        for (uint8_t i = 0; i < v.orderCount && listed < 3 && at < len; i++) {
-            if (v.order[i] == v.winner) {
-                past = true;
-                continue;
-            }
-            if (!past) continue;
-            char who[28];
+    // The arrivals of a Schnellrunde in order, each with its Urteil, the one
+    // asked about in a ring: a tap asks about a player again (#589).
+    void _raceRow(const HubView& v, uint16_t who, int16_t cy) {
+        if (v.orderCount < 2 && !v.judged) return;
+        int16_t step = (int16_t)((W - 2 * kPad) / (v.orderCount ? v.orderCount : 1));
+        if (step > 44) step = 44;
+        // 15: the figure shows its pictogram, below that its number.
+        const int16_t r = step >= 36 ? 15 : (int16_t)(step / 2 - 3);
+        const int16_t x0 = (int16_t)(W / 2 - (v.orderCount - 1) * step / 2);
+        for (uint8_t i = 0; i < v.orderCount; i++) {
+            const int16_t cx = (int16_t)(x0 + i * step);
             const HubDev* d = v.anonymous ? nullptr : v.byNumber(v.order[i]);
-            if (d)
-                _shortName(*d, who, sizeof(who));
-            else
-                snprintf(who, sizeof(who), "%u", v.order[i]);
-            at += snprintf(out + at, len - at, "%s%s", listed ? ", " : "Danach: ", who);
-            listed++;
+            if (_pressed(cx - step / 2, cy - 22, step, 44)) _disc(cx, cy, r + 4, _c.line2);
+            _figureDisc(cx, cy, r, d ? _figureNo(*d) : 0, v.order[i], false, kFontLabel);
+            if (v.order[i] == who) _ring(cx, cy, r + 4, r + 2, _c.text);
+            _verdictMark(cx + r - 3, cy + r - 2, (Verdict)v.verdicts[i]);
+            _hit(cx - step / 2, cy - 22, step, 44, Act::RaceAsk, i);
         }
     }
 
     // Race, closed: "Ist Wal richtig?" with Ja / Nein, then the result; the
-    // round's head is the only heading.
+    // round's head is the only heading. The arrivals below it stay to change
+    // an Urteil, „Urteil zurück“ takes the last one back.
     void _drawRaceVerdict(const HubView& v, int16_t top) {
         char buf[48], who[28];
         const int16_t by = _tabY - 56;
-        if (!v.winner) {
-            _textC(_cols ? kFontHead : kFontTitle, W / 2,
-                   _cols ? (top + _tabY) / 2 : top + (_tight() ? 100 : 146),
-                   v.orderCount ? "Niemand richtig" : "Niemand hat gedrückt", _c.text);
+        if (_askRound != v.round) _askWho = 0;
+        const bool tight = _tight();
+        const int16_t cy = _cols ? (int16_t)((top + _tabY) / 2 - 24) : top + (tight ? 68 : 100);
+        const int16_t rowY = _cols ? (int16_t)(_tabY - 32) : cy + (tight ? 85 : 122);
+        const uint16_t ask = _askWho ? _askWho : v.winner;
+        const bool right = !_askWho && v.verdictKnown && !v.winnerWrong;
+        // Rated, or nobody left to ask about.
+        const auto done = [&]() {
+            _raceRow(v, right ? v.winner : 0, rowY);
             _colLeft();
+            if (v.judged) {
+                const int16_t bw = _cols ? (int16_t)(W - 2 * kPad) : 160;
+                _cmdButton((int16_t)(W / 2 - bw / 2), by - 48, bw, 40, "Urteil zurück",
+                           Btn::Secondary, _cmd(HubCmd::Kind::VerdictBack));
+            }
             _afterRound(v, by);
-            return;
+        };
+        if (!ask) {
+            _textC(_cols ? kFontHead : kFontTitle, W / 2, _cols ? cy : cy + 10,
+                   v.orderCount ? "Niemand richtig" : "Niemand hat gedrückt", _c.text);
+            return done();
         }
-        const HubDev* d = v.byNumber(v.winner);
+        const HubDev* d = v.byNumber(ask);
         if (d)
             _shortName(*d, who, sizeof(who));
         else
-            snprintf(who, sizeof(who), "Nr. %u", v.winner);
+            snprintf(who, sizeof(who), "Nr. %u", ask);
         // The winner's figure in the ring (#619), the ring green once rated
         // right; in Jetzt groß all of it closer.
         // Querformat: the ring at the left of the right column, the words
-        // beside it, Nein and Ja in the left column.
-        const bool tight = _tight();
+        // beside it, the arrivals below, Nein and Ja in the left column.
         const int16_t fx = _cols ? kPad + 44 : W / 2;
-        int16_t cy = _cols ? (top + _tabY) / 2 : top + (tight ? 70 : 100);
-        const bool right = v.verdictKnown && !v.winnerWrong;
-        _ring(fx, cy, 44, right ? 38 : 42, right ? _c.right : v.winnerWrong ? _c.wrong : _c.text2);
-        _bigFigure(fx, cy, 36, d, v.winner, right ? _c.right : _c.bg);
-        const int16_t tx = fx + 56, tw = W - kPad - tx;
-        if (right) {
-            snprintf(buf, sizeof(buf), "%s richtig", who);
-            if (_cols)
-                _wrap(kFontHead, tx, cy - 4, tw, 24, buf, _c.text);
-            else
-                _textC(kFontHead, W / 2, cy + (tight ? 62 : 82), buf, _c.text);
-            _colLeft();
-            _afterRound(v, by);
-            return;
-        }
-        snprintf(buf, sizeof(buf), "Ist %s richtig?", who);
-        // The ones after the winner, by arrival.
-        char after[64];
-        _raceAfter(v, after, sizeof(after));
-        if (_cols) {
-            const int16_t y = _wrap(kFontHead, tx, cy - 14, tw, 24, buf, _c.text);
-            if (after[0]) _wrap(kFontSmall, tx, y + 2, tw, 17, after, _c.muted);
-            _colLeft();
-        } else {
-            _textC(kFontHead, W / 2, cy + (tight ? 62 : 82), buf, _c.text);
-            _fitText(kFontBody, after, W - 2 * kPad);
-            if (after[0]) _textC(kFontBody, W / 2, cy + (tight ? 84 : 108), after, _c.muted);
-        }
+        const int16_t rr = tight ? 40 : 44;
+        _ring(fx, cy, rr, rr - (right ? 6 : 2),
+              right                              ? _c.right
+              : v.winnerWrong && ask == v.winner ? _c.wrong
+                                                 : _c.text2);
+        _bigFigure(fx, cy, rr - 8, d, ask, right ? _c.right : _c.bg);
+        snprintf(buf, sizeof(buf), right ? "%s richtig" : "Ist %s richtig?", who);
+        if (_cols)
+            _wrap(kFontHead, fx + 56, cy - 4, W - kPad - fx - 56, 24, buf, _c.text);
+        else
+            _textC(kFontHead, W / 2, cy + (tight ? 60 : 82), buf, _c.text);
+        if (right) return done();
+        _raceRow(v, ask, rowY);
+        _colLeft();
         int16_t half = (W - 2 * kPad - 8) / 2;
         const int16_t vy = by - (tight ? 10 : 20), vh = tight ? 58 : 68;
-        _cmdButton(kPad, vy, half, vh, "Nein", Btn::Wrong,
-                   _cmd(HubCmd::Kind::Verdict, 0, v.winner));
+        _cmdButton(kPad, vy, half, vh, "Nein", Btn::Wrong, _cmd(HubCmd::Kind::Verdict, 0, ask));
         _cmdButton(kPad + half + 8, vy, half, vh, "Ja", Btn::Right,
-                   _cmd(HubCmd::Kind::Verdict, 1, v.winner));
+                   _cmd(HubCmd::Kind::Verdict, 1, ask));
         // The design's Nein and Ja before the words, when the card has them
         // and the buttons the room.
         if (_cols) return;
@@ -9687,8 +10117,10 @@ class HubUi {
         int16_t p = bw - 4 > 24 ? 24 : bw - 4;
         if (most && (gh - 16) / most < p) p = (int16_t)((gh - 16) / most);
         if (p < 16) p = bw - 4 >= 16 ? 16 : bw - 4;
-        const bool figures = !v.anonymous && steps <= 10 && p >= 16;
-        const uint16_t places = figures ? (uint16_t)((gh - 16) / p) : 0;
+        const bool figures = !v.anonymous && steps <= 11 && p >= 16;
+        uint16_t places = figures ? (uint16_t)((gh - 16) / p) : 0;
+        // One place alone would only say "+3" again: a bar by its count.
+        if (places < 2 && most > places) places = 0;
         _hline(x, gy + gh, w, _c.line2);
         for (uint8_t s = lo; s <= hi; s++) {
             game::Rgb c = game::scaleDefaultRgb(lo == 0, steps, (uint8_t)(s - lo));
@@ -9714,7 +10146,8 @@ class HubUi {
                 snprintf(buf, sizeof(buf), "%u", n[s]);
                 _textC(kFontLabel, bx + bw / 2, gy + gh - bh - 4, buf, _c.text);
             }
-            if (steps <= 12 || s == lo || s == hi) {
+            // 0 to 10 in Querformat: every second value has the room.
+            if ((steps <= 12 && (bw > 10 || !((s - lo) & 1))) || s == lo || s == hi) {
                 snprintf(buf, sizeof(buf), "%u", s);
                 _textC(kFontSmall, bx + bw / 2, gy + gh + 15, buf, _c.muted);
             }
@@ -11168,7 +11601,7 @@ class HubUi {
                 if (c.ready == PresenterReady::Quiz) return "Nächste Frage";
                 static const char* kOffer[kHubPresetCount] = {
                     "Ja / Nein",  "3 Antworten", "4 Antworten", "Schnellrunde",
-                    "Skala 1–10", "Melden",      "Skala 1–5"};
+                    "Skala 1–10", "Melden",      "Skala 1–5",   "Skala 0–10"};
                 snprintf(buf, sizeof(buf), "%s starten",
                          c.offer < kHubPresetCount ? kOffer[c.offer] : "Runde");
                 return buf;
@@ -11207,6 +11640,8 @@ class HubUi {
                 return "Pause";
             case PresenterDo::Resume:
                 return "Weiter";
+            case PresenterDo::RateBack:
+                return "Urteil zurück";
             default:
                 return "";
         }

@@ -818,13 +818,24 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t set;
     uint8_t preset;
     uint8_t set2;  // kHubSet2*
-    // Since 2026-12-21, for the Pausenblatt of a Tutor-Hub: how the round is
-    // held (holdByte), kHubPause*.
+    // Since 2026-12-21, absent from an older hub. For the Pausenblatt of a
+    // Tutor-Hub: how the round is held (holdByte), kHubPause*.
     uint8_t hold;
     uint8_t pause;
+    // Corrections (#589). Schnellrunde: the verdict on each arrival of order,
+    // two bits each (display::packVerdicts).
+    uint16_t verdicts;
+    // One corrected earlier round as it stands now, each in turn: its id, 0 =
+    // none; its right answers (the low bits) with kHubFixStruck; its verdicts.
+    uint16_t fixRound;
+    uint8_t fixRights;
+    uint16_t fixVerdicts;
 };
-static_assert(sizeof(HubStateMsg) == 144, "HubStateMsg layout");
+static constexpr uint8_t kHubFixStruck = 1 << 7;
 static constexpr size_t kHubStateMinLen = offsetof(HubStateMsg, hold);
+static_assert(kHubStateMinLen == 142 && offsetof(HubStateMsg, verdicts) == 144 &&
+                  sizeof(HubStateMsg) == 151,
+              "HubStateMsg layout");
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;

@@ -322,8 +322,8 @@ examples fill gaps and serve demos.
 | Bediener:in | operator | `operator` | a person who also moves the session on between rounds; holds for one session (#573) |
 | Kind | kid | `kid` | a person marked as a child, so games and the quiz can balance for it; holds for one session (#573) |
 | Bedienen | operating | | the session's setting on the hub: Nur Presenter, Mit Bediener:innen, Alle; who besides the hub and the Presenter-Buzzer moves the session on in „Bereit“ (#573) |
-| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, deleted one by one at the bin after a confirmation, a tap on one is Ergebnis freigeben (owner, 2026-12-16, #622) |
-| Ergebnis freigeben | release a result | `HubCmd::SessionRelease` | a tap on a session in Protokoll: copies its protokoll.csv into the Ergebnisordner; a green check marks it, an amber one says the Protokoll got new rows since; „Zurücknehmen“ deletes the copy (owner, 2026-12-12, #584) |
+| Protokoll | session log | `protokoll.csv`, `HubLog` | what the hub writes for each session on the SD card, a folder in the `sitzungen` of the picked group; also the entry on Sitzung and in a group's sheet and the sheet it opens: the group's saved sessions, each opening its Gespielte Runden, deleted one by one at the bin after a confirmation (owner, 2026-12-16, #622) |
+| Ergebnis freigeben | release a result | `HubCmd::SessionRelease` | below the Gespielte Runden of a saved session: copies its protokoll.csv into the Ergebnisordner; a green check marks it in Protokoll, an amber one says the Protokoll got new rows since; „Freigabe zurücknehmen“ deletes the copy (owner, 2026-12-12, #584) |
 | Auswertung | evaluation sheet | | the sheet behind „So kommst du an die Auswertung“ in Protokoll: how the Protokoll comes about and where a computer finds protokoll.csv (#622) |
 | Ergebnis | result | | what one session produced |
 | Bericht | session report | | the result as slides, web page and table |
@@ -337,7 +337,10 @@ examples fill gaps and serve demos.
 | Lösung | solution | `solution` | what was right in words, as the Auflösung shows it on the Leinwand and the Pult |
 | Zwischenstand, Endstand | standings, final standings | | the points of the Teilnehmende or Teams after a Quizrunde and at the end of a Quiz |
 | Korrigieren | correct | `correction` | changing a right answer, a verdict or the Auflösung afterwards ([Corrections](#corrections)) |
-| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)) |
+| Streichen | strike | `strike` | a round stays in the log and counts nowhere ([Corrections](#corrections)); „Streichen zurücknehmen“ lets it count again |
+| Gestrichen | struck | `struck` | a round after Streichen: its card in Ablauf crossed out by a line, in the log a row „Gestrichen“ |
+| Urteil zurück | take the verdict back | `VerdictBack` | the last Urteil of the running Schnellrunde goes, its player is asked again; on the Presenter-Buzzer Mitte |
+| Gespielte Runden | past rounds | `HubRounds`, `HubLogBook` | the list of the rounds that are over, each opening its result with „Korrigieren“ and „Streichen“: of the running session on a Tutor-Hub and with a laptop (the leading hub has them left of the Jetzt-Marke), of a saved session in Protokoll |
 | Sichtbar, Anonym, Hardware-anonym | visible, hidden, secret | `visible`, `hidden`, `secret` | the anonymity levels ([Anonymity](buzzer-api/anonymity.md)); until 2026-12-15 Verborgen and Geheim (owner, 2026-12-15) |
 
 ## Kit papers

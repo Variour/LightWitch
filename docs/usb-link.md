@@ -53,8 +53,9 @@ do not.
   "Melden" and "Help key"), `"multi"` for a list in `correct` (see
   "Several right answers"), `"pause"` for `game pause` (see "Pause"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
-  `"settings"` and `"poll"` in `caps` (see "`hub` (hub as bridge)"). Every
-  gateway of release 1.0 lists all words but the hub's three; a client
+  `"settings"`, `"poll"` and `"corrections"` in `caps` (see "`hub` (hub as
+  bridge)"). Every
+  gateway of release 1.0 lists all words but the hub's; a client
   checks only those. The reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
@@ -88,6 +89,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | Code | Meaning |
 |---|---|
 | `no_hello` | `game` or `fleet` without a `link hello` |
+| `unknown_round` | `hub correct` or `hub strike` for a round the hub does not have, of another kind or struck (see "`hub` (hub as bridge)") |
 | `unsupported` | `config ap` on a device that runs a fallback AP (every board except the Buzzerboard) |
 | `store_failed` | the WiFi list, the charge target or a Hall calibration could not be saved |
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs, the key is still being measured (`hall-cal`) or a test sound plays (`sound`) |
@@ -530,10 +532,11 @@ carry them out in the console.
 
 | Line | The hub |
 |---|---|
-| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers; `"votes":3` with the preset `votes` |
+| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers; `"votes":3` with the preset `votes`; `"min":0,"max":10` with the preset `scale` |
 | `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
-| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round; `"correct":[1,3]` for several right answers |
-| `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
+| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round; `"correct":[1,3]` for several right answers; `"correct":null`: took the Auflösung back, the round stays closed |
+| `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`); `"verdict":null` took that verdict back, with `"n":0` every one. One player wins a race: with a new `right` the winner before has no verdict; the round's winner is the player rated `right`, else the last one rated `wrong` |
+| `{"ns":"game","ev":"hub","did":"corrected","round":51230,"correct":[1,3],"struck":false,"src":"teacher"}` | corrected an earlier round of the session: how it stands now. A `choice` has `correct` (a slot, a list or `null`), a race `"verdicts":[[7,1],[12,0]]` (number, 1 right or 0 wrong); `struck` true: the round counts nowhere. `src`: `hub`, `teacher` (its Presenter-Buzzer) or `tutor` (a Tutor-Hub). The buzzers show nothing of it |
 | `{"ns":"game","ev":"hub","did":"call","round":51234,"n":7}` | called number 7 on in a `raise` round (`game answering`); `"n":0` for nobody |
 | `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
@@ -553,7 +556,7 @@ Presets of `did start`:
 | `votes`, `answers` 2-4, `votes` 3 | Stimmen verteilen over the answers of `choice` with the same `answers` and colours, 3 votes each (see "Votes rounds") |
 | `buzz` | race on the buzz key (white); never `anonymous` |
 | `raise` | Melden: race on the buzz key with `raise` (see "Melden"); never `anonymous`, no `seconds` |
-| `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
+| `scale`, `min`, `max` | 1-10, 1-5 or 0-10 with Up and Down, in the default colours |
 | `pick`, `count`, `cols` | a pick round over the figures on the hub's card (see "Pick rounds and avatars"); the hub does not count it as a round |
 
 - `seconds`: the hub closes the round after that time and sends `did close`.
@@ -1305,7 +1308,7 @@ in its reply to `link hello` as `caps`; the bridge reports them as
 `{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise","pause"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
 
 Every gateway of release 1.0 lists all these words; a hub adds `hub`,
-`settings` and `poll`. The bridge uses a gateway only when its hello names
+`settings`, `poll` and `corrections`. The bridge uses a gateway only when its hello names
 `ver` 1 or later and every one of these words; it sends `link bye` to any
 other and says hello again after the gateway's next `link boot`.
 
@@ -2121,6 +2124,9 @@ group picked at the hub.
 |---|---|
 | `{"ns":"hub","cmd":"question","id":1,"round":51234,"qid":"z-x-001","question":"…","answers":["…","…","…"],"correct":2,"category":"…","solution":"…"}` | `{"ns":"hub","ev":"question","id":1,"round":51234,"known":false}` |
 | `{"ns":"hub","cmd":"round","id":8,"round":51235,"poll":true}` | `{"ns":"hub","ev":"round","id":8,"round":51235,"poll":true}` |
+| `{"ns":"hub","cmd":"correct","id":9,"round":51230,"correct":[1,3]}` | `{"ns":"hub","ev":"correct","id":9,"round":51230,"correct":[1,3]}` |
+| `{"ns":"hub","cmd":"correct","id":10,"round":51231,"n":7,"verdict":"right"}` | `{"ns":"hub","ev":"correct","id":10,"round":51231,"n":7,"verdict":"right"}` |
+| `{"ns":"hub","cmd":"strike","id":11,"round":51230,"on":true}` | `{"ns":"hub","ev":"strike","id":11,"round":51230,"on":true}` |
 | `{"ns":"hub","cmd":"group","id":2}` | `{"ns":"hub","ev":"group","id":2,"name":"Schule/5A"}` |
 
 - `question`: send it right before or after the `game round` of that round,
@@ -2141,6 +2147,17 @@ group picked at the hub.
   for its own Abstimmung; `"poll":false` takes it back. `round` is the id
   from `game round`. A hub lists `"poll"` in `caps` of its reply to `link
   hello`.
+- `correct` and `strike` (#589, docs/glossary.md, "Corrections") put an
+  earlier round of the session right; the running one changes with `game
+  round`. `correct` takes the right answers of a `choice` (a slot 1-5, a
+  list, or `null` for none), or with `n` the `verdict` on a number that
+  pressed in a race (`right`, `wrong` or `null` to take it back). `strike`
+  with `on` true: the round counts nowhere; false lets it count again. The
+  hub counts its points again and adds a row to the session log, the
+  buzzers show nothing. `unknown_round`: the hub has no such round (it
+  keeps the newest 24 and forgets them on a restart), it is one of another
+  kind, or it is struck. A hub lists `"corrections"` in `caps` of its reply
+  to `link hello`.
 - `group`: the level picked at the hub as a path below `/gruppen` on the
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level

@@ -180,7 +180,8 @@ number that is new in every round, as in the bridge's lines.
    Every field and list of the hub looks the same ([Settings
    menu](#settings-menu)).
 3. "Aktion wählen" in Jetzt opens the tiles Frage, Skala (1 bis 10, 1 bis
-   5) and Hot Button (Schnellrunde, [Melden](#melden)) (owner, 2026-12-19).
+   5, 0 bis 10) and Hot Button (Schnellrunde, [Melden](#melden)) (owner,
+   2026-12-19).
    The tile Frage has three rows, every value open: Antworten 2, 3 or 4 (2
    are up and down, 3 add right, 4 add left), Richtige Antworten 0 or ab 1,
    and Stimmen 1 or 3. Under each choice of Richtige Antworten stands what
@@ -217,10 +218,11 @@ number that is new in every round, as in the bridge's lines.
    too small counts the rest in its last place ("+3") (owner, 2026-12-16).
    Anonymous rounds show the counts every 5 s and only once 3 more answers
    came in. A Skala shows its bars below the ring and the average at the
-   right beside the ring; with up to 10 values the figures of those who
+   right beside the ring; with up to 11 values the figures of those who
    chose a value stand in its bar from the bottom, "+3" in the last place
-   when they do not fit; anonymous rounds and wider scales show bars only
-   (owner, 2026-12-17).
+   when they do not fit; where a bar has room for one figure only, the
+   bars show the counts alone. Anonymous rounds and wider scales show bars
+   only (owner, 2026-12-17).
 5. A Quizfrage asks for its right answers: "Richtige Antwort antippen".
    Its Antwortfelder are buttons, each with an Auswahlkreis at the left;
    while no right answer is tapped the fields carry the amber (frame and
@@ -256,9 +258,14 @@ number that is new in every round, as in the bridge's lines.
    Schnellrunde the hub names the first one with the figure as soon as
    they press ("Löwe war zuerst"; an anonymous round says "Gedrückt!").
    After closing the figure stands in the ring with "Ist Wal
-   richtig?" and the next ones by name ("Danach: Kiesel, Nova"; numbers
-   in an anonymous round); answer with Ja or Nein, and Nein moves to the
-   next fastest (#619).
+   richtig?"; answer with Ja or Nein, and Nein moves to the next fastest
+   (#619). Below stand all who pressed in their order (numbers in an
+   anonymous round), a tick or a cross on each one already rated. A tap on
+   one asks about that one again, so every Urteil can change (#589); one
+   player wins a round. "Urteil zurück" takes the last Urteil back.
+   The settings line holds after the result too: Auflösung An alle shows a
+   result that was only at the hub on the buzzers, Nur am Hub takes it off
+   them.
 6. "Nochmal" starts the same round again; "Weiter" goes back to the
    pause, where "Zuletzt" keeps the last round's result with "Nochmal".
    With a flow in Ablauf, "Weiter" starts its next step instead and names
@@ -333,7 +340,8 @@ rounds mixed.
   opens its sheet ("Karte ändern", "Karte 2 von 4") and replaces it in its
   place. A tap on a past round shows its result with "Nochmal als
   Nächstes" (a Zufallsfrage: "Zufallsfrage als Nächstes"), which plans the
-  same round again as the next card.
+  same round again as the next card, and "Korrigieren" ([Correct a past
+  round](#correct-a-past-round)).
 - The sheet of a card is grey with a grey frame, the tiles' buttons white
   ("… anhängen", "… als Nächstes", "… übernehmen"); the sheet of "Aktion
   wählen" in Jetzt keeps the amber, so a planned card never looks like the
@@ -380,6 +388,28 @@ their numbers and the rounds go on counting. When within a minute after
 the restart no device of the session comes back and no console sends it,
 the hub ends the session and closes its folder in the session log (owner,
 2026-12-08).
+
+### Correct a past round
+
+"Korrigieren" on a past round in Ablauf opens its sheet (#589,
+[glossary](glossary.md#corrections)): what was played, how it went and who
+was right or answered. The hub keeps the newest 24 rounds of the session.
+
+- A round with a right answer: tap the answers that were right, one or
+  more; the result counts along. "Korrigieren" takes them over, with none
+  tapped "Auflösung zurücknehmen".
+- A Schnellrunde: tap a player, then "Ja" or "Nein", or "Urteil zurück".
+  One player wins the round: the winner before has no Urteil any more.
+- "Streichen": the round counts nowhere. Its card stays, crossed out by a
+  line, and so does its row in the log. "Streichen zurücknehmen" lets it
+  count again; correct a struck round after that.
+
+The points count the round again at once, and the [session
+log](#session-log) gets a row. The buzzers show nothing of it: they show
+the round running now. An anonymous round counts in its sums only.
+
+With a laptop and on a Tutor-Hub, Ablauf groß has the button "Gespielte
+Runden", which lists the same rounds.
 
 ### Melden
 
@@ -526,8 +556,10 @@ The last four columns follow the rule for corrections (`docs/glossary.md`,
 "Corrections", #589). "Eintrag" says "Runde" for a round's first row. Each
 later change of its result (another right answer, the Auflösung taken back,
 another verdict, new answers after the round opened again) adds a row
-"Korrektur" with the round's number and the new values; no row is changed
-or deleted. Read the last row of each round. "Geändert" is the time of the correction, "Vorher"
+"Korrektur" with the round's number and the new values, Streichen a row
+"Gestrichen" and taking it back a row "Streichen zurückgenommen"; no row is changed
+or deleted. Read the last row of each round; a round whose last row says
+"Gestrichen" counts nowhere. "Geändert" is the time of the correction, "Vorher"
 the value it replaces (the right answer, or else the result; "keine" when
 there was none), "Quelle" where the result came from: `hub` (the hub's
 screen), `teacher` (its Presenter-Buzzer), `tutor` (a Tutor-Hub), `console` (the
@@ -541,7 +573,14 @@ saved sessions: in Jetzt outside a session for the picked group,
 in a group's sheet for that group. The list shows the group (from the
 zone Jetzt with a pencil to pick another one, and the list follows),
 then the sessions newest first, three a page, with date, mode, people,
-minutes, rounds and the catalog questions each played. Only the bin
+minutes, rounds and the catalog questions each played. A tap on a session
+opens its "Gespielte Runden" (#589): the newest 64 rounds as the log's last
+rows have them. A round opens as in the session ([Correct a past
+round](#correct-a-past-round)): other right answers count again from the
+sums in the log, "Streichen" and "Streichen zurücknehmen" work for every
+round, each adds its row to this protokoll.csv. The log holds no answers of
+single persons, so a saved Schnellrunde shows its result as text and can
+only be struck. A session that starts closes the sheet. Only the bin
 deletes a session, after a confirmation, with its folder and its released
 result; its questions count as not played again. The hub lists the newest 64; the last page names
 the older ones ("Dazu 12 ältere, nur am Laptop."). "So kommst du an die
@@ -911,8 +950,8 @@ through four stages and the centre key (Mitte) goes one stage back:
 |---|---|---|---|---|
 | Bereit | blank (idle round); Ablauf shows "Als Nächstes" | with a flow in Ablauf start "Als Nächstes" (owner, 2026-12-17); else ask the next question, with the hub's time per question, or start the kind of round as the hub's last round ran (anonymous, time) | – | with a flow Right skips "Als Nächstes" to the end of the flow, Left brings back the last one skipped; else another question or kind of round |
 | Offen | the round | as "Runde schließen": close it; a Zufallsfrage resolves; with an answer ticked at the hub, resolve with it; in Melden call on the next hand | take it back: answers lapse, the session log leaves it out, a quiz question stays open; in Melden end the round | in a choice: tick that answer at the hubs, the same again takes it out |
-| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; with answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | open again, answers stay, a time limit starts again | in a choice: that answer is right; with answers ticked tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
-| Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen | in a choice: another answer is right as well, a right one again is right no more; the last one out takes the result back; a Zufallsfrage changes its one |
+| Geschlossen | own answer stays | a quiz question of the catalog: resolve with the catalog's answer; a Schnellrunde waiting for Ja or Nein: nothing; with answers ticked: "Auflösen"; else as "Weiter": the flow's next step, the quiz's next question, else back to Bereit | in a Schnellrunde the last Urteil goes first (#589); else open again, answers stay, a time limit starts again | in a choice: that answer is right; with answers ticked tick it, the same again takes it out; in a Schnellrunde ("Ist Wal richtig?", owner, 2026-12-18) Up is Ja and Down is Nein, as the hub's buttons |
+| Aufgelöst | right and wrong | as "Weiter" | the result goes, back to Geschlossen; in a Schnellrunde the last Urteil | in a choice: another answer is right as well, a right one again is right no more; the last one out takes the result back; a Zufallsfrage changes its one |
 
 A choice here is one with a right answer: an Abstimmung has none, and its
 directions do nothing (owner, 2026-12-17). The keys act as
@@ -1077,6 +1116,7 @@ block the change.
   main hub's session starts, Jetzt shows the main hub's name.
 - These actions go to the main hub, which carries them out as if tapped
   there: Anmeldung, start and close a round, the right answer, the verdict,
+  corrections of earlier rounds ("Gespielte Runden" in Ablauf),
   Weiter and Zurück, the next quiz question and quiz stop, Figuren wählen,
   the device menu (light, park, teacher, …), take a device out or in, the
   mesh analysis, Ausschalten for all and asking anonymous players. An action

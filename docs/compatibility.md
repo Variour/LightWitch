@@ -96,8 +96,8 @@ also send presses, so a game that does not read travel uses them like
 
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
-words without a mark; only hubs name `hub`, `settings` and `poll`, so
-clients check those three. A feature added after 1.0 gets a new word here.
+words without a mark; only hubs name `hub`, `settings`, `poll` and
+`corrections`, so clients check those. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -115,6 +115,7 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `raise` | Melden rounds and `game help` lines | #615 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
+| `corrections` | hubs only: `hub correct` and `hub strike` for an earlier round of the session (after 1.0) | #589 |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
@@ -202,9 +203,31 @@ with frame, field, bytes, minimum length and PR.
 | 44 `FleetStatus` | `wifiTag`: the WiFi list the device stores. 0 none, 1-127 one typed in (a checksum of the names, never of a password), 128-255 the `tag` of a list from a hub ([protocol.md](protocol.md), "WiFi list for every device") | 1 | 36 | #585 |
 | 44 `FleetStatus` | `wifiState`: how its last try to join ended. 0 not tried with this list, 1 connected, 2 no stored network found, 3 refused, 4 found on 5 GHz only (kept free, no firmware reports it yet) | 1 | 36 | #585 |
 | 52 `MeshFleetUp` | the same two, as part of the `FleetStatus` | 2 | 46 | #585 |
+| 66 `HubSync` state | `hold` and `pause`, for the Pausenblatt of a Tutor-Hub | 142-143 | 142 | |
+| 66 `HubSync` state | `verdicts` (the Urteile of the running Schnellrunde, 2 bits per place of its order), `fixRound` (the earlier round corrected last, 0 = none), `fixRights` (its right answers, bit 7: struck), `fixVerdicts` (its Urteile) | 144-150, now 151 | 142 | #589 |
 
 A parent with an older firmware passes a `FleetStatus` on without the added
 fields. The hub then keeps the last values it heard from the device.
+
+### Actions of a Tutor-Hub
+
+`cmd` of a `HubSync` action is a value of `HubCmd::Kind`
+(`src/display/HubView.h`), numbered in the order of that list. A main hub
+drops a value it does not know. New values go behind the last one below 128
+and into this table; 76 is the next free one.
+
+| Value | Name | Travels to the main hub | PR |
+|---|---|---|---|
+| 0-70 | up to `PlanEdit`, as in 1.0 | see `HubSync::forwards` | |
+| 71 | `Pause` | yes | |
+| 72 | `VerdictBack` | yes | #589 |
+| 73 | `PastCorrect` | yes | #589 |
+| 74 | `PastVerdict` | yes | #589 |
+| 75 | `PastStrike` | yes | #589 |
+| 128-255 | a hub's own, such as its WLAN and its SD card | no | |
+
+`HubPreset` 7 is the Skala 0 bis 10 (#587). A main hub of 1.0 does not
+start it for a Tutor-Hub.
 
 ### QuizRaw event kinds
 

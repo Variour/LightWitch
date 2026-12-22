@@ -4,12 +4,12 @@ import { ready, scriptedReady } from './helpers.js';
 
 const COMMANDS = [
   'hello', 'state.get', 'session.open', 'session.set', 'session.end', 'player.admit', 'player.set', 'player.release',
-  'round.start', 'round.set', 'show', 'sound.play', 'direct.set', 'device.set', 'device.do', 'network.offer', 'network.pair',
+  'round.start', 'round.set', 'round.correct', 'round.strike', 'show', 'sound.play', 'direct.set', 'device.set', 'device.do', 'network.offer', 'network.pair',
   'mesh.test', 'hub.question', 'hub.round', 'hub.settings', 'breakout.set', 'breakout.end', 'breakout.report',
   'sim.add', 'sim.key', 'sim.pose', 'sim.power', 'sim.crowd', 'sim.list',
 ];
 
-test('API 1.0: 30 commands, the commands of API 0 are gone', async () => {
+test('API 1.0: 32 commands, the commands of API 0 are gone', async () => {
   const t = await ready({ named: 1, anonymous: 0 });
   assert.deepEqual(Object.keys(t.bridge.host.commands).sort(), [...COMMANDS].sort());
   const old = ['control.take', 'session.close', 'session.anonymity', 'round.end', 'round.open', 'round.reveal', 'scene.set', 'effect.play', 'direct.begin', 'direct.leds', 'fleet.off', 'gateway.config', 'network.status', 'sim.press', 'sim.turn'];

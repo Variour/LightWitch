@@ -468,6 +468,39 @@ class Hub:
         """
         return self.start_round("pick", count=count, cols=cols, **opts)
 
+    def correct_round(
+        self, round: int, correct: int | str | list[int | str] | None
+    ) -> dict[str, Any]:
+        """Correct the right answers of an earlier round (``round.correct``).
+
+        ``round`` is its id, ``correct`` as for :meth:`Round.reveal`, None
+        for no right answer. :meth:`Round.reveal` does it for the running
+        round. Returns how the round stands: ``round``, ``correct``,
+        ``struck``.
+        """
+        return self.cmd("round.correct", {"round": round, "correct": correct})
+
+    def correct_verdict(
+        self, round: int, player: int, verdict: str | None
+    ) -> dict[str, Any]:
+        """Correct the verdict on one player of an earlier buzz round.
+
+        ``verdict`` is ``right``, ``wrong`` or None to take it back. One
+        player wins a round: a new ``right`` leaves the winner before without
+        a verdict. Returns how the round stands: ``round``, ``verdicts``,
+        ``struck``.
+        """
+        return self.cmd(
+            "round.correct", {"round": round, "player": player, "verdict": verdict}
+        )
+
+    def strike_round(self, round: int, on: bool = True) -> dict[str, Any]:
+        """Strike an earlier round, so it counts nowhere (``round.strike``).
+
+        ``on=False`` lets it count again. Returns how the round stands.
+        """
+        return self.cmd("round.strike", {"round": round, "on": on})
+
     # ── Light and sound ──────────────────────────────────────────────────────
     def show(self, **args: Any) -> Any:
         """Show something on the buzzers' LEDs (``show``), one form at a time.

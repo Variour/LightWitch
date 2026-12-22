@@ -50,6 +50,11 @@ going `down` acts as a press. In [direct mode](direct.md) every edge is an
 80 ms later, up, and the virtual buzzer runs its beat, hold, tilt and
 counting on the bridge's clock like the firmware.
 
+The simulated gateway is no hub: it keeps no session log, and
+[`round.correct`](commands.md#roundcorrect) and
+[`round.strike`](commands.md#roundstrike) act in the bridge alone, with the
+same reply and event.
+
 Every admitted virtual buzzer reports its status every 10 s, so players stay
 `online`. The simulated gateway takes every command of the API, its
 sessions are green (`color`), it checks every line like the firmware and

@@ -34,6 +34,7 @@ enum class PresenterDo : uint8_t {
     Change,     // resolved: that answer right instead, the right one again takes it back
     RateRight,  // Schnellrunde: the one asked is right (Ja)
     RateWrong,  // Schnellrunde: the one asked is wrong (Nein), the next fastest's turn
+    RateBack,   // Schnellrunde: the last Urteil goes, its player is asked again (#589)
     // With a console the held keys are the console's (usb-link.md,
     // "Presenter-Buzzer"); the hub leaves the presses alone.
     Next,  // the console's next step
@@ -70,6 +71,7 @@ struct PresenterCtx {
     bool catalog = false;  // the Zufallsfrage asked from the catalog
     bool pending = false;  // the round waits to start
     bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
+    bool judged = false;   // Schnellrunde: an Urteil was given
     uint16_t keyMask = 0;  // the round's answer keys (game::Key bits)
     bool paused = false;   // the session pauses: only Buzz acts, it ends the pause
 };
@@ -103,7 +105,9 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             if (k == Key::Enter) return c.raise ? PresenterDo::Close : PresenterDo::Withdraw;
             return answer && !c.catalog && !c.pending ? PresenterDo::Mark : PresenterDo::None;
         case PresenterStage::Closed:
-            if (k == Key::Enter) return PresenterDo::Reopen;
+            // Mitte goes one step back: a Schnellrunde's last Urteil, then
+            // the round opens again.
+            if (k == Key::Enter) return c.judged ? PresenterDo::RateBack : PresenterDo::Reopen;
             // Schnellrunde (owner, 2026-12-18): Oben Ja, Unten Nein, as the
             // hub's buttons; the hub has no amber button then.
             if (c.judge)
@@ -120,7 +124,7 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             return answer ? PresenterDo::SetRight : PresenterDo::None;
         case PresenterStage::Resolved:
             if (k == Key::Buzz) return PresenterDo::Weiter;
-            if (k == Key::Enter) return PresenterDo::Unresolve;
+            if (k == Key::Enter) return c.judged ? PresenterDo::RateBack : PresenterDo::Unresolve;
             return answer ? PresenterDo::Change : PresenterDo::None;
     }
     return PresenterDo::None;

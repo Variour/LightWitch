@@ -184,6 +184,8 @@ enum class HubOperate : uint8_t { Teacher = 0, Operators = 1, All = 2 };
 // program on the cable, the hub's screen, its Presenter-Buzzer or a Tutor-Hub.
 enum class HubSrc : uint8_t { Program = 0, Hub = 1, Teacher = 2, Tutor = 3 };
 
+struct PastRound;  // HubRounds.h
+
 // What the hub display shows, filled each refresh from the bridge, the
 // device registry, the hub's game controller and the pairing state.
 // Counts and numbers only: no round content (questions, answers as text)
@@ -277,6 +279,10 @@ struct HubView {
     uint16_t winner = 0;
     bool winnerWrong = false;
     bool verdictKnown = false;  // race: winner was rated right
+    // Schnellrunde: the Urteil on each arrival in order, a Verdict
+    // (HubRounds.h); judged: one can be taken back.
+    uint8_t verdicts[kOrder] = {};
+    bool judged = false;
     // As the round has it: a choice's right key value 1-5 (a mask with the
     // bridge's multi), a rainbow scale's step 1-21, 0 = none.
     uint8_t correct = 0;
@@ -516,6 +522,29 @@ struct HubView {
     // The hub
     uint32_t fw = 0;
 
+    // The rounds of the session that are over, the oldest first, with the
+    // one in Jetzt once it closed (HubRounds); pastGen changes with the list.
+    const PastRound* past = nullptr;
+    uint8_t pastCount = 0;
+    uint16_t pastGen = 0;
+    // The rounds of the saved session opened in Protokoll (HubLogBook,
+    // HubCmd LogOpen): savedAt its index in sessName, -1 = none open;
+    // savedMore: it has more rounds than the hub lists.
+    const PastRound* saved = nullptr;
+    uint8_t savedCount = 0;
+    uint16_t savedGen = 0;
+    int16_t savedAt = -1;
+    bool savedMore = false;
+    // Several hubs: one corrected round with how it stands now, each in turn
+    // (HubRounds::fillFix); fixGen changes with every correction.
+    struct RoundFix {
+        uint16_t round = 0;  // 0 = none
+        uint8_t rights = 0;
+        bool struck = false;
+        uint16_t verdicts = 0;  // packVerdicts
+    } fix;
+    uint8_t fixGen = 0;
+
     // Several hubs (owner, 2026-12-08; HubSync.h, docs/hub.md "Several hubs")
     char selfName[16] = {};    // this hub's name (display/HubName.h)
     uint8_t role = 0;          // game::kHubRoleMain | game::kHubRoleTutor
@@ -591,6 +620,8 @@ struct HubView {
         countdownMs = remainingMs = 0;
         answered = answeredAway = answering = winner = 0;
         winnerWrong = verdictKnown = false;
+        memset(verdicts, 0, sizeof(verdicts));
+        judged = false;
         correct = 0;
         rights = marks = 0;
         multi = false;
@@ -865,6 +896,14 @@ struct HubCmd {
         PlanEdit,
         // Pause of the session (owner, 2026-12-21): a: 1 starts it, 0 Weiter.
         Pause,
+        // Corrections (#589). Schnellrunde: the last Urteil goes.
+        VerdictBack,
+        // An earlier round of the session, b: its id. Its right answers: a:
+        // the mask as HubView::rights, 0 = none.
+        PastCorrect,
+        // a: a Verdict; mac[0], mac[1]: the number rated (low, high byte)
+        PastVerdict,
+        PastStrike,  // a: 1 Streichen, 0 takes it back
         // From 128: each hub's own, never on the radio.
         // The WiFi for updates (#585): a: WlanAct, b: its argument.
         Wlan = 128,
@@ -875,6 +914,11 @@ struct HubCmd {
         // the released copy back
         SessionRelease,
         NetGiveAll,  // Netz verlassen for every device in reach, outside a session
+        // Protokoll: the rounds of a saved session. a: HubView::sessSerial,
+        // b: its index.
+        LogOpen,
+        LogCorrect,  // a: the right answers as a mask; b: index in HubView::saved
+        LogStrike,   // a: 1 Streichen, 0 takes it back; b: index in HubView::saved
     };
     Kind kind = Kind::None;
     uint8_t mac[6] = {};
@@ -894,9 +938,12 @@ enum class HubPreset : uint8_t {
     Race = 3,
     Scale = 4,
     Raise = 5,
-    Scale5 = 6  // Skala 1 bis 5 (owner, 2026-12-15)
+    Scale5 = 6,  // Skala 1 bis 5 (owner, 2026-12-15)
+    // Skala 0 bis 10 (#587). The last one kHubSet2Offer has room for; a hub
+    // before it takes no round with it.
+    Scale0 = 7
 };
-static constexpr uint8_t kHubPresetCount = 7;
+static constexpr uint8_t kHubPresetCount = 8;
 static constexpr uint8_t kHubAnonymous = 0x80;  // HubCmd RoundStart: an anonymous round
 // HubCmd RoundStart: a Quizfrage, the hub asks for the right answer (else
 // an Abstimmung).
@@ -914,6 +961,13 @@ static constexpr uint8_t kHubPresetMask = 0x0F;
 static constexpr uint8_t kHubPlanRandom = 0xFF;
 // The round times of the settings line (HubView::timeIdx), in seconds.
 static constexpr uint8_t kHubTimes[4] = {0, 15, 30, 60};
+
+inline bool hubIsScale(HubPreset p) {
+    return p == HubPreset::Scale || p == HubPreset::Scale5 || p == HubPreset::Scale0;
+}
+// The ends of a Skala of the hub.
+inline uint8_t hubScaleMin(HubPreset p) { return p == HubPreset::Scale0 ? 0 : 1; }
+inline uint8_t hubScaleMax(HubPreset p) { return p == HubPreset::Scale5 ? 5 : 10; }
 
 // Operations on one device (fleet::Op values, src/fleet/FleetFrames.h).
 enum class HubDevOp : uint8_t {
