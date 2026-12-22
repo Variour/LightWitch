@@ -378,6 +378,11 @@ void tutors() {
     assert(r.cmd("text", "\"key\":5,\"question\":\"A\",\"answers\":[]"));
     assert(r.l().state == HubCards::Text::None);
     assert(r.desk().tutorText().key == 5 && r.desk().tutorTextNo() == 1);
+    // Sent again for a new question it goes there too, another card's does not.
+    assert(r.cmd("text", "\"key\":5,\"question\":\"B\",\"answers\":[]"));
+    assert(r.desk().tutorTextNo() == 2 && strcmp(r.desk().tutorText().question, "B") == 0);
+    assert(r.cmd("text", "\"key\":4,\"question\":\"C\",\"answers\":[]"));
+    assert(r.desk().tutorTextNo() == 2 && r.l().state == HubCards::Text::None);
 }
 
 }  // namespace

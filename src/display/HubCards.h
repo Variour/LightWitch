@@ -392,17 +392,19 @@ class CardsDesk : public CardsBoard {
             return;
         }
     }
-    // `hub text`: for the hubs that opened this card.
+    // `hub text`: for the hubs that opened this card. The client also sends it
+    // unasked, when an opened card holds another question.
     void text(const CardText& t) {
         _textCame(t);
+        bool tutor = _tutorText.key == t.key;
         for (Tap& s : _taps) {
             if (!s.seq || s.tap.act != CardDo::Open || s.tap.key != t.key) continue;
-            if (s.from) {
-                _tutorText = t;
-                _tutorTextNo++;
-            }
+            if (s.from) tutor = true;
             s = Tap{};
         }
+        if (!tutor) return;
+        _tutorText = t;
+        _tutorTextNo++;
     }
 
     void tick(uint32_t now) {

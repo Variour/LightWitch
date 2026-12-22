@@ -539,7 +539,9 @@ the card at the hub ([`hub.action`](events.md#hubaction) `flow` with `do`
 card without a question. The command has no field for the solution. The
 bridge cuts the question to 203 bytes and each answer to 83, then the
 longest text until the line fits 512 bytes. The hub shows the text on the
-open card only and forgets it when the card is closed. Reply: `{shown}`.
+open card only and forgets it when the card is closed. Send it again when an
+opened card gets another question and its title and line stay the same: every
+hub that has the card open takes the new text. Reply: `{shown}`.
 
 ## Breakouts
 

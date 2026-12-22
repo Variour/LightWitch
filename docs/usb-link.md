@@ -2372,7 +2372,8 @@ lists `"flow"` in `caps` of its reply to `link hello`.
   hub leaves out a word it does not know. `category` and `style` are places in
   their list, `styles` the places this question can take.
 - `text`: the question (0-203 bytes) and up to 5 answers (0-83 bytes each) of
-  a card someone opened. Leave the solution out.
+  a card someone opened. Leave the solution out. Send it again when the card
+  gets another question and its `card` line stays the same.
 - Send lines that belong together in one go, `flow` first, then `choices`,
   then `card`. The hub draws once they are all in.
 - A tap arrives as an event without `id`:

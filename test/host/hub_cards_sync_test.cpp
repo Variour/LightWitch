@@ -305,6 +305,11 @@ void text() {
     p.run(400);
     assert(l.state == HubCards::Text::Here && strcmp(l.text.question, "Neu?") == 0);
     assert(l.text.count == 2 && strcmp(l.text.answers[1], "Nein") == 0 && !l.text.answers[2][0]);
+    // The client sends another question under the same card line unasked.
+    p.client.text(6, "Anders?", {"Eins", "Zwei", "Drei"});
+    p.run(400);
+    assert(l.state == HubCards::Text::Here && strcmp(l.text.question, "Anders?") == 0);
+    assert(l.text.count == 3 && strcmp(l.text.answers[2], "Drei") == 0);
     // The card left.
     assert(p.tap(CardDo::Open, 7));
     p.client.order({1, 2, 3}, 3, "Diese Karte ist weg.");
