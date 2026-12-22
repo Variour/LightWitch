@@ -25,6 +25,7 @@ struct PastRound {
     bool anonymous;  // at least one player played it anonymously
     bool struck;     // Gestrichen: it counts nowhere
     bool fixed;      // its result was corrected after the next round started
+    bool feedback;   // no round: the counts of the Feedback-Buzzers, a saved one's
     bool told;       // corrected or struck at least once: Tutor-Hubs hear of it
     uint8_t keys;    // choice: its answers, bit v - 1 for the value v
     uint8_t rights;  // choice: the right ones, 0 = not resolved

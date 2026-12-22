@@ -144,6 +144,72 @@ class HubLog {
         return true;
     }
 
+    // The counts of the Feedback-Buzzers (docs/room-games.md) as an entry of
+    // their own among the sessions of the picked group: "2026-12-06 1432
+    // Feedback, 14 Rückmeldungen", also beside a running session. start: UTC,
+    // 0 = unknown. False: not on the card.
+    bool feedback(uint32_t start, const uint16_t counts[3], uint8_t colors) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs) return false;
+        char head[24], name[80], dir[sizeof(_dir)], path[sizeof(dir) + sizeof(name) + 16];
+        const uint32_t sum = (uint32_t)counts[0] + counts[1] + counts[2];
+        const bool clock = _clockKnown();
+        const uint32_t end = clock ? (uint32_t)time(nullptr) : 0;
+        if (!start) start = end;
+        if (start) {
+            const time_t t = (time_t)start;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            strftime(head, sizeof(head), "%Y-%m-%d %H%M", &tm);
+        } else {
+            snprintf(head, sizeof(head), "Ohne Datum %04u", ++_seq);
+            Preferences p;
+            if (p.begin(kNvs, false)) {
+                p.putUShort("seq", _seq);
+                p.end();
+            }
+        }
+        const size_t len =
+            (size_t)snprintf(name, sizeof(name), "%s Feedback, %lu %s", head, (unsigned long)sum,
+                             sum == 1 ? "Rückmeldung" : "Rückmeldungen");
+        HubGroups::dirOf(_groups ? _groups->current() : "", dir, sizeof(dir));
+        strlcat(dir, "/sitzungen", sizeof(dir));
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        for (uint8_t n = 2; fs->exists(path) && n < 100; n++) {
+            snprintf(name + len, sizeof(name) - len, " (%u)", n);
+            snprintf(path, sizeof(path), "%s/%s", dir, name);
+        }
+        store::sessionFile(dir, name, store::kLog, path, sizeof(path));
+        HubGroups::makeDirs(*fs, path);
+        char buf[16] = "";
+        if (clock) {
+            struct tm t;
+            TimeSync::getLocalTime(t);
+            strftime(buf, sizeof(buf), "%H:%M:%S", &t);
+        }
+        _len = 0;
+        _line[0] = 0;
+        _raw("\xEF\xBB\xBF");
+        _raw(kLogHead);
+        _len += feedbackRow(_line + _len, sizeof(_line) - _len, buf, end > start ? end - start : 0,
+                            counts, colors);
+        File f = fs->open(path, FILE_WRITE);
+        if (!f) {
+            Logger::w("[log] %s not writable", path);
+            return false;
+        }
+        const size_t wrote = f.write((const uint8_t*)_line, _len);
+        f.close();
+        if (wrote != _len) {
+            // Nothing half written stays: the next try makes it anew.
+            fs->remove(path);
+            Logger::w("[log] %s: short write", path);
+            return false;
+        }
+        Logger::i("[log] feedback saved: %s", name);
+        return true;
+    }
+
     // The session that ended last, for "Sitzung beendet" (HubEnd).
     const LogEnd& ended() const { return _ended; }
 
@@ -732,10 +798,7 @@ class HubLog {
         _line[0] = 0;
         if (fresh) {
             _raw("\xEF\xBB\xBF");  // UTF-8 mark for spreadsheet programs
-            _raw(
-                "Uhrzeit;Minute;Runde;Art;Anonym;Anwesend;Abgegeben;Ergebnis;Richtig;"
-                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung;Eintrag;"
-                "Geändert;Vorher;Quelle\r\n");
+            _raw(kLogHead);
         }
         const Rec& r = _rec;
         char buf[400];

@@ -221,6 +221,14 @@ void words() {
                           what, sizeof(what));
     assert(strlen(when) == 7 && strlen(what) == 7);
 
+    // The Feedback-Buzzers' counts (docs/room-games.md).
+    {
+        char w[32], h[80];
+        HubSessionText::label("2026-12-22 1418 Feedback, 14 Rückmeldungen", w, sizeof(w), h,
+                              sizeof(h));
+        assert(!strcmp(w, "22.12.2026, 14:18") && !strcmp(h, "Feedback, 14 Rückmeldungen"));
+    }
+
     char t[24];
     auto min = [&](uint32_t s) {
         HubSessionText::duration(s, t, sizeof(t));

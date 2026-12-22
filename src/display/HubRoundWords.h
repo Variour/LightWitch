@@ -58,6 +58,7 @@ inline void pastKind(const PastRound& p, char* out, size_t cap) {
                            : "Abstimmung";
             break;
         default:
+            if (p.feedback) s = "Feedback";
             break;
     }
     snprintf(out, cap, "%s", s);
@@ -65,12 +66,16 @@ inline void pastKind(const PastRound& p, char* out, size_t cap) {
 
 // How it went with rights as its right answers: "6 von 9 richtig",
 // "Ø 6,4 bei 8 Antworten", "8 Antworten". A Schnellrunde has its winner
-// instead (pastWinner), a saved one its text.
+// instead (pastWinner), a saved one its text; Feedback its counts.
 inline void pastResult(const PastRound& p, uint8_t rights, char* out, size_t cap) {
     if (p.type == game::RoundType::Choice && rights) {
         PastRound r = p;
         r.rights = rights;
         snprintf(out, cap, "%u von %u richtig", r.rightCount(), p.of);
+        return;
+    }
+    if (p.feedback) {
+        snprintf(out, cap, "%s", p.text);
         return;
     }
     char answers[24];
