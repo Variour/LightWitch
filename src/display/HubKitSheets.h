@@ -67,6 +67,12 @@ inline void HubUi::_wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, 
         x = (int16_t)(x + tw + 12), w = (int16_t)(w - tw - 12);
     else
         h = (int16_t)(h - (end - y)), y = end;
+    _wakePics(v, x, y, w, h);
+}
+
+// The pictures alone.
+inline void HubUi::_wakePics(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h) {
+    constexpr float kW = 65.2f, kH = 118.2f, kHalf = 62;
     const uint8_t boards = v.knownBoards ? v.knownBoards : HubKnown::kRev1 | HubKnown::kRev2;
     const uint8_t n = boards == (HubKnown::kRev1 | HubKnown::kRev2) ? 2 : 1;
     const int16_t caption = 20, cw = (int16_t)(w / n), shaft = h < 120 ? 0 : 9,

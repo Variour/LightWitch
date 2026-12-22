@@ -12403,6 +12403,7 @@ class HubUi {
     bool _diagRun = false;
     static uint16_t _nearCount(const HubView& v, uint16_t& buzzers);
     void _wakePic(int16_t x, int16_t y, float k, bool rev2, int16_t shaft);
+    void _wakePics(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
     void _wakeHelp(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
     void _drawNoBuzzer(const HubView& v);
     void _sleepFeed(const HubView& v);
@@ -12790,9 +12791,16 @@ class HubUi {
             _textC(kFontBody, W / 2, kBodyY + 160, "Folge wird erstellt …", _c.muted);
             return;
         }
+        // The buzzer with the first key lit (#591): beside the steps in
+        // Querformat, else in the room under the notes.
+        const bool wide = W > HubBoard::kWidth;
         const int16_t s = 40, gap = 8;
         int16_t total = v.pairLen * s + (v.pairLen - 1) * gap;
-        int16_t x0 = (W - total) / 2, y = kBodyY + 104;
+        int16_t x0 = wide ? kPad : (W - total) / 2, y = kBodyY + 104;
+        if (!v.pairDone && wide)
+            _buzzerPic(W - kPad - 96, kBodyY + 52, 1.2f, 1u << 4, false);
+        else if (!v.pairDone)
+            _buzzerPic((int16_t)(W / 2 - 29), kBodyY + 244, 0.9f, 1u << 4, false);
         for (uint8_t i = 0; i < v.pairLen; i++) {
             uint8_t look = v.pairDone || i < v.pairBest ? 2 : i == v.pairBest ? 1 : 0;
             _seqKey(x0 + i * (s + gap), y, s, v.pairSeq[i], look);
@@ -13447,25 +13455,34 @@ class HubUi {
         const char* name = v.joinName[0] ? v.joinName : "Das Gerät";
         switch (v.joinPhase) {
             case 2: {
-                // Showing: Mitte (X), then the four directions.
+                // Showing: Mitte (X), then the four directions. The buzzer
+                // beside the words with the first key lit (#591); in
+                // Querformat the directions beside it too.
+                const bool side = W > HubBoard::kWidth;
+                const float k = side ? 1.15f : 1.05f;
+                const int16_t px = kPad + 4, py = kBodyY + 50, wx = (int16_t)(px + 66 * k + 18),
+                              ty = side ? kBodyY + 64 : kBodyY + 84;
+                _buzzerPic(px, py, k, 1u << 4, false);
                 snprintf(buf, sizeof(buf), "%s gefunden", name);
-                _textL(kFontHead, kPad, kBodyY + 72, buf, _c.text);
-                int16_t tx = kPad + _textL(kFontBody, kPad, kBodyY + 100, "Am Gerät ", _c.text2);
-                tx += _mitteText(kFontBody, tx, kBodyY + 100, _c.text2);
-                _textL(kFontBody, tx, kBodyY + 100, " drücken,", _c.text2);
-                _textL(kFontBody, kPad, kBodyY + 120, "dann diese Richtungen:", _c.text2);
+                _fitText(kFontHead, buf, W - kPad - wx);
+                _textL(kFontHead, wx, ty, buf, _c.text);
+                int16_t tx = wx + _textL(kFontBody, wx, ty + 26, "Am Gerät ", _c.text2);
+                tx += _mitteText(kFontBody, tx, ty + 26, _c.text2);
+                if (side) {
+                    _textL(kFontBody, tx, ty + 26, " drücken, dann:", _c.text2);
+                } else {
+                    _textL(kFontBody, wx, ty + 47, "drücken, dann diese", _c.text2);
+                    _textL(kFontBody, wx, ty + 68, "Richtungen:", _c.text2);
+                }
                 static const game::Key kDir[4] = {game::Key::Up, game::Key::Right, game::Key::Down,
                                                   game::Key::Left};
-                // In Querformat the keys at the left, the note beside them.
-                const bool side = W > HubBoard::kWidth;
                 const int16_t s = 52, gap = 12, keys = 4 * s + 3 * gap,
-                              x0 = side ? kPad : (W - keys) / 2, y = kBodyY + 140,
-                              nx = side ? (int16_t)(kPad + keys + 16) : kPad;
+                              x0 = side ? wx : (W - keys) / 2, y = kBodyY + (side ? 104 : 192),
+                              nx = side ? wx : kPad;
                 for (uint8_t i = 0; i < 4; i++)
                     _seqKey(x0 + i * (s + gap), y, s, (uint8_t)kDir[v.joinDirs[i] & 3], 0);
-                _wrap(kFontSmall, nx, side ? y + 14 : y + s + 32, (int16_t)(W - kPad - nx), 17,
-                      "Danach bekommt es den Netzschlüssel und meldet sich. Zeit dafür: 90 s.",
-                      _c.muted);
+                _wrap(kFontSmall, nx, y + s + 26, (int16_t)(W - kPad - nx), 17,
+                      "Danach meldet es sich. Zeit dafür: 90 s.", _c.muted);
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
                 return;
@@ -13496,10 +13513,20 @@ class HubUi {
                 // Searching (or the start is on its way).
                 _disc(kPad + 6, kBodyY + 66, 5, _c.accent);
                 _textL(kFontHead, kPad + 18, kBodyY + 72, "Sucht ein neues Gerät", _c.text);
-                _wrap(kFontBody, kPad, kBodyY + 104, W - 2 * kPad, 22,
-                      "Das Gerät einschalten und in die Nähe des Hubs legen. Der Hub nimmt das "
-                      "erste ohne Netzschlüssel, das sich meldet. Die Suche läuft 60 s.",
-                      _c.text2);
+                {
+                    // Which key switches it on (#591), beside the words in
+                    // Querformat.
+                    const bool side = W > HubBoard::kWidth;
+                    const int16_t tw = side ? 236 : (int16_t)(W - 2 * kPad);
+                    const int16_t y =
+                        _wrap(kFontBody, kPad, kBodyY + (side ? 98 : 100), tw, side ? 21 : 22,
+                              "Schalt das Gerät ein und leg es zum Hub. Der Hub nimmt das erste "
+                              "ohne Netzschlüssel, das sich meldet. Die Suche läuft 60 s.",
+                              _c.text2);
+                    const int16_t x = side ? (int16_t)(kPad + tw + 12) : kPad,
+                                  top = side ? kBodyY + 46 : (int16_t)(y - 8);
+                    _wakePics(v, x, top, (int16_t)(W - kPad - x), (int16_t)(by - 8 - top));
+                }
                 _cmdButton(kPad, by, W - 2 * kPad, 48, "Abbrechen", Btn::Secondary,
                            _cmd(HubCmd::Kind::JoinStop));
                 return;
