@@ -1897,10 +1897,16 @@ on `brightness`, `volume` and `op`.
   reconnects after the bridge's restart. While its own update runs a
   device starts no session (`game session` answers `updating`) and takes
   no invite. Without
-  a GitHub token each device makes one GitHub API call per update and
-  downloads the files from the release's public download URLs. A new
-  firmware counts as installed once it has run for 20 s: leave the devices
-  on for that long after their restart.
+  a GitHub token a Buzzerboard or hub reads the version from the release's
+  `version.txt` and makes a GitHub API call only for a release without that
+  file; a lamp makes one call per update. All of them download the files from
+  the release's public download URLs. A new
+  firmware counts as installed once it has run for 20 s, on a Buzzerboard or
+  hub also with its radio up and the keys, the Hall keys, the display and the
+  touch controller working that worked before the update; after 60 s without
+  one of them the device goes back to its previous firmware
+  (`rolled_back`). WiFi, the SD card, a hub in reach and the battery level
+  play no part. Leave the devices on for a minute after their restart.
 
   The Buzzerboard LEDs show the update:
   - from the command on: one ring LED runs round in blue, the status dot is

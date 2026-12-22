@@ -235,6 +235,11 @@ class HubUi {
     // Colours, symbols and figures from the SD card; the UI task loads them.
     void setLook(HubLook* l) { _look = l; }
 
+    // For the trial of a new firmware (main.cpp): a frame went out to the
+    // display, and the touch controller answers.
+    bool drew() const { return _drew; }
+    bool touches() const { return _board.touchOk(); }
+
     // Starts the input and UI tasks; after setMesh() and setLook().
     bool start() {
         if (!_ok || _started) return _started;
@@ -934,6 +939,7 @@ class HubUi {
     // Written by the tasks, logged by the loop (logStats).
     volatile uint32_t _tapSeq = 0, _outsideSeq = 0;
     volatile uint16_t _tapX = 0, _tapY = 0, _outsideX = 0, _outsideY = 0;
+    volatile bool _drew = false;
     volatile uint16_t _statFrames = 0, _statDrawMax = 0, _statPushMax = 0, _statResent = 0;
     volatile uint32_t _statDrawSum = 0, _statPushSum = 0;
     volatile uint16_t _statLags = 0, _statLagMax = 0, _statTapMax = 0, _statAckMax = 0;
@@ -1343,6 +1349,7 @@ class HubUi {
         uint32_t t2 = millis();
         _refreshRows(t2);
         xSemaphoreGive(_frameLock);
+        _drew = true;
         _statFrames = (uint16_t)(_statFrames + 1);
         _statDrawSum = _statDrawSum + (t1 - t0);
         _statPushSum = _statPushSum + (t2 - t1);

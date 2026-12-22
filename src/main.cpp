@@ -62,6 +62,7 @@
 #include "mesh/MeshLink.h"
 #include "mesh/MeshRoute.h"
 #include "mesh/MeshTestRender.h"
+#include "update/Trial.h"
 #ifdef BOARD_BUZZERBOARD
 #include "sound/SoundPlayer.h"
 #endif
@@ -874,14 +875,21 @@ static void setupOta() {
 
 // ── Update trial ──────────────────────────────────────────────────────────────
 // A firmware written by an update (GitHub, SD card, ArduinoOTA) runs on trial
-// until it has run for UPDATE_TRIAL_MS; the bootloader starts the previous
-// firmware again after a restart during the trial (rollback, enabled in the
-// Arduino core's sdkconfig). The core would otherwise confirm the new
-// firmware before setup(); verifyRollbackLater() leaves that to
-// tickUpdateTrial().
+// until it has run for UPDATE_TRIAL_MS, in the game builds until the radio,
+// the keys and the hub's display work too (src/update/Trial.h); the
+// bootloader starts the previous firmware again after a restart during the
+// trial (rollback, enabled in the Arduino core's sdkconfig). The core would
+// otherwise confirm the new firmware before setup(); verifyRollbackLater()
+// leaves that to tickUpdateTrial().
 static constexpr uint32_t UPDATE_TRIAL_MS = 20000;
 static bool _updateOnTrial = false;
 static bool _updateRolledBack = false;  // the last new firmware restarted during its trial
+#if FEATURE_GAME
+static upd::Trial _updateTrial;
+static bool _updateTrialOver = false;
+static uint8_t _updateParts = 0xFF;  // NVS "upd"/"parts", 0xFF = not stored yet
+static_assert(UPDATE_TRIAL_MS == upd::Trial::kMinMs, "one trial time");
+#endif
 
 extern "C" bool verifyRollbackLater() { return true; }
 
@@ -903,6 +911,9 @@ static void beginUpdateTrial() {
             _updateRolledBack = true;
             p.remove("trial");
         }
+#if FEATURE_GAME
+        _updateParts = p.getUChar("parts", 0xFF);
+#endif
         p.end();
     }
     // The PR build that was rolled back counts as not installed, so the next
@@ -941,7 +952,57 @@ static void tlsMemoryInPsram() {
 #endif
 }
 
+#if FEATURE_GAME
+// The parts of this device that answer now (upd::Part).
+static uint8_t updateParts() {
+    uint8_t p = 0;
+    if (mesh.ready()) p |= upd::kPartRadio;
+    // Asks the bus: only until they answered once.
+    if (!(_updateTrial.seen() & upd::kPartKeys) && buttonManager.readable()) p |= upd::kPartKeys;
+#ifdef BOARD_BUZZERBOARD
+    if (hallKeys.count() > 0) p |= upd::kPartHall;
+#endif
+#if FEATURE_DISPLAY
+    if (hubUi.drew()) p |= upd::kPartScreen;
+    if (hubUi.touches()) p |= upd::kPartTouch;
+#endif
+    return p;
+}
+
+// Every start notes which parts work, so the next update's trial asks for
+// just those. True once a firmware on trial may be confirmed; one that lacks
+// a part goes back to the previous firmware here.
+static bool updatePartsWork(uint32_t now) {
+    if (_updateTrialOver) return true;
+    const uint8_t expected = upd::kPartRadio |
+                             (FEATURE_DISPLAY ? upd::kPartScreen | upd::kPartTouch : 0) |
+                             (boardDetected() ? upd::kPartKeys : 0);
+    const uint8_t needs = _updateOnTrial ? upd::Trial::needs(_updateParts, expected) : 0;
+    const upd::Trial::End end = _updateTrial.tick(needs, updateParts(), now);
+    if (end == upd::Trial::End::Running) return false;
+    if (end == upd::Trial::End::Failed) {
+        Logger::e("[upd] new firmware lacks parts 0x%02x: back to the previous one",
+                  needs & ~_updateTrial.seen());
+        delay(200);
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+        Logger::e("[upd] no previous firmware to go back to");
+    }
+    _updateTrialOver = true;
+    if (_updateTrial.seen() != _updateParts) {
+        Preferences p;
+        if (p.begin("upd", false)) {
+            p.putUChar("parts", _updateTrial.seen());
+            p.end();
+        }
+    }
+    return true;
+}
+#endif
+
 static void tickUpdateTrial(uint32_t now) {
+#if FEATURE_GAME
+    if (!updatePartsWork(now) || !_updateOnTrial) return;
+#else
     if (!_updateOnTrial || now < UPDATE_TRIAL_MS) return;
     _updateOnTrial = false;
     esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
