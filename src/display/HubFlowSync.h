@@ -372,6 +372,8 @@ class FlowIn {
                 return _onWord(d, len);
             case game::HubFlowPart::Question:
                 return _onText(d, len, now);
+            default:  // the client's Ablauf (HubCardsSync.h)
+                return;
         }
     }
 

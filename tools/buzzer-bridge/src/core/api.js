@@ -347,6 +347,8 @@ export class ApiHost {
       'hub.question': c((a) => hubQuestion(core, a)),
       'hub.round': c((a) => hubRound(core, a)),
       'hub.settings': c((a) => core.hubSettings.set(a)),
+      'hub.flow': c((a) => core.hubFlow.set(a)),
+      'hub.flowText': c((a) => core.hubFlow.text(a)),
       'breakout.set': c((a) => core.breakout.set(a)),
       'breakout.end': c(() => core.breakout.end()),
       'breakout.report': c((a) => core.breakout.report(a.room, a.data)),

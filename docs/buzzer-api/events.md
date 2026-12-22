@@ -69,6 +69,7 @@ with the reason in `detail` and says hello again when the gateway restarts
 | `core` | seals radio frames with the network key ([Network](commands.md#network)) |
 | `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
 | `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings)) |
+| `flow` | shows the client's Ablauf on the hub, where it can be changed ([`hub.flow`](commands.md#hubflow)) |
 | `poll` | shows an Abstimmung of the client with result bars ([`hub.round`](commands.md#hubround)) |
 | `mark` | writes a program's marker into the hub's technical log ([`marker.set`](commands.md#markerset)) |
 | `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
@@ -373,6 +374,30 @@ as usual. `done: false`: a wish for the client's next step.
 | `call` | true | `round`, `player` (null for nobody): the hub called a player on in a `raise` round (`answering`) |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 | `setting` | false | `key`, `value`: someone picked this value at the hub for a setting of [`hub.settings`](commands.md#hubsettings), in the form the client gave it (`switch` true or false, `number` an integer, `choice` the option's `value`). The client decides: it sends `hub.settings` again with the value it keeps. Until then the hub shows the picked value as waiting, and after 3 s it shows the client's value again |
+| `flow` | false | `do`, `key`, `value`, `what`, `after`, `seq`, `source`, `hub`: a tap on the client's Ablauf ([`hub.flow`](commands.md#hubflow)), see below |
+
+`flow`: `do` says what was tapped, `key` the card it is about (left out with
+`add` and `undo`). `value` is the picked entry's `value` of the list the
+client gave. `source` is `hub` or `tutor` (a Tutor-Hub), `hub` its name.
+
+| `do` | Button | What it asks for |
+|---|---|---|
+| `up`, `down` | Früher, Später | one place to the front or back |
+| `skip` | Überspringen | leave the card out this time |
+| `remove` | Entfernen | take the card out |
+| `redraw` | Andere Frage | another question of the same category |
+| `category` | Kategorie | another question out of the category `value` |
+| `style` | Art der Frage | ask the question as `value` |
+| `add` | + Zufallsfrage, + Anderes | `what` (`question`, `game`, `standings`, `break`) goes in behind the card `after`, 0: as the next one; without `after` the client finds the place. `value` picks from the list `category`, `game` or `break`; without it the client picks |
+| `undo` | Rückgängig | bring back the card named in `undo` |
+| `open` | Öffnen | the text of the card: answer with [`hub.flowText`](commands.md#hubflowtext) |
+
+The client decides and answers each tap but `open` with `hub.flow` and the
+tap's `seq`, also when nothing changed. Until then the hub shows the card as
+waiting, after 3 s without an answer its list as before. For an `open` it
+cannot answer, for example because the card left, it sends `hub.flow` with
+`seq` and `note`. A pick from a list the client has replaced meanwhile gets
+its answer from the bridge.
 
 A `did` for a round the bridge does not run is dropped.
 

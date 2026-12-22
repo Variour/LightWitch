@@ -4,6 +4,7 @@
 
 #include "../config/CapWords.h"
 #include "../game/Bridge.h"
+#include "HubCards.h"
 #include "HubMove.h"
 #include "HubSettings.h"
 #include "HubStore.h"
@@ -577,6 +578,11 @@ struct HubView {
     // The settings the console on the cable shows here (`hub settings`,
     // owner 2026-12-10), nullptr = none.
     const HubSettings* settings = nullptr;
+    // The Ablauf the console leads (`hub flow`, #593), nullptr = none: on a
+    // Tutor-Hub the one of the main hub's console. cardsGen counts its
+    // changes.
+    const HubCards* cards = nullptr;
+    uint16_t cardsGen = 0;
     // The WiFi for updates (#585, HubWlanJob.h), nullptr = this hub has none.
     const HubWlanView* wlan = nullptr;
     // The look for updates and the queue (HubUpdateJob.h), nullptr = none.
@@ -1091,6 +1097,9 @@ struct HubCmd {
         // Tutor-Hub: the text of the Zufallsfrage offered next (#593), b: the
         // one it means (flowOffer).
         FlowAsk = 78,
+        // A tap on the Ablauf the console leads (#593): a, b and mac as
+        // CardAct packs a CardTap.
+        CardDo = 79,
         // From 128: each hub's own, never on the radio.
         // The WiFi for updates (#585): a: WlanAct, b: its argument.
         Wlan = 128,

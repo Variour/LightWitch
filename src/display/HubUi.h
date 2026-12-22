@@ -742,6 +742,8 @@ class HubUi {
         Move,      // Buzzer eines anderen Hubs (HubMoveSheet.h, #586)
         Start,     // Schnellstart: its paths, a path step by step (HubStartSheet.h)
         Aside,     // Bereit > Ohne Sitzung: Feedback and the games (HubAsideSheet.h)
+        CardOpen,  // Ablauf of the console: a card opened (HubCardsSheet.h)
+        CardAdd,   // Ablauf of the console: In den Ablauf
     };
 
     enum class Act : uint8_t {
@@ -828,6 +830,14 @@ class HubUi {
         AsidePick,  // Feedback: a: how many buzzers
         AsideSet,   // the games: a: 2-6 groups, 0x11-0x13 minutes
         AsideDone,  // Fertig: a: 1 ends the game, 0 its result was read
+        // The Ablauf the console leads (HubCardsSheet.h)
+        CardSel,   // a: the card's key, its rows show what it allows
+        CardOpen,  // opens the card picked
+        CardAsk,   // asks for its text once more
+        CardAdd,   // In den Ablauf: a: 1 behind the card picked, 2 as the next one,
+                   // 0 the console finds the place
+        CardPick,  // a: 1 + CardList opens that list on the sheet, 0 goes back
+        CardPage,  // its page a
     };
     // What the keyboard sheet names.
     enum class Kb : uint8_t { New, Rename, HubName, WlanName, WlanPass };
@@ -848,6 +858,8 @@ class HubUi {
         PastRound saved[HubLogBook::kMax] = {};
         SessionEnd end = {};
         RoundDetail detail = {};
+        HubCards cards = {};
+        uint16_t cardsGen = 0;
     };
     // The view with the questions and settings it points to, as one copy.
     struct Snapshot {
@@ -1095,6 +1107,11 @@ class HubUi {
         v.saved = r.saved;
         if (v.end) v.end = &r.end;
         if (v.detail) v.detail = &r.detail;
+        if (v.cards) {
+            if (v.cardsGen != r.cardsGen || !r.cards.on) r.cards = *v.cards;
+            r.cardsGen = v.cardsGen;
+            v.cards = &r.cards;
+        }
         QuizQuestion* q = snap.q;
         if (v.settings) {
             snap.s = *v.settings;
@@ -1494,7 +1511,7 @@ class HubUi {
             // A tutor hub's actions run on the main hub.
             // The Ablauf shows a change of its own in grey (#593).
             if ((c.kind != HubCmd::Kind::Device || c.a != (uint8_t)HubDevOp::Identify) &&
-                !FlowIn::acts(c.kind))
+                !FlowIn::acts(c.kind) && c.kind != HubCmd::Kind::CardDo)
                 _say("AN HAUPT-HUB");
             return;
         }
@@ -1672,6 +1689,7 @@ class HubUi {
                     _leaveTeacherFlow();
                     if (done) _openKeys(v.dev[v.pairBestDev].mac);
                 }
+                if (h.cmd.kind == HubCmd::Kind::CardDo) _cardTapped(v, h.cmd);
                 if (h.cmd.kind == HubCmd::Kind::JoinStop) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::Call) _closeSheet();
                 if (h.cmd.kind == HubCmd::Kind::SessionEnd ||
@@ -1846,6 +1864,10 @@ class HubUi {
                 return;
             case Act::Close:
                 _drop = 0;
+                if ((_sheet == Sheet::CardOpen || _sheet == Sheet::CardAdd) && _cardFrom) {
+                    _cardFrom = 0;
+                    return;
+                }
                 if (_sheet == Sheet::Meet && _meetList) {
                     _meetList = false;
                     return;
@@ -1910,6 +1932,13 @@ class HubUi {
             case Act::MeetPage:
                 _meetPage = h.a;
                 return;
+            case Act::CardSel:
+            case Act::CardOpen:
+            case Act::CardAsk:
+            case Act::CardAdd:
+            case Act::CardPick:
+            case Act::CardPage:
+                return _cardAct(v, h.act, h.a);
             case Act::Start:
                 return _startAct(v, (StartDo)(h.a >> 4), h.a & 0xF);
             case Act::AsidePage:
@@ -1979,6 +2008,7 @@ class HubUi {
             case Act::PastSel:
                 _pastSel = _pastSel == h.a ? 0xFF : h.a;
                 _planSel = 0xFF;
+                _cardSel = 0;
                 return;
             case Act::RoundsPage:
                 _roundsPage = h.a;
@@ -2724,6 +2754,8 @@ class HubUi {
             case Sheet::Move:
             case Sheet::Start:
             case Sheet::Aside:
+            case Sheet::CardOpen:
+            case Sheet::CardAdd:
                 return true;
             case Sheet::Confirm:
                 return _confirmWlan;
@@ -3681,6 +3713,7 @@ class HubUi {
         _keepLast(v);
         _followRound(v);
         _followPlan(v);
+        _followCards(v);
         _followPause(v);
         _followEnd(v);
         _followStart(v);
@@ -3690,9 +3723,11 @@ class HubUi {
         const bool sheet = sets || _sheet != Sheet::None || v.laptopGoneS || v.keyInLen ||
                            v.keyInDone || v.paused || v.resetting();
         _zonesOn = !sheet;
-        // On a Tutor-Hub with the main hub's list (#593).
-        _playOn = _zonesOn && v.session && v.leads && !v.console &&
-                  (v.role != game::kHubRoleTutor || v.planShared);
+        // On a Tutor-Hub with the main hub's list, and with the console's
+        // (#593).
+        _cardsOn = v.session && v.console && v.cards;
+        _playOn = _zonesOn && (_cardsOn || (v.session && v.leads && !v.console &&
+                                            (v.role != game::kHubRoleTutor || v.planShared)));
         _keepFlash(v);
         for (uint8_t i = 0; i < HubView::kMaxDevs; i++) _devAtX[i] = -1;
         for (uint8_t i = 0; i < 6; i++) _ansX[i] = -1;
@@ -3778,6 +3813,12 @@ class HubUi {
                 break;
             case Sheet::Quiz:
                 _drawQuizPick(v);
+                break;
+            case Sheet::CardOpen:
+                _drawCardOpen(v);
+                break;
+            case Sheet::CardAdd:
+                _drawCardAdd(v);
                 break;
             case Sheet::Meet:
                 _drawMeet(v);
@@ -3950,6 +3991,7 @@ class HubUi {
         _big = z;
         _morphAt = _now ? _now : 1;
         _planSel = 0xFF;
+        _cardSel = 0;
         _tlShift = -1;
         if (z == Zone::Devices) _devPage = 0;
         _drop = 0;
@@ -4119,12 +4161,12 @@ class HubUi {
     // In the hub's own session the step that leads on (Stellen, Schließen,
     // Auflösen, Weiter) is amber only on Play at the bottom left of Ablauf,
     // at the same place schmal and groß; Jetzt keeps it as an option in its
-    // frame.
+    // frame. In the console's Ablauf Play is its Weiter (#593).
     static constexpr int16_t kPlayW = 72, kPlayH = 52;
     static bool _flowCmd(const HubCmd& c) {
-        return c.kind == HubCmd::Kind::RoundClose || c.kind == HubCmd::Kind::PlanGo ||
-               c.kind == HubCmd::Kind::QuizNext || c.kind == HubCmd::Kind::Ready ||
-               c.kind == HubCmd::Kind::MeetAsk;
+        return c.kind == HubCmd::Kind::Next || c.kind == HubCmd::Kind::RoundClose ||
+               c.kind == HubCmd::Kind::PlanGo || c.kind == HubCmd::Kind::QuizNext ||
+               c.kind == HubCmd::Kind::Ready || c.kind == HubCmd::Kind::MeetAsk;
     }
     bool _playHas(const HubCmd& c) const { return _playOn && !_stepCatch && _flowCmd(c); }
     bool _playReady() const {
@@ -4354,6 +4396,7 @@ class HubUi {
         } else if (kind == Swipe::Flow) {
             _tlShift = _tl.page(_tlShown, step);
             _planSel = 0xFF;
+            _cardSel = 0;
         } else if (kind == Swipe::AllList) {
             const int32_t p = (int32_t)_allPage + step;
             if (p >= 0 && p < _allPages) _allPage = (uint16_t)p;
@@ -4413,6 +4456,7 @@ class HubUi {
         const int16_t ly = (int16_t)(top + (big ? 22 : low ? 12 : 14));
         _label(kPad, ly, "ABLAUF");
         if (big) _firstX = -1;
+        if (_cardsOn) return _cardsZone(v, big);
         const bool tutor = v.role == game::kHubRoleTutor;
         if (tutor && !v.planShared) {
             if (v.mainHeard && v.session && v.console)
@@ -6729,7 +6773,7 @@ class HubUi {
     // press, then the low batteries (when the page has no battery row) and
     // who in reach is not in yet (#621). Returns the y after it.
     int16_t _loginLines(const HubView& v, int16_t y, bool battery) {
-        char names[64], buf[80];
+        char names[64], buf[96];
         _textC(kFontSmall, W / 2, y, "Großen Knopf drücken, dann dabei", _c.text2);
         const bool low = battery && v.lowBattery;
         if (!_notIn(v, names, sizeof(names)) && !low) return y + 18;
@@ -12656,6 +12700,42 @@ class HubUi {
     void _meetAfter(const HubView& v, int16_t by);
     void _practiceRow(const HubView& v, int16_t y, int16_t h);
     void _drawPractice(const HubView& v);
+    // ── The Ablauf the console leads (#593, HubCardsSheet.h) ─────────────────
+    bool _cardsOn = false;    // it is there
+    uint8_t _cardSel = 0;     // the key of the card picked, 0 = none
+    uint8_t _cardPlace = 0;   // where it stood, for Rückgängig
+    uint8_t _cardUndoAt = 0;  // where a card left last, counted from the first that comes
+    uint8_t _cardFrom = 0;    // the list on the sheet: 1 + CardList, 0 = none
+    uint8_t _cardPage = 0;    // its page
+    uint8_t _cardAddAt = 0;   // In den Ablauf: as Act::CardAdd
+    uint8_t _cardAfter = 0;   // the card it goes behind
+    uint32_t _cardAskAt = 0;  // its text was asked for, 0 = ask
+    // The keys there were when something new was asked for; what came in then.
+    static constexpr uint8_t kNoneSought = 0xFF;
+    uint8_t _cardHad[HubCards::kMax] = {}, _cardHadN = kNoneSought, _cardNew = 0;
+    void _followCards(const HubView& v);
+    void _cardAct(const HubView& v, Act act, uint8_t a);
+    void _cardTapped(const HubView& v, const HubCmd& c);
+    HubCmd _cardCmd(CardDo act, uint8_t value = CardTap::kNoValue) const;
+    HubCmd _cardAddCmd(CardAdd what, uint8_t value = CardTap::kNoValue) const;
+    void _cardsZone(const HubView& v, bool big);
+    void _cardsSide(const HubView& v, int16_t axis, uint16_t dot, uint16_t dots, uint8_t pastN,
+                    int16_t vw);
+    void _cardsRow(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    bool _cardsSay(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _sayPanel(const char* s, bool answer, int16_t x, int16_t y, int16_t w, int16_t h);
+    static const char* _cardsWho(const HubView& v);
+    void _cardBox(const HubView& v, const HubCard& c, int16_t x, int16_t y, int16_t w, int16_t h,
+                  bool big);
+    void _cardGlyph(HubCard::Kind kind, int16_t cx, int16_t cy, uint16_t ink, uint16_t bg);
+    void _cardUndo(const HubView& v, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _plusDisc(int16_t x, int16_t y, uint8_t how);
+    void _drawCardOpen(const HubView& v);
+    void _cardText(const HubView& v, const HubCard& c, int16_t x, int16_t y, int16_t w, int16_t h);
+    void _cardField(int16_t x, int16_t y, int16_t w, int16_t h, const char* name, const char* value,
+                    bool on, CardList list);
+    void _drawCardAdd(const HubView& v);
+    void _drawCardList(const HubView& v, CardList list, uint32_t mask, uint8_t at);
     // ── Ohne Sitzung (HubAsideSheet.h) ───────────────────────────────────────
     enum class AsidePage : uint8_t { Menu, Feedback, Groups, Crash };
     AsidePage _asidePage = AsidePage::Menu;
@@ -15568,6 +15648,7 @@ class HubUi {
 }  // namespace display
 
 #include "HubAsideSheet.h"
+#include "HubCardsSheet.h"
 #include "HubEndSheet.h"
 #include "HubKitSheets.h"
 #include "HubMeetSheet.h"

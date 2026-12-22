@@ -57,7 +57,7 @@ them always on screen, from top to bottom:
 |---|---|
 | Geräte | schmal the Geräteleiste: the devices of the session as circles, paged sideways with small dots under them when they do not fit. Groß the counts (dabei, fehlen, nicht dabei, veraltet) and every device as a tile, "Alle Geräte" at the top and "Gerät aufnehmen" as the last tile ([Devices](#devices)) |
 | Jetzt | what happens now: the settings line (Anonym, Zeit, Auflösung, Töne), how many are in, the round running with its Antwortfelder or, between rounds, Zuletzt with "Nochmal" and "Aktion wählen", and a battery warning; with a laptop the console's settings with "Zurück" and "Weiter". Outside a session the two ways to start one: the laptop on the cable ("Mit Laptop") or "Sitzung starten" at the hub ("Hier am Hub, auch ohne Laptop"), beside it the small key "Ohne Sitzung" with Feedback at the exit and two games ([room-games.md](room-games.md); while Feedback runs it reads "Feedback 14"), the group of the next session and how many buzzers are awake; while none is, how to wake one ([No buzzer awake](#no-buzzer-awake)); "Protokoll" with the picked group's saved sessions ([Session log](#session-log)), "Letzte Sitzung" with the session that just ended ([After the session](#after-the-session)) and, with a computer on the cable of an S3 hub, "An Laptop" ([USB drive](#usb-drive-esp32-s3-hub)). Schmal one line with the round's state |
-| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads the flow: its mode, its settings and "Zurück" and "Weiter". A tutor hub shows and changes the main hub's list, without one it names the main hub that leads |
+| Ablauf | the Zeitstrahl: the past rounds, the Jetzt-Marke with the round running and the planned steps, with Play at the bottom left, in Querformat at the bottom right ([Ablauf: the Zeitstrahl](#ablauf-the-zeitstrahl)). With a laptop the console leads: its own Ablauf on the same Zeitstrahl ([With a console](#with-a-console)), from a console without one its mode, with "Zurück", "Weiter" and its settings. A tutor hub shows and changes the main hub's list, without one it names the main hub that leads |
 
 A tap on a schmal zone makes it groß and the other two schmal, in a glide
 of 300 ms. Each zone has its own blue: Geräte the darkest, Jetzt the
@@ -525,6 +525,42 @@ rounds mixed.
   tutor hub](#at-the-tutor-hub)).
 - A card changed at a Tutor-Hub says so once it is picked: "zuletzt" and that
   hub's name at the top right of Ablauf.
+
+### With a console
+
+With a laptop the Ablauf is the console's (#593): the Zeitstrahl shows the
+same cards as the Pult, the running one on the Jetzt-Marke. Every change
+tapped here goes to the console, which decides and sends its list back. The
+hub shows only the buttons the console offers for a card.
+
+- A card names the category and the keyword of its question ("Erdkunde:
+  Inseln"), never the question. Behind the last card stands how many more
+  come ("und 4 weitere") or that Zufallsfragen follow.
+- A tap picks a card: "Früher", "Später", "Entfernen" and "Überspringen".
+  "Öffnen" opens it with the whole question and its answers, without the
+  solution. There "Andere Frage" takes another one of the same category,
+  "Kategorie" and "Art der Frage" change it. Read a question here with the
+  hub turned away from the players.
+- "+ Zufallsfrage" adds a question from the categories allowed in the
+  console. "+ Anderes" opens "In den Ablauf": a Zufallsfrage, one from a
+  chosen category, a Minispiel, a Zwischenstand or a Pause. Both put it where
+  the console finds the place. The "+" on the Marke puts it in as the next
+  card, the "+" behind the picked card right after that one. The console says
+  where something can go in; elsewhere the "+" is missing.
+- Where a card was taken out, "Rückgängig" brings it back.
+- A change shows as waiting: its card turns grey and "wartet auf Konsole"
+  stands at the top right. If the console refuses it, its reason stands there
+  for 4 s. After 3 s without an answer the card gets its colour back and
+  "Konsole antwortet nicht" stands there.
+- While nothing can be changed, a line says why, for example while a
+  presentation leads.
+- "Zurück" and "Weiter" step the console as before; "Konsole" beside them
+  opens the console's settings ([Settings of the
+  console](#settings-of-the-console)).
+- A Tutor-Hub shows the same list and changes it the same way. The log of the
+  session on the laptop names the hub where a change was made.
+
+The lines on the cable: [usb-link.md](usb-link.md#the-clients-ablauf).
 
 ### Play
 
@@ -1500,9 +1536,12 @@ block the change.
   - "Zufallsfrage" in "Aktion wählen" plans it as the next card. The
     Kategorien, the Fragenstufe, the start of the Zufallsquiz and the
     Kennenlernfragen stay at the main hub, the tiles say "nur am Haupt-Hub".
-  - With a laptop at the main hub, or a main hub of 1.0, Ablauf says who
-    leads it. So it does until the list has arrived: devices of 1.0 between
-    the two hubs do not pass it on, in direct reach it arrives anyway.
+  - With a laptop at the main hub it is the console's Ablauf ([With a
+    console](#with-a-console)). "wartet auf" names the main hub here, and
+    "Öffnen" fetches the text of this one card.
+  - With a main hub of 1.0, or a console without an Ablauf of its own, Ablauf
+    says who leads it. So it does until the list has arrived: devices of 1.0
+    between the two hubs do not pass it on, in direct reach it arrives anyway.
 - Only the main hub ends the session, switches Anonym and Hardware-anonym and
   Figuren, starts the quiz mode, picks a group and updates all devices. The
   tutor hub leaves out these buttons; the session sheet and Einstellungen

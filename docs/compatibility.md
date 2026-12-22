@@ -278,7 +278,7 @@ a device passes later kinds on in the mesh; a device of 1.0 passes on 1-5.
 | 3 | members | main hub | #541 |
 | 4 | text: the question of the running round | main hub | #541 |
 | 5 | action | Tutor-Hub to main hub | #541 |
-| 6 | Ablauf of the main hub's own session | main hub | #593 |
+| 6 | Ablauf: of the main hub's own session, or of the client on its cable | main hub | #593 |
 
 Kind 6 has a `part` behind the head:
 
@@ -287,8 +287,14 @@ Kind 6 has a `part` behind the head:
 | 0 | the whole list: 5 bytes per card (id, step, settings, the hub that changed it last), up to 24 cards, the last action taken from up to four Tutor-Hubs, the Kategorie and level, `offer` as the name of the question offered next | 48-168 | three times after a change, then every 6 s |
 | 1 | one word: the name of the Kategorie or the category of the question offered next | up to 74 | once after a change, then every 12 s |
 | 2 | a part of the text of the question offered next | up to 205 | after `FlowAsk` only |
+| 3 | the client's Ablauf: its order with a hash of each card, list and text, the last action answered for up to four Tutor-Hubs; further entries are `each` bytes apart | 52-88 | six times after a change, at first 0.5 s apart, then ever later; after that every 5 s |
+| 4 | the content of some cards: 12 bytes, title and line each | up to 206 | as part 3, after that every 9 s |
+| 5 | a part of a list to choose from, all parts with the hash of the list | up to 206 | as part 4 |
+| 6 | the title, `undo` and `why`, or for one Tutor-Hub why the client refused its action | up to 206 | as part 4; the reason four times |
+| 7 | a part of the text of a card, `offer` its key | up to 205 | four times after `CardDo` `open` only |
 
-A main hub sends kind 6 in its own session and while it hears a Tutor-Hub. A
+A main hub sends parts 0-2 in its own session, parts 3-7 while a client leads
+one, and both only while it hears a Tutor-Hub. A
 Tutor-Hub that has not received it leaves the Ablauf to the main hub, as
 with a main hub of 1.0.
 
@@ -297,7 +303,7 @@ with a main hub of 1.0.
 `cmd` of a `HubSync` action is a value of `HubCmd::Kind`
 (`src/display/HubView.h`), numbered in the order of that list. A main hub
 drops a value it does not know. New values go behind the last one below 128
-and into this table; 79 is the next free one.
+and into this table; 80 is the next free one.
 
 | Value | Name | Travels to the main hub | PR |
 |---|---|---|---|
@@ -312,6 +318,7 @@ and into this table; 79 is the next free one.
 | 76 | `PastStrike` | yes | #589 |
 | 77 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
 | 78 | `FlowAsk` (`b`: the `offer` it means): send the text of the Zufallsfrage offered next | yes, once the main hub sent its Ablauf | #593 |
+| 79 | `CardDo` (`a`: `CardDo` in `src/display/HubCards.h`, `b`: the place in the list or 0xFFFF, `mac[0]`: the card, `mac[1]`: what to add, `mac[2]`: the card it goes behind, `mac[3]`: 1 = `mac[2]` counts): a tap on the client's Ablauf | yes, once the main hub sent the client's Ablauf | #593 |
 | 128-255 | a hub's own, such as its WLAN, its SD card, from 160 the Proberunde and the Kennenlernfragen, 176 `MoveTake` (Buzzer eines anderen Hubs) and from 200 Feedback and the games [without a session](room-games.md) | no | |
 
 `RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or

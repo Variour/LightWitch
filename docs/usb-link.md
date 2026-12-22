@@ -59,8 +59,8 @@ do not.
   "Several right answers"), `"pause"` for `game pause` (see "Pause"), `"share"` for `game share`
   (see "Shared buzzers"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
-  `"settings"`, `"poll"`, `"corrections"`, `"mark"` and `"fit"` in `caps` (see "`hub` (hub as
-  bridge)"). Every gateway of release 1.0 lists all words but the hub's; a client
+  `"settings"`, `"poll"`, `"corrections"`, `"mark"`, `"flow"` and `"fit"` in `caps` (see "`hub`
+  (hub as bridge)"). Every gateway of release 1.0 lists all words but the hub's; a client
   checks only those. The reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
@@ -133,6 +133,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
+| `unknown_card` | `hub card` for a `key` that the last `hub flow` did not name |
 | `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
 | `link_closed` | `link hello` for 60 s after "Laptop trennen" at the hub; `msg` names the seconds left |
 
@@ -1373,7 +1374,7 @@ in its reply to `link hello` as `caps`; the bridge reports them as
 `{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise","pause"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
 
 Every gateway of release 1.0 lists all these words; a hub adds `hub`,
-`settings`, `poll`, `corrections`, `mark` and `fit`. The bridge uses a gateway only when its hello names
+`settings`, `poll`, `corrections`, `mark`, `flow` and `fit`. The bridge uses a gateway only when its hello names
 `ver` 1 or later and every one of these words; it sends `link bye` to any
 other and says hello again after the gateway's next `link boot`.
 
@@ -2330,6 +2331,65 @@ hub lists `"settings"` in `caps` of its reply to `link hello`.
   as waiting until the client sends the setting with its value; after 3 s
   without that, the hub shows the client's value again. Send the setting
   back with the value the client keeps, also when it keeps the old one.
+
+### The client's Ablauf
+
+A client puts its Ablauf on the hub's screen: what runs now and what comes,
+one card each (#593). The client owns the list and its rules. The hub shows
+it, sends every tap on it back and shows what the client then sends. A hub
+lists `"flow"` in `caps` of its reply to `link hello`.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"hub","cmd":"flow","id":3,"title":"Quiz","keys":[1,3,4],"more":4,"add":true}` | `{"ns":"hub","ev":"flow","id":3}` |
+| `{"ns":"hub","cmd":"choices","id":4,"of":"category","from":0,"n":3,"labels":["Erdkunde","Sport","Tiere"]}` | `{"ns":"hub","ev":"choices","id":4}` |
+| `{"ns":"hub","cmd":"card","id":5,"key":3,"kind":"question","title":"Erdkunde: Inseln","line":"Frage 2 von 4","can":["down","skip","category"],"after":true,"category":0}` | `{"ns":"hub","ev":"card","id":5,"key":3}` |
+| `{"ns":"hub","cmd":"text","id":6,"key":3,"question":"Welche Insel ist größer?","answers":["Rügen","Usedom"]}` | `{"ns":"hub","ev":"text","id":6,"key":3}` |
+
+- `flow` replaces the one before as a whole; a field it leaves out is off.
+  Send it after every `hello`: the hub forgets the list on `hello` and when
+  the link closes.
+  - `title`: 1-31 bytes, or `null` to take the list off the screen.
+  - `keys`: the cards in their order, up to 12 numbers from 1 to 255, each
+    once. A card that stays keeps its content, whatever its place; one that
+    is not named is forgotten. A new one needs a `card` line.
+  - `more` (0-255): so many cards come after these. `add` (`true`): something
+    can go in before the first card that comes. `free` (`true`): after the
+    cards the quiz goes on with Zufallsfragen.
+  - `undo` (1-47 bytes): the title of the card `undo` brings back. `why`
+    (1-95 bytes): why nothing can be changed now.
+  - `seq` and `note` answer a tap, see below.
+- `choices` fills one of the lists to choose from: `of` is `category`,
+  `game`, `style` or `break`, `n` (0-32) the entries of the whole list,
+  `from` the place of the first one in this line, `labels` 1-31 bytes each.
+  `from` 0 starts the list anew, a long list follows in more lines. A list
+  holds until the next one or `"title":null`.
+- `card`: `kind` is `question`, `game`, `standings`, `break` or `step`; the
+  hub shows any other word as `step`. `title` has 1-47 bytes, `line` 0-63.
+  `now`, `locked` and `after` are `true` or left out: it runs now, nothing on
+  it can be changed, something can go in behind it. `can` lists what goes with
+  it out of `up`, `down`, `skip`, `remove`, `redraw`, `category`, `style`; the
+  hub leaves out a word it does not know. `category` and `style` are places in
+  their list, `styles` the places this question can take.
+- `text`: the question (0-203 bytes) and up to 5 answers (0-83 bytes each) of
+  a card someone opened. Leave the solution out. Send it again when the card
+  gets another question and its `card` line stays the same.
+- Send lines that belong together in one go, `flow` first, then `choices`,
+  then `card`. The hub draws once they are all in.
+- A tap arrives as an event without `id`:
+  `{"ns":"hub","ev":"flow","seq":7,"do":"category","key":3,"value":1,"src":"hub","name":"Hub 1"}`,
+  `{"ns":"hub","ev":"flow","seq":8,"do":"add","what":"break","value":0,"after":3,"src":"tutor","name":"Hub 2"}`.
+  `do` is a word of `can` or `add`, `undo`, `open`; `value` the place in the
+  list, from 0; `what` is `question`, `game`, `standings` or `break`; `after`
+  the card it goes behind, 0 as the next one, left out: the client finds the
+  place. `src` is `hub` or `tutor`, `name` that hub's name.
+- Answer every tap but `open` with a `flow` line that carries its `seq`, also
+  when nothing changed; `note` (1-95 bytes) says why the client refused it.
+  Answer `open` with `text`, or with `flow`, `seq` and `note` when the card
+  has left. The hub shows a tap as waiting until then; after 3 s without an
+  answer it shows the list as it was.
+- The main hub numbers the taps, its Tutor-Hubs' too, and passes the list and
+  the answers on to them ([hub.md](hub.md#with-a-console)).
 
 ## `core` (any device)
 

@@ -2026,6 +2026,7 @@ void setup() {
         }
         hubSync = makeLarge<display::HubSync>();
         hubSync->begin(sio, mac, role, Config::get().deviceName, millis(), ownRoom, follow);
+        hubSync->setCards(&hubLink->cards());
         gameSession.setWallTimeFn(
             [](uint32_t epoch) { hubClockSet(epoch, timesync::Source::Laptop); });
         hubDiag = makeLarge<HubDiag>();
@@ -2635,9 +2636,12 @@ void loop() {
         hubView.linkClosedS = linkClosed ? (uint8_t)((linkClosed + 999) / 1000) : 0;
         hubView.sdState = _sdCard.hostOwned() ? 2 : _sdCard.present() ? 1 : 0;
         hubView.logFail = hubLog->failed();
-        // The console's settings on the screen (`hub settings`).
+        // The console's settings and its Ablauf on the screen (`hub settings`,
+        // `hub flow`).
         hubLink->tick(gameSession.gatewayActive(), now);
         hubView.settings = hubLink->settings();
+        hubView.cards = hubView.session && hubView.console ? hubLink->cards().shown() : nullptr;
+        hubView.cardsGen = hubLink->cards().gen();
         hubLog->tick(hubView, now);
         // A row failed on the card the hub had: it may be pulled, look again.
         if (hubLog->takeRemount() && _sdCard.remount()) hubLog->retryNow();
@@ -2768,6 +2772,9 @@ void loop() {
             } else if (c.kind == display::HubCmd::Kind::Setting) {
                 hubLink->pickSetting(c.a, (uint16_t)(c.mac[0] | (c.mac[1] << 8)), (int16_t)c.b,
                                      now);
+            } else if (c.kind == display::HubCmd::Kind::CardDo) {
+                hubLink->cards().tap(display::CardAct::parse(c.a, c.b, c.mac), 0, 0,
+                                     Config::get().deviceName, now);
 #if FEATURE_USB_DRIVE
             } else if (c.kind == display::HubCmd::Kind::CardToLaptop) {
                 if (!hubDiag->busy()) usbDrive.offer();

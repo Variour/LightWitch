@@ -10,7 +10,7 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
-The API has 33 commands: one per subject, and one `*.set` per subject
+The API has 35 commands: one per subject, and one `*.set` per subject
 that takes every field it changes in one go.
 
 | Subject | Commands |
@@ -23,7 +23,7 @@ that takes every field it changes in one go.
 | direct mode | [`direct.set`](#directset) |
 | devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest), [`marker.set`](#markerset) |
 | network | [`network.offer`](#network), [`network.pair`](#network) |
-| hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings) |
+| hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings), [`hub.flow`](#hubflow), [`hub.flowText`](#hubflowtext) |
 | breakouts | [`breakout.set`](#breakoutset), [`breakout.end`](#breakoutend), [`breakout.report`](#breakoutreport) |
 | simulator | [`sim.add`, `sim.key`, `sim.pose`, `sim.power`, `sim.crowd`, `sim.list`](#simulator) |
 
@@ -488,6 +488,60 @@ it. The bridge keeps the list and sends it again after every hello of the
 gateway and once the hub's own session ends. Reply: `{shown}`; `shown` is
 true when the hub shows the list now. A gateway that is no hub shows
 nothing; the bridge sends the list once a hub connects.
+
+### `hub.flow`
+
+`{title, cards, choices, more, add, free, undo, why, seq, note}`: the
+client's Ablauf on the hub's screen, what runs now and what comes. The
+client owns the list. The hub shows it, sends each tap on it as
+[`hub.action`](events.md#hubaction) `flow` and knows none of the client's
+rules. A gateway with the feature `flow` shows it.
+
+| Field | |
+|---|---|
+| `title` | 1-31 bytes: the name of what runs; `"title": null` takes the list off the hub, then only `seq` may go with it |
+| `cards` | up to 12 cards in their order, the running one first |
+| `choices` | `{category, game, style, break}`, each optional: up to 32 entries `{value, label}` to pick from; `value` a text or a number, each once in its list; `label` 1-31 bytes |
+| `more` | 0-255: so many cards come after these |
+| `add` | true: something can go in before the first card that comes |
+| `free` | true: after the cards the quiz goes on with Zufallsfragen, without a fixed end |
+| `undo` | 1-47 bytes: the title of the card that `undo` brings back |
+| `why` | 1-95 bytes: why nothing can be changed now |
+| `seq`, `note` | the answer to the tap with this number; `note` (1-95 bytes) says why the client refused it |
+
+A card:
+
+| Field | |
+|---|---|
+| `key` | 1-255, each once: names the card as long as it is in the list |
+| `kind` | `question`, `game`, `standings`, `break` or `step` (anything else) |
+| `title`, `line` | 1-47 bytes and 0-63 bytes: the large and the small text on the card |
+| `now` | true: it runs now; at most one card, the first |
+| `locked` | true: nothing on it can be changed |
+| `can` | what goes with it: `up`, `down`, `skip`, `remove`, `redraw`, `category`, `style`; the hub shows only these buttons |
+| `after` | true: something can go in behind it |
+| `category`, `style`, `styles` | a question's category and kind now, and the kinds it can take, as `value` of `choices` |
+
+The hub lies open on the table: put only what everybody may read into
+`title` and `line`, such as the category and the keyword of a question.
+
+Send the whole list again whenever it changes, and after every tap, also one
+the client refuses, with the tap's `seq`. The bridge keeps the list and sends
+the hub only what changed; after a hello of the gateway and once the hub's
+own session ends it sends the whole list. Reply: `{shown}`, as for
+[`hub.settings`](#hubsettings).
+
+### `hub.flowText`
+
+`{key, question, answers}`: the text of one card, sent when someone opens
+the card at the hub ([`hub.action`](events.md#hubaction) `flow` with `do`
+`open`). `question` and up to 5 `answers` are optional; leave both out for a
+card without a question. The command has no field for the solution. The
+bridge cuts the question to 203 bytes and each answer to 83, then the
+longest text until the line fits 512 bytes. The hub shows the text on the
+open card only and forgets it when the card is closed. Send it again when an
+opened card gets another question and its title and line stay the same: every
+hub that has the card open takes the new text. Reply: `{shown}`.
 
 ## Breakouts
 

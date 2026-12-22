@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include "../game/Link.h"
+#include "HubCardsLink.h"
 #include "HubGroups.h"
 #include "HubQuiz.h"
 #include "HubRounds.h"
@@ -20,6 +21,8 @@ namespace display {
 // `correct` and `strike` (#589) correct an earlier round of the session.
 // `mark` (LightWitch #604) puts the client's problem marker into the
 // technical log.
+// `flow`, `choices`, `card` and `text` (LightWitch #593) put the client's
+// Ablauf on the hub's screen (HubCardsLink); a tap on it goes back as `flow`.
 // See docs/usb-link.md, "`hub` (hub as bridge)".
 class HubLink : public game::Link::Extension {
    public:
@@ -52,28 +55,39 @@ class HubLink : public game::Link::Extension {
     void addSpaces(JsonObject spaces) override { spaces["hub"] = kVersion; }
     // "settings": `hub settings` and `hub setting` (2026-12-10); "poll":
     // `hub round` (2026-12-17); "corrections": `hub correct` and `hub
-    // strike`; "mark": `hub mark` (2026-12-21).
+    // strike`; "mark": `hub mark` (2026-12-21); "flow": the client's Ablauf
+    // (2026-12-22).
     void addCaps(JsonArray caps) override {
         caps.add("settings");
         caps.add("poll");
         caps.add("corrections");
         caps.add("mark");
         caps.add("fit");
+        caps.add("flow");
     }
     // A new client publishes its own settings.
     void onHello() override {
         _groupSent = false;
         _pollRound = 0;
         _clearSettings();
+        _cards.desk().reset();
     }
 
     // From the loop: the link's state (a closed link takes the client's
-    // settings off the screen) and picks the client did not answer.
+    // settings and its Ablauf off the screen) and what the client did not
+    // answer.
     void tick(bool linkUp, uint32_t now) {
-        if (_linkUp && !linkUp) _clearSettings();
+        if (_linkUp && !linkUp) {
+            _clearSettings();
+            _cards.desk().reset();
+        }
         _linkUp = linkUp;
         _set.expire(now);
+        _cards.desk().tick(now);
     }
+
+    // The client's Ablauf, and the taps on it.
+    CardsDesk& cards() { return _cards.desk(); }
 
     // The settings for the screen; nullptr while no client published any.
     const HubSettings* settings() const { return _set.on ? &_set : nullptr; }
@@ -106,6 +120,7 @@ class HubLink : public game::Link::Extension {
             if (len <= 0 || len >= (int)sizeof(line) || !link.writeNow(line, (size_t)len)) return;
             _tell = (uint16_t)(_tell & ~(1u << i));
         }
+        _cards.flush(link);
     }
 
     void command(Link& link, const char* ns, const char* cmd, JsonObjectConst o, const ReqId& id,
@@ -118,6 +133,7 @@ class HubLink : public game::Link::Extension {
         if (strcmp(cmd, "settings") == 0) return _settings(link, o, id);
         if (strcmp(cmd, "setting") == 0) return _setting(link, o, id);
         if (strcmp(cmd, "mark") == 0) return _markCmd(link, o, id);
+        if (_cards.command(link, cmd, o, id, now)) return;
         if (strcmp(cmd, "group") == 0) {
             char line[112];
             int len = _groupLine(line, sizeof(line), id);
@@ -125,7 +141,8 @@ class HubLink : public game::Link::Extension {
             return;
         }
         link.error(id, "unknown_cmd", "hub", cmd, nullptr,
-                   "question, round, group, settings, setting, correct, strike or mark");
+                   "question, round, group, settings, setting, flow, choices, card, text, "
+                   "correct, strike or mark");
     }
 
     // The question the console sent for round `round`, nullptr = none.
@@ -146,6 +163,7 @@ class HubLink : public game::Link::Extension {
     QuizQuestion _q = {};
     uint16_t _pollRound = 0;  // the round the console called an Abstimmung
     HubSettings _set;
+    HubCardsLink _cards;
     uint16_t _tell = 0;  // settings picked at the hub, bit i = item i
     bool _linkUp = false;
     Corrections _corr = {};

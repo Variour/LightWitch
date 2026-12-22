@@ -83,7 +83,7 @@ components:
           type: string
           enum: [hello, state.get, session.open, session.set, session.end, player.admit, player.set, player.release,
             round.start, round.set, round.correct, round.strike, show, sound.play, direct.set, device.set, device.do, network.offer, network.pair,
-            mesh.test, marker.set, hub.question, hub.round, hub.settings, breakout.set, breakout.end, breakout.report,
+            mesh.test, marker.set, hub.question, hub.round, hub.settings, hub.flow, hub.flowText, breakout.set, breakout.end, breakout.report,
             sim.add, sim.key, sim.pose, sim.power, sim.crowd, sim.list]
         args: { type: object }
       allOf:
@@ -131,6 +131,10 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/HubRoundArgs' } } }
         - if: { properties: { cmd: { const: hub.settings } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubSettingsArgs' } } }
+        - if: { properties: { cmd: { const: hub.flow } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubFlowArgs' } } }
+        - if: { properties: { cmd: { const: hub.flowText } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubFlowTextArgs' } } }
         - if: { properties: { cmd: { const: breakout.set } } }
           then: { properties: { args: { $ref: '#/components/schemas/BreakoutSetArgs' } } }
         - if: { properties: { cmd: { const: breakout.report } } }
@@ -548,6 +552,64 @@ components:
                   properties:
                     value: { type: [string, number, boolean] }
                     label: { type: string, description: '1-15 bytes' }
+
+    HubFlowArgs:
+      type: object
+      required: [title]
+      properties:
+        title: { type: [string, 'null'], description: '1-31 bytes; null takes the list off the hub' }
+        cards:
+          type: array
+          maxItems: 12
+          description: 'in their order, the running one first; each key once'
+          items:
+            type: object
+            required: [key, kind, title]
+            properties:
+              key: { type: integer, minimum: 1, maximum: 255 }
+              kind: { type: string, enum: [question, game, standings, break, step] }
+              title: { type: string, description: '1-47 bytes' }
+              line: { type: string, description: '0-63 bytes' }
+              now: { type: boolean }
+              locked: { type: boolean }
+              can: { type: array, items: { type: string, enum: [up, down, skip, remove, redraw, category, style] } }
+              after: { type: boolean, description: 'true: something can go in behind it' }
+              category: { type: [string, number], description: 'a value of choices.category' }
+              style: { type: [string, number], description: 'a value of choices.style' }
+              styles: { type: array, items: { type: [string, number] }, description: 'the kinds this question can take' }
+        choices:
+          type: object
+          properties:
+            category: { $ref: '#/components/schemas/HubFlowChoices' }
+            game: { $ref: '#/components/schemas/HubFlowChoices' }
+            style: { $ref: '#/components/schemas/HubFlowChoices' }
+            break: { $ref: '#/components/schemas/HubFlowChoices' }
+        more: { type: integer, minimum: 0, maximum: 255 }
+        add: { type: boolean }
+        free: { type: boolean }
+        undo: { type: string, description: '1-47 bytes' }
+        why: { type: string, description: '1-95 bytes' }
+        seq: { type: integer, minimum: 1, maximum: 65535, description: 'the tap this list answers' }
+        note: { type: string, description: 'with seq: why the client refused it, 1-95 bytes' }
+
+    HubFlowChoices:
+      type: array
+      maxItems: 32
+      description: 'each value once'
+      items:
+        type: object
+        required: [value, label]
+        properties:
+          value: { type: [string, number] }
+          label: { type: string, description: '1-31 bytes' }
+
+    HubFlowTextArgs:
+      type: object
+      required: [key]
+      properties:
+        key: { type: integer, minimum: 1, maximum: 255 }
+        question: { type: string }
+        answers: { type: array, maxItems: 5, items: { type: string } }
 
     SimKeyArgs:
       type: object
@@ -1008,7 +1070,7 @@ components:
       type: object
       required: [action, done]
       properties:
-        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, call, next, back, setting] }
+        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, call, next, back, setting, flow] }
         done: { type: boolean, description: 'true: the hub did it; false: a wish for the client' }
         round: { type: integer }
         correct: { oneOf: [{ type: integer }, { type: array, items: { type: integer } }, { type: 'null' }], description: 'null: the hub took the Auflösung back' }
@@ -1024,8 +1086,14 @@ components:
         seconds: { type: integer, minimum: 1 }
         min: { type: integer, description: 'start of a scale' }
         max: { type: integer }
-        key: { type: string, description: 'setting: the key of hub.settings' }
-        value: { type: [boolean, integer, string], description: 'setting: the value picked at the hub' }
+        key: { type: [string, integer], description: 'setting: the key of hub.settings; flow: the card' }
+        value: { type: [boolean, number, string], description: 'setting, flow: the value picked at the hub' }
+        do: { type: string, enum: [up, down, skip, remove, redraw, category, style, add, undo, open], description: 'flow: what was tapped' }
+        what: { type: string, enum: [question, game, standings, break], description: 'flow, add: what goes in' }
+        after: { type: integer, description: 'flow, add: the card it goes behind, 0: as the next one' }
+        seq: { type: integer, description: 'flow: goes back in hub.flow' }
+        source: { type: string, enum: [hub, tutor], description: 'flow: the main hub or a Tutor-Hub' }
+        hub: { type: string, description: 'flow: the name of the hub' }
 
     NetworkStatus:
       description: 'state.get with gateway: network'
