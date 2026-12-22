@@ -85,8 +85,14 @@ void rows() {
     v.keyMask = 0x0E;
     assert(pauseRows(v, r) == 2 && r[0].key == PauseKey::Cross && r[0].keys == 0x0E);
     assert(r[1].key == PauseKey::Mitte);
+    // An answer stays until the Mitte is held.
+    assert(!strstr(r[0].does, "ndern"));
+    // A scale takes something back only with the Mitte as its key.
     v.type = RoundType::Scale;
-    assert(pauseRows(v, r) == 2 && r[0].key == PauseKey::UpDown);
+    assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::UpDown);
+    v.keyMask |= 1u << (uint8_t)game::Key::Enter;
+    assert(pauseRows(v, r) == 3 && r[1].key == PauseKey::Mitte && r[2].key == PauseKey::Mitte);
+    v.keyMask = 0x0E;
     // The first press counts: nothing speaks of taking it back.
     v.firstOnly = true;
     assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::UpDown);
@@ -113,7 +119,7 @@ void rows() {
     v.type = RoundType::Scale;
     assert(pauseRows(v, r) == 3 && r[0].key == PauseKey::UpDown);
     v.tilt = true;
-    assert(pausePeople(v) == 0 && pauseRows(v, r) == 2);
+    assert(pausePeople(v) == 0 && pauseRows(v, r) == 1);
     v.type = RoundType::Idle;
     v.sharing = game::share::Mode::Ask;
     assert(pauseRows(v, r) == 1 && r[0].key == PauseKey::UpDown);

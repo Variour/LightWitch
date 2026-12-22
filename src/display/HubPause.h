@@ -151,7 +151,7 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
                 out[0] = {PauseKey::Cross, v.keyMask, "Richtungen", "Der erste Druck zählt"};
                 return 1;
             }
-            out[0] = {PauseKey::Cross, v.keyMask, "Richtungen", "Antwort geben und ändern"};
+            out[0] = {PauseKey::Cross, v.keyMask, "Richtungen", "Antwort geben"};
             out[1] = kBack;
             return 2;
         case RoundType::Votes:
@@ -164,8 +164,12 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
                 return 1;
             }
             out[0] = {PauseKey::UpDown, 0, "Hoch und Runter", "Ändern deinen Wert"};
-            out[1] = kBack;
-            return 2;
+            // Without the Mitte as its key (link `confirm`) every step counts
+            // and nothing is taken back (game/InputRule.h).
+            if (!(v.keyMask & (1u << (uint8_t)game::Key::Enter))) return 1;
+            out[1] = {PauseKey::Mitte, 0, "Mitte", "Gibt den Wert ab"};
+            out[2] = kBack;
+            return 3;
         case RoundType::Race:
             if (v.raise) {
                 out[0] = {PauseKey::Buzz, 0, "Großer Knopf", "Meldet dich"};
@@ -176,7 +180,7 @@ inline uint8_t pauseRows(const HubView& v, PauseRow* out) {
             return 1;
         default:
             out[0] = {PauseKey::Buzz, 0, "Großer Knopf", "Dabei sein, Schnellrunde"};
-            out[1] = {PauseKey::Cross, 0, "Richtungen", "Antwort geben und ändern"};
+            out[1] = {PauseKey::Cross, 0, "Richtungen", "Antwort geben"};
             out[2] = kBack;
             return 3;
     }
