@@ -9163,8 +9163,11 @@ class HubUi {
             y += kRowStep;
         }
         if (_logTile(v, y)) y += kRowStep;
+        // A program that stopped because the two do not fit: said here, in
+        // place of "An Laptop" where both have no room (Einstellungen has it).
+        const char* fit = _fitWords(v);
         // Without a laptop, or to take the path up again (#582).
-        if (!v.laptop || _start.running()) {
+        if ((!v.laptop && !v.cardOffer && !fit) || _start.running()) {
             _startTile(v, y);
             y += kRowStep;
         }
@@ -9172,23 +9175,20 @@ class HubUi {
         // hub's own; clear at a glance that no laptop is needed.
         // Owner, 2026-12-15: "Sitzung starten" first, the Zufallsquiz in it.
         // Owner, 2026-12-12: with a computer on the cable "An Laptop" gives
-        // it the SD card.
-        const int16_t lb = _cols ? y + 96 : by;
-        // A program that stopped because the two do not fit: said here, in
-        // place of "An Laptop" where both have no room (Einstellungen has it).
-        const char* fit = _fitWords(v);
-        const int16_t up = fit && y <= lb - 130 ? 38 : 0;
-        if (v.cardOffer && (!fit || up)) {
-            if (y <= lb - 92) _label(kPad, (int16_t)(lb - 80 - up), "LAPTOP ANGESTECKT");
+        // it the SD card. A Schnellstart under way gives it away itself.
+        const int16_t lb = _cols ? y + 96 : by, room = lb - y;
+        const int16_t up = fit && room >= 130 ? 38 : 0;
+        if (v.cardOffer && room >= 70 && (!fit || up)) {
+            if (room >= 92) _label(kPad, (int16_t)(lb - 80 - up), "LAPTOP ANGESTECKT");
             if (up) _wrap(kFontSmall, kPad, lb - 98, W - 2 * kPad, 18, fit, _c.text2);
             _laptopCard(v, lb - 70);
-        } else if (_cols ? lb - 24 <= _tabY : y <= lb - 92) {
+        } else if (_cols ? lb - 24 <= _tabY : room >= 92) {
             _label(kPad, lb - 80, "MIT LAPTOP");
             _wrap(kFontSmall, kPad, lb - 60, W - 2 * kPad, 18,
                   fit ? fit
                       : "Per USB anstecken und die Konsole starten. Sie führt dann die Sitzung.",
                   _c.text2);
-        } else if (fit) {
+        } else if (fit && room >= 70) {
             _wrap(kFontSmall, kPad, y + 14, W - 2 * kPad, 16, fit, _c.text2);
         }
         _colLeft();

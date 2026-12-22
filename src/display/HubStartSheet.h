@@ -406,6 +406,8 @@ inline void HubUi::_drawStartStep(const HubView& v) {
             char where[56] = "";
             if (done) {
                 say("Verbunden", "Das Programm am Laptop spricht mit dem Hub.");
+            } else if (const char* fit = _fitWords(v)) {
+                say("Die Versionen passen nicht", fit);
             } else if (!_startHas && card.files()) {
                 if (card.folder[0]) snprintf(where, sizeof(where), ", Ordner %s", card.folder);
                 snprintf(text, sizeof(text),
