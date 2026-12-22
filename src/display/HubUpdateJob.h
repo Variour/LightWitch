@@ -85,6 +85,7 @@ class HubUpdateJob {
     }
 
    private:
+    using Mac = uint8_t[6];
     static constexpr const char* kNs = "hubupd";
     static constexpr const char* kKey = "q";
     static constexpr uint32_t kWifiMs = 40000;     // one round over the stored networks
@@ -254,7 +255,7 @@ class HubUpdateJob {
                 s.lowBattery = Updater::startBlockReason() != nullptr;
                 s.newest = fwver::compare(caps::own().fw, to) >= 0;
             },
-            [&](const uint8_t(*macs)[6], uint8_t count) {
+            [&](const Mac* macs, uint8_t count) {
                 return _fleet->command(fleet::Op::Update, (uint8_t)src, number, macs, count, now);
             },
             [&]() {
