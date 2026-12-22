@@ -80,6 +80,7 @@ with the reason in `detail` and says hello again when the gateway restarts
 | `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
 | `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
 | `pause` | pauses the session ([Pause](commands.md#pause)) |
+| `share` | lets several people share a buzzer ([Shared buzzers](commands.md#shared-buzzers)) |
 | `raise` | takes [`raise`](rounds.md#raise-raising-hands-melden) rounds and reports the help key in a session ([`input`](#input) type `help`) |
 
 Later firmware may name more features; a client ignores names it does not
@@ -92,7 +93,7 @@ know.
 
 ### `session.state`
 
-`{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, fleet, color}`
+`{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, shared, fleet, color}`
 whenever one of them changes. `id`: the session's number on the gateway (1-65535),
 the same after a restart of the bridge or the client while the gateway keeps
 the session; a client compares it to continue its own state. Null without a
@@ -103,7 +104,8 @@ session. `anonymity`: `hidden` or `secret`, null without a session.
 true while the players see the last questions on the center key
 ([`session.set`](commands.md#sessionset)). `paused`: true while the session
 pauses ([Pause](commands.md#pause)), then `pausedBy` says who started it:
-`client`, `hub` or `lead`, else null. `fleet`: the
+`client`, `hub` or `lead`, else null. `shared`: `off`, `ask` or `on`
+([Shared buzzers](commands.md#shared-buzzers)). `fleet`: the
 fleet the session invites (0: every buzzer), null without a session.
 `color`: the room colour of the hub that runs the session (`turquoise`,
 `green`, `yellow`, `orange`, `red`, `pink` or `blue`), as the buzzers of
@@ -114,12 +116,15 @@ that room show it; null without a session or from a gateway without the
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps, avatar, operator, kid}`.
+A buzzer was admitted: `{number, buzzer, device, person, people, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps, avatar, operator, kid}`.
 
 | Field | Meaning |
 |---|---|
 | `number` | 1-999 |
 | `buzzer` | the buzzer's address: stays the same when numbers change |
+| `device` | the number of the buzzer; differs from `number` for the persons 2-4 at a [shared buzzer](commands.md#shared-buzzers) |
+| `person` | 1-4: which person at the buzzer this player is; 1 unless buzzers are shared |
+| `people` | 1-4: how many share the buzzer |
 | `online` | true: heard from within the last 40 s; false at once when the buzzer is switched off |
 | `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode) |
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |

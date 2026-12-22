@@ -98,6 +98,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Quizrunde | Block, Fragenblock | Runde alone is one question or task |
 | Schnellrunde | Buzzer-Runde, Wer zuerst | „buzzern“ is to press the Großer Knopf in it |
 | Abstimmung | Voting, Umfrage | |
+| Buzzer teilen, geteilter Buzzer | Mehrspieler-Modus, Doppelbelegung, Durchreichen | several people at one buzzer; one of them: Person 1 to Person 4 |
 | Stimmen verteilen | Punkte-Voting, Mehrfachwahl | |
 | Skala | Slider, Regler, Meinung | |
 | Zufallsfrage | Katalogfrage | |
@@ -212,6 +213,8 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Pause | pause | `Bridge::pause`, `game pause`, `session.set` `paused` | the session stands still, started at the hub, on the Presenter-Buzzer (Mitte held 1 s), in the console or by a game: the round's time stops, no key answers, the buzzers show their keys for trying out; every screen shows its Pausenblatt until Weiter (owner, 2026-12-21). Between two rounds the session is Bereit |
 | Pausenblatt | pause sheet | `HubUi::_drawPausePage`, `HubPause.h` | the page a screen shows in the Pause: the picture of the buzzer as it is held now, who holds it how in numbers, what each key does, the Hilfe-Taste and Helligkeit, and whether everyone is there (dabei, Empfang, Akkus); never the standings (owner, 2026-12-21) |
 | Bedienhilfe | key help | | the small picture of the buzzer with what its keys do now, on every screen a room looks at; it moves to a corner and hides (owner, 2026-12-21). At the hub „Tasten“ in the header opens it large, as „Tasten und Haltung“ |
+| Buzzer teilen | shared buzzers | `share::Mode`, `game share`, `session.set` `shared` | the option for more people than buzzers, off in every new session (owner, 2026-12-21): each person at the buzzer answers in turn and passes it on (weiterreichen). Aus, Zahl am Buzzer einstellen, An ([shared-buzzers.md](shared-buzzers.md)) |
+| Person 1 to Person 4 | person | `share::personOf`, `person` | who shares a buzzer: a part of the ring and a colour each, named after the buzzer: „Fuchs“, „Fuchs 2“ |
 | Hilferuf | help call | `input` type `help` | the red strip over the zones after a press of the Hilfe-Taste: who, how long ago, „OK“ takes it away |
 | Einstellungen | settings sheet | | drops in from the top with a tap on the Insel (owner, 2026-12-19); holds name, role, radio network, USB drive, power, firmware, display (with Akku oben: Prozent or Restzeit), info, later WLAN and the delete levels; replaces the tab Hub (#590) |
 | USB-Laufwerk | USB drive | | the read-only drive the hub shows on a computer after „An Laptop“ |
