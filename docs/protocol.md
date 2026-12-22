@@ -385,10 +385,15 @@ rejects a command that needs a capability a player lacks, with the error
   file, and with a GitHub token, they ask the API. The workflow uploads the
   file of a PR release last, after the binaries.
 - The hub shows each device's version and marks it outdated when it is
-  older than the newest version the hub knows: its own or the newest one a
-  device reports. "Update all" on the hub sends `update` to
-  every outdated device, from the source of the newest version (release or
-  PR build), and the hub updates itself after it.
+  older than the newest version the hub knows: its own, the newest one a
+  device reports or the one it found in its own source (a release for a
+  release build, the same PR for a PR build). It looks once a day while it
+  is in a WiFi network, outside a session ([Hub](hub.md#look-for-a-new-version)).
+- "Alle aktualisieren" on the hub sends `update` to the outdated devices from
+  the source of the newest version, to at most three at a time, and starts
+  the hub's own update last ([Hub](hub.md#update-every-device)). It follows
+  each device by its FleetStatus and FleetInfo, sends a lost command again
+  and repeats a broken download twice.
 - Auto-update is a setting per Buzzerboard (on by default, set from the
   hub or with `config autoupdate`). It applies to devices that run a
   release. When it is on, the device looks for a newer release 10 to 30

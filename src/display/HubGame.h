@@ -374,7 +374,10 @@ class HubGame : public game::Bridge::Listener {
             case HubCmd::Kind::Equip:
                 _devs->equip(c.mac, c.a, c.b, now);
                 return;
-            case HubCmd::Kind::UpdateAll:  // main.cpp: it needs the view
+            case HubCmd::Kind::UpdateAll:  // main.cpp: HubUpdateJob
+            case HubCmd::Kind::UpdLook:
+            case HubCmd::Kind::UpdAgain:
+            case HubCmd::Kind::UpdStop:
             case HubCmd::Kind::Wlan:       // main.cpp: HubWlanJob
             case HubCmd::Kind::ShowWeakest:
             case HubCmd::Kind::ChargeAll:  // a standard (HubDevices::setStandard)

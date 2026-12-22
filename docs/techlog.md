@@ -173,7 +173,7 @@ both.
   (started, ended), `konsole` (connected, disconnected), `funk` (session
   channel), `neu`, `weg`, `zurück`, `zustand`, `neustart` (uptime went back,
   with the reset reason), `update` (firmware changed, update error such as
-  `rolled_back`), `fehler` (charger error bits changed), `problem` (the
+  `rolled_back`, "Weboberfläche fehlt noch"), `fehler` (charger error bits changed), `problem` (the
   device's [help key](hub.md#help-key) was pressed, with its running
   number), `marke` (a program on the cable set a marker, with its running
   number and its label, [`marker.set`](buzzer-api/commands.md#markerset)).

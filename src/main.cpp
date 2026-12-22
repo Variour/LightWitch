@@ -87,6 +87,7 @@
 #include "display/HubTechLog.h"
 #include "display/HubTrace.h"
 #include "display/HubUi.h"
+#include "display/HubUpdateJob.h"
 #include "display/HubView.h"
 #include "display/HubWipe.h"
 #include "display/HubWlanJob.h"
@@ -104,6 +105,7 @@ static display::HubGroups* hubGroups = nullptr;    // makeLarge()
 static display::HubLink* hubLink = nullptr;        // makeLarge()
 static display::HubLook* hubLook = nullptr;        // makeLarge()
 static display::HubWlanJob* hubWlan = nullptr;     // makeLarge(); the sheet WLAN
+static display::HubUpdateJob* hubUpdate = nullptr;  // makeLarge(); updates for the kit
 static meshnet::LinkChain hubLinkChain;            // hub, then fleet and mesh
 static uint32_t hubSessionAt = 0;
 static uint16_t hubSessionId = 0;
@@ -779,7 +781,7 @@ static hubseek::Env hubSeekEnv() {
     e.free = !wifiElection.isAttempting() && !wifiElection.awaitingApConfirm() &&
              !wifiElection.holding() && !_otaActive &&
 #if FEATURE_DISPLAY
-             !(hubWlan && hubWlan->scanning()) &&
+             !(hubWlan && hubWlan->scanning()) && !Updater::lookBusy() &&
 #endif
              (upd == Updater::State::Idle || upd == Updater::State::Error) &&
              !gameSession.updating() && !fleetManager.updateRunning() &&
@@ -794,6 +796,9 @@ static void setupHubSeek() {
         // The update's TLS download gets the AES unit to itself.
         const Updater::State upd = Updater::status().state;
         if (upd == Updater::State::Checking || upd == Updater::State::Downloading) return;
+#if FEATURE_DISPLAY
+        if (Updater::lookBusy()) return;
+#endif
         coreManager->sendHub(home, flags);
     };
     io.wifiOff = []() { wifiElection.suspend(); };
@@ -820,7 +825,7 @@ static void setupWifiStore() {
     };
     io.busy = []() {
 #if FEATURE_DISPLAY
-        if (hubWlan && hubWlan->scanning()) return true;
+        if ((hubWlan && hubWlan->scanning()) || Updater::lookBusy()) return true;
 #endif
         const Updater::State upd = Updater::status().state;
         return wifiElection.isAttempting() || wifiElection.holding() ||
@@ -1004,6 +1009,7 @@ static void tickUpdateTrial(uint32_t now) {
     if (!updatePartsWork(now) || !_updateOnTrial) return;
 #else
     if (!_updateOnTrial || now < UPDATE_TRIAL_MS) return;
+#endif
     _updateOnTrial = false;
     esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
     Preferences p;
@@ -1642,6 +1648,8 @@ void setup() {
         hubDevices.begin(&fleetManager, &gameSession, mac);
         hubWlan = makeLarge<display::HubWlanJob>();
         hubWlan->begin(&wifiElection, &channelMgr, &fleetManager, &wifiStore, mac);
+        hubUpdate = makeLarge<display::HubUpdateJob>();
+        hubUpdate->begin(&wifiElection, &fleetManager, &hubDevices, mac, millis());
         hubGroups = makeLarge<display::HubGroups>();
         hubGroups->begin([]() { return _sdCard.fs(); });
         hubLogBook = makeLarge<display::HubLogBook>();
@@ -2373,6 +2381,9 @@ void loop() {
         }
         hubWlan->tick(hubView.session || gameQuiet, now);
         hubView.wlan = &hubWlan->view();
+        hubUpdate->tick(hubView, hubView.session || gameQuiet, hubResetting() || hubWlan->busy(),
+                        now);
+        hubView.upd = &hubUpdate->view();
         hubDevices.tick(hubView, now);
         hubGame.tick(now);
         // The hub's own cell in its FleetStatus: the other hubs list it.
@@ -2388,8 +2399,11 @@ void loop() {
                 hubResetStart((display::HubReset)c.a, now);
             else if (c.kind == display::HubCmd::Kind::NetGiveAll) {
                 if (!hubView.session) hubDevices.giveAll(hubView, now);
-            } else if (c.kind == display::HubCmd::Kind::UpdateAll)
-                hubDevices.updateOutdated(hubView, now);
+            } else if (c.kind == display::HubCmd::Kind::UpdateAll ||
+                       c.kind == display::HubCmd::Kind::UpdLook ||
+                       c.kind == display::HubCmd::Kind::UpdAgain ||
+                       c.kind == display::HubCmd::Kind::UpdStop)
+                hubUpdate->command(c.kind, hubView, now);
             else if (c.kind == display::HubCmd::Kind::ShowWeakest)
                 hubDevices.showWeakest(hubView, c.a, c.b > 255 ? 255 : (uint8_t)c.b, now);
             // The standards of Alle Geräte and the values of one device.

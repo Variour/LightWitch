@@ -72,12 +72,14 @@ with the network and the radio channel ("Netz 57e5, Kanal 6"; [Set up the
 network](#set-up-the-network)), WLAN with the network's name and state
 ("Zuhause, verbunden"; [WLAN for updates](#wlan-for-updates)), Strom ([Battery](#battery)), SD-Karte with "An
 Laptop", Laptop (the console's mode or the program's name, with "Trennen"),
-Firmware and "Zurücksetzen" ([Hand the kit on](#hand-the-kit-on)). Page "Anzeige": the display brightness (kept after a
+Firmware (its version, or "Neue Version"; [Update over the
+internet](#update-over-the-internet)) and "Zurücksetzen" ([Hand the kit
+on](#hand-the-kit-on)). Page "Anzeige": the display brightness (kept after a
 restart), Ausrichtung ([Querformat](#querformat)), Akku oben (Prozent or Restzeit, the hub's battery in the header;
 the percent while it charges), Figuren (Fest or Wählen), Raumfarbe
 ([Rooms](#rooms)) and the radio's transmit power. While Einstellungen are
 open the gear is amber, also for the sheets opened from there (Funknetz,
-WLAN, Name, Rolle), and they start right under the amber band, without the
+WLAN, Firmware, Name, Rolle), and they start right under the amber band, without the
 Geräteleiste. The cross or the island again closes them.
 
 ### Querformat
@@ -915,26 +917,29 @@ a tap beside the card closes it.
 | Mehr: Lautstärke, Helligkeit, Ladeziel | the fields of Alle bedienen for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
 | Mehr > Details | runtime, last start and why, free memory, channel, transmit power, mesh hops, firmware; "Ereignisse holen" on a Buzzerboard |
 | Mehr > Details > Ereignisse holen | what the device noted about itself, newest first: starts, crashes, battery, its way to the hub, reception, keys pressed (how many, not which), how it was held. The hub also writes it into the [technical log](techlog.md#event-memory). "keine Antwort": out of reach, or firmware from before |
-| Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
+| Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only). "Weboberfläche: wird nachgeladen": the firmware is in, the device loads its web interface at the next chance |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
 | Mehr > Netz verlassen | after a confirmation leaves its session, deletes the network key and the WLAN list from the hub and restarts without them, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 A device is "veraltet" when its firmware is older than the newest version
-the hub knows (its own or one a device reports) or reports none ("vor
-1.0"); its card shows the version. With outdated devices Alle bedienen shows
-"Alle aktualisieren": after a confirmation each outdated device and hub
-fetches the newest version over WLAN (from its PR for a PR build, else the
-latest release) and restarts, and then the hub updates itself when it is
-older. The confirmation names a single device and mentions the hub only
-when it is older (#623). It also names the outdated devices without a WLAN
-and those with another WLAN than the hub, and then offers "WLAN einrichten"
-([WLAN for updates](#wlan-for-updates)). Use it outside a session.
+the hub knows (its own, one a device reports or the one it found, see
+[Update over the internet](#update-over-the-internet)) or reports none
+("vor 1.0"); its card shows the version. The hub counts itself too. With
+outdated devices Alle bedienen and the sheet Firmware show "Alle
+aktualisieren": after a confirmation each outdated device and hub fetches
+the newest version over WLAN (from its PR for a PR build, else the latest
+release) and restarts, three at a time, this hub last. The confirmation
+names a single device and mentions the hub only when it is older (#623). It
+also names the outdated devices without a WLAN and those with another WLAN
+than the hub, and then offers "WLAN einrichten" ([WLAN for
+updates](#wlan-for-updates)). Use it outside a session.
 
 The row for the update stays in Alle bedienen (#623): a single outdated
 device by name ("Hummer veraltet"), more as a number, each with the new
-version. While devices update it says "Hummer wird aktualisiert" or "2
-Geräte werden aktualisiert" and the button goes. An outdated device out of
+version. While "Alle aktualisieren" runs it says "3 von 11 fertig" and
+"Zeigen" opens the sheet Firmware with every device; a device that updates
+for another reason shows as "Hummer wird aktualisiert". An outdated device out of
 reach shows "nicht erreichbar"; with none outdated the row says "Alle
 aktuell" and the version. The count at the top of Geräte names a single
 outdated device where it fits ("1 veraltet: Hummer").
@@ -1409,8 +1414,8 @@ unrecoverable too, write a new image to it as above.
    hub on until it restarts and for 20 s after that. The hub deletes the
    file afterwards.
 
-The hub installs the firmware only; its web interface files come with the
-internet update.
+The card brings the firmware only. The hub loads its web interface over the
+WLAN the next time it looks for updates.
 
 ## WLAN for updates
 
@@ -1459,21 +1464,76 @@ in the clear.
 
 ## Update over the internet
 
-The update in the hub's web interface downloads `firmware-esp32c5-hub.bin`
-or `firmware-esp32s3-hub.bin` from the release. It needs a WiFi network with
-internet access on 2.4 GHz ([WLAN for updates](#wlan-for-updates)).
+Einstellungen > Hub > Firmware holds the updates for the hub and every
+device. They need a WiFi network with internet access on 2.4 GHz ([WLAN for
+updates](#wlan-for-updates)); each hub loads its own file,
+`firmware-esp32c5-hub.bin` or `firmware-esp32s3-hub.bin`.
+
+### Look for a new version
+
+The main hub looks by itself, 15 s after it is in a WLAN and then once a
+day, outside a session and only while it is connected anyway. A failed look
+shows nothing and comes again after two hours. "Nach Updates suchen" looks at
+once and connects the hub first:
+
+| Sheet | Meaning |
+|---|---|
+| Neue Version | with its number. Einstellungen shows "Neue Version" on the tile, and older devices count as "veraltet" |
+| Alles aktuell | the hub runs the newest version of its source |
+| Kein WLAN | the hub has no network, or none in reach: "WLAN einrichten" opens the sheet |
+| Nicht erreichbar | the update server does not answer: check the internet of the WLAN, or look again later |
+| Eigener Build | a firmware built by hand has no source |
+| Keine Updates mehr | the PR of this build is closed and its files are gone |
+
+A hub with a release looks only at releases, a hub with a PR build only at
+its PR. A lower version is never offered. The hub reads the version from a
+small file of the release ([compatibility.md](compatibility.md), "Release
+files").
+
+### Update every device
+
+1. Put the devices on USB power, or charge them: an update needs 3.5 V.
+2. "Alle aktualisieren" in the sheet Firmware or in Alle bedienen, then
+   "Aktualisieren". Every outdated device in reach goes into the queue. At
+   most three load at the same time, the hub loads last and restarts.
+3. The sheet Firmware counts ("3 von 11 fertig, 3 laden, 5 warten") and lists
+   every device with its state. It may be closed, the updates go on. An
+   outdated device that is switched on meanwhile joins the queue.
+4. Leave the devices on until the list says "fertig": a new firmware counts
+   once it has run for 20 s and radio, keys, display and touch work; a device
+   where they do not goes back to its old version by itself.
+
+| Row or button | Meaning |
+|---|---|
+| gleich noch einmal | the download broke off; the hub sends the device back after 1 minute, a second time after 3 minutes |
+| Akku zu schwach, erst laden | under 3.5 V. Connect it to power: it goes on by itself while the queue runs, else with "Noch einmal" |
+| nicht erreichbar | not heard for 5 minutes. It goes on by itself when the hub hears it while the queue runs |
+| hat kein WLAN gespeichert, kam nicht ins WLAN | give it the network ([WLAN for updates](#wlan-for-updates)), then "Noch einmal" |
+| Internet antwortet nicht, Download abgebrochen, hat nicht reagiert, kam nicht weiter | still so after the third try: check the WLAN, then "Noch einmal" |
+| alte Version läuft wieder | the new firmware did not start properly on this device |
+| fertig, Weboberfläche fehlt | the device runs the new firmware and loads its web interface at the next chance |
+| Noch einmal | starts every device again that did not get through |
+| Anhalten | sends nothing more. Devices that load already finish |
+
+A session holds the queue; it goes on a minute after the session ends. The
+hub keeps the queue over its own restart. After it was off, or after a
+crash, it shows the queue again and waits for "Fortsetzen".
+
+### Update from the web interface or the console
+
+The hub's web interface updates the hub alone.
 
 What an update says in a WiFi that does not let it through: no stored
 network in reach, a wrong password or only 5 GHz `wifi_failed`, a login page
 or no internet `lookup_failed` ([usb-link.md](usb-link.md), `updErr`). The
 sheet WLAN names the reason in words.
 
-The console's update for all devices updates the hub too when the hub is
-the bridge: the hub sends the update to the buzzers, restarts, installs its
-own file and restarts again. Until then Jetzt shows "Update läuft" with the
-download's progress, and the hub starts no session. The start for the
-update runs without the web interface; an update that ends without a new
-firmware restarts the hub into normal operation.
+The console's update for all devices sends the update to every device at
+once, and the hub updates itself too when it is the bridge: it restarts,
+installs its own file and restarts again. Until then Jetzt shows "Update
+läuft" with the download's progress, and the hub starts no session. The
+start for the update runs without the web interface; an update that ends
+without a new firmware restarts the hub into normal operation.
 
 ## USB drive (ESP32-S3 hub)
 

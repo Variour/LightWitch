@@ -37,6 +37,8 @@ class HubWlanJob {
 
     // The radio is away from the hub's channel for a scan.
     bool scanning() const { return _v.scan == HubWlanView::Scan::Running; }
+    // A scan, a trial or the look at the internet has the connection.
+    bool busy() const { return scanning() || _probing || _v.trial == HubWlanView::Trial::Running; }
 
     // HubCmd Wlan. ssid, pass: with WlanAct::Try; pass is wiped here.
     void command(WlanAct act, uint16_t b, const char* ssid, char* pass, uint32_t now) {
@@ -338,7 +340,8 @@ class HubWlanJob {
             return;
         // An update has the memory and the connection to itself.
         const Updater::State u = Updater::status().state;
-        if (u != Updater::State::Idle && u != Updater::State::Error) return;
+        if ((u != Updater::State::Idle && u != Updater::State::Error) || Updater::lookBusy())
+            return;
         _wantProbe = false;
         _probing = true;
         _v.net = HubWlanView::Net::Checking;

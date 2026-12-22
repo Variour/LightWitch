@@ -101,30 +101,30 @@ class HubDevices {
     }
 
     // ── Ops ──────────────────────────────────────────────────────────────────
-    // "Update all": `update` to every outdated device of v, in batches of
-    // fleet::kMaxTargets, from the source of v.newest (its PR for a PR
-    // build, else the latest release). The hub updates itself after sending
-    // (FleetManager). False when nothing went out.
-    bool updateOutdated(const HubView& v, uint32_t now) {
-        fwver::Channel c = fwver::channelOf(v.newest);
-        if (c != fwver::Channel::Release && c != fwver::Channel::Pr) return false;
-        fleet::Source src = c == fwver::Channel::Pr ? fleet::Source::Pr : fleet::Source::Release;
-        uint16_t pr = c == fwver::Channel::Pr ? v.newest.pr : 0;
-        uint8_t macs[fleet::kMaxTargets][6];
-        uint8_t count = 0;
-        bool sent = false;
-        // The other hubs too: each installs its own release file.
-        for (uint8_t i = 0; i < v.devCount + v.hubCount; i++) {
-            const HubDev& d = i < v.devCount ? v.dev[i] : v.hubs[i - v.devCount];
-            if (!d.outdated || d.state == HubDev::State::Gone) continue;
-            memcpy(macs[count++], d.mac, 6);
-            if (count == fleet::kMaxTargets) {
-                sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
-                count = 0;
-            }
+    // A newer version the hub found by itself (HubUpdateJob.h), nullptr =
+    // none: v.newest counts it from the next fill() on.
+    void setFound(const fwver::Version* found) {
+        _hasFound = found != nullptr;
+        if (found) _found = *found;
+    }
+
+    // What is known of a device on its way to version `target`.
+    void updSeen(const uint8_t mac[6], const fwver::Version& target, UpdSeen& s) const {
+        const Known* k = _findConst(mac);
+        for (uint16_t i = 0; _fleet->table().allocated() && i < fleet::kMaxFleetDevices; i++) {
+            const fleet::FleetTable::Entry* e = _fleet->table().at(i);
+            if (!e || memcmp(e->mac, mac, 6) != 0) continue;
+            s.known = true;
+            s.heardMs = e->heardMs;
+            s.update = e->st.update;
+            s.pct = e->st.updatePct;
+            s.error = e->st.updateError;
+            s.lowBattery = e->st.errors & fleet::kErrLowBattery;
+            // Another firmware than the one it told about: asked again.
+            s.version = k && k->infoKnown && k->info.fw == e->st.fw && caps::known(k->info.ident);
+            s.newest = s.version && fwver::compare(k->info.ident.fw, target) >= 0;
+            return;
         }
-        if (count) sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
-        return sent;
     }
 
     // Netz abgeben for every device in reach (owner, 2026-12-12: the kit goes
@@ -324,6 +324,8 @@ class HubDevices {
                 h.fw = s.fw;
                 h.errors = s.errors;
                 h.updErr = s.updateError;
+                h.uiMissing = s.update == (uint8_t)fleet::Update::Idle &&
+                              s.updateError == (uint8_t)fleet::UpdateError::Download;
                 h.wlanHeard = true;
                 h.wlanStored = s.flags & fleet::kFlagWifi;
                 h.wlanReported = e->wifiReported();
@@ -538,6 +540,8 @@ class HubDevices {
     uint8_t _joinMac[6] = {};
     uint32_t _joinAt = 0;
 
+    bool _hasFound = false;  // setFound()
+    fwver::Version _found = {};
     bool _pairing = false;
     bool _pairDone = false;
     uint16_t _pairBits = 0;
@@ -578,10 +582,12 @@ class HubDevices {
         return pick;
     }
 
-    // v.newest: this hub's version or a newer one a device reports. A device
-    // is outdated when it reported and is older.
-    static void _markOutdated(HubView& v) {
+    // v.newest: this hub's version, a newer one a device reports or the one
+    // the hub found in its release. A device is outdated when it reported and
+    // is older.
+    void _markOutdated(HubView& v) const {
         v.newest = caps::own().fw;
+        if (_hasFound && fwver::compare(_found, v.newest) > 0) v.newest = _found;
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& h = v.dev[i];
             if (caps::known(h.ident) && fwver::compare(h.ident.fw, v.newest) > 0)
@@ -632,11 +638,12 @@ class HubDevices {
             return;
         uint8_t targets[fleet::kMaxTargets][6];
         uint8_t count = 0;
-        auto consider = [&](const uint8_t* mac) {
+        // fw: the firmware its FleetStatus names, 0 = unknown.
+        auto consider = [&](const uint8_t* mac, uint32_t fw) {
             if (count >= fleet::kMaxTargets || memcmp(mac, _own, 6) == 0) return;
             Known* k = _slot(mac, now);
             if (!k) return;
-            bool due = !k->infoKnown || now - k->infoAt >= kRefreshMs;
+            bool due = !k->infoKnown || now - k->infoAt >= kRefreshMs || (fw && k->info.fw != fw);
             // Unanswered requests: every kAskGapMs three times, then once a
             // refresh period.
             uint32_t gap = k->asks < 3 ? kAskGapMs : kRefreshMs;
@@ -650,12 +657,12 @@ class HubDevices {
         if (_game->isBridge() && b.active())
             for (uint16_t n = 1; n <= b.maxNumber(); n++) {
                 const game::Bridge::Device* d = b.device(n);
-                if (d && d->macKnown) consider(d->mac);
+                if (d && d->macKnown) consider(d->mac, 0);
             }
         if (_fleet->table().allocated())
             for (uint16_t i = 0; i < fleet::kMaxFleetDevices; i++) {
                 const fleet::FleetTable::Entry* e = _fleet->table().at(i);
-                if (e && now - e->heardMs < kGoneMs) consider(e->mac);
+                if (e && now - e->heardMs < kGoneMs) consider(e->mac, e->st.fw);
             }
         if (!count) return;
         _lastAsk = now;
