@@ -21,6 +21,7 @@ import { Devices } from './devices.js';
 import { networkPairOf } from './network.js';
 import { Scenes, actionEvent, checkSceneRound, sceneCorrect, sceneWorksLike } from './scene.js';
 import { Direct } from './direct.js';
+import { HubFlow } from './hub-flow.js';
 import { HubSettings } from './hub-settings.js';
 import { capsFromMask } from './caps.js';
 import { Breakout } from './breakout.js';
@@ -135,6 +136,7 @@ export class BridgeCore extends Emitter {
     this.breakout = new Breakout(this);
     this.devices = new Devices(this);
     this.hubSettings = new HubSettings(this); // the client's settings on the hub's screen
+    this.hubFlow = new HubFlow(this); // the client's Ablauf there
 
     link.on('hello', (h) => this._onHello(h));
     link.on('event', (ev) => this._onGateway(ev));
@@ -851,6 +853,7 @@ export class BridgeCore extends Emitter {
     this.hubLocal = false; // the replay says it again
     this.hubLocalEnded = false;
     this.hubSettings.linkDown();
+    this.hubFlow.linkDown();
     this.clock.clearTimeout(this.replayTimer);
     this.replayTimer = this.clock.setTimeout(() => this._replayDone(), REPLAY_WAIT_MS);
   }
@@ -865,6 +868,7 @@ export class BridgeCore extends Emitter {
     this._event('bridge.status', this.status());
     this.scenes.relink().then(() => this.direct.relink());
     this.hubSettings.relink();
+    this.hubFlow.relink();
     if (this.looks.size) this._sendLooks([...this.looks.keys()]).catch(() => {});
   }
 
@@ -875,6 +879,7 @@ export class BridgeCore extends Emitter {
     this.stats = null;
     this.hubLocal = false;
     this.hubSettings.linkDown();
+    this.hubFlow.linkDown();
   }
 
   _onGateway(ev) {
@@ -910,6 +915,11 @@ export class BridgeCore extends Emitter {
       if (ev.ev === 'setting' && ev.id === undefined) {
         const d = this.hubSettings.onPicked(ev);
         if (d) this._event('hub.action', { action: 'setting', done: false, ...d });
+      }
+      // A tap on the client's Ablauf.
+      if (ev.ev === 'flow' && ev.id === undefined) {
+        const d = this.hubFlow.onPicked(ev);
+        if (d) this._event('hub.action', { action: 'flow', done: false, ...d });
       }
       return;
     }
@@ -1574,7 +1584,9 @@ export class BridgeCore extends Emitter {
     this.hubLocal = on;
     this.hubLocalEnded = !on;
     if (this.gatewayReady) this._event('bridge.status', this.status());
-    if (!on) this.hubSettings.relink();
+    if (on) return;
+    this.hubSettings.relink();
+    this.hubFlow.relink();
   }
 
   // The hub did something itself from its own menu (`did`), or wishes the
