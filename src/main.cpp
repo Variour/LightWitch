@@ -217,7 +217,7 @@ static uint32_t _lastPatternTickMs = 0;
 #if FEATURE_GAME
 // A detected Buzzerboard outside a game session ticks its pattern and the
 // fleet displays at 100 Hz instead, so their dithered fades (led/Dither.h)
-// glide (Timo, 2026-11-10). A frame of its 34 or 36 LEDs takes about 1 ms on the
+// glide (owner, 2026-11-10). A frame of its 34 or 36 LEDs takes about 1 ms on the
 // wire, and the RMT transfer waits without spinning. A session, participant
 // or bridge, and standby (LEDs off) stay at PATTERN_TICK_INTERVAL_MS.
 static constexpr uint32_t FLEET_TICK_INTERVAL_MS = 10;
@@ -1384,7 +1384,11 @@ void setup() {
         applyAllLights();
     };
     fio.displayBusy = []() { return meshRouter->testActive(); };
-    fio.forgetNetwork = [](uint32_t now) { return coreManager && coreManager->forget(now); };
+    fio.forgetNetwork = [](uint32_t now) {
+        if (!coreManager || !coreManager->forget(now)) return false;
+        wifiStore.leave();
+        return true;
+    };
     fio.meshHops = []() { return meshRouter->hops(); };
     fio.radioFacts = []() {
         FleetManager::Io::RadioFacts f;

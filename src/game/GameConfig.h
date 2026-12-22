@@ -6,7 +6,7 @@
 // Every tunable of the game session module in one place. Values marked
 // "fixed v0" come from the round format's "Feste Werte in v0" list or the
 // gateway protocol; "proposal N" refers to item N of the round format's
-// "Entscheidungen für Timo" list (implemented with its proposed default);
+// list of decisions for the owner (implemented with its proposed default);
 // "firmware" values are not set by the contract docs and were chosen here.
 namespace game {
 

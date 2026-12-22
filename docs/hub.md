@@ -857,7 +857,8 @@ Jetzt says "Noch kein Funknetz":
    directions as buttons; tap them in the order the other hub shows.
 4. A device that has the key of another network: at a hub of that network
    tap the device, Mehr, "Netz verlassen". It leaves its session, deletes the
-   key and restarts without one; then take it in as in 3.
+   key and the WLAN list this kit's hub gave it and restarts without them;
+   then take it in as in 3.
 5. A new key for the whole kit, for example after lending it out (#586):
    Hub, Funknetz, "Neues Netz für alle", outside a session and after a
    confirmation. The hub sends the new key to every device of its network
@@ -916,7 +917,7 @@ a tap beside the card closes it.
 | Mehr > Details > Ereignisse holen | what the device noted about itself, newest first: starts, crashes, battery, its way to the hub, reception, keys pressed (how many, not which), how it was held. The hub also writes it into the [technical log](techlog.md#event-memory). "keine Antwort": out of reach, or firmware from before |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only) |
 | Mehr > Ausstattung | its Bauart and board ("V2 (Buzzerboard Rev 2)"); on a Rev 1 board whether side keys are fitted (Bestückt or Nicht bestückt), stored on the device |
-| Mehr > Netz verlassen | after a confirmation leaves its session, deletes the network key and restarts without one, for another kit to take it in |
+| Mehr > Netz verlassen | after a confirmation leaves its session, deletes the network key and the WLAN list from the hub and restarts without them, for another kit to take it in |
 | Strom sparen / Stark sparen | shown with "!": saves power until it charges next, with the runtime it then reaches; "Sparen aus" ends it |
 
 A device is "veraltet" when its firmware is older than the newest version
@@ -1277,8 +1278,8 @@ size, it draws its own check and the words alone.
 | 2 | 0 |
 | per size | diameter d (8-64), then d × d bytes for each of Ja, Nein, Richtig, Falsch in this order, coverage 0-15 per pixel, row by row |
 
-The hub has no logo (owner, 2026-12-19: the gear stays in the header); a
-`logo.bin` from an older card is ignored.
+The card's logo shows in the corner of the header (owner, 2026-12-19);
+without a `logo.bin` the corner stays free.
 
 `figuren.json`:
 
@@ -1382,7 +1383,7 @@ the sheet says so: check the card on a computer, then delete again.
 Werkseinstellung has a sheet of its own:
 
 1. "Netz verlassen" sends every device in reach out of the hub's network: they
-   delete the key and restart. Do this first for buzzers that go with the
+   delete the key and the WLAN list from the hub and restart. Do this first for buzzers that go with the
    hub: a device with an old key follows no new network by itself. A device
    that is off keeps its key; switch it on first, or use Mehr, "Netz verlassen"
    at a hub of that network. Other hubs keep the key as well.

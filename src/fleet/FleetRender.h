@@ -21,7 +21,7 @@
 // Fades (the idle breath of the own colours, the charging glow, the gateway
 // pulse) run at a fine level with 8 fractional bits and are dithered by
 // chain index (led/Dither.h), so at low brightness they glide instead of
-// stepping (Timo, 2026-11-10). The battery level carries fractions of an LED
+// stepping (owner, 2026-11-10). The battery level carries fractions of an LED
 // step on the output grid of the temporal dithering (dither::onGrid), so it
 // runs as one even gradient from LED1 at every brightness (columnFine()).
 namespace fleet {
@@ -102,7 +102,7 @@ inline Rgb columnGradient(uint8_t n) {
 
 // Level LED n at the fine level lvl: columnGradient(n), each channel on the
 // output grid (dither::onGrid), so every LED shows its colour as it is and
-// along the level each channel changes in order (Timo, 2026-12-08 and
+// along the level each channel changes in order (owner, 2026-12-08 and
 // 2026-12-11).
 inline RgbFine columnFine(uint8_t n, uint16_t lvl) {
     Rgb c = columnGradient(n);
@@ -235,7 +235,7 @@ inline void renderPowerOff(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFin
 
 // LEDs switched off with a key, on USB: the level on the column at
 // offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
-// USB-C end (Timo, 2026-11-09). While the battery charges (charging()), the
+// USB-C end (owner, 2026-11-09). While the battery charges (charging()), the
 // last LED of the level pulses up to offTipLevel(). Ring and status dot stay
 // dark.
 inline void renderOffLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px) {
@@ -265,7 +265,7 @@ inline void wholeFrame(const RgbFine* f, Rgb* px) {
                  dither::channel(f[i].b, i)};
 }
 
-// The calm idle breath (Timo, 2026-12-09, FleetConfig.h kCalm*): a bar in
+// The calm idle breath (owner, 2026-12-09, FleetConfig.h kCalm*): a bar in
 // the middle of the column, as wide as the brightness says, breathing with
 // the battery's dynamics, its colours drifting at random between the
 // device's own two colours. Ring, keys and status dot stay dark. It keeps

@@ -631,7 +631,7 @@ class HubUi {
     static constexpr int16_t kTightH = 340;
     bool _tight() const { return _tabY - kBodyY < kTightH; }
     static constexpr int16_t kKeysH = 30;
-    // The keys' colours on the screen (Timo, 2026-11-28): up green, right
+    // The keys' colours on the screen (owner, 2026-11-28): up green, right
     // blue, down red, left yellow, Mitte magenta, as on the devices and the
     // console; the card's design replaces them (stil.json "tasten" "anzeige").
     static constexpr uint16_t kKeyColBuiltIn[HubLook::kKeyCount] = {
@@ -2745,7 +2745,7 @@ class HubUi {
         _poly(p, 4, c);
     }
 
-    // The centre key's symbol (Timo, 2026-12-07): an X without its middle,
+    // The centre key's symbol (owner, 2026-12-07): an X without its middle,
     // four strokes into the corners that part the four directions. s = width.
     void _mitte(float cx, float cy, float s, uint16_t c) {
         float g = s * 0.2f, e = s * 0.5f, t = s >= 24 ? 2.2f : 1.6f;

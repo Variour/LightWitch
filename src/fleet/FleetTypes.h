@@ -9,7 +9,7 @@
 // Arduino dependency, so the state machines and frames build on the host.
 namespace fleet {
 
-// The device's own colours (Timo, 2026-11-09, `config look`): one colour
+// The device's own colours (owner, 2026-11-09, `config look`): one colour
 // per score column LED, from LED1 (index 0) to the USB-C end. count is
 // kLookLeds, or 0 without own colours.
 static constexpr uint8_t kLookLeds = 24;

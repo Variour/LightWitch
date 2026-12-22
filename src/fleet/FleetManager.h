@@ -326,7 +326,7 @@ class FleetManager {
                 return true;
             }
         }
-        // R2 (Timo, 2026-11-09) or the centre key (Timo, 2026-12-09: the
+        // R2 (owner, 2026-11-09) or the centre key (owner, 2026-12-09: the
         // battery level only on a key press, on every board), active and
         // outside a session: the battery level for kBatteryOverlayMs.
         if ((k == game::Key::R2 || k == game::Key::Enter) && pressed && !dimWake && _led &&
@@ -1017,7 +1017,7 @@ class FleetManager {
 
     // The LEDs switched off with a key (light 0's brightness override at 0,
     // see config/BoardProfile.cpp): on battery everything stays dark, on USB
-    // only _offLevel() shows (Timo, 2026-11-09).
+    // only _offLevel() shows (owner, 2026-11-09).
     bool _ledsSwitchedOff() const {
         const LightHardwareConfig& l = Config::get().lights[0];
         return l.brightnessOverrideEnabled && l.brightnessOverride == 0;
@@ -1028,19 +1028,19 @@ class FleetManager {
     }
 
     // After a brightness step the display shows the new brightness at once:
-    // idle, the calm breath's bar at its new width and intensity (Timo,
+    // idle, the calm breath's bar at its new width and intensity (owner,
     // 2026-12-09). A battery level on show ends.
     void _showStep() { _batteryOverlayUntil = 0; }
 
     // The console's gateway, active and not switched off: renderGateway()
-    // (Timo, 2026-11-09: any device can be the gateway, it shows that on its
+    // (owner, 2026-11-09: any device can be the gateway, it shows that on its
     // column instead of a device of its own).
     bool _gatewayShowing() const {
         return _led && _game->gatewayActive() && _ps.state() == fleet::State::Active &&
                !_test.running() && !_upd.running && !_ledsSwitchedOff();
     }
 
-    // The calm idle breath (Timo, 2026-12-09) in the device's own colours:
+    // The calm idle breath (owner, 2026-12-09) in the device's own colours:
     // the column's end and middle colour of `config look`, else the colour
     // of light 0's group.
     void _renderCalm(uint32_t now) {
@@ -1091,7 +1091,7 @@ class FleetManager {
     }
 
     // Switched off with a key, on USB with a cell: renderOffLevel()
-    // (Timo, 2026-11-09).
+    // (owner, 2026-11-09).
     bool _offLevel() const {
         return _ledsSwitchedOff() && _usb() && !_weakNow() &&
                _batteryPercent() != fleet::kNoBattery;

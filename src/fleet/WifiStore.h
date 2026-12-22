@@ -119,6 +119,16 @@ class WifiStore {
     }
     bool giving() const { return _left > 0 && _asked; }
 
+    // The device leaves its network (fleet op Forget): the list the kit's hub
+    // handed out goes with it, one typed in here stays. The number starts
+    // again, so the next kit's list counts as new.
+    void leave() {
+        if (shared() && !Config::replaceWifiNetworks(nullptr, 0))
+            Logger::e("[wifi] the list from the hub could not be deleted");
+        _left = 0;
+        _storeGiven(0, 0, 0);
+    }
+
     // ── Radio ────────────────────────────────────────────────────────────────
     void onFrame(uint32_t origin, bool up, const uint8_t* body, size_t len, uint32_t now) {
         namespace ws = core::wifishare;

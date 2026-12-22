@@ -345,7 +345,7 @@ it; the bridge in `tools/buzzer-bridge` does the same.
 | 18 | `equip` | #522 |
 | 19 | `save` | #544 |
 | 20 | `move` (join from another session of the network) | #565 |
-| 21 | `forget` (give up the network key, listed devices only) | #565 |
+| 21 | `forget` (give up the network key and the WiFi list from the hub, listed devices only) | #565, #585 |
 | 23 | `trace` (send the [event memory](protocol.md#event-memory), listed devices only), after 1.0 | #602 |
 
 ## Core 1 modules

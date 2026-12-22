@@ -6,7 +6,7 @@ audience: developer
 
 # Documentation
 
-The docs are planned to go on a website together with the tools (Timo,
+The docs are planned to go on a website together with the tools (owner,
 2026-12-04). Pages written in this shape can be published as they are by a
 static site generator that reads Markdown with front matter (MkDocs,
 VitePress, Docusaurus, Astro, …). Which one is open.

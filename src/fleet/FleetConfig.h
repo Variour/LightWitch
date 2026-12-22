@@ -86,7 +86,7 @@ static constexpr uint32_t kHostDetectMs = 200;
 // every key has been up this long: ButtonManager fires a short press
 // DOUBLE_CLICK_WINDOW_MS (350 ms) after the release.
 static constexpr uint32_t kKeyQuietMs = 500;
-// owner (Timo, 2026-11-28): the Buzzerboard's brightness steps for Up and
+// (owner, 2026-11-28): the Buzzerboard's brightness steps for Up and
 // Down (config/BoardProfile.cpp): 1, 2, 4, 8, 15, 25, 40, 50, 75 and 100 % of
 // 255. Down from the lowest step switches the LEDs off.
 static constexpr uint8_t kBrightnessSteps[] = {3, 5, 10, 20, 38, 64, 102, 128, 191, 255};
@@ -97,7 +97,7 @@ static constexpr uint8_t kDefaultBrightness = kBrightnessSteps[2];
 // key's own short-press step (config/BoardProfile.cpp) on the press and
 // takes the key, so it steps once per press without waiting for
 // ButtonManager. Down to 0 switches the LEDs off, Up from 0 on again. The
-// display shows the new brightness at once (Timo, 2026-12-09: idle, the calm
+// display shows the new brightness at once (owner, 2026-12-09: idle, the calm
 // breath's width and intensity). A participant in a session keeps Up and
 // Down as answer keys.
 // decided (2026-11-10, review): a press that wakes the device (from standby
@@ -218,12 +218,12 @@ static constexpr uint32_t kTipPulseMs = 2000;  // firmware: slow pulse of the co
 // at the USB-C end, as with the LEDs switched off. While the battery
 // charges, only its last kChargeGlowLeds LEDs glow up together per
 // kTipGlowMs. A full column shows at the fill level.
-// Timo (2026-11-28): the level shows as bright as the free answer keys
+// Owner (2026-11-28): the level shows as bright as the free answer keys
 // (game::kLevelFree). The glow peaks above the fill.
 // owner (2026-12-19, brightness stages, led/Brightness.h): the level, the
 // charged LEDs and the status dot show at Aktiv, the glow at Highlight, each
 // a share of lvl (FleetRender.h, stageLevel()).
-// Timo (2026-12-11): the level looks the same at every brightness, one even
+// Owner (2026-12-11): the level looks the same at every brightness, one even
 // run from red to green. Every view of it (R2 or centre key, charging, full,
 // switched off) shows at least kLevelMinSteps LED steps: from there the 24
 // LEDs show at least 22 shades of the run (dither::onGrid).
@@ -239,7 +239,7 @@ static constexpr uint8_t kChargeGlowLeds = 3;  // owner (2026-11-10)
 // without that current the battery counts as full. energy::kNoCurrent
 // (unknown) is below kFlowMinMa.
 inline bool charging(int16_t ibatMa) { return ibatMa >= kFlowMinMa; }
-// Timo (2026-12-09): active and idle, the column breathes calmly in the
+// Owner (2026-12-09): active and idle, the column breathes calmly in the
 // device's own colours, with no turns to the battery level (R2 shows it).
 // Two dimensions: the brightness sets the bar's width and intensity, from
 // kCalmWidthMinLeds in the middle at the lowest step to the whole column at
@@ -250,7 +250,7 @@ inline bool charging(int16_t ibatMa) { return ibatMa >= kFlowMinMa; }
 // drift at random between the device's own two colours (the column's end
 // and middle), in changing directions. Each breath is a little longer or
 // shorter at random, so devices side by side do not breathe in step.
-// Firmware values, provisional until Timo has seen them on the devices.
+// Firmware values, provisional until the owner has seen them on the devices.
 static constexpr uint8_t kCalmWidthMinLeds = 4;                // at brightness kCalmLevelMin
 static constexpr uint8_t kCalmLevelMin = kBrightnessSteps[0];  // the lowest brightness step
 static constexpr uint32_t kCalmPeriodFullMs = 5000;            // one breath, full cell
@@ -283,7 +283,7 @@ static constexpr uint8_t kOffLevel = 2;       // about 0.8 %
 static constexpr uint8_t kOffTipLevel = 5;    // firmware: pulse peak, about 2 %
 static constexpr uint32_t kTipGlowMs = 3000;  // firmware: one glow of the last LED
 // owner (2026-11-09): the bottom-right side key (R2) shows the battery level
-// on the column for this long, active and outside a session. Timo
+// on the column for this long, active and outside a session. Owner
 // (2026-12-09): the battery level only on a key press; the centre key does
 // the same, so every board has one.
 static constexpr uint32_t kBatteryOverlayMs = 3000;  // firmware
