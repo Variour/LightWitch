@@ -508,4 +508,46 @@ inline void renderUpdateResult(UpdateResult r, uint8_t code, uint32_t now, Rgb* 
     px[game::kStatusDot] = green;
 }
 
+// A buzzer on its way to another hub (MoveKey.h, src/core/CoreMove.h), after
+// the hold that fills the column like every other.
+enum class MoveLight : uint8_t { None, Check, Open, No, Done };
+struct MoveView {
+    MoveLight light = MoveLight::None;
+    uint32_t leftMs = 0, ofMs = 1;  // Open: the time left of all of it
+    uint32_t forMs = 0;             // No: since it began
+};
+
+// Check: a white light runs around the ring while it looks for its own hub.
+// Open: the ring breathes white, the column shows the time left. No, it
+// stays with its hub: the ring blinks red twice. Done: all green, as with
+// new firmware.
+inline void renderMove(const MoveView& v, uint32_t now, Rgb* px, uint8_t lvl) {
+    using game::Color;
+    clearFrame(px);
+    const Rgb white = level(Rgb{255, 255, 255}, lvl);
+    switch (v.light) {
+        case MoveLight::Check: {
+            const uint32_t turn = game::kRingPlaces * kRingChaseMs;
+            game::ringWave(game::kBuzzerboardZones, px, 360.0f * (float)(now % turn) / (float)turn,
+                           1, Rgb{}, white);
+            return;
+        }
+        case MoveLight::Open: {
+            game::fillRing(game::kBuzzerboardZones, px,
+                           level(Rgb{255, 255, 255}, slowPulse(now, kMovePulseMs, lvl)));
+            const uint32_t n = (v.leftMs * game::kScoreCount + v.ofMs - 1) / v.ofMs;
+            fillColumn(px, (uint8_t)(n > game::kScoreCount ? game::kScoreCount : n), white);
+            return;
+        }
+        case MoveLight::No:
+            if (v.forMs % kMoveNoMs < kMoveNoMs / 2)
+                game::fillRing(game::kBuzzerboardZones, px, level(game::colorRgb(Color::Red), lvl));
+            return;
+        case MoveLight::Done:
+            return renderUpdateResult(UpdateResult::Installed, 0, now, px, lvl);
+        default:
+            return;
+    }
+}
+
 }  // namespace fleet

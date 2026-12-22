@@ -382,6 +382,16 @@ class GameManager {
         _participant.sayBye(false);
         _storeSession(0, 0);
     }
+    // The device leaves its network (fleet op Forget, core::move): what the
+    // hubs there gave it goes, its number and the Presenter role with it.
+    void leaveNetwork() {
+        _storeSession(0, 0);
+        _storeNaming(game::Participant::Naming::None);
+        _storePeople(1);
+        _storeNumber(0);
+        if ((_teacher || _teacherRoom) && !storeTeacher(false))
+            Logger::e("[game] the Presenter role could not be deleted");
+    }
     void setLageOverride(game::Lage l) { _participant.setLageOverride(l); }
     game::Lage lageOverride() const { return _participant.lageOverride(); }
     // The orientation the device stands in, and the key mapping in use.
