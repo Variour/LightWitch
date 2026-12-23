@@ -25,6 +25,17 @@ None of the above libraries have been modified from their upstream
 releases; they are consumed unmodified via the PlatformIO registry at the
 pinned versions shown.
 
+## Fonts (hub display)
+
+The hub builds embed glyphs of the Barlow and Barlow Condensed typefaces,
+rasterized by `scripts/hub_fonts.py` into `src/display/fonts/OzFonts.h`.
+
+| Font | License | Copyright |
+|---|---|---|
+| [Barlow](https://github.com/jpt/barlow) (Regular, SemiBold; Condensed SemiBold) | SIL Open Font License 1.1 | (c) 2017 The Barlow Project Authors |
+
+The license text is in [`src/display/fonts/OFL.txt`](src/display/fonts/OFL.txt).
+
 ## Toolchain / platform
 
 `platform = espressif32 @ 7.0.1` (the Arduino-ESP32 core) is also

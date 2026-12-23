@@ -18,9 +18,30 @@ bool applyBoardProfile(DeviceConfig& cfg);
 // that board's cap, also when the setting is off; elsewhere the setting.
 uint16_t boardLedCurrentLimitMa(uint16_t configuredMa);
 
+// How often to send an unchanged LED frame again (ms, 0 = only on change):
+// on a detected board whose LED rail can drop for a moment without the
+// firmware seeing it, so the LEDs come back; elsewhere 0.
+uint16_t boardLedRefreshMs();
+
+// Frame period of temporal dithering (ms, 0 = off;
+// Ws2812bDriver::startTemporalDither): on a detected Buzzerboard 5 (200 Hz);
+// elsewhere 0.
+uint8_t boardLedDitherMs();
+
 // Whether detectBoard() found the board this build targets at this boot (the
-// Buzzerboard on esp32c5 builds; false on every other build).
+// Buzzerboard on esp32c5 and esp32c6 builds, the hub on hub builds; false on
+// every other build).
 bool boardDetected();
+
+// The brightness a LightBrightnessOverrideStep moves to from `current` on a
+// detected board with its own steps: the next step up (direction > 0) or
+// down (direction < 0), 0 below the lowest. -1 on every other board, which
+// adds the action's numberValue instead.
+int boardBrightnessStep(uint8_t current, int direction);
+
+// Whether a detected board has the orientation sensor (LSM6DS3TR-C at 0x6B
+// on the device I2C bus, fleet/Imu.h): every Buzzerboard.
+bool boardHasImu();
 
 // Whether the device opens its fallback softAP by itself (no WiFi network
 // configured or reachable). False on a detected Buzzerboard: 50 open APs at

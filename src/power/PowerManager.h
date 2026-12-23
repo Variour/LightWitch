@@ -7,6 +7,7 @@
 #include "../battery/BatteryMonitor.h"
 #include "../buttons/ButtonRoles.h"
 #include "../config/Config.h"
+#include "../game/GameConfig.h"
 #include "../logging/Logger.h"
 #include "Bq25628.h"
 
@@ -25,10 +26,9 @@
 // §8.3.10.3.1).
 class PowerManager {
    public:
-    // ICHG: the board docs give "up to ~1 A for 2 x 18650" (Buzzerboard
-    // hardware/README.md, Open points 2), i.e. <= 0.5 C per cell for any
-    // 18650 of 2 Ah or more. On a default USB source the ILIM pin's 446 mA
-    // input limit keeps the real charge current lower anyway.
+    // ICHG 1000 mA with the input limit at INPUT_LIMIT_MA (Rico's first
+    // board charged at 1 A with the limit set in software, 2026-11-09).
+    // Without a cell charging stays off (see CELL_MV).
     static constexpr uint16_t CHARGE_CURRENT_MA = 1000;
     // Li-ion charge voltage, 4.20 V (board README, charger table and
     // "Over-charge: VREG 4.20 V regulation").
@@ -45,8 +45,9 @@ class PowerManager {
     // Power key hold time for "off". Above the ship-mode exit time on the
     // same key (tSM_EXIT 0.55-0.93 s, §8.3.9.2), so the press that switches
     // the device on cannot also switch it off, and far below the charger's
-    // hardware power reset on that key (tQON_RST >= 9 s, Table 8-6).
-    static constexpr uint32_t POWER_KEY_HOLD_MS = 3000;
+    // hardware power reset on that key (tQON_RST >= 9 s, Table 8-6). The
+    // long hold of every key hold (game::kLongHoldMs).
+    static constexpr uint32_t POWER_KEY_HOLD_MS = game::kLongHoldMs;
     // A power-key press that starts within this time of the first loop pass
     // was already held at boot (the press that woke the device) and does not
     // count.
@@ -65,6 +66,38 @@ class PowerManager {
     static constexpr uint16_t UPDATE_MIN_MV = 3500;
     static constexpr uint16_t CRITICAL_BATTERY_MV = 3100;
 
+    // Charging without a cell: on USB with an empty BAT node the charger
+    // charges, terminates and recharges at 3-5 Hz, and the VSYS steps reset
+    // the C5 (first Buzzerboard, 2026-11-04, board repo hardware/README.md
+    // open point 10). So charging starts off and goes on once VBAT shows a
+    // cell: above CELL_MV in an ADC reading taken CELL_HOLDOFF_MS or more
+    // after charging went off (the empty BAT node has drained to ~1.5 V by
+    // then). It goes off again when the charge status changes in at least
+    // CYCLE_FLIPS of the last CYCLE_POLLS status polls (2 s). Values from
+    // the board repo's firmware/boardtest/main/charger.c, "auto" mode.
+    // Input current limit: INPUT_LIMIT_MA at every source, ILIM pin off
+    // (Rico, 2026-11-09: the LEDs at their cap, the charge current and the
+    // board need about 2 A, and many ports advertise less on CC than they
+    // deliver). On a weaker source VBUS sags to VINDPM (4.6 V, POR) and the
+    // charger takes less. A watchdog expiry falls back to the ILIM pin
+    // (R5, 446 mA). On the ILIM pin the LEDs at their cap plus the board
+    // tripped PMID_GD in a loop at a Mac port (first Buzzerboard,
+    // 2026-11-09). The CC sense node (Buzzerboard R31 / R32 / C67 on GPIO6,
+    // 0.51 x the live CC line) is read for the log: below CC_DEFAULT_MV a
+    // default USB port, below CC_1A5_MV a 1.5 A source, above a 3 A source,
+    // a class after CC_STABLE readings CC_SAMPLE_MS apart.
+    static constexpr uint8_t CC_SENSE_PIN = 6;
+    static constexpr uint16_t CC_DEFAULT_MV = 340;
+    static constexpr uint16_t CC_1A5_MV = 630;
+    static constexpr uint32_t CC_SAMPLE_MS = 10;
+    static constexpr uint8_t CC_STABLE = 3;
+    static constexpr uint16_t INPUT_LIMIT_MA = 2000;
+
+    static constexpr uint16_t CELL_MV = 2800;
+    static constexpr uint32_t CELL_HOLDOFF_MS = 15000;
+    static constexpr uint8_t CYCLE_POLLS = 10;
+    static constexpr uint8_t CYCLE_FLIPS = 5;
+
     // blank = true: show nothing until called again with false (see main.cpp).
     using LedBlankFn = std::function<void(bool blank)>;
     // The LED rail (PMID) lost power (up = false) or has had it for
@@ -73,10 +106,13 @@ class PowerManager {
 
     // Whether a firmware update is being written (see main.cpp).
     using UpdateBusyFn = std::function<bool()>;
+    // Right before ship mode is requested: the device is about to go off.
+    using BeforeOffFn = std::function<void()>;
 
     void setOnLedBlank(LedBlankFn fn) { _onLedBlank = fn; }
     void setOnLedRail(LedRailFn fn) { _onLedRail = fn; }
     void setUpdateBusy(UpdateBusyFn fn) { _updateBusy = fn; }
+    void setBeforeOff(BeforeOffFn fn) { _beforeOff = fn; }
 
     // Why a firmware update must not start now, or nullptr. Only a charger
     // that answers on battery power gives a reason. Called from other tasks
@@ -112,6 +148,7 @@ class PowerManager {
         if (_firstTickMs == 0) _firstTickMs = now;
         if (!_enabled) return;
         _tickPowerKey(now);
+        _tickCc(now);
         if (now - _lastPollMs < POLL_INTERVAL_MS) return;
         _lastPollMs = now;
 
@@ -143,6 +180,7 @@ class PowerManager {
         _logChanges(st);
         _status = st;
         _hasStatus = true;
+        _updateCharging(st, now);
         _updateOtg(st, now);
         _updateLedRail(st, now);
         _updateTsAdc(st);
@@ -172,6 +210,15 @@ class PowerManager {
         // Enter ship mode on release: QON low for tSM_EXIT leaves ship mode
         // (§8.3.9.2), so the key has to be up first.
         if (armed) _shutdown("power key");
+    }
+
+    // How long the power key has been held toward switching off, 0 when it
+    // is up, already armed or would not switch off (charger not available,
+    // USB present): for the fill on the column (owner, 2026-12-15).
+    uint32_t powerKeyHeldMs(uint32_t now) const {
+        if (!_keyDown || _keyArmed || !_online || !_hasStatus || _status.powerGood()) return 0;
+        uint32_t held = now - _keyDownMs;
+        return held ? held : 1;
     }
 
     // Charge voltage (VREG), e.g. the fleet's charge target (src/fleet/),
@@ -273,16 +320,22 @@ class PowerManager {
         chg.cancelShipMode();
     }
 
-    // Battery source for BatteryMonitor::setChargerSource().
+    // Battery source for BatteryMonitor::setChargerSource(). No reading
+    // while no cell is in (VBAT is the empty BAT node then).
     BatteryMonitor::ChargerReading batteryReading() const {
         BatteryMonitor::ChargerReading r;
-        r.valid = _online && _hasStatus && _adcMs != 0 && millis() - _adcMs < ADC_STALE_MS;
+        r.valid =
+            _online && _hasStatus && !_noCell && _adcMs != 0 && millis() - _adcMs < ADC_STALE_MS;
         r.vbatMv = _adc.vbatMv;
         r.externalPower = _status.powerGood();
         return r;
     }
 
     bool online() const { return _online; }
+    // The charger answered and reports no adapter.
+    bool onBattery() const { return _online && _hasStatus && !_status.powerGood(); }
+    // On USB with charging kept off because VBAT shows no cell.
+    bool noCell() const { return _noCell; }
     const Bq25628::Status& status() const { return _status; }
     // Last completed ADC conversion; adcAgeMs() tells how old it is.
     const Bq25628::Adc& adc() const { return _adc; }
@@ -305,6 +358,8 @@ class PowerManager {
     // tick() finds the charger in default mode and configures it again.
     static constexpr uint32_t WATCHDOG_KICK_MS = 10000;
     static constexpr uint32_t OTG_RETRY_MS = 5000;
+    static constexpr uint32_t OTG_STUCK_MS = 1000;
+    static constexpr uint16_t VBUS_GONE_MV = 3600;
     // At most one re-configure per this time; the rest of tick() keeps
     // running while WD_STAT stays set.
     static constexpr uint32_t RECONFIGURE_MIN_MS = 1000;
@@ -347,7 +402,17 @@ class PowerManager {
     uint32_t _lastKickMs = 0;
     uint32_t _lastConfigureMs = 0;
     bool _reconfigurePending = false;
+    uint32_t _chargeOffMs = 0;
+    uint16_t _chgFlagHistory = 0;  // one bit per status poll: CHG_FLAG set
+    bool _noCell = false;
     uint32_t _lastOtgAttemptMs = 0;
+    uint32_t _otgStuckMs = 0;
+    uint32_t _vbusNoneSinceMs = 0;
+    uint32_t _lastCcMs = 0;
+    uint16_t _ccMv = 0;
+    uint16_t _ccPendingMa = 500;
+    uint16_t _ccClassMa = 500;
+    uint8_t _ccSame = 0;
     bool _otgFailLogged = false;
 
     int8_t _rail = -1;  // -1 unknown, else 0/1 as last reported
@@ -357,6 +422,7 @@ class PowerManager {
     int8_t _tsAdcOn = -1;  // -1 unknown, else 0/1
     bool _adcBusy = false;
     uint32_t _adcStartMs = 0;
+    uint32_t _adcResultStartMs = 0;  // start of the conversion in _adc
     uint32_t _lastAdcStartMs = 0;
     uint32_t _adcMs = 0;
     uint32_t _lastAdcLogMs = 0;
@@ -377,6 +443,7 @@ class PowerManager {
     LedBlankFn _onLedBlank;
     LedRailFn _onLedRail;
     UpdateBusyFn _updateBusy;
+    BeforeOffFn _beforeOff;
 
     void _connect(uint32_t now) {
         _lastProbeMs = now;
@@ -386,10 +453,24 @@ class PowerManager {
             return;
         }
         _lastConfigureMs = now;
+        // Charging off until VBAT shows a cell (see CELL_MV).
+        _settings.chargeEnabled = false;
+        _chargeOffMs = now;
+        _chgFlagHistory = 0;
+        // Input limit from CC before configure(): the LEDs keep their last
+        // frame through an ESP reset, and a step down to the ILIM pin with
+        // them lit trips PMID_GD (first Buzzerboard, 2026-11-09).
+        for (uint8_t i = 0; i < CC_STABLE; i++) {
+            if (i) delay(CC_SAMPLE_MS);
+            _readCcClass();
+        }
+        if (_ccSame >= CC_STABLE) _ccClassMa = _ccPendingMa;
+        _setInputLimitSettings();
         if (!_chg.configure(_settings)) {
             Logger::e("[pwr] BQ25628 configuration failed - charger stays offline");
             return;
         }
+        _logInputLimit();
         _online = true;
         // Configured just now; a WD_FLAG left from power-on is stale.
         _reconfigurePending = false;
@@ -436,6 +517,7 @@ class PowerManager {
         }
         _adc = a;
         _adcMs = millis();
+        _adcResultStartMs = start;
         Logger::i("[pwr] VBAT %u mV at boot on battery", a.vbatMv);
         if (a.vbatMv < LOW_BATTERY_MV) _shutdownAtBoot();
     }
@@ -463,6 +545,84 @@ class PowerManager {
         if (_onLedBlank) _onLedBlank(blank);
     }
 
+    // Charging on once VBAT shows a cell, off while the charge status cycles
+    // (see CELL_MV). The watchdog sets EN_CHG back to 1; the re-configure in
+    // tick() writes _settings.chargeEnabled again.
+    void _updateCharging(const Bq25628::Status& st, uint32_t now) {
+        constexpr uint16_t window = (uint16_t)((1u << CYCLE_POLLS) - 1);
+        _chgFlagHistory =
+            (uint16_t)((_chgFlagHistory << 1) | ((st.flag1 & Bq25628::FLAG1_CHG) ? 1 : 0));
+        bool want = _settings.chargeEnabled;
+        if (want) {
+            if (__builtin_popcount(_chgFlagHistory & window) >= CYCLE_FLIPS) {
+                Logger::w("[pwr] charge status cycling: no cell - charging off");
+                want = false;
+                _noCell = true;
+            }
+        } else if (_adcMs != 0 && (int32_t)(_adcMs - _chargeOffMs) >= (int32_t)CELL_HOLDOFF_MS) {
+            if (_adc.vbatMv > CELL_MV) {
+                Logger::i("[pwr] cell at %u mV - charging on", _adc.vbatMv);
+                want = true;
+                _noCell = false;
+            } else if (!_noCell) {
+                Logger::w("[pwr] no cell (VBAT %u mV with charging off) - charging stays off",
+                          _adc.vbatMv);
+                _noCell = true;
+            }
+        }
+        if (want == _settings.chargeEnabled) return;
+        if (!_chg.setChargeEnabled(want)) return;
+        _settings.chargeEnabled = want;
+        _chgFlagHistory = 0;
+        if (!want) _chargeOffMs = now;
+    }
+
+    // One CC reading into the pending class (see CC_SENSE_PIN).
+    void _readCcClass() {
+        _ccMv = (uint16_t)analogReadMilliVolts(CC_SENSE_PIN);
+        uint16_t cls = _ccMv < CC_DEFAULT_MV ? 500 : _ccMv < CC_1A5_MV ? 1500 : 3000;
+        if (cls == _ccPendingMa) {
+            if (_ccSame < CC_STABLE) _ccSame++;
+        } else {
+            _ccPendingMa = cls;
+            _ccSame = 1;
+        }
+    }
+
+    void _tickCc(uint32_t now) {
+        if (now - _lastCcMs < CC_SAMPLE_MS) return;
+        _lastCcMs = now;
+        _readCcClass();
+        if (_ccSame < CC_STABLE || _ccPendingMa == _ccClassMa) return;
+        _ccClassMa = _ccPendingMa;
+        uint16_t ichgBefore = _settings.chargeCurrentMa;
+        _setInputLimitSettings();
+        if (!_online) return;
+        // A lower ICHG before the input limit, a higher one after it.
+        bool lower = _settings.chargeCurrentMa < ichgBefore;
+        if (lower) _chg.setChargeCurrent(_settings.chargeCurrentMa);
+        if (!_chg.setInputLimit(_settings.inputLimitPin, _settings.inputLimitMa)) {
+            Logger::w("[pwr] input limit write failed");
+            return;
+        }
+        _logInputLimit();
+        if (!lower && _settings.chargeCurrentMa != ichgBefore)
+            _chg.setChargeCurrent(_settings.chargeCurrentMa);
+    }
+
+    // Input limit and ICHG for the current CC class into _settings (see
+    // CC_SENSE_PIN); configure() and every watchdog re-configure write them.
+    void _setInputLimitSettings() {
+        _settings.inputLimitPin = false;
+        _settings.inputLimitMa = INPUT_LIMIT_MA;
+        _settings.chargeCurrentMa = CHARGE_CURRENT_MA;
+    }
+
+    void _logInputLimit() {
+        Logger::i("[pwr] USB-C source %u mA (CC %u mV) - input limit %u mA, ILIM pin off",
+                  _ccClassMa, _ccMv, _settings.inputLimitMa);
+    }
+
     void _updateOtg(const Bq25628::Status& st, uint32_t now) {
         if (st.powerGood()) {
             if (st.otgEnabled()) {
@@ -476,7 +636,42 @@ class PowerManager {
             if (st.otgEnabled()) _chg.setOtg(false);
             return;
         }
-        if (_shipPending || st.otgEnabled() || st.vbusStat() != Bq25628::VBUS_STAT_NONE) return;
+        // EN_OTG set while the boost does not run (VBUS_STAT not OTG) for
+        // OTG_STUCK_MS: clear it, so the retry below starts the boost again.
+        // On the first Buzzerboard (2026-11-09) the LEDs lit once on battery
+        // and stayed dark with the device running.
+        if (!_shipPending && st.otgEnabled() && !st.otgActive() &&
+            st.vbusStat() == Bq25628::VBUS_STAT_NONE) {
+            if (_otgStuckMs == 0) {
+                _otgStuckMs = now;
+            } else if (now - _otgStuckMs >= OTG_STUCK_MS) {
+                Logger::w(
+                    "[pwr] OTG enabled but not running (stat 0x%02X, fault 0x%02X, "
+                    "flags 0x%02X 0x%02X) - EN_OTG off for a restart",
+                    st.stat1, st.fault, st.flag0, st.flag1);
+                _chg.setOtg(false);
+                _otgStuckMs = 0;
+            }
+            return;
+        }
+        _otgStuckMs = 0;
+        if (st.vbusStat() != Bq25628::VBUS_STAT_NONE) {
+            _vbusNoneSinceMs = 0;
+            return;
+        }
+        if (_vbusNoneSinceMs == 0) _vbusNoneSinceMs = now;
+        if (_shipPending || st.otgEnabled()) return;
+        // Boost only once VBUS has really gone: an ADC reading taken after
+        // VBUS_STAT turned none shows VBUS below VBUS_GONE_MV (the board
+        // repo's firmware/boardtest charger.c, ADAPTER_MV). Started while
+        // VBUS was still there, the boost broke down under the LEDs again and
+        // again on the first board (2026-11-09: PMID 5.0 / 3.1 V in turn after
+        // unplugging, stable after a reboot on battery).
+        if (_adcMs == 0 || (int32_t)(_adcResultStartMs - _vbusNoneSinceMs) < 0 ||
+            _adc.vbusMv >= VBUS_GONE_MV) {
+            if (!_adcBusy) _lastAdcStartMs = 0;  // convert at once
+            return;
+        }
         // On battery with OTG off: switch it on. The charger clears EN_OTG
         // again by itself on a fault (VBAT below VBAT_OTG, PMID undervoltage,
         // TS outside the OTG window, ... §8.3.10.3), so retry at a slow pace.
@@ -551,6 +746,7 @@ class PowerManager {
             if (!_chg.readAdc(a)) return;
             _adc = a;
             _adcMs = now;
+            _adcResultStartMs = _adcStartMs;
             _adcCount++;
             _onVbatSample(now, true, a.vbatMv);
             _logAdc(now);
@@ -643,6 +839,7 @@ class PowerManager {
         _blank(true);
         Logger::w("[pwr] %s: entering ship mode (wake: hold the power key ~1 s or plug in USB)",
                   reason);
+        if (_beforeOff) _beforeOff();
         if (!_chg.requestShipMode()) {
             Logger::e("[pwr] ship mode request failed");
             _blank(false);

@@ -345,6 +345,7 @@ struct ButtonHardwareConfig {
     bool activeLow = true;  // true = pressed reads LOW (INPUT_PULLUP wiring, or an
                             // external pull-up on the expander pin — TCA9555 has none built in)
     bool viaExpander = false;
+    bool viaHall = false;  // a Hall key (src/buttons/HallKeys.h): pin = its key index
     char role[BUTTON_ROLE_LEN] = "";
     ButtonAction onShortPress;
     ButtonAction onLongPress;
@@ -610,6 +611,7 @@ class Config {
     static bool load();
     static bool save();
     static void reset();
+    static void resetWifi();  // the stored WiFi networks; after reset(), which clears NVS
 
     static bool loadWifi();
     static bool saveWifi();

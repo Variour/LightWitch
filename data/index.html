@@ -6775,7 +6775,7 @@ function renderButtonsHw(buttons) {
     const summary = ['onShortPress', 'onLongPress', 'onDoubleClick']
       .map(k => { const m = _actionMeta(b[k] && b[k].action); return m ? m.label : null; })
       .filter(Boolean);
-    const pinLabel = b.viaExpander ? `TCA9555:${b.pin}` : `GPIO${b.pin}`;
+    const pinLabel = b.viaHall ? 'Hall sensor' : b.viaExpander ? `TCA9555:${b.pin}` : `GPIO${b.pin}`;
     const roleLabel = b.role ? ` · role ${esc(b.role)}` : '';
     return `<div class="card" style="margin-bottom:.5rem;padding:.6rem .75rem">
       <div class="flex-between">
@@ -6824,12 +6824,12 @@ function _openButtonModal(b) {
     <input type="text" id="bm-name" value="${esc(b.name || '')}" maxlength="19" placeholder="e.g. Living room switch">
     ${_localConfig.expanderChip === 1 ? `
     <label style="display:flex;align-items:center;gap:.5rem">
-      <input type="checkbox" id="bm-viaExpander" ${b.viaExpander?'checked':''}>
+      <input type="checkbox" id="bm-viaExpander" ${b.viaExpander?'checked':''}${b.viaHall?' disabled':''}>
       <span>Wire this button through the I2C expander</span>
     </label>` : `
     <p style="font-size:.78rem;color:#666;margin:.35rem 0">No I2C expander configured yet — this button must be on a native GPIO for now. To route it through an expander instead, configure one under Hardware &gt; I2C bus first (saving that triggers a reboot), then come back here.</p>`}
-    <label id="bm-pin-label">Pin <small>${b.viaExpander?'(pin index 0-15 on the expander)':'(GPIO number)'}</small></label>
-    <input type="number" id="bm-pin" value="${b.pin || 0}" min="0" max="${b.viaExpander?15:39}">
+    <label id="bm-pin-label">Pin <small>${b.viaHall?'(Hall key, set by the board)':b.viaExpander?'(pin index 0-15 on the expander)':'(GPIO number)'}</small></label>
+    <input type="number" id="bm-pin" value="${b.pin || 0}" min="0" max="${b.viaExpander?15:39}"${b.viaHall?' disabled':''}>
     <label style="display:flex;align-items:center;gap:.5rem">
       <input type="checkbox" id="bm-activeLow" ${b.activeLow !== false ? 'checked' : ''}>
       <span>Active low <small>(pressed reads LOW — typical wiring: button to GND, pull-up to 3V3)</small></span>

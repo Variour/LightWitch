@@ -112,18 +112,25 @@ const mockPlaylists = new Map([
 // pin (8) but uses a different pin index (9) to exercise that overlap
 // without conflicting, same as the Waveshare board's real KEY1 wiring.
 const mockButtons = [
-  { index: 0, name: 'Wall switch', pin: 4, activeLow: true, viaExpander: false, role: 'buzz', exists: true,
+  { index: 0, name: 'Wall switch', pin: 4, activeLow: true, viaExpander: false, viaHall: false, role: 'buzz', exists: true,
     onShortPress:  { action: 1, groupId: 0, lightIndex: 0, numberValue: 20, stringValue: '', r: 255, g: 255, b: 255 }, // BrightnessStep
     onLongPress:   { action: 6, groupId: 0, lightIndex: 0, numberValue: 0,  stringValue: '', r: 255, g: 255, b: 255 }, // PatternNext
     onDoubleClick: { action: 3, groupId: 0, lightIndex: 0, numberValue: 0,  stringValue: '', r: 0,   g: 150, b: 255 }, // ColorSet
   },
-  { index: 1, name: 'Nightstand', pin: 5, activeLow: true, viaExpander: false, role: '', exists: true,
+  { index: 1, name: 'Nightstand', pin: 5, activeLow: true, viaExpander: false, viaHall: false, role: '', exists: true,
     onShortPress:  { action: 12, groupId: 1, lightIndex: 0, numberValue: 0, stringValue: '0002ee38f7ce6ab7acd6a859', r: 255, g: 255, b: 255 }, // SceneSet
     onLongPress:   { action: 5,  groupId: 1, lightIndex: 0, numberValue: 1, stringValue: '', r: 255, g: 255, b: 255 }, // ModeSet → Scene
     onDoubleClick: { action: 25, groupId: 0, lightIndex: 1, numberValue: 20, stringValue: '', r: 255, g: 255, b: 255 }, // LightBrightnessOverrideStep on Bedroom
   },
-  { index: 2, name: 'KEY1 (expander)', pin: 9, activeLow: true, viaExpander: true, role: 'power', exists: true,
+  { index: 2, name: 'KEY1 (expander)', pin: 9, activeLow: true, viaExpander: true, viaHall: false, role: 'power', exists: true,
     onShortPress:  { action: 9, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 }, // SceneNext
+    onLongPress:   { action: 0, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 },
+    onDoubleClick: { action: 0, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 },
+  },
+  // A Hall key as the Buzzerboard rev 2 profile adds it (BoardProfile.cpp):
+  // pin = key index, not a GPIO.
+  { index: 3, name: 'L1', pin: 0, activeLow: true, viaExpander: false, viaHall: true, role: 'l1', exists: true,
+    onShortPress:  { action: 0, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 },
     onLongPress:   { action: 0, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 },
     onDoubleClick: { action: 0, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 },
   },
@@ -664,7 +671,7 @@ function lightPinConflict(l, excludeIndex) {
   if (pins.some(p => busPins().includes(p))) return 'pin already in use';
   if (mockLights.some(other => other.index !== excludeIndex && lightPins(other).some(p => pins.includes(p))))
     return 'pin already in use';
-  if (mockButtons.some(b => !b.viaExpander && pins.includes(b.pin))) return 'pin already in use';
+  if (mockButtons.some(b => !b.viaExpander && !b.viaHall && pins.includes(b.pin))) return 'pin already in use';
   if (mockSounds.some(s => soundPins(s).some(p => pins.includes(p)))) return 'pin already in use';
   return null;
 }
@@ -860,7 +867,7 @@ function isButtonPinInUse(pin, excludeIndex) {
   if (busPins().includes(pin)) return true;
   if (mockLights.some(l => l.dataPin === pin || l.clockPin === pin)) return true;
   if (mockSounds.some(s => soundPins(s).includes(pin))) return true;
-  return mockButtons.some(b => b.index !== excludeIndex && !b.viaExpander && b.pin === pin);
+  return mockButtons.some(b => b.index !== excludeIndex && !b.viaExpander && !b.viaHall && b.pin === pin);
 }
 
 // Mirrors WebServer.h::_buttonPinConflict: routes to the native-GPIO or
@@ -884,7 +891,7 @@ function soundPinConflict(s, excludeIndex) {
   if (new Set(pins).size !== pins.length) return 'duplicate pin within sound config';
   if (pins.some(p => busPins().includes(p))) return 'pin already in use';
   if (mockLights.some(l => pins.includes(l.dataPin) || pins.includes(l.clockPin))) return 'pin already in use';
-  if (mockButtons.some(b => !b.viaExpander && pins.includes(b.pin))) return 'pin already in use';
+  if (mockButtons.some(b => !b.viaExpander && !b.viaHall && pins.includes(b.pin))) return 'pin already in use';
   if (mockSounds.some(other => other.index !== excludeIndex && soundPins(other).some(p => pins.includes(p))))
     return 'pin already in use';
   if (s.paViaExpander && s.paEnablePin !== PIN_UNUSED) {
@@ -1042,7 +1049,7 @@ app.post('/api/buttons/add', (req, res) => {
   if (conflict) return res.status(400).json({ error: conflict });
   const blankAction = () => ({ action: 0, groupId: 0, lightIndex: 0, numberValue: 0, stringValue: '', r: 255, g: 255, b: 255 });
   mockButtons.push({
-    index: free, name, pin, activeLow, viaExpander, role, exists: true,
+    index: free, name, pin, activeLow, viaExpander, viaHall: false, role, exists: true,
     onShortPress:  onShortPress  || blankAction(),
     onLongPress:   onLongPress   || blankAction(),
     onDoubleClick: onDoubleClick || blankAction(),
@@ -1057,7 +1064,15 @@ app.post('/api/buttons/update', (req, res) => {
     const roleConflict = buttonRoleConflict(fields.role, index);
     if (roleConflict) return res.status(400).json({ error: roleConflict });
   }
-  const pinChanged = ['pin', 'viaExpander'].some(k => fields[k] !== undefined);
+  let pinChanged = ['pin', 'viaExpander'].some(k => fields[k] !== undefined);
+  // Mirrors WebServer.h::_updateButton: the board profile sets a Hall key,
+  // its pin is the key index.
+  if (button.viaHall) {
+    if ((fields.pin !== undefined && fields.pin !== button.pin) ||
+        (fields.viaExpander !== undefined && fields.viaExpander !== button.viaExpander))
+      return res.status(400).json({ error: 'a Hall key keeps its pin' });
+    pinChanged = false;
+  }
   if (pinChanged) {
     const candidate = { ...button, ...fields };
     const conflict = buttonPinConflict(candidate, index);

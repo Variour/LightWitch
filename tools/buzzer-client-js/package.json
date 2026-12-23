@@ -1,0 +1,15 @@
+{
+  "name": "lightwitch-buzzer-client",
+  "private": true,
+  "version": "0.1.0",
+  "description": "JavaScript client for the Buzzer API v1 of the LightWitch quiz buzzers, for browsers and Node",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "exports": "./src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

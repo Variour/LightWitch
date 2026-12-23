@@ -1,3 +1,9 @@
+---
+title: Rework plan
+description: How the firmware is reworked into LightWitch, derived from the system concept and the decision sheet.
+audience: developer
+---
+
 # LightWitch rework plan
 
 Derived from the LightWitch system concept v1.0 and the resolved decisions in

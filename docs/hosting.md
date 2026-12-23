@@ -1,3 +1,9 @@
+---
+title: Online hosting
+description: Preview deployments of the mock web UI on Azure Container Apps.
+audience: developer
+---
+
 # Online hosting (Azure Container Apps)
 
 This hosts the **mock web UI** (the same `server/index.js` used for [local development](development.md#local-web-ui-development)) as a Docker container on Azure Container Apps — not a connection to real hardware. It exists so PR reviewers and testers can click through the UI without running anything locally. There's a permanent `latest` deployment plus per-PR preview environments.

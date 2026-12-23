@@ -1,11 +1,13 @@
 #pragma once
 #include <Arduino.h>
+#include <Wire.h>
 
 #include <atomic>
 #include <functional>
 
 #include "../actions/ActionExecutor.h"
 #include "../config/Config.h"
+#include "../game/GameConfig.h"
 #include "../io/Tca9555Expander.h"
 
 // Polls configured GPIO buttons and detects short press / long press /
@@ -20,7 +22,7 @@
 class ButtonManager {
    public:
     static constexpr uint32_t DEBOUNCE_MS = 30;
-    static constexpr uint32_t LONG_PRESS_MS = 600;
+    static constexpr uint32_t LONG_PRESS_MS = game::kShortHoldMs;
     static constexpr uint32_t DOUBLE_CLICK_WINDOW_MS = 350;
 
     // index: button slot (see Config::buttonIndexForRole to find a key by
@@ -42,6 +44,11 @@ class ButtonManager {
     // needs raw key edges.
     void setRawCallback(RawCallback cb) { _rawCb = cb; }
 
+    // Whether the Hall key with this index is down (ButtonHardwareConfig::
+    // viaHall, src/buttons/HallKeys.h).
+    using HallReader = std::function<bool(uint8_t key)>;
+    void setHallReader(HallReader r) { _hall = r; }
+
     void begin() { reconfigure(); }
 
     // Re-reads Config and re-applies pin setup for every configured button.
@@ -56,7 +63,7 @@ class ButtonManager {
     void reconfigure() {
         for (uint8_t i = 0; i < MAX_BUTTONS; i++) {
             auto& b = Config::get().buttons[i];
-            if (b.exists) {
+            if (b.exists && !b.viaHall) {
                 if (b.viaExpander) {
                     _expanders[i].setup(Config::get().expanderAddress);
                     _expanders[i].beginInput(b.pin);
@@ -68,6 +75,20 @@ class ButtonManager {
             _state[i] = ButtonState{};
         }
     }
+
+#if FEATURE_GAME
+    // Every key on a pin or a port expander can be read (the trial of a new
+    // firmware, main.cpp); the Hall keys tell it themselves (HallKeys).
+    bool readable() {
+        bool ok = true;
+        Config::forEachButton([&ok](uint8_t, ButtonHardwareConfig& b) {
+            if (b.viaHall || !b.viaExpander) return;
+            Wire.beginTransmission(Config::get().expanderAddress);
+            if (Wire.endTransmission() != 0) ok = false;
+        });
+        return ok;
+    }
+#endif
 
     void tick() {
         uint32_t now = millis();
@@ -94,6 +115,7 @@ class ButtonManager {
     ActionExecutor* _executor = nullptr;
     uint16_t _muted = 0;
     RawCallback _rawCb;
+    HallReader _hall;
     // Buttons whose raw release reconfigure() owes the raw consumer.
     std::atomic<uint16_t> _pendingRelease{0};
     static_assert(MAX_BUTTONS <= 16, "_pendingRelease holds one bit per button");
@@ -104,6 +126,7 @@ class ButtonManager {
     }
 
     bool _readActive(uint8_t i, const ButtonHardwareConfig& b) {
+        if (b.viaHall) return _hall && _hall(b.pin);
         bool high = b.viaExpander ? _expanders[i].read(b.pin) : digitalRead(b.pin) == HIGH;
         return b.activeLow ? !high : high;
     }

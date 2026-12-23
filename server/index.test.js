@@ -387,6 +387,23 @@ describe('button roles', () => {
     const { buttons } = await (await fetch(`${baseUrl}/api/buttons`)).json();
     assert.equal(buttons.find(b => b.index === 0).role, '');
   });
+
+  test('a Hall key keeps its pin, takes a new name, and frees its GPIO number', async () => {
+    const { buttons } = await (await fetch(`${baseUrl}/api/buttons`)).json();
+    const hall = buttons.find(b => b.viaHall);
+    assert.equal(hall.role, 'l1');
+    // The web UI sends pin and viaExpander along with every save.
+    let res = await post('/api/buttons/update', {
+      index: hall.index, name: 'Left shoulder', pin: hall.pin, viaExpander: false,
+    });
+    assert.equal(res.status, 200);
+    res = await post('/api/buttons/update', { index: hall.index, pin: 12 });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, 'a Hall key keeps its pin');
+    // Its pin is the key index: GPIO 0 stays free for a real button.
+    res = await post('/api/buttons/add', { name: 'GPIO0', pin: hall.pin });
+    assert.equal(res.status, 200);
+  });
 });
 
 describe('charger setting', () => {

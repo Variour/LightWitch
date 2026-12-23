@@ -102,7 +102,7 @@ class PlaylistManager {
         init();
         File f = LittleFS.open(_path(id.c_str()), "w");
         if (!f) {
-            Logger::e("[playlist] save: unable to open %s for write", id);
+            Logger::e("[playlist] save: unable to open %s for write", id.c_str());
             return false;
         }
 
@@ -110,13 +110,13 @@ class PlaylistManager {
         f.close();
 
         if (written != len) {
-            Logger::e("[playlist] save: write incomplete for %s (%u/%u bytes)", id,
+            Logger::e("[playlist] save: write incomplete for %s (%u/%u bytes)", id.c_str(),
                       (unsigned)written, (unsigned)len);
             return false;
         }
 
         removeTombstone(id.c_str());
-        Logger::d("[playlist] saved %s (%u bytes)", id, (unsigned)len);
+        Logger::d("[playlist] saved %s (%u bytes)", id.c_str(), (unsigned)len);
         return true;
     }
 

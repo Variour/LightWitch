@@ -8,8 +8,8 @@
 // Plain C++: the caller feeds the inputs on every loop() pass and carries out
 // the state's effects and the sleep request.
 //
-//   Active   --USB power, no host data link-------------------> Charging
-//   Charging --USB unplugged, or a host data link-------------> Active
+//   Active   --USB power, no host data link or invite---------> Charging
+//   Charging --USB unplugged, a host data link or an invite---> Active
 //   Active   --on battery, inactive for the timeout-----------> Standby
 //   Standby  --key, invite, host link or USB (activity)--------> Active / Charging
 //   Standby  --battery <= kStoragePercent----------------------> Sleep request
@@ -20,6 +20,9 @@
 // factory test, a fleet `ap`) restarts the timeout without ending the short
 // one. Every state ends in Active while a game session owns the device or
 // no charger answers (no USB or battery reading to act on).
+//
+// Before standby the LEDs dim (Dimmer below): no state of its own, the device
+// stays Active (or in its game session) and reports that.
 namespace fleet {
 
 class PowerState {
@@ -28,6 +31,7 @@ class PowerState {
         bool managed = false;   // a charger answers
         bool usb = false;       // charger power good
         bool hostLink = false;  // USB link traffic, or the USB-Serial-JTAG sees a host
+        bool invite = false;    // a session invite shows: the device can join on USB too
         bool session = false;   // a game session owns the device
         bool hold = false;      // update, OTA or factory test running
         uint8_t battery = kNoBattery;
@@ -61,7 +65,7 @@ class PowerState {
         if (in.usb || in.hostLink) interaction(now);
         if (in.hold) _lastActivity = now;
         if (in.usb) {
-            _state = in.hostLink ? State::Active : State::Charging;
+            _state = in.hostLink || in.invite ? State::Active : State::Charging;
             return Action::None;
         }
         // On battery.
@@ -85,6 +89,38 @@ class PowerState {
     State _state = State::Active;
     uint32_t _lastActivity = 0;
     bool _short = false;
+};
+
+// The dimmed mode before standby (owner, 2026-12-07; FleetConfig.h kDimMs).
+// Plain C++: the caller calls wake() on a key press, a movement or a new
+// round state, and tick() on every loop() pass with whether something holds
+// the brightness now (USB, an update, an invite, an open round).
+class Dimmer {
+   public:
+    void begin(uint32_t now) {
+        _last = now;
+        _dimmed = false;
+    }
+
+    // Back to the brightness; the kDimMs start again.
+    void wake(uint32_t now) { _last = now; }
+
+    // True when dimmed() changed. afterMs: kDimMs, or kSaveDimMs while the
+    // device saves power.
+    bool tick(bool holdLit, uint32_t now, uint32_t afterMs = kDimMs) {
+        if (holdLit) _last = now;
+        // Signed: a wake() with a later millis() than this pass's now counts as 0.
+        bool d = (int32_t)(now - _last) >= (int32_t)afterMs;
+        if (d == _dimmed) return false;
+        _dimmed = d;
+        return true;
+    }
+
+    bool dimmed() const { return _dimmed; }
+
+   private:
+    uint32_t _last = 0;
+    bool _dimmed = false;
 };
 
 // The USB supply in charging mode. weak(): power good, but the battery has

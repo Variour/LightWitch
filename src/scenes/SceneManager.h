@@ -147,7 +147,7 @@ class SceneManager {
         init();
         File f = LittleFS.open(_path(id.c_str()), "w");
         if (!f) {
-            Logger::e("[scene] save: unable to open %s for write", id);
+            Logger::e("[scene] save: unable to open %s for write", id.c_str());
             return false;
         }
 
@@ -155,14 +155,14 @@ class SceneManager {
         f.close();
 
         if (written != len) {
-            Logger::e("[scene] save: write incomplete for %s (%u/%u bytes)", id, (unsigned)written,
-                      (unsigned)len);
+            Logger::e("[scene] save: write incomplete for %s (%u/%u bytes)", id.c_str(),
+                      (unsigned)written, (unsigned)len);
             return false;
         }
 
         // Remove from tombstones if it was previously deleted
         removeTombstone(id.c_str());
-        Logger::d("[scene] saved %s (%u bytes)", id, (unsigned)len);
+        Logger::d("[scene] saved %s (%u bytes)", id.c_str(), (unsigned)len);
         return true;
     }
 

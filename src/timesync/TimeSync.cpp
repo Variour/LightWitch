@@ -25,6 +25,17 @@ void TimeSync::tick() {
 
     if (wifiUp && !_ntpStarted) {
         _ntpStarted = true;
+        // Arduino's hostByName clears lwIP's DNS table on its first call with
+        // an address, outside the TCPIP core lock, and that clear calls back
+        // every pending lookup. Make that first call here, before SNTP has a
+        // lookup pending, so SNTP's lookups only run in lwIP's own task.
+        // "localhost" resolves without a query.
+        static bool dnsCleared = false;
+        if (!dnsCleared) {
+            dnsCleared = true;
+            IPAddress local;
+            WiFi.hostByName("localhost", local);
+        }
         // configTzTime (not configTime) so SNTP's own TZ handling applies our
         // configured zone rather than clobbering it back to UTC — configTime's
         // gmtOffset_sec/daylightOffset_sec form always overwrites TZ, which
@@ -58,6 +69,16 @@ void TimeSync::onPeerTime(uint32_t epoch) {
     if (_source != Source::Peer) Logger::i("[time] adopted time from peer");
     _source = Source::Peer;
 }
+
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+bool TimeSync::setClock(uint32_t epoch, Source from) {
+    if (!timesync::takes(_source, from) || !timesync::plausible(epoch)) return false;
+    struct timeval tv = {.tv_sec = (time_t)epoch, .tv_usec = 0};
+    settimeofday(&tv, nullptr);
+    _source = from;
+    return true;
+}
+#endif
 
 bool TimeSync::getLocalTime(struct tm& out) {
     out = {};
