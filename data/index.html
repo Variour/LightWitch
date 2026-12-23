@@ -548,7 +548,7 @@ input[type=radio]:active { background-color: #1a5; }
       <div class="legend-row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4c4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M7 9H4M7 12H4M7 15H4M17 9h3M17 12h3M17 15h3M9 7V4M12 7V4M15 7V4M9 17v3M12 17v3M15 17v3"/></svg><span>Fw up to date — tap to check for updates</span></div>
       <div class="legend-row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c84" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M7 9H4M7 12H4M7 15H4M17 9h3M17 12h3M17 15h3M9 7V4M12 7V4M15 7V4M9 17v3M12 17v3M15 17v3"/></svg><span>Fw update available — tap to install</span></div>
       <div class="legend-row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4af" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M7 9H4M7 12H4M7 15H4M17 9h3M17 12h3M17 15h3M9 7V4M12 7V4M15 7V4M9 17v3M12 17v3M15 17v3"/></svg><span>Fw installing</span></div>
-      <div class="legend-row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c44" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M7 9H4M7 12H4M7 15H4M17 9h3M17 12h3M17 15h3M9 7V4M12 7V4M15 7V4M9 17v3M12 17v3M15 17v3"/></svg><span>Fw failed — tap to retry</span></div>
+      <div class="legend-row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c44" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M7 9H4M7 12H4M7 15H4M17 9h3M17 12h3M17 15h3M9 7V4M12 7V4M15 7V4M9 17v3M12 17v3M15 17v3"/></svg><span>Fw failed — tap to retry, or to open the update settings on this device</span></div>
       <div class="legend-row"><span><input type="checkbox" checked disabled aria-hidden="true"> <b>Sync</b></span><span>Shares/receives scene files with that peer.</span></div>
       <div class="legend-row"><b>Channel</b><span>The ESP-NOW radio channel this device is currently locked to, shown above — it's a property of this device's mesh connection, not of any one row. Compare it against other devices' own pages to spot a permanent mesh split.</span></div>
     </div>
@@ -2187,12 +2187,18 @@ function renderLights(self, peers, wifiSingleClientMode) {
     const ver = p.version || '';
     let fwIconHtml = '–';
     if (ver) {
-      const isNewest = compareVersions(ver, maxVersion) === 0 && !(p.isSelf && _selfHasUpdate);
-      if (isNewest) _fwTriggered.delete(mac);
-      const triggered = _fwTriggered.has(mac);
+      // This device knows about its own update from its last check. A peer is
+      // outdated when any device on the network runs something newer, or when
+      // this device's last check found a newer release (a tracked PR build's
+      // latestVersion is a tag like "pr-12" and never compares as newer).
+      const newestKnown = !p.isSelf && compareVersions(_selfLatestVersion, maxVersion) > 0
+        ? _selfLatestVersion : maxVersion;
+      const isNewest = compareVersions(ver, newestKnown) === 0 && !(p.isSelf && _selfHasUpdate);
       const fwState = p.fwState || 'idle';
       const hasError = fwState === 'error';
       const inProgress = fwState === 'checking' || fwState === 'downloading' || fwState === 'done';
+      if (isNewest || _fwTriggerSettled(mac, fwState, inProgress)) _fwTriggered.delete(mac);
+      const triggered = _fwTriggered.has(mac);
       const fwColor = triggered   ? '#4af'
                     : hasError    ? '#c44'
                     : inProgress  ? '#4af'
@@ -2201,13 +2207,16 @@ function renderLights(self, peers, wifiSingleClientMode) {
       const canTrigger = !isNewest && !triggered && !inProgress;
       const canCheck = isNewest && !inProgress;
       const fwTitle = triggered              ? `v${ver} — update triggered`
+                    : hasError && p.isSelf   ? `v${ver} — update failed — click for details in the settings`
                     : hasError               ? `v${ver} — update failed — click to retry`
                     : fwState === 'done'     ? `v${ver} — update complete — rebooting…`
                     : inProgress             ? `v${ver} — update in progress…`
                     : isNewest               ? `v${ver} — newest on network — click to check for updates`
                     : (p.isSelf && _selfHasUpdate && _selfLatestVersion) ? `v${ver} — update available (v${_selfLatestVersion}) — click to trigger update`
-                    :                          `v${ver} — older (newest: v${maxVersion}) — click to trigger update`;
-      if (canTrigger) {
+                    :                          `v${ver} — older (newest: v${newestKnown}) — click to trigger update`;
+      if (p.isSelf && hasError && !triggered) {
+        fwIconHtml = `<button class="btn-fw-trigger" aria-label="${esc(fwTitle)}" data-action="openFwSettings">${fwSvg(fwColor)}</button>`;
+      } else if (canTrigger) {
         const action = p.isSelf ? 'triggerSelfUpdate' : 'triggerPeerUpdate';
         fwIconHtml = `<button class="btn-fw-trigger" aria-label="${esc(fwTitle)}" data-action="${action}" data-mac="${mac}">${fwSvg(fwColor)}</button>`;
       } else if (canCheck) {
@@ -2534,9 +2543,50 @@ function _patchKeyedChildren(container, items, field, activeMac, createNode) {
   }
 }
 
-const _fwTriggered = new Set();
+// Installs requested from this page: mac → the fwState at the click, whether
+// progress has been reported since, and when it was clicked.
+const _fwTriggered = new Map();
+const FW_TRIGGER_TIMEOUT_MS = 60000;
+
+function _markFwTriggered(mac) {
+  const device = _self?.mac === mac ? _self : (_peers || []).find(p => p.mac === mac);
+  _fwTriggered.set(mac, {from: device?.fwState || 'idle', sawProgress: false, at: Date.now()});
+}
+
+// True once a requested install has ended without a new version (failed, or
+// found nothing to install), so the icon goes back to showing fwState.
+function _fwTriggerSettled(mac, fwState, inProgress) {
+  const trigger = _fwTriggered.get(mac);
+  if (!trigger) return false;
+  if (inProgress) {
+    trigger.sawProgress = true;
+    return false;
+  }
+  return trigger.sawProgress || fwState !== trigger.from || Date.now() - trigger.at > FW_TRIGGER_TIMEOUT_MS;
+}
+
+// Checking and installing both download from GitHub. A device on standby in
+// single-client mode joins WiFi on demand (see WebServer.h::_peerUpdateRequest).
+// Shows a warning and returns false when the device has no way to get online.
+// Drops focus from the clicked icon first: _patchKeyedChildren skips the row
+// holding focus, so its color would otherwise stay as it was at the click.
+function _requireWifiForUpdate(btn, mac) {
+  btn.blur();
+  const device = _self?.mac === mac ? _self : (_peers || []).find(p => p.mac === mac);
+  if (!device || device.wifiConnected === true) return true;
+  if (_wifiSingleClientMode === true && device.hasWifiNetworks === true) return true;
+  showToast(`${device.name || mac} is not connected to WiFi — connect it to check for or install updates`);
+  return false;
+}
+
+function openFwSettings() {
+  switchTab('settings');
+  $('fw-update-card').scrollIntoView({block: 'start'});
+  _updPollStatus();  // the failure may come from a request this page never saw
+}
 
 async function triggerPeerUpdate(btn, mac) {
+  if (!_requireWifiForUpdate(btn, mac)) return;
   btn.disabled = true;
   try {
     const res = await fetch('/api/peers/triggerupdate', {
@@ -2553,19 +2603,26 @@ async function triggerPeerUpdate(btn, mac) {
     btn.disabled = false;
     return;
   }
-  _fwTriggered.add(mac);
+  _markFwTriggered(mac);
   renderLights(_self, _peers);
 }
 
-function triggerSelfUpdate(btn, mac) {
+async function triggerSelfUpdate(btn, mac) {
+  if (!_requireWifiForUpdate(btn, mac)) return;
   btn.disabled = true;
-  _fwTriggered.add(mac);
-  fetch('/api/update/trigger', {method:'POST'}).catch(() => {});
+  _markFwTriggered(mac);
   renderLights(_self, _peers);
+  const res = await _fetchOrToast('/api/update/trigger', {method:'POST'}, 'Failed to start update');
+  if (!res) {
+    _fwTriggered.delete(mac);
+    renderLights(_self, _peers);
+    return;
+  }
   _updPollStatus();
 }
 
 async function checkPeerUpdate(btn, mac) {
+  if (!_requireWifiForUpdate(btn, mac)) return;
   btn.disabled = true;
   try {
     const res = await fetch('/api/peers/checkupdate', {
@@ -2580,10 +2637,12 @@ async function checkPeerUpdate(btn, mac) {
   btn.disabled = false;
 }
 
-function checkSelfUpdate(btn) {
+async function checkSelfUpdate(btn, mac) {
+  if (!_requireWifiForUpdate(btn, mac)) return;
   btn.disabled = true;
-  fetch('/api/update/check', {method:'POST'}).catch(() => {});
-  _updPollStatus();
+  const res = await _fetchOrToast('/api/update/check', {method:'POST'}, 'Failed to check for updates');
+  btn.disabled = false;
+  if (res) _updPollStatus();
 }
 
 async function assignGroup(mac, lightIndex, groupId) {
@@ -2638,7 +2697,8 @@ for (const rootId of ['lights-body', 'lights-mobile-list']) {
     openPushModal:     el => openPushModal(el.dataset.mac, el.dataset.name),
     triggerSelfUpdate: el => triggerSelfUpdate(el, el.dataset.mac),
     triggerPeerUpdate: el => triggerPeerUpdate(el, el.dataset.mac),
-    checkSelfUpdate:   el => checkSelfUpdate(el),
+    checkSelfUpdate:   el => checkSelfUpdate(el, el.dataset.mac),
+    openFwSettings:    () => openFwSettings(),
     checkPeerUpdate:   el => checkPeerUpdate(el, el.dataset.mac),
   });
   _delegate(rootId, 'change', {

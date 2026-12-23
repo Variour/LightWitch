@@ -297,7 +297,7 @@ function simulateReboot(newVersion) {
 
 // Simulate a peer running through the full OTA update cycle.
 function simulatePeerUpdateCycle(peer) {
-  const newVersion = MOCK_SELF.version;
+  const newVersion = mockUpdate.hasUpdate ? mockUpdate.latestVersion : MOCK_SELF.version;
   peer.fwState = 'checking';
   broadcastPeers();
   setTimeout(() => {
@@ -1219,7 +1219,25 @@ app.get('/api/update/status', (_req, res) => {
   res.json(out);
 });
 
+// Mirrors Updater::checkAsync()/triggerAsync() without WiFi: the request is
+// accepted, the updater goes straight to its error state. A device on standby
+// in single-client mode connects on demand instead (WifiElection::requestTemporary).
+function updateFailsWithoutWifi() {
+  if (wifiConnected !== null) return false;
+  if (MOCK_CONFIG.wifiSingleClientMode && wifiNetworks.length > 0) return false;
+  mockUpdate.state  = 'error';
+  mockUpdate.error  = 'not connected to WiFi';
+  MOCK_SELF.fwState = 'error';
+  broadcastPeers();
+  return true;
+}
+
 app.post('/api/update/check', (_req, res) => {
+  if (updateFailsWithoutWifi()) {
+    mockUpdate.hasUpdate     = false;
+    mockUpdate.latestVersion = '';
+    return res.json({ ok: true });
+  }
   mockUpdate.state  = 'checking';
   mockUpdate.error  = null;
   MOCK_SELF.fwState = 'checking';
@@ -1265,6 +1283,8 @@ app.post('/api/update/apply', (_req, res) => {
 
 app.post('/api/update/trigger', (_req, res) => {
   res.json({ ok: true });
+  if (updateFailsWithoutWifi()) return;
+  mockUpdate.error = null;
   if (mockUpdate.hasUpdate) {
     _simulateFlash(mockUpdate.latestVersion);
   } else {
