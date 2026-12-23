@@ -7,6 +7,7 @@
 #include <freertos/task.h>
 
 #include "../logging/Logger.h"
+#include "DriverStandby.h"
 #include "Sequencer.h"
 #include "Tmc2300.h"
 
@@ -62,40 +63,14 @@ class VibrationDriver {
     static constexpr uint32_t kStayAwakeMs = 1500;    // after the last pattern
     static constexpr uint16_t kVsysUnknownMv = 4600;  // no reading: assume the highest VSYS
 
-    // VIO low (the chip sleeps) and the UART pin an input without pull: at
-    // the start of setup(). VIO from before a reset or held through deep
-    // sleep stays low; begin() releases the hold.
-    static void standbyPins(int8_t vio, int8_t uart) {
-        if (vio < 0 || uart < 0) return;
-        gpio_config_t in = {};
-        in.pin_bit_mask = 1ULL << uart;
-        in.mode = GPIO_MODE_INPUT;
-        gpio_config(&in);
-        gpio_config_t out = {};
-        out.pin_bit_mask = 1ULL << vio;
-        out.mode = GPIO_MODE_OUTPUT;
-        gpio_config(&out);
-        gpio_set_level((gpio_num_t)vio, 0);
-    }
-
-    // Right before deep sleep: the chip sleeps and VIO stays low through the
-    // sleep and the next boot.
-    static void holdStandby(int8_t vio) {
-        if (vio < 0) return;
-        if (_self && _self->_task) vTaskSuspend(_self->_task);
-        gpio_set_level((gpio_num_t)vio, 0);
-        gpio_hold_en((gpio_num_t)vio);
-    }
-
     // Wakes the chip once to read its version, puts it back to sleep and
     // starts the task. False if the task could not start; found() tells
-    // whether the chip answered.
+    // whether the chip answered. setup() has put the pins in standby
+    // (holdStandby() in DriverStandby.h).
     bool begin(int8_t vio, int8_t uart) {
         if (vio < 0 || uart < 0) return false;
         _vio = vio;
         _uart = uart;
-        gpio_set_level((gpio_num_t)_vio, 0);
-        gpio_hold_dis((gpio_num_t)_vio);
         _powerUp();
         uint32_t v = 0;
         bool ok = _chip.read(tmc::kIoin, v);
@@ -150,12 +125,14 @@ class VibrationDriver {
         return s;
     }
 
-    // The motor stops now and the task writes nothing more: esp_restart()
-    // calls it. VIO low resets the chip.
+    // The motor stops now, the task writes nothing more and the chip stays
+    // in standby through the restart or the deep sleep that follows:
+    // esp_restart() and the step before deep sleep call it. VIO low resets
+    // the chip.
     static void silence() {
         if (!_self) return;
         if (_self->_task) vTaskSuspend(_self->_task);
-        gpio_set_level((gpio_num_t)_self->_vio, 0);
+        vibration::holdStandby(_self->_vio, _self->_uart);
     }
 
    private:
@@ -170,7 +147,7 @@ class VibrationDriver {
         Sequencer::Play play;
     };
 
-    static inline VibrationDriver* _self = nullptr;  // for silence() and holdStandby()
+    static inline VibrationDriver* _self = nullptr;  // for silence()
     int8_t _vio = -1;
     int8_t _uart = -1;
     QueueHandle_t _queue = nullptr;
@@ -238,23 +215,22 @@ class VibrationDriver {
         _ofs = ofs;
     }
 
-    // VIO high and the UART up; the chip starts with its reset values.
+    // VIO free of its hold and high, the UART up; the chip starts with its
+    // reset values.
     void _powerUp() {
+        gpio_hold_dis((gpio_num_t)_vio);
         gpio_set_level((gpio_num_t)_vio, 1);
         vTaskDelay(pdMS_TO_TICKS(kVioSettleMs));
         Serial1.begin(kBaud, SERIAL_8N1, _uart, _uart);
     }
 
-    // The motor off, the UART down, VIO low: the chip sleeps.
+    // The motor off, the UART down, VIO low and held there: the chip sleeps,
+    // also through a restart or a crash until setup() runs again.
     void _sleep() {
         if (_ofs != 0) _chip.write(tmc::kPwmconf, tmc::pwmconf(0));
         _ofs = 0;
         Serial1.end();
-        gpio_config_t in = {};
-        in.pin_bit_mask = 1ULL << _uart;
-        in.mode = GPIO_MODE_INPUT;  // no pull: the line falls with VIO
-        gpio_config(&in);
-        gpio_set_level((gpio_num_t)_vio, 0);
+        vibration::holdStandby(_vio, _uart);
         _awake = false;
     }
 

@@ -5,7 +5,7 @@
 // repo 729aae0, U10 TMC2300): its UART on GPIO17 through R44 (1 kOhm, R45
 // pulls the line up to VIO) and its VIO from GPIO16 (U0TXD) through R46,
 // low = standby. STEP and DIR sit on GND, EN on VIO. The motor goes on J8
-// pins 1/2 (coil A); coil B stays free.
+// pins 3/4 (coil B); J8 pins 1/2 (coil A) stay free.
 namespace vibration {
 
 #if defined(BOARD_BUZZERBOARD) && defined(BUZZERBOARD_REV) && BUZZERBOARD_REV >= 2

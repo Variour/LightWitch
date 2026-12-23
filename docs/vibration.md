@@ -155,14 +155,17 @@ through a queue and never wait.
 The kick uses the Stark column. Below about 3.4 V VSYS, Mittel and Stark
 reach what VSYS allows.
 
-Standby at start and in deep sleep:
+Standby:
 
-- GPIO16 is UART0's TX pin. Up to `setup()` it idles high and the chip runs
-  through the boot; `VibrationDriver::standbyPins()` at the start of
-  `setup()` puts it low.
-- Before deep sleep `holdStandby()` holds GPIO16 low (`gpio_hold_en`)
-  through the sleep and the next boot; `begin()` releases the hold.
-- `esp_restart()` calls `silence()`: the motor stops at once.
+- `setup()` calls `vibration::holdStandby()` (`DriverStandby.h`) right
+  after the piezo's pins: VIO low, held by the pad hold (`gpio_hold_en`)
+  through restarts, crashes and deep sleep.
+- The driver lifts the hold only to wake the chip (`_powerUp()`) and sets it
+  again whenever the chip goes back to sleep (`_sleep()`).
+- `esp_restart()` and the step before deep sleep call `silence()`: the
+  motor stops at once and VIO stays low and held.
+- From power-on until `setup()` the ROM drives GPIO16 (U0TXD) high; see
+  [Known issues](known-issues.md#buzzerboard-rev-2-motor-driver-awake-until-setup).
 
 The capability `vibration` follows the start: the firmware reads `IOIN`
 once and reports `vibration` when the chip answers with version 0x40. The

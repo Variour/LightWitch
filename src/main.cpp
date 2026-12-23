@@ -65,6 +65,7 @@
 #include "update/Trial.h"
 #ifdef BOARD_BUZZERBOARD
 #include "sound/SoundPlayer.h"
+#include "vibration/DriverStandby.h"
 #include "vibration/VibrationPlayer.h"
 #endif
 #endif
@@ -1267,9 +1268,9 @@ void setup() {
 #ifdef BOARD_BUZZERBOARD
     // A reset leaves the LEDC running: no tone from before it (PiezoDriver.h).
     sound::PiezoDriver::quietPins(sound::kPiezoPinP, sound::kPiezoPinN);
-    // The vibration driver sleeps until a pattern wakes it, also after a
-    // reset that left it running (VibrationDriver.h).
-    vibration::VibrationDriver::standbyPins(vibration::kVioPin, vibration::kUartPin);
+    // The vibration motor's driver sleeps, held through restarts and deep
+    // sleep (DriverStandby.h); the driver lifts the hold only while it plays.
+    vibration::holdStandby(vibration::kVioPin, vibration::kUartPin);
 #endif
 #if FEATURE_GAME
     // A timer wake from sleep (transport protection) decides here, before
@@ -1731,7 +1732,7 @@ void setup() {
     if (vibrationPlayer.has()) {
         fio.beforeDeepSleep = [prev = fio.beforeDeepSleep]() {
             if (prev) prev();
-            vibration::VibrationDriver::holdStandby(vibration::kVioPin);
+            vibration::VibrationDriver::silence();
         };
     }
 #endif
