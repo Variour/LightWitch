@@ -4,12 +4,15 @@
 #include <string.h>
 
 #include "../sound/Cues.h"
+#include "Coil.h"
 
 // What the vibration motor says (docs/vibration.md, "Patterns"). Every
 // pattern is a short list of pulses, strength 0 is a pause. A pulse from rest
 // starts with a kick at kMaxMv for the level's kick time and then holds the
 // level's voltage; its strength scales both. A pulse of length kKick lasts as
-// long as its kick. The motor speaks only to the person holding the device,
+// long as its kick. A pulse on coil A plays there only on a device with two
+// motors; with one, every pulse plays on coil B, at the same moments. The
+// motor speaks only to the person holding the device,
 // and only about that device: patterns follow the own input, the own turn
 // and the own result, never what the whole room sees.
 //
@@ -23,6 +26,11 @@ namespace vibration {
 struct Pulse {
     uint8_t strength;  // 0-100 % of the level's kick time and voltage, 0 = pause
     uint16_t ms;       // kKick: as long as the kick
+    Coil coil;         // the motor: B, or A on a device with two motors
+    bool flip;         // starts with the coil's polarity reversed: a brake
+
+    constexpr Pulse(uint8_t s = 0, uint16_t m = 0, Coil c = Coil::B, bool f = false)
+        : strength(s), ms(m), coil(c), flip(f) {}
 };
 
 enum class Pattern : uint8_t {
@@ -72,14 +80,17 @@ namespace detail {
 constexpr Pulse on(uint16_t ms, uint8_t strength = 100) { return Pulse{strength, ms}; }
 constexpr Pulse kick(uint8_t strength = 100) { return Pulse{strength, kKick}; }
 constexpr Pulse pause(uint16_t ms) { return Pulse{0, ms}; }
+// The pulse on the second motor (coil A).
+constexpr Pulse onA(Pulse p) { return Pulse{p.strength, p.ms, Coil::A}; }
 
+// Patterns of several pulses alternate: B, then A (then B again).
 constexpr Pulse kTap[] = {kick()};
-constexpr Pulse kDouble[] = {kick(), pause(150), kick()};
+constexpr Pulse kDouble[] = {kick(), pause(150), onA(kick())};
 constexpr Pulse kTick[] = {kick(70)};
-constexpr Pulse kRight[] = {kick(), pause(150), on(300)};
-constexpr Pulse kWinner[] = {kick(), pause(150), kick(), pause(150), on(400)};
+constexpr Pulse kRight[] = {kick(), pause(150), onA(on(300))};
+constexpr Pulse kWinner[] = {kick(), pause(150), onA(kick()), pause(150), on(400)};
 constexpr Pulse kWrong[] = {on(300, 70)};
-constexpr Pulse kLocate[] = {on(300), pause(200), on(300), pause(1200)};
+constexpr Pulse kLocate[] = {on(300), pause(200), onA(on(300)), pause(1200)};
 }  // namespace detail
 
 struct PatternDef {
@@ -134,7 +145,7 @@ inline uint32_t pulsesMs(const Pulse* p, uint8_t n) {
 inline Pulse pulseAt(const Pulse& p, uint8_t level) {
     if (p.strength == 0 || p.ms != kKick) return p;
     uint16_t ms = kickLen(kickMs(level), p.strength);
-    return Pulse{p.strength, (uint16_t)(ms ? ms : 1)};
+    return Pulse{p.strength, (uint16_t)(ms ? ms : 1), p.coil, p.flip};
 }
 
 // How long a pattern plays at a level, a looping one one round.

@@ -11,12 +11,14 @@
 #include "Sequencer.h"
 #include "Tmc2300.h"
 
-// Drives the vibration motor through the TMC2300 (docs/vibration.md,
+// Drives the vibration motors through the TMC2300 (docs/vibration.md,
 // "Drive"). The chip sleeps (VIO low, < 1 uA) between patterns. A
-// pattern wakes it: VIO high, the registers for voltage mode on coil B,
-// the sine table turned to coil B's peak; then PWM_OFS sets the motor
-// voltage pulse by pulse, scaled to VSYS. 1.5 s after the last pattern the
-// chip goes back to sleep, which resets its registers.
+// pattern wakes it: VIO high, the registers for voltage mode, the sine
+// table turned to the spot of the first pulse's coil; then PWM_OFS sets the
+// motor voltage pulse by pulse, scaled to VSYS. A pulse on another coil
+// turns the table with the motor off, in the pause before it; a pulse that
+// brakes reverses the coil's polarity with half a turn. 1.5 s after the
+// last pattern the chip goes back to sleep, which resets its registers.
 //
 // A task of its own plays the patterns and owns the UART (Serial1 in
 // one-wire mode on the UART pin). The caller hands patterns over through a
@@ -27,6 +29,8 @@ namespace vibration {
 // pulls the line up to VIO).
 class UartBus : public tmc::Bus {
    public:
+    static constexpr uint32_t kEchoSettleUs = 300;
+
     explicit UartBus(HardwareSerial& s) : _s(s) {}
     void send(const uint8_t* d, size_t n) override {
         _s.write(d, n);
@@ -42,7 +46,6 @@ class UartBus : public tmc::Bus {
     }
 
    private:
-    static constexpr uint32_t kEchoSettleUs = 300;
     HardwareSerial& _s;
 };
 
@@ -53,12 +56,16 @@ class VibrationDriver {
         uint8_t version = 0;   // IOIN bits 31-24, 0 = no answer
         bool readsOk = false;  // the last wake read the chip back
         uint8_t ifcnt = 0;     // writes the chip took since its reset (last wake)
-        uint16_t mscnt = 0;    // where the turn of the sine table ended (last wake)
-        uint16_t amp = 1000;   // coil B's share of full scale there, permille
+        uint16_t mscnt = 0;    // where the sine table stands (last wake or switch)
+        uint16_t amp = 1000;   // the coil's share of full scale there, permille
+        Coil coil = Coil::B;   // the coil the table stands at
         uint32_t wakes = 0;
     };
 
     static constexpr uint32_t kBaud = 115200;
+    // A write from the start of its bytes to the end of the echo's settling
+    // (UartBus::send): eight bytes of ten bits, then the settling.
+    static constexpr uint32_t kWriteUs = 8u * 10u * 1000000u / kBaud + UartBus::kEchoSettleUs;
     static constexpr uint32_t kVioSettleMs = 5;       // R46/C79 1 ms, chip start 0.5 ms
     static constexpr uint32_t kStayAwakeMs = 1500;    // after the last pattern
     static constexpr uint16_t kVsysUnknownMv = 4600;  // no reading: assume the highest VSYS
@@ -163,6 +170,11 @@ class VibrationDriver {
     bool _awake = false;
     uint8_t _ofs = 0;
     uint16_t _amp = 1000;
+    Coil _coil = Coil::B;
+    // The table's position, its direction and rate; direction and rate stay
+    // through sleep.
+    tmc::Table _table;
+    uint32_t _flipped = 0;  // the pulse the last reversal was for
     uint32_t _idleSince = 0;
 
     bool _post(const Cmd& c) {
@@ -188,14 +200,23 @@ class VibrationDriver {
             }
             if (xQueueReceive(_queue, &c, ticks) == pdTRUE) {
                 if (c.kind == CmdKind::Play) {
-                    if (!_awake) _wake();
-                    _seq.start(c.play, millis());
+                    if (_seq.accepts(c.play, millis())) {
+                        // The table is at the first pulse's coil before it
+                        // starts, so its kick plays in full.
+                        Coil first = Sequencer::firstCoil(c.play);
+                        if (!_awake)
+                            _wake(first);
+                        else if (first != _coil)
+                            _switchTo(first);
+                        _seq.start(c.play, millis());
+                    }
                 } else if (c.tag == 0) {
                     _seq.stop();
                 } else {
                     _seq.stop(c.tag);
                 }
             }
+            if (_awake) _follow();
             now = millis();
             uint16_t mv = _seq.at(now);
             if (_awake) _apply(mv);
@@ -206,7 +227,7 @@ class VibrationDriver {
         }
     }
 
-    // The motor voltage mv now, scaled to VSYS and coil B's share.
+    // The motor voltage mv now, scaled to VSYS and the coil's share.
     void _apply(uint16_t mv) {
         uint16_t vs = _vsys ? _vsys : kVsysUnknownMv;
         uint8_t ofs = tmc::pwmOfs(mv, vs, _amp);
@@ -235,47 +256,89 @@ class VibrationDriver {
     }
 
     // Wakes the chip for a pattern: voltage mode with the motor off, then the
-    // sine table turned to coil B's peak.
-    void _wake() {
+    // sine table turned to the spot of coil `first`. The table starts at 0,
+    // coil A's peak.
+    void _wake(Coil first) {
         _powerUp();
         _chip.write(tmc::kIholdIrun, tmc::kIholdIrunValue);
         _chip.write(tmc::kChopconf, tmc::kChopconfValue);
         _chip.write(tmc::kPwmconf, tmc::pwmconf(0));
         _ofs = 0;
-        uint16_t mscnt = tmc::kTurnTarget;
-        bool reads = _turn(0, tmc::kTurnTarget, mscnt);
+        uint32_t v = 0;
+        bool reads = _chip.read(tmc::kMscnt, v);
+        _table.mscnt = reads ? (uint16_t)(v & 1023) : 0;
+        reads = _turnTo(first) && reads;
         uint32_t ifcnt = 0;
         reads = reads && _chip.read(tmc::kIfcnt, ifcnt);
-        _amp = reads ? tmc::ampPermille(mscnt) : 1000;
         _awake = true;
         _idleSince = millis();
         portENTER_CRITICAL(&_mux);
         _status.readsOk = reads;
         _status.ifcnt = (uint8_t)ifcnt;
-        _status.mscnt = mscnt;
-        _status.amp = _amp;
         _status.wakes++;
         portEXIT_CRITICAL(&_mux);
+        _publish();
     }
 
-    // Moves the sine table from `from` by `by` microsteps at the nominal
-    // rate, then reads where it ended; one correction toward the nearest
-    // peak (tmc::turnFix). False if the chip could not be read (mscnt is
-    // then the nominal end).
-    bool _turn(uint16_t from, uint16_t by, uint16_t& mscnt) {
-        uint32_t us = _move(tmc::kTurnVactual, tmc::kTurnMs);
-        uint32_t v = 0;
-        if (!_chip.read(tmc::kMscnt, v)) {
-            mscnt = (uint16_t)((from + by) & 1023);
-            return false;
+    // Puts the table where the pattern needs it now: at the spot of the
+    // pulse's coil (in a pause, of the next pulse's), and half a turn on at
+    // the start of a pulse that brakes.
+    void _follow() {
+        Sequencer::Spot s;
+        if (!_seq.spotAt(millis(), s)) return;
+        if (s.coil != _coil) {
+            _switchTo(s.coil);
+        } else if (s.flip && s.key != _flipped) {
+            _flip();
         }
-        mscnt = (uint16_t)(v & 1023);
-        tmc::TurnFix fix;
-        if (!tmc::turnFix(from, mscnt, us, fix)) return true;
-        _move(fix.vactual, fix.ms);
-        if (!_chip.read(tmc::kMscnt, v)) return false;
-        mscnt = (uint16_t)(v & 1023);
-        return true;
+        if (s.flip) _flipped = s.key;
+    }
+
+    // Switches the motor voltage to coil c while awake: the motor off, then
+    // the table turned to c's spot.
+    void _switchTo(Coil c) {
+        _apply(0);
+        _turnTo(c);
+        _publish();
+    }
+
+    // Turns the table to coil c's spot (tmc::turnTo). False if the chip
+    // could not be read.
+    bool _turnTo(Coil c) {
+        bool reads = tmc::turnTo(
+            _table, c, [this](int32_t vactual, uint32_t ms) { return _move(vactual, ms); },
+            [this](uint32_t& v) { return _chip.read(tmc::kMscnt, v); });
+        _coil = c;
+        _amp = tmc::ampPermille(_table.mscnt, c);
+        return reads;
+    }
+
+    // Reverses the polarity of the coil: the motor off, half a turn at
+    // tmc::kFlipVactual timed in microseconds with the rate the last turn
+    // showed, then MSCNT read back. Either way round lands on the same coil;
+    // no correction, so the brake follows at once.
+    void _flip() {
+        _apply(0);
+        uint32_t us = tmc::flipUs(_table.stepNs);
+        uint32_t wait = us > kWriteUs ? us - kWriteUs : 0;
+        uint16_t from = _table.mscnt;
+        _chip.write(tmc::kVactual, (uint32_t)tmc::kFlipVactual & 0xFFFFFF);
+        delayMicroseconds(wait);
+        _chip.write(tmc::kVactual, 0);
+        uint32_t v = 0;
+        _table.mscnt = _chip.read(tmc::kMscnt, v) ? (uint16_t)(v & 1023)
+                                                  : (uint16_t)((from + tmc::kFlipBy) & 1023);
+        _amp = tmc::ampPermille(_table.mscnt, _coil);
+        _publish();
+    }
+
+    // The table's position and share for status().
+    void _publish() {
+        portENTER_CRITICAL(&_mux);
+        _status.mscnt = _table.mscnt;
+        _status.amp = _amp;
+        _status.coil = _coil;
+        portEXIT_CRITICAL(&_mux);
     }
 
     // VACTUAL for about ms; returns the microseconds it really ran.

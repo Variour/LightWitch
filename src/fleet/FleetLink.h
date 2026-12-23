@@ -469,20 +469,33 @@ class FleetLink : public game::Link::Extension {
             return;
         }
         if (strcmp(cmd, "vibration") == 0) {
-            // The vibration level 0-3 (docs/vibration.md, "Stufen").
-            if (!_io.vibration.setLevel)
+            // The vibration level 0-3 and the number of motors 1-2
+            // (docs/vibration.md, "Levels", "Two motors"), one or both.
+            if (!_io.vibration.setLevel || !_io.vibration.setMotors)
                 return link.error(id, "no_vibration", "config", cmd, nullptr,
                                   "this device has no vibration motor driver");
-            long long level = 0;
-            if (Link::intField(o, "level", 0, vibration::kLevelMax, level) != Link::Field::Ok)
+            long long level = 0, motors = 0;
+            Link::Field lf = Link::intField(o, "level", 0, vibration::kLevelMax, level);
+            Link::Field mf =
+                Link::intField(o, "motors", vibration::kMotorsMin, vibration::kMotorsMax, motors);
+            if (lf != Link::Field::Ok && lf != Link::Field::Missing)
                 return _badField(link, id, "config", cmd, "level", "level must be 0-3");
-            if (!_io.vibration.setLevel((uint8_t)level))
+            if (mf != Link::Field::Ok && mf != Link::Field::Missing)
+                return _badField(link, id, "config", cmd, "motors", "motors must be 1 or 2");
+            if (lf == Link::Field::Missing && mf == Link::Field::Missing)
+                return _badField(link, id, "config", cmd, "level",
+                                 "level 0-3, motors 1 or 2, or both");
+            if (lf == Link::Field::Ok && !_io.vibration.setLevel((uint8_t)level))
                 return link.error(id, "store_failed", "config", cmd, nullptr,
                                   "the vibration level could not be saved");
+            if (mf == Link::Field::Ok && !_io.vibration.setMotors((uint8_t)motors))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the number of motors could not be saved");
             JsonDocument d;
             Link::head(d, "config", "vibration", id);
             _ok(d);
-            d["level"] = level;
+            d["level"] = _io.vibration.level ? _io.vibration.level() : (uint8_t)level;
+            d["motors"] = _io.vibration.motors ? _io.vibration.motors() : (uint8_t)motors;
             link.emit(d);
             return;
         }
@@ -566,6 +579,10 @@ class FleetLink : public game::Link::Extension {
                 d["vibration"] = _io.vibration.level();
             else
                 d["vibration"] = nullptr;
+            if (_io.vibration.motors)
+                d["vibrationMotors"] = _io.vibration.motors();
+            else
+                d["vibrationMotors"] = nullptr;
 #endif
             link.emit(d);
             return;

@@ -1668,11 +1668,11 @@ void setup() {
     }
     if (vibrationPlayer.has()) {
         // `test vibration`, `config vibration` (docs/usb-link.md).
-        fio.vibration.play = [](uint8_t pattern, uint8_t level) {
-            return vibrationPlayer.playTest((vibration::Pattern)pattern, level);
+        fio.vibration.play = [](uint8_t pattern, uint8_t level, uint8_t motors) {
+            return vibrationPlayer.playTest((vibration::Pattern)pattern, level, motors);
         };
-        fio.vibration.pulse = [](uint16_t mv, uint16_t ms) {
-            return vibrationPlayer.playTestPulse(mv, ms);
+        fio.vibration.steps = [](const vibration::RawStep* steps, uint8_t n) {
+            return vibrationPlayer.playTestSteps(steps, n);
         };
         fio.vibration.end = []() { vibrationPlayer.endTest(); };
         fio.vibration.status = [](fleet::VibrationTest::Status& s) {
@@ -1683,11 +1683,14 @@ void setup() {
             s.ifcnt = d.ifcnt;
             s.mscnt = d.mscnt;
             s.amp = d.amp;
+            s.coil = d.coil;
             s.wakes = d.wakes;
             s.vsysMv = vsysForVibration();
         };
         fio.vibration.level = []() { return vibrationPlayer.level(); };
         fio.vibration.setLevel = [](uint8_t level) { return vibrationPlayer.setLevel(level); };
+        fio.vibration.motors = []() { return vibrationPlayer.motors(); };
+        fio.vibration.setMotors = [](uint8_t m) { return vibrationPlayer.setMotors(m); };
         fio.helpMarked = []() { vibrationPlayer.tap(); };
     }
     if (soundPlayer.has()) {
