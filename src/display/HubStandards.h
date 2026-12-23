@@ -4,25 +4,27 @@
 
 #include "../fleet/FleetConfig.h"
 #include "../sound/Loudness.h"
+#include "../vibration/Patterns.h"
 
 namespace display {
 
 // The standards of Alle Geräte (owner, 2026-12-16): Lautstärke, Helligkeit
-// and Ladeziel for every device. Set at the hub, they go to every device in
-// reach at once and stay stored there; a device the hub hears later gets
-// them once ("Wer später dazukommt, bekommt es auch"). A value set for one
-// device (Gerät > Mehr) holds for it until the next standard of its kind
-// ("An alle muss ja überschreiben"). Ladeziel nach Einsatzzeit (owner,
-// 2026-12-16, option A): the hub picks 80 % or voll for each device, from
-// how long the event runs (Akku: "Wie lange läuft es noch?") and how long
-// a charge to 80 % lasts on that device, with a reserve.
+// and Ladeziel for every device, Vibration since 2026-12-21 (owner). Set at
+// the hub, they go to every device in reach at once and stay stored there;
+// a device the hub hears later gets them once ("Wer später dazukommt,
+// bekommt es auch"). A value set for one device (Gerät > Mehr) holds for it
+// until the next standard of its kind ("An alle muss ja überschreiben").
+// Ladeziel nach Einsatzzeit (owner, 2026-12-16, option A): the hub picks
+// 80 % or voll for each device, from how long the event runs (Akku: "Wie
+// lange läuft es noch?") and how long a charge to 80 % lasts on that
+// device, with a reserve.
 //
 // A hub serves only the standards set on it (gen 0 = never set). Each
 // device's record says which standard it got; the records and the standards
 // outlast a restart (HubDevices stores them). Host-testable: no Arduino.
 class HubStandards {
    public:
-    static constexpr uint8_t kVolume = 0, kBright = 1, kCharge = 2, kKinds = 3;
+    static constexpr uint8_t kVolume = 0, kBright = 1, kCharge = 2, kVibe = 3, kKinds = 4;
     // Ladeziel: 0 80 % (fleet::Target::Store), 1 voll (Event), 2 nach Einsatzzeit.
     static constexpr uint8_t kChargeStore = 0, kChargeFull = 1, kChargeAuto = 2;
     static constexpr uint8_t kMaxDevs = 64;
@@ -42,13 +44,29 @@ class HubStandards {
         uint16_t gen[kKinds];
         uint16_t needMin;  // Einsatzzeit, 0 = not set
     };
-    static constexpr uint8_t kMagic = 0x51;
+    static constexpr uint8_t kMagic = 0x52;
 
     // One device's record as stored: the standard of each kind it got (gen,
     // 0 = none) and the kinds set for it alone (bit per kind).
     struct __attribute__((packed)) Rec {
         uint8_t mac[6];
         uint16_t got[kKinds];
+        uint8_t own;
+    };
+
+    // The layout before Vibration (LightWitch #640 to #658): three kinds.
+    // loadV1() takes it over.
+    static constexpr uint8_t kKindsV1 = 3;
+    struct __attribute__((packed)) SavedV1 {
+        uint8_t magic;
+        uint8_t value[kKindsV1];
+        uint16_t gen[kKindsV1];
+        uint16_t needMin;
+    };
+    static constexpr uint8_t kMagicV1 = 0x51;
+    struct __attribute__((packed)) RecV1 {
+        uint8_t mac[6];
+        uint16_t got[kKindsV1];
         uint8_t own;
     };
 
@@ -60,8 +78,10 @@ class HubStandards {
         bool parked;
         bool reported;  // reports volume and brightness (fleet::kSetKnown)
         bool piezo;     // with reported: it has a piezo
+        bool vibe;      // with reported: it has the vibration motor's driver
         uint8_t volume;
-        uint8_t bright;  // level 0-255
+        uint8_t bright;     // level 0-255
+        uint8_t vibeLevel;  // 0-3 with vibe
         bool battery;
         uint8_t chargeTarget;   // 0 80 %, 1 voll, 0xFF unknown
         uint16_t fullStoreMin;  // a charge to 80 % lasts this long, 0 = unknown
@@ -77,7 +97,7 @@ class HubStandards {
     };
 
     // Before a standard is set: what the devices have from the factory
-    // (sound::kVolumeDefault, fleet::kDefaultBrightness, 80 %).
+    // (sound::kVolumeDefault, fleet::kDefaultBrightness, 80 %, Mittel).
     static constexpr uint8_t kDefaultBright = 2;
     static_assert(fleet::kBrightnessSteps[kDefaultBright] == fleet::kDefaultBrightness,
                   "the factory brightness is a step");
@@ -86,6 +106,7 @@ class HubStandards {
         _std.value[kVolume] = sound::kVolumeDefault;
         _std.value[kBright] = kDefaultBright;
         _std.value[kCharge] = kChargeStore;
+        _std.value[kVibe] = vibration::kLevelDefault;
     }
 
     // Per record: when the hub last sent each kind to it as a latecomer
@@ -110,10 +131,47 @@ class HubStandards {
             if (_std.value[kBright] >= sizeof(fleet::kBrightnessSteps))
                 _std.value[kBright] = kDefaultBright;
             if (_std.value[kCharge] > kChargeAuto) _std.value[kCharge] = kChargeStore;
+            if (_std.value[kVibe] > vibration::kLevelMax)
+                _std.value[kVibe] = vibration::kLevelDefault;
         }
         if (!_recs || !recs) return;
         if (n > kMaxDevs) n = kMaxDevs;
         memcpy(_recs, recs, sizeof(Rec) * n);
+    }
+
+    // Takes over what a hub stored before Vibration (SavedV1, RecV1; len in
+    // bytes, a blob of another length is skipped): Vibration starts unset
+    // with Mittel. Marks both to be stored in the new layout.
+    void loadV1(const void* std, size_t stdLen, const void* recs, size_t recsLen) {
+        Saved s{};
+        const Saved* sp = nullptr;
+        if (std && stdLen == sizeof(SavedV1)) {
+            SavedV1 o;
+            memcpy(&o, std, sizeof(o));
+            if (o.magic == kMagicV1) {
+                s = _std;
+                for (uint8_t k = 0; k < kKindsV1; k++) {
+                    s.value[k] = o.value[k];
+                    s.gen[k] = o.gen[k];
+                }
+                s.needMin = o.needMin;
+                sp = &s;
+            }
+        }
+        load(sp, nullptr, 0);
+        _stdDirty = sp != nullptr;
+        if (!_recs || !recs || !recsLen || recsLen % sizeof(RecV1)) return;
+        uint8_t n = 0;
+        for (size_t i = 0; i < recsLen / sizeof(RecV1) && n < kMaxDevs; i++) {
+            RecV1 o;
+            memcpy(&o, (const uint8_t*)recs + i * sizeof(RecV1), sizeof(o));
+            Rec& r = _recs[n++];
+            memset(&r, 0, sizeof(r));
+            memcpy(r.mac, o.mac, 6);
+            for (uint8_t k = 0; k < kKindsV1; k++) r.got[k] = o.got[k];
+            r.own = (uint8_t)(o.own & ((1u << kKindsV1) - 1));
+        }
+        _recsDirty = n > 0;
     }
 
     const Saved& saved() const { return _std; }
@@ -192,6 +250,8 @@ class HubStandards {
                 return value < sizeof(fleet::kBrightnessSteps);
             case kCharge:
                 return value <= kChargeAuto;
+            case kVibe:
+                return value <= vibration::kLevelMax;
             default:
                 return false;
         }
@@ -203,11 +263,14 @@ class HubStandards {
     }
 
     // Whether a command of kind reaches d now (fleet::opReaches): volume
-    // everywhere, brightness also in a session but not parked, the charge
-    // target neither in a session nor parked.
+    // and vibration everywhere, brightness also in a session but not
+    // parked, the charge target neither in a session nor parked. Vibration
+    // only to a device that reports the motor's driver: older firmware does
+    // not know the op.
     static bool reaches(uint8_t kind, const Dev& d) {
         if (!d.reach) return false;
         if (kind == kVolume) return !d.reported || d.piezo;
+        if (kind == kVibe) return d.reported && d.vibe;
         if (kind == kBright) return !d.parked;
         return !d.session && !d.parked && d.battery;
     }
@@ -253,6 +316,7 @@ class HubStandards {
                 const uint8_t a = arg(k, want);
                 bool has = k == kVolume   ? d.reported && d.volume == want
                            : k == kBright ? d.reported && d.bright == a
+                           : k == kVibe   ? d.reported && d.vibeLevel == want
                                           : d.chargeTarget == want;
                 uint32_t& at = _run[_idx(r) * kRun + k];
                 uint8_t tries = (uint8_t)(at & 0x3);

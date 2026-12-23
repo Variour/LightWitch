@@ -11,6 +11,7 @@ namespace caps {
 
 namespace {
 bool gTouch = false;
+bool gVibration = false;
 Equipment gEquip;
 Ident gIdent{};
 bool gIdentValid = false;
@@ -80,6 +81,11 @@ void setTouch(bool ok) {
     gIdentValid = false;
 }
 
+void setVibration(bool ok) {
+    gVibration = ok;
+    gIdentValid = false;
+}
+
 const Ident& own() {
     if (!gIdentValid) {
         load();
@@ -87,6 +93,7 @@ const Ident& own() {
         fwver::parse(FW_VERSION, i.fw);
         i.board = ownBoard();
         i.caps = maskFor(i.board, gEquip, gTouch);
+        if (gVibration && i.board == kBoardBuzzerRev2) i.caps |= kVibration;
         gIdent = i;
         gIdentValid = true;
     }

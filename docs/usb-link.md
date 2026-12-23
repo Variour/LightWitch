@@ -121,15 +121,16 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `no_hello` | `game` or `fleet` without a `link hello` |
 | `unknown_round` | `hub correct` or `hub strike` for a round the hub does not have, of another kind or struck (see "`hub` (hub as bridge)") |
 | `unsupported` | `config ap` on a device that runs a fallback AP (every board except the Buzzerboard) |
-| `store_failed` | the WiFi list, the charge target or a Hall calibration could not be saved |
-| `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs, the key is still being measured (`hall-cal`) or a test sound plays (`sound`) |
+| `store_failed` | the WiFi list, the charge target, a Hall calibration or the vibration level could not be saved |
+| `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs, the key is still being measured (`hall-cal`), a test sound plays (`sound`) or a test pattern runs (`vibration`) |
 | `no_usb` | `test charge` without USB power and a charger |
 | `no_hall` | `test hall` and `hall-cal` on a device without Hall keys, or for a key whose sensor does not answer |
 | `no_sound` | `test sound` on a device without a piezo |
+| `no_vibration` | `test vibration` and `config vibration` on a device without the vibration motor's driver |
 | `no_readings` | `test hall-cal`: the sensor stopped delivering readings for 15 s |
 | `cal_incomplete` | `test hall-cal` `save` before `rest` and `pressed` were measured on this link |
 | `no_sensor` | `test motion` on a device without a motion sensor |
-| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound/motion` on a participant in a session |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound/vibration/motion` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
@@ -1848,13 +1849,14 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
 | `{"ns":"config","cmd":"wifi","id":1,"networks":[{"ssid":"Office","pass":"…"}]}` | `{"ns":"config","ev":"wifi","id":1,"ok":true,"count":1}` |
 | `{"ns":"config","cmd":"charge","id":2,"target":"event"}` | `{"ns":"config","ev":"charge","id":2,"ok":true,"target":"event"}` |
 | `{"ns":"config","cmd":"ap","id":3,"minutes":10}` | `{"ns":"config","ev":"ap","id":3,"ok":true,"minutes":10}` |
-| `{"ns":"config","cmd":"get","id":4}` | `{"ns":"config","ev":"config","id":4,"wifiCount":1,"token":true,"target":"store","look":true,"name":"buzzer-12-koi","number":12,"fw":"4a45fc32","role":"player","ver":"1.0.0","board":"buzzerboard-rev1","hw":2291,"side":false,"autoUpdate":true}` |
+| `{"ns":"config","cmd":"get","id":4}` | `{"ns":"config","ev":"config","id":4,"wifiCount":1,"token":true,"target":"store","look":true,"name":"buzzer-12-koi","number":12,"fw":"4a45fc32","role":"player","ver":"1.0.0","board":"buzzerboard-rev1","hw":2291,"side":false,"autoUpdate":true,"vibration":null,"vibrationMotors":null}` |
 | `{"ns":"config","cmd":"token","id":5,"token":"github_pat_…"}` | `{"ns":"config","ev":"token","id":5,"ok":true,"token":true}` |
 | `{"ns":"config","cmd":"look","id":6,"leds":["#ffffff","#ff0800",…,"#ff0800"]}` | `{"ns":"config","ev":"look","id":6,"ok":true,"leds":24}` |
 | `{"ns":"config","cmd":"name","id":7,"name":"buzzer-12-koi"}` | `{"ns":"config","ev":"name","id":7,"ok":true,"name":"buzzer-12-koi"}` |
 | `{"ns":"config","cmd":"role","id":8,"role":"teacher"}` | `{"ns":"config","ev":"role","id":8,"ok":true,"role":"teacher"}` |
 | `{"ns":"config","cmd":"equip","id":9,"side":true}` | `{"ns":"config","ev":"equip","id":9,"ok":true,"side":true}` |
 | `{"ns":"config","cmd":"autoupdate","id":10,"on":false}` | `{"ns":"config","ev":"autoupdate","id":10,"ok":true,"on":false}` |
+| `{"ns":"config","cmd":"vibration","id":11,"level":1}` | `{"ns":"config","ev":"vibration","id":11,"ok":true,"level":1,"motors":1}` |
 
 - `wifi` replaces the whole list: 0-5 networks, `ssid` 1-32 bytes, `pass` `""`
   (open network) or 8-63 bytes. Passwords are never echoed or logged. Five
@@ -1900,8 +1902,15 @@ in `src/fleet/FleetConfig.h`), e.g. in `PLATFORMIO_BUILD_FLAGS` or a local
   a WiFi network and USB or at least 3.5 V. From the download on, the LEDs
   show the update as in `fleet update`. PR and local builds do not update
   themselves.
+- `vibration` (Buzzerboard rev 2, [vibration.md](vibration.md)): `level`
+  0-3 sets how strongly the vibration motor runs: 0 Aus (also for the hub's
+  locate), 1 Leicht, 2 Mittel, 3 Stark; `motors` 1 or 2 says whether
+  Vibrationsmotor A is fitted besides B
+  ([Two motors](vibration.md#two-motors)). Give one or both. Stored in NVS,
+  defaults level 2 and motors 1, applied at once; the reply has both.
+  `store_failed` if NVS does not take it.
 - `get`: `name` is the device name; `look` says whether own colours are set; `number` is `null` without a device number; `fw` is the firmware
-  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`; `ver`, `board`, `hw` as in "Version, board and capabilities"; on a Buzzerboard `side` says whether side keys are fitted and `autoUpdate` whether the automatic update is on.
+  build (first 4 bytes of the app image's SHA-256, as in `link hello`); `role` is `player` or `teacher`; `ver`, `board`, `hw` as in "Version, board and capabilities"; on a Buzzerboard `side` says whether side keys are fitted, `autoUpdate` whether the automatic update is on, `vibration` the vibration level and `vibrationMotors` the number of motors (both `null` without the motor's driver).
 
 ## `fleet` (bridge)
 
@@ -2007,13 +2016,16 @@ on `brightness`, `volume` and `op`.
   (`arg` power saving 0 off, 1 gentle, 2 strong), `join` (the device joins
   this bridge's session without a key press), `move` (as `join`, also from
   another session, which it leaves first), `forget` (the device deletes
-  its network key and restarts) or `trace` (the device sends its event
-  memory, see "`trace` event"). `arg` 0-255 and `value` 0-65535, both
+  its network key and restarts), `vibration` (`arg` the vibration level
+  0 Aus, 1 Leicht, 2 Mittel, 3 Stark, stored on each device with the
+  motor's driver, [vibration.md](vibration.md); devices without one
+  ignore it) or `trace` (the device sends its event memory, see
+  "`trace` event"). `arg` 0-255 and `value` 0-65535, both
   default 0. `targets`: up to 32 MACs, without it every device; `join`,
   `move`, `forget` and `trace` only with `targets`, `join` and `move` only in a
   session (`no_session`). Also during a session. The bridge does not
   apply an op to itself. The devices answer every op but `reboot`, `join`,
-  `move`, `forget` and `trace` with an `info` line.
+  `move`, `forget`, `vibration` and `trace` with an `info` line.
 
 ### `info` event
 
@@ -2124,6 +2136,9 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
 | `{"ns":"test","cmd":"sound-end","id":13}` | `{"ns":"test","ev":"sound-end","id":13,"ok":true,"stopped":true}` |
 | `{"ns":"test","cmd":"light","id":14}` | `{"ns":"test","ev":"light","id":14,"ok":true,"zone":"column","stage":"highlight","level":0,"gains":{"column":255,"ring":255,"directions":255,"enter":255,"dot":255}}`, then a `light` line per press (Buzzerboard) |
 | `{"ns":"test","cmd":"light-end","id":15}` | `{"ns":"test","ev":"light-end","id":15,"ok":true,"gains":{"column":230,"ring":255,"directions":186,"enter":255,"dot":120}}` |
+| `{"ns":"test","cmd":"vibration","id":16}` | `pattern` lines, then `vibration` with what the driver reported, see below (vibration motor only) |
+| `{"ns":"test","cmd":"vibration-end","id":17}` | `{"ns":"test","ev":"vibration-end","id":17,"ok":true,"stopped":true}` |
+| `{"ns":"test","cmd":"vibration","id":18,"steps":[{"mv":3300,"ms":120},{"mv":3300,"ms":30,"flip":true},{"ms":150},{"mv":3300,"ms":120,"coil":"A"}]}` | `{"ns":"test","ev":"pattern","i":0,"n":1,"steps":4,"ms":420,"ok":true}`, then `vibration` as for id 16 |
 
 - `info`:
   `{"ns":"test","ev":"info","id":1,"mac":"…","fw":"4a45fc32","n":12,"charger":{"found":true,"rev":1,"fault":0},"vbat":3912,"vbus":5012,"ibus":420,"ibat":380,"ts":58.9,"tsC":25.1,"tdie":31.5,"chg":"charging","led":"spi","imu":{"id":106,"g":[0.012,-0.020,1.003]}}`.
@@ -2210,6 +2225,36 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   with the gains reached; the device takes its own gains again
   (`kZoneGain` in `src/game/GameConfig.h`, where the values go for good).
   Refused on a participant in a session (`session_active`).
+- `vibration` (Buzzerboard rev 2, [vibration.md](vibration.md)): plays the
+  vibration patterns one after the other, 0.7 s apart, whatever the rules
+  say:
+  - `pattern`: `all` (default) or one of `tap`, `double`, `tick`, `right`,
+    `winner`, `wrong`, `locate` (one round);
+  - `level` 1-3 (default: the stored level, 2 if it is 0);
+  - `motors` 1 or 2 (default: the stored number),
+    [Two motors](vibration.md#two-motors);
+  - or instead raw steps without the kick and the minimum, to measure the
+    motor: `steps`, 1-8 steps played one after the other. Each has `ms`
+    10-2000 and `mv` 500-3300 (a step without `mv` is a pause); a step with
+    `mv` takes `to` 500-3300 (a ramp from `mv` to `to` over the step, in
+    steps of 10 ms), `coil` `A`, `B` (default) or `AB` (both coils, 71 %
+    each) and `flip` `true` (the step starts with the coil's polarity
+    reversed, a brake; about 5 ms of it the motor is off). One step can
+    also stand in the command itself, with `mv`.
+
+  Per pattern one line as it starts:
+  `{"ns":"test","ev":"pattern","i":3,"n":7,"pattern":"right","level":2,"motors":1,"ok":true}`
+  (for one raw step `mv`, `ms` and `coil` instead, for several `steps` and
+  `ms`, their sum), at the end
+  `{"ns":"test","ev":"vibration","id":16,"ok":true,"n":7,"found":true,"version":64,"readsOk":true,"ifcnt":5,"mscnt":262,"amp":999,"coil":"B","wakes":4,"vsys":3912}`.
+  `found` says whether the driver chip answered at the start with `version`
+  64 (0x40); `readsOk` whether the last wake read the chip back; `ifcnt` the
+  writes the chip took after that wake; `mscnt` where the last turn of the
+  sine table ended, `coil` the coil it turned to and `amp` that coil's share
+  there in permille; `wakes` since the start; `vsys` the VSYS reading in mV
+  the voltages were scaled to (`null` without one: 4600 mV). The stored
+  level and number of motors stay as they are. `vibration-end` stops
+  early.
 - `motion`: see "Motion recording" below.
 - The link closing ends a running test.
 

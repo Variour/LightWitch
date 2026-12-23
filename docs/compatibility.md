@@ -90,7 +90,7 @@ device's own equipment (stored on the device, see [Protocol](protocol.md),
 | 9 | `touch` | touch screen input | no | no | when the touch chip is detected |
 | 10 | `sound` | piezo buzzer | never | yes | no |
 | 11 | `battery` | battery with level | yes | yes | S3 only |
-| 12 | `vibration` | vibration motor | when equipped | when equipped | no |
+| 12 | `vibration` | vibration motor ([Vibration](vibration.md)) | no | when the motor's driver chip answers at start | no |
 | 13 | `motor` | stepper motor | when equipped | when equipped | no |
 | 14 | `help` | help key: marks a problem or calls for help ([Hub](hub.md#help-key)); `r1` on rev 2, Up and Down held 2 s on rev 1 | yes | yes | no |
 | 15 | `multi` | shows several right answers of a `choice` ([QuizState flags2](#quizstate-flags2) bit 3) | yes | yes | no |
@@ -194,7 +194,7 @@ knows.
 | Frame | Length | Last fields |
 |---|---|---|
 | 37 `QuizInvite` | 19 | `color`, `room` (room colour and tag) |
-| 40 `QuizStatus` | 63 | `power` ([power report](techlog.md#power-report)), `help` (running number of the last [help key](hub.md#help-key) press, for 60 s, else 0), `settings` (`flags` bit 0 reported, bit 1 has a piezo; `volume` 0-10; `bright` light 0's brightness 0-255 as op brightness and the keys set it, `fleet::SettingsReport`; sent at once on a change) |
+| 40 `QuizStatus` | 63 | `power` ([power report](techlog.md#power-report)), `help` (running number of the last [help key](hub.md#help-key) press, for 60 s, else 0), `settings` (`flags` bit 0 reported, bit 1 has a piezo, bit 2 has the vibration motor's driver, bits 3-4 its level 0-3 (#658); `volume` 0-10; `bright` light 0's brightness 0-255 as op brightness and the keys set it, `fleet::SettingsReport`; sent at once on a change) |
 | 41 `QuizAdmit` | 23 | `color` |
 | 44 `FleetStatus` | 36 | `power`, `help`, `settings`, as in `QuizStatus` |
 | 50 `MeshBeacon` | 31 | `session` of the route |
@@ -437,6 +437,7 @@ it; the bridge in `tools/buzzer-bridge` does the same.
 | 19 | `save` | #544 |
 | 20 | `move` (join from another session of the network) | #565 |
 | 21 | `forget` (give up the network key and the WiFi list from the hub, listed devices only) | #565, #585 |
+| 22 | `vibration` (the vibration level 0-3, devices with the driver) | #658 |
 | 23 | `trace` (send the [event memory](protocol.md#event-memory), listed devices only), after 1.0 | #602 |
 
 ## Core 1 modules

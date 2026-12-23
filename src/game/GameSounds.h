@@ -17,6 +17,11 @@
 // Töne of the session (owner, 2026-12-16, QuizState kState2Tones): Alle
 // plays every cue, Nur Sieger only `right` and `winner`, Aus none. Join
 // waits for the session's first state, so it follows the session's Töne.
+//
+// The vibration motor (docs/vibration.md) gets every cue through feel,
+// whatever the session's Töne: only the person holding the device feels it.
+// An anonymous player feels the own input go in (lock, unlock, the own
+// turn), like the LEDs show the own choice; results stay off.
 namespace game {
 
 class GameSounds {
@@ -24,6 +29,7 @@ class GameSounds {
     struct Out {
         std::function<void(sound::Cue, uint32_t holdMs)> play;
         std::function<void(sound::Cue)> stop;
+        std::function<void(sound::Cue)> feel;  // the vibration motor; unset without one
     };
 
     void begin(const Out& out) { _out = out; }
@@ -125,7 +131,15 @@ class GameSounds {
     bool _directDone = false;
 
     void _play(sound::Cue c, uint32_t holdMs = 0) {
+        if (_out.feel) _out.feel(c);
         if (_out.play && allowed(_tones, c)) _out.play(c, holdMs);
+    }
+    // Personal input cues: an anonymous player only feels them.
+    void _personal(sound::Cue c, bool anon) {
+        if (!anon)
+            _play(c);
+        else if (_out.feel)
+            _out.feel(c);
     }
 
    public:
@@ -161,15 +175,16 @@ class GameSounds {
         const uint8_t person = p.sharing() ? p.person() : 1;
         const bool passed = person != _person;
         _person = person;
-        if (!anon && !passed && r.phase == Phase::Open) {
+        // Anonymous: _personal lets the own input be felt, without its sound.
+        if (!passed && r.phase == Phase::Open) {
             if (hands && confirmed && !_confirmed && val != kNoValue)
-                _play(sound::Cue::Lock);
+                _personal(sound::Cue::Lock, anon);
             else if (r.type == RoundType::Scale && p.confirmEnter() && locked && !_locked)
-                _play(sound::Cue::Lock);
+                _personal(sound::Cue::Lock, anon);
             if ((hands || r.type == RoundType::Scale) && _val != kNoValue && val == kNoValue &&
                 !answering)
-                _play(sound::Cue::Unlock);
-            if (answering && !_answering) _play(sound::Cue::Buzz);
+                _personal(sound::Cue::Unlock, anon);
+            if (answering && !_answering) _personal(sound::Cue::Buzz, anon);
         }
         _confirmed = confirmed;
         _val = val;

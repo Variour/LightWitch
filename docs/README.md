@@ -37,6 +37,7 @@ For developers:
 | [Technical log](techlog.md) | battery reports of the buzzers, runtime on the hub, the hub's technical log on the SD card |
 | [Game building blocks](game-building-blocks.md) | what the firmware holds for game mechanics |
 | [Sound](sound.md) | piezo of Buzzerboard rev 2: built-in sounds, game sounds, volume, rules |
+| [Vibration](vibration.md) | vibration motor of Buzzerboard rev 2: patterns, levels, rules, TMC2300 drive, USB test |
 | [Hall keys](hall-keys.md) | shoulder keys L1/L2 of Buzzerboard rev 2: Hall sensors, calibration, thresholds, magnet, USB test |
 | [Remotes](remotes.md) | research on remote controls |
 | [Known issues](known-issues.md) | open problems |

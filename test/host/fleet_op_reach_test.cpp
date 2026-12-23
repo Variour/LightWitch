@@ -35,6 +35,9 @@ static void inSession() {
     assert(!opReaches(Op::Update, true, false, false));
     assert(!opReaches(Op::Charge, true, false, false));
     assert(!opReaches(Op::Ap, true, false, false));
+    // The vibration level like the volume: to every device in a session too.
+    assert(opReaches(Op::Vibration, true, false, false));
+    assert(opReaches(Op::Volume, true, false, false));
 }
 
 static void parked() {
@@ -48,6 +51,7 @@ static void parked() {
     assert(!opReaches(Op::Charge, false, true, false));
     assert(!opReaches(Op::Brightness, false, true, false));
     assert(!opReaches(Op::Ap, false, true, false));
+    assert(opReaches(Op::Vibration, false, true, false));
 }
 
 int main() {

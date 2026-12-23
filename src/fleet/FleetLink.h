@@ -18,6 +18,7 @@
 #include "FleetTypes.h"
 #include "HallSoundTest.h"
 #include "MotionRecord.h"
+#include "VibrationTest.h"
 
 // The fleet package's namespaces on the USB link (docs/usb-link.md):
 //   config  any device on USB: WiFi list, charge target, maintenance AP
@@ -128,6 +129,9 @@ class FleetLink : public game::Link::Extension {
         // `test hall`, `hall-cal`, `sound` (HallSoundTest.h); unset parts
         // answer no_hall or no_sound.
         HallSoundTest::Io hallSound;
+        // `test vibration` and `config vibration` (VibrationTest.h); unset
+        // without a driver.
+        VibrationTest::Io vibration;
         // `test motion` (MotionRecord.h); unset without a motion sensor.
         MotionRecord::Io motion;
     };
@@ -140,6 +144,7 @@ class FleetLink : public game::Link::Extension {
         _sender = sender;
         _test = test;
         _hallSound.begin(io.hallSound);
+        _vibration.begin(io.vibration);
         _motion.begin(io.motion);
     }
 
@@ -153,9 +158,11 @@ class FleetLink : public game::Link::Extension {
         }
         if (_link && _link->active()) {
             _hallSound.tick(*_link, now);
+            _vibration.tick(*_link, now);
             _motion.tick(*_link, now);
         } else {
             _hallSound.abort();
+            _vibration.abort();
             _motion.abort();
         }
         if (_rebootPending && _link && _link->queueEmpty() && (int32_t)(now - _rebootAt) >= 0) {
@@ -373,6 +380,7 @@ class FleetLink : public game::Link::Extension {
     CommandSender* _sender = nullptr;
     FactoryTest* _test = nullptr;
     HallSoundTest _hallSound;
+    VibrationTest _vibration;
     MotionRecord _motion;
     uint32_t _now = 0;
     bool _rebootPending = false;
@@ -460,6 +468,37 @@ class FleetLink : public game::Link::Extension {
             link.emit(d);
             return;
         }
+        if (strcmp(cmd, "vibration") == 0) {
+            // The vibration level 0-3 and the number of motors 1-2
+            // (docs/vibration.md, "Levels", "Two motors"), one or both.
+            if (!_io.vibration.setLevel || !_io.vibration.setMotors)
+                return link.error(id, "no_vibration", "config", cmd, nullptr,
+                                  "this device has no vibration motor driver");
+            long long level = 0, motors = 0;
+            Link::Field lf = Link::intField(o, "level", 0, vibration::kLevelMax, level);
+            Link::Field mf =
+                Link::intField(o, "motors", vibration::kMotorsMin, vibration::kMotorsMax, motors);
+            if (lf != Link::Field::Ok && lf != Link::Field::Missing)
+                return _badField(link, id, "config", cmd, "level", "level must be 0-3");
+            if (mf != Link::Field::Ok && mf != Link::Field::Missing)
+                return _badField(link, id, "config", cmd, "motors", "motors must be 1 or 2");
+            if (lf == Link::Field::Missing && mf == Link::Field::Missing)
+                return _badField(link, id, "config", cmd, "level",
+                                 "level 0-3, motors 1 or 2, or both");
+            if (lf == Link::Field::Ok && !_io.vibration.setLevel((uint8_t)level))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the vibration level could not be saved");
+            if (mf == Link::Field::Ok && !_io.vibration.setMotors((uint8_t)motors))
+                return link.error(id, "store_failed", "config", cmd, nullptr,
+                                  "the number of motors could not be saved");
+            JsonDocument d;
+            Link::head(d, "config", "vibration", id);
+            _ok(d);
+            d["level"] = _io.vibration.level ? _io.vibration.level() : (uint8_t)level;
+            d["motors"] = _io.vibration.motors ? _io.vibration.motors() : (uint8_t)motors;
+            link.emit(d);
+            return;
+        }
 #endif
         if (strcmp(cmd, "token") == 0) {
             // Never echoed or logged.
@@ -536,6 +575,14 @@ class FleetLink : public game::Link::Extension {
 #ifdef BOARD_BUZZERBOARD
             d["side"] = _io.ident && (_io.ident().caps & caps::kSide) != 0;
             d["autoUpdate"] = _io.autoUpdate ? _io.autoUpdate() : false;
+            if (_io.vibration.level)
+                d["vibration"] = _io.vibration.level();
+            else
+                d["vibration"] = nullptr;
+            if (_io.vibration.motors)
+                d["vibrationMotors"] = _io.vibration.motors();
+            else
+                d["vibrationMotors"] = nullptr;
 #endif
             link.emit(d);
             return;
@@ -719,7 +766,7 @@ class FleetLink : public game::Link::Extension {
         if (op < (int)Op::Identify || op == (int)Op::Pair || op == (int)Op::Volume) {
             _badField(link, id, "fleet", "op", "op",
                       "op must be identify, light, role, anonymous, lage, park, reboot, info, "
-                      "join, autoupdate, equip, save, move, forget or trace");
+                      "join, autoupdate, equip, save, move, forget, vibration or trace");
             return false;
         }
         long long arg = 0, value = 0;
@@ -832,6 +879,14 @@ class FleetLink : public game::Link::Extension {
             _hallSound.command(link, cmd, o, id, now);
             return;
         }
+        bool vibeEnd = strcmp(cmd, "vibration-end") == 0;
+        if (vibeEnd || strcmp(cmd, "vibration") == 0) {
+            if (!vibeEnd && _io.participantBusy && _io.participantBusy())
+                return link.error(id, "session_active", "test", cmd, nullptr,
+                                  "this device is a participant in a session");
+            _vibration.command(link, cmd, o, id, now);
+            return;
+        }
         bool motionEnds = strcmp(cmd, "motion-end") == 0;
         if (motionEnds || strcmp(cmd, "motion") == 0) {
             if (!motionEnds && _io.participantBusy && _io.participantBusy())
@@ -848,7 +903,8 @@ class FleetLink : public game::Link::Extension {
             return link.error(id, "unknown_cmd", "test", cmd, nullptr,
                               "test commands: info, leds, keys, keys-end, charge, light, "
                               "light-end, reboot, display, screen, hall, hall-end, hall-cal, "
-                              "sound, sound-end, motion, motion-end");
+                              "sound, sound-end, vibration, vibration-end, motion, "
+                              "motion-end");
         if (_io.participantBusy && _io.participantBusy())
             return link.error(id, "session_active", "test", cmd, nullptr,
                               "this device is a participant in a session");

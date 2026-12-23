@@ -71,8 +71,9 @@ class GameManager {
     void setDiagFn(std::function<fleet::DiagReport()> f) { _diag = f; }
 
 #ifdef BOARD_BUZZERBOARD
-    // The piezo (docs/sound.md), only on a board with one. Call before
-    // begin(): the participant's own game sounds and the console's sounds.
+    // The piezo (docs/sound.md) and the vibration motor (docs/vibration.md),
+    // only on a board with one. Call before begin(): the participant's own
+    // game sounds and the console's sounds.
     using SoundFn = std::function<void(uint8_t cue, const sound::Step* steps, uint8_t count)>;
     void setSounds(const game::GameSounds::Out& own, SoundFn console) {
         _sounds.begin(own);

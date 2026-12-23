@@ -65,6 +65,8 @@
 #include "update/Trial.h"
 #ifdef BOARD_BUZZERBOARD
 #include "sound/SoundPlayer.h"
+#include "vibration/DriverStandby.h"
+#include "vibration/VibrationPlayer.h"
 #endif
 #endif
 #ifndef FEATURE_DISPLAY
@@ -204,6 +206,16 @@ static FleetManager fleetManager;
 #ifdef BOARD_BUZZERBOARD
 // The piezo of Buzzerboard rev 2 (docs/sound.md); silent on every other board.
 static sound::SoundPlayer soundPlayer;
+// The vibration motor of Buzzerboard rev 2 (docs/vibration.md); still on
+// every other board.
+static vibration::VibrationPlayer vibrationPlayer;
+// VSYS for the motor voltage (VibrationDriver.h): the charger's last
+// reading from the past 10 s, 0 without one.
+static uint16_t vsysForVibration() {
+    if (power.adcAgeMs() > 10000) return 0;
+    uint16_t mv = power.adc().vsysMv;
+    return mv >= 2500 && mv <= 5500 ? mv : 0;
+}
 #endif
 // Multi-hop forwarding, transmit power and the mesh test (src/mesh/MeshRoute.h).
 static meshnet::Router* meshRouter = nullptr;  // makeLarge()
@@ -1256,6 +1268,9 @@ void setup() {
 #ifdef BOARD_BUZZERBOARD
     // A reset leaves the LEDC running: no tone from before it (PiezoDriver.h).
     sound::PiezoDriver::quietPins(sound::kPiezoPinP, sound::kPiezoPinN);
+    // The vibration motor's driver sleeps, held through restarts and deep
+    // sleep (DriverStandby.h); the driver lifts the hold only while it plays.
+    vibration::holdStandby(vibration::kVioPin, vibration::kUartPin);
 #endif
 #if FEATURE_GAME
     // A timer wake from sleep (transport protection) decides here, before
@@ -1640,12 +1655,46 @@ void setup() {
     });
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.begin();
+    vibrationPlayer.begin();
+    caps::setVibration(vibrationPlayer.found());
 #endif
     FleetManager::Io fio;
 #ifdef BOARD_BUZZERBOARD
+    if (soundPlayer.has() || vibrationPlayer.has()) {
+        fio.locate = [](uint32_t ms) {
+            soundPlayer.locate(ms, millis());
+            vibrationPlayer.locate(ms, millis());
+        };
+    }
+    if (vibrationPlayer.has()) {
+        // `test vibration`, `config vibration` (docs/usb-link.md).
+        fio.vibration.play = [](uint8_t pattern, uint8_t level, uint8_t motors) {
+            return vibrationPlayer.playTest((vibration::Pattern)pattern, level, motors);
+        };
+        fio.vibration.steps = [](const vibration::RawStep* steps, uint8_t n) {
+            return vibrationPlayer.playTestSteps(steps, n);
+        };
+        fio.vibration.end = []() { vibrationPlayer.endTest(); };
+        fio.vibration.status = [](fleet::VibrationTest::Status& s) {
+            vibration::VibrationDriver::Status d = vibrationPlayer.status();
+            s.found = d.found;
+            s.version = d.version;
+            s.readsOk = d.readsOk;
+            s.ifcnt = d.ifcnt;
+            s.mscnt = d.mscnt;
+            s.amp = d.amp;
+            s.coil = d.coil;
+            s.wakes = d.wakes;
+            s.vsysMv = vsysForVibration();
+        };
+        fio.vibration.level = []() { return vibrationPlayer.level(); };
+        fio.vibration.setLevel = [](uint8_t level) { return vibrationPlayer.setLevel(level); };
+        fio.vibration.motors = []() { return vibrationPlayer.motors(); };
+        fio.vibration.setMotors = [](uint8_t m) { return vibrationPlayer.setMotors(m); };
+        fio.helpMarked = []() { vibrationPlayer.tap(); };
+    }
     if (soundPlayer.has()) {
         fio.setVolume = [](uint8_t v) { soundPlayer.setVolume(v); };
-        fio.locate = [](uint32_t ms) { soundPlayer.locate(ms, millis()); };
         // `test sound` (docs/usb-link.md).
         fio.hallSound.playTest = [](const sound::Step* steps, uint8_t count, uint8_t volume,
                                     bool eq) {
@@ -1682,6 +1731,12 @@ void setup() {
         };
         fio.hallSound.clearCal = [](uint8_t key) { return hallKeys.clear(key); };
         fio.beforeDeepSleep = []() { hallKeys.sleep(); };
+    }
+    if (vibrationPlayer.has()) {
+        fio.beforeDeepSleep = [prev = fio.beforeDeepSleep]() {
+            if (prev) prev();
+            vibration::VibrationDriver::silence();
+        };
     }
 #endif
     fio.keysEnabled = [](bool enabled) {
@@ -1905,13 +1960,18 @@ void setup() {
     // Only a device with a buzz key takes invites; the bridge role needs no keys.
     gameSession.setHasBuzzKey(Config::buttonIndexForRole(ButtonRole::BUZZ) >= 0);
 #ifdef BOARD_BUZZERBOARD
-    if (soundPlayer.has()) {
+    if (soundPlayer.has() || vibrationPlayer.has()) {
         game::GameSounds::Out own;
-        own.play = [](sound::Cue c, uint32_t holdMs) { soundPlayer.playCue(c, holdMs); };
-        own.stop = [](sound::Cue c) { soundPlayer.stopCue(c); };
-        gameSession.setSounds(own, [](uint8_t cue, const sound::Step* steps, uint8_t count) {
-            soundPlayer.playApi(cue, steps, count, millis());
-        });
+        GameManager::SoundFn console;
+        if (soundPlayer.has()) {
+            own.play = [](sound::Cue c, uint32_t holdMs) { soundPlayer.playCue(c, holdMs); };
+            own.stop = [](sound::Cue c) { soundPlayer.stopCue(c); };
+            console = [](uint8_t cue, const sound::Step* steps, uint8_t count) {
+                soundPlayer.playApi(cue, steps, count, millis());
+            };
+        }
+        if (vibrationPlayer.has()) own.feel = [](sound::Cue c) { vibrationPlayer.onCue(c); };
+        gameSession.setSounds(own, console);
     }
 #endif
     gameSession.begin(millis());
@@ -2853,12 +2913,17 @@ void loop() {
 #ifdef BOARD_BUZZERBOARD
     soundPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
                          fleetManager.chargingMode());
+    vibrationPlayer.setState(gameSession.isBridge(), fleetManager.dimmed(),
+                             fleetManager.chargingMode(), vsysForVibration());
     // Switched on with the power key on battery (owner, 2026-12-15): the
-    // greeting once, on the first pass.
+    // greeting once, on the first pass, and a tap.
     static bool greetChecked = false;
     if (!greetChecked) {
         greetChecked = true;
-        if (esp_reset_reason() == ESP_RST_POWERON && power.onBattery()) soundPlayer.greet();
+        if (esp_reset_reason() == ESP_RST_POWERON && power.onBattery()) {
+            soundPlayer.greet();
+            vibrationPlayer.tap();
+        }
     }
 #endif
     // Charging mode and standby: no WiFi, AP, web, OTA, MQTT, time or

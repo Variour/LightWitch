@@ -910,11 +910,16 @@ a device under Mehr use it.
 ## Settings for all devices
 
 Alle bedienen (Alle Geräte with no device picked, then "Alle bedienen")
-starts with three fields (owner, 2026-12-16), the standards for
-every device:
+starts with four fields (owner, 2026-12-16; Vibration since 2026-12-21),
+the standards for every device. In Querformat they stand in one line, in
+Hochformat two by two: Lautstärke and Vibration above, Helligkeit and
+Ladeziel below.
 
 - **Lautstärke**: 0 (stumm) to 10, from the factory 2. Only Bauart V2 has a
   piezo.
+- **Vibration**: Aus, Leicht, Mittel or Stark, from the factory Mittel
+  ([Vibration](vibration.md)). Only Bauart V2 has a Vibrationsmotor; the
+  hub sends the level only to devices that report it.
 - **Helligkeit**: the steps of Hoch and Runter at the device, from the
   factory 4 %.
 - **Ladeziel**: 80 % (spares the batteries), Voll, or Nach Einsatzzeit:
@@ -931,16 +936,17 @@ most three times. Devices take a new Ladeziel only outside a session;
 parked ones keep their brightness. Each hub serves only the standards set
 on it.
 
-Mehr on a device's card has the same three fields for that device alone,
+Mehr on a device's card has the same four fields for that device alone,
 with the values it reports. It keeps such a value until the next standard
 of that kind: "An alle muss ja überschreiben" (owner, 2026-12-16). Nach
 Einsatzzeit leaves a device with a Ladeziel of its own alone.
 
 The devices report their volume and brightness to the hub (owner,
-2026-12-17), in their status outside a session and in the session's
-status, at once when they change, also when Hoch and Runter or R2 at the
-device changed the brightness. Until a device reported, its fields show
-"–".
+2026-12-17), and their vibration level (2026-12-21), in their status
+outside a session and in the session's status, at once when they change,
+also when Hoch and Runter or R2 at the device changed the brightness. Until
+a device reported, its fields show "–"; Vibration shows "–" for a device
+without the motor and for an older firmware.
 
 ## Technical log
 
@@ -1279,7 +1285,7 @@ a tap beside the card closes it.
 | Parken | goes dark, leaves the session and listens only to the hub until it is fetched back, also after a restart |
 | Neu starten | restarts |
 | Ausschalten | switches off (on battery only; switch it on again at the device) |
-| Mehr: Lautstärke, Helligkeit, Ladeziel | the fields of Alle bedienen for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
+| Mehr: Lautstärke, Vibration, Helligkeit, Ladeziel | the fields of Alle bedienen for this device alone, with what it reports ([Settings for all devices](#settings-for-all-devices)) |
 | Mehr > Details | runtime, last start and why, free memory, channel, transmit power, mesh hops, firmware; "Ereignisse holen" on a Buzzerboard |
 | Mehr > Details > Ereignisse holen | what the device noted about itself, newest first: starts, crashes, battery, its way to the hub, reception, keys pressed (how many, not which), how it was held. The hub also writes it into the [technical log](techlog.md#event-memory). "keine Antwort": out of reach, or firmware from before |
 | Mehr > Updates | its version against the newest one the hub knows; Auto-Update An or Aus (Buzzerboards; it fetches new releases while the device rests, on release firmware only). "Weboberfläche: wird nachgeladen": the firmware is in, the device loads its web interface at the next chance |

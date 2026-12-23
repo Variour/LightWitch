@@ -18,6 +18,7 @@
 #include "../mesh/MeshRoute.h"
 #include "../mesh/MeshTestRender.h"
 #include "../sound/Loudness.h"
+#include "../vibration/Patterns.h"
 #include "AaFont.h"
 #include "HubBattery.h"
 #include "HubBoard.h"
@@ -5730,8 +5731,11 @@ class HubUi {
                     (uint16_t)((_planAt == kPlanFront ? 1 : 0) | (_pSet << 8)));
     }
     // The open list of a settings line: 1 Anonym, 2 Zeit, 3 Auflösung, 4 Töne
-    // (the session's), 5 Lautstärke, 6 Helligkeit, 7 Ladeziel (Alle Geräte),
-    // 8 Lautstärke, 9 Helligkeit, 10 Ladeziel (one device, Gerät > Mehr).
+    // (the session's); from kAllDrop Lautstärke, Helligkeit, Ladeziel,
+    // Vibration (Alle Geräte), from kDevDrop the same for one device (Gerät >
+    // Mehr), each in the order of HubStandards' kinds; from kCardDrop the
+    // card's fields.
+    static constexpr uint8_t kAllDrop = 5, kDevDrop = 9;
     uint8_t _drop = 0;
 
     // A round's variant as the screen names it in a line: a Quizfrage with
@@ -5939,6 +5943,40 @@ class HubUi {
             if (f[i].on) _hit(x, y, fw, h, Act::Drop, f[i].drop);
             x += fw + gap;
         }
+    }
+
+    // The fields of Alle bedienen and Gerät > Mehr: in one line of height h
+    // where each keeps kFieldRoom beside its name and value, else two by two
+    // (four of them in Hochformat). Returns the height they take.
+    static constexpr int16_t kFieldRoom = 12, kFieldGridH = 34;
+    int16_t _fieldBlock(int16_t y, int16_t h, const SetField* f, uint8_t n) {
+        const int16_t w = W - 2 * kPad;
+        int16_t need = (int16_t)(4 * (n - 1));
+        for (uint8_t i = 0; i < n; i++) {
+            const int16_t lw = _w(kFontLabel, f[i].label);
+            const int16_t vw = _w(kFontLabel, f[i].widest) + kCaretW;
+            need += (int16_t)((lw > vw ? lw : vw) + kFieldRoom);
+        }
+        if (n <= 2 || need <= w) {
+            _fieldLine(kPad, y, w, h, f, n);
+            return h;
+        }
+        const uint8_t top = (uint8_t)((n + 1) / 2);
+        _fieldLine(kPad, y, w, kFieldGridH, f, top, true);
+        _fieldLine(kPad, (int16_t)(y + kFieldGridH + 2), w, kFieldGridH, f + top,
+                   (uint8_t)(n - top), true);
+        return (int16_t)(2 * kFieldGridH + 2);
+    }
+
+    // A vibration level 0-3 in a field (lower case, as "voll") and as a
+    // list's step.
+    static const char* _vibeWord(uint8_t level) {
+        static const char* kW[vibration::kLevelMax + 1] = {"aus", "leicht", "mittel", "stark"};
+        return kW[level <= vibration::kLevelMax ? level : vibration::kLevelDefault];
+    }
+    static const char* _vibeName(uint8_t level) {
+        static const char* kN[vibration::kLevelMax + 1] = {"Aus", "Leicht", "Mittel", "Stark"};
+        return kN[level <= vibration::kLevelMax ? level : vibration::kLevelDefault];
     }
 
     // Anonym, Zeit, Auflösung, Töne; each opens its list. In a round Zeit
@@ -6567,7 +6605,7 @@ class HubUi {
     // settings line as it is when the card starts; a set one overrides it
     // then, in the accent's frame here. A tap opens its list as in Jetzt
     // (owner, 2026-12-19), "wie vorher" first (_cardList).
-    static constexpr uint8_t kCardDrop = 11;  // _drop of the card's fields: 11, 12, 13
+    static constexpr uint8_t kCardDrop = 13;  // _drop of the card's fields: 13, 14, 15
     void _cardSets(int16_t x, int16_t y, int16_t w, int16_t h) {
         static const char* kA[4] = {"wie vorher", "sichtbar", "anonym", "Hardware"};
         static const char* kT[5] = {"wie vorher", "ohne", "15 s", "30 s", "60 s"};
@@ -12242,10 +12280,13 @@ class HubUi {
         _who(*d, who, sizeof(who));
         _textL(kFontHead, x, kBodyY + 34, "Gerät", _c.text);
         _textL(kFontSmall, kPad, kSubY, who, _c.muted);
-        // Lautstärke, Helligkeit, Ladeziel as the device reports them; in
-        // the accent where they differ from the standard of Alle Geräte.
+        // Lautstärke, Vibration, Helligkeit, Ladeziel as the device reports
+        // them; in the accent where they differ from the standard of Alle
+        // Geräte.
         const bool reach = _reach(*d), known = d->setFlags & fleet::kSetKnown;
         const bool piezo = d->setFlags & fleet::kSetPiezo, bat = d->battery != game::kNoBattery;
+        const bool vibe = known && (d->setFlags & fleet::kSetVibe);
+        const uint8_t vibeLevel = fleet::vibeLevel(d->setFlags);
         char vol[16], bri[8];
         if (known && piezo)
             snprintf(vol, sizeof(vol), "%u von %u", d->volume, sound::kVolumeMax);
@@ -12263,16 +12304,19 @@ class HubUi {
         const bool chgOff =
             bat && v.allCharge < 2 && d->chargeTarget <= 1 && d->chargeTarget != v.allCharge;
         const bool chgLock = bat && d->inSession;
-        const SetField f[3] = {
-            {"LAUTSTÄRKE", vol, "10 von 10", volOff ? _c.accent : _c.text, 8,
+        const bool vibeOff = vibe && vibeLevel != v.allVibe;
+        const SetField f[4] = {
+            {"LAUTSTÄRKE", vol, "10 von 10", volOff ? _c.accent : _c.text, kDevDrop,
              reach && (!known || piezo), false},
-            {"HELLIGKEIT", bri, "100 %", briOff ? _c.accent : _c.text, 9, reach, false},
-            {"LADEZIEL", charge, "80 %", chgOff ? _c.accent : _c.text, 10, bat && reach && !chgLock,
-             chgLock}};
-        _fieldLine(kPad, kDevLineY, W - 2 * kPad, kDevLineH, f, 3);
+            {"VIBRATION", vibe ? _vibeWord(vibeLevel) : "–", "leicht",
+             vibeOff ? _c.accent : _c.text, kDevDrop + 3, reach && vibe, false},
+            {"HELLIGKEIT", bri, "100 %", briOff ? _c.accent : _c.text, kDevDrop + 1, reach, false},
+            {"LADEZIEL", charge, "80 %", chgOff ? _c.accent : _c.text, kDevDrop + 2,
+             bat && reach && !chgLock, chgLock}};
+        const int16_t lineH = _fieldBlock(kDevLineY, kDevLineH, f, 4);
         // Two by two; the fourth gives the device up for another kit (owner,
         // 2026-12-10): it leaves its session, forgets the network and restarts.
-        const int16_t gw = (W - 2 * kPad - 8) / 2, by = kDevLineY + kDevLineH + 10;
+        const int16_t gw = (W - 2 * kPad - 8) / 2, by = kDevLineY + lineH + 10;
         for (uint8_t i = 0; i < 3; i++) {
             int16_t bx = kPad + (i % 2) * (gw + 8), y = by + (i / 2) * 52;
             _button(bx, y, gw, 44, kNames[i], Btn::Secondary, Act::Sheet, (uint8_t)kSheets[i]);
@@ -12289,13 +12333,13 @@ class HubUi {
                       : "Die Felder oben gelten nur für dieses Gerät. Unter Alle bedienen setzt "
                         "du sie für alle.",
               _c.muted);
-        _devList(v, *d);
+        _devList(v, *d, (int16_t)(kDevLineY + lineH + 4));
     }
 
-    // The list of a field of Gerät > Mehr under its line.
-    void _devList(const HubView& v, const HubDev& d) {
-        if (_drop < 8 || _drop > 10) return;
-        const uint8_t k = (uint8_t)(_drop - 8);
+    // The list of a field of Gerät > Mehr, at y under its fields.
+    void _devList(const HubView& v, const HubDev& d, int16_t y) {
+        if (_drop < kDevDrop || _drop > kDevDrop + 3) return;
+        const uint8_t k = (uint8_t)(_drop - kDevDrop);
         char name[24], scope[32], foot[200], step[16], store[64], event[64], t[16];
         SetOpt opt[2] = {};
         _shortName(d, name, sizeof(name));
@@ -12336,6 +12380,15 @@ class HubUi {
                 _brightText(l.sel, step, sizeof(step));
             l.lo = "dunkel";
             l.hi = "hell";
+        } else if (k == 3) {
+            l.title = "Vibration";
+            l.about = "Wie stark dieser Buzzer vibriert. Aus ist still, auch beim Blinken.";
+            l.n = vibration::kLevelMax + 1;
+            l.sel = (d.setFlags & fleet::kSetVibe) ? fleet::vibeLevel(d.setFlags) : v.allVibe;
+            l.zero = true;
+            strlcpy(step, _vibeName(l.sel), sizeof(step));
+            l.lo = "aus";
+            l.hi = "stark";
         } else {
             int m = snprintf(store, sizeof(store), "Schont den Akku, wenn das Gerät lagert.");
             if (d.fullStoreMin && m > 0) {
@@ -12356,7 +12409,7 @@ class HubUi {
             l.sel = d.chargeTarget <= 1 ? d.chargeTarget : 0xFF;
         }
         l.stepText = step;
-        _setList(kDevLineY + kDevLineH + 4, l);
+        _setList(y, l);
     }
 
     // Upper case in place, for a tag: a-z and ä, ö, ü.
@@ -13605,16 +13658,19 @@ class HubUi {
         const int16_t third = (W - 2 * kPad - 16) / 3, half = (W - 2 * kPad - 8) / 2;
         // In Querformat closer, and Funknetz prüfen in the row at the bottom.
         const bool side = W > HubBoard::kWidth;
-        // The standards: Lautstärke, Helligkeit, Ladeziel, each with its list.
+        // The standards: Lautstärke, Vibration, Helligkeit, Ladeziel, each
+        // with its list.
         char vol[16], bri[8];
         snprintf(vol, sizeof(vol), "%u von %u", v.allVolume, sound::kVolumeMax);
         _brightText(v.allBright, bri, sizeof(bri));
-        const SetField f[3] = {
-            {"LAUTSTÄRKE", vol, "10 von 10", _c.text, 5, true, false},
-            {"HELLIGKEIT", bri, "100 %", _c.text, 6, true, false},
-            {"LADEZIEL", _chargeWord(v.allCharge), "Einsatzzeit", _c.text, 7, true, false}};
-        _fieldLine(kPad, kAllLineY, W - 2 * kPad, kAllLineH, f, 3);
-        int16_t y = kAllLineY + kAllLineH + (side ? 6 : 8);
+        const SetField f[4] = {
+            {"LAUTSTÄRKE", vol, "10 von 10", _c.text, kAllDrop, true, false},
+            {"VIBRATION", _vibeWord(v.allVibe), "leicht", _c.text, kAllDrop + 3, true, false},
+            {"HELLIGKEIT", bri, "100 %", _c.text, kAllDrop + 1, true, false},
+            {"LADEZIEL", _chargeWord(v.allCharge), "Einsatzzeit", _c.text, kAllDrop + 2, true,
+             false}};
+        const int16_t lineH = _fieldBlock(kAllLineY, kAllLineH, f, 4);
+        int16_t y = kAllLineY + lineH + (side ? 6 : 8);
         _teacherTile(v, kPad, y, half);
         _powerTile(v, kPad + half + 8, y, half);
         y += kRowStep;
@@ -13728,7 +13784,7 @@ class HubUi {
         }
         _button((int16_t)(bx + bw + 8), by, bw, bh, "Zeichen erklärt", Btn::Secondary, Act::Sheet,
                 (uint8_t)Sheet::Legend);
-        _allList(v);
+        _allList(v, (int16_t)(kAllLineY + lineH + 4));
     }
 
     static constexpr int16_t kAllLineY = kBodyY + 52, kAllLineH = 36;
@@ -13757,9 +13813,9 @@ class HubUi {
         return c == 1 ? "voll" : c == 2 ? "Einsatzzeit" : "80 %";
     }
 
-    // The list of a standard of Alle Geräte under its line.
-    void _allList(const HubView& v) {
-        if (_drop < 5 || _drop > 7) return;
+    // The list of a standard of Alle Geräte, at y under its fields.
+    void _allList(const HubView& v, int16_t y) {
+        if (_drop < kAllDrop || _drop > kAllDrop + 3) return;
         // What a charge to each target lasts, from the weakest device.
         char store[80], event[80], t[16];
         int m = snprintf(store, sizeof(store), "Schont die Akkus.");
@@ -13788,7 +13844,7 @@ class HubUi {
         for (uint8_t i = 0; i < v.devCount; i++)
             if (v.dev[i].state != HubDev::State::Gone && v.dev[i].state != HubDev::State::Elsewhere)
                 reach++;
-        const uint8_t k = (uint8_t)(_drop - 5);
+        const uint8_t k = (uint8_t)(_drop - kAllDrop);
         char foot[200], step[16];
         int n = snprintf(foot, sizeof(foot),
                          "Geht gleich an %u Geräte in Reichweite und bleibt dort gespeichert. "
@@ -13799,6 +13855,8 @@ class HubUi {
             snprintf(foot + n, sizeof(foot) - n, " Einen Summer hat nur Bauart V2.");
         else if (k == 1)
             snprintf(foot + n, sizeof(foot) - n, " Am Buzzer lässt sie sich auch selbst stellen.");
+        else if (k == 3)
+            snprintf(foot + n, sizeof(foot) - n, " Einen Vibrationsmotor hat nur Bauart V2.");
         else if (v.session)
             snprintf(foot + n, sizeof(foot) - n, " Geräte in der Sitzung laden erst danach so.");
         SetList l = {};
@@ -13824,6 +13882,15 @@ class HubUi {
             _brightText(v.allBright, step, sizeof(step));
             l.lo = "dunkel";
             l.hi = "hell";
+        } else if (k == 3) {
+            l.title = "Vibration";
+            l.about = "Wie stark die Buzzer vibrieren. Aus ist still, auch beim Blinken.";
+            l.n = vibration::kLevelMax + 1;
+            l.sel = v.allVibe;
+            l.zero = true;
+            strlcpy(step, _vibeName(v.allVibe), sizeof(step));
+            l.lo = "aus";
+            l.hi = "stark";
         } else {
             l.title = "Ladeziel";
             l.about = "Bis wohin die Akkus am Kabel laden.";
@@ -13832,7 +13899,7 @@ class HubUi {
             l.sel = v.allCharge;
         }
         l.stepText = step;
-        _setList(kAllLineY + kAllLineH + 4, l);
+        _setList(y, l);
     }
 
     // Geräte > Alle Geräte > Funknetz prüfen: the mesh analysis.
