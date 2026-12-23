@@ -5,21 +5,24 @@
 
 #include "../sound/Cues.h"
 
-// What the vibration motor says (docs/vibration.md, "Muster"). Every pattern
-// is a short list of pulses; a pulse's strength is a share of the level's
-// voltage, strength 0 is a pause. The motor speaks only to the person
-// holding the device, and only about that device: patterns follow the own
-// input, the own turn and the own result, never what the whole room sees.
+// What the vibration motor says (docs/vibration.md, "Patterns"). Every
+// pattern is a short list of pulses, strength 0 is a pause. A pulse from rest
+// starts with a kick at kMaxMv for the level's kick time and then holds the
+// level's voltage; its strength scales both. A pulse of length kKick lasts as
+// long as its kick. The motor speaks only to the person holding the device,
+// and only about that device: patterns follow the own input, the own turn
+// and the own result, never what the whole room sees.
 //
 // Names and numbers are part of the USB link (`test vibration`): never
-// renumber a pattern, only add new ones at the end. The lengths are first
-// values for the coin motor LEADER LCM1027A2445F, to be tuned on the first
-// rev 2 boards.
+// renumber a pattern, only add new ones at the end. Levels, kick and lengths
+// come from a sweep by feel on the first rev 2 board with the coin motor
+// LEADER LCM1027A2445F held by hand (docs/vibration.md, "Levels"); check
+// them with the motor glued in place.
 namespace vibration {
 
 struct Pulse {
-    uint8_t strength;  // 0-100 % of the level's voltage, 0 = pause
-    uint16_t ms;
+    uint8_t strength;  // 0-100 % of the level's kick time and voltage, 0 = pause
+    uint16_t ms;       // kKick: as long as the kick
 };
 
 enum class Pattern : uint8_t {
@@ -40,36 +43,42 @@ enum class Rank : uint8_t { Tick = 1, Input = 2, Result = 3, Locate = 4 };
 
 static constexpr uint8_t kMaxPulses = 8;
 
-// Levels (docs/vibration.md, "Stufen"): the motor voltage of a full pulse.
-// The motor runs from 2.7 to 3.3 V (spec 2-2) and starts at 2.3 V at the
-// latest (spec 4-4); Leicht sits just below its range and above the start.
+// Limits of the voltage on the motor.
+static constexpr uint16_t kMaxMv = 3300;     // top of the motor's range, the kick
+static constexpr uint16_t kMinRunMv = 1200;  // still felt after a kick
+// The length of a pulse that lasts as long as its kick.
+static constexpr uint16_t kKick = 0;
+
+// Levels (docs/vibration.md, "Levels"): how long a pulse from rest kicks at
+// kMaxMv, and the voltage it holds after the kick.
 static constexpr uint8_t kLevelOff = 0;
 static constexpr uint8_t kLevelMax = 3;
 static constexpr uint8_t kLevelDefault = 2;
+inline uint16_t kickMs(uint8_t level) {
+    static const uint16_t kMs[kLevelMax + 1] = {0, 80, 120, 200};
+    return level <= kLevelMax ? kMs[level] : 0;
+}
 inline uint16_t levelMv(uint8_t level) {
-    static const uint16_t kMv[kLevelMax + 1] = {0, 2400, 3000, 3300};
+    static const uint16_t kMv[kLevelMax + 1] = {0, 1500, 2100, 3300};
     return level <= kLevelMax ? kMv[level] : 0;
 }
 
-// Limits of the voltage on the motor.
-static constexpr uint16_t kMaxMv = 3300;     // top of the motor's range
-static constexpr uint16_t kStartMv = 2300;   // the motor starts from rest at this voltage
-static constexpr uint16_t kMinRunMv = 1800;  // a soft pulse keeps a running motor turning
-// A pulse from rest starts with a kick: kKickPct of its voltage for kKickMs,
-// at least kStartMv, at most kMaxMv.
-static constexpr uint16_t kKickMs = 20;
-static constexpr uint16_t kKickPct = 130;
+// The kick of a pulse of this strength: the level's kick time ms scaled.
+inline uint16_t kickLen(uint16_t ms, uint8_t strength) {
+    return (uint16_t)((uint32_t)ms * strength / 100);
+}
 
 namespace detail {
 constexpr Pulse on(uint16_t ms, uint8_t strength = 100) { return Pulse{strength, ms}; }
+constexpr Pulse kick(uint8_t strength = 100) { return Pulse{strength, kKick}; }
 constexpr Pulse pause(uint16_t ms) { return Pulse{0, ms}; }
 
-constexpr Pulse kTap[] = {on(40)};
-constexpr Pulse kDouble[] = {on(40), pause(90), on(40)};
-constexpr Pulse kTick[] = {on(25, 70)};
-constexpr Pulse kRight[] = {on(50), pause(70), on(150)};
-constexpr Pulse kWinner[] = {on(50), pause(60), on(50), pause(60), on(250)};
-constexpr Pulse kWrong[] = {on(250, 70)};
+constexpr Pulse kTap[] = {kick()};
+constexpr Pulse kDouble[] = {kick(), pause(150), kick()};
+constexpr Pulse kTick[] = {kick(70)};
+constexpr Pulse kRight[] = {kick(), pause(150), on(300)};
+constexpr Pulse kWinner[] = {kick(), pause(150), kick(), pause(150), on(400)};
+constexpr Pulse kWrong[] = {on(300, 70)};
 constexpr Pulse kLocate[] = {on(300), pause(200), on(300), pause(1200)};
 }  // namespace detail
 
@@ -120,8 +129,24 @@ inline uint32_t pulsesMs(const Pulse* p, uint8_t n) {
     return ms;
 }
 
+// A pulse with its length at a level: one of length kKick lasts its kick,
+// at least 1 ms.
+inline Pulse pulseAt(const Pulse& p, uint8_t level) {
+    if (p.strength == 0 || p.ms != kKick) return p;
+    uint16_t ms = kickLen(kickMs(level), p.strength);
+    return Pulse{p.strength, (uint16_t)(ms ? ms : 1)};
+}
+
+// How long a pattern plays at a level, a looping one one round.
+inline uint32_t patternMs(Pattern pat, uint8_t level) {
+    const PatternDef& d = patternDef(pat);
+    uint32_t ms = 0;
+    for (uint8_t i = 0; i < d.count; i++) ms += pulseAt(d.pulses[i], level).ms;
+    return ms;
+}
+
 // The pattern a cue of the device's own game becomes (docs/vibration.md,
-// "Anlässe"); None for the cues the room shares (round open and closed,
+// "Events"); None for the cues the room shares (round open and closed,
 // left), for a hold that runs and for the beat and its ratings in direct
 // mode.
 inline Pattern fromCue(sound::Cue c) {

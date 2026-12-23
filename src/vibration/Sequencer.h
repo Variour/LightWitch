@@ -1,6 +1,5 @@
 #pragma once
 #include <stdint.h>
-#include <string.h>
 
 #include "Patterns.h"
 
@@ -12,10 +11,11 @@ namespace vibration {
 
 class Sequencer {
    public:
-    // A pattern to play at the level's voltage mv: up to kMaxPulses pulses,
-    // its rank, a tag to stop it by (stop(tag)), and for looping patterns the
-    // moment the loop ends. A raw play applies mv as it is, with no kick and
-    // no minimum (`test vibration` with mv, for measuring the motor).
+    // A pattern to play at a level: up to kMaxPulses pulses with their
+    // lengths, its rank, a tag to stop it by (stop(tag)), and for looping
+    // patterns the moment the loop ends. A raw play applies mv as it is, with
+    // no kick and no minimum (`test vibration` with mv, for measuring the
+    // motor).
     struct Play {
         Pulse pulses[kMaxPulses];
         uint8_t count = 0;
@@ -23,7 +23,8 @@ class Sequencer {
         uint8_t tag = 0;  // usually the Pattern; 0 = none
         bool loops = false;
         uint32_t loopUntil = 0;  // loops: stop at this moment
-        uint16_t mv = 0;         // the voltage of a full pulse
+        uint16_t mv = 0;         // the level's voltage after the kick
+        uint16_t kickMs = 0;     // the level's kick time at kMaxMv
         bool raw = false;
     };
 
@@ -65,9 +66,8 @@ class Sequencer {
         const Pulse& pu = _p.pulses[w.i];
         if (pu.strength == 0) return 0;
         if (_p.raw) return _p.mv > kMaxMv ? kMaxMv : _p.mv;
-        uint16_t mv = runMv(_p.mv, pu.strength);
-        if (w.t < kKickMs && _fromRest(w)) return kickMv(mv);
-        return mv;
+        if (w.t < kickLen(_p.kickMs, pu.strength) && _fromRest(w)) return kMaxMv;
+        return runMv(_p.mv, pu.strength);
     }
 
     // Milliseconds until the voltage may change: the end of the kick or of
@@ -78,8 +78,9 @@ class Sequencer {
         if (w.i >= _p.count) return 1;
         const Pulse& pu = _p.pulses[w.i];
         uint32_t left = pu.ms - w.t;
-        if (pu.strength != 0 && !_p.raw && w.t < kKickMs && _fromRest(w)) {
-            uint32_t k = kKickMs - w.t;
+        uint32_t kick = kickLen(_p.kickMs, pu.strength);
+        if (pu.strength != 0 && !_p.raw && w.t < kick && _fromRest(w)) {
+            uint32_t k = kick - w.t;
             if (k < left) left = k;
         }
         if (_p.loops) {
@@ -89,32 +90,28 @@ class Sequencer {
         return left ? left : 1;
     }
 
-    // The voltage of a pulse of this strength at the level's voltage.
+    // The voltage after the kick of a pulse of this strength at the level's
+    // voltage.
     static uint16_t runMv(uint16_t levelMv, uint8_t strength) {
         uint32_t mv = (uint32_t)levelMv * strength / 100;
         if (mv < kMinRunMv) mv = kMinRunMv;
         if (mv > kMaxMv) mv = kMaxMv;
         return (uint16_t)mv;
     }
-    // The kick at the start of a pulse from rest.
-    static uint16_t kickMv(uint16_t mv) {
-        uint32_t k = (uint32_t)mv * kKickPct / 100;
-        if (k < kStartMv) k = kStartMv;
-        if (k > kMaxMv) k = kMaxMv;
-        return (uint16_t)k;
-    }
 
-    // Fills p with a pattern at the level's voltage mv.
-    static bool fromPattern(Pattern pat, uint16_t mv, Play& p) {
+    // Fills p with a pattern at a level 1-kLevelMax.
+    static bool fromPattern(Pattern pat, uint8_t level, Play& p) {
         const PatternDef& d = patternDef(pat);
+        uint16_t mv = levelMv(level);
         if (d.count == 0 || d.count > kMaxPulses || mv == 0) return false;
-        memcpy(p.pulses, d.pulses, sizeof(Pulse) * d.count);
+        for (uint8_t i = 0; i < d.count; i++) p.pulses[i] = pulseAt(d.pulses[i], level);
         p.count = d.count;
         p.rank = d.rank;
         p.tag = (uint8_t)pat;
         p.loops = d.loops;
         p.loopUntil = 0;
         p.mv = mv;
+        p.kickMs = kickMs(level);
         p.raw = false;
         return true;
     }

@@ -31,15 +31,18 @@ void patterns() {
         const PatternDef& d = patternDef((Pattern)p);
         assert(d.count > 0 && d.count <= kMaxPulses);
         assert(patternByName(d.name) == p);
-        // Starts with a pulse, every pulse within the motor's range.
+        // Starts with a pulse, every pulse within the motor's range, every
+        // pause with a length.
         assert(d.pulses[0].strength > 0);
         for (uint8_t i = 0; i < d.count; i++) {
-            assert(d.pulses[i].ms > 0 && d.pulses[i].strength <= 100);
+            assert(d.pulses[i].strength <= 100);
+            assert(d.pulses[i].strength > 0 || d.pulses[i].ms > 0);
             uint16_t mv = Sequencer::runMv(levelMv(1), d.pulses[i].strength);
             if (d.pulses[i].strength) assert(mv >= kMinRunMv && mv <= kMaxMv);
+            for (uint8_t l = 1; l <= kLevelMax; l++) assert(pulseAt(d.pulses[i], l).ms > 0);
         }
-        // Short, except locate (one round).
-        if (!d.loops) assert(pulsesMs(d.pulses, d.count) <= 500);
+        // Short, except locate (one round): at most 1.2 s at Stark.
+        if (!d.loops) assert(patternMs((Pattern)p, kLevelMax) <= 1200);
         for (uint8_t q = 1; q < p; q++) assert(strcmp(patternDef((Pattern)q).name, d.name) != 0);
     }
     assert(patternByName("all") == 0 && patternByName("none") == 0 && patternByName(nullptr) == 0);
@@ -61,62 +64,97 @@ void patterns() {
                          sound::Cue::Locate, sound::Cue::None})
         assert(fromCue(c) == Pattern::None);
 
-    // Levels: off, then rising, all within the motor's limit.
+    // Levels: off, then rising in kick and voltage, all within the motor's
+    // limits.
     assert(levelMv(kLevelOff) == 0 && levelMv(kLevelMax + 1) == 0);
+    assert(kickMs(kLevelOff) == 0 && kickMs(kLevelMax + 1) == 0);
     for (uint8_t l = 1; l <= kLevelMax; l++) {
-        assert(levelMv(l) >= kStartMv && levelMv(l) <= kMaxMv);
-        if (l > 1) assert(levelMv(l) > levelMv(l - 1));
+        assert(levelMv(l) >= kMinRunMv && levelMv(l) <= kMaxMv && kickMs(l) > 0);
+        if (l > 1) assert(levelMv(l) > levelMv(l - 1) && kickMs(l) > kickMs(l - 1));
     }
     assert(kLevelDefault >= 1 && kLevelDefault <= kLevelMax);
+
+    // Lengths: a tap lasts the level's kick, a tick 70 % of it; the long
+    // pulses keep their length at every level.
+    for (uint8_t l = 1; l <= kLevelMax; l++) {
+        assert(patternMs(Pattern::Tap, l) == kickMs(l));
+        assert(patternMs(Pattern::Tick, l) == kickLen(kickMs(l), 70));
+        assert(patternMs(Pattern::Double, l) == 2u * kickMs(l) + 150);
+        assert(patternMs(Pattern::Right, l) == kickMs(l) + 150u + 300u);
+        assert(patternMs(Pattern::Winner, l) == 2u * kickMs(l) + 300 + 400);
+        assert(patternMs(Pattern::Wrong, l) == 300 && patternMs(Pattern::Locate, l) == 2000);
+    }
+    assert(kickLen(120, 100) == 120 && kickLen(120, 70) == 84 && kickLen(0, 100) == 0);
+    assert(pulseAt(Pulse{0, kKick}, 2).ms == kKick);  // a pause is no kick
 }
 
 Sequencer::Play play(Pattern p, uint8_t level) {
     Sequencer::Play x;
-    assert(Sequencer::fromPattern(p, levelMv(level), x));
+    assert(Sequencer::fromPattern(p, level, x));
     return x;
 }
 
 void sequencer() {
-    // Voltages: soft pulses keep the minimum, kicks reach the start voltage
-    // and stay within the limit.
-    assert(Sequencer::runMv(3000, 100) == 3000);
-    assert(Sequencer::runMv(2400, 70) == kMinRunMv);
+    // Voltages after the kick: soft pulses keep the minimum, all within the
+    // limit.
+    assert(Sequencer::runMv(2100, 100) == 2100);
+    assert(Sequencer::runMv(1500, 70) == kMinRunMv);  // 1050 mV
+    assert(Sequencer::runMv(2100, 70) == 1470);
     assert(Sequencer::runMv(5000, 100) == kMaxMv);
-    assert(Sequencer::kickMv(kMinRunMv) == kStartMv + 40);  // 1800 * 130 % = 2340
-    assert(Sequencer::kickMv(3000) == kMaxMv);
-    for (uint16_t mv = kMinRunMv; mv <= kMaxMv; mv += 50) {
-        assert(Sequencer::kickMv(mv) >= kStartMv && Sequencer::kickMv(mv) <= kMaxMv);
-        assert(Sequencer::kickMv(mv) >= mv);
-    }
 
-    // Tap at Mittel: kick, then the level, then off.
+    // Tap at Mittel: the whole pulse is the kick, then off.
     Sequencer s;
     uint32_t t = 1000;
+    const uint32_t k1 = kickMs(1), k2 = kickMs(2);
     assert(s.start(play(Pattern::Tap, 2), t));
     assert(s.at(t) == kMaxMv);
-    assert(s.nextChangeMs(t) == kKickMs);
-    assert(s.at(t + kKickMs) == 3000);
-    assert(s.nextChangeMs(t + kKickMs) == 40 - kKickMs);
-    assert(s.at(t + 39) == 3000);
-    assert(s.at(t + 40) == 0 && !s.active(t + 40));
-    assert(s.nextChangeMs(t + 40) == 0);
+    assert(s.nextChangeMs(t) == k2);
+    assert(s.at(t + k2 - 1) == kMaxMv);
+    assert(s.at(t + k2) == 0 && !s.active(t + k2));
+    assert(s.nextChangeMs(t + k2) == 0);
 
-    // Double: the second pulse starts from rest and kicks again.
+    // Double at Leicht: the second pulse starts from rest and kicks again.
     t = 2000;
     assert(s.start(play(Pattern::Double, 1), t));
-    assert(s.at(t) == Sequencer::kickMv(2400));
-    assert(s.at(t + 30) == 2400);
-    assert(s.at(t + 60) == 0);
-    assert(s.nextChangeMs(t + 60) == 70);
-    assert(s.at(t + 130) == Sequencer::kickMv(2400));
-    assert(s.at(t + 150) == 2400);
-    assert(s.at(t + 170) == 0 && !s.active(t + 170));
+    assert(s.at(t) == kMaxMv && s.at(t + k1 - 1) == kMaxMv);
+    assert(s.at(t + k1) == 0);
+    assert(s.nextChangeMs(t + k1) == 150);
+    assert(s.at(t + k1 + 150) == kMaxMv);
+    assert(s.at(t + 2 * k1 + 149) == kMaxMv);
+    assert(s.at(t + 2 * k1 + 150) == 0 && !s.active(t + 2 * k1 + 150));
 
-    // Tick at Leicht: soft, the kick still starts the motor.
-    t = 3000;
+    // Tick at Leicht: 70 % of the kick.
+    t = 2600;
     assert(s.start(play(Pattern::Tick, 1), t));
-    assert(s.at(t) >= kStartMv);
-    assert(s.at(t + kKickMs) == kMinRunMv);
+    assert(s.at(t) == kMaxMv);
+    assert(s.nextChangeMs(t) == kickLen(k1, 70));
+    assert(s.at(t + kickLen(k1, 70)) == 0);
+
+    // Right at Mittel: a tap, the pause, then a long pulse: its kick, then
+    // the level's voltage.
+    t = 2800;
+    assert(s.start(play(Pattern::Right, 2), t));
+    const uint32_t long1 = t + k2 + 150;
+    assert(s.at(long1 - 1) == 0 && s.at(long1) == kMaxMv);
+    assert(s.nextChangeMs(long1) == k2);
+    assert(s.at(long1 + k2) == levelMv(2));
+    assert(s.nextChangeMs(long1 + k2) == 300 - k2);
+    assert(s.at(long1 + 299) == levelMv(2));
+    assert(s.at(long1 + 300) == 0 && !s.active(long1 + 300));
+
+    // Wrong at Leicht: 70 % of the kick, then the minimum.
+    t = 3500;
+    assert(s.start(play(Pattern::Wrong, 1), t));
+    assert(s.at(t) == kMaxMv && s.at(t + kickLen(k1, 70) - 1) == kMaxMv);
+    assert(s.at(t + kickLen(k1, 70)) == kMinRunMv);
+    assert(s.at(t + 299) == kMinRunMv && s.at(t + 300) == 0);
+
+    // Wrong at Stark: 70 % of its kick, then 70 % of its voltage.
+    t = 3850;
+    const uint32_t k3w = kickLen(kickMs(3), 70);
+    assert(s.start(play(Pattern::Wrong, 3), t));
+    assert(s.at(t) == kMaxMv && s.at(t + k3w - 1) == kMaxMv);
+    assert(s.at(t + k3w) == Sequencer::runMv(levelMv(3), 70));
 
     // Rank: a tick does not cut a result, a result cuts an input.
     t = 4000;
@@ -131,12 +169,12 @@ void sequencer() {
 
     // Locate loops until its end, stop(tag) ends it, another tag does not.
     t = 5000;
-    Sequencer::Play loc = play(Pattern::Locate, 3);
+    Sequencer::Play loc = play(Pattern::Locate, 1);
     loc.loopUntil = t + 5000;
     assert(s.start(loc, t));
-    assert(s.at(t + 100) == 3300);
+    assert(s.at(t) == kMaxMv && s.at(t + k1) == levelMv(1));
     assert(s.at(t + 2000) == kMaxMv);  // the second round kicks after the long pause
-    assert(s.at(t + 2000 + kKickMs) == 3300);
+    assert(s.at(t + 2000 + k1) == levelMv(1));
     assert(s.nextChangeMs(t + 4900) <= 100);
     assert(s.active(t + 4999) && !s.active(t + 5000));
     assert(!s.start(loc, t + 6000));  // its end has passed
@@ -163,8 +201,9 @@ void sequencer() {
     Sequencer::Play empty;
     assert(!s.start(empty, t + 2000));
     Sequencer::Play x;
-    assert(!Sequencer::fromPattern(Pattern::Tap, 0, x));
-    assert(!Sequencer::fromPattern(Pattern::None, 3000, x));
+    assert(!Sequencer::fromPattern(Pattern::Tap, kLevelOff, x));
+    assert(!Sequencer::fromPattern(Pattern::Tap, kLevelMax + 1, x));
+    assert(!Sequencer::fromPattern(Pattern::None, 2, x));
 }
 
 void rules() {
@@ -528,9 +567,8 @@ void testCommand() {
             assert(h.played[i].pattern == i + 1 && h.played[i].level == 2);
             if (i > 0) {
                 // The previous pattern, then the gap.
-                const PatternDef& d = patternDef((Pattern)i);
                 assert(h.played[i].at - h.played[i - 1].at >=
-                       pulsesMs(d.pulses, d.count) + fleet::VibrationTest::kGapMs);
+                       patternMs((Pattern)i, 2) + fleet::VibrationTest::kGapMs);
             }
         }
         assert(done["ok"] == true && done["id"] == 4 && done["n"] == kPatternCount - 1);

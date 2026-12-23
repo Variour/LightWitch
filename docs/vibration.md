@@ -34,17 +34,20 @@ The capability `vibration` (bit 12) is in the
 
 ## Patterns
 
-A pattern is a short list of pulses. A pulse's strength is a share of the
-level's voltage; strength 0 is a pause.
+A pattern is a short list of pulses; strength 0 is a pause. A pulse from
+rest starts with a kick at 3.3 V for the level's kick time and then holds
+the level's voltage ([Levels](#levels)). A pulse's strength scales both,
+and the voltage after the kick stays at 1.2 V at least. A kick pulse lasts
+as long as its kick.
 
 | No. | Name | Pulses | Use | Rank |
 |---|---|---|---|---|
-| 1 | `tap` | 40 ms | the own input went in: answer logged in or taken back, help key, joined the session, a hold done, switched on | input |
-| 2 | `double` | 40 ms, pause 90, 40 ms | this device's turn (race, called on in Melden) | input |
-| 3 | `tick` | 25 ms at 70 % | a countdown second while the own answer is still owed | tick |
-| 4 | `right` | 50 ms, pause 70, 150 ms | the own answer is right | result |
-| 5 | `winner` | 50 ms, pause 60, 50 ms, pause 60, 250 ms | the race is won | result |
-| 6 | `wrong` | 250 ms at 70 % | the own answer is wrong, soft on purpose | result |
+| 1 | `tap` | kick | the own input went in: answer logged in or taken back, help key, joined the session, a hold done, switched on | input |
+| 2 | `double` | kick, pause 150, kick | this device's turn (race, called on in Melden) | input |
+| 3 | `tick` | kick at 70 % | a countdown second while the own answer is still owed | tick |
+| 4 | `right` | kick, pause 150, 300 ms | the own answer is right | result |
+| 5 | `winner` | kick, pause 150, kick, pause 150, 400 ms | the race is won | result |
+| 6 | `wrong` | 300 ms at 70 % | the own answer is wrong, soft on purpose | result |
 | 7 | `locate` | 300 ms, pause 200, 300 ms, pause 1200, repeating | the hub shows the device | locate |
 
 Numbers and names are part of the USB link: never renumber, only add at
@@ -52,19 +55,26 @@ the end. A pattern of the same or a higher rank cuts the running one off; a
 lower one is dropped while a higher one runs. Ranks from low to high: tick,
 input, result, locate.
 
-A pulse from rest starts with a kick: 130 % of its voltage for 20 ms, at
-least 2.3 V (the motor's start voltage), at most 3.3 V. A soft pulse gets
-at least 1.8 V. Pulses and kick are first values for the LEADER motor:
-tune them on the first boards with `test vibration`.
-
 ## Levels
 
-| Level | Name | Voltage of a full pulse |
-|---|---|---|
-| 0 | Aus | none, also for `locate` |
-| 1 | Leicht | 2.4 V |
-| 2 | Mittel (default) | 3.0 V, the rated voltage |
-| 3 | Stark | 3.3 V, the top of the motor's range |
+| Level | Name | Kick at 3.3 V | Voltage after the kick |
+|---|---|---|---|
+| 0 | Aus | none, also for `locate` | |
+| 1 | Leicht | 80 ms | 1.5 V |
+| 2 | Mittel (default) | 120 ms | 2.1 V |
+| 3 | Stark | 200 ms | 3.3 V, the top of the motor's range |
+
+The values come from a sweep by feel on the first rev 2 board, with raw
+pulses of `test vibration` and the LEADER motor held to J8 by hand:
+
+- Running from rest for 3 s, the motor was clear at 1.5 V, the lowest
+  step, and strong from 2.2 V.
+- After a kick of 100 ms at 3.3 V it was still felt at 1.2 V, the lowest
+  step, and clear from 1.8 V.
+- Single pulses at 3.3 V were weak from 20 to 80 ms, clear at 120 ms and
+  strong from 200 ms.
+
+Check them with the motor glued in place (see the USB test below).
 
 The level is stored per device in NVS (namespace `vibe`, key `lvl`). The
 hub sets it like the volume: under Alle bedienen for every device with the
@@ -144,16 +154,16 @@ through a queue and never wait.
 `PWM_OFS` per level and VSYS with coil B at its peak, computed by
 `test/host/vibration_test.cpp`:
 
-| VSYS | Leicht 2400 mV | Mittel 3000 mV | Stark 3300 mV |
+| VSYS | Leicht 1500 mV | Mittel 2100 mV | Stark 3300 mV |
 |---|---|---|---|
-| 3000 mV | 211 = 2395 mV | 255 = 2894 mV | 255 = 2894 mV |
-| 3400 mV | 186 = 2393 mV | 233 = 2997 mV | 255 = 3280 mV |
-| 3700 mV | 171 = 2394 mV | 214 = 2996 mV | 235 = 3290 mV |
-| 4000 mV | 158 = 2391 mV | 198 = 2997 mV | 218 = 3299 mV |
-| 4200 mV | 151 = 2399 mV | 188 = 2987 mV | 207 = 3289 mV |
-| 4600 mV | 137 = 2384 mV | 172 = 2994 mV | 189 = 3289 mV |
+| 3000 mV | 132 = 1498 mV | 184 = 2088 mV | 255 = 2894 mV |
+| 3400 mV | 116 = 1492 mV | 163 = 2097 mV | 255 = 3280 mV |
+| 3700 mV | 107 = 1498 mV | 149 = 2086 mV | 235 = 3290 mV |
+| 4000 mV | 99 = 1498 mV | 138 = 2088 mV | 218 = 3299 mV |
+| 4200 mV | 94 = 1493 mV | 132 = 2097 mV | 207 = 3289 mV |
+| 4600 mV | 86 = 1497 mV | 120 = 2088 mV | 189 = 3289 mV |
 
-The kick uses the Stark column. Below about 3.4 V VSYS, Mittel and Stark
+The kick uses the Stark column. Below about 3.4 V VSYS, Stark and the kick
 reach what VSYS allows.
 
 Standby:
@@ -177,19 +187,18 @@ answer still drives the motor, without reading back.
 
 `test vibration` ([usb-link.md](usb-link.md)) plays every pattern or one,
 at a level, or a raw pulse with `mv` and `ms` (no kick, no minimum), and
-answers with what the chip reported. On the first boards:
+answers with what the chip reported. On a board with the motor glued in
+place:
 
 1. `{"ns":"test","cmd":"vibration","id":1}`: every pattern can be felt;
    the reply shows `found` and `readsOk` true and `amp` at least 950.
-2. Raw pulses from rest (`mv` 1800 upwards in steps of 100, `ms` 300): the
-   lowest voltage that starts the motor every time. Set `kStartMv` from it
-   with some margin.
-3. Levels 1 to 3 with `pattern` `right`: three steps that can be told
-   apart in the hand. Adjust `levelMv()`.
-4. Battery current with the device idle, on this firmware and on
+2. Levels 1 to 3 with `pattern` `tap` and `right`: three steps that can be
+   told apart in the hand. Adjust `kickMs()` and `levelMv()` in
+   `Patterns.h`; raw pulses measure the motor itself.
+3. Battery current with the device idle, on this firmware and on
    1.0.0-pr.612.589, which leaves the chip running (7 mA typical in
    operation by the datasheet).
-5. Pattern lengths and the kick by feel, in a quiz round with Töne Aus.
+4. Pattern lengths by feel, in a quiz round with Töne Aus.
 
 ## Not built
 

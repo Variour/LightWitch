@@ -88,7 +88,7 @@ class VibrationPlayer {
     bool playTest(Pattern pat, uint8_t level) {
         if (!_ctx.motor || level == kLevelOff || level > kLevelMax) return false;
         Sequencer::Play p;
-        if (!Sequencer::fromPattern(pat, levelMv(level), p)) return false;
+        if (!Sequencer::fromPattern(pat, level, p)) return false;
         p.loops = false;
         p.rank = Rank::Locate;
         p.tag = kTagTest;
@@ -122,7 +122,7 @@ class VibrationPlayer {
     bool _play(Source src, Pattern pat, uint32_t loopUntil) {
         if (pat == Pattern::None || !mayVibrate(src, _ctx)) return false;
         Sequencer::Play p;
-        if (!Sequencer::fromPattern(pat, levelMv(_ctx.level), p)) return false;
+        if (!Sequencer::fromPattern(pat, _ctx.level, p)) return false;
         if (p.loops) p.loopUntil = loopUntil;
         return _driver.play(p);
     }

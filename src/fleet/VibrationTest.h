@@ -134,11 +134,11 @@ class VibrationTest {
         return n;
     }
 
-    // How long an item runs: a pattern once (locate one round), a pulse its ms.
+    // How long an item runs: a pattern once at its level (locate one
+    // round), a pulse its ms.
     static uint32_t itemMs(const Item& it) {
         if (it.pattern == 0) return it.ms;
-        const vibration::PatternDef& d = vibration::patternDef((vibration::Pattern)it.pattern);
-        return vibration::pulsesMs(d.pulses, d.count);
+        return vibration::patternMs((vibration::Pattern)it.pattern, it.level);
     }
 
    private:
