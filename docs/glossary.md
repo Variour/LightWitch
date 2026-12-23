@@ -62,6 +62,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Mitte | X, Enter, OK-Taste, Mitteltaste | |
 | Säule | Leiste, LED-Leiste, Balken | the coloured scale on the Leinwand is the Skala |
 | Seitentasten | Schultertasten | |
+| Vibrationsmotor A, Vibrationsmotor B | Motor 1, Motor 2, oberer Motor, unterer Motor | A and B follow J8 and U10, wherever the motors sit |
 | Hochkant, Quer, Liegend | aufrecht, senkrecht, waagerecht, flach | Hochformat and Querformat belong to the hub's screen |
 | Presenter-Buzzer, short Presenter | Lehrer-Buzzer, Lehrer, Master, Fernbedienung | the person is the Spielleitung |
 | Figur | Avatar, Charakter, Icon | |
@@ -158,6 +159,7 @@ spelling (`hidden`, `teacher`, `bestenliste`).
 | Punkt | status dot | `dot` | the single status light |
 | Seitentasten L1, L2, R2 | side keys | `l1`, `l2`, `r2` | keys on the sides, where fitted; R1 is the Hilfe-Taste |
 | Vibrationsmotor | vibration motor | cap `vibration` | the coin motor in a Rev 2 buzzer: only the person holding it feels the own answer go in, the own turn and the own result ([Vibration](vibration.md)) |
+| Vibrationsmotor B, Vibrationsmotor A | vibration motor B, A | `vibration::Coil`; USB `config vibration` `motors` 1-2, `test vibration` `coil` | B is the Vibrationsmotor on J8 pins 3 and 4 (coil B of U10), in every Rev 2 buzzer with vibration; A a second one on pins 1 and 2 (coil A), where fitted. A buzzer set to two motors plays `double`, `right`, `winner` and `locate` alternating, B first, and everything else on B; one motor from the start (owner, 2026-12-23, [Vibration](vibration.md#two-motors)) |
 | Vibration Aus, Leicht, Mittel, Stark | vibration off, light, medium, strong | USB `config vibration` `level` 0-3, fleet op `vibration`, `fleet::kSetVibe` | how strongly the Vibrationsmotor runs, stored per buzzer; Mittel from the start. The Standard Vibration under Alle bedienen sets it for every buzzer with the motor, the field VIBRATION under Gerät > Mehr for one; the field says „aus“, „leicht“, „mittel“ or „stark“ (owner, 2026-12-21) |
 | Hilfe-Taste | help key | `r1`, cap `help` | the small round key at the bottom edge (Rev 2), red in a yellow ring; one press marks a problem or calls for help, in every state, and is never a game key. Rev 1: Hoch and Runter held together for 2 s (owner, 2026-12-15, #603) |
 | Helligkeit stellen | brightness setting | `fleet::BrightKey` | in a session: R2 opens it (Rev 2), Links and Rechts held together for 2 s (Rev 1); the Säule shows the step, Hoch lights green at the step above, Runter red at the step below, each press one step. It closes after 3 s without a key, with R2, with any other key (which counts in the round) and when a round opens; a round that uses a side key keeps R2 (owner, 2026-12-17) |

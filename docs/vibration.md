@@ -11,7 +11,8 @@ TMC2300 (U10) that the board has for a small stepper. The motor speaks only
 to the person holding the device and only about that device: the own input
 went in, the own turn, the own result. What the whole room sees (a round
 opens or closes) stays off the motor. Rev 1, the hubs and every other board
-have no driver and ignore everything here.
+have no driver and ignore everything here. A second motor on J8's other
+coil takes turns with the first ([Two motors](#two-motors)).
 
 Code: `src/vibration/` (patterns, sequencer, rules, TMC2300 registers and
 UART, driver task, player), the cue hook `Out::feel` in
@@ -24,7 +25,7 @@ The capability `vibration` (bit 12) is in the
 | | Rev 2 (board repo 729aae0) |
 |---|---|
 | Motor | coin motor LEADER LCM1027A2445F (LCSC C2759984), 10 × 2.7 mm, rated 3.0 V, range 2.7-3.3 V, starts at 2.3 V at the latest, at most 80 mA (120 mA starting), 30 Ohm |
-| Connection | J8 pins 3 and 4 (coil B of U10); pins 1 and 2 (coil A) stay free |
+| Connection | Vibrationsmotor B on J8 pins 3 and 4 (coil B of U10); Vibrationsmotor A, where fitted, on pins 1 and 2 (coil A) |
 | Driver | U10 TMC2300 in UART mode, address 0; STEP and DIR on GND, EN on VIO |
 | VIO | GPIO16 (U0TXD) through R46 1 kOhm with C79 1 µF: high runs the chip, low puts it in standby and resets its registers |
 | UART | GPIO17 (U0RXD) through R44 1 kOhm, R45 10 kOhm up to VIO; one wire, 115200 baud |
@@ -38,17 +39,18 @@ A pattern is a short list of pulses; strength 0 is a pause. A pulse from
 rest starts with a kick at 3.3 V for the level's kick time and then holds
 the level's voltage ([Levels](#levels)). A pulse's strength scales both,
 and the voltage after the kick stays at 1.2 V at least. A kick pulse lasts
-as long as its kick.
+as long as its kick. With two motors the pulses run on the motors in the
+last column; with one, every pulse runs on B.
 
-| No. | Name | Pulses | Use | Rank |
-|---|---|---|---|---|
-| 1 | `tap` | kick | the own input went in: answer logged in or taken back, help key, joined the session, a hold done, switched on | input |
-| 2 | `double` | kick, pause 150, kick | this device's turn (race, called on in Melden) | input |
-| 3 | `tick` | kick at 70 % | a countdown second while the own answer is still owed | tick |
-| 4 | `right` | kick, pause 150, 300 ms | the own answer is right | result |
-| 5 | `winner` | kick, pause 150, kick, pause 150, 400 ms | the race is won | result |
-| 6 | `wrong` | 300 ms at 70 % | the own answer is wrong, soft on purpose | result |
-| 7 | `locate` | 300 ms, pause 200, 300 ms, pause 1200, repeating | the hub shows the device | locate |
+| No. | Name | Pulses | Use | Rank | Two motors |
+|---|---|---|---|---|---|
+| 1 | `tap` | kick | the own input went in: answer logged in or taken back, help key, joined the session, a hold done, switched on | input | B |
+| 2 | `double` | kick, pause 150, kick | this device's turn (race, called on in Melden) | input | B, A |
+| 3 | `tick` | kick at 70 % | a countdown second while the own answer is still owed | tick | B |
+| 4 | `right` | kick, pause 150, 300 ms | the own answer is right | result | B, A |
+| 5 | `winner` | kick, pause 150, kick, pause 150, 400 ms | the race is won | result | B, A, B |
+| 6 | `wrong` | 300 ms at 70 % | the own answer is wrong, soft on purpose | result | B |
+| 7 | `locate` | 300 ms, pause 200, 300 ms, pause 1200, repeating | the hub shows the device | locate | B, A |
 
 Numbers and names are part of the USB link: never renumber, only add at
 the end. A pattern of the same or a higher rank cuts the running one off; a
@@ -83,6 +85,25 @@ with the fleet op `vibration`. Over USB `config vibration` sets it as well
 ([usb-link.md](usb-link.md)). The device reports its level in its settings
 (`SettingsReport.flags`: bit 2 `kSetVibe`, bits 3-4 the level), outside a
 session and in it.
+
+## Two motors
+
+Vibrationsmotor B on J8 pins 3 and 4 is in every rev 2 buzzer with
+vibration; Vibrationsmotor A on pins 1 and 2 is optional. The chip cannot
+tell whether a motor is on a coil, so the device stores the number:
+`config vibration` with `motors` 1 or 2 over USB, in NVS namespace `vibe`,
+key `mot`, 1 from the start.
+
+- One motor: every pulse runs on B, every pattern plays whole.
+- Two motors: each pulse names its coil (`Pulse::coil` in `Patterns.h`).
+  Every pattern starts on B; `double`, `right`, `winner` and `locate` take
+  turns ([Patterns](#patterns)), the others stay on B. A pulse on the other
+  motor starts from rest and kicks.
+- Put a pause of at least 50 ms between pulses on different motors: the
+  driver turns the sine table to the next coil in that pause
+  ([Drive](#drive), step 3).
+- `test vibration` plays raw steps on A, B or both together (`AB`, 71 %
+  per coil, at most about 2.8 V per coil at 4.1 V VSYS).
 
 ## Rules
 
@@ -123,8 +144,8 @@ battery (with the greeting) and when the help key sets a new mark;
 
 ## Drive
 
-The TMC2300 runs in voltage mode: PWM_OFS sets the voltage on coil B
-directly, without current regulation (`pwm_autoscale` 0, `PWM_GRAD` 0), so
+The TMC2300 runs in voltage mode: PWM_OFS sets the voltage on the motor's
+coil directly, without current regulation (`pwm_autoscale` 0, `PWM_GRAD` 0), so
 R47 and R48 stay as fitted (0.33 Ohm). A task of its own (`vibration`,
 priority 3) plays the patterns and owns the UART; callers hand patterns over
 through a queue and never wait.
@@ -136,22 +157,30 @@ through a queue and never wait.
    `PWMCONF` 0xC4010000 (PWM_OFS 0, about 35 kHz at 12 MHz, no
    autoscale, freewheel normal).
 3. Turn: after a reset MSCNT is 0, coil A (J8 pins 1/2) at its peak and
-   coil B at zero, as the first rev 2 board showed. `VACTUAL` 17896 for
-   20 ms moves the sine table to about 256, coil B at its peak (192-320 for
-   a clock of 9-15 MHz), `VACTUAL` 0 holds it there. The firmware reads
-   MSCNT back; where coil B gets less than 95 %, one correction moves to
-   the nearest peak (256 or 768), whichever way the table counts
-   (`tmc::turnFix`).
-4. Pulses: `PWM_OFS` is the highest value whose coil voltage stays at or
-   below the pulse's voltage: `VSYS × PWM_OFS/256 × 248/256 × share`, at
-   most 255. It is written whenever it changes. VSYS comes from the
-   charger's ADC (every 2 s); without a reading from the last 10 s the
-   driver takes 4.6 V, which puts less on the motor.
-5. 1.5 s after the last pattern: `PWM_OFS` 0, UART off, GPIO17 an input
+   coil B at zero, as the first rev 2 board showed. Each coil has two
+   spots where it gets the full voltage: A at MSCNT 0 and 512, B at 256 and
+   768, both together (`AB`) at 128, 384, 640 and 896 with 71 % each.
+   `VACTUAL` 17896 moves the table about 256 microsteps in 20 ms at a clock
+   of 12 MHz (9-15 MHz by the datasheet), `VACTUAL` 0 holds it.
+   `tmc::turnTo` moves the distance to the nearest spot of the coil in the
+   direction the table counts, reads MSCNT back, learns direction and step
+   time from it and corrects once when it ends more than 16 microsteps off.
+   The wake turns to the pattern's first coil; with two motors the driver
+   turns again, with the motor off, before each pulse on the other coil.
+4. Brake (raw steps with `flip`): the motor off, half a turn (MSCNT +512)
+   at 8 × `VACTUAL` 17896, timed in microseconds from the learned step
+   time (about 5 ms); the coil then runs with its polarity reversed.
+5. Pulses: `PWM_OFS` is the highest value whose coil voltage stays at or
+   below the pulse's voltage: `VSYS × PWM_OFS/256 × 248/256 × share`, the
+   share being the coil's sine at MSCNT, at most 255. It is written
+   whenever it changes. VSYS comes from the charger's ADC (every 2 s);
+   without a reading from the last 10 s the driver takes 4.6 V, which puts
+   less on the motor.
+6. 1.5 s after the last pattern: `PWM_OFS` 0, UART off, GPIO17 an input
    without pull, VIO low. The chip sleeps (1 µA at most by the datasheet)
    and forgets its registers; the next pattern wakes it again.
 
-`PWM_OFS` per level and VSYS with coil B at its peak, computed by
+`PWM_OFS` per level and VSYS with the coil at its peak, computed by
 `test/host/vibration_test.cpp`:
 
 | VSYS | Leicht 1500 mV | Mittel 2100 mV | Stark 3300 mV |
@@ -186,9 +215,9 @@ answer still drives the motor, without reading back.
 ## USB test and first boards
 
 `test vibration` ([usb-link.md](usb-link.md)) plays every pattern or one,
-at a level, or a raw pulse with `mv` and `ms` (no kick, no minimum), and
-answers with what the chip reported. On a board with the motor glued in
-place:
+at a level and for one or two motors, or raw steps (voltage, ramp, coil,
+brake; no kick, no minimum), and answers with what the chip reported. On a
+board with the motor glued in place:
 
 1. `{"ns":"test","cmd":"vibration","id":1}`: every pattern can be felt;
    the reply shows `found` and `readsOk` true and `amp` at least 950.
@@ -199,8 +228,13 @@ place:
    1.0.0-pr.612.589, which leaves the chip running (7 mA typical in
    operation by the datasheet).
 4. Pattern lengths by feel, in a quiz round with Töne Aus.
+5. With Vibrationsmotor A: `motors` 2 against 1 with `double`, `right`,
+   `winner` and `locate`, and raw steps on `A`, `B` and `AB`.
+6. Raw steps with and without a brake step (`flip`) after a pulse.
 
 ## Not built
 
 - Patterns from the console or a game (Buzzer API): no command yet.
 - Telling a fitted motor from an empty J8.
+- A brake in the patterns: only raw steps brake (`flip`).
+- The number of motors on the hub: it is set over USB.

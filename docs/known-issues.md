@@ -59,5 +59,7 @@ Root cause: the combination of `rowspan` on the `↕` cell and browser table lay
 
 U10 (TMC2300, the driver on J8) takes VIO from GPIO16, the ESP32-C6's U0TXD. From power-on until `setup()` the ROM drives that pin high: U10 runs with its reset values and drives current through coil A, J8 pins 1/2. From `setup()` on, the firmware holds VIO low (`src/vibration/DriverStandby.h`) and lifts the hold only while the motor plays a pattern ([Vibration](vibration.md#drive)); the pad hold lasts through restarts, watchdog resets and deep sleep.
 
-- Connect a motor to J8 pins 3/4 (coil B) and leave pins 1/2 free.
+Each wake for a pattern starts the chip with its reset values again; coil A carries current for about 10 ms until the firmware has written its registers.
+
+- Connect Vibrationsmotor B to J8 pins 3/4 (coil B). Fit Vibrationsmotor A on pins 1/2 only on a device set to two motors ([Vibration](vibration.md#two-motors)).
 - On the next board, take VIO from a pin that the ROM does not drive, with a pull-down.
