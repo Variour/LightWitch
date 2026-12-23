@@ -20,13 +20,13 @@ number and `"hidden": true` (mode `hidden`, level 2), or `"anonymous": true`
 and a pseudonym as `player` (mode `secret`, level 3), see
 [Anonymity](anonymity.md).
 
-The API has 14 events:
+The API has 15 events:
 
 | Subject | Events |
 |---|---|
 | bridge and session | [`bridge.status`](#bridgestatus), [`gateway.error`](#gatewayerror), [`session.state`](#sessionstate) |
 | players and devices | [`player.joined`](#playerjoined), [`player.changed`](#playerchanged), [`player.left`](#playerleft), [`device.changed`](#devicechanged) |
-| rounds and inputs | [`round.state`](#roundstate), [`round.tally`](#roundtally), [`input`](#input) |
+| rounds and inputs | [`round.state`](#roundstate), [`round.tally`](#roundtally), [`round.corrected`](#roundcorrected), [`input`](#input) |
 | light, breakouts, hub, network | [`show.state`](#showstate), [`breakout.changed`](#breakoutchanged), [`hub.action`](#hubaction), [`network.pair`](#networkpair) |
 
 ## Bridge and session
@@ -53,11 +53,11 @@ changed: `{connected, simulated, port, firmware, version, board, mac, features, 
 | `hubLocal` | a hub only, present and true while the hub runs a session started at its screen. The gateway then refuses game commands with `hub_local`; once that session ends there, the bridge sends its own session and round again, and `hubLocal` goes away ([At the laptop](../hub.md#at-the-laptop)). |
 | `restarted` | present once, after the gateway restarted: `{round}`. The gateway lost the session, or took it up again from its memory without the running round. The bridge has sent the session and the running round again (`round`: its id, or null) and the review if it was on. Treat a buzz ranking of that round as invalid |
 
-Every gateway has every feature but `hub`, `settings` and `poll`, which
-only a hub has. A client checks those three before a function; a feature
+Every gateway has every feature but `hub`, `settings`, `poll` and `mark`,
+which only a hub has. A client checks those four before a function; a feature
 added after release 1.0 gets a new name here. The bridge connects only to a
 gateway whose hello names version 1 or later and every feature of release
-1.0 but those three; it says `bye` to any other, keeps `connected` false
+1.0 but those a hub has; it says `bye` to any other, keeps `connected` false
 with the reason in `detail` and says hello again when the gateway restarts
 (after an update) or the port opens again.
 
@@ -69,7 +69,9 @@ with the reason in `detail` and says hello again when the gateway restarts
 | `core` | seals radio frames with the network key ([Network](commands.md#network)) |
 | `hub` | is a hub: reports what it does from its own menu ([`hub.action`](#hubaction)) and takes [`hub.question`](commands.md#hubquestion) |
 | `settings` | shows the client's settings on the hub ([`hub.settings`](commands.md#hubsettings)) |
+| `flow` | shows the client's Ablauf on the hub, where it can be changed ([`hub.flow`](commands.md#hubflow)) |
 | `poll` | shows an Abstimmung of the client with result bars ([`hub.round`](commands.md#hubround)) |
+| `mark` | writes a program's marker into the hub's technical log ([`marker.set`](commands.md#markerset)) |
 | `lage2` | takes the round fields `hold` and `allow` (orientation on request) |
 | `latejoin` | keeps its channel while a round runs, so login can stay open for the whole session ([`session.set`](commands.md#sessionset)) |
 | `room` | names the room colour of its session (`color` in [`session.state`](#sessionstate)) |
@@ -79,6 +81,8 @@ with the reason in `detail` and says hello again when the gateway restarts
 | `count` | takes counting in [direct mode](direct.md#counting): the buzzer counts quick presses of its buzz key itself |
 | `sound` | takes [`sound.play`](commands.md#soundplay) and `device.set` with `volume` |
 | `avatar` | takes [`pick`](rounds.md#pick-everyone-picks-an-avatar) rounds, avatars in [`player.set`](commands.md#playerset) and `show` with `looks` |
+| `pause` | pauses the session ([Pause](commands.md#pause)) |
+| `share` | lets several people share a buzzer ([Shared buzzers](commands.md#shared-buzzers)) |
 | `raise` | takes [`raise`](rounds.md#raise-raising-hands-melden) rounds and reports the help key in a session ([`input`](#input) type `help`) |
 
 Later firmware may name more features; a client ignores names it does not
@@ -91,7 +95,7 @@ know.
 
 ### `session.state`
 
-`{active, id, login, channel, anonymity, ask, admission, review, fleet, color}`
+`{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, shared, fleet, color}`
 whenever one of them changes. `id`: the session's number on the gateway (1-65535),
 the same after a restart of the bridge or the client while the gateway keeps
 the session; a client compares it to continue its own state. Null without a
@@ -100,7 +104,10 @@ session. `anonymity`: `hidden` or `secret`, null without a session.
 ([`session.set`](commands.md#sessionset)). `admission`: `auto` or `manual`
 ([Admission](commands.md#admission)), null without a session. `review`:
 true while the players see the last questions on the center key
-([`session.set`](commands.md#sessionset)). `fleet`: the
+([`session.set`](commands.md#sessionset)). `paused`: true while the session
+pauses ([Pause](commands.md#pause)), then `pausedBy` says who started it:
+`client`, `hub` or `lead`, else null. `shared`: `off`, `ask` or `on`
+([Shared buzzers](commands.md#shared-buzzers)). `fleet`: the
 fleet the session invites (0: every buzzer), null without a session.
 `color`: the room colour of the hub that runs the session (`turquoise`,
 `green`, `yellow`, `orange`, `red`, `pink` or `blue`), as the buzzers of
@@ -111,12 +118,15 @@ that room show it; null without a session or from a gateway without the
 
 ### `player.joined`
 
-A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, charging, rssi, orientation, mapping, meets, firmware, version, board, caps, avatar, operator, kid}`.
+A buzzer was admitted: `{number, buzzer, device, person, people, online, named, chosen, lead, battery, charging, rssi, orientation, rest, mapping, meets, firmware, version, board, caps, avatar, operator, kid}`.
 
 | Field | Meaning |
 |---|---|
 | `number` | 1-999 |
 | `buzzer` | the buzzer's address: stays the same when numbers change |
+| `device` | the number of the buzzer; differs from `number` for the persons 2-4 at a [shared buzzer](commands.md#shared-buzzers) |
+| `person` | 1-4: which person at the buzzer this player is; 1 unless buzzers are shared |
+| `people` | 1-4: how many share the buzzer |
 | `online` | true: heard from within the last 40 s; false at once when the buzzer is switched off |
 | `named` | true: plays visibly (level 1); false: anonymously (level 2 or 3, after the anonymity mode) |
 | `chosen` | true: the player chose (name or anonymous); false: no choice, plays visibly |
@@ -125,6 +135,7 @@ A buzzer was admitted: `{number, buzzer, online, named, chosen, lead, battery, c
 | `charging` | boolean: current flows into the battery (at least 20 mA); false on a cable with a full battery |
 | `rssi` | signal at the gateway in dBm |
 | `orientation` | how the buzzer stands: `upright`, `sideways`, `sideways-left`, `flat`, or null |
+| `rest` | provisional: what the buzzer does while nobody presses a key: `still`, `restless`, `held`, `carried`, `face-down`, or null when it does not report it (older firmware, no reading yet, an anonymous round). The states come from estimated thresholds and may change; show them for diagnosis only, let no game depend on them |
 | `mapping` | the key mapping in use, same values; null for a buzzer whose firmware does not report it |
 | `meets` | true or false: whether the player meets the orientation the running round or pause asks for; null when it asks for none (see [Rounds](rounds.md#orientation-hold-allow)) |
 | `firmware` | build id |
@@ -152,7 +163,7 @@ Besides the fields of `player.joined`:
 |---|---|
 | `direct` | true: the player went into [direct mode](direct.md); false: back to the session |
 | `orientation` | in direct mode too: the buzzer is held in a new orientation |
-| `live` | during login with no round running: what the player does with the buzzer right now, for a "try your buzzer" screen. `{keys, orientation, held}`: `keys` lists the keys held down, `orientation` the key mapping in use, `held` the orientation the buzzer is held in (null for none). The state keeps no `live` |
+| `live` | during login with no round running, and in a [pause](commands.md#pause): what the player does with the buzzer right now, for a "try your buzzer" screen. `{keys, orientation, held}`: `keys` lists the keys held down, `orientation` the key mapping in use, `held` the orientation the buzzer is held in (null for none). The state keeps no `live` |
 
 ### `player.left`
 
@@ -191,6 +202,8 @@ whenever it changes: `{buzzer, number, waiting, status, info, mesh}`.
 | `progress` | update progress 0-100 |
 | `updateError` | why the last update failed (`no_wifi`, `wifi_failed`, `low_battery`, `failed`, `lookup_failed`, `no_file`, `download_failed`, `rolled_back`, `restarted`), or null |
 | `error` | error bits of the charger and battery, see [usb-link.md](../usb-link.md#error-bits-err) |
+| `rest` | provisional: its rest state, as in [`player.joined`](#playerjoined); null when not reported |
+| `failed`, `switches` | radio counters since the buzzer started: sends without an ACK and changes of its way to the hub; null when not reported |
 | `rssi` | signal of its last report at the gateway in dBm |
 | `age` | seconds since that report |
 
@@ -255,6 +268,24 @@ anonymous answers count in `answered` only. Late answers do not count.
 Hidden answers (mode `hidden`) are not in `anonymous.counts`: they came as
 input events.
 
+### `round.corrected`
+
+An earlier round of the session was corrected or struck, by
+[`round.correct`](commands.md#roundcorrect),
+[`round.strike`](commands.md#roundstrike) or somebody at the hub. The data
+say how the round stands now:
+
+| Field | Meaning |
+|---|---|
+| `round` | round id |
+| `correct` | a `choice` round or a rainbow scale: the right answer, a list (`[1, 3]`), or null for none |
+| `verdicts` | a `buzz` round: `[{player, verdict}, …]`, `verdict` `right` or `wrong`; a player without a verdict is not in it |
+| `struck` | true: the round counts nowhere |
+| `source` | who corrected it: `hub` (at its screen), `teacher` (the lead device, the hub's Presenter-Buzzer), `tutor` (a Tutor-Hub), `console` (a client named `game-console`) or `api` (any other client) |
+
+Changes of the running round come as `round.state`, those made at the hub
+with [`hub.action`](#hubaction) before it.
+
 ## Inputs
 
 ### `input`
@@ -284,7 +315,7 @@ device on the cable, the presenter's remote).
 | `tilt` | `player, x, y` | how far a player's buzzer leans from its posture at zeroing, with [tilt](direct.md#tilt) on. `x` to the right, `y` forward (away from the player), each -100 to 100 for 45° either way |
 | `count` | `player, key, n` | a player in direct mode with [counting](direct.md#counting) on pressed `key` (`buzz`) `n` more times since the last report (or since the first press, which came as type `key`). Count each as one press. Reports come about every 500 ms while the player keeps pressing, and once more when counting ends |
 | `press` | `buzzer, player` | someone pressed the big button of a buzzer while login is open, to join or to say "here". `player`: its number when it is a player, else null |
-| `help` | `buzzer, player` | someone pressed the help key of a buzzer ([hub.md](../hub.md#help-key)), in a session or outside one: once per press, at most one every 10 s per buzzer. `player`: its number when it is a player, else null. Show it to the presenter until seen; it names the buzzer even when its player plays anonymously |
+| `help` | `buzzer, player, seq` | someone pressed the help key of a buzzer ([hub.md](../hub.md#help-key)), in a session or outside one: once per press, at most one every 10 s per buzzer. `player`: its number when it is a player, else null; `seq`: the buzzer's running number of the press, 1-255, as the hub's technical log and the [diagnostic file](diagnose.md) have it. Show it to the presenter until seen; it names the buzzer even when its player plays anonymously |
 
 Inputs of a round carry, where it applies, `ms` (the moment of the press in
 ms since the round opened, measured on the buzzer) and `late` (the press
@@ -332,17 +363,41 @@ as usual. `done: false`: a wish for the client's next step.
 | `action` | `done` | Fields |
 |---|---|---|
 | `close` | true | `round`: the hub closed the open round |
-| `correct` | true | `round`, `correct` (answer number, or a list of them for several right answers): the hub marked it and resolved |
-| `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round |
+| `correct` | true | `round`, `correct` (answer number, or a list of them for several right answers): the hub marked it and resolved; null: it took the Auflösung back, the round stays closed |
+| `verdict` | true | `round`, `player`, `verdict` (`right`, `wrong`): the hub judged the answer in a `buzz` round; `verdict` null: it took the verdict on that player back, with `player` null every one |
 | `release` | true | `player`, `buzzer`: the hub released the player |
 | `login` | true | `on`: the hub opened or closed login |
 | `ask` | true | `on`: the hub asks the anonymous buzzers for name or anonymous (a player leaves anonymous only by its own press; asking opens login), or stopped asking |
 | `mode` | true | `anonymity` (`hidden`, `secret`): the hub switched the mode |
 | `end` | true | the hub ended the session after its own confirmation. The hub keeps the end of a client's session: after the bridge was away (cable, laptop asleep), the bridge ends the session on its return instead of opening it again, and this event comes then |
-| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `votes` with 2-4 answers, `buzz`, `raise`, `scale` 1-10), `answers` (choice, votes), `votes` (votes), `anonymous`, `multi` (a Quizfrage with several right answers: `correct` comes as a list), `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
+| `start` | true | `round`, `preset` (`choice` with 2-4 answers, `votes` with 2-4 answers, `buzz`, `raise`, `scale`), `answers` (choice, votes), `votes` (votes), `min` and `max` (scale: 1-10, 1-5 or 0-10), `anonymous`, `multi` (a Quizfrage with several right answers: `correct` comes as a list), `seconds` (the hub closes it after them and reports `close`): the hub started a round of its templates |
 | `call` | true | `round`, `player` (null for nobody): the hub called a player on in a `raise` round (`answering`) |
 | `next`, `back` | false | the next or previous step of the client (slide, question) |
 | `setting` | false | `key`, `value`: someone picked this value at the hub for a setting of [`hub.settings`](commands.md#hubsettings), in the form the client gave it (`switch` true or false, `number` an integer, `choice` the option's `value`). The client decides: it sends `hub.settings` again with the value it keeps. Until then the hub shows the picked value as waiting, and after 3 s it shows the client's value again |
+| `flow` | false | `do`, `key`, `value`, `what`, `after`, `seq`, `source`, `hub`: a tap on the client's Ablauf ([`hub.flow`](commands.md#hubflow)), see below |
+
+`flow`: `do` says what was tapped, `key` the card it is about (left out with
+`add` and `undo`). `value` is the picked entry's `value` of the list the
+client gave. `source` is `hub` or `tutor` (a Tutor-Hub), `hub` its name.
+
+| `do` | Button | What it asks for |
+|---|---|---|
+| `up`, `down` | Früher, Später | one place to the front or back |
+| `skip` | Überspringen | leave the card out this time |
+| `remove` | Entfernen | take the card out |
+| `redraw` | Andere Frage | another question of the same category |
+| `category` | Kategorie | another question out of the category `value` |
+| `style` | Art der Frage | ask the question as `value` |
+| `add` | + Zufallsfrage, + Anderes | `what` (`question`, `game`, `standings`, `break`) goes in behind the card `after`, 0: as the next one; without `after` the client finds the place. `value` picks from the list `category`, `game` or `break`; without it the client picks |
+| `undo` | Rückgängig | bring back the card named in `undo` |
+| `open` | Öffnen | the text of the card: answer with [`hub.flowText`](commands.md#hubflowtext) |
+
+The client decides and answers each tap but `open` with `hub.flow` and the
+tap's `seq`, also when nothing changed. Until then the hub shows the card as
+waiting, after 3 s without an answer its list as before. For an `open` it
+cannot answer, for example because the card left, it sends `hub.flow` with
+`seq` and `note`. A pick from a list the client has replaced meanwhile gets
+its answer from the bridge.
 
 A `did` for a round the bridge does not run is dropped.
 

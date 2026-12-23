@@ -103,19 +103,22 @@ inline void commitOf(const uint8_t pub[kPubLen], uint8_t out[kCommitLen]) {
 }
 
 // Pairing key and directions from the shared secret, both public keys and
-// the session.
+// the session. label keeps the keys of the two ways in apart (CoreMove.h).
 struct Derived {
     uint8_t key[kKeyLen];
     uint8_t dirs[kDirections];  // 0 up, 1 right, 2 down, 3 left
 };
 
+static constexpr size_t kLabelLen = 13;
+static constexpr char kPairLabel[kLabelLen + 1] = "buzzer pair 1";
+
 inline bool derive(const uint8_t shared[32], const uint8_t hubPub[kPubLen],
-                   const uint8_t devPub[kPubLen], uint32_t session, Derived& out) {
-    static const char kLabel[] = "buzzer pair 1";
-    uint8_t in[sizeof(kLabel) - 1 + 32 + 2 * kPubLen + 4];
+                   const uint8_t devPub[kPubLen], uint32_t session, Derived& out,
+                   const char (&label)[kLabelLen + 1] = kPairLabel) {
+    uint8_t in[kLabelLen + 32 + 2 * kPubLen + 4];
     size_t n = 0;
-    memcpy(in + n, kLabel, sizeof(kLabel) - 1);
-    n += sizeof(kLabel) - 1;
+    memcpy(in + n, label, kLabelLen);
+    n += kLabelLen;
     memcpy(in + n, shared, 32);
     n += 32;
     memcpy(in + n, hubPub, kPubLen);

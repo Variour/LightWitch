@@ -42,7 +42,10 @@ export class Breakout {
     return this.rooms.size > 0;
   }
 
-  roomOf(n) {
+  // The people at a shared buzzer are in one room: the plan keeps the number
+  // of the buzzer, the clients see all of them.
+  roomOf(player) {
+    const [n] = this.core.buzzersOf([player]);
     for (const r of this.rooms.values()) if (r.players.has(n)) return r.id;
     return null;
   }
@@ -58,7 +61,11 @@ export class Breakout {
   }
 
   _roomData(r) {
-    return { id: r.id, name: r.name, players: sorted(r.players), control: this.control.get(r.id) ?? null, report: r.report };
+    const players = [...r.players].flatMap((n) => {
+      const p = this.core.players.get(n);
+      return p ? this.core._atBuzzer(p).map((q) => q.number) : [n];
+    });
+    return { id: r.id, name: r.name, players: sorted(players), control: this.control.get(r.id) ?? null, report: r.report };
   }
 
   // breakout.set: a new plan from {rooms} or {split}, which replaces the one
@@ -77,7 +84,7 @@ export class Breakout {
     const core = this.core;
     core._needSession();
     if ((rooms === undefined) === (split === undefined)) throw bad('give either rooms or split');
-    const plan = rooms !== undefined ? planOf(rooms) : this._split(split);
+    const plan = rooms !== undefined ? planOf(rooms, core) : this._split(split);
     await this._apply(plan);
     return this.data();
   }
@@ -90,9 +97,9 @@ export class Breakout {
     if (!isInt(count) || count < 1 || count > MAX_ROOMS) throw bad(`split.count must be 1-${MAX_ROOMS}`);
     let list;
     if (players === undefined) {
-      list = sorted(new Set([...this.core.players.values()].filter((p) => !p.lead).map((p) => p.number)));
+      list = sorted(new Set([...this.core.players.values()].filter((p) => !p.lead).map((p) => p.device)));
     } else {
-      list = numbers(players, 'split.players');
+      list = this.core.buzzersOf(numbers(players, 'split.players'));
     }
     const shuffled = [...list];
     for (let i = shuffled.length - 1; i > 0; i--) {
@@ -111,9 +118,10 @@ export class Breakout {
     if (!isNumber(player)) throw bad('player must be 1-999');
     if (room !== null && !this.rooms.has(room)) throw bad(room === undefined ? 'room must be a room id or null' : `no room ${room}`);
     if (this.roomOf(player) === room) return this.data();
+    const [n] = this.core.buzzersOf([player]);
     const plan = [...this.rooms.values()].map((r) => ({ ...r, players: new Set(r.players) }));
-    for (const r of plan) r.players.delete(player);
-    if (room !== null) plan.find((r) => r.id === room).players.add(player);
+    for (const r of plan) r.players.delete(n);
+    if (room !== null) plan.find((r) => r.id === room).players.add(n);
     await this._apply(plan);
     return this.data();
   }
@@ -221,25 +229,21 @@ export class Breakout {
       const counts = {};
       let answered = 0;
       for (const [player, x] of r.values) {
-        if (!room.players.has(player) || x.v === null || x.late) continue;
+        if (this.roomOf(player) !== room.id || x.v === null || x.late) continue;
         answered++;
         if (x.hidden && !closed) continue;
         // A votes round: the votes per answer.
         if (Array.isArray(x.v)) x.v.forEach((n, i) => n > 0 && (counts[i + 1] = (counts[i + 1] ?? 0) + n));
         else counts[x.v] = (counts[x.v] ?? 0) + 1;
       }
-      const players = [...room.players].filter((n) => {
-        const p = this.core.players.get(n);
-        return p && !p.lead;
-      }).length;
-      out[room.id] = { answered, players, counts };
+      out[room.id] = { answered, players: this.core._playerCount(r, room.id), counts };
     }
     return out;
   }
 }
 
 // rooms: [{id, name, players}] as given to breakout.set.
-function planOf(rooms) {
+function planOf(rooms, core) {
   if (!Array.isArray(rooms) || rooms.length < 1 || rooms.length > MAX_ROOMS) throw bad(`rooms must list 1-${MAX_ROOMS} rooms`);
   const ids = new Set();
   const seen = new Set();
@@ -250,7 +254,7 @@ function planOf(rooms) {
     ids.add(r.id);
     const name = r.name ?? null;
     if (name !== null && (typeof name !== 'string' || name.length > NAME_MAX)) throw bad(`rooms[${i}].name must be a text of up to ${NAME_MAX} characters`);
-    const players = r.players === undefined ? [] : numbers(r.players, `rooms[${i}].players`);
+    const players = r.players === undefined ? [] : core.buzzersOf(numbers(r.players, `rooms[${i}].players`));
     for (const n of players) {
       if (seen.has(n)) throw bad(`player ${n} is in two rooms`);
       seen.add(n);

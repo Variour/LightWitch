@@ -5,9 +5,11 @@
 
 #include "../config/CapWords.h"
 #include "../power/PowerReport.h"
+#include "DiagReport.h"
 #include "FleetConfig.h"
 #include "FleetTypes.h"
 #include "SettingsReport.h"
+#include "Trace.h"
 
 // Radio frames of the fleet package (fleet protocol v0): status from every
 // device, commands from the bridge. Packed, no padding,
@@ -18,6 +20,8 @@ namespace fleet {
 static constexpr uint8_t kMsgFleetStatus = 44;
 static constexpr uint8_t kMsgFleetCommand = 45;
 static constexpr uint8_t kMsgFleetInfo = 60;
+static constexpr uint8_t kMsgFleetTrace = 69;
+static constexpr uint8_t kMsgFleetAside = 70;
 static constexpr uint8_t kProto = 1;  // `proto` in both frames; receivers drop other values
 
 // Device -> broadcast, every kStatusPeriodMs and at once on a change.
@@ -44,8 +48,21 @@ struct __attribute__((packed)) FleetStatusMsg {
     // Volume, brightness and vibration level as the device keeps them
     // (SettingsReport.h).
     SettingsReport settings;
+    // The stored WiFi list (LightWitch #585, core/WifiShare.h): the tag of
+    // the list a hub handed out (128-255) or a checksum of the names in a
+    // list from USB or the web UI (1-127); 0: no list or not reported, see
+    // kFlagWifi.
+    uint8_t wifiTag;
+    uint8_t wifiState;  // WifiState of the device's last try
+    // Rest state and radio counters (#601, #602).
+    DiagReport diag;
 };
-static_assert(sizeof(FleetStatusMsg) == 36, "FleetStatusMsg layout");
+static_assert(sizeof(FleetStatusMsg) == 42, "FleetStatusMsg layout");
+// The FleetStatus of 1.0 ends before wifiTag; a shorter one is not taken, and
+// what is missing after it counts as not reported. A relay on 1.0 passes on
+// only this much (src/mesh/MeshRoute.h).
+static constexpr size_t kStatusLen10 = offsetof(FleetStatusMsg, wifiTag);
+static_assert(kStatusLen10 == 36, "FleetStatusMsg of protocol 1.0");
 
 enum class Op : uint8_t {
     Update = 1,  // arg: Source; pr: PR number for Source::Pr
@@ -97,8 +114,11 @@ enum class Op : uint8_t {
     // it. Also reaches devices in a game session; answered with no
     // FleetInfo (owner, 2026-12-21: set at the hub like the volume).
     Vibration = 22,
+    // To listed devices only: the device sends its event memory (Trace.h) in
+    // FleetTrace frames. Also reaches devices in a game session.
+    Trace = 23,
 };
-static constexpr uint8_t kOpLast = 22;
+static constexpr uint8_t kOpLast = 23;
 
 // Whether a device acts on a fleet command with op: in a game session
 // (inSession) only on brightness, the hub's ops from Identify on except Join,
@@ -159,6 +179,116 @@ struct __attribute__((packed)) FleetInfoMsg {
 };
 static_assert(sizeof(FleetInfoMsg) == 53, "FleetInfoMsg layout");
 
+// Device -> hub, sealed core frames with the flag up: the event memory in
+// parts, on op Trace or with a help mark, never on its own. A relay sends
+// them on without knowing them (docs/protocol.md, "Forwarding").
+struct __attribute__((packed)) FleetTraceMsg {
+    uint8_t type;    // kMsgFleetTrace
+    uint8_t proto;   // kProto
+    uint8_t mac[6];  // the device the entries are from
+    uint16_t number;
+    uint8_t id;    // the same in every part of one answer
+    uint8_t mark;  // running number of the help mark they belong to, 0 = fetched
+    uint8_t part;  // 0 to parts - 1
+    uint8_t parts;
+    uint32_t now;   // the device's entry time when it sent this part (TraceEntry::at)
+    uint8_t flags;  // kTrace*
+    uint8_t count;  // entries, or backtrace addresses in the crash part
+    union __attribute__((packed)) {
+        TraceEntry e[25];
+        struct __attribute__((packed)) {
+            uint32_t at;  // entry time of the start after the panic
+            uint32_t pc;
+            char reason[48];
+            uint32_t bt[24];
+        } crash;
+    };
+};
+static constexpr uint8_t kTraceCrash = 1u << 0;  // this part holds the last panic
+static constexpr uint8_t kTracePartEntries = 25;
+static constexpr uint8_t kTraceCrashDepth = 24;
+static constexpr size_t kTraceHeadLen = offsetof(FleetTraceMsg, e);
+static constexpr size_t kTraceCrashHeadLen = offsetof(FleetTraceMsg, crash) + 4 + 4 + 48;
+static_assert(kTraceHeadLen == 20, "FleetTraceMsg layout");
+static_assert(sizeof(FleetTraceMsg) == 220, "a sealed core frame holds every part");
+
+// FleetAside: buzzers without a session (docs/room-games.md): Feedback, Finde
+// deine Gruppe, Farben-Crash. The kinds below 16 come from the hub (flag
+// down), the others from the buzzers (flag up).
+enum class AsideKind : uint8_t {
+    // What the buzzers do: mode with id; the buzzers it lists take their
+    // value. End without a list: every buzzer of that id.
+    Set = 1,
+    Pick = 2,  // Feedback is set up: a press takes the value `next`; e: the ones taken
+    Ask = 3,   // every Feedback-Buzzer reports now
+    // A Feedback-Buzzer's counts, or the answer to AsideMode::Call.
+    Report = 16,
+    Picked = 17,  // the Großer Knopf pressed while Pick runs
+    Bump = 18,    // Farben-Crash: a shock, with the nearest buzzer of its colour
+};
+enum class AsideMode : uint8_t {
+    End = 0,
+    Feedback = 1,  // value: AsideFb
+    Call = 2,      // who plays: the free buzzers answer with a Report
+    Groups = 3,    // value: the group from 1
+    Crash = 4,     // value: index in game::kMarkColors, | kAsideHit
+    Over = 5,      // Farben-Crash is over, total: what all reached
+};
+// What a Feedback-Buzzer counts: one colour each, or with one buzzer all
+// three on its keys (Runter red, Links yellow, Hoch green).
+enum class AsideFb : uint8_t { Red = 0, Yellow = 1, Green = 2, Keys = 3 };
+static constexpr uint8_t kAsideFbColors = 3;
+// The colours it counts: bit 0 red, 1 yellow, 2 green.
+inline uint8_t asideFbColors(uint8_t fb) {
+    return fb == (uint8_t)AsideFb::Keys ? 7 : (uint8_t)(1u << fb);
+}
+static constexpr uint8_t kAsideHit = 0x80;  // Crash: this buzzer's bump counted just now
+static constexpr uint8_t kAsideEnded =
+    0x01;  // FleetAsideUpMsg flags: the last counts, back to normal
+static constexpr uint8_t kAsideEntries = 28;
+
+struct __attribute__((packed)) AsideEntry {
+    uint8_t mac[6];
+    uint8_t value;
+};
+struct __attribute__((packed)) FleetAsideMsg {
+    uint8_t type;  // kMsgFleetAside
+    uint8_t proto;
+    uint8_t kind;    // AsideKind below 16
+    uint8_t mode;    // AsideMode; Pick: AsideFb of the next one, 0xFF = all taken
+    uint16_t id;     // the run, not 0
+    uint8_t rev;     // Set: counts up with each new deal
+    uint8_t count;   // entries
+    uint16_t leftS;  // Crash: seconds left
+    uint16_t total;  // Crash: bumps so far
+    uint32_t start;  // Feedback: when it began (UTC, s), 0 = unknown
+    AsideEntry e[kAsideEntries];
+};
+static constexpr size_t kAsideHeadLen = offsetof(FleetAsideMsg, e);
+static_assert(kAsideHeadLen == 16, "FleetAsideMsg layout");
+static_assert(sizeof(FleetAsideMsg) <= 226, "a sealed core frame holds every entry");
+
+struct __attribute__((packed)) FleetAsideUpMsg {
+    uint8_t type;  // kMsgFleetAside
+    uint8_t proto;
+    uint8_t kind;    // AsideKind from 16
+    uint8_t mode;    // AsideMode it is in
+    uint8_t mac[6];  // the sender: a relay changes the frame's source
+    uint16_t id;
+    uint8_t value;
+    uint8_t flags;                    // kAsideEnded
+    uint16_t counts[kAsideFbColors];  // Report: presses by AsideFb since the start
+    uint32_t start;                   // Report: as in FleetAsideMsg
+    // Bump: running number of the shock, its age when this frame left, the
+    // strongest buzzer of the same colour heard directly after it (zero:
+    // none) with its RSSI.
+    uint8_t seq;
+    uint16_t ageMs;
+    uint8_t peer[6];
+    int8_t rssi;
+};
+static_assert(sizeof(FleetAsideUpMsg) == 34, "FleetAsideUpMsg layout");
+
 static constexpr uint8_t kInfoTeacher = 1u << 0;
 static constexpr uint8_t kInfoAnonymous = 1u << 1;  // plays anonymously in its session
 static constexpr uint8_t kInfoDark = 1u << 2;       // LEDs dark (op Light)
@@ -171,26 +301,49 @@ static constexpr uint8_t kInfoAutoUpdate = 1u << 7;  // auto-update on
 inline bool isFleetType(uint8_t type) {
     return type == kMsgFleetStatus || type == kMsgFleetCommand;
 }
-// Every fleet frame, FleetInfo included (the mesh router relays only the
-// isFleetType ones).
-inline bool isFleetFrameType(uint8_t type) { return isFleetType(type) || type == kMsgFleetInfo; }
+// These go on over the relays as sealed frames with up or down.
+inline bool isFleetPassType(uint8_t type) {
+    return type == kMsgFleetTrace || type == kMsgFleetAside;
+}
+// Every fleet frame, FleetInfo and the isFleetPassType ones included (the
+// mesh router relays the isFleetType ones).
+inline bool isFleetFrameType(uint8_t type) {
+    return isFleetType(type) || type == kMsgFleetInfo || isFleetPassType(type);
+}
+inline bool asideFromHub(uint8_t kind) { return kind < (uint8_t)AsideKind::Report; }
 
 // Framing: the length of the part of a frame this firmware knows, 0 when
-// the frame is broken. FleetStatus and FleetInfo need their size,
-// FleetCommand its head plus targetCount MACs, targetCount <= kMaxTargets. A
-// frame may be longer: later versions of the module add fields at the end,
-// and receivers skip them.
+// the frame is broken. FleetStatus and FleetInfo need their size in 1.0,
+// FleetCommand its head plus targetCount MACs, targetCount <= kMaxTargets,
+// FleetTrace and the hub's FleetAside their head plus their entries. A frame
+// may be longer: later versions
+// of the module add fields at the end, and receivers skip them.
 inline size_t fleetFrameNeed(const uint8_t* d, size_t len) {
     if (len < 1) return 0;
     switch (d[0]) {
         case kMsgFleetStatus:
-            return sizeof(FleetStatusMsg);
+            return kStatusLen10;
         case kMsgFleetInfo:
             return sizeof(FleetInfoMsg);
         case kMsgFleetCommand: {
             if (len < kCommandHeadLen) return 0;
             uint8_t count = d[offsetof(FleetCommandMsg, targetCount)];
             return count <= kMaxTargets ? kCommandHeadLen + (size_t)count * 6 : 0;
+        }
+        case kMsgFleetTrace: {
+            if (len < kTraceHeadLen) return 0;
+            uint8_t count = d[offsetof(FleetTraceMsg, count)];
+            if (d[offsetof(FleetTraceMsg, part)] >= d[offsetof(FleetTraceMsg, parts)]) return 0;
+            if (d[offsetof(FleetTraceMsg, flags)] & kTraceCrash)
+                return count <= kTraceCrashDepth ? kTraceCrashHeadLen + (size_t)count * 4 : 0;
+            return count <= kTracePartEntries ? kTraceHeadLen + (size_t)count * sizeof(TraceEntry)
+                                              : 0;
+        }
+        case kMsgFleetAside: {
+            if (len < kAsideHeadLen) return 0;
+            if (!asideFromHub(d[offsetof(FleetAsideMsg, kind)])) return sizeof(FleetAsideUpMsg);
+            uint8_t count = d[offsetof(FleetAsideMsg, count)];
+            return count <= kAsideEntries ? kAsideHeadLen + (size_t)count * sizeof(AsideEntry) : 0;
         }
         default:
             return 0;
@@ -204,6 +357,14 @@ inline bool fleetFrameLenOk(const uint8_t* d, size_t len) {
 
 inline size_t commandFrameLen(const FleetCommandMsg& m) {
     return kCommandHeadLen + (size_t)m.targetCount * 6;
+}
+inline size_t traceFrameLen(const FleetTraceMsg& m) {
+    return m.flags & kTraceCrash ? kTraceCrashHeadLen + (size_t)m.count * 4
+                                 : kTraceHeadLen + (size_t)m.count * sizeof(TraceEntry);
+}
+
+inline size_t asideFrameLen(const FleetAsideMsg& m) {
+    return kAsideHeadLen + (size_t)m.count * sizeof(AsideEntry);
 }
 
 // Copies a validated frame of kind `type` into out, up to the size of T

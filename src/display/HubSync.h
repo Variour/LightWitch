@@ -7,6 +7,9 @@
 
 #include "../game/GameFrames.h"
 #include "../game/RoomColor.h"
+#include "HubCardsSync.h"
+#include "HubFlowSync.h"
+#include "HubRounds.h"
 #include "HubView.h"
 
 namespace display {
@@ -21,7 +24,9 @@ namespace display {
 //   session and is the root of the mesh, and only while no other main hub is
 //   in reach.
 // - While a tutor hub is in reach, the main hub sends what its screen shows
-//   of its session: session and round, the members, the round's question.
+//   of its session: session and round, the members, the round's question,
+//   the Ablauf (#593): its own session's (HubFlowSync.h) or the console's
+//   (HubCardsSync.h).
 // - A tutor hub shows that in place of a session of its own and sends the
 //   session's actions of its touch screen to the main hub, which carries
 //   them out as if tapped there. An action made for a round that has moved
@@ -84,6 +89,8 @@ class HubSync {
                bool ownRoom = false, const uint8_t* follow = nullptr) {
         _io = io;
         memcpy(_mac, mac, 6);
+        _flowIn.begin(flowHub(mac));
+        _cardsIn.begin(flowHub(mac));
         _role = role == game::kHubRoleTutor ? game::kHubRoleTutor : game::kHubRoleMain;
         _copyName(_name, name);
         _ownRoom = ownRoom;
@@ -92,6 +99,9 @@ class HubSync {
         _reqSeq = _seq;
         _nextAnnounceAt = now + 300 + (mac[5] & 0x7F) * 4;
     }
+
+    // The Ablauf of the client on this hub's cable (HubLink::cards).
+    void setCards(CardsDesk* desk) { _desk = desk; }
 
     uint8_t role() const { return _role; }
     bool tutor() const { return _role == game::kHubRoleTutor; }
@@ -212,9 +222,19 @@ class HubSync {
             case HubCmd::Kind::CallOn:
             case HubCmd::Kind::RoundSet:
             case HubCmd::Kind::Ready:
+            case HubCmd::Kind::Pause:
+            case HubCmd::Kind::Share:
+            // Corrections (#589); an earlier round's names it itself.
+            case HubCmd::Kind::VerdictBack:
+            case HubCmd::Kind::PastCorrect:
+            case HubCmd::Kind::PastVerdict:
+            case HubCmd::Kind::PastStrike:
+            case HubCmd::Kind::RoundClock:
+            case HubCmd::Kind::CardDo:
                 return true;
             default:
-                return false;
+                // The Ablauf, once the main hub sent its list (#593).
+                return FlowIn::acts(k);
         }
     }
 
@@ -229,7 +249,6 @@ class HubSync {
             case HubCmd::Kind::QuizLevel:
             case HubCmd::Kind::QuizTime:
             case HubCmd::Kind::QuizReset:
-            case HubCmd::Kind::QuizSkip:
             case HubCmd::Kind::QuizCat:
             case HubCmd::Kind::QuizBonus:
             case HubCmd::Kind::PlayerRole:  // Tutor-Hubs show the roles (#573)
@@ -241,14 +260,24 @@ class HubSync {
             case HubCmd::Kind::GroupDelete:
             case HubCmd::Kind::Sessions:
             case HubCmd::Kind::SessionDelete:
+            case HubCmd::Kind::LogOpen:
+            case HubCmd::Kind::LogCorrect:
+            case HubCmd::Kind::LogStrike:
+            case HubCmd::Kind::LogRound:
             case HubCmd::Kind::Avatars:
             case HubCmd::Kind::UpdateAll:
+            case HubCmd::Kind::UpdLook:
+            case HubCmd::Kind::UpdAgain:
+            case HubCmd::Kind::UpdStop:
             case HubCmd::Kind::RoomColor:
             case HubCmd::Kind::OwnRoom:
-            case HubCmd::Kind::PlanAdd:  // Regie's flow lives on the main hub
-            case HubCmd::Kind::PlanMove:
-            case HubCmd::Kind::PlanGo:
-            case HubCmd::Kind::PlanEdit:
+            case HubCmd::Kind::Reset:
+            case HubCmd::Kind::SessionRelease:
+            case HubCmd::Kind::NetGiveAll:
+            case HubCmd::Kind::Practice:
+            case HubCmd::Kind::MeetPick:
+            case HubCmd::Kind::MeetOther:
+            case HubCmd::Kind::MeetAsk:
                 return true;
             default:
                 return false;
@@ -296,6 +325,8 @@ class HubSync {
                     _mbTotal = 0;
                     _questionRound = 0;
                     _txtHash = 0;
+                    _flowIn.clear();
+                    _cardsIn.reset();
                 }
                 _st = m;
                 _stAt = now;
@@ -326,6 +357,11 @@ class HubSync {
                 _onRequest(m, now);
                 return;
             }
+            case game::HubSyncKind::Flow:
+                if (!tutor() || !_mirrorOf(d, now)) return;
+                _flowIn.onFrame(d, len, now);
+                _cardsIn.onFrame(d, len, now);
+                return;
         }
     }
 
@@ -340,6 +376,15 @@ class HubSync {
             _nextAnnounceAt = now + kAnnounceMs - 150 + (now % 300);
         }
         _serviceRequests(now);
+        if (tutor()) {
+            _cardsIn.tick(now);
+            if (const uint16_t offer = _flowIn.tick(!_reqLeft, now)) {
+                HubCmd ask;
+                ask.kind = HubCmd::Kind::FlowAsk;
+                ask.b = offer;
+                forward(ask, 0, now);
+            }
+        }
         bool tutors = !tutor() && _ownSession && _tutorHeard(now);
         // Another main hub learns from the members which devices play here.
         bool rooms = !tutor() && _ownSession && otherMain(now);
@@ -347,6 +392,8 @@ class HubSync {
             // A tutor hub that comes (back) gets everything at once.
             _stSent = false;
             _txtSentHash = 0;
+            _flowOut.stop();
+            _cardsOut.stop();
         }
         if (!tutors && !rooms) {
             memset(_pageSent, 0, sizeof(_pageSent));
@@ -355,6 +402,8 @@ class HubSync {
         if (tutors) _sendState(v, now);
         _sendMembers(v, now);
         if (tutors) _sendText(v, now);
+        if (tutors) _sendFlow(v, now);
+        if (tutors) _sendCards(v, now);
     }
 
     // ── Main hub: requests ───────────────────────────────────────────────────
@@ -366,6 +415,10 @@ class HubSync {
             _qCount--;
             for (uint8_t i = 0; i < _qCount; i++) _q[i] = _q[i + 1];
             if (_roundBound(q.cmd.kind) && q.round != v.round) continue;
+            if (FlowIn::acts(q.cmd.kind)) {
+                // The next list tells the Tutor-Hub, whatever comes of it.
+                _flowOut.took(q.from, q.seq);
+            }
             c = q.cmd;
             c.tutor = true;
             return true;
@@ -376,8 +429,14 @@ class HubSync {
     // ── Tutor hub: actions ───────────────────────────────────────────────────
     // Sends c to the main hub followed (round: the round shown), repeated a
     // few times with one seq; false without a main hub in reach.
-    bool forward(const HubCmd& c, uint16_t round, uint32_t now) {
+    bool forward(const HubCmd& cmd, uint16_t round, uint32_t now) {
         if (!tutor() || !_mainHeard(now)) return false;
+        HubCmd c = cmd;
+        const bool flow = FlowIn::acts(c.kind);
+        if (flow && (!_mirror(now) || !_flowIn.act(c, now))) return false;
+        const bool card = c.kind == HubCmd::Kind::CardDo;
+        if (card && (!_mirror(now) || !_cardsIn.act(CardAct::parse(c.a, c.b, c.mac), now)))
+            return false;
         game::HubRequestMsg& m = _req;
         memset(&m, 0, sizeof(m));
         _head(m.s, game::HubSyncKind::Request);
@@ -388,6 +447,8 @@ class HubSync {
         m.a = c.a;
         m.b = c.b;
         memcpy(m.mac, c.mac, 6);
+        if (flow) _flowIn.sentAs(m.seq);
+        if (card) _cardsIn.sentAs(m.seq);
         _reqLeft = kRequestSends;
         _reqAt = now;
         _serviceRequests(now);
@@ -404,6 +465,7 @@ class HubSync {
         v.mainHeard = false;
         v.mainName[0] = 0;
         v.mainConsole = false;
+        v.mainEnded = false;
         v.otherMain = false;
         v.otherName[0] = 0;
         v.tutors = 0;
@@ -441,15 +503,23 @@ class HubSync {
         for (uint8_t i = 0; i < v.roomCount; i++)
             v.rooms[i].followed = memcmp(v.rooms[i].mac, m->mac, 6) == 0;
         if (!_mirror(now)) {
-            // Its own session never runs on a tutor hub: show none.
+            // Its own session never runs on a tutor hub: show none. The main
+            // hub still heard without a session: the one shown here ended.
             v.session = false;
+            v.mainEnded =
+                _stAt && _st.s.session && !m->session && memcmp(_st.s.hub, m->mac, 6) == 0;
             _markElsewhere(v, now);
             return;
         }
         _fillSession(v, now);
+        _flowIn.fill(v);
+        v.cards = v.console ? _cardsIn.shown() : nullptr;
+        v.cardsGen = _cardsIn.gen();
         _fillDevices(v);
         _markElsewhere(v, now);
         v.roundQ = _questionRound && _questionRound == v.round ? &_question : nullptr;
+        // A running Zufallsfrage with its text, as on the main hub.
+        if (v.quizAsking) v.quizQ = v.roundQ;
     }
 
     const Peer* peers() const { return _peers; }
@@ -467,6 +537,7 @@ class HubSync {
     struct Queued {
         HubCmd cmd;
         uint16_t round;
+        uint16_t from, seq;  // the Tutor-Hub (flowHub) and its seq
     };
     struct Seen {
         bool used;
@@ -508,6 +579,9 @@ class HubSync {
     uint8_t _txtPart = 0, _txtParts = 0;
     uint32_t _txtLastAt = 0;
     uint32_t _txtAllAt = 0;
+    FlowOut _flowOut;
+    CardsDesk* _desk = nullptr;
+    CardsOut _cardsOut;
     Queued _q[kQueue] = {};
     uint8_t _qCount = 0;
     Seen _seen[kPeers] = {};
@@ -530,6 +604,8 @@ class HubSync {
     game::HubRequestMsg _req{};
     uint8_t _reqLeft = 0;
     uint32_t _reqAt = 0;
+    FlowIn _flowIn;
+    CardsIn _cardsIn;
 
     template <typename T>
     static void _copy(T& out, const uint8_t* d, size_t len) {
@@ -613,6 +689,8 @@ class HubSync {
         _txtHash = 0;
         _reqLeft = 0;
         _qCount = 0;
+        _flowIn.clear();
+        _cardsIn.reset();
     }
 
     void _head(game::HubSyncHead& s, game::HubSyncKind kind) {
@@ -652,11 +730,13 @@ class HubSync {
             case HubCmd::Kind::RoundClose:
             case HubCmd::Kind::Correct:
             case HubCmd::Kind::Verdict:
+            case HubCmd::Kind::VerdictBack:
             case HubCmd::Kind::Next:
             case HubCmd::Kind::Back:
             case HubCmd::Kind::QuizNext:
             case HubCmd::Kind::PickStart:
             case HubCmd::Kind::CallOn:
+            case HubCmd::Kind::RoundClock:
                 return true;
             default:
                 return false;
@@ -689,6 +769,14 @@ class HubSync {
             _copyName(_callFrom, p && p->name[0] ? p->name : "Tutor-Hub");
             return;
         }
+        if ((HubCmd::Kind)m.cmd == HubCmd::Kind::FlowAsk) return _flowOut.ask(m.b);
+        if ((HubCmd::Kind)m.cmd == HubCmd::Kind::CardDo) {
+            // On to the client, which answers it.
+            if (_desk)
+                _desk->tap(CardAct::parse(m.a, m.b, m.mac), flowHub(m.s.hub), m.seq,
+                           p && p->name[0] ? p->name : "Tutor-Hub", now);
+            return;
+        }
         if (_qCount >= kQueue) return;
         Queued& q = _q[_qCount++];
         q.cmd = HubCmd{};
@@ -697,6 +785,29 @@ class HubSync {
         q.cmd.b = m.b;
         memcpy(q.cmd.mac, m.mac, 6);
         q.round = m.round;
+        q.from = flowHub(m.s.hub);
+        q.seq = m.seq;
+        if (FlowIn::acts(q.cmd.kind)) {
+            q.cmd.mac[1] = (uint8_t)q.from;
+            q.cmd.mac[2] = (uint8_t)(q.from >> 8);
+        }
+    }
+
+    // ── Ablauf (#593) ────────────────────────────────────────────────────────
+    void _sendFlow(const HubView& v, uint32_t now) {
+        uint8_t frame[game::kMaxFrameLen] = {};
+        const size_t len = _flowOut.next(flowOf(v), frame, now);
+        if (!len) return;
+        _head(*(game::HubSyncHead*)frame, game::HubSyncKind::Flow);
+        if (_io.sendDown && _io.sendDown(frame, len)) _flowOut.sent(now);
+    }
+    void _sendCards(const HubView& v, uint32_t now) {
+        if (!_desk) return;
+        uint8_t frame[game::kMaxFrameLen] = {};
+        const size_t len = _cardsOut.next(v.cards, *_desk, frame, now);
+        if (!len) return;
+        _head(*(game::HubSyncHead*)frame, game::HubSyncKind::Flow);
+        if (_io.sendDown && _io.sendDown(frame, len)) _cardsOut.sent(now);
     }
 
     // ── Rooms ────────────────────────────────────────────────────────────────
@@ -777,9 +888,7 @@ class HubSync {
 
     // ── Main hub: what its screen shows ─────────────────────────────────────
     static uint32_t _fnv(const void* p, size_t n, uint32_t h = 2166136261u) {
-        const uint8_t* b = (const uint8_t*)p;
-        for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
-        return h;
+        return flowFnv(p, n, h);
     }
 
     void _sendState(const HubView& v, uint32_t now) {
@@ -841,13 +950,32 @@ class HubSync {
                        game::kHubSet2Ready) |
                       (v.presenter.flowMore ? game::kHubSet2FlowMore : 0) |
                       ((v.presenter.offer << game::kHubSet2OfferShift) & game::kHubSet2Offer));
-        // What changes by itself (time) stays out of the comparison.
+        m.hold = game::holdByte(v.hold, v.allow);
+        m.pause = (uint8_t)((v.pauseBy & game::kHubPauseBy) | (v.paused ? game::kHubPause : 0) |
+                            (v.firstOnly ? game::kHubPauseFirstOnly : 0) |
+                            (v.direct ? game::kHubPauseGame : 0) |
+                            (((uint8_t)v.sharing << game::kHubShareShift) & game::kHubShare));
+        m.verdicts = packVerdicts(v.verdicts, m.orderCount);
+        m.clockWait = v.clockWait;
+        m.own = (uint8_t)((v.practice ? game::kHubRoundPractice : 0) |
+                          (v.readFirst ? game::kHubRoundReadFirst : 0) |
+                          (v.meetAsking ? game::kHubRoundMeet : 0));
+        // What changes by itself (time, the corrected rounds in turn) stays
+        // out of the comparison; a new correction goes at once.
         uint32_t hash = _fnv((const uint8_t*)&m + sizeof(game::HubSyncHead),
                              sizeof(m) - sizeof(game::HubSyncHead));
+        hash = _fnv(&v.fixGen, 1, hash);
+        // One frame when the round starts to close, the seconds run here.
+        const uint8_t closes = v.closesIn != 0;
+        hash = _fnv(&closes, 1, hash);
         bool changed = hash != _stHash || !_stSent;
         if (changed ? now - _stLastAt < kStateGapMs : now - _stLastAt < kStateEveryMs) return;
         m.sessionMs = v.sessionMs;
         m.remainingMs = v.remainingMs;
+        m.fixRound = v.fix.round;
+        m.fixRights = (uint8_t)(v.fix.rights | (v.fix.struck ? game::kHubFixStruck : 0));
+        m.fixVerdicts = v.fix.verdicts;
+        m.own |= v.closesIn & game::kHubRoundCloses;
         if (!_io.sendDown || !_io.sendDown((uint8_t*)&m, sizeof(m))) return;
         _stHash = hash;
         _stLastAt = now;
@@ -868,7 +996,9 @@ class HubSync {
                       (d.outdated ? game::kHubMbOutdated : 0) |
                       (d.charging ? game::kHubMbCharging : 0) |
                       (d.operates ? game::kHubMbOperator : 0));
-        e.outcome = (uint8_t)((d.outcome & game::kHubMbOutcome) | (d.kid ? game::kHubMbKid : 0));
+        e.outcome = (uint8_t)((d.outcome & game::kHubMbOutcome) |
+                              ((d.lage << game::kHubMbLageShift) & game::kHubMbLage) |
+                              (d.kid ? game::kHubMbKid : 0));
         // Anonymous devices go without name and figure, as on the main hub.
         e.avatar = d.anonymous ? 0 : d.avatar;
         e.battery = d.battery;
@@ -885,7 +1015,8 @@ class HubSync {
         if (now - _mbLastAt < kMembersGapMs) return;
         game::HubMember* all = _mbOut;
         uint8_t total = 0;
-        for (uint8_t i = 0; i < v.devCount && total < HubView::kMaxDevs; i++)
+        // The persons at shared buzzers last, by their numbers (game/Share.h).
+        for (uint8_t i = 0; i < v.players() && total < HubView::kMaxDevs; i++)
             if (v.dev[i].inSession) _member(v.dev[i], all[total++]);
         uint8_t pages =
             (uint8_t)((total + game::kHubMembersPerFrame - 1) / game::kHubMembersPerFrame);
@@ -918,28 +1049,10 @@ class HubSync {
         _mbLastAt = now;
     }
 
-    // The question as one text: category, question, answers 1-4, solution,
-    // each ended by kHubTextSep.
-    static size_t _textOf(const QuizQuestion& q, char* out, size_t cap) {
-        size_t n = 0;
-        auto put = [&](const char* s, size_t max) {
-            size_t l = strnlen(s, max);
-            if (n + l + 1 > cap) l = n + 1 < cap ? cap - n - 1 : 0;
-            memcpy(out + n, s, l);
-            n += l;
-            if (n < cap) out[n++] = game::kHubTextSep;
-        };
-        put(q.category, sizeof(q.category));
-        put(q.question, sizeof(q.question));
-        for (uint8_t i = 0; i < 4; i++) put(i < q.count ? q.answers[i] : "", sizeof(q.answers[i]));
-        put(q.solution, sizeof(q.solution));
-        return n;
-    }
-
     void _sendText(const HubView& v, uint32_t now) {
         if (!v.roundQ || !v.round) return;
         char text[sizeof(_txt)];
-        size_t len = _textOf(*v.roundQ, text, sizeof(text));
+        size_t len = FlowText::pack(*v.roundQ, text, sizeof(text));
         uint16_t hash = (uint16_t)(_fnv(text, len, v.round) & 0xFFFF);
         if (!hash) hash = 1;
         if (hash != _txtSentHash || v.round != _txtSentRound) {
@@ -993,34 +1106,10 @@ class HubSync {
         _txtCount = m.count;
         _txtCorrect = m.correct;
         if (_txtHave != (uint8_t)((1u << _txtPartsIn) - 1)) return;
-        _parseText();
-        _questionRound = _txtRound;
-    }
-
-    void _parseText() {
-        memset(&_question, 0, sizeof(_question));
-        char* fields[7] = {_question.category,   _question.question,   _question.answers[0],
-                           _question.answers[1], _question.answers[2], _question.answers[3],
-                           _question.solution};
-        const size_t caps[7] = {sizeof(_question.category),   sizeof(_question.question),
-                                sizeof(_question.answers[0]), sizeof(_question.answers[1]),
-                                sizeof(_question.answers[2]), sizeof(_question.answers[3]),
-                                sizeof(_question.solution)};
-        size_t total = (size_t)_txtPartsIn * game::kHubTextPart;
-        uint8_t f = 0;
-        size_t at = 0;
-        for (size_t i = 0; i < total && f < 7; i++) {
-            char c = _txt[i];
-            if (c == game::kHubTextSep) {
-                f++;
-                at = 0;
-                continue;
-            }
-            if (c == 0) break;
-            if (at + 1 < caps[f]) fields[f][at++] = c;
-        }
+        FlowText::parse(_txt, (size_t)_txtPartsIn * game::kHubTextPart, _question);
         _question.count = _txtCount > 4 ? 4 : _txtCount;
         _question.correct = _txtCorrect;
+        _questionRound = _txtRound;
     }
 
     void _fillSession(HubView& v, uint32_t now) {
@@ -1073,13 +1162,23 @@ class HubSync {
         v.valueCount = m.valueCount;
         v.orderCount = m.orderCount > HubView::kOrder ? HubView::kOrder : m.orderCount;
         for (uint8_t i = 0; i < v.orderCount; i++) v.order[i] = m.order[i];
+        unpackVerdicts(m.verdicts, v.verdicts);
+        // An older main hub reports only the winner.
+        if (!m.verdicts && v.verdictKnown)
+            for (uint8_t i = 0; i < v.orderCount; i++)
+                if (v.order[i] == v.winner) v.verdicts[i] = (uint8_t)Verdict::Right;
+        v.judged = m.verdicts != 0;
+        v.fix = HubView::RoundFix{};
+        v.fix.round = m.fixRound;
+        v.fix.rights = m.fixRights & 0x1F;
+        v.fix.struck = (m.fixRights & game::kHubFixStruck) != 0;
+        v.fix.verdicts = m.fixVerdicts;
         v.roundSeconds = m.roundSeconds;
         v.pick = (m.flags2 & game::kHubSt2Pick) != 0;
         v.pickCount = m.pickCount;
         v.pickCols = m.pickCols;
         v.picked = m.picked;
-        // The main hub's quiz mode shows as its round; the categories stay there.
-        v.quizOn = false;
+        // The main hub's quiz mode shows with its Ablauf (FlowIn::fill).
         v.quizAsking = (m.flags2 & game::kHubSt2Asking) != 0;
         v.operate = (uint8_t)((m.flags2 & game::kHubSt2Operate) >> game::kHubSt2OperateShift);
         v.operating = (m.flags2 & game::kHubSt2Operating) != 0;
@@ -1099,6 +1198,23 @@ class HubSync {
         v.lastQuiz = v.roundQuiz;
         v.lastMulti = v.multi;
         v.lastVotes = v.type == game::RoundType::Votes;
+        v.hold = (game::Hold)(m.hold & game::kHoldModeMask);
+        v.allow = (uint8_t)(m.hold >> 4);
+        v.paused = (m.pause & game::kHubPause) != 0;
+        v.pauseBy = v.paused ? (uint8_t)(m.pause & game::kHubPauseBy) : 0;
+        v.firstOnly = (m.pause & game::kHubPauseFirstOnly) != 0;
+        v.direct = (m.pause & game::kHubPauseGame) != 0;
+        const uint8_t sharing = (uint8_t)((m.pause & game::kHubShare) >> game::kHubShareShift);
+        v.sharing =
+            sharing < game::share::kModeCount ? (game::share::Mode)sharing : game::share::Mode::Off;
+        if (v.paused) v.remainingMs = m.remainingMs;
+        v.clockWait = m.clockWait;
+        v.practice = (m.own & game::kHubRoundPractice) != 0;
+        v.readFirst = (m.own & game::kHubRoundReadFirst) != 0;
+        v.meetAsking = (m.own & game::kHubRoundMeet) != 0;
+        const uint8_t closes = m.own & game::kHubRoundCloses;
+        // Down to 1; the main hub's next state closes the round.
+        v.closesIn = !closes ? 0 : since / 1000 >= closes ? 1 : (uint8_t)(closes - since / 1000);
         _fillPresenter(v, m);
     }
 
@@ -1118,6 +1234,9 @@ class HubSync {
         PresenterCtx& c = v.presenter;
         c = PresenterCtx{};
         const bool raise = v.roundPreset == (uint8_t)HubPreset::Raise;
+        c.paused = v.paused;
+        c.waits = v.clockWait != 0;
+        c.practice = v.practice;
         c.raise = raise;
         c.choice = v.type == game::RoundType::Choice && !raise;
         c.vote = c.choice && ((v.roundPreset < kHubPresetCount && !v.roundQuiz) || v.roundPoll);
@@ -1137,6 +1256,7 @@ class HubSync {
                   : resolved                       ? PresenterStage::Resolved
                                                    : PresenterStage::Closed;
         c.judge = race && c.stage == PresenterStage::Closed && v.winner;
+        c.judged = race && v.phase == game::Phase::Closed && v.judged;
     }
 
     void _fillDevices(HubView& v) {
@@ -1147,8 +1267,13 @@ class HubSync {
         memcpy(own, v.dev, sizeof(HubDev) * ownCount);
         v.devCount = 0;
         v.lowBattery = 0;
+        const bool shared = v.sharing != game::share::Mode::Off;
+        auto person = [&](const game::HubMember& e) {
+            return shared && game::share::isPerson(e.n) ? game::share::personOf(e.n) : 0;
+        };
         for (uint8_t k = 0; k < _mbTotal && v.devCount < HubView::kMaxDevs; k++) {
             const game::HubMember& e = _mb[k];
+            if (person(e)) continue;
             HubDev& d = v.dev[v.devCount++];
             const HubDev* heard = nullptr;
             for (uint8_t i = 0; i < ownCount && !heard; i++)
@@ -1177,11 +1302,13 @@ class HubSync {
             d.operates = (e.flags & game::kHubMbOperator) != 0;
             d.kid = (e.outcome & game::kHubMbKid) != 0;
             d.outcome = e.outcome & game::kHubMbOutcome;
+            d.lage = (uint8_t)((e.outcome & game::kHubMbLage) >> game::kHubMbLageShift);
             d.avatar = e.avatar;
             d.battery = e.battery;
             d.rssi = e.rssi;
             d.value = e.value;
             d.score = e.score;
+            d.people = d.person = 0;
             memset(d.name, 0, sizeof(d.name));
             memcpy(d.name, e.name, sizeof(e.name));
             if (HubView::batteryLow(d)) v.lowBattery++;
@@ -1198,6 +1325,25 @@ class HubSync {
         v.nearby = 0;
         for (uint8_t i = 0; i < v.devCount; i++)
             if (!v.dev[i].inSession && v.dev[i].state == HubDev::State::Nearby) v.nearby++;
+        // Buzzer teilen: the persons behind the devices, as on the main hub.
+        v.playCount = v.devCount;
+        for (uint8_t k = 0; k < _mbTotal && v.playCount < HubView::kMaxDevs; k++) {
+            const game::HubMember& e = _mb[k];
+            if (!person(e)) continue;
+            HubDev* at = nullptr;
+            for (uint8_t i = 0; i < v.devCount && !at; i++)
+                if (v.dev[i].inSession && v.dev[i].n == game::share::deviceOf(e.n)) at = &v.dev[i];
+            if (!at) continue;
+            HubDev& d = v.dev[v.playCount++];
+            if (at->people < person(e)) at->people = person(e);
+            d = *at;
+            d.n = e.n;
+            d.person = person(e);
+            d.answered = (e.flags & game::kHubMbAnswered) != 0;
+            d.outcome = e.outcome & game::kHubMbOutcome;
+            d.value = e.value;
+            d.score = e.score;
+        }
     }
 };
 

@@ -17,6 +17,7 @@ import { orientationFromGateway } from '../core/names.js';
 import { BOARD_CAPS, maskFromCaps } from '../core/caps.js';
 import { PICK_CAPS, PICK_KEYS, avatarView, cmdAvatar, cmdLooks, moveAvatar, pickError, pickKey, placeFrame, startPick } from './sim-pick.js';
 import { CAPS, clearScenes, cmdBeat, cmdCount, cmdDirect, cmdEffect, cmdHold, cmdLeds, cmdScene, cmdSound, cmdTilt, keyDirect, look, pressDirect, resetLook, showError } from './sim-scenes.js';
+import { answered, cmdShare, front, peopleKey, peopleOf, resetSeats, seatsOf, setShare, shareKey, shareLine } from './sim-share.js';
 
 const FW = 'b51d0001';
 const VERSION = '1.0.0-dev';
@@ -82,6 +83,11 @@ export class SimGateway extends Emitter {
     this.running = false;
     this.linked = false;
     this.session = null; // { id, channel, login, ending }
+    this.pausedAt = null; // since when the session pauses
+    this.pauseBy = null; // who started or ended it last
+    this.held = []; // crowd presses that wait for the end of the pause
+    this.share = 'off'; // Buzzer teilen (sim-share.js)
+    this.shareOffAt = null; // since when it is off again
     this.devices = [];
     this.round = null;
     this.avatars = new Map(); // number -> avatar (sim-pick.js)
@@ -151,6 +157,45 @@ export class SimGateway extends Emitter {
     return this.clock.now();
   }
 
+  // The round's clock: it stands still while the session pauses.
+  _roundNow() {
+    return this.pausedAt ?? this._now();
+  }
+
+  // ── Pause ────────────────────────────────────────────────────────────────
+  // The session pauses (Bridge::pause): by 'program', 'hub' or 'presenter',
+  // null when a new round ends it. A change without a command goes out as a
+  // line of its own. False without a session.
+  pause(on, by = 'hub', cmd = null) {
+    if (!this.session || this.session.ending) return false;
+    const changed = on !== (this.pausedAt !== null);
+    if (changed) {
+      this.pauseBy = by;
+      if (on) this.pausedAt = this._now();
+      else this._resume();
+    }
+    if (changed || cmd) this._pauseLine(cmd ?? { ns: 'game' });
+    return true;
+  }
+
+  _pauseLine(cmd) {
+    this._reply(cmd, 'pause', { on: this.pausedAt !== null, ...(this.pauseBy ? { by: this.pauseBy } : {}) });
+  }
+
+  _resume() {
+    const stood = this._now() - this.pausedAt;
+    this.pausedAt = null;
+    const r = this.round;
+    if (typeof r?.openAt === 'number' && r.closedAtMs === null) r.openAt += stood;
+    if (r) r.answerAt += stood;
+    for (const fn of this.held.splice(0)) this._later(fn, this._delay() / 2);
+  }
+
+  // Keys tried out in the pause answer nothing: a `live` line per change.
+  _live(d, keys) {
+    this._out({ ns: 'game', ev: 'live', n: d.n, keys, lage: d.belegung ?? d.lage, pose: d.lage });
+  }
+
   // ── Simulator controls ───────────────────────────────────────────────────
   // Adds buzzers. named: true (plays visibly, no choice made), false (chose
   // anonymous) or the share (0-1) of visible players. board and caps: what
@@ -180,6 +225,9 @@ export class SimGateway extends Emitter {
         board,
         caps: caps ?? BOARD_CAPS[board] ?? BOARD_CAPS.sim,
       };
+      // Who shares it (sim-share.js): the people, whose turn it is, who
+      // answered last, and the wait before the next one.
+      Object.assign(d, { people: 1, seats: [d], seat: 0, lastSeat: null, passing: null });
       this._clearValue(d);
       resetLook(d);
       this.devices.push(d);
@@ -240,6 +288,7 @@ export class SimGateway extends Emitter {
       else if (hold === 'waehlen') d.offer = lage;
     }
     this._deviceLine(d);
+    if (moved && this.pausedAt !== null && d.admitted && !d.lead && !d.direct) this._live(d, []);
     if (moved && d.direct) this._out({ ns: 'game', ev: 'sensor', n: d.n, lage });
     return true;
   }
@@ -266,7 +315,9 @@ export class SimGateway extends Emitter {
       chosen: d.chosen,
       lead: d.lead,
       orientation: orientationFromGateway(d.lage),
-      look: look(this, d),
+      look: look(this, front(this, d)),
+      people: peopleOf(this, d),
+      person: seatsOf(this, d).length > 1 ? d.seat + 1 : 1,
       volume: d.volume ?? 6,
       sound: d.sound ?? null,
       ...avatarView(this, d),
@@ -315,8 +366,12 @@ export class SimGateway extends Emitter {
       keyDirect(this, d, key, edge);
       return true;
     }
+    if (edge === 'up' && this.pausedAt !== null && d.admitted && !d.lead) {
+      this._live(d, Object.keys(d.downAt).filter((k) => KEY_NAMES.includes(k)));
+      return true;
+    }
     const r = this.round;
-    if (d.admitted && !d.lead && key === 'buzz' && r?.type === 'letgo') {
+    if (d.admitted && !d.lead && key === 'buzz' && r?.type === 'letgo' && this.pausedAt === null) {
       if (edge === 'down' ? d.value !== 1 : d.value === 1) this._letgo(d, r);
       return true;
     }
@@ -348,11 +403,26 @@ export class SimGateway extends Emitter {
       if (s.login && (key === 'buzz' || d.lead)) this._join(d);
       return true;
     }
-    // The lead device: a key held 1 s is a command, never the centre key
-    // nor a key the running round uses held; a short press plays like any
+    // The centre key of the lead device held 1 s starts and ends the pause,
+    // its big button ends it; every other key rests meanwhile.
+    if (d.lead && hold && key === 'enter') {
+      this.pause(this.pausedAt === null, 'presenter');
+      return true;
+    }
+    if (this.pausedAt !== null) {
+      if (d.lead && key === 'buzz') this.pause(false, 'presenter');
+      if (!d.lead) {
+        const edges = d.downAt?.[key] !== undefined;
+        this._live(d, edges ? Object.keys(d.downAt).filter((k) => KEY_NAMES.includes(k)) : [key]);
+        if (!edges) this.clock.setTimeout(() => this.pausedAt !== null && this._live(d, []), 150);
+      }
+      return true;
+    }
+    // The lead device: a key held 1 s is a command, except a key the
+    // running round uses held; a short press plays like any
     // device (its value lines carry teacher and arr 0, it counts nowhere).
     if (d.lead && hold) {
-      if (key !== 'enter' && !this._heldInRound(key)) this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: true });
+      if (!this._heldInRound(key)) this._out({ ns: 'game', ev: 'teacher', n: d.n, mac: d.mac, key, hold: true });
       return true;
     }
     // An open offer: enter takes the orientation and does nothing else.
@@ -378,7 +448,7 @@ export class SimGateway extends Emitter {
         d.named = key === 'up';
         d.chosen = true;
         this._deviceLine(d);
-      }
+      } else if (!d.lead) peopleKey(this, d, key);
       return true;
     }
     this._input(d, r, key);
@@ -441,6 +511,12 @@ export class SimGateway extends Emitter {
         if (!this.session) return this._error(c, 'no_session', 'no active session');
         this._reply(c, 'review', { on: c.on });
       },
+      pause: () => {
+        if (typeof c.on !== 'boolean') return this._error(c, 'bad_field', 'on must be a boolean', 'on');
+        if (c.hold !== undefined && (!HOLDS.includes(c.hold) || c.hold === 'fest')) return this._error(c, 'bad_field', 'hold must be frei, waehlen, auto, hochkant, quer or liegend', 'hold');
+        if (!this.pause(c.on, 'program', c)) this._error(c, 'no_session', 'no active session');
+      },
+      share: () => cmdShare(this, c),
       scene: () => cmdScene(this, c),
       effect: () => cmdEffect(this, c),
       sound: () => cmdSound(this, c),
@@ -454,7 +530,7 @@ export class SimGateway extends Emitter {
       looks: () => cmdLooks(this, c),
       role: () => this._cmdRole(c),
     }[c.cmd];
-    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, scene, effect, direct, leds, beat, hold, tilt, count, sound, avatar, looks, role');
+    if (!fn) return this._error(c, 'unknown_cmd', 'game commands: session, end, admit, release, round, number, answering, countdown, review, pause, share, scene, effect, direct, leds, beat, hold, tilt, count, sound, avatar, looks, role');
     fn();
   }
 
@@ -466,7 +542,7 @@ export class SimGateway extends Emitter {
       fw: FW,
       mac: '02:5a:00:00:00:00',
       proto: 2,
-      caps: ['lage2', 'latejoin', 'room', 'raise', 'role', 'multi', 'votes', ...CAPS, ...PICK_CAPS],
+      caps: ['lage2', 'latejoin', 'room', 'raise', 'role', 'multi', 'votes', 'pause', 'share', ...CAPS, ...PICK_CAPS],
       ver: VERSION,
       board: 'sim',
       hw: 0,
@@ -476,9 +552,13 @@ export class SimGateway extends Emitter {
     if (this.session && this.round) this._stateLine({}, false);
     for (const d of this.devices) if (d.admitted) this._deviceLine(d);
     this.tally.round = 0;
-    for (const d of this.devices) if (d.admitted && d.hasValue) this._valueLine(d, true);
+    for (const d of this._allSeats()) if (d.hasValue) this._valueLine(d, true);
     this._flushTally();
     this._fleetStatus();
+    if (this.session && !this.session.ending) {
+      this._pauseLine({ ns: 'game' });
+      shareLine(this, { ns: 'game' });
+    }
   }
 
   // ── config and fleet ─────────────────────────────────────────────────────
@@ -712,6 +792,7 @@ export class SimGateway extends Emitter {
     if (s && s.id !== c.session) return this._error(c, 'session_active', 'another session is running; end it first');
     const opening = c.login && !s?.login;
     if (!s) {
+      this.share = 'off';
       this.session = { id: c.session, channel: c.channel, login: c.login, ending: false, hidden, ask };
       this.round = null;
     } else {
@@ -729,11 +810,14 @@ export class SimGateway extends Emitter {
     if (!s || s.ending) return this._error(c, 'no_session', 'no active session');
     s.ending = true;
     s.login = false;
+    this.pausedAt = this.pauseBy = null;
+    this.held = [];
     this._cancelCrowd();
     this.clock.setTimeout(() => {
       this.session = null;
       this.round = null;
       this.sceneAll = null;
+      setShare(this, 'off');
       this.avatars.clear();
       this.roles.clear();
       for (const d of this.devices) {
@@ -823,6 +907,7 @@ export class SimGateway extends Emitter {
     if (role?.operator) line.operator = true;
     if (role?.kid) line.kid = true;
     if (this.avatars.has(d.n)) line.avatar = this.avatars.get(d.n);
+    if (this.share !== 'off' && !d.lead) line.people = peopleOf(this, d);
     this._out(line);
   }
 
@@ -878,6 +963,10 @@ export class SimGateway extends Emitter {
     let changed = false;
     if (!r || r.id !== c.round) {
       this._cancelCrowd();
+      // A new round ends the pause.
+      if (!idle && this.pausedAt !== null) this.pause(false, null);
+      // The first round ends the question for the number of people.
+      if (!idle && this.share === 'ask') setShare(this, 'on');
       this.round = {
         id: c.round, seq: 1, type: c.type, phase, fixed, keys: c.type === 'pick' ? PICK_KEYS : c.keys ?? {}, min: c.min, max: c.max,
         pick: c.type === 'pick' ? { count: c.count, cols: c.cols } : null,
@@ -946,12 +1035,12 @@ export class SimGateway extends Emitter {
 
   _enterPhase(r, phase, openInMs) {
     if (phase === 'open' && r.openAt === null) {
-      r.openAt = this._now() + openInMs;
+      r.openAt = this._roundNow() + openInMs;
       if (this.crowdCfg.on) this._crowdRound();
     }
     if (phase === 'closed') {
       this._cancelCrowd();
-      if (r.openAt !== null && r.closedAtMs === null) r.closedAtMs = this._now() - r.openAt;
+      if (r.openAt !== null && r.closedAtMs === null) r.closedAtMs = this._roundNow() - r.openAt;
     }
   }
 
@@ -962,7 +1051,7 @@ export class SimGateway extends Emitter {
     if (c.id !== undefined) o.id = c.id;
     Object.assign(o, {
       round: r.id, seq: r.seq, type: r.type, phase: r.type === 'idle' ? null : r.phase, changed,
-      sinceOpenMs: r.openAt !== null ? this._now() - r.openAt : null, closedAtMs: r.closedAtMs,
+      sinceOpenMs: r.openAt !== null ? this._roundNow() - r.openAt : null, closedAtMs: r.closedAtMs,
     });
     this._out(o);
   }
@@ -989,7 +1078,7 @@ export class SimGateway extends Emitter {
       return this._error(c, 'bad_field', 'ms must be 0 or 1000-60000', 'ms');
     r.answering = n;
     r.answerMs = n ? ms : 0;
-    r.answerAt = this._now();
+    r.answerAt = this._roundNow();
     r.seq++;
     this._reply(c, 'answering', { n: raw, ms: n ? ms : 0 });
     // Melden: the device called on puts its hand down.
@@ -1006,6 +1095,7 @@ export class SimGateway extends Emitter {
 
   // ── Buzzer input ─────────────────────────────────────────────────────────
   _clearValue(d) {
+    if (Object.hasOwn(d, 'seats')) resetSeats(this, d);
     d.hasValue = false;
     d.value = null;
     d.vseq = 0;
@@ -1037,6 +1127,15 @@ export class SimGateway extends Emitter {
 
   _input(d, r, key) {
     if (d.direct) return;
+    if (seatsOf(this, d, r).length > 1) {
+      if (this._openFor(d, r)) shareKey(this, d, r, key);
+      return;
+    }
+    this._answer(d, r, key);
+  }
+
+  // A key of buzzer d, or of a person at it, in round r.
+  _answer(d, r, key) {
     if (r.type === 'letgo') {
       if (key === 'buzz') this._letgo(d, r);
       return;
@@ -1163,6 +1262,11 @@ export class SimGateway extends Emitter {
     this._valueLine(d, false);
   }
 
+  // Every player: the admitted buzzers, with the people who share one.
+  _allSeats() {
+    return this.devices.filter((d) => d.admitted).flatMap((d) => seatsOf(this, d));
+  }
+
   _selfAnon(d) {
     return !d.named && !d.lead;
   }
@@ -1275,8 +1379,8 @@ export class SimGateway extends Emitter {
     const hi = r.type === 'choice' ? 5 : spread ? 4 : r.max;
     const counts = {};
     let answered = 0;
-    for (const d of this.devices) {
-      if (!d.admitted || !this._summed(d) || !d.hasValue || d.late || d.value === null) continue;
+    for (const d of this._allSeats()) {
+      if (!this._summed(d) || !d.hasValue || d.late || d.value === null) continue;
       if (spread) {
         d.value.forEach((n, i) => (counts[i + 1] = (counts[i + 1] ?? 0) + n));
         answered++;
@@ -1303,10 +1407,11 @@ export class SimGateway extends Emitter {
   _cancelCrowd() {
     for (const t of this.crowdTimers) this.clock.clearTimeout(t);
     this.crowdTimers = [];
+    this.held = [];
   }
 
   _later(fn, ms) {
-    this.crowdTimers.push(this.clock.setTimeout(fn, ms));
+    this.crowdTimers.push(this.clock.setTimeout(() => (this.pausedAt === null ? fn() : this.held.push(fn)), ms));
   }
 
   _delay() {
@@ -1326,47 +1431,59 @@ export class SimGateway extends Emitter {
     const r = this.round;
     if (!r || r.type === 'idle') return;
     const start = Math.max(0, (r.openAt ?? this._now()) - this._now());
-    for (const d of this.devices) {
-      if (!d.admitted || d.lead || d.direct) continue;
-      const press = (key) => this._input(d, r, key);
-      if (r.type === 'votes') {
-        // Random votes on the round's answers, one after the other.
-        const keys = Object.keys(r.keys).filter((k) => DIRS.includes(k));
-        let at = start + this._delay();
-        for (let i = 0; i < r.votes; i++) {
-          const key = keys[Math.floor(this.random() * keys.length)];
-          this._later(() => press(key), at);
-          at += 200 + Math.floor(this.random() * 800);
-        }
-      } else if (r.type === 'choice' || (r.input && r.input.mode !== 'counter' && r.type !== 'move')) {
-        const keys = Object.keys(r.input?.values ?? r.keys).filter((k) => r.input || SLOT_OF_KEY[k]);
-        if (keys.length) this._later(() => press(keys[Math.floor(this.random() * keys.length)]), start + this._delay());
-      } else if (r.type === 'scale' && r.tilt) {
-        const lo = r.min ?? 1;
-        const hi = r.max ?? 10;
-        this._later(() => this._report(d, r, lo + Math.floor(this.random() * (hi - lo + 1))), start + this._delay());
-      } else if (r.type === 'letgo') {
-        if (d.value !== 1) this._later(() => press('buzz'), 0);
-        this._later(() => press('buzz'), start + this._delay());
-      } else if (r.type === 'scale') {
-        const steps = 1 + Math.floor(this.random() * 6);
-        const dir = this.random() < 0.5 ? (r.input?.up ?? 'up') : (r.input?.down ?? 'down');
-        const confirm = r.input ? r.input.confirm : r.confirm && 'enter';
-        const at = start + this._delay();
-        for (let i = 0; i < steps; i++) this._later(() => press(dir), at + i * 120);
-        if (confirm) this._later(() => press(confirm), at + steps * 120 + 300);
-      } else if (r.type === 'race') {
-        if (this.random() < 0.8) this._later(() => press('buzz'), start + this._delay());
-      } else if (r.type === 'move' || r.type === 'pick') {
-        let at = start + this._delay() / 4;
-        for (let i = 0; i < 6; i++) {
-          const key = DIRS[Math.floor(this.random() * 4)];
-          this._later(() => press(key), at);
-          at += 300 + Math.floor(this.random() * 1200);
-        }
-        // A pick round: Enter takes the avatar under the frame.
-        if (r.type === 'pick') this._later(() => press('enter'), at);
+    for (const buzzer of this.devices) {
+      if (!buzzer.admitted || buzzer.lead || buzzer.direct) continue;
+      // The people at a shared buzzer one after the other.
+      const seats = seatsOf(this, buzzer, r);
+      seats.forEach((d, i) => this._crowdPlayer(r, d, start + (i && i * this._delay()), seats.length > 1 ? () => answered(this, buzzer, r, i) : null));
+    }
+  }
+
+  // The presses of player d from start on; then: after each of them.
+  _crowdPlayer(r, d, start, then) {
+    const press = (key) => {
+      if (!then) return this._input(d, r, key);
+      if (!this._openFor(d, r)) return;
+      this._answer(d, r, key);
+      then();
+    };
+    if (r.type === 'votes') {
+      // Random votes on the round's answers, one after the other.
+      const keys = Object.keys(r.keys).filter((k) => DIRS.includes(k));
+      let at = start + this._delay();
+      for (let i = 0; i < r.votes; i++) {
+        const key = keys[Math.floor(this.random() * keys.length)];
+        this._later(() => press(key), at);
+        at += 200 + Math.floor(this.random() * 800);
       }
+    } else if (r.type === 'choice' || (r.input && r.input.mode !== 'counter' && r.type !== 'move')) {
+      const keys = Object.keys(r.input?.values ?? r.keys).filter((k) => r.input || SLOT_OF_KEY[k]);
+      if (keys.length) this._later(() => press(keys[Math.floor(this.random() * keys.length)]), start + this._delay());
+    } else if (r.type === 'scale' && r.tilt) {
+      const lo = r.min ?? 1;
+      const hi = r.max ?? 10;
+      this._later(() => this._report(d, r, lo + Math.floor(this.random() * (hi - lo + 1))), start + this._delay());
+    } else if (r.type === 'letgo') {
+      if (d.value !== 1) this._later(() => press('buzz'), 0);
+      this._later(() => press('buzz'), start + this._delay());
+    } else if (r.type === 'scale') {
+      const steps = 1 + Math.floor(this.random() * 6);
+      const dir = this.random() < 0.5 ? (r.input?.up ?? 'up') : (r.input?.down ?? 'down');
+      const confirm = r.input ? r.input.confirm : r.confirm && 'enter';
+      const at = start + this._delay();
+      for (let i = 0; i < steps; i++) this._later(() => press(dir), at + i * 120);
+      if (confirm) this._later(() => press(confirm), at + steps * 120 + 300);
+    } else if (r.type === 'race') {
+      if (this.random() < 0.8) this._later(() => press('buzz'), start + this._delay());
+    } else if (r.type === 'move' || r.type === 'pick') {
+      let at = start + this._delay() / 4;
+      for (let i = 0; i < 6; i++) {
+        const key = DIRS[Math.floor(this.random() * 4)];
+        this._later(() => press(key), at);
+        at += 300 + Math.floor(this.random() * 1200);
+      }
+      // A pick round: Enter takes the avatar under the frame.
+      if (r.type === 'pick') this._later(() => press('enter'), at);
     }
   }
 }

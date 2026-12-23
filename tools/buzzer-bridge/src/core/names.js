@@ -21,6 +21,11 @@ export const ORIENTATIONS = Object.values(ORIENTATION);
 export const orientationFromGateway = (l) => (ORIENTATION[l] ?? null);
 export const orientationToGateway = (o) => ORIENTATION_TO_GATEWAY[o];
 
+// What a device does while nobody presses a key: its rest state
+// (provisional, LightWitch #601).
+export const REST_STATES = ['still', 'restless', 'held', 'carried', 'face-down'];
+export const restFromGateway = (r) => (REST_STATES.includes(r) ? r : null);
+
 // Round field hold: which orientation the key mapping follows. choose offers
 // a new orientation (the center key takes it); upright, sideways and flat set
 // it for everyone at once.

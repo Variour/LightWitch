@@ -9,7 +9,7 @@
 // Arduino dependency, so the state machines and frames build on the host.
 namespace fleet {
 
-// The device's own colours (Timo, 2026-11-09, `config look`): one colour
+// The device's own colours (owner, 2026-11-09, `config look`): one colour
 // per score column LED, from LED1 (index 0) to the USB-C end. count is
 // kLookLeds, or 0 without own colours.
 static constexpr uint8_t kLookLeds = 24;
@@ -36,9 +36,9 @@ enum class Target : uint8_t { Store = 0, Event = 1 };
 static constexpr const char* kTargetNames[] = {"store", "event"};
 // The names of Op 0-kOpLast in `fleet op` (0 has none).
 static constexpr const char* kOpNames[] = {
-    "",       "update",     "charge", "off",  "ap",     "brightness", "identify", "light",
-    "role",   "anonymous",  "lage",   "park", "reboot", "info",       "join",     "pair",
-    "volume", "autoupdate", "equip",  "save", "move",   "forget",     "vibration"};
+    "",       "update",     "charge", "off",  "ap",     "brightness", "identify",  "light",
+    "role",   "anonymous",  "lage",   "park", "reboot", "info",       "join",      "pair",
+    "volume", "autoupdate", "equip",  "save", "move",   "forget",     "vibration", "trace"};
 
 // Progress of a fleet update. Installing: the image is written, the device
 // restarts.
@@ -65,6 +65,21 @@ static constexpr const char* kUpdateErrorNames[] = {
     "lookup_failed", "no_file", "download_failed", "rolled_back", "restarted"};
 static constexpr uint8_t kUpdateErrorCount =
     sizeof(kUpdateErrorNames) / sizeof(kUpdateErrorNames[0]);
+
+// How the device's last try to join a stored WiFi network ended (LightWitch
+// #585). A new list starts at Unknown.
+enum class WifiState : uint8_t {
+    Unknown = 0,  // not tried yet
+    Connected = 1,
+    NotFound = 2,  // no stored network heard
+    Refused = 3,   // heard, but it did not let the device in: wrong password
+    // Heard on 5 GHz only. For devices whose radio can look there; the
+    // firmware does not report it yet.
+    Only5Ghz = 4,
+};
+static constexpr const char* kWifiStateNames[] = {"unknown", "connected", "not_found", "refused",
+                                                  "only_5ghz"};
+static constexpr uint8_t kWifiStateCount = sizeof(kWifiStateNames) / sizeof(kWifiStateNames[0]);
 
 // What the update result display shows (FleetRender.h): a new firmware runs
 // (after its restart), the requested build ran already, or the update failed.

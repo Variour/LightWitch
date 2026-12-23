@@ -34,10 +34,19 @@ enum class PresenterDo : uint8_t {
     Change,     // resolved: that answer right instead, the right one again takes it back
     RateRight,  // Schnellrunde: the one asked is right (Ja)
     RateWrong,  // Schnellrunde: the one asked is wrong (Nein), the next fastest's turn
+    RateBack,   // Schnellrunde: the last Urteil goes, its player is asked again (#589)
     // With a console the held keys are the console's (usb-link.md,
     // "Presenter-Buzzer"); the hub leaves the presses alone.
     Next,  // the console's next step
     Back,  // the console's step back
+    // Pause (owner, 2026-12-21): Mitte held for 1 s starts and ends it, with
+    // and without a console, Buzz ends it; the bridge acts on both
+    // (Bridge::_pauseKey).
+    Pause,
+    Resume,  // Weiter after the pause
+    // "Zeit starten" (owner, 2026-12-21): the open round's time waits until
+    // the question was read aloud.
+    StartTime,
 };
 
 enum class PresenterStage : uint8_t { Ready, Open, Closed, Resolved };
@@ -61,11 +70,15 @@ struct PresenterCtx {
     // A Quizfrage with mehrere richtige (owner, 2026-12-19): each direction
     // turns its answer on and off; closed, Buzz resolves with the marks.
     bool multi = false;
-    bool marked = false;   // answers marked right (game::marksResolve), not resolved yet
-    bool catalog = false;  // the Zufallsfrage asked from the catalog
-    bool pending = false;  // the round waits to start
-    bool judge = false;    // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
-    uint16_t keyMask = 0;  // the round's answer keys (game::Key bits)
+    bool marked = false;    // answers marked right (game::marksResolve), not resolved yet
+    bool catalog = false;   // the Zufallsfrage asked from the catalog
+    bool pending = false;   // the round waits to start
+    bool judge = false;     // Schnellrunde, closed: someone to rate ("Ist Wal richtig?")
+    bool judged = false;    // Schnellrunde: an Urteil was given
+    uint16_t keyMask = 0;   // the round's answer keys (game::Key bits)
+    bool paused = false;    // the session pauses: only Buzz acts, it ends the pause
+    bool waits = false;     // open: the time waits for "Zeit starten"
+    bool practice = false;  // the Proberunde: Buzz goes on to the first round
 };
 
 inline uint16_t presenterKeyBit(game::Key k) { return (uint16_t)(1u << (uint8_t)k); }
@@ -78,10 +91,13 @@ inline bool presenterDirection(game::Key k) {
 // A short press of key k without a console.
 inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
     using game::Key;
+    if (c.paused) return k == Key::Buzz ? PresenterDo::Resume : PresenterDo::None;
     const bool dir = presenterDirection(k);
     // A right answer exists: a choice that is no Abstimmung (owner,
     // 2026-12-17), on one of the round's answer keys.
     const bool answer = dir && c.choice && !c.vote && (c.keyMask & presenterKeyBit(k));
+    if (c.practice && c.stage != PresenterStage::Ready)
+        return k == Key::Buzz ? PresenterDo::Weiter : PresenterDo::None;
     switch (c.stage) {
         case PresenterStage::Ready:
             if (k == Key::Buzz)
@@ -91,12 +107,16 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             if (!c.flowMore) return PresenterDo::None;
             return k == Key::Right ? PresenterDo::PlanSkip : PresenterDo::PlanBack;
         case PresenterStage::Open:
+            // The time first, as the hub's amber button; then Buzz closes.
+            if (k == Key::Buzz && c.waits && !c.pending) return PresenterDo::StartTime;
             // Melden: Buzz calls on the next hand, Mitte ends it as "Beenden".
             if (k == Key::Buzz) return c.raise ? PresenterDo::CallOn : PresenterDo::Close;
             if (k == Key::Enter) return c.raise ? PresenterDo::Close : PresenterDo::Withdraw;
             return answer && !c.catalog && !c.pending ? PresenterDo::Mark : PresenterDo::None;
         case PresenterStage::Closed:
-            if (k == Key::Enter) return PresenterDo::Reopen;
+            // Mitte goes one step back: a Schnellrunde's last Urteil, then
+            // the round opens again.
+            if (k == Key::Enter) return c.judged ? PresenterDo::RateBack : PresenterDo::Reopen;
             // Schnellrunde (owner, 2026-12-18): Oben Ja, Unten Nein, as the
             // hub's buttons; the hub has no amber button then.
             if (c.judge)
@@ -113,7 +133,7 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
             return answer ? PresenterDo::SetRight : PresenterDo::None;
         case PresenterStage::Resolved:
             if (k == Key::Buzz) return PresenterDo::Weiter;
-            if (k == Key::Enter) return PresenterDo::Unresolve;
+            if (k == Key::Enter) return c.judged ? PresenterDo::RateBack : PresenterDo::Unresolve;
             return answer ? PresenterDo::Change : PresenterDo::None;
     }
     return PresenterDo::None;
@@ -122,9 +142,10 @@ inline PresenterDo presenterDo(const PresenterCtx& c, game::Key k) {
 // A key held for 1 s with the console connected (usb-link.md,
 // "Presenter-Buzzer"; the console's _teacherKey): an answer key of a closed
 // choice marks it right and resolves, Buzz calls on the next hand in Melden
-// and closes an open round, Right and Left step the console.
+// and closes an open round, Right and Left step the console, Mitte pauses.
 inline PresenterDo presenterHoldDo(const PresenterCtx& c, game::Key k) {
     using game::Key;
+    if (c.paused) return PresenterDo::None;
     if (presenterDirection(k) && c.stage == PresenterStage::Closed && c.choice && !c.vote &&
         (c.keyMask & presenterKeyBit(k)))
         return c.multi ? PresenterDo::Mark : PresenterDo::SetRight;
@@ -134,7 +155,7 @@ inline PresenterDo presenterHoldDo(const PresenterCtx& c, game::Key k) {
     }
     if (k == Key::Right) return PresenterDo::Next;
     if (k == Key::Left) return PresenterDo::Back;
-    return PresenterDo::None;
+    return k == Key::Enter ? PresenterDo::Pause : PresenterDo::None;
 }
 
 // One entry of the Presenter-Zeile: the keys (game::Key bits) that do the

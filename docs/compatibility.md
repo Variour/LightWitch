@@ -30,7 +30,7 @@ Rules:
 | Quiz frames | module `quiz` 1.0, `proto` 2 inside | `proto` exact match. |
 | Fleet frames | module `fleet` 1.0, `proto` 1 inside | `proto` exact match. |
 | Mesh routing frames | part of core 1, `ver` 1 | `ver` exact match. |
-| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw` | Fields are only added. Receivers ignore unknown fields. |
+| USB link | `hello` with `spaces`, `caps`, `fw`, `proto`, `ver`, `board`, `hw`; the program's own with `client`, `mode`, `time`, `caps`, `needs` | Fields are only added. Receivers ignore unknown fields. |
 | Buzzer API | `v1` in the WebSocket path | [Buzzer API](buzzer-api/README.md). Fields are only added. |
 
 ## Release files
@@ -45,6 +45,14 @@ name never changes.
 | `buzzerboard-rev2` | `firmware-esp32c6.bin` |
 | `hub-c5-lcd35` | `firmware-esp32c5-hub.bin` |
 | `hub-s3-lcd35` | `firmware-esp32s3-hub.bin` |
+
+Further files under fixed names, in every release and PR release:
+
+| File | Content |
+|---|---|
+| `littlefs.bin` | web interface for all boards. The file `/version` in it holds the version it belongs to; a device with another version loads the image again |
+| `version.txt` | the release's version in one line, `1.0.1` or `1.0.1-pr.500.812`; devices read it to look for updates |
+| `firmware-<env>.elf.gz` | for the four boards above: turns the addresses of a crash into source lines ([Technical log](techlog.md#crashes)). Devices do not load it |
 
 ## Boards
 
@@ -96,8 +104,8 @@ also send presses, so a game that does not read travel uses them like
 
 `caps` in the USB link `hello` names link features of the gateway firmware.
 They are not hardware capabilities. Every gateway of release 1.0 names the
-words without a mark; only hubs name `hub`, `settings` and `poll`, so
-clients check those three. A feature added after 1.0 gets a new word here.
+words without a mark; only hubs name `hub`, `settings`, `poll`,
+`corrections`, `mark` and `fit`, so clients check those. A feature added after 1.0 gets a new word here.
 
 | Word | Meaning | PR |
 |---|---|---|
@@ -115,9 +123,14 @@ clients check those three. A feature added after 1.0 gets a new word here.
 | `raise` | Melden rounds and `game help` lines | #615 |
 | `role` | `game role` and the device line's `operator` and `kid` (#573) | #612 |
 | `poll` | hubs only: `hub round` with `poll`, the console's Abstimmung | #641 |
+| `corrections` | hubs only: `hub correct` and `hub strike` for an earlier round of the session (after 1.0) | #589 |
+| `mark` | hubs only: `hub mark`, a program's marker in the technical log (after 1.0) | #604 |
+| `fit` | hubs only: the hub reads `caps` and `needs` of the program's `link hello` and says on its screen which part is older ([usb-link.md](usb-link.md#which-part-is-older), after 1.0) | |
 | `count` | `game count` and the event `count`: counting in direct mode | #646 |
 | `multi` | `correct` of a `choice` as a list: several right answers | |
 | `votes` | `votes` rounds: each player puts 2-6 votes on the answers (Stimmen verteilen) | #648 |
+| `pause` | `game pause` and its line: one pause for the session (since 2026-12-21, after 1.0; a client asks for it before the command) | |
+| `share` | `game share`, its line and `people` in `device` lines: several people share a buzzer ([shared-buzzers.md](shared-buzzers.md); since 2026-12-21, after 1.0; a client asks for it before the command) | |
 
 ## Radio frame types
 
@@ -166,6 +179,8 @@ A new type of the buzzer family: add it here and in `core::moduleOfType`
 | 66 | `HubSync` | hub | #541 | quiz |
 | 67 | `QuizPalette` | quiz | #609 | quiz |
 | 68 | `QuizKeyColors` | quiz | #645 | quiz |
+| 69 | `FleetTrace`, after 1.0 (#602) | fleet | | |
+| 70 | `FleetAside`, after 1.0 (#594, #595), [layout](#fleetaside) | fleet | | |
 
 Conflicts to resolve before merging: #463 (`LightOverride`) uses 37 and
 #515 (`TorchFlame`) uses 46. Both need a free number from this table.
@@ -194,7 +209,123 @@ knows.
 A frame grows only at its end, from release 1.0 on. Receivers read a
 shorter frame of an earlier release with the added fields zero; the minimum
 length stays the length before the addition. List every addition here,
-with frame, field, bytes, minimum length and PR. None so far.
+with frame, field, bytes, minimum length and PR.
+
+| Frame | Field | Bytes | Minimum | PR |
+|---|---|---|---|---|
+| 44 `FleetStatus` | `wifiTag`: the WiFi list the device stores. 0 none, 1-127 one typed in (a checksum of the names, never of a password), 128-255 the `tag` of a list from a hub ([protocol.md](protocol.md), "WiFi list for every device") | 1 | 36 | #585 |
+| 44 `FleetStatus` | `wifiState`: how its last try to join ended. 0 not tried with this list, 1 connected, 2 no stored network found, 3 refused, 4 found on 5 GHz only (kept free, no firmware reports it yet) | 1 | 36 | #585 |
+| 44 `FleetStatus` | `diag` ([radio counters and rest state](techlog.md#radio-counters)), behind `wifiState` | 4 | 36 | #601, #602 |
+| 52 `MeshFleetUp` | the same three, as part of the `FleetStatus` | 6 | 46 | #585, #601, #602 |
+| 40 `QuizStatus` | `diag` | 4 | 63 | #601, #602 |
+| 66 `HubSync` state | `hold` and `pause`, for the Pausenblatt of a Tutor-Hub | 142-143 | 142 | |
+| 66 `HubSync` state | `clockWait` (the seconds the open round's time runs once "Zeit starten" starts it, 0 = it does not wait) and `own` (bits 0-2 the seconds until the round closes by itself, 0 = it does not; bit 3 the Proberunde, bit 4 the setting "nach dem Vorlesen", bit 5 a Kennenlernfrage) | 151-152, now 153 | 142 | owner, 2026-12-21 |
+| 66 `HubSync` state | `verdicts` (the Urteile of the running Schnellrunde, 2 bits per place of its order), `fixRound` (the earlier round corrected last, 0 = none), `fixRights` (its right answers, bit 7: struck), `fixVerdicts` (its Urteile) | 144-150 | 142 | #589 |
+
+A parent with an older firmware passes a `FleetStatus` on without the added
+fields. The hub then keeps the last values it heard from the device.
+
+`diag` is `state` (bits 0-3 the rest state, 0 unknown, 1 still, 2 restless,
+3 held, 4 carried, 5 face down; bit 7: the fields are reported), `switches`
+(parent changes, 8 bits) and `failed` (sends without an ACK, 16 bits); both
+counters run on past their end.
+
+### FleetAside
+
+Buzzers without a session ([room-games.md](room-games.md)). One type with
+two layouts: `kind` below 16 comes from the hub and goes down, from 16 on
+from a buzzer and goes up. A device with an older firmware passes both on
+and ignores them itself; the hub deals only to buzzers that answered.
+
+From the hub, 16 bytes and 7 per entry (up to 28):
+
+| Field | Bytes | |
+|---|---|---|
+| `type`, `proto` | 2 | 70, 1 |
+| `kind` | 1 | 1 set, 2 pick (Feedback is set up), 3 ask |
+| `mode` | 1 | 0 end, 1 Feedback, 2 call, 3 groups, 4 Farben-Crash, 5 over; pick: the colour of the next press, 255 = all taken |
+| `id` | 2 | the run, not 0 |
+| `rev` | 1 | counts up with each deal |
+| `count` | 1 | entries |
+| `leftS`, `total` | 4 | Farben-Crash: seconds left, Treffer so far |
+| `start` | 4 | Feedback: its start (UTC), 0 = unknown |
+| entries | 7 each | MAC and value: the colour counted (0 red, 1 yellow, 2 green, 3 all on the keys), the group from 1, or the colour in Farben-Crash with bit 7 for a bump that counted |
+
+From a buzzer, 34 bytes:
+
+| Field | Bytes | |
+|---|---|---|
+| `type`, `proto` | 2 | 70, 1 |
+| `kind` | 1 | 16 report, 17 picked, 18 bump |
+| `mode` | 1 | the mode it is in |
+| `mac` | 6 | the buzzer |
+| `id`, `value` | 3 | as above |
+| `flags` | 1 | bit 0: the last counts, the buzzer is normal again |
+| `counts` | 6 | presses red, yellow, green since the start |
+| `start` | 4 | as above |
+| `seq`, `ageMs` | 3 | bump: running number and age of the shock |
+| `peer`, `rssi` | 7 | bump: the strongest buzzer of the same colour heard around the shock |
+### HubSync kinds
+
+`kind` of a `HubSync` frame (type 66), `HubSyncKind` in
+`src/game/GameFrames.h`. A hub leaves a kind it does not know. From kind 6 on
+a device passes later kinds on in the mesh; a device of 1.0 passes on 1-5.
+
+| Kind | Name | Direction | PR |
+|---|---|---|---|
+| 1 | announce | every hub | #541 |
+| 2 | state | main hub | #541 |
+| 3 | members | main hub | #541 |
+| 4 | text: the question of the running round | main hub | #541 |
+| 5 | action | Tutor-Hub to main hub | #541 |
+| 6 | Ablauf: of the main hub's own session, or of the client on its cable | main hub | #593 |
+
+Kind 6 has a `part` behind the head:
+
+| Part | Content | Bytes | Sent |
+|---|---|---|---|
+| 0 | the whole list: 5 bytes per card (id, step, settings, the hub that changed it last), up to 24 cards, the last action taken from up to four Tutor-Hubs, the Kategorie and level, `offer` as the name of the question offered next | 48-168 | three times after a change, then every 6 s |
+| 1 | one word: the name of the Kategorie or the category of the question offered next | up to 74 | once after a change, then every 12 s |
+| 2 | a part of the text of the question offered next | up to 205 | after `FlowAsk` only |
+| 3 | the client's Ablauf: its order with a hash of each card, list and text, the last action answered for up to four Tutor-Hubs; further entries are `each` bytes apart | 52-88 | six times after a change, at first 0.5 s apart, then ever later; after that every 5 s |
+| 4 | the content of some cards: 12 bytes, title and line each | up to 206 | as part 3, after that every 9 s |
+| 5 | a part of a list to choose from, all parts with the hash of the list | up to 206 | as part 4 |
+| 6 | the title, `undo` and `why`, or for one Tutor-Hub why the client refused its action | up to 206 | as part 4; the reason four times |
+| 7 | a part of the text of a card, `offer` its key | up to 205 | four times after `CardDo` `open` only |
+
+A main hub sends parts 0-2 in its own session, parts 3-7 while a client leads
+one, and both only while it hears a Tutor-Hub. A
+Tutor-Hub that has not received it leaves the Ablauf to the main hub, as
+with a main hub of 1.0.
+
+### Actions of a Tutor-Hub
+
+`cmd` of a `HubSync` action is a value of `HubCmd::Kind`
+(`src/display/HubView.h`), numbered in the order of that list. A main hub
+drops a value it does not know. New values go behind the last one below 128
+and into this table; 80 is the next free one.
+
+| Value | Name | Travels to the main hub | PR |
+|---|---|---|---|
+| 0-70 | up to `PlanEdit`, as in 1.0 | see `HubSync::forwards` | |
+| 55 | `QuizSkip` (`b`: the `offer` it means) | yes, once the main hub sent its Ablauf | #593 |
+| 65-67, 70 | `PlanAdd`, `PlanMove`, `PlanGo`, `PlanEdit` (`mac[0]`: the id of the card, for `PlanAdd` the card it goes before; 0 = none) | yes, once the main hub sent its Ablauf | #593 |
+| 71 | `Pause` | yes | |
+| 72 | `Share` | yes | #664 |
+| 73 | `VerdictBack` | yes | #589 |
+| 74 | `PastCorrect` | yes | #589 |
+| 75 | `PastVerdict` | yes | #589 |
+| 76 | `PastStrike` | yes | #589 |
+| 77 | `RoundClock` (`a`: 0 "Zeit starten", 1 "Offen lassen") | yes | owner, 2026-12-21 |
+| 78 | `FlowAsk` (`b`: the `offer` it means): send the text of the Zufallsfrage offered next | yes, once the main hub sent its Ablauf | #593 |
+| 79 | `CardDo` (`a`: `CardDo` in `src/display/HubCards.h`, `b`: the place in the list or 0xFFFF, `mac[0]`: the card, `mac[1]`: what to add, `mac[2]`: the card it goes behind, `mac[3]`: 1 = `mac[2]` counts): a tap on the client's Ablauf | yes, once the main hub sent the client's Ablauf | #593 |
+| 128-255 | a hub's own, such as its WLAN, its SD card, from 160 the Proberunde and the Kennenlernfragen, 176 `MoveTake` (Buzzer eines anderen Hubs) and from 200 Feedback and the games [without a session](room-games.md) | no | |
+
+`RoundSet` (63) has a field 4: the time starts nach dem Vorlesen (1) or
+sofort (0). A main hub without it leaves its setting as it is.
+
+`HubPreset` 7 is the Skala 0 bis 10 (#587). A main hub of 1.0 does not
+start it for a Tutor-Hub.
 
 ### QuizRaw event kinds
 
@@ -236,7 +367,10 @@ The list after the entries of `QuizLocal` (type 61): `type`, `len`, value.
 | 0 | `raise`: a race round is [Melden](hub.md#melden); the echo carries each device's place in line, 1 = next | #615 |
 | 1-2 | `tones`: [Töne](sound.md#game-sounds) of the session, 0 Alle, 1 Nur Sieger:innen, 2 Aus (3 reads as Alle) | |
 | 3 | `multi`: a closed `choice` with several right answers; `correct` is a mask, bit v − 1 for the answer value v | |
-| 4-7 | free | |
+| 4 | `pause`: the session [pauses](hub.md#pause); the round's clock stands still, the device locks its keys and reports them with `QuizLive` | |
+| 5 | `share`: several people may share a buzzer ([shared-buzzers.md](shared-buzzers.md)) | |
+| 6 | `shareAsk`: the players set the number of people at their buzzer | |
+| 7 | free | |
 
 ### QuizState round types
 
@@ -302,8 +436,9 @@ it; the bridge in `tools/buzzer-bridge` does the same.
 | 18 | `equip` | #522 |
 | 19 | `save` | #544 |
 | 20 | `move` (join from another session of the network) | #565 |
-| 21 | `forget` (give up the network key, listed devices only) | #565 |
+| 21 | `forget` (give up the network key and the WiFi list from the hub, listed devices only) | #565, #585 |
 | 22 | `vibration` (the vibration level 0-3, devices with the driver) | #658 |
+| 23 | `trace` (send the [event memory](protocol.md#event-memory), listed devices only), after 1.0 | #602 |
 
 ## Core 1 modules
 
@@ -338,9 +473,21 @@ below.
 | 7 | `pairConfirm` |
 | 8 | `pairKey` |
 | 9 | `hub` |
-| 10-49 | free |
+| 10 | `rekey` (#586) |
+| 11 | `wifi` (#585) |
+| 12 | `move` (a buzzer comes to another hub, its first byte `ask`, `seek` or `take`; #586), after 1.0 |
+| 13-49 | free |
 | 50-53 | mesh tree, types 50-53 above |
 | 54-255 | free |
+
+`flags` of `hub` (kind 9):
+
+| Bit | Meaning |
+|---|---|
+| 0 | `channel` is the hub's WiFi channel |
+| 1 | the hub has a network key |
+| 2 | the hub takes in buzzers of other hubs by a tap (#586), after 1.0 |
+| 3-7 | free |
 
 ### Sizes in 1.0
 
@@ -354,4 +501,4 @@ A sealed body holds 226 bytes. The limits that follow from it:
 | `QuizLooks` | 29 looks, 222 bytes |
 | `QuizSound` | 207 bytes of targets and steps, 226 bytes in all |
 | `QuizLeds` | 35 pixels: 21 column and 8 ring places, the dot, 5 keys (owner, 2026-11-14), 121 bytes |
-| `QuizState` scale | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14) |
+| `QuizState` scale | `scaleLook` and a spare byte, at most 41 values, own colours in `QuizPalette` (owner, 2026-11-14); `scaleLook` bit 3 marks the middle value, a device without it shows the scale as before (owner, 2026-12-21) |

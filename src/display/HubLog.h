@@ -6,7 +6,10 @@
 
 #include "../logging/Logger.h"
 #include "../timesync/TimeSync.h"
+#include "HubEnd.h"
 #include "HubGroups.h"
+#include "HubLogBook.h"
+#include "HubStore.h"
 #include "HubView.h"
 
 namespace display {
@@ -25,9 +28,10 @@ class HubLog {
    public:
     using FsFn = fs::FS* (*)();
 
-    void begin(FsFn fs, const HubGroups* groups) {
+    void begin(FsFn fs, const HubGroups* groups, HubLogBook* book) {
         _fs = fs;
         _groups = groups;
+        _book = book;
         Preferences p;
         if (!p.begin(kNvs, true)) return;
         _seq = p.getUShort("seq", 0);
@@ -80,6 +84,30 @@ class HubLog {
             }
         }
         _trackRound(v, now);
+        _writeFixes(now, false);
+    }
+
+    // An earlier round of the session was corrected (HubGame, #589): a row
+    // of its own, from the round's last one. v names the players.
+    void correct(const PastRound& r, LogFix::What what, HubSrc src, const HubView& v) {
+        if (!_on || !_book) return;
+        if (_fixCount == kFixes) {
+            Logger::w("[log] correction of round %u not written", _fixes[0].no);
+            _dropFix();
+        }
+        Fix& f = _fixes[_fixCount++];
+        f = {};
+        f.no = r.no;
+        f.what = what;
+        f.rights = r.rights;
+        f.src = _srcName((uint8_t)src, v.mode);
+        _clock(f.changed, sizeof(f.changed), millis());
+        if (what != LogFix::What::Result) return;
+        Race race = {};
+        for (uint8_t i = 0; i < r.orderCount; i++)
+            _addRace(race, v.byNumber(r.order[i]), r.order[i], r.verdict[i]);
+        _decide(race);
+        _raceResult(race, f.result, sizeof(f.result));
     }
 
     // A row of the session could not be written (no card, card full or
@@ -104,16 +132,102 @@ class HubLog {
             _newName(*fs, millis());
             _save(millis());
         }
-        snprintf(out, len, "%s/%s/gespielt.txt", _dir, _name);
+        store::sessionFile(_dir, _name, store::kPlayed, out, len);
         HubGroups::makeDirs(*fs, out);
         return true;
     }
 
+    // The running session's protokoll.csv, false while it has none.
+    bool logPath(char* out, size_t len) const {
+        if (!_on || !_name[0]) return false;
+        store::sessionFile(_dir, _name, store::kLog, out, len);
+        return true;
+    }
+
+    // The counts of the Feedback-Buzzers (docs/room-games.md) as an entry of
+    // their own among the sessions of the picked group: "2026-12-06 1432
+    // Feedback, 14 Rückmeldungen", also beside a running session. start: UTC,
+    // 0 = unknown. False: not on the card.
+    bool feedback(uint32_t start, const uint16_t counts[3], uint8_t colors) {
+        fs::FS* fs = _fs ? _fs() : nullptr;
+        if (!fs) return false;
+        char head[24], name[80], dir[sizeof(_dir)], path[sizeof(dir) + sizeof(name) + 16];
+        const uint32_t sum = (uint32_t)counts[0] + counts[1] + counts[2];
+        const bool clock = _clockKnown();
+        const uint32_t end = clock ? (uint32_t)time(nullptr) : 0;
+        if (!start) start = end;
+        if (start) {
+            const time_t t = (time_t)start;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            strftime(head, sizeof(head), "%Y-%m-%d %H%M", &tm);
+        } else {
+            snprintf(head, sizeof(head), "Ohne Datum %04u", ++_seq);
+            Preferences p;
+            if (p.begin(kNvs, false)) {
+                p.putUShort("seq", _seq);
+                p.end();
+            }
+        }
+        const size_t len =
+            (size_t)snprintf(name, sizeof(name), "%s Feedback, %lu %s", head, (unsigned long)sum,
+                             sum == 1 ? "Rückmeldung" : "Rückmeldungen");
+        HubGroups::dirOf(_groups ? _groups->current() : "", dir, sizeof(dir));
+        strlcat(dir, "/sitzungen", sizeof(dir));
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        for (uint8_t n = 2; fs->exists(path) && n < 100; n++) {
+            snprintf(name + len, sizeof(name) - len, " (%u)", n);
+            snprintf(path, sizeof(path), "%s/%s", dir, name);
+        }
+        store::sessionFile(dir, name, store::kLog, path, sizeof(path));
+        HubGroups::makeDirs(*fs, path);
+        char buf[16] = "";
+        if (clock) {
+            struct tm t;
+            TimeSync::getLocalTime(t);
+            strftime(buf, sizeof(buf), "%H:%M:%S", &t);
+        }
+        _len = 0;
+        _line[0] = 0;
+        _raw("\xEF\xBB\xBF");
+        _raw(kLogHead);
+        _len += feedbackRow(_line + _len, sizeof(_line) - _len, buf, end > start ? end - start : 0,
+                            counts, colors);
+        File f = fs->open(path, FILE_WRITE);
+        if (!f) {
+            Logger::w("[log] %s not writable", path);
+            return false;
+        }
+        const size_t wrote = f.write((const uint8_t*)_line, _len);
+        f.close();
+        if (wrote != _len) {
+            // Nothing half written stays: the next try makes it anew.
+            fs->remove(path);
+            Logger::w("[log] %s: short write", path);
+            return false;
+        }
+        Logger::i("[log] feedback saved: %s", name);
+        return true;
+    }
+
+    // The session that ended last, for "Sitzung beendet" (HubEnd).
+    const LogEnd& ended() const { return _ended; }
+
    private:
     static constexpr const char* kNvs = "hublog";
     static constexpr uint32_t kSettleMs = 60000;  // closed without a result: write
-    static constexpr uint8_t kRace = 4;
+    static constexpr uint8_t kRace = HubView::kOrder;
+    static constexpr uint8_t kNames = 4;        // Melden: the players called on in a row
     static constexpr uint32_t kRetryMs = 5000;  // after a failed write
+
+    // Players of a race, the fastest first, with their Verdict.
+    struct Race {
+        char name[kRace][28];
+        uint16_t no[kRace];
+        uint8_t verdict[kRace];
+        uint8_t count;
+        bool decided;  // somebody was right, everybody wrong, or nobody pressed
+    };
 
     struct Rec {
         uint16_t id;  // round id, 0 = none
@@ -132,25 +246,18 @@ class HubLog {
         uint32_t closedAt;
         uint32_t atS;   // seconds into the session when it opened
         char clock[9];  // "HH:MM:SS" when it opened, "" = no clock
-        // Race: the candidates in turn, with their verdict (0 open, 1 right,
-        // 2 wrong); the arrivals for a race without verdicts.
-        char raceName[kRace][28];
-        uint16_t raceNo[kRace];
-        uint8_t raceVerdict[kRace];
-        uint8_t raceCount;
-        char firstNames[3][28];
-        uint8_t firstCount;
-        // Melden (owner, 2026-12-15): hands raised, the ones called on in
-        // raceName with how long they waited, and the line last seen.
+        // Schnellrunde: the arrivals; Melden (owner, 2026-12-15): hands
+        // raised, the ones called on in race with how long they waited, and
+        // the line last seen.
+        Race race;
         bool raise;
         uint16_t hands;
-        uint16_t callWaitS[kRace];
+        uint16_t callWaitS[kNames];
         uint16_t calls;
         uint16_t lastCalled;
         uint16_t line[HubView::kOrder];
         uint16_t lineWaitS[HubView::kOrder];
         uint8_t lineCount;
-        bool decided;
         bool written;
         uint32_t writtenSig;
         bool hasQ;
@@ -159,8 +266,22 @@ class HubLog {
         uint8_t mode;  // HubMode of the session
     };
 
+    // A correction of an earlier round, until its row is on the card.
+    struct Fix {
+        uint16_t no;
+        LogFix::What what;
+        uint8_t rights;
+        const char* src;
+        char changed[9];
+        char result[300];
+    };
+    static constexpr uint8_t kFixes = 6;
+
     FsFn _fs = nullptr;
     const HubGroups* _groups = nullptr;
+    HubLogBook* _book = nullptr;
+    Fix _fixes[kFixes] = {};
+    uint8_t _fixCount = 0;
     char _dir[96] = "/sitzungen";  // the level's session folders
     uint16_t _groupGen = 0;        // HubGroups::generation() _dir follows
     bool _on = false;
@@ -182,6 +303,8 @@ class HubLog {
     bool _failed = false;   // failed()
     bool _remount = false;  // takeRemount()
     uint32_t _failedAt = 0;
+    bool _resumed = false;  // the hub restarted in the session
+    LogEnd _ended;
     Rec _rec = {};
     char _line[2400];
     // Ergebnis and Richtig of the row being written, and of the round's
@@ -203,9 +326,11 @@ class HubLog {
         _startMs = now;
         _clockCheckAt = now;
         _rec = {};
+        _fixCount = 0;
         _failed = false;
         _groupGen = _groups ? _groups->generation() : 0;
-        if (v.sessionId == _storedSession) {
+        _resumed = v.sessionId == _storedSession;
+        if (_resumed) {
             // The same session after a restart: same file, counts go on.
             Logger::i("[log] session %u continues in %s", v.sessionId, _name);
             return;
@@ -228,7 +353,16 @@ class HubLog {
 
     void _endSession(uint32_t now) {
         _finishRound(now);
+        _writeFixes(now, true);
         _rename();
+        _ended = LogEnd{};
+        _ended.seconds = _elapsedS(now);
+        _ended.members = _members;
+        _ended.rounds = _rounds;
+        _ended.failed = _failed;
+        _ended.resumed = _resumed;
+        HubGroups::levelOf(_dir, _ended.level, sizeof(_ended.level));
+        strlcpy(_ended.name, _name, sizeof(_ended.name));
         _on = false;
         _storedSession = 0;
         Preferences p;
@@ -260,7 +394,8 @@ class HubLog {
 
     // ── Rounds ───────────────────────────────────────────────────────────────
     void _trackRound(const HubView& v, uint32_t now) {
-        bool live = v.type != game::RoundType::Idle && v.round != 0;
+        // The Proberunde counts nowhere.
+        bool live = v.type != game::RoundType::Idle && v.round != 0 && !v.practice;
         if (!live || v.round != _rec.id) {
             // A round taken back while open counts nowhere.
             if (_rec.id && _rec.id == v.withdrawn) _rec = {};
@@ -293,7 +428,7 @@ class HubLog {
         if (!closed) return;
         if (r.type == game::RoundType::Race && !r.raise) _trackRace(v);
         bool result = (r.type == game::RoundType::Choice && r.rights) ||
-                      (r.type == game::RoundType::Race && r.decided) ||
+                      (r.type == game::RoundType::Race && r.race.decided) ||
                       r.type == game::RoundType::Scale || r.type == game::RoundType::Votes;
         if (result || (!r.written && now - r.closedAt >= kSettleMs)) _writeIfChanged(now);
     }
@@ -333,32 +468,35 @@ class HubLog {
             snprintf(out, len, "Gerät %u", n);
     }
 
+    static void _addRace(Race& r, const HubDev* d, uint16_t n, uint8_t verdict) {
+        if (r.count == kRace) return;
+        r.no[r.count] = n;
+        r.verdict[r.count] = verdict;
+        _who(d, n, r.name[r.count++], sizeof(r.name[0]));
+    }
+
+    static void _decide(Race& r) {
+        uint8_t open = 0;
+        r.decided = false;
+        for (uint8_t i = 0; i < r.count; i++) {
+            if (r.verdict[i] == (uint8_t)Verdict::Right) r.decided = true;
+            if (r.verdict[i] == (uint8_t)Verdict::Open) open++;
+        }
+        if (!open) r.decided = true;
+    }
+
     void _trackRace(const HubView& v) {
-        Rec& r = _rec;
-        for (uint8_t i = r.firstCount; i < v.orderCount && r.firstCount < 3; i++)
-            _who(v.byNumber(v.order[i]), v.order[i], r.firstNames[r.firstCount++],
-                 sizeof(r.firstNames[0]));
-        uint8_t last = r.raceCount ? (uint8_t)(r.raceCount - 1) : 0xFF;
-        if (v.winner && (last == 0xFF || r.raceNo[last] != v.winner)) {
-            // A new candidate: the one before was rated wrong.
-            if (last != 0xFF && !r.raceVerdict[last]) r.raceVerdict[last] = 2;
-            if (r.raceCount < kRace) {
-                uint8_t k = r.raceCount++;
-                r.raceNo[k] = v.winner;
-                _who(v.byNumber(v.winner), v.winner, r.raceName[k], sizeof(r.raceName[0]));
-                last = k;
-            }
+        const Race was = _rec.race;
+        Race& r = _rec.race;
+        r.count = 0;
+        for (uint8_t i = 0; i < v.orderCount; i++) {
+            const HubDev* d = v.byNumber(v.order[i]);
+            _addRace(r, d, v.order[i], v.verdicts[i]);
+            // A device that left the session keeps the name it had.
+            for (uint8_t k = 0; !d && k < was.count; k++)
+                if (was.no[k] == v.order[i]) memcpy(r.name[i], was.name[k], sizeof(r.name[0]));
         }
-        if (v.verdictKnown && last != 0xFF && r.raceNo[last] == v.winner) {
-            r.raceVerdict[last] = 1;
-            r.decided = true;
-        }
-        if (!v.winner && v.orderCount && last != 0xFF) {
-            // Every candidate rated wrong.
-            if (!r.raceVerdict[last]) r.raceVerdict[last] = 2;
-            r.decided = true;
-        }
-        if (!v.orderCount) r.decided = true;  // nobody pressed
+        _decide(r);
     }
 
     // Melden: a hand new in the line counts, a device called on goes in the
@@ -372,10 +510,9 @@ class HubLog {
         }
         if (v.answering && v.answering != r.lastCalled) {
             r.calls++;
-            if (r.raceCount < kRace) {
-                uint8_t k = r.raceCount++;
-                r.raceNo[k] = v.answering;
-                _who(v.byNumber(v.answering), v.answering, r.raceName[k], sizeof(r.raceName[0]));
+            if (r.race.count < kNames) {
+                uint8_t k = r.race.count;
+                _addRace(r.race, v.byNumber(v.answering), v.answering, 0);
                 r.callWaitS[k] = 0;
                 for (uint8_t j = 0; j < r.lineCount; j++)
                     if (r.line[j] == v.answering) r.callWaitS[k] = r.lineWaitS[j];
@@ -389,11 +526,14 @@ class HubLog {
 
     uint32_t _sig() const {
         const Rec& r = _rec;
-        uint32_t s = r.correct | (uint32_t)r.answered << 8 | (uint32_t)r.decided << 24;
+        // An Auswahl's result is its rights: whether the buzzers show it
+        // changes nothing in the row.
+        const uint8_t correct = r.type == game::RoundType::Choice ? 0 : r.correct;
+        uint32_t s = correct | (uint32_t)r.answered << 8 | (uint32_t)r.race.decided << 24;
         s = s * 31 + r.rights;
         s = s * 31 + r.hands;
         s = s * 31 + r.calls;
-        for (uint8_t i = 0; i < r.raceCount; i++) s = s * 31 + r.raceVerdict[i] + 1;
+        for (uint8_t i = 0; i < r.race.count; i++) s = s * 31 + r.race.verdict[i] + 1;
         return s;
     }
 
@@ -432,22 +572,8 @@ class HubLog {
         _line[_len] = 0;
     }
 
-    // One field: quoted when it holds the separator, a quote or a line break.
     void _field(const char* s, bool last = false) {
-        bool quote = strpbrk(s, ";\"\r\n") != nullptr;
-        if (quote) _raw("\"");
-        for (const char* p = s; *p && _len < sizeof(_line) - 4; p++) {
-            if (*p == '"') _raw("\"");
-            char c[2] = {*p == '\r' || *p == '\n' ? ' ' : *p, 0};
-            _raw(c);
-        }
-        if (quote) _raw("\"");
-        _raw(last ? "\r\n" : ";");
-    }
-
-    static const char* _dirName(uint8_t value) {
-        static const char* const kNames[6] = {"", "Hoch", "Rechts", "Runter", "Links", "Mitte"};
-        return value <= 5 ? kNames[value] : "";
+        _len = logField(_line, sizeof(_line), _len, s, last);
     }
 
     static uint8_t _keys(uint16_t keyMask, uint8_t* values) {
@@ -506,7 +632,7 @@ class HubLog {
                 uint8_t n = _keys(r.keyMask, values);
                 uint32_t cast = 0;
                 for (uint8_t i = 0; i < n; i++) {
-                    add("%s%s %u", i ? " | " : "", _dirName(values[i]), r.counts[values[i]]);
+                    add("%s%s %u", i ? " | " : "", logAnswer(values[i]), r.counts[values[i]]);
                     cast += r.counts[values[i]];
                 }
                 // Stimmen verteilen: the votes cast of all there were.
@@ -536,32 +662,13 @@ class HubLog {
                         return;
                     }
                     add(r.hands == 1 ? "%u Meldung" : "%u Meldungen", r.hands);
-                    for (uint8_t i = 0; i < r.raceCount; i++)
-                        add("%s%s nach %u s", i ? ", " : ", drangenommen: ", r.raceName[i],
+                    for (uint8_t i = 0; i < r.race.count; i++)
+                        add("%s%s nach %u s", i ? ", " : ", drangenommen: ", r.race.name[i],
                             r.callWaitS[i]);
-                    if (r.calls > r.raceCount) add(" und %u weitere", r.calls - r.raceCount);
+                    if (r.calls > r.race.count) add(" und %u weitere", r.calls - r.race.count);
                     return;
                 }
-                if (!r.firstCount && !r.raceCount) {
-                    add("%s", "niemand gedrückt");
-                    return;
-                }
-                bool rated = false;
-                for (uint8_t i = 0; i < r.raceCount; i++)
-                    if (r.raceVerdict[i]) rated = true;
-                if (rated) {
-                    for (uint8_t i = 0; i < r.raceCount; i++) {
-                        if (!r.raceVerdict[i]) continue;
-                        add("%s%s %s", i ? ", " : "", r.raceName[i],
-                            r.raceVerdict[i] == 1 ? "richtig" : "falsch");
-                    }
-                    if (r.decided && r.raceVerdict[r.raceCount - 1] == 2)
-                        add("%s", ", niemand richtig");
-                    return;
-                }
-                add("Schnellste: %s", r.firstCount ? r.firstNames[0] : r.raceName[0]);
-                for (uint8_t i = 1; i < r.firstCount; i++)
-                    add("%s%s", i == 1 ? ", dann " : ", ", r.firstNames[i]);
+                _raceResult(r.race, out, len);
                 return;
             }
             default:
@@ -570,23 +677,85 @@ class HubLog {
         }
     }
 
+    // "Wal (3) falsch, Löwe (2) richtig", without verdicts the fastest.
+    static void _raceResult(const Race& r, char* out, size_t len) {
+        size_t at = 0;
+        out[0] = 0;
+        auto add = [&](const char* fmt, auto... a) {
+            if (at < len) at += snprintf(out + at, len - at, fmt, a...);
+        };
+        if (!r.count) {
+            add("%s", "niemand gedrückt");
+            return;
+        }
+        uint8_t rated = 0;
+        bool right = false;
+        for (uint8_t i = 0; i < r.count; i++) {
+            if (r.verdict[i] == (uint8_t)Verdict::Open) continue;
+            const bool ok = r.verdict[i] == (uint8_t)Verdict::Right;
+            right = right || ok;
+            add("%s%s %s", rated ? ", " : "", r.name[i], ok ? "richtig" : "falsch");
+            rated++;
+        }
+        if (rated) {
+            if (r.decided && !right) add("%s", ", niemand richtig");
+            return;
+        }
+        add("Schnellste: %s", r.name[0]);
+        for (uint8_t i = 1; i < r.count && i < 3; i++)
+            add("%s%s", i == 1 ? ", dann " : ", ", r.name[i]);
+    }
+
+    // The time as the column Geändert has it: the clock, else the minute of
+    // the session.
+    void _clock(char* out, size_t len, uint32_t now) const {
+        struct tm t;
+        const uint32_t s = _elapsedS(now);
+        if (TimeSync::getLocalTime(t))
+            strftime(out, len, "%H:%M:%S", &t);
+        else
+            snprintf(out, len, "%lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
+    }
+
+    // Writes the corrections waiting; last: the session ends, no other try.
+    void _writeFixes(uint32_t now, bool last) {
+        while (_fixCount) {
+            if (_failed && !last && now - _failedAt < kRetryMs) return;
+            fs::FS* fs = _fs ? _fs() : nullptr;
+            HubLogBook::Done done = HubLogBook::Done::Failed;
+            const Fix& f = _fixes[0];
+            if (fs && _name[0]) {
+                char path[sizeof(_name) + sizeof(_dir) + 16];
+                snprintf(path, sizeof(path), "%s/%s/protokoll.csv", _dir, _name);
+                done = _book->fix(*fs, path, f.no,
+                                  LogFix{f.what, f.rights, f.result, f.changed, f.src});
+            } else if (!_name[0]) {
+                done = HubLogBook::Done::No;  // no round of the session is on the card
+            }
+            if (done == HubLogBook::Done::Failed) {
+                if (fs && !_failed) _remount = true;
+                _failed = true;
+                _failedAt = now;
+                if (!last) return;
+            } else if (done == HubLogBook::Done::Written) {
+                _failed = false;
+            }
+            _dropFix();
+        }
+    }
+    void _dropFix() {
+        _fixCount--;
+        for (uint8_t i = 0; i < _fixCount; i++) _fixes[i] = _fixes[i + 1];
+    }
+
     // Eintrag, Geändert, Vorher, Quelle (#589, docs/glossary.md
     // "Corrections"): the first row of a round is "Runde", every later one a
     // "Korrektur" with its time and the value it replaces.
     void _correction(uint32_t now) {
         const Rec& r = _rec;
-        char buf[24];
-        _field(r.written ? "Korrektur" : "Runde");
-        buf[0] = 0;
-        if (r.written) {
-            struct tm t;
-            uint32_t s = _elapsedS(now);
-            if (TimeSync::getLocalTime(t))
-                strftime(buf, sizeof(buf), "%H:%M:%S", &t);
-            else
-                snprintf(buf, sizeof(buf), "%lu:%02lu", (unsigned long)(s / 60),
-                         (unsigned long)(s % 60));
-        }
+        char buf[24] = "";
+        _field(r.written ? kLogFixed : kLogRound);
+        if (r.written) _clock(buf, sizeof(buf), now);
         _field(buf);
         const char* was = "";
         if (r.written && _wroteKnown) {
@@ -617,7 +786,7 @@ class HubLog {
         if (!fs) return false;
         if (!_name[0]) _newName(*fs, now);
         char path[sizeof(_name) + sizeof(_dir) + 16];
-        snprintf(path, sizeof(path), "%s/%s/protokoll.csv", _dir, _name);
+        store::sessionFile(_dir, _name, store::kLog, path, sizeof(path));
         HubGroups::makeDirs(*fs, path);
         bool fresh = !fs->exists(path);
         File f = fs->open(path, FILE_APPEND);
@@ -629,10 +798,7 @@ class HubLog {
         _line[0] = 0;
         if (fresh) {
             _raw("\xEF\xBB\xBF");  // UTF-8 mark for spreadsheet programs
-            _raw(
-                "Uhrzeit;Minute;Runde;Art;Anonym;Anwesend;Abgegeben;Ergebnis;Richtig;"
-                "Richtig (Anzahl);Katalog-ID;Kategorie;Frage;Antworten;Lösung;Eintrag;"
-                "Geändert;Vorher;Quelle\r\n");
+            _raw(kLogHead);
         }
         const Rec& r = _rec;
         char buf[400];
@@ -661,14 +827,14 @@ class HubLog {
             if (!(rights & (1u << (value - 1)))) continue;
             rightCount += r.counts[value];
             rat += snprintf(_curRight + rat, rat < sizeof(_curRight) ? sizeof(_curRight) - rat : 0,
-                            "%s%s", rat ? "+" : "", _dirName(value));
+                            "%s%s", rat ? "+" : "", logAnswer(value));
         }
         if (game::maskCount(rights) == 1 && r.hasQ) {
             bool multi = false;
             const uint8_t value = game::correctOfMask(rights, multi);
             for (uint8_t k = 1; k <= r.q.count; k++)
                 if (quizSlot(r.q.count, k) == value)
-                    snprintf(_curRight, sizeof(_curRight), "%s: %s", _dirName(value),
+                    snprintf(_curRight, sizeof(_curRight), "%s: %s", logAnswer(value),
                              r.q.answers[k - 1]);
         }
         _field(_curRight);
@@ -683,9 +849,14 @@ class HubLog {
             _field(r.q.question);
             size_t at = 0;
             buf[0] = 0;
-            for (uint8_t k = 1; k <= r.q.count && at < sizeof(buf); k++)
-                at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
-                               _dirName(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
+            // A Kennenlernfrage on a Skala: its poles.
+            if (r.type == game::RoundType::Scale && r.q.count == 2)
+                snprintf(buf, sizeof(buf), "%u: %s | %u: %s", r.min, r.q.answers[0], r.max,
+                         r.q.answers[1]);
+            else
+                for (uint8_t k = 1; k <= r.q.count && at < sizeof(buf); k++)
+                    at += snprintf(buf + at, sizeof(buf) - at, "%s%s: %s", k > 1 ? " | " : "",
+                                   logAnswer(quizSlot(r.q.count, k)), r.q.answers[k - 1]);
             _field(buf);
             _field(r.q.solution);
         } else {

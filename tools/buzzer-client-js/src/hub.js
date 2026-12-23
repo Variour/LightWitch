@@ -16,7 +16,7 @@ const OPEN = 1;
  * @property {number} api
  * @property {string} bridge
  * @property {object} gateway as in `bridge.status`: `{connected, simulated, port, firmware, version, board, mac, stats, control, detail}`
- * @property {object} session as in `session.state`: `{active, id, login, channel, anonymity, ask, admission, review, fleet, color}`
+ * @property {object} session as in `session.state`: `{active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, shared, fleet, color}`
  * @property {Array<object>} players sorted by number
  * @property {object|null} round round data of the running round
  * @property {object|null} tally the running round's last `round.tally`
@@ -179,13 +179,21 @@ export class Hub {
   /**
    * Changes the running session (`session.set`): `{login: false}` closes
    * login, `{ask: true}` asks every player to choose name (Up) or anonymous
-   * (Down), `{anonymity}` applies from the next round on.
+   * (Down), `{anonymity}` applies from the next round on, `{paused: true}`
+   * pauses the session (gateway feature `pause`): the round stands still and
+   * no key answers until `{paused: false}`, a new round, or an end at the
+   * hub or the lead device; `session.state` says so (`paused`, `pausedBy`).
+   * `{shared: 'ask'}` lets the people at a buzzer set how many share it
+   * (gateway feature `share`); each of them is a player.
    * @param {object} fields
    * @param {boolean} [fields.login]
    * @param {'auto'|'manual'} [fields.admission]
    * @param {'hidden'|'secret'} [fields.anonymity]
    * @param {boolean} [fields.ask]
    * @param {boolean} [fields.review] the answer review on the buzzers between rounds
+   * @param {boolean} [fields.paused]
+   * @param {'off'|'ask'|'on'} [fields.shared]
+   * @param {string} [fields.hold] with `paused: true`: how the application's game is held, for the hub's screen
    * @returns {Promise<object>} the session as in `session.state`
    */
   setSession(fields = {}) {
@@ -355,6 +363,41 @@ export class Hub {
     return this.startRound({ ...options, preset: 'pick', count, cols });
   }
 
+  /**
+   * Corrects the right answers of an earlier round of the session
+   * (`round.correct`); `round.reveal()` does it for the running one.
+   * @param {number} round its id
+   * @param {number|string|Array<number|string>|null} correct as for `round.reveal()`; null for none
+   * @returns {Promise<{round: number, correct: number|number[]|null, struck: boolean}>}
+   */
+  correctRound(round, correct) {
+    return this.cmd('round.correct', { round, correct });
+  }
+
+  /**
+   * Corrects the verdict on one player of an earlier buzz round
+   * (`round.correct`). One player wins a round: a new `right` leaves the
+   * winner before without a verdict.
+   * @param {number} round its id
+   * @param {number} player number or pseudonym of a player who pressed
+   * @param {'right'|'wrong'|null} verdict null takes the verdict back
+   * @returns {Promise<{round: number, verdicts: Array<{player: number, verdict: string}>, struck: boolean}>}
+   */
+  correctVerdict(round, player, verdict) {
+    return this.cmd('round.correct', { round, player, verdict });
+  }
+
+  /**
+   * Strikes an earlier round of the session, so it counts nowhere, or lets
+   * it count again (`round.strike`).
+   * @param {number} round its id
+   * @param {boolean} [on] default true; false lets it count again
+   * @returns {Promise<{round: number, struck: boolean}>} with `correct` or `verdicts` as they stand
+   */
+  strikeRound(round, on = true) {
+    return this.cmd('round.strike', { round, on });
+  }
+
   // ── Light and sound ────────────────────────────────────────────────────
 
   /**
@@ -432,6 +475,16 @@ export class Hub {
    */
   meshTest({ mode, seconds } = {}) {
     return this.cmd('mesh.test', { mode, seconds });
+  }
+
+  /**
+   * Notes this moment (`marker.set`) in the bridge's diagnostic file and the
+   * hub's technical log.
+   * @param {string} [label] 1-23 letters, digits, `.`, `_` or `-`, no names of people
+   * @returns {Promise<{seq: number, file: boolean, hub: boolean}>}
+   */
+  setMarker(label) {
+    return this.cmd('marker.set', { label });
   }
 
   // ── Internals ──────────────────────────────────────────────────────────

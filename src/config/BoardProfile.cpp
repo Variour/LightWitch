@@ -187,7 +187,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
     l.exists = true;
 
     // Idle look of the default group: violet breathing at about 4 %
-    // brightness instead of full white (Timo, 2026-11-09). Violet is not one
+    // brightness instead of full white (owner, 2026-11-09). Violet is not one
     // of the game colours (blue invites, green joined, yellow race, red
     // wrong). Without own colours (`config look`) the calm idle breath
     // (fleet::CalmBreath) shows in this colour.
@@ -208,7 +208,7 @@ bool applyBoardProfile(DeviceConfig& cfg) {
         b.activeLow = true;
         b.viaExpander = false;
         b.exists = true;
-        // Timo, 2026-11-09, outside a game session: Up / Down step the
+        // owner, 2026-11-09, outside a game session: Up / Down step the
         // brightness through kBrightnessSteps, below the lowest step the LEDs
         // switch off. The fleet
         // runs this step on the press, in every device state (2026-11-10,

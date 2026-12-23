@@ -14,6 +14,7 @@
 #include "InputRule.h"
 #include "Lage.h"
 #include "RoomColor.h"
+#include "Share.h"
 #include "Tilt.h"
 #include "Votes.h"
 
@@ -56,6 +57,13 @@ namespace game {
 // device counts quick presses of the buzz key and sends their number every
 // kCountReportMs).
 //
+// Buzzer teilen (Share.h): while the bridge asks for it, Up and Down set how
+// many people share this buzzer. In a choice, scale or votes round each of
+// them answers in turn: _val and its companions belong to the person whose
+// turn it is, the others wait in _seats. An answer passes the buzzer on after
+// kSharePassMs, the big button at once; the centre key held takes back the
+// answer shown, else the last one given.
+//
 // Plain C++: time, randomness, radio, storage and restart come in through Io,
 // so this builds and runs on the host.
 class Participant {
@@ -88,6 +96,7 @@ class Participant {
         std::function<void(uint16_t)> storeNumber;                // 0 = none
         std::function<void(uint16_t, uint8_t)> storeSession;      // session 0 = clear
         std::function<void(Naming)> storeNaming;                  // kept with the session entry
+        std::function<void(uint8_t)> storePeople;                 // the same, 1 = one person
         std::function<void()> enterQuiet;  // runtime join: stop normal operation
         std::function<void()> restart;
         std::function<Health()> health;
@@ -104,6 +113,9 @@ class Participant {
         // Volume and brightness as the device keeps them (FleetManager::
         // settingsReport), in each status; a change goes out at once.
         std::function<fleet::SettingsReport()> settings;
+        // Rest state and radio counters (FleetManager::diagReport), in each
+        // status; a change waits for the next one.
+        std::function<fleet::DiagReport()> diag;
     };
 
     struct Round {
@@ -134,6 +146,9 @@ class Participant {
         uint16_t answering = 0;    // race: the number answering now, 0 = none
         uint16_t answerMs = 0;     // its answer time
         bool raise = false;        // Melden (kState2Raise): a race round of raised hands
+        bool paused = false;       // the session pauses (kState2Pause)
+        bool share = false;        // several people may share a buzzer (kState2Share)
+        bool shareAsk = false;     // the players set their number (kState2ShareAsk)
         Tones tones = Tones::All;  // Töne of the session (kState2Tones), with every state
         bool deadlineKnown = false;
         uint32_t deadline = 0;    // local end of the answer time
@@ -172,7 +187,7 @@ class Participant {
     }
 
     void begin(const Io& io, const uint8_t* mac, uint16_t number, uint16_t storedSession,
-               uint8_t storedChannel, Naming storedNaming, uint32_t now) {
+               uint8_t storedChannel, Naming storedNaming, uint32_t now, uint8_t storedPeople = 1) {
         _io = io;
         memcpy(_mac, mac, 6);
         _comboFrom = now;
@@ -181,6 +196,7 @@ class Participant {
             _session = storedSession;
             _sessionChannel = storedChannel;
             _naming = storedNaming <= Naming::Named ? storedNaming : Naming::None;
+            if (storedPeople >= 1 && storedPeople <= share::kMaxPeople) _people = storedPeople;
             _tune(storedChannel);
             _state = State::RejoinListen;
             _deadline = now + kRejoinListenMs;
@@ -195,8 +211,9 @@ class Participant {
     // joins a session it is invited to without a press. A remote, not a
     // player (owner, 2026-12-08, variant A): it answers in no round; every
     // press goes to the bridge at once as a QuizTeacher frame (hold 0, for
-    // the hub), and a key other than the centre key held kTeacherHoldMs once
-    // more (hold 1, for the console). Owner (2026-12-10): room, the room tag
+    // the hub; the centre key's on its release), and a key held
+    // kTeacherHoldMs once more (hold 1, for the console; the centre key is
+    // the bridge's pause). Owner (2026-12-10): room, the room tag
     // of the hub that made it the teacher (0 = none): without a press it
     // joins only that hub's session; without a room it joins the nearest
     // room kInviteCollectMs after the first invite.
@@ -416,7 +433,9 @@ class Participant {
         if (_direct) _serviceCount(now);
         _serviceRaw(now);
         _serviceTeacher(now);
+        _serviceShare(now);
         _serviceSend(now);
+        _serviceSeats(now);
         _serviceKeys(now);
         _serviceRepeat(now);
         _serviceEnterHold(now);
@@ -452,6 +471,14 @@ class Participant {
     // ── View for rendering and the bridge glue ──────────────────────────────
     State state() const { return _state; }
     bool inSession() const { return _state != State::Normal; }
+    // In a session while the round is anonymous (from its first state until
+    // the next round) or the player plays anonymously: the event memory
+    // takes no keys and no orientation (fleet::TraceRecorder::secret).
+    bool secret() const {
+        return inSession() && (_naming == Naming::Anonymous || (_round.known && _round.anonymous));
+    }
+    // Values and key presses sent again because no echo came. Wraps.
+    uint16_t againCount() const { return _again; }
     bool inviteVisible(uint32_t now) const { return _canJoin && bestInvite(now) != nullptr; }
 
     // Invites heard in normal operation, one entry per session (owner,
@@ -551,6 +578,13 @@ class Participant {
         return _round.known && _round.anonymous && _round.phase == Phase::Closed &&
                _round.correct != 0;
     }
+    // An own value of a scale may show on the column: always, in an anonymous
+    // round only while the player sets it (kAnonValueMs).
+    bool valueShown(uint32_t now) const {
+        if (!_round.anonymous) return true;
+        if (_round.phase != Phase::Open) return false;
+        return confirmEnter() ? !_reported : now - _inputMs < kAnonValueMs;
+    }
     // The anonymous result shown on Enter: since when, or false.
     bool peeking(uint32_t now) const { return _peeked && now - _peekMs < kPeekMs; }
     uint32_t peekMs() const { return _peekMs; }
@@ -558,6 +592,9 @@ class Participant {
     // (InputRule::release).
     bool releasable(uint32_t ms) const {
         // A counter's value set but not logged in yet goes in with Enter.
+        if (sharing())
+            return _backSeat() >= 0 && _round.phase == Phase::Open && _round.startKnown &&
+                   (int32_t)(ms - _round.startMs) >= 0;
         if (_rule.mode == InputMode::Counter && !answerLocked()) return false;
         return _rule.release && _val != kNoValue && !_answerGiven && _round.known &&
                _round.phase == Phase::Open && _round.startKnown &&
@@ -623,6 +660,51 @@ class Participant {
                 (_round.type == RoundType::Race && !_round.raise));
     }
 
+    // Buzzer teilen (Share.h): the people at this buzzer, 1 while the option
+    // is off or the buzzer plays alone.
+    uint8_t people() const { return _round.share && !_teacher ? _people : 1; }
+    // Up and Down set the number of people now: between rounds, while the
+    // bridge asks for it and not for the name.
+    bool peopleOpen(uint32_t now) const {
+        return _state == State::Member && !_teacher && !_direct && _round.known &&
+               _round.shareAsk && _round.type == RoundType::Idle && share::canShare(_number) &&
+               !namingOpen(now);
+    }
+    uint32_t peopleMs() const { return _peopleMs; }  // the last change (millis())
+    // The people answer one after the other in this round.
+    bool sharing() const {
+        return !_direct && _round.known && people() > 1 &&
+               share::perPerson(_round.type, _round.tilt);
+    }
+    // The person whose turn it is, 1-4.
+    uint8_t person() const { return (uint8_t)(_seat + 1); }
+    // Its answer is in and shows before the buzzer passes on.
+    bool passing() const { return _passAt != 0; }
+    uint32_t passingMs(uint32_t now) const {  // since when
+        return passing() ? kSharePassMs - (uint32_t)(_passAt - now) : 0;
+    }
+    // The person whose answer the centre key takes back when held, 0 = none.
+    uint8_t backPerson() const {
+        return sharing() && _round.phase == Phase::Open ? (uint8_t)(_backSeat() + 1) : 0;
+    }
+    // The answer of person 1-4 as it went out, kNoValue = none yet.
+    uint8_t personValue(uint8_t person) const {
+        if (person < 1 || person > share::kMaxPeople) return kNoValue;
+        const uint8_t i = (uint8_t)(person - 1);
+        if (i == _seat) return _reported ? _val : kNoValue;
+        return _seats[i].reported ? _seats[i].val : kNoValue;
+    }
+    bool personConfirmed(uint8_t person) const {
+        const uint8_t i = (uint8_t)(person - 1);
+        return i == _seat ? _confirmed : i < share::kMaxPeople && _seats[i].confirmed;
+    }
+    // Every person's answer is in and none of them waits for its turn.
+    bool everyoneIn() const {
+        for (uint8_t i = 1; i <= people(); i++)
+            if (personValue(i) == kNoValue) return false;
+        return _passAt == 0;
+    }
+
     bool namingOpen(uint32_t now) const {
         return !_teacher && _state == State::Member && loginOpen(now) &&
                (askOpen(now) || (askAnonOpen(now) && _naming == Naming::Anonymous)) &&
@@ -649,6 +731,7 @@ class Participant {
         sayBye(false);
         if (_io.storeSession) _io.storeSession(session, channel);
         if (_io.storeNaming) _io.storeNaming(Naming::None);
+        if (_io.storePeople) _io.storePeople(1);
         _state = State::Leaving;
         _deadline = now + kLeaveRestartDelayMs;
     }
@@ -684,8 +767,8 @@ class Participant {
     // Not while an orientation waits for Enter (owner, 2026-11-28: then the
     // centre key does nothing else).
     bool reviewShown() const {
-        return _state == State::Member && _round.review && _down[(uint8_t)Key::Enter] &&
-               lageOffer() == Lage::Unknown &&
+        return _state == State::Member && _round.review && people() == 1 &&
+               _down[(uint8_t)Key::Enter] && lageOffer() == Lage::Unknown &&
                !(_round.type != RoundType::Idle && _round.phase == Phase::Open) && !answeringMe();
     }
     // The questions in the review since the join, the newest kColumnValues;
@@ -776,8 +859,9 @@ class Participant {
 
     // The round requires another orientation: keys do nothing, nothing is
     // reported (announced and open; a closed round shows its result). An
-    // unknown orientation and direct mode never lock.
+    // unknown orientation and direct mode never lock. A pause locks as well.
     bool locked() const {
+        if (!_direct && _round.paused) return true;
         if (_direct || !_round.known || _round.type == RoundType::Idle ||
             _round.phase == Phase::Closed)
             return false;
@@ -1066,6 +1150,31 @@ class Participant {
     uint32_t _retryMs = 0;
 
     uint8_t _valLage = 0;  // Lage of the last input
+
+    // Buzzer teilen: the people at this buzzer as set at it, whose turn it is
+    // (0-3; its answer is _val), who answered last (kNoSeat = nobody), when
+    // the buzzer passes on (0 = not), and the answers of the others.
+    struct Seat {
+        uint8_t val = kNoValue;
+        uint8_t vseq = 0;
+        uint8_t lage = 0;
+        uint8_t lastVote = kNoValue;
+        bool confirmed = false;
+        bool reported = false;
+        bool sendArmed = false;
+        uint32_t inputMs = 0;
+        uint32_t confirmedMs = 0;
+        uint32_t nextSendAt = 0;
+        uint32_t retryMs = 0;
+    };
+    static constexpr uint8_t kNoSeat = 0xFF;
+    Seat _seats[share::kMaxPeople];
+    uint8_t _people = 1;
+    uint32_t _peopleMs = 0;
+    uint32_t _shareOffAt = 0;
+    uint8_t _seat = 0;
+    uint8_t _lastSeat = kNoSeat;
+    uint32_t _passAt = 0;
     // Move round: unacknowledged presses, oldest first.
     Press _log[kKeyLogDepth] = {};
     uint8_t _logCount = 0;
@@ -1075,6 +1184,7 @@ class Participant {
     uint32_t _pressShownMs = 0;
     uint32_t _nextKeysAt = 0;
     uint32_t _keysRetryMs = 0;
+    uint16_t _again = 0;  // values and key presses sent again, since the start
 
     // Orientation.
     LageFilter _lage;
@@ -1267,6 +1377,7 @@ class Participant {
             _state = State::Member;
             _admittedAt = now;
             _round = Round{};
+            _shareOffAt = now;
             _resetValue();
             _markKnown = false;
             _avatarLookKnown = false;
@@ -1293,7 +1404,9 @@ class Participant {
         bool restarted = differs && !newRound && !seq16Newer(m.stateSeq, _round.seq);
         if (differs) {
             if (newRound) {
+                const bool share = _round.share;
                 _round = Round{};
+                _round.share = share;  // a change shows below (_onShare)
                 _resetValue();
                 if (_markRound != m.roundId) _markKnown = false;
             }
@@ -1308,12 +1421,15 @@ class Participant {
             if (restarted) {
                 // The new bridge holds no values yet: report the own one again.
                 _round.startKnown = false;
-                if (_val != kNoValue) {
+                auto again = [&] {
+                    if (_val == kNoValue) return;
                     _confirmed = false;
                     _sendArmed = true;
                     _retryMs = 0;
                     _nextSendAt = now + _rand(kRetryMinMs, kRetryMaxMs);
-                }
+                };
+                again();
+                _otherSeats(again);
                 if (_logCount > 0) {
                     _keysRetryMs = 0;
                     _nextKeysAt = now + _rand(kRetryMinMs, kRetryMaxMs);
@@ -1352,6 +1468,12 @@ class Participant {
             _round.hasStart = (m.h.flags & kStateStart) != 0;
             _round.review = (m.h.flags & kStateReview) != 0;
             _round.raise = (m.flags2 & kState2Raise) != 0 && _round.type == RoundType::Race;
+            // The bridge's round clock stood still: taken anew.
+            const bool paused = (m.flags2 & kState2Pause) != 0;
+            if (paused != _round.paused) _round.startKnown = _round.deadlineKnown = false;
+            _round.paused = paused;
+            _round.shareAsk = (m.flags2 & kState2ShareAsk) != 0;
+            _onShare((m.flags2 & kState2Share) != 0, now);
             _applyRule();
             if (m.turn != _round.answering || m.turnMs != _round.answerMs) {
                 _round.answering = m.turn;
@@ -1398,14 +1520,16 @@ class Participant {
         if (_direct) return _noteOutcome();
         // A buzzer already held when a letgo round comes holds.
         if (newRound && letgoRound() && _down[(uint8_t)Key::Buzz]) _letgoKey(true, now, now);
-        _applyEcho(m, now);
+        _applyEcho(m, _ownNumber(), now);
+        _otherSeats([&] { _applyEcho(m, _ownNumber(), now); });
         _noteOutcome();
     }
 
-    // This device's entry of the bridge's echo.
-    void _applyEcho(const QuizStateMsg& m, uint32_t now) {
-        if (_number == 0 || _number < m.echoFirst || _number >= m.echoFirst + m.echoCount) return;
-        uint8_t echo = m.echo[_number - m.echoFirst];
+    // The entry of number n (this device, or a person at it) in the bridge's
+    // echo.
+    void _applyEcho(const QuizStateMsg& m, uint16_t n, uint32_t now) {
+        if (n == 0 || n < m.echoFirst || n >= m.echoFirst + m.echoCount) return;
+        uint8_t echo = m.echo[n - m.echoFirst];
         if (_rule.mode == InputMode::Log) {
             // The last press the bridge passed on.
             if (echo == kNoKeySeq || _logCount == 0) return;
@@ -1783,7 +1907,8 @@ class Participant {
     // zone scales, move rounds and anonymous rounds do not count.
     void _noteOutcome() {
         const Round& r = _round;
-        if (r.anonymous) return;
+        // Several people at one buzzer have no common result.
+        if (r.anonymous || sharing()) return;
         Outcome o = Outcome::Unanswered;
         switch (r.type) {
             case RoundType::Choice:
@@ -1839,10 +1964,17 @@ class Participant {
                m.turnMs == r.answerMs &&
                ((m.flags2 & kState2Raise) != 0 && m.roundType == (uint8_t)RoundType::Race) ==
                    r.raise &&
-               ((m.flags2 & kState2Multi) != 0) == r.multi;
+               ((m.flags2 & kState2Multi) != 0) == r.multi &&
+               ((m.flags2 & kState2Pause) != 0) == r.paused &&
+               ((m.flags2 & kState2Share) != 0) == r.share &&
+               ((m.flags2 & kState2ShareAsk) != 0) == r.shareAsk;
     }
 
     void _resetValue() {
+        for (Seat& s : _seats) s = Seat{};
+        _seat = 0;
+        _lastSeat = kNoSeat;
+        _passAt = 0;
         _val = kNoValue;
         _raisePlace = 0;
         _lastVote = kNoValue;
@@ -1898,6 +2030,11 @@ class Participant {
             _setNaming(k == Key::Up ? Naming::Named : Naming::Anonymous, now);
             return;
         }
+        if (peopleOpen(now) && (k == Key::Up || k == Key::Down)) {
+            if (k == Key::Up && _people < share::kMaxPeople) _setPeople(_people + 1, now);
+            if (k == Key::Down && _people > 1) _setPeople(_people - 1, now);
+            return;
+        }
         // The answering race device: its first answer key is the answer, in
         // any phase, within its answer time.
         if (answerOpen(ms)) {
@@ -1910,12 +2047,19 @@ class Participant {
         }
         // Anonymous round resolved: Enter shows the result for kPeekMs.
         if (k == Key::Enter && anonymousResolved()) {
+            if (sharing()) return;  // the answers belong to others too
             _peeked = true;
             _peekMs = now;
             return;
         }
         // Melden: called on, the device raises no hand until the turn moves on.
         if (calledMe()) return;
+        if (sharing() && _round.phase == Phase::Open && started(ms)) {
+            if (k == Key::Buzz && !_rule.takes(k)) return _passKey(ms, now);
+            // The answer in front is complete; a second press counts for
+            // nobody.
+            if (_passAt != 0 || (_val != kNoValue && _lastSeat == _seat)) return;
+        }
         if (!keyFree(k, ms)) {
             // Round format v0, "Nummern": a member pressing the buzzer while
             // login is open reports itself again, marked as pressed.
@@ -1925,12 +2069,15 @@ class Participant {
         if (!_rule.takes(k)) return;
         switch (_rule.mode) {
             case InputMode::Once:
-                if (_val == kNoValue) _setValue(_rule.valueOf(k), ms, now, _rule.sendDelayMs);
+                if (_val != kNoValue) break;
+                _setValue(_rule.valueOf(k), ms, now, _rule.sendDelayMs);
+                _answerIn(now);
                 break;
             case InputMode::Pick: {
                 uint8_t a = _rule.valueOf(k);
-                if (_val == kNoValue || (!_rule.firstOnly && !_rule.release && a != _val))
-                    _setValue(a, ms, now, _rule.sendDelayMs);
+                if (_val != kNoValue && (_rule.firstOnly || _rule.release || a == _val)) break;
+                _setValue(a, ms, now, _rule.sendDelayMs);
+                _answerIn(now);
                 break;
             }
             case InputMode::Counter:
@@ -1966,6 +2113,7 @@ class Participant {
         c[a - 1]++;
         _lastVote = (uint8_t)(a - 1);
         _setValue(votes::encode(c), ms, now, _rule.sendDelayMs);
+        if (votesFull()) _answerIn(now);
     }
 
     // One step of a counter with its up or down key (k: logical).
@@ -2001,6 +2149,151 @@ class Participant {
         uint8_t v = _val != kNoValue ? _val : scaleStart();
         if (!_rule.confirmed() || v == kNoValue || answerLocked()) return;
         _setValue(v, ms, now, 0);
+        _answerIn(now);
+    }
+
+    // ── Buzzer teilen (Share.h) ──────────────────────────────────────────────
+    // The number the value goes out under: the person whose turn it is.
+    uint16_t _ownNumber() const {
+        return sharing() ? share::personNumber(_number, person()) : _number;
+    }
+
+    void _setPeople(uint8_t n, uint32_t now) {
+        if (n == _people) return;
+        _takeSeat(0);
+        _lastSeat = kNoSeat;
+        _passAt = 0;
+        _people = n;
+        _peopleMs = now;
+        if (_state != State::Member) return;
+        if (_io.storePeople) _io.storePeople(n);
+        _sendStatus(0);
+        _nextStatusAt = now + kSharePassMs;  // once more soon, should the first get lost
+    }
+
+    // The option goes on or off with the state (Round::share). Off, the
+    // buzzer plays alone at once and forgets its people after
+    // kShareForgetMs: a gateway that restarts has the option back by then.
+    void _onShare(bool on, uint32_t now) {
+        if (on == _round.share) return;
+        if (!on) {
+            _takeSeat(0);
+            _lastSeat = kNoSeat;
+            _passAt = 0;
+            _shareOffAt = now;
+        } else if (_people > 1) {
+            _nextStatusAt = now + _rand(kRetryMinMs, kRetryMaxMs);
+        }
+        _round.share = on;
+    }
+
+    // Person i (0-3) comes to the front: its answer moves into _val and its
+    // companions, the one there before goes back to its place.
+    void _takeSeat(uint8_t i) {
+        if (i == _seat || i >= share::kMaxPeople) return;
+        Seat& out = _seats[_seat];
+        out.val = _val;
+        out.vseq = _vseq;
+        out.lage = _valLage;
+        out.lastVote = _lastVote;
+        out.confirmed = _confirmed;
+        out.reported = _reported;
+        out.sendArmed = _sendArmed;
+        out.inputMs = _inputMs;
+        out.confirmedMs = _confirmedMs;
+        out.nextSendAt = _nextSendAt;
+        out.retryMs = _retryMs;
+        const Seat& in = _seats[i];
+        _val = in.val;
+        _vseq = in.vseq;
+        _valLage = in.lage;
+        _lastVote = in.lastVote;
+        _confirmed = in.confirmed;
+        _reported = in.reported;
+        _sendArmed = in.sendArmed;
+        _inputMs = in.inputMs;
+        _confirmedMs = in.confirmedMs;
+        _nextSendAt = in.nextSendAt;
+        _retryMs = in.retryMs;
+        _seat = i;
+    }
+
+    // f() for each person who waits, as if it were at the front.
+    template <typename F>
+    void _otherSeats(F f) {
+        if (!sharing()) return;
+        const uint8_t front = _seat;
+        for (uint8_t i = 0; i < people(); i++) {
+            if (i == front) continue;
+            _takeSeat(i);
+            f();
+        }
+        _takeSeat(front);
+    }
+
+    // Reports of the persons who passed the buzzer on already.
+    void _serviceSeats(uint32_t now) {
+        _otherSeats([&] { _serviceSend(now); });
+    }
+
+    // The answer of the person at the front is complete: it shows for
+    // kSharePassMs, then the next one is on.
+    void _answerIn(uint32_t now) {
+        if (!sharing()) return;
+        _lastSeat = _seat;
+        _passAt = now + kSharePassMs;
+        if (_passAt == 0) _passAt = 1;
+    }
+
+    // The next person without an answer after the front one, kNoSeat = none.
+    uint8_t _nextSeat() const {
+        for (uint8_t k = 1; k < people(); k++) {
+            const uint8_t i = (uint8_t)((_seat + k) % people());
+            if (_seats[i].val == kNoValue) return i;
+        }
+        return kNoSeat;
+    }
+
+    void _passTo(uint8_t i) {
+        _passAt = 0;
+        _repeatKey = Key::None;  // a key still held belongs to the one before
+        if (i != kNoSeat) _takeSeat(i);
+    }
+
+    // The big button: done, or not here, the next person. With every answer
+    // in it goes round the persons of a visible round, so that one of them
+    // can take its answer back.
+    void _passKey(uint32_t ms, uint32_t now) {
+        if (confirmEnter() && _val != kNoValue && !_reported) _setValue(_val, ms, now, 0);
+        if (_val != kNoValue) {
+            _lastSeat = _seat;
+            _nextSendAt = now;  // the last step need not wait for another
+            _serviceSend(now);
+        }
+        uint8_t next = _nextSeat();
+        if (next == kNoSeat && _val != kNoValue && !_round.anonymous)
+            next = (uint8_t)((_seat + 1) % people());
+        _passTo(next);
+    }
+
+    // The person whose answer the centre key takes back when held: the one at
+    // the front, else the one who answered last; -1 = none.
+    int8_t _backSeat() const {
+        if (_round.firstOnly || !(_rule.release || _rule.mode == InputMode::Counter)) return -1;
+        if (_val != kNoValue) return _reported ? (int8_t)_seat : -1;
+        if (_lastSeat == kNoSeat || _lastSeat == _seat || _lastSeat >= people()) return -1;
+        return _seats[_lastSeat].val != kNoValue ? (int8_t)_lastSeat : -1;
+    }
+
+    void _serviceShare(uint32_t now) {
+        if (_people > 1 && !_round.share && _round.known && now - _shareOffAt >= kShareForgetMs)
+            _setPeople(1, now);
+        if (!sharing() || _round.phase != Phase::Open || _round.paused) return;
+        // A scale without a confirm key: the steps came to rest.
+        if (_rule.mode == InputMode::Counter && !_rule.confirmed() && _passAt == 0 &&
+            _val != kNoValue && _reported && _lastSeat != _seat && now - _inputMs >= kShareScaleMs)
+            _answerIn(now);
+        if (_passAt != 0 && (int32_t)(now - _passAt) >= 0) _passTo(_nextSeat());
     }
 
     // The last key pressed, still held in a scale round: one more step per
@@ -2043,6 +2336,7 @@ class Participant {
         for (uint8_t i = 0; i < _logCount; i++)
             m.keys[i] = QuizKey{_log[i].kseq, (uint8_t)_log[i].key, (uint8_t)_log[i].lage};
         _send(&m, keysFrameLen(m));
+        if (_keysRetryMs) _again++;
         _keysRetryMs = _keysRetryMs == 0
                            ? _rand(kRetryMinMs, kRetryMaxMs)
                            : (_keysRetryMs * 2 > kRetryCapMs ? kRetryCapMs : _keysRetryMs * 2);
@@ -2156,6 +2450,10 @@ class Participant {
         if (lageOffer() != Lage::Unknown || locked() || !releasable(_enterAt)) return;
         _enterHoldDone = true;
         _holdDoneMs = now;
+        if (sharing()) {
+            _passTo((uint8_t)_backSeat());
+            _lastSeat = kNoSeat;
+        }
         _setValue(kNoValue, now, now, 0);  // the bridge holds no value again
     }
 
@@ -2175,6 +2473,7 @@ class Participant {
         if (!_sendArmed || _confirmed || (int32_t)(now - _nextSendAt) < 0) return;
         QuizReportMsg m{};
         _fillHeader(m.h, kMsgQuizReport);
+        if (sharing()) m.h.origin = _ownNumber();
         m.session = _session;
         m.roundId = _round.id;
         m.valueSeq = _vseq;
@@ -2187,6 +2486,7 @@ class Participant {
         _send(&m, sizeof(m));
         _reported = true;
         _lastSendMs = now;
+        if (_retryMs) _again++;
         _retryMs = _retryMs == 0 ? _rand(kRetryMinMs, kRetryMaxMs)
                                  : (_retryMs * 2 > kRetryCapMs ? kRetryCapMs : _retryMs * 2);
         _nextSendAt = now + _retryMs;
@@ -2245,6 +2545,7 @@ class Participant {
     void _leave(uint32_t now) {
         if (_io.storeSession) _io.storeSession(0, 0);
         if (_io.storeNaming) _io.storeNaming(Naming::None);
+        if (_io.storePeople) _io.storePeople(1);
         _state = State::Leaving;
         _deadline = now + kLeaveRestartDelayMs;
     }
@@ -2255,12 +2556,14 @@ class Participant {
 
     Health _health() { return _io.health ? _io.health() : Health{}; }
 
-    // While login is open and no round runs: the held keys and the
-    // orientation go out on every change (owner, 2026-11-28). Never in a
-    // round, so no press of an answer leaves the device this way.
+    // While login is open and no round runs, and in a pause: the held keys
+    // and the orientation go out on every change (owner, 2026-11-28). Never
+    // while a round takes answers, so no press of an answer leaves the
+    // device this way.
     void _serviceLive(uint32_t now) {
-        if (_state != State::Member || _teacher || _direct || !loginOpen(now) ||
-            (_round.known && _round.type != RoundType::Idle)) {
+        if (_state != State::Member || _teacher || _direct ||
+            (!_round.paused &&
+             (!loginOpen(now) || (_round.known && _round.type != RoundType::Idle)))) {
             _liveSent = false;
             return;
         }
@@ -2302,19 +2605,19 @@ class Participant {
         h.flags = 0;
     }
 
-    // Teacher: a press goes out at once; a key other than the centre key
-    // may become a hold.
+    // Teacher: a press goes out at once and may become a hold; the centre
+    // key's goes out on its release, held it is the pause (owner, 2026-12-21).
     void _teacherEdge(Key k, bool pressed, uint32_t ms, uint32_t now) {
         if (!pressed) {
             if (k == _teacherDown) {
+                if (k == Key::Enter && !_teacherHeld) _teacherCommand(k, false, now);
                 _teacherDown = Key::None;
                 _teacherHeld = false;
             }
             return;
         }
         _teacherPressMs = now;
-        _teacherCommand(k, false, now);
-        if (k == Key::Enter) return;
+        if (k != Key::Enter) _teacherCommand(k, false, now);
         _teacherDown = k;
         _teacherDownAt = ms;
         _teacherHeld = false;
@@ -2324,7 +2627,8 @@ class Participant {
     // command goes out kTeacherRepeats times.
     void _serviceTeacher(uint32_t now) {
         if (!_teacher) return;
-        if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs) {
+        if (_teacherDown != Key::None && !_teacherHeld && now - _teacherDownAt >= kTeacherHoldMs &&
+            !(_teacherDown == Key::Enter && _down[(uint8_t)Key::Buzz])) {
             _teacherHeld = true;
             _holdDoneMs = now;
             _teacherCommand(_teacherDown, true, now);
@@ -2358,7 +2662,7 @@ class Participant {
     void _sendStatus(uint8_t flags, uint8_t bye = 0) {
         QuizStatusMsg m{};
         _fillHeader(m.h, kMsgQuizStatus);
-        m.h.flags = bye;
+        m.h.flags = (uint8_t)(bye | (_round.share ? share::peopleBits(people()) : 0));
         m.session = _session;
         memcpy(m.mac, _mac, 6);
         m.fwBuild = _io.fwBuild ? _io.fwBuild() : 0;
@@ -2387,6 +2691,7 @@ class Participant {
             _settingsSent = m.settings;
             _settingsSentAt = _tickNow;
         }
+        if (_io.diag) m.diag = _io.diag();
         _send(&m, sizeof(m));
     }
 

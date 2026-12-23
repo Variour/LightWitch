@@ -11,6 +11,7 @@
 #include "HubEnergy.h"
 #include "HubPlan.h"
 #include "HubStandards.h"
+#include "HubTrace.h"
 #include "HubView.h"
 
 namespace display {
@@ -46,6 +47,9 @@ class HubDevices {
                                       uint32_t now) { _onInfo(mac, m, rssi, now); });
     }
 
+    // Where the answers to HubDevOp::Trace arrive; null: none.
+    void setTrace(HubTrace* t) { _trace = t; }
+
     // v: the view fill() filled last.
     void tick(const HubView& v, uint32_t now) {
         _askInfos(now);
@@ -53,9 +57,10 @@ class HubDevices {
         _serveStandards(v, now);
     }
 
-    // A member's volume, brightness and vibration level from its session
-    // status (game::Bridge::setSettingsFn).
-    void noteSettings(const uint8_t* mac, const fleet::SettingsReport& r) {
+    // A member's volume, brightness, vibration level and radio counters from
+    // its session status (game::Bridge::setSettingsFn).
+    void noteSettings(const uint8_t* mac, const fleet::SettingsReport& r,
+                      const fleet::DiagReport& diag) {
         if (!_seen) return;
         SetSeen* e = nullptr;
         for (uint8_t i = 0; i < _seenCount && !e; i++)
@@ -70,6 +75,7 @@ class HubDevices {
             memcpy(e->mac, mac, 6);
         }
         e->r = r;
+        e->diag = diag;
     }
 
     // ── Standards (Alle Geräte, HubStandards) ────────────────────────────────
@@ -95,29 +101,46 @@ class HubDevices {
     }
 
     // ── Ops ──────────────────────────────────────────────────────────────────
-    // "Update all": `update` to every outdated device of v, in batches of
-    // fleet::kMaxTargets, from the source of v.newest (its PR for a PR
-    // build, else the latest release). The hub updates itself after sending
-    // (FleetManager). False when nothing went out.
-    bool updateOutdated(const HubView& v, uint32_t now) {
-        fwver::Channel c = fwver::channelOf(v.newest);
-        if (c != fwver::Channel::Release && c != fwver::Channel::Pr) return false;
-        fleet::Source src = c == fwver::Channel::Pr ? fleet::Source::Pr : fleet::Source::Release;
-        uint16_t pr = c == fwver::Channel::Pr ? v.newest.pr : 0;
+    // A newer version the hub found by itself (HubUpdateJob.h), nullptr =
+    // none: v.newest counts it from the next fill() on.
+    void setFound(const fwver::Version* found) {
+        _hasFound = found != nullptr;
+        if (found) _found = *found;
+    }
+
+    // What is known of a device on its way to version `target`.
+    void updSeen(const uint8_t mac[6], const fwver::Version& target, UpdSeen& s) const {
+        const Known* k = _findConst(mac);
+        for (uint16_t i = 0; _fleet->table().allocated() && i < fleet::kMaxFleetDevices; i++) {
+            const fleet::FleetTable::Entry* e = _fleet->table().at(i);
+            if (!e || memcmp(e->mac, mac, 6) != 0) continue;
+            s.known = true;
+            s.heardMs = e->heardMs;
+            s.update = e->st.update;
+            s.pct = e->st.updatePct;
+            s.error = e->st.updateError;
+            s.lowBattery = e->st.errors & fleet::kErrLowBattery;
+            // Another firmware than the one it told about: asked again.
+            s.version = k && k->infoKnown && k->info.fw == e->st.fw && caps::known(k->info.ident);
+            s.newest = s.version && fwver::compare(k->info.ident.fw, target) >= 0;
+            return;
+        }
+    }
+
+    // Netz abgeben for every device in reach (owner, 2026-12-12: the kit goes
+    // to another hub): the devices by name, never "all" (fleet op Forget).
+    // The hubs keep theirs.
+    bool giveAll(const HubView& v, uint32_t now) {
         uint8_t macs[fleet::kMaxTargets][6];
         uint8_t count = 0;
         bool sent = false;
-        // The other hubs too: each installs its own release file.
-        for (uint8_t i = 0; i < v.devCount + v.hubCount; i++) {
-            const HubDev& d = i < v.devCount ? v.dev[i] : v.hubs[i - v.devCount];
-            if (!d.outdated || d.state == HubDev::State::Gone) continue;
-            memcpy(macs[count++], d.mac, 6);
-            if (count == fleet::kMaxTargets) {
-                sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
+        for (uint8_t i = 0; i <= v.devCount; i++) {
+            if (count && (i == v.devCount || count == fleet::kMaxTargets)) {
+                sent |= _fleet->command(fleet::Op::Forget, 0, 0, macs, count, now);
                 count = 0;
             }
+            if (i < v.devCount && v.dev[i].canGiveNet()) memcpy(macs[count++], v.dev[i].mac, 6);
         }
-        if (count) sent |= _fleet->command(fleet::Op::Update, (uint8_t)src, pr, macs, count, now);
         return sent;
     }
 
@@ -133,6 +156,7 @@ class HubDevices {
         if (o == HubDevOp::Info) {
             if (Known* k = _find(mac)) k->askedAt = now;
         }
+        if (o == HubDevOp::Trace && _trace) _trace->ask(mac, now);
         // A charge target for this device alone (HubStandards::setOne).
         if (o == HubDevOp::Charge && _std.setOne(mac, HubStandards::kCharge, a))
             _storeStandards(now, false);
@@ -216,7 +240,7 @@ class HubDevices {
     // ── View ─────────────────────────────────────────────────────────────────
     // Fills the device list of v; call after HubView::fillSession().
     void fill(HubView& v, const game::Bridge& b, uint32_t now) {
-        v.devCount = 0;
+        v.devCount = v.playCount = 0;
         v.members = v.present = v.lowBattery = v.nearby = 0;
         v.weakestMin = 0;
         v.weakest = -1;
@@ -259,7 +283,11 @@ class HubDevices {
                 h.lage = d->lage;
                 h.fw = d->fw;
                 h.help = d->help;
-                if (const SetSeen* r = _setSeen(d->mac)) _settings(h, r->r);
+                h.people = d->people;
+                if (const SetSeen* r = _setSeen(d->mac)) {
+                    _settings(h, r->r);
+                    h.diag = r->diag;
+                }
                 if (d->hasStatus) {
                     h.ident = d->ident;
                     h.reported = true;
@@ -298,7 +326,15 @@ class HubDevices {
                 h.fw = s.fw;
                 h.errors = s.errors;
                 h.updErr = s.updateError;
+                h.uiMissing = s.update == (uint8_t)fleet::Update::Idle &&
+                              s.updateError == (uint8_t)fleet::UpdateError::Download;
+                h.wlanHeard = true;
+                h.wlanStored = s.flags & fleet::kFlagWifi;
+                h.wlanReported = e->wifiReported();
+                h.wlanTag = s.wifiTag;
+                h.wlanState = s.wifiState;
                 h.help = s.help;
+                h.diag = s.diag;
                 _settings(h, s.settings);
                 h.chargeTarget = s.target <= (uint8_t)fleet::Target::Event ? s.target : 0xFF;
                 _energy.feed(e->mac, s.power, s.battery, e->heardMs);
@@ -424,6 +460,7 @@ class HubDevices {
                 v.weakestMin = h.runtimeMin;
             }
         }
+        _addPersons(v, b);
         markWarnings(v, _std.needMin());
         _helpCalls(v, now);
 
@@ -480,6 +517,7 @@ class HubDevices {
     GameManager* _game = nullptr;
     uint8_t _own[6] = {};
     Known* _known = nullptr;
+    HubTrace* _trace = nullptr;
     uint32_t _lastAsk = 0;
     HubEnergy _energy;
     HubStandards _std;
@@ -490,6 +528,7 @@ class HubDevices {
     struct SetSeen {
         uint8_t mac[6];
         fleet::SettingsReport r;
+        fleet::DiagReport diag;
     };
     SetSeen* _seen = nullptr;
     uint8_t _seenCount = 0;
@@ -505,6 +544,8 @@ class HubDevices {
     uint8_t _joinMac[6] = {};
     uint32_t _joinAt = 0;
 
+    bool _hasFound = false;  // setFound()
+    fwver::Version _found = {};
     bool _pairing = false;
     bool _pairDone = false;
     uint16_t _pairBits = 0;
@@ -545,10 +586,12 @@ class HubDevices {
         return pick;
     }
 
-    // v.newest: this hub's version or a newer one a device reports. A device
-    // is outdated when it reported and is older.
-    static void _markOutdated(HubView& v) {
+    // v.newest: this hub's version, a newer one a device reports or the one
+    // the hub found in its release. A device is outdated when it reported and
+    // is older.
+    void _markOutdated(HubView& v) const {
         v.newest = caps::own().fw;
+        if (_hasFound && fwver::compare(_found, v.newest) > 0) v.newest = _found;
         for (uint8_t i = 0; i < v.devCount; i++) {
             const HubDev& h = v.dev[i];
             if (caps::known(h.ident) && fwver::compare(h.ident.fw, v.newest) > 0)
@@ -599,11 +642,12 @@ class HubDevices {
             return;
         uint8_t targets[fleet::kMaxTargets][6];
         uint8_t count = 0;
-        auto consider = [&](const uint8_t* mac) {
+        // fw: the firmware its FleetStatus names, 0 = unknown.
+        auto consider = [&](const uint8_t* mac, uint32_t fw) {
             if (count >= fleet::kMaxTargets || memcmp(mac, _own, 6) == 0) return;
             Known* k = _slot(mac, now);
             if (!k) return;
-            bool due = !k->infoKnown || now - k->infoAt >= kRefreshMs;
+            bool due = !k->infoKnown || now - k->infoAt >= kRefreshMs || (fw && k->info.fw != fw);
             // Unanswered requests: every kAskGapMs three times, then once a
             // refresh period.
             uint32_t gap = k->asks < 3 ? kAskGapMs : kRefreshMs;
@@ -617,16 +661,49 @@ class HubDevices {
         if (_game->isBridge() && b.active())
             for (uint16_t n = 1; n <= b.maxNumber(); n++) {
                 const game::Bridge::Device* d = b.device(n);
-                if (d && d->macKnown) consider(d->mac);
+                if (d && d->macKnown) consider(d->mac, 0);
             }
         if (_fleet->table().allocated())
             for (uint16_t i = 0; i < fleet::kMaxFleetDevices; i++) {
                 const fleet::FleetTable::Entry* e = _fleet->table().at(i);
-                if (e && now - e->heardMs < kGoneMs) consider(e->mac);
+                if (e && now - e->heardMs < kGoneMs) consider(e->mac, e->st.fw);
             }
         if (!count) return;
         _lastAsk = now;
         _fleet->command(fleet::Op::Info, 0, 0, targets, count, now);
+    }
+
+    // Buzzer teilen: the persons 2-4 behind the devices (HubView::playCount),
+    // each a copy of its buzzer with its own answer.
+    static void _addPersons(HubView& v, const game::Bridge& b) {
+        v.playCount = v.devCount;
+        if (!v.session) return;
+        const game::Bridge::RoundModel& r = b.roundModel();
+        const bool resolved =
+            r.type == game::RoundType::Choice && r.phase == game::Phase::Closed && r.correct != 0;
+        for (uint16_t n = b.nextNumber(b.maxNumber()); n; n = b.nextNumber(n)) {
+            const game::Bridge::Device* d = b.device(n);
+            const HubDev* at = v.byNumber(game::share::deviceOf(n));
+            if (!at || at->teacher) continue;
+            const bool here = at->state == HubDev::State::Playing;
+            v.members++;
+            if (here) v.present++;
+            if (v.playCount >= HubView::kMaxDevs) continue;
+            HubDev& h = v.dev[v.playCount];
+            h = *at;
+            h.n = n;
+            h.person = d->person;
+            h.score = 0;
+            const bool value = d->hasValue && d->value != game::kNoValue;
+            const bool open = !h.anonymous && !r.anonymous;
+            h.answered = open && value;
+            h.value = open && value ? d->value : 0;
+            h.outcome = !(open && resolved && here)                       ? 0
+                        : !value                                          ? 3
+                        : game::rightAnswer(r.correct, r.multi, d->value) ? 1
+                                                                          : 2;
+            v.playCount++;
+        }
     }
 
     // A new help mark (its running number not seen before) opens a call; a
@@ -858,6 +935,14 @@ class HubDevices {
         return h;
     }
 
+   public:
+    // The name shown for the device name raw (16 bytes) into out; its number.
+    static uint16_t readName(const char* raw, char* out, size_t size) {
+        _displayName(raw, out, size);
+        return _nameNumber(raw);
+    }
+
+   private:
     // "buzzer-12-koi" -> "Koi"; another name as it is.
     static void _displayName(const char* raw, char* out, size_t size) {
         char name[17];

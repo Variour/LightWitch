@@ -10,7 +10,7 @@ nav_order: 4
 Each command answers with `data` as listed, or with an error. "Round data"
 is the object described under [`round.state`](events.md#roundstate).
 
-The API has 30 commands: one per subject, and one `*.set` per subject
+The API has 35 commands: one per subject, and one `*.set` per subject
 that takes every field it changes in one go.
 
 | Subject | Commands |
@@ -18,12 +18,12 @@ that takes every field it changes in one go.
 | connection | [`hello`](#hello), [`state.get`](#stateget) |
 | session | [`session.open`](#sessionopen), [`session.set`](#sessionset), [`session.end`](#sessionend) |
 | players | [`player.admit`](#playeradmit), [`player.set`](#playerset), [`player.release`](#playerrelease) |
-| rounds | [`round.start`](#roundstart), [`round.set`](#roundset) |
+| rounds | [`round.start`](#roundstart), [`round.set`](#roundset), [`round.correct`](#roundcorrect), [`round.strike`](#roundstrike) |
 | light and sound | [`show`](#show), [`sound.play`](#soundplay) |
 | direct mode | [`direct.set`](#directset) |
-| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest) |
+| devices | [`device.set`](#deviceset), [`device.do`](#devicedo), [`mesh.test`](#meshtest), [`marker.set`](#markerset) |
 | network | [`network.offer`](#network), [`network.pair`](#network) |
-| hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings) |
+| hub | [`hub.question`](#hubquestion), [`hub.round`](#hubround), [`hub.settings`](#hubsettings), [`hub.flow`](#hubflow), [`hub.flowText`](#hubflowtext) |
 | breakouts | [`breakout.set`](#breakoutset), [`breakout.end`](#breakoutend), [`breakout.report`](#breakoutreport) |
 | simulator | [`sim.add`, `sim.key`, `sim.pose`, `sim.power`, `sim.crowd`, `sim.list`](#simulator) |
 
@@ -111,6 +111,9 @@ Changes the running session; give the fields to change. Reply: session data.
 | `anonymity` | `hidden` or `secret` | the anonymity mode from the next round on; the running round keeps its mode |
 | `ask` | boolean | true asks every player to choose name (Up) or anonymous (Down) now and opens login; false ends the asking and leaves login as it is. Players choose while no round runs. See [Anonymity](anonymity.md#choosing) |
 | `review` | boolean | while true, a player holding the center key between rounds sees the last questions on the buzzer's column, one light per question; until false or the end of the session. Anonymous rounds do not show there |
+| `paused` | boolean | true pauses the session, false goes on, see [Pause](#pause) |
+| `hold` | a [`hold`](rounds.md#orientation-hold-allow) except `fixed` | with `paused` true: how the application's game is held, e.g. `sideways`; the hub shows it large |
+| `shared` | `off`, `ask` or `on` | several people share a buzzer, see [Shared buzzers](#shared-buzzers) |
 
 `login` false with `ask` true is `bad_args`.
 
@@ -123,6 +126,58 @@ open or a buzzer is in direct mode, a gateway with firmware from 2026-12-10
 leaves its channel for invites only every 3 s, so an open login costs
 rounds and games next to no airtime. Keep login open past the start only
 with such a gateway.
+
+#### Pause
+
+One pause for the whole session. It starts and ends with `session.set`
+`{"paused": true}` and `{"paused": false}`, at the hub, or with the center
+key of the lead device held for 1 s; a new round ends it as well. Every
+client sees each change in [`session.state`](events.md#sessionstate):
+`paused`, and `pausedBy` (`client`, `hub` or `lead`).
+
+While it runs, the round stands still: no key gives an answer, answers
+already given stay, and the times in inputs leave the pause out. The
+buzzers show their keys for trying out; held keys and orientation come as
+[`player.changed`](events.md#playerchanged) with `live`, so a screen can
+show who holds the buzzer how. Players in direct mode go on sending their
+inputs: the application holds its own clocks and its game until `paused`
+is false.
+
+When the pause starts at the hub or the lead device while a game in direct
+mode runs, send `{"paused": true, "hold": "sideways"}` so that the hub
+shows how the game is held.
+
+The gateway names the feature `pause` in [`bridge.status`](events.md#bridgestatus);
+without it `paused` answers `unsupported`.
+
+#### Shared buzzers
+
+For a group with more people than buzzers ([how it works at the
+buzzer](../shared-buzzers.md)). `{"shared": "ask"}` lets the people set at
+their buzzer how many they are (1-4: Up adds one, Down takes one away)
+while no round runs; the next round turns it to `on`. `{"shared": "on"}`
+keeps the numbers, `{"shared": "off"}` makes every buzzer one player again.
+Every client sees the setting in [`session.state`](events.md#sessionstate)
+as `shared`; the hub changes it too.
+
+Each person is a player: person 1 has the buzzer's number, persons 2-4 join
+([`player.joined`](events.md#playerjoined)) with numbers from 501 on.
+`device` names the number of the buzzer, `person` which one it is, `people`
+how many share it. In `choice`, `votes` and `scale` rounds (not `via`
+`tilt`) they answer in turn, each with inputs under their own number, and
+the tally counts every one. In every other round, in direct mode and in a
+look, effect or sound the buzzer is one player, person 1; a `target` or a
+list of `players` may name any of them.
+
+Number, avatar, roles and release belong to the buzzer: `player.set` and
+`player.release` take person 1 and answer `bad_args` for the others. In a
+breakout the people at a buzzer are in the same room.
+
+The times in inputs count from the opening of the round, so a later person
+always has a later time: leave speed out of the scoring for them.
+
+The gateway names the feature `share` in [`bridge.status`](events.md#bridgestatus);
+without it `shared` answers `unsupported`.
 
 ### `session.end`
 
@@ -231,6 +286,40 @@ them in the order of the table. Reply: round data.
 {"cmd": "round.set", "args": {"open": false, "reveal": 2}}
 ```
 
+### `round.correct`
+
+Corrects an earlier round of the session; the running one changes with
+`round.set`. The bridge keeps the newest 64 rounds.
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `round` | round id | the earlier round |
+| `correct` | as `reveal` of `round.set`, or null | the right answers of a `choice` round, or the right step of a rainbow scale; null for none |
+| `player` | number or pseudonym | instead of `correct`, in a `buzz` round: a player who pressed |
+| `verdict` | `right`, `wrong` or null | with `player`: the verdict on this player, null takes it back. One player wins a round: with a new `right` the winner before has no verdict |
+
+Reply: how the round stands now, as in
+[`round.corrected`](events.md#roundcorrected) without `source`. Every client
+gets that event; count your points and results again with it. The buzzers
+show nothing: they show the running round. A hub with the feature
+`corrections` counts its own points again and adds a row to its session
+log; the log misses the correction when the hub restarted since the round.
+
+```json
+{"cmd": "round.correct", "args": {"round": 51230, "correct": ["up", "down"]}}
+{"cmd": "round.correct", "args": {"round": 51231, "player": 7, "verdict": "right"}}
+```
+
+Errors: `no_round` for a round the bridge does not know, `bad_round` for
+the running round, a round of another kind, or a struck one (take the strike
+back first).
+
+### `round.strike`
+
+`{round, on}`: with `on` true an earlier round of the session counts
+nowhere and stays in the hub's session log as struck; false lets it count
+again. Reply, event and errors as for `round.correct`.
+
 ## Devices
 
 `device.set` and `device.do` reach the device on the USB cable (the hub, or
@@ -307,6 +396,19 @@ LEDs ([mesh-routing.md](../mesh-routing.md)). `mode` `tree` (default),
 the gateway's table of the devices comes as
 [`device.changed`](events.md#devicechanged) with `mesh`. The gateway
 refuses it while another main hub is in reach (`hub_role`).
+
+### `marker.set`
+
+`{label}`: notes this moment, for a test run or when something went wrong.
+Every client may send it, also with the role `view` and over HTTP while
+another client controls the bridge.
+The marker gets the next running number (1-255, then 1 again) and goes into
+the [diagnostic file](diagnose.md) of the bridge and, with the gateway
+feature `mark`, into the hub's [technical log](../techlog.md). `label` is
+optional: 1-23 letters, digits, `.`, `_` or `-`, such as `test-3`; put no
+names of people in it. Reply `{seq, file, hub}`: the number, and whether
+the file and the hub took it. `unsupported` when the bridge writes no file
+and no such hub is on the cable.
 
 ## Network
 
@@ -386,6 +488,60 @@ it. The bridge keeps the list and sends it again after every hello of the
 gateway and once the hub's own session ends. Reply: `{shown}`; `shown` is
 true when the hub shows the list now. A gateway that is no hub shows
 nothing; the bridge sends the list once a hub connects.
+
+### `hub.flow`
+
+`{title, cards, choices, more, add, free, undo, why, seq, note}`: the
+client's Ablauf on the hub's screen, what runs now and what comes. The
+client owns the list. The hub shows it, sends each tap on it as
+[`hub.action`](events.md#hubaction) `flow` and knows none of the client's
+rules. A gateway with the feature `flow` shows it.
+
+| Field | |
+|---|---|
+| `title` | 1-31 bytes: the name of what runs; `"title": null` takes the list off the hub, then only `seq` may go with it |
+| `cards` | up to 12 cards in their order, the running one first |
+| `choices` | `{category, game, style, break}`, each optional: up to 32 entries `{value, label}` to pick from; `value` a text or a number, each once in its list; `label` 1-31 bytes |
+| `more` | 0-255: so many cards come after these |
+| `add` | true: something can go in before the first card that comes |
+| `free` | true: after the cards the quiz goes on with Zufallsfragen, without a fixed end |
+| `undo` | 1-47 bytes: the title of the card that `undo` brings back |
+| `why` | 1-95 bytes: why nothing can be changed now |
+| `seq`, `note` | the answer to the tap with this number; `note` (1-95 bytes) says why the client refused it |
+
+A card:
+
+| Field | |
+|---|---|
+| `key` | 1-255, each once: names the card as long as it is in the list |
+| `kind` | `question`, `game`, `standings`, `break` or `step` (anything else) |
+| `title`, `line` | 1-47 bytes and 0-63 bytes: the large and the small text on the card |
+| `now` | true: it runs now; at most one card, the first |
+| `locked` | true: nothing on it can be changed |
+| `can` | what goes with it: `up`, `down`, `skip`, `remove`, `redraw`, `category`, `style`; the hub shows only these buttons |
+| `after` | true: something can go in behind it |
+| `category`, `style`, `styles` | a question's category and kind now, and the kinds it can take, as `value` of `choices` |
+
+The hub lies open on the table: put only what everybody may read into
+`title` and `line`, such as the category and the keyword of a question.
+
+Send the whole list again whenever it changes, and after every tap, also one
+the client refuses, with the tap's `seq`. The bridge keeps the list and sends
+the hub only what changed; after a hello of the gateway and once the hub's
+own session ends it sends the whole list. Reply: `{shown}`, as for
+[`hub.settings`](#hubsettings).
+
+### `hub.flowText`
+
+`{key, question, answers}`: the text of one card, sent when someone opens
+the card at the hub ([`hub.action`](events.md#hubaction) `flow` with `do`
+`open`). `question` and up to 5 `answers` are optional; leave both out for a
+card without a question. The command has no field for the solution. The
+bridge cuts the question to 203 bytes and each answer to 83, then the
+longest text until the line fits 512 bytes. The hub shows the text on the
+open card only and forgets it when the card is closed. Send it again when an
+opened card gets another question and its title and line stay the same: every
+hub that has the card open takes the new text. Reply: `{shown}`.
 
 ## Breakouts
 

@@ -19,7 +19,7 @@ Sources: Waveshare's board support package and Arduino examples
 
 | Function | GPIO | Notes |
 |---|---|---|
-| I2C SDA / SCL | 27 / 26 | touch, IO expander, AXP2101 |
+| I2C SDA / SCL | 27 / 26 | touch, IO expander, AXP2101, clock chip |
 | SPI SCLK / MOSI / MISO | 6 / 7 / 2 | display and microSD share the bus |
 | Display CS / DC | 8 / 5 | ST7796, 320 × 480 |
 | microSD CS | 9 | SPI mode; the ESP32-C5 has no SDMMC host |
@@ -66,6 +66,22 @@ edge: let go). After 3 s held it switches off through 0x10 bit 0. The hub
 reads its battery every 5 s: 0x00 (bit 5 USB power, bit 3 cell present),
 0x01 bits 6:5 (01 charging), 0xA4 (fuel gauge in %), 0x34/0x35 (cell
 voltage in mV).
+
+## Clock chip
+
+PCF85063A at 0x51 on the I2C bus (`src/timesync/ClockChip.h`). The firmware
+reads it once at start, before the touch polling begins, and sets it from
+every better source ([Hub](../hub.md#date-and-time)). It keeps UTC.
+
+| Register | Use |
+|---|---|
+| 0x00 Control_1 | bit 5 STOP while the time is written; bits 7 and 1 cleared (no test mode, 24 hours); the load capacitance stays as it is |
+| 0x04 to 0x0A | seconds, minutes, hours, day, weekday, month, year, BCD |
+| 0x04 bit 7 | OS: the oscillator stopped or the voltage was too low; the hub then has no time |
+
+Address and registers are those of the Linux driver `rtc-pcf85063.c`. Check on
+the board that the chip keeps the time while the hub is switched off, with and
+without a cell.
 
 ## Flash
 

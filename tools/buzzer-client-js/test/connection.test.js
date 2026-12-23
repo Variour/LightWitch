@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ApiError, Hub } from '../src/index.js';
 import { WsWebSocket, joined, open, session, startBridge } from './helpers.js';
 
@@ -15,7 +18,7 @@ test('connect: hello gives the state, the role and the one controlling client', 
   assert.equal(hub.state.simulator, true);
   assert.equal(hub.state.gateway.connected, true);
   assert.equal(hub.state.gateway.simulated, true);
-  assert.deepEqual(hub.state.session, { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, fleet: null, color: null });
+  assert.deepEqual(hub.state.session, { active: false, id: null, login: false, channel: null, anonymity: null, ask: false, admission: null, review: false, paused: false, pausedBy: null, shared: 'off', fleet: null, color: null });
   assert.deepEqual(hub.state.players, []);
   assert.equal(hub.state.round, null);
 
@@ -95,4 +98,16 @@ test('token, and the WebSocket option for Node 20', async (t) => {
   t.after(() => hub.close());
   assert.equal(hub.state.role, 'control');
   assert.equal((await hub.cmd('state.get')).api, 1);
+});
+
+test('setMarker: goes into the diagnostic file of the bridge', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'marker-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const bridge = await startBridge('--simulate', '0', '--diagnose', dir);
+  t.after(() => bridge.stop());
+  const hub = await open(bridge.url, { client: 'game' });
+  t.after(() => hub.close());
+  assert.deepEqual(await hub.setMarker('test-1'), { seq: 1, file: true, hub: false });
+  assert.equal((await hub.setMarker()).seq, 2);
+  await assert.rejects(hub.setMarker('no spaces'), { code: 'bad_args' });
 });

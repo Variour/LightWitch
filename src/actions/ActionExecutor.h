@@ -19,7 +19,7 @@ class ActionExecutor {
    public:
     // A light's brightness override is stored this long after its last
     // change, so a run of steps writes the flash once and no step waits for
-    // it (Timo, 2026-11-10).
+    // it (owner, 2026-11-10).
     static constexpr uint32_t BRIGHTNESS_SAVE_DELAY_MS = 2000;
 
     using ApplyFn = std::function<void(uint8_t groupId, const LightConfig&)>;

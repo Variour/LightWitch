@@ -3,8 +3,10 @@
 #include <ArduinoJson.h>
 
 #include "../game/Link.h"
+#include "HubCardsLink.h"
 #include "HubGroups.h"
 #include "HubQuiz.h"
+#include "HubRounds.h"
 #include "HubSettings.h"
 #include "HubView.h"
 
@@ -16,17 +18,35 @@ namespace display {
 // list the hub's quiz mode draws from). `group` tells the console that group.
 // `settings` and `setting` (owner, 2026-12-10) put the client's settings on
 // the hub's screen (HubSettings); a change there goes back as `setting`.
+// `correct` and `strike` (#589) correct an earlier round of the session.
+// `mark` (LightWitch #604) puts the client's problem marker into the
+// technical log.
+// `flow`, `choices`, `card` and `text` (LightWitch #593) put the client's
+// Ablauf on the hub's screen (HubCardsLink); a tap on it goes back as `flow`.
 // See docs/usb-link.md, "`hub` (hub as bridge)".
 class HubLink : public game::Link::Extension {
    public:
     using Link = game::Link;
     using ReqId = game::ReqId;
     static constexpr uint8_t kVersion = 0;
+    static constexpr uint8_t kMarkLabel = 24;
+    // A marker for the technical log: its number and its label ("" = none).
+    using MarkFn = void (*)(uint8_t seq, const char* label);
 
-    void begin(HubQuiz* quiz, const HubGroups* groups) {
+    void begin(HubQuiz* quiz, const HubGroups* groups, MarkFn mark) {
         _quiz = quiz;
         _groups = groups;
+        _mark = mark;
     }
+
+    // Corrections of an earlier round (HubGame); false: the hub has no such
+    // round or it does not take them.
+    struct Corrections {
+        bool (*rights)(uint16_t round, uint8_t mask, uint32_t now);
+        bool (*verdict)(uint16_t round, uint16_t n, Verdict verdict, uint32_t now);
+        bool (*strike)(uint16_t round, bool on, uint32_t now);
+    };
+    void setCorrections(const Corrections& c) { _corr = c; }
 
     Scope scope(const char* ns) const override {
         return strcmp(ns, "hub") == 0 ? Scope::Bridge : Scope::None;
@@ -34,25 +54,40 @@ class HubLink : public game::Link::Extension {
     const char* names() const override { return "hub"; }
     void addSpaces(JsonObject spaces) override { spaces["hub"] = kVersion; }
     // "settings": `hub settings` and `hub setting` (2026-12-10); "poll":
-    // `hub round` (2026-12-17).
+    // `hub round` (2026-12-17); "corrections": `hub correct` and `hub
+    // strike`; "mark": `hub mark` (2026-12-21); "flow": the client's Ablauf
+    // (2026-12-22).
     void addCaps(JsonArray caps) override {
         caps.add("settings");
         caps.add("poll");
+        caps.add("corrections");
+        caps.add("mark");
+        caps.add("fit");
+        caps.add("flow");
     }
     // A new client publishes its own settings.
     void onHello() override {
         _groupSent = false;
         _pollRound = 0;
         _clearSettings();
+        _cards.desk().reset();
     }
 
     // From the loop: the link's state (a closed link takes the client's
-    // settings off the screen) and picks the client did not answer.
+    // settings and its Ablauf off the screen) and what the client did not
+    // answer.
     void tick(bool linkUp, uint32_t now) {
-        if (_linkUp && !linkUp) _clearSettings();
+        if (_linkUp && !linkUp) {
+            _clearSettings();
+            _cards.desk().reset();
+        }
         _linkUp = linkUp;
         _set.expire(now);
+        _cards.desk().tick(now);
     }
+
+    // The client's Ablauf, and the taps on it.
+    CardsDesk& cards() { return _cards.desk(); }
 
     // The settings for the screen; nullptr while no client published any.
     const HubSettings* settings() const { return _set.on ? &_set : nullptr; }
@@ -85,16 +120,20 @@ class HubLink : public game::Link::Extension {
             if (len <= 0 || len >= (int)sizeof(line) || !link.writeNow(line, (size_t)len)) return;
             _tell = (uint16_t)(_tell & ~(1u << i));
         }
+        _cards.flush(link);
     }
 
     void command(Link& link, const char* ns, const char* cmd, JsonObjectConst o, const ReqId& id,
                  uint32_t now) override {
         (void)ns;
-        (void)now;
         if (strcmp(cmd, "question") == 0) return _question(link, o, id);
+        if (strcmp(cmd, "correct") == 0) return _correct(link, o, id, now);
+        if (strcmp(cmd, "strike") == 0) return _strike(link, o, id, now);
         if (strcmp(cmd, "round") == 0) return _roundCmd(link, o, id);
         if (strcmp(cmd, "settings") == 0) return _settings(link, o, id);
         if (strcmp(cmd, "setting") == 0) return _setting(link, o, id);
+        if (strcmp(cmd, "mark") == 0) return _markCmd(link, o, id);
+        if (_cards.command(link, cmd, o, id, now)) return;
         if (strcmp(cmd, "group") == 0) {
             char line[112];
             int len = _groupLine(line, sizeof(line), id);
@@ -102,7 +141,8 @@ class HubLink : public game::Link::Extension {
             return;
         }
         link.error(id, "unknown_cmd", "hub", cmd, nullptr,
-                   "question, round, group, settings or setting");
+                   "question, round, group, settings, setting, flow, choices, card, text, "
+                   "correct, strike or mark");
     }
 
     // The question the console sent for round `round`, nullptr = none.
@@ -116,14 +156,17 @@ class HubLink : public game::Link::Extension {
    private:
     HubQuiz* _quiz = nullptr;
     const HubGroups* _groups = nullptr;
+    MarkFn _mark = nullptr;
     bool _groupSent = false;
     uint16_t _sentGen = 0;
     uint16_t _round = 0;
     QuizQuestion _q = {};
     uint16_t _pollRound = 0;  // the round the console called an Abstimmung
     HubSettings _set;
+    HubCardsLink _cards;
     uint16_t _tell = 0;  // settings picked at the hub, bit i = item i
     bool _linkUp = false;
+    Corrections _corr = {};
 
     void _clearSettings() {
         _set.clear();
@@ -242,6 +285,104 @@ class HubLink : public game::Link::Extension {
         Link::head(d, "hub", "round", id);
         d["round"] = (uint16_t)round;
         d["poll"] = p.as<bool>();
+        link.emit(d);
+    }
+
+    // ── Corrections of an earlier round (#589) ───────────────────────────────
+    // `correct`: its right answers (a value 1-5, a list, null for none), or
+    // with n the verdict on that number in a Schnellrunde ("right", "wrong",
+    // null for none).
+    void _correct(Link& link, JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long round, n;
+        if (Link::intField(o, "round", 1, 65535, round) != Link::Field::Ok)
+            return link.error(id, "bad_field", "hub", "correct", "round",
+                              "round must be an integer 1-65535");
+        JsonDocument d;
+        Link::head(d, "hub", "correct", id);
+        d["round"] = (uint16_t)round;
+        bool ok = false;
+        const Link::Field nf = Link::intField(o, "n", 1, game::kMaxNumber, n);
+        if (nf != Link::Field::Missing) {
+            const JsonVariantConst v = o["verdict"];
+            const char* t = v.as<const char*>();
+            const bool right = t && strcmp(t, "right") == 0;
+            if (nf != Link::Field::Ok)
+                return link.error(id, "bad_field", "hub", "correct", "n",
+                                  "n must be an integer 1-999");
+            if (v.isUnbound() || (!v.isNull() && !right && (!t || strcmp(t, "wrong") != 0)))
+                return link.error(id, "bad_field", "hub", "correct", "verdict",
+                                  "verdict must be right, wrong or null");
+            ok = _corr.verdict && _corr.verdict((uint16_t)round, (uint16_t)n,
+                                                right ? Verdict::Right
+                                                : t   ? Verdict::Wrong
+                                                      : Verdict::Open,
+                                                now);
+            d["n"] = (uint16_t)n;
+            d["verdict"] = v;
+        } else {
+            const JsonVariantConst c = o["correct"];
+            const JsonArrayConst a = c.as<JsonArrayConst>();
+            uint8_t mask = 0;
+            bool good = !c.isUnbound();
+            auto add = [&](JsonVariantConst v) {
+                const int value = v.is<int>() ? v.as<int>() : 0;
+                if (value < 1 || value > 5)
+                    good = false;
+                else
+                    mask |= (uint8_t)(1u << (value - 1));
+            };
+            if (!a.isNull())
+                for (JsonVariantConst v : a) add(v);
+            else if (!c.isNull())
+                add(c);
+            if (!good)
+                return link.error(id, "bad_field", "hub", "correct", "correct",
+                                  "correct must be 1-5, a list of them or null");
+            ok = _corr.rights && _corr.rights((uint16_t)round, mask, now);
+            d["correct"] = c;
+        }
+        if (!ok) return _noRound(link, id, "correct");
+        link.emit(d);
+    }
+
+    // `strike`: the round counts nowhere (on true), or counts again.
+    void _strike(Link& link, JsonObjectConst o, const ReqId& id, uint32_t now) {
+        long long round;
+        if (Link::intField(o, "round", 1, 65535, round) != Link::Field::Ok)
+            return link.error(id, "bad_field", "hub", "strike", "round",
+                              "round must be an integer 1-65535");
+        const JsonVariantConst on = o["on"];
+        if (!on.is<bool>())
+            return link.error(id, "bad_field", "hub", "strike", "on", "on must be true or false");
+        if (!_corr.strike || !_corr.strike((uint16_t)round, on.as<bool>(), now))
+            return _noRound(link, id, "strike");
+        JsonDocument d;
+        Link::head(d, "hub", "strike", id);
+        d["round"] = (uint16_t)round;
+        d["on"] = on.as<bool>();
+        link.emit(d);
+    }
+
+    static void _noRound(Link& link, const ReqId& id, const char* cmd) {
+        link.error(id, "unknown_round", "hub", cmd, "round",
+                   "the hub has no earlier round of this kind with this number, or it is struck");
+    }
+
+    // `mark`: the client's marker, by the number that its own file carries.
+    void _markCmd(Link& link, JsonObjectConst o, const ReqId& id) {
+        long long seq;
+        if (Link::intField(o, "seq", 1, 255, seq) != Link::Field::Ok)
+            return link.error(id, "bad_field", "hub", "mark", "seq",
+                              "seq must be an integer 1-255");
+        JsonVariantConst l = o["label"];
+        char label[kMarkLabel] = "";
+        if (!l.isUnbound() && (!_plain(l, label, sizeof(label)) || !_keyOk(label)))
+            return link.error(id, "bad_field", "hub", "mark", "label",
+                              "label must be 1-23 letters, digits, '.', '_' or '-'");
+        if (_mark) _mark((uint8_t)seq, label);
+        JsonDocument d;
+        Link::head(d, "hub", "mark", id);
+        d["seq"] = (uint8_t)seq;
         link.emit(d);
     }
 

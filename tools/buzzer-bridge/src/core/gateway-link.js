@@ -8,7 +8,7 @@
 // are transports.
 import { Emitter } from './emitter.js';
 import { systemClock } from './clock.js';
-import { helloTooOld } from './gateway-info.js';
+import { KNOWN_CAPS, helloTooOld } from './gateway-info.js';
 import { LineSplitter, parseLine, serialize } from './lines.js';
 
 const HELLO_RETRY_MS = 2000;
@@ -20,13 +20,15 @@ export class GatewayLink extends Emitter {
   // client: the program's name for the gateway's `link hello` (a hub shows
   // who is on the cable), such as `buzzer-bridge`. mode: how the program
   // uses the devices, `presentation`, `showtime` or `api` (docs/usb-link.md;
-  // a hub shows it and logs it).
-  constructor(transport, { clock = systemClock, client = null, mode = null } = {}) {
+  // a hub shows it and logs it). needs: the capability words after release
+  // 1.0 the program cannot work without.
+  constructor(transport, { clock = systemClock, client = null, mode = null, needs = null } = {}) {
     super();
     this.transport = transport;
     this.clock = clock;
     this.client = client;
     this.mode = mode;
+    this.needs = needs;
     this.refusal = null; // the gateway's answer to a refused hello (msg), until a hello succeeds
     this.state = 'closed'; // closed | handshake | connected | refused (a gateway before 1.0)
     this.port = null; // transport info from 'open'
@@ -134,6 +136,11 @@ export class GatewayLink extends Emitter {
       link: 0,
       ...(this.client ? { client: this.client } : {}),
       ...(this.mode ? { mode: this.mode } : {}),
+      // The laptop's time in UTC seconds: a hub without WiFi dates its log by it.
+      time: Math.floor(Date.now() / 1000),
+      // For a hub that says which part is older.
+      caps: KNOWN_CAPS,
+      ...(this.needs?.length ? { needs: this.needs } : {}),
       id: this.helloId,
     });
     this.emit('change');

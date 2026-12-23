@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import tempfile
 import threading
 import time
 
@@ -88,6 +89,9 @@ class SessionTest(BridgeTest):
                 "ask": False,
                 "admission": "auto",
                 "review": False,
+                "paused": False,
+                "pausedBy": None,
+                "shared": "off",
                 "fleet": 0,
                 "color": "green",
             },
@@ -231,6 +235,23 @@ class EventTest(BridgeTest):
         self.hub.open_session()
         data = self.hub.wait_for("*", lambda d: "number" in d, timeout=TIMEOUT)
         self.assertEqual(data["number"], 1)
+
+
+class MarkerTest(BridgeTest):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.bridge_args = ("--simulate", "0", "--diagnose", folder.name)
+        super().setUp()
+
+    def test_goes_into_the_diagnostic_file(self) -> None:
+        self.assertEqual(
+            self.hub.set_marker("test-1"), {"seq": 1, "file": True, "hub": False}
+        )
+        self.assertEqual(self.hub.set_marker()["seq"], 2)
+        with self.assertRaises(ApiError) as caught:
+            self.hub.set_marker("no spaces")
+        self.assertEqual(caught.exception.code, "bad_args")
 
 
 class CloseTest(BridgeTest):

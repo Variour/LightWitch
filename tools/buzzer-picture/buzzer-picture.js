@@ -21,7 +21,9 @@ export const GEOMETRY = Object.freeze({
   keys: { up: [39.36, 68.05], left: [22.86, 84.55], enter: [39.36, 84.55], right: [55.86, 84.55], down: [39.36, 101.05] },
   key: 13.2,
   column: [3.95, 10.8, 107.3], // x, top, bottom
-  side: { l1: [-2.4, 14], l2: [-2.4, 92], r1: [65.2, 14], r2: [65.2, 92] },
+  // x, y, width, height as placed on Rev 2: L1 and L2 on the left edge, the
+  // Hilfe-Taste (r1) on the bottom edge, R2 on the right edge.
+  side: { l1: [-2.4, 14, 2.4, 12], l2: [-2.4, 92, 2.4, 12], r1: [43.2, 118.2, 8.4, 2.4], r2: [65.2, 92.3, 2.4, 8] },
   dot: [58.6, 7.4],
 });
 
@@ -55,7 +57,7 @@ export const LOOK = Object.freeze({
 export const NAMES = Object.freeze({
   up: 'Hoch', right: 'Rechts', down: 'Runter', left: 'Links', enter: 'Mitte',
   buzz: 'Großer Knopf', ring: 'Ring', column: 'Säule', dot: 'Punkt',
-  cross: 'Kreuz', l1: 'L1', l2: 'L2', r1: 'R1', r2: 'R2',
+  cross: 'Kreuz', l1: 'L1', l2: 'L2', r1: 'Hilfe-Taste', r2: 'R2',
 });
 
 export const RING_PLACES = 8;
@@ -69,6 +71,9 @@ const IDENTITY = { up: 'up', right: 'right', down: 'down', left: 'left', enter: 
 const MARK_DARK = '#1d1e26';
 const MARK_OFF = '#7c7e8c';
 const WHITE = '#ffffff';
+// The Hilfe-Taste, red in a yellow ring on every device.
+const HELP = '#e2362c';
+const HELP_RING = '#ffcf1a';
 
 const n2 = (n) => +n.toFixed(2);
 const given = (v) => v !== undefined && v !== null;
@@ -158,6 +163,7 @@ function mark(part, colors, look, ink) {
   if (part === 'ring') return `<circle r="2.1" fill="none" stroke="${ink}" stroke-width="0.9"/>`;
   if (part === 'dot') return `<circle r="1.3" fill="${ink}"/>`;
   if (part === 'column') return `<rect x="-1" y="-2.6" width="2" height="5.2" rx="0.5" fill="${ink}"/>`;
+  if (part === 'r1') return `<circle r="1.9" fill="${HELP}" stroke="${HELP_RING}" stroke-width="1"/>`;
   if (part === 'cross') return `<path d="M-0.8 -2.4h1.6v1.6h1.6v1.6h-1.6v1.6h-1.6v-1.6h-1.6v-1.6h1.6z" fill="${ink}"/>`;
   return `<rect x="-0.8" y="-2.4" width="1.6" height="4.8" rx="0.5" fill="${ink}"/>`;
 }
@@ -208,9 +214,11 @@ export function buzzerSvg(state = {}, look = {}) {
 
   s.push(quer ? `<g transform="translate(${G.height} 0) rotate(90)">` : '<g>');
   for (const k of L.sideKeys) {
-    const [x, y] = G.side[k];
+    const [x, y, w, h] = G.side[k];
     const st = stateOf(keys, k);
-    s.push(`<rect${attr(ids, pre, k)} x="${x}" y="${y}" width="2.4" height="12" rx="1" fill="${HEX.test(st) ? st : st !== 'off' ? L.button : L.edge}"/>`);
+    const lit = st === 'on' || st === 'chosen';
+    s.push(`<rect${attr(ids, pre, k)} x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="${HEX.test(st) ? st : !lit ? L.edge : k === 'r1' ? HELP_RING : L.button}"/>`);
+    if (k === 'r1' && lit) s.push(`<rect x="${n2(x + w / 4)}" y="${y}" width="${n2(w / 2)}" height="${n2(h + 0.8)}" rx="1" fill="${HELP}"/>`);
   }
   s.push(`<rect x="${G.usb[0]}" y="-1.6" width="${G.usb[1]}" height="3" rx="1.2" fill="${L.edge}"/>`);
   s.push(`<rect${attr(ids, pre, 'body')} x="0" y="0" width="${G.width}" height="${G.height}" rx="${G.radius}" fill="${L.body}" stroke="${L.edge}" stroke-width="0.8"/>`);
@@ -277,8 +285,8 @@ export function buzzerSvg(state = {}, look = {}) {
     if (part === 'column') return toView([G.column[0], quer ? 14 : 40]);
     if (part === 'cross') return anchor('left');
     if (G.side[part]) {
-      const [x, y] = G.side[part];
-      return toView([x + 1.2, y + 6]);
+      const [x, y, w, h] = G.side[part];
+      return toView([x + w / 2, y + h / 2]);
     }
     const p = G.keys[physOf(part)];
     if (!p) return null;
@@ -410,7 +418,8 @@ export function markSvg(part, options = {}, look = {}) {
  * One key as a small sign for running text, 1em high by default:
  * keySvg('up'), keySvg('enter', { state: 'off' }), keySvg('buzz').
  * options: { state 'on' | 'off' | 'chosen', ground, size (CSS length), title }.
- * Direction keys and the Mitte show their cap, buzz the big button with its ring.
+ * Direction keys and the Mitte show their cap, buzz the big button with its
+ * ring, r1 the Hilfe-Taste, the other side keys a key at the edge of the body.
  * @param {string} part
  * @param {Record<string, any>} [options]
  * @param {Record<string, any>} [look]
@@ -430,6 +439,11 @@ export function keySvg(part, options = {}, look = {}) {
     return L.form === 'rev1'
       ? `${head}<rect x="2" y="2" width="16" height="16" rx="3" fill="none" stroke="${ringColor}" stroke-width="1.4"/><rect x="5" y="5" width="10" height="10" rx="2" fill="${fill}" stroke="${L.body}" stroke-width="0.6"/></svg>`
       : `${head}<circle cx="10" cy="10" r="8.6" fill="none" stroke="${ringColor}" stroke-width="1.4"/><circle cx="10" cy="10" r="5.6" fill="${fill}" stroke="${L.body}" stroke-width="0.6"/></svg>`;
+  }
+  if (part === 'r1') return `${head}<circle cx="10" cy="10" r="7.6" fill="${HELP}" stroke="${HELP_RING}" stroke-width="3.6"/></svg>`;
+  if (part in GEOMETRY.side) {
+    const left = part[0] === 'l';
+    return `${head}<rect x="${left ? 6 : 1}" y="1" width="13" height="18" rx="3.4" fill="${L.body}" stroke="${L.edge}" stroke-width="1"/><rect x="${left ? 1.6 : 14}" y="5.4" width="4.4" height="9.2" rx="1.6" fill="${st === 'off' ? L.edge : st === 'chosen' ? WHITE : L.button}" stroke="${L.body}" stroke-width="0.6"/></svg>`;
   }
   if (!CROSS.includes(part)) return '';
   return `${head}${cap(10, 10, 18, part, st, L.caps, colors)}</svg>`;

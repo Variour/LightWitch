@@ -40,6 +40,9 @@ static constexpr uint8_t kRetrySteps = sizeof(kRetryMs) / sizeof(kRetryMs[0]);
 // Beacon flags.
 static constexpr uint8_t kFlagWifi = 1u << 0;   // the hub's channel is its WiFi channel
 static constexpr uint8_t kFlagKeyed = 1u << 1;  // the hub has a network key
+// Its presenter has "Gerät aufnehmen" open: buzzers that look for a new hub
+// stay on its channel (src/core/CoreMove.h).
+static constexpr uint8_t kFlagTakes = 1u << 2;
 
 inline bool validChannel(uint8_t ch) { return ch >= kFirstChannel && ch <= kLastChannel; }
 

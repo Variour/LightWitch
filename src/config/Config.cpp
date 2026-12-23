@@ -669,6 +669,12 @@ void Config::reset() {
     _nvsBackupHashKnown = false;
 }
 
+void Config::resetWifi() {
+    LittleFS.remove(_wifiPath);
+    _wifiCount = 0;
+    _wifiLast = 0;
+}
+
 uint8_t Config::createGroup(const char* name) {
     for (uint8_t i = 1; i < MAX_GROUPS; i++) {
         if (!_cfg.groups[i].exists) {

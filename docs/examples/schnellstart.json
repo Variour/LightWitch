@@ -1,0 +1,15 @@
+{
+  "format": "hub-schnellstart/1",
+  "ordner": "",
+  "start": {
+    "mac": "Start Mac.command",
+    "windows": "Start Windows.cmd",
+    "linux": "Start Linux.sh"
+  },
+  "wieder": "Quizprogramm starten",
+  "danach": {
+    "powerpoint": "Klick auf der Startseite auf „Präsentation“ und wähle deine Datei.",
+    "quiz": "Klick auf der Startseite auf „Quiz“ und schreib deine Fragen.",
+    "devkit": "Klick auf der Startseite auf „Spielwiese“."
+  }
+}

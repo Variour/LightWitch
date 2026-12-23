@@ -66,8 +66,8 @@ class GameSounds {
 
         // A round starts and ends.
         bool running = r.known && r.type != RoundType::Idle;
-        bool open =
-            running && r.phase == Phase::Open && r.startKnown && (int32_t)(now - r.startMs) >= 0;
+        bool open = running && !r.paused && r.phase == Phase::Open && r.startKnown &&
+                    (int32_t)(now - r.startMs) >= 0;
         if (running && (r.id != _roundId || !_roundKnown)) {
             _roundKnown = true;
             _roundId = r.id;
@@ -117,6 +117,7 @@ class GameSounds {
     bool _confirmed = false;
     uint8_t _val = kNoValue;
     bool _locked = false;
+    uint8_t _person = 1;
     bool _answering = false;
     Participant::Outcome _outcome = Participant::Outcome::Unanswered;
     uint32_t _tickAt = 0;  // the next warning tick, 0 = none
@@ -170,7 +171,12 @@ class GameSounds {
         // Melden: called on sounds like the race turn.
         bool answering = p.answeringMe() || p.calledMe();
         bool hands = r.type == RoundType::Choice || r.raise;  // a raised hand locks like an answer
-        if (r.phase == Phase::Open) {
+        // Buzzer teilen: a turn passing on is no answer of the next person.
+        const uint8_t person = p.sharing() ? p.person() : 1;
+        const bool passed = person != _person;
+        _person = person;
+        // Anonymous: _personal lets the own input be felt, without its sound.
+        if (!passed && r.phase == Phase::Open) {
             if (hands && confirmed && !_confirmed && val != kNoValue)
                 _personal(sound::Cue::Lock, anon);
             else if (r.type == RoundType::Scale && p.confirmEnter() && locked && !_locked)
@@ -232,7 +238,7 @@ class GameSounds {
     // The last seconds of an answer time tick on the devices that still owe
     // an answer.
     void _countdown(const Participant& p, const Participant::Round& r, uint32_t now) {
-        bool counting = (p.countdownMe() || p.answerOpen(now)) && r.deadlineKnown;
+        bool counting = (p.countdownMe() || p.answerOpen(now)) && r.deadlineKnown && !r.paused;
         if (!counting) {
             _tickAt = 0;
             return;

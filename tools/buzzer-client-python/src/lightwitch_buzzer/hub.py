@@ -324,8 +324,13 @@ class Hub:
 
         ``login=False`` closes login, ``ask=True`` asks every player to
         choose name (Up) or anonymous (Down), ``anonymity`` applies from the
-        next round on; also ``admission`` and ``review``. Returns the session
-        as in ``session.state``.
+        next round on; also ``admission`` and ``review``. ``paused=True``
+        pauses the session (gateway feature ``pause``) until
+        ``paused=False``, a new round, or an end at the hub or the lead
+        device; ``hold`` with it names how the application's game is held.
+        ``shared="ask"`` lets the people at a buzzer set how many share it
+        (gateway feature ``share``), ``"on"`` keeps the numbers, ``"off"``
+        ends it. Returns the session as in ``session.state``.
         """
         return self.cmd("session.set", fields)
 
@@ -465,6 +470,39 @@ class Hub:
         """
         return self.start_round("pick", count=count, cols=cols, **opts)
 
+    def correct_round(
+        self, round: int, correct: int | str | list[int | str] | None
+    ) -> dict[str, Any]:
+        """Correct the right answers of an earlier round (``round.correct``).
+
+        ``round`` is its id, ``correct`` as for :meth:`Round.reveal`, None
+        for no right answer. :meth:`Round.reveal` does it for the running
+        round. Returns how the round stands: ``round``, ``correct``,
+        ``struck``.
+        """
+        return self.cmd("round.correct", {"round": round, "correct": correct})
+
+    def correct_verdict(
+        self, round: int, player: int, verdict: str | None
+    ) -> dict[str, Any]:
+        """Correct the verdict on one player of an earlier buzz round.
+
+        ``verdict`` is ``right``, ``wrong`` or None to take it back. One
+        player wins a round: a new ``right`` leaves the winner before without
+        a verdict. Returns how the round stands: ``round``, ``verdicts``,
+        ``struck``.
+        """
+        return self.cmd(
+            "round.correct", {"round": round, "player": player, "verdict": verdict}
+        )
+
+    def strike_round(self, round: int, on: bool = True) -> dict[str, Any]:
+        """Strike an earlier round, so it counts nowhere (``round.strike``).
+
+        ``on=False`` lets it count again. Returns how the round stands.
+        """
+        return self.cmd("round.strike", {"round": round, "on": on})
+
     # ── Light and sound ──────────────────────────────────────────────────────
     def show(self, **args: Any) -> Any:
         """Show something on the buzzers' LEDs (``show``), one form at a time.
@@ -546,6 +584,14 @@ class Hub:
         (10-3600); the table comes as ``device.changed`` with ``mesh``.
         """
         return self.cmd("mesh.test", _given(mode=mode, seconds=seconds))
+
+    def set_marker(self, label: str | None = None) -> dict[str, Any]:
+        """Note this moment (``marker.set``) in the diagnostic file and the hub's log.
+
+        ``label``: 1-23 letters, digits, ``.``, ``_`` or ``-``, no names of
+        people. Returns ``seq`` and whether the ``file`` and the ``hub`` took it.
+        """
+        return self.cmd("marker.set", _given(label=label))
 
     # ── Reader and event threads ─────────────────────────────────────────────
     def _read(self) -> None:

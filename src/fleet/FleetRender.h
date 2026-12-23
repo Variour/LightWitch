@@ -21,7 +21,7 @@
 // Fades (the idle breath of the own colours, the charging glow, the gateway
 // pulse) run at a fine level with 8 fractional bits and are dithered by
 // chain index (led/Dither.h), so at low brightness they glide instead of
-// stepping (Timo, 2026-11-10). The battery level carries fractions of an LED
+// stepping (owner, 2026-11-10). The battery level carries fractions of an LED
 // step on the output grid of the temporal dithering (dither::onGrid), so it
 // runs as one even gradient from LED1 at every brightness (columnFine()).
 namespace fleet {
@@ -102,7 +102,7 @@ inline Rgb columnGradient(uint8_t n) {
 
 // Level LED n at the fine level lvl: columnGradient(n), each channel on the
 // output grid (dither::onGrid), so every LED shows its colour as it is and
-// along the level each channel changes in order (Timo, 2026-12-08 and
+// along the level each channel changes in order (owner, 2026-12-08 and
 // 2026-12-11).
 inline RgbFine columnFine(uint8_t n, uint16_t lvl) {
     Rgb c = columnGradient(n);
@@ -235,7 +235,7 @@ inline void renderPowerOff(uint32_t heldMs, uint32_t needMs, uint8_t lvl, RgbFin
 
 // LEDs switched off with a key, on USB: the level on the column at
 // offLevel(), filling from LED1 towards USB-C, red at LED1 to green at the
-// USB-C end (Timo, 2026-11-09). While the battery charges (charging()), the
+// USB-C end (owner, 2026-11-09). While the battery charges (charging()), the
 // last LED of the level pulses up to offTipLevel(). Ring and status dot stay
 // dark.
 inline void renderOffLevel(uint8_t battery, int16_t ibatMa, uint32_t now, RgbFine* px) {
@@ -265,7 +265,7 @@ inline void wholeFrame(const RgbFine* f, Rgb* px) {
                  dither::channel(f[i].b, i)};
 }
 
-// The calm idle breath (Timo, 2026-12-09, FleetConfig.h kCalm*): a bar in
+// The calm idle breath (owner, 2026-12-09, FleetConfig.h kCalm*): a bar in
 // the middle of the column, as wide as the brightness says, breathing with
 // the battery's dynamics, its colours drifting at random between the
 // device's own two colours. Ring, keys and status dot stay dark. It keeps
@@ -506,6 +506,48 @@ inline void renderUpdateResult(UpdateResult r, uint8_t code, uint32_t now, Rgb* 
     for (uint8_t i : game::kRingLeds) px[i] = green;
     if (r == UpdateResult::Installed) fillColumn(px, game::kScoreCount, green);
     px[game::kStatusDot] = green;
+}
+
+// A buzzer on its way to another hub (MoveKey.h, src/core/CoreMove.h), after
+// the hold that fills the column like every other.
+enum class MoveLight : uint8_t { None, Check, Open, No, Done };
+struct MoveView {
+    MoveLight light = MoveLight::None;
+    uint32_t leftMs = 0, ofMs = 1;  // Open: the time left of all of it
+    uint32_t forMs = 0;             // No: since it began
+};
+
+// Check: a white light runs around the ring while it looks for its own hub.
+// Open: the ring breathes white, the column shows the time left. No, it
+// stays with its hub: the ring blinks red twice. Done: all green, as with
+// new firmware.
+inline void renderMove(const MoveView& v, uint32_t now, Rgb* px, uint8_t lvl) {
+    using game::Color;
+    clearFrame(px);
+    const Rgb white = level(Rgb{255, 255, 255}, lvl);
+    switch (v.light) {
+        case MoveLight::Check: {
+            const uint32_t turn = game::kRingPlaces * kRingChaseMs;
+            game::ringWave(game::kBuzzerboardZones, px, 360.0f * (float)(now % turn) / (float)turn,
+                           1, Rgb{}, white);
+            return;
+        }
+        case MoveLight::Open: {
+            game::fillRing(game::kBuzzerboardZones, px,
+                           level(Rgb{255, 255, 255}, slowPulse(now, kMovePulseMs, lvl)));
+            const uint32_t n = (v.leftMs * game::kScoreCount + v.ofMs - 1) / v.ofMs;
+            fillColumn(px, (uint8_t)(n > game::kScoreCount ? game::kScoreCount : n), white);
+            return;
+        }
+        case MoveLight::No:
+            if (v.forMs % kMoveNoMs < kMoveNoMs / 2)
+                game::fillRing(game::kBuzzerboardZones, px, level(game::colorRgb(Color::Red), lvl));
+            return;
+        case MoveLight::Done:
+            return renderUpdateResult(UpdateResult::Installed, 0, now, px, lvl);
+        default:
+            return;
+    }
 }
 
 }  // namespace fleet

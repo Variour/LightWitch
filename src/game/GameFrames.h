@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../config/CapWords.h"
+#include "../fleet/DiagReport.h"
 #include "../fleet/SettingsReport.h"
 #include "../power/PowerReport.h"
 #include "../sound/Cues.h"
@@ -62,7 +63,8 @@ struct __attribute__((packed)) QuizHeader {
     uint8_t dist;     // 0 bridge, 1 device
     uint8_t flags;    // QuizState: kStateFirstOnly | kStateWinnerWrong | kStateRainbow |
                       // kStateAnonymous | kStateEnded | kStateReview | kStateTilt |
-                      // kStateStart; QuizStatus: kByeOff | kByeLeave; else 0
+                      // kStateStart; QuizStatus: kByeOff | kByeLeave |
+                      // share::kStatusPeople; else 0
 };
 static_assert(sizeof(QuizHeader) == 12, "QuizHeader layout");
 
@@ -105,6 +107,15 @@ static constexpr uint8_t kState2Tones = 3 << kState2TonesShift;
 // kState2Multi: a choice with several right answers (owner, 2026-12-19):
 // `correct` is a mask, bit v - 1 for the answer value v (game::rightMask).
 static constexpr uint8_t kState2Multi = 1 << 3;
+// kState2Pause: the session pauses (owner, 2026-12-21, docs/glossary.md
+// "Pause"): the clocks stand still, no key answers, the members show their
+// keys for trying out and report held keys and orientation (QuizLive).
+static constexpr uint8_t kState2Pause = 1 << 4;
+// Buzzer teilen (owner, 2026-12-21, Share.h). kState2Share: several people may
+// share one buzzer. kState2ShareAsk, between rounds: the players set the
+// number of people at the buzzer.
+static constexpr uint8_t kState2Share = 1 << 5;
+static constexpr uint8_t kState2ShareAsk = 1 << 6;
 enum class Tones : uint8_t {
     All = 0,      // every game sound
     Winners = 1,  // Nur Sieger: right and winner only
@@ -127,9 +138,13 @@ static constexpr uint8_t kRaisePlaceMax = 126;
 // every value up to it, "fill"). kScaleGaps: the first LED of each group of
 // two or more stays dark. kScaleOwnColors: the round has colours of its own
 // (QuizPalette); until they arrive the device shows the default colours.
+// kScaleMiddle (owner, 2026-12-21): the middle value glows brighter than the
+// others, so the own value is counted from it; a device from before leaves
+// it out.
 static constexpr uint8_t kScaleMark = 1 << 0;
 static constexpr uint8_t kScaleGaps = 1 << 1;
 static constexpr uint8_t kScaleOwnColors = 1 << 2;
+static constexpr uint8_t kScaleMiddle = 1 << 3;
 
 // QuizInvite flag: the console asks every player to choose name or
 // anonymous now (owner, 2026-12-04); a member offers the choice only then.
@@ -163,7 +178,7 @@ struct __attribute__((packed)) QuizStateMsg {
     uint8_t scaleMin;
     uint8_t scaleMax;
     uint8_t scaleLook;     // kScaleMark | kScaleGaps | kScaleOwnColors
-    uint8_t flags2;        // kState2Raise, kState2Tones
+    uint8_t flags2;        // kState2* bits
     int32_t openOffsetMs;  // time since round start at send; negative = opens in; 0 while announced
     uint16_t winner;       // race winner number, 0 = none
     uint8_t correct;       // choice answer 1-4 or rainbow step 1-21, 0 = none;
@@ -228,8 +243,11 @@ struct __attribute__((packed)) QuizStatusMsg {
     // Volume and brightness as the device keeps them
     // (fleet/SettingsReport.h); R2 changes the brightness in a session.
     fleet::SettingsReport settings;
+    // After 1.0, always the last field: rest state and radio counters.
+    fleet::DiagReport diag;
 };
-static_assert(sizeof(QuizStatusMsg) == 63, "QuizStatusMsg layout");
+static_assert(sizeof(QuizStatusMsg) == 67, "QuizStatusMsg layout");
+static constexpr size_t kQuizStatusMin = 63;  // the length in 1.0, taken from here on
 
 struct __attribute__((packed)) QuizAdmitMsg {
     QuizHeader h;
@@ -693,6 +711,7 @@ enum class HubSyncKind : uint8_t {
     Members = 3,   // main hub in its session: a page of the members
     Text = 4,      // main hub in its session: a part of the round's question
     Request = 5,   // tutor hub -> main hub: an action of its touch screen
+    Flow = 6,      // main hub in its own session: its Ablauf (#593)
 };
 static constexpr uint8_t kHubRoleMain = 0;
 static constexpr uint8_t kHubRoleTutor = 1;
@@ -767,6 +786,17 @@ static constexpr uint8_t kHubSet2FlowMore = 1 << 4;
 static constexpr uint8_t kHubSet2OfferShift = 5;
 static constexpr uint8_t kHubSet2Offer = 7 << kHubSet2OfferShift;
 
+// HubStateMsg pause: the session pauses, who started it (Bridge::PauseBy) in
+// bits 0-1; the first press counts (display::HubView::firstOnly); a
+// program's game runs (display::HubView::direct).
+static constexpr uint8_t kHubPauseBy = 0x03;
+// Buzzer teilen (Share.h): the share::Mode in bits 2-3.
+static constexpr uint8_t kHubShareShift = 2;
+static constexpr uint8_t kHubShare = 3 << kHubShareShift;
+static constexpr uint8_t kHubPauseFirstOnly = 1 << 5;
+static constexpr uint8_t kHubPauseGame = 1 << 6;
+static constexpr uint8_t kHubPause = 1 << 7;
+
 static constexpr uint8_t kHubOrder = 8;    // race: arrivals listed
 static constexpr uint8_t kHubValues = 25;  // counts per value 0-24
 
@@ -806,8 +836,34 @@ struct __attribute__((packed)) HubStateMsg {
     uint8_t set;
     uint8_t preset;
     uint8_t set2;  // kHubSet2*
+    // Since 2026-12-21, absent from an older hub. For the Pausenblatt of a
+    // Tutor-Hub: how the round is held (holdByte), kHubPause* and kHubShare.
+    uint8_t hold;
+    uint8_t pause;
+    // Corrections (#589). Schnellrunde: the verdict on each arrival of order,
+    // two bits each (display::packVerdicts).
+    uint16_t verdicts;
+    // One corrected earlier round as it stands now, each in turn: its id, 0 =
+    // none; its right answers (the low bits) with kHubFixStruck; its verdicts.
+    uint16_t fixRound;
+    uint8_t fixRights;
+    uint16_t fixVerdicts;
+    // The hub's own round (owner, 2026-12-21): the seconds its time runs once
+    // "Zeit starten" starts it, 0 = it does not wait; kHubRound*.
+    uint8_t clockWait;
+    uint8_t own;
 };
-static_assert(sizeof(HubStateMsg) == 142, "HubStateMsg layout");
+static constexpr uint8_t kHubFixStruck = 1 << 7;
+// HubStateMsg own: seconds until the round closes by itself (0 = it does
+// not), the Proberunde, the setting "nach dem Vorlesen", a Kennenlernfrage.
+static constexpr uint8_t kHubRoundCloses = 0x07;
+static constexpr uint8_t kHubRoundPractice = 1 << 3;
+static constexpr uint8_t kHubRoundReadFirst = 1 << 4;
+static constexpr uint8_t kHubRoundMeet = 1 << 5;
+static constexpr size_t kHubStateMinLen = offsetof(HubStateMsg, hold);
+static_assert(kHubStateMinLen == 142 && offsetof(HubStateMsg, verdicts) == 144 &&
+                  offsetof(HubStateMsg, clockWait) == 151 && sizeof(HubStateMsg) == 153,
+              "HubStateMsg layout");
 
 // HubMember flags.
 static constexpr uint8_t kHubMbTeacher = 1 << 0;
@@ -818,8 +874,11 @@ static constexpr uint8_t kHubMbUsb = 1 << 4;
 static constexpr uint8_t kHubMbOutdated = 1 << 5;
 static constexpr uint8_t kHubMbCharging = 1 << 6;  // since 2026-12-15
 static constexpr uint8_t kHubMbOperator = 1 << 7;  // since #573
-// HubMember outcome: the outcome in the low bits, kHubMbKid on top (#573).
+// HubMember outcome: the outcome in the low bits, the Lage the device is
+// held in (0 = unknown) in bits 2-4 (since 2026-12-21), kHubMbKid on top (#573).
 static constexpr uint8_t kHubMbOutcome = 0x03;
+static constexpr uint8_t kHubMbLageShift = 2;
+static constexpr uint8_t kHubMbLage = 7 << kHubMbLageShift;
 static constexpr uint8_t kHubMbKid = 1 << 7;
 
 struct __attribute__((packed)) HubMember {
@@ -883,21 +942,162 @@ struct __attribute__((packed)) HubRequestMsg {
 };
 static_assert(sizeof(HubRequestMsg) == 35, "HubRequestMsg layout");
 
+// The Ablauf of the main hub's own session for its Tutor-Hubs (#593), in
+// three parts (HubFlowHead part). Sent when it changes, repeated slowly.
+enum class HubFlowPart : uint8_t {
+    List = 0,      // every step in order (HubFlowMsg)
+    Word = 1,      // one word of the list (HubFlowWordMsg)
+    Question = 2,  // a part of the question offered next, once a Tutor-Hub
+                   // asked for it (HubFlowTextMsg)
+    // The Ablauf a client on the main hub's cable leads (display::HubCards).
+    Cards = 3,       // the order, and a hash of everything else (HubCardsMsg)
+    CardData = 4,    // the content of some cards (HubCardsPackMsg)
+    CardLabels = 5,  // a part of a list to choose from (HubCardsLabelsMsg)
+    CardWords = 6,   // title, undo and why, or a note (HubCardsWordsMsg)
+    CardText = 7,    // a part of the question a Tutor-Hub opened
+                     // (HubFlowTextMsg with offer = the card's key, correct 0)
+};
+struct __attribute__((packed)) HubFlowHead {
+    HubSyncHead s;
+    uint8_t part;  // HubFlowPart
+};
+// A step: its id, what it is and its settings (display::Flow).
+struct __attribute__((packed)) HubFlowStep {
+    uint8_t id;
+    uint8_t step;
+    uint8_t set;
+    uint16_t by;  // display::flowHub of the Tutor-Hub that changed it last, 0 = the main hub
+};
+// The last action of a Tutor-Hub the main hub took up for the Ablauf.
+struct __attribute__((packed)) HubFlowAck {
+    uint16_t hub;  // display::flowHub, 0 = none
+    uint16_t seq;  // HubRequestMsg seq
+};
+static constexpr uint8_t kHubFlowSteps = 24;
+static constexpr uint8_t kHubFlowAcks = 4;
+struct __attribute__((packed)) HubFlowMsg {
+    HubFlowHead f;
+    uint8_t flags;    // kHubFlow*
+    uint8_t catalog;  // bits 0-1 HubQuiz::State, bits 2-4 the level
+    uint8_t cat;      // the allowed Kategorie, 0xFF = every one
+    uint16_t open;    // questions of it not played yet
+    uint16_t offer;   // names the question offered next, 0 = none
+    uint8_t max;      // steps the list takes
+    uint8_t count;    // steps in step
+    uint8_t each;     // bytes per step; a later version appends to each
+    HubFlowAck ack[kHubFlowAcks];
+    HubFlowStep step[kHubFlowSteps];
+};
+static constexpr uint8_t kHubFlowQuiz = 1 << 0;   // a Zufallsquiz goes on after the steps
+static constexpr uint8_t kHubFlowEmpty = 1 << 1;  // no question left for it
+static constexpr size_t kHubFlowHeadLen = offsetof(HubFlowMsg, step);
+static_assert(kHubFlowHeadLen == 48 && sizeof(HubFlowStep) == 5, "HubFlowMsg layout");
+
+struct __attribute__((packed)) HubFlowWordMsg {
+    HubFlowHead f;
+    uint8_t what;  // 0 the name of the allowed Kategorie, 1 the category of
+                   // the question offered next
+    uint16_t of;   // HubFlowMsg cat or offer: the one it belongs to
+    uint8_t len;   // bytes in text
+    char text[48];
+};
+static constexpr size_t kHubFlowWordHeadLen = offsetof(HubFlowWordMsg, text);
+
+// The question offered next as text, cut as in HubTextMsg.
+struct __attribute__((packed)) HubFlowTextMsg {
+    HubFlowHead f;
+    uint16_t offer;  // HubFlowMsg offer
+    uint8_t part;    // 0 to parts - 1
+    uint8_t parts;
+    uint8_t count;    // answers 0-4
+    uint8_t correct;  // the right answer 1-4, 0 = none
+    uint8_t len;      // bytes in text
+    char text[kHubTextPart];
+};
+static constexpr size_t kHubFlowTextHeadLen = offsetof(HubFlowTextMsg, text);
+
+// The client's Ablauf (#593). The hashes let a Tutor-Hub know what of it is
+// still to come.
+static constexpr uint8_t kHubCards = 12;
+static constexpr uint8_t kHubCardLists = 4;
+struct __attribute__((packed)) HubCardsEntry {
+    uint8_t key;
+    uint16_t hash;  // of the card's content
+};
+struct __attribute__((packed)) HubCardsMsg {
+    HubFlowHead f;
+    uint8_t flags;  // kHubCards*
+    uint8_t more;
+    uint16_t words;                  // hash of title, undo and why
+    uint16_t labels[kHubCardLists];  // of each list to choose from
+    HubFlowAck ack[kHubFlowAcks];    // the last action the client answered
+    uint8_t count;                   // entries in card
+    uint8_t each;                    // bytes per entry; a later version appends to each
+    HubCardsEntry card[kHubCards];
+};
+static constexpr uint8_t kHubCardsOn = 1 << 0;
+static constexpr uint8_t kHubCardsAdd = 1 << 1;
+static constexpr uint8_t kHubCardsFree = 1 << 2;
+static constexpr size_t kHubCardsHeadLen = offsetof(HubCardsMsg, card);
+static_assert(kHubCardsHeadLen == 52 && sizeof(HubCardsEntry) == 3, "HubCardsMsg layout");
+
+// Cards one after the other: this head, the title, the line.
+struct __attribute__((packed)) HubCardHead {
+    uint8_t key;
+    uint8_t kind;   // display::HubCard::Kind
+    uint8_t flags;  // HubCard::kNow, kLocked, kAfter
+    uint8_t can;    // a bit per display::CardDo
+    uint8_t category, style;
+    uint32_t styles;
+    uint8_t title, line;  // bytes of each
+};
+static_assert(sizeof(HubCardHead) == 12, "HubCardHead layout");
+static constexpr size_t kHubCardsPack = 206 - sizeof(HubFlowHead) - 1;
+struct __attribute__((packed)) HubCardsPackMsg {
+    HubFlowHead f;
+    uint8_t len;  // bytes in data
+    uint8_t data[kHubCardsPack];
+};
+// Labels one after the other, each its length and its text.
+struct __attribute__((packed)) HubCardsLabelsMsg {
+    HubFlowHead f;
+    uint8_t list;   // display::CardList
+    uint16_t hash;  // HubCardsMsg labels: the parts of one list share it
+    uint8_t n;      // labels of the whole list
+    uint8_t from;   // the first one here
+    uint8_t len;    // bytes in data
+    uint8_t data[kHubCardsPack - 5];
+};
+struct __attribute__((packed)) HubCardsWordsMsg {
+    HubFlowHead f;
+    uint16_t hub, seq;  // the note on this action (HubFlowAck); 0 = the words
+    uint8_t len;        // bytes in data: the texts, each ended by kHubTextSep
+    char data[kHubCardsPack - 4];
+};
+// What the mesh carries of a HubSync frame.
+static_assert(sizeof(HubFlowMsg) <= 206 && sizeof(HubFlowTextMsg) <= 206, "HubFlow frames");
+static_assert(sizeof(HubCardsMsg) <= 206 && sizeof(HubCardsPackMsg) <= 206 &&
+                  sizeof(HubCardsLabelsMsg) <= 206 && sizeof(HubCardsWordsMsg) <= 206,
+              "HubCards frames");
+
 // The fixed head each kind needs at least.
 inline size_t hubSyncMinLen(uint8_t kind) {
     switch ((HubSyncKind)kind) {
         case HubSyncKind::Announce:
             return sizeof(HubAnnounceMsg);
         case HubSyncKind::State:
-            return sizeof(HubStateMsg);
+            return kHubStateMinLen;
         case HubSyncKind::Members:
             return kHubMembersHeadLen;
         case HubSyncKind::Text:
             return kHubTextHeadLen;
         case HubSyncKind::Request:
             return sizeof(HubRequestMsg);
+        case HubSyncKind::Flow:
+            return sizeof(HubFlowHead);
     }
-    return 0;
+    // A later kind: passed on in the mesh, HubSync leaves it.
+    return sizeof(HubSyncHead);
 }
 
 // The longest module message: the body of a sealed core frame holds at most
@@ -952,7 +1152,7 @@ inline size_t quizFrameNeed(const uint8_t* d, size_t len) {
         case kMsgQuizReport:
             return sizeof(QuizReportMsg);
         case kMsgQuizStatus:
-            return sizeof(QuizStatusMsg);
+            return kQuizStatusMin;
         case kMsgQuizAdmit:
             return sizeof(QuizAdmitMsg);
         case kMsgQuizRelease:
@@ -1055,13 +1255,14 @@ inline bool quizFrameLenOk(const uint8_t* d, size_t len) {
 
 // Copies the known part of a validated frame into its struct; the tail of
 // QuizStateMsg.echo past echoCount, of QuizMarksMsg.mark and of
-// QuizKeysMsg.keys past count stays zero. Returns false if the frame is not
-// of type T's kind.
+// QuizKeysMsg.keys past count stays zero, and what a QuizStatus of 1.0 does
+// not have yet. Returns false if the frame is not of type T's kind.
 template <typename T>
 inline bool decodeFrame(const uint8_t* d, size_t len, uint8_t type, T& out) {
     if (len < 1 || d[0] != type || !quizFrameLenOk(d, len)) return false;
     size_t need = quizFrameNeed(d, len);
     if (need > sizeof(T)) return false;
+    if (type == kMsgQuizStatus) need = len < sizeof(T) ? len : sizeof(T);
     memset(&out, 0, sizeof(T));
     memcpy(&out, d, need);
     return true;

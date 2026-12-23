@@ -1,7 +1,7 @@
 // Playground for the Buzzer API v1. Talks to a bridge over WebSocket, or runs
 // the bridge and its simulator inside this page (no hardware, no install).
 import { createBridge } from '../src/core/index.js';
-import { lookPixels } from '../src/sim/sim-scenes.js';
+import { keyOfPart, lookSvg } from './look.js';
 
 const $ = (id) => document.getElementById(id);
 const state = { snapshot: null, tally: null, simulator: false, nextId: 1, pending: new Map(), conn: null };
@@ -167,9 +167,7 @@ async function renderBuzzers() {
       card.className = `buzzer${b.admitted ? '' : ' out'}`;
       const who = b.number ? `<b>${b.number}</b>` : '<b>–</b>';
       const tag = b.lead ? 'lead' : !b.named ? 'anonymous' : b.chosen ? 'named' : 'visible';
-      card.innerHTML = `${who} <span class="tag">${tag}</span>${lookHtml(b)}<div class="pad">${['up', 'left', 'center', 'right', 'down']
-        .map((k) => `<button class="${k}" data-key="${k}" title="${k}">${{ up: '▲', left: '◀', center: '●', right: '▶', down: '▼' }[k]}</button>`)
-        .join('')}</div><button class="buzz" data-key="buzz">buzz</button><div class="triggers">${['l1', 'l2', 'r1', 'r2']
+      card.innerHTML = `${who} <span class="tag">${tag}</span>${lookHtml(b)}<div class="triggers">${['l1', 'l2', 'r1', 'r2']
         .map((k) => `<button data-key="${k}" title="trigger key ${k} (direct mode)">${k.toUpperCase()}</button>`)
         .join('')}</div>`;
       card.dataset.mac = b.mac;
@@ -179,24 +177,14 @@ async function renderBuzzers() {
   if (state.buzzersDirty) renderBuzzers();
 }
 
-// What a virtual buzzer shows, small: the column (bottom up), the ring's 8
-// places around the buzz key, the status dot and the five key LEDs.
-// Patterns show as their colour; their names are in the tooltip.
+// What a virtual buzzer shows, on the picture of the buzzer: its keys are
+// there to press. Patterns show as their colour; their names are in the
+// tooltip.
 function lookHtml(b) {
   const look = b.look;
-  if (!look) return '';
-  const px = lookPixels(look);
-  const led = (c, cls = '') => `<i class="${cls}"${c ? ` style="background:${c}"` : ''}></i>`;
-  const patterns = (look.layers ?? []).map((l) => `${l.zone} ${l.pattern}`).join(', ');
-  const caption = [look.source, look.state, b.orientation].filter(Boolean).join(' · ');
-  return `<div class="look${look.flash ? ' flash' : ''}"${look.flash ? ` style="outline-color:${look.flash}"` : ''} title="${patterns}">
-    <div class="col">${[...px.column].reverse().map((c) => led(c)).join('')}</div>
-    <div class="face">
-      <div class="ring">${[7, 0, 1, 6].map((k) => led(px.ring[k])).join('')}<b></b>${[2, 5, 4, 3].map((k) => led(px.ring[k])).join('')}</div>
-      ${led(px.dot, 'dot')}
-      <div class="keys">${['up', 'left', 'center', 'right', 'down'].map((k) => led(px.keys[k], k)).join('')}</div>
-    </div>
-  </div><p class="caption">${caption}</p>`;
+  const patterns = (look?.layers ?? []).map((l) => `${l.zone} ${l.pattern}`).join(', ');
+  const caption = [look?.source, look?.state, b.orientation].filter(Boolean).join(', ');
+  return `<div class="look${look?.flash ? ' flash' : ''}"${look?.flash ? ` style="outline-color:${look.flash}"` : ''} title="${patterns}">${lookSvg(look, state.snapshot?.round?.answers)}</div><p class="caption">${caption}</p>`;
 }
 
 // ── Log ──────────────────────────────────────────────────────────────────
@@ -216,7 +204,7 @@ const run = (cmd, args) => request(cmd, args).catch(() => {});
 // go anywhere, so holding works (sim.key). The cards are drawn anew while
 // a key is held, so the up does not wait for the button.
 $('buzzers').addEventListener('pointerdown', (e) => {
-  const key = e.target.dataset?.key;
+  const key = e.target.dataset?.key ?? keyOfPart(e.target.closest('[data-part]')?.dataset.part);
   const mac = e.target.closest('.buzzer')?.dataset.mac;
   if (!key || !mac || state.held) return;
   e.preventDefault();

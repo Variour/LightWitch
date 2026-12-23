@@ -41,7 +41,12 @@ do not.
   `api`, or as `showtime` from the
   client `game-console`. It shows the mode in its header
   and writes it into the session log's folder name ([hub.md](hub.md),
-  "Session log"). Its reply
+  "Session log"). `"time"` (since 2026-12-22, optional) is the computer's time
+  in UTC, whole seconds since 1970; a hub without a better source takes it for
+  its clock ([hub.md](hub.md#date-and-time)). Send it with every hello; other
+  devices and older firmware ignore it. `"caps"` and `"needs"` (since
+  2026-12-22, optional) let a hub say which part is older (see "Which part is
+  older"). Its reply
   lists every namespace: `"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0}`,
   and the features beyond them in `caps` ([compatibility.md](compatibility.md),
   "USB link feature words"): `"lage2"` for
@@ -51,10 +56,11 @@ do not.
   for the room colour in the `session` line (see "Room colour"), `"raise"`
   for `raise` in `game round` and the `help` line (see
   "Melden" and "Help key"), `"multi"` for a list in `correct` (see
-  "Several right answers"), and on a hub `"hub"` for the
+  "Several right answers"), `"pause"` for `game pause` (see "Pause"), `"share"` for `game share`
+  (see "Shared buzzers"), and on a hub `"hub"` for the
   `game hub` lines (see "The hub's own actions"). A hub also lists `"hub":0` in `spaces` and
-  `"settings"` and `"poll"` in `caps` (see "`hub` (hub as bridge)"). Every
-  gateway of release 1.0 lists all words but the hub's three; a client
+  `"settings"`, `"poll"`, `"corrections"`, `"mark"`, `"flow"` and `"fit"` in `caps` (see "`hub`
+  (hub as bridge)"). Every gateway of release 1.0 lists all words but the hub's; a client
   checks only those. The reply also carries the
   gateway's own `ver`, `board` and `hw` (see "Version, board and
   capabilities").
@@ -77,6 +83,31 @@ do not.
 - Lines that are not JSON objects with `ns` (boot messages, log lines before
   the link opens) are not part of the protocol.
 
+## Which part is older
+
+The program sees in the reply to `link hello` whether the gateway has what it
+needs. A hub says the same on its screen, on the page with the laptop and in
+Einstellungen, and names what to update. It speaks up where something does not
+fit; the link and the session go on.
+
+`{"ns":"link","cmd":"hello","link":0,"id":1,"client":"game-console","caps":["lage2","avatar","pause","share"],"needs":["settings"]}`
+
+- `caps`: every feature word the program knows, the same words as in the
+  reply. `needs`: the ones it cannot work without. Both are optional arrays of
+  strings; a program without them gets no hint.
+- "Hub ist älter als das Programm auf dem Laptop": `link` is newer than the
+  hub's, or `needs` holds a word the hub does not have.
+- "Das Programm auf dem Laptop ist älter als der Hub": `link` is older than
+  the hub's, or `caps` lacks `pause` or `share`, which a tap at the hub brings
+  into the program's session.
+- After `link bye` or the error `version` the hint stays for two minutes, for
+  a program that stops on it.
+- A hub that does this lists `"fit"` in `caps`; other devices and older
+  firmware ignore both fields.
+
+The bridge sends `caps` with every hello, and `needs` when the program that
+embeds it names them (`createBridge({ needs })`).
+
 ## Errors
 
 `{"ns":"link","ev":"error","id":…,"code":"…","refNs":"…","refCmd":"…","field":"…","msg":"…"}`
@@ -88,6 +119,7 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | Code | Meaning |
 |---|---|
 | `no_hello` | `game` or `fleet` without a `link hello` |
+| `unknown_round` | `hub correct` or `hub strike` for a round the hub does not have, of another kind or struck (see "`hub` (hub as bridge)") |
 | `unsupported` | `config ap` on a device that runs a fallback AP (every board except the Buzzerboard) |
 | `store_failed` | the WiFi list, the charge target, a Hall calibration or the vibration level could not be saved |
 | `busy` | `fleet`: earlier commands are still being repeated; `test`: another test runs, the key is still being measured (`hall-cal`), a test sound plays (`sound`) or a test pattern runs (`vibration`) |
@@ -97,10 +129,12 @@ Codes of the gateway protocol (`bad_json`, `bad_field`, `unknown_ns`,
 | `no_vibration` | `test vibration` and `config vibration` on a device without the vibration motor's driver |
 | `no_readings` | `test hall-cal`: the sensor stopped delivering readings for 15 s |
 | `cal_incomplete` | `test hall-cal` `save` before `rest` and `pressed` were measured on this link |
-| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound/vibration` on a participant in a session |
+| `no_sensor` | `test motion` on a device without a motion sensor |
+| `session_active` | `fleet` (except `brightness` and `volume`) while the bridge runs a game session; `test leds/keys/charge/light/hall/hall-cal/sound/vibration/motion` on a participant in a session |
 | `hub_role` | `game session` and `mesh test` on a tutor hub, starting a session on a main hub while another main hub without a room of its own is in reach, and starting `mesh test` while any other main hub is in reach ([hub.md](hub.md#several-hubs)); `msg` says which |
 | `hub_local` | every `game` and `hub` command while the hub runs a session started at the hub (see "The hub's own session") |
 | `no_settings` | `hub setting` before a `hub settings` with a title |
+| `unknown_card` | `hub card` for a `key` that the last `hub flow` did not name |
 | `updating` | `game session` while the device's own update runs, from `fleet update` on until the update ends; send it again once the device is back |
 | `link_closed` | `link hello` for 60 s after "Laptop trennen" at the hub; `msg` names the seconds left |
 
@@ -187,6 +221,11 @@ orientation, and leave it out otherwise:
   status at once when it takes a new orientation and when its key mapping
   changes, so a `device` line follows right away.
 - `value`: `lage` is the key mapping the input was read in.
+
+A `device` line also carries `"rest"` after `lage` when the device reports
+its rest state (provisional, [Technical log](techlog.md#rest-state)):
+`still`, `restless`, `held`, `carried` or `face-down`. It is left out in an
+anonymous round.
 
 `{"ns":"game","ev":"device","n":7,"mac":"02:00:00:00:00:07","fw":"4a45fc32","proto":2,"bat":81,"chg":false,"rssi":-48,"round":23417,"seq":2,"named":true,"chosen":false,"lage":"quer","belegung":"quer"}`
 
@@ -300,7 +339,12 @@ Owner, 2026-11-18 (`gestaltung-buzzer/SYSTEM.md`, "Entscheidungen v7"). The pres
 `{"ns":"game","cmd":"round","round":23425,"type":"choice","phase":"closed","keys":{"up":"white","right":"white","down":"white","left":"white"},"correct":2,"anonymous":true}`
 
 - For `choice`, `scale`, `votes` and `move` (`bad_field`, "only for scale, choice, votes and move"), a boolean (`bad_field`, "anonymous must be a boolean"); absent false. Fixed for a running round like `firstOnly` (`round_fixed`).
-- Devices show the round as usual while it is open. After the resolution they show no result colours: the given key dimmed in its colour, the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s.
+- Devices show that an answer is in, not which one (owner, 2026-12-21), so nobody beside the player reads it:
+  - `choice`: with an answer the answer keys go dark, the ring and Enter light white; Enter pulses until the echo confirms it. After the close Enter stays white, dimmed.
+  - `votes`: the own votes are white, one group per vote; the keys glow while votes are free, whatever got a vote.
+  - `scale`: the value stands on the column in white for 2 s after each press, with `"confirm":"enter"` until Enter logs it in; then the ring alone shows white. The next press shows the value again. A `via` `"tilt"` scale shows it all the time, in white.
+  - `show` layers: `$choice` is white, a `bar` with `$value` follows the rule for `scale`.
+- After the resolution they show no result colours: the ring warm white faint, Enter breathes white; pressing Enter shows the result for 3 s. A rainbow scale shows the right step as well.
 - On the radio bit 3 of the `QuizState` header `flags`.
 - Owner, 2026-11-22: an anonymous question holds for every player, and nothing may tie an answer to a device. The link sends no `value` line for this round, only the sums of every device with `"scope":"round"`, see "Sums" below.
 - The bridge keeps each device's value in RAM for the echo until the next round, as in every round. The reports on the radio still carry the device number.
@@ -462,7 +506,7 @@ Owner, 2026-11-18: one Rev-1 buzzer per session can be the Presenter-Buzzer. Sin
 
 - Set the role on the device with `config role` (below). The device stores it and joins every session on its own when invited, without a buzz press and without an animal name.
 - `join` and `device` lines of the teacher end with `"teacher":true`. Admit it like any device.
-- A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key sends none.
+- A key held for 1 s arrives as `{"ns":"game","ev":"teacher","n":2,"mac":"aa:bb:cc:dd:ee:ff","key":"right","hold":true}`. `key` is the key name as in `keys`; `hold` is always true. The centre key held is the pause (see "Pause") and sends none.
 - Console mapping: Right held = next, Left held = back, buzz held while a round is open = close it, a direction held in a closed `choice` = mark that answer correct and resolve.
 - The device shows no round; its keys light for the hub's stages (hub.md, "Presenter-Buzzer"). A look the console sends to its number shows. Its status dot flashes white twice every 2 s (the warnings of the dot come first); between rounds every fourth column LED glows faintly white. While a key is held toward its hold, the column fills white in reading direction over 1 s; full means sent, the whole column flashes white for 0.3 s and the held key lights white until it is let go.
 - On the radio type 48 `QuizTeacher`: `hold` 0 for every press (the hub's remote; the link passes it on to no console), `hold` 1 for a hold; bit 5 of the `QuizStatus` flags, see [mesh-compatibility.md](mesh-compatibility.md).
@@ -531,10 +575,11 @@ carry them out in the console.
 
 | Line | The hub |
 |---|---|
-| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers; `"votes":3` with the preset `votes` |
+| `{"ns":"game","ev":"hub","did":"start","round":51234,"preset":"choice","answers":3,"anonymous":true,"seconds":30}` | started a round of its own; `anonymous` and `seconds` only when set; `"multi":true` for a Quizfrage with several right answers; `"votes":3` with the preset `votes`; `"min":0,"max":10` with the preset `scale` |
 | `{"ns":"game","ev":"hub","did":"close","round":51234}` | closed the open round |
-| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round; `"correct":[1,3]` for several right answers |
-| `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`) |
+| `{"ns":"game","ev":"hub","did":"correct","round":51234,"correct":2}` | marked answer slot 2 correct and closed the round; `"correct":[1,3]` for several right answers; `"correct":null`: took the Auflösung back, the round stays closed |
+| `{"ns":"game","ev":"hub","did":"verdict","round":51234,"n":7,"verdict":"wrong"}` | rated number 7's race answer (`right` or `wrong`); `"verdict":null` took that verdict back, with `"n":0` every one. One player wins a race: with a new `right` the winner before has no verdict; the round's winner is the player rated `right`, else the last one rated `wrong` |
+| `{"ns":"game","ev":"hub","did":"corrected","round":51230,"correct":[1,3],"struck":false,"src":"teacher"}` | corrected an earlier round of the session: how it stands now. A `choice` has `correct` (a slot, a list or `null`), a race `"verdicts":[[7,1],[12,0]]` (number, 1 right or 0 wrong); `struck` true: the round counts nowhere. `src`: `hub`, `teacher` (its Presenter-Buzzer) or `tutor` (a Tutor-Hub). The buzzers show nothing of it |
 | `{"ns":"game","ev":"hub","did":"call","round":51234,"n":7}` | called number 7 on in a `raise` round (`game answering`); `"n":0` for nobody |
 | `{"ns":"game","ev":"hub","did":"release","n":7,"mac":"aa:bb:cc:dd:ee:ff"}` | took a device out of the session |
 | `{"ns":"game","ev":"hub","did":"login","on":true}` | opened (`true`) or closed (`false`) login |
@@ -554,7 +599,7 @@ Presets of `did start`:
 | `votes`, `answers` 2-4, `votes` 3 | Stimmen verteilen over the answers of `choice` with the same `answers` and colours, 3 votes each (see "Votes rounds") |
 | `buzz` | race on the buzz key (white); never `anonymous` |
 | `raise` | Melden: race on the buzz key with `raise` (see "Melden"); never `anonymous`, no `seconds` |
-| `scale` | 1-10 with Up and Down, red up to 3, green from 8 |
+| `scale`, `min`, `max` | 1-10, 1-5 or 0-10 with Up and Down, in the default colours |
 | `pick`, `count`, `cols` | a pick round over the figures on the hub's card (see "Pick rounds and avatars"); the hub does not count it as a round |
 
 - `seconds`: the hub closes the round after that time and sends `did close`.
@@ -678,7 +723,7 @@ While it runs:
   presses): the ring is the clock, white at Aktiv, ceil(8 · left / ms) of its
   8 places clockwise from the top (rev 1: ceil(4 · left / ms) corners from
   the upper right). In a `choice` the clock stays in the answer's colour
-  once the device answered; in a `votes` round it shows on every device,
+  once the device answered (anonymous: white); in a `votes` round it shows on every device,
   brighter once its votes are all given; in a `scale` a device with a value shows its
   value as before; in a `race` a device that pressed shows its press.
 
@@ -766,7 +811,7 @@ the gateway protocol.
   21 LEDs: LED 0, 1, 1, 2, 3, 3, 4 for 0-6). Filling lights every LED up to
   the value at full brightness, the upper one of the two around it at Aktiv.
 - On the radio: `QuizState` `scaleLook` (bit 0 mark, bit 1 gaps, bit 2 own
-  colours) and, with `colors`, a `QuizPalette` frame with one colour per
+  colours, bit 3 the marked middle of the hub's own Skala rounds) and, with `colors`, a `QuizPalette` frame with one colour per
   value after each state (see mesh-compatibility.md).
 
 ### Start value of a scale (`start` in `game round`)
@@ -920,6 +965,66 @@ without a choice.
   key pulses once per second between white and green (Up) or dimmed white
   (Down); the ring glows green (named) or white at Aktiv (anonymous). The
   green ring after the admission shows first, for 2 s.
+
+### Pause (`game pause`)
+
+Owner, 2026-12-21: one pause for the whole session, from the program, the
+hub or the Presenter-Buzzer ([hub.md](hub.md#pause)).
+
+`{"ns":"game","cmd":"pause","id":23,"on":true,"hold":"quer"}` →
+`{"ns":"game","ev":"pause","id":23,"on":true,"by":"program"}`
+
+`{"ns":"game","cmd":"pause","id":24,"on":false}` →
+`{"ns":"game","ev":"pause","id":24,"on":false,"by":"program"}`
+
+- `on` is required (`bad_field`, "on must be a boolean"; `no_session`). The
+  same value again changes nothing; the reply then names who started the
+  running pause.
+- `hold` (optional, `frei`, `waehlen`, `auto`, `hochkant`, `quer` or
+  `liegend`): how a program's game in direct mode is held; the hub shows it
+  on its Pausenblatt. Send it again with `"on":true` when a pause starts at
+  the hub.
+- Every other change comes as a line of its own:
+  `{"ns":"game","ev":"pause","on":true,"by":"hub"}`. `by` is `program`, `hub`
+  or `presenter`, left out when a new round ended the pause. After
+  `link hello` the line follows the session line.
+- The Presenter-Buzzer starts and ends it with the centre key held for 1 s;
+  while it runs, its big button ends it and every other key rests. The
+  console gets no `teacher` line for these presses.
+- The round stands still: `sinceOpenMs`, the answer time and the times in
+  `value` lines leave the pause out. A press from before the pause that
+  arrives later counts, a press in the pause does not.
+- The devices show the keys of the round at Grund and a held key at
+  Highlight, and send `live` lines for held keys and orientation as in an
+  open login. A device in direct mode goes on sending its lines; the
+  program holds its game.
+- A new round (any type but `idle`) and the end of the session end the
+  pause.
+- On the radio: `QuizState` `flags2` bit 4.
+
+### Shared buzzers (`game share`)
+
+Owner, 2026-12-21: several people take turns at one buzzer
+([shared-buzzers.md](shared-buzzers.md)).
+
+`{"ns":"game","cmd":"share","id":25,"mode":"ask"}` →
+`{"ns":"game","ev":"share","id":25,"mode":"ask"}`
+
+- `mode` is required: `off`, `ask` (the people set their number at the
+  buzzer) or `on` (`bad_field`; `no_session`). `bad_field` also while a
+  buzzer has a number above 500.
+- Every other change comes as a line of its own, without `id`: at the hub,
+  or `on` once the first round after `ask` starts. After `link hello` the
+  line follows the session line.
+- While the option is on, `device` lines carry `"people":2`, the number of
+  people at that buzzer. The field is left out until the buzzer reported it.
+- `value` lines of a `choice`, `votes` or `scale` round (without `via`
+  "tilt") carry the number of the person in `n`: person 1 the buzzer's own,
+  persons 2-4 the numbers 500 + (n - 1) · 3 + (person - 1). `admit` takes
+  numbers up to 500 meanwhile.
+- `off` drops the answers of the persons 2-4 in the running round.
+- On the radio: `QuizState` `flags2` bits 5 and 6, `QuizStatus` header
+  `flags` bits 2-4.
 
 ### Answer review (`game review`)
 
@@ -1267,10 +1372,10 @@ Buzzer API level 2 (scenes) and level 3 (direct mode). A gateway lists them
 in its reply to `link hello` as `caps`; the bridge reports them as
 `gateway.features` (docs/buzzer-api/).
 
-`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
+`{"ns":"link","ev":"hello","id":1,"link":0,"spaces":{"link":0,"game":0,"config":0,"fleet":0,"test":0,"core":0,"mesh":0},"caps":["lage2","avatar","role","direct","scene","beat","tilt","count","votes","sound","latejoin","room","raise","pause"],"fw":"b51d0001","mac":"02:5a:00:00:00:00","proto":2,"ver":"1.0.0","board":"buzzerboard-rev2","hw":2291,"uptimeMs":5120}`
 
 Every gateway of release 1.0 lists all these words; a hub adds `hub`,
-`settings` and `poll`. The bridge uses a gateway only when its hello names
+`settings`, `poll`, `corrections`, `mark`, `flow` and `fit`. The bridge uses a gateway only when its hello names
 `ver` 1 or later and every one of these words; it sends `link bye` to any
 other and says hello again after the gateway's next `link boot`.
 
@@ -1686,7 +1791,9 @@ The beat of a device in direct mode, timed and rated on the device.
   a Presenter-Buzzer's command and R2 bringing the configured brightness back;
   3 s for Buzz + centre key leaving the session and L1 + R2 opening the
   maintenance AP. In a session it fills in reading direction, otherwise from
-  LED1. When a hold goes off the column shows white for 0.3 s.
+  LED1. When a hold goes off the column shows white for 0.3 s. Outside a
+  session Buzz + centre key held 5 s looks for another hub
+  ([Hub](hub.md#buzzers-of-another-hub)).
 - The power key held on battery counts down instead (owner, 2026-12-15): the
   whole column lights white and shrinks from both ends to the middle over
   3 s; then the LEDs stay dark and letting go switches the device off.
@@ -1838,9 +1945,12 @@ on `brightness`, `volume` and `op`.
   download that breaks off (30 s without data, or the connection ends early)
   goes on from the byte where it broke off, until three tries in a row bring
   no new bytes; before each new try WiFi has to hold for 3 s again. A
-  device whose filesystem image fails after its firmware keeps running
-  the firmware it had, also after its next restart. The fleet command does not need the
-  device's "PR installs" setting. A hub needs its WiFi set with
+  Buzzerboard or hub whose filesystem image fails after its firmware
+  restarts into the new firmware and reports `upd` `idle` with `updErr`
+  `download_failed`; it loads the image at its next look for updates (a hub
+  once a day, a Buzzerboard with auto-update) or with the next `update` of
+  the same version, without a restart. A lamp keeps the firmware it had. The
+  fleet command does not need the device's "PR installs" setting. A hub needs its WiFi set with
   `config wifi`. A Buzzerboard bridge or
   a hub bridge updates itself too, once the repeats and the channel sweep
   are out and it is back on its WiFi, the hub with its own firmware file.
@@ -1851,10 +1961,16 @@ on `brightness`, `volume` and `op`.
   reconnects after the bridge's restart. While its own update runs a
   device starts no session (`game session` answers `updating`) and takes
   no invite. Without
-  a GitHub token each device makes one GitHub API call per update and
-  downloads the files from the release's public download URLs. A new
-  firmware counts as installed once it has run for 20 s: leave the devices
-  on for that long after their restart.
+  a GitHub token a Buzzerboard or hub reads the version from the release's
+  `version.txt` and makes a GitHub API call only for a release without that
+  file; a lamp makes one call per update. All of them download the files from
+  the release's public download URLs. A new
+  firmware counts as installed once it has run for 20 s, on a Buzzerboard or
+  hub also with its radio up and the keys, the Hall keys, the display and the
+  touch controller working that worked before the update; after 60 s without
+  one of them the device goes back to its previous firmware
+  (`rolled_back`). WiFi, the SD card, a hub in reach and the battery level
+  play no part. Leave the devices on for a minute after their restart.
 
   The Buzzerboard LEDs show the update:
   - from the command on: one ring LED runs round in blue, the status dot is
@@ -1897,15 +2013,16 @@ on `brightness`, `volume` and `op`.
   (`arg` power saving 0 off, 1 gentle, 2 strong), `join` (the device joins
   this bridge's session without a key press), `move` (as `join`, also from
   another session, which it leaves first), `forget` (the device deletes
-  its network key and restarts) or `vibration` (`arg` the vibration level
+  its network key and restarts), `vibration` (`arg` the vibration level
   0 Aus, 1 Leicht, 2 Mittel, 3 Stark, stored on each device with the
   motor's driver, [vibration.md](vibration.md); devices without one
-  ignore it). `arg` 0-255 and `value` 0-65535, both
+  ignore it) or `trace` (the device sends its event memory, see
+  "`trace` event"). `arg` 0-255 and `value` 0-65535, both
   default 0. `targets`: up to 32 MACs, without it every device; `join`,
-  `move` and `forget` only with `targets`, `join` and `move` only in a
+  `move`, `forget` and `trace` only with `targets`, `join` and `move` only in a
   session (`no_session`). Also during a session. The bridge does not
   apply an op to itself. The devices answer every op but `reboot`, `join`,
-  `move`, `forget` and `vibration` with an `info` line.
+  `move`, `forget`, `vibration` and `trace` with an `info` line.
 
 ### `info` event
 
@@ -1951,11 +2068,33 @@ after `link hello`. A Buzzerboard bridge lists itself too (`rssi` 0).
 | `fw` | firmware build, 8 hex digits |
 | `upd` | last fleet update: `idle`, `checking`, `downloading`, `installing` (written, restarting), `failed` |
 | `pct` | update progress 0-100 |
-| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write), `rolled_back` (8, the new firmware restarted during its 20 s trial and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
+| `updErr` | why the last fleet update failed: `""`, `no_wifi` (1, no network configured), `wifi_failed` (2, no configured network reachable), `low_battery` (3), `failed` (4, other), `lookup_failed` (5, the release lookup at GitHub), `no_file` (6, the release has no file for this build), `download_failed` (7, download or flash write; with `upd` `idle` the firmware is installed and only its web interface is still to come), `rolled_back` (8, the new firmware restarted during its trial or lacked a part of the device, and the previous one runs again), `restarted` (9, the device restarted while it checked or downloaded, or restarted itself after checking for 10 minutes); the number is the count of red column LEDs |
 | `err` | error bits, see below |
 | `help` | running number 1-255 of the last [help key](hub.md#help-key) press, for 60 s; 0 for none. Take each number of a device once |
 | `rssi` | of the last frame at the bridge; for a status passed on over the mesh, as the device's parent received it |
 | `age` | seconds since that frame |
+
+A device that reports them also has `rest` (its rest state, provisional, as
+in the `device` line, `null` when unknown), `failed` (sends without an ACK,
+0-65535, runs on past the end) and `switches` (parent changes, 0-255, runs
+on) between `help` and `rssi`.
+
+### `trace` event
+
+The [event memory](techlog.md#event-memory) of a device, after op `trace` or
+with a help mark, as the parts come in. Each part comes twice; take the first
+by `mac`, `id`, `part` and `from`. In a game session too.
+
+`{"ns":"fleet","ev":"trace","mac":"02:00:00:00:00:11","n":12,"id":5,"mark":3,"part":0,"parts":2,"now":61234,"from":0,"e":[[60630,4,3355460626],[60891,6,268435457]]}`
+
+| Field | Meaning |
+|---|---|
+| `id` | the same in every line of one answer |
+| `mark` | running number of the help mark, 0 when fetched |
+| `part`, `parts` | the radio frame, from 0 |
+| `now` | the device's clock in 0.1 s when it sent the part |
+| `from`, `e` | the entries of the part from this one on, up to 13 a line: time on the same clock, kind, value ([protocol.md](protocol.md#event-memory)) |
+| `crash` | in place of `from` and `e`, the last panic: `{"at":…,"pc":…,"reason":"…","bt":[…]}` |
 
 ### Error bits (`err`)
 
@@ -2102,7 +2241,30 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   start; `vsys` the VSYS reading in mV the voltages were scaled to (`null`
   without one: 4600 mV). The stored level stays as it is. `vibration-end`
   stops early.
+- `motion`: see "Motion recording" below.
 - The link closing ends a running test.
+
+### Motion recording
+
+`test motion` records the raw readings of the motion sensor, to set the
+thresholds of the [rest state](techlog.md#rest-state) from real situations
+(LightWitch #601). Outside a session, on any device with the sensor:
+
+`{"ns":"test","cmd":"motion","id":16,"s":60,"tap":false}`
+
+`s`: how long, 1-300 s (default 60). `tap` true also counts knocks with the
+sensor's own detection, which runs it at 416 Hz for the recording. The device
+answers `{"ns":"test","ev":"motion","id":16,"ok":true,"s":60,"tap":false}`,
+then about twice a second a line with up to 13 readings at 26 Hz:
+
+`{"ns":"test","ev":"motion","mg":[[512,-3,12,998],[550,-2,12,1001]],"spread":4.1,"rest":"still","knocks":0}`
+
+`mg`: each reading as milliseconds since the start and X, Y, Z in mg on the
+board's axes. `spread` (mg) and `rest` are what the detector makes of them,
+`knocks` counts since the start. At the end, or on
+`{"ns":"test","cmd":"motion-end","id":17}`, comes
+`{"ns":"test","ev":"motion-end","ok":true,"samples":1560,"knocks":0}`. Keep
+sending `link ping` during the recording, as on any open link.
 
 ## `hub` (hub as bridge)
 
@@ -2116,6 +2278,10 @@ group picked at the hub.
 |---|---|
 | `{"ns":"hub","cmd":"question","id":1,"round":51234,"qid":"z-x-001","question":"…","answers":["…","…","…"],"correct":2,"category":"…","solution":"…"}` | `{"ns":"hub","ev":"question","id":1,"round":51234,"known":false}` |
 | `{"ns":"hub","cmd":"round","id":8,"round":51235,"poll":true}` | `{"ns":"hub","ev":"round","id":8,"round":51235,"poll":true}` |
+| `{"ns":"hub","cmd":"correct","id":9,"round":51230,"correct":[1,3]}` | `{"ns":"hub","ev":"correct","id":9,"round":51230,"correct":[1,3]}` |
+| `{"ns":"hub","cmd":"correct","id":10,"round":51231,"n":7,"verdict":"right"}` | `{"ns":"hub","ev":"correct","id":10,"round":51231,"n":7,"verdict":"right"}` |
+| `{"ns":"hub","cmd":"strike","id":11,"round":51230,"on":true}` | `{"ns":"hub","ev":"strike","id":11,"round":51230,"on":true}` |
+| `{"ns":"hub","cmd":"mark","id":12,"seq":3,"label":"test-3"}` | `{"ns":"hub","ev":"mark","id":12,"seq":3}` |
 | `{"ns":"hub","cmd":"group","id":2}` | `{"ns":"hub","ev":"group","id":2,"name":"Schule/5A"}` |
 
 - `question`: send it right before or after the `game round` of that round,
@@ -2136,6 +2302,21 @@ group picked at the hub.
   for its own Abstimmung; `"poll":false` takes it back. `round` is the id
   from `game round`. A hub lists `"poll"` in `caps` of its reply to `link
   hello`.
+- `correct` and `strike` (#589, docs/glossary.md, "Corrections") put an
+  earlier round of the session right; the running one changes with `game
+  round`. `correct` takes the right answers of a `choice` (a slot 1-5, a
+  list, or `null` for none), or with `n` the `verdict` on a number that
+  pressed in a race (`right`, `wrong` or `null` to take it back). `strike`
+  with `on` true: the round counts nowhere; false lets it count again. The
+  hub counts its points again and adds a row to the session log, the
+  buzzers show nothing. `unknown_round`: the hub has no such round (it
+  keeps the newest 24 and forgets them on a restart), it is one of another
+  kind, or it is struck. A hub lists `"corrections"` in `caps` of its reply
+  to `link hello`.
+- `mark`: a marker of the client for the hub's [technical log](techlog.md)
+  (row `marke`, "Marke Nr. 3 vom Programm: test-3"). `seq` 1-255 is the
+  client's running number, `label` optional, 1-23 letters, digits, `.`, `_`
+  or `-`. A hub lists `"mark"` in `caps`.
 - `group`: the level picked at the hub as a path below `/gruppen` on the
   card, `null` for the top level ("Ohne Gruppe"). The hub sends the `group`
   event without `id` after `hello` and whenever the level changes; the level
@@ -2181,6 +2362,65 @@ hub lists `"settings"` in `caps` of its reply to `link hello`.
   as waiting until the client sends the setting with its value; after 3 s
   without that, the hub shows the client's value again. Send the setting
   back with the value the client keeps, also when it keeps the old one.
+
+### The client's Ablauf
+
+A client puts its Ablauf on the hub's screen: what runs now and what comes,
+one card each (#593). The client owns the list and its rules. The hub shows
+it, sends every tap on it back and shows what the client then sends. A hub
+lists `"flow"` in `caps` of its reply to `link hello`.
+
+| Command | Reply |
+|---|---|
+| `{"ns":"hub","cmd":"flow","id":3,"title":"Quiz","keys":[1,3,4],"more":4,"add":true}` | `{"ns":"hub","ev":"flow","id":3}` |
+| `{"ns":"hub","cmd":"choices","id":4,"of":"category","from":0,"n":3,"labels":["Erdkunde","Sport","Tiere"]}` | `{"ns":"hub","ev":"choices","id":4}` |
+| `{"ns":"hub","cmd":"card","id":5,"key":3,"kind":"question","title":"Erdkunde: Inseln","line":"Frage 2 von 4","can":["down","skip","category"],"after":true,"category":0}` | `{"ns":"hub","ev":"card","id":5,"key":3}` |
+| `{"ns":"hub","cmd":"text","id":6,"key":3,"question":"Welche Insel ist größer?","answers":["Rügen","Usedom"]}` | `{"ns":"hub","ev":"text","id":6,"key":3}` |
+
+- `flow` replaces the one before as a whole; a field it leaves out is off.
+  Send it after every `hello`: the hub forgets the list on `hello` and when
+  the link closes.
+  - `title`: 1-31 bytes, or `null` to take the list off the screen.
+  - `keys`: the cards in their order, up to 12 numbers from 1 to 255, each
+    once. A card that stays keeps its content, whatever its place; one that
+    is not named is forgotten. A new one needs a `card` line.
+  - `more` (0-255): so many cards come after these. `add` (`true`): something
+    can go in before the first card that comes. `free` (`true`): after the
+    cards the quiz goes on with Zufallsfragen.
+  - `undo` (1-47 bytes): the title of the card `undo` brings back. `why`
+    (1-95 bytes): why nothing can be changed now.
+  - `seq` and `note` answer a tap, see below.
+- `choices` fills one of the lists to choose from: `of` is `category`,
+  `game`, `style` or `break`, `n` (0-32) the entries of the whole list,
+  `from` the place of the first one in this line, `labels` 1-31 bytes each.
+  `from` 0 starts the list anew, a long list follows in more lines. A list
+  holds until the next one or `"title":null`.
+- `card`: `kind` is `question`, `game`, `standings`, `break` or `step`; the
+  hub shows any other word as `step`. `title` has 1-47 bytes, `line` 0-63.
+  `now`, `locked` and `after` are `true` or left out: it runs now, nothing on
+  it can be changed, something can go in behind it. `can` lists what goes with
+  it out of `up`, `down`, `skip`, `remove`, `redraw`, `category`, `style`; the
+  hub leaves out a word it does not know. `category` and `style` are places in
+  their list, `styles` the places this question can take.
+- `text`: the question (0-203 bytes) and up to 5 answers (0-83 bytes each) of
+  a card someone opened. Leave the solution out. Send it again when the card
+  gets another question and its `card` line stays the same.
+- Send lines that belong together in one go, `flow` first, then `choices`,
+  then `card`. The hub draws once they are all in.
+- A tap arrives as an event without `id`:
+  `{"ns":"hub","ev":"flow","seq":7,"do":"category","key":3,"value":1,"src":"hub","name":"Hub 1"}`,
+  `{"ns":"hub","ev":"flow","seq":8,"do":"add","what":"break","value":0,"after":3,"src":"tutor","name":"Hub 2"}`.
+  `do` is a word of `can` or `add`, `undo`, `open`; `value` the place in the
+  list, from 0; `what` is `question`, `game`, `standings` or `break`; `after`
+  the card it goes behind, 0 as the next one, left out: the client finds the
+  place. `src` is `hub` or `tutor`, `name` that hub's name.
+- Answer every tap but `open` with a `flow` line that carries its `seq`, also
+  when nothing changed; `note` (1-95 bytes) says why the client refused it.
+  Answer `open` with `text`, or with `flow`, `seq` and `note` when the card
+  has left. The hub shows a tap as waiting until then; after 3 s without an
+  answer it shows the list as it was.
+- The main hub numbers the taps, its Tutor-Hubs' too, and passes the list and
+  the answers on to them ([hub.md](hub.md#with-a-console)).
 
 ## `core` (any device)
 

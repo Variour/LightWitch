@@ -203,7 +203,7 @@ Closes the connection; resolves once it is closed.
 | Method | Command |
 |---|---|
 | `hub.openSession({channel, anonymity, ask, admission})` | [`session.open`](commands.md#sessionopen) |
-| `hub.setSession({login, admission, anonymity, ask, review})` | [`session.set`](commands.md#sessionset), e.g. `{login: false}` closes login |
+| `hub.setSession({login, admission, anonymity, ask, review, paused, hold, shared})` | [`session.set`](commands.md#sessionset), e.g. `{login: false}` closes login, `{paused: true}` [pauses](commands.md#pause), `{shared: 'ask'}` lets people [share a buzzer](commands.md#shared-buzzers) |
 | `hub.endSession()` | [`session.end`](commands.md#sessionend); the session is over with `session.state` `active: false` |
 | `hub.setPlayer(n, {number, avatar, operator, kid})` | [`player.set`](commands.md#playerset); `avatar` null takes it away; a role left out stays; rejects with code `taken` if another player has the avatar, `anonymous` for an operator who plays anonymously |
 | `hub.releasePlayer(n)` | [`player.release`](commands.md#playerrelease) |
@@ -227,6 +227,15 @@ Each resolves with the command's reply. See [Anonymity](anonymity.md) for
 Each resolves with a `Round`. The presets and their options are in
 [Rounds](rounds.md).
 
+Correct an earlier round of the session by its id; every client hears it as
+[`round.corrected`](events.md#roundcorrected):
+
+| Method | Command |
+|---|---|
+| `hub.correctRound(id, correct)` | [`round.correct`](commands.md#roundcorrect) with the right answers, null for none |
+| `hub.correctVerdict(id, player, verdict)` | `round.correct` with the verdict on one player of a `buzz` round, null takes it back |
+| `hub.strikeRound(id, on = true)` | [`round.strike`](commands.md#roundstrike); `on` false lets the round count again |
+
 ### `Round`
 
 | Member | Meaning |
@@ -236,7 +245,7 @@ Each resolves with a `Round`. The presets and their options are in
 | `round.set(fields)` | [`round.set`](commands.md#roundset) with any of its fields |
 | `round.open(startInMs?)` | `round.set` with `open: true` |
 | `round.close()` | `round.set` with `open: false` |
-| `round.reveal(correct)` | `round.set` with `reveal` |
+| `round.reveal(correct)` | `round.set` with `reveal`; null takes it back |
 | `round.winner(player, verdict?)` | `round.set` with `winner` and `verdict` |
 | `round.answering(player, seconds?)` | `round.set` with `answering` and `seconds`; in a `raise` round it calls the player on |
 | `round.countdown(seconds)` | `round.set` with `countdown` |
@@ -303,6 +312,7 @@ with `orientation`; see
 | `hub.setDevices(devices, fields)` | [`device.set`](commands.md#deviceset), e.g. `hub.setDevices('all', {volume: 4})` |
 | `hub.doDevices(devices, action, options)` | [`device.do`](commands.md#devicedo), e.g. `hub.doDevices(['02:00:00:00:00:11'], 'identify', {seconds: 5})` |
 | `hub.meshTest({mode, seconds})` | [`mesh.test`](commands.md#meshtest) |
+| `hub.setMarker(label)` | [`marker.set`](commands.md#markerset), e.g. `hub.setMarker('test-3')` |
 
 `devices` is `'gateway'`, `'all'` or a list of buzzer addresses. The
 answers of the buzzers land in `hub.state.devices`.

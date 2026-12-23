@@ -10,6 +10,7 @@
 #include "GameTypes.h"
 #include "InputRule.h"
 #include "Lage.h"
+#include "Share.h"
 #include "Votes.h"
 
 namespace game {
@@ -96,6 +97,7 @@ class Bridge {
         uint8_t proto;
         uint8_t battery;
         int8_t rssi;
+        uint8_t rest;  // from the last status: fleet::Rest (provisional), 0 = unknown
         uint32_t fw;
         uint16_t lastRound;
         uint16_t lastSeq;
@@ -123,6 +125,11 @@ class Bridge {
         // session between rounds, a kid plays.
         bool operates;
         bool kid;
+        // Buzzer teilen (Share.h): the people at this buzzer as its status
+        // says, 0 = not said; person 2-4: this entry is one of them, with a
+        // number of its own (share::personNumber) and the buzzer's status.
+        uint8_t people;
+        uint8_t person;
     };
 
     // A key press of a move round waiting for its USB line.
@@ -281,7 +288,8 @@ class Bridge {
     }
     // The hub's device list: each member's volume and brightness as its
     // status reports them (owner, 2026-12-17).
-    using SettingsFn = std::function<void(const uint8_t* mac, const fleet::SettingsReport& r)>;
+    using SettingsFn = std::function<void(const uint8_t* mac, const fleet::SettingsReport& r,
+                                          const fleet::DiagReport& diag)>;
     void setSettingsFn(SettingsFn f) { _settingsFn = f; }
 
     // ── Commands (fields already validated by the link) ──────────────────────
@@ -323,9 +331,12 @@ class Bridge {
             _releaseCount = 0;
             _offChannel = false;
             _review = false;
+            _paused = false;
+            _pauseBy = PauseBy::None;
             _ask = false;
             _askAnon = false;
             _tones = Tones::All;
+            _share = share::Mode::Off;
             _soundLeft = 0;
             _tune(channel);
             _round = RoundModel{};
@@ -365,6 +376,8 @@ class Bridge {
 
     Err admit(const uint8_t* mac, uint16_t n, const ReqId& id, uint32_t now) {
         if (!_active || _ending) return Err::NoSession;
+        // The numbers above belong to the persons at shared buzzers.
+        if (_share != share::Mode::Off && n > share::kPersonBase) return Err::Full;
         PendingAdmit* slot = nullptr;
         for (uint16_t i = 0; i < _admitCount; i++)
             if (memcmp(_admits[i].mac, mac, 6) == 0) slot = &_admits[i];
@@ -426,6 +439,11 @@ class Bridge {
         if (!_active || _ending) return Err::NoSession;
         RoundModel& r = _round;
         if (c.round != r.id) {
+            // A new round ends the pause, whoever starts it.
+            if (c.type != RoundType::Idle && _paused) {
+                _paused = false;
+                _pauseBy = PauseBy::None;
+            }
             r = RoundModel{};
             r.id = c.round;
             r.seq = 1;
@@ -461,7 +479,9 @@ class Bridge {
             // A scene lasts until the next round other than idle.
             if (r.type != RoundType::Idle) _clearLooks();
             if (r.type != RoundType::Idle) _enterPhase(r.phase, c, now);
-            for (uint16_t n = 1; n <= _maxNumber; n++) _clearValue(n);
+            for (uint16_t n = nextNumber(0); n; n = nextNumber(n)) _clearValue(n);
+            // The first round ends the question for the number of people.
+            if (r.type != RoundType::Idle && _share == share::Mode::Ask) _share = share::Mode::On;
             if (r.pick)
                 for (uint16_t n = 1; n <= _maxNumber; n++)
                     if (_devs[n].macKnown) _placeFrame(n);
@@ -517,7 +537,7 @@ class Bridge {
         }
         r.answering = n;
         r.answerMs = ms;
-        r.answerAt = now;
+        r.answerAt = roundClock(now);
         r.seq++;
         _markStateChanged(now);
         return Err::None;
@@ -557,7 +577,7 @@ class Bridge {
         if (r.answering == 0 && ms == r.answerMs) return Err::None;
         r.answering = 0;
         r.answerMs = ms;
-        r.answerAt = now;
+        r.answerAt = roundClock(now);
         r.seq++;
         _markStateChanged(now);
         return Err::None;
@@ -598,6 +618,64 @@ class Bridge {
         _markStateChanged(now);
         return Err::None;
     }
+
+    // Buzzer teilen (owner, 2026-12-21, Share.h): Ask lets the players set the
+    // number of people at their buzzer, until the next round starts or the
+    // mode changes; Off makes every buzzer one player again, the answers of
+    // the persons 2-4 go. Full: a buzzer has a number the persons need.
+    Err setShare(share::Mode m, uint32_t now) {
+        if (!_active || _ending) return Err::NoSession;
+        if ((uint8_t)m >= share::kModeCount) return Err::BadPhase;
+        if (m == _share) return Err::None;
+        if (m != share::Mode::Off && _maxNumber > share::kPersonBase) return Err::Full;
+        if (m == share::Mode::Off)
+            for (uint16_t n = 1; n <= _maxNumber; n++) _setPeople(n, 0);
+        _share = m;
+        _round.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+    share::Mode shareMode() const { return _share; }
+    // Buzzers with more than one person.
+    uint16_t sharedCount() const {
+        uint16_t c = 0;
+        for (uint16_t n = 1; n <= _maxNumber; n++) c += _devs[n].people > 1;
+        return c;
+    }
+
+    // Pause of the session (owner, 2026-12-21, docs/glossary.md "Pause"):
+    // the round's clocks stand still until it ends, and answers pressed
+    // meanwhile do not count. It lasts until switched off, until a new round
+    // or until the session ends. hold: how a program's game is held, for the
+    // hub's Pausenblatt; a running pause takes a new one.
+    enum class PauseBy : uint8_t { None, Program, Hub, Presenter };
+    Err pause(bool on, PauseBy by, uint32_t now, Hold hold = Hold::Frei) {
+        if (!_active || _ending) return Err::NoSession;
+        if (by == PauseBy::Program || on != _paused) _pauseHold = hold;
+        if (on == _paused) return Err::None;
+        if (on) {
+            _pausedAt = now;
+        } else {
+            uint32_t stood = now - _pausedAt;
+            if (_round.opened && !_round.closedValid) _round.openAt += stood;
+            _round.answerAt += stood;
+        }
+        _paused = on;
+        _pauseBy = by;
+        _round.seq++;
+        _markStateChanged(now);
+        return Err::None;
+    }
+    bool paused() const { return _active && !_ending && _paused; }
+    // A device plays in direct mode: a program's game runs, its keys are the
+    // program's.
+    bool directRuns() const { return _directCount != 0; }
+    Hold pauseHold() const { return _pauseHold; }
+    // Who started or ended the last pause.
+    PauseBy pauseBy() const { return _pauseBy; }
+    uint32_t pausedMs(uint32_t now) const { return paused() ? now - _pausedAt : 0; }
+    // The round's clock: it stands still while the session pauses.
+    uint32_t roundClock(uint32_t now) const { return _paused ? _pausedAt : now; }
 
     // The avatar of device n (owner, 2026-12-08), kNoAvatar to take it away.
     // Each avatar belongs to at most one device; n need not have joined yet
@@ -882,6 +960,10 @@ class Bridge {
         uint16_t session;
         memcpy(&session, d + sizeof(QuizHeader), 2);
         if (session != _session) return;
+        // A person at a shared buzzer sends answers only.
+        if (_share != share::Mode::Off && h.origin > share::kPersonBase && h.origin != kNoNumber &&
+            h.type != kMsgQuizReport)
+            return;
         if (h.type == kMsgQuizReport && h.proto == kProto) {
             QuizReportMsg m;
             decodeFrame(d, len, kMsgQuizReport, m);
@@ -1014,6 +1096,16 @@ class Bridge {
     bool login() const { return _login; }
     bool offChannel() const { return _offChannel; }
     uint16_t maxNumber() const { return _maxNumber; }
+    // The player numbers one after the other: nextNumber(0) is the first,
+    // after the last buzzer (maxNumber()) come the persons 2-4 at shared
+    // buzzers, 0 = no more.
+    uint16_t nextNumber(uint16_t n) const {
+        if (n < _maxNumber) return (uint16_t)(n + 1);
+        if (n < share::kPersonBase) n = share::kPersonBase;
+        while (++n <= _maxPerson)
+            if (_devs[n].person) return n;
+        return 0;
+    }
     uint32_t rxFrames() const { return _rxFrames; }
     uint32_t txFrames() const { return _txFrames; }
     uint32_t dirtyCount() const { return _dirtyCount; }
@@ -1059,7 +1151,7 @@ class Bridge {
     // Admitted devices that play anonymously by their own choice.
     uint16_t selfAnonymousCount() const {
         uint16_t count = 0;
-        for (uint16_t n = 1; n <= _maxNumber; n++)
+        for (uint16_t n = nextNumber(0); n; n = nextNumber(n))
             if (_devs[n].macKnown && selfAnonymous(n)) count++;
         return count;
     }
@@ -1166,7 +1258,7 @@ class Bridge {
         s.type = _round.type;
         s.phase = _round.phase;
         s.sinceOpenValid = _round.opened;
-        s.sinceOpenMs = _round.opened ? (int32_t)(now - _round.openAt) : 0;
+        s.sinceOpenMs = _round.opened ? (int32_t)(roundClock(now) - _round.openAt) : 0;
         s.closedValid = _round.closedValid;
         s.closedAtMs = _round.closedAtMs;
         return s;
@@ -1228,8 +1320,8 @@ class Bridge {
     // Link (re)connected: report every participant and every value again.
     void markAllDirty() {
         if (!_devs) return;
-        for (uint16_t n = 1; n <= _maxNumber; n++) {
-            if (_devs[n].macKnown && _devs[n].hasStatus) _setDirtyDevice(n);
+        for (uint16_t n = nextNumber(0); n; n = nextNumber(n)) {
+            if (_devs[n].macKnown && _devs[n].hasStatus && !_devs[n].person) _setDirtyDevice(n);
             if (_devs[n].hasValue) _setDirtyValue(n);
             if (_round.pick && _devs[n].at) _setDirtyPick(n);
         }
@@ -1263,10 +1355,17 @@ class Bridge {
     uint8_t _channel = 0;
     uint16_t _fleet = 0;
     bool _login = false;
-    bool _review = false;   // the answer review is released (kStateReview)
-    bool _ask = false;      // the console asks for the choice (kInviteAskChoice)
-    bool _askAnon = false;  // the hub asks the anonymous devices (kInviteAskAnon)
+    bool _review = false;  // the answer review is released (kStateReview)
+    bool _paused = false;  // the session pauses (kState2Pause)
+    PauseBy _pauseBy = PauseBy::None;
+    Hold _pauseHold = Hold::Frei;
+    uint32_t _pausedAt = 0;    // bridge time the pause began
+    bool _resumeHeld = false;  // the Presenter-Buzzer's press that ended it may become a hold
+    bool _ask = false;         // the console asks for the choice (kInviteAskChoice)
+    bool _askAnon = false;     // the hub asks the anonymous devices (kInviteAskAnon)
     Tones _tones = Tones::All;
+    share::Mode _share = share::Mode::Off;
+    uint16_t _maxPerson = 0;  // the highest person number in use, 0 = none
     uint16_t _msgId = 0;
     uint8_t _roomColor = 0;
     uint16_t _roomTag = 0;
@@ -1384,11 +1483,11 @@ class Bridge {
         if (phase == Phase::Open && !r.opened) {
             // The clock "since round start" starts at open + openInMs, once.
             r.opened = true;
-            r.openAt = now + (c.hasOpenIn ? c.openInMs : 0);
+            r.openAt = roundClock(now) + (c.hasOpenIn ? c.openInMs : 0);
         }
         if (phase == Phase::Closed && r.opened && !r.closedValid) {
             r.closedValid = true;
-            r.closedAtMs = (int32_t)(now - r.openAt);
+            r.closedAtMs = (int32_t)(roundClock(now) - r.openAt);
         }
     }
 
@@ -1727,7 +1826,10 @@ class Bridge {
         m.scaleMax = _round.max;
         m.scaleLook = _round.look;
         m.flags2 = (uint8_t)((_round.raise ? kState2Raise : 0) | tonesBits(_tones) |
-                             (_round.multi && !_round.hasStart ? kState2Multi : 0));
+                             (_round.multi && !_round.hasStart ? kState2Multi : 0) |
+                             (_paused ? kState2Pause : 0) |
+                             (_share != share::Mode::Off ? kState2Share : 0) |
+                             (_share == share::Mode::Ask ? kState2ShareAsk : 0));
         m.winner = _round.winner;
         m.correct = _round.hasStart ? _round.start : _round.correct;
         m.hold = holdByte(_round.hold, _round.allow);
@@ -1760,8 +1862,9 @@ class Bridge {
                                                  : dv.value;
             }
             // Written as late as possible before sending (gateway protocol v0).
-            m.openOffsetMs = _round.opened ? (int32_t)(now - _round.openAt) : 0;
-            uint32_t used = now - _round.answerAt;
+            const uint32_t clock = roundClock(now);
+            m.openOffsetMs = _round.opened ? (int32_t)(clock - _round.openAt) : 0;
+            uint32_t used = clock - _round.answerAt;
             m.turnLeftMs = used < _round.answerMs ? (uint16_t)(_round.answerMs - used) : 0;
             _send(&m, stateFrameLen(m));
             if (move && companions) _sendMarks(first, count);
@@ -1770,6 +1873,19 @@ class Bridge {
                 _sendLooks(first, count);
             first = (uint16_t)(first + kEchoPageSize);
         } while (first <= _maxNumber);
+        // The persons 2-4 at shared buzzers: the same state with their echo.
+        if (share::perPerson(_round.type, _round.tilt))
+            for (first = share::kPersonBase + 1; first <= _maxPerson;
+                 first = (uint16_t)(first + kEchoPageSize)) {
+                const uint16_t left = (uint16_t)(_maxPerson - first + 1);
+                m.echoFirst = first;
+                m.echoCount = left > kEchoPageSize ? kEchoPageSize : (uint8_t)left;
+                for (uint8_t i = 0; i < m.echoCount; i++) {
+                    const Device& dv = _devs[first + i];
+                    m.echo[i] = dv.person && dv.hasValue ? dv.value : kNoValue;
+                }
+                _send(&m, stateFrameLen(m));
+            }
         if (_round.hasInput && companions) {
             QuizRulesMsg& rm = _round.rules;
             _fillHeader(rm.h, kMsgQuizRules);
@@ -1864,7 +1980,17 @@ class Bridge {
         if (m.roundId != _round.id || _round.type == RoundType::Idle ||
             _round.type == RoundType::Move || _findDirect(n))
             return;
-        _noteNumber(n);
+        // Pause: only what was pressed before it still counts.
+        if (_paused && m.pressOffsetMs > (int32_t)(_pausedAt - _round.openAt)) return;
+        if (_share != share::Mode::Off && n > share::kPersonBase) {
+            // A person at a shared buzzer.
+            if (!share::isPerson(n) || !_devs[n].person || _findDirect(share::deviceOf(n)) ||
+                !share::perPerson(_round.type, _round.tilt))
+                return;
+            _noteNumber(share::deviceOf(n));
+        } else {
+            _noteNumber(n);
+        }
         Device& dv = _devs[n];
         // The answering race device's answer key (1-5): its first answer,
         // late after its answer time.
@@ -1952,10 +2078,13 @@ class Bridge {
     }
 
     // Only an admitted device, only while no round runs (owner, 2026-11-28:
-    // nothing of a round's presses goes out this way); the newest when full.
+    // nothing of a round's presses goes out this way) or while the session
+    // pauses, when no key answers; the newest when full.
     void _onLive(const QuizLiveMsg& m) {
         uint16_t n = m.h.origin;
-        if (n < 1 || n > _maxNumber || !_devs[n].macKnown || _round.type != RoundType::Idle) return;
+        if (n < 1 || n > _maxNumber || !_devs[n].macKnown ||
+            (_round.type != RoundType::Idle && !_paused))
+            return;
         if (m.lage >= kLageCount || m.pose >= kLageCount) return;
         if (_liveCount >= kLiveQueueBridge) popLive();
         _live[(_liveHead + _liveCount) % kLiveQueueBridge] = LiveEvent{n, m.keys, m.lage, m.pose};
@@ -1999,6 +2128,27 @@ class Bridge {
         }
     }
 
+    // Pause from the Presenter-Buzzer (owner, 2026-12-21): the centre key held
+    // starts and ends it, a press of the buzz key ends it, every other key
+    // rests meanwhile. True when the key is used up here; the hold of the
+    // press that ended the pause belongs to it.
+    bool _pauseKey(Key k, bool hold) {
+        if (hold && k == Key::Enter) {
+            pause(!_paused, PauseBy::Presenter, _rxNow);
+            return true;
+        }
+        if (_paused) {
+            if (k == Key::Buzz) {
+                pause(false, PauseBy::Presenter, _rxNow);
+                _resumeHeld = true;
+            }
+            return true;
+        }
+        const bool rest = _resumeHeld && hold && k == Key::Buzz;
+        _resumeHeld = false;
+        return rest;
+    }
+
     // Only an admitted teacher device, only held keys (since 2026-12-07 a
     // short press is an answer); each seq once.
     void _onTeacher(const QuizTeacherMsg& m) {
@@ -2007,12 +2157,13 @@ class Bridge {
         Device& dv = _devs[n];
         if (!dv.macKnown || !dv.teacher || m.seq == dv.teacherSeq) return;
         dv.teacherSeq = m.seq;
+        if (_pauseKey((Key)m.key, m.hold != 0)) return;
         if (_listener) _listener->onTeacher(n, dv.mac, m.key, m.hold != 0);
     }
 
     void _onStatus(const QuizStatusMsg& m, int8_t rssi) {
         if (m.power.seq && _powerFn) _powerFn(m.mac, m.power, m.battery);
-        if (m.settings.flags && _settingsFn) _settingsFn(m.mac, m.settings);
+        if (m.settings.flags && _settingsFn) _settingsFn(m.mac, m.settings, m.diag);
         if (m.h.flags & (kByeOff | kByeLeave)) {
             _onBye(m);
             return;
@@ -2030,6 +2181,7 @@ class Bridge {
                 // and its raw events.
                 if (m.flags & kStatusRejoin) {
                     _devs[n].vseqReset = true;
+                    _persons(n, [](Device& p) { p.vseqReset = true; });
                     if (Direct* d = _findDirect(n)) d->rawSeq = 0;
                 }
                 // A joining device (it holds no round) restarts its press
@@ -2089,11 +2241,20 @@ class Bridge {
         dv.lastSeq = m.lastStateSeq;
         dv.lage = lage;
         dv.keymap = keymap;
+        dv.rest = fleet::diagRest(m.diag);
         dv.named = playsVisibly(m.flags);
         dv.chosen = choseNaming(m.flags);
         dv.teacher = (m.flags & kStatusTeacher) != 0;
         // Only a device that plays visibly operates, the teacher device anyway.
         if (dv.operates && (!dv.named || dv.teacher)) dv.operates = false;
+        if (_share != share::Mode::Off) {
+            const uint8_t people = share::peopleOf(m.h.flags);
+            if (dv.teacher || !share::canShare(n))
+                _setPeople(n, 0);
+            else if (people)
+                _setPeople(n, people);
+            _persons(n, [&](Device& p) { _personStatus(p, dv); });
+        }
         _setDirtyDevice(n);
         // A help mark (#603): each running number once.
         if (m.help != 0 && m.help != dv.help) {
@@ -2122,6 +2283,61 @@ class Bridge {
         }
         _devs[n].seenAt = _rxNow;
         _devs[n].off = false;
+        _persons(n, [&](Device& p) {
+            p.seenAt = _rxNow;
+            p.off = false;
+        });
+    }
+
+    // ── Buzzer teilen (Share.h) ──────────────────────────────────────────────
+    // f(entry) for each of the persons 2-4 at buzzer n.
+    template <typename F>
+    void _persons(uint16_t n, F f) {
+        if (!share::canShare(n)) return;
+        for (uint8_t k = 2; k <= _devs[n].people; k++) f(_devs[share::personNumber(n, k)]);
+    }
+
+    // What a person has from the status of its buzzer.
+    static void _personStatus(Device& p, const Device& dv) {
+        memcpy(p.mac, dv.mac, 6);
+        p.macKnown = true;
+        p.hasStatus = true;
+        p.fw = dv.fw;
+        p.ident = dv.ident;
+        p.proto = dv.proto;
+        p.battery = dv.battery;
+        p.charging = dv.charging;
+        p.rssi = dv.rssi;
+        p.lage = dv.lage;
+        p.keymap = dv.keymap;
+        p.named = dv.named;
+        p.chosen = dv.chosen;
+        p.avatar = dv.avatar;
+        p.kid = dv.kid;
+        p.seenAt = dv.seenAt;
+    }
+
+    // people at buzzer n (0 = not said): entries for the new persons, the
+    // ones who are gone lose theirs with their answer.
+    void _setPeople(uint16_t n, uint8_t people) {
+        Device& dv = _devs[n];
+        if (dv.people == people) return;
+        const uint8_t had = dv.people;
+        for (uint8_t k = 2; k <= share::kMaxPeople; k++) {
+            const uint16_t p = share::personNumber(n, k);
+            if (k <= people && k > had) {
+                _devs[p] = Device{};
+                _devs[p].value = kNoValue;
+                _devs[p].person = k;
+                if (p > _maxPerson) _maxPerson = p;
+            } else if (k > people && k <= had) {
+                _clearDevice(p);
+            }
+        }
+        dv.people = people;
+        while (_maxPerson && !_devs[_maxPerson].person)
+            if (--_maxPerson <= share::kPersonBase) _maxPerson = 0;
+        _setDirtyDevice(n);
     }
 
     // A member says goodbye (owner, 2026-12-10). Switched off, it keeps its
@@ -2136,6 +2352,7 @@ class Bridge {
         if (off) {
             if (_devs[n].off) return;
             _devs[n].off = true;
+            _persons(n, [](Device& p) { p.off = true; });
         } else {
             _clearDevice(n);
             _removeDirect(n);
@@ -2262,6 +2479,7 @@ class Bridge {
     }
 
     void _clearDevice(uint16_t n) {
+        if (_devs[n].people > 1) _setPeople(n, 0);
         _clearValue(n);
         clearDirtyDevice(n);
         _devs[n] = Device{};
@@ -2269,6 +2487,8 @@ class Bridge {
     }
 
     void _clearTable() {
+        for (uint16_t n = share::kPersonBase + 1; n <= _maxPerson; n++) _devs[n] = Device{};
+        _maxPerson = 0;
         _maxNumber = 0;
         _dirtyCount = 0;
         _dirtyValues = 0;

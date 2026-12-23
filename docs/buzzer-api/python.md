@@ -136,7 +136,7 @@ as described in [Commands](commands.md).
 | `hub.wait_for(event, predicate=None, timeout=None)` | | the data of the next `event` whose data passes `predicate` (see [Threads](#threads)) |
 | `hub.close()` | | closes the connection |
 | `hub.open_session(channel=None, anonymity=None, ask=None, admission=None)` | `session.open` | the session data, as in [`session.state`](events.md#sessionstate) |
-| `hub.set_session(**fields)` | `session.set` | as above; e.g. `set_session(login=False)`, `set_session(ask=True)`, `set_session(anonymity="secret")` |
+| `hub.set_session(**fields)` | `session.set` | as above; e.g. `set_session(login=False)`, `set_session(ask=True)`, `set_session(anonymity="secret")`, `set_session(paused=True)`, `set_session(shared="ask")` |
 | `hub.end_session()` | `session.end` | as above; the session is over once `session.state` says `"active": false` |
 | `hub.set_player(player, *, number=None, avatar=…, operator=None, kid=None)` | `player.set` | `{player, avatar, operator, kid}`; `avatar=None` takes it away, `None` keeps a role; `ApiError` with code `taken` if another player has the avatar, `anonymous` for an operator who plays anonymously |
 | `hub.release_player(player)` | `player.release` | `{}` |
@@ -148,12 +148,16 @@ as described in [Commands](commands.md).
 | `hub.start_scale(**opts)` | preset `scale` | a `Round`, e.g. `start_scale(min=1, max=10)` |
 | `hub.start_scene(scene, **opts)` | preset `scene` | a `Round`, see [Scenes](scenes.md) |
 | `hub.start_pick(count, cols, **opts)` | preset `pick` | a `Round`, see [Rounds](rounds.md#pick-everyone-picks-an-avatar) |
+| `hub.correct_round(round, correct)` | [`round.correct`](commands.md#roundcorrect) | how the earlier round with this id stands; `correct` as for `rnd.reveal`, None for none |
+| `hub.correct_verdict(round, player, verdict)` | `round.correct` | the same for the verdict on one player of a `buzz` round, None takes it back |
+| `hub.strike_round(round, on=True)` | [`round.strike`](commands.md#roundstrike) | the same; `on=False` lets the round count again |
 | `hub.show(**args)` | `show` | one form: `layers=[…]` (None takes them away) or `flash={"color", "ms"}`, each with `target="all"` or `{"players": [n, …]}`; `player=n, pixels={…}` for a player in direct mode; `looks={avatar: {"a", "b", "pattern", "tempo"} or None}`. See [`show`](commands.md#show) |
 | `hub.play_sound(sound=None, notes=None, target=None)` | `sound.play` ([Sound](sound.md)) | `{players}` |
 | `hub.set_direct(**args)` | `direct.set` | `{players, layout}`, plus `failed`; `players=[…], on=True` takes them in, `on=False` lets them go (without `players` everybody), `beat={…}`, `hold={…}`, `tilt={…}`, `count=True` set what the buzzers do, None ends beat, hold and tilt, `count=False` counting. See [Direct mode](direct.md) |
 | `hub.set_devices(devices, **fields)` | `device.set` | the fields applied; `devices` is `"gateway"`, `"all"` or a list of addresses, e.g. `set_devices("all", volume=4)` |
 | `hub.do_devices(devices, action, **options)` | `device.do` | `{}`; e.g. `do_devices(["02:00:00:00:00:11"], "identify", seconds=5)` |
 | `hub.mesh_test(mode=None, seconds=None)` | `mesh.test` | `{mode, seconds}` |
+| `hub.set_marker(label=None)` | [`marker.set`](commands.md#markerset) | `{seq, file, hub}`, e.g. `set_marker("test-3")` |
 | `hub.set_breakout(**plan)` | `breakout.set` | `{active, rooms}`; give `rooms=[{"id", "name", "players"}]`, `split={"count", "players"}`, or `player=` and `room=` (None is the plenum), see [Breakouts](breakouts.md) |
 | `hub.end_breakout()` | `breakout.end` | `{active, rooms, ended}` |
 | `hub.report_room(data, room=None)` | `breakout.report` | `{room}`; the client of a room leaves `room` out |
@@ -172,7 +176,7 @@ has ended raises `ApiError` with the code `no_round`.
 | `rnd.set(**fields)` | `round.set` | round data; any of its fields, e.g. `set(open=False, reveal=2)` |
 | `rnd.open(start_in_ms=None)` | `round.set` with `open=True` | round data |
 | `rnd.close()` | `round.set` with `open=False` | round data |
-| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5, a key name or a list of them |
+| `rnd.reveal(correct)` | `round.set` with `reveal` | round data; `correct` is 1-5, a key name or a list of them, None takes it back |
 | `rnd.winner(player, verdict=None)` | `round.set` with `winner` | round data; `player` None for none, `verdict` `right` or `wrong` |
 | `rnd.answering(player, seconds=None)` | `round.set` with `answering` | round data; `player` None ends the answering; in a `raise` round it calls the player on |
 | `rnd.countdown(seconds)` | `round.set` with `countdown` | round data |

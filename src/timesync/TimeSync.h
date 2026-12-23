@@ -4,6 +4,8 @@
 
 #include <functional>
 
+#include "ClockChip.h"
+
 // Wall-clock time for the device. Time comes from NTP when this device has
 // working WiFi; otherwise it can be adopted from a mesh peer that has NTP.
 // Neither source is a hard requirement: until one succeeds, getLocalTime()
@@ -11,7 +13,7 @@
 // instead of a clock.
 class TimeSync {
    public:
-    enum class Source : uint8_t { None, Ntp, Peer };
+    using Source = timesync::Source;
     using BroadcastFn = std::function<void(uint32_t epoch)>;
 
     // timezone: POSIX TZ string (e.g. "CET-1CEST,M3.5.0,M10.5.0/3"), applied
@@ -33,6 +35,13 @@ class TimeSync {
     // Fills `out` with local (timezone-adjusted) time. Returns false if no
     // time source has synced yet.
     static bool getLocalTime(struct tm& out);
+
+#if defined(FEATURE_DISPLAY) && FEATURE_DISPLAY
+    // A hub's other sources: its clock chip, the laptop, a date set by hand.
+    // false: a better source has the clock, or the time cannot be right.
+    static bool setClock(uint32_t epoch, Source from);
+    static Source source() { return _source; }
+#endif
 
    private:
     static Source _source;

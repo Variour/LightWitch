@@ -50,6 +50,11 @@ going `down` acts as a press. In [direct mode](direct.md) every edge is an
 80 ms later, up, and the virtual buzzer runs its beat, hold, tilt and
 counting on the bridge's clock like the firmware.
 
+The simulated gateway is no hub: it keeps no session log, and
+[`round.correct`](commands.md#roundcorrect) and
+[`round.strike`](commands.md#roundstrike) act in the bridge alone, with the
+same reply and event.
+
 Every admitted virtual buzzer reports its status every 10 s, so players stay
 `online`. The simulated gateway takes every command of the API, its
 sessions are green (`color`), it checks every line like the firmware and
@@ -71,10 +76,13 @@ Each entry of `sim.list` has `look`, what the buzzer shows:
 | `moving` | `direct`: true while a beat runs or a hold fills; the look changes by itself |
 | `flash` | the colour of a running flash (`show` with `flash`) |
 
-Patterns stay names; the simulator runs no animation. The playground draws
-each look small beside the buzzer's keys, again and again while a look is
-`moving`. Its keys go down with the pointer and up when it lets go, so
-holding works; L1, L2, R1, R2 are the trigger keys.
+Patterns stay names; the simulator runs no animation. The playground shows
+each look on the picture of the buzzer (`tools/buzzer-picture`): Säule, ring,
+status dot and keys in their LED colours, again and again while a look is
+`moving`. In an open round of the firmware's own display the keys of the
+round's `answers` are lit. The picture stays upright; the line under it
+names the orientation. Its keys go down with the pointer and up when it lets
+go, so holding works; L1, L2, R1, R2 are the trigger keys.
 
 ## Simplifications
 

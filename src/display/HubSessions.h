@@ -5,6 +5,7 @@
 
 #include "../logging/Logger.h"
 #include "HubGroups.h"
+#include "HubStore.h"
 
 namespace display {
 
@@ -12,10 +13,18 @@ namespace display {
 // hub (owner, 2026-12-08: see and delete a group's sessions at the hub):
 // newest first, each with how many catalog questions it played. Deleting a
 // folder frees its questions again (HubQuiz reads the played lists anew).
+//
+// "Ergebnis freigeben" (owner, 2026-12-12) copies a session's protokoll.csv
+// to /ergebnisse/<Sitzung>/, which a computer gets on the USB drive of a
+// card with two parts (CardLayout.h). The copy goes with the session.
 class HubSessions {
    public:
     static constexpr uint8_t kMax = 64;
     static constexpr uint8_t kNameLen = 112;
+    // The released copy: none, as the session's table, or from before a row
+    // came to it (a correction).
+    enum class Released : uint8_t { No = 0, Yes = 1, Older = 2 };
+    static constexpr size_t kPathLen = HubGroups::kPathLen + kNameLen + 64;
 
     void begin() {
         size_t n = (size_t)kMax * kNameLen;
@@ -47,12 +56,11 @@ class HubSessions {
         _sort();
         char path[sizeof(_dir) + kNameLen + 16];
         for (uint8_t i = 0; i < _count; i++) {
-            snprintf(path, sizeof(path), "%s/%s/gespielt.txt", _dir, _names[_order[i]]);
-            File f = fs.open(path, FILE_READ);
-            // One line "%08lx\n" per question (HubQuiz).
-            _played[_order[i]] = f ? (uint16_t)(f.size() / 9) : 0;
-            if (f) f.close();
+            store::sessionFile(_dir, _names[_order[i]], store::kPlayed, path, sizeof(path));
+            // One line per question (HubQuiz).
+            _played[_order[i]] = (uint16_t)(_size(fs, path) / store::kPlayedLine);
         }
+        _markReleased(fs);
     }
 
     uint8_t count() const { return _count; }
@@ -62,16 +70,57 @@ class HubSessions {
     // i: newest first.
     const char* name(uint8_t i) const { return i < _count ? _names[_order[i]] : ""; }
     uint16_t played(uint8_t i) const { return i < _count ? _played[_order[i]] : 0; }
+    Released released(uint8_t i) const { return i < _count ? _released[_order[i]] : Released::No; }
 
-    // Deletes session i of listing `serial`, then lists again.
+    // The path of a file in the folder of session i.
+    bool file(uint8_t i, const char* leaf, char* out, size_t len) const {
+        if (i >= _count) return false;
+        store::sessionFile(_dir, _names[_order[i]], leaf, out, len);
+        return strlen(out) + 1 < len;
+    }
+
+    // on: copies the table of session i of listing `serial` to the released
+    // ones, in place of an earlier copy. Off: takes the copy back.
+    bool release(fs::FS& fs, uint8_t serial, uint8_t i, bool on) {
+        if (serial != _serial || i >= _count) return false;
+        const char* name = _names[_order[i]];
+        char from[sizeof(_dir) + kNameLen + 16], to[kNameLen + 32];
+        bool ok = false;
+        if (on) {
+            store::sessionFile(_dir, name, store::kLog, from, sizeof(from));
+            store::releasedPath(name, to, sizeof(to));
+            HubGroups::makeDirs(fs, to);
+            ok = store::copy(fs, from, fs, to, false);
+        }
+        if (!ok) {
+            // Taken back, and half a copy is none.
+            store::releasedPath(name, to, sizeof(to), false);
+            const bool gone = HubGroups::removeTree(fs, to);
+            ok = gone && !on;
+        }
+        _markReleased(fs);
+        Logger::i("[sessions] %s %s%s", name, on ? "released" : "taken back", ok ? "" : ": failed");
+        return ok;
+    }
+
+    // A row came to a listed log (a correction): its released copy is older.
+    void refreshReleased(fs::FS& fs) { _markReleased(fs); }
+
+    // Deletes session i of listing `serial` with its released copy, then
+    // lists again.
     bool remove(fs::FS& fs, uint8_t serial, uint8_t i) {
         if (serial != _serial || i >= _count) return false;
         char path[sizeof(_dir) + kNameLen + 2];
+        bool ok = true;
+        if (released(i) != Released::No) {
+            store::releasedPath(_names[_order[i]], path, sizeof(path), false);
+            ok = HubGroups::removeTree(fs, path);
+        }
         snprintf(path, sizeof(path), "%s/%s", _dir, _names[_order[i]]);
-        bool ok = HubGroups::removeTree(fs, path);
+        ok = HubGroups::removeTree(fs, path) && ok;
         Logger::i("[sessions] %s deleted%s", path, ok ? "" : " (not all)");
         char level[sizeof(_dir)];
-        _levelOf(level, sizeof(level));
+        HubGroups::levelOf(_dir, level, sizeof(level));
         list(fs, level);
         return ok;
     }
@@ -79,15 +128,43 @@ class HubSessions {
    private:
     char (*_names)[kNameLen] = nullptr;
     uint16_t _played[kMax] = {};
+    Released _released[kMax] = {};
     uint8_t _order[kMax] = {};
     uint8_t _count = 0;
     uint16_t _total = 0;
     uint8_t _serial = 0;
     char _dir[HubGroups::kPathLen + 32] = "";
 
-    static const char* _leaf(const char* path) {
-        const char* s = strrchr(path, '/');
-        return s ? s + 1 : path;
+    static const char* _leaf(const char* path) { return store::leaf(path); }
+
+    static size_t _size(fs::FS& fs, const char* path) {
+        File f = fs.open(path, FILE_READ);
+        const size_t n = f && !f.isDirectory() ? f.size() : 0;
+        if (f) f.close();
+        return n;
+    }
+
+    // Which listed sessions have a released copy: by the folders in
+    // /ergebnisse, so a card without any costs one look.
+    void _markReleased(fs::FS& fs) {
+        for (Released& r : _released) r = Released::No;
+        File d = fs.open(store::kReleased);
+        if (!d || !d.isDirectory()) return;
+        char path[sizeof(_dir) + kNameLen + 16];
+        for (;;) {
+            bool dir = false;
+            const String full = d.getNextFileName(&dir);
+            const char* base = _leaf(full.c_str());
+            if (!base[0]) break;
+            for (uint8_t i = 0; dir && i < _count; i++) {
+                if (strcmp(_names[i], base) != 0) continue;
+                store::releasedPath(base, path, sizeof(path));
+                const size_t copy = _size(fs, path);
+                store::sessionFile(_dir, base, store::kLog, path, sizeof(path));
+                _released[i] = copy == _size(fs, path) ? Released::Yes : Released::Older;
+            }
+        }
+        d.close();
     }
 
     // Newer first: dated names ("2026-12-06 1432 …") by date, then the ones
@@ -123,19 +200,6 @@ class HubSessions {
             }
             _order[j + 1] = o;
         }
-    }
-
-    // The level of _dir: "/gruppen/Schule/5A/sitzungen" is "Schule/5A",
-    // "/sitzungen" the top level.
-    void _levelOf(char* out, size_t len) const {
-        size_t root = strlen(HubGroups::kRoot);
-        const char* end = strrchr(_dir, '/');
-        if (strncmp(_dir, HubGroups::kRoot, root) != 0 || _dir[root] != '/' || !end ||
-            end <= _dir + root) {
-            out[0] = 0;
-            return;
-        }
-        snprintf(out, len, "%.*s", (int)(end - (_dir + root + 1)), _dir + root + 1);
     }
 };
 

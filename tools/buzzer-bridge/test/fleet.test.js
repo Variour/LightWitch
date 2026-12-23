@@ -18,7 +18,7 @@ test('device.changed: the fleet status of every buzzer outside a session', async
     buzzer: d.mac, number: null, waiting: null, info: null, mesh: null,
     status: {
       state: 'active', battery: d.bat, voltage: 3500 + d.bat * 7, charging: 'discharging', target: 'store',
-      usb: false, wifi: false, firmware: 'b51d0001', update: 'idle', progress: 0, updateError: null, error: 0, rssi: d.rssi, age: 0,
+      usb: false, wifi: false, firmware: 'b51d0001', update: 'idle', progress: 0, updateError: null, error: 0, rest: null, failed: null, switches: null, rssi: d.rssi, age: 0,
     },
   });
   assert.equal((await t.run('state.get')).data.devices.length, 2);

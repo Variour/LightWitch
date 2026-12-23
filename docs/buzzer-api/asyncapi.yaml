@@ -69,6 +69,11 @@ components:
       type: [string, 'null']
       enum: [upright, sideways, sideways-left, flat, null]
 
+    Rest:
+      description: provisional - the rest state of a buzzer; its thresholds are estimates and may change
+      type: [string, 'null']
+      enum: [still, restless, held, carried, face-down, null]
+
     Command:
       type: object
       required: [cmd]
@@ -77,8 +82,8 @@ components:
         cmd:
           type: string
           enum: [hello, state.get, session.open, session.set, session.end, player.admit, player.set, player.release,
-            round.start, round.set, show, sound.play, direct.set, device.set, device.do, network.offer, network.pair,
-            mesh.test, hub.question, hub.round, hub.settings, breakout.set, breakout.end, breakout.report,
+            round.start, round.set, round.correct, round.strike, show, sound.play, direct.set, device.set, device.do, network.offer, network.pair,
+            mesh.test, marker.set, hub.question, hub.round, hub.settings, hub.flow, hub.flowText, breakout.set, breakout.end, breakout.report,
             sim.add, sim.key, sim.pose, sim.power, sim.crowd, sim.list]
         args: { type: object }
       allOf:
@@ -100,6 +105,10 @@ components:
           then: { properties: { args: { $ref: '#/components/schemas/RoundStartArgs' } } }
         - if: { properties: { cmd: { const: round.set } } }
           then: { properties: { args: { $ref: '#/components/schemas/RoundSetArgs' } } }
+        - if: { properties: { cmd: { const: round.correct } } }
+          then: { properties: { args: { $ref: '#/components/schemas/RoundCorrectArgs' } } }
+        - if: { properties: { cmd: { const: round.strike } } }
+          then: { properties: { args: { type: object, required: [round, on], additionalProperties: false, properties: { round: { type: integer, minimum: 1, maximum: 65535, description: 'an earlier round of the session' }, on: { type: boolean, description: 'true: it counts nowhere; false: it counts again' } } } } }
         - if: { properties: { cmd: { const: show } } }
           then: { properties: { args: { $ref: '#/components/schemas/ShowArgs' } } }
         - if: { properties: { cmd: { const: sound.play } } }
@@ -114,12 +123,18 @@ components:
           then: { properties: { args: { type: object, required: [on], properties: { on: { type: boolean } } } } }
         - if: { properties: { cmd: { const: mesh.test } } }
           then: { properties: { args: { $ref: '#/components/schemas/MeshTestArgs' } } }
+        - if: { properties: { cmd: { const: marker.set } } }
+          then: { properties: { args: { type: object, properties: { label: { type: string, pattern: '^[A-Za-z0-9._-]{1,23}$' } } } } }
         - if: { properties: { cmd: { const: hub.question } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubQuestionArgs' } } }
         - if: { properties: { cmd: { const: hub.round } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubRoundArgs' } } }
         - if: { properties: { cmd: { const: hub.settings } } }
           then: { properties: { args: { $ref: '#/components/schemas/HubSettingsArgs' } } }
+        - if: { properties: { cmd: { const: hub.flow } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubFlowArgs' } } }
+        - if: { properties: { cmd: { const: hub.flowText } } }
+          then: { properties: { args: { $ref: '#/components/schemas/HubFlowTextArgs' } } }
         - if: { properties: { cmd: { const: breakout.set } } }
           then: { properties: { args: { $ref: '#/components/schemas/BreakoutSetArgs' } } }
         - if: { properties: { cmd: { const: breakout.report } } }
@@ -173,6 +188,9 @@ components:
         anonymity: { type: string, enum: [hidden, secret], description: 'from the next round on' }
         ask: { type: boolean, description: 'true asks every player to choose name or anonymous and opens login' }
         review: { type: boolean, description: 'the players see the last questions on the center key between rounds' }
+        paused: { type: boolean, description: 'true pauses the session, false goes on; gateway feature pause' }
+        hold: { type: string, enum: [free, choose, auto, upright, sideways, flat], description: "with paused true: how the application's game is held" }
+        shared: { type: string, enum: ['off', ask, 'on'], description: 'several people share a buzzer; gateway feature share' }
 
     PlayerAdmitArgs:
       type: object
@@ -270,12 +288,35 @@ components:
         startInMs: { type: integer, minimum: 0, maximum: 5000, description: 'with open true' }
         reveal:
           description: 'the right answer (1-5 or its key) of a choice round, or the right step (1-21) of a rainbow scale; closes an open round; null takes the Auflösung back'
-          oneOf: [{ type: integer, minimum: 1, maximum: 21 }, { $ref: '#/components/schemas/AnswerKey' }, { type: 'null' }]
+          oneOf: [{ $ref: '#/components/schemas/RightAnswer' }, { type: 'null' }]
         winner: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds' }
         verdict: { type: string, enum: [right, wrong], default: right, description: 'with winner' }
         answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }], description: 'buzz rounds: who answers now; raise rounds: the player called on' }
         seconds: { type: integer, minimum: 0, maximum: 60, description: 'with answering; 0 - no limit' }
         countdown: { type: integer, minimum: 0, maximum: 60, description: 'open choice or scale; 0 ends it' }
+
+    RightAnswer:
+      oneOf:
+        - { type: integer, minimum: 1, maximum: 21 }
+        - { $ref: '#/components/schemas/AnswerKey' }
+        - { type: array, minItems: 1, items: { oneOf: [{ type: integer, minimum: 1, maximum: 5 }, { $ref: '#/components/schemas/AnswerKey' }] }, description: 'several right answers of a choice' }
+
+    RoundCorrectArgs:
+      description: 'an earlier round of the session: its right answers, or the verdict on one player of a buzz round'
+      oneOf:
+        - type: object
+          required: [round, correct]
+          additionalProperties: false
+          properties:
+            round: { type: integer, minimum: 1, maximum: 65535 }
+            correct: { oneOf: [{ $ref: '#/components/schemas/RightAnswer' }, { type: 'null' }], description: 'null: none' }
+        - type: object
+          required: [round, player, verdict]
+          additionalProperties: false
+          properties:
+            round: { type: integer, minimum: 1, maximum: 65535 }
+            player: { $ref: '#/components/schemas/Player' }
+            verdict: { enum: [right, wrong, null], description: 'null takes it back' }
 
     ShowArgs:
       description: 'one form at a time'
@@ -512,6 +553,64 @@ components:
                     value: { type: [string, number, boolean] }
                     label: { type: string, description: '1-15 bytes' }
 
+    HubFlowArgs:
+      type: object
+      required: [title]
+      properties:
+        title: { type: [string, 'null'], description: '1-31 bytes; null takes the list off the hub' }
+        cards:
+          type: array
+          maxItems: 12
+          description: 'in their order, the running one first; each key once'
+          items:
+            type: object
+            required: [key, kind, title]
+            properties:
+              key: { type: integer, minimum: 1, maximum: 255 }
+              kind: { type: string, enum: [question, game, standings, break, step] }
+              title: { type: string, description: '1-47 bytes' }
+              line: { type: string, description: '0-63 bytes' }
+              now: { type: boolean }
+              locked: { type: boolean }
+              can: { type: array, items: { type: string, enum: [up, down, skip, remove, redraw, category, style] } }
+              after: { type: boolean, description: 'true: something can go in behind it' }
+              category: { type: [string, number], description: 'a value of choices.category' }
+              style: { type: [string, number], description: 'a value of choices.style' }
+              styles: { type: array, items: { type: [string, number] }, description: 'the kinds this question can take' }
+        choices:
+          type: object
+          properties:
+            category: { $ref: '#/components/schemas/HubFlowChoices' }
+            game: { $ref: '#/components/schemas/HubFlowChoices' }
+            style: { $ref: '#/components/schemas/HubFlowChoices' }
+            break: { $ref: '#/components/schemas/HubFlowChoices' }
+        more: { type: integer, minimum: 0, maximum: 255 }
+        add: { type: boolean }
+        free: { type: boolean }
+        undo: { type: string, description: '1-47 bytes' }
+        why: { type: string, description: '1-95 bytes' }
+        seq: { type: integer, minimum: 1, maximum: 65535, description: 'the tap this list answers' }
+        note: { type: string, description: 'with seq: why the client refused it, 1-95 bytes' }
+
+    HubFlowChoices:
+      type: array
+      maxItems: 32
+      description: 'each value once'
+      items:
+        type: object
+        required: [value, label]
+        properties:
+          value: { type: [string, number] }
+          label: { type: string, description: '1-31 bytes' }
+
+    HubFlowTextArgs:
+      type: object
+      required: [key]
+      properties:
+        key: { type: integer, minimum: 1, maximum: 255 }
+        question: { type: string }
+        answers: { type: array, maxItems: 5, items: { type: string } }
+
     SimKeyArgs:
       type: object
       required: [key]
@@ -562,7 +661,7 @@ components:
         ev:
           type: string
           enum: [bridge.status, gateway.error, session.state, player.joined, player.changed, player.left, device.changed,
-            round.state, round.tally, input, show.state, breakout.changed, hub.action, network.pair]
+            round.state, round.tally, round.corrected, input, show.state, breakout.changed, hub.action, network.pair]
         t: { type: integer, description: ms since the bridge started }
         data: { type: object }
       allOf:
@@ -584,6 +683,8 @@ components:
           then: { properties: { data: { $ref: '#/components/schemas/RoundData' } } }
         - if: { properties: { ev: { const: round.tally } } }
           then: { properties: { data: { $ref: '#/components/schemas/TallyData' } } }
+        - if: { properties: { ev: { const: round.corrected } } }
+          then: { properties: { data: { $ref: '#/components/schemas/RoundCorrected' } } }
         - if: { properties: { ev: { const: input } } }
           then: { properties: { data: { $ref: '#/components/schemas/Input' } } }
         - if: { properties: { ev: { const: show.state } } }
@@ -659,7 +760,7 @@ components:
 
     SessionData:
       type: object
-      required: [active, id, login, channel, anonymity, ask, admission, review, fleet]
+      required: [active, id, login, channel, anonymity, ask, admission, review, paused, pausedBy, shared, fleet]
       properties:
         active: { type: boolean }
         id: { type: [integer, 'null'], description: "the session's number on the gateway (1-65535); null without a session" }
@@ -670,16 +771,22 @@ components:
           oneOf: [{ type: string, enum: [hidden, secret] }, { type: 'null' }]
         ask: { type: boolean, description: 'the players are asked to choose name or anonymous (session.set)' }
         review: { type: boolean, description: 'the players see the last questions on the center key (session.set)' }
+        paused: { type: boolean, description: 'the session pauses: no key answers, the round stands still' }
+        pausedBy: { type: [string, 'null'], enum: [client, hub, lead, null], description: 'who started the pause' }
+        shared: { type: string, enum: ['off', ask, 'on'], description: 'several people share a buzzer (session.set)' }
         admission: { oneOf: [{ $ref: '#/components/schemas/Admission' }, { type: 'null' }] }
         fleet: { type: [integer, 'null'], description: 'the fleet the session invites; 0 - every buzzer' }
         color: { type: [string, 'null'], enum: [turquoise, green, yellow, orange, red, pink, blue, null], description: 'the room colour of the hub that runs the session' }
 
     PlayerData:
       type: object
-      required: [number, buzzer, online, named, lead]
+      required: [number, buzzer, device, person, people, online, named, lead]
       properties:
         number: { type: integer, minimum: 1, maximum: 999 }
         buzzer: { $ref: '#/components/schemas/Buzzer' }
+        device: { type: integer, minimum: 1, maximum: 999, description: 'the number of the buzzer; person 1 has it as number' }
+        person: { type: integer, minimum: 1, maximum: 4, description: 'which person at a shared buzzer; else 1' }
+        people: { type: integer, minimum: 1, maximum: 4, description: 'how many share the buzzer' }
         online: { type: boolean, description: 'heard from within the last 40 s' }
         named: { type: boolean, description: 'true - plays visibly; false - anonymously' }
         chosen: { type: boolean, description: 'the player chose name or anonymous; false - no choice, plays visibly' }
@@ -688,6 +795,7 @@ components:
         charging: { type: boolean }
         rssi: { type: [integer, 'null'] }
         orientation: { $ref: '#/components/schemas/Orientation' }
+        rest: { $ref: '#/components/schemas/Rest' }
         mapping: { $ref: '#/components/schemas/Orientation' }
         meets: { type: [boolean, 'null'], description: 'meets the orientation the round asks for; null when it asks for none' }
         firmware: { type: [string, 'null'] }
@@ -705,7 +813,7 @@ components:
           description: 'capability words (LightWitch docs/compatibility.md); null before firmware 1.0.0 - treat as buzzerboard-rev1 without side'
           oneOf:
             - type: array
-              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor, help] }
+              items: { type: string, enum: [keys, buzz, side, hall, tilt, ring, column, dot, display, touch, sound, battery, vibration, motor, help, multi, votes] }
             - { type: 'null' }
 
     PlayerChanged:
@@ -757,6 +865,9 @@ components:
                 progress: { type: [integer, 'null'] }
                 updateError: { type: [string, 'null'] }
                 error: { type: [integer, 'null'], description: error bits, see docs/usb-link.md }
+                rest: { $ref: '#/components/schemas/Rest' }
+                failed: { type: [integer, 'null'], description: sends without an ACK since it started }
+                switches: { type: [integer, 'null'], description: changes of its way to the hub since it started }
                 rssi: { type: [integer, 'null'] }
                 age: { type: [integer, 'null'], description: seconds since the report }
         info:
@@ -831,7 +942,7 @@ components:
             via: { type: string }
             start: { type: [integer, 'null'], description: 'the start value in force' }
         players: { type: integer }
-        correct: { type: integer }
+        correct: { oneOf: [{ type: integer }, { type: array, items: { type: integer } }] }
         winner: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
         verdict: { type: string, enum: [right, wrong] }
         answering: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
@@ -881,6 +992,25 @@ components:
               counts: { type: object, additionalProperties: { type: integer } }
         room: { $ref: '#/components/schemas/RoomId', description: 'only for the client of a room: the counts are its room''s' }
 
+    RoundCorrected:
+      type: object
+      description: how an earlier round of the session stands after a correction
+      required: [round, struck, source]
+      properties:
+        round: { type: integer }
+        correct: { oneOf: [{ type: integer }, { type: array, items: { type: integer } }, { type: 'null' }], description: 'choice rounds and rainbow scales; null: none' }
+        verdicts:
+          description: buzz rounds
+          type: array
+          items:
+            type: object
+            required: [player, verdict]
+            properties:
+              player: { $ref: '#/components/schemas/Player' }
+              verdict: { type: string, enum: [right, wrong] }
+        struck: { type: boolean, description: 'true: the round counts nowhere' }
+        source: { type: string, enum: [hub, teacher, tutor, console, api], description: 'who corrected it' }
+
     Input:
       type: object
       required: [type, source]
@@ -910,6 +1040,7 @@ components:
         x: { type: integer, minimum: -100, maximum: 100, description: 'tilt: to the right, 100 = 45 degrees' }
         y: { type: integer, minimum: -100, maximum: 100, description: 'tilt: forward, 100 = 45 degrees' }
         buzzer: { $ref: '#/components/schemas/Buzzer', description: 'press, help' }
+        seq: { type: integer, minimum: 1, maximum: 255, description: 'help: the running number of the press at the buzzer' }
         ms: { type: integer }
         late: { type: boolean }
         orientation: { $ref: '#/components/schemas/Orientation', description: 'not with anonymous' }
@@ -939,12 +1070,12 @@ components:
       type: object
       required: [action, done]
       properties:
-        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, call, next, back, setting] }
+        action: { type: string, enum: [close, correct, verdict, release, login, ask, mode, end, start, call, next, back, setting, flow] }
         done: { type: boolean, description: 'true: the hub did it; false: a wish for the client' }
         round: { type: integer }
-        correct: { type: integer }
-        player: { $ref: '#/components/schemas/Player' }
-        verdict: { type: string, enum: [right, wrong] }
+        correct: { oneOf: [{ type: integer }, { type: array, items: { type: integer } }, { type: 'null' }], description: 'null: the hub took the Auflösung back' }
+        player: { oneOf: [{ $ref: '#/components/schemas/Player' }, { type: 'null' }] }
+        verdict: { enum: [right, wrong, null], description: 'null: the hub took it back' }
         buzzer: { $ref: '#/components/schemas/Buzzer' }
         on: { type: boolean }
         anonymity: { type: string, enum: [hidden, secret] }
@@ -953,8 +1084,16 @@ components:
         votes: { type: integer, minimum: 2, maximum: 6, description: 'start of a votes round: the votes per player' }
         anonymous: { const: true }
         seconds: { type: integer, minimum: 1 }
-        key: { type: string, description: 'setting: the key of hub.settings' }
-        value: { type: [boolean, integer, string], description: 'setting: the value picked at the hub' }
+        min: { type: integer, description: 'start of a scale' }
+        max: { type: integer }
+        key: { type: [string, integer], description: 'setting: the key of hub.settings; flow: the card' }
+        value: { type: [boolean, number, string], description: 'setting, flow: the value picked at the hub' }
+        do: { type: string, enum: [up, down, skip, remove, redraw, category, style, add, undo, open], description: 'flow: what was tapped' }
+        what: { type: string, enum: [question, game, standings, break], description: 'flow, add: what goes in' }
+        after: { type: integer, description: 'flow, add: the card it goes behind, 0: as the next one' }
+        seq: { type: integer, description: 'flow: goes back in hub.flow' }
+        source: { type: string, enum: [hub, tutor], description: 'flow: the main hub or a Tutor-Hub' }
+        hub: { type: string, description: 'flow: the name of the hub' }
 
     NetworkStatus:
       description: 'state.get with gateway: network'
