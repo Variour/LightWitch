@@ -24,7 +24,7 @@ The capability `vibration` (bit 12) is in the
 | | Rev 2 (board repo 729aae0) |
 |---|---|
 | Motor | coin motor LEADER LCM1027A2445F (LCSC C2759984), 10 × 2.7 mm, rated 3.0 V, range 2.7-3.3 V, starts at 2.3 V at the latest, at most 80 mA (120 mA starting), 30 Ohm |
-| Connection | J8 pins 1 and 2 (coil A of U10); coil B (pins 3 and 4) stays free |
+| Connection | J8 pins 3 and 4 (coil B of U10); pins 1 and 2 (coil A) stay free |
 | Driver | U10 TMC2300 in UART mode, address 0; STEP and DIR on GND, EN on VIO |
 | VIO | GPIO16 (U0TXD) through R46 1 kOhm with C79 1 µF: high runs the chip, low puts it in standby and resets its registers |
 | UART | GPIO17 (U0RXD) through R44 1 kOhm, R45 10 kOhm up to VIO; one wire, 115200 baud |
@@ -113,7 +113,7 @@ battery (with the greeting) and when the help key sets a new mark;
 
 ## Drive
 
-The TMC2300 runs in voltage mode: PWM_OFS sets the voltage on coil A
+The TMC2300 runs in voltage mode: PWM_OFS sets the voltage on coil B
 directly, without current regulation (`pwm_autoscale` 0, `PWM_GRAD` 0), so
 R47 and R48 stay as fitted (0.33 Ohm). A task of its own (`vibration`,
 priority 3) plays the patterns and owns the UART; callers hand patterns over
@@ -125,10 +125,11 @@ through a queue and never wait.
    `CHOPCONF` 0x10008001 (256 microsteps, interpolation, driver on),
    `PWMCONF` 0xC4010000 (PWM_OFS 0, about 35 kHz at 12 MHz, no
    autoscale, freewheel normal).
-3. Turn: after a reset MSCNT is 0, coil A at zero. `VACTUAL` 17896 for
-   20 ms moves the sine table to about 256, coil A at its peak (192-320 for
+3. Turn: after a reset MSCNT is 0, coil A (J8 pins 1/2) at its peak and
+   coil B at zero, as the first rev 2 board showed. `VACTUAL` 17896 for
+   20 ms moves the sine table to about 256, coil B at its peak (192-320 for
    a clock of 9-15 MHz), `VACTUAL` 0 holds it there. The firmware reads
-   MSCNT back; where coil A gets less than 95 %, one correction moves to
+   MSCNT back; where coil B gets less than 95 %, one correction moves to
    the nearest peak (256 or 768), whichever way the table counts
    (`tmc::turnFix`).
 4. Pulses: `PWM_OFS` is the highest value whose coil voltage stays at or
@@ -140,7 +141,7 @@ through a queue and never wait.
    without pull, VIO low. The chip sleeps (1 µA at most by the datasheet)
    and forgets its registers; the next pattern wakes it again.
 
-`PWM_OFS` per level and VSYS with coil A at its peak, computed by
+`PWM_OFS` per level and VSYS with coil B at its peak, computed by
 `test/host/vibration_test.cpp`:
 
 | VSYS | Leicht 2400 mV | Mittel 3000 mV | Stark 3300 mV |

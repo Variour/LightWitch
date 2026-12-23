@@ -2237,7 +2237,7 @@ while VBAT is between a lowered charge voltage and 4.25 V (see `config charge`).
   `found` says whether the driver chip answered at the start with `version`
   64 (0x40); `readsOk` whether the last wake read the chip back; `ifcnt` the
   writes the chip took after that wake; `mscnt` where the turn of the sine
-  table ended and `amp` coil A's share there in permille; `wakes` since the
+  table ended and `amp` coil B's share there in permille; `wakes` since the
   start; `vsys` the VSYS reading in mV the voltages were scaled to (`null`
   without one: 4600 mV). The stored level stays as it is. `vibration-end`
   stops early.

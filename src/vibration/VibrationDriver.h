@@ -12,9 +12,9 @@
 #include "Tmc2300.h"
 
 // Drives the vibration motor through the TMC2300 (docs/vibration.md,
-// "Ansteuerung"). The chip sleeps (VIO low, < 1 uA) between patterns. A
-// pattern wakes it: VIO high, the registers for voltage mode on coil A,
-// the sine table turned to coil A's peak; then PWM_OFS sets the motor
+// "Drive"). The chip sleeps (VIO low, < 1 uA) between patterns. A
+// pattern wakes it: VIO high, the registers for voltage mode on coil B,
+// the sine table turned to coil B's peak; then PWM_OFS sets the motor
 // voltage pulse by pulse, scaled to VSYS. 1.5 s after the last pattern the
 // chip goes back to sleep, which resets its registers.
 //
@@ -54,7 +54,7 @@ class VibrationDriver {
         bool readsOk = false;  // the last wake read the chip back
         uint8_t ifcnt = 0;     // writes the chip took since its reset (last wake)
         uint16_t mscnt = 0;    // where the turn of the sine table ended (last wake)
-        uint16_t amp = 1000;   // coil A's share of full scale there, permille
+        uint16_t amp = 1000;   // coil B's share of full scale there, permille
         uint32_t wakes = 0;
     };
 
@@ -206,7 +206,7 @@ class VibrationDriver {
         }
     }
 
-    // The motor voltage mv now, scaled to VSYS and coil A's share.
+    // The motor voltage mv now, scaled to VSYS and coil B's share.
     void _apply(uint16_t mv) {
         uint16_t vs = _vsys ? _vsys : kVsysUnknownMv;
         uint8_t ofs = tmc::pwmOfs(mv, vs, _amp);
@@ -235,7 +235,7 @@ class VibrationDriver {
     }
 
     // Wakes the chip for a pattern: voltage mode with the motor off, then the
-    // sine table turned to coil A's peak.
+    // sine table turned to coil B's peak.
     void _wake() {
         _powerUp();
         _chip.write(tmc::kIholdIrun, tmc::kIholdIrunValue);

@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 // The TMC2300's single-wire UART (datasheet rev 1.08, "UART Single Wire
-// Interface") and the register values for a DC motor on coil A
-// (docs/vibration.md, "Ansteuerung"). Pure: the bus comes in through Bus,
+// Interface") and the register values for a DC motor on coil B, J8 pins
+// 3/4 (docs/vibration.md, "Drive"). Pure: the bus comes in through Bus,
 // the host checks talk to a fake chip.
 namespace vibration {
 namespace tmc {
@@ -79,7 +79,7 @@ inline bool findReply(const uint8_t* buf, size_t n, uint8_t reg, uint32_t& v) {
     return false;
 }
 
-// Register values for an ERM on coil A.
+// Register values for an ERM on coil B.
 // IHOLD 31, IRUN 31, IHOLDDELAY 1: full scale at rest too, so CS stays 31.
 static constexpr uint32_t kIholdIrunValue = (1u << 16) | (31u << 8) | 31u;
 // intpol, MRES %0000 (256 microsteps: MSCNT +1 per microstep), TBL %01,
@@ -91,15 +91,16 @@ static constexpr uint32_t kChopconfValue = 0x10008001u;
 static constexpr uint32_t kPwmconfBase = 0xC4010000u;
 inline uint32_t pwmconf(uint8_t ofs) { return kPwmconfBase | ofs; }
 
-// After a reset MSCNT is 0: coil A at zero, coil B at full scale. VACTUAL
-// for kTurnMs moves the sine table to kTurnTarget, coil A at full scale.
+// After a reset MSCNT is 0: coil A (J8 pins 1/2) at full scale, coil B
+// (J8 pins 3/4) at zero, as the first rev 2 board showed. VACTUAL for
+// kTurnMs moves the sine table to kTurnTarget, coil B at full scale.
 // VACTUAL counts microsteps per 2^24 clocks: 17896 at the typical 12 MHz is
 // 12,800 microsteps/s, 256 in 20 ms.
 static constexpr int32_t kTurnVactual = 17896;
 static constexpr uint32_t kTurnMs = 20;
 static constexpr uint16_t kTurnTarget = 256;
 
-// Coil A's share of full scale at microstep position mscnt, in permille:
+// Coil B's share of full scale at microstep position mscnt, in permille:
 // |sin| over the sine table (MSCNT 0-1023 is one electrical turn).
 inline uint16_t ampPermille(uint16_t mscnt) {
     static constexpr double kPi = 3.14159265358979323846;
@@ -108,11 +109,11 @@ inline uint16_t ampPermille(uint16_t mscnt) {
     return (uint16_t)(s * 1000.0 + 0.5);
 }
 
-// The turn needs no correction where coil A gets at least this share.
+// The turn needs no correction where coil B gets at least this share.
 static constexpr uint16_t kTurnAmpGood = 950;
 
 // One correction after the turn: VACTUAL (with its sign) for ms brings the
-// sine table to the nearest peak of coil A (256 or 768).
+// sine table to the nearest peak of coil B (256 or 768).
 struct TurnFix {
     int32_t vactual = 0;
     uint32_t ms = 0;
@@ -138,14 +139,14 @@ inline bool turnFix(uint16_t from, uint16_t mscnt, uint32_t usRan, TurnFix& fix)
     return true;
 }
 
-// Coil A's voltage at PWM_OFS ofs (CS 31, no PWM_GRAD at rest): VS times
+// Coil B's voltage at PWM_OFS ofs (CS 31, no PWM_GRAD at rest): VS times
 // ofs/256 times the sine table's peak 248/256 times the share amp.
 inline uint16_t coilMv(uint8_t ofs, uint16_t vsMv, uint16_t ampPermille) {
     uint64_t mv = (uint64_t)vsMv * ofs * 248u * ampPermille / (65536ull * 1000ull);
     return (uint16_t)mv;
 }
 
-// The highest PWM_OFS whose coil A voltage stays at or below mv, at most 255.
+// The highest PWM_OFS whose coil B voltage stays at or below mv, at most 255.
 inline uint8_t pwmOfs(uint16_t mv, uint16_t vsMv, uint16_t ampPermille) {
     if (mv == 0 || vsMv == 0 || ampPermille == 0) return 0;
     uint64_t num = (uint64_t)mv * 65536ull * 1000ull;
