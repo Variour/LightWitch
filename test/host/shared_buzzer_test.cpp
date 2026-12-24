@@ -324,7 +324,7 @@ void result() {
     r.run(kCelebrateMs + 2000);
     assert(same(r.ring(0), colorRgb(Color::Green)) && same(r.ring(2), kWrongRgb));
     assert(hue(r.ring(4), kNotGivenRgb) && same(r.ring(6), colorRgb(Color::Green)));
-    assert(same(r.key(Key::Right), scaleRgb(directionRgb(Key::Right), kLevelRight)));
+    assert(same(r.key(Key::Right), scaleRgb(colorRgb(Color::Green), kLevelRight)));
     assert(same(r.key(Key::Up), Rgb{}));
     // Nobody's result alone counts for the answer review.
     assert(r.p[0].reviewCount() == 0);

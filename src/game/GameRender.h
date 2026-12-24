@@ -19,9 +19,10 @@
 // each lights the physical key that gives that input in the orientation
 // whose mapping applies (Participant::inputLage()). Answer keys show their
 // direction colour (owner, 2026-11-28: up green, right blue, down red, left
-// yellow), so right and wrong show on the ring and the column, never on a
-// key. The column fills in reading direction. Nothing blinks faster than
-// 3 Hz, pulses are soft, nothing blinks red; a wrong answer shows in kWrongRgb.
+// yellow) until the resolution; from then on a lit key shows the result
+// (GameConfig.h): green is right, orange red is wrong. The column fills in
+// reading direction. Nothing blinks faster than 3 Hz, pulses are soft,
+// nothing blinks red; a wrong answer shows in kWrongRgb.
 namespace game {
 
 // The zones this module draws on.
@@ -772,12 +773,23 @@ inline bool choiceCentre(const Participant& p, uint32_t now, Rgb* out, bool& mut
     return true;
 }
 
+// The keys of the right answers (rightMask()) at the resolution.
+inline void renderRightKeys(Lage l, uint8_t rights, Rgb* px) {
+    for (uint8_t a = 0; a < 4; a++)
+        if (rights & (1u << a))
+            px[logicalLed(l, kAnswerKeys[a])] = scaleRgb(colorRgb(Color::Green), kLevelRight);
+}
+
 // Choice round (owner, 2026-11-18, SYSTEM.md "Entscheidungen v7"; colours
 // owner 2026-11-28; levels in GameConfig.h): one press gives the answer,
-// Enter releases it. Every answer key in its direction colour; right and
-// wrong on the ring and the column. The centre key's light while the round
-// is open comes from choiceCentre(). An anonymous round shows only that an
-// answer is in (GameConfig.h).
+// Enter releases it. Every answer key in its direction colour until the
+// resolution. The centre key's light while the round is open comes from
+// choiceCentre(). An anonymous round shows only that an answer is in
+// (GameConfig.h).
+// Resolution (GameConfig.h): keys, ring and column show the result alone. The
+// own key pulses green or orange red. A wrong answer fills the column in
+// kWrongRgb for as long as a right one celebrates (kCelebrateMs); then the
+// column goes dark and the right keys light up.
 inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     Lage l = p.inputLage();
@@ -793,19 +805,23 @@ inline void renderChoice(const Participant& p, uint32_t now, Rgb* px) {
         if (r.anonymous && !peek) return renderAnonymousResolved(p, now, px);
         uint32_t t = now - (peek ? p.peekMs() : r.resultMs);
         bool right = given && rightAnswer(r.correct, r.multi, val);
-        if (right && t < kCelebrateMs)
+        bool wrong = given && !right;
+        bool fresh = t < kCelebrateMs;
+        if (right && fresh)
             renderCelebration(t, rev, px);
         else
             renderResultRing(right   ? RingResult::Right
-                             : given ? RingResult::Wrong
+                             : wrong ? RingResult::Wrong
                                      : RingResult::None,
                              t, px);
-        for (uint8_t a = 0; a < 4; a++)
-            if (rights & (1u << a))
-                px[logicalLed(l, answers[a])] = scaleRgb(directionRgb(answers[a]), kLevelRight);
+        if (wrong && fresh)
+            fillColumn(kZones, px, kZones.columnCount, kWrongRgb, rev);
+        else
+            renderRightKeys(l, rights, px);
         if (given)
             px[logicalLed(l, answers[val - 1])] =
-                scaleRgb(own, softPulse(t, kPulsePeriodMs, kLevelDimmed, kLevelBright));
+                scaleRgb(right ? colorRgb(Color::Green) : kWrongFullRgb,
+                         softPulse(t, kPulsePeriodMs, kLevelDimmed, kLevelBright));
         return;
     }
     const Rgb white = colorRgb(Color::White);
@@ -996,10 +1012,10 @@ inline void renderShareRing(const Participant& p, uint32_t now, Rgb* px) {
 }
 
 // The closed round of a shared buzzer. Without a result the parts of the
-// persons with an answer glow dimmed. With one the keys (a choice) or the
-// column (a rainbow scale) show what was right, and each part its person's
-// result: green, kWrongRgb, or kNotGivenRgb without an answer. An anonymous
-// round shows the warm white ring alone.
+// persons with an answer glow dimmed. With one the right keys in green (a
+// choice) or the column (a rainbow scale) show what was right, and each part
+// its person's result: green, kWrongRgb, or kNotGivenRgb without an answer. An
+// anonymous round shows the warm white ring alone.
 inline void renderShareClosed(const Participant& p, uint32_t now, Rgb* px) {
     const Participant::Round& r = p.round();
     const Lage l = p.inputLage();
@@ -1019,9 +1035,7 @@ inline void renderShareClosed(const Participant& p, uint32_t now, Rgb* px) {
         return;
     }
     if (r.anonymous) return fillRing(kZones, px, scaleRgb(kWarmWhiteRgb, kLevelFaint));
-    for (uint8_t a = 0; a < 4; a++)
-        if (rights & (1u << a))
-            px[logicalLed(l, kAnswerKeys[a])] = scaleRgb(directionRgb(kAnswerKeys[a]), kLevelRight);
+    renderRightKeys(l, rights, px);
     if (rainbow) {
         const uint8_t right = (uint8_t)(r.correct - 1);
         fillGroup(kZones, px, scaleGroup(kRainbowSteps, false, right),
